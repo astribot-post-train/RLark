@@ -1,0 +1,267 @@
+/* The rail of join operations beside the workspace (JoinOperationRail). */
+
+.join-node-page .join-rail {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.join-node-page .join-rail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 15px 16px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.join-node-page .join-rail-head h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.join-node-page .join-rail-head p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.join-node-page .join-rail-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 0;
+}
+
+.join-node-page .join-rail-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.join-node-page .join-rail-chip.is-running {
+  color: var(--blue);
+  background: var(--blue-bg);
+}
+
+.join-node-page .join-rail-chip.is-failed {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.join-node-page .join-rail-chip.is-waiting {
+  color: var(--amber-ink);
+  background: var(--amber-bg);
+}
+
+.join-node-page .join-rail-list {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.join-node-page .join-rail .cert-error {
+  margin: 12px 14px 0;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.join-node-page .join-operation {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--panel-2) 32%, var(--panel));
+}
+
+.join-node-page .join-operation-title,
+.join-node-page .join-operation-meta,
+.join-node-page .join-operation-progress,
+.join-node-page .join-operation-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.join-node-page .join-operation-title > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.join-node-page .join-operation-meta {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.join-node-page .join-operation-meta > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.join-node-page .join-operation-progress {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.join-node-page .join-operation-progress progress {
+  flex: 1 1 auto;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 99px;
+  background: var(--line);
+}
+
+.join-node-page .join-operation-progress progress::-webkit-progress-bar {
+  border-radius: 99px;
+  background: var(--line);
+}
+
+.join-node-page .join-operation-progress progress::-webkit-progress-value {
+  border-radius: 99px;
+  background: var(--blue);
+}
+
+.join-node-page .join-operation-progress progress::-moz-progress-bar {
+  border-radius: 99px;
+  background: var(--blue);
+}
+
+.join-node-page
+  .join-operation.is-failed
+  .join-operation-progress
+  progress::-webkit-progress-value,
+.join-node-page
+  .join-operation.is-failed
+  .join-operation-progress
+  progress::-moz-progress-bar {
+  background: var(--red);
+}
+
+.join-node-page
+  .join-operation.is-success
+  .join-operation-progress
+  progress::-webkit-progress-value,
+.join-node-page
+  .join-operation.is-success
+  .join-operation-progress
+  progress::-moz-progress-bar {
+  background: var(--green);
+}
+
+.join-node-page .join-operation-reason {
+  margin: 0;
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.join-node-page .join-operation-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.join-node-page .join-operation-actions > small {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.join-node-page .join-operation-actions button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.join-node-page .join-operation-stages {
+  display: grid;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.join-node-page .join-operation-stages li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.join-node-page .join-operation-stages li > span {
+  text-align: center;
+}
+
+.join-node-page .join-operation-stages li.is-done {
+  color: var(--green-ink);
+}
+
+.join-node-page .join-operation-stages li.is-running {
+  color: var(--blue);
+}
+
+.join-node-page .join-operation-stages li.is-failed {
+  color: var(--danger);
+}
+
+.join-node-page .join-operation-stages li strong {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.join-node-page .join-operation-stages li small {
+  color: var(--muted);
+}
+
+.join-node-page .join-rail-empty {
+  margin: 0;
+  padding: 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.join-node-page .join-rail-history {
+  border-top: 1px solid var(--line);
+}
+
+.join-node-page .join-rail-history > summary {
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+@media (min-width: 1380px) {
+  .join-node-page .join-rail {
+    position: sticky;
+    top: 84px;
+    max-height: calc(100vh - 104px);
+    overflow: auto;
+  }
+}

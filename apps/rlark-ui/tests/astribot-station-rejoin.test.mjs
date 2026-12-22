@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { assessRobotRejoin } from "../dist/test/astribot/lib/robotRejoin.js";
+import { readStationCard } from "./read-station-card.mjs";
 
 const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
@@ -12,7 +13,7 @@ const rejoinHook = (await Promise.all([
   readFile(new URL("../src/astribot/lib/robotRejoinRequest.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8"),
 ])).join("\n");
-const card = await readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8");
+const card = await readStationCard();
 const api = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
 const joinNode = await readFile(new URL("../src/astribot/pages/JoinNode.tsx", import.meta.url), "utf8");
 
@@ -99,5 +100,5 @@ test("the card's Rejoin submits a joined robot and never navigates; the manual e
 test("the add-node page honours the machine-workspace target without pre-filling SSH", () => {
   // A target with method "machines" opens the scan/machine workspace and still selects its cluster.
   assert.match(joinNode, /sshJoin\?\.method \?\? \(sshJoin \? "ssh" : "machines"\)/);
-  assert.match(joinNode, /useState\(reissued\?\.admission\.cluster_id \?\? sshJoin\?\.clusterID \?\? ""\)/);
+  assert.match(joinNode, /useJoinDestination\(reissued\?\.admission\.cluster_id \?\? sshJoin\?\.clusterID \?\? ""\)/);
 });

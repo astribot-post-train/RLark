@@ -59,9 +59,6 @@
   border-block: 1px solid var(--line);
   background: var(--panel);
 }
-.station-route-graph[data-dense="true"] .station-graph-scroll {
-  min-height: min(52vh, 540px);
-}
 .station-route-graph:fullscreen {
   overflow: auto;
   background: var(--panel-2);
@@ -79,12 +76,6 @@
 .station-graph-dot {
   fill: var(--muted);
   opacity: 0.22;
-}
-.station-graph-edge {
-  opacity: 0.47;
-}
-.station-graph-edge[data-highlight="true"] {
-  opacity: 1;
 }
 .station-graph-wire,
 .station-graph-motion {
@@ -125,7 +116,7 @@
   display: grid;
   align-content: center;
   gap: 2px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--graph-tone);
   border-radius: 5px;
   padding: 2px 4px;
   text-align: center;
@@ -135,9 +126,6 @@
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.station-graph-edge-label[data-highlight="true"] {
-  border-color: var(--graph-tone);
 }
 .station-graph-edge-label strong {
   color: var(--graph-tone);
@@ -183,42 +171,7 @@
   font-size: 11px;
   color: var(--muted);
 }
-.station-graph-node[data-role="source"],
-.station-graph-node[aria-pressed="true"] {
+.station-graph-node[data-role="source"] {
   border-color: var(--blue);
   background: var(--blue-bg);
-}
-button.station-graph-node {
-  cursor: pointer;
-}
-button.station-graph-node:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: -3px;
-}
-.station-graph-inspector {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  font-size: 12px;
-}
-.station-graph-inspector > strong {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  color: var(--ink);
-}
-.station-graph-inspector-hop {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
-  gap: 4px 10px;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-.station-route-graph .station-graph-inspector-hop [data-tone] {
-  color: var(--graph-tone);
-}
-@media (max-width: 640px) {
-  .station-graph-inspector-hop {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

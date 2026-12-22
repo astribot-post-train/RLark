@@ -1,4 +1,11 @@
-import type { stationLinkDistribution } from "./stationMap";
+import { bilingual } from "../../i18n";
+import type { StationMember } from "../../lib/stationOverview";
+import {
+  formatByteRate,
+  linkWords,
+  stationLinkDistribution,
+  type StationLinkRow,
+} from "./stationMap";
 
 export function LinkMetricBar({
   value,
@@ -11,114 +18,122 @@ export function LinkMetricBar({
   text: string;
   zh: boolean;
 }) {
+  const missing = value === undefined;
   return (
     <div className="station-stat-metric">
-      <span
-        className="station-stat-track"
-        data-missing={value === undefined}
-        aria-hidden="true"
-      >
-        {value !== undefined && (
-          <i style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />
-        )}
+      <span className="station-stat-track" data-missing={missing} aria-hidden="true">
+        {!missing && <i style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />}
       </span>
-      <strong>
-        {value === undefined ? (zh ? "无样本" : "No sample") : text}
-      </strong>
+      <strong>{missing ? bilingual(zh)(...linkWords.noSample) : text}</strong>
+    </div>
+  );
+}
+
+type SiteTraffic = ReturnType<typeof stationLinkDistribution>[number];
+
+function SiteTrafficTable({
+  nodes,
+  name,
+  maximum,
+  zh,
+}: {
+  nodes: SiteTraffic["nodes"];
+  name: string;
+  maximum: number;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  const measured = nodes.filter(
+    (node) => node.outbound !== undefined || node.inbound !== undefined,
+  ).length;
+  return (
+    <div className="station-distribution-site">
+      <header>
+        <h4>{name}</h4>
+        <small>
+          {t(
+            `${measured}/${nodes.length} 台有流量样本`,
+            `${measured}/${nodes.length} nodes sampled`,
+          )}
+        </small>
+      </header>
+      <div className="station-distribution-scroll" role="region" tabIndex={0} aria-label={name}>
+        <table aria-label={name}>
+          <thead>
+            <tr>
+              <th scope="col">{t("节点", "Node")}</th>
+              <th scope="col">{t(...linkWords.outbound)}</th>
+              <th scope="col">{t(...linkWords.inbound)}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {nodes.map((node) => (
+              <tr key={node.id}>
+                <th scope="row" title={node.id}>
+                  {node.name}
+                </th>
+                {(["outbound", "inbound"] as const).map((direction) => (
+                  <td key={direction}>
+                    <LinkMetricBar
+                      value={node[direction]}
+                      max={maximum}
+                      text={formatByteRate(node[direction], zh)}
+                      zh={zh}
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
 
 export function StationLinkDistribution({
   id,
-  groups,
+  link,
+  inventory,
   labelSite,
   zh,
-  formatRate,
 }: {
   id: string;
+  link: StationLinkRow;
+  inventory: StationMember[];
   labelSite: (site: string) => string;
-  groups: ReturnType<typeof stationLinkDistribution>;
   zh: boolean;
-  formatRate: (value: number | undefined, zh: boolean) => string;
 }) {
+  const t = bilingual(zh);
+  const groups = stationLinkDistribution(link.edge, inventory);
+  if (link.reversed) groups.reverse();
   const maximum = Math.max(
     0,
     ...groups.flatMap(({ nodes }) =>
-      nodes.map(({ outbound, inbound }) =>
-        Math.max(outbound ?? 0, inbound ?? 0),
-      ),
+      nodes.flatMap(({ outbound, inbound }) => [outbound ?? 0, inbound ?? 0]),
     ),
   );
   return (
     <section className="station-link-distribution" aria-labelledby={id}>
       <h3 id={id} tabIndex={-1}>
-        {zh ? "节点流量分布" : "Traffic by node"}
+        {t("节点流量分布", "Traffic by node")}
       </h3>
       <p>
-        {zh
-          ? "使用最新的 WireGuard 对端样本。共享流量显示在中继节点上。"
-          : "Uses the latest WireGuard peer samples. Shared traffic appears on the relay node."}
+        {t(
+          "使用最新的 WireGuard 对端样本。共享流量显示在中继节点上。",
+          "Uses the latest WireGuard peer samples. Shared traffic appears on the relay node.",
+        )}
       </p>
       <div className="station-distribution-grid">
-        {groups.map(({ site, nodes }) => {
-          const measured = nodes.filter(
-            (node) => node.outbound !== undefined || node.inbound !== undefined,
-          ).length;
-          return (
-            <div key={site} className="station-distribution-site">
-              <header>
-                <h4>{labelSite(site)}</h4>
-                <small>
-                  {zh
-                    ? `${measured}/${nodes.length} 台有流量样本`
-                    : `${measured}/${nodes.length} nodes sampled`}
-                </small>
-              </header>
-              <div
-                className="station-distribution-scroll"
-                role="region"
-                tabIndex={0}
-                aria-label={labelSite(site)}
-              >
-                <table aria-label={labelSite(site)}>
-                  <thead>
-                    <tr>
-                      <th scope="col">{zh ? "节点" : "Node"}</th>
-                      <th scope="col">{zh ? "出站" : "Outbound"}</th>
-                      <th scope="col">{zh ? "入站" : "Inbound"}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {nodes.map(({ id, name, outbound, inbound }) => (
-                      <tr key={id}>
-                        <th scope="row" title={id}>
-                          {name}
-                        </th>
-                        <td>
-                          <LinkMetricBar
-                            value={outbound}
-                            max={maximum}
-                            text={formatRate(outbound, zh)}
-                            zh={zh}
-                          />
-                        </td>
-                        <td>
-                          <LinkMetricBar
-                            value={inbound}
-                            max={maximum}
-                            text={formatRate(inbound, zh)}
-                            zh={zh}
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          );
-        })}
+        {groups.map(({ site, nodes }) => (
+          <SiteTrafficTable
+            key={site}
+            nodes={nodes}
+            name={labelSite(site)}
+            maximum={maximum}
+            zh={zh}
+          />
+        ))}
       </div>
     </section>
   );

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readStationCard } from "./read-station-card.mjs";
 
 const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
@@ -19,7 +20,7 @@ const operator = (await Promise.all([
 const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
 const card = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/pages/StationCard.tsx", import.meta.url), "utf8"),
+  readStationCard(),
   readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/lib/cameraPreview.ts", import.meta.url), "utf8"),
 ])).join("\n");
@@ -32,7 +33,11 @@ const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog
 const dialogShell = await readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8");
 const fields = await readFile(new URL("../src/astribot/pages/StationFields.tsx", import.meta.url), "utf8");
 const nodeLinks = await readFile(new URL("../src/astribot/components/NodeLinks.tsx", import.meta.url), "utf8");
-const cardsStyles = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");
+const cardsIndex = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");
+const cardsStyles = (await Promise.all(
+  [...cardsIndex.matchAll(/@import "\.\/([\w]+\.css)";/g)].map(([, file]) =>
+    readFile(new URL(`../src/astribot/pages/${file}`, import.meta.url), "utf8")),
+)).join("\n");
 const stationsStyles = await readFile(new URL("../src/astribot/pages/Stations.css", import.meta.url), "utf8");
 const power = await readFile(new URL("../src/astribot/components/useRobotPower.ts", import.meta.url), "utf8");
 const trackedRequests = await readFile(new URL("../src/astribot/components/useTrackedRequests.ts", import.meta.url), "utf8");
@@ -113,7 +118,7 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   assert.doesNotMatch(card, /overlayBottom/);
   assert.match(card, /<footer className="station-tile-dock">/);
   assert.match(card, /station-tile-dock-status/);
-  assert.match(card, /overlayTop=\{overlayTop\}\s+placeholder=\{placeholder\}\s*\/>\s*\{dock\}/);
+  assert.match(card, /placeholder=\{placeholder\}\s+overlayTop=\{[\s\S]*?<StationTileOverlay\s[^>]*\/>\s*\)\}\s*\/>\s*<footer className="station-tile-dock">/);
   assert.match(card, /station-tile-strip/);
   assert.match(card, /station-camera-state/);
   // Camera frames stay clickable and enlarge; they never expand the tile.
@@ -124,7 +129,7 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   // expanded state and the control target are unchanged, so focus can still return to it.
   assert.match(card, /station-tile-expand/);
   assert.match(card, /station-tile-expand-label/);
-  assert.match(card, /zh \? "详情" : "Details"/);
+  assert.match(card, /t\("详情", "Details"\)/);
   assert.match(card, /id=\{expanderID\}/);
   assert.match(card, /aria-expanded=\{expanded\}/);
   assert.match(card, /aria-controls=\{detailsID\}/);
@@ -149,8 +154,8 @@ test("power and driver actions are always on the tile, grouped by function", () 
   assert.match(robotPowerLib, /action: "power_off"/);
   assert.match(robotPowerLib, /action: "driver_on"/);
   assert.match(robotPowerLib, /action: "driver_off"/);
-  assert.match(card, /zh \? "电源" : "Power"/);
-  assert.match(card, /zh \? "驱动" : "Driver"/);
+  assert.match(card, /label: \["电源", "Power"\]/);
+  assert.match(card, /label: \["驱动", "Driver"\]/);
   assert.match(card, /station-tile-action-group/);
   assert.match(card, /RobotPoseButton/);
   // A disabled action explains the state that blocks it; the note line says it visibly.
@@ -313,7 +318,7 @@ test("the robot grid fills its row and inventory nodes render as quiet rows", ()
 test("the card shows the robot's round trip, flagged past 10 ms", () => {
   // The clock measurement's round trip, after the UID; a queued link reads at once on the card.
   assert.match(card, /UID \{shortUID\(station\.spec\.nodeUID\)\}<\/code>\s*\{siteNode\?\.clock && [\s\S]*?round_trip_ms > 10 \? " is-slow"/);
-  assert.match(card, /\{zh \? "往返" : "RTT"\}(?:\s|\{" "\})*\{siteNode\.clock\.round_trip_ms < 10/);
+  assert.match(card, /\{t\("往返", "RTT"\)\}(?:\s|\{" "\})*\{siteNode\.clock\.round_trip_ms < 10/);
   assert.match(cardsStyles, /\.station-tile-rtt\.is-slow \{ color:/);
 });
 
@@ -634,7 +639,7 @@ test("robots keep their places whoever holds them, in a fixed order, and are wan
 });
 
 test("no page asks with window.confirm, which an embedded browser answers unseen", async () => {
-  for (const file of ["astribot/pages/Stations.tsx", "astribot/pages/StationRecords.tsx", "astribot/pages/RobotModels.tsx", "admin/Addons.tsx"]) {
+  for (const file of ["astribot/pages/Stations.tsx", "astribot/pages/AdmissionRecords.tsx", "astribot/pages/useAdmissionActions.ts", "astribot/pages/NodeOperations.tsx", "astribot/pages/RobotModels.tsx", "admin/Addons.tsx"]) {
     assert.doesNotMatch(await readFile(new URL(`../src/${file}`, import.meta.url), "utf8"), /window\.confirm/);
   }
 });

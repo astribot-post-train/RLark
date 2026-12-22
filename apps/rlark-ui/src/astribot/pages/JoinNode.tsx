@@ -1,65 +1,33 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronLeft, KeyRound, ListChecks, Terminal } from "lucide-react";
 import { clustersApi } from "../../backend";
 import { siteNetworkApi, type SiteNetworkView } from "../api";
 import type { ClusterSummary } from "../../types";
+import { onTabKeyDown } from "../components/tabKeyboard";
+import { bilingual } from "../i18n";
 import { siteOfCluster } from "../lib/siteNetwork";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { JoinCode } from "./JoinCode";
-import { IssuedJoinCode, ttlOptions, type JoinMethod } from "./JoinMethodShared";
+import type { JoinMethod } from "./JoinMethodShared";
 import { JoinOperationRail } from "./JoinOperationRail";
 import { SSHJoin } from "./SSHJoin";
 import { UnjoinedMachines } from "./UnjoinedMachines";
 import "../styles/forms.css";
 import "./JoinNode.css";
+import "./UnjoinedMachines.css";
+import "./UnjoinedMachineRows.css";
+import "./ClassCredentialsPanel.css";
+import "./JoinOperationRail.css";
+import "./JoinMethods.css";
+import "./IssuedJoinCode.css";
 
-export { IssuedJoinCode, ttlOptions };
-
-function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-  const tabs = [...event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>("[role=tab]")];
-  const index = tabs.indexOf(event.currentTarget);
-  const next =
-    event.key === "ArrowRight"
-      ? tabs[(index + 1) % tabs.length]
-      : event.key === "ArrowLeft"
-        ? tabs[(index + tabs.length - 1) % tabs.length]
-        : event.key === "Home"
-          ? tabs[0]
-          : event.key === "End"
-            ? tabs[tabs.length - 1]
-            : undefined;
-  if (next) {
-    event.preventDefault();
-    next.focus();
-    next.click();
-  }
-}
-
-export function JoinNodePage({
-  zh,
-  reissued,
-  sshJoin,
-  onBack,
-  onScanSettings,
-}: {
-  zh: boolean;
-  reissued?: IssuedNodeAdmission;
-  sshJoin?: NodeJoinTarget;
-  onBack: () => void;
-  onScanSettings: () => void;
-}) {
+// The clusters a node can join, the one it is to join, and the sites that say where a cluster can scan.
+function useJoinDestination(initialClusterID: string) {
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [siteNetwork, setSiteNetwork] = useState<SiteNetworkView>();
-  const [clusterID, setClusterID] = useState(reissued?.admission.cluster_id ?? sshJoin?.clusterID ?? "");
-  const [method, setMethod] = useState<JoinMethod>(
-    reissued ? "code" : sshJoin?.method ?? (sshJoin ? "ssh" : "machines"),
-  );
+  const [clusterID, setClusterID] = useState(initialClusterID);
   const [error, setError] = useState("");
-  const [selectedSSH, setSelectedSSH] = useState<{ record: string }>();
-  const [railReissued, setRailReissued] = useState<IssuedNodeAdmission>();
-  const [machineSelection, setMachineSelection] = useState<string[]>([]);
-
   useEffect(() => {
     clustersApi.list<ClusterSummary>().then(
       (list) => {
@@ -74,112 +42,186 @@ export function JoinNodePage({
     siteNetworkApi.get().then(setSiteNetwork, (reason) => setError((reason as Error).message));
   }, []);
 
-  // In one update with the cluster: the panels remount for it and must not start from another cluster's record.
-  const selectCluster = (id: string) => {
-    setClusterID(id);
-    setMachineSelection([]);
-    setSelectedSSH(undefined);
-    setRailReissued(undefined);
+  const site = siteOfCluster(siteNetwork, clusterID);
+  return {
+    clusters,
+    clusterID,
+    setClusterID,
+    clusterName: clusters.find((cluster) => cluster.id === clusterID)?.name ?? clusterID,
+    siteNetwork,
+    site,
+    scanEnabled: Boolean(siteNetwork?.sites.find((item) => item.name === site)?.discovery?.enabled),
+    error,
   };
+}
 
-  const clusterSite = siteOfCluster(siteNetwork, clusterID);
-  const methods: { id: JoinMethod; icon: ReactNode; title: string; note: string }[] = [
-    { id: "machines", icon: <ListChecks size={15} />, title: zh ? "扫描发现" : "Scan for machines", note: zh ? "手动扫描并选择机器" : "Scan on demand and select machines" },
-    { id: "ssh", icon: <Terminal size={15} />, title: zh ? "SSH 入网" : "SSH join", note: zh ? "已知机器地址和 SSH 凭据" : "Use a known address and SSH credentials" },
-    { id: "code", icon: <KeyRound size={15} />, title: zh ? "入网码" : "Join code", note: zh ? "在目标机器上运行入网命令" : "Run a command on the target machine" },
-  ];
+function JoinToolbar({ destination, zh, onSelectCluster, onScanSettings }: {
+  destination: ReturnType<typeof useJoinDestination>;
+  zh: boolean;
+  onSelectCluster: (id: string) => void;
+  onScanSettings: () => void;
+}) {
+  const { clusters, clusterID, siteNetwork, site, scanEnabled } = destination;
+  const t = bilingual(zh);
+  const linkedSite = scanEnabled
+    ? { tone: " is-ok", text: t(`站点 ${site} · 手动扫描`, `Site ${site} · Manual scan`) }
+    : { tone: " is-warn", text: t(`站点 ${site} · 扫描待配置`, `Site ${site} · Scan setup needed`) };
+  const hint = site ? linkedSite : { tone: "", text: t("未关联站点", "No linked site") };
+  return (
+    <div className="join-toolbar">
+      <label className="join-toolbar-field astribot-input-group">
+        <span>{t("目标集群", "Target cluster")}</span>
+        <select value={clusterID} onChange={(event) => onSelectCluster(event.target.value)}>
+          {!clusters.length && <option value="">{t("暂无可用集群", "No available clusters")}</option>}
+          {clusters.map((cluster) => (
+            <option key={cluster.id} value={cluster.id}>
+              {cluster.name} ({cluster.agentNamespace})
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="join-toolbar-context">
+        {siteNetwork && <span className={`astribot-status-pill join-site-hint${hint.tone}`}>{hint.text}</span>}
+        {site && !scanEnabled && (
+          <button type="button" className="join-inline-link" onClick={onScanSettings}>
+            {t("前往配置", "Configure")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
-  const siteDiscovery = siteNetwork?.sites.find((site) => site.name === clusterSite)?.discovery;
-  const siteHint = clusterSite
-    ? zh
-      ? `站点 ${clusterSite}${siteDiscovery?.enabled ? " · 手动扫描" : " · 扫描待配置"}`
-      : `Site ${clusterSite}${siteDiscovery?.enabled ? " · Manual scan" : " · Scan setup needed"}`
-    : zh
-      ? "未关联站点"
-      : "No linked site";
-  const scanDisabledReason = !siteNetwork
-    ? zh ? "还没读到站点网络" : "Site network not read yet"
-    : siteDiscovery?.enabled
-      ? undefined
-      : zh ? "请先配置站点扫描" : "Configure site discovery first";
-  const clusterName = clusters.find((cluster) => cluster.id === clusterID)?.name ?? clusterID;
+const joinMethods: { id: JoinMethod; icon: ReactNode; title: [zh: string, en: string]; note: [zh: string, en: string] }[] = [
+  {
+    id: "machines",
+    icon: <ListChecks size={15} />,
+    title: ["扫描发现", "Scan for machines"],
+    note: ["手动扫描并选择机器", "Scan on demand and select machines"],
+  },
+  {
+    id: "ssh",
+    icon: <Terminal size={15} />,
+    title: ["SSH 入网", "SSH join"],
+    note: ["已知机器地址和 SSH 凭据", "Use a known address and SSH credentials"],
+  },
+  {
+    id: "code",
+    icon: <KeyRound size={15} />,
+    title: ["入网码", "Join code"],
+    note: ["在目标机器上运行入网命令", "Run a command on the target machine"],
+  },
+];
+
+function JoinMethodTabs({ method, zh, onSelect }: { method: JoinMethod; zh: boolean; onSelect: (method: JoinMethod) => void }) {
+  const t = bilingual(zh);
+  return (
+    <div className="join-method-tabs" role="tablist" aria-label={t("加入方式", "Join method")}>
+      {joinMethods.map(({ id, icon, title, note }) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          id={`join-method-${id}`}
+          aria-controls={`join-panel-${id}`}
+          aria-selected={method === id}
+          tabIndex={method === id ? 0 : -1}
+          className={`astribot-select-card${method === id ? " is-active" : ""}`}
+          onKeyDown={onTabKeyDown}
+          onClick={() => onSelect(id)}
+        >
+          <span className="astribot-select-card-icon join-method-icon">{icon}</span>
+          <span className="astribot-select-card-copy join-method-copy">
+            <strong>{t(...title)}</strong>
+            <small>{t(...note)}</small>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function JoinHeader({ zh, onBack, onScanSettings }: { zh: boolean; onBack: () => void; onScanSettings: () => void }) {
+  const t = bilingual(zh);
+  return (
+    <header className="astribot-page-head join-page-head">
+      <div>
+        <h2>{t("加入节点", "Add a node")}</h2>
+        <p>
+          {t(
+            "先确认目标集群，再通过扫描发现、SSH 或入网码将机器加入。",
+            "Confirm the destination cluster, then add machines via scan discovery, SSH, or a join code.",
+          )}
+        </p>
+      </div>
+      <div className="astribot-page-actions join-page-actions">
+        <button type="button" className="secondary-button" onClick={onScanSettings}>
+          {t("扫描设置", "Scan settings")}
+        </button>
+        <button type="button" className="secondary-button" onClick={onBack}>
+          <ChevronLeft size={16} />
+          {t("返回场站节点", "Back to site nodes")}
+        </button>
+      </div>
+    </header>
+  );
+}
+
+// The SSH form for the machine the page was opened for: the join it already has, or its address to start one with.
+// Another cluster chosen since then takes neither.
+function sshFormStart(sshJoin: NodeJoinTarget | undefined, clusterID: string) {
   const sshJoinOnCluster = sshJoin?.clusterID !== undefined && clusterID === sshJoin.clusterID;
   const sshInitial = sshJoinOnCluster ? sshJoin?.name : undefined;
   const sshPrefill =
     sshJoin && !sshJoin.name && (!sshJoin.clusterID || sshJoinOnCluster)
       ? { nodeName: sshJoin.nodeName, address: sshJoin.address, user: sshJoin.user, port: sshJoin.port }
       : undefined;
+  return { sshInitial, sshPrefill };
+}
+
+function showJoinOperations() {
+  document.querySelector(".join-rail")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: {
+  zh: boolean;
+  reissued?: IssuedNodeAdmission;
+  sshJoin?: NodeJoinTarget;
+  onBack: () => void;
+  onScanSettings: () => void;
+}) {
+  const t = bilingual(zh);
+  const destination = useJoinDestination(reissued?.admission.cluster_id ?? sshJoin?.clusterID ?? "");
+  const { clusterID, clusterName, siteNetwork, site, scanEnabled, error } = destination;
+  const [method, setMethod] = useState<JoinMethod>(
+    reissued ? "code" : sshJoin?.method ?? (sshJoin ? "ssh" : "machines"),
+  );
+  const [selectedSSH, setSelectedSSH] = useState<{ record: string }>();
+  const [railReissued, setRailReissued] = useState<IssuedNodeAdmission>();
+  const [machineSelection, setMachineSelection] = useState<string[]>([]);
+
+  // In one update with the cluster: the panels remount for it and must not start from another cluster's record.
+  const selectCluster = (id: string) => {
+    destination.setClusterID(id);
+    setMachineSelection([]);
+    setSelectedSSH(undefined);
+    setRailReissued(undefined);
+  };
+
+  const openSSHRecord = (record: string) => {
+    setSelectedSSH({ record });
+    setMethod("ssh");
+  };
+
+  const scanSetupNeeded = scanEnabled ? undefined : t("请先配置站点扫描", "Configure site discovery first");
+  const scanDisabledReason = siteNetwork ? scanSetupNeeded : t("还没读到站点网络", "Site network not read yet");
+  const { sshInitial, sshPrefill } = sshFormStart(sshJoin, clusterID);
 
   return (
     <div className="page-content resource-page create-cluster-page astribot-form-page join-node-page">
-      <header className="astribot-page-head join-page-head">
-        <div>
-          <h2>{zh ? "加入节点" : "Add a node"}</h2>
-          <p>
-            {zh
-              ? "先确认目标集群，再通过扫描发现、SSH 或入网码将机器加入。"
-              : "Confirm the destination cluster, then add machines via scan discovery, SSH, or a join code."}
-          </p>
-        </div>
-        <div className="astribot-page-actions join-page-actions">
-          <button type="button" className="secondary-button" onClick={onScanSettings}>
-            {zh ? "扫描设置" : "Scan settings"}
-          </button>
-          <button type="button" className="secondary-button" onClick={onBack}>
-            <ChevronLeft size={16} />
-            {zh ? "返回场站节点" : "Back to site nodes"}
-          </button>
-        </div>
-      </header>
-
-      <div className="join-toolbar">
-        <label className="join-toolbar-field astribot-input-group">
-          <span>{zh ? "目标集群" : "Target cluster"}</span>
-          <select value={clusterID} onChange={(event) => selectCluster(event.target.value)}>
-            {!clusters.length && <option value="">{zh ? "暂无可用集群" : "No available clusters"}</option>}
-            {clusters.map((cluster) => (
-              <option key={cluster.id} value={cluster.id}>
-                {cluster.name} ({cluster.agentNamespace})
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="join-toolbar-context">
-          {siteNetwork && (
-            <span className={`astribot-status-pill join-site-hint${siteDiscovery?.enabled ? " is-ok" : clusterSite ? " is-warn" : ""}`}>
-              {siteHint}
-            </span>
-          )}
-          {clusterSite && !siteDiscovery?.enabled && (
-            <button type="button" className="join-inline-link" onClick={onScanSettings}>
-              {zh ? "前往配置" : "Configure"}
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="join-method-tabs" role="tablist" aria-label={zh ? "加入方式" : "Join method"}>
-        {methods.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            id={`join-method-${entry.id}`}
-            aria-controls={`join-panel-${entry.id}`}
-            aria-selected={method === entry.id}
-            tabIndex={method === entry.id ? 0 : -1}
-            className={`astribot-select-card${method === entry.id ? " is-active" : ""}`}
-            onKeyDown={onTabKeyDown}
-            onClick={() => setMethod(entry.id)}
-          >
-            <span className="astribot-select-card-icon join-method-icon">{entry.icon}</span>
-            <span className="astribot-select-card-copy join-method-copy">
-              <strong>{entry.title}</strong>
-              <small>{entry.note}</small>
-            </span>
-          </button>
-        ))}
-      </div>
+      <JoinHeader zh={zh} onBack={onBack} onScanSettings={onScanSettings} />
+      <JoinToolbar destination={destination} zh={zh} onSelectCluster={selectCluster} onScanSettings={onScanSettings} />
+      <JoinMethodTabs method={method} zh={zh} onSelect={setMethod} />
       {error && <div className="cert-error" role="alert">{error}</div>}
 
       <div className="join-body">
@@ -192,22 +234,17 @@ export function JoinNodePage({
           >
             {method === "machines" ? (
               <UnjoinedMachines
-                key={`${clusterID}:${clusterSite}`}
+                key={`${clusterID}:${site}`}
                 zh={zh}
                 clusterID={clusterID}
                 clusterName={clusterName}
-                site={clusterSite}
+                site={site}
                 scanDisabledReason={scanDisabledReason}
                 ticked={machineSelection}
                 setTicked={setMachineSelection}
-                onViewProgress={() =>
-                  document.querySelector<HTMLElement>(".join-rail")?.scrollIntoView({ behavior: "smooth", block: "start" })
-                }
+                onViewProgress={showJoinOperations}
                 onUseMethod={setMethod}
-                onOpenSSHJoin={(record) => {
-                  setSelectedSSH({ record });
-                  setMethod("ssh");
-                }}
+                onOpenSSHJoin={openSSHRecord}
               />
             ) : method === "ssh" ? (
               <SSHJoin
@@ -233,10 +270,7 @@ export function JoinNodePage({
             key={clusterID}
             zh={zh}
             clusterID={clusterID}
-            onOpenSSH={(name) => {
-              setSelectedSSH({ record: name });
-              setMethod("ssh");
-            }}
+            onOpenSSH={openSSHRecord}
             onOpenMachines={() => setMethod("machines")}
             onReissue={(issued) => {
               setRailReissued(issued);

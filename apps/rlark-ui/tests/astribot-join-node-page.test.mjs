@@ -15,7 +15,15 @@ const joinFiles = [
 const page = (await Promise.all(joinFiles.map((f) => readFile(new URL(`../src/astribot/pages/${f}`, import.meta.url), "utf8")))).join("\n");
 const styles = [
   await readFile(new URL("../src/astribot/styles/forms.css", import.meta.url), "utf8"),
-  await readFile(new URL("../src/astribot/pages/JoinNode.css", import.meta.url), "utf8"),
+  ...(await Promise.all([
+    "JoinNode.css",
+    "UnjoinedMachines.css",
+    "UnjoinedMachineRows.css",
+    "ClassCredentialsPanel.css",
+    "JoinOperationRail.css",
+    "JoinMethods.css",
+    "IssuedJoinCode.css",
+  ].map((f) => readFile(new URL(`../src/astribot/pages/${f}`, import.meta.url), "utf8")))),
 ].join("\n");
 const dialog = (await Promise.all([
   readFile(new URL("../src/astribot/pages/JoinMachinesDialog.tsx", import.meta.url), "utf8"),
@@ -28,7 +36,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /className="astribot-page-head join-page-head"/);
   assert.match(page, /className="join-toolbar"/);
   assert.match(page, /className="join-method-tabs"/);
-  assert.match(page, /<small>\{entry.note\}<\/small>/);
+  assert.match(page, /<small>\{t\(\.\.\.note\)\}<\/small>/);
   assert.match(page, /className="join-machine-filters"/);
   assert.match(page, /className="join-machine-blocker"/);
   assert.match(page, /const scanned = scanJoinMachines\(list\?\.items \?\? \[\], clusterID, now, scanID\)/);

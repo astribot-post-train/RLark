@@ -27,7 +27,7 @@ import type { StationCardVariant } from "./StationCard";
 import { StationDetailDialog } from "./StationDetailDialog";
 import { StationDetailPanel } from "./StationDetailPanel";
 import { OperationToast, type FleetGroup } from "./StationListParts";
-import { AdmissionRecords } from "./StationRecords";
+import { AdmissionRecords } from "./AdmissionRecords";
 import { CardGrid, StationGroup, StationGroupToggle } from "./StationsSharedView";
 import { StationsTableView } from "./StationsTableView";
 import { keyOf, selectionKey, type FleetRobotEntry } from "./useStationsData";

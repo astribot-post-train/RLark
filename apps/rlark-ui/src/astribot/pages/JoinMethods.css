@@ -1,0 +1,408 @@
+/* The SSH and join code panels: their form, advanced settings, side guide and records (SSHJoin, JoinCode,
+   JoinMethodShared). */
+
+.join-method-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.join-method-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.join-method-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.join-method-body {
+  padding: 18px 20px 20px;
+}
+
+.join-method-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 20px;
+  align-items: start;
+}
+
+.join-method-form {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.join-method-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.join-method-fields > label {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.join-method-fields > label,
+.join-advanced-field label {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.join-method-fields small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+/* ---------- advanced disclosures ---------- */
+
+.join-node-advanced {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.join-node-advanced summary {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.join-form-advanced {
+  padding: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel-2) 45%, var(--panel));
+}
+
+.join-form-advanced > summary {
+  gap: 11px;
+  min-height: 54px;
+  padding: 10px 14px;
+  border-radius: 11px;
+}
+
+.join-form-advanced > summary:hover {
+  background: var(--sunken);
+}
+
+.join-form-advanced > summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.join-form-advanced[open] > summary {
+  border-radius: 11px 11px 0 0;
+}
+
+.join-advanced-icon {
+  display: grid;
+  flex: 0 0 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--blue);
+}
+
+.join-advanced-heading {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.join-advanced-heading strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.join-advanced-heading small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.join-advanced-body {
+  padding: 16px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 11px 11px;
+  background: var(--panel);
+}
+
+.join-form-advanced .join-ssh-advanced-fields {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px 16px;
+}
+
+.join-advanced-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.join-advanced-field small {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.join-ssh-tunnel-field {
+  grid-column: 1 / -1;
+}
+
+.join-advanced-field :is(input, textarea)[aria-invalid="true"] {
+  border-color: var(--red);
+}
+
+.join-advanced-field .join-advanced-error {
+  color: var(--danger);
+}
+
+.join-code-advanced-body {
+  display: grid;
+  gap: 12px;
+}
+
+.join-code-advanced-group {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.join-code-advanced-group legend {
+  padding: 0 6px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.join-form-advanced .join-code-advanced-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: start;
+}
+
+.join-code-advanced-fields textarea {
+  box-sizing: border-box;
+  min-height: 78px;
+  padding: 9px 11px;
+  resize: vertical;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.join-method-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.join-method-submit-hint {
+  margin-right: auto;
+  color: var(--amber-ink);
+  font-size: 12px;
+}
+
+/* ---------- side guide ---------- */
+
+.join-method-side {
+  display: grid;
+  gap: 12px;
+}
+
+.join-method-side-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--panel-2) 48%, var(--panel));
+}
+
+.join-method-side-card h4 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.join-method-steps {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.join-method-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.join-method-steps b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.join-method-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.join-method-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--blue);
+}
+
+/* ---------- recent records ---------- */
+
+.join-method-records {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.join-method-records-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.join-method-records-head h4 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.join-method-records-head span {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.join-ssh-records {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.join-ssh-records .provision-progress {
+  padding: 6px 12px 14px;
+}
+
+.join-code-records {
+  display: grid;
+}
+
+.join-code-record {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.2fr) 140px 190px;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.join-code-record.is-head {
+  border-top: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.join-code-record strong {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.join-code-record small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1220px) {
+  .join-method-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .join-method-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1099px) {
+  .join-code-record {
+    grid-template-columns: minmax(140px, 1.2fr) 120px 165px;
+  }
+}
+
+@media (max-width: 760px) {
+  .join-method-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .join-method-fields,
+  .join-form-advanced .join-ssh-advanced-fields,
+  .join-form-advanced .join-code-advanced-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .join-method-head,
+  .join-method-body {
+    padding-inline: 14px;
+  }
+
+  .join-code-record {
+    grid-template-columns: minmax(0, 1fr) 110px;
+  }
+
+  .join-code-record > :last-child {
+    grid-column: 1 / -1;
+  }
+}
