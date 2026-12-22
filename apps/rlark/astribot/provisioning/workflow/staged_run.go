@@ -8,10 +8,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"golang.org/x/crypto/ssh"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -87,15 +89,12 @@ func (r *stagedRun) run(ctx context.Context, from string) {
 	}()
 	stages := r.record.stages()
 	for _, stage := range stages[slices.Index(stages, from):] {
-		if err := r.record.writeStatus(ctx, false, func(b stageBook) {
-			*b.phase = rlarkv1alpha1.ClusterProvisionRunning
-			setStage(b.stages, b.stage, stage, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
-		}); err != nil {
-			logger.Error(err, "write the stage's start", "stage", stage)
-			return
-		}
-		if err := r.record.read(ctx); err != nil {
-			logger.Error(err, "read the object", "stage", stage)
+		if !untilAnswered(logger, "write the start of stage "+stage, func() error {
+			return r.record.writeStatus(ctx, false, func(b stageBook) {
+				*b.phase = rlarkv1alpha1.ClusterProvisionRunning
+				setStage(b.stages, b.stage, stage, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
+			})
+		}) || !untilAnswered(logger, "read the object for stage "+stage, func() error { return r.record.read(ctx) }) {
 			return
 		}
 		r.record.audit(ctx, stage, string(rlarkv1alpha1.ClusterProvisionStageRunning))
@@ -109,16 +108,17 @@ func (r *stagedRun) run(ctx context.Context, from string) {
 		case err != nil:
 			state = rlarkv1alpha1.ClusterProvisionStageFailed
 		}
-		if writeErr := r.record.writeStatus(ctx, true, func(b stageBook) {
-			message := ""
-			if err != nil {
-				*b.phase, message = rlarkv1alpha1.ClusterProvisionFailed, err.Error()
-			} else if stage == stages[len(stages)-1] {
-				*b.phase = rlarkv1alpha1.ClusterProvisionSucceeded
-			}
-			setStage(b.stages, b.stage, stage, state, readback, message)
-		}); writeErr != nil {
-			logger.Error(writeErr, "write the stage's end", "stage", stage)
+		if !untilAnswered(logger, "write the end of stage "+stage, func() error {
+			return r.record.writeStatus(ctx, true, func(b stageBook) {
+				message := ""
+				if err != nil {
+					*b.phase, message = rlarkv1alpha1.ClusterProvisionFailed, err.Error()
+				} else if stage == stages[len(stages)-1] {
+					*b.phase = rlarkv1alpha1.ClusterProvisionSucceeded
+				}
+				setStage(b.stages, b.stage, stage, state, readback, message)
+			})
+		}) {
 			return
 		}
 		r.record.audit(ctx, stage, string(state))
@@ -127,6 +127,22 @@ func (r *stagedRun) run(ctx context.Context, from string) {
 			return
 		}
 		logger.Info("stage done", "stage", stage, "readback", readback)
+	}
+}
+
+// untilAnswered repeats a read or write of the run's object while the management API is away: a run that gave up there
+// would leave its object Running with nothing running, which neither a retry nor a clear takes. It answers false when
+// the object is gone or being cleared.
+func untilAnswered(logger logr.Logger, what string, call func() error) bool {
+	for ; ; time.Sleep(joinWaitStep) {
+		err := call()
+		if err == nil {
+			return true
+		}
+		logger.Error(err, what)
+		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+			return false
+		}
 	}
 }
 

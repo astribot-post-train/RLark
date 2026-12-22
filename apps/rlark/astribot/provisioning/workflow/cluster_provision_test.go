@@ -463,6 +463,34 @@ func TestAMakingStopsAtTheStageThatFailsAndARetryGoesOnFromIt(t *testing.T) {
 	}
 }
 
+// The management API is away when a stage ends: the stage's end and its facts are written once it is back, and the
+// making is not left Running with nothing running.
+func TestAStagesEndIsWrittenOnceTheManagementAPIIsBack(t *testing.T) {
+	saved := joinWaitStep
+	joinWaitStep = time.Millisecond
+	t.Cleanup(func() { joinWaitStep = saved })
+	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}, Status: newProvisionStatus()})
+	refusals := 0
+	g.kubeClient.(*clientset.Clientset).PrependReactor("get", "clusterprovisions", func(ktesting.Action) (bool, runtime.Object, error) {
+		if refusals > 0 {
+			refusals--
+			return true, nil, errors.New("connect: connection refused")
+		}
+		return false, nil, nil
+	})
+	withProvisionStages(t, map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error){
+		stagePrecheck: func(_ *provisionRun, _ context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+			refusals, p.Status.Facts.NodeName = 3, "gpu-1"
+			return "", errors.New("the machine has no wireguard")
+		},
+	})
+	g.newProvisionRun("rlark-baidu-gpu", nil).run(context.Background(), stagePrecheck)
+	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(context.Background(), "rlark-baidu-gpu", metav1.GetOptions{})
+	if err != nil || p.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed || p.Status.Facts.NodeName != "gpu-1" {
+		t.Fatalf("status = %+v %v, want the failed stage and its facts", p.Status, err)
+	}
+}
+
 func TestCreateRefusesATakenSiteOrClusterAndAMissingRelease(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "rlark-ksyun-gpu"}})
 	for body, want := range map[string]int{
