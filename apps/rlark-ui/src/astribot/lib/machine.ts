@@ -1,4 +1,4 @@
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { formatDuration } from "./stationDisplay.js";
 
 // A machine RLark knows of (Gateway, /api/v1/station/machines): seen on its
@@ -86,7 +86,7 @@ export interface AdmittedMachine {
   error?: string;
 }
 
-const machineProblems: Record<string, [string, string]> = {
+const machineProblems: Record<string, ZhEn> = {
   CredentialRejected: ["Orin 口令不符", "Entry device refused the password"],
   HostKeyChanged: ["Orin 主机密钥变了", "Entry device's host key changed"],
   NodeCredentialRejected: [
@@ -116,7 +116,7 @@ const machineProblems: Record<string, [string, string]> = {
   JoinBlocked: ["入网停住了", "Join stopped"],
 };
 
-const machinePhases: Record<Machine["phase"], [zh: string, en: string]> = {
+const machinePhases: Record<Machine["phase"], ZhEn> = {
   Discovered: ["未加入", "Not joined"],
   Admitted: ["入网中", "Joining"],
   Joined: ["已入网", "Joined"],

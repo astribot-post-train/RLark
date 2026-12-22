@@ -1,5 +1,5 @@
 import type { CRDNode } from "../../types";
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import type { Machine } from "./machine.js";
 
 // Who holds a robot (the Node label rlark.io/robot-holder) and who is to (its Machine, which only an administrator
@@ -14,7 +14,7 @@ export interface RobotHolderState {
 }
 
 // What runs now, by the last stage station-controller completed of a takeover and of a return.
-const takeover: Record<string, [string, string]> = {
+const takeover: Record<string, ZhEn> = {
   "": ["结束遥操作", "Ending teleoperation"],
   Resume: ["等节点就绪", "Waiting for the node"],
   Idle: ["检查机器", "Checking the machine"],
@@ -28,7 +28,7 @@ const takeover: Record<string, [string, string]> = {
   Settle: ["等机器人插件就绪", "Waiting for the robot's Addon"],
   VerifyAddons: ["收尾", "Finishing"],
 };
-const giveBack: Record<string, [string, string]> = {
+const giveBack: Record<string, ZhEn> = {
   "": ["检查节点", "Checking the node"],
   Preflight: ["停节点组件", "Stopping the node"],
   Park: ["清理任务", "Draining"],
@@ -37,7 +37,7 @@ const giveBack: Record<string, [string, string]> = {
 };
 
 // What the robot is doing with its holder, by where the change stands: [zh, en] for a takeover (rlark) and a return.
-const holderTexts: Record<RobotHolderState["phase"], Record<RobotHolder, [string, string]>> = {
+const holderTexts: Record<RobotHolderState["phase"], Record<RobotHolder, ZhEn>> = {
   stopped: { rlark: ["接管停住", "Takeover stopped"], vendor: ["归还停住", "Return stopped"] },
   changing: { rlark: ["接管中", "Taking over"], vendor: ["归还中", "Returning"] },
   settled: { rlark: ["RLark 使用", "RLark"], vendor: ["已归还厂商", "Held by vendor"] },

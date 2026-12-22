@@ -1,6 +1,6 @@
 import type { CRDNode } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // What the node pages show of a node's network: its WireGuard addresses as
@@ -157,7 +157,7 @@ export function nodeNetworkSearchText(
 }
 
 // The states a list row names, worst first, with what it says of the hubs in each.
-const linkProblems: [SiteNodeLink["state"], (hubs: string) => [zh: string, en: string]][] = [
+const linkProblems: [SiteNodeLink["state"], (hubs: string) => ZhEn][] = [
   ["Silent", (hubs) => [`${hubs} 收不到它的包`, `Nothing arrives at ${hubs}`]],
   ["Unanswered", (hubs) => [`请求到了 ${hubs}，回包回不来`, `Requests reach ${hubs}, answers do not get back`]],
   ["Unknown", (hubs) => [`${hubs} 没有近况`, `No current report from ${hubs}`]],
@@ -186,7 +186,7 @@ export function nodeSelfLink(raw?: string): NodeSelfLink | undefined {
   return link && { ...link, actions: link.actions ?? [] };
 }
 
-const selfSteps: Record<string, [string, string]> = {
+const selfSteps: Record<string, ZhEn> = {
   down: ["断网", "down"],
   recovered: ["恢复", "recovered"],
   uplink: ["重新拉起网卡", "uplink taken up again"],

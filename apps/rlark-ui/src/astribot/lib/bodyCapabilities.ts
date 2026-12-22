@@ -1,4 +1,5 @@
 import { cameraViewNames } from "./cameras.js";
+import type { ZhEn } from "../i18n.js";
 
 export interface BodyCapabilities {
   version: number;
@@ -31,7 +32,7 @@ export interface StationBodyState {
   snapshot?: { joints: BodySample[]; endpoints: BodySample[] };
 }
 
-const partNames: Record<string, [string, string]> = {
+const partNames: Record<string, ZhEn> = {
   ...cameraViewNames,
   arm_left: ["左臂", "Left arm"],
   arm_right: ["右臂", "Right arm"],

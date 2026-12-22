@@ -1,4 +1,4 @@
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 
 export type ClusterAction =
   | "cordon"
@@ -10,9 +10,9 @@ export type ClusterAction =
   | "delete";
 
 type ActionSpec = {
-  label: readonly [string, string];
-  title: readonly [string, string];
-  description: readonly [string, string];
+  label: ZhEn;
+  title: ZhEn;
+  description: ZhEn;
   danger?: boolean;
 };
 

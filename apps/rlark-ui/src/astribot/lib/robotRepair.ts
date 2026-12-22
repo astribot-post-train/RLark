@@ -1,4 +1,4 @@
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // The robot's repair pipeline as its power service reports it (annotation rlark.io/repair, repair.py): the steps
@@ -36,7 +36,7 @@ export function robotRepair(annotation?: string): RobotRepair | null {
   return parseAnnotation<RobotRepair | null>(annotation, null);
 }
 
-const repairSteps: Record<string, [string, string]> = {
+const repairSteps: Record<string, ZhEn> = {
   driver: ["重启驱动", "Driver restart"],
   power: ["下电再上电", "Power cycle"],
   reboot: ["整机重启", "Machine restart"],
@@ -47,7 +47,7 @@ export function robotRepairStepLabel(step: string, zh: boolean): string {
   return repairSteps[step]?.[zh ? 0 : 1] ?? step;
 }
 
-const repairTags: Record<string, { text: [zh: string, en: string]; tone: "warning" | "alert"; showsStep?: boolean }> = {
+const repairTags: Record<string, { text: ZhEn; tone: "warning" | "alert"; showsStep?: boolean }> = {
   called: { text: ["自动修复失败，已呼叫", "Repair failed, calling"], tone: "alert" },
   acknowledged: { text: ["故障，待现场处理", "Fault, awaiting the site"], tone: "alert" },
   waiting: { text: ["待修复", "Repair waits"], tone: "warning" },

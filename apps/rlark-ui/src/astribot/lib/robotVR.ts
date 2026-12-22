@@ -1,4 +1,4 @@
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // The VR headsets on a robot's Orin, as s1u-robot's orin container publishes them (Node annotation rlark.io/vr). A state
@@ -27,7 +27,7 @@ export function parseRobotVR(raw: string | undefined): RobotVR | null {
   return vr && Array.isArray(vr.headsets) ? vr : null;
 }
 
-const unusableHeadsets: Record<string, [zh: string, en: string]> = {
+const unusableHeadsets: Record<string, ZhEn> = {
   unauthorized: ["USB 未授权", "USB not allowed"],
   device: ["没有浏览器", "No browser"],
   offline: ["USB 离线", "USB offline"],

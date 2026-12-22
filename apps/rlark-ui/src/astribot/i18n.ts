@@ -166,6 +166,9 @@ export function storageCopy(c: Copy) {
   return { ...c.storageClass, ...storageClass[c === copy.zh ? "zh" : "en"] };
 }
 
+// A text in both languages, as the tables of the pages hold it; bilingual(zh)(...pair) picks one.
+export type ZhEn = readonly [zh: string, en: string];
+
 // Our pages carry their zh/en strings inline; this picks the console language's
 // half so a status chain reads as one condition per line, not nested ternaries.
 export function bilingual(zh: boolean) {

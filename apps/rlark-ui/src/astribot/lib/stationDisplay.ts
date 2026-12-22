@@ -1,6 +1,6 @@
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 
 export function clusterForStation(
   clusters: ClusterSummary[],
@@ -82,8 +82,9 @@ export function formatDuration(seconds: number, zh: boolean, parts = 1): string 
   return shown.join(" ");
 }
 
-// "12 秒前", "3h ago": how long ago, in the largest unit.
-export const formatAgo = (seconds: number, zh: boolean) => formatDuration(seconds, zh) + (zh ? "前" : " ago");
+// "12 秒前", "3h ago": how long ago, in as many units as formatDuration is asked for.
+export const formatAgo = (seconds: number, zh: boolean, parts = 1) =>
+  formatDuration(seconds, zh, parts) + bilingual(zh)("前", " ago");
 
 // How long since the machine booted: "3 天 3 小时", "1h 30m", "45 分钟".
 export function stationUptime(bootTime: string | undefined, now: number, zh: boolean) {
@@ -102,7 +103,7 @@ export function shortUID(value: string | undefined) {
   return value.length > 13 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
 }
 
-const tunnelStates: Record<StationNetworkState, [string, string]> = {
+const tunnelStates: Record<StationNetworkState, ZhEn> = {
   verified: ["已验证", "verified"],
   failed: ["未通过", "not verified"],
   unknown: ["未验证", "unverified"],

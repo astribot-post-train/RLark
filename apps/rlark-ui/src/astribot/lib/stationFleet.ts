@@ -1,4 +1,5 @@
 import type { StationItem } from "../api";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
 import { machineModel, type SiteNode } from "./siteNodeDisplay.js";
 import {
@@ -30,8 +31,6 @@ export interface FleetFilters {
   sort?: FleetSortKey;
 }
 
-type ZhEn = readonly [zh: string, en: string];
-
 export interface StationFleetMeta {
   model: string;
   zone: string;
@@ -56,9 +55,9 @@ export interface StationFleetMeta {
 }
 
 export function fleetAlertLabel(meta: StationFleetMeta, zh: boolean) {
-  const language = zh ? 0 : 1;
-  const detail = meta.alertDetail[language];
-  return meta.alertReason[language] + (detail && `${zh ? "：" : ": "}${detail}`);
+  const t = bilingual(zh);
+  const detail = t(...meta.alertDetail);
+  return t(...meta.alertReason) + (detail && t("：", ": ") + detail);
 }
 
 export interface FleetStation extends StationItem {

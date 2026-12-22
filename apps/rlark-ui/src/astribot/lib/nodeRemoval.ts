@@ -1,4 +1,5 @@
 import type { NodeOperation, StationItem } from "../api.js";
+import type { ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
 
 // The Kubernetes Node UID RLark verified for a node: its record's, unless the
@@ -49,7 +50,7 @@ export function removalWorkloadPreview(
   return { visible: pods.slice(0, limit), hiddenCount: Math.max(0, pods.length - limit) };
 }
 
-const stageLabels: Record<string, [zh: string, en: string]> = {
+const stageLabels: Record<string, ZhEn> = {
   Preflight: ["检查", "Checking"],
   PowerOff: ["机器人下电", "Powering the robot off"],
   Drain: ["清空节点", "Draining"],

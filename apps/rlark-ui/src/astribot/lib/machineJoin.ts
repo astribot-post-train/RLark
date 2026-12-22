@@ -1,4 +1,4 @@
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import {
   machineStateLabel,
   machineUnseen,
@@ -42,12 +42,12 @@ const shownFor = 24 * 60 * 60 * 1000;
 // The problems of a machine that is not admitted yet which go away by themselves, and how often RLark tries again:
 // one the machine does not answer, every 5 minutes; a fault of the site's hub or of the login, after a wait that
 // grows to about 16 minutes (station-controller's retry).
-const retryEveryFive: [string, string] = ["RLark 每 5 分钟再试", "RLark tries again every 5 minutes"];
-const retryBackingOff: [string, string] = [
+const retryEveryFive: ZhEn = ["RLark 每 5 分钟再试", "RLark tries again every 5 minutes"];
+const retryBackingOff: ZhEn = [
   "RLark 自动再试，间隔逐渐拉长到约 16 分钟",
   "RLark tries again, waiting longer each time, up to about 16 minutes",
 ];
-const passing: Record<string, [string, string]> = {
+const passing: Record<string, ZhEn> = {
   EntryUnreachable: retryEveryFive,
   NodeUnreachable: retryEveryFive,
   HubUnreachable: retryBackingOff,
@@ -84,7 +84,7 @@ function stepsDone(machine: Machine): number {
 }
 
 // Who cannot reach a stopped machine, by its problem, with when it was last seen.
-const unreachable: Record<string, (seen: string) => [zh: string, en: string]> = {
+const unreachable: Record<string, (seen: string) => ZhEn> = {
   EntryUnreachable: (seen) => [`Hub 连不到这台机器，上次看到是 ${seen}`, `The hub cannot reach the machine, last seen ${seen}`],
   HubUnreachable: (seen) => [`场地的 Hub 不应答，上次看到这台机器是 ${seen}`, `The site's hub does not answer; the machine was last seen ${seen}`],
   NodeUnreachable: () => ["Orin 通，后面的 x86 不应答", "The entry device answers, the computer behind it does not"],

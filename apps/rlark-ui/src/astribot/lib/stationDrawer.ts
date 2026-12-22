@@ -1,11 +1,11 @@
 import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { type NodeAdmission, admissionStateLabel } from "./siteNodeDisplay.js";
 import { formatRelativeTime, stationUptime } from "./stationDisplay.js";
 import { stationDeletable, stationHasNodeUIDConflict } from "./nodeRemoval.js";
 
-const conditionNames: Record<string, [string, string]> = {
+const conditionNames: Record<string, ZhEn> = {
   Observed: ["已观测", "Observed"],
   IdentityMatched: ["身份匹配", "Identity matched"],
   NetworkVerified: ["网络已验证", "Network verified"],

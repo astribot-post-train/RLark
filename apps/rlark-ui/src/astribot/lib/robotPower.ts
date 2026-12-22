@@ -1,6 +1,6 @@
 import type { CRDNode } from "../../types.js";
 import type { RobotRollCallPhase } from "../api.js";
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // A robot's desired power is kept on its Node: the label rlark.io/robot-power (off | powered | ready, with the time it
@@ -40,7 +40,7 @@ export function isRobotNode(labels?: Record<string, string>): boolean {
   return !!labels?.["rlark.io/robot-model"] && !vendorHolds(labels);
 }
 
-const powerStates: Record<RobotPowerState, [string, string]> = {
+const powerStates: Record<RobotPowerState, ZhEn> = {
   off: ["未上电", "Off"],
   powered: ["已上电，驱动未启动", "Powered, driver stopped"],
   ready: ["已上电，驱动在跑", "Powered, driver running"],
@@ -54,7 +54,7 @@ export function robotPowerStateLabel(state: RobotPowerState, zh: boolean): strin
 }
 
 // Short 2-3 word power-state labels for dense surfaces (station cards and fleet table).
-export const robotPowerShortLabels: Record<RobotPowerState, readonly [string, string]> = {
+export const robotPowerShortLabels: Record<RobotPowerState, ZhEn> = {
   ready: ["运行中", "Running"],
   powered: ["已上电", "Powered"],
   off: ["未上电", "Off"],
@@ -110,16 +110,15 @@ export function robotPowerAfter(
   )[action];
 }
 
-type Said = [zh: string, en: string];
 // What keeps every action but power-off from acting in an alarm state, and the driver actions before power is reported.
-const powerAlerts: Record<string, Said> = {
+const powerAlerts: Record<string, ZhEn> = {
   estop: ["急停已按下，先解除急停", "The emergency stop is pressed; release it first"],
   fault: ["电源状态为硬件报错", "The power reports a hardware error"],
   unknown: ["读不到电源状态，电源服务会拒绝", "The power state is unreadable; the power service will refuse"],
   "": ["电源状态未上报", "The power state has not been reported"],
 };
 // Per action, the states with their own answer: what is in the way, or null where the action can be used.
-const powerActionBlocks: Record<RobotPowerAction, Record<string, Said | null>> = {
+const powerActionBlocks: Record<RobotPowerAction, Record<string, ZhEn | null>> = {
   power_on: { powered: ["已上电", "Already powered"], ready: ["已上电，驱动在跑", "Powered; the driver is running"], off: null, "": null },
   power_off: { off: ["已下电", "Already off"], powered: null, ready: null, estop: null, fault: null, "": null },
   driver_on: { off: ["先上电", "Power it on first"], ready: ["驱动已在跑", "The driver is already running"], powered: null },
@@ -135,7 +134,7 @@ export function robotPowerActionBlocked(action: RobotPowerAction, state: RobotPo
   return said ? said[zh ? 0 : 1] : "";
 }
 
-const powerActionTimings: Record<RobotPowerAction, Said> = {
+const powerActionTimings: Record<RobotPowerAction, ZhEn> = {
   power_on: ["上电约十几秒", "power-on takes seconds to tens of seconds"],
   power_off: ["下电约十几秒", "power-off takes seconds to tens of seconds"],
   driver_on: ["驱动启动约几秒", "the driver starts in a few seconds"],
@@ -160,7 +159,7 @@ export function robotPowerActionWait(
   );
 }
 
-const powerStateNotes: Record<string, [string, string]> = {
+const powerStateNotes: Record<string, ZhEn> = {
   off: ["未上电：启动驱动与回位需先上电", "Power is off: start the driver and home need power first"],
   estop: [
     "急停已按下：上电与启动驱动不可用，下电仍可下发",
@@ -223,7 +222,7 @@ export function robotMaintenanceState(labels?: Record<string, string>): string {
   return state === "none" ? "" : state;
 }
 
-const maintenanceStates: Record<string, [string, string]> = {
+const maintenanceStates: Record<string, ZhEn> = {
   waiting: ["要做，在等（有人在用、没轮到或急停）", "Due, waiting (in use, not its turn, or stopped)"],
   queued: ["排队中", "Queued"],
   lowering: ["正在降下来（停驱动、下电）", "Coming down (driver, motors)"],

@@ -1,7 +1,7 @@
 // A whole-machine restart is asked for with the Node label rlark.io/restart-request, valued with the request's own id;
 // the robot's node tuner runs each value once, under its own guards (node profile, emergency stop, its wave). What became
 // of it is the annotation rlark.io/restart-request-state. The console only writes that label and reads the records.
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 import { formatRelativeTime } from "./stationDisplay.js";
 
@@ -120,9 +120,7 @@ export function outstandingRestart(
   };
 }
 
-type Said = [zh: string, en: string];
-
-const restartPhases: Record<NodeRestartPhase, Said> = {
+const restartPhases: Record<NodeRestartPhase, ZhEn> = {
   submitted: ["已提交", "Submitted"],
   waiting: ["等待中", "Waiting"],
   acting: ["重启中", "Restarting"],
@@ -159,7 +157,7 @@ export function restartUIDMatches(
 
 // What the tile says of a request in each phase, and the explanation its tooltip carries. The done explanation ends
 // with when it finished.
-const requestPhases: Record<NodeRestartRequestPhase, { chip: Said; explanation: Said }> = {
+const requestPhases: Record<NodeRestartRequestPhase, { chip: ZhEn; explanation: ZhEn }> = {
   sending: {
     chip: ["请求中…", "sending…"],
     explanation: ["正在写入一次性重启请求标签", "Writing the one-shot restart request label"],

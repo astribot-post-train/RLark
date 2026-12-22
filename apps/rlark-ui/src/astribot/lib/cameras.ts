@@ -2,7 +2,7 @@
 // rlark.io/cameras (the site-node view's `cameras`), written when a camera's state changes, and the same JSON live
 // (rates and ages) from the Gateway's GET .../nodes/{name}/cameras.
 import { withQuery } from "../../api.js";
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 import { formatAgo } from "./stationDisplay.js";
 
@@ -81,7 +81,7 @@ export interface CameraCell {
   advice?: string;
 }
 
-export const cameraViewNames: Record<CameraView, [string, string]> = {
+export const cameraViewNames: Record<CameraView, ZhEn> = {
   head: ["头部", "Head"],
   torso: ["躯干", "Torso"],
   wrist_left: ["左腕", "Left wrist"],

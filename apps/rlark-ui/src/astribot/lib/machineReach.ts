@@ -1,4 +1,4 @@
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { machineStateLabel, type Machine, type MachineList } from "./machine.js";
 
 export type ReachState = "ok" | "fail" | "checking" | "unknown";
@@ -68,7 +68,7 @@ export function machineReach(
   return { orin, x86: nodeReach(machine, orin, zh) };
 }
 
-const reachLabels: Record<ReachState, [string, string]> = {
+const reachLabels: Record<ReachState, ZhEn> = {
   ok: ["通", "OK"],
   fail: ["不通", "Unreachable"],
   checking: ["检查中", "Checking"],

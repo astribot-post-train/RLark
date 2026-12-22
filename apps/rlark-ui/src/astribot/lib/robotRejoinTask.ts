@@ -1,5 +1,5 @@
 import type { NodeOperation } from "../api.js";
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { machineJoinSteps } from "./machineJoin.js";
 import type { Machine } from "./machine.js";
 
@@ -56,7 +56,7 @@ export function rejoinConditionReason(operation: NodeOperation | undefined): str
   return said(failed ?? conditions.at(-1));
 }
 
-const rejoinLabels: Record<RejoinPhase, [zh: string, en: string]> = {
+const rejoinLabels: Record<RejoinPhase, ZhEn> = {
   Succeeded: ["重接完成", "Rejoin finished"],
   Failed: ["重接失败", "Rejoin failed"],
   Blocked: ["重接被阻断", "Rejoin blocked"],

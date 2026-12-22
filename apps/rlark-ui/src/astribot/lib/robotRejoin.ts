@@ -1,4 +1,4 @@
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { joinStageLabel } from "./nodeJoin.js";
 import type { NodeAdmission } from "./siteNodeDisplay.js";
 
@@ -35,8 +35,6 @@ export interface RobotRejoinInput {
   siteDataState: "loading" | "ready" | "unavailable";
   admission?: RejoinAdmission;
 }
-
-type ZhEn = [zh: string, en: string];
 
 const siteDataTexts: Record<"loading" | "unavailable", ZhEn> = {
   // Loading is unknown too: judging it as "no admission" would be a confident wrong answer.

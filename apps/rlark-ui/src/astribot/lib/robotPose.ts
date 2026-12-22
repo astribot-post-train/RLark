@@ -1,4 +1,4 @@
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { vendorCodesLabel } from "./vendorCodes.js";
 import {
   robotPowerNote,
@@ -6,8 +6,6 @@ import {
   type ControlledRobot,
   type RobotPoseReport,
 } from "./robotPower.js";
-
-type ZhEn = [zh: string, en: string];
 
 // What this page asked of a robot last. status is the Gateway's for the robot, 0 while it has not answered; reportedAt is
 // the robot's report at the time, so that a later one is known by being another one (no clocks are compared).
