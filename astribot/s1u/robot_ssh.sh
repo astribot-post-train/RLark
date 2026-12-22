@@ -19,67 +19,93 @@ set -euo pipefail
 NAME=${1:-$(hostname)}
 RLARKCTL=${RLARKCTL:-rlarkctl}
 ACCOUNT=astribot X86=192.168.0.10 DIR=~/.ssh/rlark
-mkdir -p -m 700 "$DIR"
-# What RLark publishes, read whole before anything is written: a refresh that cannot reach RLark changes nothing.
-published=$("$RLARKCTL" robot ssh-config)
-known_hosts=$("$RLARKCTL" robot known-hosts)
-printf '%s\n' "$published" > "$DIR/published"
-printf '%s\n' "$known_hosts" > "$DIR/known_hosts"
+
+read_published() {
+  # What RLark publishes, read whole before anything is written: a refresh that cannot reach RLark changes nothing.
+  local published known_hosts
+  published=$("$RLARKCTL" robot ssh-config)
+  known_hosts=$("$RLARKCTL" robot known-hosts)
+  printf '%s\n' "$published" > "$DIR/published"
+  printf '%s\n' "$known_hosts" > "$DIR/known_hosts"
+}
+
+host_names() {  # every x86 and Orin with a Host entry
+  awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra"
+}
+
 write_config() {
   # An extra entry of a robot RLark publishes now goes: ssh merges both entries of a name, so the extra one's ProxyJump
   # through the Orin, whose published entry jumps through the x86, would loop, each hop one more ssh process.
   awk 'NR == FNR { if (/^Host /) published[$2]; next } /^Host / { keep = !($2 in published) } keep' \
     "$DIR/published" "$DIR/extra" > "$DIR/extra.new"
   mv "$DIR/extra.new" "$DIR/extra"
-  hosts=$(awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra" | xargs)
   {
-    printf 'Host %s\n  UserKnownHostsFile %s/known_hosts.local %s/known_hosts\n  StrictHostKeyChecking accept-new\n\n' "$hosts" "$DIR" "$DIR"
+    cat <<CONFIG
+Host $(host_names | xargs)
+  UserKnownHostsFile $DIR/known_hosts.local $DIR/known_hosts
+  StrictHostKeyChecking accept-new
+
+CONFIG
     cat "$DIR/published" "$DIR/extra"
   } > "$DIR/config"
 }
-if [[ $NAME == --refresh ]]; then
-  touch "$DIR/extra" "$DIR/known_hosts.local"
-  write_config
-  exit
-fi
-[[ -f ~/.ssh/id_ed25519 ]] || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
-KEY=$(cut -d' ' -f1,2 ~/.ssh/id_ed25519.pub)
-[[ $("$RLARKCTL" sshkey list -o json) == *"\"$KEY\""* ]] ||
-  "$RLARKCTL" sshkey add "$NAME" --public-key "$KEY" --notes "robot_ssh.sh on $(hostname)" > /dev/null
 
-# The robots RLark has no keys from: "node address host-key-fingerprint".
-: > "$DIR/known_hosts.local"
-"$RLARKCTL" machine list -o json | python3 -c '
+add_key_to_rlark() {
+  [[ $("$RLARKCTL" sshkey list -o json) == *"\"$KEY\""* ]] ||
+    "$RLARKCTL" sshkey add "$NAME" --public-key "$KEY" --notes "robot_ssh.sh on $(hostname)" > /dev/null
+}
+
+list_unpublished() {  # the robots RLark has no keys from: "node address host-key-fingerprint"
+  "$RLARKCTL" machine list -o json | python3 -c '
 import json, sys
 published = {line.split()[1] for line in open(sys.argv[1]) if line.startswith("Host ")}
 for m in json.load(sys.stdin):
     if m.get("machine_type") == "Robot" and m.get("phase") == "Joined" and m.get("node_name") not in published:
         print(m["node_name"], m["address"], m["host_key"])
-' "$DIR/published" > "$DIR/unpublished"
+' "$DIR/published"
+}
 
-# Their Orins' host keys, kept where they match what RLark saw, and their Host entries.
-: > "$DIR/extra"
-while read -r node address fingerprint; do
-  scanned=$(timeout 6 ssh-keyscan -T 5 -t ed25519 "$address" 2> /dev/null | grep -v '^#' || true)
-  if ! ssh-keygen -lf - <<< "$scanned" 2> /dev/null | awk '{print $2}' | grep -qxF "$fingerprint"; then
-    echo "$node ($address): skipped, it does not answer or its host key is not the one RLark saw"
-    continue
+write_extra() {
+  # The unpublished robots' Host entries, and their Orins' host keys, kept where they match what RLark saw.
+  local node address fingerprint scanned
+  : > "$DIR/known_hosts.local"
+  : > "$DIR/extra"
+  while read -r node address fingerprint; do
+    scanned=$(timeout 6 ssh-keyscan -T 5 -t ed25519 "$address" 2> /dev/null | grep -v '^#' || true)
+    if ! ssh-keygen -lf - <<< "$scanned" 2> /dev/null | awk '{print $2}' | grep -qxF "$fingerprint"; then
+      echo "$node ($address): skipped, it does not answer or its host key is not the one RLark saw"
+      continue
+    fi
+    cut -d' ' -f2,3 <<< "$scanned" | sed "s/^/$node-orin /" >> "$DIR/known_hosts.local"
+    cat >> "$DIR/extra" <<ENTRIES
+Host $node-orin
+  HostName $address
+  User $ACCOUNT
+  HostKeyAlias $node-orin
+
+Host $node
+  HostName $X86
+  User $ACCOUNT
+  ProxyJump $node-orin
+  HostKeyAlias $node
+
+ENTRIES
+  done < "$DIR/unpublished"
+}
+
+include_config() {
+  touch ~/.ssh/config
+  if ! grep -qxF "Include $DIR/config" ~/.ssh/config; then
+    { echo "Include $DIR/config"; cat ~/.ssh/config; } > "$DIR/user-config"
+    mv "$DIR/user-config" ~/.ssh/config
   fi
-  cut -d' ' -f2,3 <<< "$scanned" | sed "s/^/$node-orin /" >> "$DIR/known_hosts.local"
-  printf 'Host %s-orin\n  HostName %s\n  User %s\n  HostKeyAlias %s-orin\n\nHost %s\n  HostName %s\n  User %s\n  ProxyJump %s-orin\n  HostKeyAlias %s\n\n' \
-    "$node" "$address" "$ACCOUNT" "$node" "$node" "$X86" "$ACCOUNT" "$node" "$node" >> "$DIR/extra"
-done < "$DIR/unpublished"
+}
 
-write_config
-touch ~/.ssh/config
-if ! grep -qxF "Include $DIR/config" ~/.ssh/config; then
-  { echo "Include $DIR/config"; cat ~/.ssh/config; } > "$DIR/user-config"
-  mv "$DIR/user-config" ~/.ssh/config
-fi
-
-# The key on every robot's x86 and Orin: their passwords asked for once.
-robots=$(awk '/^Host /{print $2}' "$DIR/published" "$DIR/extra" | grep -v -- '-orin$')
-if [[ -n $robots ]]; then
+place_key() {
+  # The key on every robot's x86 and Orin: their passwords asked for once.
+  local robots line place suffix password node
+  robots=$(host_names | grep -v -- '-orin$')
+  [[ -n $robots ]] || return 0
   echo "The key goes on the x86 and Orin of $(wc -w <<< "$robots") robots."
   read -rsp "The x86 password: " X86_PASSWORD && echo
   read -rsp "The Orin password: " ORIN_PASSWORD && echo
@@ -100,10 +126,29 @@ if [[ -n $robots ]]; then
   done
   rm "$SSH_ASKPASS"
   unset X86_PASSWORD ORIN_PASSWORD SSH_ASKPASS SSH_ASKPASS_REQUIRE
-fi
+}
 
-# Every x86 and Orin, with the key alone.
-for host in $hosts; do
-  (ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" true < /dev/null > /dev/null 2>&1 && echo "ok   $host" || echo "FAIL $host") &
-done | sort -k2
-wait
+check_logins() {  # every x86 and Orin, with the key alone
+  local host
+  for host in $(host_names); do
+    (ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" true < /dev/null > /dev/null 2>&1 && echo "ok   $host" || echo "FAIL $host") &
+  done | sort -k2
+  wait
+}
+
+mkdir -p -m 700 "$DIR"
+read_published
+if [[ $NAME == --refresh ]]; then
+  touch "$DIR/extra" "$DIR/known_hosts.local"
+  write_config
+  exit
+fi
+[[ -f ~/.ssh/id_ed25519 ]] || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+KEY=$(cut -d' ' -f1,2 ~/.ssh/id_ed25519.pub)
+add_key_to_rlark
+list_unpublished > "$DIR/unpublished"
+write_extra
+write_config
+include_config
+place_key
+check_logins

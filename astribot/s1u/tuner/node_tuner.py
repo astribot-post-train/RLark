@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
+from typing import NamedTuple, Optional
 
 import node_spec
 
@@ -39,6 +39,9 @@ HOST = "/host"  # the host's /run/rlark/s1u
 INSTALL_SPEC, INSTALL_STATE = "rlark.io/node-install-spec", "rlark.io/node-install-state"
 READER = ThreadPoolExecutor(1)
 ON_HOST = "/run/rlark/s1u"
+# What node_profile.sh install takes from beside itself, itself included.
+HOST_FILES = ("node_profile.sh", "node_profile.env", "bodies.json", "host_cpus.py", "boot_report.py",
+              "rlark-s1u-profile.service", "rlark-s1u-boot-report.service")
 STATE, REPORT = "rlark.io/node-profile-state", "rlark.io/node-profile-report"
 BOOT = "rlark.io/boot-report"
 CATEGORY = "rlark.io/node-category"
@@ -56,12 +59,14 @@ OPERATOR_RESTART_STATE = "station.rlark.io/operator-restart-state"
 # "why"}; the label repeats the state.
 ROLLOUT, ROLLOUT_STATE = "rlark.io/rollout", "rlark.io/rollout-state"
 ATTEMPTS, RESTART_SECONDS = 3, 300  # tries of a restart that does not happen, and how long one may take
+UNDER_WAY = "its restart was asked for"  # restart's word for an attempt that may still happen
 # A maintenance (the module's words): where the robot is with it on its Node, and what each kind lowers the robot to
 # while its lease is held (the power service's desired states).
 MAINTENANCE, MAINTENANCE_STATE = "rlark.io/maintenance", "rlark.io/maintenance-state"
 CEILING = {"host": "off", "kubelet": "powered", "payload": "ready", "clock": "powered"}
 STEP_SECONDS = 0.1  # clock/clock.py's: a clock this far off the site's is jumped, its driver stopped
 CLOCK_SECONDS = 120  # the clock is jumped within this long of the driver's stop (it measures every 16 s)
+OPERATOR_SECONDS = 125  # an operator's request expires no later than this after it is looked at
 LEASE_SECONDS = 600  # a lease this container has not renewed for this long is over: the tuner is gone
 LOWER_SECONDS, LOWER_PASS_SECONDS = 300, 90  # the robot comes down within this long; waited for in one pass
 PAYLOAD_SECONDS = 600  # the Orin container switches its payloads within this long
@@ -80,17 +85,52 @@ LINK_FILE = "/proc/1/root/var/lib/station/wg/link.json"  # the host's station-ga
 RESTART_OWNER = os.path.join(os.path.dirname(LINK_FILE), "restart-owner")  # read by the gateway: who carries out its restart
 
 
-def replace(path, text):
-    """``path`` holds ``text`` from now on, written whole (readers never see half of it) and only when it differs."""
-    if not os.path.exists(path) or open(path).read() != text:
-        with open(path + ".new", "w") as told:
-            told.write(text)
-        os.replace(path + ".new", path)
+class Work(NamedTuple):
+    """A maintenance the robot needs."""
+    kind: str  # of CEILING
+    of: str  # what tells this maintenance from another
+    why: str
+    record: str = ""  # a restart's: the annotation of its attempts, and
+    key: str = ""  # what it is for (the profile, the request)
+
+
+class Step(NamedTuple):
+    """Where the robot is with its work."""
+    where: str = "none"  # none | waiting | lowering | acting | failed
+    why: str = ""
+    attempt: Optional[dict] = None  # the record of the restart to make now
+    retry: Optional[float] = None  # when what failed is begun again
+
+
+class Seen(NamedTuple):
+    """What a pass found of the robot."""
+    value: str  # the node profile's state and report
+    report: str
+    metadata: dict  # the Node's
+    records: dict  # each restart's record by its annotation; what this pass finds of one is set here and published
+    request: Optional[str]  # the restart a person asks for, and the annotation of its record
+    request_record: str
+    profile: str  # the digest of the node profile and its specification
+    source: str  # the site's time source
+    now: float
+
+    @property
+    def labels(self):
+        return self.metadata.get("labels", {})
+
+    @property
+    def annotations(self):
+        return self.metadata.get("annotations", {})
+
+
+def read_json(path):
+    """What the JSON file ``path`` holds, {} where there is none."""
+    return json.load(open(path)) if os.path.exists(path) else {}
 
 
 def keep_api_server():
     """The API server of this robot's kubelet, for every container of the robot that mounts /host (kube.api_server)."""
-    replace(f"{HOST}/api-server", re.search(r"server:\s*https://(\S+)", open(KUBELET_CONFIG).read())[1] + "\n")
+    kube.replace(f"{HOST}/api-server", re.search(r"server:\s*https://(\S+)", open(KUBELET_CONFIG).read())[1] + "\n")
 
 
 def host(*arguments, quiet=False):
@@ -118,7 +158,7 @@ def state(status):
 def publish(value, report, labels={}, *, expected_node=None, **annotations):
     """The state on this Pod's Node, through the API server with the Pod's service account, with how long the
     host's last boot took (boot_report.py: seconds from the power button to each milestone)."""
-    boot = json.load(open(f"{HOST}/boot_report.json")) if os.path.exists(f"{HOST}/boot_report.json") else {}
+    boot = read_json(f"{HOST}/boot_report.json")
     metadata = {"labels": dict(labels, **{STATE: value}), "annotations": {
         REPORT: report[:1000], BOOT: json.dumps(boot.get("seconds_from_power_button", {})), **annotations}}
     if expected_node is not None:  # the precondition of an operator's one-shot restart
@@ -128,19 +168,17 @@ def publish(value, report, labels={}, *, expected_node=None, **annotations):
 
 def operator_restart(metadata, live_at=None):
     """The operator's restart request issued for this Node instance (and unexpired at ``live_at`` if given), or ''."""
-    if not metadata.get("uid") or metadata.get("deletionTimestamp"):
+    if not metadata.get("uid") or metadata.get("deletionTimestamp"):  # a watch's ERROR event is of no Node
         return ""
     labels = metadata.get("labels", {})
     request = labels.get(OPERATOR_REQUEST, "")
-    if (labels.get(OPERATOR_REQUEST + "-uid") != metadata["uid"] or labels.get("rlark.io/robot-model") != "s1u"
-            or labels.get("rlark.io/robot-holder") == "vendor"):
-        return ""
-    prefix, _, suffix = request.partition("-")
-    if prefix != "operator" or len(suffix) != 20 or any(digit not in "0123456789abcdef" for digit in suffix):
+    for_this_node = labels.get(OPERATOR_REQUEST + "-uid") == metadata["uid"]
+    ours = labels.get("rlark.io/robot-model") == "s1u" and labels.get("rlark.io/robot-holder") != "vendor"
+    if not for_this_node or not ours or not re.fullmatch("operator-[0-9a-f]{20}", request):
         return ""
     if live_at is not None:
-        deadline = labels.get(OPERATOR_REQUEST + "-expires", "")
-        if not (deadline.isdecimal() and len(deadline) <= 11 and live_at < int(deadline) <= live_at + 125):
+        expires = labels.get(OPERATOR_REQUEST + "-expires", "")
+        if not re.fullmatch("[0-9]{1,11}", expires) or not live_at < int(expires) <= live_at + OPERATOR_SECONDS:
             return ""
     return request
 
@@ -163,10 +201,10 @@ def identify(labels, value):
     # reads them at its start; without them the robot has no roll call.
     roll_call = os.environ["S1U_ROLL_CALL"]
     if roll_call:
-        replace(f"{HOST}/roll-call.json", roll_call + "\n")
+        kube.replace(f"{HOST}/roll-call.json", roll_call + "\n")
     elif os.path.exists(f"{HOST}/roll-call.json"):
         os.remove(f"{HOST}/roll-call.json")
-    replace(f"{HOST}/robot.json", json.dumps(dict(robot_identifier=labels[ROBOT], body=labels[BODY])) + "\n")
+    kube.replace(f"{HOST}/robot.json", json.dumps(dict(robot_identifier=labels[ROBOT], body=labels[BODY])) + "\n")
 
 
 def self_check():
@@ -187,9 +225,7 @@ def self_check():
 def lease(**held):
     """The tuner's word to the robot's power service, on the host: the lease of a maintenance (kind, of, power: what
     the robot is lowered to, why, held: whether it has been taken, since), or that there is none."""
-    with open(f"{HOST}/maintenance.new", "w") as told:
-        told.write(json.dumps(dict(dict(kind=""), **held, until=time.time() + LEASE_SECONDS)) + "\n")
-    os.replace(f"{HOST}/maintenance.new", f"{HOST}/maintenance")
+    kube.replace(f"{HOST}/maintenance", json.dumps(dict(dict(kind=""), **held, until=time.time() + LEASE_SECONDS)) + "\n")
 
 
 def lowered(kind, sleep=time.sleep):
@@ -225,35 +261,36 @@ def restart(kind, record, profile, current, now):
     elif record["was"] != current:
         return None, "it was restarted for this profile and the rules still do not hold"
     elif now - record["at"] < RESTART_SECONDS:
-        return None, "its restart was asked for %d s ago" % (now - record["at"])
+        return None, "%s %d s ago" % (UNDER_WAY, now - record["at"])
     elif record["attempts"] >= ATTEMPTS:
         return None, "%d attempts did not restart it; the last said: %s" % (record["attempts"], record.get("said"))
     return dict(record, was=current, at=now, attempts=record["attempts"] + 1), None
 
 
 def relink():
-    """Whether a restart the host's station-gateway asks for holds the robot (relink above): lowers it, restarts it once
-    it is down. Each request is tried once; one older than the host's boot was done."""
-    link = json.load(open(LINK_FILE)) if os.path.exists(LINK_FILE) else {}
+    """Whether a restart the host's station-gateway asks for holds the robot (the site is gone for minutes): lowers it,
+    restarts it once it is down. Each request is tried once; one older than the host's boot was done."""
+    link = read_json(LINK_FILE)
     asked = link.get("restart")
     booted = next(int(line.split()[1]) for line in open("/proc/stat") if line.startswith("btime"))
     if link.get("state") != "down" or not asked or asked["at"] < booted:
         return False
-    held = json.load(open(f"{HOST}/maintenance")) if os.path.exists(f"{HOST}/maintenance") else {}
-    of, now = "link restart %d" % asked["id"], time.time()
     record = f"{HOST}/link-restart.json"  # what became of the last request this boot
-    tried = json.load(open(record)) if os.path.exists(record) else {}
-    tried = tried if tried.get("id") == asked["id"] else {}
-    if tried.get("given_up") or held.get("held") and held["of"] != of:
+    tried = read_json(record)
+    if tried.get("id") != asked["id"]:
+        tried = {}
+    of, now, held = "link restart %d" % asked["id"], time.time(), read_json(f"{HOST}/maintenance")
+    mine = held.get("of") == of
+    if tried.get("given_up") or held.get("held") and not mine:
         return False  # the gateway asks again later; or another maintenance holds the robot: its restart is the one
     power = open(f"{HOST}/power-state").read() if os.path.exists(f"{HOST}/power-state") else ""
-    if held.get("of") != of and power in ("estop", "fault"):
+    if not mine and power in ("estop", "fault"):
         print("%s waits: the robot is in %s" % (of, power), flush=True)
         return False
-    since = held["since"] if held.get("of") == of else now
+    since = held["since"] if mine else now
     if now - tried.get("restarted_at", since) > LOWER_SECONDS:
         print("%s: not restarted within %d s; the lease is given up" % (of, LOWER_SECONDS), flush=True)
-        replace(record, json.dumps(dict(id=asked["id"], given_up=True)))
+        kube.replace(record, json.dumps(dict(id=asked["id"], given_up=True)))
         lease()
         return False
     lease(kind="host", of=of, power=CEILING["host"], why="restarting the robot: %s" % asked["why"], since=since, held=True)
@@ -264,7 +301,7 @@ def relink():
         print("%s: lowering the robot: %s" % (of, up), flush=True)
         return True
     if host("reboot")[0] == 0:
-        replace(record, json.dumps(dict(id=asked["id"], restarted_at=now)))
+        kube.replace(record, json.dumps(dict(id=asked["id"], restarted_at=now)))
     return True
 
 
@@ -276,197 +313,237 @@ def follow(profile, source):
     labels, annotations = metadata.get("labels", {}), metadata.get("annotations", {})
     identify(labels, value)
     records = {key: json.loads(annotations.get(key, "{}")) for key in (RESTART, REQUESTED, OPERATOR_RESTART_STATE)}
-    request, request_record = restart_request(labels, metadata, records)
-    ctx = SimpleNamespace(
-        value=value, report=report, labels=labels, annotations=annotations, metadata=metadata, records=records,
-        request=request, request_record=request_record, profile=profile, source=source, now=time.time(),
-        change=os.environ["S1U_IMAGE"], before=json.loads(annotations.get(MAINTENANCE, "{}")),
-        paused="the Addon's parameter rollout is paused" if os.environ["S1U_NODE_ROLLOUT"] == "paused" else "",
-    )
-    choice = choose_work(ctx)
-    work = choice["work"]
-    step = advance(work, ctx)
-    report = choice["notes"] + report
+    seen = Seen(value, report, metadata, records, *restart_request(labels, metadata, records), profile, source, time.time())
+    work, notes, expired = needed_restart(seen)
+    work = work or own_maintenance(seen)
+    step = advance(work, seen)
+    report = notes + report
     if work:
-        report = "%s: %s%s; %s" % (work["why"], step["where"], " (%s)" % step["why"] if step["why"] and step["why"] != work["why"] else "", report)
-    conforms, identity = node_report(ctx, work, step, choice["expired"], node_spec.parse(reading.result()[1]))
-    attempt = step["attempt"]
-    operator_attempt = bool(attempt and work.get("record") == OPERATOR_RESTART_STATE)
-    expected = None
-    if operator_attempt:
-        expected = kube.node_metadata()
-        if (expected.get("uid") != metadata["uid"] or operator_restart(expected, time.time()) != work["key"]
-                or expected.get("labels", {}).get(POWER_STATE) in ("estop", "fault")):
-            attempt, expected = None, None
+        detail = " (%s)" % step.why if step.why and step.why != work.why else ""
+        report = "%s: %s%s; %s" % (work.why, step.where, detail, report)
+    conforms, told = node_report(seen, work, step, expired, node_spec.parse(reading.result()[1]))
+    attempt, expected = step.attempt, None
+    if attempt and work.record == OPERATOR_RESTART_STATE:
+        expected = operator_claim(work, metadata["uid"])
+        attempt = attempt if expected else None
+    if not attempt:
+        publish(value, report, conforms, **told)
+        return
     # The attempt is on the Node before it is made: a restart of the host ends this Pod.
-    # An operator's restart is one-shot: its precondition is the re-read Node's uid and resourceVersion.
-    precondition = {"expected_node": expected} if expected is not None else {}
-    publish(value, report, conforms, **dict(identity, **({work["record"]: json.dumps(attempt)} if attempt else {})), **precondition)
-    if attempt:
-        said = host("reboot" if work["kind"] == "host" else "restart-kubelet")[1]
-        if not operator_attempt:
-            publish(value, report, conforms, **dict(identity, **{work["record"]: json.dumps(dict(attempt, said=said[-300:]))}))
+    publish(value, report, conforms, expected_node=expected, **dict(told, **{work.record: json.dumps(attempt)}))
+    said = host("reboot" if work.kind == "host" else "restart-kubelet")[1]
+    if work.record != OPERATOR_RESTART_STATE:
+        publish(value, report, conforms, **dict(told, **{work.record: json.dumps(dict(attempt, said=said[-300:]))}))
 
 
-def node_report(ctx, work, step, expired_operator, facts):
+def operator_claim(work, uid):
+    """The Node read anew where the operator's request still stands on it, whose resourceVersion the attempt's record is
+    then written against, or None: an operator's restart is one-shot."""
+    live = kube.node_metadata()
+    if (live.get("uid") != uid or operator_restart(live, time.time()) != work.key
+            or live.get("labels", {}).get(POWER_STATE) in ("estop", "fault")):
+        return None
+    return live
+
+
+def maintenance_report(seen, work, step):
+    if not work:
+        return {}
+    before = json.loads(seen.annotations.get(MAINTENANCE, "{}"))
+    same = (before.get("of"), before.get("state")) == (work.of, step.where)
+    report = dict(kind=work.kind, of=work.of, state=step.where, why=step.why, change=os.environ["S1U_IMAGE"],
+                  since=before["since"] if same else seen.now)
+    return dict(report, retry=step.retry) if step.retry else report
+
+
+def rollout_report(seen, step):
+    """Where the robot is with the image it runs."""
+    change, before = os.environ["S1U_IMAGE"], json.loads(seen.annotations.get(ROLLOUT, "{}"))
+    if seen.value == "ok" and seen.labels.get(node_spec.ORIN) in ("ok", "time_chain_down") and step.where == "none":
+        stage, why = "done", ""
+    elif step.where == "failed":
+        stage, why = "failed", step.why
+    else:
+        stage, why = "paused" if paused() else "acting", paused()
+    same = (before.get("change"), before.get("state")) == (change, stage)
+    return dict(change=change, state=stage, why=why, since=before["since"] if same else seen.now)
+
+
+def node_report(seen, work, step, expired_operator, facts):
     """(labels, annotations) to publish on this Node for conformance, rollout, maintenance, self-check and operator state."""
-    where, why, retry = step["where"], step["why"], step["retry"]
-    maintenance = dict(kind=work["kind"], of=work["of"], state=where, why=why, change=ctx.change, since=(
-        ctx.before["since"] if (ctx.before.get("of"), ctx.before.get("state")) == (work["of"], where) else ctx.now),
-        **(dict(retry=retry) if retry else {})) if work else {}
-    rolled = json.loads(ctx.annotations.get(ROLLOUT, "{}"))
-    stage = ("done" if ctx.value == "ok" and ctx.labels.get(node_spec.ORIN) in ("ok", "time_chain_down") and where == "none" else
-             "failed" if where == "failed" else "paused" if ctx.paused else "acting")
-    rollout = dict(change=ctx.change, state=stage, why="" if stage == "done" else why if stage == "failed" else ctx.paused, since=(
-        rolled["since"] if (rolled.get("change"), rolled.get("state")) == (ctx.change, stage) else ctx.now))
-    failing, marks = node_spec.conformance(facts, ctx.labels, ctx.annotations, ctx.value, ctx.source)
-    identity = dict(marks, **{
-        SERIAL: facts["record"]["body serial"], PARAMETERS: facts["record"]["body parameters"],
-        # The installer's declaration, from its own record on the host, where the Node lacks it.
-        **({INSTALL_SPEC: facts["record"]["installed from"], INSTALL_STATE: "ok"}
-           if INSTALL_SPEC not in ctx.annotations and not facts["record"]["installed from"].startswith(".")
-           and not facts["record"]["installed from"].endswith(".") else {}),
-        node_spec.SPEC: ctx.profile, node_spec.FACTS: json.dumps(facts, sort_keys=True),
+    rollout = rollout_report(seen, step)
+    failing, marks = node_spec.conformance(facts, seen.labels, seen.annotations, seen.value, seen.source)
+    checked, self_checked = self_check()
+    record = facts["record"]
+    annotations = dict(marks, **{
+        SERIAL: record["body serial"], PARAMETERS: record["body parameters"],
+        node_spec.SPEC: seen.profile, node_spec.FACTS: json.dumps(facts, sort_keys=True),
         node_spec.REPORT: "; ".join(failing)[:2000], SSH_KEYS_ANNOTATION: host("ssh-keys", quiet=True)[1].strip(),
-        ROLLOUT: json.dumps(rollout), MAINTENANCE: json.dumps(maintenance),
-        IMAGES: json.dumps(dict(robot=ctx.change, device=os.environ["S1U_DEVICE_IMAGE"]))})
-    checked, identity[SELF_CHECK] = self_check()
-    conforms = {node_spec.CONFORMANCE: "not-ok" if failing else "ok", ROLLOUT_STATE: stage, SELF_CHECK_STATE: checked,
-                MAINTENANCE_STATE: where}
-    operator = operator_restart(ctx.metadata)
-    if ctx.metadata.get("uid") and not ctx.metadata.get("deletionTimestamp"):
-        conforms[OPERATOR_RESTART] = ctx.metadata["uid"]
-        if operator and ctx.records[OPERATOR_RESTART_STATE].get("profile") == operator and "done" in ctx.records[OPERATOR_RESTART_STATE]:
-            conforms[OPERATOR_COMPLETED] = operator
-        if expired_operator:
-            conforms[OPERATOR_EXPIRED] = expired_operator
-    if ctx.records[ctx.request_record]:
-        identity[ctx.request_record] = json.dumps(ctx.records[ctx.request_record])
-    return conforms, identity
+        ROLLOUT: json.dumps(rollout), MAINTENANCE: json.dumps(maintenance_report(seen, work, step)),
+        IMAGES: json.dumps(dict(robot=os.environ["S1U_IMAGE"], device=os.environ["S1U_DEVICE_IMAGE"])),
+        SELF_CHECK: self_checked})
+    # The installer's declaration, from its own record on the host ("<package>.<digest>"), where the Node lacks it.
+    installed = record["installed from"]
+    if INSTALL_SPEC not in seen.annotations and not installed.startswith(".") and not installed.endswith("."):
+        annotations.update({INSTALL_SPEC: installed, INSTALL_STATE: "ok"})
+    if seen.records[seen.request_record]:
+        annotations[seen.request_record] = json.dumps(seen.records[seen.request_record])
+    labels = {node_spec.CONFORMANCE: "not-ok" if failing else "ok", ROLLOUT_STATE: rollout["state"],
+              SELF_CHECK_STATE: checked, MAINTENANCE_STATE: step.where}
+    if not seen.metadata.get("deletionTimestamp"):
+        labels.update(operator_labels(seen, expired_operator))
+    return labels, annotations
 
 
-def choose_work(ctx):
-    """The one maintenance the robot needs now (dict of work, notes, expired): the kubelet restart its profile needs,
-    the restart a person asks for (only of a node whose profile holds), the Orin's payload switch, the clock's jump.
-    A request seen done, or refused, is recorded so in ``ctx.records``."""
-    asked, is_operator = ctx.records[ctx.request_record], ctx.request_record == OPERATOR_RESTART_STATE
-    needed = ctx.value == "kubelet-restart-required"
-    work, notes, expired = None, "", ""
-    if needed and os.environ["S1U_NODE_REBOOT"] == "idle":
-        work = dict(kind="kubelet", of="kubelet %s" % ctx.profile, why="restarting kubelet for its node profile",
-                    record=RESTART, key=ctx.profile)
-    elif ctx.request and asked.get("profile") == ctx.request and "was" in asked and asked["was"] != running(asked["kind"]):
+def operator_labels(seen, expired):
+    """What the station operator reads: the Node instance it may ask of, its request that is done, one that expired."""
+    labels = {OPERATOR_RESTART: seen.metadata["uid"]}
+    request, record = operator_restart(seen.metadata), seen.records[OPERATOR_RESTART_STATE]
+    if request and record.get("profile") == request and "done" in record:
+        labels[OPERATOR_COMPLETED] = request
+    if expired:
+        labels[OPERATOR_EXPIRED] = expired
+    return labels
+
+
+def paused():
+    return "the Addon's parameter rollout is paused" if os.environ["S1U_NODE_ROLLOUT"] == "paused" else ""
+
+
+def needed_restart(seen):
+    """(work, notes, expired) of the restart the robot needs now: kubelet's for its profile, else the one a person asks
+    for, only of a node whose profile holds. ``notes`` says what became of a request that gives no work, ``expired`` is
+    an operator's that ran out. A request seen done, or refused, is recorded so in ``seen.records``."""
+    kubelet_only = seen.value == "kubelet-restart-required"
+    if kubelet_only and os.environ["S1U_NODE_REBOOT"] == "idle":
+        return Work("kubelet", "kubelet %s" % seen.profile, "restarting kubelet for its node profile", RESTART, seen.profile), "", ""
+    request, asked = seen.request, seen.records[seen.request_record]
+    if not request:
+        return None, "", ""
+    tried = asked.get("profile") == request
+    if tried and "was" in asked and asked["was"] != running(asked["kind"]):
         if "done" not in asked:
-            ctx.records[ctx.request_record] = dict(asked, done=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ctx.now)))
-    elif ctx.request and asked.get("profile") == ctx.request and "failed" in asked:
-        pass  # over: people were told so, and a restart later on would surprise them
-    elif is_operator and not operator_restart(ctx.metadata, ctx.now):
-        expired = ctx.request if asked.get("profile") != ctx.request else ""
-        notes = f"operator restart {ctx.request} expired; "
-    elif is_operator and asked.get("profile") == ctx.request:
-        notes = f"operator restart {ctx.request} is awaiting a boot observation; "
-    elif ctx.request and ctx.value not in ("ok", "kubelet-restart-required"):
-        notes = f"restart request {ctx.request} refused, the node profile does not hold; "
-        if not is_operator and asked.get("profile") != ctx.request:
-            ctx.records[REQUESTED] = dict(profile=ctx.request, failed="refused, the node profile does not hold: " + ctx.report[:300])
-    elif ctx.request:
-        # A profile that wants only kubelet restarted gets only that: a whole restart would lower the robot for nothing.
-        work = dict(kind="kubelet" if needed else "host", of="request %s" % ctx.request, why="restarting %s on request %s" % (
-            "kubelet" if needed else "the robot", ctx.request), record=ctx.request_record, key=ctx.request)
-    if work:
-        return dict(work=work, notes=notes, expired=expired)
-    # A request that is done, waits or is refused holds nothing back: the Orin's switch and the clock's jump go on.
-    orin = json.loads(ctx.annotations.get(ORIN_ALL, "{}"))
+            done = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seen.now))
+            seen.records[seen.request_record] = dict(asked, done=done)
+        return None, "", ""
+    if tried and "failed" in asked:
+        return None, "", ""  # over: people were told so, and a restart later on would surprise them
+    by_operator = seen.request_record == OPERATOR_RESTART_STATE
+    if by_operator and not operator_restart(seen.metadata, seen.now):
+        return None, f"operator restart {request} expired; ", "" if tried else request
+    if by_operator and tried:
+        return None, f"operator restart {request} is awaiting a boot observation; ", ""
+    if seen.value != "ok" and not kubelet_only:
+        if not by_operator and not tried:
+            seen.records[REQUESTED] = dict(
+                profile=request, failed="refused, the node profile does not hold: " + seen.report[:300])
+        return None, f"restart request {request} refused, the node profile does not hold; ", ""
+    # A profile that wants only kubelet restarted gets only that: a whole restart would lower the robot for nothing.
+    kind, what = ("kubelet", "kubelet") if kubelet_only else ("host", "the robot")
+    return Work(kind, "request %s" % request, "restarting %s on request %s" % (what, request), seen.request_record, request), "", ""
+
+
+def own_maintenance(seen):
+    """The Orin's switch or the clock's jump, where one is due, or None. A request that is done, waits or is refused
+    holds neither back."""
+    orin = json.loads(seen.annotations.get(ORIN_ALL, "{}"))
     switching = sorted("%s %s" % (payload, versions["wanted"]) for payload, versions in orin.get("payloads", {}).items()
                        if versions.get("running") not in (None, versions["wanted"]))
-    switching += ["the MAXN power mode"] if orin.get("power_mode", "0000") != "0000" else []
-    switching += ["the camera timestamps"] if orin.get("camera_timestamps") == "vendor" else []
-    clocked = json.load(open(f"{HOST}/clock.json")) if ctx.source and os.path.exists(f"{HOST}/clock.json") else {}
-    fresh = clocked and ctx.now - clocked["at"] < 60
+    if orin.get("power_mode", "0000") != "0000":
+        switching.append("the MAXN power mode")
+    if orin.get("camera_timestamps") == "vendor":
+        switching.append("the camera timestamps")
     if switching:
-        work = dict(kind="payload", of="Orin %s" % ", ".join(switching), why="switching the Orin to %s" % ", ".join(switching))
-    elif fresh and clocked.get("surplus"):
-        # Whatever S1U_NODE_REBOOT says: the jump only stops the driver for seconds, while a robot kept ready would
-        # slew a large offset at 500 ppm for days.
-        work = dict(kind="clock", of="clock", why="ending %d surplus copies of the vendor's time chain" % clocked["surplus"])
+        return Work("payload", "Orin %s" % ", ".join(switching), "switching the Orin to %s" % ", ".join(switching))
+    clocked = read_json(f"{HOST}/clock.json") if seen.source else {}
+    if not clocked or seen.now - clocked["at"] >= 60:
+        return None
+    # Whatever S1U_NODE_REBOOT says: the jump only stops the driver for seconds, while a robot kept ready would
+    # slew a large offset at 500 ppm for days.
+    if clocked.get("surplus"):
+        return Work("clock", "clock", "ending %d surplus copies of the vendor's time chain" % clocked["surplus"])
     # Past half the round trip: an exchange queued on a busy link proves no offset (contested has none).
-    elif fresh and abs(clocked.get("offset_ms", 0.0)) - clocked.get("round_trip_ms", 0.0) / 2 > STEP_SECONDS * 1e3:
-        work = dict(kind="clock", of="clock", why="jumping the clock %+.0f ms to the site's time" % -clocked["offset_ms"])
-    return dict(work=work, notes=notes, expired=expired)
+    if abs(clocked.get("offset_ms", 0.0)) - clocked.get("round_trip_ms", 0.0) / 2 > STEP_SECONDS * 1e3:
+        return Work("clock", "clock", "jumping the clock %+.0f ms to the site's time" % -clocked["offset_ms"])
+    return None
 
 
-def waiting_reason(work, ctx):
+def waiting_reason(work, seen):
     """Why ``work`` may not begin yet, or '': paused (a person's request and the clock are not), estop/fault, or
     motors on under attended powerOff. A Run using the robot is no reason: the power service takes it under the lease."""
-    if not work["of"].startswith("request") and work["kind"] != "clock" and ctx.paused:
-        return ctx.paused
-    if ctx.labels.get(POWER_STATE) in ("estop", "fault"):
-        return "the robot is in %s" % ctx.labels[POWER_STATE]
-    if (work.get("record") == OPERATOR_RESTART_STATE and ctx.labels.get(POWER_STATE) in ("powered", "ready")
-            and os.environ["S1U_NODE_POWER_OFF"] == "attended"):
+    power = seen.labels.get(POWER_STATE)
+    if not work.of.startswith("request") and work.kind != "clock" and paused():
+        return paused()
+    if power in ("estop", "fault"):
+        return "the robot is in %s" % power
+    attended = os.environ["S1U_NODE_POWER_OFF"] == "attended"
+    if work.record == OPERATOR_RESTART_STATE and power in ("powered", "ready") and attended:
         return ("its motors are on and powering them off is a person's (the Addon's parameter powerOff): power the "
                 "robot off on its node page")
     return ""
 
 
-def active_lease(work, held, now):
-    """Renew an active maintenance lease and return (where, why, retry) for its current progress or timeout."""
-    lease(**{key: held[key] for key in ("kind", "of", "power", "why", "since")}, held=True)
-    elapsed = now - held["since"]
-    if work["kind"] == "payload":
-        if elapsed > PAYLOAD_SECONDS:
-            return "failed", "the Orin did not switch within %d s" % PAYLOAD_SECONDS, now + FAILED_SECONDS
-        return "acting", work["why"], None
-    up = lowered(work["kind"])
-    if up and elapsed > LOWER_SECONDS:
-        return "failed", "the robot did not come down within %d s: %s" % (LOWER_SECONDS, up), now + FAILED_SECONDS
-    if up:
-        return "lowering", up, None
-    if work["kind"] == "clock" and elapsed > CLOCK_SECONDS:
-        return "failed", "%s: not within %d s of the driver's stop" % (work["why"], CLOCK_SECONDS), now + FAILED_SECONDS
-    return "acting", work["why"], None
-
-
-def advance(work, ctx):
-    """Where the robot is with ``work`` (dict of where, why, attempt, retry): its lease taken, renewed or given up,
-    and the Orin's container told whether it may switch a payload."""
-    held = json.load(open(f"{HOST}/maintenance")) if os.path.exists(f"{HOST}/maintenance") else {}
-    where, why, attempt, retry = "none", "", None, None
-    if work:
-        mine = ctx.before if ctx.before.get("of") == work["of"] else {}
-        holds = held.get("of") == work["of"] and held.get("held")
-        if "record" in work:
-            # Whether this restart is still to be tried: one that happened and did not help, or did not happen three
-            # times, is not, and the robot is not lowered for it.
-            attempt, said = restart(work["kind"], ctx.records[work["record"]], work["key"], running(work["kind"]), ctx.now)
-            if not attempt and not said.startswith("its restart was asked"):
-                where, why = "failed", said
-        if where != "failed" and mine.get("state") == "failed" and ctx.now < mine.get("retry", 0):
-            where, why, retry = "failed", mine["why"], mine["retry"]
-        if where != "failed" and not holds:
-            why = waiting_reason(work, ctx)
-            where = "waiting"
-            if not why:
-                held = dict(kind=work["kind"], of=work["of"], power=CEILING[work["kind"]], why=work["why"], since=ctx.now, held=True)
-                lease(**held)
-                holds = True
-        if holds and where != "failed":
-            where, why, retry = active_lease(work, held, ctx.now)
-        if where == "failed" and work.get("record") == REQUESTED:  # a person asks again; it is not begun again by itself
-            asked, retry = ctx.records[REQUESTED], None
-            ctx.records[REQUESTED] = dict(asked if asked.get("profile") == work["key"] else {}, profile=work["key"], failed=why)
-        if where != "acting":
-            attempt = None  # the restart is asked for under a held lease, of a robot that is down
-    if work and work["kind"] == "host" and where == "waiting" and ctx.labels.get(POWER_STATE) not in ("powered", "ready"):
+def advance(work, seen):
+    """Where the robot is with ``work``: its lease taken, renewed or given up, and the Orin's container told whether it
+    may switch a payload."""
+    step = take_or_renew(work, seen) if work else Step()
+    if step.where == "failed" and work.record == REQUESTED:  # a person asks again; it is not begun again by itself
+        asked = seen.records[REQUESTED]
+        seen.records[REQUESTED] = dict(asked if asked.get("profile") == work.key else {}, profile=work.key, failed=step.why)
+        step = step._replace(retry=None)
+    is_up = seen.labels.get(POWER_STATE) in ("powered", "ready")
+    if step.where == "waiting" and work.kind == "host" and not is_up:
         # A restart of the robot is due and the robot is not up: it is not brought up meanwhile, only to be lowered
         # again for the restart. The lease is asked for and not held: nothing is lowered, nothing raised.
-        lease(kind=work["kind"], of=work["of"], power=CEILING[work["kind"]], why="%s: %s" % (work["why"], why), since=ctx.now, held=False)
-    elif where in ("none", "waiting", "failed"):
+        lease(kind=work.kind, of=work.of, power=CEILING[work.kind], why="%s: %s" % (work.why, step.why), since=seen.now, held=False)
+    elif step.where in ("none", "waiting", "failed"):
         lease()  # no maintenance holds the robot: its power service keeps it at its desired state
-    with open(f"{HOST}/rollout", "w") as told:  # for the Orin's container: its switch of a payload's version
-        told.write("allowed\n" if where == "acting" and work["kind"] == "payload" else "waiting: %s\n" % (
-            why if work and work["kind"] == "payload" else "the node tuner's maintenance"))
-    return dict(where=where, why=why, attempt=attempt, retry=retry)
+    told = "waiting: the node tuner's maintenance\n"  # to the Orin's container: may it switch a payload's version
+    if work and work.kind == "payload":
+        told = "allowed\n" if step.where == "acting" else "waiting: %s\n" % step.why
+    kube.replace(f"{HOST}/rollout", told)
+    return step
+
+
+def take_or_renew(work, seen):
+    """One step of ``work``: failed already, waiting to begin, or under its lease, taken here if it is not held yet."""
+    attempt = None
+    if work.record:
+        # Whether this restart is still to be tried: one that happened and did not help, or did not happen three
+        # times, is not, and the robot is not lowered for it.
+        attempt, said = restart(work.kind, seen.records[work.record], work.key, running(work.kind), seen.now)
+        if not attempt and not said.startswith(UNDER_WAY):
+            return Step("failed", said)
+    before = json.loads(seen.annotations.get(MAINTENANCE, "{}"))
+    if before.get("of") == work.of and before.get("state") == "failed" and seen.now < before.get("retry", 0):
+        return Step("failed", before["why"], retry=before["retry"])
+    held = read_json(f"{HOST}/maintenance")
+    if held.get("of") != work.of or not held.get("held"):
+        why = waiting_reason(work, seen)
+        if why:
+            return Step("waiting", why)
+        held = dict(kind=work.kind, of=work.of, power=CEILING[work.kind], why=work.why, since=seen.now)
+    step = under_lease(work, held, seen.now)
+    # The restart is asked for under a held lease, of a robot that is down.
+    return step._replace(attempt=attempt) if step.where == "acting" else step
+
+
+def under_lease(work, held, now):
+    """The lease ``held`` for ``work`` taken or renewed, and how far the robot is under it."""
+    lease(**{key: held[key] for key in ("kind", "of", "power", "why", "since")}, held=True)
+    elapsed = now - held["since"]
+    if work.kind == "payload":
+        if elapsed > PAYLOAD_SECONDS:
+            return Step("failed", "the Orin did not switch within %d s" % PAYLOAD_SECONDS, retry=now + FAILED_SECONDS)
+        return Step("acting", work.why)
+    up = lowered(work.kind)
+    if up and elapsed > LOWER_SECONDS:
+        return Step("failed", "the robot did not come down within %d s: %s" % (LOWER_SECONDS, up), retry=now + FAILED_SECONDS)
+    if up:
+        return Step("lowering", up)
+    if work.kind == "clock" and elapsed > CLOCK_SECONDS:
+        return Step("failed", "%s: not within %d s of the driver's stop" % (work.why, CLOCK_SECONDS), retry=now + FAILED_SECONDS)
+    return Step("acting", work.why)
 
 
 def watch(requested):
@@ -480,35 +557,53 @@ def watch(requested):
         seen, first = value, False
 
 
+def rest():
+    """Nothing more to do in this container, which kubelet would start again if it ended."""
+    while True:
+        time.sleep(3600)
+
+
+def uninstall():
+    if os.path.exists(RESTART_OWNER):
+        os.remove(RESTART_OWNER)  # relink no longer runs here
+    code, said = host("uninstall")
+    if code:
+        publish("drift", said[-900:])
+        raise SystemExit(code)
+    publish("removed", "the host is as before the node profile from its next boot")
+
+
+def install():
+    code, said = host("install", f"{ON_HOST}/node_profile.env")
+    if code:
+        publish("drift", "install failed: " + said[-900:])
+        raise SystemExit(code)
+    with open(RESTART_OWNER, "w") as owner:
+        owner.write("s1u-robot\n")
+
+
+def keep_host():
+    """What needs no API server: a robot cut off from the site still follows its profile."""
+    kube.replace(f"{HOST}/operator_keys", open(SSH_KEYS).read() if os.path.exists(SSH_KEYS) else "")
+    host("apply")
+
+
 def main():
     keep_api_server()
-    for name in ("node_profile.sh", "node_profile.env", "boot_report.py", "bodies.json"):
+    for name in HOST_FILES:
         shutil.copy(f"{SOURCE}/{name}", f"{HOST}/{name}")
     category = kube.node_metadata().get("labels", {}).get(CATEGORY)
     if category != "robot":
         # The profile rewrites a host's CPU affinities and kubelet: only a robot's (the robot cluster's control plane
         # is a workstation, and a selector by cluster would reach it).
         print("this node is not a robot (%s): nothing is installed" % category, flush=True)
-        while True:
-            time.sleep(3600)
+        rest()
     if os.environ["S1U_NODE_WANTED"] == "removed":
-        if os.path.exists(RESTART_OWNER):
-            os.remove(RESTART_OWNER)  # relink no longer runs here
-        code, removal = host("uninstall")
-        publish("drift" if code else "removed", removal[-900:] if code else
-                "the host is as before the node profile from its next boot")
-        if code:
-            raise SystemExit(code)
-        while True:
-            time.sleep(3600)
-    code, install = host("install", f"{ON_HOST}/node_profile.env")
-    if code:
-        publish("drift", "install failed: " + install[-900:])
-        raise SystemExit(code)
-    with open(RESTART_OWNER, "w") as owner:
-        owner.write("s1u-robot\n")
+        uninstall()
+        rest()
+    install()
     profile = hashlib.sha256(b"".join(open(f"{SOURCE}/{name}", "rb").read() for name in (
-        "node_profile.sh", "node_profile.env", "node_spec.py"))).hexdigest()[:16]
+        *HOST_FILES, "node_spec.py"))).hexdigest()[:16]
     # The Addon's timeSource: declared, the clock must be locked to it. An empty one comes as no variable at all.
     source = os.environ.get("S1U_SITE_TIME_SOURCE", "")
     # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too: what this container runs
@@ -519,9 +614,7 @@ def main():
     while True:
         keep_api_server()
         if not requested.is_set():  # a restart asked for does not wait for what the next pass does as well
-            with open(f"{HOST}/operator_keys", "w") as keys:
-                keys.write(open(SSH_KEYS).read() if os.path.exists(SSH_KEYS) else "")
-            host("apply")  # what needs no API server: a robot cut off from the site still follows its profile
+            keep_host()
         requested.clear()
         relinking = False
         try:

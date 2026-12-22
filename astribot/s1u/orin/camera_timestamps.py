@@ -15,7 +15,7 @@ sharpen it (the vendor's color is 640x360 with depth and sharpness 100).
     python3 - restore ORIN_ADDRESS ROBOT_ADDRESS
 
 apply stops the camera driver and leaves it stopped: RLark's camera container starts it once the keeper lets go of the
-driver lock (orin.CAMERA_SWITCH), so nothing starts it twice. restore, run when the Addon leaves the robot and that
+driver lock (orin_payloads.CAMERA_SWITCH), so nothing starts it twice. restore, run when the Addon leaves the robot and that
 container with it, starts it the vendor's way.
 """
 import contextlib

@@ -112,10 +112,11 @@ persisted in `/state/clock-servo.json`).
 Node state: label `rlark.io/clock-state` (`locked | slewing | imprecise | contested | no_source | unreachable | no_hardware_clock`),
 annotation `rlark.io/clock-report`, and `/run/rlark/s1u/clock.json`.
 
-## Orin keeper (`orin/orin.py`, `orin_cameras.py`, `orin_vr.py`, `orin_facts.sh`)
+## Orin keeper (`orin/orin.py`, `orin_host.py`, `orin_payloads.py`, `orin_cameras.py`, `orin_vr.py`, `remote/`)
 
 Reconciles the robot's Orin every minute over SSH (`S1U_ORIN_IP_ADDRESS`) using the site secret at `/orin-access`
-(`ssh_key`, `password`, optional `adb_key`):
+(`ssh_key`, `password`, optional `adb_key`). `orin.py` holds the login and the pass, `orin_host.py` what the Orin's system
+must have, `orin_payloads.py` what it switches to under the lease; `remote/` and `camera_timestamps.py` run on the Orin:
 
 - Trusts the Orin's SSH host key on first use and stores it on the Node (`s1u.rlark.io/orin-host-key`, cached in
   `/state/orin_trust.json`); a changed key halts reconciliation until confirmed (`s1u.rlark.io/orin-host-key-confirm`)
@@ -134,7 +135,8 @@ and annotation `s1u.rlark.io/orin`.
 
 ## Node tuner (`tuner/node_tuner.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
 
-Copies `node_profile.sh`, `node_profile.env`, `boot_report.py`, and `bodies.json` to `/run/rlark/s1u`, runs `install`
+Copies `node_profile.sh` and what its `install` places (`node_profile.env`, `bodies.json`, `host_cpus.py`, `boot_report.py`,
+the two `rlark-s1u-*.service` boot units; `node_tuner.HOST_FILES`) to `/run/rlark/s1u`, runs `install`
 once and `apply`/`status` every minute inside the host namespaces via `nsenter`, and publishes:
 
 - Profile state: label `rlark.io/node-profile-state` (`ok | drift | kubelet-restart-required | removed`) and annotation
