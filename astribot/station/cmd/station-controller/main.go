@@ -13,6 +13,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/controller"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -193,7 +194,8 @@ func nodeLifecycleExecutor(reader client.Reader, writer client.Client, readiness
 	}
 }
 
-// addChecks answers the health and readiness probes.
+// addChecks answers the health and readiness probes, and says the level of the documents this build writes, which a
+// release compares with its own (apps/rlark/astribot/release/installer.go).
 func addChecks(manager ctrl.Manager) {
 	must(manager.AddHealthzCheck("healthz", healthz.Ping), "register health check")
 	must(manager.AddReadyzCheck("readyz", healthz.Ping), "register readiness check")
@@ -205,4 +207,7 @@ func addChecks(manager ctrl.Manager) {
 		}
 		return nil
 	}), "register cache readiness check")
+	must(manager.AddMetricsServerExtraHandler("/document-level", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintln(w, tunneldoc.DocumentLevel)
+	})), "register document level")
 }

@@ -89,6 +89,8 @@ type fakeSite struct {
 	alsoRecreate string
 	// cronJob is a CronJob whose Job makes a Pod while the cluster agent is written (an hourly backup).
 	cronJob string
+	// documentLevel is the level the running station-controller says it writes, 0 for one that does not say.
+	documentLevel int32
 }
 
 var listKinds = map[schema.GroupVersionResource]string{
@@ -364,6 +366,13 @@ func (s *fakeSite) Ready(_ context.Context, service string) error {
 		return errors.New("answers 503 Service Unavailable")
 	}
 	return nil
+}
+
+func (s *fakeSite) DocumentLevel(context.Context) (int32, error) {
+	if s.documentLevel == 0 {
+		return 0, errors.New("answers 404 Not Found")
+	}
+	return s.documentLevel, nil
 }
 
 // reactors are the management plane's controllers as far as a release meets them: an Addon written is observed
@@ -722,6 +731,31 @@ func mustRead(t *testing.T, site *Site) State {
 		t.Fatal(err)
 	}
 	return state
+}
+
+// A member with a document whose gateway states no level (a robot that is off) stops the controller only where the
+// release raises the level, or where the running controller does not say its own.
+func TestAGatewayWithoutALevelStopsOnlyARaise(t *testing.T) {
+	stages, err := LoadStages(StagesYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	level := stages[slices.IndexFunc(stages, func(stage Stage) bool { return stage.Name == "controller" })].Gate[0].Level
+	for running, passes := range map[int32]bool{level: true, level - 1: false, 0: false} {
+		s := newFakeSite(t)
+		s.documentLevel = running
+		off := object("station.rlark.io/v1alpha1", "NetworkEnrollment", "lab", "s1u-off", map[string]any{"status": map[string]any{"phase": "Enrolled", "configHash": "aaaa"}})
+		if err := s.management.Tracker().Create(enrollmentGVR, off, "lab"); err != nil {
+			t.Fatal(err)
+		}
+		_, environment, release := writeFiles(t)
+		var out bytes.Buffer
+		err := newRun(t, s, environment, environment.Desired(release, testClusters), &out).Apply(context.Background())
+		var stopped *StageError
+		if passes && err != nil || !passes && (!errors.As(err, &stopped) || !strings.Contains(stopped.Reading, "lab/s1u-off gateway states no level")) {
+			t.Errorf("running level %d: %v\n%s", running, err, out.String())
+		}
+	}
 }
 
 func TestApplyStopsAtAStageThatDoesNotSettle(t *testing.T) {

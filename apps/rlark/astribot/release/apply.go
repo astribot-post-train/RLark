@@ -364,6 +364,17 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 		r.log.printf("%s: as the release states but not settled (%s): done again", stage.Name, cmp.Or(reading, fmt.Sprint(err)))
 	}
 	for _, gate := range stage.Gate {
+		// A gate with a level is for documents of a level the site does not have yet: a member that is off for long
+		// and states none holds up only the release that raises it.
+		if gate.Level > 0 {
+			running, err := r.Site.Station.DocumentLevel(ctx)
+			if err != nil {
+				r.log.printf("%s: the running controller does not say its document level (%v): gate %s is read", stage.Name, err, gate)
+			} else if running >= gate.Level {
+				r.log.printf("%s: gate %s passed: the running controller already writes level %d", stage.Name, gate, running)
+				continue
+			}
+		}
 		snapshot, err := Read(ctx, r.Site.Management, time.Now())
 		if err != nil {
 			return err
