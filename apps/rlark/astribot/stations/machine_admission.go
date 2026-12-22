@@ -86,7 +86,7 @@ func (request *MachineAdmissionRequest) Validate() error {
 
 // AdmitMachines records the administrator's admission decision independently for
 // each selected Machine. The HTTP adapter authorizes the destination cluster.
-func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins map[string]*MachineJoin,
+func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins map[string][]*MachineJoin,
 	resource, classes, models dynamic.ResourceInterface, actor string, requestedAt time.Time) []MachineAdmissionResult {
 	admission := machineAdmission{request: request, joins: joins, resource: resource, classes: classes, models: models,
 		actor: actor, requestedAt: requestedAt.UTC().Format(time.RFC3339), classCache: map[string]*stationv1alpha1.NodeClass{}}
@@ -102,7 +102,7 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 
 type machineAdmission struct {
 	request                   MachineAdmissionRequest
-	joins                     map[string]*MachineJoin
+	joins                     map[string][]*MachineJoin
 	resource, classes, models dynamic.ResourceInterface
 	actor, requestedAt        string
 	classCache                map[string]*stationv1alpha1.NodeClass

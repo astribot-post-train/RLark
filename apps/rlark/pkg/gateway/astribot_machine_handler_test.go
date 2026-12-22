@@ -142,6 +142,59 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	}
 }
 
+// A Machine keeps the joins of its earlier requests: how its present one goes is read from the operation its status names.
+func TestMachineShowsTheJoinOfItsPresentRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	admitted := func(name, phase, problem, operation string, generation int64) *unstructured.Unstructured {
+		machine := handlerMachine(name, phase, problem, "1794925030610")
+		machine.SetGeneration(generation)
+		_ = unstructured.SetNestedField(machine.Object, "cluster-a", "spec", "admit", "clusterID")
+		if operation != "" {
+			_ = unstructured.SetNestedField(machine.Object, operation, "status", "operation")
+		}
+		return machine
+	}
+	join := func(machine, name, generation, phase string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
+			"metadata": map[string]any{"name": name, "namespace": "agent-a", "labels": map[string]any{machineOperationLabel: machine}, "annotations": map[string]any{machineRequestAnnotation: generation}},
+			"status":   map[string]any{"phase": phase}}}
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		stationidentity.MachineGVR: "MachineList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.NodeOperationGVR: "NodeOperationList",
+	},
+		admitted("rejoin-failed", "Admitted", "JoinBlocked", "join-rejoin-ab", 4), join("rejoin-failed", "join-rejoin-ab", "4", "Failed"), join("rejoin-failed", "join-s1u-336-3", "3", "Succeeded"),
+		admitted("running", "Admitted", "", "join-s1u-7-10", 10), join("running", "join-s1u-7-10", "10", "Running"), join("running", "join-s1u-7-9", "9", "Succeeded"),
+		admitted("node-removed", "Discovered", "", "", 2), join("node-removed", "join-s1u-8-2", "2", "Succeeded"),
+		admitted("admitted-again", "Discovered", "", "", 3), join("admitted-again", "join-s1u-9-2", "2", "Succeeded"))
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
+	_, body := nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines", "", "")
+	var listed struct {
+		Items []stations.Machine `json:"items"`
+	}
+	if err := json.Unmarshal(body, &listed); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, machine := range listed.Items {
+		phase := ""
+		if machine.Join != nil {
+			phase = machine.Join.Phase
+		}
+		got[machine.Name] = fmt.Sprintf("%s joining=%t", phase, machine.Joining)
+	}
+	for name, want := range map[string]string{
+		"rejoin-failed": "Failed joining=false", "running": "Running joining=true",
+		"node-removed": "Succeeded joining=false", "admitted-again": " joining=true",
+	} {
+		if got[name] != want {
+			t.Errorf("%s: %q, want %q", name, got[name], want)
+		}
+	}
+	if status, answer := nodeAdmissionCall(t, g.handleForgetMachine, "DELETE", "/api/v1/station/machines/running", "running", ""); status != http.StatusConflict {
+		t.Fatalf("a machine whose join is running was forgotten: %d %s", status, answer)
+	}
+}
+
 // Machines no class recognises are admitted together under the class the administrator names, each with its number.
 func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 	gin.SetMode(gin.TestMode)

@@ -3,6 +3,7 @@ package stations
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -79,12 +80,28 @@ type MachineJoin struct {
 	Reason       string `json:"reason,omitempty"`
 	MachineType  string `json:"machine_type,omitempty"`
 	MachineModel string `json:"machine_model,omitempty"`
+	// Operation is the name of its NodeOperation or NodeJoin, Generation the Machine's when that NodeOperation was
+	// started ("" of a NodeJoin, which does not say).
+	Operation  string `json:"-"`
+	Generation string `json:"-"`
+}
+
+// presentJoin is the join, among a Machine's, of its present request: the one its status names, or, once its node was
+// removed and the status names none, one started for this generation of it. A Machine keeps its earlier joins.
+func presentJoin(joins []*MachineJoin, operation string, generation int64) *MachineJoin {
+	for _, join := range joins {
+		if operation != "" && join.Operation == operation ||
+			operation == "" && (join.Generation == "" || join.Generation == strconv.FormatInt(generation, 10)) {
+			return join
+		}
+	}
+	return nil
 }
 
 // MachineJoinFromNodeJoin projects the join details exposed in the station API.
 func MachineJoinFromNodeJoin(join *rlark.NodeJoin) *MachineJoin {
 	return &MachineJoin{
-		Phase: string(join.Status.Phase), Stage: join.Status.Stage,
+		Operation: join.Name, Phase: string(join.Status.Phase), Stage: join.Status.Stage,
 		Reason:       join.Annotations["station.rlark.io/join-reason"],
 		MachineType:  join.Annotations["station.rlark.io/machine-type"],
 		MachineModel: join.Annotations["station.rlark.io/machine-model"],
@@ -122,8 +139,8 @@ type MachineCredentialStatus struct {
 }
 
 // MachineView is a Machine as the list shows it, with the join of its
-// present request among joins (the join records supplied by the caller).
-func MachineView(object *unstructured.Unstructured, joins map[string]*MachineJoin, classes map[string]MachineClass) Machine {
+// present request among joins (each Machine's join records, by its name).
+func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJoin, classes map[string]MachineClass) Machine {
 	var machine stationv1alpha1.Machine
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &machine); err != nil {
 		log.GetLogger().Error(err, "decode Machine", "name", object.GetName())
@@ -139,7 +156,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string]*MachineJoi
 		ClusterID: status.ClusterID, NodeName: status.NodeName,
 		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder,
 		Operation:        status.Operation,
-		Join:             joins[machine.Name],
+		Join:             presentJoin(joins[machine.Name], status.Operation, machine.Generation),
 		ObservedIdentity: status.ObservedIdentity,
 		IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
 		MachineModel: cmp.Or(admit.Model, identity.Model),

@@ -265,17 +265,20 @@ const (
 	machineRequestAnnotation = "station.rlark.io/machine-generation"
 )
 
-// machineJoins are the NodeOperations that join Machines, by the Machine and
-// the generation of the request each was started for.
-func (g *Gateway) machineJoins(ctx context.Context) (map[string]*stations.MachineJoin, error) {
+// machineJoins are the NodeOperations and NodeJoins that join Machines, by the
+// Machine: it keeps those of its earlier requests too.
+func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
 	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(""), metav1.ListOptions{LabelSelector: machineOperationLabel})
 	if err != nil {
 		return nil, err
 	}
-	joinOf := map[string]*stations.MachineJoin{}
+	joinOf := map[string][]*stations.MachineJoin{}
 	for i := range joins {
 		op := &joins[i]
-		joinOf[op.Labels[machineOperationLabel]] = &stations.MachineJoin{Phase: op.Status.Phase, Stage: op.Status.Stage}
+		machineName := op.Labels[machineOperationLabel]
+		joinOf[machineName] = append(joinOf[machineName], &stations.MachineJoin{
+			Operation: op.Name, Generation: op.Annotations[machineRequestAnnotation], Phase: op.Status.Phase, Stage: op.Status.Stage,
+		})
 	}
 	nodeJoins, err := g.kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -287,7 +290,7 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string]*stations.Machin
 		if machineName == "" {
 			continue
 		}
-		joinOf[machineName] = stations.MachineJoinFromNodeJoin(join)
+		joinOf[machineName] = append(joinOf[machineName], stations.MachineJoinFromNodeJoin(join))
 	}
 	return joinOf, nil
 }
