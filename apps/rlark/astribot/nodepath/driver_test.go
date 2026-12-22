@@ -2,6 +2,7 @@ package nodepath
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,6 +141,41 @@ func mountPoints(mounts []Mount) []string {
 	}
 	return points
 }
+
+// A record that cannot be written leaves nothing mounted, so that the kubelet's retry writes it; a bind that fails
+// leaves no record.
+func TestPublishMountsOnlyWithARecord(t *testing.T) {
+	node := newFakeNode(t)
+	target := filepath.Join(t.TempDir(), "data")
+	request := publishRequest(target, map[string]string{ParameterRoot: "/mnt/xc_kpfs/regular", ParameterFSType: "kingstorage"})
+	d := node.driver()
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.Published = &PublishedStore{Dir: blocked}
+	if _, err := d.NodePublishVolume(context.Background(), request); status.Code(err) != codes.Internal || mountedAt(node.mounts, target) {
+		t.Fatalf("err = %v, mounts = %v", err, node.mounts)
+	}
+	d = node.driver()
+	d.Mounter = failingMounter{node}
+	if _, err := d.NodePublishVolume(context.Background(), request); status.Code(err) != codes.Internal {
+		t.Fatalf("err = %v, want Internal", err)
+	}
+	if records, err := node.records.List(); err != nil || len(records) != 0 {
+		t.Fatalf("records = %+v, %v", records, err)
+	}
+	if _, err := node.driver().NodePublishVolume(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := node.records.List(); err != nil || len(records) != 1 || !mountedAt(node.mounts, target) {
+		t.Fatalf("records = %+v, %v; mounts = %v", records, err, node.mounts)
+	}
+}
+
+type failingMounter struct{ *fakeNode }
+
+func (failingMounter) BindMount(string, string, bool) error { return errors.New("refused") }
 
 func TestPublishReadOnlyFromProfileOrPod(t *testing.T) {
 	node := newFakeNode(t)

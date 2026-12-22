@@ -170,12 +170,13 @@ func (d *Driver) NodePublishVolume(_ context.Context, request *csi.NodePublishVo
 	if err := os.MkdirAll(target, 0o750); err != nil {
 		return nil, status.Errorf(codes.Internal, "create target %s: %v", target, err)
 	}
-	if err := d.Mounter.BindMount(filepath.Join(d.HostRoot, root), target, readOnly); err != nil {
-		return nil, status.Errorf(codes.Internal, "bind %s at %s: %v", root, target, err)
-	}
+	// The record goes first: a retry that finds the target mounted returns at once and would not write it.
 	if err := d.Published.Put(Published{Target: target, Root: root, FSType: fsType, Device: mount.Device,
 		PodNamespace: request.GetVolumeContext()[podNamespaceKey], PodName: request.GetVolumeContext()[podNameKey]}); err != nil {
 		return nil, status.Errorf(codes.Internal, "record %s: %v", target, err)
+	}
+	if err := d.Mounter.BindMount(filepath.Join(d.HostRoot, root), target, readOnly); err != nil {
+		return nil, status.Errorf(codes.Internal, "bind %s at %s: %v", root, target, errors.Join(err, d.Published.Delete(target)))
 	}
 	return &csi.NodePublishVolumeResponse{}, nil
 }
