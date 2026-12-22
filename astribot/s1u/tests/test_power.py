@@ -832,6 +832,7 @@ def robot(tmp_path, monkeypatch, codes=""):
     monkeypatch.setattr(power, "IN_USE", tmp_path / "in-use")
     (tmp_path / "in-use").mkdir(exist_ok=True)
     monkeypatch.setattr(power, "CLOCK_FILE", tmp_path / "clock.json")
+    monkeypatch.setattr(node_link, "STATE_FILE", tmp_path / "power-state")
     (tmp_path / "clock.json").write_text(json.dumps(dict(state="locked")))
     vendor = Robot()
     vendor.service = service = power.Power(vendor, tmp_path / "power.json")

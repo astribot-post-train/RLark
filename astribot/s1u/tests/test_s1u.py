@@ -1448,6 +1448,10 @@ def test_a_robot_cut_off_from_the_site_is_lowered_and_restarted_when_its_gateway
     link.write_text(json.dumps(dict(state="down", since=robot.now - 400, restart=dict(id=2, at=booted - 60, why="w"))))
     assert node_tuner.relink() is False  # asked before this boot: done
     link.write_text(json.dumps(dict(state="down", since=robot.now - 400, restart=dict(id=3, at=robot.now - 5, why="w"))))
+    # None begins under an emergency stop or a fault: somebody may be at the robot.
+    (tmp_path / "run/power-state").write_text("estop")
+    assert node_tuner.relink() is False and not (tmp_path / "run/maintenance").exists()
+    (tmp_path / "run/power-state").write_text("ready")
     robot.said[("up", "host")] = "astribot_driver runs\n"
     assert node_tuner.relink() is True and ("reboot",) not in robot.calls
     lease = robot.lease()
@@ -1455,9 +1459,16 @@ def test_a_robot_cut_off_from_the_site_is_lowered_and_restarted_when_its_gateway
     robot.said[("up", "host")] = ""  # the power service stopped the driver, let the arms sink, powered off
     robot.now += 30
     assert node_tuner.relink() is True and robot.calls[-1] == ("reboot",) and robot.lease()["since"] == lease["since"]
-    # Not restarted after all: given up once LOWER_SECONDS have passed, the robot back to its desired state.
+    # The vendor's restart is under way: kept down for it, and not asked for again.
+    robot.calls.clear()
     robot.now += node_tuner.LOWER_SECONDS
+    assert node_tuner.relink() is True and not robot.calls and robot.lease()["held"]
+    # Not restarted after all: given up, the robot back to its desired state, until the gateway asks again.
+    robot.now += 1
     assert node_tuner.relink() is False and robot.lease()["kind"] == ""
+    assert node_tuner.relink() is False and robot.lease()["kind"] == "" and not robot.calls
+    link.write_text(json.dumps(dict(state="down", since=robot.now - 900, restart=dict(id=5, at=robot.now, why="w"))))
+    assert node_tuner.relink() is True and robot.calls[-1] == ("reboot",)
     # Another maintenance that holds the robot is left alone; a tunnel that answers again asks for nothing.
     node_tuner.lease(kind="payload", of="payload x", power="ready", why="p", since=robot.now, held=True)
     link.write_text(json.dumps(dict(state="down", since=robot.now, restart=dict(id=4, at=robot.now, why="w"))))

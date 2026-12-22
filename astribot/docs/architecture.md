@@ -132,7 +132,7 @@
 
 状态在主机 `/var/lib/station/wg/link.json`（随重启保留）：`state`（up / down）、`since`、`rlark`（Station API 最后一次应答）和 `rlarkLost`、`uplink`、`restartOwner`（每轮从 `restart-owner` 读，空表示由人重启）、本次断网做过的级别、`restart`（`{id, at, why}`）、最近 10 条动作（时间都是 Unix 秒）。每种节点的网关在心跳的同一个 30 s 循环里，记录（去掉 `rlark`，它每次应答都变）变了就凭隧道密钥交给 Station API（`POST /v1/network/link`，204 才算交到，否则下一轮再交），没变也每 10 分钟再交一次（RLark Node 重建后注解就没了）；Station API 校验后写到同名 RLark Node 的注解 `rlark.io/link`（只有已入网的节点；这个注解归管理面，集群 agent 的上报不覆盖也不删）。网关 `GET /api/v1/site-nodes` 的 `link` 字段原样给出，控制台的节点列表、节点页和 Station 面板显示“断网自 … / … 恢复（断 N 分钟）”和最近的动作。记录要等隧道和 Station API 恢复后才到 RLark，断网期间实时的“断”看 hub 那边的 `links`：hub 听到它断了、而它上次报的 `restartOwner` 为空时，显示“需人工重启”；恢复后上次断网里有 `unowned` 的标“未自动重启”。
 
-机器人的重启（`node_tuner.py` 的 `relink`）不需要 API server，也不等使用者：断网时没有 Run 够得着机器人。仍是一次整机重启的维护：持有维护租约，电源容器停驱动、手臂缓落、`S1U_DRIVER_STOP_SECONDS` 后下电，然后厂商的整机重启（先 Orin，再 x86），所以 Orin 卡住或掉线也一起重启。另一个维护占着机器人时不做；`LOWER_SECONDS` 内没降下来并重启的放弃，等网关下一次请求。比本次开机早的请求视为已做。tuner 装好 profile 后在主机 `/var/lib/station/wg/restart-owner` 写 `s1u-robot`，声明自己管这台的重启（`S1U_NODE_WANTED=removed` 时删掉）。
+机器人的重启（`node_tuner.py` 的 `relink`）不需要 API server，也不等使用者：断网时没有 Run 够得着机器人。仍是一次整机重启的维护：持有维护租约，电源容器停驱动、手臂缓落、`S1U_DRIVER_STOP_SECONDS` 后下电，然后厂商的整机重启（先 Orin，再 x86），所以 Orin 卡住或掉线也一起重启。另一个维护占着机器人时不做；急停按着或有硬件故障（电源容器写在主机 `/run/rlark/s1u/power-state` 的状态）时不开始。每个请求只向厂商要一次重启；`LOWER_SECONDS` 内没降下来、或要了重启后这么久还没重启的放弃，等网关下一次请求。比本次开机早的请求视为已做。tuner 装好 profile 后在主机 `/var/lib/station/wg/restart-owner` 写 `s1u-robot`，声明自己管这台的重启（`S1U_NODE_WANTED=removed` 时删掉）。
 
 ### 转发到场站的网段
 

@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from http.client import HTTPException
+from pathlib import Path
 
 import kube
 import repair
@@ -19,6 +20,7 @@ OPERATOR_HOLD_REPORT = "station.rlark.io/operator-hold-report"
 OPERATOR_POSE_HANDLED = "station.rlark.io/operator-pose-handled"
 ANNOTATION, STATE, WANTED, IN_FORCE = "rlark.io/power", "rlark.io/power-state", "rlark.io/robot-power", "rlark.io/power-desired"
 CALL = "rlark.io/robot-call"
+STATE_FILE = Path("/host/power-state")  # STATE for the node tuner's restart of a robot cut off from the API server
 WANTED_POSE, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-state"
 WRITE_RETRY_SECONDS = 0.5  # the first wait after a write of the Node failed
 RESTART, RESTARTED = "rlark.io/robot-restart", "rlark.io/power.restart"
@@ -199,6 +201,8 @@ def follow(power):
         now = report(power, label, operator)
         if now != told[0]:
             if told[0] is None or now["state"] != told[0]["state"]:
+                STATE_FILE.with_suffix(".new").write_text(now["state"])
+                STATE_FILE.with_suffix(".new").replace(STATE_FILE)
                 # Which of the vendor's codes made the state what it is: a fault or an emergency stop names them.
                 errors = power.state()["errors"]
                 print("%s state %s%s" % (time.strftime("%F %T"), now["state"], " (codes %s)" % ",".join(errors) if errors else ""),

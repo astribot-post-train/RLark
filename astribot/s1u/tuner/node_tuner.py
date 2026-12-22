@@ -232,7 +232,7 @@ def restart(kind, record, profile, current, now):
 
 def relink():
     """Whether a restart the host's station-gateway asks for holds the robot (relink above): lowers it, restarts it once
-    it is down. A request older than the host's boot was done."""
+    it is down. Each request is tried once; one older than the host's boot was done."""
     link = json.load(open(LINK_FILE)) if os.path.exists(LINK_FILE) else {}
     asked = link.get("restart")
     booted = next(int(line.split()[1]) for line in open("/proc/stat") if line.startswith("btime"))
@@ -240,19 +240,30 @@ def relink():
         return False
     held = json.load(open(f"{HOST}/maintenance")) if os.path.exists(f"{HOST}/maintenance") else {}
     of, now = "link restart %d" % asked["id"], time.time()
-    if held.get("held") and held["of"] != of:
-        return False  # another maintenance holds the robot: its restart, if any, is the one
+    record = f"{HOST}/link-restart.json"  # what became of the last request this boot
+    tried = json.load(open(record)) if os.path.exists(record) else {}
+    tried = tried if tried.get("id") == asked["id"] else {}
+    if tried.get("given_up") or held.get("held") and held["of"] != of:
+        return False  # the gateway asks again later; or another maintenance holds the robot: its restart is the one
+    power = open(f"{HOST}/power-state").read() if os.path.exists(f"{HOST}/power-state") else ""
+    if held.get("of") != of and power in ("estop", "fault"):
+        print("%s waits: the robot is in %s" % (of, power), flush=True)
+        return False
     since = held["since"] if held.get("of") == of else now
-    if now - since > LOWER_SECONDS:
+    if now - tried.get("restarted_at", since) > LOWER_SECONDS:
         print("%s: not restarted within %d s; the lease is given up" % (of, LOWER_SECONDS), flush=True)
+        replace(record, json.dumps(dict(id=asked["id"], given_up=True)))
         lease()
         return False
     lease(kind="host", of=of, power=CEILING["host"], why="restarting the robot: %s" % asked["why"], since=since, held=True)
+    if tried:
+        return True  # asked of the vendor already: a second one would cut into its restart of the Orin and the x86
     up = lowered("host")
     if up:
         print("%s: lowering the robot: %s" % (of, up), flush=True)
         return True
-    host("reboot")
+    if host("reboot")[0] == 0:
+        replace(record, json.dumps(dict(id=asked["id"], restarted_at=now)))
     return True
 
 
