@@ -58,12 +58,6 @@ func AllowsAPI(role, method, raw string) bool {
 	if !ok {
 		return false
 	}
-	// The workbench can load TensorBoard assets but must not treat its subpaths
-	// as normal resource identifiers or accept writes through its proxy.
-	if (role == "operator" || role == "viewer") && strings.Contains(decoded, "/tensorboard") &&
-		!matchesPath(decoded, "/api/v1/rlinf.io/v1alpha1/tasks/:name/tensorboard/:asset/**") {
-		return false
-	}
 	return evaluate("api", role, method, decoded)
 }
 

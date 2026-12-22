@@ -24,6 +24,8 @@ func TestAPIAllowlist(t *testing.T) {
 		{"viewer", http.MethodPut, resources + "/nodes/node1/robot-call-mute", false},
 		{"viewer", http.MethodPut, resources + "/nodes/node1/robot-pose", false},
 		{"viewer", http.MethodGet, "/api/v1/storage/storageclass/site/object/folder/image.jpg", true},
+		{"operator", http.MethodDelete, "/api/v1/storage/storageclass/site/object/logs/tensorboard/events.out", true},
+		{"operator", http.MethodPost, resources + "/tasks/t1/tensorboard/assets/index.js", false},
 		{"viewer", http.MethodDelete, "/api/v1/storage/storageclass/site/object/image.jpg", false},
 		{"unknown", http.MethodGet, resources + "/jobs", false},
 	}
