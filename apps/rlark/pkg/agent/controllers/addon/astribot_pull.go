@@ -14,6 +14,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	nodev1 "k8s.io/api/node/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -72,6 +73,7 @@ func ownedResourceLists() []client.ObjectList {
 		&corev1.ConfigMapList{}, &corev1.ServiceList{}, &corev1.SecretList{},
 		&rbacv1.ClusterRoleBindingList{}, &rbacv1.ClusterRoleList{}, &rbacv1.RoleBindingList{}, &rbacv1.RoleList{},
 		&corev1.ServiceAccountList{}, &storagev1.CSIDriverList{}, &storagev1.StorageClassList{},
+		&nodev1.RuntimeClassList{},
 	}
 }
 
@@ -577,7 +579,8 @@ func podWaitReason(pod *corev1.Pod, node *corev1.Node) string {
 			return "node NotReady"
 		}
 	}
-	for _, status := range pod.Status.ContainerStatuses {
+	// Init containers first: while one is stuck, the others say only PodInitializing.
+	for _, status := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
 		if status.State.Waiting != nil {
 			return status.State.Waiting.Reason
 		}

@@ -156,25 +156,37 @@ func (s *KubernetesObservationSink) peerMembers(ctx context.Context, wireguard *
 	for i, peer := range wireguard.Peers {
 		keys[i] = peer.PublicKey
 	}
+	// Each index is asked only for the keys the ones before it do not have: one it lacks makes it list again.
 	enrolled, err := s.Enrolled.Lookup(ctx, keys...)
 	if err != nil {
 		return nil, fmt.Errorf("list NetworkEnrollments: %w", err)
 	}
-	admitted, err := s.Admitted.Lookup(ctx, keys...)
+	var notEnrolled []string
+	for _, key := range keys {
+		if enrolled[key] != nil {
+			members[key] = memberName(enrolled[key])
+		} else {
+			notEnrolled = append(notEnrolled, key)
+		}
+	}
+	admitted, err := s.Admitted.Lookup(ctx, notEnrolled...)
 	if err != nil {
 		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
-	declared, err := s.Declared.Lookup(ctx, keys...)
+	var notAdmitted []string
+	for _, key := range notEnrolled {
+		if admitted[key] != nil {
+			members[key] = memberName(admitted[key])
+		} else {
+			notAdmitted = append(notAdmitted, key)
+		}
+	}
+	declared, err := s.Declared.Lookup(ctx, notAdmitted...)
 	if err != nil {
 		return nil, fmt.Errorf("read the SiteNetwork: %w", err)
 	}
-	for _, key := range keys {
-		switch {
-		case enrolled[key] != nil:
-			members[key] = memberName(enrolled[key])
-		case admitted[key] != nil:
-			members[key] = memberName(admitted[key])
-		case declared[key] != "":
+	for _, key := range notAdmitted {
+		if declared[key] != "" {
 			members[key] = declared[key]
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	nodev1 "k8s.io/api/node/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -529,6 +530,12 @@ func extractItems(list client.ObjectList) []client.Object {
 		}
 		return result
 	case *storagev1.CSIDriverList:
+		result := make([]client.Object, 0, len(l.Items))
+		for i := range l.Items {
+			result = append(result, &l.Items[i])
+		}
+		return result
+	case *nodev1.RuntimeClassList:
 		result := make([]client.Object, 0, len(l.Items))
 		for i := range l.Items {
 			result = append(result, &l.Items[i])
