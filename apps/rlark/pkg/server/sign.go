@@ -9,7 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 	gocache "github.com/patrickmn/go-cache"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth"
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth/cert"
@@ -178,21 +177,11 @@ func (s *Server) handleCertCheck(ctx *gin.Context) {
 	if len(ctx.Request.TLS.PeerCertificates) > 0 {
 		clientCert := ctx.Request.TLS.PeerCertificates[0]
 		meta, _ = cert.GetX509CertMeta(clientCert)
-		if meta[apis.MetaCertRole] == observability.CertificateRole {
-			if ctx.FullPath() != "/api/"+observability.BatchPath || ctx.Request.Method != http.MethodPost {
-				ctx.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate is scoped to telemetry intake"})
-				return
-			}
-			if !s.networkAdmission.acquire(meta[observability.CertMetaNodeUID]) {
-				ctx.Header("Retry-After", "1")
-				ctx.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry intake is busy"})
-				return
-			}
-			defer func() { <-s.networkAdmission.active }()
-			requestCtx, cancel := context.WithTimeout(ctx.Request.Context(), 10*time.Second)
-			defer cancel()
-			ctx.Request = ctx.Request.WithContext(requestCtx)
+		release, admitted := s.admitNetworkTelemetry(ctx, meta)
+		if !admitted {
+			return
 		}
+		defer release()
 		subjectKeyID := fmt.Sprintf("%x", clientCert.SubjectKeyId)
 		revoked, err := s.checkCertRevoked(ctx, "x509", clientCert.SerialNumber.String(), subjectKeyID)
 		if err != nil {

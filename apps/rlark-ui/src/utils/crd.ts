@@ -4,7 +4,7 @@ import type { CRDJob, CRDJobTask, CRDVolume, CRDWorkflow } from "../crdModels";
 import { JOB_TYPE_LABEL } from "./job.js";
 
 // 生成稳定的 tag id：用 key:value 组合哈希，保证同一 CRD 多次转换得到相同 id。
-function tagId(key: string, value: string): string {
+export function tagId(key: string, value: string): string {
   const s = `${key}|${value}`;
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
@@ -70,74 +70,6 @@ function taskMounts(task: CRDJobTask | undefined): JobMount[] {
       vm.mountPath,
     ),
   );
-}
-
-const JOB_TYPES: JobType[] = ["RL", "DataCollection", "Evaluation", "Custom"];
-
-// Fields published by GET /api/v1/rlinf.io/v1alpha1/job-summaries.
-// Workload templates are not in this contract.
-export interface PublicJobSummary {
-  name: string;
-  displayName: string;
-  type: string;
-  phase: string;
-  submittedBy?: string;
-  submittedAt?: string | null;
-  stoppedAt?: string | null;
-  workers: number;
-  runningWorkers: number;
-  roleCount: number;
-  tags?: Array<{ key: string; values?: string[] }>;
-}
-
-export function summaryToJob(summary: PublicJobSummary): Job {
-  const type = (JOB_TYPES as readonly string[]).includes(summary.type)
-    ? (summary.type as JobType)
-    : "Custom";
-  const phase = (summary.phase || "Pending") as Phase;
-  const workers = summary.workers ?? 0;
-  const runningWorkers = summary.runningWorkers ?? 0;
-  const submittedAt = summary.submittedAt || "—";
-  return {
-    id: summary.name,
-    name: summary.name,
-    displayName: summary.displayName || summary.name,
-    type,
-    phase,
-    submittedBy: summary.submittedBy || undefined,
-    cluster: "",
-    target: "",
-    workers,
-    runningWorkers,
-    startedAt: submittedAt,
-    submittedAt,
-    stoppedAt: summary.stoppedAt || "—",
-    roleCount: summary.roleCount ?? 0,
-    duration: "—",
-    progress:
-      phase === "Succeeded"
-        ? 100
-        : Math.round((runningWorkers / Math.max(workers, 1)) * 100),
-    defaultRoles: [],
-    image: "",
-    command: "",
-    env: [],
-    mounts: [],
-    headerRole: "",
-    headerWorker: "",
-    sshAddress: "",
-    domain: "",
-    sshPublicKey: "",
-    tags: (summary.tags ?? []).flatMap((tag) =>
-      (tag.values ?? []).map((value): JobTag => ({
-        id: tagId(tag.key, value),
-        key: tag.key,
-        value,
-      })),
-    ),
-    resources: [],
-    taskStatuses: [],
-  };
 }
 
 export function crdToJob(crd: CRDJob): Job {
@@ -282,6 +214,8 @@ export function crdToJob(crd: CRDJob): Job {
     })),
   };
 }
+
+const JOB_TYPES: JobType[] = ["RL", "DataCollection", "Evaluation", "Custom"];
 
 // 任务类型优先取写入侧持久化的 label；存量任务没有该 label，回落到从 role 反推。
 export function readJobType(crd: CRDJob, tasks: CRDJobTask[]): JobType {

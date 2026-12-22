@@ -3,7 +3,7 @@ import type {
   NetworkPathSummary,
   NetworkProbeSample,
   NetworkSourceState,
-} from "../../api.js";
+} from "../network-observability/api.js";
 import type { ZhEn } from "../i18n.js";
 import { formatAgo } from "./stationDisplay.js";
 

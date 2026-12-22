@@ -111,7 +111,7 @@ func (a *BrokerNodeImages) CompareAndSet(ctx context.Context, snap NodeAgentTarg
 func (a *BrokerNodeImages) WaitReady(ctx context.Context, snap NodeAgentTarget, image string) error {
 	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
 		state, err := a.call(ctx, ObserveNodeRollout)
-		if temporaryAPIError(err) {
+		if TemporaryAPIError(err) {
 			return false, nil
 		}
 		if err != nil {

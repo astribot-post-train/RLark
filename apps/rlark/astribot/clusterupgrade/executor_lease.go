@@ -36,7 +36,7 @@ func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, chil
 		pod, job, err := read(call)
 		if err != nil {
 			lastErr = err
-			if temporaryAPIError(err) {
+			if TemporaryAPIError(err) {
 				return false, nil
 			}
 			return false, err
@@ -49,7 +49,7 @@ func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, chil
 			})
 		lastErr = err
 		var conflict *LeaseConflict
-		if (errors.As(err, &conflict) && conflict.Holder == holder) || apierrors.IsConflict(err) || temporaryAPIError(err) {
+		if (errors.As(err, &conflict) && conflict.Holder == holder) || apierrors.IsConflict(err) || TemporaryAPIError(err) {
 			return false, nil
 		}
 		return err == nil, err

@@ -14,12 +14,12 @@ import type {
   NetworkNodeRef,
   NetworkProbeState,
   NetworkTransport,
-} from "../../api";
+} from "./api";
 import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
 import { formatUtcClock, type NetworkTone, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
 import type { NetworkObservabilityError, NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
-import type { NetworkObservabilityScope } from "../../utils/route";
+import type { NetworkObservabilityScope } from "./scope";
 import { recordedTransportLabel } from "../pages/network-observability/model";
 
 const PROBE_STATE_OPTIONS = [

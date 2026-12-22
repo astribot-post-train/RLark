@@ -1,6 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import type { ClusterSummary } from "../../types";
-import { isControlPlaneLabels } from "../../utils/nodeVisibility";
+import { isControlPlaneLabels } from "../lib/nodeRole";
 import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
 import { stationHasNodeUIDConflict } from "../lib/nodeRemoval";

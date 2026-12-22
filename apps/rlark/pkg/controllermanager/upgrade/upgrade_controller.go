@@ -119,31 +119,11 @@ func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlark
 		return fmt.Errorf("list cluster upgrade jobs: %w", err)
 	}
 
-	existingByCluster := make(map[string]struct{}, len(existingJobs.Items))
-	active := 0
-	var managedRolledBack int32
-	for _, cuj := range existingJobs.Items {
-		if !isOwnedUpgradeChild(job, &cuj) {
-			continue
-		}
-		existingByCluster[cuj.Labels["rlark.io/cluster"]] = struct{}{}
-		if isManagedRollback(&cuj) {
-			managedRolledBack++
-		}
-		if !isTerminalPhase(cuj.Status.Phase) {
-			active++
-		}
-	}
-
+	existingByCluster, active, managedRolledBack := ownedChildren(job, existingJobs.Items)
 	if exceedsFailureTolerance(job, managedRolledBack) {
 		return nil
 	}
-	for _, condition := range job.Status.Conditions {
-		if condition.Type == clusterupgrade.TargetRejected {
-			existingByCluster[condition.Cluster] = struct{}{}
-		}
-	}
-	targets, targetUIDs, rejected, err := r.planTargets(ctx, job, clusters, existingByCluster)
+	targets, rejected, err := r.planTargets(ctx, job, clusters, existingByCluster)
 	if err != nil {
 		return err
 	}
@@ -174,6 +154,7 @@ func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlark
 					"rlark.io/upgrade-job": job.Name,
 					"rlark.io/cluster":     clusterName,
 				},
+				Annotations: target.annotations,
 			},
 			Spec: rlarkv1alpha1.ClusterUpgradeJobSpec{
 				UpgradeJobName: job.Name,
@@ -182,12 +163,6 @@ func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlark
 				TimeoutSeconds: job.Spec.Strategy.TimeoutSeconds,
 				AutoRollback:   job.Spec.Strategy.AutoRollback,
 			},
-		}
-
-		if target.Managed {
-			clusterUpgradeJob.Annotations = map[string]string{
-				clusterupgrade.ChildClusterUIDAnnotation: targetUIDs[clusterName],
-			}
 		}
 
 		if err := controllerutil.SetControllerReference(job, clusterUpgradeJob, r.Scheme); err != nil {
@@ -206,47 +181,11 @@ func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlark
 	return nil
 }
 
-func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob, clusters []string, existing map[string]struct{}) (map[string]clusterupgrade.BatchTarget, map[string]string, bool, error) {
-	rejectedBefore := len(job.Status.Conditions)
-	targets := make(map[string]clusterupgrade.BatchTarget, len(clusters))
-	targetUIDs := make(map[string]string, len(clusters))
-	plan, planErr := clusterupgrade.ParseBatchPlan(job.Spec)
-	for _, name := range clusters {
-		if _, exists := existing[name]; exists {
-			continue
-		}
-		var cluster rlarkv1alpha1.Cluster
-		err := r.Get(ctx, client.ObjectKey{Name: name}, &cluster)
-		switch {
-		case apierrors.IsNotFound(err):
-			err = fmt.Errorf("upgrade target cluster %s does not exist", name)
-		case err != nil:
-			return nil, nil, false, fmt.Errorf("read upgrade target %s: %w", name, err)
-		default:
-			if err = planErr; err == nil {
-				targets[name], err = plan.ForCluster(cluster)
-				targetUIDs[name] = string(cluster.UID)
-			}
-		}
-		if err != nil {
-			job.Status.Conditions = append(job.Status.Conditions, clusterupgrade.RejectedTargetCondition(name, job.Spec.Image, err))
-			existing[name] = struct{}{}
-		}
-	}
-	return targets, targetUIDs, len(job.Status.Conditions) != rejectedBefore, nil
-}
-
 // isTerminalPhase returns true if the ClusterUpgradeJob phase is a terminal state.
 func isTerminalPhase(phase rlarkv1alpha1.ClusterUpgradeJobPhase) bool {
 	return phase == rlarkv1alpha1.ClusterUpgradeJobSucceeded ||
 		phase == rlarkv1alpha1.ClusterUpgradeJobFailed ||
 		phase == rlarkv1alpha1.ClusterUpgradeJobRolledBack
-}
-
-func isOwnedUpgradeChild(parent *rlarkv1alpha1.UpgradeJob, child *rlarkv1alpha1.ClusterUpgradeJob) bool {
-	owner := metav1.GetControllerOf(child)
-	return parent.UID != "" && owner != nil && owner.UID == parent.UID &&
-		owner.Kind == "UpgradeJob" && owner.APIVersion == rlarkv1alpha1.GroupVersion.String()
 }
 
 func (r *Reconciler) aggregateStatus(ctx context.Context, job *rlarkv1alpha1.UpgradeJob) (ctrl.Result, error) {
@@ -373,17 +312,6 @@ func (r *Reconciler) deleteClusterUpgradeJobs(ctx context.Context, parent *rlark
 	}
 
 	return nil
-}
-
-func isManagedRollback(child *rlarkv1alpha1.ClusterUpgradeJob) bool {
-	return child.Status.Phase == rlarkv1alpha1.ClusterUpgradeJobRolledBack &&
-		child.Annotations[clusterupgrade.ChildClusterUIDAnnotation] != ""
-}
-
-// Stock follows upstream: successful rollback is tracked separately from failure.
-func exceedsFailureTolerance(job *rlarkv1alpha1.UpgradeJob, managedRolledBack int32) bool {
-	failed := job.Status.FailedClusters + managedRolledBack
-	return job.Status.TotalClusters > 0 && float64(failed)/float64(job.Status.TotalClusters) > job.Spec.Strategy.FailureTolerate
 }
 
 // updatePhase updates the overall phase based on aggregated status.

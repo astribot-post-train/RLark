@@ -15,6 +15,15 @@ import (
 	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 )
 
+// declaredCategory is a category an administrator set on the management Node; it goes before what the node reports.
+func declaredCategory(node *rlarkv1alpha1.Node, key string) (string, bool) {
+	if key != rlarkv1alpha1.LabelNodeCategory && !strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-") {
+		return "", false
+	}
+	value, declared := node.Annotations[key]
+	return value, declared
+}
+
 // perNodeReplicas: a per-node Task counts 0 replicas. Its number of instances follows the members of its class of
 // nodes; a Ray head cannot wait for a number that changes, and per-node instances have no stable rank.
 const perNodeReplicas = 0

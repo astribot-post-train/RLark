@@ -1,9 +1,13 @@
 package gateway
 
 import (
+	"encoding/json"
+	"net/http"
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	rlarkiov1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/persistence"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -97,4 +101,32 @@ func summarizePublicJob(job rlarkiov1alpha1.Job) publicJobSummary {
 		SubmittedBy: submitter, SubmittedAt: job.CreationTimestamp, StoppedAt: job.Status.EndTime,
 		Workers: len(job.Spec.Tasks), RunningWorkers: running, RoleCount: len(roles), Tags: job.Spec.Tags,
 	}
+}
+
+// respondStoredJobSummaries answers a list read from the persistence backend.
+func respondStoredJobSummaries(c *gin.Context, result *persistence.ListResult) {
+	items := make([]publicJobSummary, 0, len(result.Items))
+	for _, item := range result.Items {
+		job := rlarkiov1alpha1.Job{}
+		data, err := json.Marshal(item)
+		if err != nil || json.Unmarshal(data, &job) != nil {
+			respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid stored Job")
+			return
+		}
+		items = append(items, summarizePublicJob(job))
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": result.Total})
+}
+
+// respondJobSummaries answers a list read from kcp.
+func respondJobSummaries(c *gin.Context, jobs *rlarkiov1alpha1.JobList, limit int) {
+	items := make([]any, 0, len(jobs.Items))
+	for _, job := range jobs.Items {
+		items = append(items, summarizePublicJob(job))
+	}
+	metadata := map[string]any{"continue": jobs.Continue}
+	if jobs.RemainingItemCount != nil {
+		metadata["remainingItemCount"] = float64(*jobs.RemainingItemCount)
+	}
+	c.JSON(http.StatusOK, withListEnvelope(map[string]any{"items": items, "metadata": metadata}, limit))
 }

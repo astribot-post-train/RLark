@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { RefreshOverlay } from "../../components/shared";
-import { isControlPlaneLabels } from "../../utils/nodeVisibility";
+import { isControlPlaneLabels } from "../lib/nodeRole";
 import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
 import { outstandingRestart } from "../lib/nodeRestart";

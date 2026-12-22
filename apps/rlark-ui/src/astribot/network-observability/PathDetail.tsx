@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { NetworkPathSummary, NetworkPathSamplesResponse, NetworkSampleRangeSeconds } from "../../api";
+import type { NetworkPathSummary, NetworkPathSamplesResponse, NetworkSampleRangeSeconds } from "./api";
 import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
 import {

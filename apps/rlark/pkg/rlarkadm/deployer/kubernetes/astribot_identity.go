@@ -17,8 +17,16 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/component"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
 )
+
+// postDeployKCP takes the place of kcp's PostDeployFn, which would leave kcp's administrator kubeconfig in a ConfigMap.
+func (d *Installer) postDeployKCP(ctx context.Context, clientset *kubernetes.Clientset) error {
+	return component.PostDeployKCPWithIdentity(ctx, clientset, d.kubeconfig, func(pod string, admin []byte) error {
+		return issueKCPIdentities(ctx, d.kubeconfig, clientset, pod, admin)
+	})
+}
 
 // issueKCPIdentities gives the control plane's components their identities in kcp and writes each
 // credential into the Secret its Pods mount. kcp's administrator credential (admin) is used for this

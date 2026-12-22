@@ -56,7 +56,7 @@ func cameraFramesGateway(t *testing.T, parts <-chan string) string {
 func cameraFramesGatewayOn(t *testing.T, server string) string {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	g := &Gateway{config: Config{ServerAddress: server, CameraMaxLiveStreams: 2, CameraMaxLiveStreamsPerUser: 1}, serverTransport: http.DefaultTransport.(*http.Transport),
+	g := &Gateway{config: Config{ServerAddress: server, AstribotConfig: AstribotConfig{CameraMaxLiveStreams: 2, CameraMaxLiveStreamsPerUser: 1}}, serverTransport: http.DefaultTransport.(*http.Transport),
 		accessors: map[string]*resourceAccessor{"nodes": {get: func(_ context.Context, namespace, name string, _ metav1.GetOptions) (any, error) {
 			if name != "s1u-03-x86" {
 				return nil, apierrors.NewNotFound(schema.GroupResource{Group: "rlinf.io", Resource: "nodes"}, name)

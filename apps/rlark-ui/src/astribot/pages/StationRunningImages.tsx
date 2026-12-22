@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Box } from "lucide-react";
-import { imageReferenceTag } from "../../utils/imageReference";
+import { imageReferenceTag } from "../lib/imageReferenceTag";
 import { stationsApi, type StationRunningImage } from "../api";
 import { bilingual } from "../i18n";
 import { CopyValue } from "./StationFields";

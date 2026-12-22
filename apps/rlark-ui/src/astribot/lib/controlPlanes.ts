@@ -1,9 +1,7 @@
 import type { CRDNode } from "../../types.js";
 import { nodePrimaryAddress } from "./nodeNetwork.js";
-import {
-  getNodeAllLabels,
-  isControlPlaneLabels,
-} from "../../utils/nodeVisibility.js";
+import { getNodeAllLabels } from "../../utils/nodeVisibility.js";
+import { isControlPlaneLabels } from "./nodeRole.js";
 
 export interface ControlPlaneNode {
   name: string;

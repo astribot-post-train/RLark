@@ -3,6 +3,7 @@ import {
   type StorageClass,
 } from "./data";
 import { astribotMockRoute, mockStorageClasses, mockStorageFields, withMockDisplayName } from "./astribot/mockBackend";
+import { mockStationClusters } from "./astribot/mockStations";
 import type { CRDDomain, NodeEventEntry } from "./types";
 import type { CRDJob, CRDWorkflow } from "./crdModels";
 import { buildMockCRDNodes } from "./utils/nodes";
@@ -332,7 +333,7 @@ const json = (body: unknown, status = 200) =>
   });
 
 function clusterPayload() {
-  return clusters.map((cluster) => ({
+  return [...clusters, ...mockStationClusters].map((cluster) => ({
     ...cluster,
     agentNamespace: cluster.id,
     id: cluster.name,

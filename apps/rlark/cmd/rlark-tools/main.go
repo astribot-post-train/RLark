@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -27,21 +26,7 @@ func main() {
 	cmd.AddCommand(newSupervisorCommand())
 	cmd.AddCommand(newRayLauncherCommand())
 	cmd.AddCommand(newIdleCommand())
-	cmd.AddCommand(&cobra.Command{
-		Use:   "network-probe-echo",
-		Short: "Respond to fixed RLark diagnostic probes",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
-			defer cancel()
-			listener, err := net.Listen("tcp", ":"+observability.ProbePort)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = listener.Close() }()
-			return observability.ServeProbeEcho(ctx, listener)
-		},
-	})
+	cmd.AddCommand(observability.EchoCommand())
 	cmd.AddCommand(idlerelay.Command())
 
 	if err := cmd.Execute(); err != nil {

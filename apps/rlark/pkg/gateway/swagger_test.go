@@ -80,7 +80,7 @@ func registeredRoutes(t *testing.T) map[string]struct{} {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	(&Gateway{config: Config{NetworkObservability: true}}).RegisterRoutes(router)
+	(&Gateway{config: Config{AstribotConfig: AstribotConfig{NetworkObservability: true}}}).RegisterRoutes(router)
 
 	routes := map[string]struct{}{}
 	for _, route := range router.Routes() {

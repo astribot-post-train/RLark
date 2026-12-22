@@ -1,4 +1,4 @@
-import type { NetworkSamplePoint } from "../../api.js";
+import type { NetworkSamplePoint } from "../network-observability/api.js";
 import { calculateNoReplyRate, type NetworkTrendMetric } from "./networkObservability.js";
 
 export interface TopologyLabelAnchor {

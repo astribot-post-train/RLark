@@ -154,23 +154,6 @@
   line-height: 1.55;
 }
 
-.create-cluster-page .new-cluster-form {
-  align-items: flex-end;
-  flex-direction: column;
-}
-
-.create-cluster-page .new-cluster-field > input,
-.create-cluster-page .new-cluster-password input {
-  height: 44px;
-  background: var(--canvas);
-}
-
-.create-cluster-page .new-cluster-form-actions button {
-  height: 42px;
-  min-width: 150px;
-  justify-content: center;
-}
-
 .cluster-enrollment-notes {
   display: flex;
   flex-wrap: wrap;
@@ -377,14 +360,5 @@
   .signed-clusters-heading {
     align-items: flex-start;
     flex-direction: column;
-  }
-
-  .create-cluster-page .new-cluster-form {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .create-cluster-page .new-cluster-form-actions button {
-    width: 100%;
   }
 }

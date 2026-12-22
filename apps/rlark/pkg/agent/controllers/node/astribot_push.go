@@ -32,6 +32,46 @@ var managementNodeLabels = map[string]bool{
 // management plane's (isSiteOwnedNodeAnnotation), so none goes back up.
 var downwardNodeAnnotations = []string{"rlark.io/robot-call", "rlark.io/robot-restart", stationMarkSetAnnotation}
 
+// pullManagementLabels puts the labels that are the management plane's on the local Node, takes off those the
+// management Node does not declare, and answers whether it changed anything. A category is an annotation of the
+// management Node; every other label reaches the local Node through the Gateway's relay.
+func pullManagementLabels(mgmtNode *rlarkv1alpha1.Node, localNode *corev1.Node) bool {
+	declared := make(map[string]string)
+	for key, value := range mgmtNode.Labels {
+		if isManagementOwnedNodeLabel(key) {
+			declared[key] = value
+		}
+	}
+	for key, value := range mgmtNode.Annotations {
+		if isCategoryKey(key) {
+			declared[key] = value
+		}
+	}
+	changed := false
+	for key := range localNode.Labels {
+		if _, keep := declared[key]; isManagementOwnedNodeLabel(key) && !keep {
+			delete(localNode.Labels, key)
+			changed = true
+		}
+	}
+	for key, value := range declared {
+		if current, found := localNode.Labels[key]; !found || current != value {
+			localNode.Labels[key] = value
+			changed = true
+		}
+	}
+	return changed
+}
+
+func isManagementOwnedNodeLabel(key string) bool {
+	return isCategoryKey(key) || isSiteOwnedNodeLabel(key)
+}
+
+// isCategoryKey: the node's category, or one of its category tags (rlark.io/node-category-<category>).
+func isCategoryKey(key string) bool {
+	return key == rlarkv1alpha1.LabelNodeCategory || strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-")
+}
+
 // pullManagementAnnotations puts downwardNodeAnnotations of the management Node on the local Node, and answers
 // whether it changed it.
 func pullManagementAnnotations(mgmtNode *rlarkv1alpha1.Node, localNode *corev1.Node) bool {

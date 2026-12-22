@@ -1,5 +1,5 @@
 import { ArrowUpDown } from "lucide-react";
-import type { NetworkPathSummary, NetworkPathsSort } from "../../api";
+import type { NetworkPathSummary, NetworkPathsSort } from "./api";
 import type { Lang } from "../../i18n";
 import { bilingual } from "../i18n";
 import type { NetworkObservabilityState } from "../lib/networkController.js";

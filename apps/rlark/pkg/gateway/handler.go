@@ -322,17 +322,7 @@ func (g *Gateway) handleListFromPersistence(c *gin.Context, kind string, summary
 		return
 	}
 	if summary {
-		items := make([]publicJobSummary, 0, len(result.Items))
-		for _, item := range result.Items {
-			job := rlarkiov1alpha1.Job{}
-			data, err := json.Marshal(item)
-			if err != nil || json.Unmarshal(data, &job) != nil {
-				respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid stored Job")
-				return
-			}
-			items = append(items, summarizePublicJob(job))
-		}
-		c.JSON(http.StatusOK, gin.H{"items": items, "total": result.Total})
+		respondStoredJobSummaries(c, result)
 		return
 	}
 	for _, item := range result.Items {

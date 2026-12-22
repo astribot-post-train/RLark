@@ -28,7 +28,8 @@ const (
 // ErrLeaseLost stops this executor before another holder can write.
 var ErrLeaseLost = errors.New("member upgrade lease lost")
 
-func temporaryAPIError(err error) bool {
+// TemporaryAPIError reports an API or network failure that may pass by itself.
+func TemporaryAPIError(err error) bool {
 	var network net.Error
 	var status apierrors.APIStatus
 	return apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err) ||
@@ -43,7 +44,7 @@ func retryMemberAPI(ctx context.Context, action func(context.Context) error) err
 	var last error
 	err := wait.PollUntilContextCancel(retryCtx, time.Second, true, func(call context.Context) (bool, error) {
 		last = action(call)
-		if temporaryAPIError(last) {
+		if TemporaryAPIError(last) {
 			return false, nil
 		}
 		return last == nil, last

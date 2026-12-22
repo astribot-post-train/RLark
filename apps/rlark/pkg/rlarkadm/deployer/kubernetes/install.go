@@ -117,9 +117,7 @@ func (d *Installer) InstallTo(ctx context.Context, restConfig *rest.Config, cfg 
 
 		// Post-deploy hook
 		if c.Name == constants.ComponentKCP {
-			if err := component.PostDeployKCPWithIdentity(ctx, clientset, d.kubeconfig, func(pod string, admin []byte) error {
-				return issueKCPIdentities(ctx, d.kubeconfig, clientset, pod, admin)
-			}); err != nil {
+			if err := d.postDeployKCP(ctx, clientset); err != nil {
 				return err
 			}
 		} else if c.PostDeployFn != nil {

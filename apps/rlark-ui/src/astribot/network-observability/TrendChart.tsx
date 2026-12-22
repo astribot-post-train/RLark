@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { NetworkPathSamplesResponse, NetworkPathSummary } from "../../api";
+import type { NetworkPathSamplesResponse, NetworkPathSummary } from "./api";
 import { bilingual } from "../i18n";
 import { formatUtcClock, type NetworkTrendMetric } from "../lib/networkObservability";
 import { extractTrendSeries } from "../lib/networkTopology.js";

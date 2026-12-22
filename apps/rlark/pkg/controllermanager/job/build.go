@@ -30,11 +30,9 @@ func nodeMatchesSelector(node *rlarkv1alpha1.Node, selector map[string]string) b
 		labels = node.Labels // Compatibility before Agents reported observed labels.
 	}
 	for key, rawValue := range selector {
-		nodeValue, ok := labels[key]
-		if key == rlarkv1alpha1.LabelNodeCategory || strings.HasPrefix(key, rlarkv1alpha1.LabelNodeCategory+"-") {
-			if declared, found := node.Annotations[key]; found {
-				nodeValue, ok = declared, true
-			}
+		nodeValue, ok := declaredCategory(node, key)
+		if !ok {
+			nodeValue, ok = labels[key]
 		}
 		if !ok {
 			// Administrator metadata such as rlark.io/node-category-* lives on

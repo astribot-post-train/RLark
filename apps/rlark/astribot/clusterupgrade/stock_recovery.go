@@ -216,7 +216,7 @@ func (a *stockAttempt) write(ctx context.Context, phase stockPhase) error {
 }
 
 func executorInterrupted(ctx context.Context, err error) error {
-	if context.Cause(ctx) != nil || errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrExecutorInterrupted) || temporaryAPIError(err) {
+	if context.Cause(ctx) != nil || errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrExecutorInterrupted) || TemporaryAPIError(err) {
 		return errors.Join(ErrExecutorInterrupted, context.Cause(ctx), err)
 	}
 	return err

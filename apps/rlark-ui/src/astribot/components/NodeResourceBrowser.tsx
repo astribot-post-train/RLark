@@ -5,13 +5,14 @@ import { ColumnFilterButton, PageToolbar, Pagination, RefreshOverlay, useColumnF
 import type { Phase } from "../../data";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
-import { getNodeAllLabels, isControlPlaneLabels } from "../../utils/nodeVisibility";
+import { getNodeAllLabels } from "../../utils/nodeVisibility";
 import { bilingual } from "../i18n";
 import { nodeLabel } from "../lib/displayName";
 import type { Machine } from "../lib/machine";
 import { machineLANKey } from "../lib/machineLAN";
 import { nodeLinkHealth, nodeNetworkKey as nodeKey, type NodeNetworkDisplay } from "../lib/nodeNetwork";
 import { removalOutcome, removalStageProgress } from "../lib/nodeRemoval";
+import { isControlPlaneLabels } from "../lib/nodeRole";
 import { heldByVendor } from "../lib/robotPower";
 import { ClusterName } from "./ClusterName";
 import { NodeName } from "./NodeName";

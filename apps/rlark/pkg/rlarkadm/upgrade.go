@@ -7,7 +7,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/upgrader"
-	k8supgrade "github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/upgrader/kubernetes"
 )
 
 // Upgrade upgrades the components to match the provided deploy config.
@@ -30,16 +29,6 @@ func Rollback(cfg *types.DeployConfig) error {
 		return err
 	}
 	return runUpgrade(context.Background(), u, cfg, true)
-}
-
-// UpgradeStockDataPlane applies the standard Kubernetes component profile.
-// It is selected by explicitly opted-in stock batch children.
-func UpgradeStockDataPlane(ctx context.Context, cfg *types.DeployConfig, rollback bool, check func(context.Context) error) error {
-	u, err := k8supgrade.NewStockDataPlane(cfg, check)
-	if err != nil {
-		return err
-	}
-	return runUpgrade(ctx, u, cfg, rollback)
 }
 
 func runUpgrade(ctx context.Context, u upgrader.Upgrader, cfg *types.DeployConfig, rollback bool) error {

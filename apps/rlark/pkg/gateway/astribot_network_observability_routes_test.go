@@ -30,7 +30,7 @@ func TestNetworkObservabilityRoutesArePreviewAndAdminProtected(t *testing.T) {
 		t.Fatalf("disabled preview route status = %d, want 404", response.Code)
 	}
 
-	enabledGateway := &Gateway{config: Config{NetworkObservability: true, JWTTokenTTL: time.Hour}, jwtSigningKey: key}
+	enabledGateway := &Gateway{config: Config{AstribotConfig: AstribotConfig{NetworkObservability: true}, JWTTokenTTL: time.Hour}, jwtSigningKey: key}
 	enabled := gin.New()
 	enabledGateway.RegisterRoutes(enabled)
 	if response := request(enabled, ""); response.Code != http.StatusUnauthorized {

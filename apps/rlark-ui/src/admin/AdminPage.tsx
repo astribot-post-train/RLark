@@ -455,7 +455,6 @@ export function NodeDetailPanel({
   onUpdateAnnotation: (key: string, value: string) => void;
   onNewLabelKey: (v: string) => void;
   onNewLabelValue: (v: string) => void;
-  onDisplayNameSaved: (node: CRDNode) => void;
 }) {
   const { zh, c } = ctx;
   const isEditing = ctx.editingNode === nodeKey(node);
@@ -1576,7 +1575,6 @@ export function AdminPage({
     onUpdateAnnotation: updateAnnotation,
     onNewLabelKey: setNewLabelKey,
     onNewLabelValue: setNewLabelValue,
-    onDisplayNameSaved: (saved: CRDNode) => setNodes((current) => current.map((n) => (n.metadata.namespace === saved.metadata.namespace && n.metadata.name === saved.metadata.name ? saved : n))),
   };
 
   const selectedNodeObj =

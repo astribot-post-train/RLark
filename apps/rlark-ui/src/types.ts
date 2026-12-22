@@ -299,5 +299,9 @@ export type AdminNavItem = {
   icon: typeof Activity;
   zh: string;
   en: string;
+  // The page a parent opens when it is not its first child.
+  landing?: string;
+  // Set on an entry that is a sub-page of this page (/admin/<page>/<id>) and not a page of its own.
+  subPageOf?: string;
   children?: AdminNavItem[];
 };
