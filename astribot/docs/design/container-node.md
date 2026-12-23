@@ -37,6 +37,8 @@ The node joins like an admitted machine that reaches Station API only through it
    container-node --config <file>
    ```
 
+   A machine that restarts and takes no start command (a dev task) keeps `astribot/container-node/start.sh` beside its nodes' state directories on shared storage, with `libtalloc2`, `iptables` and what they need in `debs/`. After each start, `bash <that directory>/start.sh <node>` installs the packages, makes the keepalive's Python and starts the program, without the network or an image of its own; it does nothing where the program runs already.
+
 On start the program:
 
 1. links `/var/lib/station/wg`, `/etc/rlark/station`, `/opt/rlark/bin` and the gateway unit's drop-in directory to the state directory;

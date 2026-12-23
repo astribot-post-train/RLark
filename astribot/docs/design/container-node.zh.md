@@ -44,6 +44,8 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
    container-node --config <文件>
    ```
 
+   会重启、又不能设启动命令的机器（星流开发任务），把 `astribot/container-node/start.sh` 放在各节点状态目录的上一级，旁边的 `debs/` 放 `libtalloc2`、`iptables` 和它们的依赖。每次开机后只跑 `bash <上一级目录>/start.sh <节点>`：装包、建保活用的 Python、启动程序，都用共享存储上的文件，不联网，也不必另存镜像；已在运行时什么都不做。
+
 程序启动时依次做这些：
 
 1. 把 `/var/lib/station/wg`、`/etc/rlark/station`、`/opt/rlark/bin` 和网关单元的 drop-in 目录链接到状态目录；
