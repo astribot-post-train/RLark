@@ -311,11 +311,11 @@ rlarkctl release apply -e environments/live.yaml --to /home/server/rl/management
 
 ## 不在发布构建里的镜像
 
-- `csi-driver-rclone` 的补丁版（两个补丁见 [upstream.md](upstream.md)）：
+- `csi-driver-rclone` 的补丁版（三个补丁见 [upstream.md](upstream.md)）：
   ```bash
   astribot/csi-rclone-ks3/build.sh /abs/new/dir   # 单测 + 静态编译出 rcloneplugin
   docker build -f astribot/csi-rclone-ks3/Dockerfile --build-arg BASE=<仓库>/csi-rclone/csi-driver-rclone:v0.2.0 \
-    -t <仓库>/csi-rclone/csi-driver-rclone:v0.2.0-ks3.5 /abs/new/dir
+    -t <仓库>/csi-rclone/csi-driver-rclone:v0.2.0-ks3.6 /abs/new/dir
   ```
   新摘要写进 `pinned.yaml` 的 `csi-rclone`，在 `addons` 阶段上线。替换插件 Pod 会断开该节点所有 rclone 卷。Addon 设了 `nodeUpdateStrategy=OnDelete` 的集群，确认没有 Pod 在用卷后逐个节点替换；默认的 `RollingUpdate` 下，新的 `rcloneImage` 会自己滚完每个节点、断开所有挂载，所以发布新摘要前先看各集群的取值。
   从 `v0.2.0-ks3.3`、`ks3.4` 换到 `ks3.5` 的步骤（用户定好时间再做）：
@@ -325,6 +325,7 @@ rlarkctl release apply -e environments/live.yaml --to /home/server/rl/management
   4. 确认节点上没有 Pod 在用 rclone 卷，一起删掉所有 `csi-driver-rclone-node` Pod，DaemonSet 用新镜像重建。还挂着的卷会断（`Transport endpoint is not connected`），用它的 Pod 要重起。
   5. 核对：插件日志开头的 `version` 是 `v0.2.0-ks3.5`；起一个挂 `kpfs` 的维护 Job 写几百个小文件后停掉，文件齐全。
   2026-12-23 14:07 机器人集群已换（镜像 `sha256:70ada203…`，Gateway 早已渲染 `transfers=32`）；金山云和东莞集群没换，镜像已拷进金山云仓库。那个集群的取值是 `RollingUpdate`、一次只换 1 个，有离线机器人时轮不到 server008，所以先停掉用卷的 Run（等对话传完），再把 Addon 的 `nodeSelector` 设成 `kubernetes.io/hostname=none` 撤下全部插件 Pod，然后设回空、用新镜像一起装回，不到 1 分钟。实测 server008 写 800 个 100 KB 文件，24 秒内在 57 上收齐（约每秒 34 个，原来约 4.5 个）。
+  `ks3.6`（`read-wait.patch`，12-23）还没有上线，也没写进 `pinned.yaml`：和上面一样，换插件会断开在用的挂载，要先停用卷的 Job。
   整套发布会带上 `pinned.yaml` 里的新摘要：取值是 `RollingUpdate` 的集群会自己换插件、断开在用的挂载，发布前先停用卷的 Job。
   影响：每个 SMB 挂载最多 32 条连接（原来 4）；S3 带写缓存的挂载从 4 路变成配置里的 8 路；`ks3` 的 `low-level-retries=30` 对读也生效；`buffer-size` 从写着 64M、实际 16M 改成写 16M，内存不变（所以先换 Gateway：旧选项配新插件，每个打开的文件和每路上传最多占 64M）；停 Job 可能多等一会，直到写回完成。
 - 2026-12-10 12:0x：RLark 的运维不等 Run（5cbac65，用户 12-10）。`rlark-robot-s1u-01/s1u-robot` 升到 v1.10.0（DaemonSet 去掉 `whenIdle`），`image` 换成 `registry.rlark.internal:5443/rlark/s1u-robot@sha256:2402a5ab09083d8cbdca613e00fa5821f92049907386f75408bdd257d97c9405`（5cbac65 的 `/s1u` 四个目录叠在现网 ad4153d2 上，在 5090 构建，推 `127.0.0.1:5443`，没拷金山云），43 台 2 分钟内一起换上；Gateway `localhost:5555/rlark@sha256:1622c3b8e5a9513f85f0706da88c08a900fb738b579908c524ffe10b633cf53b`（5cbac65 的 gateway 叠在 fec5bbbc 上）、控制台 `localhost:5555/rlark-ui@sha256:7caa51584e322cfeb1e4d96539cd8b8ec65ff0d963b3e354de5329e4582f7c10`（5cbac65 的 dist 叠在 e2890b6b 上）、station-controller `localhost:5555/station-controller@sha256:2d6551e61cb9bbd42b4b93861b08e3ac7446076fe0aa0010ce4793c5aa7069c0`（5cbac65 叠在 2e9606d2 上）；原环境文件 `control-plane.env.bak-ops-no-run`。按钮下电、修复流水线、节点维护、人按的回位和点名先扣下 Run 的认领、等设备层放掉会话、做完还回去；归还厂商和移除节点不再因 Run 占着拒绝。station-agent（`station-gateway` 换程序和上联自愈不再看在用标记）没上线，随下一次整套发布。

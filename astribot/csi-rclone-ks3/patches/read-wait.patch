@@ -1,0 +1,212 @@
+diff --git a/vendor/github.com/rclone/rclone/fs/chunkedreader/parallel.go b/vendor/github.com/rclone/rclone/fs/chunkedreader/parallel.go
+index 15d0da4..fead9c4 100644
+--- a/vendor/github.com/rclone/rclone/fs/chunkedreader/parallel.go
++++ b/vendor/github.com/rclone/rclone/fs/chunkedreader/parallel.go
+@@ -99,6 +99,8 @@ func (s *stream) read(p []byte) (n int, err error) {
+ 		return n, nil
+ 	}
+ 	for {
++		// Looked at before the read, which then has all that readFrom wrote.
++		ended := len(s.err) > 0
+ 		var nn int
+ 		nn, err = s.rw.Read(p[n:])
+ 		fs.Debugf(s.cr.o, "%s: rw.Read nn=%d, err=%v", s.name, nn, err)
+@@ -114,6 +116,15 @@ func (s *stream) read(p []byte) (n int, err error) {
+ 		if n >= len(p) {
+ 			break
+ 		}
++		// readFrom failed, or the file was shorter than expected: no write will come.
++		if ended {
++			err = <-s.err
++			s.err <- err // for close
++			if err == nil {
++				err = io.ErrUnexpectedEOF
++			}
++			return n, err
++		}
+ 		// Wait for a write to happen to read more
+ 		s.rw.WaitWrite(s.ctx)
+ 	}
+@@ -255,7 +266,8 @@ func (cr *parallel) Read(p []byte) (n int, err error) {
+ 
+ 		// Read from the stream
+ 		stream := cr.streams[0]
+-		nn, err := stream.read(p[n:])
++		var nn int
++		nn, err = stream.read(p[n:])
+ 		n += nn
+ 		cr.offset += int64(nn)
+ 		if err == io.EOF {
+diff --git a/vendor/github.com/rclone/rclone/fs/chunkedreader/parallel_ended_test.go b/vendor/github.com/rclone/rclone/fs/chunkedreader/parallel_ended_test.go
+new file mode 100644
+index 0000000..22763f9
+--- /dev/null
++++ b/vendor/github.com/rclone/rclone/fs/chunkedreader/parallel_ended_test.go
+@@ -0,0 +1,59 @@
++package chunkedreader
++
++import (
++	"context"
++	"io"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	_ "github.com/rclone/rclone/backend/local"
++	"github.com/rclone/rclone/fs"
++	"github.com/stretchr/testify/require"
++)
++
++// shortObject is a remote file that became shorter than its listing says.
++type shortObject struct{ fs.Object }
++
++func (o shortObject) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
++	return io.NopCloser(io.LimitReader(zeros{}, 1000)), nil
++}
++
++type zeros struct{}
++
++func (zeros) Read(p []byte) (int, error) { return len(p), nil }
++
++// A stream that ends before its range does (the file was replaced or deleted) fails the read instead of leaving it waiting.
++func TestParallelStreamEndsEarly(t *testing.T) {
++	dir := t.TempDir()
++	require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), make([]byte, 100000), 0o600))
++	f, err := fs.NewFs(context.Background(), dir)
++	require.NoError(t, err)
++	o, err := f.NewObject(context.Background(), "f")
++	require.NoError(t, err)
++	require.NoError(t, os.Remove(filepath.Join(dir, "f")))
++	for name, test := range map[string]struct {
++		o    fs.Object
++		read int
++	}{"deleted": {o, 0}, "shorter": {shortObject{o}, 1000}} {
++		t.Run(name, func(t *testing.T) {
++			type result struct {
++				n   int
++				err error
++			}
++			done := make(chan result, 1)
++			go func() {
++				b, err := io.ReadAll(New(context.Background(), test.o, 8<<20, 8<<20, 16))
++				done <- result{len(b), err}
++			}()
++			select {
++			case got := <-done:
++				require.Error(t, got.err)
++				require.Equal(t, test.read, got.n)
++			case <-time.After(5 * time.Second):
++				t.Fatal("never answered")
++			}
++		})
++	}
++}
+diff --git a/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/arrived_test.go b/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/arrived_test.go
+new file mode 100644
+index 0000000..a9644e7
+--- /dev/null
++++ b/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/arrived_test.go
+@@ -0,0 +1,45 @@
++package downloaders
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	_ "github.com/rclone/rclone/backend/local"
++	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/lib/ranges"
++	"github.com/rclone/rclone/vfs/vfscommon"
++	"github.com/stretchr/testify/require"
++)
++
++// wholeItem is a cached file that has all its data.
++type wholeItem struct{}
++
++func (wholeItem) HasRange(ranges.Range) bool                         { return true }
++func (wholeItem) FindMissing(ranges.Range) ranges.Range              { return ranges.Range{} }
++func (wholeItem) WriteAtNoOverwrite([]byte, int64) (int, int, error) { return 0, 0, nil }
++
++// A range that arrived after its reader found it missing is answered at once, by a file open for long too.
++func TestDownloadOfARangeThatArrivedMeanwhile(t *testing.T) {
++	dir := t.TempDir()
++	require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), make([]byte, 100000), 0o600))
++	f, err := fs.NewFs(context.Background(), dir)
++	require.NoError(t, err)
++	src, err := f.NewObject(context.Background(), "f")
++	require.NoError(t, err)
++	opt := vfscommon.Opt
++	opt.Context = context.Background()
++	dls := New(wholeItem{}, &opt, "f", src)
++	time.Sleep(backgroundKickerInterval + 100*time.Millisecond)
++	done := make(chan error, 1)
++	go func() { done <- dls.Download(ranges.Range{Pos: 0, Size: 4096}) }()
++	select {
++	case err := <-done:
++		require.NoError(t, err)
++	case <-time.After(2 * time.Second):
++		t.Fatal("never answered")
++	}
++	require.NoError(t, dls.Close(nil))
++}
+diff --git a/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/downloaders.go b/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/downloaders.go
+index cab3a85..e393ae0 100644
+--- a/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/downloaders.go
++++ b/vendor/github.com/rclone/rclone/vfs/vfscache/downloaders/downloaders.go
+@@ -119,16 +119,18 @@ func New(item Item, opt *vfscommon.Options, remote string, src fs.Object) (dls *
+ 	go func() {
+ 		defer dls.wg.Done()
+ 		ticker := time.NewTicker(backgroundKickerInterval)
+-		select {
+-		case <-ticker.C:
+-			err := dls.kickWaiters()
+-			if err != nil {
+-				fs.Errorf(dls.src, "vfs cache: failed to kick waiters: %v", err)
++		defer ticker.Stop()
++		for {
++			select {
++			case <-ticker.C:
++				err := dls.kickWaiters()
++				if err != nil {
++					fs.Errorf(dls.src, "vfs cache: failed to kick waiters: %v", err)
++				}
++			case <-ctx.Done():
++				return
+ 			}
+-		case <-ctx.Done():
+-			break
+ 		}
+-		ticker.Stop()
+ 	}()
+ 
+ 	return dls
+@@ -265,6 +267,12 @@ func (dls *Downloaders) Download(r ranges.Range) (err error) {
+ 		return err
+ 	}
+ 
++	// The range may have arrived since the caller found it missing: the downloader that would say so is gone.
++	if dls.item.FindMissing(r).IsEmpty() {
++		dls.mu.Unlock()
++		return nil
++	}
++
+ 	dls.waiters = append(dls.waiters, waiter)
+ 	dls.mu.Unlock()
+ 	return <-errChan
+@@ -396,7 +404,11 @@ func (dls *Downloaders) _dispatchWaiters() {
+ 		// Clip the size against the actual size in case it has shrunk
+ 		r := waiter.r
+ 		r.Clip(dls.src.Size())
+-		if dls.item.HasRange(r) {
++		// Wake the waiter if its data has arrived, or if there is nothing
++		// left to download for it. _ensureDownloader starts a downloader
++		// only when FindMissing is non empty, so a waiter with nothing
++		// missing would otherwise never be woken by anything.
++		if dls.item.HasRange(r) || dls.item.FindMissing(waiter.r).IsEmpty() {
+ 			waiter.errChan <- nil
+ 		} else {
+ 			newWaiters = append(newWaiters, waiter)

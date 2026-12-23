@@ -53,12 +53,13 @@
 
 ## rclone CSI 节点插件的补丁
 
-插件的官方仓库是 `https://github.com/veloxpack/csi-driver-rclone`，基线 v0.2.0（`5c9e16bb`，自带 rclone v1.71.2）。`astribot/csi-rclone-ks3/build.sh` 按顺序打两个补丁，换基线时逐个核对还要不要：
+插件的官方仓库是 `https://github.com/veloxpack/csi-driver-rclone`，基线 v0.2.0（`5c9e16bb`，自带 rclone v1.71.2）。`astribot/csi-rclone-ks3/build.sh` 按顺序打三个补丁，换基线时逐个核对还要不要：
 
 | 补丁 | 改了什么 | 为什么 |
 |---|---|---|
 | `ks3-integrity.patch` | rclone 的 `backend/s3`；插件的 `config_isolation.go` | KS3 的校验、重试和改名；每个卷用自己的 remote（[architecture.md](architecture.md)） |
 | `writeback.patch` | rclone 的 `vfs/`：`vfscommon.Options` 加 `Context`，读、写、写回和下载从它取 rclone 选项（`read.go`、`write.go`、`vfs.go`、`vfscache/item.go`、`vfscache/writeback/writeback.go`、`vfscache/downloaders/downloaders.go`）。插件的 `nodeserver.go`：把挂载的配置放进 `Context`；`waitForWriteback` 代替 `waitForVFSCacheSync` | 官方的 VFS 用自己的 `context.Background()`，只看得到进程全局的 `transfers`（4）、`buffer-size`（16M）、`low-level-retries`（10），挂载选项里的不起作用。官方卸载时最多查 5 次（约 30 秒）就照卸并报成功，缓存目录按挂载点命名，没写回的文件再也不会上传 |
+| `read-wait.patch` | rclone 的 `fs/chunkedreader/parallel.go`、`vfs/vfscache/downloaders/downloaders.go` | 读请求永远不返回的两处。① `vfs-read-chunk-streams` 的并行读：后台流提前结束（文件被替换、删除或变短）时，读的一方只等新数据、不看流已结束，外层又丢掉它的错误；官方 master 也还没修（12-23 查）。② 数据在排队前刚好到齐时没人唤醒等待者，唤醒的定时器只响一次；官方 master 已修，换到带这处修复的基线时去掉 |
 
 挂载选项里的 `checkers`、`fast-list` 对挂载没有作用（rclone 只在同步命令里用）。
 
