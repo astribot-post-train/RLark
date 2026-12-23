@@ -342,6 +342,45 @@ def test_repaired_by_a_step_and_a_fault_soon_after_goes_on_from_the_next(tmp_pat
     assert pipeline.now["steps"][0]["step"] == "driver"
 
 
+def self_check(clock, *failed, round="powered"):
+    return {"rlark.io/self-check": json.dumps(dict(round=round, checked_at=clock.now, failed=[dict(name=name) for name in failed]))}
+
+
+@pytest.mark.parametrize("camera_state, stuck", [("recovering", {}), ("stuck", camera(repair.MISWIRED)),
+                                                 ("stuck", camera(repair.NO_DEVICE))])
+def test_a_driver_that_serves_no_joints_is_restarted_whatever_the_cameras_do(tmp_path, camera_state, stuck):
+    """A wrist camera that came and went hid for hours that the driver had stopped serving joints: the self-check said
+    so all the while, and its failure was taken for the camera's."""
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    labels = {"rlark.io/camera-state": camera_state, "rlark.io/self-check-state": "failed"}
+    pipeline.tick(labels, dict(stuck, **self_check(clock, "驱动新订阅", "相机 wrist_left")))
+    clock.now += repair.FAULT_PERSIST_SECONDS
+    # The camera is back for a moment: the driver's fault counts on.
+    pipeline.tick(dict(labels, **{"rlark.io/camera-state": "ok"} if not stuck else {}),
+                  dict(stuck, **self_check(clock, "驱动新订阅")))
+    finish(pipeline)
+    assert [step["step"] for step in pipeline.now["steps"]] == ["driver"]
+    assert calls[:2] == [("driver_command", False), ("driver_command", True)]
+    assert "self-check failed: 驱动新订阅" in pipeline.now["cause"]
+
+
+def test_a_camera_called_for_today_does_not_keep_the_driver_from_its_restart(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    pipeline.tried = {"camera": (repair.STEPS.index("call"), clock.now)}
+    labels = {"rlark.io/camera-state": "stuck", "rlark.io/self-check-state": "failed"}
+    pipeline.tick(labels, dict(CAMERAS, **self_check(clock, "驱动新订阅")))
+    finish(pipeline)
+    assert pipeline.now["steps"][0]["step"] == "driver"
+
+
+def test_a_self_check_of_cameras_or_of_a_booting_robot_waits_for_the_cameras(tmp_path):
+    service, pipeline, clock, calls, events = robot(tmp_path)
+    failed = {"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}
+    assert pipeline.fault(failed, self_check(clock, "相机 head")) == ""
+    assert pipeline.fault(failed, self_check(clock, "ROS master", round="unpowered")) == ""
+    assert pipeline.fault(dict(failed, **{"rlark.io/camera-state": "ok"}), self_check(clock, "相机 head")) == "self-check failed"
+
+
 def test_a_self_check_that_has_not_run_again_is_waited_for(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     failed = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "failed"}
@@ -418,7 +457,7 @@ def test_nothing_while_in_use_and_a_robot_not_wanted_ready_calls_at_once(tmp_pat
 
 def test_a_camera_still_on_its_own_ladder_is_no_fault_and_a_press_waits_for_a_step(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
-    assert pipeline.fault({"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}) == ""
+    assert pipeline.fault({"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}, {}) == ""
     service.repairing = "driver"
     status, body = service.act("driver_on")
     assert status == 409 and body["reason"] == "repairing: driver"

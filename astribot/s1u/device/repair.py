@@ -53,6 +53,7 @@ BEYOND_DRIVER = tuple(reason.split("（")[0] for reason in (NO_DEVICE, NO_SERVIC
 # And for one that only hands bring back: another plug, cable or camera.
 HANDS = tuple(reason.split("%")[0] for reason in (MISWIRED, UNANSWERING))
 CAMERA_FAULTS = {"camera stuck", "cameras still without frames", "self-check failed"}
+CAMERA_ITEM = "相机 "  # how the self-check names its item of a camera
 # The code of a motor that does not answer its EtherCAT board: the board, and the motor's place among the board's in
 # the vendor's motor map (no CAN port, nor CAN id). It comes and goes by itself, and no step here changes that.
 MOTOR_SILENT = re.compile(r"122([123])0([0-8])00")
@@ -66,8 +67,10 @@ CALLED = ("called", "acknowledged")
 CONTROL_GONE = "the vendor's control process does not answer"
 DRIVER_DOWN = "the driver does not stay up"
 DRIVER_ATTEMPTS = 3
+# The self-check failed on more than cameras, and on what: the driver serves no joints, say.
+ROBOT_FAILED = "self-check failed: "
 # What makes a fault the same one again: its cause also names codes and positions, and the failures that came with it.
-KINDS = ("past its limit", "camera", "hardware errors", CONTROL_GONE, DRIVER_DOWN, "self-check failed")
+KINDS = ("past its limit", ROBOT_FAILED, "camera", "hardware errors", CONTROL_GONE, DRIVER_DOWN, "self-check failed")
 
 
 def noted(annotations, name):
@@ -246,14 +249,22 @@ class Repair:
             # last: read by the version before, which a rollback starts on this record.
             kube.replace(str(self.record), json.dumps(dict(now=self.now, last=None, tried=self.tried), ensure_ascii=False))
 
-    def fault(self, labels):
+    def fault(self, labels, annotations):
         """Why the robot needs repair now, or ""."""
         causes = []
-        camera, check = labels.get("rlark.io/camera-state"), labels.get("rlark.io/self-check-state")
+        camera = labels.get("rlark.io/camera-state")
         if camera == "stuck":
             causes.append("camera stuck")
-        if check == "failed" and camera != "recovering":
-            causes.append("self-check failed")
+        if labels.get("rlark.io/self-check-state") == "failed":
+            # A camera on its own ladder, or given up by it, accounts for the self-check's cameras and nothing else. The
+            # round without motor power fails on the vendor's software while a robot boots, its cameras still to come.
+            check = noted(annotations, "rlark.io/self-check")
+            names = [item["name"] for item in check.get("failed", [])]
+            others = [name for name in names if not name.startswith(CAMERA_ITEM)]
+            if others and check["round"] == "powered":
+                causes.append(ROBOT_FAILED + "、".join(others))
+            elif camera != "recovering":
+                causes.append("self-check failed")
         if self.power.summary() == "fault":
             causes.append("hardware errors %s" % ",".join(self.power.state()["errors"]))
         if self.power.pose.waiting == "control_unknown":
@@ -298,7 +309,7 @@ class Repair:
     def tick(self, labels, annotations):
         """One look; the steps themselves run on a thread of their own."""
         before = json.dumps(self.now)
-        fault, phase = self.fault(labels), self.now["phase"]
+        fault, phase = self.fault(labels, annotations), self.now["phase"]
         cause, cleared = self.persisting(fault, labels), self.cleared(fault, labels)
         if phase in ("idle", "repaired") and cause:
             self.begin(cause, self.first_step(cause, annotations), annotations)
@@ -360,7 +371,8 @@ class Repair:
             first = STEPS.index("reboot")
         # Stopping the driver and the motors takes the cameras that work away and brings no such camera back: the
         # reboot at once.
-        if "hardware errors" not in cause and (all_stuck_for(annotations, BEYOND_DRIVER) or cause == CONTROL_GONE):
+        for_driver = "hardware errors" in cause or ROBOT_FAILED in cause
+        if not for_driver and (all_stuck_for(annotations, BEYOND_DRIVER) or cause == CONTROL_GONE):
             first = max(first, STEPS.index("reboot"))
         return min(first, STEPS.index("call"))
 
@@ -432,7 +444,8 @@ class Repair:
 
     def outdated_check(self, annotations):
         """Why the self-check's failure is no cause for a step yet, or ""."""
-        if self.now["cause"] == "self-check failed" and 0 < self_checked_at(annotations) <= self.refused_at:
+        only_self_check = self.now["cause"].startswith("self-check failed") and "; " not in self.now["cause"]
+        if only_self_check and 0 < self_checked_at(annotations) <= self.refused_at:
             return "the self-check runs again: it failed while the robot was not to be touched"
         return ""
 

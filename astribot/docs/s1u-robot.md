@@ -94,6 +94,8 @@ and annotation `rlark.io/cameras`.
 Runs inside the power service to recover faults that camera recovery and power convergence did not clear:
 `camera` (`camera-state=stuck`), `self-check` (`self-check-state=failed`), `hardware` (vendor error codes), `control`
 (control process unresponsive), `limit` (joint past limit in driver log), and `driver` (driver failed to stay up).
+A camera that is recovering or stuck accounts only for the self-check's cameras: what else its powered round failed on, such as
+a driver that serves no joints (`驱动新订阅`), is a fault of its own, named in the cause, and gets the driver step.
 
 Steps run once in order: `limit` (only for joint-limit faults: temporarily widen the limit of each joint past its own,
 home, restore config), `driver`, `power`, `reboot`, and `call` (red lamp and voice until cleared or acknowledged). Each
