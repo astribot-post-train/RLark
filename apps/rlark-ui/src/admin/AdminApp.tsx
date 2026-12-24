@@ -29,6 +29,7 @@ import { useBackendMode, usePersistentState } from "../hooks";
 import { SSHKeysPage } from "../pages/SSHKeys";
 import { ImageRegistriesPage } from "../pages/ImageRegistries";
 import { AstribotAdminPages } from "../astribot/AdminPages";
+import { bilingual } from "../astribot/i18n";
 import { SystemConfigPage } from "../pages/SystemConfig";
 import { JobsPage } from "../pages/Jobs";
 import { parseAdminRoute } from "../utils/route";
@@ -42,7 +43,7 @@ import {
 import { authApi } from "../backend";
 import { PortalDeparture } from "../astribot/iam/PortalScreens";
 import type { PortalGate } from "../astribot/iam/usePortalGate";
-import { RemovalProgressProvider } from "../astribot/components/RemovalProgress";
+import { RemovalProgressShell } from "../astribot/components/RemovalProgress";
 
 export function AdminLogin({
   lang,
@@ -216,11 +217,11 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
   const [theme, setTheme] = usePersistentState<Theme>("rlark-theme", "light");
   // Behind the portal the server session has already decided the role, and a
   // native admin form is never an option: no session means leave for /login.
-  const [loggedIn, setLoggedIn] = useState(() =>
-    portal
-      ? portal.admin
-      : import.meta.env.DEV ||
-        (typeof sessionStorage !== "undefined" && hasAuthSession("admin")),
+  const [loggedIn, setLoggedIn] = useState(
+    () =>
+      portal?.admin ??
+      (import.meta.env.DEV ||
+        (typeof sessionStorage !== "undefined" && hasAuthSession("admin"))),
   );
   const [standaloneUserName, setUserName] = useState(
     () => sessionStorage.getItem("rlark-admin-user-name") || "admin",
@@ -290,12 +291,13 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
   }
 
   return (
-    <div
+    <RemovalProgressShell
       className={
         "app-shell theme-" + theme + (collapsed ? " sidebar-collapsed" : "")
       }
+      zh={zh}
+      compact={adminPage !== "clusters-nodes"}
     >
-      <RemovalProgressProvider zh={zh} compact={adminPage !== "clusters-nodes"}>
       <aside className="sidebar">
         <Logo lang={lang} />
         <nav>
@@ -396,7 +398,7 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
             clearAuthSession();
             setLoggedIn(false);
           }}
-          createLabel={zh ? "新建集群" : "New Cluster"}
+          createLabel={bilingual(zh)("新建集群", "New Cluster")}
         />
         {adminPage === "dashboard" && (
           <AdminDashboard copy={c} onNavigate={navigate} />
@@ -485,7 +487,6 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
         )}
         <PlatformFooter lang={lang} />
       </main>
-      </RemovalProgressProvider>
-    </div>
+    </RemovalProgressShell>
   );
 }

@@ -214,8 +214,19 @@ function useRemovalStore(zh: boolean) {
   return { entries, completionRevision, notifications, setNotifications, registerClusters, registerNodes, submit, dismiss };
 }
 
+type RemovalProgressProps = { children: ReactNode; zh: boolean; compact?: boolean };
+
+// The administrator shell's own element: the notices stand inside it because its class carries the theme.
+export function RemovalProgressShell({ className, ...progress }: RemovalProgressProps & { className: string }) {
+  return (
+    <div className={className}>
+      <RemovalProgressProvider {...progress} />
+    </div>
+  );
+}
+
 // Owns node-removal operations for the authenticated administrator shell.
-export function RemovalProgressProvider({ children, zh, compact = false }: { children: ReactNode; zh: boolean; compact?: boolean }) {
+export function RemovalProgressProvider({ children, zh, compact = false }: RemovalProgressProps) {
   const { entries, completionRevision, notifications, setNotifications, registerClusters, registerNodes, submit, dismiss } = useRemovalStore(zh);
   const [drawerKey, setDrawerKey] = useState<string>();
   const [collapsed, setCollapsed] = useState(compact);

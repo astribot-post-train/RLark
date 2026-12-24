@@ -22,6 +22,7 @@ import { useAutoRefresh } from "../hooks";
 import { formatChinaDateTime } from "../utils/time";
 import { RefreshOverlay } from "../components/shared";
 import { NodeName } from "../astribot/components/NodeName";
+import { bilingual } from "../astribot/i18n";
 import { heldByVendor } from "../astribot/lib/robotPower";
 
 type DashboardData = {
@@ -187,10 +188,8 @@ export function AdminDashboard({
 
   const actions = [
     {
-      label: zh ? "新建集群" : "New cluster",
-      description: zh
-        ? "用一台机器建新场地的集群"
-        : "Make a new site's cluster from a machine",
+      label: bilingual(zh)("新建集群", "New cluster"),
+      description: bilingual(zh)("用一台机器建新场地的集群", "Make a new site's cluster from a machine"),
       icon: PackagePlus,
       target: "create-cluster",
     },

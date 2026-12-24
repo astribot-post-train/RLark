@@ -198,7 +198,7 @@ test("the native user form is mounted only outside portal mode", () => {
 
 test("the admin console never mounts its native form behind the portal", () => {
   assert.equal(adminAppSource.match(/<AdminLogin/g)?.length, 1);
-  assert.match(adminAppSource, /portal\s+\? portal\.admin\s+:/);
+  assert.match(adminAppSource, /portal\?\.admin \?\?/);
   assert.match(adminAppSource, /if \(!loggedIn\) \{\s+if \(portal\) return <PortalDeparture/);
   assert.match(portalScreensSource, /export function PortalDeparture[^]*?void returnToPortal\(addressPath\(window\.location\)\);[^]*?return <PortalStatus/);
 });
