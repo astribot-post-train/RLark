@@ -114,7 +114,7 @@ case "$*" in
 "get nodes -l !"*) printf 'node/w1\nnode/w2\n' ;;
 "get nodes -o jsonpath"*) printf '%s True\n' cp1 cp2 w1 w2 ;;
 "-n rlark-system get daemonset"*) exit 1 ;;
-"get node/"*) echo True ;;
+"get node "*) echo True ;;
 *"get job kube-upgrade-control-"*) echo /1 ;;
 *"get job"*) echo 1/ ;;
 *"apply -f"*) cat >/dev/null ;;
@@ -137,7 +137,7 @@ case "$*" in
 "get nodes -l node-role"*) echo node/cp1 ;;
 "get nodes -l !"*) exit 1 ;;
 "-n rlark-system get daemonset"*) exit 1 ;;
-"get node/"*) echo True ;;
+"get node "*) echo True ;;
 *"get job"*) echo /1 ;;
 *"apply -f"*) cat >/dev/null ;;
 esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")

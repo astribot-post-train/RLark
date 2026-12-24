@@ -131,11 +131,11 @@ to() {
 # then the worker through the API.
 back() { # the version to return to; the bundle used is the one of the failed upgrade
   local image
-  image=$(image "$(k version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])')")
+  image=$(image "$(server_version k)")
   k create configmap written-after-the-snapshot --from-literal=a=b >/dev/null
   local t0=$(date +%s)
   docker run --rm --privileged --pid=container:$NAME-control-plane --net=container:$NAME-control-plane -e PHASE=rollback -e KUBE_VERSION="$1" "$image" 2>&1 | sed 's/^/    /'
-  until k get --raw /readyz >/dev/null 2>&1; do sleep 1; done
+  until api_ready k; do sleep 1; done
   echo "$(date +%T) control plane back at $1 in $(( $(date +%s) - t0 )) s"
   ROLLBACK=yes "$REPO/astribot/station/hack/upgrade-cluster.sh" "$K" "$1" "$image"
   echo "$(date +%T) cluster back at $1 in $(( $(date +%s) - t0 )) s"
