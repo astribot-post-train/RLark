@@ -3,6 +3,7 @@ import { bilingual, type ZhEn } from "../i18n.js";
 import { dnsLabel } from "./dnsLabel.js";
 import { machineJoinSteps } from "./machineJoin.js";
 import type { Machine } from "./machine.js";
+import { parseJSON } from "./parseJSON.js";
 import { isOperationTerminal, newestOperation, operationCreatedAt, operationReason } from "./nodeOperation.js";
 
 // A robot rejoin is one NodeOperation, isolated by the cluster, the node and the task id the Gateway returns.
@@ -184,20 +185,18 @@ export function robotModelForRejoin(label = ""): string | undefined {
 
 // The page alone writes these records, each for a rejoin the Gateway accepted; an unreadable value starts afresh.
 export function readRejoinTracks(storage: Pick<Storage, "getItem">): RobotRejoinTrack[] {
-  try {
-    return JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
-  } catch {
-    return [];
-  }
+  return parseJSON(storage.getItem(STORAGE_KEY), []);
 }
 
-const tracksWithout = (storage: Pick<Storage, "getItem">, clusterID: string, nodeName: string) =>
+type TrackStorage = Pick<Storage, "getItem" | "setItem">;
+
+const tracksWithout = (storage: TrackStorage, clusterID: string, nodeName: string) =>
   readRejoinTracks(storage).filter((track) => track.clusterID !== clusterID || track.nodeName !== nodeName);
 
-export function writeRejoinTrack(storage: Pick<Storage, "getItem" | "setItem">, track: RobotRejoinTrack): void {
+export function writeRejoinTrack(storage: TrackStorage, track: RobotRejoinTrack): void {
   storage.setItem(STORAGE_KEY, JSON.stringify([...tracksWithout(storage, track.clusterID, track.nodeName), track]));
 }
 
-export function removeRejoinTrack(storage: Pick<Storage, "getItem" | "setItem">, clusterID: string, nodeName: string): void {
+export function removeRejoinTrack(storage: TrackStorage, clusterID: string, nodeName: string): void {
   storage.setItem(STORAGE_KEY, JSON.stringify(tracksWithout(storage, clusterID, nodeName)));
 }

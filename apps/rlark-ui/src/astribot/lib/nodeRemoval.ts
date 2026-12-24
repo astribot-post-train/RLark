@@ -4,6 +4,7 @@ import type { CRDPod } from "../../types.js";
 import {
   isOperationTerminal, newestOperation, operationCreatedAt, operationProgress, operationReason,
 } from "./nodeOperation.js";
+import { parseJSON } from "./parseJSON.js";
 
 // The Kubernetes Node UID RLark verified for a node: its record's, unless the
 // node was removed or another Node reports under the name (Conflict). Empty,
@@ -139,13 +140,9 @@ export interface StoredRemoval {
 // This page alone writes the records: only their age is checked, and an unreadable value starts afresh. A record without
 // an operation is of a request the reload cut off: the server's list says whether it was accepted.
 export function parseStoredRemovals(value: string | null, now = Date.now()): StoredRemoval[] {
-  try {
-    return (JSON.parse(value ?? "[]") as StoredRemoval[])
-      .filter((item) => item.operationName && now >= item.startedAt && now - item.startedAt <= maxRemovalAgeMs)
-      .slice(0, 10);
-  } catch {
-    return [];
-  }
+  return parseJSON<StoredRemoval[]>(value, [])
+    .filter((item) => item.operationName && now >= item.startedAt && now - item.startedAt <= maxRemovalAgeMs)
+    .slice(0, 10);
 }
 
 const stuckAfterMs = 10 * 60 * 1000;

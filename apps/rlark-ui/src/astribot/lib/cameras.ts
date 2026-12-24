@@ -3,7 +3,7 @@
 // (rates and ages) from the Gateway's GET .../nodes/{name}/cameras.
 import { withQuery } from "../../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 import { formatAgo } from "./format.js";
 
 // The views a robot may have, in the order of its camera wall: head, torso / wrist_left, wrist_right.
@@ -63,7 +63,7 @@ export interface CamerasReport {
 export function publishedCameras(
   annotation: string | undefined,
 ): CamerasReport | undefined {
-  return parseAnnotation<CamerasReport | undefined>(annotation, undefined);
+  return parseJSON<CamerasReport | undefined>(annotation, undefined);
 }
 
 // The console's status class it shows as (status-<tone>).

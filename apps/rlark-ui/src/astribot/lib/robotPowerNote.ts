@@ -1,5 +1,5 @@
 import type { RobotRollCallPhase } from "../api.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 
 // The last home movement as the robot's power service reports it; at is when the phase began, by the robot's clock.
 export interface RobotPoseReport {
@@ -24,7 +24,7 @@ export function robotPowerNote(annotation?: string): {
     reason?: string;
   } | null;
 } {
-  return parseAnnotation(annotation, {});
+  return parseJSON(annotation, {});
 }
 
 // The vendor codes behind a robot not being what is wanted: the errors of its fault, or the last error codes a driver

@@ -1,5 +1,5 @@
 import { labelOf, type ZhEn } from "../i18n.js";
-import { parseAnnotation } from "./annotation.js";
+import { parseJSON } from "./parseJSON.js";
 
 // Where the robot is with a maintenance its Addon does by itself while nobody uses it (a restart its node profile
 // needs or a person asked for, the Orin's switch of a payload): waiting | lowering | acting | failed; ""
@@ -27,7 +27,7 @@ export function robotSelfCheckState(labels?: Record<string, string>): string {
 
 // What the robot's last self-check failed on, "相机 head 没有帧" each (the annotation rlark.io/self-check).
 export function robotSelfCheckFailures(annotation?: string): string[] {
-  const report = parseAnnotation<{ failed: { name: string; detail: string }[] }>(annotation, { failed: [] });
+  const report = parseJSON<{ failed: { name: string; detail: string }[] }>(annotation, { failed: [] });
   return report.failed.map((item) => `${item.name} ${item.detail}`);
 }
 
