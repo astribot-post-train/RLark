@@ -8,6 +8,8 @@ test("scanned onboarding selects Robot or Server and uses the scanned identity f
   const dialog = [
     await read("../src/astribot/pages/JoinMachinesDialog.tsx"),
     await read("../src/astribot/pages/JoinMachinesFields.tsx"),
+    await read("../src/astribot/pages/JoinMachinesCredentials.tsx"),
+    await read("../src/astribot/pages/JoinMachinesFeedback.tsx"),
     await read("../src/astribot/pages/useJoinMachinesForm.ts"),
     await read("../src/astribot/pages/useJoinMachinesSubmit.ts"),
   ].join("\n");
@@ -25,6 +27,8 @@ test("machines of a multi-select take one class and a number each", async () => 
   const dialog = [
     await read("../src/astribot/pages/JoinMachinesDialog.tsx"),
     await read("../src/astribot/pages/JoinMachinesFields.tsx"),
+    await read("../src/astribot/pages/JoinMachinesCredentials.tsx"),
+    await read("../src/astribot/pages/JoinMachinesFeedback.tsx"),
     await read("../src/astribot/pages/useJoinMachinesForm.ts"),
     await read("../src/astribot/pages/useJoinMachinesSubmit.ts"),
   ].join("\n");
