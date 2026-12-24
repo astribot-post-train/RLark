@@ -28,13 +28,14 @@ def encoder_command(destination, fps):
 
 
 def publisher_path(destination_prefix, node):
-    """Validate the provisioned MediaMTX path against this Addon's node."""
+    """The MediaMTX path, /AGENT/NODE, of the Addon's ``destination_prefix``, which must be of this ``node``."""
     target = urlsplit(destination_prefix)
+    if target.username or target.password:
+        raise ValueError("RTSP credentials must be outside the URL")
     prefix = target.path.rstrip("/")
-    agent, slash, named_node = prefix.lstrip("/").partition("/")
-    if (target.scheme not in ("rtsp", "rtsps") or not target.hostname or
-            target.query or target.fragment or not slash or named_node != node or
-            not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", agent)):
+    agent, _, named_node = prefix.lstrip("/").partition("/")
+    is_rtsp = target.scheme in ("rtsp", "rtsps") and target.hostname and not (target.query or target.fragment)
+    if not is_rtsp or named_node != node or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", agent):
         raise ValueError("invalid MediaMTX publisher prefix")
     return prefix
 
@@ -106,13 +107,10 @@ class SourceLease:
     """Keep at most one publisher active on this robot, under credentials kept out of ``destination_prefix``."""
 
     def __init__(self, frame, destination_prefix, node, username, password, fps=8):
-        self.frame = frame
+        self.frame, self.path = frame, publisher_path(destination_prefix, node)
         target = urlsplit(destination_prefix.rstrip("/"))
-        if target.username or target.password:
-            raise ValueError("RTSP credentials must be outside the URL")
         netloc = "%s:%s@%s" % (quote(username, safe=""), quote(password, safe=""), target.netloc)
         self.destination_prefix = urlunsplit(target._replace(netloc=netloc))
-        self.path = publisher_path(self.destination_prefix, node)
         self.fps = fps
         self.lock = threading.Lock()
         self.view = None

@@ -63,14 +63,14 @@ def watch_node(unwatched):
 def operator_target(metadata):
     """Whether an operator may command the robot of this Node instance: an S1U its vendor does not hold."""
     labels = metadata.get("labels", {})
-    return (bool(metadata.get("uid")) and not metadata.get("deletionTimestamp")
-            and labels.get("rlark.io/robot-model") == "s1u" and labels.get("rlark.io/robot-holder") != "vendor")
+    return (not metadata.get("deletionTimestamp") and labels.get("rlark.io/robot-model") == "s1u"
+            and labels.get("rlark.io/robot-holder") != "vendor")
 
 
 def issued(metadata, kind):
     """The operator's ``kind`` label when it was issued for this Node instance, else ""."""
-    labels, uid, key = metadata.get("labels", {}), metadata.get("uid"), OPERATOR_PREFIX + kind
-    return labels.get(key, "") if uid and labels.get(key + "-uid") == uid else ""
+    labels, key = metadata.get("labels", {}), OPERATOR_PREFIX + kind
+    return labels.get(key, "") if labels.get(key + "-uid") == metadata.get("uid") else ""
 
 
 def say(message):

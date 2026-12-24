@@ -107,7 +107,7 @@ def watch(power):
         if kind != "DELETED":
             seen.update(labels=metadata.get("labels", {}), annotations=metadata.get("annotations", {}))
             power.mirror()
-        if kind == "DELETED" or metadata.get("deletionTimestamp") or not metadata.get("uid"):
+        if kind == "DELETED" or metadata.get("deletionTimestamp"):
             seen.pop("operator_node", None)
             seen.pop("uid", None)
         else:
