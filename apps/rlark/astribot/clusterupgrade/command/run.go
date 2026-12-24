@@ -45,13 +45,7 @@ func Run(ctx context.Context, mode string) (bool, int) {
 		logger.Error(fmt.Errorf("unrecognized upgrade execution mode"), "invalid configuration")
 		return true, ExitPrecheckFailed
 	}
-	config := &upgrade.Config{
-		StockDataPlane:      true,
-		DeployConfigPath:    utils.GetEnv("DEPLOY_CONFIG", "/etc/rlark/deploy-config.yaml"),
-		AutoRollback:        utils.GetEnvBool("AUTO_ROLLBACK", true),
-		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
-		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
-	}
+	config := ConfigFromEnv(true)
 	identity := clusterupgrade.ExecutorIdentity{
 		ChildUID: os.Getenv(clusterupgrade.ChildUIDEnv), ChildName: os.Getenv(clusterupgrade.ChildNameEnv),
 		PodName: os.Getenv(clusterupgrade.PodNameEnv), PodUID: os.Getenv(clusterupgrade.PodUIDEnv),
@@ -60,6 +54,18 @@ func Run(ctx context.Context, mode string) (bool, int) {
 		return true, runLockedStock(ctx, config, identity)
 	}
 	return true, runImageOnly(ctx, mode, config, identity)
+}
+
+// ConfigFromEnv is what the Agent's Job hands to every executor, the stock installer included.
+func ConfigFromEnv(stockDataPlane bool) *upgrade.Config {
+	return &upgrade.Config{
+		StockDataPlane:      stockDataPlane,
+		DeployConfigPath:    utils.GetEnv("DEPLOY_CONFIG", "/etc/rlark/deploy-config.yaml"),
+		RollbackConfigPath:  utils.GetEnv("ROLLBACK_CONFIG", "/etc/rlark/rollback-deploy-config.yaml"),
+		AutoRollback:        utils.GetEnvBool("AUTO_ROLLBACK", true),
+		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
+		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
+	}
 }
 
 func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {

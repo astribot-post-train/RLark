@@ -8,12 +8,10 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/command"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/upgrade"
-	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 func main() {
@@ -38,14 +36,7 @@ func main() {
 func runStock(ctx context.Context, mode string) int {
 	logger := log.GetLogger()
 	// Load configuration
-	config := &upgrade.Config{
-		StockDataPlane:      mode == "stock",
-		DeployConfigPath:    utils.GetEnv("DEPLOY_CONFIG", "/etc/rlark/deploy-config.yaml"),
-		RollbackConfigPath:  utils.GetEnv("ROLLBACK_CONFIG", "/etc/rlark/rollback-deploy-config.yaml"),
-		AutoRollback:        utils.GetEnvBool("AUTO_ROLLBACK", true),
-		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
-		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
-	}
+	config := command.ConfigFromEnv(mode == "stock")
 
 	if config.DeployConfigPath == "" {
 		logger.Error(fmt.Errorf("DEPLOY_CONFIG is required"), "invalid config")
