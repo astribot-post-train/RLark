@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
@@ -89,14 +88,10 @@ func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station
 // stationAdmissionPatch makes station one of the admission's own labels, at the version that was read.
 func stationAdmissionPatch(admission stationv1alpha1.NodeAdmission, station string) []byte {
 	const ownLabels = stationv1alpha1.MachineOwnLabelsAnnotation
-	own := strings.FieldsFunc(admission.Annotations[ownLabels], func(r rune) bool { return r == ',' })
-	if !slices.Contains(own, stationv1alpha1.StationLabel) {
-		own = append(own, stationv1alpha1.StationLabel)
-		slices.Sort(own)
-	}
+	admission.SetOwnLabel(stationv1alpha1.StationLabel, station)
 	patch, _ := json.Marshal(map[string]any{
 		"metadata": map[string]any{
-			"resourceVersion": admission.ResourceVersion, "annotations": map[string]string{ownLabels: strings.Join(own, ",")},
+			"resourceVersion": admission.ResourceVersion, "annotations": map[string]string{ownLabels: admission.Annotations[ownLabels]},
 		},
 		"spec": map[string]any{"labels": map[string]string{stationv1alpha1.StationLabel: station}},
 	})

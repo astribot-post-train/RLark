@@ -46,7 +46,7 @@ func holdRobot(admission *stationv1alpha1.NodeAdmission, holder string, kept boo
 	if admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == holder && keptAsAsked {
 		return
 	}
-	setOwnLabel(admission, stationv1alpha1.RobotHolderLabel, holder)
+	admission.SetOwnLabel(stationv1alpha1.RobotHolderLabel, holder)
 	if kept {
 		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, RobotKeptAnnotation, "true")
 	} else if holder == stationv1alpha1.RobotHeldVendor {

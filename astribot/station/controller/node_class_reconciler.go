@@ -159,7 +159,7 @@ func (r *NodeClassReconciler) giveStations(
 		}
 		station := freeStation(class, admission, taken)
 		taken[admission.Namespace+"/"+station] = true
-		setOwnLabel(admission, stationv1alpha1.StationLabel, station)
+		admission.SetOwnLabel(stationv1alpha1.StationLabel, station)
 		if err := r.Client.Update(ctx, admission); err != nil {
 			return fmt.Errorf("give NodeAdmission %s/%s the Station %s: %w", admission.Namespace, admission.Name, station, err)
 		}
