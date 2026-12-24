@@ -74,15 +74,12 @@ func (k *Keeper) guard() error {
 	return err
 }
 
-// takeBack ends the trial of another version: the program before it is the known one.
-func (k *Keeper) takeBack() (string, error) {
+// takeBack ends the trial on the machine: the program before it is the known one.
+func (k *Keeper) takeBack() error {
 	if err := k.replaceProgram(k.target + previousProgram); err != nil {
-		return "", err
+		return fmt.Errorf("the program before it could not be put back: %w", err)
 	}
-	if err := os.Remove(k.target + trialMark); err != nil {
-		return "", err
-	}
-	return "took back an unfinished trial", nil
+	return os.Remove(k.target + trialMark)
 }
 
 // judge ends the trial of this program: it stays, or the one before it comes back and this version is not tried again.
@@ -91,11 +88,8 @@ func (k *Keeper) judge(own string) (string, error) {
 		if err := os.WriteFile(k.target+rejectedMark, []byte(own+"\n"), 0644); err != nil {
 			return "", err
 		}
-		if err := k.replaceProgram(k.target + previousProgram); err != nil {
-			return "", fmt.Errorf("%s, and the program before it could not be put back: %w", reason, err)
-		}
-		if err := os.Remove(k.target + trialMark); err != nil {
-			return "", err
+		if err := k.takeBack(); err != nil {
+			return "", fmt.Errorf("%s, and %w", reason, err)
 		}
 		return "rejected", errors.New(reason + ": the program before it is back")
 	}

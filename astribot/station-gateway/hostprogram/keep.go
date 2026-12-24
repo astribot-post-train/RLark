@@ -188,7 +188,10 @@ func (k *Keeper) pass() (string, error) {
 		}
 		return k.judge(own)
 	case marks.trial != "":
-		return k.takeBack()
+		if err := k.takeBack(); err != nil {
+			return "", err
+		}
+		return "took back an unfinished trial", nil
 	case marks.rejected == own:
 		return "rejected", nil
 	}
