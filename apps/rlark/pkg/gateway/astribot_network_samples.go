@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 )
@@ -16,6 +18,15 @@ const (
 	networkFreshness   = 30 * time.Second
 	networkProbeWindow = 5 * time.Minute
 	networkTrendBucket = time.Minute
+
+	// A percentile or a verdict takes this many samples.
+	networkMinimumSamples = 5
+	// So many timeouts in a row are an outage, whatever the rate over the window.
+	networkTimeoutsInARow      = 3
+	networkDegradedNoReplyRate = .2
+	networkDegradedP95Ms       = 150
+	// JavaScript reads no larger integer exactly.
+	networkMaxRate = 1<<53 - 1
 )
 
 type networkClusterRef struct {
@@ -121,7 +132,7 @@ func networkBusiness(row db.NetworkWindow, now time.Time) *networkBusinessSample
 		return nil
 	}
 	rate := func(bytes int64) int64 {
-		return int64(min(9007199254740991, math.Round(float64(bytes)*8/window.End.Sub(window.Start).Seconds())))
+		return int64(min(networkMaxRate, math.Round(float64(bytes)*8/window.End.Sub(window.Start).Seconds())))
 	}
 	return &networkBusinessSample{
 		networkSampleWindow: networkSampleWindow{window.Start, window.End, row.ReceivedAt, networkWindowFreshness(now, window.End)},
@@ -129,11 +140,39 @@ func networkBusiness(row db.NetworkWindow, now time.Time) *networkBusinessSample
 	}
 }
 
+// networkProbe sums up the probes whose windows ended in the history before now, with the path's state and its reason.
 func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration) (*networkProbeSample, string, *string) {
-	var timeouts, successes, disconnects int
+	sample, outcomes := aggregateNetworkProbes(rows, now, history)
+	if len(outcomes) == 0 {
+		return nil, "queued", nil
+	}
+	if sample.State == "stale" {
+		return sample, "unknown", nil
+	}
+	latest := outcomes[len(outcomes)-1]
+	reason := string(latest)
+	switch latest {
+	case observability.ProbeDialFailed, observability.ProbeDisconnected:
+		return sample, "unreachable", &reason
+	case observability.ProbeRouteMismatch:
+		unsupported := &networkProbeSample{networkSampleWindow: sample.networkSampleWindow}
+		unsupported.State = "unsupported"
+		return unsupported, "unsupported", &reason
+	case observability.ProbeBusy, observability.ProbeFailed, observability.ProbeUnconfirmed, observability.ProbeTargetUnavailable:
+		if sample.Settled == 0 {
+			sample.State = "unavailable"
+		}
+		return sample, "unknown", &reason
+	}
+	state, reasonOfRate := networkReplyState(sample, outcomes)
+	return sample, state, reasonOfRate
+}
+
+func aggregateNetworkProbes(rows []db.NetworkWindow, now time.Time, history time.Duration) (*networkProbeSample, []observability.ProbeOutcome) {
 	var rtts, connectTimes []int64
 	var last db.NetworkWindow
 	var outcomes []observability.ProbeOutcome
+	sample := &networkProbeSample{}
 	cutoff := now.Add(-history)
 	for _, row := range rows {
 		p := row.Window.Probe
@@ -141,68 +180,50 @@ func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration)
 			continue
 		}
 		last = row
-		timeouts += p.TimeoutCount
-		successes += len(p.RTTMicroseconds)
+		sample.Timeout += p.TimeoutCount
+		sample.Success += len(p.RTTMicroseconds)
 		rtts = append(rtts, p.RTTMicroseconds...)
 		connectTimes = append(connectTimes, p.ConnectMicroseconds...)
 		outcomes = append(outcomes, p.Outcomes...)
-		for _, outcome := range p.Outcomes {
-			if outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected {
-				disconnects++
-			}
+	}
+	for _, outcome := range outcomes {
+		if outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected {
+			sample.Disconnected++
 		}
 	}
-	settled := timeouts + disconnects + successes
-	if len(outcomes) == 0 {
-		return nil, "queued", nil
-	}
-	sourceState := networkWindowFreshness(now, last.WindowEnd)
-	result := &networkProbeSample{
-		networkSampleWindow: networkSampleWindow{cutoff, now, last.ReceivedAt, sourceState},
-		Settled:             settled, Timeout: timeouts, Disconnected: disconnects, Success: successes,
-	}
-	result.P50, result.P95 = networkProbePercentiles(rtts)
-	result.ConnectP50, result.ConnectP95 = networkProbePercentiles(connectTimes)
-	if sourceState == "stale" {
-		return result, "unknown", nil
-	}
-	latest := outcomes[len(outcomes)-1]
-	reason := string(latest)
-	switch latest {
-	case observability.ProbeDialFailed, observability.ProbeDisconnected:
-		return result, "unreachable", &reason
-	case observability.ProbeRouteMismatch:
-		sample := &networkProbeSample{networkSampleWindow: result.networkSampleWindow}
-		sample.State = "unsupported"
-		return sample, "unsupported", &reason
-	case observability.ProbeBusy, observability.ProbeFailed, observability.ProbeUnconfirmed, observability.ProbeTargetUnavailable:
-		if settled == 0 {
-			result.State = "unavailable"
-		}
-		return result, "unknown", &reason
-	}
-	if n := len(outcomes); n >= 3 && outcomes[n-1] == observability.ProbeTimedOut &&
-		outcomes[n-2] == observability.ProbeTimedOut && outcomes[n-3] == observability.ProbeTimedOut {
-		return result, "timeout", &reason
-	}
-	if settled < 5 {
-		return result, "insufficient_samples", nil
-	}
-	recentFailure := slices.ContainsFunc(outcomes[max(0, len(outcomes)-2):], func(outcome observability.ProbeOutcome) bool {
+	sample.networkSampleWindow = networkSampleWindow{cutoff, now, last.ReceivedAt, networkWindowFreshness(now, last.WindowEnd)}
+	sample.Settled = sample.Timeout + sample.Disconnected + sample.Success
+	sample.P50, sample.P95 = networkProbePercentiles(rtts)
+	sample.ConnectP50, sample.ConnectP95 = networkProbePercentiles(connectTimes)
+	return sample, outcomes
+}
+
+// networkReplyState judges a path whose latest probe was answered or timed out.
+func networkReplyState(sample *networkProbeSample, outcomes []observability.ProbeOutcome) (string, *string) {
+	unanswered := func(outcome observability.ProbeOutcome) bool {
 		return outcome == observability.ProbeTimedOut || outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected
-	})
-	if noReply := recentFailure && float64(timeouts+disconnects)/float64(settled) >= .2; noReply || (result.P95 != nil && *result.P95 >= 150) {
-		degraded := "high_rtt"
-		if noReply {
-			degraded = "no_reply_rate"
-		}
-		return result, "degraded", &degraded
 	}
-	return result, "healthy", nil
+	notTimedOut := func(outcome observability.ProbeOutcome) bool { return outcome != observability.ProbeTimedOut }
+	n := len(outcomes)
+	if n >= networkTimeoutsInARow && !slices.ContainsFunc(outcomes[n-networkTimeoutsInARow:], notTimedOut) {
+		return "timeout", ptr.To(string(observability.ProbeTimedOut))
+	}
+	if sample.Settled < networkMinimumSamples {
+		return "insufficient_samples", nil
+	}
+	recentFailure := slices.ContainsFunc(outcomes[max(0, n-2):], unanswered)
+	noReplyRate := float64(sample.Timeout+sample.Disconnected) / float64(sample.Settled)
+	if recentFailure && noReplyRate >= networkDegradedNoReplyRate {
+		return "degraded", ptr.To("no_reply_rate")
+	}
+	if sample.P95 != nil && *sample.P95 >= networkDegradedP95Ms {
+		return "degraded", ptr.To("high_rtt")
+	}
+	return "healthy", nil
 }
 
 func networkProbePercentiles(samples []int64) (*float64, *float64) {
-	if len(samples) < 5 {
+	if len(samples) < networkMinimumSamples {
 		return nil, nil
 	}
 	slices.Sort(samples)
@@ -270,7 +291,10 @@ func networkTrend(rows []db.NetworkWindow, now time.Time, history time.Duration)
 	}
 	for i, bucket := range buckets {
 		bucketStart := start.Add(time.Duration(i) * networkTrendBucket)
-		bucketEnd := minTime(bucketStart.Add(networkTrendBucket), now)
+		bucketEnd := bucketStart.Add(networkTrendBucket)
+		if bucketEnd.After(now) {
+			bucketEnd = now
+		}
 		point := networkSamplePoint{Start: bucketStart, End: bucketEnd}
 		for j := len(bucket) - 1; j >= 0; j-- {
 			if point.Business = networkBusiness(bucket[j], bucketEnd); point.Business != nil {
@@ -283,11 +307,4 @@ func networkTrend(rows []db.NetworkWindow, now time.Time, history time.Duration)
 		points[i] = point
 	}
 	return points
-}
-
-func minTime(first, second time.Time) time.Time {
-	if first.Before(second) {
-		return first
-	}
-	return second
 }
