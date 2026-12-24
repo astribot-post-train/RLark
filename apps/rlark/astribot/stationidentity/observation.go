@@ -33,7 +33,7 @@ var programDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Validate checks a report as Station API takes it.
 func (o Observation) Validate(now time.Time) error {
-	if len(o.Probes) > 256 {
+	if len(o.Probes) > MaxProbes {
 		return errors.New("observation exceeds limits")
 	}
 	for _, probe := range o.Probes {
@@ -57,6 +57,9 @@ func (o Observation) Validate(now time.Time) error {
 
 // PeerProbeBudget bounds a round of a node's peer probes, and the response time Station API takes from one.
 const PeerProbeBudget = 3 * time.Second
+
+// MaxProbes is how many probes one report holds.
+const MaxProbes = 256
 
 func validateProbe(probe v1alpha1.StationProbe) error {
 	if probe.Target == "" || max(len(probe.Target), len(probe.Via)) > 256 || !within(probe.RTTMillis, 600000) {

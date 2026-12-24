@@ -32,7 +32,7 @@ func (a *Agent) probePeers(ctx context.Context) []v1alpha1.StationProbe {
 	probes := make([]v1alpha1.StationProbe, 0, len(config.Peers))
 	for _, peer := range config.Peers {
 		// The first prefix of a peer is its own tunnel address.
-		if len(peer.AllowedIPs) > 0 && strings.HasSuffix(peer.AllowedIPs[0], "/32") && len(probes) < 256 {
+		if len(peer.AllowedIPs) > 0 && strings.HasSuffix(peer.AllowedIPs[0], "/32") && len(probes) < stationidentity.MaxProbes {
 			probes = append(probes, v1alpha1.StationProbe{Target: strings.TrimSuffix(peer.AllowedIPs[0], "/32"), Via: config.Interface})
 		}
 	}
