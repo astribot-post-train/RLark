@@ -3,7 +3,7 @@ import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import type { Machine } from "../lib/machine";
 import { readNodeRestart } from "../lib/nodeRestart";
-import { isRobotNode } from "../lib/robotPower.js";
+import { hasHolder, isRobotNode } from "../lib/robotPower.js";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import {
@@ -125,7 +125,7 @@ function useFleetLookups(
     isRobotItem: (item: StationItem) => isRobotNode(labelsOf(item)) && !isRetired(item),
     isRobotPlace: (item: StationItem) => robotPlaces.has(keyOf(item)),
     isHolderItem: (item: StationItem) =>
-      Boolean(labelsOf(item)?.["rlark.io/robot-holder"]) && !isRetired(item),
+      hasHolder(labelsOf(item)) && !isRetired(item),
     restartObservationOf: (item: StationItem) => {
       const node = nodesByKey[keyOf(item)];
       return readNodeRestart(node?.metadata?.labels, node?.metadata?.annotations);

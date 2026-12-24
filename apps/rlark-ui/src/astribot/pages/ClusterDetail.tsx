@@ -16,7 +16,7 @@ import {
   ourClusterTypeLabel,
   type ClusterSummary,
 } from "../lib/clusterDisplay";
-import { controlledRobot, heldByVendor } from "../lib/robotPower";
+import { controlledRobot, hasHolder, heldByVendor } from "../lib/robotPower";
 import { ClusterRenameDialog } from "./ClusterRenameDialog";
 
 function ClusterTypeSelect({
@@ -193,7 +193,7 @@ export function ClusterDetail({
       ? nodes.filter((node) => hasNodeCategory(node, "robot") && !heldByVendor(node)).map(controlledRobot)
       : [];
   const hasSelectableRobots =
-    robots.length > 0 || nodes.some((node) => node.metadata.labels?.["rlark.io/robot-holder"]);
+    robots.length > 0 || nodes.some((node) => hasHolder(node.metadata.labels));
 
   return (
     <div className="page-content resource-page cluster-management-page cluster-detail-page">

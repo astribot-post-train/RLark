@@ -15,6 +15,7 @@ import {
   stationUptime,
 } from "../lib/stationDisplay";
 import {
+  hasHolder,
   isRobotNode,
   robotPowerActions,
   type RobotPowerAction,
@@ -133,7 +134,7 @@ function IdentityCells({ item, node, robot, chosen, zh, onChoose, holder }: Pick
   return (
     <>
       <span role="cell">
-        {(robot || item.labels?.["rlark.io/robot-holder"]) && (
+        {(robot || hasHolder(item.labels)) && (
           <input
             type="checkbox"
             checked={chosen}

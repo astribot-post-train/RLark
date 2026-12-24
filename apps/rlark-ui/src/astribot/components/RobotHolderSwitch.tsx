@@ -11,6 +11,7 @@ import {
   type RobotHolder,
 } from "../lib/robotHolder";
 import type { Machine } from "../lib/machine";
+import { hasHolder } from "../lib/robotPower";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { bilingual } from "../i18n";
 import { nodeNetworkKey } from "../lib/nodeNetwork";
@@ -127,7 +128,7 @@ export function RobotHolderBar({ nodes, chosen, onChoose, zh }: {
   zh: boolean;
 }) {
   const { pending, error, receipt, asking, setAsking, press } = useHolderChange(zh);
-  const robots = nodes.filter((node) => node.metadata.labels?.["rlark.io/robot-holder"]);
+  const robots = nodes.filter((node) => hasHolder(node.metadata.labels));
   const picked = robots.filter((node) => chosen.has(nodeNetworkKey(node)));
   if (!robots.length) return null;
   const t = bilingual(zh);

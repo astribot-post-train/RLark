@@ -29,6 +29,9 @@ export function robotPowerDesired(
   return value === "off" || value === "powered" ? value : "ready";
 }
 
+// A robot that passes between its vendor and RLark says who has it now.
+export const hasHolder = (labels?: Record<string, string>) => Boolean(labels?.["rlark.io/robot-holder"]);
+
 // Its vendor's software has the robot: RLark runs nothing on it.
 export const vendorHolds = (labels?: Record<string, string>) =>
   labels?.["rlark.io/robot-holder"] === "vendor";
