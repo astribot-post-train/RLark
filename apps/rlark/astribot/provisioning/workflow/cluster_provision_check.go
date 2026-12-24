@@ -62,17 +62,13 @@ func (r *provisionRun) accept(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	image := release.Images["cluster-check"]
-	if image == "" {
-		return "", fmt.Errorf("the release %s states no image cluster-check (a shell, and the C library NVIDIA's tools need) to check a new cluster with", release.Name)
-	}
 	facts := p.Status.Facts
 	name := checkJobName(p.Name)
 	if err := r.g.deleteEarlierCheck(ctx, name); err != nil {
 		return "", err
 	}
 	jobs := r.g.kubeClient.RlinfV1alpha1().Jobs()
-	job, want := checkJob(name, image, facts)
+	job, want := checkJob(name, release.Images["cluster-check"], facts)
 	tenant.SetIdentity(job, tenant.DefaultID, p.Spec.RequestedBy)
 	if _, err := jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return "", fmt.Errorf("submit the check Job: %w", err)

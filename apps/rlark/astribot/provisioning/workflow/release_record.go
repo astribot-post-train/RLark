@@ -48,7 +48,7 @@ func (g *Service) currentRelease(ctx context.Context) (provisionRelease, error) 
 		return provisionRelease{}, fmt.Errorf("the release record's addons.json: %w", err)
 	}
 	var missing []string
-	for _, image := range []string{"cluster-agent", "tools", "node-agent", "station-agent", "station-wireguard"} {
+	for _, image := range []string{"cluster-agent", "tools", "node-agent", "station-agent", "station-wireguard", "cluster-check"} {
 		if current.Images[image] == "" {
 			missing = append(missing, "image "+image)
 		}

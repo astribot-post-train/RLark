@@ -41,16 +41,14 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.
 			ServiceSubnet string `json:"serviceSubnet"`
 		} `json:"networking"`
 	}
-	// A configuration that does not parse adds no network: the nodes and the Service still show theirs.
-	_ = yaml.Unmarshal([]byte(kubeadm.Data["ClusterConfiguration"]), &config)
+	if err := yaml.Unmarshal([]byte(kubeadm.Data["ClusterConfiguration"]), &config); err != nil {
+		return nil, fmt.Errorf("kubeadm-config: %w", err)
+	}
 	cidrs := strings.Split(config.Networking.PodSubnet+","+config.Networking.ServiceSubnet, ",")
 	for _, node := range nodes.Items {
 		cidrs = append(cidrs, node.Spec.PodCIDRs...)
 	}
-	if service.Spec.ClusterIP != "" {
-		cidrs = append(cidrs, service.Spec.ClusterIP+"/16")
-	}
-	return appendPrefixes(nil, cidrs...), nil
+	return appendPrefixes(nil, append(cidrs, service.Spec.ClusterIP+"/16")...), nil
 }
 
 func (r *provisionRun) declare(ctx context.Context) (string, error) {
