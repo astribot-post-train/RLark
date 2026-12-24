@@ -12,7 +12,6 @@ import { useSiteInsights } from "./useSiteInsights";
 import "../styles/forms.css";
 import "./SiteNetworkSettings.css";
 import "./SiteDiscoveryEditor.css";
-import "./NetworkDiagnostics.css";
 
 type Navigate = (id: string, sub?: string) => void;
 
@@ -163,8 +162,7 @@ function SiteWorkbench({ data, network, zh, navigate }: {
       <NetworkDiagnostics
         {...shared}
         data={data}
-        selectedSite={site.name}
-        selectedSiteData={site}
+        site={site}
         contextOpen={contextOpen}
         insights={insights}
         onToggleContext={setContextOpen}
