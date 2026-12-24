@@ -9,10 +9,8 @@ import shutil
 import tempfile
 import unittest
 
-from loopback import nginx_path, port, serve, start_nginx
+from loopback import RELEASE, console_servers, nginx_path, port, serve, start_nginx
 
-
-RELEASE = Path(__file__).resolve().parents[1]
 SESSION = {"fixture-admin", "fixture-operator"}
 
 
@@ -82,22 +80,14 @@ class InternalPrefixProxyTest(unittest.TestCase):
             '<script type="module" src="/assets/operator.js"></script>'
         )
         shutil.copytree(RELEASE / "snippets", directory / "snippets")
-        rendered = (RELEASE / "rlark-ui.nginx.conf").read_text()
-        rendered = rendered.replace("${ASTRIBOT_IAM_URL}", iam)
-        rendered = rendered.replace("${RLARK_GATEWAY_URL}", "http://127.0.0.1:9")
-        rendered = rendered.replace("${STATION_OPERATOR_URL}", "http://127.0.0.1:9")
-        rendered = rendered.replace("${NGINX_LOCAL_RESOLVERS}", "127.0.0.1")
-        rendered = rendered.replace("listen 80;", f"listen 127.0.0.1:{cls.console_port};", 1)
-        rendered = rendered.replace("listen 5141;", f"listen 127.0.0.1:{cls.vendor_port};", 1)
-        rendered = rendered.replace("/usr/share/nginx/html", f"{prefix}/html")
-        public = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
-        public = public.replace("${ASTRIBOT_IAM_URL}", iam)
-        public = public.replace("${RLARK_GATEWAY_URL}", "http://127.0.0.1:9")
-        public = public.replace("${STATION_OPERATOR_URL}", "http://127.0.0.1:9")
-        public = public.replace("${NGINX_LOCAL_RESOLVERS}", "127.0.0.1")
-        public = public.replace("listen 18081;", f"listen 127.0.0.1:{cls.public_port};", 1)
-        public = public.replace("/usr/share/nginx/html", f"{prefix}/html")
-        start_nginx(directory, f"{rendered}\n{public}", [cls.console_port, cls.vendor_port, cls.public_port], stack)
+        values = {
+            "ASTRIBOT_IAM_URL": iam,
+            "RLARK_GATEWAY_URL": "http://127.0.0.1:9",
+            "STATION_OPERATOR_URL": "http://127.0.0.1:9",
+            "NGINX_LOCAL_RESOLVERS": "127.0.0.1",
+        }
+        listeners = {80: cls.console_port, 5141: cls.vendor_port, 18081: cls.public_port}
+        start_nginx(directory, console_servers(values, listeners, f"{prefix}/html"), listeners.values(), stack)
 
     def request(self, path, *, port=None, cookie="", method="GET"):
         connection = HTTPConnection("127.0.0.1", port or self.console_port, timeout=3)

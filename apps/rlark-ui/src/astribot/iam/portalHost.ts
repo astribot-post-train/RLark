@@ -1,4 +1,5 @@
 import { UNAUTHORIZED_EVENT } from "../../api.js";
+import { openAccountChannel, type AccountMessage } from "./accountChannel.js";
 
 // What the portal needs of the page it runs in; the tests give their own.
 export interface PortalHost {
@@ -15,11 +16,9 @@ export interface PortalHost {
   ): void;
   cover(message: string): void;
   onPageShow(callback: (persisted: boolean) => void): void;
-  onBroadcast(callback: (message: "login" | "logout") => void): void;
+  onBroadcast(callback: (message: AccountMessage) => void): void;
   broadcastLogout(): void;
 }
-
-const broadcastName = "astribot-iam";
 
 // The portal covers the page once, as it leaves it.
 function coverPage(message: string): void {
@@ -42,7 +41,7 @@ function coverPage(message: string): void {
 }
 
 export function browserHost(): PortalHost {
-  const channel = new BroadcastChannel(broadcastName);
+  const channel = openAccountChannel();
   return {
     location: window.location,
     fetch: (input, init) => fetch(input, init),

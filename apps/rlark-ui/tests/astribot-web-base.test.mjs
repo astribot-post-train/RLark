@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { landingPath, readNext as readNextAt, servedBase } from "../dist/test/astribot/sign-in/address.js";
 import { publicEdition, stripWebBase, webBase, withWebBase } from "../dist/test/astribot/lib/webBase.js";
 
+const sharedNginx = await readFile(new URL("../../../astribot/release/rlark-ui.shared.nginx.conf", import.meta.url), "utf8");
+const vendorNginx = await readFile(new URL("../../../astribot/release/rlark-ui.vendor-pages.nginx.conf", import.meta.url), "utf8");
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.public-server.nginx.conf", import.meta.url), "utf8");
 const caddyfile = await readFile(new URL("../../../astribot/release/rlark-fleet-public.Caddyfile", import.meta.url), "utf8");
@@ -11,9 +14,9 @@ const compose = await readFile(new URL("../../../astribot/release/control-plane/
 const iamSubrequest = await readFile(new URL("../../../astribot/release/snippets/iam-subrequest.conf", import.meta.url), "utf8");
 const iamLocations = await readFile(new URL("../../../astribot/release/snippets/iam-locations.conf", import.meta.url), "utf8");
 const pageGate = await readFile(new URL("../../../astribot/release/snippets/page-gate.conf", import.meta.url), "utf8");
+const signInPage = await readFile(new URL("../../../astribot/release/snippets/sign-in-page.conf", import.meta.url), "utf8");
 const streaming = await readFile(new URL("../../../astribot/release/snippets/streaming.conf", import.meta.url), "utf8");
 const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
-const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
 
 test("only the server-rendered public entry prefixes a browser path", (t) => {
   assert.equal(webBase(), "");
@@ -49,9 +52,10 @@ test("the page's own mark, not its prefix, makes a console the public edition", 
 });
 
 test("the internal server preserves root and legacy prefix paths", () => {
-  assert.match(rootNginx, /return 302 \$rlark_login_path\?next=\$request_uri;/);
-  assert.match(rootNginx, /Path=\/; Max-Age=0; HttpOnly; SameSite=Lax/);
-  assert.match(rootNginx, /listen 5141;/);
+  assert.match(iamLocations, /return 302 \$rlark_login_path\?next=\$request_uri;/);
+  assert.match(rootNginx, /^    set \$rlark_login_path \$rlark_prefix\/login;$/m);
+  assert.match(rootNginx, /^    set \$session_path \/;$/m);
+  assert.match(vendorNginx, /listen 5141;/);
   assert.match(rootNginx, /location \^~ \/rlark\//);
   assert.match(rootNginx, /listen 80;/);
   assert.doesNotMatch(rootNginx, /listen 18081;/);
@@ -59,13 +63,12 @@ test("the internal server preserves root and legacy prefix paths", () => {
 
 test("the public prefix keeps assets, API, WebSocket, login and the cookie under /rlark", () => {
   assert.match(publicNginx, /absolute_redirect off;/);
-  assert.match(publicNginx, /return 302 \/rlark\/login\?next=\$request_uri;/);
-  assert.match(publicNginx, /Path=\/rlark\//);
+  assert.match(publicNginx, /^    set \$rlark_login_path \/rlark\/login;$/m);
+  assert.match(publicNginx, /^    set \$session_path \/rlark\/;$/m);
   assert.match(publicNginx, /location \^~ \/rlark\/assets\//);
   assert.ok(publicNginx.includes("location ~ ^/rlark/api/iam/(?<iam_sign>login|logout)$ {"));
   assert.match(publicNginx, /location = \/rlark\/api\/iam\/session/);
-  assert.match(publicNginx, /location = \/rlark\/api\/v1\/station\/stations/);
-  assert.match(publicNginx, /body-state\|operations/);
+  assert.ok(publicNginx.includes("location ~ ^/rlark/api/v1/station/stations(/[^/]+/(body-state|operations/[^/]+))?$ {"));
   assert.ok(publicNginx.includes(String.raw`cameras(/(head|torso|wrist_left|wrist_right)(\.jpg|/stream))?$`));
   assert.match(publicNginx, /\/cameras\(.*\$ \{[\s\S]*?include snippets\/streaming\.conf;/);
   assert.match(streaming, /proxy_set_header Upgrade \$http_upgrade;/);
@@ -97,7 +100,9 @@ test("the public login page ends the session the browser keeps under its __Host-
   assert.deepEqual(paths, ["/rlark/login", "/rlark/api/iam/login", "/rlark/api/iam/logout"]);
   const handler = caddyfile.match(/handle @session_change \{([\s\S]*?)\n\t\t\}/)[1];
   const [, pattern, replacement] = handler.match(/header_down Set-Cookie "\(\?i\)(.*?)" "(.*?)"/);
-  const sent = publicNginx.match(/location = \/rlark\/login \{[\s\S]*?add_header Set-Cookie "(.*?)" always;/)[1];
+  assert.match(publicNginx, /location = \/rlark\/login \{\s+include snippets\/sign-in-page\.conf;/);
+  const [, sessionPath] = publicNginx.match(/set \$session_path (.*);/);
+  const sent = signInPage.match(/add_header Set-Cookie "(.*?)" always;/)[1].replace("$session_path", sessionPath);
   assert.equal(
     sent.replace(new RegExp(pattern, "i"), replacement),
     "__Host-Http-astribot_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure",
@@ -105,6 +110,9 @@ test("the public login page ends the session the browser keeps under its __Host-
 });
 
 test("one image starts the internal and VPN-facing servers", () => {
+  assert.match(dockerfile, /rlark-ui\.shared\.nginx\.conf \/etc\/nginx\/templates\/rlark-shared\.conf\.template/);
+  assert.match(dockerfile, /rlark-ui\.vendor-pages\.nginx\.conf \/etc\/nginx\/templates\/rlark-vendor-pages\.conf\.template/);
+  assert.match(dockerfile, /node src\/astribot\/sign-in\/build\.mjs dist/);
   assert.doesNotMatch(dockerfile, /RLARK_WEB_BASE|VITE_BASE/);
   assert.match(dockerfile, /rlark-ui\.nginx\.conf \/etc\/nginx\/templates\/default\.conf\.template/);
   assert.match(dockerfile, /rlark-ui\.public-server\.nginx\.conf \/etc\/nginx\/templates\/99-rlark-public-server\.conf\.template/);
@@ -123,19 +131,16 @@ test("one image starts the internal and VPN-facing servers", () => {
   assert.match(publicNginx, /auth_request \/_iam_admin_api;/);
   assert.match(publicNginx, /proxy_cookie_path \/ \/rlark\//);
   assert.doesNotMatch(publicNginx, /map \$iam_business_route/);
+  assert.match(sharedNginx, /map \$iam_business_route/);
   assert.match(compose, /10\.254\.240\.1:18081:18081/);
 });
 
 test("a prefix login keeps Location targets and next under /rlark, and root login does not", () => {
-  const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var show)/)?.[0];
-  assert.ok(pathSource);
-  const loginPaths = (pathname, search = "") =>
-    new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({
-      location: { search, pathname, href: `https://console.example${pathname}${search}` },
-    });
-  const atRoot = loginPaths("/login");
-  const atPrefix = loginPaths("/rlark/login");
-  const readNext = (search, pathname) => loginPaths(pathname, search).readNext();
+  const readNext = (search, pathname) =>
+    readNextAt({ search, href: `https://console.example${pathname}${search}` }, servedBase(pathname));
+  const landingAt = (pathname) => ({ landingPath: (next, role) => landingPath(next, role, servedBase(pathname)) });
+  const atRoot = landingAt("/login");
+  const atPrefix = landingAt("/rlark/login");
 
   assert.equal(readNext("?next=/admin/stations", "/login"), "/admin/stations");
   assert.equal(readNext("", "/login"), "/");
@@ -154,9 +159,6 @@ test("a prefix login keeps Location targets and next under /rlark, and root logi
   assert.equal(atPrefix.landingPath("/", "admin"), "/rlark/admin");
   assert.equal(atPrefix.landingPath("/admin/iam", "operator"), "/rlark/");
   assert.equal(atPrefix.landingPath("/fleet/data?task=a", "robot-operator"), "/fleet/data?task=a");
-  assert.match(login, /join\("\/api\/iam\/login"\)/);
-  assert.match(login, /join\("\/api\/iam\/session"\)/);
-  assert.match(login, /url\("login-hero\.jpg"\)/);
 });
 
 test("51821 and the internal station registration are not rewritten", async () => {

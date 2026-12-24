@@ -10,9 +10,8 @@ import shutil
 import tempfile
 import unittest
 
-from loopback import nginx_path, port, serve, start_nginx
+from loopback import RELEASE, console_servers, nginx_path, port, serve, start_nginx
 
-RELEASE = Path(__file__).resolve().parents[1]
 PAGE = "/rlark/admin/stations/network"
 API = "/rlark/api/v1"
 STATION = f"{API}/station"
@@ -63,8 +62,6 @@ def stub(role, calls, stack):
                 token = token or headers.get("Cookie", "").removeprefix("astribot_session=")
                 if token == "unavailable":
                     status = 503
-                elif token == "missing-token":
-                    pass
                 elif token not in {"admin", "guest", "operator", "viewer", "unadmitted-guest"}:
                     status = 401
                 elif self.path.startswith("/internal/admin/") and token != "admin":
@@ -135,15 +132,7 @@ class PublicProxyTest(unittest.TestCase):
             '<link rel="stylesheet" href="/assets/operator.css">'
         )
         shutil.copytree(RELEASE / "snippets", directory / "snippets")
-        internal = (RELEASE / "rlark-ui.nginx.conf").read_text()
-        public_server = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
-        for name, value in values.items():
-            internal = internal.replace("${" + name + "}", value)
-            public_server = public_server.replace("${" + name + "}", value)
-        internal = internal.replace("listen 80;", f"listen 127.0.0.1:{cls.inner_port};")
-        public_server = public_server.replace("listen 18081;", f"listen 127.0.0.1:{cls.public_port};")
-        internal = internal.replace("/usr/share/nginx/html", prefix)
-        public_server = public_server.replace("/usr/share/nginx/html", prefix)
+        listeners = {80: cls.inner_port, 5141: port(), 18081: cls.public_port}
         (directory / "index.html").write_text(
             '<meta name="rlark-web-base" content="/rlark">'
             '<meta name="rlark-edition" content="full">'
@@ -151,8 +140,8 @@ class PublicProxyTest(unittest.TestCase):
             '<link rel="stylesheet" href="/assets/console.css">'
         )
         (directory / "login.html").write_text('login')
-        # Both listeners run in one Nginx process, as in the image.
-        start_nginx(directory, f"{internal}\n{public_server}", [cls.public_port], stack)
+        shutil.copy(RELEASE / "no-public-page.html", directory)
+        start_nginx(directory, console_servers(values, listeners, prefix), [cls.public_port], stack)
 
     def request(self, method, path, *, internal=False, **headers):
         conn = HTTPConnection("127.0.0.1", self.inner_port if internal else self.public_port, timeout=3)
@@ -190,8 +179,11 @@ class PublicProxyTest(unittest.TestCase):
         self.assertEqual(status, 404)
         status, _, _ = self.request("GET", "/rlark/login")
         self.assertEqual(status, 200)
+        self.assertEqual(
+            self.last_headers["Set-Cookie"],
+            "astribot_session=; Path=/rlark/; Max-Age=0; HttpOnly; SameSite=Lax",
+        )
         public_config = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
-        self.assertIn("Path=/rlark/;", public_config)
         self.assertIn("proxy_cookie_path / /rlark/;", public_config)
         self.assertNotIn('Path=/; Max-Age=', public_config)
         self.assertEqual(self.request("GET", "/", Cookie="astribot_session=admin")[0], 404)
@@ -214,6 +206,7 @@ class PublicProxyTest(unittest.TestCase):
                     status, body, _ = self.request("GET", path, Cookie=f"astribot_session={role}")
                     self.assertEqual(status, 403)
                     self.assertIn(b"no access to the public console", body)
+                    self.assertEqual(self.last_headers.get("Content-Type"), "text/html; charset=utf-8")
             status, _, _ = self.request("GET", path, Cookie="astribot_session=unadmitted-guest")
             self.assertEqual((status, self.last_headers.get("Location")), (302, "/rlark/login"))
 
@@ -270,7 +263,7 @@ class PublicProxyTest(unittest.TestCase):
                     status, _, calls = self.request(method, path, **self.credentials(role))
                     self.assertEqual(status, 403)
                     self.assertEqual([call[0] for call in calls], ["iam"])
-        for role, expected in [("anonymous", 401), ("unavailable", 500), ("missing-token", 500)]:
+        for role, expected in [("anonymous", 401), ("unavailable", 500)]:
             status, _, calls = self.request("GET", GET_ROUTES[0], **self.credentials(role))
             self.assertEqual(status, expected)
             self.assertEqual([call[0] for call in calls], ["iam"])
@@ -292,6 +285,9 @@ class PublicProxyTest(unittest.TestCase):
                 status, _, calls = self.request("POST", RESTART, **(self.credentials() | overrides))
                 self.assertEqual(status, expected)
                 self.assertEqual(calls, [])
+        credentials = self.credentials()
+        del credentials["Sec-Fetch-Site"]
+        self.assertEqual(self.request("POST", RESTART, **credentials)[0], 200)
 
     def test_denies_other_methods_paths_and_noncanonical_uris(self):
         denied = [

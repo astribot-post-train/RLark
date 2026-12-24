@@ -453,14 +453,16 @@ func TestAuthorizeHeadersFailClosedAndMissingTokens(t *testing.T) {
 	if missingLoginResponse.Code != 200 {
 		t.Fatalf("login with missing upstream tokens status=%d", missingLoginResponse.Code)
 	}
-	request = httptest.NewRequest(http.MethodGet, "/internal/authorize", nil)
-	request.Header.Set("X-Original-Method", "GET")
-	request.Header.Set("X-Original-URI", "/api/v1/rlinf.io/v1alpha1/jobs")
-	request.Header.Set("Authorization", "Bearer "+loginBody.Token)
-	response = httptest.NewRecorder()
-	missing.ServeHTTP(response, request)
-	if response.Code != 503 {
-		t.Fatalf("missing upstream credentials status=%d, want 503", response.Code)
+	for _, endpoint := range []string{"/internal/authorize", "/internal/admin/authorize"} {
+		request = httptest.NewRequest(http.MethodGet, endpoint, nil)
+		request.Header.Set("X-Original-Method", "GET")
+		request.Header.Set("X-Original-URI", "/api/v1/rlinf.io/v1alpha1/jobs")
+		request.Header.Set("Authorization", "Bearer "+loginBody.Token)
+		response = httptest.NewRecorder()
+		missing.ServeHTTP(response, request)
+		if response.Code != 503 {
+			t.Fatalf("%s: missing upstream credentials status=%d, want 503", endpoint, response.Code)
+		}
 	}
 }
 

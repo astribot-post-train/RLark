@@ -10,23 +10,26 @@ ARG VITE_STATION_WHEP_NODES=
 ENV VITE_STATION_WHEP=$VITE_STATION_WHEP VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES
 WORKDIR /src/apps/rlark-ui
 COPY apps/rlark-ui/ ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --registry=${NPM_REGISTRY} && npm run build -- --config src/astribot/station-operator/vite.config.mjs && node scripts/verify-build-assets.mjs dist
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --registry=${NPM_REGISTRY} \
+    && npm run build -- --config src/astribot/station-operator/vite.config.mjs \
+    && node scripts/verify-build-assets.mjs dist \
+    && node src/astribot/sign-in/build.mjs dist
 
 # -- Runtime stage ---------------------------------------------------------
 FROM ${BASE_IMAGE}
 
-# Where /api/ goes. The default is the in-cluster Service rlarkadm creates; a compose
-# deployment sets it to the gateway container (astribot/release/control-plane/rlark.compose.yaml).
-ENV STATION_OPERATOR_URL=http://127.0.0.1:9
-ENV RLARK_GATEWAY_URL=http://rlark-gateway.rlark-system.svc:8090
-# The image's entrypoint then gives the configuration the machine's name servers (NGINX_LOCAL_RESOLVERS).
+# The addresses behind the console are the compose file's (RLARK_GATEWAY_URL, ASTRIBOT_IAM_URL, STATION_OPERATOR_URL:
+# astribot/release/control-plane/rlark.compose.yaml). With this the image's entrypoint adds the machine's name servers
+# (NGINX_LOCAL_RESOLVERS).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+# One nginx runs the three servers and the maps they share.
+COPY astribot/release/rlark-ui.shared.nginx.conf /etc/nginx/templates/rlark-shared.conf.template
 COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.template
-# The VPN-facing server, beside the internal one in the same nginx.
+COPY astribot/release/rlark-ui.vendor-pages.nginx.conf /etc/nginx/templates/rlark-vendor-pages.conf.template
 COPY astribot/release/rlark-ui.public-server.nginx.conf /etc/nginx/templates/99-rlark-public-server.conf.template
 COPY astribot/release/snippets/ /etc/nginx/snippets/
-# 门户登录页与其静态资源（发布树里 dist 的资产名带哈希，复制成固定名供 login.html 引用）。
-COPY astribot/release/login.html /usr/share/nginx/html/login.html
+COPY astribot/release/no-public-page.html /usr/share/nginx/html/
+# The sign-in page's pictures, copied out of dist to the names without a hash that login.html refers to.
 COPY --from=build /src/apps/rlark-ui/dist/assets/astribot-login-hero-*.jpg /usr/share/nginx/html/login-hero.jpg
 COPY --from=build /src/apps/rlark-ui/dist/assets/astribot-logo-light-*.png /usr/share/nginx/html/astribot-logo-light.png
 COPY --from=build /src/apps/rlark-ui/dist /usr/share/nginx/html

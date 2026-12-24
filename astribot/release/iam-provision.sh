@@ -9,7 +9,7 @@ tokens_file=$iam_dir/upstream-tokens.json
 signing_key=$iam_dir/submission-private.pem
 verification_key=$iam_dir/submission-public.pem
 
-umask 077
+umask 077 # every file made here, the credentials among them, is its owner's alone
 mkdir -p "$iam_dir"
 chmod 700 "$iam_dir"
 exec 8>"$iam_dir/.upstream-tokens.lock"
@@ -18,23 +18,22 @@ work_dir=$(mktemp -d "$iam_dir/.provision.XXXXXX")
 trap 'rm -rf "$work_dir"' EXIT
 
 namespace=${RLARK_MANAGEMENT_NAMESPACE:-default}
-# Service account, its Gateway role, and its token's key in the upstream token file.
-accounts=('astribot-iam-admin admin admin' 'astribot-iam-operator operator operator' 'astribot-iam-user user user')
+# Each Gateway role IAM calls with has the service account astribot-iam-<role>, and its token in the upstream token
+# file under the role's name.
+roles=(admin operator user)
 declare -A old_digest
 
 management_kubectl() { kubectl --kubeconfig "$management_kubeconfig" "$@"; }
 
 # Publish the signing key first. If interrupted, the public key can be derived
 # on the next run without replacing the original signing key.
-provision_submission_keys() (
-	flock 9
+provision_submission_keys() {
 	if [[ ! -e $signing_key ]]; then
 		if [[ -e $verification_key ]]; then
 			printf 'The public submission key exists without its signing key. Restore the matching private key before proceeding.\n' >&2
 			exit 1
 		fi
 		openssl genpkey -algorithm Ed25519 -out "$work_dir/submission-private.pem"
-		chmod 600 "$work_dir/submission-private.pem"
 		mv "$work_dir/submission-private.pem" "$signing_key"
 	fi
 	openssl pkey -in "$signing_key" -pubout -out "$work_dir/submission-public.pem"
@@ -44,15 +43,15 @@ provision_submission_keys() (
 		printf 'IAM submission keys do not match. Restore the matching key pair before proceeding.\n' >&2
 		exit 1
 	fi
-) 9>"$iam_dir/.submission-keys.lock"
+}
 
 # Snapshot every old object before generating or applying any replacement; an
 # absent Secret leaves an empty snapshot and an empty digest. A snapshot has no
 # resourceVersion: the server refuses a rollback that names the replaced one.
 snapshot_secrets() {
-	local name role token_key
-	for entry in "${accounts[@]}"; do
-		read -r name role token_key <<<"$entry"
+	local role name
+	for role in "${roles[@]}"; do
+		name=astribot-iam-$role
 		management_kubectl -n "$namespace" get secret --ignore-not-found "rlark-service-account-$name" -o json |
 			jq 'del(.metadata.resourceVersion)' >"$work_dir/$name.old.json"
 		old_digest[$name]=""
@@ -72,10 +71,10 @@ check_tokens_file() {
 
 # Whether every token in the file is the one its Secret holds the digest of.
 tokens_match_secrets() {
-	local name role token_key digest
-	for entry in "${accounts[@]}"; do
-		read -r name role token_key <<<"$entry"
-		digest=$(jq -j --arg key "$token_key" '.[$key]' "$tokens_file" | sha256sum | cut -d ' ' -f1)
+	local role name digest
+	for role in "${roles[@]}"; do
+		name=astribot-iam-$role
+		digest=$(jq -j --arg key "$role" '.[$key]' "$tokens_file" | sha256sum | cut -d ' ' -f1)
 		[[ ${old_digest[$name]} == "$digest" ]] || return 1
 	done
 }
@@ -83,13 +82,12 @@ tokens_match_secrets() {
 # Gateway service-account credentials are random bearer tokens. Only their
 # SHA-256 digests are written to the management namespace.
 generate_tokens() {
-	local name role token_key token digest
-	for entry in "${accounts[@]}"; do
-		read -r name role token_key <<<"$entry"
+	local role name token digest
+	for role in "${roles[@]}"; do
+		name=astribot-iam-$role
 		token="rlsa.$name.$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
 		digest=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f1)
-		printf '%s' "$token" >"$work_dir/token-$token_key"
-		chmod 600 "$work_dir/token-$token_key"
+		printf '%s' "$token" >"$work_dir/token-$role"
 		if [[ -s $work_dir/$name.old.json ]]; then
 			jq --arg digest "$digest" '.data["token-sha256"] = ($digest | @base64)' "$work_dir/$name.old.json" >"$work_dir/$name.json"
 			continue
@@ -134,9 +132,9 @@ restore_secrets() {
 }
 
 apply_secrets() {
-	local name role token_key attempted=()
-	for entry in "${accounts[@]}"; do
-		read -r name role token_key <<<"$entry"
+	local role name attempted=()
+	for role in "${roles[@]}"; do
+		name=astribot-iam-$role
 		attempted+=("$name")
 		if ! management_kubectl apply -f "$work_dir/$name.json" >/dev/null; then
 			printf 'Could not provision Gateway service account %s in namespace %s; restoring prior Secret state.\n' "$name" "$namespace" >&2
@@ -149,7 +147,6 @@ apply_secrets() {
 write_tokens_file() {
 	jq -n --rawfile admin "$work_dir/token-admin" --rawfile operator "$work_dir/token-operator" --rawfile user "$work_dir/token-user" \
 		'{admin:$admin,operator:$operator,user:$user}' >"$work_dir/upstream-tokens.json"
-	chmod 600 "$work_dir/upstream-tokens.json"
 	mv -f "$work_dir/upstream-tokens.json" "$tokens_file"
 }
 

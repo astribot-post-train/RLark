@@ -2,6 +2,7 @@
 
 from http.server import ThreadingHTTPServer
 import os
+from pathlib import Path
 import socket
 import subprocess
 import threading
@@ -9,6 +10,13 @@ import time
 from uuid import uuid4
 
 BINARY = os.environ.get("NGINX_BINARY")
+RELEASE = Path(__file__).resolve().parents[1]
+CONSOLE_FILES = (
+    "rlark-ui.shared.nginx.conf",
+    "rlark-ui.nginx.conf",
+    "rlark-ui.vendor-pages.nginx.conf",
+    "rlark-ui.public-server.nginx.conf",
+)
 
 
 def port():
@@ -29,6 +37,17 @@ def serve(handler, stack):
 def nginx_path(directory):
     """Where nginx sees the test's directory: a local binary at its own path, the container at its mount."""
     return str(directory) if BINARY else "/harness"
+
+
+def console_servers(values, listeners, html):
+    """The console's servers, which one nginx runs in its image: with the values of the templates' variables, each port
+    of listeners moved to the loopback port given for it, and the built pages in html."""
+    servers = "\n".join((RELEASE / name).read_text() for name in CONSOLE_FILES)
+    for name, value in values.items():
+        servers = servers.replace("${" + name + "}", value)
+    for published, loopback in listeners.items():
+        servers = servers.replace(f"listen {published};", f"listen 127.0.0.1:{loopback};")
+    return servers.replace("/usr/share/nginx/html", html)
 
 
 def start_nginx(directory, servers, ports, stack):

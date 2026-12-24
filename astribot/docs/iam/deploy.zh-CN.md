@@ -8,7 +8,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 `192.168.60.173` 是办公室控制台。只有这个 Host 上，`/fleet` 会跳到 Fleet 总览 `/fleet/`。`/fleet/` 的页面、API 和 WebSocket 代理到站点 Fleet Dashboard `http://fleet-dashboard.rlark.internal:33334`，保留浏览器的 Host、Origin 和 Cookie，并去掉客户端带来的 `Authorization`、`X-Fleet-Run-Identifier`、`X-Fleet-Run-Secret`、`X-Fleet-Public-Proxy`、`Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Port`、`X-Forwarded-Prefix`、`X-Forwarded-Proto`、`X-Forwarded-Server` 和 `X-Real-IP`。Nginx 在 `GET /api/iam/session` 接受 RLark Cookie 后放行，随后由 Fleet 自己鉴权。`/fleet/login` 只有在 next 是本站 `/fleet` 路径时才跳到 `/login?next=`，并保留该路径原来的查询。其他 Host、`/fleet-extra` 这类相邻路径，或外部 next，都不会进入这条代理。公网前缀和公网 Fleet 代理保持原样。
 
-- `/login` 是控制台镜像里的静态页（`astribot/release/login.html`）。桌面端的登录页居中呈现，产品名称和机器人配图位于「登陆」表单左侧。窄屏上，品牌区位于表单上方。点击 **显示** 或 **隐藏** 可以核对密码。登录失败时，页面会显示本地化提示，并恢复 **登录** 按钮。没有会话时访问页面，得到 `302 /login?next=<原地址>`。从首页（`/` 或 `/overview`）或直接打开 `/login` 登录时，管理员进入 `/admin`，操作员和只读用户进入 `/`。这些角色可保留其有权打开的深链接。`next` 读取的是查询串余下的全部内容，因此它必须是最后一个参数。打开 `/login` 会保留当前会话。登录成功会替换该浏览器的旧会话，页面在跳转前会确认 Cookie 对应刚登录的账号。
+- `/login` 是控制台镜像里的静态页（`apps/rlark-ui/src/astribot/sign-in/`）。桌面端的登录页居中呈现，产品名称和机器人配图位于「登陆」表单左侧。窄屏上，品牌区位于表单上方。点击 **显示** 或 **隐藏** 可以核对密码。登录失败时，页面会显示本地化提示，并恢复 **登录** 按钮。没有会话时访问页面，得到 `302 /login?next=<原地址>`。从首页（`/` 或 `/overview`）或直接打开 `/login` 登录时，管理员进入 `/admin`，操作员和只读用户进入 `/`。这些角色可保留其有权打开的深链接。`next` 读取的是查询串余下的全部内容，因此它必须是最后一个参数。打开 `/login` 会保留当前会话。登录成功会替换该浏览器的旧会话，页面在跳转前会确认 Cookie 对应刚登录的账号。
 - 由 `astribot/release/rlark-ui.Dockerfile` 构建的控制台镜像设置了 `VITE_IAM_PORTAL=1`，由此启用门户守卫（`apps/rlark-ui/src/astribot/iam/portal.ts`）。守卫会：
   - 让每个标签页都以 cookie 的会话为准启动（`GET /api/iam/session`）：新标签页、书签，或还存着旧 token 的标签页，都不用重新输入密码；IAM 不可用时显示可重试的提示。
   - 接管控制台自己的「退出登录」（头像菜单或场站节点页页头）：撤销会话（`POST /api/iam/logout`），回到 `/login`，并通知同源的其他标签页重新校验共享会话。下一次登录进入新账号的默认控制台。如果已经打开的旧版控制台在退出后仍带上原页面地址，登录代理会丢弃该地址。会话过期后重新登录仍会返回原页面；
@@ -29,7 +29,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 管理员 API 白名单按方法和路径开放站点网络读取与扫描配置、发起/查询扫描、机器人电源、姿态、归属、定位呼叫、静音定位呼叫和整机重启请求。这些请求经过 `/_iam_admin_api`，且只有 IAM 返回管理员凭据后才转发到配置的 RLark Gateway。UI 提供扫描配置和机器人操作，并显示写接口响应作为回执。整机重启和静音定位呼叫仍是单独白名单 Gateway 操作，场站 UI 不提供这些操作。上述 API 不会选择 `station-operator` 上游。
 
-共享 UI 容器在私有 Compose 网络中设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。公网代理默认指向拒绝用的 `127.0.0.1:9`，入站请求头无法选择上游。
+共享 UI 容器在私有 Compose 网络中设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。IAM 放行的其他场站和相机读取都转发到 RLark Gateway（`RLARK_GATEWAY_URL`）。入站请求头无法选择上游。本应放行但 IAM 没有对应上游令牌的请求，IAM 返回 503，两个代理都不会转发。
 
 公网管理员场站页读取分页场站清单，不请求集群、节点或机器管理列表，也不跟随 Node 事件流。打开机器人详情时，本体状态读取使用场站记录上的注册集群 ID 和 Node UID，不依赖管理面的 Cluster 清单。电源、驱动、姿态、停止、点名和归属操作使用清单元数据，并将写接口响应（含失败）显示为回执。共享 UI 容器的 RLARK_GATEWAY_URL 指向内网 RLark 网关，供清单、相机读取和管理员 API 白名单使用。按名称排序的场站清单附带机器人卡片与统计所用的标签和相机元数据。IAM 必须批准每个请求并提供管理员凭据。
 
@@ -63,7 +63,7 @@ go -C apps/rlark test ./astribot/authorization ./astribot/iam
 
    首次设定范围时，可重复传入 `--member` 纳入其他已验证成员。全量发布时用 `--all`，不传成员名单。使用成员名单时，控制台发布校验名单中每个活跃成员（已下架的跳过，缺失或被重建的会停下）的读写凭据与准入策略。仅开放给单个测试账号时设置 `STATION_OPERATOR_CANARY_USER_ID`，开放给所有已经分配机器人操作员角色的账号时留空。网关对场站清单做范围过滤，并拒绝访问范围外的成员；分发器在交付指令和续租时再次校验。成员同名重建后，需要用新的 Cluster UID 重新授权。范围配置丢失或无效时，场站读取和指令交付停止。相同范围可以重复提交。变更范围时，先关闭 IAM 角色准入、停止两个独立服务并等待在途设备操作结束，再通过管理面配置流程替换不可变范围，重新验证准入并启动独立服务，最后重新启用 IAM。
 
-4. 使用发布镜像摘要启动独立 Compose 服务。部署配套的 S1U 电源服务和节点 tuner，检查它们均报告当前 Node UID。默认关闭角色。在依赖就绪后，将 `STATION_OPERATOR_URL` 设置为 `http://astribot-station-operator:8094`，将 `STATION_OPERATOR_SIGNING_KEY` 设置为已挂载私钥的路径。灰度前，用 `STATION_OPERATOR_CANARY_USER_ID` 限定到指定操作员账号的稳定 IAM ID。控制台发布阶段会先逐一核验配置范围内活跃成员的读写凭据与受保护字段拒绝，再启用 IAM。移除签名密钥配置并滚动更新 IAM，即可关闭准入。
+4. 使用发布镜像摘要启动独立 Compose 服务。部署配套的 S1U 电源服务和节点 tuner，检查它们均报告当前 Node UID。默认关闭角色。`STATION_OPERATOR_URL`（`http://astribot-station-operator:8094`）始终要设置：没有它，compose 文件会报错。在依赖就绪后，将 `STATION_OPERATOR_SIGNING_KEY` 设置为已挂载私钥的路径。灰度前，用 `STATION_OPERATOR_CANARY_USER_ID` 限定到指定操作员账号的稳定 IAM ID。控制台发布阶段会先逐一核验配置范围内活跃成员的读写凭据与受保护字段拒绝，再启用 IAM。移除签名密钥配置并滚动更新 IAM，即可关闭准入。
 5. 扩大范围前，用指定机器人操作员、管理员和只读账号验收两个控制台入口。检查场站落地页、退出、同一浏览器切换角色、其他业务路由拒绝和只读账号写入拒绝。用模拟设备验证节点替换、重复请求、指令派发和设备安全检查。
 
 HTTP 202 表示已写入不可修改的指令记录或已续期回位。控制台分别显示入队、派发和设备反馈，只有提交者可以按请求 ID 查看反馈。观察超时表示仍未拿到完成确认。提交后 45 秒内没有派发的指令不会再发出，显示为已过期或被拒绝。指令和结果保留一天后删除。派发成功仅代表成员 API 已接收指令。电源控制由设备确认达到期望状态。回位由设备报告到达或停止，重启则要看到设备再次启动的证据。同一个 Node UID 已有待处理重启时，其他请求 ID 返回 409，原请求 ID 在这 45 秒内重试返回已有回执，之后重试返回 409，控制台下次按下时换用新的请求 ID。批量操作在 10 秒内应答，届时未能确认写入记录的机器人返回 503。
@@ -82,11 +82,11 @@ go -C apps/rlark test ./astribot/authorization ./astribot/iam ./astribot/station
 | --- | --- |
 | IAM 服务（Go） | `apps/rlark/astribot/iam/`，入口 `apps/rlark/astribot/cmd/astribot-iam` |
 | 门户守卫与控制台页面 | `apps/rlark-ui/src/astribot/iam/`（`portal.ts`；管理员控制台的「身份与访问」页，`/admin/iam`） |
-| 登录页 | `astribot/release/login.html`（复制进控制台镜像） |
-| 发布接线 | `astribot/release/rlark.Dockerfile`（其中 `iam` target 是 IAM 的独立镜像）、`astribot/release/rlark-ui.Dockerfile`、`astribot/release/images`、`astribot/release/control-plane/rlark.compose.yaml`、`astribot/release/rlark-ui.nginx.conf` |
+| 登录页 | `apps/rlark-ui/src/astribot/sign-in/`（`build.mjs` 把它做成控制台镜像里的单个文件 `login.html`） |
+| 发布接线 | `astribot/release/rlark.Dockerfile`（IAM 是它的镜像里的一个程序）、`astribot/release/rlark-ui.Dockerfile`、`astribot/release/images`、`astribot/release/control-plane/rlark.compose.yaml`、`astribot/release/rlark-ui.nginx.conf` 和同目录的 `rlark-ui.*.nginx.conf` |
 | 服务账号供给 | `astribot/release/iam-provision.sh`（通过 Kubernetes 写入 service account Secret 哈希，不调用原生登录；明文 token 只写进 `${R}/iam/upstream-tokens.json`，0600） |
 
-compose 里 `astribot-iam` 只在内部网络监听 8081，不发布宿主端口；`rlark-ui` 通过 `ASTRIBOT_IAM_URL` 转发。服务的镜像取 `ASTRIBOT_IAM_IMAGE`，缺省回落到发布里 `rlark-server` 的镜像（其中带有同一个二进制）。网关的 `19000` 端口保持原样（Fleet 依赖），后续如需收敛用网络策略限制来源。
+compose 里 `astribot-iam` 只在内部网络监听 8081，不发布宿主端口；`rlark-ui` 通过 `ASTRIBOT_IAM_URL` 转发。服务的镜像取 `ASTRIBOT_IAM_IMAGE`，由发布写进 env 文件；缺了它 compose 拒绝整个文件。网关的 `19000` 端口保持原样（Fleet 依赖），后续如需收敛用网络策略限制来源。
 
 Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `data.token-sha256` 中保存 SHA-256 十六进制摘要；Bearer token 格式为 `rlsa.<name>.<random>`，明文只存在于权限为 0600 的 IAM token 文件中。
 当 Gateway 的 `--kube-namespace` 不是 `default` 时，将 `RLARK_MANAGEMENT_NAMESPACE` 设为相同命名空间；供给脚本必须写入 Gateway 使用的命名空间。
@@ -141,7 +141,7 @@ Astribot 定制控制台的侧栏在浅色和深色主题下均展示 Astribot �
 - 使用用户列表上方的「角色」和「状态」下拉框筛选账号。浅色和深色主题下，下拉框右侧都显示向下箭头。
 - **审计**：「审计」页记录登录成败、登出、用户增删改、重置密码、改密、授权拒绝；按操作者/动作/结果/时间过滤。
 - **会话**：会话有效期 7 天；改密、重置、停用、撤销都会立即失效相关会话。已建立的 WebSocket 终端不受影响，随下一次握手失效。
-- **单独滚动 IAM、登录页或门户守卫**：`astribot-iam` 另有独立镜像（`astribot/release/rlark.Dockerfile` 加 `--target iam`；服务只有一个二进制），控制台镜像由 `astribot/release/rlark-ui.Dockerfile` 构建。把镜像按摘要发布到控制面的拉取仓库，写进发布的 `images`（`astribot-iam`、`rlark-ui`），再执行 `rlarkctl release apply`：console 阶段先重建 `astribot-iam`，再重建 `rlark-ui`（nginx 启动时才解析地址）。滚动 IAM 不会让任何人掉线：会话存在 PostgreSQL 里。
+- **单独滚动 IAM、登录页或门户守卫**：`astribot-iam` 是 `astribot/release/rlark.Dockerfile` 所建镜像里的一个程序，控制台镜像由 `astribot/release/rlark-ui.Dockerfile` 构建。先跑测试（`go -C apps/rlark test ./astribot/authorization ./astribot/iam`），构建镜像时不跑。把镜像按摘要发布到控制面的拉取仓库，只写进发布的 `images` 里 `astribot-iam` 或 `rlark-ui` 这一项（同一镜像里的其他程序仍用原来的镜像），再执行 `rlarkctl release apply`：console 阶段先重建 `astribot-iam`，再重建 `rlark-ui`（nginx 启动时才解析地址）。滚动 IAM 不会让任何人掉线：会话存在 PostgreSQL 里。
 - **上游 token 轮换**：执行 `iam-provision.sh --rotate-upstream-tokens`，脚本会先更新 service account Secret 中的 SHA-256 哈希，再原子替换 token 文件。重启 `astribot-iam` 使其读取新凭据。IAM 只存哈希不存明文的只有它自己的会话；上游 token 文件是唯一明文落盘点，备份与权限按 0600 管理。
 - **主机重启后恢复控制台**：如果首页返回 500 且 `/api/iam/session` 返回 502，先确认 IAM 和网关已运行，再执行 `docker restart rlark-ui`，让 nginx 重新解析当前容器地址。无会话 cookie 时，首页应跳转到 `/login`，会话接口应返回 401。
 

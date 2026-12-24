@@ -1,14 +1,25 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
+import { clearAuthSession } from "../dist/test/api.js";
+import { landingPath as landingPathAt, readNext as readNextAt } from "../dist/test/astribot/sign-in/address.js";
 
-const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
+// The page as the image serves it.
+await promisify(execFile)(process.execPath, [
+  fileURLToPath(new URL("../src/astribot/sign-in/build.mjs", import.meta.url)),
+  fileURLToPath(new URL("../dist/test", import.meta.url)),
+]);
+const login = await readFile(new URL("../dist/test/login.html", import.meta.url), "utf8");
 const nginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const snippet = (name) => readFile(new URL(`../../../astribot/release/snippets/${name}.conf`, import.meta.url), "utf8");
 const iamSubrequest = await snippet("iam-subrequest");
 const iamLocations = await snippet("iam-locations");
 const pageGate = await snippet("page-gate");
+const signInPage = await snippet("sign-in-page");
 const gatewayCall = await snippet("gateway-call");
 const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
 const portalGateSource = await readFile(new URL("../src/astribot/iam/usePortalGate.tsx", import.meta.url), "utf8");
@@ -18,7 +29,7 @@ const iamPageSource = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", 
 const iamStandaloneLoginSource = await readFile(new URL("../src/astribot/iam/IAMStandaloneLogin.tsx", import.meta.url), "utf8");
 const iamLoginSource = await readFile(new URL("../src/astribot/iam/IAMLogin.tsx", import.meta.url), "utf8");
 
-function startLoginPage(fetch, language = "zh-CN") {
+function startLoginPage(fetch, language = "zh-CN", globals = {}, address = { pathname: "/login", search: "" }) {
   const elements = new Map();
   function getElementById(id) {
     if (!elements.has(id)) {
@@ -36,8 +47,9 @@ function startLoginPage(fetch, language = "zh-CN") {
   const document = { documentElement: { lang: "zh-CN" }, getElementById };
   const script = login.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
-  runInNewContext(script, { document, navigator: { language }, fetch, window: { location: { pathname: "/login", search: "" } } });
-  return { document, getElementById };
+  const location = { ...address, replace(path) { this.landed = path; } };
+  runInNewContext(script, { document, navigator: { language }, fetch, window: { location }, ...globals });
+  return { document, getElementById, location };
 }
 
 test("failed sign-in restores the submit button and shows localized feedback", async () => {
@@ -48,19 +60,64 @@ test("failed sign-in restores the submit button and shows localized feedback", a
   for (const [fetch, message] of failures) {
     const { getElementById: get } = startLoginPage(fetch);
     const submitted = get("form").submit({ preventDefault() {} });
-    assert.equal(get("go").disabled, true);
-    assert.equal(get("lg").textContent, "登录中…");
+    assert.equal(get("submit-button").disabled, true);
+    assert.equal(get("submit-label").textContent, "登录中…");
     await submitted;
-    assert.equal(get("go").disabled, false);
-    assert.equal(get("lg").textContent, "登录");
-    assert.equal(get("err").textContent, message);
+    assert.equal(get("submit-button").disabled, false);
+    assert.equal(get("submit-label").textContent, "登录");
+    assert.equal(get("error").textContent, message);
   }
+});
+
+test("a sign-in clears every key the console stores for an account and tells the other tabs", async () => {
+  const removals = () => {
+    const keys = new Set();
+    return { keys, removeItem: (key) => keys.add(key) };
+  };
+  const stored = removals();
+  globalThis.sessionStorage = stored;
+  try {
+    clearAuthSession();
+  } finally {
+    delete globalThis.sessionStorage;
+  }
+  const page = removals();
+  const messages = [];
+  class BroadcastChannel {
+    constructor(name) { this.name = name; }
+    postMessage(message) { messages.push([this.name, message]); }
+    close() {}
+  }
+  const session = { token: "fresh", role: "operator" };
+  const { getElementById: get, location } = startLoginPage(
+    async () => ({ ok: true, json: async () => session }), "zh-CN", { sessionStorage: page, BroadcastChannel });
+  await get("form").submit({ preventDefault() {} });
+  assert.deepEqual([...page.keys].sort(), [...stored.keys].sort());
+  assert.deepEqual(messages, [["astribot-iam", "login"]]);
+  assert.equal(location.landed, "/");
+});
+
+test("under the public prefix the page signs in and lands under it", async () => {
+  const session = { token: "fresh", role: "admin" };
+  const asked = [];
+  const globals = {
+    sessionStorage: { removeItem() {} },
+    BroadcastChannel: class { postMessage() {} close() {} },
+  };
+  const { getElementById: get, location } = startLoginPage(async (path) => {
+    asked.push(path);
+    return { ok: true, json: async () => session };
+  }, "zh-CN", globals, { pathname: "/rlark/login", search: "?next=/rlark/admin/iam" });
+  await get("form").submit({ preventDefault() {} });
+  assert.deepEqual(asked, ["/rlark/api/iam/login", "/rlark/api/iam/session"]);
+  assert.equal(location.landed, "/rlark/admin/iam");
+  assert.match(login, /url\("login-hero\.jpg"\)/);
 });
 
 test("the password toggle updates its visual and accessible labels", () => {
   const { document, getElementById: get } = startLoginPage(undefined, "en");
   assert.equal(document.documentElement.lang, "en");
-  const toggle = get("show");
+  const toggle = get("toggle");
   assert.equal(toggle.attributes["aria-label"], "Show password");
   toggle.click();
   assert.equal(get("password").type, "text");
@@ -72,18 +129,13 @@ test("the password toggle updates its visual and accessible labels", () => {
 });
 
 test("the sign-in heading uses the short label in both languages", () => {
-  assert.match(login, /<h1 id="t">登陆<\/h1>/);
-  const { getElementById: get } = startLoginPage(undefined, "en");
-  assert.equal(get("t").textContent, "Sign in");
+  for (const [language, label] of [["zh-CN", "登陆"], ["en", "Sign in"]]) {
+    const { getElementById: get } = startLoginPage(undefined, language);
+    assert.equal(get("title").textContent, label);
+  }
 });
 
-const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var show)/)?.[0];
-assert.ok(pathSource, "login.html defines root, readNext() and landingPath()");
-const loginPaths = (search = "") =>
-  new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({
-    location: { pathname: "/login", search },
-  });
-const readNext = (search) => loginPaths(search).readNext();
+const readNext = (search) => readNextAt({ search, href: `https://console.example/login${search}` }, "");
 
 test("the address a redirect carries is read back whole", () => {
   // nginx: next=$request_uri, as the browser wrote it.
@@ -117,10 +169,9 @@ test("the way back is a path of this origin only", () => {
   }
 });
 
-const { landingPath } = loginPaths();
+const landingPath = (next, role) => landingPathAt(next, role, "");
 
 test("the successful sign-in uses the IAM role to choose the default console", () => {
-  assert.match(login, /window\.location\.replace\(landingPath\(readNext\(\), role\)\);/);
   for (const search of ["", "?next=/", "?next=%2F", "?next=/?lang=zh", "?next=/overview", "?next=/overview?lang=zh"]) {
     assert.equal(landingPath(readNext(search), "admin"), "/admin", search);
     assert.equal(landingPath(readNext(search), "operator"), readNext(search), search);
@@ -143,7 +194,7 @@ test("a request without a session is redirected to the portal, carrying its addr
   assert.match(pageGate, /^auth_request \/_iam_page;$/m);
   assert.match(pageGate, /^error_page 401 = @iam_login;$/m);
   assert.match(pageGate, /^error_page 403 = @iam_home;$/m);
-  assert.match(nginx, /location @iam_login \{\s+return 302 \$rlark_login_path\?next=\$request_uri;\s+\}/);
+  assert.match(iamLocations, /location @iam_login \{\s+return 302 \$rlark_login_path\?next=\$request_uri;\s+\}/);
   assert.match(nginx, /^\s+absolute_redirect off;$/m);
   // A redirect in the body of a 302 without Location keeps the address bar on the page that was refused.
   assert.doesNotMatch(nginx, /error_page \d+ =302 \/login/);
@@ -157,8 +208,11 @@ test("the console shell is always confirmed with the server", () => {
 });
 
 test("page and API authorization use separate internal IAM endpoints", () => {
-  assert.match(nginx, /location = \/login \{[\s\S]*?add_header Set-Cookie "astribot_session=; Path=\/; Max-Age=0; HttpOnly; SameSite=Lax" always;[\s\S]*?try_files \/login\.html =404;/);
-  assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;/);
+  assert.match(nginx, /^    set \$session_path \/;$/m);
+  assert.match(nginx, /location = \/login \{\s+include snippets\/sign-in-page\.conf;/);
+  assert.match(signInPage, /^add_header Set-Cookie "astribot_session=; Path=\$session_path; Max-Age=0; HttpOnly; SameSite=Lax" always;$/m);
+  assert.match(signInPage, /^try_files \/login\.html =404;$/m);
+  assert.match(gatewayCall, /^auth_request \/_iam_api;$/m);
   assert.match(nginx, /^    include snippets\/iam-locations\.conf;$/m);
   assert.match(iamLocations, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;\s+include snippets\/iam-subrequest\.conf;/);
   assert.match(iamLocations, /location = \/_iam_api \{\s+internal;\s+proxy_pass \$iam\/internal\/authorize;\s+include snippets\/iam-subrequest\.conf;/);
@@ -166,14 +220,14 @@ test("page and API authorization use separate internal IAM endpoints", () => {
 });
 
 test("the proxy takes the workload submitter assertion from IAM", () => {
-  assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;\s+include snippets\/gateway-call\.conf;/);
+  assert.match(nginx, /location \/api\/ \{\s+include snippets\/gateway-call\.conf;/);
   assert.match(gatewayCall, /auth_request_set \$iam_submitter \$upstream_http_x_rlark_submitter;/);
   assert.match(gatewayCall, /proxy_set_header X-RLark-Submitter \$iam_submitter;/);
 });
 
 test("the portal page is always fetched, so that it can end the browser's session", () => {
   // A copy replayed from the browser's cache carries no Set-Cookie.
-  assert.match(nginx, /location = \/login \{[\s\S]*?add_header Set-Cookie "astribot_session=;[^"]*" always;\s+(?:#[^\n]*\n\s*)?add_header Cache-Control "no-store" always;/);
+  assert.match(signInPage, /^add_header Set-Cookie "astribot_session=;[^"]*" always;\s+(?:#[^\n]*\n\s*)?add_header Cache-Control "no-store" always;/m);
 });
 
 test("every startup state is answered before a native form can be rendered", () => {

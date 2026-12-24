@@ -38,6 +38,7 @@
     "src/astribot/iam/portal.ts",
     "src/astribot/mockBackend.ts",
     "src/astribot/lib",
+    "src/astribot/sign-in/address.ts",
     "src/astribot/pages/network-observability/fitLabel.ts",
     "src/astribot/pages/network-observability/stationMap.ts",
     "src/astribot/pages/network-observability/linkHistory.ts",

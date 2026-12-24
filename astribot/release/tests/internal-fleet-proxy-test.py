@@ -9,9 +9,8 @@ import shutil
 import tempfile
 import unittest
 
-from loopback import nginx_path, port, serve, start_nginx
+from loopback import RELEASE, console_servers, nginx_path, port, serve, start_nginx
 
-RELEASE = Path(__file__).resolve().parents[1]
 UPSTREAM = "http://fleet-dashboard.rlark.internal:33334"
 OFFICE = "192.168.60.173"
 SESSION = "astribot_session=ok"
@@ -77,7 +76,6 @@ class InternalFleetProxyTest(unittest.TestCase):
         cls.calls = queue.Queue()
         shutil.copytree(RELEASE / "snippets", directory / "snippets")
         source = (RELEASE / "rlark-ui.nginx.conf").read_text()
-        public_server = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
         if source.count(UPSTREAM) != 1 or ":20005" in source or "10.254.240.1:33334" in source:
             raise AssertionError("the office Fleet upstream must be the site Dashboard name, once")
         dashboard = stub("dashboard", cls.calls, stack)
@@ -87,20 +85,12 @@ class InternalFleetProxyTest(unittest.TestCase):
             "STATION_OPERATOR_URL": "http://127.0.0.1:9",
             "NGINX_LOCAL_RESOLVERS": "127.0.0.1",
         }
-        cls.port, vendor, public_port = port(), port(), port()
+        cls.port = port()
+        listeners = {80: cls.port, 5141: port(), 18081: port()}
         prefix = nginx_path(directory)
         (directory / "index.html").write_text("console")
-        rendered = source.replace(UPSTREAM, dashboard)
-        rendered_public = public_server
-        for name, value in values.items():
-            rendered = rendered.replace("${" + name + "}", value)
-            rendered_public = rendered_public.replace("${" + name + "}", value)
-        rendered = rendered.replace("listen 80;", f"listen 127.0.0.1:{cls.port};", 1)
-        rendered_public = rendered_public.replace("listen 18081;", f"listen 127.0.0.1:{public_port};", 1)
-        rendered = rendered.replace("listen 5141;", f"listen 127.0.0.1:{vendor};", 1)
-        rendered = rendered.replace("/usr/share/nginx/html", prefix)
-        rendered_public = rendered_public.replace("/usr/share/nginx/html", prefix)
-        start_nginx(directory, f"{rendered}\n{rendered_public}", [cls.port], stack)
+        servers = console_servers(values, listeners, prefix).replace(UPSTREAM, dashboard)
+        start_nginx(directory, servers, [cls.port], stack)
 
     def request(self, method, path, host=OFFICE, body=None, **headers):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=3)

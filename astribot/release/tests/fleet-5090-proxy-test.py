@@ -87,6 +87,7 @@ class PublicListenerTest(unittest.TestCase):
             ("/fleet/data?task=a", "/fleet/data?task=a"),
             ("/rlark/admin/jobs?tab=a", "/rlark/admin/jobs?tab=a"),
             ("/rlark/login?next=/a", "/rlark/login"),
+            ("/rlark/api/v1/rlinf.io/v1alpha1/job-summaries?limit=1", "/rlark/api/v1/rlinf.io/v1alpha1/job-summaries?limit=1"),
         ):
             with self.subTest(path=path):
                 response = self.request("GET", path)
@@ -95,6 +96,14 @@ class PublicListenerTest(unittest.TestCase):
                      "/data_tools/%61pi/v1/x", "/data_tools/api/auth/users"):
             with self.subTest(path=path):
                 self.assertEqual(self.request("GET", path).status, 404)
+        for method, path, status in (
+            ("POST", "/fleet/data", 405),
+            ("POST", "/rlark/admin/stations", 405),
+            ("POST", "/rlark/admin/jobs", 404),
+            ("HEAD", "/rlark/api/v1/rlinf.io/v1alpha1/job-summaries", 404),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.request(method, path).status, status)
         self.assertTrue(self.calls.empty())
 
     def test_navigation_and_lab_layout_are_read_only_and_learn_no_cookie(self):
