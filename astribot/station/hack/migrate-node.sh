@@ -57,7 +57,8 @@ start_move() {
 # control plane made from a snapshot holds the node's last word from before.
 ready_since() {
   local at
-  at=$(new get node "$NODE" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].lastHeartbeatTime}' 2>/dev/null) || return 1
+  at=$(new get node "$NODE" -o jsonpath="$READY"' {.status.conditions[?(@.type=="Ready")].lastHeartbeatTime}' 2>/dev/null) ||
+    return 1
   [[ $at == True\ * ]] && (( $(date -d "${at#True }" +%s) >= started ))
 }
 # The Job has failed and the node is Ready where it was: it did not leave,

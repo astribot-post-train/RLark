@@ -47,7 +47,7 @@ if [[ $ACTION == confirm ]]; then
 fi
 # The Job's pod ends with the node's containers; the node says how it went.
 settled() {
-  state=$(k get node "$NODE" -o jsonpath='{.metadata.annotations.rlark\.io/node-volumes} {.status.conditions[?(@.type=="Ready")].status}') || return 1
+  state=$(k get node "$NODE" -o jsonpath='{.metadata.annotations.rlark\.io/node-volumes} '"$READY") || return 1
   [[ $state == "$want True" || $state == failed* ]]
 }
 log="on the node: /var/lib/rlark/bootstrap/volumes.log"

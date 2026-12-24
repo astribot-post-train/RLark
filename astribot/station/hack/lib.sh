@@ -19,8 +19,10 @@ wait_seconds() {
 api_ready() { $1 get --raw /readyz >/dev/null 2>&1; }
 # server_version KUBECTL: the Kubernetes version of the cluster's API server.
 server_version() { $1 version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'; }
+# READY: where a Node says whether it is Ready (jsonpath).
+READY='{.status.conditions[?(@.type=="Ready")].status}'
 # node_ready KUBECTL NODE: NODE reports itself Ready.
-node_ready() { [[ $($1 get node "$2" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}') == True ]]; }
+node_ready() { [[ $($1 get node "$2" -o jsonpath="$READY") == True ]]; }
 # job_name TEXT: TEXT as the name of a Job, at most 63 characters.
 job_name() { echo "$1" | cut -c1-63 | sed 's/-*$//'; }
 job_failed() { [[ $($1 -n "$NS" get job "$2" -o jsonpath='{.status.failed}') -ge 1 ]]; } # KUBECTL JOB

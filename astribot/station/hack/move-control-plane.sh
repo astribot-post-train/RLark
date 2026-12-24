@@ -100,7 +100,8 @@ nodes=$(k get nodes -o name | grep -v -x "node/$from")
 # A control plane without the taint runs its cluster's work: so does the one that takes over.
 tainted=$(k get node "$from" -o jsonpath='{.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}')
 workloads=yes; [[ -z $tainted ]] || workloads=no
-offered=$(k get node "$from" -o jsonpath='{.status.allocatable.cpu} of {.status.capacity.cpu} CPUs, {.status.allocatable.memory} of {.status.capacity.memory} memory')
+offered=$(k get node "$from" -o jsonpath='{.status.allocatable.cpu} of {.status.capacity.cpu} CPUs, '\
+'{.status.allocatable.memory} of {.status.capacity.memory} memory')
 stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
 stamp "the control plane runs the cluster's work too: $workloads, as now. $from gives Kubernetes $offered; $TO keeps" \
   "for its system ${SYSTEM_RESERVED_MEMORY:-the default memory} and ${SYSTEM_RESERVED_CPU:-the default} CPUs for a" \

@@ -31,7 +31,7 @@ control_planes() { k get nodes -l node-role.kubernetes.io/control-plane -o name;
 workers() { k get nodes -l '!node-role.kubernetes.io/control-plane' -o name; }
 kubelet_version() { k get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion}'; }
 # upgraded NODE: Ready at VERSION, both in one answer.
-upgraded() { [[ $(k get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion} {.status.conditions[?(@.type=="Ready")].status}') == "$VERSION True" ]]; }
+upgraded() { [[ $(k get node "$1" -o jsonpath='{.status.nodeInfo.kubeletVersion} '"$READY") == "$VERSION True" ]]; }
 
 # check_cluster: what refuses the run before anything is changed.
 check_cluster() {
@@ -129,7 +129,7 @@ renew_certificates() {
 # rolls nothing out to the others.
 distribute_images() {
   local node
-  for node in $(k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' | sed -n 's/ True$//p'); do
+  for node in $(k get nodes -o jsonpath='{range .items[*]}{.metadata.name} '"$READY"'{"\n"}{end}' | sed -n 's/ True$//p'); do
     [[ $step == 1 || " $nodes " == *" node/$node "* ]] || continue
     # IMAGES_SKIP: nodes left out here (one whose link takes too long for a bundle per hop); they get the images of
     # their own run, and pull kube-proxy's meanwhile.
@@ -181,7 +181,8 @@ restore_scheduling() {
     # Both are set: the agent itself may be a pod the drain took off this
     # node, which cannot return to carry the management Node's state down.
     [[ -z ${MANAGEMENT_KUBECONFIG:-} ]] ||
-      kubectl --kubeconfig "$MANAGEMENT_KUBECONFIG" -n "$MANAGEMENT_NAMESPACE" patch nodes.rlinf.io "$1" --type=merge -p '{"spec":{"unschedulable":false}}' >/dev/null
+      kubectl --kubeconfig "$MANAGEMENT_KUBECONFIG" -n "$MANAGEMENT_NAMESPACE" patch nodes.rlinf.io "$1" --type=merge \
+        -p '{"spec":{"unschedulable":false}}' >/dev/null
     k uncordon "$1" >/dev/null
   fi
   k annotate node "$1" "rlark.io/unschedulable-before-upgrade-" >/dev/null
