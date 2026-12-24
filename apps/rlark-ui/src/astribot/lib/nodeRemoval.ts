@@ -1,5 +1,5 @@
 import type { NodeOperation, StationItem } from "../api.js";
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
 import {
   isOperationTerminal, newestOperation, operationCreatedAt, operationProgress, operationReason,
@@ -66,7 +66,7 @@ const stageLabels: Record<string, ZhEn> = {
 export const removalStages = Object.keys(stageLabels);
 
 export function removalStageLabel(stage: string, zh: boolean): string {
-  return bilingual(zh)(...(stageLabels[stage] ?? [stage, stage]));
+  return labelOf(stageLabels, stage, zh);
 }
 
 // How many stages are done: a NodeOperation names the last one it completed.

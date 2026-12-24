@@ -1,4 +1,4 @@
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // The VR headsets on a robot's Orin, as s1u-robot's orin container publishes them (Node annotation rlark.io/vr). A state
@@ -37,8 +37,6 @@ const unusableHeadsets: Record<string, ZhEn> = {
 
 // One headset as people at the robot read it: usable, or what keeps it from use.
 export function headsetState(headset: VRHeadset, zh: boolean): { text: string; tone: "ready" | "warn" } {
-  const t = bilingual(zh);
-  if (headset.usb === "device" && headset.browser) return { text: t("可用", "Ready"), tone: "ready" };
-  const known = unusableHeadsets[headset.usb];
-  return { text: known ? t(...known) : headset.usb, tone: "warn" };
+  if (headset.usb === "device" && headset.browser) return { text: bilingual(zh)("可用", "Ready"), tone: "ready" };
+  return { text: labelOf(unusableHeadsets, headset.usb, zh), tone: "warn" };
 }

@@ -1,5 +1,6 @@
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import { formatDuration } from "./format.js";
+import type { RobotHolder } from "./robotHolder.js";
 
 // A machine RLark knows of (Gateway, /api/v1/station/machines): seen on its
 // site's network by a hub, a node or not.
@@ -15,7 +16,7 @@ export interface Machine {
   serial?: string;
   body_serial?: string;
   // Who is to hold the robot; its Node's label says who does now.
-  holder?: "vendor" | "rlark";
+  holder?: RobotHolder;
   // Its return goes on without the robot, which does not answer.
   offline?: boolean;
   // When RLark last logged in to its entry device (the Orin) and reached the computer behind it (the x86), whose
@@ -46,7 +47,7 @@ export interface Machine {
   admit_cluster_id?: string;
   // Where the NodeOperation of the present request stands: its phase and the last stage it completed; and what it does:
   // Return gives a robot back to its vendor, a Join with a holder is for the one who is to hold it.
-  join?: { phase?: string; stage?: string; action?: string; holder?: "vendor" | "rlark" };
+  join?: { phase?: string; stage?: string; action?: string; holder?: RobotHolder };
   observed_identity?: { category?: string; model?: string; source?: string };
   identity_verified?: "True" | "False" | "Unknown";
   identity_reason?: string;
@@ -130,7 +131,7 @@ export function machineStateLabel(
   zh: boolean,
 ): string {
   const { phase, problem } = machine;
-  return bilingual(zh)(...(problem ? (machineProblems[problem] ?? [problem, problem]) : machinePhases[phase]));
+  return problem ? labelOf(machineProblems, problem, zh) : labelOf(machinePhases, phase, zh);
 }
 
 export const joiningCluster = (machine: Machine, clusterID: string) =>

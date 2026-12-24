@@ -1,4 +1,4 @@
-import { bilingual, type ZhEn } from "../i18n.js";
+import { labelOf, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // Where the robot is with a maintenance its Addon does by itself while nobody uses it (a restart its node profile
@@ -17,8 +17,7 @@ const maintenanceStates: Record<string, ZhEn> = {
 };
 
 export function robotMaintenanceLabel(state: string, zh: boolean): string {
-  const label = maintenanceStates[state];
-  return label ? bilingual(zh)(...label) : state;
+  return labelOf(maintenanceStates, state, zh);
 }
 
 // ok | failed | pending (none yet); "" where the node's Addon does not report one.
@@ -39,5 +38,5 @@ const selfCheckStates: Record<string, ZhEn> = {
 };
 
 export function robotSelfCheckLabel(state: string, zh: boolean): string {
-  return bilingual(zh)(...(selfCheckStates[state] ?? [state, state]));
+  return labelOf(selfCheckStates, state, zh);
 }

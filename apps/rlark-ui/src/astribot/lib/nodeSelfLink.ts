@@ -1,5 +1,5 @@
 import { formatChinaDateTime } from "../../utils/time.js";
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 import { nodeLinkHealth, type SiteNodeLinks } from "./nodeNetwork.js";
 
@@ -41,7 +41,7 @@ const selfSteps: Record<string, ZhEn> = {
 };
 
 export function nodeSelfStep(step: string, zh: boolean): string {
-  return bilingual(zh)(...(selfSteps[step] ?? [step, step]));
+  return labelOf(selfSteps, step, zh);
 }
 
 // MM-DD HH:MM in China time.

@@ -1,6 +1,6 @@
 import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import { formatRelativeTime } from "./format.js";
 import { type NodeAdmission, admissionStateLabel } from "./siteNodeDisplay.js";
 import { stationUptime } from "./stationDisplay.js";
@@ -15,8 +15,7 @@ const conditionNames: Record<string, ZhEn> = {
 };
 
 export function conditionLabel(type: string, zh: boolean): string {
-  const label = conditionNames[type];
-  return label ? bilingual(zh)(...label) : type;
+  return labelOf(conditionNames, type, zh);
 }
 
 export function conditionStatusClass(status: string): string {
