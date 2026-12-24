@@ -310,7 +310,8 @@ test("the camera dialog streams at the page's rate and returns focus to its butt
   assert.match(dialog, /addEventListener\("close"/);
   assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps, nodeUID\)/);
   assert.match(dialog, /connection\?\.abort\(\)/);
-  assert.match(card, /setTimeout\(\(\) => void ask\(\), cameraMediaScheduler\.nextSnapshotDelayMs\(\)\)/);
+  assert.match(card, /nextDelayMs = \(\) => cameraMediaScheduler\.nextSnapshotDelayMs\(\)/);
+  assert.match(card, /setTimeout\(\(\) => void ask\(\), nextDelayMs\(/);
   assert.match(card, /readCameraAge\(response\.headers\.get\("X-Age-Seconds"\)\)/);
   assert.match(dialog, /onDismiss/);
   assert.match(dialog, /aria-labelledby="station-camera-dialog-title"/);

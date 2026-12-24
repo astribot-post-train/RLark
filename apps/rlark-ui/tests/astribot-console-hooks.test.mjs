@@ -290,7 +290,7 @@ test("a card asks for each view's still in turn, keeps the last one when a fetch
     } },
   }, (module) => module.useCameraSnapshots({
     cells: [{ view: "head" }, { view: "torso" }], node: "s1u-01", namespace: "site", snapshotKey: "head,torso", load: undefined, ...props,
-  }), { document, window: browser.window, URL: { revokeObjectURL() {} } });
+  }), { document, performance, window: browser.window, URL: { revokeObjectURL() {} } });
   const tick = async () => {
     for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); }
     await settled();

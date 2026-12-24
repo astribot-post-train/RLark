@@ -11,24 +11,32 @@ function shotKeyOf(namespace: string, node: string, view: CameraView) {
   return `${namespace}/${node}/${view}`;
 }
 
-// Asks for one frame per view every few seconds, until stopped or the tab is hidden: the page starts it anew.
+// Asks for one frame per view, one at a time, until stopped or the tab is hidden: the page starts it anew. A round
+// follows the last by nextDelayMs of the time that one took: every few seconds where the page asks for no other pace.
 export function pollSnapshots(
   views: CameraView[],
   firstDelayMs: number,
   fetchShot: (view: CameraView, signal: AbortSignal) => Promise<CameraSnapshot | undefined>,
   onShot: (view: CameraView, shot: CameraSnapshot) => void,
+  { nextDelayMs = () => cameraMediaScheduler.nextSnapshotDelayMs(), onMissed }: {
+    nextDelayMs?: (roundMs: number) => number;
+    onMissed?: (view: CameraView, reason: string) => void;
+  } = {},
 ) {
   const closing = new AbortController();
   let timer = 0;
   const ask = async () => {
+    const started = performance.now();
     for (const view of views) {
       if (document.hidden) return;
       // A failed fetch keeps the last picture until the next successful one.
-      const shot = await fetchShot(view, closing.signal).catch(() => undefined);
+      const shot = await fetchShot(view, closing.signal).catch((error: Error) => {
+        if (!closing.signal.aborted) onMissed?.(view, error.message);
+      });
       if (shot) onShot(view, shot);
       if (closing.signal.aborted) return;
     }
-    if (!document.hidden) timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
+    if (!document.hidden) timer = window.setTimeout(() => void ask(), nextDelayMs(performance.now() - started));
   };
   timer = window.setTimeout(() => void ask(), firstDelayMs);
   return () => {

@@ -2,110 +2,101 @@ import { useEffect, useRef, useState } from "react";
 import { request, requestJson } from "../../api.js";
 import { fetchCameraSnapshot, type CameraSnapshot } from "../lib/cameraPreview";
 import { cameraCells, cameraFramePath, camerasPath, type CamerasReport, type CameraView } from "../lib/cameras";
+import { pollSnapshots } from "./useCameraSnapshots";
+import { usePageForeground } from "./useCameraTransport";
 
 type Frames = Partial<Record<CameraView, CameraSnapshot>>;
 
-// What the two loops share: when to end, and when to wait because nobody sees the cameras.
-type Polling = { signal: AbortSignal; shown: () => Promise<void> };
+const REPORT_PAUSE_MS = 2000;
+// At most five frames a second of each view.
+const FRAME_ROUND_MS = 200;
 
-const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 const within = (signal: AbortSignal, ms: number) => AbortSignal.any([signal, AbortSignal.timeout(ms)]);
 
-async function waitUntilShown(signal: AbortSignal, activeRef: { current: boolean }, resumers: Set<() => void>) {
-  while ((document.hidden || !activeRef.current) && !signal.aborted) {
-    await new Promise<void>((resolve) => {
-      document.addEventListener("visibilitychange", () => resolve(), { once: true, signal });
-      signal.addEventListener("abort", () => resolve(), { once: true });
-      resumers.add(resolve);
-    });
-  }
-}
-
-// Report loop: asked for, answered or timed out, 2 s, again.
-async function pollReport({ signal, shown }: Polling, path: string, onReport: (report?: CamerasReport, failure?: string) => void) {
-  while (!signal.aborted) {
-    await shown();
-    if (signal.aborted) return;
+// Reads the cameras' report until stopped: asked for, answered or timed out, a pause, again.
+function pollReport(path: string, onReport: (report?: CamerasReport, failure?: string) => void) {
+  const closing = new AbortController();
+  let timer = 0;
+  const read = async () => {
     try {
-      const report = await requestJson<CamerasReport>(path, { signal: within(signal, 5000) });
-      if (signal.aborted) return;
-      onReport(report);
+      const report = await requestJson<CamerasReport>(path, { signal: within(closing.signal, 5000) });
+      if (!closing.signal.aborted) onReport(report);
     } catch (error) {
-      if (signal.aborted) return;
-      onReport(undefined, (error as Error).message);
+      if (!closing.signal.aborted) onReport(undefined, (error as Error).message);
     }
-    await pause(2000);
-  }
+    if (!closing.signal.aborted) timer = window.setTimeout(() => void read(), REPORT_PAUSE_MS);
+  };
+  void read();
+  return () => {
+    closing.abort();
+    window.clearTimeout(timer);
+  };
 }
 
-// Frame loop: one request at a time, each view in turn, at most 5/s each.
-async function pollFrames({ signal, shown }: Polling, views: { current: CameraView[] }, fetchFrame: (view: CameraView) => Promise<void>) {
-  while (!signal.aborted) {
-    const started = performance.now();
-    for (const view of views.current) {
-      await shown();
-      if (signal.aborted) return;
-      await fetchFrame(view);
-    }
-    await pause(Math.max(0, 200 - (performance.now() - started)));
-  }
+// The node's last frames, whose pictures live as long as the node is shown.
+function useFrames() {
+  const [frames, setFrames] = useState<Frames>({});
+  const latest = useRef<Frames>({});
+  const replace = (next: Frames) => {
+    latest.current = next;
+    setFrames(next);
+  };
+  const show = (view: CameraView, shot: CameraSnapshot) => {
+    const previous = latest.current[view];
+    if (previous) URL.revokeObjectURL(previous.url);
+    replace({ ...latest.current, [view]: shot });
+  };
+  const clear = () => {
+    Object.values(latest.current).forEach((shot) => URL.revokeObjectURL(shot.url));
+    replace({});
+  };
+  return { frames, show, clear };
 }
 
-// Holds one connection for the report and one for frames (never an <img> stream, which stalls HTTP/1.1 tabs).
-// While active is false the loops idle without tearing down the last frames.
+// A robot's camera report and frames, over one connection each (never an <img> stream, which stalls HTTP/1.1 tabs).
+// While active is false or the tab is hidden nothing is asked for and the last frames stay.
 export function useNodeCameras(robot: boolean, node: string, namespace: string, active: boolean) {
   const [report, setReport] = useState<CamerasReport>();
   const [failure, setFailure] = useState("");
-  const [frames, setFrames] = useState<Frames>({});
+  const { frames, show, clear } = useFrames();
   const [missed, setMissed] = useState<Partial<Record<CameraView, string>>>({});
-  const views = useRef<CameraView[]>([]);
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  const resumeRef = useRef(new Set<() => void>());
+  const shown = usePageForeground() && robot && active;
+  // Joined, so that a new report of the same cameras does not start the frames anew.
+  const viewKey = report ? cameraCells(report, true).filter((cell) => cell.frames).map((cell) => cell.view).join(",") : "";
+
+  useEffect(() => () => {
+    setReport(undefined);
+    setFailure("");
+    clear();
+    setMissed({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- clear works on the same frames in every drawing
+  }, [robot, node, namespace]);
 
   useEffect(() => {
-    if (active) resumeRef.current.forEach((resolve) => resolve());
-    resumeRef.current.clear();
-  }, [active]);
-
-  useEffect(() => {
-    if (!robot) return;
-    const stop = new AbortController();
-    const { signal } = stop;
-    const resumers = resumeRef.current;
-    const polling = { signal, shown: () => waitUntilShown(signal, activeRef, resumers) };
-    const shot: Frames = {};
-
-    const showReport = (next?: CamerasReport, reason = "") => {
-      views.current = next ? cameraCells(next, true).filter((cell) => cell.frames).map((cell) => cell.view) : [];
+    if (!shown) return;
+    return pollReport(camerasPath(node, namespace), (next, reason = "") => {
       setReport(next);
       setFailure(reason);
-    };
-    const fetchFrame = async (view: CameraView) => {
-      try {
-        const next = await fetchCameraSnapshot(request, cameraFramePath(node, namespace, view), within(signal, 3000));
-        if (!next) return;
-        if (shot[view]) URL.revokeObjectURL(shot[view].url);
-        shot[view] = next;
-        setFrames({ ...shot });
-        setMissed((prev) => ({ ...prev, [view]: undefined }));
-      } catch (error) {
-        if (!signal.aborted) setMissed((prev) => ({ ...prev, [view]: (error as Error).message }));
-      }
-    };
-    void pollReport(polling, camerasPath(node, namespace), showReport);
-    void pollFrames(polling, views, fetchFrame);
+    });
+  }, [shown, node, namespace]);
 
-    return () => {
-      stop.abort();
-      resumers.forEach((resolve) => resolve());
-      resumers.clear();
-      Object.values(shot).forEach((frame) => URL.revokeObjectURL(frame.url));
-      showReport();
-      setFrames({});
-      setMissed({});
-    };
-  }, [robot, node, namespace]);
+  useEffect(() => {
+    if (!shown || !viewKey) return;
+    return pollSnapshots(
+      viewKey.split(",") as CameraView[],
+      0,
+      (view, signal) => fetchCameraSnapshot(request, cameraFramePath(node, namespace, view), within(signal, 3000)),
+      (view, shot) => {
+        show(view, shot);
+        setMissed((current) => ({ ...current, [view]: undefined }));
+      },
+      {
+        nextDelayMs: (roundMs) => Math.max(0, FRAME_ROUND_MS - roundMs),
+        onMissed: (view, reason) => setMissed((current) => ({ ...current, [view]: reason })),
+      },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- show works on the same frames in every drawing
+  }, [shown, node, namespace, viewKey]);
 
   return { report, failure, frames, missed };
 }
