@@ -21,7 +21,7 @@ func TestCameraStreamRelaysValidatedFrames(t *testing.T) {
 	}
 	jpeg := []byte{0xff, 0xd8, 0xff, 0xd9}
 	for range 2 {
-		part, err := upstream.CreatePart(textproto.MIMEHeader{"Content-Type": {"image/jpeg"}})
+		part, err := upstream.CreatePart(textproto.MIMEHeader{"Content-Type": {"image/jpeg"}, "Content-Length": {"4"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +70,7 @@ func TestObservedOperationDoesNotUseUnrelatedDeviceResult(t *testing.T) {
 func TestCommandNeverDeliveredReportsExpired(t *testing.T) {
 	issued := time.Now().Add(-2 * time.Minute)
 	for _, one := range []struct {
-		kind     string
+		kind     commandKind
 		delivery ExecutionState
 		want     string
 	}{

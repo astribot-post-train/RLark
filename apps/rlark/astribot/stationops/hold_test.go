@@ -14,7 +14,7 @@ func TestHoldArmsOnceAndCannotRenewAfterRelease(t *testing.T) {
 	store := Holds{Records: fake.NewSimpleClientset().CoreV1().ConfigMaps("holds")}
 	target := Request{Target: Target{ClusterID: "cluster", Name: "robot", NodeUID: "current"}, ID: "gesture"}
 	at := time.Now()
-	update := func(actor, action string, elapsed time.Duration) error {
+	update := func(actor string, action holdAction, elapsed time.Duration) error {
 		return store.Update(t.Context(), target, actor, action, at.Add(elapsed))
 	}
 	read := func() Hold {
@@ -59,5 +59,26 @@ func TestHoldArmsOnceAndCannotRenewAfterRelease(t *testing.T) {
 	target.ID = first
 	if err := update("owner", "hold-renew", 9*time.Second); err != errHoldEnded {
 		t.Fatalf("lost heartbeats allowed an expired gesture to resume: %v", err)
+	}
+}
+
+func TestHoldIsDeliverableOnlyWhileItsRobotMayAct(t *testing.T) {
+	now := time.UnixMilli(1_000_000)
+	at := func(elapsed time.Duration) int64 { return now.Add(elapsed).UnixMilli() }
+	for name, test := range map[string]struct {
+		hold Hold
+		want bool
+	}{
+		"live":                 {Hold{Armed: true, Until: at(time.Second)}, true},
+		"not armed":            {Hold{Until: at(time.Second)}, false},
+		"ended":                {Hold{Armed: true, Until: at(0)}, false},
+		"deadline too far off": {Hold{Armed: true, Until: at(holdTTL + time.Millisecond)}, false},
+		"just released":        {Hold{Released: true, Revision: at(-time.Second)}, true},
+		"released long ago":    {Hold{Released: true, Revision: at(-holdTTL - time.Millisecond)}, false},
+		"released later":       {Hold{Released: true, Revision: at(2 * time.Second)}, false},
+	} {
+		if got := test.hold.deliverable(now); got != test.want {
+			t.Errorf("%s: deliverable = %v", name, got)
+		}
 	}
 }

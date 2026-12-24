@@ -50,9 +50,9 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 		return
 	}
 	if request.NodeUID == "" {
-		record, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(c.Request.Context(), request.NodeName, metav1.GetOptions{})
+		record, err := getTyped[stationv1alpha1.NetworkEnrollment](c.Request.Context(), g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), request.NodeName)
 		switch {
-		case err == nil && stations.HasNodeUIDConflict(record):
+		case err == nil && stations.HasNodeUIDConflict(&record):
 			respondError(c, http.StatusConflict, CodeResourceConflict, "the node UID is ambiguous; clear the stale enrollment or specify the Node UID to remove")
 			return
 		case err != nil && !apierrors.IsNotFound(err):

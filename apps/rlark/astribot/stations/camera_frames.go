@@ -72,9 +72,10 @@ func openCameraViewer(c *gin.Context) (*cameraViewer, bool) {
 
 func (v *cameraViewer) close() { _ = v.conn.Close() }
 
-// refuse is CameraRoutes.RespondError of a request that is a WebSocket already: the close code is 4000 and the HTTP
-// status, the reason as much of the message as a control frame holds.
-func (v *cameraViewer) refuse(_ *gin.Context, status int, _ ErrorKind, message string) {
+// refuse closes the WebSocket: the close code is 4000 and the refusal's HTTP status, the reason as much of the message
+// as a control frame holds.
+func (v *cameraViewer) refuse(refused *refusal) {
+	status, message := refused.status, refused.message
 	if !v.dial.Stop() {
 		status, message = http.StatusGatewayTimeout, fmt.Sprintf("the robot did not answer within %v", cameraDialTimeout)
 	}
@@ -87,23 +88,7 @@ func (v *cameraViewer) refuse(_ *gin.Context, status int, _ ErrorKind, message s
 // the newest one, so none is queued for it.
 func (v *cameraViewer) relay(stream io.Reader) {
 	v.dial.Stop()
-	latest := make(chan []byte, 1)
-	go func() {
-		defer close(latest)
-		parts := textproto.NewReader(bufio.NewReaderSize(stream, 64<<10))
-		for {
-			frame, err := nextCameraFrame(parts)
-			if err != nil {
-				return
-			}
-			select {
-			case <-latest:
-			default:
-			}
-			latest <- frame
-		}
-	}()
-
+	latest := latestCameraFrames(stream)
 	for {
 		select {
 		case <-v.gone:
@@ -125,29 +110,55 @@ func (v *cameraViewer) relay(stream io.Reader) {
 	}
 }
 
-// nextCameraFrame reads one part of the camera service's multipart stream by its Content-Length, without waiting for
-// the boundary after it, which comes only with the next frame.
-func nextCameraFrame(parts *textproto.Reader) ([]byte, error) {
+// latestCameraFrames holds the newest frame of the stream not taken yet, and is closed when the stream ends.
+func latestCameraFrames(stream io.Reader) <-chan []byte {
+	latest := make(chan []byte, 1)
+	go func() {
+		defer close(latest)
+		parts := textproto.NewReader(bufio.NewReaderSize(stream, 64<<10))
+		for {
+			header, jpeg, err := NextCameraFrame(parts, cameraFrameMaxBytes)
+			if err != nil {
+				return
+			}
+			select {
+			case <-latest:
+			default:
+			}
+			latest <- cameraMessage(header, jpeg)
+		}
+	}()
+	return latest
+}
+
+// NextCameraFrame reads one part, of at most limit bytes, of the camera service's multipart stream by its
+// Content-Length, without waiting for the boundary after it, which comes only with the next frame.
+func NextCameraFrame(parts *textproto.Reader, limit int) (header textproto.MIMEHeader, jpeg []byte, err error) {
 	for boundary := ""; boundary == ""; {
 		line, err := parts.ReadLine()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		boundary = line
 	}
-	header, err := parts.ReadMIMEHeader()
+	header, err = parts.ReadMIMEHeader()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	size, err := strconv.Atoi(header.Get("Content-Length"))
-	if err != nil || size <= 0 || size > cameraFrameMaxBytes {
-		return nil, fmt.Errorf("camera frame of Content-Length %q", header.Get("Content-Length"))
+	if err != nil || size <= 0 || size > limit {
+		return nil, nil, fmt.Errorf("camera frame of Content-Length %q", header.Get("Content-Length"))
 	}
-	var frame bytes.Buffer
-	_ = http.Header(header).Write(&frame)
-	frame.WriteString("\r\n")
-	if _, err := io.CopyN(&frame, parts.R, int64(size)); err != nil {
-		return nil, err
-	}
-	return frame.Bytes(), nil
+	jpeg = make([]byte, size)
+	_, err = io.ReadFull(parts.R, jpeg)
+	return header, jpeg, err
+}
+
+// cameraMessage is a frame as a WebSocket viewer gets it: the part's headers, an empty line and the JPEG.
+func cameraMessage(header textproto.MIMEHeader, jpeg []byte) []byte {
+	var message bytes.Buffer
+	_ = http.Header(header).Write(&message)
+	message.WriteString("\r\n")
+	message.Write(jpeg)
+	return message.Bytes()
 }

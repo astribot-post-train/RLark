@@ -12,10 +12,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -46,7 +44,7 @@ type MachineAdmissionResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// Validate checks the batch request before it resolves the selected cluster.
+// Validate checks the batch request before it resolves the selected cluster, and gives it the default holder.
 func (request *MachineAdmissionRequest) Validate() error {
 	if request.ClusterID == "" || len(request.Machines) == 0 || len(request.Machines) > 500 {
 		return errors.New("cluster_id and 1 to 500 machines are required")
@@ -92,13 +90,19 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 		actor: actor, requestedAt: requestedAt.UTC().Format(time.RFC3339), classCache: map[string]*stationv1alpha1.NodeClass{}}
 	answers := make([]MachineAdmissionResult, 0, len(request.Machines))
 	for _, target := range request.Machines {
-		answer := MachineAdmissionResult{Name: target.Name, Error: admission.admit(ctx, target)}
-		answer.Admitted = answer.Error == ""
-		log.FromContext(ctx).WithName("audit").Info("machine", "action", "admit", "actor", actor, "cluster", request.ClusterID, "machine", target.Name, "admitted", answer.Admitted)
+		answer := MachineAdmissionResult{Name: target.Name, Admitted: true}
+		if err := admission.admit(ctx, target); err != nil {
+			answer.Admitted, answer.Error = false, err.Error()
+		}
+		log.FromContext(ctx).WithName("audit").Info("machine", "action", "admit", "actor", actor,
+			"cluster", request.ClusterID, "machine", target.Name, "admitted", answer.Admitted)
 		answers = append(answers, answer)
 	}
 	return answers
 }
+
+// errMachineRequest is a request to the management API that failed; why is not the caller's to read.
+var errMachineRequest = errors.New("Machine request failed")
 
 type machineAdmission struct {
 	request                   MachineAdmissionRequest
@@ -108,89 +112,110 @@ type machineAdmission struct {
 	classCache                map[string]*stationv1alpha1.NodeClass
 }
 
-// admit writes one Machine's admission and returns why it refused, or "".
-func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) string {
+// admit writes one Machine's admission, or returns why it is refused.
+func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) error {
 	object, err := a.resource.Get(ctx, target.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return "no such machine"
+		return errors.New("no such machine")
 	}
 	if err != nil {
-		return "Machine request failed"
+		return errMachineRequest
 	}
-	view := MachineView(object, a.joins, nil)
+	admit, err := a.judge(ctx, target, MachineView(object, a.joins, nil))
+	if err != nil {
+		return err
+	}
+	if err := unstructured.SetNestedMap(object.Object, admit, "spec", "admit"); err != nil {
+		return errMachineRequest
+	}
+	_, err = a.resource.Update(ctx, object, metav1.UpdateOptions{})
+	if apierrors.IsConflict(err) {
+		return errors.New("the machine changed meanwhile; try again")
+	}
+	if err != nil {
+		log.FromContext(ctx).Error(err, "admit Machine", "machine", target.Name)
+		return errMachineRequest
+	}
+	return nil
+}
+
+// judge is the spec.admit the Machine is to get, or why it cannot be admitted as the request asks.
+func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, view Machine) (map[string]any, error) {
 	switch {
 	case view.Joining:
-		return "the machine is being joined to cluster " + view.AdmitClusterID + " already, as " + view.RequestedBy + " asked at " + view.RequestedAt
+		return nil, fmt.Errorf("the machine is being joined to cluster %s already, as %s asked at %s", view.AdmitClusterID, view.RequestedBy, view.RequestedAt)
 	case !view.Admissible:
-		return "the machine cannot be admitted as it is"
+		return nil, errors.New("the machine cannot be admitted as it is")
 	case target.Number != nil && view.NodeName != "":
-		return "the machine is " + view.NodeName + " already and keeps its number"
+		return nil, fmt.Errorf("the machine is %s already and keeps its number", view.NodeName)
 	}
 	className := cmp.Or(a.request.NodeClass, view.NodeClass)
 	if className == "" {
-		return "a Robot admission requires node_class; Server machines use NodeJoin"
+		return nil, errors.New("a Robot admission requires node_class; Server machines use NodeJoin")
 	}
-	class, refusal := a.class(ctx, className)
-	if refusal != "" {
-		return refusal
+	class, err := a.class(ctx, className)
+	if err != nil {
+		return nil, err
 	}
-	model, refusal := a.checkAgainstClass(ctx, view, class)
-	if refusal != "" {
-		return refusal
+	if err := checkClass(view, class); err != nil {
+		return nil, err
 	}
-	admit, refusal := a.admitSpec(target, view, class, model)
-	if refusal != "" {
-		return refusal
+	model, err := a.model(ctx, class)
+	if err != nil {
+		return nil, err
 	}
-	if err := unstructured.SetNestedMap(object.Object, admit, "spec", "admit"); err != nil {
-		return "Machine request failed"
-	}
-	if _, err := a.resource.Update(ctx, object, metav1.UpdateOptions{}); apierrors.IsConflict(err) {
-		return "the machine changed meanwhile; try again"
-	} else if err != nil {
-		log.FromContext(ctx).Error(err, "admit Machine", "machine", target.Name)
-		return "Machine request failed"
-	}
-	return ""
+	return a.admitSpec(target, view, class, model)
 }
 
-// checkAgainstClass checks the Machine against its Robot class (kind, the class it declares, its host key) and answers the
-// model it is admitted as, or why it is refused.
-func (a machineAdmission) checkAgainstClass(ctx context.Context, view Machine, class *stationv1alpha1.NodeClass) (string, string) {
-	classModel := ClassModel(class.Spec.Model, class.Spec.Labels)
-	fingerprints := ptr.Deref(class.Spec.Discovery, stationv1alpha1.NodeClassDiscovery{}).HostKeyFingerprints
-	model := cmp.Or(a.request.MachineModel, classModel)
+// checkClass refuses a Machine that is not of the Robot class: by its kind, the class it declares or its host key.
+func checkClass(view Machine, class *stationv1alpha1.NodeClass) error {
 	switch {
 	case class.Spec.Kind != "" && class.Spec.Kind != stationv1alpha1.MachineCategoryRobot:
-		return "", "NodeClass " + class.Name + " is not a Robot profile"
+		return fmt.Errorf("NodeClass %s is not a Robot profile", class.Name)
 	case view.NodeClass != "" && view.NodeClass != class.Name:
-		return "", "the selected NodeClass does not match this candidate"
-	// A Machine no class recognises is admitted on the administrator's word, for the key it was scanned with.
+		return errors.New("the selected NodeClass does not match this candidate")
 	case view.HostKeyFingerprint == "":
-		return "", "the machine has no scanned host key"
-	// station-controller asks a robot's entry device for its ED25519 key only.
-	case view.NodeClass == "" && view.HostKeyAlgorithm != "ssh-ed25519":
-		return "", "the machine's scanned host key is not ED25519; a robot's is"
-	case view.NodeClass != "" && !slices.Contains(fingerprints, view.HostKeyFingerprint):
-		return "", "the candidate host key is not declared by the selected Robot class"
-	case classModel != "" && model != classModel:
-		return "", "the selected model does not match NodeClass " + class.Name
-	case model == "":
-		return "", "machine_model is required for a Robot admission"
-	case classModel != "":
-		return model, ""
+		return errors.New("the machine has no scanned host key")
 	}
-	if _, err := a.models.Get(ctx, model, metav1.GetOptions{}); apierrors.IsNotFound(err) {
-		return "", "unknown RobotModel " + model
-	} else if err != nil {
-		return "", "RobotModel request failed"
+	if view.NodeClass == "" {
+		// A Machine no class recognises is admitted on the administrator's word, for the key it was scanned with.
+		// station-controller asks a robot's entry device for its ED25519 key only.
+		if view.HostKeyAlgorithm != "ssh-ed25519" {
+			return errors.New("the machine's scanned host key is not ED25519; a robot's is")
+		}
+		return nil
 	}
-	return model, ""
+	if discovery := class.Spec.Discovery; discovery == nil || !slices.Contains(discovery.HostKeyFingerprints, view.HostKeyFingerprint) {
+		return errors.New("the candidate host key is not declared by the selected Robot class")
+	}
+	return nil
+}
+
+// model is the RobotModel the Machine is admitted as, its class's or the request's, or why it is refused.
+func (a machineAdmission) model(ctx context.Context, class *stationv1alpha1.NodeClass) (string, error) {
+	requested, declared := a.request.MachineModel, ClassModel(class.Spec.Model, class.Spec.Labels)
+	if declared != "" {
+		if requested != "" && requested != declared {
+			return "", fmt.Errorf("the selected model does not match NodeClass %s", class.Name)
+		}
+		return declared, nil
+	}
+	if requested == "" {
+		return "", errors.New("machine_model is required for a Robot admission")
+	}
+	_, err := a.models.Get(ctx, requested, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return "", fmt.Errorf("unknown RobotModel %s", requested)
+	}
+	if err != nil {
+		return "", errors.New("RobotModel request failed")
+	}
+	return requested, nil
 }
 
 // admitSpec is the Machine's spec.admit, or why the request's labels are refused.
-func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass, model string) (map[string]interface{}, string) {
-	admit := map[string]interface{}{"clusterID": a.request.ClusterID, "type": "Robot", "nodeClass": class.Name, "model": model,
+func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass, model string) (map[string]any, error) {
+	admit := map[string]any{"clusterID": a.request.ClusterID, "type": "Robot", "nodeClass": class.Name, "model": model,
 		"holder": a.request.Holder, "requestedBy": a.actor, "requestedAt": a.requestedAt}
 	if view.NodeClass == "" {
 		admit["hostKeyFingerprint"] = view.HostKeyFingerprint
@@ -199,34 +224,30 @@ func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class 
 		admit["number"] = *target.Number
 	}
 	if len(a.request.Labels) > 0 {
-		labels := map[string]interface{}{}
+		labels := map[string]any{}
 		for key, value := range a.request.Labels {
 			if _, declared := class.Spec.Labels[key]; !declared {
-				return nil, "label " + key + " is not one NodeClass " + class.Name + " declares"
+				return nil, fmt.Errorf("label %s is not one NodeClass %s declares", key, class.Name)
 			}
 			labels[key] = value
 		}
 		admit["labels"] = labels
 	}
-	return admit, ""
+	return admit, nil
 }
 
 // class reads a NodeClass once per batch.
-func (a machineAdmission) class(ctx context.Context, name string) (*stationv1alpha1.NodeClass, string) {
+func (a machineAdmission) class(ctx context.Context, name string) (*stationv1alpha1.NodeClass, error) {
 	if class := a.classCache[name]; class != nil {
-		return class, ""
+		return class, nil
 	}
-	object, err := a.classes.Get(ctx, name, metav1.GetOptions{})
+	class, err := getTyped[stationv1alpha1.NodeClass](ctx, a.classes, name)
 	if apierrors.IsNotFound(err) {
-		return nil, "no such NodeClass " + name
-	}
-	class := &stationv1alpha1.NodeClass{}
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, class)
+		return nil, fmt.Errorf("no such NodeClass %s", name)
 	}
 	if err != nil {
-		return nil, "NodeClass request failed"
+		return nil, errors.New("NodeClass request failed")
 	}
-	a.classCache[name] = class
-	return class, ""
+	a.classCache[name] = &class
+	return &class, nil
 }

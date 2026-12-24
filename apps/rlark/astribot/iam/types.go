@@ -48,7 +48,7 @@ type AuditEvent struct {
 }
 
 type Store interface {
-	Authenticate(context.Context, string) (User, error)
+	GetUserByName(context.Context, string) (User, error)
 	GetUser(context.Context, string) (User, error)
 	ListUsers(context.Context) ([]User, error)
 	CreateUser(context.Context, User) error
@@ -66,12 +66,11 @@ type Store interface {
 }
 
 type SessionView struct {
-	ID         string     `json:"id"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	LastSeenAt time.Time  `json:"lastSeenAt"`
-	ExpiresAt  time.Time  `json:"expiresAt"`
-	UserAgent  string     `json:"userAgent"`
-	IP         string     `json:"ip"`
-	Current    bool       `json:"current"`
-	RevokedAt  *time.Time `json:"revokedAt"`
+	ID         string    `json:"id"`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastSeenAt time.Time `json:"lastSeenAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	UserAgent  string    `json:"userAgent"`
+	IP         string    `json:"ip"`
+	Current    bool      `json:"current"`
 }

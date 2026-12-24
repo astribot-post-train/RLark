@@ -19,8 +19,14 @@ type Gateway struct {
 
 type actorKey struct{}
 
+// actorOf is the account of a request the Gateway let through, which always has one.
+func actorOf(ctx context.Context) string {
+	actor, _ := ctx.Value(actorKey{}).(string)
+	return actor
+}
+
 func NewGateway(key ed25519.PublicKey, routes http.Handler) *Gateway {
-	return &Gateway{publicKey: append(ed25519.PublicKey(nil), key...), routes: routes}
+	return &Gateway{publicKey: key, routes: routes}
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {

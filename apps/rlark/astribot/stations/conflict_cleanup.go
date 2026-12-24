@@ -3,50 +3,49 @@ package stations
 import (
 	"context"
 	"errors"
-	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 var ErrEnrollmentChanged = errors.New("the enrollment changed or no longer has a Node UID conflict; refresh the record")
 
 // HasNodeUIDConflict distinguishes stale enrollment identity from other kinds
 // of conflict the Station controller may report.
-func HasNodeUIDConflict(record *unstructured.Unstructured) bool {
-	state, _, _ := unstructured.NestedString(record.Object, "status", "node", "state")
-	conditions, _, _ := unstructured.NestedSlice(record.Object, "status", "node", "conditions")
-	return state == "Conflict" && slices.ContainsFunc(conditions, func(raw any) bool {
-		condition, _ := raw.(map[string]any)
-		return condition["type"] == "IdentityMatched" && condition["status"] == "False" &&
-			condition["reason"] == "NodeUIDChanged"
-	})
+func HasNodeUIDConflict(record *stationv1alpha1.NetworkEnrollment) bool {
+	node := record.Status.Node
+	if node == nil || node.State != stationv1alpha1.NodeStateConflict {
+		return false
+	}
+	matched := meta.FindStatusCondition(node.Conditions, "IdentityMatched")
+	return matched != nil && matched.Status == metav1.ConditionFalse && matched.Reason == "NodeUIDChanged"
+}
+
+// reportsAnotherNode says that the last report under the enrollment's name came from another Node instance.
+func reportsAnotherNode(record *stationv1alpha1.NetworkEnrollment) bool {
+	bound, observation := record.Spec.NodeUID, record.Status.Observation
+	return bound != "" && observation != nil && observation.NodeUID != "" && observation.NodeUID != bound
 }
 
 // ForgetConflictingEnrollment owns only the original NetworkEnrollment. It
 // has no Node or NodeOperation client, even if another Node uses the name.
 func ForgetConflictingEnrollment(ctx context.Context, resource dynamic.ResourceInterface, name string, expected types.UID) error {
-	if expected == "" {
-		return ErrEnrollmentChanged
-	}
-	record, err := resource.Get(ctx, name, metav1.GetOptions{})
+	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, resource, name)
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	version := record.GetResourceVersion()
-	bound, _, _ := unstructured.NestedString(record.Object, "spec", "nodeUID")
-	reported, _, _ := unstructured.NestedString(record.Object, "status", "observation", "nodeUID")
-	if record.GetUID() != expected || version == "" || !HasNodeUIDConflict(record) ||
-		bound == "" || reported == "" || bound == reported {
+	if record.UID != expected || !HasNodeUIDConflict(&record) || !reportsAnotherNode(&record) {
 		return ErrEnrollmentChanged
 	}
-	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &expected, ResourceVersion: &version}})
+	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &expected, ResourceVersion: &record.ResourceVersion}})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}

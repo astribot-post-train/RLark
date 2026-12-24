@@ -270,7 +270,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	}
 
 	g.registerRobotRoutes(rlinfv1alpha1.Group("/nodes"))
-	g.robotControlRoutes().RegisterRobots(rlinfv1alpha1.Group("/robots"), requireOperator())
+	g.robotsRoutes().Register(rlinfv1alpha1.Group("/robots"), requireOperator())
 	adminNodes := adminRlinfv1alpha1.Group("/nodes")
 	{
 		adminNodes.PUT("/:name/display-name", g.handleSetNodeDisplayName)

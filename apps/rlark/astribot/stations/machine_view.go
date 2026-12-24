@@ -8,7 +8,6 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -94,11 +93,14 @@ type MachineJoin struct {
 // presentJoin is the join, among a Machine's, of its present request: the one its status names, or, once its node was
 // removed and the status names none, one started for this generation of it. A Machine keeps its earlier joins.
 func presentJoin(joins []*MachineJoin, operation string, generation int64) *MachineJoin {
-	for _, join := range joins {
-		if operation != "" && join.Operation == operation ||
-			operation == "" && (join.Generation == "" || join.Generation == strconv.FormatInt(generation, 10)) {
-			return join
+	present := func(join *MachineJoin) bool {
+		if operation != "" {
+			return join.Operation == operation
 		}
+		return join.Generation == "" || join.Generation == strconv.FormatInt(generation, 10)
+	}
+	if i := slices.IndexFunc(joins, present); i >= 0 {
+		return joins[i]
 	}
 	return nil
 }
@@ -154,62 +156,100 @@ type MachineClassPassword struct {
 // MachineView is a Machine as the list shows it, with the join of its
 // present request among joins (each Machine's join records, by its name).
 func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJoin, classes map[string]MachineClass) Machine {
-	var machine stationv1alpha1.Machine
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &machine); err != nil {
+	machine, err := Typed[stationv1alpha1.Machine](object)
+	if err != nil {
 		log.GetLogger().Error(err, "decode Machine", "name", object.GetName())
 	}
 	spec, status, entry := machine.Spec, machine.Status, machine.Status.Entry
 	admit, identity := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{}), ptr.Deref(status.ObservedIdentity, stationv1alpha1.MachineIdentity{})
 	view := Machine{
 		Name: machine.Name, Site: spec.Site, NodeClass: spec.NodeClass, Source: spec.Source,
-		Phase: string(status.Phase), Problem: status.Problem, Message: status.Message, Serial: status.Serial, BodySerial: status.BodySerial,
-		InspectedAt: timeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint, HostKeyFingerprint: entry.HostKeyFingerprint,
-		Address: entry.Address, MAC: entry.MAC, LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
-		Port: int64(entry.Port), HostKeyAlgorithm: entry.HostKeyAlgorithm, Banner: entry.Banner,
-		ClusterID: status.ClusterID, NodeName: status.NodeName,
-		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
-		Operation:        status.Operation,
-		Join:             presentJoin(joins[machine.Name], status.Operation, machine.Generation),
-		ObservedIdentity: status.ObservedIdentity,
-		IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
-		MachineModel: cmp.Or(admit.Model, identity.Model),
-		MachineType:  cmp.Or(string(admit.Type), identity.Category),
+
+		Phase: string(status.Phase), Problem: status.Problem, Message: status.Message,
+		ClusterID: status.ClusterID, NodeName: status.NodeName, Operation: status.Operation,
+
+		Serial: status.Serial, BodySerial: status.BodySerial,
+		InspectedAt: timeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint,
+		ObservedIdentity: status.ObservedIdentity, IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
+
+		HostKeyFingerprint: entry.HostKeyFingerprint, HostKeyAlgorithm: entry.HostKeyAlgorithm,
+		Address: entry.Address, Port: int64(entry.Port), MAC: entry.MAC, Banner: entry.Banner,
+		LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
+
+		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt),
+		AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
+
+		Join: presentJoin(joins[machine.Name], status.Operation, machine.Generation),
 	}
-	// A Machine whose station-controller has not projected status.nodeJoin yet shows its join record's.
+	view.MachineType, view.MachineModel = machineTypeAndModel(admit, identity, spec.NodeClass, classes[spec.NodeClass], view.Join)
+	// station-controller says status.nodeJoin of a Server only: a robot's progress is its join record's.
 	if status.NodeJoin != nil {
 		view.NodeJoin = &MachineNodeJoin{Phase: status.NodeJoin.Phase, Stage: status.NodeJoin.Stage, Reason: status.NodeJoin.Reason}
 	} else if view.Join != nil {
 		view.NodeJoin = &MachineNodeJoin{Phase: view.Join.Phase, Stage: view.Join.Stage, Reason: view.Join.Reason}
 	}
-	// The live s1u NodeClass declares no spec.kind: a Machine of a class is a robot.
-	class := classes[view.NodeClass]
-	view.MachineModel = cmp.Or(view.MachineModel, ClassModel(class.Model, class.Labels))
-	if view.MachineType == "" && view.Join != nil {
-		view.MachineType, view.MachineModel = view.Join.MachineType, view.Join.MachineModel
-	}
-	classKind := "Unknown"
-	if view.NodeClass != "" {
-		classKind = cmp.Or(class.Kind, "Robot")
-	}
-	view.MachineType = cmp.Or(view.MachineType, classKind)
-	// A request is acted on from when it is written until the join it starts succeeds or stops; station-controller
-	// may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
-	// Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
-	refused := view.Phase == "Discovered" && view.AdmitClusterID != "" && view.Problem != "" && view.Problem != "HubUnreachable" && view.Problem != "InspectFailed"
-	joinEnded := view.Join != nil && slices.Contains([]string{"Succeeded", "Blocked", "Failed"}, view.Join.Phase)
-	view.Joining = !refused && view.Phase != "Joined" && view.AdmitClusterID != "" && !joinEnded
-	inspected := view.Phase == "Discovered" && view.Problem == "" && view.InspectedAt != "" && view.NodeHostKeyFingerprint != ""
-	joinStopped := view.Phase == "Admitted" && view.Problem != ""
-	// Read means its entry device let RLark in and the computer behind it answered.
-	entryCandidate := view.Phase == "Discovered" && view.Problem == "" && view.NodeClass == "" && view.Source == "Discovery" &&
-		view.Address != "" && view.HostKeyFingerprint != "" && view.HostKeyAlgorithm != ""
-	view.Admissible = !view.Joining && (view.Serial != "" && (inspected || joinStopped) || entryCandidate || refused)
+	view.Joining, view.Admissible = view.admission()
 	return view
 }
 
-// ClassModel is the robot model a NodeClass declares: spec.model, or the live s1u class's model label.
+// machineTypeAndModel is what the administrator admitted the Machine as, or else what its node reports, or else what
+// its join record says; its class names what is left open. A class without a kind is one of robots.
+func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1alpha1.MachineIdentity,
+	className string, class MachineClass, join *MachineJoin) (machineType, model string) {
+	classKind := "Unknown"
+	if className != "" {
+		classKind = cmp.Or(class.Kind, "Robot")
+	}
+	machineType = cmp.Or(string(admit.Type), observed.Category)
+	if machineType == "" && join != nil {
+		return cmp.Or(join.MachineType, classKind), join.MachineModel
+	}
+	return cmp.Or(machineType, classKind), cmp.Or(admit.Model, observed.Model, ClassModel(class.Model, class.Labels))
+}
+
+// admission says whether an administrator's request for the Machine is being acted on, and whether it can be admitted
+// now. A request is acted on from when it is written until the join it starts succeeds or stops; station-controller
+// may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
+// Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
+func (m Machine) admission() (joining, admissible bool) {
+	joinEnded := m.Join != nil && slices.Contains([]string{"Succeeded", "Blocked", "Failed"}, m.Join.Phase)
+	joining = m.AdmitClusterID != "" && !joinEnded
+	switch stationv1alpha1.MachinePhase(m.Phase) {
+	case stationv1alpha1.MachineDiscovered:
+		if m.requestRefused() {
+			return false, true
+		}
+		return joining, !joining && (m.inspected() || m.unrecognised())
+	case stationv1alpha1.MachineAdmitted:
+		joinStopped := m.Problem != ""
+		return joining, !joining && joinStopped && m.Serial != ""
+	case stationv1alpha1.MachineJoined:
+		return false, false
+	}
+	return joining, false // station-controller has not judged it yet
+}
+
+// requestRefused says whether the request for a discovered machine stands at a problem of the machine's own, one that
+// station-controller does not retry.
+func (m Machine) requestRefused() bool {
+	retried := m.Problem == stationv1alpha1.MachineHubUnreachable || m.Problem == stationv1alpha1.MachineInspectFailed
+	return m.AdmitClusterID != "" && m.Problem != "" && !retried
+}
+
+// inspected says whether the machine's entry device let RLark in and the computer behind it answered.
+func (m Machine) inspected() bool {
+	return m.Problem == "" && m.Serial != "" && m.InspectedAt != "" && m.NodeHostKeyFingerprint != ""
+}
+
+// unrecognised is a scanned machine of no class, which an administrator may admit by the host key it showed.
+func (m Machine) unrecognised() bool {
+	return m.NodeClass == "" && m.Source == "Discovery" && m.Problem == "" &&
+		m.Address != "" && m.HostKeyFingerprint != "" && m.HostKeyAlgorithm != ""
+}
+
+// ClassModel is the robot model a NodeClass declares: spec.model, or its model label.
 func ClassModel(model string, labels map[string]string) string {
-	return cmp.Or(model, labels["rlark.io/robot-model"])
+	return cmp.Or(model, labels[RobotModelLabel])
 }
 
 // timeText normalises t to UTC RFC3339, or returns "" without one.

@@ -23,6 +23,14 @@ type StationMark struct {
 	At     time.Time `json:"at"`
 }
 
+// marked refuses a robot whose station is marked.
+func marked(node *rlarkv1alpha1.Node) *refusal {
+	if mark := node.Labels[StationMarkLabel]; mark != "" {
+		return busy("the station is marked "+mark, map[string]any{"mark": mark})
+	}
+	return nil
+}
+
 func (r ControlRoutes) setMark(c *gin.Context) {
 	var request struct {
 		Mark   *string `json:"mark"`
@@ -34,37 +42,45 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 		return
 	}
 	mark, reason := *request.Mark, strings.TrimSpace(request.Reason)
-	if (mark != "" && mark != "repair" && mark != "disabled") || (mark != "" && reason == "") || len(reason) > 1000 {
+	known := mark == "" || (mark == "repair" || mark == "disabled") && reason != ""
+	if !known || len(reason) > 1000 {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "repair and disabled require a reason of up to 1000 bytes")
 		return
 	}
 	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
-	actor := r.Actor(c)
-	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) *nodeWrite {
-		if node.Labels["rlark.io/robot-id"] == "" {
-			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
-			return nil
-		}
-		if claim, held := robotClaimOf(node); mark != "" && held && request.Holder != "" && claim.Holder != request.Holder {
-			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the robot is held by "+claim.Holder, map[string]any{"current": claim})
-			return nil
-		}
-		var previous StationMark
-		_ = json.Unmarshal([]byte(node.Annotations[StationMarkAnnotation]), &previous)
-		if node.Labels[StationMarkLabel] == mark && (mark == "" || previous.Reason == reason) {
-			c.JSON(http.StatusOK, node)
-			return nil
-		}
-		labels := map[string]any{StationMarkLabel: nil}
-		annotations := map[string]any{StationMarkAnnotation: nil}
-		if mark != "" {
-			record, _ := json.Marshal(StationMark{Mark: mark, Reason: reason, By: actor, At: time.Now().UTC()})
-			labels[StationMarkLabel], annotations[StationMarkAnnotation] = mark, string(record)
-			// Mark and release are one update, so a racing acquisition cannot leave a marked robot claimed.
-			labels[RobotClaimLabel], annotations[RobotClaimSetAnnotation] = nil, nil
-		}
-		return &nodeWrite{metadata: map[string]any{"labels": labels, "annotations": annotations}, audit: []any{"mark", mark, "reason", reason}}
+	next := StationMark{Mark: mark, Reason: reason, By: r.Actor(c)}
+	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+		next.At = time.Now().UTC()
+		return next.on(node, request.Holder)
 	})
+}
+
+// on is the mark on a robot's Node ("" takes it away), or why it cannot be. A holder, when given, may not mark a robot
+// another one holds.
+func (next StationMark) on(node *rlarkv1alpha1.Node, holder string) (nodeWrite, *refusal) {
+	if refused := notRobot(node); refused != nil {
+		return nodeWrite{}, refused
+	}
+	claim := robotClaimOf(node)
+	heldByAnother := claim != nil && holder != "" && claim.Holder != holder
+	if next.Mark != "" && heldByAnother {
+		return nodeWrite{}, claim.held()
+	}
+	var previous StationMark
+	_ = json.Unmarshal([]byte(node.Annotations[StationMarkAnnotation]), &previous)
+	if node.Labels[StationMarkLabel] == next.Mark && (next.Mark == "" || previous.Reason == next.Reason) {
+		return nodeWrite{reply: node}, nil
+	}
+	labels := map[string]any{StationMarkLabel: nil}
+	annotations := map[string]any{StationMarkAnnotation: nil}
+	if next.Mark != "" {
+		record, _ := json.Marshal(next)
+		labels[StationMarkLabel], annotations[StationMarkAnnotation] = next.Mark, string(record)
+		// Mark and release are one update, so a racing acquisition cannot leave a marked robot claimed.
+		labels[RobotClaimLabel], annotations[RobotClaimSetAnnotation] = nil, nil
+	}
+	return nodeWrite{metadata: map[string]any{"labels": labels, "annotations": annotations},
+		audit: []any{"mark", next.Mark, "reason", next.Reason}}, nil
 }

@@ -29,7 +29,7 @@ func newMemoryStore() *memoryStore {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("astribot"), 12)
 	return &memoryStore{users: map[string]User{"u_admin": {ID: "u_admin", Username: "admin", DisplayName: "Admin", Role: RoleAdmin, PasswordHash: string(hash)}}, byName: map[string]string{"admin": "u_admin"}, sessions: map[string]Session{}}
 }
-func (m *memoryStore) Authenticate(_ context.Context, name string) (User, error) {
+func (m *memoryStore) GetUserByName(_ context.Context, name string) (User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u, ok := m.users[m.byName[name]]

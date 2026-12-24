@@ -3,7 +3,6 @@ package stationops
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,10 +33,10 @@ func (j KubernetesExecutionJournal) Lookup(ctx context.Context, request Request)
 	return readExecution(result, request)
 }
 
-func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) (ExecutionState, bool, error) {
+func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) (bool, error) {
 	data, err := json.Marshal(request)
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
 	_, err = j.Results.Create(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -47,19 +46,13 @@ func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) 
 		Data: map[string]string{"request.json": string(data), stateKey: string(ExecutionExecuting)},
 	}, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
-		state, err := j.Lookup(ctx, request)
-		return state, false, err
+		_, err := j.Lookup(ctx, request)
+		return false, err
 	}
-	if err != nil {
-		return "", false, err
-	}
-	return ExecutionExecuting, true, nil
+	return err == nil, err
 }
 
 func (j KubernetesExecutionJournal) Finish(ctx context.Context, request Request, state ExecutionState) error {
-	if state != ExecutionSucceeded && state != ExecutionRefused {
-		return errors.New("invalid station execution finish")
-	}
 	result, err := j.Results.Get(ctx, executionName(request), metav1.GetOptions{})
 	if err != nil {
 		return err
@@ -84,17 +77,11 @@ func (j KubernetesExecutionJournal) Forget(ctx context.Context, command string) 
 	return err
 }
 
+// readExecution is the state of the request a record is of; a request ID used for another robot's name is a conflict.
 func readExecution(result *corev1.ConfigMap, request Request) (ExecutionState, error) {
 	var stored Request
-	if result.Labels["station.rlark.io/robot-execution"] != "true" ||
-		json.Unmarshal([]byte(result.Data["request.json"]), &stored) != nil || stored != request {
+	if json.Unmarshal([]byte(result.Data["request.json"]), &stored) != nil || stored != request {
 		return "", ErrConflict
 	}
-	state := ExecutionState(result.Data[stateKey])
-	switch state {
-	case ExecutionExecuting, ExecutionSucceeded, ExecutionRefused:
-		return state, nil
-	default:
-		return "", errors.New("invalid stored station execution state")
-	}
+	return ExecutionState(result.Data[stateKey]), nil
 }

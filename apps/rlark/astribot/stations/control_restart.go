@@ -16,7 +16,8 @@ import (
 // service runs each new id once and reports it in rlark.io/power.restart.
 const (
 	RobotRestartAnnotation = "rlark.io/robot-restart"
-	robotRestartRefused    = "a robot's restart (annotation " + RobotRestartAnnotation + ") is asked for with POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart"
+	robotRestartRefused    = "a robot's restart (annotation " + RobotRestartAnnotation +
+		") is asked for with POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart"
 )
 
 type RobotRestart struct {
@@ -25,6 +26,17 @@ type RobotRestart struct {
 	Holder string    `json:"holder"`
 	By     string    `json:"by"`
 	At     time.Time `json:"at"`
+}
+
+type robotRestartRequest struct {
+	Level     string `json:"level"`
+	Holder    string `json:"holder"`
+	RequestID string `json:"request_id"`
+}
+
+func (request robotRestartRequest) valid() bool {
+	return (request.Level == "driver" || request.Level == "power") && request.Holder != "" &&
+		request.RequestID != "" && len(validation.IsValidLabelValue(request.RequestID)) == 0
 }
 
 // restart answers POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart:
@@ -36,39 +48,37 @@ type RobotRestart struct {
 // station is not marked. The same request_id asked again is
 // answered with the request it already is.
 func (r ControlRoutes) restart(c *gin.Context) {
-	var request struct {
-		Level     string `json:"level"`
-		Holder    string `json:"holder"`
-		RequestID string `json:"request_id"`
-	}
-	if err := c.ShouldBindJSON(&request); err != nil || request.Level != "driver" && request.Level != "power" || request.Holder == "" ||
-		request.RequestID == "" || len(validation.IsValidLabelValue(request.RequestID)) != 0 {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters")
+	var request robotRestartRequest
+	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
+		r.RespondError(c, http.StatusBadRequest, InvalidBody,
+			"level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters")
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) *nodeWrite {
-		if mark := node.GetLabels()[StationMarkLabel]; mark != "" {
-			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the station is marked "+mark, map[string]any{"mark": mark})
-			return nil
-		}
-		if claim, held := robotClaimOf(node); !held || claim.Holder != request.Holder || claim.By != actor && !r.IsOperator(c) {
-			var current any
-			if held {
-				current = claim
-			}
-			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the robot is not held by "+request.Holder+" for "+actor, map[string]any{"current": current})
-			return nil
-		}
-		var previous RobotRestart
-		_ = json.Unmarshal([]byte(node.GetAnnotations()[RobotRestartAnnotation]), &previous)
-		if previous.ID == request.RequestID && previous.Holder == request.Holder {
-			c.JSON(http.StatusOK, previous)
-			return nil
-		}
-		restart := RobotRestart{ID: request.RequestID, Level: request.Level, Holder: request.Holder, By: actor, At: time.Now().UTC().Truncate(time.Second)}
-		record, _ := json.Marshal(restart)
-		return &nodeWrite{metadata: map[string]any{"annotations": map[string]string{RobotRestartAnnotation: string(record)}},
-			reply: restart, audit: []any{"holder", restart.Holder, "level", restart.Level, "id", restart.ID}}
+	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+		return request.restart(node, actor, r.IsOperator(c))
 	})
+}
+
+// restart is the request on the robot's Node, or why the actor may not make it.
+func (request robotRestartRequest) restart(node *rlarkv1alpha1.Node, actor string, operator bool) (nodeWrite, *refusal) {
+	if refused := marked(node); refused != nil {
+		return nodeWrite{}, refused
+	}
+	claim := robotClaimOf(node)
+	holds := claim != nil && claim.Holder == request.Holder && (claim.By == actor || operator)
+	if !holds {
+		return nodeWrite{}, busy("the robot is not held by "+request.Holder+" for "+actor, map[string]any{"current": claim})
+	}
+	var previous RobotRestart
+	_ = json.Unmarshal([]byte(node.Annotations[RobotRestartAnnotation]), &previous)
+	if previous.ID == request.RequestID && previous.Holder == request.Holder {
+		return nodeWrite{reply: previous}, nil
+	}
+	restart := RobotRestart{
+		ID: request.RequestID, Level: request.Level, Holder: request.Holder, By: actor, At: time.Now().UTC().Truncate(time.Second),
+	}
+	record, _ := json.Marshal(restart)
+	return nodeWrite{metadata: map[string]any{"annotations": map[string]string{RobotRestartAnnotation: string(record)}},
+		reply: restart, audit: []any{"holder", restart.Holder, "level", restart.Level, "id", restart.ID}}, nil
 }

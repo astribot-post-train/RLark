@@ -1,76 +1,100 @@
 package stationops
 
 import (
-	"context"
 	"errors"
-	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func executionsFixture() KubernetesExecutionJournal {
-	return KubernetesExecutionJournal{Results: kubefake.NewSimpleClientset().CoreV1().ConfigMaps("station-execution-fixture")}
+	return KubernetesExecutionJournal{Results: fake.NewSimpleClientset().CoreV1().ConfigMaps("station-execution-fixture")}
 }
 
-type robotFixture struct {
-	calls   atomic.Int32
-	uid     func() string
-	failure error
+func stateOf(t *testing.T, journal ExecutionJournal, command Command) ExecutionState {
+	t.Helper()
+	state, err := journal.Lookup(t.Context(), command.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
 }
 
-func (f *robotFixture) CurrentUID(context.Context) (string, error)    { return f.uid(), nil }
-func (f *robotFixture) apply() error                                  { f.calls.Add(1); return f.failure }
-func (f *robotFixture) Power(context.Context, string, string) error   { return f.apply() }
-func (f *robotFixture) Pose(context.Context, string, string) error    { return f.apply() }
-func (f *robotFixture) Restart(context.Context, string, string) error { return f.apply() }
-
-func TestSimulatedDeviceExecutesOnlyCurrentNodeOnce(t *testing.T) {
+func TestCommandIsWrittenOnlyOnTheCurrentNodeAndOnce(t *testing.T) {
 	command := Command{
-		Request: Request{ID: "op-id", Target: Target{ClusterID: "cluster-a", Name: "robot-a", NodeUID: "original"}},
+		Request: Request{ID: "op-id", Target: Target{ClusterID: "cluster-a", Name: "robot", NodeUID: "robot-uid"}},
 		Actor:   "user-1", Kind: "machine-restart",
 	}
+	// device counts the patches of its robot's Node, each answered with failure when there is one.
+	device := func(failure error) (*fake.Clientset, *atomic.Int32) {
+		node := robotNode("robot")
+		node.Labels[stationRestartReady] = "robot-uid"
+		member, patches := fake.NewSimpleClientset(node), new(atomic.Int32)
+		member.PrependReactor("patch", "nodes", func(ktesting.Action) (bool, runtime.Object, error) {
+			patches.Add(1)
+			return failure != nil, nil, failure
+		})
+		return member, patches
+	}
+	robotOf := func(member *fake.Clientset) MemberRobot {
+		return MemberRobot{Nodes: member.CoreV1().Nodes(), Name: "robot", IssuedAt: time.Now()}
+	}
 	t.Run("duplicate delivery", func(t *testing.T) {
-		robot := &robotFixture{uid: func() string { return "original" }}
-		executor := Executor{ClusterID: "cluster-a", NodeName: "robot-a", Robot: robot, Journal: executionsFixture()}
+		member, patches := device(nil)
+		journal, robot := executionsFixture(), robotOf(member)
 		var group sync.WaitGroup
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			group.Go(func() {
-				if _, err := executor.Execute(t.Context(), command); err != nil {
+				if err := execute(t.Context(), journal, robot, command); err != nil {
 					t.Error(err)
 				}
 			})
 		}
 		group.Wait()
-		state, err := executor.Execute(t.Context(), command)
-		if err != nil || state != ExecutionSucceeded || robot.calls.Load() != 1 {
-			t.Fatalf("state %s, executed %d times, error %v", state, robot.calls.Load(), err)
+		err := execute(t.Context(), journal, robot, command)
+		if state := stateOf(t, journal, command); err != nil || state != ExecutionSucceeded || patches.Load() != 1 {
+			t.Fatalf("state %s, written %d times, error %v", state, patches.Load(), err)
+		}
+	})
+	t.Run("replacement before the claim", func(t *testing.T) {
+		member, patches := device(nil)
+		journal, replaced := executionsFixture(), command
+		replaced.NodeUID = "an-earlier-node"
+		err := execute(t.Context(), journal, robotOf(member), replaced)
+		if state := stateOf(t, journal, replaced); !errors.Is(err, ErrTarget) || state != ExecutionPending || patches.Load() != 0 {
+			t.Fatalf("state %s, written %d times, error %v", state, patches.Load(), err)
 		}
 	})
 	t.Run("replacement during claim", func(t *testing.T) {
-		var reads atomic.Int32
-		robot := &robotFixture{uid: func() string {
-			if reads.Add(1) == 1 {
-				return "original"
-			}
-			return "replacement"
-		}}
-		executor := Executor{ClusterID: "cluster-a", NodeName: "robot-a", Robot: robot, Journal: executionsFixture()}
-		state, err := executor.Execute(t.Context(), command)
-		if !errors.Is(err, ErrTarget) || state != ExecutionRefused || robot.calls.Load() != 0 {
-			t.Fatalf("state %s, executed %d times, error %v", state, robot.calls.Load(), err)
+		member, patches := device(nil)
+		results := fake.NewSimpleClientset()
+		results.PrependReactor("create", "configmaps", func(ktesting.Action) (bool, runtime.Object, error) {
+			replacement := robotNode("robot")
+			replacement.UID = "replacement"
+			return false, nil, member.Tracker().Update(corev1.SchemeGroupVersion.WithResource("nodes"), replacement, "")
+		})
+		journal := KubernetesExecutionJournal{Results: results.CoreV1().ConfigMaps("results")}
+		err := execute(t.Context(), journal, robotOf(member), command)
+		if state := stateOf(t, journal, command); !errors.Is(err, ErrTarget) || state != ExecutionRefused || patches.Load() != 0 {
+			t.Fatalf("state %s, written %d times, error %v", state, patches.Load(), err)
 		}
 	})
 	t.Run("lost reply is not replayed", func(t *testing.T) {
-		robot := &robotFixture{uid: func() string { return "original" }, failure: errors.New("fixture lost reply")}
-		executor := Executor{ClusterID: "cluster-a", NodeName: "robot-a", Robot: robot, Journal: executionsFixture()}
-		first, err := executor.Execute(t.Context(), command)
-		if first != ExecutionExecuting || err == nil {
-			t.Fatalf("initial result %s, error %v", first, err)
+		member, patches := device(errors.New("fixture lost reply"))
+		journal, robot := executionsFixture(), robotOf(member)
+		err := execute(t.Context(), journal, robot, command)
+		if state := stateOf(t, journal, command); state != ExecutionExecuting || err == nil {
+			t.Fatalf("initial result %s, error %v", state, err)
 		}
-		later, err := executor.Execute(t.Context(), command)
-		if err != nil || later != ExecutionExecuting || robot.calls.Load() != 1 {
-			t.Fatalf("state %s, executed %d times, error %v", later, robot.calls.Load(), err)
+		err = execute(t.Context(), journal, robot, command)
+		if state := stateOf(t, journal, command); err != nil || state != ExecutionExecuting || patches.Load() != 1 {
+			t.Fatalf("state %s, written %d times, error %v", state, patches.Load(), err)
 		}
 	})
 }

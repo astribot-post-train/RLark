@@ -51,9 +51,9 @@ func (g *Gateway) registerRobotRoutes(nodes gin.IRouter) {
 	g.registerStationCameraRoutes(nodes)
 }
 
-func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
+func (g *Gateway) nodeStore() stations.NodeStore {
 	nodes := g.accessors["nodes"]
-	return stations.ControlRoutes{
+	return stations.NodeStore{
 		GetNode: func(ctx context.Context, ns, name string) (*rlarkv1alpha1.Node, error) {
 			result, err := nodes.get(ctx, ns, name, metav1.GetOptions{})
 			if err != nil {
@@ -75,12 +75,32 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 			}
 			return result.(*rlarkv1alpha1.Node), nil
 		},
+	}
+}
+
+func actorOf(c *gin.Context) string { return c.GetString(authSubjectKey) }
+
+func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
+	return stations.ControlRoutes{
+		NodeStore: g.nodeStore(),
 		Admissions: func(ns string) dynamic.ResourceInterface {
 			return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(ns)
 		},
 		AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 			return g.authorizeTenantObjectByName(c, "nodes", ns, name)
 		},
+		Actor:                   actorOf,
+		IsOperator:              isOperator,
+		RespondError:            respondStationError,
+		RespondErrorWithDetails: respondStationErrorWithDetails,
+		RespondKubeError:        respondKubeError,
+		RespondWriteError:       respondCreateError,
+	}
+}
+
+func (g *Gateway) robotsRoutes() stations.RobotRoutes {
+	return stations.RobotRoutes{
+		NodeStore: g.nodeStore(),
 		TenantScope: func(c *gin.Context) (func(metav1.Object) bool, bool) {
 			scope, ok := g.tenantScopeFor(c, "nodes")
 			if !ok || scope.admin {
@@ -88,17 +108,11 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 			}
 			return func(node metav1.Object) bool { return scope.allows(tenant.IDOf(node)) }, true
 		},
-		Actor: func(c *gin.Context) string {
-			return c.GetString(authSubjectKey)
-		},
-		IsOperator:              isOperator,
-		RespondError:            respondStationError,
-		RespondErrorWithDetails: respondStationErrorWithDetails,
-		RespondKubeError:        respondKubeError,
-		RespondWriteError:       respondCreateError,
-		ValidateRobot:           g.validateRollCallRobot,
-		ValidateMemberRobot:     g.validateRollCallMember,
-		ForwardPose:             g.forwardRobotPose,
+		Actor:               actorOf,
+		RespondError:        respondStationError,
+		ValidateRobot:       g.validateRollCallRobot,
+		ValidateMemberRobot: g.validateRollCallMember,
+		ForwardPose:         g.forwardRobotPose,
 	}
 }
 
@@ -136,8 +150,7 @@ func (g *Gateway) validateRollCallMember(ctx context.Context, namespace, name, u
 	if !ok || len(validation.IsDNS1123Label(agent)) != 0 || len(validation.IsDNS1123Subdomain(name)) != 0 {
 		return apierrors.NewBadRequest("invalid member node identity")
 	}
-	var node corev1.Node
-	status, err := g.stationObservation().ReadMemberObject(ctx, agent, "/api/v1/nodes/"+url.PathEscape(name), &node)
+	node, status, err := stations.MemberReader(g.readStationMember).NodeMetadata(ctx, agent, name)
 	if status == http.StatusNotFound {
 		return apierrors.NewNotFound(corev1.Resource("nodes"), name)
 	}

@@ -25,15 +25,18 @@ type restartReservation struct {
 	At      time.Time `json:"at"`
 }
 
+func (reservation *restartReservation) record() string {
+	text, _ := json.Marshal(reservation)
+	return string(text)
+}
+
 func (q RestartQueue) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {
 	found, err := q.Commands.recorded(ctx, command)
 	if err != nil || found {
 		return false, err
 	}
 	next := restartReservation{Command: command, At: at}
-	err = retry.OnError(retry.DefaultBackoff, func(err error) bool {
-		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
-	}, func() error { return q.reserve(ctx, &next) })
+	err = retry.OnError(retry.DefaultBackoff, writtenMeanwhile, func() error { return q.reserve(ctx, &next) })
 	if err != nil {
 		// A racing retry may have already completed the original publish.
 		if found, check := q.Commands.recorded(ctx, command); found || check != nil {
@@ -48,33 +51,15 @@ func (q RestartQueue) Submit(ctx context.Context, command Command, at time.Time)
 func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) error {
 	command := next.Command
 	name := commandName(Request{Target: command.Target}) + "-restart"
-	payload, err := json.Marshal(next)
-	if err != nil {
-		return err
-	}
 	current, err := q.Reservations.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		node, err := q.currentNode(ctx, command)
-		if err != nil {
-			return err
-		}
-		if marker := node.Labels[stationLabelPrefix+"restart"]; marker != "" &&
-			node.Labels[stationLabelPrefix+"restart-uid"] == command.NodeUID &&
-			node.Labels[restartCompletedLabel] != marker && node.Labels[restartExpiredLabel] != marker {
-			return errRestartPending
-		}
-		_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Data:       map[string]string{"reservation": string(payload)},
-		}, metav1.CreateOptions{})
-		return err
+		return q.reserveFirst(ctx, name, next)
 	}
 	if err != nil {
 		return err
 	}
 	var previous restartReservation
-	if json.Unmarshal([]byte(current.Data["reservation"]), &previous) != nil ||
-		previous.At.IsZero() || previous.Command.Target != command.Target || !previous.Command.Request.valid() {
+	if json.Unmarshal([]byte(current.Data["reservation"]), &previous) != nil {
 		return ErrConflict
 	}
 	if previous.Command == command {
@@ -93,8 +78,26 @@ func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) err
 	if !released {
 		return errRestartPending
 	}
-	current.Data["reservation"] = string(payload)
+	current.Data["reservation"] = next.record()
 	_, err = q.Reservations.Update(ctx, current, metav1.UpdateOptions{})
+	return err
+}
+
+// reserveFirst makes the Node's reservation, unless a restart that no reservation tells of is still pending on it.
+func (q RestartQueue) reserveFirst(ctx context.Context, name string, next *restartReservation) error {
+	node, err := q.currentNode(ctx, next.Command)
+	if err != nil {
+		return err
+	}
+	labels := node.Labels
+	marker, markedUID := labels[stationLabelPrefix+"restart"], labels[stationLabelPrefix+"restart-uid"]
+	if marker != "" && markedUID == next.Command.NodeUID && !restartReported(labels, marker) {
+		return errRestartPending
+	}
+	_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Data:       map[string]string{"reservation": next.record()},
+	}, metav1.CreateOptions{})
 	return err
 }
 
@@ -104,11 +107,11 @@ func (q RestartQueue) currentNode(ctx context.Context, cmd Command) (*corev1.Nod
 		return nil, err
 	}
 	robot := MemberRobot{Nodes: member.CoreV1().Nodes(), Name: cmd.Name}
-	node, err := robot.read(ctx)
+	node, err := robot.read(ctx, cmd.NodeUID)
 	if err != nil {
 		return nil, err
 	}
-	if string(node.UID) != cmd.NodeUID || node.Labels[stationRestartReady] != cmd.NodeUID {
+	if node.Labels[stationRestartReady] != cmd.NodeUID {
 		return nil, ErrTarget
 	}
 	return node, nil
@@ -122,7 +125,7 @@ func (q RestartQueue) released(ctx context.Context, previous restartReservation)
 	}
 	token := restartToken(cmd.NodeUID, cmd.ID)
 	labels := node.Labels
-	if labels[restartCompletedLabel] == token || labels[restartExpiredLabel] == token {
+	if restartReported(labels, token) {
 		return true, nil
 	}
 	// Allow recovery after a reservation that never reached the Node. The

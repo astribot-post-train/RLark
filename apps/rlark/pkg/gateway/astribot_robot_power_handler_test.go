@@ -48,7 +48,7 @@ func TestARobotsDesiredPowerIsSetInOnePlaceAndRecordedWithItsActor(t *testing.T)
 	}
 
 	robots := gin.New()
-	g.robotControlRoutes().RegisterRobots(robots.Group("", func(c *gin.Context) { c.Set(authSubjectKey, "alice") }), func(*gin.Context) {})
+	g.robotsRoutes().Register(robots.Group("", func(c *gin.Context) { c.Set(authSubjectKey, "alice") }), func(*gin.Context) {})
 	request := httptest.NewRequest(http.MethodPut, "/power", strings.NewReader(`{"desired":"off","robots":[{"namespace":"rlark-robot","name":"s1u-03-x86"}]}`))
 	recorder := httptest.NewRecorder()
 	robots.ServeHTTP(recorder, request.WithContext(log.WithLogger(request.Context(), zapr.NewLogger(zap.New(core)))))

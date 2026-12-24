@@ -293,7 +293,7 @@ func operations() []operation {
 		{use: "user delete <id...>", method: remove, path: "/api/iam/users/{id}", short: "Delete a user"},
 		{use: "user reset-password <id...>", method: post, path: "/api/iam/users/{id}/reset-password", short: "Set a user's password", secrets: "newPassword", note: "The user's sessions end."},
 		{use: "user password", method: post, path: "/api/iam/password", short: "Change one's own password; sign in again after it", secrets: "currentPassword newPassword"},
-		{use: "user sessions", method: get, path: "/api/iam/sessions", short: "One's own sessions", columns: "ID=id CREATED=createdAt SEEN=lastSeenAt EXPIRES=expiresAt IP=ip CURRENT=current REVOKED=revokedAt"},
+		{use: "user sessions", method: get, path: "/api/iam/sessions", short: "One's own sessions", columns: "ID=id CREATED=createdAt SEEN=lastSeenAt EXPIRES=expiresAt IP=ip CURRENT=current"},
 		{use: "user revoke-others", method: post, path: "/api/iam/sessions/revoke-others", short: "End one's other sessions", note: "Every other session of yours ends."},
 		{use: "user audit", method: get, path: "/api/iam/audit", short: "The audit log", query: "actor action result limit", columns: "TIME=time ACTOR=actor ACTION=action TARGET=target RESULT=result IP=ip"},
 

@@ -57,8 +57,9 @@ func cameraStreamOwner(c *gin.Context) string {
 	return c.ClientIP()
 }
 
-func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
-	return stations.CameraRoutes{
+// memberNodes lets the tenant's callers ask of the Nodes that exist.
+func (g *Gateway) memberNodes() stations.MemberNodes {
+	return stations.MemberNodes{
 		ReadMember:   g.readStationMember,
 		RespondError: respondStationError,
 		AuthorizeNode: func(c *gin.Context, namespace, name string) bool {
@@ -71,6 +72,12 @@ func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
 			}
 			return true
 		},
+	}
+}
+
+func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
+	return stations.CameraRoutes{
+		MemberNodes: g.memberNodes(),
 		AdmitStream: func(c *gin.Context) (func(), bool) {
 			owner := cameraStreamOwner(c)
 			if !g.cameraStreams.acquire(owner, g.config.CameraMaxLiveStreams, g.config.CameraMaxLiveStreamsPerUser) {
@@ -85,6 +92,7 @@ func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
 
 func (g *Gateway) registerStationCameraRoutes(nodes gin.IRouter) {
 	g.stationCameraRoutes().Register(nodes, requireOperator())
+	stations.HardwareRoutes{MemberNodes: g.memberNodes()}.Register(nodes, requireOperator())
 	nodes.POST("/:name/cameras/:camera/whep", requireAdmin(), g.openCameraWHEP)
 	nodes.PUT("/:name/cameras/:camera/whep/:session", requireAdmin(), g.updateCameraWHEP)
 	nodes.DELETE("/:name/cameras/:camera/whep/:session", requireAdmin(), g.updateCameraWHEP)

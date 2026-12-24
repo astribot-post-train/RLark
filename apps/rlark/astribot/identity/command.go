@@ -36,17 +36,11 @@ changes, so a rotation needs no restart.`,
 		Short: "Make every identity and write its credential (again); a token already issued is kept",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return o.run(cmd.Context(), func(ctx context.Context, kcp kubernetes.Interface, c Component, server string, ca []byte, store Store) error {
-				cred, err := Issue(ctx, kcp, c, server, ca)
-				if err != nil {
-					return err
-				}
-				if err := store.Put(ctx, c, cred); err != nil {
-					return err
-				}
-				fmt.Printf("%s: token %s, in %s\n", c.Name, cred.Secret, store.Where(c))
-				return nil
-			})
+			p, err := o.open()
+			if err != nil {
+				return err
+			}
+			return p.issue(cmd.Context())
 		},
 	})
 	var grace time.Duration
@@ -55,42 +49,11 @@ changes, so a rotation needs no restart.`,
 		Short: "Give every identity a new token, then retire the old ones once the components have read the new one",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Every component gets its new token first; the old ones are retired together, once.
-			type rotated struct {
-				kcp  kubernetes.Interface
-				c    Component
-				keep string
-			}
-			var all []rotated
-			ctx := cmd.Context()
-			if err := o.run(ctx, func(ctx context.Context, kcp kubernetes.Interface, c Component, server string, ca []byte, store Store) error {
-				cred, err := Rotate(ctx, kcp, c, server, ca)
-				if err != nil {
-					return err
-				}
-				if err := store.Put(ctx, c, cred); err != nil {
-					return err
-				}
-				fmt.Printf("%s: new token %s, in %s\n", c.Name, cred.Secret, store.Where(c))
-				all = append(all, rotated{kcp, c, cred.Secret})
-				return nil
-			}); err != nil {
+			p, err := o.open()
+			if err != nil {
 				return err
 			}
-			fmt.Printf("the old tokens are retired in %s\n", grace)
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(grace):
-			}
-			for _, r := range all {
-				retired, err := Retire(ctx, r.kcp, r.c, r.keep)
-				if err != nil {
-					return fmt.Errorf("%s: %w", r.c.Name, err)
-				}
-				fmt.Printf("%s: retired %v\n", r.c.Name, retired)
-			}
-			return nil
+			return p.rotate(cmd.Context(), grace)
 		},
 	}
 	// A Pod sees a changed Secret within about a minute, and a client reads its token file again every minute.
@@ -122,9 +85,61 @@ func (o *identityOptions) flags(cmd *cobra.Command) {
 	f.StringSliceVar(&o.only, "component", nil, "Only these components (default: all that have somewhere to go)")
 }
 
-type identityAction func(ctx context.Context, kcp kubernetes.Interface, c Component, server string, ca []byte, store Store) error
+// plane is the management plane whose components are given credentials.
+type plane struct {
+	kcp        kubernetes.Interface
+	server     string
+	ca         []byte
+	components []Component
+	store      Store
+}
 
-func (o *identityOptions) run(ctx context.Context, act identityAction) error {
+// issue gives every component its credential, a token already issued kept.
+func (p *plane) issue(ctx context.Context) error {
+	for _, c := range p.components {
+		cred, err := Issue(ctx, p.kcp, c, p.server, p.ca)
+		if err == nil {
+			err = p.store.Put(ctx, c, cred)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.Name, err)
+		}
+		fmt.Printf("%s: token %s, in %s\n", c.Name, cred.Secret, p.store.Where(c))
+	}
+	return nil
+}
+
+// rotate gives every component a new token first; the old ones are retired together, once, after the grace period.
+func (p *plane) rotate(ctx context.Context, grace time.Duration) error {
+	current := make([]string, len(p.components))
+	for i, c := range p.components {
+		cred, err := Rotate(ctx, p.kcp, c, p.server, p.ca)
+		if err == nil {
+			err = p.store.Put(ctx, c, cred)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.Name, err)
+		}
+		fmt.Printf("%s: new token %s, in %s\n", c.Name, cred.Secret, p.store.Where(c))
+		current[i] = cred.Secret
+	}
+	fmt.Printf("the old tokens are retired in %s\n", grace)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(grace):
+	}
+	for i, c := range p.components {
+		retired, err := Retire(ctx, p.kcp, c, current[i])
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.Name, err)
+		}
+		fmt.Printf("%s: retired %v\n", c.Name, retired)
+	}
+	return nil
+}
+
+func (o *identityOptions) check() error {
 	if o.kcpKubeconfig == "" {
 		return fmt.Errorf("--kcp-kubeconfig is required")
 	}
@@ -137,22 +152,30 @@ func (o *identityOptions) run(ctx context.Context, act identityAction) error {
 	if o.station && o.stationOperator {
 		return fmt.Errorf("choose one station identity set")
 	}
+	return nil
+}
+
+// open checks the options and connects to the management plane as its administrator.
+func (o *identityOptions) open() (*plane, error) {
+	if err := o.check(); err != nil {
+		return nil, err
+	}
 	admin, err := clientcmd.LoadFromFile(o.kcpKubeconfig)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The root workspace: kcp's administrator kubeconfig names its context "root".
 	config, err := clientcmd.NewNonInteractiveClientConfig(*admin, RootContext, &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 	if err != nil {
-		return fmt.Errorf("context %q of %s: %w", RootContext, o.kcpKubeconfig, err)
+		return nil, fmt.Errorf("context %q of %s: %w", RootContext, o.kcpKubeconfig, err)
 	}
 	server, err := Server(config.Host, o.kcpServer)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	kcp, err := kubernetes.NewForConfig(config)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	components, store := RLark(), Store(Dir(o.outputDir))
@@ -164,19 +187,14 @@ func (o *identityOptions) run(ctx context.Context, act identityAction) error {
 	case o.clusterKubeconfig != "":
 		cluster, err := clusterClient(o.clusterKubeconfig)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		store = Secrets{Client: cluster, Namespace: o.namespace}
 	}
-	for _, c := range components {
-		if len(o.only) > 0 && !slices.Contains(o.only, c.Name) {
-			continue
-		}
-		if err := act(ctx, kcp, c, server, config.CAData, store); err != nil {
-			return fmt.Errorf("%s: %w", c.Name, err)
-		}
+	if len(o.only) > 0 {
+		components = slices.DeleteFunc(components, func(c Component) bool { return !slices.Contains(o.only, c.Name) })
 	}
-	return nil
+	return &plane{kcp: kcp, server: server, ca: config.CAData, components: components, store: store}, nil
 }
 
 func clusterClient(path string) (kubernetes.Interface, error) {

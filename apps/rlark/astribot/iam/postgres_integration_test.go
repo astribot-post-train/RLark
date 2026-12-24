@@ -54,7 +54,7 @@ func TestPostgresMigrationBootstrapIdempotent(t *testing.T) {
 		t.Fatalf("bootstrap user count=%d, want 2", len(users))
 	}
 	for _, check := range []struct{ name, password string }{{"admin", "astribot"}, {"user", "123"}} {
-		u, err := store.Authenticate(ctx, check.name)
+		u, err := store.GetUserByName(ctx, check.name)
 		if err != nil {
 			t.Fatal(err)
 		}

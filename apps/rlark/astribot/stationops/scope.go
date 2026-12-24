@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/utils/ptr"
 )
 
 const ScopeNamespace = "station-operator"
@@ -50,24 +51,20 @@ func scopeFromData(data map[string]string) (MemberScope, error) {
 
 // ScopeRecord creates the immutable record consumed by the release and both services.
 func ScopeRecord(all bool, members map[string]string) (*corev1.ConfigMap, error) {
+	if all && len(members) != 0 {
+		return nil, errors.New("all mode cannot specify selected members")
+	}
 	data := map[string]string{"mode": "all"}
-	if !all || len(members) != 0 {
-		if all {
-			return nil, errors.New("all mode cannot specify selected members")
-		}
-		encoded, err := json.Marshal(members)
-		if err != nil {
-			return nil, err
-		}
+	if !all {
+		encoded, _ := json.Marshal(members)
 		data = map[string]string{"mode": "selected", "members": string(encoded)}
 	}
 	if _, err := scopeFromData(data); err != nil {
 		return nil, err
 	}
-	immutable := true
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: ScopeName, Namespace: ScopeNamespace},
-		Data:       data, Immutable: &immutable,
+		Data:       data, Immutable: ptr.To(true),
 	}, nil
 }
 
@@ -76,7 +73,7 @@ func ReadMemberScope(ctx context.Context, configs coreclient.ConfigMapInterface)
 	if err != nil {
 		return MemberScope{}, fmt.Errorf("read station operator scope: %w", err)
 	}
-	if record.Immutable == nil || !*record.Immutable || record.DeletionTimestamp != nil {
+	if !ptr.Deref(record.Immutable, false) || record.DeletionTimestamp != nil {
 		return MemberScope{}, errors.New("station operator scope must be immutable and active")
 	}
 	return scopeFromData(record.Data)

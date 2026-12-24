@@ -12,27 +12,31 @@ import (
 //go:embed policy.csv
 var policyData string
 
-var policies = loadPolicy()
+var policy = loadPolicy()
 
-func loadPolicy() [][]string {
-	policies, err := csv.NewReader(strings.NewReader(policyData)).ReadAll()
+// rule is one row of the policy: whether roles may use methods on the addresses a path pattern matches.
+// Roles and methods are words separated by spaces; the method * is any.
+type rule struct {
+	scope, roles, methods, path, effect string
+}
+
+func loadPolicy() []rule {
+	reader := csv.NewReader(strings.NewReader(policyData))
+	reader.FieldsPerRecord = 5
+	rows, err := reader.ReadAll()
 	if err != nil {
 		panic("parse Astribot authorization policy: " + err.Error())
 	}
-	seen := make(map[[5]string]struct{}, len(policies))
-	for _, policy := range policies {
-		if len(policy) != 5 || (policy[0] != "api" && policy[0] != "page") ||
-			policy[1] == "" || policy[2] == "" || !strings.HasPrefix(policy[3], "/") ||
-			(policy[4] != "allow" && policy[4] != "deny") {
-			panic("invalid Astribot authorization policy row")
-		}
-		key := [5]string(policy)
-		if _, dup := seen[key]; dup {
-			panic("duplicate Astribot authorization policy row")
-		}
-		seen[key] = struct{}{}
+	rules := make([]rule, 0, len(rows))
+	for _, row := range rows {
+		rules = append(rules, rule{scope: row[0], roles: row[1], methods: row[2], path: row[3], effect: row[4]})
 	}
-	return policies
+	return rules
+}
+
+func (r rule) matches(scope, role, method, address string) bool {
+	return r.scope == scope && containsWord(role, r.roles) &&
+		(r.methods == "*" || containsWord(method, r.methods)) && matchesPath(address, r.path)
 }
 
 // APIPath normalizes an API request once before matching or signing it.
@@ -77,13 +81,11 @@ func AllowsPage(role, method, decoded string) bool {
 // evaluate allows a request when a rule allows it and no matching rule denies it.
 func evaluate(scope, role, method, address string) bool {
 	allowed := false
-	for _, policy := range policies {
-		if scope != policy[0] || !containsWord(role, policy[1]) ||
-			(policy[2] != "*" && !containsWord(method, policy[2])) ||
-			!matchesPath(address, policy[3]) {
+	for _, r := range policy {
+		if !r.matches(scope, role, method, address) {
 			continue
 		}
-		if policy[4] == "deny" {
+		if r.effect == "deny" {
 			return false
 		}
 		allowed = true

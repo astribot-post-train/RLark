@@ -223,3 +223,33 @@ func TestDirKeepsWhoMayRead(t *testing.T) {
 		t.Fatalf("token %q is %v, want two and 0644", data, info.Mode().Perm())
 	}
 }
+
+// Every component has its new credential before any old token is retired.
+func TestPlaneRotatesEveryComponentBeforeRetiring(t *testing.T) {
+	kcp, dir := kcpWithTokens(), Dir(t.TempDir())
+	other := Component{Name: "rlark-server", Namespace: Namespace, ServiceAccount: "rlark-server", ClusterRole: "cluster-admin"}
+	p := plane{kcp: kcp, server: "https://kcp", components: []Component{gateway, other}, store: dir}
+	if err := p.issue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	kcp.ClearActions()
+	if err := p.rotate(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	var writes []string
+	for _, action := range kcp.Actions() {
+		if action.Matches("create", "secrets") || action.Matches("delete", "secrets") {
+			writes = append(writes, action.GetVerb())
+		}
+	}
+	if !slices.Equal(writes, []string{"create", "create", "delete", "delete"}) {
+		t.Fatalf("token writes in the order %v", writes)
+	}
+	for _, c := range p.components {
+		tokens, _ := Tokens(t.Context(), kcp, c)
+		written, _ := os.ReadFile(filepath.Join(dir.Where(c), TokenKey))
+		if len(tokens) != 1 || string(written) != "token-"+tokens[0].Name {
+			t.Errorf("%s has %q and keeps %d tokens", c.Name, written, len(tokens))
+		}
+	}
+}
