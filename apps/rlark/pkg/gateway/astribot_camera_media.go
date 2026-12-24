@@ -61,7 +61,7 @@ func newCameraWHEP() (*cameraWHEP, error) {
 			Control: mediamtx.Endpoint{Origin: controlOrigin, User: credentials.ControlUser, Password: credentials.ControlPassword},
 			HTTP: &http.Client{
 				Timeout:       5 * time.Second,
-				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+				CheckRedirect: noRedirect,
 			},
 		},
 		nodes: nodes, key: credentials.SourceKey,

@@ -29,6 +29,9 @@ var refusalCodes = map[int]string{
 	http.StatusInternalServerError: CodeInternalError,
 }
 
+// noRedirect is the CheckRedirect of the clients that answer a redirect as it is: what they send is for one host alone.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 func actorOf(c *gin.Context) string { return c.GetString(authSubjectKey) }
 
 func respondRefusal(c *gin.Context, refused *refuse.Refusal) {

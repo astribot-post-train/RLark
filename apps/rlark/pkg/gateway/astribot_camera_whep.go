@@ -56,10 +56,7 @@ func (g *Gateway) changeCameraSource(ctx context.Context, method, id string, ses
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	path := stations.RobotCameraAddress(session.pod, "/cameras/"+session.view+"/h264-lease/"+id)
-	client := &http.Client{
-		Transport:     g.serverTransport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := &http.Client{Transport: g.serverTransport, CheckRedirect: noRedirect}
 	response, err := g.proxyKubeRequestUsing(ctx, client, method, session.agent, path, nil, map[string]string{
 		"X-RLark-Camera-Source-Key":  g.cameraMedia.key,
 		"X-RLark-Camera-Source-Path": session.streamPath(),

@@ -134,10 +134,7 @@ func (g *Gateway) storeNetworkSnapshot(ctx context.Context, snapshot *db.Network
 	}
 	inventory.Paths = pathhealth.Paths(rows, *inventory, snapshot.CapturedAt)
 	pathhealth.Sort(inventory.Paths, "state", false)
-	snapshot.Inventory, err = json.Marshal(inventory)
-	if err != nil {
-		return err
-	}
+	snapshot.Inventory, _ = json.Marshal(inventory)
 	return g.dbClient.SetNetworkSnapshotInventory(ctx, *snapshot)
 }
 

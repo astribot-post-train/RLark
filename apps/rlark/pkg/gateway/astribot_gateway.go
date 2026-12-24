@@ -99,7 +99,7 @@ func (g *Gateway) setupAstribot() {
 	g.registryHTTPClient = &http.Client{
 		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		Timeout:       15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		CheckRedirect: noRedirect,
 	}
 }
 

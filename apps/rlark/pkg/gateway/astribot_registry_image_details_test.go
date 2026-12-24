@@ -125,7 +125,7 @@ func newRegistryDetailsFixture(t *testing.T, tags string) *registryDetailsFixtur
 	require.NoError(t, err)
 	client := server.Client()
 	// Mirror the production client, which never follows registry redirects.
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client.CheckRedirect = noRedirect
 	gateway := &Gateway{
 		config:    Config{KubeClientConfig: configs.KubernetesClientConfig{Namespace: "management"}, AstribotConfig: AstribotConfig{RegistryBrowseAllowedHosts: []string{address}}},
 		rawClient: fake.NewSimpleClientset(secret), astribotState: astribotState{registryHTTPClient: client, registryImages: lru.New(16)},
