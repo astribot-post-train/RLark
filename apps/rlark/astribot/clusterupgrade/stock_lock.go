@@ -9,29 +9,27 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	core "k8s.io/client-go/kubernetes/typed/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const StockStateName = "rlark-state"
 const StockAttemptKey = "upgrade-attempt-uid"
 
+// LockedStock is a stock upgrade attempt that holds the member Lease.
 type LockedStock struct {
-	Context           context.Context
-	Check             func(context.Context) error
-	Release           func()
-	state             core.ConfigMapInterface
-	childUID, image   string
-	jobUID, podUID    string
-	mutationRecorded  bool
-	beforeMutation    func(context.Context) error
-	previousJobExited func(context.Context, stockCheckpoint) (bool, error)
-	stop              func()
+	*executorLease
+	member                  kubernetes.Interface
+	childUID, podUID, image string
 }
 
-func (s *LockedStock) ReadState(ctx context.Context) (*corev1.ConfigMap, error) {
-	return s.state.Get(ctx, StockStateName, metav1.GetOptions{})
+func (s *LockedStock) readState(ctx context.Context) (*corev1.ConfigMap, error) {
+	return s.member.CoreV1().ConfigMaps(Namespace).Get(ctx, StockStateName, metav1.GetOptions{})
 }
+
+func (s *LockedStock) Release() { s.release(s.work, "release stock member upgrade lease") }
+
+// RetainForRecovery stops renewing without dropping a recovering Job's slot.
+func (s *LockedStock) RetainForRecovery() { s.guard.stopRenewing() }
 
 // HoldStockInCluster acquires the same member Lease as rlarkctl release.
 // The old upstream image cannot opt itself in: the member policy pins the
@@ -45,9 +43,6 @@ func HoldStockInCluster(ctx context.Context, identity ExecutorIdentity) (*Locked
 }
 
 func holdStock(ctx context.Context, member kubernetes.Interface, reader client.Reader, identity ExecutorIdentity) (*LockedStock, error) {
-	if identity.ChildUID == "" || identity.PodName == "" || identity.PodUID == "" {
-		return nil, ErrUnverifiedExecutor
-	}
 	policy, err := readMemberAPI(ctx, func(call context.Context) (*JobPolicy, error) { return ResolveJobPolicy(call, reader) })
 	if err != nil {
 		return nil, executorInterrupted(ctx, err)
@@ -66,35 +61,23 @@ func holdStock(ctx context.Context, member kubernetes.Interface, reader client.R
 		return nil, executorInterrupted(ctx, err)
 	}
 	return &LockedStock{
-		Context:           lease.work,
-		Check:             lease.check,
-		Release:           func() { lease.release(ctx, "release stock member upgrade lease") },
-		state:             member.CoreV1().ConfigMaps(Namespace),
-		childUID:          identity.ChildUID,
-		image:             policy.ExecutorImage,
-		jobUID:            string(lease.job.UID),
-		podUID:            identity.PodUID,
-		mutationRecorded:  lease.guard.stockMutationRecorded,
-		beforeMutation:    lease.guard.recordStockMutation,
-		previousJobExited: previousStockJobExited(member),
-		stop:              lease.guard.stopRenewing,
+		executorLease: lease, member: member,
+		childUID: identity.ChildUID, podUID: identity.PodUID, image: policy.ExecutorImage,
 	}, nil
 }
 
-// previousStockJobExited reports whether the stock Job of a saved attempt is
+// previousJobExited reports whether the stock Job of a saved attempt is
 // gone, replaced, or terminal, so it can no longer write.
-func previousStockJobExited(member kubernetes.Interface) func(context.Context, stockCheckpoint) (bool, error) {
-	return func(ctx context.Context, saved stockCheckpoint) (bool, error) {
-		old, err := member.BatchV1().Jobs(Namespace).Get(ctx, LockedStockJobName(saved.ChildUID), metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return true, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if string(old.UID) != saved.JobUID {
-			return true, nil
-		}
-		return old.Labels[ChildUIDLabel] == saved.ChildUID && upgradeJobTerminal(old), nil
+func (s *LockedStock) previousJobExited(ctx context.Context, saved stockCheckpoint) (bool, error) {
+	old, err := s.member.BatchV1().Jobs(Namespace).Get(ctx, LockedStockJobName(saved.ChildUID), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return true, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	if string(old.UID) != saved.JobUID {
+		return true, nil
+	}
+	return old.Labels[ChildUIDLabel] == saved.ChildUID && upgradeJobTerminal(old), nil
 }

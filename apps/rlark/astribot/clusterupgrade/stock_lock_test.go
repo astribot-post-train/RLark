@@ -66,7 +66,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	read, err := stock.ReadState(stock.Context)
+	read, err := stock.readState(ctx)
 	if err != nil || read.Data["deploy-config"] != "effective" || read.Data["other"] != "preserved" || read.Data[StockAttemptKey] != identity.ChildUID {
 		t.Fatalf("state = %v, %v", read, err)
 	}

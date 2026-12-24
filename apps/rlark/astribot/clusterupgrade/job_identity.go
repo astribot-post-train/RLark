@@ -97,7 +97,7 @@ func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, app
 	}
 	guard := Guard{
 		leases: member.CoordinationV1().Leases(Namespace),
-		holder: "upgrade-job/" + identity.ChildUID, executor: leaseExecutor(pod),
+		holder: upgradeJobHolder + identity.ChildUID, executor: leaseExecutor(pod),
 	}
 	err = guard.Check(ctx)
 	var conflict *LeaseConflict

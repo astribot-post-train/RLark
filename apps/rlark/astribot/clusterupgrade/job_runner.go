@@ -81,7 +81,7 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		}
 		lease.release(ctx, "release member upgrade lease")
 	}()
-	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: identity.ChildUID, CheckLease: lease.check}
+	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: identity.ChildUID, CheckLease: lease.Check}
 	broker := &brokerNodeImages{
 		broker: policy.broker, cluster: request.Cluster, identity: identity,
 		target: nodeImage, deployment: target, token: readBrokerToken,
@@ -98,7 +98,7 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	}
 	executor := Executor{
 		Deployments: member.AppsV1().Deployments(Namespace), ExpectedDeployment: request.Deployment,
-		HealthTimeout: request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.check, NodeAgents: nodes,
+		HealthTimeout: request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.Check, NodeAgents: nodes,
 	}
 	return executor.Run(lease.work, target, nodeImage, request.AutoRollback)
 }

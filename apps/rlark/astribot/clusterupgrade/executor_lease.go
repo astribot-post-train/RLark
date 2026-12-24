@@ -30,7 +30,7 @@ type executorLease struct {
 // the Lease. On timeout it reports the last real error instead of the deadline.
 func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, childUID string, read func(context.Context) (*corev1.Pod, *batchv1.Job, error)) (*executorLease, error) {
 	lease := &executorLease{read: read}
-	holder := "upgrade-job/" + childUID
+	holder := upgradeJobHolder + childUID
 	var lastErr error
 	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Duration(executorHandoffSeconds)*time.Second, true, func(call context.Context) (bool, error) {
 		pod, job, err := read(call)
@@ -60,9 +60,9 @@ func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, chil
 	return lease, err
 }
 
-// check fences each write. A force-deleted Pod can still have a running
+// Check fences each write. A force-deleted Pod can still have a running
 // process, so its original live Pod and Job must exist besides the Lease.
-func (l *executorLease) check(ctx context.Context) error {
+func (l *executorLease) Check(ctx context.Context) error {
 	if _, _, err := l.read(ctx); err != nil {
 		if apierrors.IsNotFound(err) || errors.Is(err, ErrUnverifiedExecutor) {
 			return errors.Join(ErrExecutorInterrupted, err)
@@ -85,7 +85,7 @@ func (l *executorLease) release(ctx context.Context, message string) {
 // writer. A release passes an empty holder and jobUID.
 func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHolder, previous, holder, jobUID string) (bool, error) {
 	parts := strings.Split(previous, "/")
-	child, ok := strings.CutPrefix(previousHolder, "upgrade-job/")
+	child, ok := strings.CutPrefix(previousHolder, upgradeJobHolder)
 	if !ok || child == "" || len(parts) < 2 || len(parts) > 3 || slices.Contains(parts, "") {
 		return false, nil
 	}
