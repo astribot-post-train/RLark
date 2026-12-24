@@ -90,15 +90,12 @@ func (k KubernetesTargets) memberNode(ctx context.Context, target Target) (kuber
 	if err != nil {
 		return nil, nil, fmt.Errorf("open registered member: %w", err)
 	}
-	node, err := client.CoreV1().Nodes().Get(ctx, target.Name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
+	node, err := MemberRobot{Nodes: client.CoreV1().Nodes(), Name: target.Name}.read(ctx, target.NodeUID)
+	if apierrors.IsNotFound(err) || errors.Is(err, ErrTarget) {
 		return nil, nil, ErrTarget
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read current member node: %w", err)
-	}
-	if string(node.UID) != target.NodeUID || !operableS1U(node) {
-		return nil, nil, ErrTarget
 	}
 	return client, node, nil
 }

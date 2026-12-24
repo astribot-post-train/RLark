@@ -2,7 +2,6 @@ package stationops
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,13 +71,9 @@ func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "camera reply unavailable", http.StatusBadGateway)
 		return
 	}
-	contentType, valid := "image/jpeg", bytes.HasPrefix(raw, jpegMagic)
+	contentType := "image/jpeg"
 	if r.PathValue("view") == "" {
-		contentType, valid = "application/json", json.Valid(raw)
-	}
-	if !valid {
-		http.Error(w, "unexpected camera response", http.StatusBadGateway)
-		return
+		contentType = "application/json"
 	}
 	w.Header().Set("Content-Type", contentType)
 	_, _ = w.Write(raw)
@@ -101,15 +96,12 @@ func (h ReadRoutes) cameraStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var jpegMagic = []byte{0xff, 0xd8, 0xff}
-
-// relayCameraFrames relays only validated JPEG parts of the S1U camera protocol. It returns
-// an error only when not one frame was sent; after that a broken source or viewer just ends the stream.
+// relayCameraFrames relays the JPEG parts of the S1U camera protocol. It returns an error only when not one frame was sent; after that a broken source or viewer just ends the stream.
 func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 	parts := textproto.NewReader(bufio.NewReader(io.LimitReader(stream, 64<<20)))
 	writer := multipart.NewWriter(w)
 	for sent := false; ; sent = true {
-		frame, err := nextJPEG(parts)
+		_, frame, err := stations.NextCameraFrame(parts, 2<<20)
 		if err != nil {
 			if sent {
 				_ = writer.Close()
@@ -132,17 +124,6 @@ func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 			return nil
 		}
 	}
-}
-
-func nextJPEG(parts *textproto.Reader) ([]byte, error) {
-	header, frame, err := stations.NextCameraFrame(parts, 2<<20)
-	if err != nil {
-		return nil, err
-	}
-	if header.Get("Content-Type") != "image/jpeg" || !bytes.HasPrefix(frame, jpegMagic) {
-		return nil, errors.New("invalid camera JPEG frame")
-	}
-	return frame, nil
 }
 
 // media opens what the robot's camera service answers at path. A connection is bounded, a stream's
