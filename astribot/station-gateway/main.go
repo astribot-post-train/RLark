@@ -32,27 +32,39 @@ var (
 	hostsPath = flag.String("hosts-file", os.Getenv("STATION_GATEWAY_HOSTS_FILE"),
 		"optional hosts file of the node, in which the configuration's names are kept")
 	resolvPath = flag.String("resolv-file", os.Getenv("STATION_GATEWAY_RESOLV_FILE"),
-		"optional file in which the configuration's name servers are kept, for the kubelet to give to pods; without any, the machine's own")
+		"optional file in which the configuration's name servers are kept, "+
+			"for the kubelet to give to pods; without any, the machine's own")
 	machineResolv = cmp.Or(os.Getenv("STATION_GATEWAY_MACHINE_RESOLV"), "/run/systemd/resolve/resolv.conf,/etc/resolv.conf")
 	publicKey     = flag.Bool("public-key", false, "create the node's key if it has none, print the public key and exit")
 	await         = flag.Bool("await-peers", false,
-		"wait until a peer the --config document dials answers the running tunnel; fail when Station API's verdict on the peers' reports says none will")
+		"wait until a peer the --config document dials answers the running tunnel; "+
+			"fail when Station API's verdict on the peers' reports says none will")
+)
+
+// The flags of --keep-host-program, which the station-agent-host DaemonSet runs.
+var (
 	keepPath = flag.String("keep-host-program", "",
-		"instead of running the tunnel: keep the machine's own station-gateway, this file as the container sees it, at this program's version")
+		"instead of running the tunnel: keep the machine's own station-gateway, "+
+			"this file as the container sees it, at this program's version")
 	keepName = flag.String("host-program-name", "/opt/rlark/bin/station-gateway",
 		"the machine's station-gateway as its unit names it")
 	dropIn = flag.String("unit-drop-in-directory", "",
 		"with --keep-host-program: the drop-in directory of the machine's unit, as the container sees it")
 	settled = flag.Bool("host-program-settled", false,
-		"with --keep-host-program: exit 0 unless a new program is on trial, this version was rejected, or the machine has this version and does not run it")
+		"with --keep-host-program: exit 0 unless a new program is on trial, "+
+			"this version was rejected, or the machine has this version and does not run it")
 	apiDirectory = flag.String("station-api-directory", "",
-		"with --keep-host-program: the directory of the machine's service configuration, as the container sees it, in which to keep station-api.json and the CA")
-	apiURL = flag.String("station-api-url", "", "with --station-api-directory: Station API's address, as the machine reaches it")
-	apiCA  = flag.String("station-api-ca", "", "with --station-api-directory: the file that holds the CA of Station API's certificate")
+		"with --keep-host-program: the directory of the machine's service configuration, "+
+			"as the container sees it, in which to keep station-api.json and the CA")
+	apiURL = flag.String("station-api-url", "",
+		"with --station-api-directory: Station API's address, as the machine reaches it")
+	apiCA = flag.String("station-api-ca", "",
+		"with --station-api-directory: the file that holds the CA of Station API's certificate")
 )
 
 func main() {
-	flag.Bool("prune-routes", true, "changes nothing: routes the configuration drops are always removed; the units of installed machines pass it")
+	flag.Bool("prune-routes", true,
+		"changes nothing: routes the configuration drops are always removed; the units of installed machines pass it")
 	flag.Parse()
 	from := sources{static: *configPath, computed: *computedPath}
 	if *computedPath != "" {

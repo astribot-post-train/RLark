@@ -92,7 +92,8 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 			return out, nil
 		},
 		ask: func(state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
-			url, status, data, err := api.ask("/v1/network/propagation", &nodeapi.PropagationRequest[json.RawMessage]{State: state, Handshakes: handshakes})
+			request := &nodeapi.PropagationRequest[json.RawMessage]{State: state, Handshakes: handshakes}
+			url, status, data, err := api.ask("/v1/network/propagation", request)
 			if err != nil {
 				return propagation{}, err
 			}
