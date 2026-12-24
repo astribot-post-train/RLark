@@ -165,7 +165,7 @@ func (g *Gateway) handleGetStation(c *gin.Context) {
 	if !ok {
 		return
 	}
-	record, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	record, err := g.enrollments(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if refused := refuseLookup(err, "site node not found", "Station API request failed"); refused != nil {
 		respondRefusal(c, refused)
 		return

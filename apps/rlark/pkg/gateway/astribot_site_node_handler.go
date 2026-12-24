@@ -12,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -108,7 +107,7 @@ type siteNodeLink struct {
 // siteNodes is, for one cluster, every unretired site node (NetworkEnrollment) with its RLark Node's labels, by name.
 func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]siteNode, error) {
 	ctx := c.Request.Context()
-	enrollments, err := listTyped[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), metav1.ListOptions{})
+	enrollments, err := listTyped[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +115,7 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 	if err != nil {
 		return nil, err
 	}
-	admissions, err := listTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), metav1.ListOptions{})
+	admissions, err := listTyped[stationv1alpha1.NodeAdmission](ctx, g.nodeAdmissions(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}

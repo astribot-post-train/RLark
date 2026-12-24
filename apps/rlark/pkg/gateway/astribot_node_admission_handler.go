@@ -24,7 +24,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	if !ok {
 		return
 	}
-	list, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace).List(c.Request.Context(), metav1.ListOptions{})
+	list, err := g.nodeAdmissions(namespace).List(c.Request.Context(), metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
 		return
@@ -145,7 +145,7 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*unstructured.Unstructu
 	if !ok {
 		return nil, nil, false
 	}
-	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+	resource := g.nodeAdmissions(namespace)
 	admission, err := resource.Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if refused := refuseLookup(err, "node admission not found", "NodeAdmission request failed"); refused != nil {
 		respondRefusal(c, refused)

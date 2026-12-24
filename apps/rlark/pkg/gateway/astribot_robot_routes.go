@@ -13,10 +13,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
@@ -74,9 +72,7 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 			}
 			return result.(*rlarkv1alpha1.Node), nil
 		},
-		Admissions: func(ns string) dynamic.ResourceInterface {
-			return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(ns)
-		},
+		Admissions: g.nodeAdmissions,
 		AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 			return g.authorizeTenantObjectByName(c, "nodes", ns, name)
 		},
@@ -110,7 +106,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 		node.Labels["rlark.io/robot-model"] == "" {
 		return conflict()
 	}
-	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(node.Namespace), node.Name)
+	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(node.Namespace), node.Name)
 	if err != nil {
 		return err
 	}

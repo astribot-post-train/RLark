@@ -8,7 +8,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -21,7 +20,7 @@ func (g *Gateway) handleSetNodeClassNaming(c *gin.Context) {
 		return
 	}
 	ctx, name := c.Request.Context(), c.Param("name")
-	classes := g.stationClient.Resource(stationidentity.NodeClassGVR)
+	classes := g.nodeClasses()
 	class, err := classes.Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
 		if err = unstructured.SetNestedMap(class.Object, naming, "spec", "naming"); err == nil {

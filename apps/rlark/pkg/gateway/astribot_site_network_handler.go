@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -122,7 +121,7 @@ func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
 		respondKubeError(c, "SiteNetwork request failed", err)
 		return
 	}
-	classes, err := listTyped[stationv1alpha1.NodeClass](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
+	classes, err := listTyped[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
 		respondKubeError(c, "NodeClass request failed", err)
 		return
@@ -233,7 +232,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		respondRefusal(c, refused)
 		return
 	}
-	classes, err := listTyped[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
+	classes, err := listTyped[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
 		respondKubeError(c, "NodeClass request failed", err)
 		return

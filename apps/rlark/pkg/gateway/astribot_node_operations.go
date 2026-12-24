@@ -90,7 +90,7 @@ func validateNodeOperationCreate(r nodeOperationCreateRequest) error {
 // removalRefusal is why the node is not removed now, by the operation of this name; nil when it may be.
 func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, request nodeOperationCreateRequest) *refusal {
 	if request.NodeUID == "" {
-		record, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, request.NodeName, metav1.GetOptions{})
+		record, err := g.enrollments(namespace).Get(ctx, request.NodeName, metav1.GetOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
 			return refuseUnavailable("Station API request failed")
 		}
@@ -110,7 +110,7 @@ func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, re
 	// One removal at a time per node: a second operation while one is still
 	// pending or running would power, drain, reset, and delete concurrently.
 	// A terminal failure may be retried with a new request ID.
-	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace), metav1.ListOptions{})
+	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), metav1.ListOptions{})
 	if err != nil {
 		return refuseUnavailable("node operations could not be listed")
 	}
@@ -138,7 +138,7 @@ func (g *Gateway) createRemoval(ctx context.Context, namespace, name string, req
 	want.SetName(name)
 	want.SetNamespace(namespace)
 
-	operations := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
+	operations := g.nodeOperations(namespace)
 	created, err := operations.Create(ctx, want, metav1.CreateOptions{})
 	if err == nil {
 		return created, false, nil
@@ -170,7 +170,7 @@ func (g *Gateway) handleGetNodeOperation(c *gin.Context) {
 	if !ok {
 		return
 	}
-	op, err := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	op, err := g.nodeOperations(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if refused := refuseLookup(err, "node operation not found", "node operation lookup failed"); refused != nil {
 		respondRefusal(c, refused)
 		return
@@ -187,7 +187,7 @@ func (g *Gateway) handleListNodeOperations(c *gin.Context) {
 	if !ok {
 		return
 	}
-	items, err := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace).List(c.Request.Context(), options)
+	items, err := g.nodeOperations(namespace).List(c.Request.Context(), options)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "node operations lookup failed")
 		return

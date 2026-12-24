@@ -14,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -35,7 +34,9 @@ func respondMachineLookupError(c *gin.Context, err error) {
 // changed since it was judged; a nil change writes nothing. Discovery and the Machine's reconciler write its status all
 // the time, so a write that met only that is judged once more; a changed spec is another asker's. It answers the
 // Machine as last read, and why it was not written.
-func (g *Gateway) changeMachineSpec(ctx context.Context, machine *stationv1alpha1.Machine, judge func(*stationv1alpha1.Machine) (map[string]any, *refusal)) (*stationv1alpha1.Machine, *refusal, error) {
+func (g *Gateway) changeMachineSpec(
+	ctx context.Context, machine *stationv1alpha1.Machine, judge func(*stationv1alpha1.Machine) (map[string]any, *refusal),
+) (*stationv1alpha1.Machine, *refusal, error) {
 	machines := g.machines()
 	for retried := false; ; retried = true {
 		change, refused := judge(machine)
@@ -62,7 +63,7 @@ func (g *Gateway) changeMachineSpec(ctx context.Context, machine *stationv1alpha
 // machineJoins are the NodeOperations and NodeJoins that join Machines, by the
 // Machine: it keeps those of its earlier requests too.
 func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
-	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(""), metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel})
+	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(""), metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel})
 	if err != nil {
 		return nil, err
 	}
@@ -131,13 +132,12 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 // deleteMachineJoins deletes the NodeOperations and NodeJoins that joined the Machine and counts them.
 func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (operations, nodeJoins int, refused *refusal) {
 	selector := metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel + "=" + machineName}
-	operationClient := g.stationClient.Resource(stationidentity.NodeOperationGVR)
-	operationList, err := operationClient.Namespace("").List(ctx, selector)
+	operationList, err := g.nodeOperations("").List(ctx, selector)
 	if err != nil {
 		return 0, 0, errNodeOperationLookup
 	}
 	for _, operation := range operationList.Items {
-		if err := operationClient.Namespace(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if err := g.nodeOperations(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return 0, 0, refuse(http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed")
 		}
 	}
@@ -201,7 +201,7 @@ func (g *Gateway) stoppedMachineJoin(ctx context.Context, machine *stationv1alph
 	if refused != nil {
 		return nil, refused
 	}
-	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace), machine.Status.Operation)
+	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), machine.Status.Operation)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
@@ -218,7 +218,7 @@ func (g *Gateway) stoppedMachineJoin(ctx context.Context, machine *stationv1alph
 func (g *Gateway) finishWithdrawal(c *gin.Context, machine *stationv1alpha1.Machine, operation *stationv1alpha1.NodeOperation) {
 	ctx := c.Request.Context()
 	if operation != nil {
-		operations := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(operation.Namespace)
+		operations := g.nodeOperations(operation.Namespace)
 		if err := operations.Delete(ctx, operation.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &operation.UID}}); err != nil && !apierrors.IsNotFound(err) {
 			respondError(c, http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed")
 			return
@@ -238,7 +238,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
 		return
 	}
-	typedClasses, err := listTyped[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
+	typedClasses, err := listTyped[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
 		return
@@ -312,7 +312,7 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	}
 	answers := stations.AdmitMachines(ctx, request, joins,
 		g.machines(),
-		g.stationClient.Resource(stationidentity.NodeClassGVR),
+		g.nodeClasses(),
 		g.stationClient.Resource(stations.RobotModelsResource),
 		c.GetString(authSubjectKey), time.Now())
 	c.JSON(http.StatusOK, gin.H{"machines": answers})

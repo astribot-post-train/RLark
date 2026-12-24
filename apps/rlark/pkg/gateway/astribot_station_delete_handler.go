@@ -10,7 +10,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -27,7 +26,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		return
 	}
 	ctx, name := c.Request.Context(), c.Param("name")
-	resource := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	resource := g.enrollments(namespace)
 	raw, err := resource.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		c.Status(http.StatusOK)
@@ -92,7 +91,7 @@ func (g *Gateway) handleForgetConflictingStation(c *gin.Context) {
 		return
 	}
 	ctx, name := c.Request.Context(), c.Param("name")
-	resource := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	resource := g.enrollments(namespace)
 	err := stations.ForgetConflictingEnrollment(ctx, resource, name, types.UID(uid))
 	switch {
 	case errors.Is(err, stations.ErrEnrollmentChanged):

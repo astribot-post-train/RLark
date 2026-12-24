@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -96,7 +95,7 @@ func (g *Gateway) robotHolder(ctx context.Context, machine *stationv1alpha1.Mach
 	holder = ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Holder
 	discovered := machine.Status.Phase == stationv1alpha1.MachineDiscovered
 	if holder == "" && !discovered {
-		admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), machine.Status.NodeName)
+		admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.nodeAdmissions(namespace), machine.Status.NodeName)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return "", false, refuseUnavailable("NodeAdmission request failed")
 		}

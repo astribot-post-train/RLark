@@ -11,7 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -148,7 +147,7 @@ func (g *Gateway) previousRejoin(ctx context.Context, rejoin machineRejoin) (rej
 	if name == "" {
 		return rejoinWithdrawn, nil
 	}
-	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoin.namespace), name)
+	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(rejoin.namespace), name)
 	switch {
 	case apierrors.IsNotFound(err):
 		return rejoinWithdrawn, nil
@@ -173,7 +172,7 @@ func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoi
 	if refused != nil {
 		return refused
 	}
-	class, err := getTyped[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), rejoin.className)
+	class, err := getTyped[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), rejoin.className)
 	if err != nil {
 		return refuse(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing Robot NodeClass is unavailable")
 	}
@@ -202,7 +201,7 @@ func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoi
 
 // rejoinAdmission is the NodeAdmission the robot joined under.
 func (g *Gateway) rejoinAdmission(ctx context.Context, rejoin machineRejoin) (stationv1alpha1.NodeAdmission, *refusal) {
-	admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(rejoin.namespace), rejoin.nodeName)
+	admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.nodeAdmissions(rejoin.namespace), rejoin.nodeName)
 	if apierrors.IsNotFound(err) {
 		return admission, refuse(http.StatusConflict, "NODE_ADMISSION_NOT_FOUND", "the existing NodeAdmission is missing")
 	}
@@ -226,7 +225,7 @@ func observedAsRobot(status stationv1alpha1.MachineStatus, model string) bool {
 }
 
 func (g *Gateway) noActiveJoin(ctx context.Context, rejoin machineRejoin) *refusal {
-	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoin.namespace), metav1.ListOptions{})
+	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(rejoin.namespace), metav1.ListOptions{})
 	if err != nil {
 		return errNodeOperationLookup
 	}
@@ -263,15 +262,21 @@ func rejoinModelRefusal(admitted, requested, classModel string) *refusal {
 func (g *Gateway) respondRejoinPending(c *gin.Context, rejoin machineRejoin) {
 	name := stationv1alpha1.RejoinOperationName(rejoin.nodeName, rejoin.RequestID)
 	var data map[string]any
-	operation, err := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoin.namespace).Get(c.Request.Context(), name, metav1.GetOptions{})
+	operation, err := g.nodeOperations(rejoin.namespace).Get(c.Request.Context(), name, metav1.GetOptions{})
 	switch {
 	case err == nil:
 		data = safeNodeOperation(operation)
 	case apierrors.IsNotFound(err):
-		data = map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation", "metadata": map[string]any{"name": name, "namespace": rejoin.namespace},
-			"spec": map[string]any{"requestID": stationv1alpha1.RejoinRequestPrefix + rejoin.RequestID, "action": "Join", "nodeName": rejoin.nodeName, "clusterID": rejoin.machine.Status.ClusterID,
-				"admission": rejoin.nodeName, "nodeClass": rejoin.className, "requestedBy": rejoin.machine.Spec.RejoinRequestedBy},
-			"status": map[string]any{"phase": "Pending"}}
+		data = map[string]any{
+			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
+			"metadata": map[string]any{"name": name, "namespace": rejoin.namespace},
+			"spec": map[string]any{
+				"requestID": stationv1alpha1.RejoinRequestPrefix + rejoin.RequestID, "action": "Join",
+				"nodeName": rejoin.nodeName, "clusterID": rejoin.machine.Status.ClusterID,
+				"admission": rejoin.nodeName, "nodeClass": rejoin.className, "requestedBy": rejoin.machine.Spec.RejoinRequestedBy,
+			},
+			"status": map[string]any{"phase": "Pending"},
+		}
 	default:
 		respondRefusal(c, errNodeOperationLookup)
 		return
