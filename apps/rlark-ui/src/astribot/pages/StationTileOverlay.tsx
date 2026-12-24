@@ -9,7 +9,7 @@ import {
 import { robotRepair, robotRepairTag } from "../lib/robotRepair";
 import type { RobotVersions } from "../lib/robotVersions";
 import {
-  admissionStateClass, admissionStateLabel, machineModel, type NodeAdmission, type SiteNode,
+  admissionStateClass, admissionStateLabel, stationModel, type NodeAdmission, type SiteNode,
 } from "../lib/siteNodeDisplay";
 import { shortUID, stationNetworkState, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
 import { stationCardNameID } from "../lib/stationElementIDs";
@@ -90,7 +90,7 @@ function TileModelLine({ card, siteNode }: { card: TileCard; siteNode?: SiteNode
   const t = bilingual(zh);
   return (
     <small>
-      {machineModel(labels) || siteNode?.declared_type || siteNode?.observed_type || "—"} ·{" "}
+      {stationModel(labels, siteNode) || "—"} ·{" "}
       <code className="inline-code">UID {shortUID(station.spec.nodeUID)}</code>
       {siteNode?.clock && (
         <>

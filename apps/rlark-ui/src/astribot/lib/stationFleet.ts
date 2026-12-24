@@ -1,7 +1,7 @@
 import type { StationItem } from "../api";
 import { bilingual, type ZhEn } from "../i18n.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
-import { machineModel, type SiteNode } from "./siteNodeDisplay.js";
+import { stationModel, type SiteNode } from "./siteNodeDisplay.js";
 import {
   robotSelfCheckState,
   robotSelfCheckFailures,
@@ -148,13 +148,7 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
     annotations["rlark.io/robot-call"] === "true" ||
     robotRepair(annotations["rlark.io/repair"])?.phase === "called";
   return {
-    model:
-      machineModel(labels) ||
-      item.site?.declared_model ||
-      item.site?.observed_model ||
-      item.site?.declared_type ||
-      item.site?.observed_type ||
-      "",
+    model: stationModel(labels, item.site),
     zone: item.status?.site ?? "",
     powerBucket: powerBuckets[power] ?? "unknown",
     driverReady: power === "ready",
