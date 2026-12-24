@@ -15,12 +15,6 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-// The node's tuner takes a restart asked for by the label and records how it went in the annotation.
-const (
-	restartRequestLabel    = "rlark.io/restart-request"
-	restartStateAnnotation = "rlark.io/restart-request-state"
-)
-
 type machineRestartRequest struct {
 	ID      string `json:"request_id"`
 	UID     string `json:"node_uid"`
@@ -55,7 +49,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
-	if node.Labels[restartRequestLabel] == request.ID {
+	if node.Labels[stations.RestartRequestLabel] == request.ID {
 		c.Status(http.StatusAccepted)
 		return
 	}
@@ -68,7 +62,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		return
 	}
 	patch, _ := json.Marshal(gin.H{"metadata": gin.H{
-		"resourceVersion": request.Version, "labels": map[string]string{restartRequestLabel: request.ID},
+		"resourceVersion": request.Version, "labels": map[string]string{stations.RestartRequestLabel: request.ID},
 	}})
 	if _, err := nodes.patch(ctx, namespace, name, patch); err != nil {
 		respondCreateError(c, err)
@@ -84,14 +78,8 @@ func restartRefusal(node *rlarkv1alpha1.Node, version string) *refusal {
 	if node.ResourceVersion != version || !isS1U || heldByVendor {
 		return refuseConflict("node changed, is not an S1U, or is held by its vendor")
 	}
-	if previous := node.Labels[restartRequestLabel]; previous != "" && !restartEnded(node, previous) {
+	if outstanding, _, _ := stations.OutstandingRestart(node); outstanding != "" {
 		return refuseConflict("a machine restart is still outstanding")
 	}
 	return nil
-}
-
-func restartEnded(node *rlarkv1alpha1.Node, request string) bool {
-	var record struct{ Profile, Done, Failed string }
-	_ = json.Unmarshal([]byte(node.Annotations[restartStateAnnotation]), &record)
-	return record.Profile == request && (record.Done != "" || record.Failed != "")
 }

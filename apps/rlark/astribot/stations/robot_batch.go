@@ -11,23 +11,18 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 )
 
-type robotRef struct {
-	Namespace string `json:"namespace" binding:"required"`
-	Name      string `json:"name" binding:"required"`
-	NodeUID   string `json:"node_uid,omitempty"`
-}
+type (
+	robotRef    = robotbatch.Ref
+	robotResult = robotbatch.Result
+)
 
 // robotOutcome is the HTTP status of what was asked of one robot, and why when it was not done.
 type robotOutcome struct {
-	Status int    `json:"status"`
-	Reason string `json:"reason"`
-}
-
-type robotResult struct {
-	robotRef
-	robotOutcome
+	Status int
+	Reason string
 }
 
 // outcome is the refusal as one robot's of a batch, whose answer has no error code.
@@ -59,7 +54,8 @@ func batch(robots []robotRef, do func(robotRef) robotOutcome) []robotResult {
 	var group sync.WaitGroup
 	for i, robot := range robots {
 		group.Go(func() {
-			results[i] = robotResult{robot, do(robot)}
+			outcome := do(robot)
+			results[i] = robotResult{Ref: robot, Status: outcome.Status, Reason: outcome.Reason}
 		})
 	}
 	group.Wait()

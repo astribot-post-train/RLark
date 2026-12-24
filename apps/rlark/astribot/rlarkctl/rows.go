@@ -1,0 +1,49 @@
+package rlarkctl
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// A path of an answer is metadata.name or metadata.labels[rlark.io/power-state].
+var pathSegment = regexp.MustCompile(`\[[^\]]+\]|[^.\[]+`)
+
+func segments(path string) []string {
+	parts := pathSegment.FindAllString(path, -1)
+	for i, part := range parts {
+		parts[i] = strings.Trim(part, "[]")
+	}
+	return parts
+}
+
+func lookup(value any, path string) any {
+	for _, segment := range segments(path) {
+		fields, ok := value.(object)
+		if !ok {
+			return nil
+		}
+		value = fields[segment]
+	}
+	return value
+}
+
+// text is the value at path as a cell shows it; "" when there is none.
+func text(value any, path string) string {
+	switch at := lookup(value, path).(type) {
+	case nil:
+		return ""
+	case []any:
+		cells := make([]string, len(at))
+		for i, cell := range at {
+			cells[i] = text(cell, "")
+		}
+		return strings.Join(cells, ",")
+	case object:
+		data, _ := json.Marshal(at)
+		return string(data)
+	default:
+		return fmt.Sprint(at)
+	}
+}

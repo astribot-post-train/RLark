@@ -126,8 +126,8 @@ func TestCompositesSendWhatTheyCover(t *testing.T) {
 	}
 	// No command is outside the table and this list.
 	inTable := map[string]bool{"station register": true}
-	for _, op := range operations() {
-		inTable[strings.Join(strings.Fields(op.use)[:2], " ")] = true
+	for use := range everyOperation() {
+		inTable[use] = true
 	}
 	for _, group := range apiCommands() {
 		for _, cmd := range group.Commands() {
@@ -192,9 +192,9 @@ func TestOperationsOfOneRequestAreToldApart(t *testing.T) {
 		tested[strings.Join(strings.Fields(test.args)[:2], " ")] = true
 	}
 	of := map[string][]string{}
-	for _, op := range operations() {
+	for use, op := range everyOperation() {
 		request := op.method + " " + holes.ReplaceAllString(op.path, "{}")
-		of[request] = append(of[request], strings.Join(strings.Fields(op.use)[:2], " "))
+		of[request] = append(of[request], use)
 	}
 	shared := map[string]bool{}
 	for _, composite := range compositeRequests {
@@ -299,8 +299,8 @@ func covered(t *testing.T) map[string]bool {
 			t.Errorf("there is no command %s", use)
 		}
 	}
-	for _, op := range operations() {
-		exists(op.use)
+	for use, op := range everyOperation() {
+		exists(use)
 		have[op.method+" "+holes.ReplaceAllString(op.path, "{}")] = true
 	}
 	for _, composite := range compositeRequests {
@@ -338,7 +338,7 @@ func TestEveryRouteHasACommand(t *testing.T) {
 	have := covered(t)
 	for route := range routes {
 		if !have[route] {
-			t.Errorf("no command makes %s: add it to operations()", route)
+			t.Errorf("no command makes %s: add it to groups()", route)
 		}
 	}
 	for request := range have {
@@ -373,7 +373,7 @@ func TestEveryConsoleCallHasACommand(t *testing.T) {
 			}
 			count++
 			if !have[call] {
-				t.Errorf("%s: no command makes %s: add it to operations()", file, call)
+				t.Errorf("%s: no command makes %s: add it to groups()", file, call)
 			}
 		}
 		for _, body := range patchBodies(string(source)) {
@@ -384,7 +384,7 @@ func TestEveryConsoleCallHasACommand(t *testing.T) {
 				}
 			}
 			if known == "" {
-				t.Errorf("%s: no command is known to patch %s: add it to operations() and consolePatches", file, body)
+				t.Errorf("%s: no command is known to patch %s: add it to groups() and consolePatches", file, body)
 			}
 			patched[known] = true
 		}

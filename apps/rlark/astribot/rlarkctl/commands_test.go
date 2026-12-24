@@ -2,10 +2,10 @@ package rlarkctl
 
 import (
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -443,6 +443,19 @@ func TestWhatIsAskedAboutIsTheCommand(t *testing.T) {
 	}
 }
 
+// everyOperation is each operation by its command, "<group> <verb>".
+func everyOperation() iter.Seq2[string, operation] {
+	return func(yield func(string, operation) bool) {
+		for _, group := range groups() {
+			for _, op := range group.operations {
+				if !yield(group.name+" "+op.verb, op) {
+					return
+				}
+			}
+		}
+	}
+}
+
 // unasked are the operations that act without asking, all of them.
 var unasked = []string{
 	"job start", "workflow start", "robot claim", "provision create-by-code",
@@ -451,39 +464,33 @@ var unasked = []string{
 }
 
 // commandLine is an operation's command with everything it requires.
-func commandLine(op operation, file string) []string {
-	var args []string
-	for _, word := range strings.Fields(op.use) {
-		if !strings.HasPrefix(word, "[") {
-			args = append(args, strings.Trim(word, "<>."))
-		}
-	}
-	if op.fill != nil {
+func commandLine(use string, op operation, file string) []string {
+	args := append(strings.Fields(use), op.arguments.names...)
+	if op.body.filling != nil {
 		args = append(args, "k=1")
-		if strings.HasPrefix(op.use, "node taint") {
+		if use == "node taint" {
 			args[len(args)-1] = "k=1:NoSchedule"
 		}
 	}
-	for _, p := range append(parameters(op.query), parameters(op.fields)...) {
+	for _, p := range slices.Concat(op.query, op.body.fields) {
 		if p.required {
 			value := "x"
-			if p.kind == "bool" {
+			if p.kind == boolField {
 				value = "true"
 			}
 			args = append(args, "--"+p.flag(), value)
 		}
 	}
-	for _, p := range parameters(strings.ReplaceAll(op.secrets, "?", "")) {
-		p.fromFile = true
-		args = append(args, "--"+p.flag(), file)
+	for _, p := range op.body.secrets {
+		args = append(args, "--"+p.fileFlag(), file)
 	}
-	if op.takesBody {
+	if op.body.whole {
 		args = append(args, "-d", `{"k":1}`)
 	}
-	if op.allOf != "" {
+	if op.body.everyCluster != "" {
 		args = append(args, "--all")
 	}
-	if op.sealed {
+	if op.answer.kind == sealedAnswer {
 		args = append(args, "--out", file+".out")
 	}
 	return args
@@ -495,8 +502,7 @@ func TestEveryOperationThatIsNotAGetAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var exempt []string
-	for _, op := range operations() {
-		use := strings.Join(strings.Fields(op.use)[:2], " ")
+	for use, op := range everyOperation() {
 		if op.unasked != "" {
 			exempt = append(exempt, use)
 		}
@@ -504,7 +510,7 @@ func TestEveryOperationThatIsNotAGetAsks(t *testing.T) {
 			continue
 		}
 		f := console(t, map[string]any{"GET /api/v1/clusters": oneCluster})
-		args := commandLine(op, file)
+		args := commandLine(use, op, file)
 		asked := question(t, args...)
 		if !strings.Contains(asked, op.short) || !strings.Contains(asked, use) || strings.Contains(asked, "hush") {
 			t.Error(args, asked)
@@ -760,9 +766,11 @@ func TestPagesByCursorAndMaxKeys(t *testing.T) {
 			return
 		}
 		_, _ = io.WriteString(w, `{"items":[{"id":"p3"}],"nextCursor":null,"total":3}`)
-	}, "GET /api/v1/storage/storageclass/s/list": `{"objects":[{"key":"a"}],"is_truncated":true,"next_marker":"a"}`})
+	}, "GET /api/v1/storage/storageclass/s/list": `{"objects":[{"key":"a"}],"is_truncated":true,"next_marker":"a"}`,
+		"GET /api/v1/network/paths/p1/samples": `{"pathId":"p1","points":[{"windowStart":"t1","windowEnd":"t2","business":null,"probe":{"rttMs":3}}]}`})
 	for _, asked := range []struct{ command, rows string }{
 		{"network paths", "ID p1 p2 p3"}, {"network paths --cursor c", "ID p3"}, {"storage ls s --max-keys 1", "KEY SIZE MODIFIED a - -"},
+		{"network path-samples p1", `START END BUSINESS PROBE t1 t2 - {"rttMs":3}`},
 	} {
 		out, err := run(strings.Fields(asked.command)...)
 		if err != nil {
@@ -770,14 +778,27 @@ func TestPagesByCursorAndMaxKeys(t *testing.T) {
 		}
 		want(t, strings.Join(strings.Fields(out), " "), asked.rows)
 	}
-	want(t, len(f.asked), 4)
+	want(t, len(f.asked), 5)
+}
+
+// A hole of a path or an argument of a body that the command line does not name would only show when the command runs.
+func TestEveryOperationNamesItsArguments(t *testing.T) {
+	for use, op := range everyOperation() {
+		if address := op.address(op.arguments.names); strings.ContainsAny(address, "{}") {
+			t.Error(use, address)
+		}
+		if op.body.own != nil {
+			op.body.own(op.arguments.names)
+		}
+	}
 }
 
 // The Gateway refuses selectors of the Nodes it puts together from all clusters.
 func TestNodeListsHaveNoSelectorFlags(t *testing.T) {
-	for _, op := range operations() {
-		if op.path == nodes && op.method == "GET" && strings.Contains(op.query, "Selector") {
-			t.Error(op.use, op.query)
+	for use, op := range everyOperation() {
+		selects := func(p parameter) bool { return strings.Contains(p.path, "Selector") }
+		if op.path == nodes && op.method == "GET" && slices.ContainsFunc(op.query, selects) {
+			t.Error(use, op.query)
 		}
 	}
 }
@@ -901,7 +922,7 @@ func TestJobLogsFollowPrintsEachLineOnce(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
 	cmd.SetContext(t.Context())
-	printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(&out)}
+	printer := newLogPrinter(cmd, false)
 	for i, lines := range []int{2, 3, 3} {
 		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
 			t.Fatal(err)
@@ -921,13 +942,55 @@ func TestJobLogsFollowPrintsNothingFromBeforeItsStart(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetOut(io.Discard)
 	cmd.SetContext(t.Context())
-	printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(io.Discard)}
+	printer := newLogPrinter(cmd, false)
 	for from, next := range map[string]string{"2026-12-01T00:00:10Z": "2026-12-01T00:00:10Z", "2026-11-30T00:00:00Z": "2026-11-30T23:59:50Z"} {
 		parameters := url.Values{"from": {from}}
 		if err := printer.read(c, jobPath("j")+"/logs", parameters); err != nil {
 			t.Fatal(err)
 		}
 		want(t, parameters.Get("from"), next)
+	}
+}
+
+// A Pod's own log is read whole each time: its last 1000 lines, which may all be one line, or why it cannot be read.
+func TestJobLogsFollowPrintsAPodsOwnLinesOnce(t *testing.T) {
+	waiting := strings.Repeat("waiting for data\n", 400)
+	pod := func(log string) string {
+		data, _ := json.Marshal(map[string]any{"pods": []any{map[string]string{"podName": "w", "logs": log}}})
+		return string(data)
+	}
+	refused := "error fetching logs: call server proxy: EOF"
+	steps := []struct{ log, printed string }{
+		{"begin\n" + waiting, "begin\n" + waiting},
+		{"begin\n" + waiting, ""},
+		{"begin\n" + waiting + "waiting for data\n", "waiting for data\n"},
+		{refused, refused + "\n"},
+		{refused, ""},
+		{waiting + "waiting for data\nready\n", "ready\n"},
+		{"ready\ndone\n", "done\n"},
+	}
+	var answers []string
+	for _, step := range steps {
+		answers = append(answers, pod(step.log))
+	}
+	console(t, map[string]any{"GET " + crds + "jobs/j/logs": in(answers...)})
+	c, err := (&target{}).client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	cmd.SetContext(t.Context())
+	printer := newLogPrinter(cmd, false)
+	for i, step := range steps {
+		out.Reset()
+		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.ReplaceAll(out.String(), "[w] ", ""); got != step.printed {
+			t.Fatalf("read %d printed %d bytes, not %d:\n%.200s", i, len(got), len(step.printed), got)
+		}
 	}
 }
 
@@ -1169,9 +1232,9 @@ const (
 // nodesOf answers as the Gateway: a namespace asked for is the list's.
 func nodesOf(w http.ResponseWriter, r *http.Request) {
 	answer := decode([]byte(twoNodes))
-	rows, _ := items(answer)
+	rows := items(answer)
 	if namespace := r.URL.Query().Get("namespace"); namespace != "" {
-		rows, _ = selected(rows, []string{"metadata.namespace=" + namespace})
+		rows = selected(rows, []selector{{"metadata.namespace", "=", namespace}})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"items": rows})
 }
@@ -1263,6 +1326,18 @@ func TestReadModifyWrites(t *testing.T) {
 		`DELETE /api/v1/ssh-user-keys/1?user=alex`,
 		`PUT /api/iam/users/u1 {"disabled":true,"displayName":"Bo","role":"viewer"}`,
 	}, "\n"))
+}
+
+func TestRelayingIsAPublicHubs(t *testing.T) {
+	f := console(t, map[string]any{
+		"GET /api/v1/station/site-network/spec": `{"nodes":[{"clusterID":"a","nodeName":"n","endpoints":[{"scope":"Site"}]},{"clusterID":"a","nodeName":"twice"},{"clusterID":"a","nodeName":"twice"}]}`,
+	})
+	for node, refusal := range map[string]string{"n": "no public endpoint", "twice": "declares 2 nodes", "absent": "declares 0 nodes"} {
+		if _, err := run("network", "relay", "a", node, "on", "-y"); err == nil || !strings.Contains(err.Error(), refusal) {
+			t.Fatal(node, err)
+		}
+	}
+	want(t, f.sent(), []string{})
 }
 
 func TestStorageFiles(t *testing.T) {
@@ -1471,5 +1546,24 @@ func TestAnInterruptedKubectlLeavesNoToken(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(temporary); len(left) != 0 {
 		t.Fatal(left)
+	}
+}
+
+// A mistake in a command's line shows its usage; a failure of its work does not, which would hide it.
+func TestCommandsShowTheirUsageForTheirFlagsOnly(t *testing.T) {
+	for _, test := range []struct {
+		args  []string
+		shows bool
+	}{
+		{[]string{"release", "state"}, true},
+		{[]string{"release", "state", "-e", filepath.Join(t.TempDir(), "absent.yaml")}, false},
+		{[]string{"job", "get"}, true},
+		{[]string{"job", "get", "j", "--url", "nowhere"}, false},
+	} {
+		out, err := run(test.args...)
+		if err == nil {
+			t.Fatal(test.args)
+		}
+		want(t, strings.Contains(out, "Usage:"), test.shows)
 	}
 }
