@@ -1328,6 +1328,18 @@ func TestReadModifyWrites(t *testing.T) {
 	}, "\n"))
 }
 
+func TestRelayingIsAPublicHubs(t *testing.T) {
+	f := console(t, map[string]any{
+		"GET /api/v1/station/site-network/spec": `{"nodes":[{"clusterID":"a","nodeName":"n","endpoints":[{"scope":"Site"}]},{"clusterID":"a","nodeName":"twice"},{"clusterID":"a","nodeName":"twice"}]}`,
+	})
+	for node, refusal := range map[string]string{"n": "no public endpoint", "twice": "declares 2 nodes", "absent": "declares 0 nodes"} {
+		if _, err := run("network", "relay", "a", node, "on", "-y"); err == nil || !strings.Contains(err.Error(), refusal) {
+			t.Fatal(node, err)
+		}
+	}
+	want(t, f.sent(), []string{})
+}
+
 func TestStorageFiles(t *testing.T) {
 	signed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 
-	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -32,37 +31,33 @@ func (o *options) setRelay(cmd *cobra.Command, c *client, cluster, node, state s
 		return err
 	}
 	declared := rowsAt("nodes")(spec)
-	at, err := publicHub(declared, cluster, node)
+	hub, err := publicHub(declared, cluster, node)
 	if err != nil {
 		return err
 	}
 	if err := o.confirm(cmd, "Turn the relaying of "+node+" of "+cluster+" "+state+": links through it change."); err != nil {
 		return err
 	}
-	declared[at].(object)["relay"] = state == "on"
+	hub["relay"] = state == "on"
 	body := object{"resourceVersion": lookup(spec, "resourceVersion"), "nodes": declared}
 	_, err = c.call(cmd.Context(), http.MethodPut, siteNetwork+"/spec", body)
 	return err
 }
 
-// publicHub is the index of the declared node of that name, which has to have a public endpoint.
-func publicHub(declared []any, cluster, name string) (int, error) {
-	nodes, err := typed[[]station.SiteNetworkNode](declared)
-	if err != nil {
-		return 0, err
-	}
-	var found []int
-	for i, node := range nodes {
-		if node.ClusterID == cluster && node.NodeName == name {
-			found = append(found, i)
+// publicHub is the declared node of that name, which has to have a public endpoint.
+func publicHub(declared []any, cluster, name string) (object, error) {
+	var found []object
+	for _, row := range declared {
+		if text(row, "clusterID") == cluster && text(row, "nodeName") == name {
+			found = append(found, row.(object))
 		}
 	}
 	if len(found) != 1 {
-		return 0, fmt.Errorf("the site network declares %d nodes %s of %s", len(found), name, cluster)
+		return nil, fmt.Errorf("the site network declares %d nodes %s of %s", len(found), name, cluster)
 	}
-	isPublic := func(endpoint station.SiteNetworkEndpoint) bool { return endpoint.Scope == "Public" }
-	if !slices.ContainsFunc(nodes[found[0]].Endpoints, isPublic) {
-		return 0, errors.New("that node has no public endpoint")
+	isPublic := func(endpoint any) bool { return text(endpoint, "scope") == "Public" }
+	if !slices.ContainsFunc(rowsAt("endpoints")(found[0]), isPublic) {
+		return nil, errors.New("that node has no public endpoint")
 	}
 	return found[0], nil
 }
