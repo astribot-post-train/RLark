@@ -378,7 +378,8 @@ volumes_kept() {
     case $image in /var/lib/rlark/volumes/*.img) echo "$(basename "$image" .img)=$(stat -c %s "$image"):$path" ;; esac
   done | paste -s -d , -
 }
-volume_bytes() { numfmt --from=iec "$(echo "${1#*=}" | cut -d: -f1)"; }
+volume_size() { echo "${1#*=}" | cut -d: -f1; }
+volume_bytes() { numfmt --from=iec "$(volume_size "$1")"; }
 volume_image() { echo "/var/lib/rlark/volumes/${1%%=*}.img"; }
 volume_path() { echo "${1#*:}"; }
 volume_unit() { systemd-escape --path --suffix=mount "$(volume_path "$1")"; }
@@ -387,7 +388,7 @@ volume_make() {
   image=$(volume_image "$1")
   if [ -e "$image" ]; then
     [ "$(stat -c %s "$image")" = "$(volume_bytes "$1")" ] ||
-      fail "the volume ${1%%=*} is $(stat -c %s "$image" | numfmt --to=iec) on this machine, not the declared $(echo "${1#*=}" | cut -d: -f1): a volume is not resized"
+      fail "the volume ${1%%=*} is $(stat -c %s "$image" | numfmt --to=iec) on this machine, not the declared $(volume_size "$1"): a volume is not resized"
     return 0
   fi
   install -d /var/lib/rlark/volumes
@@ -397,7 +398,7 @@ volume_make() {
   # by e2fsck when it needs one.
   debugfs -w -R 'rmdir lost+found' "$image.new" >/dev/null 2>&1
   mv "$image.new" "$image"
-  stamp "volume ${1%%=*}: $(echo "${1#*=}" | cut -d: -f1) in $image"
+  stamp "volume ${1%%=*}: $(volume_size "$1") in $image"
 }
 # volume_mount VOLUME: mounted at its path, now and on every boot (disk has
 # refused a path that holds data of its own; volumes.sh moves such data in).
