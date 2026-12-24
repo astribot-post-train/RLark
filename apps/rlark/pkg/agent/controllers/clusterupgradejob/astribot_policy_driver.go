@@ -47,22 +47,28 @@ func (d *policyDriver) PrepareConfig(ctx context.Context, child *rlarkv1alpha1.C
 	want.Immutable = ptr.To(true)
 	want.Data = map[string]string{key: config}
 
-	err := d.client.Create(ctx, want)
-	if err == nil {
-		return want.Name, nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return "", fmt.Errorf("create upgrade configmap: %w", err)
-	}
 	var existing corev1.ConfigMap
-	if err := d.client.Get(ctx, client.ObjectKeyFromObject(want), &existing); err != nil {
-		return "", err
+	created, err := d.createOrRead(ctx, "configmap", want, &existing)
+	if err != nil || created {
+		return want.Name, err
 	}
 	sameAttempt := existing.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID)
 	if !sameAttempt || existing.Data[key] != config || !ptr.Deref(existing.Immutable, false) {
 		return "", fmt.Errorf("existing upgrade configuration does not belong to this immutable attempt")
 	}
 	return want.Name, nil
+}
+
+// createOrRead creates object, or reads the one that has its name already into existing.
+func (d *policyDriver) createOrRead(ctx context.Context, what string, object, existing client.Object) (created bool, err error) {
+	err = d.client.Create(ctx, object)
+	if apierrors.IsAlreadyExists(err) {
+		return false, d.client.Get(ctx, client.ObjectKeyFromObject(object), existing)
+	}
+	if err != nil {
+		return false, fmt.Errorf("create upgrade %s: %w", what, err)
+	}
+	return true, nil
 }
 
 func (d *policyDriver) CleanupConfig(ctx context.Context, _ *rlarkv1alpha1.ClusterUpgradeJob) error {
@@ -83,16 +89,10 @@ func (d *policyDriver) policyJob(child *rlarkv1alpha1.ClusterUpgradeJob, rollbac
 
 // startJob accepts a Job that exists already only when an earlier pass of this attempt made it.
 func (d *policyDriver) startJob(ctx context.Context, job *batchv1.Job) (string, error) {
-	err := d.client.Create(ctx, job)
-	if err == nil {
-		return job.Name, nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return "", fmt.Errorf("create upgrade job: %w", err)
-	}
 	var existing batchv1.Job
-	if err := d.client.Get(ctx, client.ObjectKeyFromObject(job), &existing); err != nil {
-		return "", err
+	created, err := d.createOrRead(ctx, "job", job, &existing)
+	if err != nil || created {
+		return job.Name, err
 	}
 	if !d.owns(&existing) {
 		return "", fmt.Errorf("existing upgrade job does not belong to this attempt")

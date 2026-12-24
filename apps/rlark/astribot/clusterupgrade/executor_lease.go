@@ -136,12 +136,10 @@ func formerPodStopped(ctx context.Context, member kubernetes.Interface, jobNames
 	if err != nil {
 		return false, err
 	}
-	if string(pod.UID) != podUID {
-		return true, nil
-	}
+	replaced := string(pod.UID) != podUID
 	owner := controllingJob(pod, jobNames...)
 	finished := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
-	return finished && owner != nil && string(owner.UID) == jobUID, nil
+	return replaced || (finished && owner != nil && string(owner.UID) == jobUID), nil
 }
 
 // FormerJobExited reports that the Job which ran child's former executor is
