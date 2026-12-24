@@ -17,6 +17,11 @@ import (
 
 const owner = "rlark-station-gateway/v1"
 
+// owned is whether the interface is the WireGuard device this program made and marked.
+func owned(link netlink.Link) bool {
+	return link.Type() == "wireguard" && link.Attrs().Alias == owner
+}
+
 // deviceConfig returns only what differs from the kernel device. An unchanged
 // peer is not sent at all, so adding or removing one node never touches the
 // sessions of the others; a peer without a configured endpoint keeps the one
@@ -113,7 +118,7 @@ func ownInterface(d *desired) (netlink.Link, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	if link.Type() != "wireguard" || link.Attrs().Alias != owner {
+	if !owned(link) {
 		return nil, fmt.Errorf("interface %s is not owned by station gateway", d.Interface)
 	}
 	// Never add a new address alongside an existing one: address migration
@@ -181,7 +186,7 @@ func apply(d *desired, key wgtypes.Key, dialling *redial) error {
 	if err != nil {
 		return err
 	}
-	if err = applyUplink(d.UplinkRoutes); err != nil {
+	if err = applyUplink(d.uplinks); err != nil {
 		return err
 	}
 	// The routes are read before the device is touched.

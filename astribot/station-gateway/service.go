@@ -131,7 +131,7 @@ func (t *tunnel) pass() {
 // followDocument keeps what the document states beside the tunnel. The tunnel
 // does not depend on it: what fails is said, and tried again with the next pass.
 func (t *tunnel) followDocument(d *desired) {
-	if err := applyForwards(d.Forwards, d.Interface); err != nil {
+	if err := applyForwards(d.forwards, d.Interface); err != nil {
 		log.Printf("forward to the site's networks: %v", err)
 	}
 	if t.files.hosts != "" {

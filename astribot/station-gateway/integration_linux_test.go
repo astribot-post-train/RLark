@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -66,19 +65,19 @@ func TestKernelReconciliation(t *testing.T) {
 	if err = netlink.LinkSetUp(uplink); err != nil {
 		t.Fatal(err)
 	}
-	d.UplinkRoutes = []tunneldoc.UplinkRoute{{Destination: "198.51.100.1/32", Gateway: "192.0.2.1"}}
+	_, uplinkDst, _ := net.ParseCIDR("198.51.100.1/32")
+	d.uplinks = []uplinkRoute{{dst: uplinkDst, gateway: net.ParseIP("192.0.2.1")}}
 	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("add uplink: %v", err)
 	}
 	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("reconcile uplink: %v", err)
 	}
-	d.UplinkRoutes[0].Gateway = "203.0.113.1"
+	d.uplinks[0].gateway = net.ParseIP("203.0.113.1")
 	if err = apply(d, key, &redial{}); err == nil {
 		t.Fatal("accepted a gateway in no network of the node")
 	}
-	d.UplinkRoutes[0].Gateway = "192.0.2.1"
-	_, uplinkDst, _ := net.ParseCIDR("198.51.100.1/32")
+	d.uplinks[0].gateway = net.ParseIP("192.0.2.1")
 	conflict := netlink.Route{LinkIndex: uplink.Attrs().Index, Dst: uplinkDst, Gw: net.ParseIP("192.0.2.1"), Src: net.ParseIP("192.0.2.10"), Protocol: 99, Priority: routePriority, Table: 254}
 	if err = netlink.RouteReplace(&conflict); err != nil {
 		t.Fatal(err)
@@ -86,7 +85,7 @@ func TestKernelReconciliation(t *testing.T) {
 	if err = apply(d, key, &redial{}); err == nil {
 		t.Fatal("accepted foreign uplink route")
 	}
-	d.UplinkRoutes = nil
+	d.uplinks = nil
 	link, err := netlink.LinkByName("wg-st-test")
 	if err != nil {
 		t.Fatal(err)
@@ -350,7 +349,7 @@ func TestKernelUplinkFollowsTheDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The site's declaration: the gateway alone.
-	if err := applyUplink([]tunneldoc.UplinkRoute{{Destination: hub.String(), Gateway: "192.168.0.11"}}); err != nil {
+	if err := applyUplink([]uplinkRoute{{dst: hub, gateway: net.ParseIP("192.168.0.11")}}); err != nil {
 		t.Fatal(err)
 	}
 	found := routes(hub)
@@ -369,7 +368,7 @@ func TestKernelUplinkFollowsTheDocument(t *testing.T) {
 	if left := routes(other); len(left) != 0 {
 		t.Fatalf("a route the document dropped stayed: %+v", left)
 	}
-	if err := applyUplink([]tunneldoc.UplinkRoute{{Destination: hub.String(), Gateway: "192.168.1.1"}}); err == nil {
+	if err := applyUplink([]uplinkRoute{{dst: hub, gateway: net.ParseIP("192.168.1.1")}}); err == nil {
 		t.Fatal("accepted a gateway in no network of the node")
 	}
 }

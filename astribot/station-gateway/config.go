@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -20,7 +19,7 @@ import (
 
 // config is the document as a machine may hold it. parse refuses unknown
 // fields: the ownership fields, which station-controller does not write, are
-// those of documents laid down by hand.
+// those of documents laid down by hand. Nothing reads a node UID.
 type config struct {
 	tunneldoc.NodeConfig
 	Peers     []peer `json:"peers"` // in place of NodeConfig's
@@ -36,6 +35,9 @@ type desired struct {
 	address *netlink.Addr
 	peers   []wgtypes.PeerConfig
 	routes  []*net.IPNet
+	// uplinks and forwards are the document's, in the types they are applied in.
+	uplinks  []uplinkRoute
+	forwards []forward
 }
 
 // dialled are the peers this node dials: those the document gives an endpoint.
@@ -85,6 +87,12 @@ func parse(data []byte) (*desired, error) {
 		}
 		d.routes = append(d.routes, n)
 	}
+	if d.uplinks, err = parseUplinks(c.UplinkRoutes); err != nil {
+		return nil, err
+	}
+	if d.forwards, err = parseForwards(c.Forwards); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -101,18 +109,10 @@ func (c *config) validate() error {
 	if c.Discovery != nil && c.Discovery.RelayToken != "" && !tunneldoc.ValidRelayToken(c.Discovery.RelayToken) {
 		return errors.New("invalid discovery relay token")
 	}
-	if strings.ContainsAny(c.NodeUID+c.PublicKey, " \t\r\n\x00") || len(c.NodeUID) > 128 {
-		return errors.New("invalid node ownership metadata")
-	}
 	if c.PublicKey != "" {
-		if _, err := wgtypes.ParseKey(c.PublicKey); err != nil {
+		// Base64 decoding passes over line ends, which apply's comparison does not.
+		if _, err := wgtypes.ParseKey(c.PublicKey); err != nil || strings.ContainsAny(c.PublicKey, "\r\n") {
 			return errors.New("invalid interface public key")
-		}
-	}
-	for _, route := range c.UplinkRoutes {
-		ip, dst, e := net.ParseCIDR(route.Destination)
-		if e != nil || ip.To4() == nil || dst.String() != ip.String()+"/32" || net.ParseIP(route.Gateway).To4() == nil {
-			return errors.New("uplink route requires an IPv4 /32 destination and gateway")
 		}
 	}
 	for _, name := range c.Names {
@@ -125,17 +125,6 @@ func (c *config) validate() error {
 			return errors.New("a name server is an address")
 		}
 	}
-	for _, f := range c.Forwards {
-		destination, err := netip.ParsePrefix(f.Destination)
-		if err != nil || !destination.Addr().Is4() || destination.Bits() == 0 || len(f.Sources) == 0 {
-			return errors.New("a forward requires a non-default IPv4 destination prefix and sources")
-		}
-		for _, source := range f.Sources {
-			if address, err := netip.ParseAddr(source); err != nil || !address.Is4() {
-				return errors.New("a forward's sources are IPv4 addresses")
-			}
-		}
-	}
 	return nil
 }
 
@@ -146,9 +135,6 @@ func peerConfigs(peers []peer) ([]wgtypes.PeerConfig, error) {
 	seen := map[string]bool{}
 	prefixes := map[string]bool{}
 	for _, p := range peers {
-		if strings.ContainsAny(p.NodeUID, " \t\r\n\x00") || len(p.NodeUID) > 128 {
-			return nil, errors.New("invalid peer node UID")
-		}
 		key, e := wgtypes.ParseKey(p.PublicKey)
 		if e != nil {
 			return nil, fmt.Errorf("peer public key: %w", e)

@@ -37,7 +37,7 @@ func checkReady(data []byte, path string, now time.Time) error {
 		return fmt.Errorf("decode readiness: %w", err)
 	}
 	age := now.Sub(r.CheckedAt)
-	if r.CheckedAt.IsZero() || age < 0 || age > readinessTTL {
+	if age < 0 || age > readinessTTL {
 		return errors.New("reconciliation is stale")
 	}
 	if r.ConfigHash != sha256.Sum256(data) {

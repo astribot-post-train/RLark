@@ -132,11 +132,7 @@ func (h *healer) askRestart(now time.Time) {
 // wholeUplink names the uplink the hub has a route through when that has an
 // IPv4 address, "" otherwise.
 func wholeUplink(hub net.IP) string {
-	routes, err := netlink.RouteGet(hub)
-	if err != nil || len(routes) == 0 {
-		return ""
-	}
-	uplink, err := netlink.LinkByIndex(routes[0].LinkIndex)
+	_, uplink, err := wayTo(hub)
 	if err != nil {
 		return ""
 	}
@@ -218,7 +214,7 @@ func (h *healer) deviceAgain(name string) string {
 		return "no device to make anew"
 	case err != nil:
 		return err.Error()
-	case l.Type() != "wireguard" || l.Attrs().Alias != owner:
+	case !owned(l):
 		return fmt.Sprintf("%s is not this program's", name)
 	}
 	if err := netlink.LinkDel(l); err != nil {

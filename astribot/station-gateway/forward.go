@@ -3,13 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"os/exec"
 	"slices"
 	"strings"
-
-	"github.com/vishvananda/netlink"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
@@ -26,6 +23,32 @@ const (
 // removes them; once every site has had such a gateway this goes.
 const retiredForwarder = "--comment rlark-station-forwarder-v1"
 
+// forward is a network beyond this node it carries the traffic of sources to.
+type forward struct {
+	destination netip.Prefix
+	sources     []netip.Addr
+}
+
+func parseForwards(declared []tunneldoc.Forward) ([]forward, error) {
+	var forwards []forward
+	for _, d := range declared {
+		destination, err := netip.ParsePrefix(d.Destination)
+		if err != nil || !destination.Addr().Is4() || destination.Bits() == 0 || len(d.Sources) == 0 {
+			return nil, errors.New("a forward requires a non-default IPv4 destination prefix and sources")
+		}
+		f := forward{destination: destination}
+		for _, text := range d.Sources {
+			source, err := netip.ParseAddr(text)
+			if err != nil || !source.Is4() {
+				return nil, errors.New("a forward's sources are IPv4 addresses")
+			}
+			f.sources = append(f.sources, source)
+		}
+		forwards = append(forwards, f)
+	}
+	return forwards, nil
+}
+
 // egress is where the node sends what it forwards to destination: the
 // interface and source address of its own route there.
 type egress struct {
@@ -33,39 +56,32 @@ type egress struct {
 	source netip.Addr
 }
 
-// egressOf asks the kernel for the node's route to destination. A route back
-// into the tunnel, or one with no source address, is no way on.
+// egressOf is the node's route to destination. A route back into the tunnel,
+// or one with no source address, is no way on.
 func egressOf(destination netip.Prefix, tunnel string) (egress, error) {
-	routes, err := netlink.RouteGet(net.IP(destination.Addr().AsSlice()))
-	if err != nil || len(routes) == 0 {
-		return egress{}, fmt.Errorf("no route to forwarded network %s: %v", destination, err)
-	}
-	link, err := netlink.LinkByIndex(routes[0].LinkIndex)
+	route, link, err := wayTo(destination.Addr().AsSlice())
 	if err != nil {
-		return egress{}, fmt.Errorf("interface of the route to %s: %w", destination, err)
+		return egress{}, fmt.Errorf("forwarded network %s: %w", destination, err)
 	}
-	source, ok := netip.AddrFromSlice(routes[0].Src.To4())
+	source, ok := netip.AddrFromSlice(route.Src.To4())
 	if link.Attrs().Name == tunnel || !ok {
 		return egress{}, fmt.Errorf("forwarded network %s is routed through %s from %v, not through a network of this node",
-			destination, link.Attrs().Name, routes[0].Src)
+			destination, link.Attrs().Name, route.Src)
 	}
 	return egress{link: link.Attrs().Name, source: source}, nil
 }
 
-// forwardRules are the two chains as `iptables -S` lists them.
-func forwardRules(forwards []tunneldoc.Forward, ways []egress, tunnel string) (filter, nat []string) {
-	for i, f := range forwards {
-		way := ways[i]
-		destination := netip.MustParsePrefix(f.Destination).Masked().String()
-		for _, source := range f.Sources {
-			filter = append(filter, fmt.Sprintf("-A %s -s %s/32 -d %s -i %s -o %s -j ACCEPT",
-				forwardChain, source, destination, tunnel, way.link))
-			nat = append(nat, fmt.Sprintf("-A %s -s %s/32 -d %s -o %s -j SNAT --to-source %s",
-				snatChain, source, destination, way.link, way.source))
-		}
-		filter = append(filter, fmt.Sprintf("-A %s -s %s -i %s -o %s -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
-			forwardChain, destination, way.link, tunnel))
+// rules are the forward's in the two chains, as `iptables -S` lists them.
+func (f forward) rules(way egress, tunnel string) (filter, nat []string) {
+	destination := f.destination.Masked()
+	for _, source := range f.sources {
+		filter = append(filter, fmt.Sprintf("-A %s -s %s/32 -d %s -i %s -o %s -j ACCEPT",
+			forwardChain, source, destination, tunnel, way.link))
+		nat = append(nat, fmt.Sprintf("-A %s -s %s/32 -d %s -o %s -j SNAT --to-source %s",
+			snatChain, source, destination, way.link, way.source))
 	}
+	filter = append(filter, fmt.Sprintf("-A %s -s %s -i %s -o %s -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+		forwardChain, destination, way.link, tunnel))
 	return filter, nat
 }
 
@@ -143,15 +159,16 @@ func runIptables(program, stdin string, args ...string) (string, error) {
 // applyForwards keeps the node's two chains what forwards states: rules for
 // these sources only, the packets leaving from the node's address on the way
 // to each network. A node that forwards nothing has neither chain.
-func applyForwards(forwards []tunneldoc.Forward, tunnel string) error {
-	ways := make([]egress, len(forwards))
-	for i, f := range forwards {
-		var err error
-		if ways[i], err = egressOf(netip.MustParsePrefix(f.Destination), tunnel); err != nil {
+func applyForwards(forwards []forward, tunnel string) error {
+	var filter, nat []string
+	for _, f := range forwards {
+		way, err := egressOf(f.destination, tunnel)
+		if err != nil {
 			return err
 		}
+		accept, translate := f.rules(way, tunnel)
+		filter, nat = append(filter, accept...), append(nat, translate...)
 	}
-	filter, nat := forwardRules(forwards, ways, tunnel)
 	var errs []error
 	for _, t := range []struct {
 		table, hook, chain string
