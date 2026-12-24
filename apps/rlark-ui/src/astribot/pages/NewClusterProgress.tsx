@@ -5,7 +5,7 @@ import { clusterProvisionsApi, selfHealApi } from "../api";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
 import { bilingual } from "../i18n";
-import { provisionView, type ClusterProvision } from "../lib/clusterProvision";
+import { provisionView, type ClusterProvision, type StageView } from "../lib/clusterProvision";
 import { provisionProgress } from "../lib/newClusterForm";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { IssuedJoinCode, JoinCodeTTL } from "./JoinMethodShared";
@@ -60,32 +60,36 @@ function StageProgress({
   );
 }
 
+// The join code last given out, and how long the next one is valid.
+type JoinCodeState = {
+  ttl: number;
+  setTTL: (ttl: number) => void;
+  issued?: IssuedNodeAdmission;
+  setIssued: (issued: IssuedNodeAdmission) => void;
+};
+
 function JoinCodeForm({
   name,
-  ttl,
+  code: { ttl, setTTL, setIssued },
   busy,
   zh,
   run,
-  onTTLChange,
-  onIssued,
 }: {
   name: string;
-  ttl: number;
+  code: JoinCodeState;
   busy: boolean;
   zh: boolean;
   run: Run;
-  onTTLChange: (ttl: number) => void;
-  onIssued: (admission: IssuedNodeAdmission) => void;
 }) {
   const t = bilingual(zh);
   return (
     <div className="cert-form">
-      <JoinCodeTTL seconds={ttl} zh={zh} onChange={onTTLChange} />
+      <JoinCodeTTL seconds={ttl} zh={zh} onChange={setTTL} />
       <button
         type="button"
         className="primary-button"
         disabled={busy}
-        onClick={() => void run(async () => onIssued(await clusterProvisionsApi.code(name, ttl)))}
+        onClick={() => void run(async () => setIssued(await clusterProvisionsApi.code(name, ttl)))}
       >
         {t("生成入网码（之前的作废）", "Give out a code (an earlier one stops working)")}
       </button>
@@ -113,37 +117,49 @@ function clearTexts(succeeded: boolean, zh: boolean) {
   };
 }
 
+function FailedStage({
+  stages,
+  stoppedAt,
+  message,
+  zh,
+}: {
+  stages: StageView[];
+  stoppedAt?: string;
+  message: string;
+  zh: boolean;
+}) {
+  const label = stages.find((stage) => stage.name === stoppedAt)?.label ?? stoppedAt ?? "—";
+  return (
+    <p className="new-cluster-failure">
+      {bilingual(zh)("失败阶段：", "Failed stage: ")}
+      {label}
+      {message && ` · ${message}`}
+    </p>
+  );
+}
+
 function ProgressCard({
   current,
   lang,
-  codeTTL,
-  issued,
+  code,
   busy,
   run,
-  onCodeTTLChange,
-  onIssued,
   onCleared,
   onRefresh,
 }: {
   current: ClusterProvision;
   lang: Lang;
-  codeTTL: number;
-  issued?: IssuedNodeAdmission;
+  code: JoinCodeState;
   busy: boolean;
   run: Run;
-  onCodeTTLChange: (ttl: number) => void;
-  onIssued: (admission: IssuedNodeAdmission) => void;
   onCleared: (steps: string[]) => void;
   onRefresh: () => Promise<unknown>;
 }) {
   const zh = lang === "zh";
   const t = bilingual(zh);
-  const name = current.metadata!.name!;
+  const { name } = current.metadata;
   const view = provisionView(current, lang);
   const progress = provisionProgress(current);
-  const stoppedAt = current.status?.stage;
-  const failedStageLabel =
-    view.stages.find((stage) => stage.name === stoppedAt)?.label ?? stoppedAt ?? "—";
 
   return (
     <section
@@ -158,26 +174,17 @@ function ProgressCard({
         <ProvisionPhase phase={view.phase} zh={zh} />
       </div>
       <StageProgress progress={progress} zh={zh} />
-      {view.givesCode && (
-        <JoinCodeForm
-          name={name}
-          ttl={codeTTL}
-          busy={busy}
-          zh={zh}
-          run={run}
-          onTTLChange={onCodeTTLChange}
-          onIssued={onIssued}
-        />
-      )}
-      {issued?.admission.cluster_id === name && (
-        <IssuedJoinCode key={issued.code} issued={issued} zh={zh} />
+      {view.givesCode && <JoinCodeForm name={name} code={code} busy={busy} zh={zh} run={run} />}
+      {code.issued?.admission.cluster_id === name && (
+        <IssuedJoinCode key={code.issued.code} issued={code.issued} zh={zh} />
       )}
       {view.phase === "Failed" && (
-        <p className="new-cluster-failure">
-          {t("失败阶段：", "Failed stage: ")}
-          {failedStageLabel}
-          {progress.failedStage && ` · ${progress.failedStage}`}
-        </p>
+        <FailedStage
+          stages={view.stages}
+          stoppedAt={current.status?.stage}
+          message={progress.failedStage}
+          zh={zh}
+        />
       )}
       <StageList stages={view.stages} zh={zh} />
       <RetryClear
@@ -215,19 +222,53 @@ export function NewClusterProgress({
   onCleared: (steps: string[]) => void;
   onRefresh: () => Promise<unknown>;
 }) {
-  const [codeTTL, setCodeTTL] = useState(86400);
+  const [ttl, setTTL] = useState(86400);
   const [issued, setIssued] = useState<IssuedNodeAdmission>();
   if (!current) return null;
   return (
     <ProgressCard
-      key={current.metadata?.name}
+      key={current.metadata.name}
       {...card}
       current={current}
-      codeTTL={codeTTL}
-      issued={issued}
-      onCodeTTLChange={setCodeTTL}
-      onIssued={setIssued}
+      code={{ ttl, setTTL, issued, setIssued }}
     />
+  );
+}
+
+function HistoryRow({
+  provision: { metadata, spec, status },
+  selected,
+  zh,
+  onSelect,
+}: {
+  provision: ClusterProvision;
+  selected: boolean;
+  zh: boolean;
+  onSelect: (name: string) => void;
+}) {
+  const machine = spec.machine ? `${spec.machine.address} · ${spec.machine.user}` : spec.nodeName;
+  return (
+    <button
+      type="button"
+      className={`new-cluster-history-row${selected ? " is-current" : ""}`}
+      onClick={() => onSelect(metadata.name)}
+      aria-expanded={selected}
+    >
+      <span className="new-cluster-history-icon">
+        <Server size={16} />
+      </span>
+      <span className="new-cluster-history-main">
+        <strong>{metadata.name}</strong>
+        <small>
+          {spec.site} · {machine}
+        </small>
+        {selected && <small>{status?.stage ?? "—"}</small>}
+      </span>
+      <ProvisionPhase phase={status?.phase} zh={zh} />
+      <time>
+        {new Date(metadata.creationTimestamp).toLocaleString(bilingual(zh)("zh-CN", "en-US"))}
+      </time>
+    </button>
   );
 }
 
@@ -244,10 +285,6 @@ export function NewClusterHistory({
 }) {
   const t = bilingual(zh);
   if (provisions.length === 0) return null;
-  const timestamp = (provision: ClusterProvision) =>
-    provision.metadata?.creationTimestamp
-      ? new Date(provision.metadata.creationTimestamp).toLocaleString(zh ? "zh-CN" : "en-US")
-      : "—";
   return (
     <section className="signed-clusters-panel new-cluster-history">
       <div className="signed-clusters-heading">
@@ -257,34 +294,15 @@ export function NewClusterHistory({
         <span>{provisions.length}</span>
       </div>
       <div className="new-cluster-history-list">
-        {provisions.map((p) => {
-          const selectedRow = p.metadata?.name === currentName;
-          return (
-            <button
-              type="button"
-              key={p.metadata?.name}
-              className={`new-cluster-history-row${selectedRow ? " is-current" : ""}`}
-              onClick={() => onSelect(p.metadata?.name ?? "")}
-              aria-expanded={selectedRow}
-            >
-              <span className="new-cluster-history-icon">
-                <Server size={16} />
-              </span>
-              <span className="new-cluster-history-main">
-                <strong>{p.metadata?.name}</strong>
-                <small>
-                  {p.spec.site} ·{" "}
-                  {p.spec.machine
-                    ? `${p.spec.machine.address} · ${p.spec.machine.user}`
-                    : p.spec.nodeName}
-                </small>
-                {selectedRow && <small>{p.status?.stage ?? "—"}</small>}
-              </span>
-              <ProvisionPhase phase={p.status?.phase} zh={zh} />
-              <time>{timestamp(p)}</time>
-            </button>
-          );
-        })}
+        {provisions.map((provision) => (
+          <HistoryRow
+            key={provision.metadata.name}
+            provision={provision}
+            selected={provision.metadata.name === currentName}
+            zh={zh}
+            onSelect={onSelect}
+          />
+        ))}
       </div>
     </section>
   );

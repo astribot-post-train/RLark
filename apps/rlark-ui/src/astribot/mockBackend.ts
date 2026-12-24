@@ -65,7 +65,7 @@ const mockClusterProvisions = [
   {
     apiVersion: "rlinf.io/v1alpha1",
     kind: "ClusterProvision",
-    metadata: { name: "rlark-baidu-gpu" },
+    metadata: { name: "rlark-baidu-gpu", creationTimestamp: "2026-11-28T08:00:00Z" },
     spec: {
       site: "baidu",
       machine: { address: "1.2.3.4", port: 22, user: "root" },
