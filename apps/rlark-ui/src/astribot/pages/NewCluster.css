@@ -10,10 +10,6 @@
   display: grid;
   align-items: flex-end;
   gap: 16px;
-}
-
-.create-cluster-page .new-cluster-form,
-.create-cluster-page .new-cluster-aside {
   min-width: 0;
 }
 
@@ -22,6 +18,7 @@
   top: 16px;
   display: grid;
   gap: 16px;
+  min-width: 0;
 }
 
 .create-cluster-page .new-cluster-card {
@@ -118,7 +115,7 @@
 .create-cluster-page .new-cluster-field input {
   width: 100%;
   min-width: 0;
-  height: 42px;
+  height: 44px;
   padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -152,11 +149,6 @@
 
 .create-cluster-page .new-cluster-password input {
   padding-right: 42px;
-}
-
-.create-cluster-page .new-cluster-field > input,
-.create-cluster-page .new-cluster-password input {
-  height: 44px;
 }
 
 .create-cluster-page .new-cluster-password-toggle {
