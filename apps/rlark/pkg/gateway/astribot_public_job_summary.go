@@ -93,7 +93,8 @@ func taskRole(task rlarkiov1alpha1.JobTaskTemplate) string {
 	return env[role].Value
 }
 
-// jobType is the type the Job is labelled with. One submitted without the label is told by its tasks' roles.
+// jobType is the type the console labels a Job with when it submits one. A Job submitted through the API carries no
+// label and is told by its tasks' roles.
 func jobType(job rlarkiov1alpha1.Job) string {
 	labelled := job.Labels["rlark.io/job-type"]
 	if slices.Contains([]string{"RL", "DataCollection", "Evaluation", "Custom"}, labelled) {
