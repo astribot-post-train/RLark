@@ -34,8 +34,7 @@ func ReadDeploymentTarget(ctx context.Context, deployments apps.DeploymentInterf
 	var found DeploymentTarget
 	for _, deployment := range list.Items {
 		for _, container := range deployment.Spec.Template.Spec.Containers {
-			args := slices.Concat(container.Command, container.Args)
-			if _, _, ok := argument(args, "--mode", "cluster"); !ok {
+			if !runsMode(container, "cluster") {
 				continue
 			}
 			if found.Name != "" || deployment.DeletionTimestamp != nil {
@@ -65,7 +64,7 @@ func WriteDeploymentImages(ctx context.Context, deployments apps.DeploymentInter
 	if err != nil {
 		return err
 	}
-	if _, _, ok := argument(slices.Concat(selected.Command, selected.Args), "--mode", "cluster"); !ok {
+	if !runsMode(*selected, "cluster") {
 		return ErrTargetChanged
 	}
 	if live == to {
@@ -118,6 +117,11 @@ func DeploymentReady(deployment *appsv1.Deployment) bool {
 		deployment.Status.ReadyReplicas == replicas &&
 		deployment.Status.AvailableReplicas == replicas &&
 		deployment.Status.Replicas == replicas
+}
+
+func runsMode(container corev1.Container, mode string) bool {
+	_, _, ok := argument(slices.Concat(container.Command, container.Args), "--mode", mode)
+	return ok
 }
 
 // argument returns the index to replace and refuses repeated arguments.
