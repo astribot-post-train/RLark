@@ -36,7 +36,7 @@ func TestHungMembersLeaveTheListOfTheOthers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var records []runtime.Object
 		for _, name := range []string{"hung-1", "hung-2", "live"} {
-			records = append(enrollments,
+			records = append(records,
 				&unstructured.Unstructured{Object: map[string]any{"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster",
 					"metadata": map[string]any{"name": name, "uid": name + "-uid"}, "spec": map[string]any{"agentNamespace": "agent-" + name}}},
 				&unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment",
