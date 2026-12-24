@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // checkJob is the Job that checks a new cluster on its node: it prints the node's GPUs, or its host name on a
@@ -92,16 +93,13 @@ func (r *provisionRun) accept(ctx context.Context) (string, error) {
 // Pods are.
 func (g *Service) deleteEarlierCheck(ctx context.Context, name string) error {
 	jobs := g.kubeClient.RlinfV1alpha1().Jobs()
-	if err := jobs.Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+	if err := client.IgnoreNotFound(jobs.Delete(ctx, name, metav1.DeleteOptions{})); err != nil {
 		return err
 	}
 	late := func() string { return "the earlier check Job " + name + " is still being deleted after 5 min" }
 	return g.await(5*time.Minute, late, func() (bool, error) {
 		_, err := jobs.Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return true, nil
-		}
-		return false, err
+		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
 	})
 }
 
