@@ -2,7 +2,7 @@ import type { InputHTMLAttributes, ReactNode, RefObject } from "react";
 import { KeyRound, ShieldCheck } from "lucide-react";
 import { bilingual } from "../i18n";
 import type { Machine } from "../lib/machine";
-import type { JoinCredentialGroup, JoinCredentialInput } from "../lib/machineJoin";
+import type { JoinCredentialGroup, JoinCredentialInput } from "../lib/joinMachinesInput";
 import { nodeClassLabel, robotClasses, type NodeClasses } from "../lib/nodeClass";
 import type { JoinMachinesForm, MachineKindChoice, ServerForm } from "./useJoinMachinesForm";
 import type { useJoinMachinesSubmit } from "./useJoinMachinesSubmit";

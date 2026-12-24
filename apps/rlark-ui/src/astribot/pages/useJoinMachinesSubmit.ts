@@ -8,7 +8,7 @@ import {
   joinNumberProblem,
   type JoinCredentialGroup,
   type JoinCredentialInput,
-} from "../lib/machineJoin";
+} from "../lib/joinMachinesInput";
 import { sshJoinFailure, sshJoinFailureReason } from "../lib/joinForm";
 import type { MachineKindChoice, ServerForm } from "./useJoinMachinesForm";
 

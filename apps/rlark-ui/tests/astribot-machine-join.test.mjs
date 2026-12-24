@@ -114,7 +114,7 @@ test("a sighting shows its date when it was not today, and how long ago", () => 
 });
 
 test("join credentials are grouped once per NodeClass and validated before admitting", async () => {
-  const { joinCredentialGroups, joinCredentialProblem } = await import("../dist/test/astribot/lib/machineJoin.js");
+  const { joinCredentialGroups, joinCredentialProblem } = await import("../dist/test/astribot/lib/joinMachinesInput.js");
   const access = {
     entry: { secret: "s1u-access", key: "password", configured: true },
     node: { secret: "s1u-access", key: "x86_password", configured: true },
@@ -141,7 +141,7 @@ test("join credentials are grouped once per NodeClass and validated before admit
 });
 
 test("numbers are three digits at most and of one machine each; an empty one is the first free", async () => {
-  const { joinNumberProblem } = await import("../dist/test/astribot/lib/machineJoin.js");
+  const { joinNumberProblem } = await import("../dist/test/astribot/lib/joinMachinesInput.js");
   assert.equal(joinNumberProblem({ a: "336", b: " 036 ", c: "", d: "" }, true), "");
   assert.match(joinNumberProblem({ a: "S36" }, true), /SN 的后三位/);
   assert.match(joinNumberProblem({ a: "036", b: "36" }, false), /the same number/);

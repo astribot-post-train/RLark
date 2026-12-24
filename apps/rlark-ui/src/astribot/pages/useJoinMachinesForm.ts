@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { robotModelsApi, type RobotModelItem } from "../api";
 import type { Machine } from "../lib/machine";
-import { joinCredentialGroups, type JoinCredentialInput } from "../lib/machineJoin";
+import { joinCredentialGroups, type JoinCredentialInput } from "../lib/joinMachinesInput";
 import { nodeClassModel, type NodeClasses } from "../lib/nodeClass";
 
 export type MachineKindChoice = "Robot" | "Server" | "Unknown";
