@@ -1,7 +1,7 @@
 // The mock console's answers to the Gateway routes this fork adds or changes. mockBackend.ts asks
 // astribotMockRoute first and adds the fields of our storages to the ones it saves.
 import type { RobotRef, StationItem } from "./api";
-import { displayNameError } from "./lib/displayName.js";
+import { displayNameError, type NamedObject } from "./lib/displayName.js";
 import { MAINTENANCE_ANNOTATION, RESTART_REQUEST_LABEL, RESTART_STATE_ANNOTATION } from "./lib/nodeRestart.js";
 import { keyOf } from "./lib/stationKeys.js";
 import { blankStorageClass, type StorageClass } from "./lib/storageClass.js";
@@ -50,7 +50,7 @@ export function mockStorageFields(payload: Record<string, any>) {
 }
 
 // A display name set through PUT …/display-name, by cluster ID (the demo clusters' names).
-const clusterDisplayNames = new Map<string, string>();
+const clusterDisplayNames = new Map<string, string | undefined>();
 
 // A cluster as the Gateway lists it: its display name as its name when one is set.
 export function withMockDisplayName<T extends { id: string }>(cluster: T) {
@@ -226,37 +226,41 @@ const provisionRoute: Route = async (method, path) => {
     return json({ success: true, data: mockClusterProvisions });
 };
 
-const clusterNameRoute: Route = async (method, path, request, state) => {
-  const route = path.match(/^\/api\/v1\/clusters\/([^/]+)\/display-name$/);
+// A PUT of a display name, refused as the Gateway refuses it. save sets the name of the object with the id, or clears
+// it, and answers what the Gateway does.
+const renameRoute = (
+  pattern: RegExp,
+  objectsOf: (state: MockState) => NamedObject[],
+  save: (id: string, displayName: string | undefined, state: MockState) => unknown,
+): Route => async (method, path, request, state) => {
+  const route = path.match(pattern);
   if (method !== "PUT" || !route) return;
-  const id = decodeURIComponent(route[1]);
-  const clusters = state.clusterPayload();
-  if (!clusters.some((cluster) => cluster.id === id)) return notFound();
+  const objects = objectsOf(state);
+  const renamed = objects.find((object) => object.name === decodeURIComponent(route[1]));
+  if (!renamed) return notFound();
   const { displayName = "" } = await request.json();
-  const peers = clusters.map((cluster) => ({ id: cluster.id, name: cluster.id, displayName: cluster.displayName }));
-  const error = displayNameError(displayName, id, peers);
-  if (error) return refusal(error);
-  if (displayName.trim()) clusterDisplayNames.set(id, displayName.trim());
-  else clusterDisplayNames.delete(id);
-  return json({ data: state.clusterPayload().find((cluster) => cluster.id === id) });
+  const error = displayNameError(displayName, renamed.id, objects);
+  return error ? refusal(error) : json(save(renamed.id, displayName.trim() || undefined, state));
 };
 
-const nodeNameRoute: Route = async (method, path, request, state) => {
-  const route = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)\/display-name$/);
-  if (method !== "PUT" || !route) return;
-  const node = state.nodes.find((item) => item.metadata.name === decodeURIComponent(route[1]));
-  if (!node) return notFound();
-  const { displayName = "" } = await request.json();
-  const peers = state.nodes.map((item) => ({
-    id: keyOf(item),
-    name: item.metadata.name,
-    displayName: item.spec.displayName,
-  }));
-  const error = displayNameError(displayName, keyOf(node), peers);
-  if (error) return refusal(error);
-  node.spec.displayName = displayName.trim() || undefined;
-  return json(node);
-};
+const clusterNameRoute = renameRoute(
+  /^\/api\/v1\/clusters\/([^/]+)\/display-name$/,
+  (state) => state.clusterPayload().map(({ id, displayName }) => ({ id, name: id, displayName })),
+  (id, displayName, state) => {
+    clusterDisplayNames.set(id, displayName);
+    return { data: state.clusterPayload().find((cluster) => cluster.id === id) };
+  },
+);
+
+const nodeNameRoute = renameRoute(
+  /^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)\/display-name$/,
+  (state) => state.nodes.map((node) => ({ id: keyOf(node), name: node.metadata.name, displayName: node.spec.displayName })),
+  (id, displayName, state) => {
+    const node = state.nodes.find((item) => keyOf(item) === id)!;
+    node.spec.displayName = displayName;
+    return node;
+  },
+);
 
 const registryRoute: Route = async (method, path, _request, state) => {
   const route = path.match(/^\/api\/v1\/image-registries\/([^/]+)\/(password|repositories|tags|manifest)$/);

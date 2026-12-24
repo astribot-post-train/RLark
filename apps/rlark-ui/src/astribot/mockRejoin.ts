@@ -14,9 +14,7 @@ type MockRejoinOp = {
   startedAt: number;
 };
 
-// The unit tests load this module without a sessionStorage.
-const storedOps = parseJSON<MockRejoinOp[]>(globalThis.sessionStorage?.getItem(MOCK_REJOIN_KEY), []);
-const mockRejoinOps = new Map(storedOps.map((op) => [op.name, op]));
+const readOps = () => parseJSON<MockRejoinOp[]>(sessionStorage.getItem(MOCK_REJOIN_KEY), []);
 
 // The phase and stage a simulated rejoin has reached after so many milliseconds.
 const mockRejoinTimeline: [number, "Pending" | "Running" | "Succeeded", string][] = [
@@ -71,7 +69,7 @@ async function startRejoin(machine: string, request: Request) {
   const requestID = body.request_id ?? "";
   if (!requestID || clusterID !== mockStationClusterNames.robot)
     return json({ code: "MACHINE_NOT_JOINED", error: "machine is not joined to the requested cluster" }, 409);
-  const ops = [...mockRejoinOps.values()];
+  const ops = readOps();
   const same = ops.find((op) => op.requestID === requestID);
   if (same) return json({ data: mockRejoinView(same) }, 202);
   const active = ops.some((op) => mockRejoinView(op).status.phase !== "Succeeded");
@@ -83,18 +81,17 @@ async function startRejoin(machine: string, request: Request) {
     requestID,
     startedAt: Date.now(),
   };
-  mockRejoinOps.set(op.name, op);
-  sessionStorage.setItem(MOCK_REJOIN_KEY, JSON.stringify([...mockRejoinOps.values()]));
+  sessionStorage.setItem(MOCK_REJOIN_KEY, JSON.stringify([...ops, op]));
   return json({ data: mockRejoinView(op) }, 202);
 }
 
 function listRejoins(cluster: string | null) {
-  const ops = [...mockRejoinOps.values()].filter((op) => !cluster || op.clusterID === cluster);
+  const ops = readOps().filter((op) => !cluster || op.clusterID === cluster);
   return json({ items: ops.map(mockRejoinView) });
 }
 
 function readRejoin(name: string, cluster: string | null) {
-  const op = mockRejoinOps.get(name);
+  const op = readOps().find((item) => item.name === name);
   if (!op || (cluster && cluster !== op.clusterID)) return json({ error: "node operation not found" }, 404);
   return json(mockRejoinView(op));
 }

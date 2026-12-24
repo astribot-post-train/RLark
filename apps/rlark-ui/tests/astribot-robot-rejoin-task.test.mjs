@@ -143,7 +143,8 @@ test("a stage update is published only to that card", () => {
 
 test("the demo's rejoin goes through the stages in order", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
-  globalThis.sessionStorage ??= { getItem: () => null, setItem() {} };
+  const stored = new Map();
+  globalThis.sessionStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
   const { rejoinRoute } = await import("../dist/test/astribot/mockRejoin.js");
   const { mockStationClusterNames } = await import("../dist/test/astribot/mockStations.js");
   const call = async (method, path, body) => (await rejoinRoute(method, path,
