@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
@@ -36,7 +37,7 @@ const (
 
 	kubeconfigKey  = "kubeconfig"
 	clusterLabel   = "rlark.io/cluster-id"
-	agentNamespace = "rlark-system"
+	agentNamespace = clusterupgrade.Namespace
 	releaseAccount = "rlark-release"
 	releaseToken   = "rlark-release-token"
 	readerAccount  = "rlark-reader"

@@ -39,7 +39,7 @@ func TestANewClustersAddonsAreTheNewest(t *testing.T) {
 				meta.Name, meta.Version = addon, version
 				return meta, 0, nil
 			}
-			rel := provisionRelease{Name: "r", Addons: map[string]release.RecordedAddon{"nvidia-gpu": {Version: c.release, Values: map[string]string{"toolkitImage": "t"}}}}
+			rel := provisionRelease{Name: "r", Addons: map[string]release.AddonState{"nvidia-gpu": {Version: c.release, Values: map[string]string{"toolkitImage": "t"}}}}
 			if _, err := g.installProvisionAddon(context.Background(), "rlark-shenzhen-gpu", rel, provisionAddon{name: "nvidia-gpu"}); err != nil {
 				t.Fatal(err)
 			}

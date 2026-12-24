@@ -23,7 +23,7 @@ import (
 // The objects of a member cluster the release deploys by itself: what a
 // cluster is in RLark with (rlarkadm's agent) and Station's own.
 const (
-	agentNamespace   = "rlark-system"
+	agentNamespace   = clusterupgrade.Namespace
 	nodeAgentDaemon  = "rlark-agent-node"
 	stationNamespace = identity.StationNamespace
 )

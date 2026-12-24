@@ -39,7 +39,7 @@ type provisionRelease struct {
 	Name     string
 	Registry string
 	Images   map[string]string
-	Addons   map[string]release.RecordedAddon
+	Addons   map[string]release.AddonState
 	Files    map[string]string
 }
 

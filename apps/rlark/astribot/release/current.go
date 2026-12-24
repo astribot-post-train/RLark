@@ -18,15 +18,9 @@ import (
 // a run back writes back the one there was before.
 const (
 	// RecordNamespace and RecordName are where the record is: the Gateway reads it there.
-	RecordNamespace = "rlark-system"
+	RecordNamespace = identity.Namespace
 	RecordName      = "rlark-release-current"
 )
-
-// RecordedAddon is an Addon in the record's addons.json.
-type RecordedAddon struct {
-	Version string            `json:"version"`
-	Values  map[string]string `json:"values,omitempty"`
-}
 
 // CurrentRelease is the record of release r built from tree, as environment e runs it: its name and commit, its
 // images (component -> image), the registry its images are named by, every Addon of the tree's catalog with its
@@ -36,13 +30,13 @@ func CurrentRelease(e Environment, r Release, tree Tree) (map[string]string, err
 	if err != nil {
 		return nil, err
 	}
-	catalog := map[string]RecordedAddon{}
+	catalog := map[string]AddonState{}
 	for name, version := range tree.AddonVersions {
 		values, err := r.render(r.Addons[name].Values)
 		if err != nil {
 			return nil, fmt.Errorf("Addon %s: %w", name, err)
 		}
-		catalog[name] = RecordedAddon{Version: version, Values: values}
+		catalog[name] = AddonState{Version: version, Values: values}
 	}
 	addonVersions, err := json.Marshal(catalog)
 	if err != nil {
