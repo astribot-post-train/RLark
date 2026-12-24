@@ -43,12 +43,6 @@ class CameraHandler(BaseHTTPRequestHandler):
     def log_message(self, *arguments):
         pass
 
-    def do_PUT(self):
-        self.change_source_lease()
-
-    def do_DELETE(self):
-        self.change_source_lease()
-
     def change_source_lease(self):
         match = re.fullmatch(r"/cameras/([a-z_]+)/h264-lease/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", self.path)
         if self.source_lease is None or not match or match[1] not in self.cameras.views:
@@ -66,6 +60,8 @@ class CameraHandler(BaseHTTPRequestHandler):
         elif not self.source_lease.renew(view, reader):
             return self.refuse(409, "A different camera publisher is active or stopping")
         self.answer(204, "text/plain", b"")
+
+    do_PUT = do_DELETE = change_source_lease
 
     def answer(self, status, kind, body, **headers):
         self.send_response(status)

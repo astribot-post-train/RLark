@@ -138,9 +138,6 @@ class PowerHandler(BaseHTTPRequestHandler):
     def user(self):
         return self.headers.get("X-Remote-User", "?")
 
-    def address_string(self):
-        return "unix"
-
     def log_message(self, *arguments):
         pass
 

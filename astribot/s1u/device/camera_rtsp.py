@@ -117,9 +117,7 @@ class SourceLease:
         self.readers = {}
 
     def prune(self, now):
-        expired = [reader for reader, deadline in self.readers.items() if deadline <= now]
-        for reader in expired:
-            del self.readers[reader]
+        self.readers = {reader: deadline for reader, deadline in self.readers.items() if deadline > now}
 
     def renew(self, view, reader):
         with self.lock:
