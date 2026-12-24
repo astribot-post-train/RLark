@@ -2,12 +2,12 @@ package stationops
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -33,73 +33,74 @@ const deliveryConcurrency = 16
 const retention = 24 * time.Hour
 
 func (d Dispatcher) Once(ctx context.Context) error {
-	options := metav1.ListOptions{Limit: 250, LabelSelector: commandSelector}
 	var group errgroup.Group
 	group.SetLimit(deliveryConcurrency)
 	defer func() { _ = group.Wait() }()
-	for {
-		list, err := d.Commands.List(ctx, options)
-		if err != nil {
-			return err
-		}
-		for i := range list.Items {
-			record := &list.Items[i]
-			created := record.CreationTimestamp.Time
-			issued, err := time.Parse(time.RFC3339Nano, record.Data[issuedDataKey])
-			if err != nil || issued.Sub(created) > 5*time.Second || created.Sub(issued) > 5*time.Second {
-				continue
-			}
-			if record.DeletionTimestamp != nil || record.Immutable == nil || !*record.Immutable ||
-				created.IsZero() || time.Since(created) > deliveryWindow {
-				continue
-			}
-			var command Command
-			if err := json.Unmarshal([]byte(record.Data[commandDataKey]), &command); err != nil ||
-				record.Name != commandName(command.Request) || !command.Request.valid() || command.Actor == "" || command.Kind == "pose-hold" {
-				continue
-			}
-			group.Go(func() error {
-				step, cancel := context.WithTimeout(ctx, 8*time.Second)
-				defer cancel()
-				if err := d.deliver(step, command, issued); err != nil && !errors.Is(err, ErrTarget) {
-					slog.Warn("station intent delivery deferred", "request_id", command.ID,
-						"cluster_id", command.ClusterID, "node", command.Name, "error", err)
-				}
-				return nil
-			})
-		}
-		if list.GetContinue() == "" {
+	return eachRecord(ctx, d.Commands, commandSelector, func(record *corev1.ConfigMap) error {
+		command, issued, ok := deliverable(record)
+		if !ok {
 			return nil
 		}
-		options.Continue = list.GetContinue()
-	}
+		group.Go(func() error {
+			step, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			if err := d.deliver(step, command, issued); err != nil && !errors.Is(err, ErrTarget) {
+				slog.Warn("station intent delivery deferred", "request_id", command.ID,
+					"cluster_id", command.ClusterID, "node", command.Name, "error", err)
+			}
+			return nil
+		})
+		return nil
+	})
 }
 
 // Sweep deletes commands older than the retention with their results. A result goes first: a command left without one
 // is long past the delivery window and is not sent again.
 func (d Dispatcher) Sweep(ctx context.Context) error {
-	options := metav1.ListOptions{Limit: 250, LabelSelector: commandSelector}
+	return eachRecord(ctx, d.Commands, commandSelector, func(record *corev1.ConfigMap) error {
+		if time.Since(record.CreationTimestamp.Time) <= retention {
+			return nil
+		}
+		if err := d.Results.Forget(ctx, record.Name); err != nil {
+			return err
+		}
+		if err := d.Commands.Delete(ctx, record.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		return nil
+	})
+}
+
+// eachRecord visits the ConfigMaps a selector names, page by page, until visit fails.
+func eachRecord(ctx context.Context, records coreclient.ConfigMapInterface, selector string, visit func(*corev1.ConfigMap) error) error {
+	options := metav1.ListOptions{Limit: 250, LabelSelector: selector}
 	for {
-		list, err := d.Commands.List(ctx, options)
+		list, err := records.List(ctx, options)
 		if err != nil {
 			return err
 		}
-		for _, record := range list.Items {
-			if time.Since(record.CreationTimestamp.Time) <= retention {
-				continue
-			}
-			if err := d.Results.Forget(ctx, record.Name); err != nil {
-				return err
-			}
-			if err := d.Commands.Delete(ctx, record.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		for i := range list.Items {
+			if err := visit(&list.Items[i]); err != nil {
 				return err
 			}
 		}
-		if list.GetContinue() == "" {
+		if options.Continue = list.Continue; options.Continue == "" {
 			return nil
 		}
-		options.Continue = list.GetContinue()
 	}
+}
+
+// deliverable reads a command record, and says whether the command may still be sent. Holds have a delivery of their own.
+func deliverable(record *corev1.ConfigMap) (command Command, issued time.Time, ok bool) {
+	created := record.CreationTimestamp.Time
+	if record.DeletionTimestamp != nil || time.Since(created) > deliveryWindow {
+		return command, issued, false
+	}
+	command, issued, ok = readCommand(record)
+	return command, issued, ok &&
+		issued.Sub(created).Abs() <= 5*time.Second &&
+		record.Name == commandName(command.Request) &&
+		command.Request.valid() && command.Actor != "" && command.Kind != "pose-hold"
 }
 
 func (d Dispatcher) deliver(ctx context.Context, command Command, issued time.Time) error {
@@ -107,13 +108,21 @@ func (d Dispatcher) deliver(ctx context.Context, command Command, issued time.Ti
 	if err != nil || state != ExecutionPending {
 		return err
 	}
-	if _, err := d.Targets.Resolve(ctx, command.Target); err != nil {
-		return err
-	}
-	member, err := d.Writers.MemberClient(ctx, command.ClusterID)
+	robot, err := d.robot(ctx, command.Target, issued)
 	if err != nil {
 		return err
 	}
-	robot := MemberRobot{Nodes: member.CoreV1().Nodes(), Name: command.Name, IssuedAt: issued}
 	return execute(ctx, d.Results, robot, command)
+}
+
+// robot opens the target's Node for an intent issued at that time, once the target is verified.
+func (d Dispatcher) robot(ctx context.Context, target Target, issued time.Time) (MemberRobot, error) {
+	if _, err := d.Targets.Resolve(ctx, target); err != nil {
+		return MemberRobot{}, err
+	}
+	member, err := d.Writers.MemberClient(ctx, target.ClusterID)
+	if err != nil {
+		return MemberRobot{}, err
+	}
+	return MemberRobot{Nodes: member.CoreV1().Nodes(), Name: target.Name, IssuedAt: issued}, nil
 }

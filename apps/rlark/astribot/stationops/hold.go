@@ -32,8 +32,13 @@ type Holds struct {
 	Records coreclient.ConfigMapInterface
 }
 
+// holdName is the name of the one hold record of a robot.
+func holdName(target Target) string {
+	return commandName(Request{Target: target}) + "-hold"
+}
+
 func (h Holds) Update(ctx context.Context, request Request, actor, action string, now time.Time) error {
-	name := commandName(Request{Target: request.Target}) + "-hold"
+	name := holdName(request.Target)
 	return retry.OnError(retry.DefaultBackoff, func(err error) bool {
 		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
 	}, func() error {
@@ -50,36 +55,9 @@ func (h Holds) Update(ctx context.Context, request Request, actor, action string
 		} else if json.Unmarshal([]byte(record.Data["hold"]), &current) != nil || current.Target != request.Target {
 			return ErrConflict
 		}
-		next := Hold{Request: request, Actor: actor, Until: now.Add(holdTTL).UnixMilli(), Revision: now.UnixMilli()}
-		same := !create && current.Request == request && current.Actor == actor
-		live := current.Until > now.UnixMilli()
-		switch action {
-		case "hold-begin":
-			if same {
-				return ErrConflict
-			}
-			if live {
-				return errHoldLive
-			}
-		case "hold-renew":
-			next.Armed = true
-			if !same || !live {
-				return errHoldEnded
-			}
-			if current.Armed && current.Until >= next.Until {
-				return nil
-			}
-		case "hold-release":
-			if !create && !same {
-				return nil
-			}
-			next.Until = 0
-			next.Released = true
-		default:
-			return ErrConflict
-		}
-		if next.Revision <= current.Revision {
-			next.Revision = current.Revision + 1
+		next, err := current.after(request, actor, action, now)
+		if err != nil || next == current {
+			return err
 		}
 		payload, err := json.Marshal(next)
 		if err != nil {
@@ -95,56 +73,79 @@ func (h Holds) Update(ctx context.Context, request Request, actor, action string
 	})
 }
 
+// after is the robot's hold once the action is taken: the current one when there is nothing to change. The current
+// hold is empty when the robot never had one.
+func (h Hold) after(request Request, actor, action string, now time.Time) (Hold, error) {
+	next := Hold{
+		Request: request, Actor: actor, Until: now.Add(holdTTL).UnixMilli(),
+		Revision: max(now.UnixMilli(), h.Revision+1),
+	}
+	same := h.Request == request && h.Actor == actor
+	live := h.Until > now.UnixMilli()
+	switch action {
+	case "hold-begin":
+		if same {
+			return h, ErrConflict
+		}
+		if live {
+			return h, errHoldLive
+		}
+	case "hold-renew":
+		if !same || !live {
+			return h, errHoldEnded
+		}
+		if h.Armed && h.Until >= next.Until {
+			return h, nil
+		}
+		next.Armed = true
+	case "hold-release":
+		if h != (Hold{}) && !same {
+			return h, nil
+		}
+		next.Until, next.Released = 0, true
+	default:
+		return h, ErrConflict
+	}
+	return next, nil
+}
+
+// deliverable says whether the robot may still be told of the hold: of its deadline while it is live, of its release
+// shortly after.
+func (h Hold) deliverable(now time.Time) bool {
+	if h.Released {
+		return h.Revision >= now.Add(-holdTTL).UnixMilli() && h.Revision <= now.Add(time.Second).UnixMilli()
+	}
+	return h.Armed && h.Until > now.UnixMilli() && h.Until <= now.Add(holdTTL).UnixMilli()
+}
+
 func (d Dispatcher) DeliverHolds(ctx context.Context, records coreclient.ConfigMapInterface) error {
-	options := metav1.ListOptions{LabelSelector: holdSelector, Limit: 100}
 	var group errgroup.Group
 	group.SetLimit(deliveryConcurrency)
 	defer func() { _ = group.Wait() }()
-	for {
-		items, err := records.List(ctx, options)
-		if err != nil {
-			return err
-		}
-		for _, record := range items.Items {
-			var hold Hold
-			if json.Unmarshal([]byte(record.Data["hold"]), &hold) != nil || !hold.Request.valid() || hold.Actor == "" ||
-				record.Name != commandName(Request{Target: hold.Target})+"-hold" {
-				continue
-			}
-			now := time.Now()
-			if hold.Released {
-				if hold.Revision < now.Add(-holdTTL).UnixMilli() || hold.Revision > now.Add(time.Second).UnixMilli() {
-					continue
-				}
-			} else if !hold.Armed || hold.Until <= now.UnixMilli() || hold.Until > now.Add(holdTTL).UnixMilli() {
-				continue
-			}
-			group.Go(func() error {
-				step, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
-				defer cancel()
-				err := d.deliverHold(step, hold)
-				if err != nil && !errors.Is(err, ErrTarget) && !errors.Is(err, ErrConflict) && !apierrors.IsConflict(err) {
-					slog.Warn("station hold delivery deferred", "cluster_id", hold.ClusterID, "node", hold.Name, "error", err)
-				}
-				return nil
-			})
-		}
-		if items.Continue == "" {
+	return eachRecord(ctx, records, holdSelector, func(record *corev1.ConfigMap) error {
+		var hold Hold
+		if json.Unmarshal([]byte(record.Data["hold"]), &hold) != nil || record.Name != holdName(hold.Target) ||
+			!hold.Request.valid() || hold.Actor == "" || !hold.deliverable(time.Now()) {
 			return nil
 		}
-		options.Continue = items.Continue
-	}
+		group.Go(func() error {
+			step, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+			defer cancel()
+			err := d.deliverHold(step, hold)
+			if err != nil && !errors.Is(err, ErrTarget) && !errors.Is(err, ErrConflict) && !apierrors.IsConflict(err) {
+				slog.Warn("station hold delivery deferred", "cluster_id", hold.ClusterID, "node", hold.Name, "error", err)
+			}
+			return nil
+		})
+		return nil
+	})
 }
 
 func (d Dispatcher) deliverHold(ctx context.Context, hold Hold) error {
-	if _, err := d.Targets.Resolve(ctx, hold.Target); err != nil {
-		return err
-	}
-	member, err := d.Writers.MemberClient(ctx, hold.ClusterID)
+	robot, err := d.robot(ctx, hold.Target, time.Now())
 	if err != nil {
 		return err
 	}
-	robot := MemberRobot{Nodes: member.CoreV1().Nodes(), Name: hold.Name, IssuedAt: time.Now()}
 	// The device checks the deadline itself. Delayed delivery cannot renew it.
 	value := fmt.Sprintf("%s.%d.%d", hold.ID, hold.Revision, hold.Until)
 	return robot.write(ctx, hold.NodeUID, intent{"hold", value, stationHoldReady})

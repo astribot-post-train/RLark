@@ -187,13 +187,22 @@ func (j KubernetesJournal) recorded(ctx context.Context, command Command) (bool,
 	if err != nil {
 		return false, fmt.Errorf("read existing robot command: %w", err)
 	}
-	var stored Command
-	if existing.Immutable == nil || !*existing.Immutable || existing.Labels["station.rlark.io/robot-operation"] != "true" ||
-		json.Unmarshal([]byte(existing.Data[commandDataKey]), &stored) != nil || stored != command {
+	stored, issued, ok := readCommand(existing)
+	if !ok || stored != command || existing.Labels["station.rlark.io/robot-operation"] != "true" {
 		return false, ErrConflict
 	}
-	if issued, err := time.Parse(time.RFC3339Nano, existing.Data[issuedDataKey]); err != nil || time.Since(issued) > deliveryWindow {
+	if time.Since(issued) > deliveryWindow {
 		return false, errStale
 	}
 	return true, nil
+}
+
+// readCommand is the command a record holds and when it was issued; not ok when the record is not one Submit made.
+func readCommand(record *corev1.ConfigMap) (command Command, issued time.Time, ok bool) {
+	issued, err := time.Parse(time.RFC3339Nano, record.Data[issuedDataKey])
+	if err != nil || record.Immutable == nil || !*record.Immutable {
+		return command, issued, false
+	}
+	err = json.Unmarshal([]byte(record.Data[commandDataKey]), &command)
+	return command, issued, err == nil
 }
