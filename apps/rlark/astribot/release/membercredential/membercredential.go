@@ -15,6 +15,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
@@ -64,10 +65,10 @@ func Issue(ctx context.Context, management kubernetes.Interface, member Member, 
 	if err != nil {
 		return err
 	}
-	if err := identity.CreateNamespace(ctx, management, Namespace); err != nil {
+	if err := kubewrite.CreateNamespace(ctx, management, Namespace); err != nil {
 		return err
 	}
-	return identity.Upsert(ctx, management.CoreV1().Secrets(Namespace), secret, func(current *corev1.Secret) {
+	return kubewrite.Upsert(ctx, management.CoreV1().Secrets(Namespace), secret, func(current *corev1.Secret) {
 		// An annotation of the provision that wrote it before goes: the credential is no longer that one's.
 		current.Labels, current.Annotations, current.Data = secret.Labels, nil, secret.Data
 	})
@@ -80,7 +81,7 @@ func IssueProvisioned(ctx context.Context, management kubernetes.Interface, memb
 	if err != nil {
 		return err
 	}
-	if err := identity.CreateNamespace(ctx, management, Namespace); err != nil {
+	if err := kubewrite.CreateNamespace(ctx, management, Namespace); err != nil {
 		return err
 	}
 	return ownership.WriteCredential(ctx, management.CoreV1().Secrets(Namespace), secret, provision)

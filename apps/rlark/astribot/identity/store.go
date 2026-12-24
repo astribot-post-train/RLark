@@ -11,6 +11,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 )
 
 // Store is where a component finds its credential.
@@ -62,7 +63,7 @@ func (s Secrets) Put(ctx context.Context, c Component, cred *Credential) error {
 
 // PutSecret creates desired, or gives the Secret of its name desired's type, data and labels and leaves the rest of it.
 func PutSecret(ctx context.Context, client kubernetes.Interface, desired *corev1.Secret) error {
-	err := Upsert(ctx, client.CoreV1().Secrets(desired.Namespace), desired, func(current *corev1.Secret) {
+	err := kubewrite.Upsert(ctx, client.CoreV1().Secrets(desired.Namespace), desired, func(current *corev1.Secret) {
 		current.Type, current.Data = desired.Type, desired.Data
 		for key, value := range desired.Labels {
 			metav1.SetMetaDataLabel(&current.ObjectMeta, key, value)

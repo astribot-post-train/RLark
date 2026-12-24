@@ -9,7 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 )
 
 // RestartQueue reserves a Node instance before accepting its restart. The
@@ -53,7 +53,7 @@ func (q RestartQueue) Submit(ctx context.Context, command Command, at time.Time)
 func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) error {
 	name := commandName(Request{Target: next.Command.Target}) + "-restart"
 	template := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	return identity.Amend(ctx, q.Reservations, template, func(record *corev1.ConfigMap) error {
+	return kubewrite.Amend(ctx, q.Reservations, template, func(record *corev1.ConfigMap) error {
 		var previous restartReservation
 		switch {
 		case record.Data == nil: // the first restart of this Node instance

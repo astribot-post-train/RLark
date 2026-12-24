@@ -13,7 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 )
 
 const holdTTL = 3 * time.Second
@@ -51,7 +51,7 @@ func (h Holds) Update(ctx context.Context, request Request, actor string, action
 	template := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 		Name: holdName(request.Target), Labels: map[string]string{holdLabel: "true"},
 	}}
-	return identity.Amend(ctx, h.Records, template, func(record *corev1.ConfigMap) error {
+	return kubewrite.Amend(ctx, h.Records, template, func(record *corev1.ConfigMap) error {
 		var current Hold
 		if record.Data != nil {
 			var err error

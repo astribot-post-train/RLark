@@ -7,6 +7,7 @@ import (
 	"maps"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,10 +61,10 @@ func readRecord(ctx context.Context, core kubernetes.Interface) (map[string]stri
 
 func writeRecord(ctx context.Context, core kubernetes.Interface, record map[string]string) error {
 	current := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: RecordNamespace, Name: RecordName}, Data: record}
-	if err := identity.CreateNamespace(ctx, core, RecordNamespace); err != nil {
+	if err := kubewrite.CreateNamespace(ctx, core, RecordNamespace); err != nil {
 		return err
 	}
-	return identity.Upsert(ctx, core.CoreV1().ConfigMaps(RecordNamespace), current, func(current *corev1.ConfigMap) { current.Data = record })
+	return kubewrite.Upsert(ctx, core.CoreV1().ConfigMaps(RecordNamespace), current, func(current *corev1.ConfigMap) { current.Data = record })
 }
 
 // record writes the record of the release the site now runs (CurrentRelease), which a run without a tree does not

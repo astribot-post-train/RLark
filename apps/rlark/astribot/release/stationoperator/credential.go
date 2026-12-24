@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/kubewrite"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -57,7 +58,7 @@ func writeCredential(ctx context.Context, management kubernetes.Interface, clust
 	template := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 		Name: memberclient.SecretName(cluster), Annotations: map[string]string{memberclient.ClusterIDAnnotation: cluster},
 	}}
-	return identity.Amend(ctx, secrets, template, func(current *corev1.Secret) error {
+	return kubewrite.Amend(ctx, secrets, template, func(current *corev1.Secret) error {
 		if current.Annotations[memberclient.ClusterIDAnnotation] != cluster {
 			return errors.New("refusing to replace a credential with different ownership")
 		}
