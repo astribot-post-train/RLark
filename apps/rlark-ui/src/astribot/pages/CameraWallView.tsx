@@ -36,7 +36,6 @@ function WallTile({
   cellsFor,
   liveEnabled,
 }: WallTileOptions & { item: FleetStation; meta: StationFleetMeta }) {
-  const measuredFps = useRef<HTMLSpanElement>(null);
   const phase = stationPhase(item);
   const cells = cellsFor?.(item) ?? stationCameraCells(item, zh);
   const alert = fleetAlertLabel(meta, zh);
@@ -49,7 +48,6 @@ function WallTile({
         zh={zh}
         online={phase === "Bound" || cells.some((cell) => cell.frames)}
         fps={fps}
-        measuredFps={measuredFps}
         onZoom={(view, trigger) => onPreview(item, view, trigger)}
         monitor
         allowWhep={allowWhep}

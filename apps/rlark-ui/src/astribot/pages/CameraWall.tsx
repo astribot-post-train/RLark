@@ -112,7 +112,11 @@ type CameraWallProps = CardMediaOptions & {
   // What stands in the picture's place while there is none to show: why.
   placeholder?: string;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
-  overlayTop?: (metrics: RefObject<HTMLSpanElement | null>, version?: string) => ReactNode;
+  // Drawn over the main picture with the places its frame age and its rate are written to, and its camera's version.
+  overlayTop?: (
+    labels: Pick<ReturnType<typeof useCardMedia>, "metrics" | "measuredFps">,
+    version?: string,
+  ) => ReactNode;
 };
 
 // A robot's cameras as the tile's media surface: the main view streams at the page's preview rate,
@@ -146,7 +150,7 @@ export function CameraWall(props: CameraWallProps) {
             </span>
           </div>
         )}
-        {overlayTop?.(media.metrics, big && versions[big.view])}
+        {overlayTop?.(media, big && versions[big.view])}
         {media.snapshotsBadge === "pin" && (
           <button type="button" className="station-camera-pin" onClick={() => pinCard(media.leaseID)}>
             {t("抽帧预览 · 点击开流", "Snapshots · Click for live")}

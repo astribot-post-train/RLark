@@ -403,11 +403,12 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
   assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
-  assert.match(card, /target\.textContent = t\("抽帧", "Snapshots"\)/);
-  assert.match(card, /label\.textContent = snapshots \? bilingual\(zh\)\("抽帧", "Snapshots"\) : ""/);
+  assert.match(card, /function noFramesLabel\([\s\S]*?text: t\("抽帧", "Snapshots"\)/);
+  assert.match(card, /if \(!snapshots\) return \{ text: "", title: "" \};\s*return \{\s*text: t\("抽帧", "Snapshots"\)/);
+  assert.match(card, /if \(!streaming\) writeRateLabel\(measuredFps\.current, \{ text: stillsText, title: stillsTitle \}\)/);
   assert.match(card, /const disconnect = \(\) => \{[\s\S]*?onDisconnected\(refusal\)/);
   assert.match(card, /connection = undefined;\s*onDisconnected\(refusal\)/);
-  assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeSnapshotsLabel\(measuredFps\.current, refusal, zh\)/);
+  assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeRateLabel\(measuredFps\.current, noFramesLabel\(refusal, zh\)\)/);
   // The dialog keeps its own measured rate, apart from the card's.
   assert.match(dialog, /station-preview-actual-fps/);
 });

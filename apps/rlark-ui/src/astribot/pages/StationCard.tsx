@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
 import type { NodeRef } from "../components/NodeName";
@@ -110,7 +110,6 @@ function StationTile({
   const { phase, held, offline, online } = tile;
   const retired = phase === "Retired";
   const placeholder = placeholderText(tile, zh);
-  const measuredFps = useRef<HTMLSpanElement>(null);
   const commands = useRobotCommands(station, labels, annotations, zh);
   const observedRejoin = useRejoinObservation(rejoin);
 
@@ -140,14 +139,14 @@ function StationTile({
       <CameraWall
         cells={cameraList} node={name} namespace={namespace}
         zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)}
-        expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps}
+        expanded={expanded} liveEnabled={liveEnabled} fps={fps}
         onZoom={onZoom} versions={versions.cameras} allowWhep={admin} mediaClient={mediaClient}
         nodeUID={nodeUID} mediaActive={fetchPictures} placeholder={placeholder}
-        overlayTop={(cameraMetrics, cameraVersion) => (
+        overlayTop={({ metrics, measuredFps }, cameraVersion) => (
           <StationTileOverlay
             station={station} node={node} siteNode={siteNode} labels={labels} admin={admin} zh={zh}
             tile={tile} admission={admission} versions={versions} holderMachine={holderMachine}
-            cameraMetrics={cameraMetrics} cameraVersion={cameraVersion} measuredFps={measuredFps}
+            cameraMetrics={metrics} cameraVersion={cameraVersion} measuredFps={measuredFps}
             chosen={chosen} chooseDisabled={chooseDisabled} expanded={expanded}
             onChoose={onChoose} onToggle={onToggle}
           />
