@@ -42,7 +42,7 @@ func (g *Gateway) cameraWHEPSource(c *gin.Context) (source camerarelay.Source, o
 		respondError(c, http.StatusConflict, CodeInvalidRequest, "camera namespace is not a Cluster's")
 		return source, false
 	}
-	source.Agent, source.Pod, ok = g.memberNodes().RunningRobotAddon(c)
+	source.Agent, source.Pod, ok = g.stationCameraRoutes().RunningRobotAddon(c)
 	return source, ok
 }
 
