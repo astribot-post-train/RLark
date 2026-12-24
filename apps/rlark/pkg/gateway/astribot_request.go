@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -87,6 +88,19 @@ func bindJSON(c *gin.Context, into any) bool {
 		return false
 	}
 	return true
+}
+
+// postJSON posts a JSON body with the client.
+func postJSON(ctx context.Context, client *http.Client, address string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	return client.Do(request)
 }
 
 // decodeOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes (or nothing, when

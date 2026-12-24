@@ -126,12 +126,7 @@ func (g *Gateway) revokeOnServer(ctx context.Context, identity any) *refuse.Refu
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	address := strings.TrimSuffix(g.config.ServerAddress, "/") + "/api/revoke"
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
-	if err != nil {
-		return refuse.New(http.StatusServiceUnavailable, CodeNotConfigured, "invalid server address")
-	}
-	request.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Transport: g.serverTransport}).Do(request)
+	resp, err := postJSON(ctx, &http.Client{Transport: g.serverTransport}, address, bytes.NewReader(body), nil)
 	if err != nil {
 		return refuse.Unavailable("server revocation request failed; outcome may be unknown")
 	}

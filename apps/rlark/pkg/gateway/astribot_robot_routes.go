@@ -101,27 +101,26 @@ func (g *Gateway) robotsRoutes() stations.RobotRoutes {
 
 func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1.Node, uid string) error {
 	resource := rlarkv1alpha1.GroupVersion.WithResource("nodes").GroupResource()
-	conflict := func() error {
-		return apierrors.NewConflict(resource, node.Name, errors.New("site node no longer matches this robot instance"))
-	}
-	if uid == "" || string(node.Status.KubernetesNodeUID) != uid || node.GetDeletionTimestamp() != nil ||
-		node.Labels[stationv1alpha1.RobotModelLabel] == "" {
-		return conflict()
+	changed := apierrors.NewConflict(resource, node.Name, errors.New("site node no longer matches this robot instance"))
+	isInstance := uid != "" && string(node.Status.KubernetesNodeUID) == uid && node.DeletionTimestamp == nil
+	if !isInstance || node.Labels[stationv1alpha1.RobotModelLabel] == "" {
+		return changed
 	}
 	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(node.Namespace), node.Name)
 	if err != nil {
 		return err
 	}
 	phase := stations.EnrollmentPhase(&record)
-	if record.Spec.NodeUID != uid || record.GetDeletionTimestamp() != nil || phase == "Retired" || phase == "Conflict" {
-		return conflict()
+	recordsInstance := record.Spec.NodeUID == uid && record.DeletionTimestamp == nil
+	if !recordsInstance || phase == "Retired" || phase == "Conflict" {
+		return changed
 	}
 	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, g.clusters(), record.Spec.ClusterID)
 	if err != nil {
 		return err
 	}
-	if cluster.GetDeletionTimestamp() != nil || cluster.Spec.AgentNamespace != node.Namespace {
-		return conflict()
+	if cluster.DeletionTimestamp != nil || cluster.Spec.AgentNamespace != node.Namespace {
+		return changed
 	}
 	return nil
 }
@@ -147,11 +146,6 @@ func (g *Gateway) validateRollCallMember(ctx context.Context, namespace, name, u
 func (g *Gateway) forwardRobotPose(ctx context.Context, agent, node, actor string, body []byte) (*http.Response, error) {
 	address := fmt.Sprintf("%s/api/nodeproxy/%s/%s/api/astribot/services/s1u-power/pose",
 		strings.TrimSuffix(g.config.ServerAddress, "/"), url.PathEscape(agent), url.PathEscape(node))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Remote-User", actor)
-	return (&http.Client{Transport: g.serverTransport}).Do(req)
+	client := &http.Client{Transport: g.serverTransport}
+	return postJSON(ctx, client, address, bytes.NewReader(body), map[string]string{"X-Remote-User": actor})
 }

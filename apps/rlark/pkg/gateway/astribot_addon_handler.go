@@ -18,15 +18,15 @@ import (
 // parameter. It answers the request and returns false when any of that fails.
 func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string, version *string, values map[string]string) bool {
 	meta, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version)
-	switch {
-	case errors.Is(err, addons.ErrNotInCatalog):
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, err.Error())
-		return false
-	case errors.Is(err, addons.ErrPublishedOtherwise):
-		respondError(c, http.StatusConflict, CodeResourceConflict, err.Error())
-		return false
-	case err != nil:
-		respondError(c, http.StatusInternalServerError, CodeInternalError, err.Error())
+	if err != nil {
+		status := http.StatusInternalServerError
+		switch {
+		case errors.Is(err, addons.ErrNotInCatalog):
+			status = http.StatusNotFound
+		case errors.Is(err, addons.ErrPublishedOtherwise):
+			status = http.StatusConflict
+		}
+		respondError(c, status, refusalCodes[status], err.Error())
 		return false
 	}
 	*version = meta.Version

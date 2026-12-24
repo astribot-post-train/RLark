@@ -43,13 +43,7 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 	}
 	entry := machine.Status.Entry.Address // on the site's own network
 	offer := http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+entry+":5100/offer", offer)
-	if err != nil {
-		respondUnavailable(c, err.Error())
-		return
-	}
-	request.Header.Set("Content-Type", "application/json")
-	answer, err := g.vendorCameraClient.Do(request)
+	answer, err := postJSON(ctx, g.vendorCameraClient, "http://"+entry+":5100/offer", offer, nil)
 	if err != nil {
 		respondUnavailable(c, fmt.Sprintf("the robot's Orin at %s: %v", entry, err))
 		return

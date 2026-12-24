@@ -41,35 +41,42 @@ func (g *Gateway) handleNodeEvents(c *gin.Context) {
 	c.Writer.Flush()
 	heartbeat := time.NewTicker(nodeEventsHeartbeat)
 	defer heartbeat.Stop()
-	encoder := json.NewEncoder(c.Writer)
 	told := map[types.UID]string{}
 	for {
+		var line []byte
 		select {
 		case <-ctx.Done():
 			return
 		case <-ended:
 			return
 		case <-heartbeat.C:
-			_, err = c.Writer.Write([]byte("\n"))
 		case event := <-events:
 			node, ok := event.Object.(*rlarkiov1alpha1.Node)
 			if !ok { // the watch's own error: the client begins anew
 				return
 			}
-			node = node.DeepCopy()
-			node.ManagedFields = nil
-			content := nodeContent(node)
-			if event.Type == watch.Modified && told[node.UID] == content {
+			if line = nodeEventLine(told, event.Type, node); line == nil {
 				continue
 			}
-			told[node.UID] = content
-			err = encoder.Encode(gin.H{"type": event.Type, "node": node})
 		}
-		if err != nil {
+		if _, err := c.Writer.Write(append(line, '\n')); err != nil {
 			return
 		}
 		c.Writer.Flush()
 	}
+}
+
+// nodeEventLine is the event as the client reads it, nil when what it was last told of the Node is still so.
+func nodeEventLine(told map[types.UID]string, kind watch.EventType, node *rlarkiov1alpha1.Node) []byte {
+	node = node.DeepCopy()
+	node.ManagedFields = nil
+	content := nodeContent(node)
+	if kind == watch.Modified && told[node.UID] == content {
+		return nil
+	}
+	told[node.UID] = content
+	line, _ := json.Marshal(gin.H{"type": kind, "node": node})
+	return line
 }
 
 // watchNodes merges the Node watches of the clusters until ctx is done; ended tells when one of them ends by itself.
