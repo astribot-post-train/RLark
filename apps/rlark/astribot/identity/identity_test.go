@@ -229,7 +229,7 @@ func TestPlaneRotatesEveryComponentBeforeRetiring(t *testing.T) {
 	kcp, dir := kcpWithTokens(), Dir(t.TempDir())
 	other := Component{Name: "rlark-server", Namespace: Namespace, ServiceAccount: "rlark-server", ClusterRole: "cluster-admin"}
 	p := plane{kcp: kcp, server: "https://kcp", components: []Component{gateway, other}, store: dir}
-	if err := p.issue(t.Context()); err != nil {
+	if _, err := p.give(t.Context(), "token", Issue); err != nil {
 		t.Fatal(err)
 	}
 	kcp.ClearActions()
