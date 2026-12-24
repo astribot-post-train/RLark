@@ -32,6 +32,32 @@ func managementNode(namespace, name string) *rlarkv1alpha1.Node {
 	return &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
 }
 
+// readAdmission, readOperation and readEnrollment read one record of a node. Their errors name it and wrap the API's:
+// apierrors.IsNotFound tells a missing one.
+func readAdmission(ctx context.Context, reader client.Reader, namespace, name string) (*stationv1alpha1.NodeAdmission, error) {
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, admission); err != nil {
+		return nil, fmt.Errorf("read NodeAdmission %s: %w", name, err)
+	}
+	return admission, nil
+}
+
+func readOperation(ctx context.Context, reader client.Reader, namespace, name string) (*stationv1alpha1.NodeOperation, error) {
+	operation := &stationv1alpha1.NodeOperation{}
+	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, operation); err != nil {
+		return nil, fmt.Errorf("read NodeOperation %s: %w", name, err)
+	}
+	return operation, nil
+}
+
+func readEnrollment(ctx context.Context, reader client.Reader, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
+	enrollment := &stationv1alpha1.NetworkEnrollment{}
+	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, enrollment); err != nil {
+		return nil, fmt.Errorf("read NetworkEnrollment %s: %w", name, err)
+	}
+	return enrollment, nil
+}
+
 // ManagementClusterResolver maps exactly one Cluster.spec.agentNamespace to its
 // immutable Cluster object name. Duplicate claims fail closed.
 type ManagementClusterResolver struct{ Reader client.Reader }
@@ -59,16 +85,13 @@ func (r ManagementClusterResolver) ClusterOfNamespace(ctx context.Context, names
 
 // Namespace returns the management namespace of a registered cluster.
 func (r ManagementClusterResolver) Namespace(ctx context.Context, clusterID string) (string, error) {
-	list := &rlarkv1alpha1.ClusterList{}
-	if err := r.Reader.List(ctx, list); err != nil {
-		return "", fmt.Errorf("list RLark Clusters: %w", err)
+	cluster := &rlarkv1alpha1.Cluster{}
+	if err := r.Reader.Get(ctx, types.NamespacedName{Name: clusterID}, cluster); apierrors.IsNotFound(err) {
+		return "", ErrInvalidRegistration
+	} else if err != nil {
+		return "", fmt.Errorf("read RLark Cluster %s: %w", clusterID, err)
 	}
-	for i := range list.Items {
-		if list.Items[i].Name == clusterID && list.Items[i].Spec.AgentNamespace != "" {
-			return list.Items[i].Spec.AgentNamespace, nil
-		}
-	}
-	return "", ErrInvalidRegistration
+	return cluster.Spec.AgentNamespace, nil
 }
 
 // ManagementNodeReadiness reads a namespaced RLark Node without trusting labels
@@ -95,14 +118,15 @@ type StationJoinedReadiness struct {
 }
 
 func (r StationJoinedReadiness) Ready(ctx context.Context, namespace, nodeName, nodeUID string) (bool, error) {
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: nodeName}, enrollment); apierrors.IsNotFound(err) {
+	enrollment, err := readEnrollment(ctx, r.Reader, namespace, nodeName)
+	if apierrors.IsNotFound(err) {
 		return false, nil
 	} else if err != nil {
-		return false, fmt.Errorf("read NetworkEnrollment %s: %w", nodeName, err)
+		return false, err
 	}
 	if nodeState(enrollment) == stationv1alpha1.NodeStateConflict {
-		return false, fmt.Errorf("%w: the record of %s is of Node UID %s; delete the record and the node registers again", ErrNodeIdentityChanged, nodeName, enrollment.Spec.NodeUID)
+		return false, fmt.Errorf("%w: the record of %s is of Node UID %s; delete the record and the node registers again",
+			ErrNodeIdentityChanged, nodeName, enrollment.Spec.NodeUID)
 	}
 	if enrollment.Spec.Retired || enrollment.Spec.NodeUID != nodeUID || nodeState(enrollment) != stationv1alpha1.NodeStateBound {
 		return false, nil

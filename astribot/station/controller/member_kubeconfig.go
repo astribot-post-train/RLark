@@ -40,7 +40,7 @@ func (s SecretKubeconfigSource) Kubeconfig(ctx context.Context, clusterID string
 	if len(data) == 0 {
 		return nil, errors.New("member kubeconfig Secret has no kubeconfig data")
 	}
-	return append([]byte(nil), data...), nil
+	return data, nil
 }
 
 type MemberKubeconfigSource interface {
