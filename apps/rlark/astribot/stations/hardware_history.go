@@ -24,8 +24,7 @@ type hardwareHistoryRequest struct {
 // parseHardwareHistory reads a request that has namespace, metric and hours once each, and nothing else.
 func parseHardwareHistory(c *gin.Context) (hardwareHistoryRequest, bool) {
 	query, err := url.ParseQuery(c.Request.URL.RawQuery)
-	onceEach := len(query) == 3 && len(query["namespace"]) == 1 && len(query["metric"]) == 1 && len(query["hours"]) == 1
-	if err != nil || !onceEach {
+	if err != nil || !onceEach(query, "namespace", "metric", "hours") {
 		return hardwareHistoryRequest{}, false
 	}
 	span, known := hardwareSteps[query.Get("hours")]

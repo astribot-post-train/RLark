@@ -127,13 +127,12 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 		return err
 	}
 	written, err := typedobject.Encode(admit)
-	if err != nil {
-		return errMachineRequest
+	if err == nil {
+		err = unstructured.SetNestedMap(object.Object, written.Object, "spec", "admit")
 	}
-	if err := unstructured.SetNestedMap(object.Object, written.Object, "spec", "admit"); err != nil {
-		return errMachineRequest
+	if err == nil {
+		_, err = a.resource.Update(ctx, object, metav1.UpdateOptions{})
 	}
-	_, err = a.resource.Update(ctx, object, metav1.UpdateOptions{})
 	if apierrors.IsConflict(err) {
 		return errors.New("the machine changed meanwhile; try again")
 	}

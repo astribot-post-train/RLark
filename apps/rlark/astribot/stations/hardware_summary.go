@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -72,9 +73,7 @@ func hardwareScope(c *gin.Context) (names []string, problem string) {
 	if peers := query.Get("peers"); peers != "" {
 		names = append(names, strings.Split(peers, ",")...)
 	}
-	namespaces, peerLists := len(query["namespace"]), len(query["peers"])
-	onceEach := namespaces == 1 && peerLists <= 1 && len(query) <= namespaces+peerLists
-	if !onceEach || len(names) > 100 || len(validation.IsDNS1123Label(query.Get("namespace"))) != 0 {
+	if !onceEach(query, "namespace", "peers") || len(names) > 100 || len(validation.IsDNS1123Label(query.Get("namespace"))) != 0 {
 		return nil, "invalid hardware scope"
 	}
 	seen := map[string]bool{}
@@ -85,6 +84,16 @@ func hardwareScope(c *gin.Context) (names []string, problem string) {
 		seen[name] = true
 	}
 	return names, ""
+}
+
+// onceEach says whether the query has no key but these, and none of them twice.
+func onceEach(query url.Values, keys ...string) bool {
+	for key, values := range query {
+		if len(values) != 1 || !slices.Contains(keys, key) {
+			return false
+		}
+	}
+	return true
 }
 
 // currentHardware reads the named nodes' samples and keeps those of the Node that has the name now: never a previous
