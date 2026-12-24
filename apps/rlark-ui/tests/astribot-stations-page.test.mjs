@@ -504,9 +504,9 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(page, /A Run that is using the robot is interrupted at once/);
   assert.match(page, /nodeUID: item\.spec\.nodeUID/);
   // Public administration uses the versioned Gateway POST. Internal administration keeps its older Node PATCH call.
-  assert.match(stationsApi, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
+  assert.match(stationsApi, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion: string, nodeUID: string\)/);
   assert.match(stationsApi, /if \(webBase\(\) === "\/rlark"\)[\s\S]*?method: "POST", body: \{ request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion \}/);
-  assert.match(stationsApi, /labels: \{ \[RESTART_REQUEST_LABEL\]: requestID \},[\s\S]*?\.\.\.\(resourceVersion \? \{ resourceVersion \} : \{\}\)/);
+  assert.match(stationsApi, /labels: \{ \[RESTART_REQUEST_LABEL\]: requestID \},\s*resourceVersion,/);
   assert.match(stationsApi, /nodesApi\.patch/);
   assert.doesNotMatch(page, /robot-restart/);
   assert.doesNotMatch(page, /wake-on-lan|WakeOnLan/i);

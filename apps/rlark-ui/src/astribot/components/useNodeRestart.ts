@@ -86,6 +86,20 @@ function submittedText(node: string, requestID: string, t: Text): string {
   );
 }
 
+const sendingRequest = (
+  { key, node: name, namespace }: NodeRestartTarget,
+  { metadata }: CRDNode,
+  requestID: string,
+): NodeRestartRequest => ({
+  key,
+  node: name,
+  namespace,
+  requestID,
+  phase: "sending",
+  startedAt: performance.now(),
+  observation: readNodeRestart(metadata.labels, metadata.annotations),
+});
+
 // Where the request stands by the Node's own records, which only speak for the machine the station record is bound to.
 function readProgress(
   node: CRDNode,
@@ -173,20 +187,10 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     }
     const requestID = newRestartRequestID();
     // The read that passed the outstanding-request check pins the object: a 409 is reported, not retried.
-    const resourceVersion = node.metadata.resourceVersion;
+    const resourceVersion = node.metadata.resourceVersion!;
     generations.current.set(target.key, requestID);
-    tracked.setRequests((all) => ({
-      ...all,
-      [target.key]: {
-        key: target.key,
-        node: target.node,
-        namespace: target.namespace,
-        requestID,
-        phase: "sending",
-        startedAt: performance.now(),
-        observation: readNodeRestart(node.metadata.labels, node.metadata.annotations),
-      },
-    }));
+    const sending = sendingRequest(target, node, requestID);
+    tracked.setRequests((all) => ({ ...all, [target.key]: sending }));
     try {
       await stationsApi.requestRestart(target.node, target.namespace, requestID, resourceVersion, target.nodeUID);
     } catch (reason) {
