@@ -68,20 +68,11 @@ func (g *Gateway) storeProvisionAgentCertSecret(
 	namespace := g.managementNamespace()
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      secretName,
-			Namespace: namespace,
-			Labels: map[string]string{
-				common.AgentCertLabelKey: common.AgentCertLabelValue,
-			},
-			Annotations: map[string]string{
-				"rlark.io/cluster-id": clusterID,
-			},
+			Name: secretName, Namespace: namespace,
+			Labels:      map[string]string{common.AgentCertLabelKey: common.AgentCertLabelValue},
+			Annotations: map[string]string{"rlark.io/cluster-id": clusterID},
 		},
-		Data: map[string][]byte{
-			"ca.crt":  caCert,
-			"tls.crt": agentCert,
-			"tls.key": agentKey,
-		},
+		Data: map[string][]byte{"ca.crt": caCert, "tls.crt": agentCert, "tls.key": agentKey},
 	}
 	secrets := g.rawClient.CoreV1().Secrets(namespace)
 	if provisionUID != "" {

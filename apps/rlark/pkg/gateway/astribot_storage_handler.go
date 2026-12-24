@@ -52,11 +52,11 @@ func (g *Gateway) storageNameFree(c *gin.Context, name string) bool {
 // stored value. It returns the declaration as it was.
 func (g *Gateway) prepareStorageUpdate(c *gin.Context, name string, req *CreateStorageClassRequest) (storageconfig.Class, bool) {
 	class, err := storageconfig.ClassByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
+	if errors.IsNotFound(err) {
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
+		return class, false
+	}
 	if err != nil {
-		if errors.IsNotFound(err) {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
-			return class, false
-		}
 		respondKubeError(c, fmt.Sprintf("get storage class replication: %v", err), err)
 		return class, false
 	}

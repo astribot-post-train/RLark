@@ -39,8 +39,7 @@ type cameraMediaEndpoint struct {
 }
 
 func newCameraWHEP() (*cameraWHEP, error) {
-	origin := os.Getenv("RLARK_CAMERA_WHEP_ORIGIN")
-	if origin == "" {
+	if os.Getenv("RLARK_CAMERA_WHEP_ORIGIN") == "" {
 		return nil, nil
 	}
 	target, err := cameraMediaOrigin("RLARK_CAMERA_WHEP_ORIGIN")

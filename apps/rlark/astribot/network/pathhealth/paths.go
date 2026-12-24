@@ -78,10 +78,6 @@ type Path struct {
 // ProbeStates are the states of a path's probe, the worst first.
 var ProbeStates = []string{"unreachable", "timeout", "degraded", "unknown", "unsupported", "queued", "insufficient_samples", "unconfigured", "healthy"}
 
-func pathKey(row db.NetworkWindow) db.NetworkPathKey {
-	return db.NetworkPathKey{SourceUID: row.SourceUID, DestinationUID: row.DestinationUID, Transport: row.Transport, RouteID: row.RouteID}
-}
-
 func pathID(key db.NetworkPathKey) string {
 	encoded, _ := json.Marshal(key)
 	return base64.RawURLEncoding.EncodeToString(encoded)
@@ -94,9 +90,12 @@ func DecodePathID(id string) (db.NetworkPathKey, error) {
 		return key, fmt.Errorf("invalid path ID")
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(id)
-	if err != nil || json.Unmarshal(raw, &key) != nil || key.SourceUID == "" || key.DestinationUID == "" ||
-		key.RouteID == "" || (key.Transport != observability.DirectTCP && key.Transport != observability.SSHRelay) ||
-		pathID(key) != id {
+	if err == nil {
+		err = json.Unmarshal(raw, &key)
+	}
+	named := key.SourceUID != "" && key.DestinationUID != "" && key.RouteID != ""
+	known := key.Transport == observability.DirectTCP || key.Transport == observability.SSHRelay
+	if err != nil || !named || !known || pathID(key) != id {
 		return db.NetworkPathKey{}, fmt.Errorf("invalid path ID")
 	}
 	return key, nil
@@ -116,7 +115,7 @@ func Paths(rows []db.NetworkWindow, inventory Inventory, now time.Time) []Path {
 		if !sourceCurrent || !destinationCurrent || source.NodeRef != row.Source || destination.NodeRef != row.Window.Destination {
 			continue
 		}
-		key := pathKey(row)
+		key := db.NetworkPathKey{SourceUID: row.SourceUID, DestinationUID: row.DestinationUID, Transport: row.Transport, RouteID: row.RouteID}
 		groups[key] = append(groups[key], row)
 	}
 	paths := make([]Path, 0, len(groups))

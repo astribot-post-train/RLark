@@ -153,15 +153,14 @@ func (g *Gateway) readNetworkSnapshot(c *gin.Context) (db.NetworkSnapshot, pathh
 		return db.NetworkSnapshot{}, inventory, false
 	}
 	snapshot, err := g.dbClient.ReadNetworkSnapshot(c.Request.Context(), id, time.Now())
+	if err == nil {
+		err = json.Unmarshal(snapshot.Inventory, &inventory)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "network observation snapshot expired")
 		return snapshot, inventory, false
 	}
 	if err != nil {
-		networkUnavailable(c, err)
-		return snapshot, inventory, false
-	}
-	if err := json.Unmarshal(snapshot.Inventory, &inventory); err != nil {
 		networkUnavailable(c, err)
 		return snapshot, inventory, false
 	}
@@ -223,11 +222,11 @@ func networkOffset(raw, scope string) (int, error) {
 		return 0, nil
 	}
 	var cursor networkCursor
-	if len(raw) > 128 {
-		return 0, fmt.Errorf("invalid network cursor")
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err == nil {
+		err = json.Unmarshal(decoded, &cursor)
 	}
-	urlBytes, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || json.Unmarshal(urlBytes, &cursor) != nil || cursor.Scope != scope || cursor.Offset <= 0 {
+	if err != nil || len(raw) > 128 || cursor.Scope != scope || cursor.Offset <= 0 {
 		return 0, fmt.Errorf("invalid network cursor")
 	}
 	return cursor.Offset, nil
