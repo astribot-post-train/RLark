@@ -31,17 +31,16 @@ export function resolveWhepSession(
   origin: string,
   postPath: string,
 ): ResolvedWhepSession {
-  if (!location?.trim()) return { ok: false, reason: "missing" };
+  if (!location) return { ok: false, reason: "missing" };
   const page = new URL(origin);
   const resolved = new URL(location, page);
   if (resolved.origin !== page.origin || resolved.username || resolved.password)
     return { ok: false, reason: "cross-origin" };
-  const names = resolved.searchParams.getAll("namespace");
-  const extraQuery = [...resolved.searchParams.keys()].some((key) => key !== "namespace");
-  if (extraQuery || names.length !== 1 || names[0] !== namespace) return { ok: false, reason: "namespace" };
-  const prefix = `${new URL(postPath, page).pathname.replace(/\/+$/, "")}/`;
-  const session = resolved.pathname.slice(prefix.length);
-  if (resolved.hash || !resolved.pathname.startsWith(prefix) || !WHEP_SESSION_UUID.test(session))
+  if (resolved.searchParams.toString() !== new URLSearchParams({ namespace }).toString())
+    return { ok: false, reason: "namespace" };
+  const collection = `${new URL(postPath, page).pathname}/`;
+  const session = resolved.pathname.slice(collection.length);
+  if (resolved.hash || !resolved.pathname.startsWith(collection) || !WHEP_SESSION_UUID.test(session))
     return { ok: false, reason: "resource" };
-  return { ok: true, url: `${resolved.origin}${resolved.pathname}${resolved.search}` };
+  return { ok: true, url: resolved.href };
 }
