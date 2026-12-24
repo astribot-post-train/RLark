@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package forward
 
 import (
 	"net"
@@ -56,8 +56,8 @@ func TestKernelForwards(t *testing.T) {
 		}
 	}
 
-	forwards := []forward{forwardTo(t, "198.51.100.0/24", "10.253.0.2", "10.253.0.4")}
-	if err := applyForwards(forwards, "tun-test"); err != nil {
+	forwards := []Forward{forwardTo(t, "198.51.100.0/24", "10.253.0.2", "10.253.0.4")}
+	if err := Apply(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -85,26 +85,26 @@ func TestKernelForwards(t *testing.T) {
 	}
 	// A source fewer.
 	forwards[0].sources = forwards[0].sources[1:]
-	if err := applyForwards(forwards, "tun-test"); err != nil {
+	if err := Apply(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
 	if got := listedOf(t, forwardChain); !slices.Equal(got, slices.Delete(slices.Clone(want), 2, 3)) {
 		t.Fatalf("filter after a source left:\n%s", strings.Join(got, "\n"))
 	}
-	if err := applyForwards(forwards, "tun-test"); err != nil {
+	if err := Apply(forwards, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := applyForwards([]forward{forwardTo(t, "203.0.113.0/24", "10.253.0.2")}, "tun-test"); err == nil {
+	if err := Apply([]Forward{forwardTo(t, "203.0.113.0/24", "10.253.0.2")}, "tun-test"); err == nil {
 		t.Fatal("forwarded a network routed back into the tunnel")
 	}
-	if err := applyForwards(nil, "tun-test"); err != nil {
+	if err := Apply(nil, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
 	if got := slices.Concat(listedOf(t, forwardChain), listedOf(t, snatChain)); len(got) > 0 {
 		t.Fatalf("left after forwarding nothing:\n%s", strings.Join(got, "\n"))
 	}
-	if err := applyForwards(nil, "tun-test"); err != nil {
+	if err := Apply(nil, "tun-test"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -114,7 +114,7 @@ func TestKernelForwardsTheNAS(t *testing.T) {
 	if os.Getenv("STATION_FORWARD_TOPOLOGY") != "1" {
 		t.Skip("run by tests/forward-namespace.sh")
 	}
-	if err := applyForwards([]forward{forwardTo(t, "10.11.5.12/32", "10.254.240.2", "10.254.240.4")}, "wg-test"); err != nil {
+	if err := Apply([]Forward{forwardTo(t, "10.11.5.12/32", "10.254.240.2", "10.254.240.4")}, "wg-test"); err != nil {
 		t.Fatal(err)
 	}
 }

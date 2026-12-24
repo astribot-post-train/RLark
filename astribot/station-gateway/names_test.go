@@ -60,15 +60,3 @@ func TestWriteResolvFollowsTheSiteAndElseTheMachine(t *testing.T) {
 		}
 	}
 }
-
-func TestParseTakesNamesAndNameServers(t *testing.T) {
-	d, err := parse([]byte(`{"interface":"st-wg0","address":"10.254.240.3/32","listenPort":51820,"mtu":1380,"peers":[],"routes":[],"names":[{"name":"cp.c1.rlark.internal","address":"10.254.240.5"}],"dns":["192.168.31.1"]}`))
-	if err != nil || len(d.Names) != 1 || d.Names[0].Address != "10.254.240.5" || len(d.DNS) != 1 {
-		t.Fatalf("%+v %v", d, err)
-	}
-	for _, bad := range []string{`"names":[{"name":"a b","address":"10.0.0.1"}]`, `"names":[{"name":"a","address":"x"}]`, `"dns":["x"]`} {
-		if _, err := parse([]byte(`{"interface":"st-wg0","address":"10.254.240.3/32","listenPort":51820,"mtu":1380,"peers":[],"routes":[],` + bad + `}`)); err == nil {
-			t.Fatalf("accepted %s", bad)
-		}
-	}
-}

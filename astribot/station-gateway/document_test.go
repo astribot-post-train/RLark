@@ -220,6 +220,10 @@ func TestReportLinkSendsTheRecordWhenItChanged(t *testing.T) {
 	if sent, state := reportLink(api, path, nil); sent != nil || state != "" || server.requests != 0 {
 		t.Fatalf("without link.json: %q %q after %d requests", sent, state, server.requests)
 	}
+	type link struct { // as package heal keeps it
+		RLark int64 `json:"rlark,omitempty"`
+		nodeapi.Link
+	}
 	write := func(record link) {
 		data, _ := json.Marshal(record)
 		if err := os.WriteFile(path, data, 0644); err != nil {

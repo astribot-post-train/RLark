@@ -1,4 +1,4 @@
-package main
+package forward
 
 import (
 	"net/netip"
@@ -10,9 +10,9 @@ import (
 )
 
 // forwardTo is a forward as parse makes it.
-func forwardTo(t *testing.T, destination string, sources ...string) forward {
+func forwardTo(t *testing.T, destination string, sources ...string) Forward {
 	t.Helper()
-	forwards, err := parseForwards([]tunneldoc.Forward{{Destination: destination, Sources: sources}})
+	forwards, err := Parse([]tunneldoc.Forward{{Destination: destination, Sources: sources}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,24 +53,6 @@ func TestTableScript(t *testing.T) {
 		script := forwardChain.script(c.rules, c.listed)
 		if want := "*filter\n" + c.want + "\nCOMMIT\n"; c.want == "" && script != "" || c.want != "" && script != want {
 			t.Errorf("%s: %q", name, script)
-		}
-	}
-}
-
-func TestParseForwards(t *testing.T) {
-	const base = `{"interface":"st-wg0","address":"10.254.240.1/32","listenPort":51820,"mtu":1380,"peers":[],"routes":[],"forwards":`
-	if d, err := parse([]byte(base + `[{"destination":"10.11.5.12/32","sources":["10.254.240.2"]}]}`)); err != nil || len(d.forwards) != 1 {
-		t.Fatalf("%+v %v", d, err)
-	}
-	for _, refused := range []string{
-		`[{"destination":"0.0.0.0/0","sources":["10.254.240.2"]}]`,
-		`[{"destination":"10.11.5.12","sources":["10.254.240.2"]}]`,
-		`[{"destination":"10.11.5.12/32","sources":[]}]`,
-		`[{"destination":"10.11.5.12/32","sources":["10.254.240.2/32"]}]`,
-		`[{"destination":"10.11.5.12/32","sources":["10.254.240.2"],"port":445}]`,
-	} {
-		if _, err := parse([]byte(base + refused + `}`)); err == nil {
-			t.Errorf("accepted %s", refused)
 		}
 	}
 }

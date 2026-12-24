@@ -1,4 +1,4 @@
-package main
+package heal
 
 import (
 	"fmt"
@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -25,13 +26,13 @@ const (
 	stepRestart   = "restart"
 )
 
-// observe takes whether a dialled peer answered within handshakeAge; a node
+// observe takes whether a dialled peer answered within HandshakeAge; a node
 // that dials no one is never down.
 func (l *link) observe(answered bool, now time.Time) {
 	if !answered {
 		if l.State != "down" {
 			l.State, l.Since, l.Done = "down", now.Unix(), nil
-			l.record(now, "down", fmt.Sprintf("no peer this node dials has answered for %s", handshakeAge))
+			l.record(now, "down", fmt.Sprintf("no peer this node dials has answered for %s", wireguard.HandshakeAge))
 		}
 		return
 	}
@@ -41,7 +42,7 @@ func (l *link) observe(answered bool, now time.Time) {
 	if l.State != "up" {
 		l.State, l.Since, l.Done = "up", now.Unix(), nil
 	}
-	if now.Unix()-l.Since >= int64(healSettled/time.Second) {
+	if now.Unix()-l.Since >= int64(settled/time.Second) {
 		l.Restarts = 0
 	}
 }
@@ -55,9 +56,9 @@ func (l *link) step(now time.Time) string {
 	switch {
 	case !slices.Contains(l.Done, stepUplink):
 		return stepUplink
-	case elapsed >= healTunnelAfter && !slices.Contains(l.Done, stepWireguard):
+	case elapsed >= tunnelAfter && !slices.Contains(l.Done, stepWireguard):
 		return stepWireguard
-	case elapsed >= healRestartAfter && l.restartDue(now):
+	case elapsed >= restartAfter && l.restartDue(now):
 		return stepRestart
 	}
 	return ""
@@ -85,10 +86,10 @@ func (l *link) noteStationAPI(asked bool, reached, now, started time.Time) {
 	if reached.After(started) {
 		last = reached
 	}
-	lost := now.Sub(last) > handshakeAge
+	lost := now.Sub(last) > wireguard.HandshakeAge
 	switch {
 	case lost && !l.RLarkLost:
-		l.record(now, "rlark", fmt.Sprintf("Station API has not answered for %s", handshakeAge))
+		l.record(now, "rlark", fmt.Sprintf("Station API has not answered for %s", wireguard.HandshakeAge))
 	case !lost && l.RLarkLost:
 		l.record(now, "rlark", "Station API answers again")
 	}
@@ -100,9 +101,7 @@ func (l *link) restartWait() time.Duration {
 	if l.Restarts == 0 {
 		return 0
 	}
-	// The shift is bounded too: restarts are counted without end, and a wait
-	// that overflowed would ask for one with every pass.
-	return min(healRestartFirst<<min(l.Restarts-1, 4), healRestartLast)
+	return restartFirst << min(l.Restarts-1, restartDoubled)
 }
 
 func (l *link) record(now time.Time, step, result string) {

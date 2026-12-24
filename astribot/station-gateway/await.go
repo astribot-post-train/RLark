@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
+	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -68,14 +70,14 @@ func (a awaiter) run(dialled map[string]bool, keepalive time.Duration) error {
 
 // awaitPeers is --await-peers: the node of the document at configPath waits for the peers it dials.
 func awaitPeers(configPath string, key wgtypes.Key) error {
-	from := sources{static: configPath}
-	_, d, _, err := from.read()
+	from := config.Sources{Static: configPath}
+	_, d, _, err := from.Read()
 	if err != nil {
 		return err
 	}
 	dialled := map[string]bool{}
 	keepalive := 25 * time.Second
-	for _, p := range d.dialled() {
+	for _, p := range d.Dialled() {
 		dialled[p.PublicKey.String()] = true
 		keepalive = max(keepalive, *p.PersistentKeepaliveInterval)
 	}
@@ -94,7 +96,7 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 
 // lastHandshakes are the interface's, by the peer's key.
 func lastHandshakes(name string) (map[string]time.Time, error) {
-	device, err := readDevice(name)
+	device, err := wireguard.Read(name)
 	if err != nil {
 		return nil, err
 	}

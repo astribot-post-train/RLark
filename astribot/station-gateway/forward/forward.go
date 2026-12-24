@@ -1,4 +1,6 @@
-package main
+// Package forward carries the tunnel's traffic on to the networks beyond this
+// node that the document declares, with iptables.
+package forward
 
 import (
 	"errors"
@@ -8,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/routes"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
@@ -20,20 +23,20 @@ var (
 	snatChain    = tableChain{"nat", "POSTROUTING", "RLARK-STATION-SNAT"}
 )
 
-// forward is a network beyond this node it carries the traffic of sources to.
-type forward struct {
+// Forward is a network beyond this node it carries the traffic of sources to.
+type Forward struct {
 	destination netip.Prefix
 	sources     []netip.Addr
 }
 
-func parseForwards(declared []tunneldoc.Forward) ([]forward, error) {
-	var forwards []forward
+func Parse(declared []tunneldoc.Forward) ([]Forward, error) {
+	var forwards []Forward
 	for _, d := range declared {
 		destination, err := netip.ParsePrefix(d.Destination)
 		if err != nil || !destination.Addr().Is4() || destination.Bits() == 0 || len(d.Sources) == 0 {
 			return nil, errors.New("a forward requires a non-default IPv4 destination prefix and sources")
 		}
-		f := forward{destination: destination}
+		f := Forward{destination: destination}
 		for _, text := range d.Sources {
 			source, err := netip.ParseAddr(text)
 			if err != nil || !source.Is4() {
@@ -56,7 +59,7 @@ type egress struct {
 // egressOf is the node's route to destination. A route back into the tunnel,
 // or one with no source address, cannot carry it on.
 func egressOf(destination netip.Prefix, tunnel string) (egress, error) {
-	route, link, err := wayTo(destination.Addr().AsSlice())
+	route, link, err := routes.WayTo(destination.Addr().AsSlice())
 	if err != nil {
 		return egress{}, fmt.Errorf("forwarded network %s: %w", destination, err)
 	}
@@ -69,7 +72,7 @@ func egressOf(destination netip.Prefix, tunnel string) (egress, error) {
 }
 
 // rules are the forward's in the two chains, as `iptables -S` lists them.
-func (f forward) rules(way egress, tunnel string) (filter, nat []string) {
+func (f Forward) rules(way egress, tunnel string) (filter, nat []string) {
 	destination := f.destination.Masked()
 	for _, source := range f.sources {
 		filter = append(filter, fmt.Sprintf("-A %s -s %s/32 -d %s -i %s -o %s -j ACCEPT",
@@ -142,10 +145,10 @@ func runIptables(program, stdin string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
-// applyForwards keeps the node's two chains what forwards states: rules for
+// Apply keeps the node's two chains what forwards states: rules for
 // these sources only, the packets leaving from the node's address on the way
 // to each network. A node that forwards nothing has neither chain.
-func applyForwards(forwards []forward, tunnel string) error {
+func Apply(forwards []Forward, tunnel string) error {
 	var filter, nat []string
 	for _, f := range forwards {
 		way, err := egressOf(f.destination, tunnel)

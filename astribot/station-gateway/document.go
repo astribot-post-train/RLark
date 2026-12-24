@@ -63,18 +63,18 @@ func reportLink(api *stationapi.Client, path string, sent []byte) ([]byte, strin
 	if errors.Is(err, os.ErrNotExist) {
 		return sent, "" // a hub, or no pass has written it yet
 	}
-	var record link
+	var record nodeapi.Link
 	if err == nil {
 		err = json.Unmarshal(data, &record)
 	}
 	if err != nil {
 		return sent, fmt.Sprintf("read %s: %v", path, err)
 	}
-	data, _ = json.Marshal(record.Link)
+	data, _ = json.Marshal(record)
 	if bytes.Equal(data, sent) {
 		return sent, ""
 	}
-	answer, err := api.Ask("/v1/network/link", &nodeapi.LinkReport{Link: record.Link})
+	answer, err := api.Ask("/v1/network/link", &nodeapi.LinkReport{Link: record})
 	switch {
 	case errors.Is(err, stationapi.ErrNoFile):
 		return sent, ""

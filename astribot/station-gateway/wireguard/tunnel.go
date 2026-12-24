@@ -1,9 +1,12 @@
-package main
+// Package wireguard reconciles the node's WireGuard interface with the document.
+package wireguard
 
 import (
 	"errors"
 	"fmt"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
+	"github.com/rlinf/rlark/astribot/station-gateway/routes"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -18,7 +21,7 @@ func owned(link netlink.Link) bool {
 // ownInterface returns the WireGuard interface of d, created and marked as
 // this program's when it is not there, and refuses one this program did not
 // make or that has another address.
-func ownInterface(d *desired) (netlink.Link, error) {
+func ownInterface(d *config.Desired) (netlink.Link, error) {
 	link, err := netlink.LinkByName(d.Interface)
 	var notFound netlink.LinkNotFoundError
 	if errors.As(err, &notFound) {
@@ -48,16 +51,16 @@ func ownInterface(d *desired) (netlink.Link, error) {
 		return nil, fmt.Errorf("inspect interface addresses: %w", err)
 	}
 	for _, address := range addresses {
-		if address.IPNet.String() != d.address.IPNet.String() {
+		if address.IPNet.String() != d.Address.IPNet.String() {
 			return nil, fmt.Errorf("interface %s has a different IPv4 address; use a new interface for migration", d.Interface)
 		}
 	}
 	return link, nil
 }
 
-// apply reconciles the kernel with d, and removes the routes it installed on
+// Apply reconciles the kernel with d, and removes the routes it installed on
 // its own interface that d no longer lists.
-func apply(d *desired, key wgtypes.Key, dialling *redial) error {
+func Apply(d *config.Desired, key wgtypes.Key, dialling *Redial) error {
 	if d.PublicKey != "" && d.PublicKey != key.PublicKey().String() {
 		return errors.New("configured interface public key does not match the host key")
 	}
@@ -65,11 +68,11 @@ func apply(d *desired, key wgtypes.Key, dialling *redial) error {
 	if err != nil {
 		return err
 	}
-	if err = applyUplink(d.uplinks); err != nil {
+	if err = routes.ApplyUplinks(d.Uplinks); err != nil {
 		return err
 	}
 	// The routes are read before the device is touched.
-	existing, stale, err := tunnelRoutes(link, d.routes)
+	existing, stale, err := routes.InTunnel(link, d.Routes)
 	if err != nil {
 		return err
 	}
@@ -79,11 +82,31 @@ func apply(d *desired, key wgtypes.Key, dialling *redial) error {
 	if err = netlink.LinkSetMTU(link, d.MTU); err != nil {
 		return err
 	}
-	if err = netlink.AddrReplace(link, d.address); err != nil {
+	if err = netlink.AddrReplace(link, d.Address); err != nil {
 		return err
 	}
 	if err = netlink.LinkSetUp(link); err != nil {
 		return err
 	}
-	return replaceTunnelRoutes(link, d.routes, existing, stale)
+	return routes.ReplaceInTunnel(link, d.Routes, existing, stale)
+}
+
+// Remove removes the WireGuard device this program made and says what came of
+// it; the Apply that follows makes it anew, and dials afresh.
+func Remove(name string, dialling *Redial) string {
+	l, err := netlink.LinkByName(name)
+	var notFound netlink.LinkNotFoundError
+	switch {
+	case errors.As(err, &notFound):
+		return "no device to make anew"
+	case err != nil:
+		return err.Error()
+	case !owned(l):
+		return fmt.Sprintf("%s is not this program's", name)
+	}
+	if err := netlink.LinkDel(l); err != nil {
+		return err.Error()
+	}
+	*dialling = Redial{}
+	return name + " removed, made anew by this pass"
 }

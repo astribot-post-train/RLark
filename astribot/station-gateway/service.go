@@ -11,9 +11,13 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station-gateway/clock"
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/rlinf/rlark/astribot/station-gateway/discovery"
+	"github.com/rlinf/rlark/astribot/station-gateway/forward"
+	"github.com/rlinf/rlark/astribot/station-gateway/heal"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
+	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
@@ -40,7 +44,7 @@ func remove(path, what string, report func(string, ...any)) {
 }
 
 // runTunnel is the service: api is without the key, which is read here.
-func runTunnel(from sources, files nodeFiles, api *stationapi.Client) {
+func runTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) {
 	remove(files.observation, "interface observation", log.Fatalf)
 	defer os.Remove(files.observation)
 	remove(readinessPath, "readiness", log.Fatalf)
@@ -48,8 +52,8 @@ func runTunnel(from sources, files nodeFiles, api *stationapi.Client) {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	t.pass() // the first document is there for what follows
-	if from.computed != "" {
-		go askOwn(api, from.computed, t.links.path)
+	if from.Computed != "" {
+		go askOwn(api, from.Computed, t.links.Path)
 		// A hub of a site that declares discovery looks for machines that have not joined.
 		go discovery.Run(t.discovery, api)
 	}
@@ -69,17 +73,17 @@ func runTunnel(from sources, files nodeFiles, api *stationapi.Client) {
 // tunnel is what the passes of runTunnel share.
 type tunnel struct {
 	// latest is the document the last pass read, nil when none was usable: what the other goroutines go by.
-	latest  atomic.Pointer[desired]
-	from    sources
+	latest  atomic.Pointer[config.Desired]
+	from    config.Sources
 	files   nodeFiles
 	key     wgtypes.Key
-	links   *healer
+	links   *heal.Healer
 	program string
 	origin  statelog.Last
 }
 
 // newTunnel reads the node's key, for api too, and publishes the public one.
-func newTunnel(from sources, files nodeFiles, api *stationapi.Client) *tunnel {
+func newTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) *tunnel {
 	key := loadKey(files.key)
 	api.Key = key
 	directory := filepath.Dir(files.key)
@@ -98,22 +102,22 @@ func newTunnel(from sources, files nodeFiles, api *stationapi.Client) *tunnel {
 	if err != nil {
 		log.Fatalf("read this program: %v", err)
 	}
-	links := newHealer(filepath.Join(directory, "link.json"), api, time.Now())
+	links := heal.New(filepath.Join(directory, "link.json"), api, time.Now())
 	return &tunnel{from: from, files: files, key: key, links: links, program: program}
 }
 
 // pass reconciles the kernel with the first usable document and publishes
 // what came of it.
 func (t *tunnel) pass() {
-	data, d, source, err := t.from.read()
+	data, d, source, err := t.from.Read()
 	t.latest.Store(d)
 	if err == nil {
 		t.origin.Say("", "using the "+source+" configuration")
 		// Before apply: a pass whose apply fails (the uplink lost its
 		// address) is the one that most needs it.
-		current, _ := readDevice(d.Interface)
-		t.links.pass(d, current, time.Now())
-		err = apply(d, t.key, &t.links.dialling)
+		current, _ := wireguard.Read(d.Interface)
+		t.links.Pass(d, current, time.Now())
+		err = wireguard.Apply(d, t.key, &t.links.Dialling)
 	}
 	if err != nil {
 		log.Printf("reconcile failed: %v", err)
@@ -127,9 +131,9 @@ func (t *tunnel) pass() {
 
 // publish keeps a computed document that was reconciled and tells the probes
 // and station-agent of the pass.
-func (t *tunnel) publish(data []byte, d *desired, source string) {
+func (t *tunnel) publish(data []byte, d *config.Desired, source string) {
 	if source == "computed" {
-		if _, err := nodefile.Store(t.from.lastApplied, data, 0600); err != nil {
+		if _, err := nodefile.Store(t.from.LastApplied, data, 0600); err != nil {
 			log.Printf("keep last applied configuration: %v", err)
 		}
 	}
@@ -151,7 +155,7 @@ func (t *tunnel) names() (address string, names []tunneldoc.HostName) {
 	if d == nil {
 		return "", nil
 	}
-	return d.address.IP.String(), d.Names
+	return d.Address.IP.String(), d.Names
 }
 
 // discovery is what the latest document declares of it, and the node's tunnel address.
@@ -160,13 +164,13 @@ func (t *tunnel) discovery() (declared *tunneldoc.Discovery, address string) {
 	if d == nil {
 		return nil, ""
 	}
-	return d.Discovery, d.address.IP.String()
+	return d.Discovery, d.Address.IP.String()
 }
 
 // followDocument keeps what the document states beside the tunnel. The tunnel
 // does not depend on it: what fails is said, and tried again with the next pass.
-func (t *tunnel) followDocument(d *desired) {
-	if err := applyForwards(d.forwards, d.Interface); err != nil {
+func (t *tunnel) followDocument(d *config.Desired) {
+	if err := forward.Apply(d.Forwards, d.Interface); err != nil {
 		log.Printf("forward to the site's networks: %v", err)
 	}
 	if t.files.hosts != "" {

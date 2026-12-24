@@ -7,6 +7,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
+	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
@@ -30,12 +32,12 @@ func observedPeers(device *wgtypes.Device) []nodeapi.WireguardPeer {
 
 // publishObservation writes the observation of the interface. It never
 // includes a private or preshared key, an endpoint or allowed addresses.
-func publishObservation(path string, d *desired, now time.Time, program string) error {
+func publishObservation(path string, d *config.Desired, now time.Time, program string) error {
 	link, err := netlink.LinkByName(d.Interface)
 	if err != nil {
 		return err
 	}
-	device, err := readDevice(d.Interface)
+	device, err := wireguard.Read(d.Interface)
 	if err != nil {
 		return err
 	}

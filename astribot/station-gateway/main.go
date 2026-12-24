@@ -1,9 +1,8 @@
 // station-gateway is a minimal WireGuard bootstrap reconciler. It manages only
 // the explicitly named and labelled link and its protocol-tagged routes.
 //
-// This package is that reconciler and the program's flags. What else a node or
-// a hub needs of the program is in packages of their own: clock, discovery and
-// hostprogram.
+// This package is the program's flags and the passes of its service; what a
+// pass applies, and what else a node or a hub needs, is in the packages below.
 package main
 
 import (
@@ -18,8 +17,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/rlinf/rlark/astribot/station-gateway/hostprogram"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
+	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -73,9 +74,9 @@ func main() {
 	flag.Bool("prune-routes", true,
 		"changes nothing: routes the configuration drops are always removed; the units of installed machines pass it")
 	flag.Parse()
-	from := sources{static: *configPath, computed: *computedPath}
+	from := config.Sources{Static: *configPath, Computed: *computedPath}
 	if *computedPath != "" {
-		from.lastApplied = filepath.Join(filepath.Dir(*keyPath), "last-applied.json")
+		from.LastApplied = filepath.Join(filepath.Dir(*keyPath), "last-applied.json")
 	}
 	switch {
 	case *keepPath != "":
@@ -89,7 +90,7 @@ func main() {
 	case *status:
 		printStatus(from)
 	case *check:
-		data, _, _, err := from.read()
+		data, _, _, err := from.Read()
 		if err == nil {
 			err = checkReady(data, readinessPath, time.Now())
 		}
@@ -130,12 +131,12 @@ func keepHostProgram() {
 	k.Run(stop)
 }
 
-func printStatus(from sources) {
-	_, configured, _, err := from.read()
+func printStatus(from config.Sources) {
+	_, configured, _, err := from.Read()
 	if err != nil {
 		log.Fatalf("read config: %v", err)
 	}
-	device, err := readDevice(configured.Interface)
+	device, err := wireguard.Read(configured.Interface)
 	if err != nil {
 		log.Fatal(err)
 	}
