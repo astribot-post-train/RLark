@@ -1,8 +1,8 @@
 import type { RobotModelItem } from "../api";
-import { OptionSelect, type Option } from "../components/OptionSelect";
+import { OptionSelect } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import type { JoinCodeFacts, JoinCodeForm } from "../lib/joinCodeForm";
-import { nodeClassModel, robotClasses, type NodeClasses } from "../lib/nodeClass";
+import { nodeClassChoices, nodeClassModel, robotClasses, robotModelChoices, type NodeClasses } from "../lib/nodeClass";
 import { JoinCodeTTL } from "./JoinMethodShared";
 
 type FieldsProps = {
@@ -15,7 +15,7 @@ type FieldsProps = {
 };
 
 // A model and a NodeClass follow each other: choosing one chooses the other, and the default labels are made anew.
-function RobotProfileSelects({ form, facts, models: robotModels, classes, zh, onChange }: FieldsProps) {
+function RobotProfileSelects({ form, facts, models, classes, zh, onChange }: FieldsProps) {
   const t = bilingual(zh);
   const chooseModel = (robotModel: string) => {
     const matching = Object.entries(classes).find(([, item]) => nodeClassModel(item) === robotModel);
@@ -36,10 +36,7 @@ function RobotProfileSelects({ form, facts, models: robotModels, classes, zh, on
         {t("机器人型号 *", "Robot model *")}
         <OptionSelect
           value={facts.model}
-          options={[
-            ["", t("选择型号", "Select model")],
-            ...robotModels.map((item): Option<string> => [item.name, item.displayName || item.name]),
-          ]}
+          options={robotModelChoices(models, zh)}
           onChange={chooseModel}
         />
       </label>
@@ -47,13 +44,7 @@ function RobotProfileSelects({ form, facts, models: robotModels, classes, zh, on
         {t("机器人配置（NodeClass）*", "Robot profile (NodeClass) *")}
         <OptionSelect
           value={form.nodeClass}
-          options={[
-            ["", t("选择 NodeClass", "Select NodeClass")],
-            ...offeredClasses.map(([name, item]): Option<string> => [
-              name,
-              [name, item.model].filter(Boolean).join(" · "),
-            ]),
-          ]}
+          options={nodeClassChoices(offeredClasses, zh)}
           onChange={chooseClass}
         />
       </label>

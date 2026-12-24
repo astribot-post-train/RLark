@@ -1,8 +1,10 @@
 import type { InputHTMLAttributes, RefObject } from "react";
-import { OptionSelect, type Option } from "../components/OptionSelect";
+import { OptionSelect } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import type { Machine } from "../lib/machine";
-import { nodeClassLabel, robotClasses, type NodeClasses } from "../lib/nodeClass";
+import {
+  nodeClassChoices, nodeClassLabel, robotClasses, robotModelChoices, type NodeClasses,
+} from "../lib/nodeClass";
 import type { JoinMachinesForm, MachineKindChoice, ServerForm } from "./useJoinMachinesForm";
 
 export function TextField({
@@ -160,13 +162,7 @@ export function RobotProfileFields({
         <span>{t("机器人配置", "Robot class profile")}</span>
         <OptionSelect
           value={form.nodeClass}
-          options={[
-            ["", t("选择 NodeClass", "Select NodeClass")],
-            ...robotClasses(classes).map(([name, item]): Option<string> => [
-              name,
-              [nodeClassLabel(name), item.model].filter(Boolean).join(" · "),
-            ]),
-          ]}
+          options={nodeClassChoices(robotClasses(classes), zh, nodeClassLabel)}
           onChange={form.setPickedClass}
           disabled={pending}
         />
@@ -178,10 +174,7 @@ export function RobotProfileFields({
         ) : (
           <OptionSelect
             value={form.customModel}
-            options={[
-              ["", t("选择型号", "Select model")],
-              ...form.models.map((item): Option<string> => [item.name, item.displayName || item.name]),
-            ]}
+            options={robotModelChoices(form.models, zh)}
             onChange={form.setCustomModel}
             disabled={pending}
           />

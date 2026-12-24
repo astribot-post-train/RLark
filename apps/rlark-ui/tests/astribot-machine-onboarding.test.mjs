@@ -44,6 +44,7 @@ test("join-code robot model choices are loaded from the RobotModel API", async (
     await read("../src/astribot/pages/JoinCode.tsx"),
     await read("../src/astribot/pages/JoinCodeFields.tsx"),
     await read("../src/astribot/lib/joinCodeForm.ts"),
+    await read("../src/astribot/lib/nodeClass.ts"),
   ].join("\n");
   assert.match(page, /robotModelsApi\.list\(\)/);
   assert.match(page, /robotModels\.map/);
