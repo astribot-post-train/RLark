@@ -128,8 +128,13 @@ func (c *client) call(ctx context.Context, method, address string, body any) (an
 
 // read gets an object of the API.
 func read[T any](ctx context.Context, c *client, address string) (T, error) {
+	return ask[T](ctx, c, http.MethodGet, address, nil)
+}
+
+// ask is fetch with the answer read as T.
+func ask[T any](ctx context.Context, c *client, method, address string, body any) (T, error) {
 	var object T
-	data, err := c.fetch(ctx, http.MethodGet, address, nil)
+	data, err := c.fetch(ctx, method, address, body)
 	if err != nil {
 		return object, err
 	}

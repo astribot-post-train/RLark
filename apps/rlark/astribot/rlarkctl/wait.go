@@ -48,7 +48,8 @@ func unlessRetryable(err error) error {
 	return nil
 }
 
-// follow reads path until w's field is one of done, or of failed; answered is of what started it, for w's fresh.
+// follow reads path until w's field is one of done, or of failed; answered is of what started it, for w's fresh. A read
+// that fails ten times in a row ends it: a mistyped path of the wait command is not found for as long as it is asked for.
 func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered record, timeout time.Duration) error {
 	last, failures := "", 0
 	return poll(cmd.Context(), timeout, pollInterval, func() (bool, error) {

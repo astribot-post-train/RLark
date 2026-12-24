@@ -105,7 +105,11 @@ func (c *client) downloadFile(cmd *cobra.Command, class, key, out string) error 
 // copySigned writes the file at a signed address. An error of the request names the address, whose signature lets
 // anyone get the file: it is told without it.
 func copySigned(ctx context.Context, address string, to io.Writer) error {
-	response, err := getSigned(ctx, address)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	var response *http.Response
+	if err == nil {
+		response, err = http.DefaultClient.Do(request)
+	}
 	var named *url.Error
 	if errors.As(err, &named) {
 		return fmt.Errorf("get the file from the storage: %w", named.Err)
@@ -119,12 +123,4 @@ func copySigned(ctx context.Context, address string, to io.Writer) error {
 	}
 	_, err = io.Copy(to, response.Body)
 	return err
-}
-
-func getSigned(ctx context.Context, address string) (*http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, err
-	}
-	return http.DefaultClient.Do(request)
 }

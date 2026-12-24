@@ -3,7 +3,6 @@ package rlarkctl
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,13 +20,9 @@ func (c *client) batch(
 	ctx context.Context, method, path string, body object, robots []robotbatch.Ref,
 ) (done map[robotbatch.Ref]bool, failed error) {
 	body["robots"] = robots
-	data, err := c.fetch(ctx, method, crds+"robots/"+path, body)
+	results, err := ask[[]robotbatch.Result](ctx, c, method, crds+"robots/"+path, body)
 	if err != nil {
 		return nil, err
-	}
-	var results []robotbatch.Result
-	if err := json.Unmarshal(data, &results); err != nil {
-		return nil, fmt.Errorf("the answer is not a list of robots: %w", err)
 	}
 	done = map[robotbatch.Ref]bool{}
 	for _, result := range results {
