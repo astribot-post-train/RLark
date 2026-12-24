@@ -101,10 +101,17 @@ include_config() {
   fi
 }
 
+place_on() {  # place_on HOST PASSWORD: the key in the account's authorized_keys there
+  local line="$KEY rlark-operator:$NAME" place
+  place="umask 077; mkdir -p ~/.ssh; grep -qxF '$line' ~/.ssh/authorized_keys 2> /dev/null || echo '$line' >> ~/.ssh/authorized_keys"
+  ROBOT_PASSWORD=$2 ssh -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 "$1" "$place" < /dev/null > /dev/null 2>&1 ||
+    echo "$1: the key was not placed (a wrong password, or it is not reached)"
+}
+
 place_key() {
   # The key on every robot's x86 and Orin: their passwords asked for once.
-  local robots line place suffix password node
-  robots=$(host_names | grep -v -- '-orin$')
+  local robots suffix password node
+  robots=$(host_names | awk '!/-orin$/')
   [[ -n $robots ]] || return 0
   echo "The key goes on the x86 and Orin of $(wc -w <<< "$robots") robots."
   read -rsp "The x86 password: " X86_PASSWORD && echo
@@ -112,15 +119,12 @@ place_key() {
   export SSH_ASKPASS=$DIR/askpass SSH_ASKPASS_REQUIRE=force
   printf '#!/bin/sh\nprintf "%%s\\n" "$ROBOT_PASSWORD"\n' > "$SSH_ASKPASS"
   chmod 700 "$SSH_ASKPASS"
-  line="$KEY rlark-operator:$NAME"
-  place="umask 077; mkdir -p ~/.ssh; grep -qxF '$line' ~/.ssh/authorized_keys 2> /dev/null || echo '$line' >> ~/.ssh/authorized_keys"
   # The Orins first: the way to some x86 is through its Orin, by the key placed there.
   for suffix in -orin ""; do
     password=$X86_PASSWORD
     [[ -z $suffix ]] || password=$ORIN_PASSWORD
     for node in $robots; do
-      ROBOT_PASSWORD=$password ssh -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 "$node$suffix" "$place" < /dev/null > /dev/null 2>&1 ||
-        echo "$node$suffix: the key was not placed (a wrong password, or it is not reached)" &
+      place_on "$node$suffix" "$password" &
     done
     wait
   done
@@ -133,7 +137,6 @@ check_logins() {  # every x86 and Orin, with the key alone
   for host in $(host_names); do
     (ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" true < /dev/null > /dev/null 2>&1 && echo "ok   $host" || echo "FAIL $host") &
   done | sort -k2
-  wait
 }
 
 mkdir -p -m 700 "$DIR"

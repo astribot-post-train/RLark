@@ -23,15 +23,20 @@ HERE = Path(__file__).resolve().parents[1]
 TUNER, ORIN, CLOCK = HERE / "tuner", HERE / "orin", HERE / "clock"
 CATALOG = HERE.parents[1] / "apps/rlark/pkg/addons/catalog/s1u-robot"
 for directory in (TUNER, ORIN, CLOCK):
-    sys.path.insert(0, str(directory))  # node_tuner.py imports node_spec.py from beside itself
+    sys.path.insert(0, str(directory))  # node_tuner.py imports its modules from beside itself
 specification = importlib.util.spec_from_file_location("node_tuner", TUNER / "node_tuner.py")
 node_tuner = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(node_tuner)
 import clock  # noqa: E402
-import ntp  # noqa: E402
-import time_chain as vendor_chain  # noqa: E402
+import link_restart  # noqa: E402
+import maintenance  # noqa: E402
+import node_host  # noqa: E402
+import node_report  # noqa: E402
 import node_spec  # noqa: E402
+import ntp  # noqa: E402
 import orin  # noqa: E402
+import restart_request  # noqa: E402
+import time_chain as vendor_chain  # noqa: E402
 
 PROFILE = dict(line.split("=", 1) for line in (TUNER / "node_profile.env").read_text().splitlines()
                if line[:1].isalpha() and "=" in line)
@@ -68,17 +73,19 @@ def test_the_node_label_says_what_an_operator_or_the_tuner_must_do():
 
 def test_a_restart_that_did_not_happen_is_tried_again_and_one_that_did_not_help_is_not():
     # s1u-02-x86, 11-13: the restart step failed before it called the vendor's service, and was never tried again.
-    record, why = node_tuner.restart("host", {}, "p1", "boot-a", 1000.0)
-    assert record == dict(kind="host", profile="p1", attempts=1, was="boot-a", at=1000.0) and why is None
-    assert node_tuner.restart("host", record, "p1", "boot-a", 1060.0) == (None, "its restart was asked for 60 s ago")
-    second, _ = node_tuner.restart("host", dict(record, said="ROS_MASTER_URI: unbound variable"), "p1", "boot-a", 1400.0)
+    restart, over = maintenance.restart, lambda why: maintenance.Attempt(over=why)
+    record, why = restart("host", {}, "p1", "boot-a", 1000.0)
+    assert record == dict(kind="host", profile="p1", attempts=1, was="boot-a", at=1000.0) and why == ""
+    assert restart("host", record, "p1", "boot-a", 1060.0) == maintenance.Attempt()  # asked for: it may still happen
+    second, _ = restart("host", dict(record, said="ROS_MASTER_URI: unbound variable"), "p1", "boot-a", 1400.0)
     assert second["attempts"] == 2 and second["at"] == 1400.0
-    third, _ = node_tuner.restart("host", second, "p1", "boot-a", 1800.0)
-    assert node_tuner.restart("host", third, "p1", "boot-a", 2200.0) == (
-        None, "3 attempts did not restart it; the last said: ROS_MASTER_URI: unbound variable")
-    assert node_tuner.restart("host", record, "p1", "boot-b", 1400.0)[1].startswith("it was restarted for this profile")
-    assert node_tuner.restart("host", third, "p2", "boot-a", 2200.0)[0]["attempts"] == 1
-    assert node_tuner.restart("kubelet", third, "p1", "4242", 2200.0)[0] == dict(
+    third, _ = restart("host", second, "p1", "boot-a", 1800.0)
+    assert restart("host", third, "p1", "boot-a", 2200.0) == over(
+        "3 attempts did not restart it; the last said: ROS_MASTER_URI: unbound variable")
+    assert restart("host", record, "p1", "boot-b", 1400.0) == over(
+        "it was restarted for this profile and the rules still do not hold")
+    assert restart("host", third, "p2", "boot-a", 2200.0).record["attempts"] == 1
+    assert restart("kubelet", third, "p1", "4242", 2200.0).record == dict(
         kind="kubelet", profile="p1", attempts=1, was="4242", at=2200.0)
 
 
@@ -88,7 +95,7 @@ class Tuned:
 
     def __init__(self, monkeypatch, tmp_path, mode="all", status="ok     everything\n"):
         self.calls, self.now, self.boot, self.directory = [], 10_000.0, "boot-a", tmp_path
-        self.labels, self.annotations = {"rlark.io/node-category": "robot", node_tuner.POWER_STATE: "ready"}, {}
+        self.labels, self.annotations = {"rlark.io/node-category": "robot", maintenance.POWER_STATE: "ready"}, {}
         self.said = {("status",): status, ("facts",): "record body serial=XCSU21\nrecord body parameters=0f0f\n"
                                                     "record installed from=install-v1.36.6-1f76a58.ed2b6c05a7df\n",
                      ("reboot",): "restarting the robot for its node profile\n"}
@@ -97,16 +104,16 @@ class Tuned:
                             ("S1U_IMAGE", "registry/rlark/s1u-robot@sha256:1"),
                             ("S1U_DEVICE_IMAGE", "registry/fleet/robot@sha256:2")):
             monkeypatch.setenv(name, value)
-        monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+        monkeypatch.setattr(node_host, "HOST", str(tmp_path))
         tmp_path.mkdir(parents=True, exist_ok=True)
         (tmp_path / "kubelet.conf").write_text("    server: https://cp.site.rlark.internal:6443\n")
         monkeypatch.setattr(node_tuner, "KUBELET_CONFIG", str(tmp_path / "kubelet.conf"))
-        monkeypatch.setattr(node_tuner, "LOWER_PASS_SECONDS", 0)
-        monkeypatch.setattr(node_tuner, "host", self.host)
+        monkeypatch.setattr(maintenance, "LOWER_PASS_SECONDS", 0)
+        monkeypatch.setattr(node_host, "host", self.host)
         monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(
             uid="node-uid", labels=dict(self.labels), annotations=dict(self.annotations)))
-        monkeypatch.setattr(node_tuner, "publish", self.publish)
-        monkeypatch.setattr(node_tuner, "running", lambda kind: self.boot)
+        monkeypatch.setattr(node_report, "publish", self.publish)
+        monkeypatch.setattr(maintenance, "running", lambda kind: self.boot)
         monkeypatch.setattr(node_tuner.time, "time", lambda: self.now)
 
     def host(self, *arguments, quiet=False):
@@ -115,8 +122,8 @@ class Tuned:
         return 0, said.pop(0) if isinstance(said, list) else said
 
     def publish(self, value, report, labels={}, *, expected_node=None, **annotations):
-        self.labels.update(labels, **{node_tuner.STATE: value})
-        self.annotations.update(annotations, **{node_tuner.REPORT: report})
+        self.labels.update(labels, **{node_report.STATE: value})
+        self.annotations.update(annotations, **{node_report.REPORT: report})
 
     def follow(self, seconds=60.0):
         self.now += seconds
@@ -127,8 +134,8 @@ class Tuned:
         return json.loads((self.directory / "maintenance").read_text())
 
     def maintenance(self):
-        said = json.loads(self.annotations[node_tuner.MAINTENANCE])
-        assert self.labels[node_tuner.MAINTENANCE_STATE] == said.get("state", "none")
+        said = json.loads(self.annotations[maintenance.MAINTENANCE])
+        assert self.labels[node_report.MAINTENANCE_STATE] == said.get("state", "none")
         return said.get("state", "none"), said.get("why", "")
 
     def restarted(self, status="ok     everything\n"):
@@ -139,7 +146,7 @@ class Tuned:
 
 def test_a_robot_is_lowered_for_a_restart_on_request_and_one_that_does_not_happen_is_tried_three_times(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path)
-    robot.labels[node_tuner.REQUEST] = "1"
+    robot.labels[restart_request.REQUEST] = "1"
     # Its lease: off for a restart of the robot. The motors are on, as every robot's are all the time: no reason to
     # wait, the power service lowers it, and the restart is asked for once it is down.
     robot.said[("up", "host")] = "its motors are powered\n"
@@ -148,19 +155,19 @@ def test_a_robot_is_lowered_for_a_restart_on_request_and_one_that_does_not_happe
     lease = robot.lease()
     assert (lease["kind"], lease["power"], lease["held"], lease["why"]) == (
         "host", "off", True, "restarting the robot on request 1") and lease["until"] == robot.now + 600
-    assert ("reboot",) not in robot.calls and node_tuner.REQUESTED not in robot.annotations
-    assert robot.annotations[node_tuner.REPORT] == "restarting the robot on request 1: lowering (its motors are powered); "
+    assert ("reboot",) not in robot.calls and maintenance.REQUESTED not in robot.annotations
+    assert robot.annotations[node_report.REPORT] == "restarting the robot on request 1: lowering (its motors are powered); "
     robot.said[("up", "host")] = ""
     robot.follow()
     assert robot.calls[-1] == ("reboot",) and robot.maintenance() == ("acting", "restarting the robot on request 1")
-    record = json.loads(robot.annotations[node_tuner.REQUESTED])
+    record = json.loads(robot.annotations[maintenance.REQUESTED])
     assert (record["attempts"], record["was"], record["said"]) == (1, "boot-a", "restarting the robot for its node profile\n")
     assert robot.labels["rlark.io/rollout-state"] == "acting" and robot.lease()["since"] == lease["since"]
     # Not restarted yet: the lease stays, nothing is asked twice within five minutes; then it is, three times in all.
     robot.follow()
     assert ("reboot",) not in robot.calls and robot.lease()["held"] and robot.maintenance()[0] == "acting"
     robot.follow(300)
-    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[node_tuner.REQUESTED])["attempts"] == 2
+    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[maintenance.REQUESTED])["attempts"] == 2
     # Three attempts did not restart it: failed, the lease given up, the robot back at its desired state.
     robot.follow(300)
     robot.follow(300)
@@ -171,12 +178,12 @@ def test_a_robot_is_lowered_for_a_restart_on_request_and_one_that_does_not_happe
     robot.restarted()
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == "" and robot.calls[-1] != ("reboot",)
-    assert "done" in json.loads(robot.annotations[node_tuner.REQUESTED])
+    assert "done" in json.loads(robot.annotations[maintenance.REQUESTED])
 
 
 def test_a_maintenance_waits_for_no_run_and_only_for_the_robots_own_conditions(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path)
-    robot.labels[node_tuner.REQUEST] = "2"
+    robot.labels[restart_request.REQUEST] = "2"
     # A Station serves a Run: no reason to wait, the lease is held at once and the power service takes the robot
     # from the Run.
     robot.said[("up", "host")] = "astribot_driver runs\n"
@@ -185,10 +192,10 @@ def test_a_maintenance_waits_for_no_run_and_only_for_the_robots_own_conditions(t
     (tmp_path / "maintenance").write_text("{}")  # let go, for the conditions below
     # The emergency stop pressed, the hardware in error: nothing is begun, and a robot that is not up is not
     # brought up only to be lowered again for the restart.
-    robot.labels[node_tuner.POWER_STATE] = "estop"
+    robot.labels[maintenance.POWER_STATE] = "estop"
     robot.follow()
     assert robot.maintenance() == ("waiting", "the robot is in estop") and robot.lease()["held"] is False
-    robot.labels[node_tuner.POWER_STATE] = "ready"
+    robot.labels[maintenance.POWER_STATE] = "ready"
     robot.follow()
     robot.follow()
     assert robot.maintenance() == ("lowering", "astribot_driver runs") and robot.lease()["held"]
@@ -197,73 +204,73 @@ def test_a_maintenance_waits_for_no_run_and_only_for_the_robots_own_conditions(t
     robot.follow(300)
     assert robot.maintenance() == ("failed", "the robot did not come down within 300 s: astribot_driver runs")
     assert robot.lease()["kind"] == "" and ("reboot",) not in robot.calls
-    assert json.loads(robot.annotations[node_tuner.REQUESTED]) == dict(
+    assert json.loads(robot.annotations[maintenance.REQUESTED]) == dict(
         profile="2", failed="the robot did not come down within 300 s: astribot_driver runs")
     robot.said[("up", "host")] = ""
     robot.follow(3600)
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == "" and ("reboot",) not in robot.calls
-    robot.labels[node_tuner.REQUEST] = "3"
+    robot.labels[restart_request.REQUEST] = "3"
     robot.follow()
-    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[node_tuner.REQUESTED])["profile"] == "3"
+    assert robot.calls[-1] == ("reboot",) and json.loads(robot.annotations[maintenance.REQUESTED])["profile"] == "3"
 
 
 def test_kubelets_restart_stops_the_driver_only_and_a_persons_request_is_a_maintenance_too(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path, status="KUBELET kubelet's CPU manager: static, started before its configuration\n")
     robot.follow()
     assert robot.lease()["power"] == "powered" and robot.calls[-1] == ("restart-kubelet",)
-    assert json.loads(robot.annotations[node_tuner.RESTART])["kind"] == "kubelet"
+    assert json.loads(robot.annotations[maintenance.RESTART])["kind"] == "kubelet"
     robot.boot, robot.said[("status",)] = "4242", "ok     everything\n"
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     # A restart on request (label): refused while the profile does not hold; else lowered and restarted like any
     # other, once, and after the boot it says done.
-    robot.labels[node_tuner.REQUEST] = "7"
+    robot.labels[restart_request.REQUEST] = "7"
     robot.said[("status",)] = "DRIFT  governor of every CPU: performance (profile: powersave)\n"
     robot.follow()
-    assert robot.annotations[node_tuner.REPORT].startswith("restart request 7 refused, the node profile does not hold")
+    assert robot.annotations[node_report.REPORT].startswith("restart request 7 refused, the node profile does not hold")
     assert robot.lease()["kind"] == ""
     # The refused request keeps no payload from switching.
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to quest-bridge 56ca"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
     # The profile holds again: the refused request is over, only a new one restarts the robot.
     robot.said[("status",)] = "ok     everything\n"
     robot.follow()
     assert ("reboot",) not in robot.calls and robot.lease()["kind"] == ""
-    asked = json.loads(robot.annotations[node_tuner.REQUESTED])
+    asked = json.loads(robot.annotations[maintenance.REQUESTED])
     assert asked["profile"] == "7" and "governor of every CPU" in asked["failed"]
-    robot.labels[node_tuner.REQUEST] = "8"
+    robot.labels[restart_request.REQUEST] = "8"
     robot.follow()
     assert robot.calls[-1] == ("reboot",) and robot.lease()["why"] == "restarting the robot on request 8"
-    asked = json.loads(robot.annotations[node_tuner.REQUESTED])
+    asked = json.loads(robot.annotations[maintenance.REQUESTED])
     assert (asked["profile"], asked["attempts"], asked["was"]) == ("8", 1, "4242")
     robot.restarted()
     robot.follow()
     robot.follow()
-    asked = json.loads(robot.annotations[node_tuner.REQUESTED])
+    asked = json.loads(robot.annotations[maintenance.REQUESTED])
     assert asked["done"].endswith("Z") and asked["attempts"] == 1 and ("reboot",) not in robot.calls
     assert robot.maintenance() == ("none", "")
     # Where kubelet alone needs a restart and the robot restarts nothing by itself, a request restarts kubelet only.
     monkeypatch.setenv("S1U_NODE_REBOOT", "never")
     robot.said[("status",)] = "KUBELET kubelet's CPU manager: static, started before its configuration\n"
-    robot.labels[node_tuner.REQUEST] = "9"
+    robot.labels[restart_request.REQUEST] = "9"
     robot.follow()
     assert robot.calls[-1] == ("restart-kubelet",) and robot.lease()["why"] == "restarting kubelet on request 9"
-    assert json.loads(robot.annotations[node_tuner.REQUESTED])["kind"] == "kubelet"
+    assert json.loads(robot.annotations[maintenance.REQUESTED])["kind"] == "kubelet"
     robot.boot, robot.said[("status",)] = "kubelet-b", "ok     everything\n"
     robot.follow()
-    assert "done" in json.loads(robot.annotations[node_tuner.REQUESTED]) and robot.maintenance() == ("none", "")
+    assert "done" in json.loads(robot.annotations[maintenance.REQUESTED]) and robot.maintenance() == ("none", "")
     assert ("restart-kubelet",) not in robot.calls and ("reboot",) not in robot.calls
     # The done request's label stays on the Node and keeps no payload from switching.
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to quest-bridge 56ca" and robot.maintenance()[0] == "acting"
 
 
 def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robot(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path, mode="paused")
-    robot.labels[node_tuner.REQUEST] = "8"
+    robot.labels[restart_request.REQUEST] = "8"
     robot.follow()
     assert robot.calls[-1] == ("reboot",)
     # The Node's watch tells it: each new request once, and a Node without one is none.
@@ -271,7 +278,7 @@ def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robo
 
     def events(values):
         for value in values:
-            yield json.dumps(dict(type="MODIFIED", object=dict(metadata=dict(labels={node_tuner.REQUEST: value} if value else {})))).encode()
+            yield json.dumps(dict(type="MODIFIED", object=dict(metadata=dict(labels={restart_request.REQUEST: value} if value else {})))).encode()
             told.append(requested.is_set())
             requested.clear()
 
@@ -294,7 +301,7 @@ def test_a_restart_a_person_asks_for_is_seen_at_once_and_waits_for_no_other_robo
 def test_the_orins_payload_is_switched_under_the_tuners_lease(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
     robot.labels[node_spec.ORIN] = "updating"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={
         "quest-bridge": dict(wanted="56ca", running="1f00"), "lights": dict(wanted="aa", running="aa")}))
     # A session on the robot is no reason to wait: the lease lowers nothing and keeps new sessions off while the
     # Orin's container switches.
@@ -304,20 +311,20 @@ def test_the_orins_payload_is_switched_under_the_tuners_lease(tmp_path, monkeypa
         "payload", "ready", True, "switching the Orin to quest-bridge 56ca")
     assert (tmp_path / "rollout").read_text() == "allowed\n" and robot.maintenance()[0] == "acting"
     assert ("up", "host") not in robot.calls and ("reboot",) not in robot.calls
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="56ca")}))
     robot.labels[node_spec.ORIN] = "ok"
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     assert (tmp_path / "rollout").read_text().startswith("waiting: ") and robot.labels["rlark.io/rollout-state"] == "done"
     # A payload the Orin does not switch to within ten minutes: failed, the lease given up.
     # An Orin out of MAXN takes the same lease: the switch may reboot it.
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(power_mode="0002", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(power_mode="0002", payloads={}))
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to the MAXN power mode" and robot.maintenance()[0] == "acting"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(power_mode="0000", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(power_mode="0000", payloads={}))
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="77", running="56ca")}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="77", running="56ca")}))
     robot.follow()
     robot.follow(601)
     assert robot.maintenance() == ("failed", "the Orin did not switch within 600 s") and robot.lease()["kind"] == ""
@@ -375,12 +382,12 @@ def test_a_node_conforms_when_every_item_of_the_specification_holds_and_like_nod
 
 def test_nothing_is_installed_on_a_node_that_is_not_a_robot(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+    monkeypatch.setattr(node_host, "HOST", str(tmp_path))
     (tmp_path / "kubelet.conf").write_text("    server: https://cp.site.rlark.internal:6443\n")
     monkeypatch.setattr(node_tuner, "KUBELET_CONFIG", str(tmp_path / "kubelet.conf"))
     monkeypatch.setenv("NODE_NAME", "alexfu")
     monkeypatch.setattr(node_tuner.shutil, "copy", lambda *paths: None)
-    monkeypatch.setattr(node_tuner, "host", lambda *arguments, quiet=False: calls.append(arguments) or (0, ""))
+    monkeypatch.setattr(node_host, "host", lambda *arguments, quiet=False: calls.append(arguments) or (0, ""))
     monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(labels={"rlark.io/cluster-id": "rlark-robot-s1u-01"}))
 
     class Stop(Exception):
@@ -436,7 +443,7 @@ def test_the_x86_holds_its_own_address_only_and_everything_else_leaves_through_t
     script = (TUNER / "node_profile.sh").read_text().replace(
         "/etc/rlark/s1u/node_profile.env", str(TUNER / "node_profile.env")).replace(
         "STATE=/run/rlark/s1u", "STATE=%s" % tmp_path)
-    (tmp_path / "library.sh").write_text(script.rsplit('case "${1:-}" in', 1)[0])
+    (tmp_path / "library.sh").write_text(script.rsplit('case "${1:-}" in', 1)[0] + (TUNER / "node_status.sh").read_text())
     (tmp_path / "ip").write_text("""#!/bin/bash
 case "$*" in
   "-4 -o addr show to 192.168.0.10") echo "2: enp2s0    inet 192.168.0.10/24 brd 192.168.0.255 scope global enp2s0" ;;
@@ -544,7 +551,8 @@ def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
         "etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf", "etc/rlark/s1u/bodies.json", "etc/rlark/s1u/node_profile.env",
         "etc/systemd/system/containerd-fleet.service.d/rlark-s1u-cpu.conf",
         "etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf", "etc/systemd/system/rlark-s1u-boot-report.service",
-        "etc/systemd/system/rlark-s1u-profile.service", "usr/local/sbin/rlark-s1u-boot-report",
+        "etc/systemd/system/rlark-s1u-profile.service", "usr/local/lib/rlark-s1u/node_facts.sh",
+        "usr/local/lib/rlark-s1u/node_status.sh", "usr/local/sbin/rlark-s1u-boot-report",
         "usr/local/sbin/rlark-s1u-host-cpus", "usr/local/sbin/rlark-s1u-profile"]
     assert installed.stdout.startswith("installed: ") and len(installed.stdout.splitlines()) == len(files)
     assert run("install_profile").stdout == ""  # as it is: nothing is written
@@ -563,16 +571,17 @@ def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
 def test_a_registry_credential_is_a_value_not_the_empty_section_containerd_keeps_for_it(tmp_path):
     """11-14: both robots' containerd configuration has an empty [plugins."io.containerd.grpc.v1.cri".registry.auths]
     header; the node specification read it as a credential and both nodes did not conform."""
-    script = (TUNER / "node_profile.sh").read_text()
-    pattern = re.search(r"grep -qiE '([^']+)' \"\$config\"", script.split("model registry credentials on the node=", 1)[1])[1]
     config = tmp_path / "config.toml"
 
     def read(text):
         config.write_text(text)
-        return "present" if subprocess.run(["grep", "-qiE", pattern, str(config)]).returncode == 0 else "none"
+        return subprocess.run(["bash", "-c", 'source "$0"; registry_credentials "$1" "$2"', str(TUNER / "node_facts.sh"),
+                               str(config), str(tmp_path / "config.json")], capture_output=True, text=True).stdout.strip()
 
     assert read('[plugins."io.containerd.grpc.v1.cri".registry]\n  [plugins."io.containerd.grpc.v1.cri".registry.auths]\n') == "none"
     assert read('[plugins."io.containerd.grpc.v1.cri".registry.configs."r:5443".auth]\n  username = "u"\n') == "present"
+    (tmp_path / "config.json").write_text("{}")  # kubelet's own
+    assert read("") == "present"
 
 
 def test_the_clock_servo_closes_a_second_within_its_rate_limit_and_only_while_the_site_answers():
@@ -907,8 +916,8 @@ UVCKEEP_MD5 = hashlib.md5(UVCKEEP).hexdigest()
 
 def make_orin(tmp_path, monkeypatch, payloads=(), head="rlark_head_color_depth.yaml", ntp_names=""):
     """An Orin keeper with the payload directories given ({name: {file: text}}), its login in tmp_path."""
-    monkeypatch.setattr(orin.tempfile, "mkdtemp", lambda dir: str(tmp_path))
-    monkeypatch.setattr(orin, "ACCESS", str(tmp_path))
+    monkeypatch.setattr(orin.orin_ssh.tempfile, "mkdtemp", lambda dir: str(tmp_path))
+    monkeypatch.setattr(orin.orin_ssh, "ACCESS", str(tmp_path))
     monkeypatch.setattr(orin.orin_host, "HOST", str(tmp_path))
     monkeypatch.setattr(orin.orin_payloads, "HOST", str(tmp_path))
     monkeypatch.setattr(orin.orin_cameras, "CAMERAS", str(tmp_path))
@@ -919,6 +928,13 @@ def make_orin(tmp_path, monkeypatch, payloads=(), head="rlark_head_color_depth.y
             (tmp_path / "payloads" / name / file).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / "payloads" / name / file).write_text(text)
     return orin.Orin(dict(orin.kube.profile(TUNER / "node_profile.env"), S1U_ORIN_NTP_NAMES=ntp_names), head, UVCKEEP)
+
+
+def orin_facts(**there):
+    """remote/orin_facts.sh's answer: every key, those of an Orin with nothing there but ``there``."""
+    keys = re.findall(r"^emit (\w+) ", (ORIN / "remote/orin_facts.sh").read_text(), re.M)
+    answers = {**dict.fromkeys(keys, ""), "accessory_monitor": "unreached -1 0", **there}
+    return "".join("%s=%s\n" % item for item in answers.items()).encode()
 
 
 def test_a_stopped_clock_leaves_no_trim_behind(tmp_path, monkeypatch):
@@ -952,27 +968,27 @@ def test_a_payload_has_one_version_of_its_files_and_a_changed_host_key_stops_eve
     # presented fingerprint on the Node.
     monkeypatch.setenv("S1U_NODE_WANTED", "installed")
     sent, trusted = [], []
-    monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 NEW", "SHA256:new"))
+    monkeypatch.setattr(robot.login, "scan", lambda: ("ssh-ed25519 NEW", "SHA256:new"))
     record = {"fingerprint": "SHA256:old", "at": "2026-11-13T00:00:00Z", "how": "first use"}
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 OLD", record))
-    monkeypatch.setattr(robot, "ssh", lambda *arguments, **options: sent.append(arguments) or done())
-    monkeypatch.setattr(robot, "trust", lambda *arguments: trusted.append(arguments) or {"how": arguments[2]})
-    monkeypatch.setattr(orin.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "256 SHA256:old host (ED25519)"})())
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 OLD", record))
+    monkeypatch.setattr(robot.login, "ssh", lambda *arguments, **options: sent.append(arguments) or done())
+    monkeypatch.setattr(robot.trust, "accept", lambda *arguments: trusted.append(arguments) or {"how": arguments[2]})
+    monkeypatch.setattr(orin.orin_ssh.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "256 SHA256:old host (ED25519)"})())
     assert robot.reconcile()["label"] == "no_access" and not sent  # the secret is not mounted
     (tmp_path / "password").write_text("p\n")
     result = robot.reconcile()
     assert result["label"] == "identity_changed" and not sent and not trusted and result["trust"] == record
     assert (result["trusted_fingerprint"], result["presented_fingerprint"]) == ("SHA256:old", "SHA256:new")
-    robot.confirm = robot.rotated = "SHA256:other"
+    robot.trust.confirm = robot.trust.rotated = "SHA256:other"
     assert robot.reconcile()["label"] == "identity_changed" and not trusted
-    robot.confirm = "SHA256:new"
+    robot.trust.confirm = "SHA256:new"
     monkeypatch.setattr(orin.orin_host, "keep_host", lambda robot, key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
     # Waiting for a person is no failure: the next look is a minute later, not backed off.
     robot.state["failures"] = 0
-    monkeypatch.setattr(orin.orin_payloads, "place", lambda robot, key, steps, result: result.update(payloads={}) or "")
+    monkeypatch.setattr(orin.orin_payloads, "place", lambda robot, key, result: result.update(payloads={}) or ([], None))
     assert robot.reconcile()["label"] == "ok" and trusted == [("ssh-ed25519 NEW", "SHA256:new", "confirmed")]
     # The key RLark gave the Orin at the robot's join is on the Node before the Orin shows it: no person is asked.
-    robot.confirm, robot.rotated = None, "SHA256:new"
+    robot.trust.confirm, robot.trust.rotated = None, "SHA256:new"
     assert robot.reconcile()["label"] == "ok" and trusted[1:] == [("ssh-ed25519 NEW", "SHA256:new", "rotated by RLark")]
     stopped = PROFILE["S1U_ORIN_STOPPED"].strip('"')
     script = "/usr/bin/python3 /home/astribot/astribot_workspace/astribot_device_driver/led_driver/led1.py /dev/ttyLED0"
@@ -1014,13 +1030,13 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
             return done("".join("%s=%s\n" % item for item in on.items()).encode())
         return done()
 
-    monkeypatch.setattr(robot, "ssh", ssh)
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    monkeypatch.setattr(robot.login, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     # Before the node tuner holds the robot's maintenance lease for it (somebody uses the robot, its wave or its
     # place has not come): the new version goes on the Orin and is installed, not switched to.
     (tmp_path / "rollout").write_text("waiting: in use (fleet-station: the Station serves Run 20261116)\n")
-    result, steps = dict(power_mode="0000", camera_timestamps="patched"), []
-    waiting = orin.orin_payloads.place(robot, "KEY", steps, result)
+    result = dict(power_mode="0000", camera_timestamps="patched")
+    _, waiting = orin.orin_payloads.place(robot, "KEY", result)
     assert waiting == "quest-bridge %s is on the Orin; it starts with the robot's maintenance" % version
     assert "sudo ~/rl/quest-bridge.%s/install" % version in sent and not [line for line in sent if "install restart" in line]
     # The payload no longer declared goes, by its own removal first; the list on the Orin is the Addon's.
@@ -1030,8 +1046,9 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
     (tmp_path / "rollout").write_text("allowed\n")
     sent.clear()
     on["declared"] = "quest-bridge"
-    assert orin.orin_payloads.place(robot, "KEY", [], result) == ""
-    assert "sudo ~/rl/quest-bridge.%s/install restart" % version in sent and result["payloads"] == {
+    assert orin.orin_payloads.place(robot, "KEY", result)[1] is None
+    assert sent.index("sh -s quest-bridge %s" % version) < sent.index("sudo ~/rl/quest-bridge.%s/install restart" % version)
+    assert result["payloads"] == {
         "quest-bridge": dict(wanted=version, running=version)}
     # One the Orin does not unpack or install (its disk is full): the version before stays, neither switched nor deleted.
     on["quest-bridge"] = "0123456789abcdef"
@@ -1039,27 +1056,27 @@ def test_payloads_are_placed_switched_when_the_host_is_free_and_removed_when_no_
         sent.clear()
         with monkeypatch.context() as broken:
             for way in ("ssh", "sudo"):
-                broken.setattr(robot, way, lambda *arguments, real=getattr(robot, way): (
+                broken.setattr(robot.login, way, lambda *arguments, real=getattr(robot.login, way): (
                     real(*arguments), done(returncode=1))[failing in arguments[1]])
-            orin.orin_payloads.place(robot, "KEY", [], result)
+            orin.orin_payloads.place(robot, "KEY", result)
         assert result["payloads"] == {"quest-bridge": dict(wanted=version, running="0123456789abcdef")}
-        assert not [line for line in sent if "ln -sfn" in line or "install restart" in line]
+        assert not [line for line in sent if line.startswith("sh -s") or "install restart" in line]
     on["quest-bridge"] = ""
     # An Orin out of MAXN (here MODE_30W) is switched, rebooting if it must, only under the same lease.
     result["power_mode"] = "0002"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
-    assert orin.orin_payloads.place(robot, "KEY", [], result).startswith("the MAXN power mode starts with the robot's maintenance")
+    assert orin.orin_payloads.place(robot, "KEY", result)[1].startswith("the MAXN power mode starts with the robot's maintenance")
     assert "sudo nvpmodel -m 0 --force" not in sent
     (tmp_path / "rollout").write_text("allowed\n")
-    orin.orin_payloads.place(robot, "KEY", [], result)
+    orin.orin_payloads.place(robot, "KEY", result)
     assert "sudo nvpmodel -m 0 --force" in sent
     result["power_mode"] = "0000"
     (tmp_path / "rollout").write_text("waiting: wave 0\n")
     sent.clear()
-    assert orin.orin_payloads.place(robot, "KEY", [], result).endswith("it starts with the robot's maintenance")
+    assert orin.orin_payloads.place(robot, "KEY", result)[1].endswith("it starts with the robot's maintenance")
     on["quest-bridge"] = version
     sent.clear()
-    assert orin.orin_payloads.place(robot, "KEY", [], result) == "" and [line for line in sent if line.startswith("sudo")] == [
+    assert orin.orin_payloads.place(robot, "KEY", result)[1] is None and [line for line in sent if line.startswith("sudo")] == [
         "sudo " + status_command("quest-bridge")]
 
 
@@ -1070,8 +1087,8 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
     monkeypatch.setenv("S1U_NODE_WANTED", "installed")
     (tmp_path / "password").write_text("p\n")
     (tmp_path / "rollout").write_text("allowed\n")
-    monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 K", "SHA256:k"))
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 K", {}))
+    monkeypatch.setattr(robot.login, "scan", lambda: ("ssh-ed25519 K", "SHA256:k"))
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 K", {}))
     monkeypatch.setattr(orin.orin_host, "keep_host", lambda robot, key, result: result.update(power_mode="0000", camera_timestamps="patched") or [])
     on = dict(declared="lamp-bridge quest-bridge", **versions)
     status = {"lamp-bridge": "active=active\nsub=running\nrestarts=0\nsince=Thu 2026-11-26 09:00:00 CST\nage=30000\n",
@@ -1084,8 +1101,8 @@ def test_a_payloads_service_that_is_down_or_restarts_itself_makes_the_orin_not_o
         return done(b"SERIAL" if "serial-number" in remote else b"")
 
     sudo = []
-    monkeypatch.setattr(robot, "ssh", ssh)
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sudo.append(remote) or done(
+    monkeypatch.setattr(robot.login, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sudo.append(remote) or done(
         "".join("payload=%s\n%s" % (name, status[name]) for names in re.findall("for name in ([^;]*);", remote) for name in names.split()).encode()))
     monkeypatch.setattr(orin.kube, "patch_node", lambda metadata: None)
     result = robot.reconcile()
@@ -1134,11 +1151,11 @@ def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, mon
     def ssh(key, remote, data=b"", password=False):
         sent.append(remote)
         if remote.startswith("sh -s "):
-            return done("".join("%s=%s\n" % item for item in there.items()).encode())
+            return done(orin_facts(**there))
         return done(b"1000\n" if remote == "id -u" else b"")
 
-    monkeypatch.setattr(robot, "ssh", ssh)
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    monkeypatch.setattr(robot.login, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     orin.orin_host.keep_host(robot, "KEY", {})
     assert "sudo sh -c 'sh ~astribot/rl/.s1u-orin-uplink.sh'" in sent
     assert (tmp_path / "orin_addresses").read_text() == "192.168.31.5\n"
@@ -1172,26 +1189,82 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
         sent.append(remote)
         return done(b"declared=quest-bridge\n" if remote.startswith("echo declared=") else b"")
 
-    monkeypatch.setattr(robot, "scan", lambda: ("ssh-ed25519 KEY", "SHA256:key"))
-    monkeypatch.setattr(robot, "ssh", ssh)
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    monkeypatch.setattr(robot.login, "scan", lambda: ("ssh-ed25519 KEY", "SHA256:key"))
+    monkeypatch.setattr(robot.login, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     monkeypatch.setattr(orin.kube, "patch_node", patched.append)
-    monkeypatch.setattr(robot, "known", lambda: (None, None))
+    monkeypatch.setattr(robot.trust, "known", lambda: (None, None))
     assert robot.reconcile()["label"] == "removed" and not sent and not patched  # never trusted: never touched
     # Without the login: removed where no host key was ever trusted, else it cannot say.
     (tmp_path / "password").unlink()
     assert robot.reconcile()["label"] == "removed" and not sent
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
     assert robot.reconcile()["label"] == "no_access" and not sent
     (tmp_path / "password").write_text("p\n")
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 KEY", {"fingerprint": "SHA256:key"}))
     (tmp_path / "in-use").mkdir()  # a Run that uses the robot is no reason to wait (user 12-10)
     (tmp_path / "in-use/fleet-station").write_text("attached\n")
     assert robot.reconcile()["label"] == "removed"
     assert "sudo sh -c '[ ! -x ~astribot/rl/quest-bridge/install ] || ~astribot/rl/quest-bridge/install remove'" in sent
     assert "python3 - restore 192.168.0.11 192.168.0.10" in sent  # the vendor's camera files back
-    assert "s/^#s1u-stopped# //' ~/Documents/system_setup.sh" in sent[-1] and "/ s1u-robot$/d" in sent[-1]
-    assert patched == [{"annotations": {orin.HOST_KEY: None, orin.TRUST: None, orin.SERIAL: None}}]
+    assert sent[-1] == "sh -s Documents/system_setup.sh ' rlark-operator:'"  # take_back.sh, which ends the login, last
+    assert patched == [{"annotations": {orin.orin_trust.HOST_KEY: None, orin.orin_trust.TRUST: None, orin.orin_trust.SERIAL: None}}]
+
+
+def on_the_orin(home, program, *arguments, commands={}):
+    """``program`` of orin/remote as Login.run sends it, run by a real shell in ``home``."""
+    (home / "bin").mkdir(exist_ok=True)
+    for name, body in commands.items():
+        (home / "bin" / name).write_text("#!/bin/sh\n%s\n" % body)
+        (home / "bin" / name).chmod(0o755)
+    login = orin.Login("192.168.0.11", "astribot")
+    login.ssh = lambda key, remote, data: subprocess.run(
+        ["sh", "-c", remote], input=data, capture_output=True, cwd=home, env={"PATH": "%s/bin:/usr/bin:/bin" % home, "HOME": str(home)})
+    return login.run("KEY", "remote/" + program, *arguments)
+
+
+def test_what_the_orins_account_runs_does_it_and_is_taken_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(orin.orin_ssh.tempfile, "mkdtemp", lambda dir: str(tmp_path))
+    # The vendor's process ended and commented out of its launcher once; its pattern is no file name for the shell.
+    launcher, pattern = tmp_path / "Documents/system_setup.sh", PROFILE["S1U_ORIN_STOPPED"].strip('"')
+    launcher.parent.mkdir()
+    (tmp_path / "led_driver").mkdir()
+    (tmp_path / "led_driver/led1.py").touch()
+    launcher.write_text("roscore\npython3 led_driver/led1.py /dev/ttyLED0\n")
+    for _ in range(2):
+        ended = on_the_orin(tmp_path, "end_stopped.sh", pattern, "Documents/system_setup.sh",
+                            commands=dict(pkill='printf "%s\\n" "$@" > $HOME/asked; echo "python3 killed (pid 7)"; exit 1'))
+        assert (ended.returncode, ended.stdout, ended.stderr) == (0, b"python3 killed (pid 7)\n", b"")
+        assert launcher.read_text() == "roscore\n#s1u-stopped# python3 led_driver/led1.py /dev/ttyLED0\n"
+        assert (tmp_path / "asked").read_text().splitlines() == ["-e", "-f", "--", pattern]
+    # A payload switched to: the older version goes, a directory from before the versions is kept aside.
+    old, new = "0" * 16, "1" * 16
+    for path in ("bridge", "bridge." + old, "bridge." + new, "bridge-two." + old):
+        (tmp_path / "rl" / path).mkdir(parents=True)
+    (tmp_path / "rl/bridge/mine").touch()
+    assert on_the_orin(tmp_path, "switch_payload.sh", "bridge", new).returncode == 0
+    assert sorted(path.name for path in (tmp_path / "rl").iterdir()) == [
+        "bridge", "bridge-two." + old, "bridge." + new, "bridge.before_" + new]
+    assert os.readlink(tmp_path / "rl/bridge") == "bridge." + new
+    (tmp_path / "rl" / ("bridge." + old)).mkdir()
+    assert on_the_orin(tmp_path, "switch_payload.sh", "bridge", old).returncode == 0
+    assert os.readlink(tmp_path / "rl/bridge") == "bridge." + old and not (tmp_path / "rl" / ("bridge." + new)).exists()
+    # Taken back: the launcher as the vendor had it, only the vendor's key left.
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh/authorized_keys").write_text(
+        "ssh-rsa VENDOR vendor\nssh-ed25519 PERSON rlark-operator:desk\nssh-ed25519 SITE s1u-robot\n")
+    (tmp_path / "rl/.rlark-payloads").touch()
+    assert on_the_orin(tmp_path, "take_back.sh", "Documents/system_setup.sh", orin.orin_keys.OPERATOR).returncode == 0
+    assert launcher.read_text() == "roscore\npython3 led_driver/led1.py /dev/ttyLED0\n"
+    assert (tmp_path / ".ssh/authorized_keys").read_text() == "ssh-rsa VENDOR vendor\n"
+    assert not (tmp_path / "rl/.rlark-payloads").exists()
+
+
+def test_facts_that_were_not_read_say_why(tmp_path, monkeypatch):
+    robot = make_orin(tmp_path, monkeypatch)
+    monkeypatch.setattr(robot.login, "ssh", lambda *arguments, **options: done(b"unit=\n", 255, b"Connection reset by peer\n"))
+    with pytest.raises(RuntimeError, match="Connection reset by peer"):
+        orin.orin_host.keep_host(robot, "KEY", {})
 
 
 def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monkeypatch):
@@ -1199,10 +1272,10 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     back. The camera service asks through a file the two containers share; the reset is the Orin account's (the
     cameras' rule), of the one device whose serial the vendor's camera_info.json gives the camera."""
     robot = make_orin(tmp_path, monkeypatch)
-    sent, answer = [], ["head_rgbd bus 002 dev 008\n", 0]
-    monkeypatch.setattr(robot, "known", lambda: ("ssh-ed25519 KEY", {}))
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
-        answer[0].encode(), answer[1], b"PermissionError: [Errno 13]\n"))
+    sent, answer = [], [json.dumps(dict(reset=dict(head_rgbd="bus 002 dev 008"), failed={})), 0]
+    monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 KEY", {}))
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
+        b"repowered 2-3.3\n" if remote.startswith("sudo") else answer[0].encode(), answer[1], b"PermissionError: [Errno 13]\n"))
     orin.orin_cameras.camera_pass(robot)
     assert not sent  # no request
     (tmp_path / "reset-request").write_text(json.dumps({"id": "a" * 32, "cameras": ["head_rgbd"]}))
@@ -1216,7 +1289,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     assert len(sent) == 1  # the same request once
     # A restart of the container: the result beside the request says it was done.
     again = make_orin(tmp_path, monkeypatch)
-    monkeypatch.setattr(again, "ssh", lambda *a, **k: sent.append("again") or done())
+    monkeypatch.setattr(again.login, "ssh", lambda *a, **k: sent.append("again") or done())
     orin.orin_cameras.camera_pass(again)
     assert len(sent) == 1 and again.camera["reset"]["id"] == "a" * 32
     # Two cameras asked for, one of them not on the bus: said, and not ok.
@@ -1228,7 +1301,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     assert sent[-3] == "python3 - head_rgbd left_wrist_rgbd" and sent[-2].startswith("umask 022; mkdir -p ~/rl && cat > ~/rl/.s1u-usb-repower.py")
     assert sent[-1] == "sudo -k -S -p '' python3 ~astribot/rl/.s1u-usb-repower.py "
     result = json.loads((tmp_path / "reset-result").read_text())
-    assert not result["ok"] and result["detail"] == ("reset ok head_rgbd bus 002 dev 008; head_rgbd bus 002 dev 008; "
+    assert not result["ok"] and result["detail"] == ("reset ok head_rgbd bus 002 dev 008; repowered 2-3.3; "
                                                      "back on the bus: none; no USB device of left_wrist_rgbd")
     assert result["reset"] == ["head_rgbd"] and result["missing"] == ["left_wrist_rgbd"]
     repower = tmp_path / "usb_repower.py"
@@ -1260,7 +1333,7 @@ class fcntl:
         patch.setattr(orin.orin_cameras, "FOUND_SECONDS", 0.01)
         patch.setattr(orin.orin_cameras.time, "sleep", lambda seconds: None)
         patch.setattr(orin.orin_cameras, "camera_facts", lambda robot: facts)
-        patch.setattr(robot, "sudo", lambda key, remote: done(b"repowered 2-3.3 2-3.4\nunanswering 2-3.3 2-3.4\n"))
+        patch.setattr(robot.login, "sudo", lambda key, remote: done(b"repowered 2-3.3 2-3.4\nunanswering 2-3.3 2-3.4\n"))
         assert orin.orin_cameras.repower(robot, "KEY", ["head_rgbd"], {}) == (
             "repowered 2-3.3 2-3.4, unanswering 2-3.3 2-3.4", [], ["2-3.3"])
     # A reset that did not run says neither: the camera service asks again later.
@@ -1276,7 +1349,7 @@ class fcntl:
         sent.append("hung")
         raise subprocess.TimeoutExpired("ssh", 180)
 
-    monkeypatch.setattr(robot, "ssh", hung)
+    monkeypatch.setattr(robot.login, "ssh", hung)
     orin.orin_cameras.camera_pass(robot)
     orin.orin_cameras.camera_pass(robot)
     result = json.loads((tmp_path / "reset-result").read_text())
@@ -1295,25 +1368,27 @@ class fcntl:
             if value is not None:
                 (tmp_path / "sys" / name / key).write_text("%s\n" % value)
     (tmp_path / "dev").mkdir()
-    said = subprocess.run([sys.executable, "-c", script, "head_rgbd", "left_wrist_rgbd", "right_wrist_rgbd"],
-                          capture_output=True, text=True, check=True).stdout
-    assert said == "head_rgbd bus 002 dev 008\nleft_wrist_rgbd bus 002 dev 010\n"
+
+    def reset(program, *names):
+        return json.loads(subprocess.run([sys.executable, "-c", program, *names], capture_output=True, text=True, check=True).stdout)
+
+    assert reset(script, "head_rgbd", "left_wrist_rgbd", "right_wrist_rgbd") == dict(
+        reset=dict(head_rgbd="bus 002 dev 008", left_wrist_rgbd="bus 002 dev 010"), failed={})
     assert (tmp_path / "dev/002-008").read_bytes() == b"reset" and (tmp_path / "dev/002-010").read_bytes() == b"reset"
     assert not (tmp_path / "dev/002-009").exists() and not (tmp_path / "dev/001-003").exists()
     # One the kernel refuses (a device gone from under its sysfs entry) is said, and the others are still reset.
     (tmp_path / "dev/002-008").unlink()
     (tmp_path / "dev/002-008").mkdir()
-    said = subprocess.run([sys.executable, "-c", script, "head_rgbd", "left_wrist_rgbd"], capture_output=True, text=True, check=True).stdout
-    assert said == "head_rgbd failed Is a directory\nleft_wrist_rgbd bus 002 dev 010\n"
+    assert reset(script, "head_rgbd", "left_wrist_rgbd") == dict(
+        reset=dict(left_wrist_rgbd="bus 002 dev 010"), failed=dict(head_rgbd="Is a directory"))
     # One whose reset makes it re-enumerate is reset, though the kernel says "No such device"; one that stays away
     # is not on the bus.
     (tmp_path / "dev/002-008").rmdir()
-    for comes_back, expected in ((True, "head_rgbd bus 002 dev 011\n"), (False, "")):
+    for comes_back, expected in ((True, dict(head_rgbd="bus 002 dev 011")), (False, {})):
         does = "(USB / '2-1.3/devnum').write_text('11')" if comes_back else "(USB / '2-1.3/serial').unlink()"
         (tmp_path / ("dev/002-0%s" % ("08" if comes_back else "11"))).touch()
         gone = script.replace("node.write(b'reset')", does + "; raise OSError(19, 'No such device')")
-        said = subprocess.run([sys.executable, "-c", gone, "head_rgbd"], capture_output=True, text=True, check=True).stdout
-        assert said == expected
+        assert reset(gone, "head_rgbd") == dict(reset=expected, failed={})
 
 
 def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp_path, monkeypatch):
@@ -1368,7 +1443,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     # Asked by the camera service: the facts once, a line for each camera, and where each one is for its report.
     robot = make_orin(tmp_path, monkeypatch)
     sent = []
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", *a: sent.append((key, remote, data)) or done(
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", *a: sent.append((key, remote, data)) or done(
         json.dumps(dict(facts, process=True, sdk=dict(color=40, depth=2, timeouts=2))).encode()))
     orin.orin_cameras.camera_pass(robot)
     assert not sent  # no request, and nothing to log in with before the first pass
@@ -1376,7 +1451,7 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     orin.orin_cameras.camera_pass(robot)
     assert json.loads((tmp_path / "diagnose-result").read_text())["cameras"] == dict.fromkeys(
         ["head_rgbd", "torso_rgbd", "left_wrist_rgbd"], "Orin 没有回答")
-    robot.kept = dict(key="ssh-ed25519 KEY", trust=None, serial=None)
+    robot.trust.kept = dict(key="ssh-ed25519 KEY", trust=None, serial=None)
     (tmp_path / "diagnose-request").write_text(json.dumps({"id": "e" * 32, "cameras": ["head_rgbd", "torso_rgbd", "left_wrist_rgbd"]}))
     orin.orin_cameras.camera_pass(robot)
     assert sent == [("ssh-ed25519 KEY", "python3 -", (ORIN / "remote/camera_facts.py").read_bytes())]
@@ -1395,35 +1470,33 @@ def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp
     # An Orin without the SDK's log: said so, not taken for both streams stopped.
     (tmp_path / "OrbbecSDK.log.txt").unlink()
     assert json.loads(subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True).stdout)["sdk"] is None
-    monkeypatch.setattr(robot, "ssh", lambda *a, **k: done(json.dumps(dict(facts, process=True, sdk=None)).encode()))
+    monkeypatch.setattr(robot.login, "ssh", lambda *a, **k: done(json.dumps(dict(facts, process=True, sdk=None)).encode()))
     assert orin.orin_cameras.diagnose_cameras(robot, ["head_rgbd"])["cameras"]["head_rgbd"] == "在 USB 2-3.3.3（5000M，经 2 级 hub）；厂商相机进程在跑；Orbbec SDK：没有日志"
 
 
 def test_a_trusted_host_key_is_kept_on_the_robot_at_once(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch)
-    monkeypatch.setattr(orin, "KEPT", str(tmp_path / "orin_trust.json"))
+    monkeypatch.setattr(orin.orin_trust, "KEPT", str(tmp_path / "orin_trust.json"))
     calls = []
     monkeypatch.setattr(orin.kube, "patch_node", calls.append)
-    robot.serial = "17"
-    record = robot.trust("ssh-ed25519 NEW", "SHA256:new", "confirmed")
+    robot.trust.serial = "17"
+    record = robot.trust.accept("ssh-ed25519 NEW", "SHA256:new", "confirmed")
     kept = json.loads((tmp_path / "orin_trust.json").read_text())
     assert kept == dict(key="ssh-ed25519 NEW", trust=record, serial="17") and record["how"] == "confirmed"
-    assert calls[0]["annotations"][orin.CONFIRM] is None  # the confirmation is used up
+    assert calls[0]["annotations"][orin.orin_trust.CONFIRM] is None  # the confirmation is used up
 
 
 def test_the_facts_need_no_time_source_variable(tmp_path):
     """11-14: Fleet's v0.11.7 tuner still restarted on a robot without a time source: its facts step (set -u) read the
     variable RLark does not render for an empty timeSource, printed nothing, and the tuner's KeyError followed."""
-    script = (TUNER / "node_profile.sh").read_text()
-    facts = script[script.index("facts() {"):script.index("\nshares() {")]
-    line = next(line for line in facts.splitlines() if "site time source=" in line)
+    line = next(line for line in (TUNER / "node_facts.sh").read_text().splitlines() if "site time source=" in line)
     said = subprocess.run(["bash", "-c", "set -u; %s" % line], capture_output=True, text=True,
                           env={"PATH": "/usr/bin:/bin"})
     assert said.returncode == 0 and said.stdout == "site time source=\n"
 
 
 def test_the_tuner_tells_the_device_layer_which_robot_this_is_and_publishes_its_self_check(tmp_path, monkeypatch):
-    monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+    monkeypatch.setattr(node_host, "HOST", str(tmp_path))
     monkeypatch.setenv("S1U_ROLL_CALL", '{"nod": {}}')
     labels = {"rlark.io/robot-id": "s1u_07", "rlark.io/robot-body": "s1u_observer"}
     # Not before the host's CPUs follow the profile, nor without the admission record's labels.
@@ -1441,19 +1514,19 @@ def test_the_tuner_tells_the_device_layer_which_robot_this_is_and_publishes_its_
     node_tuner.identify(labels, "ok")
     assert not (tmp_path / "roll-call.json").exists()
     # The self-check as the device layer leaves it: none yet, then each failed item by name.
-    assert node_tuner.self_check() == ("pending", "{}")
+    assert node_report.self_check() == ("pending", "{}")
     (tmp_path / "self-check.json").write_text(json.dumps(dict(
         state="failed", round="unpowered", failed=["相机 wrist_left"], checked_at=1794700000.0, items=[
             dict(name="ROS master", ok=True, detail="192.168.0.10:11311"),
             dict(name="相机 wrist_left", ok=False, detail="没有帧")])))
-    value, annotation = node_tuner.self_check()
+    value, annotation = node_report.self_check()
     assert value == "failed" and json.loads(annotation) == dict(
         round="unpowered", checked_at=1794700000.0, failed=[dict(name="相机 wrist_left", detail="没有帧")])
     # Details too long for the annotation are cut inside: it stays JSON within 2000 characters, every item named.
     (tmp_path / "self-check.json").write_text(json.dumps(dict(
         state="failed", round="powered", checked_at=1794700000.0, items=[
             dict(name="关节 %d" % joint, ok=False, detail='驱动报错 "E%d"\n' % joint * 100) for joint in range(5)])))
-    value, annotation = node_tuner.self_check()
+    value, annotation = node_report.self_check()
     assert len(annotation) <= 2000 and [item["name"] for item in json.loads(annotation)["failed"]] == [
         "关节 %d" % joint for joint in range(5)]
 
@@ -1502,7 +1575,7 @@ def test_a_robot_whose_clock_is_off_has_its_driver_stopped_for_the_jump_whoever_
     # Also where nothing restarts a robot by itself (S1U_NODE_REBOOT "never"): a ready robot's clock 618 s off
     # would otherwise slew for two weeks.
     monkeypatch.setenv("S1U_NODE_REBOOT", "never")
-    robot.labels.update({node_tuner.POWER_STATE: "ready"})
+    robot.labels.update({maintenance.POWER_STATE: "ready"})
     (tmp_path / "claim").write_text(json.dumps(dict(holder="run_a")))
     robot.said[("up", "clock")] = "astribot_driver runs\n"
     follow(6082.6)
@@ -1530,7 +1603,7 @@ def test_a_robot_whose_clock_is_off_has_its_driver_stopped_for_the_jump_whoever_
     # A jump that does not come is given up, the driver let up again.
     follow(-250.0)
     follow(-250.0)
-    follow(-250.0, seconds=node_tuner.CLOCK_SECONDS)
+    follow(-250.0, seconds=maintenance.CLOCK_SECONDS)
     assert robot.maintenance()[0] == "failed" and robot.lease()["kind"] == ""
 
 
@@ -1539,53 +1612,53 @@ def test_a_robot_cut_off_from_the_site_is_lowered_and_restarted_when_its_gateway
     robot = Tuned(monkeypatch, tmp_path / "run")
     (tmp_path / "run").mkdir(exist_ok=True)
     link = tmp_path / "link.json"
-    monkeypatch.setattr(node_tuner, "LINK_FILE", str(link))
+    monkeypatch.setattr(link_restart, "LINK_FILE", str(link))
     booted = next(int(line.split()[1]) for line in open("/proc/stat") if line.startswith("btime"))
     robot.now = booted + 3600.0
-    assert node_tuner.relink() is False  # no gateway file: nothing asked
+    assert link_restart.relink() is False  # no gateway file: nothing asked
     link.write_text(json.dumps(dict(state="down", since=robot.now - 400, restart=dict(id=2, at=booted - 60, why="w"))))
-    assert node_tuner.relink() is False  # asked before this boot: done
+    assert link_restart.relink() is False  # asked before this boot: done
     link.write_text(json.dumps(dict(state="down", since=robot.now - 400, restart=dict(id=3, at=robot.now - 5, why="w"))))
     # None begins under an emergency stop or a fault: somebody may be at the robot.
     (tmp_path / "run/power-state").write_text("estop")
-    assert node_tuner.relink() is False and not (tmp_path / "run/maintenance").exists()
+    assert link_restart.relink() is False and not (tmp_path / "run/maintenance").exists()
     (tmp_path / "run/power-state").write_text("ready")
     robot.said[("up", "host")] = "astribot_driver runs\n"
-    assert node_tuner.relink() is True and ("reboot",) not in robot.calls
+    assert link_restart.relink() is True and ("reboot",) not in robot.calls
     lease = robot.lease()
     assert (lease["kind"], lease["of"], lease["power"], lease["held"]) == ("host", "link restart 3", "off", True)
     robot.said[("up", "host")] = ""  # the power service stopped the driver, let the arms sink, powered off
     robot.now += 30
-    assert node_tuner.relink() is True and robot.calls[-1] == ("reboot",) and robot.lease()["since"] == lease["since"]
+    assert link_restart.relink() is True and robot.calls[-1] == ("reboot",) and robot.lease()["since"] == lease["since"]
     # The vendor's restart is under way: kept down for it, and not asked for again.
     robot.calls.clear()
-    robot.now += node_tuner.LOWER_SECONDS
-    assert node_tuner.relink() is True and not robot.calls and robot.lease()["held"]
+    robot.now += maintenance.LOWER_SECONDS
+    assert link_restart.relink() is True and not robot.calls and robot.lease()["held"]
     # Not restarted after all: given up, the robot back to its desired state, until the gateway asks again.
     robot.now += 1
-    assert node_tuner.relink() is False and robot.lease()["kind"] == ""
-    assert node_tuner.relink() is False and robot.lease()["kind"] == "" and not robot.calls
+    assert link_restart.relink() is False and robot.lease()["kind"] == ""
+    assert link_restart.relink() is False and robot.lease()["kind"] == "" and not robot.calls
     link.write_text(json.dumps(dict(state="down", since=robot.now - 900, restart=dict(id=5, at=robot.now, why="w"))))
-    assert node_tuner.relink() is True and robot.calls[-1] == ("reboot",)
+    assert link_restart.relink() is True and robot.calls[-1] == ("reboot",)
     # Another maintenance that holds the robot is left alone; a tunnel that answers again asks for nothing.
-    node_tuner.lease(kind="payload", of="payload x", power="ready", why="p", since=robot.now, held=True)
+    maintenance.lease(kind="payload", of="payload x", power="ready", why="p", since=robot.now, held=True)
     link.write_text(json.dumps(dict(state="down", since=robot.now, restart=dict(id=4, at=robot.now, why="w"))))
-    assert node_tuner.relink() is False and robot.lease()["of"] == "payload x"
+    assert link_restart.relink() is False and robot.lease()["of"] == "payload x"
     link.write_text(json.dumps(dict(state="up", since=robot.now, restart=dict(id=4, at=robot.now, why="w"))))
-    assert node_tuner.relink() is False
+    assert link_restart.relink() is False
 
 
 def test_the_tuner_declares_itself_the_owner_of_a_robots_restart_and_takes_it_back_on_removal(tmp_path, monkeypatch):
     # The gateway asks for a restart only of a machine whose restart something owns (restart-owner beside link.json).
     owner = tmp_path / "restart-owner"
     monkeypatch.setattr(node_tuner, "RESTART_OWNER", str(owner))
-    monkeypatch.setattr(node_tuner, "HOST", str(tmp_path))
+    monkeypatch.setattr(node_host, "HOST", str(tmp_path))
     (tmp_path / "kubelet.conf").write_text("    server: https://cp.site.rlark.internal:6443\n")
     monkeypatch.setattr(node_tuner, "KUBELET_CONFIG", str(tmp_path / "kubelet.conf"))
     monkeypatch.setenv("NODE_NAME", "s1u-01-x86")
     monkeypatch.setattr(node_tuner.shutil, "copy", lambda *paths: None)
-    monkeypatch.setattr(node_tuner, "host", lambda *arguments, quiet=False: (0, ""))
-    monkeypatch.setattr(node_tuner, "publish", lambda *arguments, **annotations: None)
+    monkeypatch.setattr(node_host, "host", lambda *arguments, quiet=False: (0, ""))
+    monkeypatch.setattr(node_report, "publish", lambda *arguments, **annotations: None)
     monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: dict(labels={node_tuner.CATEGORY: "robot"}))
 
     class Stop(Exception):
@@ -1606,6 +1679,42 @@ def test_the_tuner_declares_itself_the_owner_of_a_robots_restart_and_takes_it_ba
     with pytest.raises(Stop):
         node_tuner.main()
     assert not owner.exists()
+
+
+def test_a_tuner_started_while_the_api_server_is_away_still_keeps_a_robot_it_installed(tmp_path, monkeypatch):
+    # Its container may restart during an outage: the gateway's restart is still this tuner's to carry out.
+    class Stop(Exception):
+        pass
+
+    cut_off, looks, slept = OSError("no route to host"), [], []
+
+    def node_metadata(timeout=10):
+        looks.append(True)
+        raise cut_off if len(looks) < 3 else Stop
+
+    kept = []
+    monkeypatch.setattr(node_tuner, "RESTART_OWNER", str(tmp_path / "restart-owner"))
+    monkeypatch.setattr(node_tuner.kube, "node_metadata", node_metadata)
+    monkeypatch.setattr(node_tuner.os, "sched_setaffinity", lambda process, cpus: kept.append((process, cpus)))
+    monkeypatch.setattr(node_tuner, "keep_host", lambda: kept.append("host"))
+    monkeypatch.setattr(link_restart, "relink", lambda: kept.append("relink") or True)
+    monkeypatch.setattr(node_tuner.time, "sleep", slept.append)
+
+    def wait(wanted):
+        looks.clear(), kept.clear(), slept.clear()
+        monkeypatch.setenv("S1U_NODE_WANTED", wanted)
+        with pytest.raises(Stop):
+            node_tuner.node_category()
+        return kept
+
+    assert wait("installed") == [] and slept == [60, 60]  # never installed here: perhaps no robot, not touched
+    (tmp_path / "restart-owner").write_text("s1u-robot\n")
+    # Off the SDK's and the device layer's CPUs before anything runs on the host.
+    kept_in_order = [(0, {16, 17, 18, 19}), "host", "relink"] * 2
+    assert wait("installed") == kept_in_order and slept == [10, 10]
+    assert wait("removed") == []
+    cut_off = node_tuner.HTTPException("an answer cut in the middle")
+    assert wait("installed") == kept_in_order
 
 
 HANDOVER = CATALOG / "bootstrap/handover"
@@ -1743,7 +1852,7 @@ def test_a_returned_orin_keeps_only_its_stopped_payloads_files(tmp_path):
     import camera_timestamps
     kept = home / camera_timestamps.KEPT.relative_to(Path.home())
     kept.mkdir()
-    files = {name: home / path.relative_to(Path.home()) for name, path in camera_timestamps.FILES}
+    files = {name: home / path.relative_to(Path.home()) for path, name in camera_timestamps.FILES.items()}
     for name, path in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("ours")
@@ -1781,18 +1890,18 @@ def test_operator_restart_requires_current_uid_and_unexpired_intent():
     request = "operator-01234567890123456789"
     labels = {
         "rlark.io/robot-model": "s1u",
-        node_tuner.OPERATOR_REQUEST: request,
-        node_tuner.OPERATOR_REQUEST + "-uid": "original",
-        node_tuner.OPERATOR_REQUEST + "-expires": "200",
+        restart_request.OPERATOR_REQUEST: request,
+        restart_request.OPERATOR_REQUEST + "-uid": "original",
+        restart_request.OPERATOR_REQUEST + "-expires": "200",
     }
     metadata = {"uid": "original", "labels": labels}
-    assert node_tuner.operator_restart(metadata) == request
-    assert node_tuner.operator_restart(metadata, 100)
-    assert not node_tuner.operator_restart(metadata, 200)
-    assert not node_tuner.operator_restart(dict(metadata, uid="replacement"), 100)
-    assert not node_tuner.operator_restart(dict(metadata, deletionTimestamp="now"), 100)
+    assert restart_request.operator_restart(metadata) == request
+    assert restart_request.operator_restart(metadata, 100)
+    assert not restart_request.operator_restart(metadata, 200)
+    assert not restart_request.operator_restart(dict(metadata, uid="replacement"), 100)
+    assert not restart_request.operator_restart(dict(metadata, deletionTimestamp="now"), 100)
     labels["rlark.io/robot-holder"] = "vendor"
-    assert not node_tuner.operator_restart(metadata, 100)
+    assert not restart_request.operator_restart(metadata, 100)
 
 
 def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkeypatch):
@@ -1800,10 +1909,10 @@ def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkey
     command = "operator-01234567890123456789"
     robot.labels.update({
         "rlark.io/robot-model": "s1u",
-        node_tuner.POWER_STATE: "estop",
-        node_tuner.OPERATOR_REQUEST: command,
-        node_tuner.OPERATOR_REQUEST + "-uid": "current",
-        node_tuner.OPERATOR_REQUEST + "-expires": str(int(robot.now) + 120),
+        maintenance.POWER_STATE: "estop",
+        restart_request.OPERATOR_REQUEST: command,
+        restart_request.OPERATOR_REQUEST + "-uid": "current",
+        restart_request.OPERATOR_REQUEST + "-expires": str(int(robot.now) + 120),
     })
 
     def metadata():
@@ -1811,30 +1920,30 @@ def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkey
                 "annotations": dict(robot.annotations)}
 
     def publish(value, report, labels, *, expected_node=None, **annotations):
-        if node_tuner.OPERATOR_RESTART_STATE in annotations and node_tuner.OPERATOR_RESTART_STATE not in robot.annotations:
+        if maintenance.OPERATOR_RESTART_STATE in annotations and maintenance.OPERATOR_RESTART_STATE not in robot.annotations:
             assert expected_node["uid"] == "current" and expected_node["resourceVersion"] == "7"
         robot.publish(value, report, labels, **annotations)
 
     monkeypatch.setattr(node_tuner.kube, "node_metadata", lambda timeout=10: metadata())
-    monkeypatch.setattr(node_tuner, "publish", publish)
+    monkeypatch.setattr(node_report, "publish", publish)
     robot.follow(seconds=1)
     assert ("reboot",) not in robot.calls
     # Arms fall when their motors lose power: with powerOff attended a powered robot waits for a person to power it off.
-    robot.labels[node_tuner.POWER_STATE] = "ready"
+    robot.labels[maintenance.POWER_STATE] = "ready"
     monkeypatch.setenv("S1U_NODE_POWER_OFF", "attended")
     robot.follow(seconds=1)
     assert robot.maintenance()[1].startswith("its motors are on and powering them off is a person's")
     assert ("reboot",) not in robot.calls and robot.lease()["kind"] == ""
-    robot.labels[node_tuner.POWER_STATE] = "off"
+    robot.labels[maintenance.POWER_STATE] = "off"
     robot.follow(seconds=1)
     assert robot.calls.count(("reboot",)) == 1
     robot.follow(seconds=10)
     assert ("reboot",) not in robot.calls
     robot.follow(seconds=120)
-    assert ("reboot",) not in robot.calls and node_tuner.OPERATOR_EXPIRED not in robot.labels
+    assert ("reboot",) not in robot.calls and restart_request.OPERATOR_EXPIRED not in robot.labels
     # The command's label stays on the Node: a payload's switch, which powers nothing off, does not wait for that person.
-    robot.labels[node_tuner.POWER_STATE] = "ready"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
+    robot.labels[maintenance.POWER_STATE] = "ready"
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(payloads={"quest-bridge": dict(wanted="56ca", running="1f00")}))
     robot.follow(seconds=1)
     assert robot.maintenance() == ("acting", "switching the Orin to quest-bridge 56ca")
 
@@ -1843,12 +1952,12 @@ def test_a_node_the_installer_did_not_declare_is_declared_from_its_record_on_the
     """114, 291, 336 12-03: taken over by their kept components, they registered Nodes nothing declared the install on."""
     tuned = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
     tuned.follow()
-    assert tuned.annotations[node_tuner.INSTALL_SPEC] == "install-v1.36.6-1f76a58.ed2b6c05a7df"
-    assert tuned.annotations[node_tuner.INSTALL_STATE] == "ok"
+    assert tuned.annotations[node_report.INSTALL_SPEC] == "install-v1.36.6-1f76a58.ed2b6c05a7df"
+    assert tuned.annotations[node_report.INSTALL_STATE] == "ok"
     # Declared already (the installer's own, or a state it reported): left as it is.
-    tuned.annotations = {node_tuner.INSTALL_SPEC: "install-v2.x", node_tuner.INSTALL_STATE: "not Ready 3 min after its join"}
+    tuned.annotations = {node_report.INSTALL_SPEC: "install-v2.x", node_report.INSTALL_STATE: "not Ready 3 min after its join"}
     tuned.follow()
-    assert tuned.annotations[node_tuner.INSTALL_STATE] == "not Ready 3 min after its join"
+    assert tuned.annotations[node_report.INSTALL_STATE] == "not Ready 3 min after its join"
 
 
 def test_the_orin_sets_its_clock_by_ntp_from_its_x86(tmp_path, monkeypatch):
@@ -1870,9 +1979,9 @@ def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp
     there = dict(unit="x", active="active", forwarding="1", addresses="192.168.31.5", camera="",
                  time_chain="ptp4l phc2sys")
     sent = []
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
-        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b"1000\n"))
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
+        orin_facts(**there) if remote.startswith("sh -s ") else b"1000\n"))
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     orin.orin_host.keep_host(robot, "KEY", {})
     started = [line for line in sent if "setsid nohup" in line]
     assert [line.split("nohup ")[1].split(" ")[0] for line in started] == ["ptp4l", "phc2sys"]
@@ -1882,7 +1991,7 @@ def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp
 def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_known_by(tmp_path, monkeypatch):
     robot = make_orin(tmp_path, monkeypatch)
     keys = tmp_path / "authorized_keys"
-    monkeypatch.setattr(orin, "SSH_KEYS", str(keys))
+    monkeypatch.setattr(orin.orin_keys, "SSH_KEYS", str(keys))
     keys.write_text("ssh-ed25519 BBBB rlark-operator:5090\nssh-ed25519 AAAA rlark-operator:alexfu\n")
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
@@ -1898,9 +2007,9 @@ def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_know
         return done(ran.stdout, ran.returncode, ran.stderr)
 
     (tmp_path / "ssh_host_ed25519_key.pub").write_text("ssh-ed25519 ORINHOST root@orin\n")
-    monkeypatch.setattr(robot, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "ssh", ssh)
     result = {}
-    for step in robot.place_operator_keys("KEY", result):
+    for step in orin.orin_keys.place_operator_keys(robot, "KEY", result):
         assert step.returncode == 0
     assert (home / ".ssh/authorized_keys").read_text() == (
         "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\nssh-ed25519 AAAA rlark-operator:alexfu\nssh-ed25519 BBBB rlark-operator:5090\n")
@@ -1908,10 +2017,10 @@ def test_peoples_keys_become_the_orin_accounts_and_the_orin_says_what_it_is_know
                                       clients=["ssh-ed25519 ORINCLIENT"])
     # As wanted: nothing is sent but the questions.
     sent.clear()
-    assert robot.place_operator_keys("KEY", {}) == [] and len(sent) == 1
+    assert orin.orin_keys.place_operator_keys(robot, "KEY", {}) == [] and len(sent) == 1
     # Without the secret every key of people goes; the Addon's own login and the vendor's stay.
     keys.unlink()
-    robot.place_operator_keys("KEY", {})
+    orin.orin_keys.place_operator_keys(robot, "KEY", {})
     assert (home / ".ssh/authorized_keys").read_text() == "ssh-ed25519 SITE s1u-robot\nssh-rsa VENDOR vendor\n"
 
 
@@ -1936,7 +2045,7 @@ orin_keys place; orin_keys check"""], capture_output=True, text=True)
 
 def test_peoples_keys_become_the_x86_accounts_and_the_x86_says_what_it_is_known_by(tmp_path):
     script = (TUNER / "node_profile.sh").read_text()
-    functions = script[script.index("operator_keys() {"):script.index("park() {")]
+    functions = script[script.index("operator_keys() {"):script.index("park() {")] + (TUNER / "node_facts.sh").read_text()
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     (home / ".ssh/authorized_keys").write_text("ssh-ed25519 MINE mine\nssh-ed25519 GONE rlark-operator:left\n")
@@ -1998,14 +2107,14 @@ def test_the_vr_headsets_are_a_state_on_the_node_with_the_adb_keys_a_headset_is_
 
 def test_an_orin_on_the_vendors_camera_library_takes_the_tuners_lease(tmp_path, monkeypatch):
     robot = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="vendor", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(camera_timestamps="vendor", payloads={}))
     robot.follow()
     assert robot.lease()["why"] == "switching the Orin to the camera timestamps" and robot.maintenance()[0] == "acting"
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="patched", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(camera_timestamps="patched", payloads={}))
     robot.follow()
     assert robot.maintenance() == ("none", "") and robot.lease()["kind"] == ""
     # A library neither the vendor's nor ours is left alone: no lease for it.
-    robot.annotations[node_tuner.ORIN_ALL] = json.dumps(dict(camera_timestamps="unknown library 00ff", payloads={}))
+    robot.annotations[maintenance.ORIN_ALL] = json.dumps(dict(camera_timestamps="unknown library 00ff", payloads={}))
     robot.follow()
     assert robot.lease()["kind"] == ""
 
@@ -2029,21 +2138,21 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
             uploaded.append(data)
         return done(b"declared=\n" if remote.startswith("echo declared=") else b"")
 
-    monkeypatch.setattr(robot, "ssh", ssh)
+    monkeypatch.setattr(robot.login, "ssh", ssh)
     result = dict(power_mode="0000", camera_timestamps="vendor")
     (tmp_path / "rollout").write_text("waiting: in use\n")
-    assert orin.orin_payloads.place(robot, "KEY", [], result) == "the camera timestamps start with the robot's maintenance"
+    assert orin.orin_payloads.place(robot, "KEY", result)[1] == "the camera timestamps start with the robot's maintenance"
     assert not [line for line in sent if line.startswith("python3")]
     (tmp_path / "rollout").write_text("allowed\n")
-    assert orin.orin_payloads.place(robot, "KEY", [], result) == ""
+    assert orin.orin_payloads.place(robot, "KEY", result)[1] is None
     assert "python3 - apply rlark_head_color_depth.yaml uvckeep" in sent and locked == [True]
     sent.clear()
     robot.uvckeep = b""  # headStreamKeeper off
-    orin.orin_payloads.place(robot, "KEY", [], result)
+    orin.orin_payloads.place(robot, "KEY", result)
     assert "python3 - apply rlark_head_color_depth.yaml" in sent and len(uploaded) == 1
     sent.clear()
     result["camera_timestamps"] = "patched"
-    orin.orin_payloads.place(robot, "KEY", [], result)
+    orin.orin_payloads.place(robot, "KEY", result)
     assert not [line for line in sent if line.startswith("python3")]
 
 
@@ -2066,9 +2175,9 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
 def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, head, fact, state):
     robot = make_orin(tmp_path, monkeypatch, head=head)
     there = dict(unit="", active="", forwarding="", addresses="", camera="", camera_library=fact)
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: done(
-        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: done())
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", password=False: done(
+        orin_facts(**there) if remote.startswith("sh -s ") else b""))
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: done())
     result = {}
     orin.orin_host.keep_host(robot, "KEY", result)
     assert result["camera_timestamps"] == state
@@ -2093,9 +2202,9 @@ def test_the_vendors_accessory_monitor_is_started_again_when_the_master_does_not
     robot = make_orin(tmp_path, monkeypatch)
     there = dict(unit="", active="", forwarding="", addresses="", camera="", accessory_monitor=fact)
     sent = []
-    monkeypatch.setattr(robot, "ssh", lambda key, remote, data=b"", password=False: sent.append(remote) or done(
-        "".join("%s=%s\n" % item for item in there.items()).encode() if remote.startswith("sh -s ") else b""))
-    monkeypatch.setattr(robot, "sudo", lambda key, remote: done())
+    monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", password=False: sent.append(remote) or done(
+        orin_facts(**there) if remote.startswith("sh -s ") else b""))
+    monkeypatch.setattr(robot.login, "sudo", lambda key, remote: done())
     orin.orin_host.keep_host(robot, "KEY", {})
     started = [remote for remote in sent if remote == "sh -s 192.168.0.11 192.168.0.10"]
     assert bool(started) == restarted
@@ -2165,10 +2274,10 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
         path.write_text(vendor_start)
         path.chmod(0o755)
     # FILES as the module makes it, from the paths above.
-    monkeypatch.setattr(patch, "FILES", [("libastribot_camera_lib.vendor.so", patch.LIBRARY), ("camera_config.vendor.yaml", patch.CONFIG),
-                                         *((name.replace("/", "."), tmp_path / name) for name in [*patch.WRIST_FILES, patch.D405]),
-                                         *(("camera_params." + path.name, path) for path in patch.PARAMETERS),
-                                         *((path.name, path) for path in patch.STARTS)])
+    monkeypatch.setattr(patch, "FILES", {patch.LIBRARY: "libastribot_camera_lib.vendor.so", patch.CONFIG: "camera_config.vendor.yaml",
+                                         **{tmp_path / name: name.replace("/", ".") for name in [*patch.WRIST_FILES, patch.D405]},
+                                         **{path: "camera_params." + path.name for path in patch.PARAMETERS},
+                                         **{path: path.name for path in patch.STARTS}})
     vendor_parameters = '{\n\t"head_width" : 1280,\n\t"wrist_height" : 360,\n\t"wrist_width" : 640\n}\n'
     for path in patch.PARAMETERS:
         path.write_text(vendor_parameters)
@@ -2252,3 +2361,14 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     with pytest.raises(SystemExit):
         patch.apply(patch.HEAD_SDK)
     assert patch.LIBRARY.read_bytes() == moved
+
+def test_robot_ssh_ends_well_on_a_site_without_robots(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/rlarkctl").write_text("#!/bin/sh\necho \"$*\" >> %s/calls\n[ \"$1\" != machine ] || echo '[]'\n" % tmp_path)
+    (tmp_path / "bin/rlarkctl").chmod(0o755)
+    (tmp_path / ".ssh").mkdir()
+    said = subprocess.run(["bash", str(HERE / "robot_ssh.sh"), "desk"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          env={"PATH": "%s/bin:/usr/bin:/bin" % tmp_path, "HOME": str(tmp_path)})
+    assert (said.returncode, said.stdout, said.stderr) == (0, "", "")
+    assert "sshkey add desk" in (tmp_path / "calls").read_text()
+    assert (tmp_path / ".ssh/config").read_text() == "Include %s/.ssh/rlark/config\n" % tmp_path
