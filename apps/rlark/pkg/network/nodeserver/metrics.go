@@ -12,10 +12,11 @@ const subsystem = "nodeserver"
 var metrics = newNodeServerMetrics()
 
 type nodeServerMetrics struct {
-	connectionsTotal         prometheus.Counter
-	connectionsActive        prometheus.Gauge
-	dialTotal                *prometheus.CounterVec
-	sshReconnectTotal        *prometheus.CounterVec
+	connectionsTotal  prometheus.Counter
+	connectionsActive prometheus.Gauge
+	dialTotal         *prometheus.CounterVec
+	sshReconnectTotal *prometheus.CounterVec
+
 	unmatchedTelemetryRoutes prometheus.Counter
 }
 
@@ -65,10 +66,11 @@ func newNodeServerMetrics() *nodeServerMetrics {
 	// The node server runs in the agent, whose metrics are those of its controllers' registry.
 	ctrlmetrics.Registry.MustRegister(connectionsTotal, connectionsActive, dialTotal, sshReconnectTotal, unmatchedTelemetryRoutes)
 	return &nodeServerMetrics{
-		connectionsTotal:         connectionsTotal,
-		connectionsActive:        connectionsActive,
-		dialTotal:                dialTotal,
-		sshReconnectTotal:        sshReconnectTotal,
+		connectionsTotal:  connectionsTotal,
+		connectionsActive: connectionsActive,
+		dialTotal:         dialTotal,
+		sshReconnectTotal: sshReconnectTotal,
+
 		unmatchedTelemetryRoutes: unmatchedTelemetryRoutes,
 	}
 }

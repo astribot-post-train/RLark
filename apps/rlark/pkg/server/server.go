@@ -42,10 +42,11 @@ type Server struct {
 
 	// DB Client and Stores
 	// may be nil if DBConfigPath is not provided, should be checked before use
-	dbClient         *db.DB
-	rcStore          certificateRevocationStore
-	rcCache          *gocache.Cache
-	userKeyStore     *db.SSHUserKeyStore
+	dbClient     *db.DB
+	rcStore      certificateRevocationStore
+	rcCache      *gocache.Cache
+	userKeyStore *db.SSHUserKeyStore
+
 	networkAdmission *networkAdmission
 
 	// resource informers/listers/cache
@@ -71,7 +72,8 @@ func NewServer(config Config) *Server {
 		config: config,
 
 		networkAdmission: newNetworkAdmission(),
-		rcCache:          gocache.New(5*time.Minute, 10*time.Minute),
+
+		rcCache: gocache.New(5*time.Minute, 10*time.Minute),
 
 		ca: make([]cert.Data, 0),
 
