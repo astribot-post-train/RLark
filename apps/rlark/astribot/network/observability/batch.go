@@ -56,6 +56,8 @@ type BusinessWindow struct {
 	DownBytes int64 `json:"downBytes"`
 }
 
+// ProbeWindow has an outcome per probe, a count of the timeouts among them, and
+// both times of each success.
 type ProbeWindow struct {
 	Outcomes            []ProbeOutcome `json:"outcomes,omitempty"`
 	TimeoutCount        int            `json:"timeoutCount"`
@@ -134,8 +136,9 @@ func (b Batch) Validate(now time.Time) error {
 }
 
 func (w Window) validate(source NodeRef, now time.Time) error {
-	if w.Sequence <= 0 || !w.Destination.Valid() || w.Destination == source ||
-		w.RouteID == "" || len(w.RouteID) > maxRouteIDLength {
+	toOther := w.Destination.Valid() && w.Destination != source
+	routed := w.RouteID != "" && len(w.RouteID) <= maxRouteIDLength
+	if w.Sequence <= 0 || !toOther || !routed {
 		return fmt.Errorf("invalid sequence or path")
 	}
 	if len(validation.IsDNS1123Label(w.DestinationNamespace)) != 0 {
@@ -150,7 +153,9 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 	if duration <= 0 || duration > maxWindowDuration || expired || ahead {
 		return fmt.Errorf("invalid window bounds")
 	}
-	if w.Business == nil && w.Probe == nil && !w.BusinessConfigured && !w.ProbeConfigured {
+	observesBusiness := w.Business != nil || w.BusinessConfigured
+	observesProbe := w.Probe != nil || w.ProbeConfigured
+	if !observesBusiness && !observesProbe {
 		return fmt.Errorf("no observations")
 	}
 	if w.Business != nil && (w.Business.UpBytes < 0 || w.Business.DownBytes < 0) {
@@ -163,21 +168,16 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 }
 
 func (p ProbeWindow) validate() error {
-	settled := p.TimeoutCount + len(p.RTTMicroseconds)
-	tooMany := max(p.TimeoutCount, settled, len(p.Outcomes)) > maxProbeSamples
-	empty := settled == 0 && len(p.Outcomes) == 0
-	if p.TimeoutCount < 0 || tooMany || empty {
-		return fmt.Errorf("invalid settled probe count")
+	if len(p.Outcomes) == 0 || len(p.Outcomes) > maxProbeSamples {
+		return fmt.Errorf("invalid probe count")
 	}
-	if len(p.Outcomes) > 0 {
-		if err := p.validateOutcomes(); err != nil {
-			return err
-		}
+	if err := p.validateOutcomes(); err != nil {
+		return err
 	}
 	if slices.ContainsFunc(p.RTTMicroseconds, invalidProbeTime) {
 		return fmt.Errorf("invalid probe RTT")
 	}
-	if len(p.ConnectMicroseconds) != 0 && len(p.ConnectMicroseconds) != len(p.RTTMicroseconds) {
+	if len(p.ConnectMicroseconds) != len(p.RTTMicroseconds) {
 		return fmt.Errorf("probe connect times do not match successes")
 	}
 	if slices.ContainsFunc(p.ConnectMicroseconds, invalidProbeTime) {

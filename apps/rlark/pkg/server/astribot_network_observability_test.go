@@ -155,7 +155,7 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, status)
 
 	// A zero-byte business window is distinct from an empty probe sample.
-	validBatch := makeBatch(nodeA, nodeB, observability.BusinessWindow{}, observability.ProbeWindow{TimeoutCount: 1})
+	validBatch := makeBatch(nodeA, nodeB, observability.BusinessWindow{}, observability.ProbeWindow{Outcomes: []observability.ProbeOutcome{observability.ProbeTimedOut}, TimeoutCount: 1})
 	body, err := json.Marshal(validBatch)
 	require.NoError(t, err)
 	status, _ = request(telemetryIdentity, batchPath, body)
@@ -400,7 +400,7 @@ func makeProbeWindow(destination observability.NodeRef, sequence int64) observab
 	return observability.Window{
 		Sequence: sequence, Destination: destination, DestinationNamespace: agentNamespaces[destination.ClusterID], Transport: observability.DirectTCP,
 		RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second),
-		Probe: &observability.ProbeWindow{TimeoutCount: 1},
+		Probe: &observability.ProbeWindow{Outcomes: []observability.ProbeOutcome{observability.ProbeTimedOut}, TimeoutCount: 1},
 	}
 }
 
