@@ -18,7 +18,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 // astribotState is what our part of the Gateway holds; Gateway embeds it.
@@ -36,7 +35,6 @@ type astribotState struct {
 
 	provisioningWorkflow *workflow.Service
 	cameraStreams        cameraStreamLimiter
-	cameraMedia          *cameraWHEP
 
 	// submissionKey verifies who a workload was submitted by; without it no assertion is accepted.
 	submissionKey ed25519.PublicKey
@@ -101,10 +99,6 @@ func (g *Gateway) initAstribot(ctx context.Context, restConfig *rest.Config) err
 			return fmt.Errorf("load workload submission verification key: %w", err)
 		}
 	}
-	g.cameraMedia, err = newCameraWHEP()
-	if err != nil {
-		log.FromContext(ctx).Error(err, "Camera WHEP disabled because its configuration is invalid")
-	}
 	g.stationClient, err = dynamic.NewForConfig(restConfig)
 	if err != nil {
 		return fmt.Errorf("create dynamic Kubernetes client: %w", err)
@@ -162,9 +156,6 @@ func (g *Gateway) startAstribot(ctx context.Context) error {
 		return err
 	}
 	go g.robotControlRoutes().SweepClaims(ctx)
-	if g.cameraMedia != nil {
-		go g.cameraMedia.reconcileStartup(ctx)
-	}
 	return nil
 }
 

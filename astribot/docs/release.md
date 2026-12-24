@@ -14,7 +14,7 @@
 | `astribot/release/releases/<名字>.yaml` | 一个发布：`source`（RLark 和 Fleet 的提交）、`images`（组件 → 摘要）、`addons`（版本、取值、`after` 顺序） |
 | `astribot/release/environments/live.yaml` | 现网：用哪个发布、管理面身份、控制面 compose 的位置和取值、Station 的安装包目录和入网地址、安装器底座、两个仓库、运行记录目录 |
 | `apps/rlark/astribot/release/stages.yaml` | 上线的阶段、顺序、检查 |
-| `astribot/release/control-plane/rlark.compose.yaml` | 控制面服务（含 Station API、station-controller）和默认关闭的 MediaMTX 单站 profile |
+| `astribot/release/control-plane/rlark.compose.yaml` | 控制面服务（含 Station API、station-controller） |
 | `astribot/release/member-rbac.yaml` | 每个成员集群里发布和只读账号的 RBAC |
 
 ## 整套构建
@@ -38,8 +38,6 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 - 镜像里的时间戳都是 0：内容不变，镜像摘要就不变。
 - Portal 镜像构建复用正式测试的 BuildKit npm 下载缓存，安装仍以 lockfile 和完整性校验为准。
 - 构建时间长，在 tmux 里跑。
-
-控制台默认构建 `VITE_STATION_WHEP=0`。预生产单站构建可将 `VITE_STATION_WHEP=1` 与 `VITE_STATION_WHEP_NODES=<精确节点名>` 传给 `build.sh`；没有节点 allowlist 时构建会拒绝启用。MediaMTX profile、Gateway 凭据文件、站点网络配置和回滚步骤见[单站灰度指南](camera/mediamtx-rollout.zh-CN.md)。
 
 ## 快速上线（只换改了的镜像）
 
@@ -80,10 +78,11 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 
 - `s1u-robot` v1.7.4（发件箱；v1.7.3 这个版本号 11-26 14:55 已被一次没进仓库的构建发布到机器人集群，内容和 v1.7.2 相同，一个版本号只有一份内容，所以跳过）：多一个 `episodes` 容器（`deviceImage` 的 `/device/start --episodes`，Fleet 952cd5e9 起才有这个入口），所以 `deviceImage` 要换成那之后的 Fleet 镜像，同一次 `apply`；场站的 `fleet-episode-relay`（下一节）也在这次里装上，机器人的发件箱把 episode 发给它。Pod 的内存上限合计 5888 MiB，正好是节点规格给 Pod 的 6144 MiB 减去留给集群自己 Pod 的 256 MiB：`episodes` 的上限因此是 832 MiB（编码峰值 0.55 GiB）；再给它加内存要先提高节点规格的 `S1U_KUBERNETES_MEMORY_MIB`（每台机器人重启一次 kubelet）。
 
-- `s1u-robot` v1.7.5 使用新的不可变 Addon 包发布相机 RTSP 参数，默认关闭。现网站点的 `fleet-episode-relay` 保持经核对的现有镜像摘要，独立于机器人 `deviceImage`。
+- `s1u-robot` v1.7.5：现网站点的 `fleet-episode-relay` 保持经核对的现有镜像摘要，独立于机器人 `deviceImage`。
 
 - `s1u-robot` v1.9.2（三处修复，不依赖 Fleet）：电源容器读在用标记时，列出后、读之前被删掉的标记文件跳过（以前 FileNotFoundError 让容器崩溃重启）；时钟差 100 ms 以上的跳一次不再受 `reboot` 管，`never` 的站点里没人认领、没在用的机器人也停驱动、跳、再按期望拉回（只降到上电），跳之前有 Run 认领或在用标记出现就立刻放开租约、等 Run 结束再跳（不等 120 s 超时，机器人在 Run 开始时就能确认）；相机恢复里卡住相机的每小时重启只在厂商服务失败时才缩到 45 秒，不再因为“全部一起断”的重启而缩短，两者不再互相触发。电源服务也和 tuner、Orin、时钟一样只跑在 Pod 的 CPU（`S1U_KUBERNETES_CPUS`，16-19）上，不再落到 SDK 核和设备层的 CPU（VR 与录帧线程）。要重建 `rlark/s1u-robot` 镜像（`astribot/s1u` 的 `power.py`、`node_tuner.py`、`cameras.py`），Addon 版本 v1.9.2 编在 `rlarkctl` 和 agent 镜像里：快速上线 `--image s1u-robot=…`，`rlarkctl` 按这个提交编译；`addons` 阶段所有机器人一起换。
 
+- `s1u-robot` v1.10.18（和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：多一个 `h264` 容器（端口 18892），给 Addon `video-relay` 按需编码 H.264；去掉参数 `cameraRTSPPrefix`、`cameraSourceSecret` 和 RTSP 推流，现网取值里有它们就先删掉。相机墙从 256x144 变成 640x360，画面超过 5 秒没更新时 18891 的 `/stream` 会结束，所以换完马上换 Fleet Dashboard 和控制台：旧 Dashboard 的相机墙在这之间没有画面。`h264` 的 256 MiB 是这个 Pod 剩下的全部内存上限；9 路同时编码在工作站上用镜像里的 FFmpeg 8.1.2 实测峰值约 190 MiB，真机超过 230 MiB 就从 `episodes` 挪 128 MiB 过来，不改节点规格。整套顺序和回滚见[相机直播设计](camera/relay-design.zh-CN.md) §10。
 - `s1u-robot` v1.10.17（不依赖 Fleet，和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：`power` 容器只读挂 `/etc/astribot_config/motor_config`。修复跳过对故障没用的步骤，呼叫写明部件，连续 5 分钟没有故障才结束呼叫；不应答的电机修好后要在 RLark 重新设一次期望状态才启动驱动。呼叫中发现关节超限会做一次 `limit` 步骤，让机器人自己回位：第一次上线前先清开人，Station 有停用或维修标记时不做，解除标记后才做。Orin 上加载 `uvckeep.so`（头部的流遇到 USB 错误自动接回）：每台机器人的相机驱动重启一次，约 20–40 秒没有画面；上线前先确认每台 Orin 上 `debug_low_camera.sh`、`debug_high_camera.sh` 都在，而且没有被临时挂载盖住。回滚：旧版本不认识 `uvckeep.so`，直接回滚不会把它去掉；先设 `headStreamKeeper: false`，等每台机器人的注解 `s1u.rlark.io/orin` 里 `camera_timestamps` 是 `patched`（启动脚本已还原），再回滚；单独去掉它也用这个开关。回滚前还要确认没有机器人在做 `limit` 步骤（`rlark.io/repair` 的 `phase` 是 `acting`、最后一步是 `limit`，或 `power` 容器里有 `/state/limit-kept*.json`）：旧版本只还原 `limit-kept.json` 一份，两条手臂都超限时另一条的限位会一直是放宽的。
 - `s1u-robot` v1.10.16（不依赖 Fleet）：去掉参数 `orinRetiredUnits` 和它的环境变量 `S1U_ORIN_RETIRED_UNITS`（现网都是空的），缩短参数说明；ClusterRole 对 Node 的 `list` 保留，关机期间没换 Pod 的机器人开机先跑的旧镜像可能还要它。和这棵树构建的 `rlark/s1u-robot` 镜像一起上线。
 
@@ -198,9 +197,24 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 ## 上线后看什么
 
 - 日志最后一行 `release <名字>: every stage done`。
-- 控制面：`docker ps` 看当前发布服务的镜像；MediaMTX 仅在显式启用 `camera-media` profile 后运行。
+- 控制面：`docker ps` 看当前发布服务的镜像。
 - 各集群：`rlarkctl release kubectl -e environments/live.yaml --cluster <集群> -- get pods -A`，看 `rlark-system`、`station-system` 没有异常 Pod；节点都 Ready。这条命令用每个集群里的只读账号 `rlark-system/rlark-reader`（看得到工作负载、日志、事件，读不了 Secret），机器上不留管理员 kubeconfig。
 - 机器人：`s1u-robot` Pod 全就绪，`rlark.io/power-state`、`rlark.io/self-check-state` 正常。
+
+## 公网入口上的相机视频
+
+公网入口 51821 的 Caddy 由 RLark Job `jo-406c9ae601c14e35` 运行，配置写在 Job 的 prepare 脚本里。要让公网看到视频，取**现网这个 Job 当时的定义**，在它的 `https://36.103.180.169:51821` 站点的 `route` 里、`handle @fleet` 之前加这一条，再用 `rlarkctl job replace` 换：
+
+```
+@camera_video path_regexp ^/(fleet/api/robots/[^/]+|rlark/api/v1/rlinf[.]io/v1alpha1/nodes/[^/]+)/cameras/[^/]+/video$
+handle @camera_video {
+	reverse_proxy http://10.254.240.2:8890 {
+		import rlark_session
+	}
+}
+```
+
+**不要把现网配置整份换成仓库里的 `astribot/release/rlark-fleet-public.Caddyfile`**：那一份会把机器人上下电、动姿态、重启等写操作开到公网。换之前留一份原来的 Job 定义；换的时候 51820 和 51821 中断几秒。
 
 ## 发布之外的现网改动
 
