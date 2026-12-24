@@ -3,10 +3,9 @@ import { Eye, EyeOff, Search } from "lucide-react";
 import type { NetworkClusterRef, NetworkNodeRef, NetworkProbeState, NetworkTransport } from "./api";
 import type { Lang } from "../../i18n";
 import { bilingual, type ZhEn } from "../i18n";
-import type { OverlayLayerName, OverlayLayers } from "../lib/networkObservability";
+import { recordedTransportLabel, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
 import type { NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
 import type { NetworkObservabilityScope } from "./scope";
-import { recordedTransportLabel } from "../pages/network-observability/model";
 
 const PROBE_STATE_OPTIONS: [NetworkProbeState | "", ZhEn][] = [
   ["", ["全部探测状态", "All probe states"]],

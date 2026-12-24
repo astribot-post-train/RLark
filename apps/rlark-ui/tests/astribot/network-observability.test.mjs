@@ -14,15 +14,13 @@ import {
   classifyPathStatus,
   formatNoReplyRate,
   isAnomalousPath,
+  shouldShowRegistryFallback,
   toggleOverlayLayer,
 } from "../../dist/test/astribot/lib/networkObservability.js";
 import {
   extractTrendSeries,
 } from "../../dist/test/astribot/lib/networkTopology.js";
 import { POLL_INTERVAL_MS, NetworkObservabilityController } from "../../dist/test/astribot/lib/networkController.js";
-import {
-  shouldShowRegistryFallback,
-} from "../../dist/test/astribot/pages/network-observability/model.js";
 
 function createStorage() {
   const values = new Map();

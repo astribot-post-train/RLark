@@ -11,11 +11,11 @@ import {
   formatRttMs,
   formatUtcClock,
   formatWindowRange,
+  recordedTransportLabel,
   type NetworkTone,
   type NetworkTrendMetric,
   type OverlayLayers,
 } from "../lib/networkObservability";
-import { recordedTransportLabel } from "../pages/network-observability/model";
 import { TrendChart } from "./TrendChart";
 
 interface PathDetailProps {
