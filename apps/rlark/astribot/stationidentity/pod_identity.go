@@ -91,8 +91,6 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	if string(pod.UID) != uids[0] || !current {
 		return Evidence{}, errors.New("the token is not of a current Pod on a current Node")
 	}
-	// The Node is in hand for its UID; its system UUID and pressure are stored
-	// with the report it vouches for, so no agent is given a way to read or to state them.
 	return Evidence{
 		ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID),
 		NodeLabels: node.Labels, NodeInfo: node.Status.NodeInfo, NodePressures: pressuresOf(node),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,27 @@ import (
 
 // maxUnclassified is how many Machines without a class a site keeps.
 const maxUnclassified = 512
+
+var (
+	// unicastMAC takes no group address: the lowest bit of the first byte marks one.
+	unicastMAC     = regexp.MustCompile(`^[0-9a-fA-F][02468aceACE](:[0-9a-fA-F]{2}){5}$`)
+	hostKeyPattern = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+)
+
+// discoveredHost is a valid host of a hub's report with the NodeClass whose factory host key it shows, "" for none.
+type discoveredHost struct {
+	nodeapi.Host
+	ip    net.IP
+	class string
+}
+
+// validHost says one reported host is well formed: an IPv4 address, an SSH host key fingerprint and, on the hub's
+// own network, a unicast hardware address.
+func validHost(host nodeapi.Host) bool {
+	reachable := stationidentity.IsIPv4(host.Address) && host.Port >= 1 && host.Port <= 65535
+	ssh := hostKeyPattern.MatchString(host.HostKey) && len(host.HostKeyAlgorithm) <= 64 && len(host.Banner) <= 200
+	return reachable && ssh && (host.MAC == "" || unicastMAC.MatchString(host.MAC))
+}
 
 // discoveryReport keeps the hosts one hub's report names as Machines.
 type discoveryReport struct {

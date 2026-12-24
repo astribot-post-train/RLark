@@ -84,10 +84,7 @@ func collectSystemObservation() (stationidentity.Observation, error) {
 	}
 	defer func() { _ = data.Close() }()
 	bootTime, err := parseBootTime(data)
-	if err != nil {
-		return stationidentity.Observation{}, err
-	}
-	return stationidentity.Observation{BootTime: &bootTime}, nil
+	return stationidentity.Observation{BootTime: &bootTime}, err
 }
 
 func parseBootTime(reader io.Reader) (time.Time, error) {
