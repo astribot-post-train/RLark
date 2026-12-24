@@ -170,11 +170,10 @@ export function machinesForRejoin(
   );
 }
 
-export function robotModelForRejoin(
-  model: string | undefined,
-): string | undefined {
-  const value = (model ?? "").trim().toLowerCase();
-  return dnsLabel.test(value) ? value : undefined;
+// The robot's model label as the rejoin request takes it; left out when it is no name a model can have.
+export function robotModelForRejoin(label = ""): string | undefined {
+  const model = label.toLowerCase();
+  return dnsLabel.test(model) ? model : undefined;
 }
 
 // The page alone writes these records, each for a rejoin the Gateway accepted; an unreadable value starts afresh.

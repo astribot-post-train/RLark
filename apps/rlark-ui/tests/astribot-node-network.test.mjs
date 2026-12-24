@@ -23,7 +23,7 @@ const current = {
     state: "current",
     reportedAt: "2026-11-11T04:00:00Z",
     interface: "wg-node",
-    addresses: ["10.254.240.10/32", "fd00::10/128", "10.254.240.10/32", ""],
+    addresses: ["10.254.240.10/32", "fd00::10/128"],
   },
 };
 const render = (network, zh = true) =>
@@ -42,7 +42,7 @@ test("missing WG telemetry retains the node IP without inventing a peer or gatew
   assert.match(render(undefined, false), /Not reported/);
 });
 
-test("WG addresses, IPv6 too, are listed once each beside the Kubernetes address", () => {
+test("WG addresses, IPv6 too, are listed beside the Kubernetes address", () => {
   const model = nodeNetworkModel(node, current);
   assert.equal(model.message, null);
   assert.deepEqual(

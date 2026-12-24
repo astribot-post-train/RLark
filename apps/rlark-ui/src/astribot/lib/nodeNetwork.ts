@@ -113,10 +113,12 @@ interface NodeAddress {
 
 function wireGuardAddresses(wireguard: NodeNetworkDisplay["wireguard"]): NodeAddress[] {
   if (!wireguard || wireguard.state === "unavailable") return [];
-  const cidrs = new Set((wireguard.addresses ?? []).map((raw) => raw.trim()));
-  return [...cidrs]
-    .map((cidr): NodeAddress => ({ kind: "wg", address: cidr.split("/")[0], interface: wireguard.interface, cidr }))
-    .filter((entry) => entry.address);
+  return (wireguard.addresses ?? []).map((cidr) => ({
+    kind: "wg",
+    address: cidr.split("/")[0],
+    interface: wireguard.interface,
+    cidr,
+  }));
 }
 
 export function nodeNetworkModel(node: CRDNode, network?: NodeNetworkDisplay) {

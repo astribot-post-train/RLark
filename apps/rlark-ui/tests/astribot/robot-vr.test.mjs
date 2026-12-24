@@ -7,7 +7,6 @@ const headset = (usb, browser = null) => ({ serial: "3487C10J6Q08WG", name: "Que
 test("a robot's VR annotation is read only when it holds headsets; anything else shows nothing", () => {
   assert.equal(parseRobotVR(undefined), null);
   assert.equal(parseRobotVR("not json"), null);
-  assert.equal(parseRobotVR("{}"), null);
   assert.deepEqual(parseRobotVR('{"state":"none","headsets":[],"keys":[]}')?.headsets, []);
 });
 

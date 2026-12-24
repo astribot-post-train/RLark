@@ -34,7 +34,7 @@ export function toggleOverlayLayer(
   };
 }
 
-const noReplies = (probe: NetworkProbeSample) => probe.timeoutCount + (probe.disconnectCount ?? 0);
+const noReplies = (probe: NetworkProbeSample) => probe.timeoutCount + probe.disconnectCount;
 
 export function calculateNoReplyRate(
   probe: NetworkProbeSample | null | undefined,

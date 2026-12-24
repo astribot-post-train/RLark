@@ -23,8 +23,7 @@ export interface RobotVR {
 }
 
 export function parseRobotVR(raw: string | undefined): RobotVR | null {
-  const vr = parseAnnotation<RobotVR | null>(raw, null);
-  return vr && Array.isArray(vr.headsets) ? vr : null;
+  return parseAnnotation<RobotVR | null>(raw, null);
 }
 
 const unusableHeadsets: Record<string, ZhEn> = {

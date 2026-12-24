@@ -10,9 +10,7 @@ export function siteDisplay(
   site: SiteNetworkSite,
   displayNames: Record<string, string>,
 ) {
-  const clusterNames = site.clusters.map(
-    (id) => displayNames[id]?.trim() || id,
-  );
+  const clusterNames = site.clusters.map((id) => displayNames[id] ?? id);
   return {
     title: clusterNames.length === 1 ? clusterNames[0] : site.name,
     clusterNames,
