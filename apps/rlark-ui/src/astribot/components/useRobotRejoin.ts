@@ -76,7 +76,7 @@ function useRejoinPolling({ tasks, latest, say, commit }: RejoinTasks) {
     misses.current[key] = (misses.current[key] ?? 0) + 1;
     if (misses.current[key] !== REJOIN_MISS_LIMIT) return;
     const task = latest.current[key];
-    if (task?.track?.operationName !== operationName || task.confirmed) return;
+    if (task?.track?.operationName !== operationName || task.operation) return;
     const seconds = (REJOIN_MISS_LIMIT * REJOIN_POLL_MS) / 1000;
     const error = say(
       `重接已提交，但 ${seconds} 秒内没有读到 NodeOperation ${operationName}。没有把它显示成进行中的阶段。可再试一次，或使用手动重新接入。`,
@@ -89,7 +89,7 @@ function useRejoinPolling({ tasks, latest, say, commit }: RejoinTasks) {
       const operation = await stationsApi.getNodeOperation(track.operationName, track.clusterID, signal);
       if (signal.aborted) return;
       misses.current[key] = 0;
-      commit(key, { track, operation, confirmed: true });
+      commit(key, { track, operation });
     } catch (reason) {
       if (!signal.aborted && reason instanceof ApiError && reason.status === 404) missed(key, track);
     }

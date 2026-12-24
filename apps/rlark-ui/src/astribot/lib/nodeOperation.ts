@@ -1,20 +1,33 @@
 import { stationsApi, type NodeOperation } from "../api.js";
-import { isRejoinTerminal, readOperationPages } from "./robotRejoinTask.js";
+
+const terminalPhases = new Set(["Succeeded", "Failed", "Blocked"]);
+
+export const isOperationTerminal = (phase: string | undefined) => terminalPhases.has(phase ?? "");
+
+export const operationCreatedAt = (operation: NodeOperation) =>
+  Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
 
 export function operationStatusClass(phase?: string): string {
   if (phase === "Succeeded") return "status-online";
-  return isRejoinTerminal(phase) ? "status-failed" : "status-pending";
+  return isOperationTerminal(phase) ? "status-failed" : "status-pending";
 }
 
 // Every operation of a cluster, over all pages, in the API's order: by name.
-export const listNodeOperations = (clusterID: string, signal?: AbortSignal) =>
-  readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, signal, pageToken));
+export async function listNodeOperations(clusterID: string, signal?: AbortSignal): Promise<NodeOperation[]> {
+  const items: NodeOperation[] = [];
+  let pageToken: string | undefined;
+  do {
+    const page = await stationsApi.listNodeOperations(clusterID, signal, pageToken);
+    items.push(...page.items);
+    pageToken = page.continue;
+  } while (pageToken);
+  return items;
+}
 
 // The same, newest first.
 export async function readNodeOperations(clusterID: string): Promise<NodeOperation[]> {
   const operations = await listNodeOperations(clusterID);
-  const createdAt = (operation: NodeOperation) => Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
-  return operations.sort((a, b) => createdAt(b) - createdAt(a));
+  return operations.sort((a, b) => operationCreatedAt(b) - operationCreatedAt(a));
 }
 
 // Reads the operation at once and every intervalMs until it ends. A failed read is reported and tried again.
@@ -39,7 +52,7 @@ export async function pollNodeOperation(
     try {
       latest = await stationsApi.getNodeOperation(name, clusterID, options.signal);
       options.onUpdate(latest);
-      if (isRejoinTerminal(latest.status?.phase)) return latest;
+      if (isOperationTerminal(latest.status?.phase)) return latest;
     } catch (reason) {
       if (!options.signal?.aborted) options.onError(reason);
     }

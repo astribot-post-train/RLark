@@ -46,7 +46,7 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../i18n": { bilingual },
     "../lib/robotRejoinRequest": loadModule("lib/robotRejoinRequest.ts", {
       "../../api.js": { ApiError }, "../api.js": api, "./robotRejoinTask.js": robotRejoinTask,
-      "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./robotRejoinTask.js": robotRejoinTask }),
+      "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api }),
     }),
     "../lib/stationKeys": stationKeys,
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
