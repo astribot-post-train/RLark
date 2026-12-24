@@ -142,7 +142,6 @@ export function useOperatorCommands(session: Session | undefined, setMessage: (m
     setBusy(true);
     try {
       const receipts = await sendOperatorAction(session.token, action, commands);
-      if (receipts.length !== commands.length) throw new Error("操作回执数量不匹配，请重试");
       const refused = settleReceipts(action, commands, receipts);
       const accepted = `已接收 ${commands.length - refused.length} / ${commands.length} 条指令`;
       setMessage(refused.length ? `${accepted}；未接收：${refused.join("、")}` : accepted);

@@ -15,14 +15,10 @@ export const readStoredRemovals = (): RemovalEntry[] =>
   parseStoredRemovals(sessionStorage.getItem(STORAGE_KEY)).map((entry) => ({ ...entry, nodeUID: "" }));
 
 export function persistRemovals(entries: RemovalEntry[]) {
-  try {
-    const stored = entries.map(({ clusterID, nodeName, operation, operationName, startedAt }) => ({
-      clusterID, nodeName, operationName: operation?.metadata.name ?? operationName ?? "", startedAt,
-    }));
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored.slice(-10)));
-  } catch {
-    /* Storage can be unavailable in private browsing. */
-  }
+  const stored = entries.map(({ clusterID, nodeName, operation, operationName, startedAt }) => ({
+    clusterID, nodeName, operationName: operation?.metadata.name ?? operationName ?? "", startedAt,
+  }));
+  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored.slice(-10)));
 }
 
 // The removals dismissed in this tab, by operation name: the server goes on listing them.

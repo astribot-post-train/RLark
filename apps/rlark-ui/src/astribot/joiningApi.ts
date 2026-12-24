@@ -58,11 +58,11 @@ export const nodeJoinsApi = {
     return response.data;
   },
   async clear(name: string, password: string, user: string, machineGone: boolean, sudoPassword = "") {
-    const response = await requestJson<{ steps?: string[] }>(`/api/v1/station/node-joins/${encodeURIComponent(name)}/clear`, {
+    const response = await requestJson<{ steps: string[] }>(`/api/v1/station/node-joins/${encodeURIComponent(name)}/clear`, {
       method: "POST",
       body: { password, user: user.trim(), machine_gone: machineGone, ...(sudoPassword ? { sudo_password: sudoPassword } : {}) },
     });
-    return response.steps ?? [];
+    return response.steps;
   },
 };
 
