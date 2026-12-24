@@ -242,7 +242,7 @@ func TestUnclassifiedMachinesAreAdmittedUnderAnExplicitClass(t *testing.T) {
 		answers[0].Error != "the selected model does not match NodeClass s1u" {
 		t.Fatalf("another model than the class's: %d %+v", status, answers)
 	}
-	status, answers := admit(`{"cluster_id":"cluster-a","node_class":"s1u","machine_type":"Robot","machines":[{"name":"lab-11","number":336},{"name":"lab-12","number":36}]}`)
+	status, answers := admit(`{"cluster_id":"cluster-a","node_class":"s1u","machines":[{"name":"lab-11","number":336},{"name":"lab-12","number":36}]}`)
 	if status != 200 || !answers[0].Admitted || !answers[1].Admitted {
 		t.Fatalf("admit %d %+v", status, answers)
 	}

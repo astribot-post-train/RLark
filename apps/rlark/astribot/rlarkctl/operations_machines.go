@@ -110,8 +110,8 @@ var machineGroups = []group{
 			short: "Join found machines as nodes of a cluster",
 			body: bodyForm{
 				fields: []parameter{
-					{path: "cluster_id", required: true}, {path: "machine_type", value: "Robot"}, {path: "node_class"},
-					{path: "machine_model"}, {path: "labels", kind: mapField}, {path: "holder"},
+					{path: "cluster_id", required: true}, {path: "node_class"}, {path: "machine_model"},
+					{path: "labels", kind: mapField}, {path: "holder"},
 				},
 				filling: machinesFilling,
 			},

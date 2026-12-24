@@ -25,7 +25,6 @@ type AdmissionRequest struct {
 	ClusterID    string            `json:"cluster_id"`
 	Machines     []AdmittedMachine `json:"machines"`
 	NodeClass    string            `json:"node_class,omitempty"`
-	MachineType  string            `json:"machine_type,omitempty"`
 	MachineModel string            `json:"machine_model,omitempty"`
 	// Labels replace, for these machines, the values of labels their class declares.
 	Labels map[string]string `json:"labels,omitempty"`
@@ -51,9 +50,6 @@ type AdmissionResult struct {
 func (request *AdmissionRequest) Validate() error {
 	if request.ClusterID == "" || len(request.Machines) == 0 || len(request.Machines) > 500 {
 		return errors.New("cluster_id and 1 to 500 machines are required")
-	}
-	if request.MachineType != "" && request.MachineType != string(stationv1alpha1.MachineCategoryRobot) {
-		return errors.New("machine_type must be Robot; Server uses NodeJoin")
 	}
 	request.Holder = cmp.Or(request.Holder, stationv1alpha1.RobotHeldVendor)
 	if request.Holder != stationv1alpha1.RobotHeldVendor && request.Holder != stationv1alpha1.RobotHeldRLark {

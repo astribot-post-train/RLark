@@ -121,7 +121,6 @@ const robotAdmitRequest = (
     name,
     ...(numbers[name]?.trim() ? { number: Number(numbers[name]) } : {}),
   })),
-  machine_type: "Robot" as const,
   ...(nodeClass ? { node_class: nodeClass } : {}),
   ...(selectedRobotModel ? { machine_model: selectedRobotModel } : {}),
   ...(Object.keys(labels).length ? { labels } : {}),
