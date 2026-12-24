@@ -20,6 +20,7 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 	ktesting "k8s.io/client-go/testing"
 )
 
@@ -136,14 +137,15 @@ func TestARefusedJoinCodeIsNotLogged(t *testing.T) {
 
 func TestTheCauseOfAGenericRefusalIsLogged(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
-	client := testDynamicClient(testCluster("c", "agent-c"))
-	for _, verb := range []string{"patch", "get"} {
+	refusing := func(verb string) dynamic.Interface {
+		client := testDynamicClient(testCluster("c", "agent-c"))
 		client.PrependReactor(verb, "networkenrollments", func(ktesting.Action) (bool, runtime.Object, error) {
 			return true, nil, errors.New(verb + " refused")
 		})
+		return client
 	}
-	api := &API{Now: time.Now, Observations: testObservationSink(client, time.Now), ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
-		Enrollments: &KubernetesNetworkEnroller{Client: client}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
+	api := &API{Now: time.Now, Observations: testObservationSink(refusing("patch"), time.Now), ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
+		Enrollments: &KubernetesNetworkEnroller{Client: refusing("get")}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
 	registered := testRegistry{readers: map[string]stationidentity.IdentityReader{"c": reader}}
 	observation := `{"cluster_id":"c","observation":{` + testAgent + `}}`
 	enrollment := `{"cluster_id":"c","public_key":"` + testPublicKey + `"}`

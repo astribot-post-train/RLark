@@ -64,7 +64,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	responseTime := int64(240)
 	observation := stationidentity.Observation{
 		BootTime:  &receivedAt,
-		Wireguard: &nodeapi.WireguardObservation{Interface: "st-wg0", Addresses: []string{"10.254.240.10/32"}},
+		Wireguard: &nodeapi.WireguardObservation{Interface: "st-wg0", PublicKey: "key", Addresses: []string{"10.254.240.10/32"}},
 		Probes:    []v1alpha1.StationProbe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
 		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     v1alpha1.AgentProgram{Digest: strings.Repeat("cd", 32)},
@@ -86,7 +86,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 		t.Fatalf("the record of a first report: %s", spec)
 	}
 	reported := created["status"].(map[string]interface{})["observation"].(map[string]interface{})
-	if reported["reportedAt"] != receivedAt.UTC().Format(time.RFC3339Nano) || reported["nodeUID"] != "n" || reported["wireguard"].(map[string]interface{})["interface"] != "st-wg0" {
+	if reported["reportedAt"] != receivedAt.UTC().Format(time.RFC3339) || reported["nodeUID"] != "n" || reported["wireguard"].(map[string]interface{})["interface"] != "st-wg0" {
 		t.Fatalf("the report: %v", reported)
 	}
 	probes, _ := json.Marshal(reported["probes"])
@@ -95,13 +95,20 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	}
 	identity := reported["identity"].(map[string]interface{})
 	hardware := reported["hardware"].(map[string]interface{})
-	if identity["category"] != "Robot" || identity["model"] != "s1u" || identity["source"] != "node-labels" || identity["reportedAt"] != receivedAt.UTC().Format(time.RFC3339Nano) ||
+	if identity["category"] != "Robot" || identity["model"] != "s1u" || identity["source"] != "node-labels" || identity["reportedAt"] != receivedAt.UTC().Format(time.RFC3339) ||
 		hardware["architecture"] != "amd64" || hardware["osImage"] != "Ubuntu" || hardware["kernelVersion"] != "6.8" {
 		t.Fatalf("authenticated identity/hardware observation: identity=%v hardware=%v", identity, hardware)
 	}
 	programs, _ := json.Marshal(map[string]any{"gateway": reported["gateway"], "agent": reported["agent"], "pressures": reported["pressures"]})
 	if want := `{"agent":{"digest":"` + strings.Repeat("cd", 32) + `"},"gateway":{"digest":"` + strings.Repeat("ab", 32) + `","documentLevel":2},"pressures":["DiskPressure"]}`; string(programs) != want {
 		t.Fatalf("programs and pressures = %s", programs)
+	}
+
+	// A tunnel that has lost its key and addresses is not stored with those of the report before.
+	bare := stationidentity.Observation{Agent: observation.Agent, Wireguard: &nodeapi.WireguardObservation{Interface: "st-wg0"}}
+	reported = store(evidence, bare)["status"].(map[string]interface{})["observation"].(map[string]interface{})
+	if tunnel, _ := json.Marshal(reported["wireguard"]); string(tunnel) != `{"interface":"st-wg0"}` {
+		t.Fatalf("the tunnel of the latest report: %s", tunnel)
 	}
 
 	// station-controller answers and judges; the node enrolls.

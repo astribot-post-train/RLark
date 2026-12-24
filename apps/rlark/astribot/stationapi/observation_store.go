@@ -2,7 +2,6 @@ package stationapi
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -16,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // KubernetesObservationSink stores the latest validated report of a node in status.observation of its NetworkEnrollment,
@@ -40,31 +40,40 @@ func (s *KubernetesObservationSink) Store(
 	if err != nil {
 		return err
 	}
-	status := observationStatus(evidence, observation, members, s.Now())
-	patch, _ := json.Marshal(map[string]interface{}{"status": map[string]interface{}{"observation": status}})
-	resource := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
-	report := func() error {
-		_, err := resource.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
+	records := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	record, err := nodeRecord(ctx, records, evidence)
+	if err != nil {
 		return err
 	}
-	if err = report(); apierrors.IsNotFound(err) {
-		// The node's first report: the record is of the Node that was verified.
-		_, err = typedobject.Create(ctx, resource, &v1alpha1.NetworkEnrollment{
-			TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "NetworkEnrollment"},
-			ObjectMeta: metav1.ObjectMeta{Name: evidence.NodeName, Namespace: namespace},
-			Spec: v1alpha1.NetworkEnrollmentSpec{
-				ClusterID: evidence.ClusterID, NodeUID: evidence.NodeUID, SystemUUID: evidence.NodeInfo.SystemUUID,
-			},
-		})
-		if err != nil && !apierrors.IsAlreadyExists(err) {
-			return fmt.Errorf("create NetworkEnrollment: %w", err)
-		}
-		err = report()
-	}
+	reported := record.DeepCopy()
+	reported.Status.Observation = nodeObservation(evidence, observation, members, s.Now())
+	// The difference states what the last report said and this one does not as null.
+	patch, _ := client.MergeFrom(&record).Data(reported)
+	_, err = records.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
 	if err != nil {
 		return fmt.Errorf("patch the observation of NetworkEnrollment: %w", err)
 	}
 	return nil
+}
+
+// nodeRecord is the NetworkEnrollment of the node's name. The node's first report makes it, of the Node that was verified.
+func nodeRecord(
+	ctx context.Context, records dynamic.ResourceInterface, evidence stationidentity.Evidence,
+) (v1alpha1.NetworkEnrollment, error) {
+	record, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, records, evidence.NodeName)
+	if apierrors.IsNotFound(err) {
+		record, err = typedobject.Create(ctx, records, &v1alpha1.NetworkEnrollment{
+			TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "NetworkEnrollment"},
+			ObjectMeta: metav1.ObjectMeta{Name: evidence.NodeName},
+			Spec: v1alpha1.NetworkEnrollmentSpec{
+				ClusterID: evidence.ClusterID, NodeUID: evidence.NodeUID, SystemUUID: evidence.NodeInfo.SystemUUID,
+			},
+		})
+	}
+	if apierrors.IsAlreadyExists(err) {
+		record, err = typedobject.Get[v1alpha1.NetworkEnrollment](ctx, records, evidence.NodeName)
+	}
+	return record, err
 }
 
 // peerMembers names the peers a node reports by public key. What is stored is the member each key is enrolled as,
@@ -101,72 +110,51 @@ func (s *KubernetesObservationSink) peerMembers(
 	return members, nil
 }
 
-// observationPatch is v1alpha1.NodeObservation as a merge patch has to state it: the API type leaves out what is empty,
-// which would keep the value of an earlier report (only the hardware is never empty: every kubelet states it). The times
-// keep the fractions of a second that metav1.Time drops.
-type observationPatch struct {
-	ReportedAt time.Time                    `json:"reportedAt"`
-	NodeUID    string                       `json:"nodeUID"`
-	SystemUUID string                       `json:"systemUUID"`
-	Identity   *identityPatch               `json:"identity"`
-	Hardware   v1alpha1.HardwareObservation `json:"hardware"`
-	BootTime   *time.Time                   `json:"bootTime"`
-	Wireguard  *wireguardPatch              `json:"wireguard"`
-	Probes     []v1alpha1.StationProbe      `json:"probes"`
-	Gateway    *nodeapi.GatewayProgram      `json:"gateway"`
-	Agent      v1alpha1.AgentProgram        `json:"agent"`
-	Pressures  []string                     `json:"pressures"`
-}
-
-type identityPatch struct {
-	Category   v1alpha1.MachineCategory `json:"category"`
-	Model      string                   `json:"model"`
-	Source     string                   `json:"source"`
-	ReportedAt time.Time                `json:"reportedAt"`
-}
-
-// wireguardPatch is the reported tunnel with its peers by member name.
-type wireguardPatch struct {
-	nodeapi.WireguardObservation
-	Peers []namedPeer `json:"peers"`
-}
-
-type namedPeer struct {
-	Name string `json:"name"`
-	nodeapi.WireguardTraffic
-}
-
-func observationStatus(
+// nodeObservation is a report as the node's record keeps it: with what was verified of the Node, and the tunnel's peers by
+// member name.
+func nodeObservation(
 	evidence stationidentity.Evidence, observation stationidentity.Observation, members map[string]string, receivedAt time.Time,
-) observationPatch {
+) *v1alpha1.NodeObservation {
 	info := evidence.NodeInfo
-	status := observationPatch{
-		ReportedAt: receivedAt.UTC(), NodeUID: evidence.NodeUID, SystemUUID: info.SystemUUID,
+	stored := &v1alpha1.NodeObservation{
+		ReportedAt: metav1.NewTime(receivedAt), NodeUID: evidence.NodeUID, SystemUUID: info.SystemUUID,
 		Identity: observedNodeIdentity(evidence, receivedAt),
-		Hardware: v1alpha1.HardwareObservation{
+		Hardware: &v1alpha1.HardwareObservation{
 			Architecture: info.Architecture, OSImage: info.OSImage, KernelVersion: info.KernelVersion,
 		},
-		Probes:   append([]v1alpha1.StationProbe{}, observation.Probes...),
-		BootTime: observation.BootTime, Gateway: observation.Gateway, Agent: observation.Agent,
-		Pressures: evidence.NodePressures,
+		BootTime: apiTime(observation.BootTime), Probes: observation.Probes, Gateway: observation.Gateway,
+		Agent: observation.Agent, Pressures: evidence.NodePressures,
 	}
 	if wireguard := observation.Wireguard; wireguard != nil {
-		peers := make([]namedPeer, 0, len(wireguard.Peers))
+		stored.Wireguard = &v1alpha1.WireguardObservation{
+			Interface: wireguard.Interface, PublicKey: wireguard.PublicKey, Addresses: wireguard.Addresses,
+		}
 		for _, peer := range wireguard.Peers {
 			if name := members[peer.PublicKey]; name != "" {
-				peers = append(peers, namedPeer{name, peer.WireguardTraffic})
+				stored.Wireguard.Peers = append(stored.Wireguard.Peers, v1alpha1.WireguardPeerObservation{
+					Name: name, LatestHandshake: apiTime(peer.LatestHandshake),
+					ReceivedBytes: peer.ReceivedBytes, SentBytes: peer.SentBytes,
+				})
 			}
 		}
-		status.Wireguard = &wireguardPatch{*wireguard, peers}
 	}
-	return status
+	return stored
+}
+
+func apiTime(reported *time.Time) *metav1.Time {
+	if reported == nil {
+		return nil
+	}
+	return &metav1.Time{Time: *reported}
 }
 
 // observedNodeIdentity is the machine type and model the Node's labels declare; nil when they name no type.
-func observedNodeIdentity(evidence stationidentity.Evidence, receivedAt time.Time) *identityPatch {
+func observedNodeIdentity(evidence stationidentity.Evidence, receivedAt time.Time) *v1alpha1.NodeIdentityObservation {
 	category, model := v1alpha1.LabelledIdentity(evidence.NodeLabels)
 	if category == "" {
 		return nil
 	}
-	return &identityPatch{Category: category, Model: model, Source: "node-labels", ReportedAt: receivedAt.UTC()}
+	return &v1alpha1.NodeIdentityObservation{
+		Category: string(category), Model: model, Source: "node-labels", ReportedAt: metav1.NewTime(receivedAt),
+	}
 }

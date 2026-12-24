@@ -44,7 +44,8 @@ type NodeObservation struct {
 	// +kubebuilder:validation:MaxItems=3
 	// +kubebuilder:validation:items:Enum=DiskPressure;MemoryPressure;PIDPressure
 	// +listType=set
-	Pressures []string `json:"pressures,omitempty"`
+	// +optional
+	Pressures []string `json:"pressures,omitzero"`
 }
 
 type NodeIdentityObservation struct {
