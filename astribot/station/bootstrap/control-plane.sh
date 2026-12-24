@@ -58,8 +58,8 @@
 #   WORKLOADS               yes: the machine runs its cluster's work too (a new site's first machine, its
 #                           GPUs the site's): no control-plane taint, and the reservations below default to
 #                           what the system needs; otherwise it runs the control plane only
-#   SYSTEM_RESERVED_MEMORY  what Kubernetes may never take (Gi or Mi; all but 8 Gi, or with WORKLOADS
-#                           16 Gi, an eighth of a smaller machine)
+#   SYSTEM_RESERVED_MEMORY  what Kubernetes may never take (Gi or Mi; all but the 10 Gi the control plane may
+#                           use, or with WORKLOADS 16 Gi, an eighth of a smaller machine)
 #   SYSTEM_RESERVED_CPU     likewise, in CPUs (all but 4, or with WORKLOADS 4, a quarter of a smaller machine)
 #   ETCD_SNAPSHOT_DIR       /var/backups/rlark-etcd; ETCD_SNAPSHOT_KEEP 14
 #   NODE_VOLUMES            the machine's volumes, "NAME=SIZE:PATH,..." (lib-volumes.sh), made before its runtime

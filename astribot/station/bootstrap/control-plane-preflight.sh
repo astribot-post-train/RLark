@@ -54,13 +54,14 @@ preflight_tunnel() {
 }
 
 # reservation_defaults: SYSTEM_RESERVED_* where they are not given, for a machine
-# of $total Mi and $cpus CPUs.
+# of $total Mi and $cpus CPUs. One that runs the control plane alone keeps all but the
+# $need Mi the control plane may use.
 reservation_defaults() {
   if [ "$WORKLOADS" = yes ]; then
     : "${SYSTEM_RESERVED_MEMORY:=$(( total > 131072 ? 16384 : total / 8 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 16 ? 4 : cpus / 4 ))}"
   else
-    : "${SYSTEM_RESERVED_MEMORY:=$(( total > 8192 ? total - 8192 : 0 ))Mi}"
+    : "${SYSTEM_RESERVED_MEMORY:=$(( total > need ? total - need : 0 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 8 ? cpus - 4 : cpus / 2 ))}"
   fi
 }

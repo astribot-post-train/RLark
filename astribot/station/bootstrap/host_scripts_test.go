@@ -390,3 +390,17 @@ ctr_of() { echo ctr; }; SOCKET=/run/c.sock changed=images; install_kubelet; snap
 		t.Fatalf("another reservation:\n%s", calls)
 	}
 }
+
+// What a control plane's machine keeps by default leaves the control plane what it may use.
+func TestTheDefaultReservationPassesThePreflight(t *testing.T) {
+	for _, workloads := range []string{"no", "yes"} {
+		h := newHost(t)
+		h.command("nproc", "echo 32")
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
+awk() { case "$*" in *MemTotal*) echo 131072000 ;; *MemAvailable*) echo 100000000 ;; *) command awk "$@" ;; esac; }
+preflight_resources; echo "$SYSTEM_RESERVED_MEMORY"`, "WORKLOADS="+workloads)
+		if err != nil {
+			t.Errorf("WORKLOADS=%s: %v\n%s", workloads, err, output)
+		}
+	}
+}
