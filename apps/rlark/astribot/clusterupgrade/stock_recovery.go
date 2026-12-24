@@ -30,6 +30,15 @@ const (
 
 var ErrStockRecoveryUnverified = errors.New("stock upgrade recovery cannot verify the original attempt or rollback baseline")
 
+// stockStep is what a Pod does with the attempt it finds.
+type stockStep int
+
+const (
+	stockUpgrade stockStep = iota
+	stockRollBack
+	stockFinished
+)
+
 type stockCheckpoint struct {
 	StateUID, ChildUID, JobUID, PodUID, Image string
 	TargetHash, BaselineHash                  string
@@ -83,43 +92,40 @@ func (s *LockedStock) Run(request StockRequest, prepare func(effective, baseline
 		TargetHash: stockHash(effective), BaselineHash: stockHash(baseline.image, baseline.config),
 		Rollback: request.AutoRollback && baseline.restorable(),
 	}
-	recorded, err := s.recordedAttempt(ctx, state, baseline, requested)
-	if err != nil {
+	step, record, err := s.nextStep(ctx, state, baseline, requested)
+	if err != nil || step == stockFinished {
 		return err
-	}
-	if recorded != nil && recorded.Phase == stockCompleted {
-		return nil
 	}
 	runner, err := prepare(effective, baseline.config)
 	if err != nil {
 		return err
 	}
-	attempt := &stockAttempt{LockedStock: s, current: state, record: requested, effective: effective}
-	if recorded == nil {
-		return attempt.upgrade(ctx, runner)
+	attempt := &stockAttempt{LockedStock: s, current: state, record: record, effective: effective}
+	if step == stockRollBack {
+		return attempt.rollBack(ctx, runner, nil)
 	}
-	attempt.record = *recorded
-	return attempt.rollBack(ctx, runner, nil)
+	return attempt.upgrade(ctx, runner)
 }
 
-// recordedAttempt returns what an earlier Pod of this child recorded, nil when
-// the attempt is a new one that may start. A completed attempt leaves nothing
-// to do, any other has to roll back.
-func (s *LockedStock) recordedAttempt(ctx context.Context, state *corev1.ConfigMap, baseline stockBaseline, requested stockCheckpoint) (*stockCheckpoint, error) {
+// nextStep decides from the state's record what this Pod has to do, and
+// returns the record to continue. An error refuses the attempt, or repeats the
+// result of one that already rolled back.
+func (s *LockedStock) nextStep(ctx context.Context, state *corev1.ConfigMap, baseline stockBaseline, requested stockCheckpoint) (stockStep, stockCheckpoint, error) {
 	saved, err := s.savedCheckpoint(state)
 	if err != nil || saved == nil {
-		return nil, err
+		return stockUpgrade, requested, err
 	}
 	if saved.ChildUID != requested.ChildUID {
-		return nil, s.verifySuccession(ctx, baseline, *saved, requested)
+		return stockUpgrade, requested, s.verifySuccession(ctx, baseline, *saved, requested)
 	}
-	if saved.JobUID != requested.JobUID || saved.Image != requested.Image || saved.TargetHash != requested.TargetHash {
-		return nil, ErrStockRecoveryUnverified
+	sameAttempt := saved.JobUID == requested.JobUID && saved.Image == requested.Image && saved.TargetHash == requested.TargetHash
+	if !sameAttempt {
+		return stockFinished, *saved, ErrStockRecoveryUnverified
 	}
 	if saved.Phase == stockCompleted {
-		return saved, verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
+		return stockFinished, *saved, verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
 	}
-	return saved, verifyStockResume(*saved, requested)
+	return stockRollBack, *saved, verifyStockResume(*saved, requested)
 }
 
 // savedCheckpoint decodes the last recorded attempt, nil when there was none.
@@ -148,16 +154,14 @@ func verifyStockCompletion(attemptUID string, installed stockBaseline, saved sto
 }
 
 // verifyStockResume lets this Job's own interrupted attempt roll back. Rollback
-// is recorded only for a restorable baseline, which the equal hash still proves.
+// is recorded only for a restorable baseline, which the equal hash still proves,
+// and never for a failed attempt.
 func verifyStockResume(saved, requested stockCheckpoint) error {
-	if saved.BaselineHash != requested.BaselineHash || saved.Phase == stockFailed {
+	if saved.BaselineHash != requested.BaselineHash || !saved.Rollback {
 		return ErrStockRecoveryUnverified
 	}
 	if saved.Phase == stockRolledBack {
 		return ErrRolledBack
-	}
-	if !saved.Rollback {
-		return ErrStockRecoveryUnverified
 	}
 	return nil
 }
@@ -218,10 +222,11 @@ func (a *stockAttempt) rollBack(ctx context.Context, runner StockOperations, upg
 	if err := a.beforeMutation(ctx); err != nil {
 		return err
 	}
-	if err := runner.Rollback(ctx); err != nil {
-		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, upgradeErr, err))
+	err := runner.Rollback(ctx)
+	if err == nil {
+		err = a.write(ctx, stockRolledBack)
 	}
-	if err := a.write(ctx, stockRolledBack); err != nil {
+	if err != nil {
 		return executorInterrupted(ctx, errors.Join(ErrRollbackFailed, upgradeErr, err))
 	}
 	return errors.Join(ErrRolledBack, upgradeErr)
