@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,6 +55,19 @@ func (k *Keeper) readMarks() trialMarks {
 		marks.failure = errors.New("the last pass failed: " + strings.TrimSpace(string(failure)))
 	}
 	return marks
+}
+
+// markFailure keeps what the last pass could not do beside the program, for
+// the pod's readiness and for whoever looks at the machine.
+func (k *Keeper) markFailure(failure error) {
+	if failure == nil {
+		os.Remove(k.target + failureMark)
+		return
+	}
+	log.Printf("keep %s: %v", k.name, failure)
+	if err := os.WriteFile(k.target+failureMark, []byte(failure.Error()+"\n"), 0644); err != nil {
+		log.Printf("keep %s: %v", k.name, err)
+	}
 }
 
 //go:embed trial-guard.sh
