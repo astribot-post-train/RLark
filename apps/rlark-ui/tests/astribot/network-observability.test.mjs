@@ -14,7 +14,6 @@ import {
   classifyPathStatus,
   formatNoReplyRate,
   isAnomalousPath,
-  toggleOverlayLayer,
 } from "../../dist/test/astribot/lib/networkObservability.js";
 import { extractTrendSeries } from "../../dist/test/astribot/lib/networkTrend.js";
 import { POLL_INTERVAL_MS, NetworkObservabilityController } from "../../dist/test/astribot/lib/networkController.js";
@@ -630,13 +629,14 @@ test("a refused overview is an error to show, not Pod metrics that are switched 
   }
 });
 
-test("business and diagnostic overlays toggle independently and preserve source independence", () => {
-  const initial = { business: true, diagnostic: true };
-  const diagOff = toggleOverlayLayer(initial, "diagnostic");
-  assert.deepEqual(diagOff, { business: true, diagnostic: false });
-
-  const bizOff = toggleOverlayLayer(initial, "business");
-  assert.deepEqual(bizOff, { business: false, diagnostic: true });
+test("business and diagnostic overlays toggle independently and preserve source independence", (t) => {
+  const overlaysAfter = (...layers) => {
+    const controller = createController(t, {}, createVisibilityTarget(false), createFakeTimers());
+    layers.forEach((layer) => controller.toggleOverlay(layer));
+    return controller.getState().overlays;
+  };
+  assert.deepEqual(overlaysAfter("diagnostic"), { business: true, diagnostic: false });
+  assert.deepEqual(overlaysAfter("business"), { business: false, diagnostic: true });
 
   const fixture = makeFixtureSnapshot();
   const paths = fixture.overview.paths;

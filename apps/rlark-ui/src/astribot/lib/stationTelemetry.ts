@@ -45,8 +45,7 @@ export function enrolledStations(stations: StationItem[]) {
       station.spec.clusterID &&
       !station.spec.retired &&
       station.status?.phase === "Enrolled" &&
-      station.status.node?.state !== "Conflict" &&
-      station.status.node?.state !== "Retired",
+      station.status.node?.state !== "Conflict",
   );
 }
 

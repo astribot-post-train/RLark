@@ -55,14 +55,8 @@ export class CameraMediaScheduler {
     this.assign();
   }
 
-  getStats() {
-    const active = [...this.entries.values()].filter((entry) => entry.active);
-    return {
-      activeCount: active.length,
-      maxLiveStreams: this.maxLiveStreams,
-      queuedCount: this.entries.size - active.length,
-      activeIds: active.map((entry) => entry.id),
-    };
+  activeIds() {
+    return [...this.entries.values()].filter((entry) => entry.active).map((entry) => entry.id);
   }
 
   private assign() {

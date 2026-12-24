@@ -12,7 +12,7 @@ import { CameraStrip } from "./CameraStrip";
 
 // Streams this card first: other cards give their live slots up, and it outranks them from now on.
 function pinCard(leaseID: string) {
-  for (const activeID of cameraMediaScheduler.getStats().activeIds) {
+  for (const activeID of cameraMediaScheduler.activeIds()) {
     if (activeID !== leaseID && activeID.startsWith("card:")) {
       cameraMediaScheduler.promote(activeID, "card");
     }

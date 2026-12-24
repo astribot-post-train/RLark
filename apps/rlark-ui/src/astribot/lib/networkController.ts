@@ -11,7 +11,7 @@ import type {
   NetworkTransport,
 } from "../network-observability/api.js";
 import type { NetworkObservabilityScope } from "../network-observability/scope.js";
-import { toggleOverlayLayer, type OverlayLayerName, type OverlayLayers } from "./networkObservability.js";
+import type { OverlayLayerName, OverlayLayers } from "./networkObservability.js";
 
 export const POLL_INTERVAL_MS = 5000;
 export const DEFAULT_PATHS_LIMIT = 50;
@@ -204,7 +204,8 @@ export class NetworkObservabilityController {
   }
 
   toggleOverlay(layer: OverlayLayerName) {
-    this.update({ overlays: toggleOverlayLayer(this.state.overlays, layer) });
+    const { overlays } = this.state;
+    this.update({ overlays: { ...overlays, [layer]: !overlays[layer] } });
   }
 
   private readonly handleVisibilityChange = () => {

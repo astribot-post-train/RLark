@@ -491,7 +491,7 @@ test("timeout, ICE failure, and other technical errors snapshot first and use MJ
   let queued = false;
   full.acquire("camera", "card", (active) => { queued = active; });
   assert.equal(queued, false);
-  assert.equal(full.getStats().activeCount, 1);
+  assert.equal(full.activeIds().length, 1);
   const waiting = cameraTransportPlan({ whepEnabled: true, phase: phaseAfterWhepFailure(timeoutFailure), mjpegGranted: queued });
   assert.equal(waiting.requestSnapshot, true);
   assert.equal(waiting.requestMjpeg, true);

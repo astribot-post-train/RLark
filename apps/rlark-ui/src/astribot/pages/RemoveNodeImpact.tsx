@@ -10,7 +10,6 @@ import { phaseOf } from "../components/useNodeBrowserFilters";
 import { bilingual } from "../i18n";
 import { seenTime } from "../lib/format";
 import { nodeNetworkModel } from "../lib/nodeNetwork";
-import { removalWorkloadPreview } from "../lib/nodeRemoval";
 import type { RemovalTarget } from "./useRemovalPreflight";
 
 export function NodePhaseBadge({ node, zh }: { node: CRDNode; zh: boolean }) {
@@ -136,24 +135,26 @@ function RemovalStepsSection({
   );
 }
 
+const shownWorkloads = 6;
+
 function RemovalWorkloadsSection({ pods, zh }: { pods: string[]; zh: boolean }) {
   const t = bilingual(zh);
-  const preview = removalWorkloadPreview(pods, 6);
+  const hiddenCount = pods.length - shownWorkloads;
   return (
     <section className="remove-node-section" aria-labelledby="remove-node-workloads-title">
       <h3 id="remove-node-workloads-title">
         {t(`将停止的任务 · ${pods.length}`, `Workloads to stop · ${pods.length}`)}
       </h3>
-      {preview.visible.length ? (
+      {pods.length ? (
         <div className="remove-node-workloads">
-          {preview.visible.map((workload) => (
+          {pods.slice(0, shownWorkloads).map((workload) => (
             <span className="tag-value-chip" title={workload} key={workload}>
               {workload}
             </span>
           ))}
-          {preview.hiddenCount > 0 && (
+          {hiddenCount > 0 && (
             <span className="remove-node-workload-more">
-              {t(`还有 ${preview.hiddenCount} 个`, `${preview.hiddenCount} more`)}
+              {t(`还有 ${hiddenCount} 个`, `${hiddenCount} more`)}
             </span>
           )}
         </div>

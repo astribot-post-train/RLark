@@ -129,19 +129,10 @@ export function cameraAge(
   return formatAgo(Math.round(seconds), zh);
 }
 
-// The guest card's four cells. The station list often has no camera report; that is not a camera that never
-// sent a frame, so a bound robot still has a JPEG to ask for. A view the report says is missing, or that has
-// not sent a frame, stays dark. While the guest is not asking, nothing is requested.
-export function guestSnapshotCells(
-  report: CamerasReport | undefined,
-  zh: boolean,
-  ask: boolean,
-): CameraCell[] {
-  return cameraCells(report, zh, Boolean(report)).map((cell) => ({
-    ...cell,
-    frames: ask && (report ? cell.frames : true),
-  }));
-}
+// The guest card's four cells. The station list has no camera report, which is not a camera that never sent a frame: a
+// bound robot (ask) still has a JPEG to ask for in each view.
+export const guestSnapshotCells = (zh: boolean, ask: boolean): CameraCell[] =>
+  cameraCells(undefined, zh, false).map((cell) => ({ ...cell, frames: ask }));
 
 // The wall's four cells, in its order, as the live report says them. While the report cannot be read (live false),
 // each view of the last published one says so, with no state of its own.

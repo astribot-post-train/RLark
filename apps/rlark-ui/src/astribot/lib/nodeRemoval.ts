@@ -48,13 +48,6 @@ export function podsToStop(
     .sort();
 }
 
-export function removalWorkloadPreview(
-  pods: string[],
-  limit: number,
-): { visible: string[]; hiddenCount: number } {
-  return { visible: pods.slice(0, limit), hiddenCount: Math.max(0, pods.length - limit) };
-}
-
 const stageLabels: Record<string, ZhEn> = {
   Preflight: ["检查", "Checking"],
   PowerOff: ["机器人下电", "Powering the robot off"],
@@ -139,9 +132,7 @@ export interface StoredRemoval {
 // This page alone writes the records: only their age is checked, and an unreadable value starts afresh. A record without
 // an operation is of a request the reload cut off: the server's list says whether it was accepted.
 export function parseStoredRemovals(value: string | null, now = Date.now()): StoredRemoval[] {
-  return parseJSON<StoredRemoval[]>(value, [])
-    .filter((item) => item.operationName && now - item.startedAt <= DAY_MS)
-    .slice(0, 10);
+  return parseJSON<StoredRemoval[]>(value, []).filter((item) => item.operationName && now - item.startedAt <= DAY_MS);
 }
 
 const stuckAfterMs = 10 * 60 * 1000;

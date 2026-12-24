@@ -29,7 +29,7 @@ export const guestRestartReady = (station: RobotStation) => bound(station) && st
 
 // The station API reports no cameras. A robot that is not bound shows its tile without asking for a frame.
 export function guestPictureCells(station: StationItem): CameraCell[] {
-  return guestSnapshotCells(undefined, true, bound(station));
+  return guestSnapshotCells(true, bound(station));
 }
 
 // The wall shows the head camera alone.

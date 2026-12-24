@@ -42,7 +42,7 @@ export interface StationItem {
   metadata: {
     name: string;
     namespace: string;
-    uid?: string;
+    uid: string;
     labels?: Record<string, string>;
     annotations?: Record<string, string>;
   };

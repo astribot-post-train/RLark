@@ -26,13 +26,6 @@ export interface PathStatusInfo {
   hint: string;
 }
 
-export function toggleOverlayLayer(
-  layers: OverlayLayers,
-  layer: OverlayLayerName,
-): OverlayLayers {
-  return { ...layers, [layer]: !layers[layer] };
-}
-
 const noReplies = (probe: NetworkProbeSample) => probe.timeoutCount + probe.disconnectCount;
 
 export function calculateNoReplyRate(
