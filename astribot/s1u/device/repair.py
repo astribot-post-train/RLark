@@ -7,10 +7,11 @@ import threading
 import time
 from dataclasses import asdict
 
+import kube
 import limit_step
 from camera_reasons import BEYOND_DRIVER, HANDS
 from fault import (CAMERAS_DARK, CHECK_FAILED, CONTROL_GONE, DRIVER_DOWN, DRIVER_FELL, HARDWARE, ROBOT_FAILED, Fault,
-                   all_stuck_for, camera_parts, fault_of, hardware_fault, self_checked_at)
+                   all_stuck_for, camera_parts, cameras_are, fault_of, hardware_fault, self_checked_at)
 from motors import joint_name, motor_of
 from repair_record import CALL, CALLED, DRIVER, LIMIT, POWER, REBOOT, STEPS, evidence
 from robot import REPAIR
@@ -49,9 +50,9 @@ class Repair:
         limit = REBOOT_VERIFY_SECONDS if step.step == "reboot" else VERIFY_SECONDS
         if since >= limit:
             return True
-        if since < MIN_VERIFY_SECONDS or self.driver_missing() or labels.get("rlark.io/camera-state") == "recovering":
+        if since < MIN_VERIFY_SECONDS or self.driver_missing() or cameras_are("recovering", labels):
             return False
-        return labels.get("rlark.io/self-check-state") != "failed" or self_checked_at(annotations) > step.ended_at
+        return labels.get(kube.SELF_CHECK_STATE) != "failed" or self_checked_at(annotations) > step.ended_at
 
     def driver_missing(self):
         """Whether the robot is wanted ready and has no driver: a silent motor shows only seconds after its start."""
@@ -61,7 +62,7 @@ class Repair:
         """Whether a fault would show now: the monitor speaks, no camera is still on the way back and, after hardware
         errors, the driver runs, under which alone some of them show."""
         state = self.robot.monitor.state()
-        if not state["monitor"] or self.driver_missing() or labels.get("rlark.io/camera-state") == "recovering":
+        if not state["monitor"] or self.driver_missing() or cameras_are("recovering", labels):
             return False
         shows_under_driver = self.now.silent or HARDWARE in self.record.fault.kinds
         return state["driver"] or not shows_under_driver
@@ -108,7 +109,7 @@ class Repair:
         if not fault:
             self.fault_since = None
             return Fault()
-        if labels.get("rlark.io/camera-state") == "stuck" or fault.silent_motors:
+        if cameras_are("stuck", labels) or fault.silent_motors:
             return fault
         if self.fault_since is None:
             self.fault_since = now
@@ -149,7 +150,7 @@ class Repair:
         if not (fault.silent_motors or self.settled(labels, annotations, step)):
             return
         # Cameras still on their own ladder when the time is up have not come back: no repair.
-        if not fault and labels.get("rlark.io/camera-state") == "recovering":
+        if not fault and cameras_are("recovering", labels):
             fault = CAMERAS_DARK
         if not fault and not self.robot.monitor.state()["driver"]:
             if self.wall() - self.refused_at < VERIFY_SECONDS:

@@ -21,10 +21,10 @@ PRIVATE = ("next", "kind", "silent", "silent_label")  # of the record, not on th
 def evidence(monitor, annotations):
     """What the robot shows now, for the record of a step: the cameras that are not ok, the self-check's failures,
     the vendor's error codes."""
-    cameras = kube.noted(annotations, "rlark.io/cameras").get("cameras", {})
+    cameras = kube.noted(annotations, kube.CAMERAS).get("cameras", {})
     found = dict(cameras={view: {key: camera[key] for key in ("state", "last_result", "diagnosis")}
                           for view, camera in cameras.items() if camera["state"] != "ok"},
-                 self_check=kube.noted(annotations, "rlark.io/self-check").get("failed", []),
+                 self_check=kube.noted(annotations, kube.SELF_CHECK).get("failed", []),
                  errors=monitor.state()["errors"])
     text = json.dumps({key: value for key, value in found.items() if value}, ensure_ascii=False)
     return text[:EVIDENCE_CHARACTERS]

@@ -12,6 +12,9 @@ from tuner.host_cpus import cpus  # defined there: that program is installed on 
 
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 OPERATOR_PREFIX = "station.rlark.io/operator-command-"
+# What the camera service and the node tuner write on the Node for the repair pipeline: each a label and an annotation.
+CAMERA_STATE, CAMERAS = "rlark.io/camera-state", "rlark.io/cameras"
+SELF_CHECK_STATE, SELF_CHECK = "rlark.io/self-check-state", "rlark.io/self-check"
 
 
 def api_server():

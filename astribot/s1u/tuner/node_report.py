@@ -18,7 +18,6 @@ MAINTENANCE_STATE = "rlark.io/maintenance-state"
 SERIAL, PARAMETERS = "rlark.io/body-serial", "s1u.rlark.io/body-parameters"
 # The images this robot's Pod runs (RLark's and the device layer's), for the console's card.
 IMAGES = "rlark.io/images"
-SELF_CHECK_STATE, SELF_CHECK = "rlark.io/self-check-state", "rlark.io/self-check"
 # What this x86 is known by (node_profile.sh ssh-keys) for the console's SSH key page and people's known_hosts.
 SSH_KEYS = "rlark.io/ssh-keys"
 
@@ -86,11 +85,11 @@ def node_report(seen, work, step, expired_operator, facts):
         node_spec.REPORT: "; ".join(failing)[:2000], SSH_KEYS: node_host.host("ssh-keys", quiet=True)[1].strip(),
         ROLLOUT: json.dumps(rollout), MAINTENANCE: json.dumps(maintenance_report(seen, work, step)),
         IMAGES: json.dumps(dict(robot=os.environ["S1U_IMAGE"], device=os.environ["S1U_DEVICE_IMAGE"])),
-        SELF_CHECK: self_checked})
+        kube.SELF_CHECK: self_checked})
     if seen.records[seen.request_record]:
         annotations[seen.request_record] = json.dumps(seen.records[seen.request_record])
     labels = {node_spec.CONFORMANCE: "not-ok" if failing else "ok", ROLLOUT_STATE: rollout["state"],
-              SELF_CHECK_STATE: checked, MAINTENANCE_STATE: step.where}
+              kube.SELF_CHECK_STATE: checked, MAINTENANCE_STATE: step.where}
     if not seen.metadata.get("deletionTimestamp"):
         labels.update(operator_labels(seen, expired_operator))
     return labels, annotations

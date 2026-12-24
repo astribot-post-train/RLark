@@ -57,6 +57,11 @@ CAMERAS_DARK = Fault(((CAMERA, "cameras still without frames"),))
 DRIVER_FELL = Fault(((DRIVER_DOWN, DRIVER_DOWN),))
 
 
+def cameras_are(state, labels):
+    """Whether the cameras' ladder is in ``state`` by the Node's ``labels``."""
+    return labels.get(kube.CAMERA_STATE) == state
+
+
 def hardware_fault(codes):
     return Fault(((HARDWARE, "%s %s" % (HARDWARE, ",".join(codes))),), tuple(codes)) if codes else Fault()
 
@@ -65,9 +70,9 @@ def fault_of(monitor, home, rising, labels, annotations):
     """Why the robot needs repair now, by its ``monitor``, its desired ``home`` (desired_home.DesiredHome), the step up
     under way (``rising``, convergence.StepUp) and its Node."""
     found = []
-    if labels.get("rlark.io/camera-state") == "stuck":
+    if cameras_are("stuck", labels):
         found.append(CAMERA_STUCK)
-    if labels.get("rlark.io/self-check-state") == "failed":
+    if labels.get(kube.SELF_CHECK_STATE) == "failed":
         found.append(self_check_fault(labels, annotations))
     if monitor.summary() == "fault":
         found.append(hardware_fault(monitor.state()["errors"]))
@@ -84,22 +89,22 @@ def self_check_fault(labels, annotations):
     """What the failed self-check says beside the cameras. A camera on its own ladder, or given up by it, accounts for
     the self-check's cameras and nothing else. The round without motor power fails on the vendor's software while a
     robot boots, its cameras still to come."""
-    check = kube.noted(annotations, "rlark.io/self-check")
+    check = kube.noted(annotations, kube.SELF_CHECK)
     others = [item["name"] for item in check.get("failed", []) if not item["name"].startswith(CAMERA_ITEM)]
     if others and check["round"] == "powered":
         return Fault(((ROBOT_FAILED, ROBOT_FAILED + "、".join(others)),))
-    if labels.get("rlark.io/camera-state") == "recovering":
+    if cameras_are("recovering", labels):
         return Fault()
     return Fault(((CHECK_FAILED, CHECK_FAILED),))
 
 
 def self_checked_at(annotations):
-    return kube.noted(annotations, "rlark.io/self-check").get("checked_at") or 0.0
+    return kube.noted(annotations, kube.SELF_CHECK).get("checked_at") or 0.0
 
 
 def stuck_cameras(annotations):
     """{view: camera} of the cameras the ladder gave up, also one that sends for a moment."""
-    return {view: camera for view, camera in kube.noted(annotations, "rlark.io/cameras").get("cameras", {}).items()
+    return {view: camera for view, camera in kube.noted(annotations, kube.CAMERAS).get("cameras", {}).items()
             if camera["step"] == STUCK_STEP}
 
 

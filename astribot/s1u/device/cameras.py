@@ -33,8 +33,6 @@ LOOK_SECONDS = 0.1
 SUBSCRIBED_SECONDS = 3.0  # a driver that runs has sent by then
 CALL_SECONDS = 30.0  # the vendor's monitor answers a call within this, or the call failed
 
-STATE, ANNOTATION = "rlark.io/camera-state", "rlark.io/cameras"
-
 
 def publish(said, published, patch):
     """``said`` (a report) written to the Node through ``patch`` when it differs from what was last written in more
@@ -44,7 +42,8 @@ def publish(said, published, patch):
     if key == published:
         return published
     try:
-        patch(dict(labels={STATE: said["state"]}, annotations={ANNOTATION: json.dumps(said, ensure_ascii=False)}))
+        patch(dict(labels={kube.CAMERA_STATE: said["state"]},
+                   annotations={kube.CAMERAS: json.dumps(said, ensure_ascii=False)}))
     except OSError as error:
         print("the Node is not written: %s" % error, flush=True)
         return published
