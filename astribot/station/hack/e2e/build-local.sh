@@ -8,12 +8,8 @@ set -euo pipefail
 TAG=$1
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-image() { # name entrypoint user directory package
-  mkdir -p "$W/$1$(dirname "$2")" "$W/$1/tmp" && chmod 1777 "$W/$1/tmp"
-  (cd "$REPO/$4" && GOWORK=off CGO_ENABLED=0 go build -trimpath -o "$W/$1$2" "$5")
-  printf 'FROM scratch\nCOPY . /\nUSER %s\nENTRYPOINT ["%s"]\n' "$3" "$2" > "$W/$1.Dockerfile"
-  docker build -q -f "$W/$1.Dockerfile" -t "station-v2/$1:$TAG" "$W/$1" >/dev/null
-}
+. "$REPO/astribot/station/hack/e2e/lib.sh"
+image() { go_image "station-v2/$1:$TAG" "$W/$1" "${@:2}"; } # name entrypoint user directory package
 mkdir -p "$W/station-controller/usr/share/rlark" && cp -r "$REPO/apps/rlark/pkg/addons/catalog" "$W/station-controller/usr/share/rlark/addons"
 image station-controller /station-controller 65532 astribot/station ./cmd/station-controller
 image station-agent /usr/local/bin/station-agent 65532 apps/rlark ./astribot/cmd/station-agent

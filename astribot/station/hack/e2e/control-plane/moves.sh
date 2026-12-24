@@ -46,7 +46,10 @@ api_watch() {
 }
 api_outage() {
   touch "$D/api-watch.stop"; wait
-  awk '$2 != 200 && $2 != 401 && $2 != 403 {if (!first) first = $1; last = $1; lost++} END {printf "the API at the name, seen from a robot: %d probes without an answer, from the first to the last of them %.1f s\n", lost, last - first}' "$D/api-watch.log"
+  awk '
+    $2 != 200 && $2 != 401 && $2 != 403 {if (!first) first = $1; last = $1; lost++}
+    END {printf "the API at the name, seen from a robot: %d probes without an answer, from the first to the last of them %.1f s\n", lost, last - first}
+  ' "$D/api-watch.log"
 }
 # changed_objects NODE: the objects of the cluster of NODE that are not the ones they were ($D/state-before).
 changed_objects() {
@@ -64,7 +67,7 @@ restart_machine() {
 # takes it from A's last snapshot; the site network gives the name to B. The
 # snapshot directory is on storage both have (a person carries it, on a site).
 takeover_to() {
-  local from=$1 to=$2 t0
+  local from=$1 to=$2 t0 status
   exists robot1 || robots "$from"
   join_worker "$to" "$from"
   cluster_state "$from" > "$D/state-before"
@@ -79,7 +82,9 @@ takeover_to() {
   stamp "handed over $(since "$t0") after the command"
   [[ -z ${REBOOT_A:-} ]] || restart_machine "$from"
   # A robot, a node of the cluster too, is not given the cluster's keys.
-  echo "robot1 asks for the snapshot with its kubelet's certificate: HTTP $(on robot1 curl -s -m 5 -o /dev/null -w '%{http_code}' --cacert /etc/kubernetes/pki/ca.crt --cert /var/lib/kubelet/pki/kubelet-client-current.pem --resolve "$ROBOT:6444:${TUN[$from]}" "https://$ROBOT:6444/")"
+  status=$(on robot1 curl -s -m 5 -o /dev/null -w '%{http_code}' --cacert /etc/kubernetes/pki/ca.crt \
+    --cert /var/lib/kubelet/pki/kubelet-client-current.pem --resolve "$ROBOT:6444:${TUN[$from]}" "https://$ROBOT:6444/" || true)
+  echo "robot1 asks for the snapshot with its kubelet's certificate: HTTP $status"
   until grep -q 'left the old cluster\|no longer a worker' "$D/takeover-$to.log"; do sleep 0.5; done
   stamp "$to has the snapshot $(since "$t0") after the handover began; the name is given to it now"
   name_robot_cp "$to"

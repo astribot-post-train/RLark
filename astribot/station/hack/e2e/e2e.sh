@@ -38,6 +38,7 @@ WIREGUARD_IMAGE=${WIREGUARD_IMAGE:-station-v2/station-wireguard:$TAG}
 declare -A CLUSTERS
 for entry in ${E2E_CLUSTERS:-$X-office=2 $X-lab=1 $X-ksyun=2}; do CLUSTERS[${entry%=*}]=${entry#*=}; done
 
+. "$HERE/lib.sh"
 mgmt() { kubectl --kubeconfig "$D/kcp.kubeconfig" "$@"; }
 member() { local cluster=$1; shift; kubectl --kubeconfig "$D/$cluster.kubeconfig" "$@"; }
 ip_of() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
@@ -46,16 +47,6 @@ down() {
   for cluster in "${!CLUSTERS[@]}" ${EXTRA_CLUSTERS:-}; do kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; done
   docker rm -f $X-station-api $X-station-controller $X-kcp >/dev/null 2>&1 || true
   rm -rf "$D"
-}
-
-certificates() {
-  mkdir -p "$D/pki" && cd "$D/pki"
-  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=station-$X-ca" -keyout ca.key -out ca.crt 2>/dev/null
-  local name=$X-station-api
-  openssl req -newkey rsa:2048 -nodes -subj "/CN=$name" -keyout "$name.key" -out "$name.csr" 2>/dev/null
-  openssl x509 -req -in "$name.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -out "$name.crt" \
-    -extfile <(echo "subjectAltName=DNS:$name${STATION_API_IP:+,IP:$STATION_API_IP}") 2>/dev/null
-  chmod 644 ./*.key
 }
 
 create_cluster() { # cluster nodes
@@ -242,7 +233,7 @@ wg() {
 
 up() {
   down
-  certificates
+  server_certificate "$D/pki" "station-$X-ca" "$X-station-api" "${STATION_API_IP:-}"
   for cluster in "${!CLUSTERS[@]}"; do create_cluster "$cluster" "${CLUSTERS[$cluster]}"; done
   plane
   for cluster in "${!CLUSTERS[@]}"; do agents "$cluster"; done
