@@ -19,7 +19,7 @@ import (
 const maxNodeAdmissionRequestBytes = 16 * 1024
 
 // handleListNodeAdmissions answers GET /api/v1/station/node-admissions?cluster_id=:
-// every admission of a cluster, newest code first.
+// the admissions of a cluster, newest code first, all of them without a limit.
 func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	clusterID, namespace, ok := g.clusterNamespace(c)
 	if !ok {
@@ -51,14 +51,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 		}
 		return items[i].NodeName < items[j].NodeName
 	})
-	_, hasLimit := c.GetQuery("limit")
-	_, hasContinue := c.GetQuery("continue")
-	if !hasLimit && !hasContinue {
-		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, gin.H{"items": items})
-		return
-	}
-	page, ok := offsetPageOf(c, 200)
+	page, ok := offsetPageOf(c, int64(len(items)))
 	if !ok {
 		return
 	}

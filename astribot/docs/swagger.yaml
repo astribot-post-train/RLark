@@ -351,6 +351,8 @@ paths:
       summary: List the node admissions of a cluster (administrator only); never the codes
       parameters:
         - {name: cluster_id, in: query, required: true, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, description: Every admission without it}}
+        - {name: continue, in: query, schema: {type: string}}
       responses:
         '200':
           description: Admissions, newest code first
@@ -360,7 +362,9 @@ paths:
                 type: object
                 properties:
                   items: {type: array, items: {$ref: '#/components/schemas/NodeAdmission'}}
-        '400': {description: Missing cluster ID}
+                  continue: {type: string, description: Offset of the next page; empty on the last}
+                  totalMatched: {type: integer}
+        '400': {description: Missing cluster ID or invalid paging}
         '404': {description: Cluster not found}
         '502': {description: Management API request failed}
     post:
