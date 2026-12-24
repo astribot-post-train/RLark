@@ -6,6 +6,7 @@ import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
 import * as stationDisplay from "../dist/test/astribot/lib/stationDisplay.js";
 import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
+import * as nodeRestartText from "../dist/test/astribot/lib/nodeRestartText.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
@@ -62,8 +63,8 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../lib/robotRejoinTask": robotRejoinTask,
     "../lib/rejoinObservations": rejoinObservations,
   }, (module) => module.useRobotRejoin({
-    items: props.items, clusters, siteDataState: "ready", siteDataStateOf: () => "ready", now: Date.now(), zh: false,
-    isRobotItem: () => true, siteNodeOf: () => undefined, admissionOf: () => undefined, labelsOf: () => undefined,
+    items: props.items, clusters, siteDataState: "ready", now: Date.now(), zh: false,
+    isRobotItem: () => true, stationOf: () => ({ siteDataState: "ready" }),
   }), { window: browser.window });
   const show = async (phase) => { props.items = station(phase); mounted.render(); await settled(); };
   const task = () => mounted.current.rejoinTasks["site/s1u-01"];
@@ -326,6 +327,7 @@ function mountRestart(node, answer = () => {}) {
     "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); answer(); } } },
     "../i18n": { bilingual },
     "../lib/nodeRestart": nodeRestart,
+    "../lib/nodeRestartText": nodeRestartText,
     "../lib/requestID": requestID,
     "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
   }), (module) => module.useNodeRestart(false, () => reloads.push(1)), { performance: { now: () => 0 } });

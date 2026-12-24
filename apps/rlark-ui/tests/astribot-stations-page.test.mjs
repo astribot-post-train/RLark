@@ -82,7 +82,10 @@ const trackedRequests = await readFile(new URL("../src/astribot/components/useTr
 const controls = await readFile(new URL("../src/astribot/components/RobotControls.tsx", import.meta.url), "utf8");
 const robotPose = await readFile(new URL("../src/astribot/components/useRobotPose.ts", import.meta.url), "utf8");
 const table = await readFile(new URL("../src/astribot/pages/StationsTableView.tsx", import.meta.url), "utf8");
-const restartHook = await readFile(new URL("../src/astribot/components/useNodeRestart.ts", import.meta.url), "utf8");
+const restartHook = (await Promise.all([
+  readFile(new URL("../src/astribot/components/useNodeRestart.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/nodeRestartText.ts", import.meta.url), "utf8"),
+])).join("\n");
 const restartLib = await readFile(new URL("../src/astribot/lib/nodeRestart.ts", import.meta.url), "utf8");
 const stationDisplay = await readFile(new URL("../src/astribot/lib/stationDisplay.ts", import.meta.url), "utf8");
 const stationsApi = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
