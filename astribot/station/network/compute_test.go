@@ -155,6 +155,25 @@ func TestComputeSkipsInvalidMembers(t *testing.T) {
 	}
 }
 
+func TestAPrefixThatCannotBeAdvertisedIsLeftOutAndSaidOnce(t *testing.T) {
+	topology, members := liveTopology()
+	members[0].Advertise = append(members[0].Advertise,
+		v1alpha1.SiteNetworkAdvertisement{CIDR: "0.0.0.0/0", Sites: []string{"lab"}, Forward: true},
+		v1alpha1.SiteNetworkAdvertisement{CIDR: "0.0.0.0/0", Sites: []string{"ksyun"}, Forward: true})
+	result, err := Compute(topology, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "rlark-local-dev-gpu/cailiang"
+	if problems := result.Problems[id]; len(problems) != 1 || !strings.Contains(problems[0], "0.0.0.0/0") || result.Configs[id].Forwards != nil {
+		t.Fatalf("problems %v, forwards %+v", problems, result.Configs[id].Forwards)
+	}
+	cloud := result.Configs["rlark-ksyun-gpu/10-0-2-57"].Routes
+	if slices.Contains(cloud, "0.0.0.0/0") || !slices.Contains(cloud, "10.11.5.12/32") {
+		t.Fatalf("the cloud node's routes: %v", cloud)
+	}
+}
+
 func TestComputeDropsPrefixThatHidesAnEndpoint(t *testing.T) {
 	topology, members := liveTopology()
 	members[0].Advertise = append(members[0].Advertise, v1alpha1.SiteNetworkAdvertisement{CIDR: "10.11.12.0/22"})
@@ -468,7 +487,8 @@ func TestOnlyTheHubsOfASiteThatDeclaresDiscoveryLook(t *testing.T) {
 	looked := &Discovery{Ranges: []string{"192.168.31.0/24"}, IntervalSeconds: 30, Ports: []int{22}, HostKeys: []string{"SHA256:factory"}, RelayPort: DiscoveryRelayPort}
 	key := func(n byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{n}, 32)) }
 	topology := Topology{Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
-		Sites: []Site{{Name: "office"}, {Name: "lab", Reaches: []string{"office"}, Discovery: looked, DiscoveryFrom: "office/hub"}}}
+		Sites:     []Site{{Name: "office"}, {Name: "lab", Reaches: []string{"office"}}},
+		Discovery: map[string]SiteDiscovery{"lab": {Discovery: *looked, From: "office/hub"}}}
 	members := []Member{
 		{ID: "office/hub", Site: "office", Role: RoleHub, PublicKey: key(1), Address: "10.254.240.1", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.11.14.128:51820", Scope: ScopeSite}}},
 		{ID: "robots/cp", Site: "lab", Role: RoleHub, Relay: true, PublicKey: key(2), Address: "10.254.240.5", Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "10.11.13.192:51820", Scope: ScopeSite}}},
@@ -484,7 +504,7 @@ func TestOnlyTheHubsOfASiteThatDeclaresDiscoveryLook(t *testing.T) {
 		t.Fatalf("discovery of the lab's hub %+v, its leaf %+v, the office's hub %+v", result.Configs["robots/cp"].Discovery, result.Configs["robots/s1u-01-x86"].Discovery, result.Configs["office/hub"].Discovery)
 	}
 	// A site whose discovery is from a node the network does not have: its hub is told nothing, and says why.
-	topology.Sites[1].DiscoveryFrom = "office/gone"
+	topology.Discovery["lab"] = SiteDiscovery{Discovery: *looked, From: "office/gone"}
 	result, err = Compute(topology, members)
 	if err != nil || result.Configs["robots/cp"].Discovery != nil || len(result.Problems["robots/cp"]) != 1 || !strings.Contains(result.Problems["robots/cp"][0], "office/gone") {
 		t.Fatalf("discovery from a node that is no member: %v %+v %v", err, result.Configs["robots/cp"].Discovery, result.Problems)
