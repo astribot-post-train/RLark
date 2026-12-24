@@ -117,8 +117,8 @@ func labelledIdentity(labels map[string]string) declaredIdentity {
 	switch {
 	case model != "" || category == "robot":
 		return declaredIdentity{kind: string(stationv1alpha1.MachineCategoryRobot), model: model}
-	case labels["station.rlark.io/machine-type"] == "server" || category != "":
-		return declaredIdentity{kind: string(stationv1alpha1.MachineCategoryServer), model: labels["station.rlark.io/machine-model"]}
+	case category != "":
+		return declaredIdentity{kind: string(stationv1alpha1.MachineCategoryServer)}
 	}
 	return declaredIdentity{}
 }
