@@ -130,7 +130,8 @@ export interface NodeOperation {
 export const stationsApi = {
   list(query: StationListQuery = {}, signal?: AbortSignal) {
     const { powerState, alertOnly, ...rest } = query;
-    return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", { ...rest, power_state: powerState, alert_only: alertOnly }), { signal });
+    const filters = { ...rest, power_state: powerState, alert_only: alertOnly };
+    return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", filters), { signal });
   },
   summary(clusterId?: string, signal?: AbortSignal) {
     return requestJson<StationSummary>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
@@ -139,10 +140,12 @@ export const stationsApi = {
     return requestJson<StationBodyState>(withQuery(`${stationPath(name)}/body-state`, { cluster_id: clusterID, node_uid: nodeUID }), { signal });
   },
   runningImages(name: string, clusterID: string, nodeUID: string, signal?: AbortSignal) {
-    return requestJson<{ items: StationRunningImage[] }>(withQuery(`${stationPath(name)}/running-images`, { cluster_id: clusterID, node_uid: nodeUID }), { signal });
+    const target = { cluster_id: clusterID, node_uid: nodeUID };
+    return requestJson<{ items: StationRunningImage[] }>(withQuery(`${stationPath(name)}/running-images`, target), { signal });
   },
   listNodeOperations(clusterID: string, signal?: AbortSignal, pageToken?: string) {
-    return requestJson<Page<NodeOperation>>(withQuery("/api/v1/station/node-operations", { cluster_id: clusterID, limit: 100, continue: pageToken || undefined }), { signal });
+    const page = { cluster_id: clusterID, limit: 100, continue: pageToken };
+    return requestJson<Page<NodeOperation>>(withQuery("/api/v1/station/node-operations", page), { signal });
   },
   getNodeOperation(name: string, clusterID: string, signal?: AbortSignal) {
     return requestJson<NodeOperation>(withQuery(`/api/v1/station/node-operations/${encodeURIComponent(name)}`, { cluster_id: clusterID }), { signal });
@@ -236,7 +239,12 @@ export const stationsApi = {
   robotPose(robots: RobotRef[], action: "home" | "stop", signal?: AbortSignal) {
     return requestJson<RobotResult[]>("/api/v1/rlinf.io/v1alpha1/robots/pose", { method: "POST", signal, body: { action, robots } });
   },
-  robotRollCall(robot: RobotRef & { node_uid: string }, action: "roll_call" | "roll_call_stop" | "roll_call_status", requestID: string, signal?: AbortSignal) {
+  robotRollCall(
+    robot: RobotRef & { node_uid: string },
+    action: "roll_call" | "roll_call_stop" | "roll_call_status",
+    requestID: string,
+    signal?: AbortSignal,
+  ) {
     return requestJson<RobotRollCallResult[]>("/api/v1/rlinf.io/v1alpha1/robots/pose", {
       method: "POST", signal, body: { action, request_id: requestID, robots: [robot] },
     });

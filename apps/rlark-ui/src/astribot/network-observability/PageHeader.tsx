@@ -10,11 +10,12 @@ function pollingStatus(
   { error, paused, hidden, refreshing }: NetworkObservabilityState,
   t: Translate,
 ): { tone: NetworkTone; text: string } {
-  const tone = error ? "bad" : paused || hidden ? "muted" : "good";
-  if (hidden) return { tone, text: t("页面隐藏 · 轮询已暂停", "Tab hidden · Polling paused") };
-  if (paused) return { tone, text: t("已暂停自动刷新", "Auto-refresh paused") };
-  if (refreshing) return { tone, text: t("正在刷新快照…", "Refreshing snapshot…") };
-  return { tone, text: t("实时数据 · 每 5 秒串行刷新", "Live · 5s serial refresh") };
+  const stopped = error ? "bad" : "muted";
+  const running = error ? "bad" : "good";
+  if (hidden) return { tone: stopped, text: t("页面隐藏 · 轮询已暂停", "Tab hidden · Polling paused") };
+  if (paused) return { tone: stopped, text: t("已暂停自动刷新", "Auto-refresh paused") };
+  if (refreshing) return { tone: running, text: t("正在刷新快照…", "Refreshing snapshot…") };
+  return { tone: running, text: t("实时数据 · 每 5 秒串行刷新", "Live · 5s serial refresh") };
 }
 
 function ErrorBanner({ error, keepsSnapshot, t, onRetry }: {

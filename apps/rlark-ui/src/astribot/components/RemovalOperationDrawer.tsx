@@ -15,10 +15,14 @@ export function RemovalStageStepper({
   className?: string;
   zh: boolean;
 }) {
+  const stageClass = (index: number) => {
+    if (index < done) return "is-done";
+    return active && index === done ? "is-current" : "";
+  };
   return (
     <ol className={className}>
       {removalStages.map((stage, index) => (
-        <li className={index < done ? "is-done" : index === done && active ? "is-current" : ""} key={stage}>
+        <li className={stageClass(index)} key={stage}>
           {index < done ? <CheckCircle2 size={iconSize} /> : <Circle size={iconSize} />}
           <span>{removalStageLabel(stage, zh)}</span>
         </li>
