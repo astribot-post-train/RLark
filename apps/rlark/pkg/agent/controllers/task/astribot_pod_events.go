@@ -16,15 +16,12 @@ import (
 // incarnation. A replaced Pod cannot inherit the event.
 func podStartFailureHandler(scope KubernetesObservationScope) handler.TypedEventHandler[client.Object, runtimeObservationRequest] {
 	return handler.TypedEnqueueRequestsFromMapFunc(func(_ context.Context, object client.Object) []runtimeObservationRequest {
-		report, ok := object.(*corev1.Event)
-		if !ok || report.Namespace != scope.Namespace || report.Type != corev1.EventTypeWarning {
+		report := object.(*corev1.Event)
+		if report.Type != corev1.EventTypeWarning || !slices.Contains(raykubernetes.PendingReasons, report.Reason) {
 			return nil
 		}
 		pod := report.InvolvedObject
-		if pod.Kind != "Pod" || pod.Namespace != scope.Namespace || pod.Name == "" || pod.UID == "" {
-			return nil
-		}
-		if !slices.Contains(raykubernetes.PendingReasons, report.Reason) {
+		if pod.Kind != "Pod" || pod.Namespace != scope.Namespace || pod.UID == "" {
 			return nil
 		}
 		return []runtimeObservationRequest{{Key: types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}, UID: pod.UID, Pod: true}}
