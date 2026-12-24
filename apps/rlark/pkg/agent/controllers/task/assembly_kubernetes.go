@@ -65,7 +65,7 @@ func BuildKubernetesTaskAssembly(ctx context.Context, input KubernetesTaskAssemb
 	if input.LocalClient.Scheme() == nil {
 		return nil, fmt.Errorf("task assembly requires a local Kubernetes scheme")
 	}
-	if input.PullWorkers < 0 || input.PushWorkers < 0 || input.DaemonSetPushWorkers < 0 || input.ResyncPeriod < 0 {
+	if input.PullWorkers < 0 || input.PushWorkers < 0 || input.ResyncPeriod < 0 {
 		return nil, fmt.Errorf("task assembly workers and resync period must not be negative")
 	}
 	if strings.TrimSpace(input.Execution.Image) == "" {

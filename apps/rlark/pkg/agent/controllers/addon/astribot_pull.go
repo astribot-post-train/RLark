@@ -77,6 +77,18 @@ func ownedResourceLists() []client.ObjectList {
 	}
 }
 
+// clearLeftovers takes away what earlier revisions left once this one is applied: the objects it no longer renders,
+// then the Pods that cannot follow their workload by themselves. The error is the Addon's status message.
+func (r *pullReconciler) clearLeftovers(ctx context.Context, mgmtAddon *rlarkv1alpha1.Addon) error {
+	if err := r.pruneUnrendered(ctx, mgmtAddon); err != nil {
+		return err
+	}
+	if err := r.replaceStrandedPods(ctx, mgmtAddon); err != nil {
+		return fmt.Errorf("placement: %w", err)
+	}
+	return nil
+}
+
 // pruneUnrendered deletes the Addon's objects this revision no longer renders (a value that turns a part off, as
 // site-registry's empty prewarm does). Every object an apply pass renders carries the revision's generation, created
 // with it or updated to it, so an owned object with another generation is not rendered any more.

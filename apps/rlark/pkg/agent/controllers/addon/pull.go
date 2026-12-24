@@ -152,12 +152,8 @@ func (r *pullReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 		}
 	}
 
-	if err := r.pruneUnrendered(ctx, &mgmtAddon); err != nil {
+	if err := r.clearLeftovers(ctx, &mgmtAddon); err != nil {
 		r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, err.Error())
-		return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
-	}
-	if err := r.replaceStrandedPods(ctx, &mgmtAddon); err != nil {
-		r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, fmt.Sprintf("placement: %v", err))
 		return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
 	}
 
@@ -225,7 +221,6 @@ func (r *pullReconciler) applyObject(ctx context.Context, obj *unstructured.Unst
 	logger.Info("updating resource")
 	mergedLabels := mergeMaps(existing.GetLabels(), obj.GetLabels())
 	mergedAnnotations := mergeMaps(existing.GetAnnotations(), obj.GetAnnotations())
-	mergedAnnotations[AddonGenerationAnnotation] = addonGeneration(mgmtAddon)
 
 	existing.SetLabels(mergedLabels)
 	existing.SetAnnotations(mergedAnnotations)
