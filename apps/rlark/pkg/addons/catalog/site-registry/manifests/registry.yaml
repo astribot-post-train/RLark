@@ -29,6 +29,7 @@
             {{- end }}
 {{- end }}
 {{- if eq .Values.role "registry" }}
+{{- $app := .AddonName }}
 {{- $onNode := eq .Values.storage "filesystem" }}
 {{- $directory := "" }}
 {{- if $onNode }}{{ $directory = .Values.dataDir }}{{ end }}
@@ -38,23 +39,14 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 站点仓库不可用
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
+  @shared one-pod.yaml
   template:
     metadata:
-      labels:
-        app: {{ .AddonName }}
+      labels: {app: {{ $app }}}
       annotations:
         rlark.io/config: |
           {{- template "config" . }}

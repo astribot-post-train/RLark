@@ -17,23 +17,18 @@
                 addr: {{ .Values.listen }}
 {{- end }}
 {{- if eq .Values.role "mirror" }}
+{{- $app := .AddonName }}
 @shared site-registry-configmap.yaml
 # A read-only cache on every node, straight from the object store: no volume, no account, no relay.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
 spec:
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
+  selector: {matchLabels: {app: {{ $app }}}}
   template:
     metadata:
-      labels:
-        app: {{ .AddonName }}
+      labels: {app: {{ $app }}}
       annotations:
         rlark.io/config: |
           {{- template "config" . }}

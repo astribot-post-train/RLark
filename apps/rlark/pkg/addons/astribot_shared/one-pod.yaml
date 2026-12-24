@@ -1,0 +1,7 @@
+# One Pod of $app: it holds the node's port or volume, so the old one ends before the new one starts.
+replicas: 1
+strategy:
+  type: Recreate
+selector:
+  matchLabels:
+    app: {{ $app }}

@@ -1,25 +1,17 @@
+{{- $app := .AddonName }}
 # One Samba over a node's directory, on the node's own network, where the clusters that relay through it reach the
 # node's address in the site tunnel.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 存储中继不可用
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
+  @shared one-pod.yaml
   template:
     metadata:
-      labels:
-        app: {{ .AddonName }}
+      labels: {app: {{ $app }}}
     spec:
       @shared site-service.yaml
       @shared image-pull-secret.yaml

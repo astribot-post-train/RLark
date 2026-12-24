@@ -1,11 +1,12 @@
 {{- if and (eq .Values.role "cache") .Values.prewarm }}
+{{- $app := printf "%s-prewarm" .AddonName }}
 # Fetches the images in the parameter prewarm through this site's cache, so the cache holds every layer
 # before the site's nodes ask: the cache stores a layer only for the first of several simultaneous requests.
 # It is ready once every image came back at local speed; a new list starts it over.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ .AddonName }}-prewarm
+  name: {{ $app }}
   namespace: rlark-system
 data:
   prewarm.sh: |
@@ -14,23 +15,14 @@ data:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}-prewarm
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}-prewarm
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 站点缓存预热中
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}-prewarm
+  @shared one-pod.yaml
   template:
     metadata:
-      labels:
-        app: {{ .AddonName }}-prewarm
+      labels: {app: {{ $app }}}
     spec:
       @shared site-service.yaml
       initContainers:
@@ -66,7 +58,7 @@ spec:
       volumes:
         - name: script
           configMap:
-            name: {{ .AddonName }}-prewarm
+            name: {{ $app }}
         - name: config
           configMap:
             name: {{ .AddonName }}

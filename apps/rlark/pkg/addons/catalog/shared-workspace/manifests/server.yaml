@@ -1,26 +1,18 @@
 {{- if eq .Values.role "server" }}
+{{- $app := printf "%s-server" .AddonName }}
 # The workspace itself: a logical volume of the node, shared by Samba on the node's own network, where the other
 # machines reach it by the node's address in the site tunnel.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}-server
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}-server
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 共享工作区的 Samba 不可用
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}-server
+  @shared one-pod.yaml
   template:
     metadata:
-      labels:
-        app: {{ .AddonName }}-server
+      labels: {app: {{ $app }}}
     spec:
       @shared site-service.yaml
       # The volume is made in the node's own namespaces (the init container).

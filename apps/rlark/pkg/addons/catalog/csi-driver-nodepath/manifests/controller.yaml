@@ -1,19 +1,14 @@
+{{- $app := "csi-driver-nodepath-controller" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: csi-driver-nodepath-controller
-  namespace: rlark-system
-  labels:
-    app: csi-driver-nodepath-controller
+  @shared app-metadata.yaml
 spec:
   replicas: 1
-  selector:
-    matchLabels:
-      app: csi-driver-nodepath-controller
+  selector: {matchLabels: {app: {{ $app }}}}
   template:
     metadata:
-      labels:
-        app: csi-driver-nodepath-controller
+      labels: {app: {{ $app }}}
     spec:
       serviceAccountName: csi-driver-nodepath
       priorityClassName: system-cluster-critical

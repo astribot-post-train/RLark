@@ -26,29 +26,21 @@
               printf '{"Username":"%s","Secret":"%s"}' "$(cat /run/site-registry/proxy-username)" "$(cat /run/site-registry/proxy-password)"
 {{- end }}
 {{- if eq .Values.role "cache" }}
+{{- $app := .AddonName }}
 {{- $directory := .Values.cacheDir }}
 @shared site-registry-configmap.yaml
 # The site's pull-through cache: one process on the chosen node, its layers in a volume of that node.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 站点缓存不可用
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
+  @shared one-pod.yaml
   template:
     metadata:
-      labels:
-        app: {{ .AddonName }}
+      labels: {app: {{ $app }}}
       annotations:
         rlark.io/config: |
           {{- template "config" . }}

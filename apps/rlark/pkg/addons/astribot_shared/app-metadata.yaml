@@ -1,0 +1,4 @@
+name: {{ $app }}
+namespace: rlark-system
+labels:
+  app: {{ $app }}

@@ -1,23 +1,15 @@
+{{- $app := .AddonName }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .AddonName }}
-  namespace: rlark-system
-  labels:
-    app: {{ .AddonName }}
+  @shared app-metadata.yaml
   annotations:
     rlark.io/not-ready-message: 包源出口不可用
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: {{ .AddonName }}
+  @shared one-pod.yaml
   template:
     metadata:
-      labels:
-        app: {{ .AddonName }}
+      labels: {app: {{ $app }}}
     spec:
       @shared site-service.yaml
       containers:
@@ -31,10 +23,7 @@ spec:
             --listen, ":{{ .Values.port }}",
             --idle, {{ .Values.idle | printf "%q" }},
             --allow, {{ .Values.allow | printf "%q" }}]
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           resources:
             requests:
               cpu: 10m
