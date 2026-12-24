@@ -11,11 +11,10 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
-	yamlv3 "go.yaml.in/yaml/v3"
+	yaml "go.yaml.in/yaml/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
-	yaml "sigs.k8s.io/yaml"
 )
 
 const (
@@ -25,16 +24,19 @@ const (
 	ChildClusterUIDAnnotation = "rlark.io/upgrade-target-cluster-uid"
 )
 
+// The Unknown fields are refused, but only once the configuration turns out to be an envelope.
 type managedConfig struct {
-	ExecutorImage string `json:"executorImage"`
-	DeployConfig  string `json:"deployConfig"`
+	ExecutorImage string         `yaml:"executorImage"`
+	DeployConfig  string         `yaml:"deployConfig"`
+	Unknown       map[string]any `yaml:",inline"`
 }
 
 type batchConfig struct {
-	APIVersion string         `json:"apiVersion"`
-	Kind       string         `json:"kind"`
-	Stock      *string        `json:"stockDeployConfig,omitempty"`
-	Managed    *managedConfig `json:"managed,omitempty"`
+	APIVersion string         `yaml:"apiVersion"`
+	Kind       string         `yaml:"kind"`
+	Stock      *string        `yaml:"stockDeployConfig"`
+	Managed    *managedConfig `yaml:"managed"`
+	Unknown    map[string]any `yaml:",inline"`
 }
 
 // Plan plans nothing for the stock or managed members whose part of the
@@ -91,23 +93,19 @@ func Parse(spec rlark.UpgradeJobSpec) (Plan, error) {
 // decodeBatchConfig returns a plain DeployConfig as the stock part of a batch
 // without Kind. The Agent or the installer validates it for each member.
 func decodeBatchConfig(config string) (batchConfig, error) {
-	var meta struct {
-		Kind       string `yaml:"kind"`
-		APIVersion string `yaml:"apiVersion"`
-	}
-	decoder := yamlv3.NewDecoder(strings.NewReader(config))
-	if err := decoder.Decode(&meta); err != nil && err != io.EOF {
+	var batch batchConfig
+	decoder := yaml.NewDecoder(strings.NewReader(config))
+	if err := decoder.Decode(&batch); err != nil && err != io.EOF {
 		return batchConfig{}, errors.New("invalid upgrade configuration YAML")
 	}
-	if meta.Kind != configKind && meta.APIVersion != configAPIVersion {
+	if batch.Kind != configKind && batch.APIVersion != configAPIVersion {
 		return batchConfig{Stock: &config}, nil
 	}
-	if decoder.Decode(new(yamlv3.Node)) != io.EOF {
+	if decoder.Decode(new(yaml.Node)) != io.EOF {
 		return batchConfig{}, errors.New("BatchDeployConfig must contain exactly one YAML document")
 	}
-	var batch batchConfig
-	if err := yaml.UnmarshalStrict([]byte(config), &batch); err != nil ||
-		batch.Kind != configKind || batch.APIVersion != configAPIVersion {
+	unknownFields := len(batch.Unknown) > 0 || (batch.Managed != nil && len(batch.Managed.Unknown) > 0)
+	if unknownFields || batch.Kind != configKind || batch.APIVersion != configAPIVersion {
 		return batchConfig{}, errors.New("invalid Astribot BatchDeployConfig")
 	}
 	if batch.Stock == nil || *batch.Stock == "" {
