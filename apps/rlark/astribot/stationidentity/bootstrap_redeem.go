@@ -81,17 +81,14 @@ func (b *Bootstrap) withJoinToken(ctx context.Context, admission *v1alpha1.NodeA
 	if message != "" {
 		return BootstrapAnswer{State: "pending", Reason: message}, nil
 	}
-	member, server, caHash, err := b.joinable(ctx, clusterID)
+	cluster, err := b.joinable(ctx, clusterID)
 	if err != nil {
 		return BootstrapAnswer{}, err
 	}
-	join, err := newJoinToken(ctx, member, clusterID, admission.Name, caHash, b.Now())
+	join, err := cluster.newJoinToken(ctx, admission.Name, b.Now())
 	if err != nil {
 		return BootstrapAnswer{}, err
 	}
-	// The machine joins where every node of the cluster reaches its API: what
-	// cluster-info says, which kubeadm join goes on with after its discovery anyway.
-	join.APIServer = server
 	if ready.Labels, err = b.declareLabels(ctx, admission, clusterID); err != nil {
 		return BootstrapAnswer{}, err
 	}
@@ -109,11 +106,20 @@ func (b *Bootstrap) markJoinTokenIssued(ctx context.Context, admission *v1alpha1
 		return nil
 	}
 	setAnnotation(admission, v1alpha1.JoinTokenIssuedAnnotation, b.Now().UTC().Format(time.RFC3339))
-	admissions := b.Management.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
-	if _, err := admissions.Update(ctx, untyped(admission), metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
+	if err := b.updateAdmission(ctx, admission); err != nil {
 		return fmt.Errorf("record that the machine has its join token: %w", err)
 	}
 	return nil
+}
+
+// updateAdmission writes the admission; one that has changed since it was read is left as it is.
+func (b *Bootstrap) updateAdmission(ctx context.Context, admission *v1alpha1.NodeAdmission) error {
+	admissions := b.Management.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
+	_, err := admissions.Update(ctx, untyped(admission), metav1.UpdateOptions{})
+	if apierrors.IsConflict(err) {
+		return nil
+	}
+	return err
 }
 
 // bind binds an unredeemed code to the machine's key. The code is bound only
@@ -127,7 +133,7 @@ func (b *Bootstrap) bind(
 		return BootstrapAnswer{}, errCodeExpired
 	}
 	if admission.Spec.ControlPlane == nil {
-		if _, _, _, err := b.joinable(ctx, admission.Spec.ClusterID); err != nil {
+		if _, err := b.joinable(ctx, admission.Spec.ClusterID); err != nil {
 			return BootstrapAnswer{}, err
 		}
 	}
@@ -139,8 +145,7 @@ func (b *Bootstrap) bind(
 		setAnnotation(admission, v1alpha1.SelfHealedAnnotation, fmt.Sprintf(msgSelfHealed, strings.Join(cleared, "、")))
 	}
 	admission.Spec.PublicKey, admission.Spec.RedeemedAt = publicKey, &now
-	admissions := b.Management.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
-	if _, err := admissions.Update(ctx, untyped(admission), metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
+	if err := b.updateAdmission(ctx, admission); err != nil {
 		return BootstrapAnswer{}, fmt.Errorf("record the redeemed code: %w", err)
 	}
 	return BootstrapAnswer{State: "pending", Reason: "waiting for station-controller"}, nil
@@ -241,20 +246,29 @@ func memberRefusal(clusterID, what, role string, err error) *RedeemRefusal {
 	return &RedeemRefusal{fmt.Sprintf(msgMemberFailed, what, clusterID, err)}
 }
 
-// joinable says whether the machine's cluster can give it what it joins
-// with: where its API is and the CA it pins (kube-public/cluster-info, host:port
-// of its server), and a join token.
-func (b *Bootstrap) joinable(ctx context.Context, clusterID string) (member kubernetes.Interface, server, caHash string, err error) {
-	member, err = b.Member(ctx, clusterID)
+// joinTarget is a cluster that can give a machine what it joins with. A machine joins where every node of the
+// cluster reaches its API: what cluster-info says, which kubeadm join goes on with after its discovery anyway.
+type joinTarget struct {
+	id     string
+	member kubernetes.Interface
+	// server is the host:port of its API, caHash the hash of the CA the machine pins.
+	server, caHash string
+}
+
+// joinable reads what the machine's cluster gives it to join with (kube-public/cluster-info) and checks that
+// Station API may make a join token there.
+func (b *Bootstrap) joinable(ctx context.Context, clusterID string) (*joinTarget, error) {
+	member, err := b.Member(ctx, clusterID)
 	if err != nil {
-		return nil, "", "", &RedeemRefusal{fmt.Sprintf(msgMemberUnreached, clusterID, err)}
+		return nil, &RedeemRefusal{fmt.Sprintf(msgMemberUnreached, clusterID, err)}
 	}
 	info, err := member.CoreV1().ConfigMaps("kube-public").Get(ctx, "cluster-info", metav1.GetOptions{})
 	if err != nil {
-		return nil, "", "", memberRefusal(clusterID, msgReadClusterInfo, "station-api-cluster-info", err)
+		return nil, memberRefusal(clusterID, msgReadClusterInfo, "station-api-cluster-info", err)
 	}
-	if server, caHash, err = clusterEndpoint(clusterID, info.Data["kubeconfig"]); err != nil {
-		return nil, "", "", err
+	server, caHash, err := clusterEndpoint(clusterID, info.Data["kubeconfig"])
+	if err != nil {
+		return nil, err
 	}
 	review, err := member.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
 		Spec: authorizationv1.SelfSubjectAccessReviewSpec{
@@ -262,12 +276,12 @@ func (b *Bootstrap) joinable(ctx context.Context, clusterID string) (member kube
 		},
 	}, metav1.CreateOptions{})
 	if err != nil {
-		return nil, "", "", memberRefusal(clusterID, msgCheckJoinToken, "station-api-join-token", err)
+		return nil, memberRefusal(clusterID, msgCheckJoinToken, "station-api-join-token", err)
 	}
 	if !review.Status.Allowed {
-		return nil, "", "", &RedeemRefusal{fmt.Sprintf(msgMemberForbidden, msgCreateJoinToken, clusterID, "station-api-join-token")}
+		return nil, &RedeemRefusal{fmt.Sprintf(msgMemberForbidden, msgCreateJoinToken, clusterID, "station-api-join-token")}
 	}
-	return member, server, caHash, nil
+	return &joinTarget{clusterID, member, server, caHash}, nil
 }
 
 // clusterEndpoint is where the kubeconfig of a cluster-info says the cluster's API is, and the hash of its CA.
@@ -294,9 +308,9 @@ func clusterEndpoint(clusterID, text string) (server, caHash string, err error) 
 
 // newJoinToken creates a kubeadm bootstrap token that lives half an hour,
 // with the hash of the cluster's CA kubeadm join pins.
-func newJoinToken(ctx context.Context, member kubernetes.Interface, clusterID, nodeName, caHash string, now time.Time) (BootstrapJoin, error) {
+func (c *joinTarget) newJoinToken(ctx context.Context, nodeName string, now time.Time) (BootstrapJoin, error) {
 	id, secret := randomText(6), randomText(16)
-	_, err := member.CoreV1().Secrets("kube-system").Create(ctx, &corev1.Secret{
+	_, err := c.member.CoreV1().Secrets("kube-system").Create(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "bootstrap-token-" + id, Namespace: "kube-system"},
 		Type:       corev1.SecretTypeBootstrapToken,
 		StringData: map[string]string{
@@ -307,7 +321,7 @@ func newJoinToken(ctx context.Context, member kubernetes.Interface, clusterID, n
 		},
 	}, metav1.CreateOptions{})
 	if err != nil {
-		return BootstrapJoin{}, memberRefusal(clusterID, msgCreateJoinToken, "station-api-join-token", err)
+		return BootstrapJoin{}, memberRefusal(c.id, msgCreateJoinToken, "station-api-join-token", err)
 	}
-	return BootstrapJoin{Token: id + "." + secret, CACertHash: caHash}, nil
+	return BootstrapJoin{APIServer: c.server, Token: id + "." + secret, CACertHash: c.caHash}, nil
 }

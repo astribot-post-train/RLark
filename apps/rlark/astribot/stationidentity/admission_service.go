@@ -5,7 +5,6 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
-	"maps"
 	"slices"
 	"time"
 
@@ -207,16 +206,13 @@ var joinMarks = []string{
 }
 
 // dropJoinMarks drops the marks of how the admission's machine was joined (a new code drops them) and sets marks.
-func dropJoinMarks(admission metav1.Object, marks map[string]string) {
-	annotations := admission.GetAnnotations()
+func dropJoinMarks(admission *v1alpha1.NodeAdmission, marks map[string]string) {
 	for _, key := range joinMarks {
-		delete(annotations, key)
+		delete(admission.Annotations, key)
 	}
-	if len(marks) > 0 && annotations == nil {
-		annotations = map[string]string{}
+	for key, value := range marks {
+		setAnnotation(admission, key, value)
 	}
-	maps.Copy(annotations, marks)
-	admission.SetAnnotations(annotations)
 }
 
 // issuedNodeAdmission is the one answer that carries the code and its command.
