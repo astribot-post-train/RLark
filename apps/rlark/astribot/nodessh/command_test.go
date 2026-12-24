@@ -49,7 +49,7 @@ func machineRunning(t *testing.T, run func(ssh.Channel)) *ssh.Client {
 		run(channel)
 	}()
 	address := listener.Addr().(*net.TCPAddr)
-	client, _, failure := DialPinned(context.Background(), "127.0.0.1", address.Port, "ops", "", "", nil)
+	client, _, failure := DialPinned(context.Background(), Host{Address: "127.0.0.1", Port: address.Port, User: "ops"}, nil)
 	if failure != nil {
 		t.Fatal(failure)
 	}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -68,9 +67,10 @@ type Service struct {
 	namespace        string
 	serverAddress    string
 	stationCAFile    string
-	provisionDial    DialFunc
+	// provisionDial logs in with the login's password, and answers the host key shown.
+	provisionDial func(context.Context, provisioning.Login) (provisioning.Machine, string, error)
 	// keyDial logs in as root with RLark's login key.
-	keyDial    func(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, hostKey string, key ssh.Signer) (provisioning.Machine, error)
+	keyDial    func(context.Context, provisioning.Login, ssh.Signer) (provisioning.Machine, error)
 	hooks      Hooks
 	http       HTTP
 	provisions stagedRuns

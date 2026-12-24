@@ -8,7 +8,6 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
-	"golang.org/x/crypto/ssh"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -41,7 +40,9 @@ type provisionRun struct {
 }
 
 func (g *Service) newProvisionRun(name string, password []byte) *provisionRun {
-	r := &provisionRun{stagedRun: &stagedRun{g: g, kind: "clusterProvision", name: name, runs: &g.provisions, password: password}}
+	r := &provisionRun{stagedRun: &stagedRun{
+		g: g, kind: "clusterProvision", name: name, stages: provisionStages, runs: &g.provisions, password: password,
+	}}
 	r.record = r
 	return r
 }
@@ -59,15 +60,16 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 		return fmt.Errorf("list cluster provisions: %w", err)
 	}
 	for _, p := range provisions.Items {
-		switch {
-		case p.Status.Phase != rlarkv1alpha1.ClusterProvisionRunning:
+		if p.Status.Phase != rlarkv1alpha1.ClusterProvisionRunning {
+			continue
+		}
 		// A machine that joins by a code is waited for, for days if it must be; nothing of it runs in the Gateway.
-		case p.Spec.Machine == nil && p.Status.Stage == stageControlPlane:
+		if p.Spec.Machine == nil && p.Status.Stage == stageControlPlane {
 			g.newProvisionRun(p.Name, nil).start(ctx, p.Status.Stage)
-		default:
-			if err := g.interruptProvision(ctx, p.Name, p.Status.Stage); err != nil {
-				return err
-			}
+			continue
+		}
+		if err := g.interruptProvision(ctx, p.Name, p.Status.Stage); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -133,8 +135,6 @@ var provisionStageFuncs = map[string]provisionStageFunc{
 	stageAccept:       onReservedCluster((*provisionRun).accept),
 }
 
-func (r *provisionRun) stages() []string { return provisionStages }
-
 func (r *provisionRun) writeStatus(ctx context.Context, withFacts bool, change func(stageBook)) error {
 	return r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
 		if withFacts {
@@ -153,14 +153,19 @@ func (r *provisionRun) runStage(ctx context.Context, stage string) (string, erro
 	return provisionStageFuncs[stage](r, ctx, r.p)
 }
 
-func (r *provisionRun) dialKey(ctx context.Context, key ssh.Signer) (provisioning.Machine, error) {
-	return r.g.keyDial(ctx, *r.p.Spec.Machine, r.p.Status.HostKey, key)
+func (r *provisionRun) login() provisioning.Login { return provisionLoginOf(r.p) }
+
+// provisionLoginOf is the login of the making's machine, which must show the host key it showed the first time.
+func provisionLoginOf(p *rlarkv1alpha1.ClusterProvision) provisioning.Login {
+	return provisioning.Login{Machine: *p.Spec.Machine, HostKey: p.Status.HostKey}
 }
 
-// dial logs in to the machine; the host must show the key it showed the first time, which the first login records.
+// dial logs in to the machine; the first login records the host key it shows.
 func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
 	p := r.p
-	machine, hostKey, err := r.g.provisionDial(ctx, *p.Spec.Machine, r.password, r.password, p.Status.HostKey, "")
+	login := r.login()
+	login.Password, login.SudoPassword = r.password, r.password
+	machine, hostKey, err := r.g.provisionDial(ctx, login)
 	if err != nil {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}
@@ -174,6 +179,3 @@ func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
 	}
 	return machine, nil
 }
-
-// audit: a making's stages are in its own status and the Gateway's log, with no audit trail of their own.
-func (r *provisionRun) audit(context.Context, string, string) {}

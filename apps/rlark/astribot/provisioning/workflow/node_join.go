@@ -6,8 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -54,9 +52,10 @@ type nodeJoinRun struct {
 
 func (g *Service) newNodeJoinRun(name, namespace string, password, sudoPassword []byte, machine provisioning.Machine) *nodeJoinRun {
 	r := &nodeJoinRun{namespace: namespace, stagedRun: &stagedRun{
-		g: g, kind: "nodeJoin", name: name, runs: &g.nodeJoins, password: password, sudoPassword: sudoPassword, machine: machine,
+		g: g, kind: "nodeJoin", name: name, stages: joinStages, runs: &g.nodeJoins,
+		password: password, sudoPassword: sudoPassword, machine: machine,
 	}}
-	r.record = r
+	r.record, r.audit = r, r.auditStage
 	return r
 }
 
@@ -104,8 +103,6 @@ func (g *Service) InterruptNodeJoins(ctx context.Context) error {
 	return nil
 }
 
-func (r *nodeJoinRun) stages() []string { return joinStages }
-
 func (r *nodeJoinRun) writeStatus(ctx context.Context, withFacts bool, change func(stageBook)) error {
 	return r.g.writeJoinStatus(ctx, r.name, func(status *rlarkv1alpha1.NodeJoinStatus) {
 		if withFacts {
@@ -137,15 +134,12 @@ func (r *nodeJoinRun) dial(ctx context.Context) (provisioning.Machine, error) {
 	return machine, nil
 }
 
-func (r *nodeJoinRun) dialKey(ctx context.Context, key ssh.Signer) (provisioning.Machine, error) {
-	login := joinLoginOf(r.j)
-	return r.g.keyDial(ctx, login.machine, login.hostKey, key)
-}
+func (r *nodeJoinRun) login() provisioning.Login { return joinLoginOf(r.j).Login }
 
-func (r *nodeJoinRun) audit(ctx context.Context, stage, state string) {
+func (r *nodeJoinRun) auditStage(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState) {
 	j := r.j
 	log.FromContext(ctx).WithName("audit").Info("node admission", "action", "ssh-join", "actor", j.Spec.RequestedBy,
-		"cluster", j.Spec.ClusterID, "node", j.Spec.NodeName, "stage", stage, "state", state)
+		"cluster", j.Spec.ClusterID, "node", j.Spec.NodeName, "stage", stage, "state", string(state))
 }
 
 // addTiming records when one step of the join was seen, once.

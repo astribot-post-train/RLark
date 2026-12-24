@@ -76,7 +76,7 @@ func relaySSHServer(t *testing.T, response string, expected string) (string, <-c
 
 func TestDialRelayAuthenticatesThenPerformsSSHWithoutForwardingCredentials(t *testing.T) {
 	endpoint, commands := relaySSHServer(t, "ok\n", "gateway relay-secret 192.0.2.8:22\n")
-	client, shown, failure := DialRelay(context.Background(), endpoint, "192.0.2.8", 22, "operator", "", "", "relay-secret", []byte("login-secret"))
+	client, shown, failure := DialRelay(context.Background(), Relay{endpoint, "relay-secret"}, Host{Address: "192.0.2.8", Port: 22, User: "operator"}, []byte("login-secret"))
 	if failure != nil {
 		t.Fatal(failure)
 	}
@@ -93,7 +93,7 @@ func TestDialRelaySurfacesWrongTokenOrRefusedTarget(t *testing.T) {
 	for _, response := range []string{"refused\n"} {
 		t.Run(strings.TrimSpace(response), func(t *testing.T) {
 			endpoint, commands := relaySSHServer(t, response, "gateway wrong-token 192.0.2.8:22\n")
-			_, _, failure := DialRelay(context.Background(), endpoint, "192.0.2.8", 22, "operator", "", "", "wrong-token", []byte("login-secret"))
+			_, _, failure := DialRelay(context.Background(), Relay{endpoint, "wrong-token"}, Host{Address: "192.0.2.8", Port: 22, User: "operator"}, []byte("login-secret"))
 			if failure == nil || failure.Reason != RelayRejected {
 				t.Fatalf("expected relay rejection, got %#v", failure)
 			}
@@ -121,7 +121,7 @@ func TestDialRelayCancellationClosesThePendingHandshake(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan *Error, 1)
 	go func() {
-		_, _, failure := DialRelay(ctx, listener.Addr().String(), "192.0.2.8", 22, "operator", "", "", "relay-secret", []byte("login-secret"))
+		_, _, failure := DialRelay(ctx, Relay{listener.Addr().String(), "relay-secret"}, Host{Address: "192.0.2.8", Port: 22, User: "operator"}, []byte("login-secret"))
 		result <- failure
 	}()
 	conn := <-accepted

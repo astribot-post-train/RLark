@@ -62,16 +62,16 @@ func TestDialRefusesAChangedHostKeyBeforeThePassword(t *testing.T) {
 	host, number, fingerprints, tried := machineHolding(t, private)
 	shown := fingerprints[0]
 
-	_, _, failure := DialPinned(context.Background(), host, number, "ops", "SHA256:"+strings.Repeat("A", 43), "", []byte("pw"))
+	_, _, failure := DialPinned(context.Background(), Host{Address: host, Port: number, User: "ops", HostKey: "SHA256:" + strings.Repeat("A", 43)}, []byte("pw"))
 	if failure == nil || failure.Reason != HostKeyChanged || tried.Load() != 0 {
 		t.Fatalf("a changed key: %v, password tried %d times", failure, tried.Load())
 	}
-	client, key, failure := DialPinned(context.Background(), host, number, "ops", "", "", []byte("pw"))
+	client, key, failure := DialPinned(context.Background(), Host{Address: host, Port: number, User: "ops"}, []byte("pw"))
 	if failure != nil || key != shown {
 		t.Fatalf("first login: %q %v", key, failure)
 	}
 	client.Close()
-	client, _, failure = DialPinned(context.Background(), host, number, "ops", shown, "", []byte("pw"))
+	client, _, failure = DialPinned(context.Background(), Host{Address: host, Port: number, User: "ops", HostKey: shown}, []byte("pw"))
 	if failure != nil {
 		t.Fatal(failure)
 	}
@@ -103,7 +103,7 @@ func TestDialFindsThePinnedKeyAmongTheMachinesKeys(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tried.Store(0)
-			client, shown, failure := DialPinned(context.Background(), host, port, "ops", pin.hostKey, pin.algorithm, []byte("pw"))
+			client, shown, failure := DialPinned(context.Background(), Host{host, port, "ops", pin.hostKey, pin.algorithm}, []byte("pw"))
 			if pin.shown == "" {
 				if failure == nil || failure.Reason != HostKeyChanged || tried.Load() != 0 {
 					t.Fatalf("logged in or not refused for its key: %v, password tried %d times", failure, tried.Load())

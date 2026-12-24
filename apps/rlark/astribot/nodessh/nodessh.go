@@ -39,23 +39,32 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Err.Error() }
 
-// DialPinned logs in with the password (also as the answer to every
-// keyboard-interactive question) and answers the SHA256 fingerprint of the
-// host key the machine showed. With hostKey empty the machine is not known
-// before and its key is accepted; with it, a machine without that key is
-// refused before anything is sent to authenticate. A non-empty
-// hostKeyAlgorithm is the type of key the machine must show.
-func DialPinned(
-	ctx context.Context, address string, port int, user, hostKey, hostKeyAlgorithm string, password []byte,
-) (*ssh.Client, string, *Error) {
-	target := net.JoinHostPort(address, strconv.Itoa(port))
-	return login{directly(ctx, target), target, user, passwordAuth(password)}.dial(ctx, hostKey, hostKeyAlgorithm)
+// Host is a machine and the account logged in to. With HostKey (a SHA256
+// fingerprint) empty the machine is not known before and its key is accepted;
+// with it, a machine without that key is refused before anything is sent to
+// authenticate. A non-empty HostKeyAlgorithm is the type of key it must show.
+type Host struct {
+	Address                   string
+	Port                      int
+	User                      string
+	HostKey, HostKeyAlgorithm string
 }
 
-// DialKey logs in with the key, to a machine that must show the pinned host key.
-func DialKey(ctx context.Context, address string, port int, user, hostKey string, key ssh.Signer) (*ssh.Client, string, *Error) {
-	target := net.JoinHostPort(address, strconv.Itoa(port))
-	return login{directly(ctx, target), target, user, []ssh.AuthMethod{ssh.PublicKeys(key)}}.dial(ctx, hostKey, "")
+func (h Host) target() string { return net.JoinHostPort(h.Address, strconv.Itoa(h.Port)) }
+
+// Relay is a Station Hub's relay and the token it takes.
+type Relay struct{ Endpoint, Token string }
+
+// DialPinned logs in with the password (also as the answer to every
+// keyboard-interactive question) and answers the SHA256 fingerprint of the
+// host key the machine showed.
+func DialPinned(ctx context.Context, host Host, password []byte) (*ssh.Client, string, *Error) {
+	return login{host, directly(ctx, host.target()), passwordAuth(password)}.dial(ctx)
+}
+
+// DialKey logs in with the key.
+func DialKey(ctx context.Context, host Host, key ssh.Signer) (*ssh.Client, string, *Error) {
+	return login{host, directly(ctx, host.target()), []ssh.AuthMethod{ssh.PublicKeys(key)}}.dial(ctx)
 }
 
 // directly connects to target itself.
@@ -92,30 +101,27 @@ type bufferedConn struct {
 
 func (c *bufferedConn) Read(buffer []byte) (int, error) { return c.reader.Read(buffer) }
 
-// DialRelay asks an authenticated Station Hub relay to connect to target, then
+// DialRelay asks an authenticated Station Hub relay to connect to host, then
 // performs the ordinary pinned SSH/password handshake over the returned byte
 // stream. Only the relay token and target address are sent to the Hub.
-func DialRelay(
-	ctx context.Context, relayEndpoint, address string, port int, user, hostKey, hostKeyAlgorithm, token string, password []byte,
-) (*ssh.Client, string, *Error) {
-	if strings.TrimSpace(token) == "" || strings.ContainsAny(token, "\r\n \t") {
+func DialRelay(ctx context.Context, relay Relay, host Host, password []byte) (*ssh.Client, string, *Error) {
+	if relay.Token == "" || strings.ContainsAny(relay.Token, "\r\n \t") {
 		return nil, "", &Error{RelayRejected, errors.New("relay token is missing or malformed")}
 	}
-	target := net.JoinHostPort(address, strconv.Itoa(port))
-	throughRelay := func() (net.Conn, *Error) { return connectRelay(ctx, relayEndpoint, target, token) }
-	return login{throughRelay, target, user, passwordAuth(password)}.dial(ctx, hostKey, hostKeyAlgorithm)
+	throughRelay := func() (net.Conn, *Error) { return connectRelay(ctx, relay, host.target()) }
+	return login{host, throughRelay, passwordAuth(password)}.dial(ctx)
 }
 
-// connectRelay is the byte stream to target the relay opens for the token.
-func connectRelay(ctx context.Context, relayEndpoint, target, token string) (net.Conn, *Error) {
-	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", relayEndpoint)
+// connectRelay is the byte stream to target the relay opens for its token.
+func connectRelay(ctx context.Context, relay Relay, target string) (net.Conn, *Error) {
+	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", relay.Endpoint)
 	if err != nil {
-		return nil, &Error{Unreachable, fmt.Errorf("cannot reach site relay %s: %v", relayEndpoint, err)}
+		return nil, &Error{Unreachable, fmt.Errorf("cannot reach site relay %s: %v", relay.Endpoint, err)}
 	}
 	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopCancel()
 	setHandshakeDeadline(ctx, conn)
-	if _, err := fmt.Fprintf(conn, "gateway %s %s\n", token, target); err != nil {
+	if _, err := fmt.Fprintf(conn, "gateway %s %s\n", relay.Token, target); err != nil {
 		_ = conn.Close()
 		return nil, &Error{Unreachable, fmt.Errorf("write site relay request: %v", err)}
 	}

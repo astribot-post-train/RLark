@@ -194,7 +194,9 @@ func (r *provisionClear) machine(ctx context.Context) error {
 		r.steps.did("machine %s untouched (no password, or gone): undo its old control plane on it before using it again", address)
 		return nil
 	}
-	machine, _, err := r.g.provisionDial(ctx, *p.Spec.Machine, r.password, r.password, p.Status.HostKey, "")
+	login := provisionLoginOf(p)
+	login.Password, login.SudoPassword = r.password, r.password
+	machine, _, err := r.g.provisionDial(ctx, login)
 	if err != nil {
 		return fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, address, err)
 	}

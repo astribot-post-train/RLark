@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
@@ -140,8 +142,9 @@ func relayGateway(via string) *Service {
 
 // scannedJoin is a join of the scanned Machine candidate-1 at addr, pinned to key.
 func scannedJoin(addr *net.TCPAddr, user, key, algorithm string) *rlarkv1alpha1.NodeJoin {
-	annotations := map[string]string{nodeJoinMachineAnnotation: "candidate-1", nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm}
-	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}
+	labels := map[string]string{stationv1alpha1.MachineLabel: "candidate-1"}
+	annotations := map[string]string{nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm}
+	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}
 }
 
 func serveSSHOnConn(conn net.Conn, signer ssh.Signer) {
@@ -387,10 +390,10 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 }
 
 func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
-	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineName: "candidate-1", MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
+	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
 	for key, value := range map[string]string{
-		nodeJoinMachineAnnotation: "candidate-1", rlarkv1alpha1.NodeJoinModelAnnotation: "x86-v2",
-		nodeJoinHostKeyAnnotation: "SHA256:pinned", nodeJoinHostKeyAlgorithmAnnotation: "ssh-ed25519",
+		rlarkv1alpha1.NodeJoinModelAnnotation: "x86-v2",
+		nodeJoinHostKeyAnnotation:             "SHA256:pinned", nodeJoinHostKeyAlgorithmAnnotation: "ssh-ed25519",
 		nodeJoinInstallLabelsAnnotation: `{"rlark.io/node-category":"server"}`,
 	} {
 		if annotations[key] != value {

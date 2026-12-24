@@ -144,9 +144,9 @@ func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...run
 	s.g = &Service{kubeClient: kube, rawClient: kubefake.NewSimpleClientset(provisionTestRecord()), stationClient: station, stationBootstrap: s.bootstrap, http: testHTTP()}
 	s.g.namespace = "default"
 	s.box = &joinBox{answer: s.answer}
-	s.g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, _, _ string) (provisioning.Machine, string, error) {
-		s.sudo = append(s.sudo, string(sudoPassword))
-		if string(password) != joinPassword {
+	s.g.provisionDial = func(_ context.Context, login provisioning.Login) (provisioning.Machine, string, error) {
+		s.sudo = append(s.sudo, string(login.SudoPassword))
+		if string(login.Password) != joinPassword {
 			return nil, "", &nodessh.Error{Reason: nodessh.LoginRejected, Err: errors.New("the machine refused the password")}
 		}
 		return s.box, "SHA256:box", nil
@@ -615,8 +615,8 @@ func TestARetryOfInstallFollowsTheUnitThatStillRuns(t *testing.T) {
 	}
 	// The password login put RLark's key on the machine: a retry without the password logs in as root with it.
 	var keyLogin string
-	s.g.keyDial = func(_ context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, hostKey string, key ssh.Signer) (provisioning.Machine, error) {
-		keyLogin = hostKey + " " + string(ssh.MarshalAuthorizedKey(key.PublicKey()))[:40]
+	s.g.keyDial = func(_ context.Context, login provisioning.Login, key ssh.Signer) (provisioning.Machine, error) {
+		keyLogin = login.HostKey + " " + string(ssh.MarshalAuthorizedKey(key.PublicKey()))[:40]
 		return s.box, nil
 	}
 	s.active, s.follow = true, "10:00:02 admitted as box in cluster-a\n10:01:00 joined\n"+sshJoinExit+"0"

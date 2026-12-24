@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,20 +33,20 @@ func (g *Service) readMachine(ctx context.Context, name string) (*stationv1alpha
 }
 
 // machineRelay is the relay of the scanned Machine's site that reached it, and the site's relay token.
-func (g *Service) machineRelay(ctx context.Context, name string) (string, string, error) {
+func (g *Service) machineRelay(ctx context.Context, name string) (nodessh.Relay, error) {
 	machine, err := g.readMachine(ctx, name)
 	if err != nil {
-		return "", "", fmt.Errorf("read scanned Machine %s: %w", name, err)
+		return nodessh.Relay{}, fmt.Errorf("read scanned Machine %s: %w", name, err)
 	}
 	site, endpoint := machine.Spec.Site, machine.Status.Entry.Via
 	if _, _, err := net.SplitHostPort(endpoint); site == "" || err != nil {
-		return "", "", fmt.Errorf("the scanned Machine has no valid site relay endpoint (%q)", endpoint)
+		return nodessh.Relay{}, fmt.Errorf("the scanned Machine has no valid site relay endpoint (%q)", endpoint)
 	}
 	secret, err := g.rawClient.CoreV1().Secrets("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
 	if err != nil || len(secret.Data["token"]) == 0 {
-		return endpoint, "", fmt.Errorf("the site relay token for %s is unavailable", site)
+		return nodessh.Relay{}, fmt.Errorf("the site relay token for %s is unavailable", site)
 	}
-	return endpoint, string(secret.Data["token"]), nil
+	return nodessh.Relay{Endpoint: endpoint, Token: string(secret.Data["token"])}, nil
 }
 
 // scannedEntry is what discovery recorded of a scanned Machine: how it is logged in to, and where it stands.
@@ -121,7 +122,7 @@ func (g *Service) claimScannedMachine(
 	if _, err := g.machines().Patch(ctx, latest.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return changed
 	}
-	join.Labels[nodeJoinMachineAnnotation] = candidate.Name
+	join.Labels[stationv1alpha1.MachineLabel] = candidate.Name
 	join.Annotations[nodeJoinMachineClaim] = claim
 	join.Annotations[nodeJoinMachineUID] = string(candidate.UID)
 	return nil
@@ -133,7 +134,7 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 	if claim == "" {
 		return nil
 	}
-	name, uid := j.Annotations[nodeJoinMachineAnnotation], types.UID(j.Annotations[nodeJoinMachineUID])
+	name, uid := j.Labels[stationv1alpha1.MachineLabel], types.UID(j.Annotations[nodeJoinMachineUID])
 	machine, err := g.readMachine(ctx, name)
 	if apierrors.IsNotFound(err) {
 		return nil
@@ -145,6 +146,7 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 	if machine.UID != uid || machine.Annotations[nodeJoinMachineClaim] != claim || admit == nil {
 		return nil
 	}
+	// A withdrawal in the Machine list takes the admission away and leaves the claim: one given since is not the join's.
 	if admit.ClusterID != j.Spec.ClusterID || admit.RequestedBy != j.Spec.RequestedBy ||
 		admit.Type != stationv1alpha1.MachineCategoryServer {
 		return fmt.Errorf("machine %s admission changed; it was left in place", name)

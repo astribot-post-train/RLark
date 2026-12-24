@@ -161,10 +161,10 @@ func (g *Service) loginNodeJoin(
 ) (provisioning.Machine, string, error) {
 	login, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	machine, hostKey, err := g.dialJoinMachine(login, joinLogin{
-		machine: rlarkv1alpha1.ClusterProvisionMachine{Address: request.Address, Port: request.Port, User: request.User},
-		scanned: request.MachineName, hostKey: request.HostKey, algorithm: request.HostKeyAlgorithm,
-	}, password, sudoPassword)
+	machine, hostKey, err := g.dialJoinMachine(login, joinLogin{scanned: request.MachineName, Login: provisioning.Login{
+		Machine: rlarkv1alpha1.ClusterProvisionMachine{Address: request.Address, Port: request.Port, User: request.User},
+		HostKey: request.HostKey, HostKeyAlgorithm: request.HostKeyAlgorithm,
+	}}, password, sudoPassword)
 	var failure *nodessh.Error
 	switch {
 	case errors.As(err, &failure):
@@ -242,7 +242,7 @@ func nodeJoinRequestProblem(request createNodeJoinRequest, password, sudoPasswor
 		return "password is required, and a password is at most 4096 bytes"
 	case request.TunnelEndpoint != "" && !provisioning.ValidTunnelEndpoint(request.TunnelEndpoint):
 		return "tunnel_endpoint must be an IPv4 ip:port"
-	case request.MachineType != "" && request.MachineType != nodeJoinServer:
+	case request.MachineType != "" && request.MachineType != string(stationv1alpha1.MachineCategoryServer):
 		return "NodeJoin only accepts Server machines"
 	}
 	for key, value := range request.Labels {

@@ -679,9 +679,9 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	}
 	machine := &fakeMachine{answers: map[string]string{"control-plane undo": "12:00:00 the control plane is removed\nDone.\ncleared=yes"}}
 	var shown string
-	g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, _, _ []byte, hostKey, _ string) (provisioning.Machine, string, error) {
-		shown = hostKey
-		return machine, hostKey, nil
+	g.provisionDial = func(_ context.Context, login provisioning.Login) (provisioning.Machine, string, error) {
+		shown = login.HostKey
+		return machine, login.HostKey, nil
 	}
 
 	if code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions", "", `{"type":"gpu","site":"baidu","address":"1.2.3.4","user":"root","password":"p"}`); code != http.StatusConflict || !strings.Contains(out["message"].(string), "clear it") {
@@ -737,8 +737,8 @@ func TestClearingAMakingWithoutAControlPlaneTakesTheLoginKeyOff(t *testing.T) {
 			Stages: pendingStages(provisionStages)},
 	})
 	machine := &fakeMachine{}
-	g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, _, _ []byte, hostKey, _ string) (provisioning.Machine, string, error) {
-		return machine, hostKey, nil
+	g.provisionDial = func(_ context.Context, login provisioning.Login) (provisioning.Machine, string, error) {
+		return machine, login.HostKey, nil
 	}
 	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/clear", "", `{"password":"p"}`)
 	if code != http.StatusOK || len(machine.ran) != 0 || len(machine.keys) != 1 || !strings.Contains(out["steps"].([]interface{})[0].(string), "no control plane") {
@@ -761,7 +761,7 @@ func TestClearingLeavesAListedClusterAndAMachineThatIsGone(t *testing.T) {
 	made := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "legacy-provision"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu"},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionSucceeded, Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: stageBundle, State: rlarkv1alpha1.ClusterProvisionStageDone}}}}
 	g := provisionGateway(t, provisionTestNetwork(), made, &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}})
-	g.provisionDial = func(context.Context, rlarkv1alpha1.ClusterProvisionMachine, []byte, []byte, string, string) (provisioning.Machine, string, error) {
+	g.provisionDial = func(context.Context, provisioning.Login) (provisioning.Machine, string, error) {
 		t.Fatal("a machine that is gone is not logged in to")
 		return nil, "", nil
 	}
