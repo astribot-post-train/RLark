@@ -6,6 +6,7 @@ import {
   cameraCells,
   cameraFramePath,
   camerasPath,
+  cameraVideoPath,
   guestSnapshotCells,
   publishedCameras,
 } from "../dist/test/astribot/lib/cameras.js";
@@ -56,6 +57,9 @@ test("ages and the Gateway's paths", () => {
   assert.equal(camerasPath("s1u-03-x86", "rlark-robot"), "/api/v1/rlinf.io/v1alpha1/nodes/s1u-03-x86/cameras?namespace=rlark-robot");
   assert.equal(cameraFramePath("s1u-03-x86", "rlark-robot", "wrist_left"),
     "/api/v1/rlinf.io/v1alpha1/nodes/s1u-03-x86/cameras/wrist_left.jpg?namespace=rlark-robot");
+  // The relay tells whose camera it is by the prefix, whatever address the page came from.
+  assert.equal(cameraVideoPath("s1u-03-x86", "rlark-robot", "wall", "small"),
+    "/rlark/api/v1/rlinf.io/v1alpha1/nodes/s1u-03-x86/cameras/wall/video?namespace=rlark-robot&quality=small");
 });
 
 test("while the live report cannot be read no view shows a state, the published report gives the body's views only", () => {

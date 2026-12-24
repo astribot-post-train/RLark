@@ -92,8 +92,7 @@ function StationCardGroup({ page, group }: { page: StationsPageModel; group: Fle
 }
 
 function StationsBody({ page }: { page: StationsPageModel }) {
-  const { data, fleet, view, viewState, zh } = page;
-  const { fps } = viewState;
+  const { data, fleet, view, zh } = page;
   const t = bilingual(zh);
   if (data.loading && data.items.length === 0) {
     return <div className="stations-state muted">{t("正在加载…", "Loading…")}</div>;
@@ -104,7 +103,7 @@ function StationsBody({ page }: { page: StationsPageModel }) {
         items={fleet.wallItems}
         metaByKey={fleet.metaByKey}
         zh={zh}
-        fps={fps}
+        covered={page.covered}
         page={fleet.currentWallPage}
         onPreview={page.openZoom}
       />

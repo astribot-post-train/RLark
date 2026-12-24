@@ -32,17 +32,17 @@ interface OverlayRobot {
 
 // The identity line and the tags over the top of a robot's main picture.
 export function StationTileOverlay({
-  tile, admission, versions, holderMachine, cameraMetrics, cameraVersion, measuredFps,
+  tile, admission, versions, holderMachine, camera, measuredFps,
   chosen, chooseDisabled, expanded, onChoose, onToggle, ...robot
 }: OverlayRobot & {
   tile: StationTileState;
   admission?: NodeAdmission;
   versions: RobotVersions;
   holderMachine?: Machine;
-  // Both are written to directly as frames arrive, without a render.
-  cameraMetrics: RefObject<HTMLSpanElement | null>;
+  // The main camera's name and version.
+  camera: string;
+  // Written to directly once a second, without a render.
   measuredFps: RefObject<HTMLSpanElement | null>;
-  cameraVersion?: string;
   chosen: boolean;
   chooseDisabled: boolean;
   expanded: boolean;
@@ -67,14 +67,7 @@ export function StationTileOverlay({
         <div className="station-tile-name">
           <div className="station-tile-title">
             <h3 id={nameID}><NodeName node={node} /></h3>
-            <small
-              ref={cameraMetrics} className="station-tile-camera-metrics"
-              title={t(
-                "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。",
-                "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser.",
-              )}
-            />
-            {cameraVersion && <small className="station-tile-camera-metrics">{cameraVersion}</small>}
+            <small className="station-tile-camera">{camera}</small>
           </div>
           <TileModelLine {...robot} />
           {admin && (

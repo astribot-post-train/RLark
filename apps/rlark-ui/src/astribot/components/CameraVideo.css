@@ -1,0 +1,40 @@
+.camera-video {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.camera-video > :is(video, img, .camera-video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.camera-video-text {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  color: #c9ced6;
+  font-size: 12px;
+  text-align: center;
+  text-shadow: 0 1px 6px rgb(0 0 0 / .8);
+}
+
+.camera-video-note {
+  position: absolute;
+  inset: auto auto 6px 6px;
+  max-width: calc(100% - 12px);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgb(12 16 22 / .78);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+}

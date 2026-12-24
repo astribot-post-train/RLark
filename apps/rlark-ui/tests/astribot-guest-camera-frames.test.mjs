@@ -85,14 +85,11 @@ async function fetchFrame(port, path, role) {
 
 test("the guest card is wired to snapshots and the administrator card is not narrowed", () => {
   assert.equal(operator.match(/liveEnabled=\{false\}/g).length, 2);
-  assert.match(operator, /allowWhep=\{false\}/);
   assert.match(
     card,
-    /guestSnapshotCells\(\s*published,\s*zh,\s*fetchPictures && phase === "Bound" && !held,?\s*\)/,
+    /guestSnapshotCells\(\s*published,\s*zh,\s*phase === "Bound" && !held,?\s*\)/,
   );
-  assert.match(card, /mediaActive=\{fetchPictures\}/);
-  assert.match(card, /allowWhep=\{admin\}/);
-  assert.doesNotMatch(card, /mediaActive=\{admin\}/);
+  assert.equal(operator.match(/mediaClient=\{guestCameraMedia\}/g).length, 3);
   assert.match(wall, /liveEnabled=\{liveEnabled\}/);
   assert.match(operator, /return fetch\(withWebBase\(path\)/);
 });

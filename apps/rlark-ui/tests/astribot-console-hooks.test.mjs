@@ -163,61 +163,86 @@ test("the robots' keys say why they are missing, except to one who may not read 
   assert.match((await drawn(new ApiError(502, "Station API request failed"))).props.children.join(""), /Station API request failed/);
 });
 
-test("the card's stream writes its rate, its frame age and why it is refused, and leaves its last frame as the still", async () => {
-  const clock = { now: 1000 };
+test("a video that ends says why until it plays again, and is opened again later and later, but not once refused", async () => {
   const browser = fakeWindow();
-  const frames = [];
-  const revoked = [];
-  const kept = [];
-  const keepShot = (view, shot) => kept.push([view, shot.url, shot.age]);
-  const image = { src: "", removeAttribute() { this.src = ""; } };
-  const metrics = { textContent: "" };
-  const label = { textContent: "", title: "" };
-  let preview;
-  const props = { streaming: true };
-  const mounted = mountHook("components/useCameraWallMedia.ts", {
+  const delays = [];
+  const opened = [];
+  let stopped = 0;
+  const window = { ...browser.window, setTimeout: (step, delay) => { delays.push(delay); return browser.window.setTimeout(step); } };
+  const video = { current: {} };
+  const props = { paused: false };
+  const mounted = mountHook("components/useCameraVideo.ts", {
     "../i18n": { bilingual },
-    "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
-    "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
-  }, (module) => module.useCameraMjpegStream({
-    ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
-    bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
-    keepShot,
-  }), {
-    document: { hidden: false },
-    performance: { now: () => clock.now },
-    URL: { revokeObjectURL: (url) => revoked.push(url) },
-    window: { ...browser.window, requestAnimationFrame: (paint) => frames.push(paint), cancelAnimationFrame: () => {} },
-  });
-  const draw = () => frames.splice(0).forEach((paint) => paint());
-
-  preview.onDisconnected("stream limit reached");
-  assert.equal(label.textContent, "Snapshots");
-  assert.match(label.title, /did not start: stream limit reached/);
-
-  for (const url of ["one", "two", "three"]) {
-    preview.onFrame(url, { ageSeconds: 0.2, fetchMs: 30, receivedAt: clock.now });
-    clock.now += 500;
-  }
-  draw();
-  assert.equal(metrics.textContent, "Head · Frame age 200 ms · Fetch 30 ms");
-  assert.equal(image.src, "three");
-  assert.deepEqual(revoked, ["one"]);
-  for (const tick of browser.timers.values()) tick();
-  assert.equal(label.textContent, "Measured 1.3 FPS");
-  clock.now += 10000;
-  for (const tick of browser.timers.values()) tick();
-  assert.match(metrics.textContent, /Stale frame$/);
+    "../lib/cameras": cameras,
+    "../lib/cameraPlayer": { playCamera: (video, path, events) => { opened.push({ path, ...events }); return () => { stopped++; }; } },
+    "./useWatched": { useWatched: () => true },
+  }, (module) => module.useCameraVideo(video, { node: "s1u-01", namespace: "site", view: "head", quality: "small", ...props }), { window });
+  const tick = () => { for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); } };
   await settled();
-  assert.equal(mounted.current, true);
+  assert.equal(opened[0].path, cameras.cameraVideoPath("s1u-01", "site", "head", "small"));
+  opened.at(-1).onWaiting();
+  await settled();
+  assert.equal(mounted.current.phase, "waiting");
 
-  props.streaming = false;
-  mounted.render();
-  assert.deepEqual(kept, [["head", "three", 0.2]]);
-  assert.deepEqual(revoked, ["one", "two"]);
-  assert.equal(image.src, "");
-  assert.equal(label.textContent, "Snapshots");
+  for (let round = 0; round < 7; round++) {
+    opened.at(-1).onEnd(4503, "camera ended");
+    tick();
+    opened.at(-1).onWaiting();
+    await settled();
+    assert.deepEqual({ ...mounted.current }, { phase: "ended", code: 4503, reason: "camera ended" });
+  }
+  assert.deepEqual(delays, [2000, 4000, 8000, 16000, 32000, 60000, 60000]);
+  opened.at(-1).onPlaying();
+  await settled();
+  assert.equal(mounted.current.phase, "playing");
+  opened.at(-1).onEnd(1006, "");
+  assert.equal(delays.at(-1), 2000);
+  tick();
+
+  const count = opened.length;
+  opened.at(-1).onEnd(4403, "");
+  await settled();
   assert.equal(browser.timers.size, 0);
+  assert.equal(opened.length, count);
+  props.paused = true;
+  const before = stopped;
+  mounted.render();
+  assert.equal(stopped, before + 1);
+  assert.equal(mounted.current.phase, "paused");
+});
+
+test("a still is fetched when wanted, not again before its minute, and a failed one keeps the last picture", async () => {
+  const browser = fakeWindow();
+  const clock = { now: 1_000_000 };
+  const delays = [];
+  const revoked = [];
+  let made = 0;
+  let asked = 0;
+  let answer = async () => ({ blob: async () => ({}), headers: new Headers({ "X-Age-Seconds": "0.5" }) });
+  const props = { wanted: false };
+  const mounted = mountHook("components/useCameraStill.ts", (react) => ({
+    react: { ...react, useReducer: (step, initial) => { const [value, set] = react.useState(initial); return [value, () => set(step)]; } },
+    "../../api": { request: async () => { asked++; return answer(); } },
+    "../lib/cameras": cameras,
+  }), (module) => module.useCameraStill({ node: "s1u-01", namespace: "site", view: "head" }, props.wanted), {
+    AbortSignal, Math: { max: Math.max, random: () => 0 }, Date: { now: () => clock.now }, Number,
+    URL: { createObjectURL: () => `still-${++made}`, revokeObjectURL: (url) => revoked.push(url) },
+    window: { ...browser.window, setTimeout: (step, delay) => { delays.push(delay); return browser.window.setTimeout(step); } },
+  });
+  const tick = async () => { for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); } await settled(); };
+  const want = (wanted) => { props.wanted = wanted; mounted.render(); };
+  assert.equal(asked, 0);
+  want(true);
+  await tick();
+  assert.deepEqual([asked, mounted.current.url, mounted.current.takenAt, delays.at(-1)], [1, "still-1", clock.now - 500, 60000]);
+  want(false);
+  assert.equal(mounted.current, undefined);
+  clock.now += 10_000;
+  want(true);
+  assert.deepEqual([mounted.current.url, delays.at(-1)], ["still-1", 50000]);
+  answer = async () => { throw new Error("503"); };
+  await tick();
+  assert.deepEqual([asked, mounted.current.url, revoked], [2, "still-1", []]);
 });
 
 function mountRestart(node) {

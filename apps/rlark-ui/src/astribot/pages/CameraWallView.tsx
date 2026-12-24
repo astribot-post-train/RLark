@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { bilingual } from "../i18n";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";
+import type { CameraCell, CameraMediaClient, CameraView } from "../lib/cameras";
 import { WALL_PAGE_SIZE, measureWall, pageScrollport, type WallFit } from "../lib/cameraWallLayout";
 import { stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
 import { fleetAlertLabel, stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
@@ -12,14 +12,14 @@ import "./StationsTableView.css";
 
 type WallTileOptions = {
   zh: boolean;
-  fps: CameraFps;
   onPreview: (item: FleetStation, view: CameraView, trigger: HTMLElement) => void;
-  // What another page (the guest operator page) changes about the wall: no WHEP, its own way to fetch frames, and
-  // which cameras each tile shows.
-  allowWhep?: boolean;
+  // A dialog is open over the wall.
+  covered?: boolean;
+  // What another page (the guest operator page) changes about the wall: its own way to fetch frames, and which cameras
+  // each tile shows.
   mediaClient?: CameraMediaClient;
   cellsFor?: (item: FleetStation) => CameraCell[];
-  // The guest page passes false: its upstream serves JPEG snapshots, not the administrator's camera WebSocket.
+  // The guest page passes false: it has stills and no video.
   liveEnabled?: boolean;
 };
 
@@ -27,14 +27,13 @@ function WallTile({
   item,
   meta,
   zh,
-  fps,
+  covered,
   onPreview,
-  allowWhep,
   mediaClient,
   cellsFor,
   liveEnabled,
 }: WallTileOptions & { item: FleetStation; meta: StationFleetMeta }) {
-  const measuredFps = useRef<HTMLSpanElement>(null);
+  const rate = useRef<HTMLSpanElement>(null);
   const phase = stationPhase(item);
   const cells = cellsFor?.(item) ?? stationCameraCells(item, zh);
   const alert = fleetAlertLabel(meta, zh);
@@ -46,11 +45,10 @@ function WallTile({
         namespace={item.metadata.namespace}
         zh={zh}
         online={phase === "Bound" || cells.some((cell) => cell.frames)}
-        fps={fps}
-        measuredFps={measuredFps}
+        covered={covered}
+        rate={rate}
         onZoom={(view, trigger) => onPreview(item, view, trigger)}
         monitor
-        allowWhep={allowWhep}
         mediaClient={mediaClient}
         nodeUID={mediaClient ? item.spec.nodeUID : undefined}
         liveEnabled={liveEnabled}
@@ -110,7 +108,7 @@ export function CameraWallView({
   const pageCount = Math.max(1, Math.ceil(items.length / WALL_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const fit = useWallFit(wallRef, items.length, currentPage);
-  // Every cell streams; the page sets the other views' maximum.
+  // Every cell plays; the page sets the other views' maximum.
   useLayoutEffect(() => cameraMediaScheduler.setMaxLiveStreams(WALL_PAGE_SIZE), []);
 
   return (

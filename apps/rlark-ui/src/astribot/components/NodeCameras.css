@@ -12,13 +12,14 @@
   min-width: 0;
 }
 
-.node-camera img,
+.node-camera > .camera-video,
+.node-camera-open > .camera-video,
 .node-camera-blank {
   width: 100%;
+  height: auto;
   aspect-ratio: 16 / 9;
   border-radius: 6px;
   background: #000;
-  object-fit: contain;
 }
 
 .node-camera-blank {
