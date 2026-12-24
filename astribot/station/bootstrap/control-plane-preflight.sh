@@ -9,29 +9,19 @@ unanswered() {
   grep -q '"endpoint"' "$(tunnel_document)" || return 1
   ! "$B/bin/station-gateway" --config "$(tunnel_document)" --status 2>/dev/null | grep -q '"lastHandshake":"'
 }
-# tunnel_survives_a_reboot: a host service runs the tunnel, or this installer finds the
-# configuration to make one.
-tunnel_survives_a_reboot() {
-  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 ||
-    [ -e /var/lib/station/wg/last-applied.json ] || [ -e /etc/rlark/station/bootstrap.json ]
-}
 # tunnel_is_up: the interface is there and holds no other address than ADDRESS, as an
 # earlier membership's would.
 tunnel_is_up() {
   held=$(tunnel_ip | head -1)
   ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 && [ "${held:-$ADDRESS}" = "$ADDRESS" ]
 }
-# is_a_name TEXT: a DNS name, which an address is not.
-is_a_name() { echo "$1" | grep -q -E '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' && echo "$1" | grep -q '[a-z]'; }
-# takes_over_its_cluster: the machine is a worker of the cluster whose control plane it
-# becomes, or was until an earlier run.
-takes_over_its_cluster() { [ -n "$own_cluster" ] || [ -e "$S/took-over" ]; }
 # old_api: the API server of the cluster the machine is a node of.
 old_api() { sed -n 's/^ *server: //p' $K/kubelet.conf; }
 
 preflight_settings() {
   [ -n "$name" ] || fail "CONTROL_PLANE_NAME is required: the name every node reaches the control plane at, cp.<cluster-id>.rlark.internal. It goes into the certificates and into every node's kubeconfig, and is what lets the control plane move to another machine later"
-  is_a_name "$name" ||
+  # A DNS name has a letter, which an address has not.
+  { echo "$name" | grep -q -E '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' && echo "$name" | grep -q '[a-z]'; } ||
     fail "CONTROL_PLANE_NAME=$name is not a name. An address is not accepted: a control plane that is known by an address cannot move without every node's certificates and kubeconfig changing"
   [ -n "${POD_SUBNET:-}" ] && [ -n "${SERVICE_SUBNET:-}" ] ||
     fail "POD_SUBNET and SERVICE_SUBNET are required: the cluster's pod and Service networks, which no other cluster of the site may use"
@@ -51,8 +41,9 @@ preflight_tunnel() {
   [ -n "$ADDRESS" ] ||
     fail "this machine has no address in the site tunnel: $TUNNEL_INTERFACE has none, and neither /var/lib/station/wg/last-applied.json nor /etc/rlark/station/bootstrap.json holds a tunnel configuration. The nodes reach the control plane through the tunnel: enroll the machine in the site network first"
   modprobe wireguard || fail "the kernel has no wireguard module"
-  initialized || disk
-  tunnel_survives_a_reboot ||
+  # After a reboot a host service runs the tunnel, one there is or one this installer makes from a configuration.
+  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 ||
+    [ -e /var/lib/station/wg/last-applied.json ] || [ -e /etc/rlark/station/bootstrap.json ] ||
     fail "the tunnel on $TUNNEL_INTERFACE is run by a pod of the cluster this machine would leave, and its configuration is not kept on the machine (/var/lib/station/wg/last-applied.json): the tunnel would not come back after a reboot"
   # A tunnel that is up already is asked now; one this installer starts, when it
   # has, also in the place of an earlier membership's.
@@ -68,10 +59,18 @@ preflight_tunnel() {
   fi
 }
 
-# reservation_defaults: SYSTEM_RESERVED_* where they are not given, for a machine
-# of $total Mi and $cpus CPUs. One that runs the control plane alone keeps all but the
-# $need Mi the control plane may use.
+# preflight_disk: room for the images and etcd, which a small disk may lack with a fifth of it free (disk).
+preflight_disk() {
+  initialized && return 0
+  disk
+  [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] || fail "/var/lib has less than 10 GiB free: etcd and the images need them"
+}
+
+# reservation_defaults TOTAL CPUS NEED: SYSTEM_RESERVED_* where they are not given, for a
+# machine of TOTAL Mi and CPUS CPUs. One that runs the control plane alone keeps all but the
+# NEED Mi the control plane may use.
 reservation_defaults() {
+  total=$1 cpus=$2 need=$3
   if [ "$WORKLOADS" = yes ]; then
     : "${SYSTEM_RESERVED_MEMORY:=$(( total > 131072 ? 16384 : total / 8 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 16 ? 4 : cpus / 4 ))}"
@@ -87,9 +86,8 @@ reservation_defaults() {
 preflight_resources() {
   total=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
   available=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
-  cpus=$(nproc)
   need=$(( $(echo "$RESOURCES" | awk '{sum += $5} END {print sum}') + 1024 ))
-  reservation_defaults
+  reservation_defaults "$total" "$(nproc)" "$need"
   case $SYSTEM_RESERVED_MEMORY in
   *Gi) reserved=$(( ${SYSTEM_RESERVED_MEMORY%Gi} * 1024 )) ;;
   *Mi) reserved=${SYSTEM_RESERVED_MEMORY%Mi} ;;
@@ -107,7 +105,6 @@ preflight_machine() {
     [ "$(cat "$S/cluster")" = "$(made_with)" ] ||
       fail "this machine is a control plane already, made with: $(cat "$S/cluster"). Its name, networks, address and node name are not changed by running this again"
   else
-    [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] || fail "/var/lib has less than 10 GiB free: etcd and the images need them"
     [ -e "$S/init-started" ] || preflight_nothing_in_the_way
     [ -z "${FROM_SNAPSHOT:-}" ] || preflight_snapshot
     [ -z "${FROM_CONTROL_PLANE:-}" ] || preflight_handed_over
@@ -135,8 +132,8 @@ port_free() {
 # preflight_nothing_in_the_way: the cluster's networks, the control plane's ports
 # and etcd's directory are free on this machine.
 preflight_nothing_in_the_way() {
-  # A worker of the cluster it takes over has that cluster's pod routes.
-  if ! takes_over_its_cluster; then
+  # A worker of the cluster it takes over, or one that was until an earlier run, has that cluster's pod routes.
+  if [ -z "$own_cluster" ] && [ ! -e "$S/took-over" ]; then
     subnet_free "$POD_SUBNET"
     subnet_free "$SERVICE_SUBNET"
   fi

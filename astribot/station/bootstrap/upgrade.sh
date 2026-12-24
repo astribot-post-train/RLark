@@ -111,7 +111,7 @@ phase_confirm() {
 renew_tunnel_service() {
   systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || return 0
   ! cmp -s "$B/bin/station-gateway" /opt/rlark/bin/station-gateway || return 0
-  TUNNEL_INTERFACE=$(sed -n 's/.*addr show dev \([^ ]*\) .*/\1/p' /etc/systemd/system/rlark-station-gateway.service)
+  TUNNEL_INTERFACE=$("$B/station-bootstrap" document-interface "$(tunnel_document)")
   install -m 755 "$B/bin/station-gateway" /opt/rlark/bin/station-gateway
   changed=
   tunnel_service

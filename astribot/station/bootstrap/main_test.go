@@ -3,8 +3,18 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
+
+// TestMain lets the scripts under test call this program itself: with AS_STATION_BOOTSTRAP it is station-bootstrap.
+func TestMain(m *testing.M) {
+	if os.Getenv("AS_STATION_BOOTSTRAP") != "" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
 
 // A machine that waits for its admission bears a Station API that cannot answer for a moment.
 func TestRedeemBearsAPassingFailure(t *testing.T) {

@@ -144,7 +144,7 @@ func onHost(script string, arguments ...string) {
 
 // enterHost puts the bundle and this program on the host, where the image
 // started it, and enters the host's filesystem there. The scripts call this
-// program again on the host (kubelet-overrides, snapshot-fetch, cert-sans).
+// program again on the host (kubelet-overrides, document-address, snapshot-fetch, cert-sans).
 func enterHost() {
 	if !onMachine() {
 		log.Print("copying the bundle to the host")

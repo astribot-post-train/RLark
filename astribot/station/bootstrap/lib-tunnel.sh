@@ -22,9 +22,8 @@ tunnel_address() {
   [ -z "${TUNNEL_ADDRESS:-}" ] || { echo "$TUNNEL_ADDRESS"; return; }
   tunnel_ip | grep . && return 0
   for document in /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
-    # The machine's own is the one with a prefix length; the names' have none.
     [ -s "$document" ] || continue
-    tr -d ' \t\n' < "$document" | grep -o '"address":"[0-9.]*/' | head -1 | cut -d'"' -f4 | cut -d/ -f1 | grep . && return 0
+    "$B/station-bootstrap" document-address "$document" | grep . && return 0
   done
 }
 # tunnel_document: the document the machine's tunnel runs on: the one of the code that
@@ -35,13 +34,12 @@ tunnel_document() {
     [ ! -s "$document" ] || { echo "$document"; return; }
   done
 }
-# named_elsewhere NAME ADDRESS: what the site network gives the control plane's NAME, if
-# it is not ADDRESS, this machine's. The other nodes find the control plane by it: the
-# name may be missing there still, not be elsewhere.
+# named_elsewhere NAME ADDRESS: the address the site network gives the control plane's NAME,
+# if it is not ADDRESS, this machine's. The other nodes find the control plane by it: the
+# name may be missing there still, as it is without a document, not be elsewhere.
 named_elsewhere() {
-  tr -d ' \t\n' < "$(tunnel_document)" | grep -o '"names":\[[^]]*\]' |
-    grep -o "{\"name\":\"$1\",\"address\":\"[0-9.]*\"}" |
-    grep -v -F "\"$2\"" || true
+  named=$("$B/station-bootstrap" document-name "$(tunnel_document)" "$1") || return 0
+  [ "$named" = "$2" ] || echo "$named"
 }
 
 # tunnel_of_before ADDRESS: the interface an earlier join left under another
@@ -53,12 +51,6 @@ tunnel_of_before() {
   systemctl stop rlark-station-gateway 2>/dev/null || true
   ip link del "$TUNNEL_INTERFACE" || fail "the tunnel interface $TUNNEL_INTERFACE of an earlier join ($before) cannot be removed"
   stamp "the tunnel interface of an earlier join ($before) is removed: this join's address is $1"
-}
-
-# tunnel_address_is ADDRESS: the tunnel runs on the document of this join.
-tunnel_address_is() {
-  tunnel_ip | grep -qx "$1" ||
-    fail "$TUNNEL_INTERFACE does not hold this join's tunnel address $1 ($(tunnel_ip | tr '\n' ' ')): journalctl -u rlark-station-gateway says why the document was not taken"
 }
 
 # tunnel_service: the site tunnel as a host service, started before the kubelet
@@ -85,11 +77,14 @@ RestartSec=2
 WantedBy=multi-user.target
 UNIT
   if ! update_file "$B/rlark-station-gateway.service" /etc/systemd/system/rlark-station-gateway.service &&
-    systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 && systemctl is-active rlark-station-gateway >/dev/null 2>&1; then return 0; fi
+    systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 &&
+    systemctl is-active rlark-station-gateway >/dev/null 2>&1; then
+    return 0
+  fi
   systemctl daemon-reload
   systemctl enable rlark-station-gateway >/dev/null 2>&1
   systemctl restart rlark-station-gateway || fail "the tunnel service did not start: journalctl -u rlark-station-gateway"
   # Its first pass also writes the names and the name servers, which the next steps read.
-  for try in $(seq 100); do [ -e /etc/rlark/station/resolv.conf ] && break; sleep 0.2; done
+  wait_for 100 0.2 test -e /etc/rlark/station/resolv.conf || true
   changed=tunnel
 }

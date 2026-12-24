@@ -14,6 +14,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // answer is what Station API admits a machine with.
@@ -84,10 +86,7 @@ func join() {
 // tunnelInterface is the interface a tunnel configuration names; one that names
 // none, or no peer, ends the run.
 func tunnelInterface(config json.RawMessage) string {
-	var tunnel struct {
-		Interface string            `json:"interface"`
-		Peers     []json.RawMessage `json:"peers"`
-	}
+	var tunnel tunneldoc.NodeConfig
 	if err := json.Unmarshal(config, &tunnel); err != nil || tunnel.Interface == "" || len(tunnel.Peers) == 0 {
 		log.Fatalf("the tunnel configuration names no interface or no peer: %v", err)
 	}

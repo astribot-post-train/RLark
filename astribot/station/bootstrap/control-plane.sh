@@ -204,6 +204,7 @@ undo|handover|resume) . "$B/control-plane-lifecycle.sh"; "$1"; exit 0 ;;
 esac
 preflight_settings
 preflight_tunnel
+preflight_disk
 preflight_resources
 preflight_machine
 SOCKET=$(runtime_socket)

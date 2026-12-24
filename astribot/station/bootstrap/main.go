@@ -28,6 +28,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 )
@@ -50,6 +51,12 @@ func main() {
 		certSANs(os.Args[2], os.Args[3], os.Args[4:])
 	case command == "cert-addresses" && len(os.Args) > 2:
 		certAddresses(os.Args[2], os.Args[3:])
+	case command == "document-address" && len(os.Args) == 3:
+		fmt.Println(documentAddress(os.Args[2]))
+	case command == "document-interface" && len(os.Args) == 3:
+		fmt.Println(readDocument(os.Args[2]).Interface)
+	case command == "document-name" && len(os.Args) == 4:
+		fmt.Println(documentName(os.Args[2], os.Args[3]))
 	case command == "snapshot-serve" && len(os.Args) == 6:
 		snapshotServe(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 	case command == "snapshot-fetch" && len(os.Args) == 5:
