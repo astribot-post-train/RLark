@@ -116,17 +116,7 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 func (r *provisionRun) takeControlPlane(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, secret *corev1.Secret) (string, error) {
 	facts := &p.Status.Facts
 	facts.RegistryCA = string(secret.Data[stationidentity.ControlPlaneRegistryCA])
-	count := map[string]int32{}
-	facts.GPUs = nil
-	for _, model := range strings.Split(strings.TrimSpace(string(secret.Data[stationidentity.ControlPlaneGPUs])), "\n") {
-		if model = strings.TrimSpace(model); model != "" {
-			count[model]++
-		}
-	}
-	for model, n := range count {
-		facts.GPUs = append(facts.GPUs, rlarkv1alpha1.ClusterProvisionGPU{Model: model, Count: n})
-	}
-	slices.SortFunc(facts.GPUs, func(a, b rlarkv1alpha1.ClusterProvisionGPU) int { return strings.Compare(a.Model, b.Model) })
+	facts.GPUs = provisioning.CountGPUs(strings.Split(string(secret.Data[stationidentity.ControlPlaneGPUs]), "\n"))
 	if err := reachAPI(ctx, facts.TunnelAddress); err != nil {
 		return "", err
 	}

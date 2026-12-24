@@ -97,12 +97,12 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if document == "" {
 		return "", fmt.Errorf("the SiteNetwork publishes no tunnel document for %s (status.declared): station-controller has not taken the declaration", facts.NodeName)
 	}
-	if _, err := machine.Run(ctx, hostScript("claim-provision-host", hostScriptParams{Owner: string(p.UID)}), nil, nil); err != nil {
+	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "claim_host"), nil, nil); err != nil {
 		return "", fmt.Errorf("claim the control-plane host: %w", err)
 	}
 	// The machine's tunnel first, waited for on its peers' reports (awaitTunnel): the installer's own wait for a
 	// handshake (station-gateway --await-peers) has no Station API to ask on a declared hub.
-	if _, err := machine.Run(ctx, hostScript("tunnel", hostScriptParams{}), strings.NewReader(document), nil); err != nil {
+	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "start_tunnel"), strings.NewReader(document), nil); err != nil {
 		return "", err
 	}
 	var seen rlarkv1alpha1.NodeJoinFacts
@@ -111,12 +111,12 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if err != nil {
 		return tunnel, err
 	}
-	if _, err := machine.Run(ctx, hostScript("bind-provision-installer", hostScriptParams{Owner: string(p.UID)}), nil, nil); err != nil {
+	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "bind_installer"), nil, nil); err != nil {
 		return tunnel, fmt.Errorf("bind the installer to this making: %w", err)
 	}
 	out, err := machine.Run(ctx, provisioning.ControlPlaneScript(facts), strings.NewReader(document), func(line string) { r.line(ctx, stageControlPlane, line) })
 	// Recorded also when the installer failed: a cluster it had completed is then this making's to undo.
-	_, recordErr := machine.Run(ctx, hostScript("record-provision-host-cluster", hostScriptParams{Owner: string(p.UID)}), nil, nil)
+	_, recordErr := machine.Run(ctx, provisionHostScript(p.UID, "record_host_cluster"), nil, nil)
 	if err != nil {
 		return tunnel, err
 	}

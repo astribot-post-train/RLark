@@ -173,7 +173,7 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 		return "machine " + p.Spec.Machine.Address + ": removed RLark's login key; the making had begun no control plane on it, and its installer stays", provisioning.ForgetLoginKey(ctx, machine)
 	}
 	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
-	out, err := machine.Run(context.WithoutCancel(ctx), hostScript("clear-provision-host", hostScriptParams{Owner: string(p.UID)}), nil, nil)
+	out, err := machine.Run(context.WithoutCancel(ctx), provisionHostScript(p.UID, "clear_host"), nil, nil)
 	if err != nil {
 		return "", fmt.Errorf("put the machine back: %w", err)
 	}

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // scriptHost is a machine's file tree under a temporary directory, on which host scripts run with stubs of what they
@@ -72,7 +74,7 @@ func (h scriptHost) must(script string) string {
 // the host can be claimed by the next one. A complete control plane without a recorded UID is not touched.
 func TestAHalfMadeControlPlaneIsClearedAndTheHostClaimedAgain(t *testing.T) {
 	const journal = "var/lib/rlark/control-plane/"
-	making, next := hostScriptParams{Owner: "making"}, hostScriptParams{Owner: "next"}
+	making, next := types.UID("making"), types.UID("next")
 	for name, left := range map[string][]string{
 		"before Kubernetes": nil,
 		"kubeadm init":      {journal + "init-started", "etc/kubernetes/admin.conf"},
@@ -82,12 +84,12 @@ func TestAHalfMadeControlPlaneIsClearedAndTheHostClaimedAgain(t *testing.T) {
 			h := newScriptHost(t)
 			h.program("var/lib/rlark/bootstrap/station-bootstrap", `[ -e ../control-plane/init-started ] || { echo 'nothing to undo'; exit 0; }
 rm -rf ../control-plane ../../../../etc/kubernetes/admin.conf`)
-			h.must(hostScript("claim-provision-host", making))
-			h.must(hostScript("bind-provision-installer", making))
+			h.must(provisionHostScript(making, "claim_host"))
+			h.must(provisionHostScript(making, "bind_installer"))
 			for _, path := range left {
 				h.write(path, "", 0600)
 			}
-			out, err := h.run(hostScript("clear-provision-host", making))
+			out, err := h.run(provisionHostScript(making, "clear_host"))
 			if name == "complete" {
 				if err == nil || !h.exists("etc/kubernetes/admin.conf") {
 					t.Fatalf("a control plane of unknown UID was cleared: %s", out)
@@ -97,7 +99,7 @@ rm -rf ../control-plane ../../../../etc/kubernetes/admin.conf`)
 			if err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
-			h.must(hostScript("claim-provision-host", next))
+			h.must(provisionHostScript(next, "claim_host"))
 		})
 	}
 }
@@ -105,15 +107,15 @@ rm -rf ../control-plane ../../../../etc/kubernetes/admin.conf`)
 // The UID of the host's cluster is recorded only once the installer has completed it: a kubeadm init that is started
 // over makes another.
 func TestOnlyACompleteClusterIsRecorded(t *testing.T) {
-	h, making := newScriptHost(t), hostScriptParams{Owner: "making"}
+	h, making := newScriptHost(t), types.UID("making")
 	h.program("var/lib/rlark/bootstrap/bin/kubectl", "echo native-uid")
-	h.must(hostScript("claim-provision-host", making))
-	h.must(hostScript("bind-provision-installer", making))
-	if out, err := h.run(hostScript("record-provision-host-cluster", making)); err == nil {
+	h.must(provisionHostScript(making, "claim_host"))
+	h.must(provisionHostScript(making, "bind_installer"))
+	if out, err := h.run(provisionHostScript(making, "record_host_cluster")); err == nil {
 		t.Fatalf("recorded a cluster half made: %s", out)
 	}
 	h.write("var/lib/rlark/control-plane/initialized", "", 0600)
-	h.must(hostScript("record-provision-host-cluster", making))
+	h.must(provisionHostScript(making, "record_host_cluster"))
 	if !h.exists("var/lib/rlark/cluster-provision.uid.cluster") {
 		t.Fatal("the cluster's UID is not recorded")
 	}

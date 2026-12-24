@@ -38,7 +38,7 @@ func SendInstaller(ctx context.Context, bootstrap BundleSource, machine Machine,
 	}
 	var out, readback string
 	if have == want {
-		if out, err = machine.Run(ctx, TunnelKeyScript(registry), nil, nil); err != nil {
+		if out, err = machine.Run(ctx, makeTunnelKey(registry), nil, nil); err != nil {
 			return installed, "", err
 		}
 		readback = fmt.Sprintf("the installer of sha256 %s… is on the machine already, not sent again", ShortDigest(want))
@@ -49,7 +49,7 @@ func SendInstaller(ctx context.Context, bootstrap BundleSource, machine Machine,
 		}
 		defer func() { _ = installer.Close() }()
 		sent := &sentCounter{reader: installer, size: size, progress: progress, started: time.Now()}
-		if out, err = machine.Run(ctx, BundleScript(registry, want), sent, nil); err != nil {
+		if out, err = machine.Run(ctx, unpackInstaller(registry, want), sent, nil); err != nil {
 			return installed, "", err
 		}
 		readback = fmt.Sprintf("installer sha256 %s… sent (%s in %s)", ShortDigest(OutputValues(out)["sha256"]), megabytes(sent.count), time.Since(sent.started).Round(time.Second))

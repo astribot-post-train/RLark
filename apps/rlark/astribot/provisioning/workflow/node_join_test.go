@@ -172,9 +172,9 @@ func (s *joinScene) answer(script string) (string, error) {
 		return "reached=no\n", nil
 	case strings.Contains(script, "installer.tar.new"):
 		return "sha256=" + sha256Hex(fakeInstaller) + "\npublickey=" + joinKey + "\nca=" + ca + "\n", nil
-	case strings.Contains(script, "install -m 755 $D/bin/station-gateway"):
+	case strings.Contains(script, `install -m 755 "$bootstrap/bin/station-gateway"`):
 		return "publickey=" + joinKey + "\nca=" + ca + "\n", nil
-	case strings.Contains(script, "station-bootstrap tunnel"):
+	case strings.HasSuffix(script, "\nclaim_tunnel\n"):
 		return "10:00:00 tunnel service started on st-wg0: 10.254.240.6/32\n", nil
 	case strings.Contains(script, "--status 2>/dev/null | sed"):
 		s.rounds++
@@ -204,7 +204,7 @@ func (s *joinScene) answer(script string) (string, error) {
 		return s.follow, nil
 	case strings.Contains(script, "tail -n +1 -F "+sshJoinLog):
 		return s.follow, nil
-	case strings.Contains(script, "rlark-station-gateway.service"):
+	case strings.HasSuffix(script, "\nclear_tunnel\n"):
 		return "cleared=yes\n", nil
 	}
 	return "", errors.New("no answer to " + script)

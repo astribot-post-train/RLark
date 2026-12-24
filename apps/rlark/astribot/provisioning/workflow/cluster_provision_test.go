@@ -205,20 +205,20 @@ func TestBundleStreamsStationAPIsInstallerAndChecksWhatTheMachineHolds(t *testin
 	if machine.stdin[0] != fakeInstaller || p.Status.Facts.PublicKey != key || p.Status.Facts.RegistryCA != ca {
 		t.Fatalf("stdin %q facts %+v", machine.stdin, p.Status.Facts)
 	}
-	if !strings.Contains(machine.ran[1], "certs.d/registry.rlark.internal:5443/ca.crt") {
+	if !strings.Contains(machine.ran[1], "registry='registry.rlark.internal:5443'") || !strings.Contains(machine.ran[1], "certs.d/$registry/ca.crt") {
 		t.Fatal("the registry's CA is read from the installer by the release's registry")
 	}
-	if !strings.Contains(machine.ran[1], `[ "$sum" = "`+sha256Hex(fakeInstaller)+`" ]`) || !strings.Contains(machine.ran[1], "echo \"$sum\" > $D/bundle.sha256") {
+	if !strings.Contains(machine.ran[1], "expect='"+sha256Hex(fakeInstaller)+"'") || !strings.Contains(machine.ran[1], `[ "$sum" = "$expect" ]`) || !strings.Contains(machine.ran[1], `echo "$sum" > "$bootstrap/bundle.sha256"`) {
 		t.Fatal("the machine checks what it received against Station API's sha256 and marks the installer with it")
 	}
 	// A machine that holds Station API's installer already is not sent it again: it only makes its key.
 	machine.ran, machine.stdin = nil, nil
-	machine.answers["install -m 755 $D/bin/station-gateway"] = "publickey=" + key + "\nca=" + base64Std(ca)
+	machine.answers[`install -m 755 "$bootstrap/bin/station-gateway"`] = "publickey=" + key + "\nca=" + base64Std(ca)
 	readback, err := run.bundle(context.Background(), p)
 	if err != nil || len(machine.stdin) != 0 || strings.Contains(machine.ran[0], "installer.tar.new") || !strings.Contains(readback, "not sent again") {
 		t.Fatalf("a machine with the installer: %v %q %q", err, machine.ran, readback)
 	}
-	delete(machine.answers, "install -m 755 $D/bin/station-gateway")
+	delete(machine.answers, `install -m 755 "$bootstrap/bin/station-gateway"`)
 	p.Status.Facts.BundleSHA256 = ""
 	machine.answers["installer.tar.new"] = "sha256=0000\npublickey=" + key + "\nca=" + base64Std(ca)
 	if _, err := run.bundle(context.Background(), p); err == nil || !strings.Contains(err.Error(), "sha256 0000") {
@@ -611,11 +611,11 @@ func TestStationMemberSecretNameIsStationControllers(t *testing.T) {
 func TestControlPlaneScriptGivesTheInstallerTheChoicesAndTheCacheVolume(t *testing.T) {
 	facts := rlarkv1alpha1.ClusterProvisionFacts{NodeName: "bd-gpu-1", ControlPlaneName: "cp.rlark-baidu-gpu.rlark.internal", PodSubnet: "10.202.0.0/16", ServiceSubnet: "10.203.0.0/16"}
 	script := provisioning.ControlPlaneScript(facts)
-	if !strings.Contains(script, "CONTROL_PLANE_NAME=cp.rlark-baidu-gpu.rlark.internal POD_SUBNET=10.202.0.0/16 SERVICE_SUBNET=10.203.0.0/16 NODE_NAME=bd-gpu-1 WORKLOADS=yes ./station-bootstrap control-plane") || strings.Contains(script, "NODE_VOLUMES") {
+	if !strings.Contains(script, "export CONTROL_PLANE_NAME='cp.rlark-baidu-gpu.rlark.internal' POD_SUBNET='10.202.0.0/16' SERVICE_SUBNET='10.203.0.0/16' NODE_NAME='bd-gpu-1' WORKLOADS='yes'\n") || !strings.Contains(script, "\n./station-bootstrap control-plane 2>&1\n") || strings.Contains(script, "NODE_VOLUMES") {
 		t.Fatal(script)
 	}
 	facts.CacheVolume = true
-	if !strings.Contains(provisioning.ControlPlaneScript(facts), "NODE_VOLUMES="+provisioning.CacheVolume) {
+	if !strings.Contains(provisioning.ControlPlaneScript(facts), "NODE_VOLUMES='"+provisioning.CacheVolume+"'") {
 		t.Fatal("a machine with room for the cache gets its volume")
 	}
 }
@@ -898,8 +898,8 @@ func TestHostRollbackRejectsReplacementOrMissingNativeClusterUID(t *testing.T) {
 	for _, uid := range []string{"native-original", "native-replacement", ""} {
 		t.Run("uid="+uid, func(t *testing.T) {
 			// Run the exact rollback guard with just the Kubernetes read substituted.
-			script := "set -eu\nmarker=" + nodessh.Quote(marker) + "\nnative_cluster_uid() { printf '%s' " +
-				nodessh.Quote(uid) + "; }\n" + hostScript("verify-provision-host-cluster", hostScriptParams{}) + "\necho permitted\n"
+			script := provisionHostScript("making", "marker="+nodessh.Quote(marker)+"\nnative_cluster_uid() { printf '%s' "+
+				nodessh.Quote(uid)+"; }\nverify_host_cluster\necho permitted")
 			out, err := exec.Command("sh", "-c", script).CombinedOutput()
 			if uid == "native-original" {
 				if err != nil || strings.TrimSpace(string(out)) != "permitted" {
@@ -926,13 +926,13 @@ func TestPartialProvisionRollbackRequiresOriginalInstallJournal(t *testing.T) {
 	script := strings.NewReplacer(
 		"/var/lib/rlark/control-plane", journal,
 		"/etc/kubernetes/admin.conf", admin,
-	).Replace(hostScript("verify-provision-host-cluster", hostScriptParams{}))
+	).Replace(provisionHostScript("original", "marker="+nodessh.Quote(marker)+"\nverify_host_cluster"))
 	for _, owner := range []string{"", "replacement", "original"} {
 		t.Run(owner, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(journal, "provision-uid"), []byte(owner), 0600); err != nil {
 				t.Fatal(err)
 			}
-			out, err := exec.Command("sh", "-c", "set -eu\nowner=original\nmarker="+nodessh.Quote(marker)+"\n"+script).CombinedOutput()
+			out, err := exec.Command("sh", "-c", script).CombinedOutput()
 			if (err == nil) != (owner == "original") {
 				t.Fatalf("unexpected guard result for %q: %s %v", owner, out, err)
 			}

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,7 +37,7 @@ func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
 				}
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			}}}
-			proof, err := g.authorizeLegacyTunnel(t.Context(), box, j)
+			proof, err := g.authorizeTakeover(t.Context(), box, j)
 			if (err == nil) != tc.want {
 				t.Fatalf("proof = %+v, %v", proof, err)
 			}
@@ -59,33 +58,47 @@ func TestHistoricalTunnelClaimRefusesChangedMarkerOrDocument(t *testing.T) {
 		{"previous-attempt", `{"publicKey":"replacement-key"}`, false},
 	} {
 		t.Run(tc.marker+tc.document, func(t *testing.T) {
-			dir := t.TempDir()
-			markerPath := filepath.Join(dir, "tunnel.uid")
-			documentPath := filepath.Join(dir, "bootstrap.json")
+			h := newScriptHost(t)
 			before := tc.marker
 			if !tc.want {
 				before = "previous-attempt"
 			}
 			if tc.marker != "" {
-				if err := os.WriteFile(markerPath, []byte(tc.marker+"\n"), 0600); err != nil {
-					t.Fatal(err)
-				}
+				h.write(joinTunnelHostMarker, tc.marker+"\n", 0600)
 			}
-			if err := os.WriteFile(documentPath, []byte(tc.document+"\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			params := hostScriptParams{Owner: string(j.UID), MarkerDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(before))), DocumentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(oldDocument)))}
-			script := strings.Replace(hostScript("claim-legacy-tunnel", params), hostScript("detached-join-host", hostScriptParams{}), "", 1)
-			script = strings.NewReplacer(joinTunnelHostMarker, markerPath, legacyTunnelConfig, documentPath, "/var/lib/rlark", dir, "/etc/kubernetes/", dir+"/").Replace(script)
-			out, err := exec.Command("sh", "-c", script).CombinedOutput()
+			h.write("etc/rlark/station/bootstrap.json", tc.document+"\n", 0600)
+			host := joinHostOf(j)
+			host.inspected = takeoverInspection{markerDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(before))), documentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(oldDocument)))}
+			out, err := h.run(host.script("claim_takeover"))
 			if (err == nil) != tc.want {
 				t.Fatalf("claim expected %v: %s %v", tc.want, out, err)
 			}
-			got, _ := os.ReadFile(markerPath)
+			got, _ := os.ReadFile(filepath.Join(h.root, joinTunnelHostMarker))
 			if tc.want && string(got) != "new-attempt\n" || !tc.want && string(got) != tc.marker+"\n" {
 				t.Fatalf("unexpected owner %q", got)
 			}
 		})
+	}
+}
+
+// What inspect_takeover prints of a host is what claim_takeover finds there, also for a worker named by its join.yaml.
+func TestAnInspectedHostIsTakenOver(t *testing.T) {
+	h := newScriptHost(t)
+	h.program("opt/rlark/bin/kubectl", `case "$*" in *certificate-authority-data*) printf Y2E= ;; *) printf https://member-api:6443 ;; esac`)
+	h.program("opt/rlark/bin/kubeadm", "rm -f "+filepath.Join(h.root, "etc/kubernetes/kubelet.conf"))
+	h.write("etc/kubernetes/kubelet.conf", "", 0600)
+	h.write("var/lib/rlark/bootstrap/join.yaml", "nodeRegistration:\n  name: \"box\"\n", 0600)
+	h.write("etc/rlark/station/bootstrap.json", "{}\n", 0600)
+	host := joinHost{owner: "new-attempt", identity: "cluster-a/box"}
+	lines := strings.Split(h.must(host.script("inspect_takeover")), "\n")
+	want := fmt.Sprintf("worker=box/%x/https://member-api:6443", sha256.Sum256([]byte("https://member-api:6443\nca")))
+	if len(lines) != 4 || lines[0] != want || lines[1] != fmt.Sprintf("%x", sha256.Sum256(nil)) || lines[2] != "{}" {
+		t.Fatalf("inspection %q, want %s first", lines, want)
+	}
+	host.inspected = takeoverInspection{worker: strings.TrimPrefix(lines[0], "worker="), markerDigest: lines[1], documentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("{}")))}
+	h.must(host.script("clear_takeover"))
+	if h.exists("etc/kubernetes/kubelet.conf") || h.exists("etc/rlark/station/bootstrap.json") {
+		t.Fatal("the worker or the tunnel document is still there")
 	}
 }
 
@@ -97,31 +110,33 @@ func TestResidualWorkerRequiresMatchingJoinIdentityAndResets(t *testing.T) {
 		{"", false}, {"another-cluster/box", false}, {"cluster-a/other", false}, {"cluster-a/box", true},
 	} {
 		t.Run(test.identity, func(t *testing.T) {
-			dir := t.TempDir()
-			marker := filepath.Join(dir, "tunnel.uid")
-			kubelet := filepath.Join(dir, "kubelet.conf")
-			if err := os.WriteFile(kubelet, nil, 0600); err != nil {
-				t.Fatal(err)
-			}
+			h := newScriptHost(t)
+			h.write("etc/kubernetes/kubelet.conf", "", 0600)
 			if test.identity != "" {
-				if err := os.WriteFile(marker+".identity", []byte(test.identity), 0600); err != nil {
-					t.Fatal(err)
-				}
+				h.write(joinTunnelHostMarker+".identity", test.identity, 0600)
 			}
-			fakeKubeadm := filepath.Join(dir, "kubeadm")
-			if err := os.WriteFile(fakeKubeadm, []byte("#!/bin/sh\nrm -f "+kubelet+"\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			script := "set -eu\nmarker=" + marker + "\njoin_identity=cluster-a/box\nsystemctl() { :; }\n" + hostScript("worker-identity", hostScriptParams{}) + hostScript("reset-worker", hostScriptParams{})
-			script = strings.NewReplacer("/etc/kubernetes/", dir+"/", "/opt/rlark/bin/kubeadm", fakeKubeadm).Replace(script)
-			out, err := exec.Command("sh", "-c", script).CombinedOutput()
+			h.program("opt/rlark/bin/kubeadm", "rm -f "+filepath.Join(h.root, "etc/kubernetes/kubelet.conf"))
+			out, err := h.run(joinHost{identity: "cluster-a/box"}.script("verify_worker_identity\nreset_worker"))
 			if (err == nil) != test.want {
 				t.Fatalf("allowed = %v, output %s", err, out)
 			}
-			if _, err := os.Stat(kubelet); os.IsNotExist(err) != test.want {
-				t.Fatalf("credentials: %v", err)
+			if h.exists("etc/kubernetes/kubelet.conf") == test.want {
+				t.Fatalf("credentials after %v: %s", err, out)
 			}
 		})
+	}
+}
+
+// A reset that leaves the worker's credentials stops there: the tunnel stays, and so does the join's claim.
+func TestAWorkerThatIsNotResetKeepsItsTunnel(t *testing.T) {
+	h := newScriptHost(t)
+	host := joinHost{owner: "join", identity: "cluster-a/box", mayResetWorker: true}
+	h.program("var/lib/rlark/bootstrap/station-bootstrap", "exit 0")
+	h.must(host.script("claim_tunnel"))
+	h.write("etc/kubernetes/kubelet.conf", "", 0600)
+	h.program("opt/rlark/bin/kubeadm", "exit 0")
+	if out, err := h.run(host.script("clear_tunnel")); err == nil || !h.exists("etc/rlark/station/bootstrap.json") {
+		t.Fatalf("cleared the tunnel of a worker still there: %s", out)
 	}
 }
 
@@ -160,8 +175,8 @@ func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 					return nil, fmt.Errorf("unexpected node lookup %s", path)
 				}
 			}}}
-			proof, err := g.authorizeLegacyTunnel(t.Context(), box, j)
-			if (err == nil) != test.want || (test.want && proof.Worker != test.proof) {
+			proof, err := g.authorizeTakeover(t.Context(), box, j)
+			if (err == nil) != test.want || (test.want && proof.worker != test.proof) {
 				t.Fatalf("proof = %+v, %v", proof, err)
 			}
 		})
@@ -171,12 +186,29 @@ func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 // A tunnel started on a machine that was a member before must not keep the earlier member's computed documents, whose
 // address station-gateway would keep: both a taken-over tunnel and a retry of a claimed one start from the declared one.
 func TestATunnelStartsFromTheDeclaredDocument(t *testing.T) {
-	for _, name := range []string{"start-legacy-tunnel", "claim-join-tunnel"} {
-		script := hostScript(name, hostScriptParams{Owner: "new-attempt", Identity: "cluster-a/box"})
-		removed, stopped, deleted, started := strings.Index(script, "rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json"),
-			strings.Index(script, "systemctl stop rlark-station-gateway"), strings.Index(script, "ip link del st-wg0"), strings.Index(script, "station-bootstrap tunnel")
-		if removed < 0 || stopped < removed || deleted < stopped || started < deleted {
-			t.Fatalf("%s: %s", name, script)
+	for _, function := range []string{"start_takeover", "claim_tunnel"} {
+		h := newScriptHost(t)
+		log := filepath.Join(h.root, "log")
+		for _, name := range []string{"bin/systemctl", "bin/ip"} {
+			h.program(name, `[ "$1" != show ] || echo inactive; echo "$(basename "$0") $*" >> `+log)
+		}
+		h.program("var/lib/rlark/bootstrap/station-bootstrap", "ls "+filepath.Join(h.root, "run/station-network")+" "+filepath.Join(h.root, "var/lib/station/wg")+" | grep json >> "+log+"\necho \"station-bootstrap $*\" >> "+log)
+		for _, computed := range []string{"run/station-network/config.json", "var/lib/station/wg/last-applied.json"} {
+			h.write(computed, "{}", 0600)
+		}
+		host := joinHost{owner: "new-attempt", identity: "cluster-a/box"}
+		if function == "start_takeover" {
+			h.write("etc/rlark/station/bootstrap.json", "old", 0600)
+			host.inspected = takeoverInspection{markerDigest: fmt.Sprintf("%x", sha256.Sum256(nil)), documentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("old")))}
+		}
+		h.must(host.script(function))
+		ran, _ := os.ReadFile(log)
+		want := "systemctl is-active -q rlark-station-gateway\nsystemctl stop rlark-station-gateway\nip link show st-wg0\nip link del st-wg0\nstation-bootstrap tunnel\n"
+		if !strings.HasSuffix(string(ran), want) {
+			t.Fatalf("%s ran %s", function, ran)
+		}
+		if document, _ := os.ReadFile(filepath.Join(h.root, "etc/rlark/station/bootstrap.json")); string(document) != "{}" {
+			t.Fatalf("%s started from %q", function, document)
 		}
 	}
 }

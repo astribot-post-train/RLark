@@ -2,6 +2,9 @@ package provisioning
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -45,5 +48,43 @@ func TestAFailingNvidiaSMIIsNoGPU(t *testing.T) {
 				t.Fatalf("GPUs %v", facts.GPUs)
 			}
 		})
+	}
+}
+
+// The installer sent is unpacked and marked only when it is of the sha256 expected, and the tunnel key and the
+// registry's CA are then read from it.
+func TestTheInstallerIsUnpackedAndMakesTheTunnelKey(t *testing.T) {
+	source, root := t.TempDir(), t.TempDir()
+	for path, content := range map[string]string{"bin/station-gateway": "#!/bin/sh\necho the-key\n", "certs.d/registry:5443/ca.crt": "the CA"} {
+		path = filepath.Join(source, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installer, err := exec.Command("tar", "-c", "-C", source, ".").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(expect string) (string, error) {
+		script := strings.NewReplacer("/var/lib/", root+"/var/lib/", "/opt/", root+"/opt/", "/etc/", root+"/etc/").Replace(unpackInstaller("registry:5443", expect))
+		return localMachine{}.Run(t.Context(), script, strings.NewReader(string(installer)), nil)
+	}
+	if out, err := run("another"); err == nil || !strings.Contains(out, "is not of sha256 another") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(installer))
+	out, err := run(digest)
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	values := OutputValues(out)
+	if values["sha256"] != digest || values["publickey"] != "the-key" || values["ca"] != base64.StdEncoding.EncodeToString([]byte("the CA")) {
+		t.Fatalf("values %v", values)
+	}
+	if mark, _ := os.ReadFile(filepath.Join(root, BootstrapDir, "bundle.sha256")); string(mark) != digest+"\n" {
+		t.Fatalf("bundle.sha256 %q", mark)
 	}
 }

@@ -600,18 +600,18 @@ func (g *Service) forgetJoinLoginKey(ctx context.Context, j *rlarkv1alpha1.NodeJ
 	return provisioning.ForgetLoginKey(ctx, machine)
 }
 
-// clearJoinTunnel runs clear-join-tunnel on the machine. A worker left there is reset only once the member's API shows
-// its Node absent; a host with no marker is one joined before the marker existed (authorizeLegacyTunnel).
+// clearJoinTunnel takes the join's tunnel off the machine. A worker left there is reset only once the member's API shows
+// its Node absent; a host that no longer names this join is first taken over (authorizeTakeover).
 func (g *Service) clearJoinTunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte) error {
 	machine, _, err := g.dialNodeJoinMachine(ctx, j, password, sudoPassword)
 	if err != nil {
 		return fmt.Errorf("log in to %s@%s: %w", j.Spec.Machine.User, j.Spec.Machine.Address, err)
 	}
 	defer func() { _ = machine.Close() }()
-	params := hostScriptParams{Owner: string(j.UID), Identity: j.Spec.ClusterID + "/" + j.Spec.NodeName}
+	host := joinHostOf(j)
 	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
 	script := context.WithoutCancel(ctx)
-	out, err := machine.Run(script, hostScript("clear-join-tunnel", params), nil, nil)
+	out, err := machine.Run(script, host.script("clear_tunnel"), nil, nil)
 	if err != nil && hasHostReason(out, "worker_credentials") {
 		if j.Status.HostKey == "" {
 			return errors.New("the SSH host fingerprint is required before resetting a worker")
@@ -619,14 +619,15 @@ func (g *Service) clearJoinTunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin
 		if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
 			return err
 		}
-		params.ResetWorker = true
-		out, err = machine.Run(script, hostScript("clear-join-tunnel", params), nil, nil)
+		host.mayResetWorker = true
+		out, err = machine.Run(script, host.script("clear_tunnel"), nil, nil)
 	}
 	if err != nil && hasHostReason(out, "ownership_missing") {
-		if params, err = g.authorizeLegacyTunnel(ctx, machine, j); err != nil {
+		host.mayResetWorker = false
+		if host.inspected, err = g.authorizeTakeover(ctx, machine, j); err != nil {
 			return err
 		}
-		_, err = machine.Run(script, hostScript("clear-legacy-tunnel", params), nil, nil)
+		_, err = machine.Run(script, host.script("clear_takeover"), nil, nil)
 	}
 	if err != nil {
 		return err

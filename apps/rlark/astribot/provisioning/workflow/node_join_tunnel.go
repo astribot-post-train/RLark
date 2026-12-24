@@ -40,14 +40,13 @@ func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 	if err != nil {
 		return "", err
 	}
-	params := hostScriptParams{Owner: string(j.UID), Identity: j.Spec.ClusterID + "/" + j.Spec.NodeName}
-	out, err := machine.Run(ctx, hostScript("claim-join-tunnel", params), strings.NewReader(document), nil)
+	host := joinHostOf(j)
+	out, err := machine.Run(ctx, host.script("claim_tunnel"), strings.NewReader(document), nil)
 	if err != nil && hasHostReason(out, "installation_artifacts") {
-		// A host joined before the join-tunnel marker existed (authorizeLegacyTunnel).
-		if params, err = r.g.authorizeLegacyTunnel(ctx, machine, j); err != nil {
+		if host.inspected, err = r.g.authorizeTakeover(ctx, machine, j); err != nil {
 			return "", fmt.Errorf("verify historical tunnel before reuse: %w", err)
 		}
-		out, err = machine.Run(ctx, hostScript("start-legacy-tunnel", params), strings.NewReader(document), nil)
+		out, err = machine.Run(ctx, host.script("start_takeover"), strings.NewReader(document), nil)
 	}
 	if err != nil {
 		return "", err
