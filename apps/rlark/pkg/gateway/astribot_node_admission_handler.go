@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"net/http"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -59,28 +58,12 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"items": items})
 		return
 	}
-	respondAdmissionPage(c, items)
-}
-
-// respondAdmissionPage answers the page the request asks for; its continue is the offset of the next one.
-func respondAdmissionPage(c *gin.Context, items []stationidentity.Admission) {
-	options, ok := pageOptions(c, 200)
+	page, ok := offsetPageOf(c, 200)
 	if !ok {
 		return
 	}
-	offset, err := strconv.Atoi(cmp.Or(options.Continue, "0"))
-	if err != nil || offset < 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid continue")
-		return
-	}
-	start := min(offset, len(items))
-	end := min(start+int(options.Limit), len(items))
-	next := ""
-	if end < len(items) {
-		next = strconv.Itoa(end)
-	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"items": items[start:end], "continue": next, "totalMatched": len(items)})
+	respondOffsetPage(c, page, items)
 }
 
 func indexNodeJoins(joins []rlarkv1alpha1.NodeJoin) map[string]rlarkv1alpha1.NodeJoin {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -133,13 +132,8 @@ func (g *Gateway) handleFilteredStations(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
-	options, ok := pageOptions(c, 200)
+	page, ok := offsetPageOf(c, 200)
 	if !ok {
-		return
-	}
-	offset, err := strconv.Atoi(cmp.Or(options.Continue, "0"))
-	if err != nil || offset < 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid continue")
 		return
 	}
 	records, clusterNames, ok := g.stationRecords(c)
@@ -150,16 +144,10 @@ func (g *Gateway) handleFilteredStations(c *gin.Context) {
 		return !filter.Matches(&record, clusterNames[record.Namespace])
 	})
 	filter.Sort(matched, clusterNames)
-	start := min(offset, len(matched))
-	end := min(start+int(options.Limit), len(matched))
-	page, next := matched[start:end], ""
-	if end < len(matched) {
-		next = strconv.Itoa(end)
+	for i := range matched {
+		matched[i].Status.Config = ""
 	}
-	for i := range page {
-		page[i].Status.Config = ""
-	}
-	c.JSON(http.StatusOK, gin.H{"items": page, "continue": next, "totalMatched": len(matched)})
+	respondOffsetPage(c, page, matched)
 }
 
 // handleStationSummary answers GET /api/v1/station/summary: the counts of the site nodes in all and by cluster.

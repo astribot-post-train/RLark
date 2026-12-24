@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strconv"
@@ -23,6 +24,33 @@ func pageOptions(c *gin.Context, limit int64) (metav1.ListOptions, bool) {
 		limit = parsed
 	}
 	return metav1.ListOptions{Limit: limit, Continue: c.Query("continue")}, true
+}
+
+// offsetPage is a page of a list that is read whole; its continue is the offset of the next one.
+type offsetPage struct{ offset, limit int }
+
+// offsetPageOf is the page the request asks for. On a bad limit or continue it has answered.
+func offsetPageOf(c *gin.Context, limit int64) (offsetPage, bool) {
+	options, ok := pageOptions(c, limit)
+	if !ok {
+		return offsetPage{}, false
+	}
+	offset, err := strconv.Atoi(cmp.Or(options.Continue, "0"))
+	if err != nil || offset < 0 {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid continue")
+		return offsetPage{}, false
+	}
+	return offsetPage{offset: offset, limit: int(options.Limit)}, true
+}
+
+func respondOffsetPage[T any](c *gin.Context, page offsetPage, items []T) {
+	start := min(page.offset, len(items))
+	end := min(start+page.limit, len(items))
+	next := ""
+	if end < len(items) {
+		next = strconv.Itoa(end)
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items[start:end], "continue": next, "totalMatched": len(items)})
 }
 
 // listAllPages is every object of the resource, read a page at a time.
