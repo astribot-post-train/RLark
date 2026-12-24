@@ -62,42 +62,51 @@ func (b broker) execute(ctx context.Context, request imageRequest, token string)
 	if err := b.management.Get(ctx, client.ObjectKey{Name: request.Cluster}, cluster); err != nil {
 		return imageResult{}, err
 	}
-	member, err := b.member(cluster)
-	if err != nil {
-		return imageResult{}, err
-	}
-	grant, err := readGrant(cluster, types.UID(request.Executor.ChildUID))
-	issue := errors.Is(err, errGrantMissing) && request.Action != observeRollout
-	if err != nil && !issue {
-		return imageResult{}, err
-	}
-	var daemonSet *appsv1.DaemonSet
-	if issue {
-		grant, err = b.approve(ctx, cluster, member, request, token)
-	} else {
-		daemonSet, err = grant.verify(ctx, member, request, token)
-	}
-	if err != nil {
-		return imageResult{}, err
-	}
-	result := imageResult{Baseline: grant.baseline(), Phase: grant.Phase}
-	switch request.Action {
-	case readImage:
-		if issue {
-			err = b.storeGrant(ctx, cluster, grant)
-		}
-		return result, err
-	case observeRollout:
-		if grant.Phase == grantApproved {
-			return result, nil
-		}
-		result.Ready, err = observeAvailableNodeAgents(ctx, member.client, daemonSet, declaredImage(grant))
-		return result, err
-	case applyImage, restoreImage:
-		return result, b.change(ctx, cluster, grant, request.Action)
-	default:
+	// A Cluster that was replaced under the name in the inventory has another UID.
+	member, found := b.members[cluster.Name]
+	if !found || member.ClusterUID != cluster.UID {
 		return imageResult{}, errNoGrant
 	}
+	grant, err := readGrant(cluster, types.UID(request.Executor.ChildUID))
+	if errors.Is(err, errGrantMissing) && request.Action != observeRollout {
+		return b.issue(ctx, cluster, member, request, token)
+	}
+	if err != nil {
+		return imageResult{}, err
+	}
+	daemonSet, err := grant.verify(ctx, member, request, token)
+	if err != nil {
+		return imageResult{}, err
+	}
+	result := grant.result()
+	switch request.Action {
+	case readImage:
+		return result, nil
+	case observeRollout:
+		if grant.Phase != grantApproved {
+			result.Ready, err = observeAvailableNodeAgents(ctx, member.client, daemonSet, declaredImage(grant))
+		}
+		return result, err
+	default:
+		return result, b.change(ctx, cluster, grant, request.Action)
+	}
+}
+
+// issue approves the attempt's first request, and stores the grant in the direction that it asks for.
+func (b broker) issue(ctx context.Context, cluster *rlark.Cluster, member brokerMember, request imageRequest,
+	token string) (imageResult, error) {
+	grant, err := b.approve(ctx, cluster, member, request, token)
+	if err != nil {
+		return imageResult{}, err
+	}
+	if request.Action == readImage {
+		return grant.result(), b.storeGrant(ctx, cluster, grant)
+	}
+	return grant.result(), b.change(ctx, cluster, grant, request.Action)
+}
+
+func (g imageGrant) result() imageResult {
+	return imageResult{Baseline: g.baseline(), Phase: g.Phase}
 }
 
 // verify authenticates the executor of a stored grant and returns the live DaemonSet that the grant is for.
@@ -128,27 +137,16 @@ func (m brokerMember) nodeAgentsFor(ctx context.Context, executor clusterupgrade
 	return m.client.AppsV1().DaemonSets(clusterupgrade.Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
 }
 
-// member refuses a Cluster that was replaced under the name in the inventory.
-func (b broker) member(cluster *rlark.Cluster) (brokerMember, error) {
-	member, found := b.members[cluster.Name]
-	if !found || member.ClusterUID != cluster.UID {
-		return brokerMember{}, errNoGrant
-	}
-	return member, nil
-}
+var phaseAfter = map[imageAction]grantPhase{applyImage: grantApplied, restoreImage: grantRolledBack}
 
-// change spends the grant in the action's direction. A rolled back grant cannot
-// be applied again.
+// change spends the grant in the action's direction. A rolled back grant cannot be applied again.
 func (b broker) change(ctx context.Context, cluster *rlark.Cluster, grant imageGrant, action imageAction) error {
-	next := grantApplied
-	if action == restoreImage {
-		next = grantRolledBack
+	next, known := phaseAfter[action]
+	if !known || (grant.Phase == grantRolledBack && next != grantRolledBack) {
+		return errNoGrant
 	}
 	if grant.Phase == next {
 		return nil
-	}
-	if grant.Phase == grantRolledBack {
-		return errNoGrant
 	}
 	grant.Phase = next
 	return b.storeGrant(ctx, cluster, grant)

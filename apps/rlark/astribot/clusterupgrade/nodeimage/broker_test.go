@@ -101,7 +101,10 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 		"lab":   {brokerMemberConfig: inventory, client: member},
 		"other": {brokerMemberConfig: brokerMemberConfig{ClusterUID: other.UID}, client: fake.NewClientset()},
 	}}
-	_, err = served.member(&rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "lab", UID: "recreated"}})
+	enrolledBefore := broker{management: clusters, members: map[string]brokerMember{"lab": {
+		brokerMemberConfig: brokerMemberConfig{ClusterUID: "recreated", ExecutorImage: grant.ExecutorImage}, client: member,
+	}}}
+	_, err = enrolledBefore.Execute(ctx, imageRequest{Cluster: "lab", Executor: id, Action: readImage, Plan: grant.plan()}, "bound-token")
 	require.ErrorIs(t, err, errNoGrant)
 	server := httptest.NewTLSServer(served)
 	t.Cleanup(server.Close)
