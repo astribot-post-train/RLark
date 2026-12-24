@@ -3,6 +3,8 @@ package upgrade
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,33 +21,42 @@ type plannedTarget struct {
 	annotations map[string]string
 }
 
-// ownedChildren sums up the children this UpgradeJob created: the clusters that have one, how many still run, and
-// how many managed ones rolled back.
-func ownedChildren(job *rlarkv1alpha1.UpgradeJob, children []rlarkv1alpha1.ClusterUpgradeJob) (clusters map[string]struct{}, active int, managedRolledBack int32) {
-	clusters = make(map[string]struct{}, len(children))
-	for i := range children {
-		child := &children[i]
-		if !isOwnedUpgradeChild(job, child) {
-			continue
-		}
-		clusters[child.Labels["rlark.io/cluster"]] = struct{}{}
-		if isManagedRollback(child) {
-			managedRolledBack++
-		}
-		if !isTerminalPhase(child.Status.Phase) {
-			active++
-		}
-	}
-	return clusters, active, managedRolledBack
+// ownedChildren are the children this UpgradeJob created: a label alone does not make one its own.
+func ownedChildren(job *rlarkv1alpha1.UpgradeJob, children []rlarkv1alpha1.ClusterUpgradeJob) []rlarkv1alpha1.ClusterUpgradeJob {
+	return slices.DeleteFunc(children, func(child rlarkv1alpha1.ClusterUpgradeJob) bool {
+		return !metav1.IsControlledBy(&child, job)
+	})
 }
 
-// planTargets plans every cluster that is not settled yet. A cluster that cannot be upgraded is settled too, with a
-// TargetRejected condition on the job; rejected says that this pass added one.
-func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob, clusters []string, settled map[string]struct{}) (targets map[string]plannedTarget, rejected bool, err error) {
+// managedRollbacks counts the managed children that rolled back.
+func managedRollbacks(children []rlarkv1alpha1.ClusterUpgradeJob) int32 {
+	var count int32
+	for i := range children {
+		managed := children[i].Annotations[clusterupgrade.ChildClusterUIDAnnotation] != ""
+		if managed && children[i].Status.Phase == rlarkv1alpha1.ClusterUpgradeJobRolledBack {
+			count++
+		}
+	}
+	return count
+}
+
+// rejectedTargets are the job's conditions of the clusters that could not be upgraded.
+func rejectedTargets(job *rlarkv1alpha1.UpgradeJob) []rlarkv1alpha1.UpgradeJobCondition {
+	var rejected []rlarkv1alpha1.UpgradeJobCondition
 	for _, condition := range job.Status.Conditions {
 		if condition.Type == clusterupgrade.TargetRejected {
-			settled[condition.Cluster] = struct{}{}
+			rejected = append(rejected, condition)
 		}
+	}
+	return rejected
+}
+
+// planTargets plans the child of every cluster that has none and was not rejected. A cluster that cannot be upgraded
+// gets a TargetRejected condition on the job; rejected says that this pass added one.
+func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob, clusters []string, existing map[string]struct{}) (targets map[string]plannedTarget, rejected bool, err error) {
+	settled := maps.Clone(existing)
+	for _, condition := range rejectedTargets(job) {
+		settled[condition.Cluster] = struct{}{}
 	}
 	targets = make(map[string]plannedTarget, len(clusters))
 	plan, planErr := clusterupgrade.ParseBatchPlan(job.Spec)
@@ -60,14 +71,17 @@ func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.Upgrade
 		} else if err != nil {
 			return nil, false, fmt.Errorf("read upgrade target %s: %w", name, err)
 		}
+		var target plannedTarget
 		if reason == nil {
-			targets[name], reason = planTarget(plan, cluster)
+			target, reason = planTarget(plan, cluster)
 		}
 		if reason != nil {
 			job.Status.Conditions = append(job.Status.Conditions, clusterupgrade.RejectedTargetCondition(name, job.Spec.Image, reason))
 			settled[name] = struct{}{}
 			rejected = true
+			continue
 		}
+		targets[name] = target
 	}
 	return targets, rejected, nil
 }
@@ -79,17 +93,6 @@ func planTarget(plan clusterupgrade.BatchPlan, cluster rlarkv1alpha1.Cluster) (p
 		target.annotations = map[string]string{clusterupgrade.ChildClusterUIDAnnotation: string(cluster.UID)}
 	}
 	return target, err
-}
-
-func isOwnedUpgradeChild(parent *rlarkv1alpha1.UpgradeJob, child *rlarkv1alpha1.ClusterUpgradeJob) bool {
-	owner := metav1.GetControllerOf(child)
-	return parent.UID != "" && owner != nil && owner.UID == parent.UID &&
-		owner.Kind == "UpgradeJob" && owner.APIVersion == rlarkv1alpha1.GroupVersion.String()
-}
-
-func isManagedRollback(child *rlarkv1alpha1.ClusterUpgradeJob) bool {
-	return child.Status.Phase == rlarkv1alpha1.ClusterUpgradeJobRolledBack &&
-		child.Annotations[clusterupgrade.ChildClusterUIDAnnotation] != ""
 }
 
 // Stock follows upstream: successful rollback is tracked separately from failure.

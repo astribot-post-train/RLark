@@ -21,7 +21,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 )
 
 const (
@@ -105,7 +104,7 @@ func (r *Reconciler) reconcileDeletion(ctx context.Context, job *rlarkv1alpha1.U
 // reconcileClusterUpgradeJobs creates ClusterUpgradeJob for target clusters,
 // respecting the concurrency limit in the upgrade strategy.
 func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlarkv1alpha1.UpgradeJob) error {
-	if job.Status.CompletionTime != nil || exceedsFailureTolerance(job, 0) {
+	if job.Status.CompletionTime != nil {
 		return nil
 	}
 
@@ -119,10 +118,19 @@ func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlark
 		return fmt.Errorf("list cluster upgrade jobs: %w", err)
 	}
 
-	existingByCluster, active, managedRolledBack := ownedChildren(job, existingJobs.Items)
-	if exceedsFailureTolerance(job, managedRolledBack) {
+	children := ownedChildren(job, existingJobs.Items)
+	if exceedsFailureTolerance(job, managedRollbacks(children)) {
 		return nil
 	}
+	existingByCluster := make(map[string]struct{}, len(children))
+	active := 0
+	for _, cuj := range children {
+		existingByCluster[cuj.Labels["rlark.io/cluster"]] = struct{}{}
+		if !isTerminalPhase(cuj.Status.Phase) {
+			active++
+		}
+	}
+
 	targets, rejected, err := r.planTargets(ctx, job, clusters, existingByCluster)
 	if err != nil {
 		return err
@@ -138,11 +146,11 @@ func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlark
 			break
 		}
 
-		if _, exists := existingByCluster[clusterName]; exists {
+		target, planned := targets[clusterName]
+		if !planned {
 			continue
 		}
 
-		target := targets[clusterName]
 		clusterUpgradeJobName := fmt.Sprintf("%s-%s", job.Name, clusterName)
 		clusterNamespace := clusterName
 
@@ -197,18 +205,11 @@ func (r *Reconciler) aggregateStatus(ctx context.Context, job *rlarkv1alpha1.Upg
 		return ctrl.Result{}, fmt.Errorf("list cluster upgrade jobs: %w", err)
 	}
 
-	var upgraded, failed, rolledBack, managedRolledBack, upgrading int32
-	var conditions []rlarkv1alpha1.UpgradeJobCondition
-	for _, condition := range job.Status.Conditions {
-		if condition.Type == clusterupgrade.TargetRejected {
-			conditions = append(conditions, condition)
-			failed++
-		}
-	}
-	for _, cuj := range clusterUpgradeJobs.Items {
-		if !isOwnedUpgradeChild(job, &cuj) {
-			continue
-		}
+	children := ownedChildren(job, clusterUpgradeJobs.Items)
+	conditions := rejectedTargets(job)
+	var upgraded, rolledBack, upgrading int32
+	failed := int32(len(conditions))
+	for _, cuj := range children {
 		clusterName := cuj.Labels["rlark.io/cluster"]
 		conditions = append(conditions, rlarkv1alpha1.UpgradeJobCondition{
 			Type:        "ClusterUpgrade",
@@ -226,9 +227,6 @@ func (r *Reconciler) aggregateStatus(ctx context.Context, job *rlarkv1alpha1.Upg
 			failed++
 		case rlarkv1alpha1.ClusterUpgradeJobRolledBack:
 			rolledBack++
-			if isManagedRollback(&cuj) {
-				managedRolledBack++
-			}
 		case "", rlarkv1alpha1.ClusterUpgradeJobPending, rlarkv1alpha1.ClusterUpgradeJobUpgrading:
 			upgrading++
 		}
@@ -248,7 +246,7 @@ func (r *Reconciler) aggregateStatus(ctx context.Context, job *rlarkv1alpha1.Upg
 	})
 	job.Status.Conditions = conditions
 
-	r.updatePhase(job, managedRolledBack)
+	r.updatePhase(job, managedRollbacks(children))
 
 	if reflect.DeepEqual(*before, job.Status) {
 		return ctrl.Result{}, nil
@@ -299,11 +297,9 @@ func (r *Reconciler) deleteClusterUpgradeJobs(ctx context.Context, parent *rlark
 		return err
 	}
 
-	for i := range clusterUpgradeJobs.Items {
-		child := &clusterUpgradeJobs.Items[i]
-		if !isOwnedUpgradeChild(parent, child) {
-			continue
-		}
+	children := ownedChildren(parent, clusterUpgradeJobs.Items)
+	for i := range children {
+		child := &children[i]
 		if err := r.Delete(ctx, child, client.Preconditions{UID: &child.UID}); err != nil {
 			if !apierrors.IsNotFound(err) {
 				return err
