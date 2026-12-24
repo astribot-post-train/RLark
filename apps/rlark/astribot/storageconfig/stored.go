@@ -5,6 +5,10 @@ const (
 	NameAnnotation        = "rlark.io/name"
 	ReplicationLabel      = "rlark.io/storageclass-replication"
 	DeliveryLabel         = "rlark.io/storageclass-delivery"
+	// EndpointLabel marks an endpoint declaration; its value is the storage's id.
+	EndpointLabel = "rlark.io/storageclass-endpoint"
+	// ProfileAnnotation names the mount profile of a delivered StorageClass.
+	ProfileAnnotation = "rlark.io/storage-profile"
 )
 
 // ReplicationName identifies the primary declaration of a storage.
@@ -12,6 +16,9 @@ func ReplicationName(id string) string { return id + "-replication" }
 
 // DeliveryName identifies the declaration delivered to the member cluster.
 func DeliveryName(id string) string { return id + "-delivery" }
+
+// storageEndpointSecretName identifies the declaration for a cluster with an endpoint of its own.
+func storageEndpointSecretName(id, cluster string) string { return id + "-at-" + cluster }
 
 // StoredClass is the versioned storage declaration persisted by the Gateway.
 type StoredClass struct {
@@ -26,8 +33,8 @@ type StoredClass struct {
 	Bucket      string   `json:"bucket"`
 	Region      string   `json:"region"`
 	PathStyle   bool     `json:"path_style"`
-	// The fields below are optional, so the record stays on version v1.
-	// Type is "s3", "smb" or "hostpath"; a record without it is "s3".
+	// Which of the fields below are set depends on Type: "s3", "smb" or
+	// "hostpath".
 	Type          string `json:"type,omitempty"`
 	MountEndpoint string `json:"mount_endpoint,omitempty"`
 	// ClusterMountEndpoints gives a cluster its own mount endpoint, for

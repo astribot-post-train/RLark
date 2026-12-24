@@ -1,6 +1,7 @@
 package storageconfig
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
@@ -31,21 +32,30 @@ type ClassView struct {
 }
 
 func DescribeClass(id string, stored StoredClass) (ClassView, error) {
-	var entry ClassView
-	entry.Type, entry.MountEndpoint, entry.Prefix, entry.VFSCacheMode = stored.Type, stored.MountEndpoint, stored.Prefix, EffectiveVFSCacheMode(stored.VFSCacheMode)
-	entry.Host, entry.Share, entry.SubPath, entry.Username, entry.Domain = stored.Host, stored.Share, stored.SubPath, stored.Username, stored.Domain
-	entry.Path, entry.FSType, entry.ClusterMountEndpoints = stored.Path, stored.FSType, stored.ClusterMountEndpoints
 	view, err := View(id, stored)
 	if err != nil {
 		return ClassView{}, err
 	}
-	entry.Profiles, entry.DefaultProfile = view.StorageClasses, view.DefaultProfile
+	entry := ClassView{
+		Type:                  stored.Type,
+		MountEndpoint:         stored.MountEndpoint,
+		ClusterMountEndpoints: stored.ClusterMountEndpoints,
+		Prefix:                stored.Prefix,
+		// Only an S3 storage chooses its cache mode; the others are listed with the usual one.
+		VFSCacheMode:   cmp.Or(stored.VFSCacheMode, "writes"),
+		MountProfile:   stored.MountProfile,
+		Host:           stored.Host,
+		Share:          stored.Share,
+		SubPath:        stored.SubPath,
+		Username:       stored.Username,
+		Domain:         stored.Domain,
+		Path:           stored.Path,
+		FSType:         stored.FSType,
+		Profiles:       view.StorageClasses,
+		DefaultProfile: view.DefaultProfile,
+	}
 	if stored.Type != storageref.TypeS3 {
 		return entry, nil
-	}
-	entry.MountProfile = stored.MountProfile
-	if entry.MountProfile == "" {
-		entry.MountProfile = storageref.ProfileDefault
 	}
 	entry.MountOptions = append([]string{}, stored.MountOptions...)
 	entry.EffectiveMountOptions, entry.EffectiveBackendOptions, _, err = ResolveS3MountOptions(stored.MountProfile, stored.VFSCacheMode, stored.MountOptions)

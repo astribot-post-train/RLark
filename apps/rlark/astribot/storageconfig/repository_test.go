@@ -12,11 +12,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 )
 
 func TestClassUpdateDoesNotRetryUsingStaleValues(t *testing.T) {
 	ctx := context.Background()
-	stored := StoredClass{Version: DeclarationVersion, Name: "shared", Provider: "Other", Bucket: "bucket", Clusters: []string{"rlark-one"}}
+	stored := StoredClass{Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, Provider: "Other", MountProfile: storageref.ProfileDefault, Bucket: "bucket", Clusters: []string{"rlark-one"}}
 	identity, err := RenderReplication("default", "sc-0123456789abcdef", stored)
 	require.NoError(t, err)
 	identity.ResourceVersion = "7"
@@ -54,7 +56,7 @@ func TestAddSiteClassRepairsEndpointAfterPartialWrite(t *testing.T) {
 	ctx := context.Background()
 	const namespace, id, cluster = "default", "sc-0123456789abcdef", "rlark-two"
 	stored := StoredClass{
-		Version: DeclarationVersion, Name: "shared", Provider: "Other", Bucket: "bucket",
+		Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, Provider: "Other", MountProfile: storageref.ProfileDefault, Bucket: "bucket",
 		Endpoint: "https://public.example.com", Clusters: []string{"rlark-one"},
 		MountEndpoint: "https://private.example.com",
 	}

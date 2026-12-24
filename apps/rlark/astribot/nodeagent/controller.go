@@ -78,7 +78,7 @@ type Reconciler struct {
 	// are what the node Agents need to reach the Server as it does.
 	PodName    string
 	Connection Connection
-	// LookupHost resolves a name as the cluster Agent does (net.LookupHost; tests replace it).
+	// LookupHost resolves a name as the cluster Agent does (net.LookupHost).
 	LookupHost func(host string) ([]string, error)
 }
 
@@ -130,11 +130,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ reconcile.Request) (reconc
 	if err != nil {
 		return reconcile.Result{}, err
 	}
+	if err := r.applyRBAC(ctx); err != nil {
+		return reconcile.Result{}, err
+	}
+	return reconcile.Result{}, r.applyDaemonSet(ctx, daemonSet)
+}
 
+// applyRBAC gives the node Agents their identity and what it may do.
+func (r *Reconciler) applyRBAC(ctx context.Context) error {
 	managed := labels.Set{ManagedByLabel: ManagedBy}
 	serviceAccount := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: Name, Namespace: r.Namespace}}
 	if err := r.apply(ctx, serviceAccount, func() { serviceAccount.Labels = labels.Merge(serviceAccount.Labels, managed) }); err != nil {
-		return reconcile.Result{}, err
+		return err
 	}
 	clusterRole := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: Name}}
 	if err := r.apply(ctx, clusterRole, func() {
@@ -146,32 +153,34 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ reconcile.Request) (reconc
 			{APIGroups: []string{""}, Resources: []string{"events"}, Verbs: []string{"list", "watch"}},
 		}
 	}); err != nil {
-		return reconcile.Result{}, err
+		return err
 	}
 	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: Name}}
-	if err := r.apply(ctx, binding, func() {
+	return r.apply(ctx, binding, func() {
 		binding.Labels = labels.Merge(binding.Labels, managed)
 		binding.Subjects = []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: Name, Namespace: r.Namespace}}
 		binding.RoleRef = rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: Name}
-	}); err != nil {
-		return reconcile.Result{}, err
-	}
+	})
+}
+
+func (r *Reconciler) applyDaemonSet(ctx context.Context, daemonSet *appsv1.DaemonSet) error {
 	rendered, err := json.Marshal(daemonSet.Spec)
 	if err != nil {
-		return reconcile.Result{}, err
+		return err
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(rendered))
 	existing := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: Name, Namespace: r.Namespace}}
-	return reconcile.Result{}, r.apply(ctx, existing, func() {
+	return r.apply(ctx, existing, func() {
 		existing.Labels = labels.Merge(existing.Labels, daemonSet.Labels)
 		existing.Annotations = labels.Merge(existing.Annotations, daemonSet.Annotations)
 		// The API server fills in what the rendering leaves out, so the stored spec never equals the
 		// rendered one. Replace it only when the rendering changed (also when it only dropped something,
 		// such as a flag), or the stored spec lacks something rendered or has another node selector; an
 		// unchanged declaration then writes nothing.
-		if existing.Annotations[renderedHashAnnotation] != hash ||
-			!equality.Semantic.DeepDerivative(daemonSet.Spec, existing.Spec) ||
-			!equality.Semantic.DeepEqual(daemonSet.Spec.Template.Spec.NodeSelector, existing.Spec.Template.Spec.NodeSelector) {
+		sameRendering := existing.Annotations[renderedHashAnnotation] == hash
+		hasAllRendered := equality.Semantic.DeepDerivative(daemonSet.Spec, existing.Spec)
+		sameNodes := equality.Semantic.DeepEqual(daemonSet.Spec.Template.Spec.NodeSelector, existing.Spec.Template.Spec.NodeSelector)
+		if !sameRendering || !hasAllRendered || !sameNodes {
 			existing.Spec = daemonSet.Spec
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, renderedHashAnnotation, hash)
 		}
@@ -241,10 +250,6 @@ func HostRunSocket(node *corev1.Node) (string, error) {
 // serverAliases are the Server's names in the cluster Agent's connection (its address and its SSH address) with the
 // IPv4 address each resolves to here.
 func (r *Reconciler) serverAliases() ([]corev1.HostAlias, error) {
-	lookup := r.LookupHost
-	if lookup == nil {
-		lookup = net.LookupHost
-	}
 	var hosts []string
 	if server, err := url.Parse(r.Connection.ServerAddress); err == nil && server.Hostname() != "" {
 		hosts = append(hosts, server.Hostname())
@@ -259,7 +264,7 @@ func (r *Reconciler) serverAliases() ([]corev1.HostAlias, error) {
 		if net.ParseIP(host) != nil || slices.ContainsFunc(aliases, func(a corev1.HostAlias) bool { return slices.Contains(a.Hostnames, host) }) {
 			continue
 		}
-		addresses, err := lookup(host)
+		addresses, err := r.LookupHost(host)
 		if err != nil {
 			return nil, fmt.Errorf("resolve %s for the node Agents: %w", host, err)
 		}

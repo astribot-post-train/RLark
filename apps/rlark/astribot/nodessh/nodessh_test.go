@@ -48,16 +48,16 @@ func TestDialRefusesAChangedHostKeyBeforeThePassword(t *testing.T) {
 	number, _ := strconv.Atoi(port)
 	shown := ssh.FingerprintSHA256(signer.PublicKey())
 
-	_, _, failure := DialPinned(context.Background(), host, number, "ops", "SHA256:"+strings.Repeat("A", 43), "", []byte("pw"))
+	_, _, failure := DialPinned(context.Background(), Target{Address: host, Port: number, User: "ops", HostKey: "SHA256:" + strings.Repeat("A", 43)}, []byte("pw"))
 	if failure == nil || failure.Reason != HostKeyChanged || tried.Load() != 0 {
 		t.Fatalf("a changed key: %v, password tried %d times", failure, tried.Load())
 	}
-	client, key, failure := DialPinned(context.Background(), host, number, "ops", "", "", []byte("pw"))
+	client, key, failure := DialPinned(context.Background(), Target{Address: host, Port: number, User: "ops"}, []byte("pw"))
 	if failure != nil || key != shown {
 		t.Fatalf("first login: %q %v", key, failure)
 	}
 	client.Close()
-	client, _, failure = DialPinned(context.Background(), host, number, "ops", shown, "", []byte("pw"))
+	client, _, failure = DialPinned(context.Background(), Target{Address: host, Port: number, User: "ops", HostKey: shown}, []byte("pw"))
 	if failure != nil {
 		t.Fatal(failure)
 	}

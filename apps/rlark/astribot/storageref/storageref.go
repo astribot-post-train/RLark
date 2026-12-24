@@ -24,6 +24,7 @@
 package storageref
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -132,54 +134,64 @@ func Resolve(spec *corev1.PodSpec, views []View, cluster string) error {
 		if !IsReference(*volume) {
 			continue
 		}
-		name := strings.TrimSpace(volume.CSI.VolumeAttributes[AttributeStorage])
-		if name == "" {
-			return fmt.Errorf("volume %q: volumeAttributes.%s must name a storage", volume.Name, AttributeStorage)
-		}
-		for key := range volume.CSI.VolumeAttributes {
-			if key != AttributeStorage && key != AttributeProfile {
-				return fmt.Errorf("volume %q: unknown volume attribute %q", volume.Name, key)
-			}
-		}
-		if volume.CSI.FSType != nil || volume.CSI.NodePublishSecretRef != nil {
-			return fmt.Errorf("volume %q: a storage volume takes only volumeAttributes and readOnly", volume.Name)
+		name, err := referencedStorage(*volume)
+		if err != nil {
+			return err
 		}
 		view, found := byName[name]
 		if !found {
 			return fmt.Errorf("volume %q: storage %q is not available in cluster %q", volume.Name, name, cluster)
 		}
-		profile := strings.TrimSpace(volume.CSI.VolumeAttributes[AttributeProfile])
-		if profile == "" {
-			profile = view.DefaultProfile
-		}
-		readOnly := (volume.CSI.ReadOnly != nil && *volume.CSI.ReadOnly) || profile == ProfileRead
+		profile := cmp.Or(strings.TrimSpace(volume.CSI.VolumeAttributes[AttributeProfile]), view.DefaultProfile)
 		class, found := view.StorageClasses[profile]
 		if !found {
 			return fmt.Errorf("volume %q: storage %q has no profile %q (it has %s)", volume.Name, name, profile, strings.Join(slices.Sorted(maps.Keys(view.StorageClasses)), ", "))
 		}
-		volume.VolumeSource = corev1.VolumeSource{Ephemeral: &corev1.EphemeralVolumeSource{
-			VolumeClaimTemplate: &corev1.PersistentVolumeClaimTemplate{Spec: corev1.PersistentVolumeClaimSpec{
-				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-				StorageClassName: &class,
-				Resources:        corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(claimSize)}},
-			}},
-		}}
-		requireNodes(spec, view.NodeSelector)
-		if readOnly {
-			setReadOnly(spec, volume.Name)
+		if ptr.Deref(volume.CSI.ReadOnly, false) || profile == ProfileRead {
+			setReadOnly(spec.InitContainers, volume.Name)
+			setReadOnly(spec.Containers, volume.Name)
 		}
+		volume.VolumeSource = ephemeralVolume(class)
+		requireNodes(spec, view.NodeSelector)
 	}
 	return nil
 }
 
+// referencedStorage is the storage a volume names; a volume that asks for
+// something a storage volume does not have is refused.
+func referencedStorage(volume corev1.Volume) (string, error) {
+	name := strings.TrimSpace(volume.CSI.VolumeAttributes[AttributeStorage])
+	if name == "" {
+		return "", fmt.Errorf("volume %q: volumeAttributes.%s must name a storage", volume.Name, AttributeStorage)
+	}
+	for key := range volume.CSI.VolumeAttributes {
+		if key != AttributeStorage && key != AttributeProfile {
+			return "", fmt.Errorf("volume %q: unknown volume attribute %q", volume.Name, key)
+		}
+	}
+	if volume.CSI.FSType != nil || volume.CSI.NodePublishSecretRef != nil {
+		return "", fmt.Errorf("volume %q: a storage volume takes only volumeAttributes and readOnly", volume.Name)
+	}
+	return name, nil
+}
+
+// ephemeralVolume is a claim of the StorageClass that lives as long as its Pod.
+func ephemeralVolume(class string) corev1.VolumeSource {
+	return corev1.VolumeSource{Ephemeral: &corev1.EphemeralVolumeSource{
+		VolumeClaimTemplate: &corev1.PersistentVolumeClaimTemplate{Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			StorageClassName: &class,
+			Resources:        corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(claimSize)}},
+		}},
+	}}
+}
+
 // setReadOnly makes every mount of the volume read-only.
-func setReadOnly(spec *corev1.PodSpec, volume string) {
-	for _, containers := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
-		for i := range containers {
-			for j := range containers[i].VolumeMounts {
-				if containers[i].VolumeMounts[j].Name == volume {
-					containers[i].VolumeMounts[j].ReadOnly = true
-				}
+func setReadOnly(containers []corev1.Container, volume string) {
+	for _, container := range containers {
+		for i := range container.VolumeMounts {
+			if container.VolumeMounts[i].Name == volume {
+				container.VolumeMounts[i].ReadOnly = true
 			}
 		}
 	}
@@ -212,9 +224,10 @@ func requireNodes(spec *corev1.PodSpec, selector map[string]string) {
 	for i := range required.NodeSelectorTerms {
 		term := &required.NodeSelectorTerms[i]
 		for _, requirement := range requirements {
-			if !slices.ContainsFunc(term.MatchExpressions, func(have corev1.NodeSelectorRequirement) bool {
+			same := func(have corev1.NodeSelectorRequirement) bool {
 				return have.Key == requirement.Key && have.Operator == requirement.Operator && slices.Equal(have.Values, requirement.Values)
-			}) {
+			}
+			if !slices.ContainsFunc(term.MatchExpressions, same) {
 				term.MatchExpressions = append(term.MatchExpressions, requirement)
 			}
 		}

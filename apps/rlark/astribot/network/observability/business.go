@@ -86,18 +86,22 @@ func (c *BusinessCollector) RunProbe(ctx context.Context, route Route, probe fun
 			result := probe(ctx)
 			if ctx.Err() == nil {
 				c.mu.Lock()
-				path.probe.Outcomes = append(path.probe.Outcomes, result.Outcome)
-				switch result.Outcome {
-				case ProbeSucceeded:
-					path.probe.RTTMicroseconds = append(path.probe.RTTMicroseconds, result.RTT.Microseconds())
-					path.probe.ConnectMicroseconds = append(path.probe.ConnectMicroseconds, result.Connect.Microseconds())
-				case ProbeTimedOut:
-					path.probe.TimeoutCount++
-				}
+				path.probe.add(result)
 				c.mu.Unlock()
 			}
 			timer.Reset(max(0, 10*time.Second-time.Since(start)) + rand.N(time.Second))
 		}
+	}
+}
+
+func (p *ProbeWindow) add(result ProbeResult) {
+	p.Outcomes = append(p.Outcomes, result.Outcome)
+	switch result.Outcome {
+	case ProbeSucceeded:
+		p.RTTMicroseconds = append(p.RTTMicroseconds, result.RTT.Microseconds())
+		p.ConnectMicroseconds = append(p.ConnectMicroseconds, result.Connect.Microseconds())
+	case ProbeTimedOut:
+		p.TimeoutCount++
 	}
 }
 
@@ -136,7 +140,7 @@ func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 	c.sequence++
 	batch := Batch{Version: BatchVersion, Source: c.source, Epoch: c.epoch}
 	for route, path := range c.paths {
-		if duration := now.Sub(c.start); duration > 0 && duration <= time.Minute {
+		if duration := now.Sub(c.start); duration > 0 && duration <= maxWindowDuration {
 			window := c.window(route, path, c.start.UTC(), now.UTC())
 			if path.businessConfigured {
 				sample := path.bytes

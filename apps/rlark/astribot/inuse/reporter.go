@@ -78,9 +78,10 @@ func (r *Reporter) Run(ctx context.Context) error {
 	reported, written, failing := "", time.Time{}, false
 	for {
 		value, err := read(r.Directory)
-		if err == nil && (written.IsZero() || value != reported || time.Since(written) >= refresh) {
+		changed := written.IsZero() || value != reported
+		if err == nil && (changed || time.Since(written) >= refresh) {
 			if err = r.write(ctx, value); err == nil {
-				if written.IsZero() || value != reported {
+				if changed {
 					logger.Info("reported", "inUse", value)
 				}
 				reported, written = value, time.Now()

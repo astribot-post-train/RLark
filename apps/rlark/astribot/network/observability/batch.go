@@ -5,6 +5,7 @@ package observability
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +24,12 @@ const (
 	MaxWindowsPerBatch      = 128
 	MaxDestinationsPerBatch = 16
 	Retention               = 15 * time.Minute
+
+	maxRouteIDLength  = 128
+	maxWindowDuration = time.Minute
+	maxClockSkew      = 5 * time.Second
+	maxProbeSamples   = 128 // in one window
+	maxProbeTime      = 30 * time.Second
 )
 
 type NodeRef struct {
@@ -140,19 +147,19 @@ func (b Batch) Validate(now time.Time) error {
 }
 
 func (w Window) validate(source NodeRef, now time.Time) error {
-	sameCluster := source.ClusterID == w.Destination.ClusterID
 	if w.Sequence <= 0 || !w.Destination.Valid() || w.Destination == source ||
-		w.RouteID == "" || len(w.RouteID) > 128 {
+		w.RouteID == "" || len(w.RouteID) > maxRouteIDLength {
 		return fmt.Errorf("invalid sequence or path")
 	}
 	if w.DestinationNamespace != "" && len(validation.IsDNS1123Label(w.DestinationNamespace)) != 0 {
 		return fmt.Errorf("invalid destination namespace")
 	}
-	if (w.Transport != DirectTCP && w.Transport != SSHRelay) || (w.Transport == DirectTCP && !sameCluster) {
+	directInCluster := w.Transport == DirectTCP && source.ClusterID == w.Destination.ClusterID
+	if !directInCluster && w.Transport != SSHRelay {
 		return fmt.Errorf("invalid transport for path")
 	}
-	if duration := w.End.Sub(w.Start); duration <= 0 || duration > time.Minute ||
-		w.End.Before(now.Add(-Retention)) || w.End.After(now.Add(5*time.Second)) {
+	if duration := w.End.Sub(w.Start); duration <= 0 || duration > maxWindowDuration ||
+		w.End.Before(now.Add(-Retention)) || w.End.After(now.Add(maxClockSkew)) {
 		return fmt.Errorf("invalid window bounds")
 	}
 	if w.Business == nil && w.Probe == nil && !w.BusinessConfigured && !w.ProbeConfigured {
@@ -162,41 +169,53 @@ func (w Window) validate(source NodeRef, now time.Time) error {
 		return fmt.Errorf("invalid byte count")
 	}
 	if w.Probe != nil {
-		p := w.Probe
-		if p.TimeoutCount < 0 || p.TimeoutCount > 128 || len(p.RTTMicroseconds) > 128-p.TimeoutCount ||
-			(p.TimeoutCount+len(p.RTTMicroseconds) == 0 && len(p.Outcomes) == 0) || len(p.Outcomes) > 128 {
-			return fmt.Errorf("invalid settled probe count")
-		}
-		if len(p.Outcomes) > 0 {
-			var success, timeouts int
-			for _, outcome := range p.Outcomes {
-				switch outcome {
-				case ProbeSucceeded:
-					success++
-				case ProbeTimedOut:
-					timeouts++
-				case ProbeRouteMismatch, ProbeBusy, ProbeFailed, ProbeDialFailed, ProbeDisconnected, ProbeUnconfirmed, ProbeTargetUnavailable:
-				default:
-					return fmt.Errorf("invalid probe outcome")
-				}
-			}
-			if success != len(p.RTTMicroseconds) || timeouts != p.TimeoutCount {
-				return fmt.Errorf("probe outcomes do not match settled counts")
-			}
-		}
-		for _, rtt := range p.RTTMicroseconds {
-			if rtt < 0 || rtt > int64((30*time.Second)/time.Microsecond) {
-				return fmt.Errorf("invalid probe RTT")
-			}
-		}
-		if len(p.ConnectMicroseconds) != 0 && len(p.ConnectMicroseconds) != len(p.RTTMicroseconds) {
-			return fmt.Errorf("probe connect times do not match successes")
-		}
-		for _, elapsed := range p.ConnectMicroseconds {
-			if elapsed < 0 || elapsed > (30*time.Second).Microseconds() {
-				return fmt.Errorf("invalid probe connect time")
-			}
-		}
+		return w.Probe.validate()
 	}
 	return nil
+}
+
+func (p ProbeWindow) validate() error {
+	settled := p.TimeoutCount + len(p.RTTMicroseconds)
+	if p.TimeoutCount < 0 || p.TimeoutCount > maxProbeSamples || settled > maxProbeSamples || len(p.Outcomes) > maxProbeSamples ||
+		settled == 0 && len(p.Outcomes) == 0 {
+		return fmt.Errorf("invalid settled probe count")
+	}
+	if len(p.Outcomes) > 0 {
+		if err := p.validateOutcomes(); err != nil {
+			return err
+		}
+	}
+	if slices.ContainsFunc(p.RTTMicroseconds, invalidProbeTime) {
+		return fmt.Errorf("invalid probe RTT")
+	}
+	if len(p.ConnectMicroseconds) != 0 && len(p.ConnectMicroseconds) != len(p.RTTMicroseconds) {
+		return fmt.Errorf("probe connect times do not match successes")
+	}
+	if slices.ContainsFunc(p.ConnectMicroseconds, invalidProbeTime) {
+		return fmt.Errorf("invalid probe connect time")
+	}
+	return nil
+}
+
+func (p ProbeWindow) validateOutcomes() error {
+	var success, timeouts int
+	for _, outcome := range p.Outcomes {
+		switch outcome {
+		case ProbeSucceeded:
+			success++
+		case ProbeTimedOut:
+			timeouts++
+		case ProbeRouteMismatch, ProbeBusy, ProbeFailed, ProbeDialFailed, ProbeDisconnected, ProbeUnconfirmed, ProbeTargetUnavailable:
+		default:
+			return fmt.Errorf("invalid probe outcome")
+		}
+	}
+	if success != len(p.RTTMicroseconds) || timeouts != p.TimeoutCount {
+		return fmt.Errorf("probe outcomes do not match settled counts")
+	}
+	return nil
+}
+
+func invalidProbeTime(microseconds int64) bool {
+	return microseconds < 0 || microseconds > maxProbeTime.Microseconds()
 }

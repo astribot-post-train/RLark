@@ -18,37 +18,13 @@ var s3MountOptions = []string{"vfs-cache-mode=writes", "dir-cache-time=5m", "att
 // ResolveS3MountOptions validates and resolves an operator's mount policy.
 // Backend options are rendered into the remote config, not passed as VFS flags.
 func ResolveS3MountOptions(profile, cacheMode string, overrides []string) ([]string, map[string]string, string, error) {
-	options := make(map[string]string)
-	for _, option := range s3MountOptions {
-		key, value, ok := strings.Cut(option, "=")
-		if !ok {
-			value = "true"
-		}
-		options[key] = value
-	}
-	if cacheMode == "off" {
-		options["vfs-cache-mode"] = "off"
-	}
-	backend := make(map[string]string)
-	switch profile {
-	case "", storageref.ProfileDefault:
-	case "read":
-		options["read-only"] = "true"
-	case "archive":
-		options["vfs-cache-mode"] = "off"
-		options["dir-cache-time"] = "5s"
-		options["attr-timeout"] = "1s"
-		backend["chunk_size"] = "32Mi"
-		backend["upload_concurrency"] = "4"
-	default:
-		return nil, nil, "", fmt.Errorf("mount_profile must be default, read or archive")
+	options, backend, err := s3ProfileOptions(profile, cacheMode)
+	if err != nil {
+		return nil, nil, "", err
 	}
 	seen := make(map[string]bool)
 	for _, raw := range overrides {
-		key, value, hasValue := strings.Cut(raw, "=")
-		if !hasValue {
-			value = "true"
-		}
+		key, value := cutMountOption(raw)
 		if seen[key] {
 			return nil, nil, "", fmt.Errorf("duplicate mount option %q", key)
 		}
@@ -56,16 +32,16 @@ func ResolveS3MountOptions(profile, cacheMode string, overrides []string) ([]str
 		if err := validateS3MountOption(key, value); err != nil {
 			return nil, nil, "", err
 		}
-		if strings.HasPrefix(key, "s3-") {
-			backend[strings.ReplaceAll(strings.TrimPrefix(key, "s3-"), "-", "_")] = value
+		if backendKey, ok := strings.CutPrefix(key, "s3-"); ok {
+			backend[strings.ReplaceAll(backendKey, "-", "_")] = value
 		} else {
 			options[key] = value
 		}
 	}
-	if profile == "archive" && options["vfs-cache-mode"] != "off" {
+	if profile == storageref.ProfileArchive && options["vfs-cache-mode"] != "off" {
 		return nil, nil, "", fmt.Errorf("archive profile requires vfs-cache-mode=off")
 	}
-	if profile == "read" && options["read-only"] != "true" {
+	if profile == storageref.ProfileRead && options["read-only"] != "true" {
 		return nil, nil, "", fmt.Errorf("read profile requires read-only=true")
 	}
 	if cacheMode != "" && options["vfs-cache-mode"] != cacheMode {
@@ -76,6 +52,42 @@ func ResolveS3MountOptions(profile, cacheMode string, overrides []string) ([]str
 		result = append(result, key+"="+options[key])
 	}
 	return result, backend, options["vfs-cache-mode"], nil
+}
+
+// s3ProfileOptions are the mount and backend options a profile starts from,
+// before a storage's own mount options.
+func s3ProfileOptions(profile, cacheMode string) (options, backend map[string]string, err error) {
+	options, backend = make(map[string]string), make(map[string]string)
+	for _, option := range s3MountOptions {
+		key, value := cutMountOption(option)
+		options[key] = value
+	}
+	if cacheMode == "off" {
+		options["vfs-cache-mode"] = "off"
+	}
+	switch profile {
+	case storageref.ProfileDefault:
+	case storageref.ProfileRead:
+		options["read-only"] = "true"
+	case storageref.ProfileArchive:
+		options["vfs-cache-mode"] = "off"
+		options["dir-cache-time"] = "5s"
+		options["attr-timeout"] = "1s"
+		backend["chunk_size"] = "32Mi"
+		backend["upload_concurrency"] = "4"
+	default:
+		return nil, nil, fmt.Errorf("mount_profile must be default, read or archive")
+	}
+	return options, backend, nil
+}
+
+// cutMountOption splits key=value; an option without a value is a flag that is on.
+func cutMountOption(option string) (key, value string) {
+	key, value, hasValue := strings.Cut(option, "=")
+	if !hasValue {
+		value = "true"
+	}
+	return key, value
 }
 
 func validateS3MountOption(key, value string) error {

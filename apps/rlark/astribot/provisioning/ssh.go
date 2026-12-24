@@ -20,28 +20,32 @@ type provisionSSH struct {
 	sudoPassword []byte
 }
 
+func loginTarget(machine rlarkv1alpha1.ClusterProvisionMachine, hostKey, hostKeyAlgorithm string) nodessh.Target {
+	return nodessh.Target{Address: machine.Address, Port: int(machine.Port), User: machine.User, HostKey: hostKey, HostKeyAlgorithm: hostKeyAlgorithm}
+}
+
 // DialMachine logs in and checks the account may use sudo.
 func DialMachine(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey string) (Machine, string, error) {
-	client, shown, err := nodessh.DialPinned(ctx, machine.Address, int(machine.Port), machine.User, hostKey, "", password)
+	client, shown, err := nodessh.DialPinned(ctx, loginTarget(machine, hostKey, ""), password)
 	return withSudo(ctx, client, shown, err, machine.User, sudoPassword)
 }
 
 // DialMachinePinned logs in to a host that must show the pinned key.
 func DialMachinePinned(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm string) (Machine, string, error) {
-	client, shown, err := nodessh.DialPinned(ctx, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, password)
+	client, shown, err := nodessh.DialPinned(ctx, loginTarget(machine, hostKey, hostKeyAlgorithm), password)
 	return withSudo(ctx, client, shown, err, machine.User, sudoPassword)
 }
 
 // DialMachineRelay reaches the same pinned host through an authorized relay.
 func DialMachineRelay(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm, relayEndpoint, relayToken string) (Machine, string, error) {
-	client, shown, err := nodessh.DialRelay(ctx, relayEndpoint, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, relayToken, password)
+	client, shown, err := nodessh.DialRelay(ctx, relayEndpoint, relayToken, loginTarget(machine, hostKey, hostKeyAlgorithm), password)
 	return withSudo(ctx, client, shown, err, machine.User, sudoPassword)
 }
 
 // DialMachineKey logs in as root with RLark's login key, which a password login put on the machine
 // (AuthorizeLoginKey), to the host that must show the recorded key: a retry needs no password.
 func DialMachineKey(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, hostKey string, key ssh.Signer) (Machine, error) {
-	client, shown, err := nodessh.DialKey(ctx, machine.Address, int(machine.Port), "root", hostKey, key)
+	client, shown, err := nodessh.DialKey(ctx, nodessh.Target{Address: machine.Address, Port: int(machine.Port), User: "root", HostKey: hostKey}, key)
 	connected, _, sudoErr := withSudo(ctx, client, shown, err, "root", nil)
 	return connected, sudoErr
 }
