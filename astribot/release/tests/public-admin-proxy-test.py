@@ -291,6 +291,8 @@ class PublicProxyTest(unittest.TestCase):
         credentials = self.credentials()
         del credentials["Sec-Fetch-Site"]
         self.assertEqual(self.request("POST", RESTART, **credentials)[0], 200)
+        foreign = {"Origin": "https://foreign.example", "Sec-Fetch-Site": "cross-site"}
+        self.assertEqual(self.request("GET", GET_ROUTES[0], **(self.credentials() | foreign))[0], 200)
 
     def test_denies_other_methods_paths_and_noncanonical_uris(self):
         denied = [
