@@ -1,0 +1,127 @@
+import type { FleetStation, StationFleetMeta } from "./stationFleet.js";
+
+export type FleetViewMode = "table" | "cards" | "wall";
+export type FleetSortKey = "alert" | "name" | "heartbeat" | "restarts";
+export type FleetPowerFilter = "all" | "running" | "powered" | "off" | "alert";
+export type FleetOccupancyFilter = "all" | "occupied" | "idle";
+export interface FleetFilters {
+  q?: string;
+  cluster?: string;
+  model?: string;
+  zone?: string;
+  power?: FleetPowerFilter;
+  occupancy?: FleetOccupancyFilter;
+  alertOnly?: boolean;
+  sort?: FleetSortKey;
+}
+
+export function defaultViewModeForCount(
+  robotCount: number,
+  saved: FleetViewMode | null,
+): FleetViewMode {
+  return saved ?? (robotCount > 12 ? "table" : "cards");
+}
+
+// The powered filter also takes the robots whose driver runs.
+function matchesPower(meta: StationFleetMeta, power: FleetPowerFilter = "all") {
+  if (power === "all") return true;
+  if (power === "powered") return meta.powerBucket === "powered" || meta.powerBucket === "running";
+  return meta.powerBucket === power;
+}
+
+function matchesQuery(item: FleetStation, meta: StationFleetMeta, query: string) {
+  return [
+    item.metadata.name,
+    item.metadata.namespace,
+    item.spec.nodeUID,
+    item.clusterName ?? "",
+    meta.model,
+    meta.zone,
+  ].some((value) => value.toLocaleLowerCase().includes(query));
+}
+
+// What a sort puts first; the name sort has no rank.
+const fleetRanks: Record<Exclude<FleetSortKey, "name">, (meta: StationFleetMeta) => number> = {
+  alert: (meta) => meta.alertSeverity,
+  heartbeat: (meta) => meta.heartbeatMs,
+  restarts: (meta) => meta.restarts,
+};
+
+function fleetOrder(
+  sort: FleetSortKey,
+  metaOf: (item: FleetStation) => StationFleetMeta,
+): (a: FleetStation, b: FleetStation) => number {
+  if (sort === "name")
+    return (a, b) => a.metadata.name.localeCompare(b.metadata.name, undefined, { numeric: true });
+  const rank = (item: FleetStation) => fleetRanks[sort](metaOf(item));
+  const cluster = (item: FleetStation) => item.clusterName ?? item.metadata.namespace;
+  return (a, b) =>
+    rank(b) - rank(a) ||
+    cluster(a).localeCompare(cluster(b)) ||
+    a.metadata.name.localeCompare(b.metadata.name);
+}
+
+export function filterAndSortFleetItems<T extends FleetStation>(
+  items: T[],
+  metaOf: (item: FleetStation) => StationFleetMeta,
+  filters: FleetFilters = {},
+): T[] {
+  const query = filters.q?.trim().toLocaleLowerCase() ?? "";
+  const { cluster, model, zone, power, occupancy = "all", alertOnly, sort = "name" } = filters;
+  return items
+    .filter((item) => {
+      const meta = metaOf(item);
+      return (
+        matchesQuery(item, meta, query) &&
+        (!cluster || (item.clusterID ?? item.metadata.namespace) === cluster) &&
+        (!model || meta.model === model) &&
+        (!zone || meta.zone === zone) &&
+        matchesPower(meta, power) &&
+        (occupancy === "all" || meta.occupied === (occupancy === "occupied")) &&
+        (!alertOnly || meta.alertSeverity > 0)
+      );
+    })
+    .sort(fleetOrder(sort, metaOf));
+}
+
+export type SummaryFilter =
+  | ""
+  | "robots"
+  | "allClear"
+  | "alerts"
+  | "vendor"
+  | "driver"
+  | "powered"
+  | "off"
+  | "home"
+  | "notHome"
+  | "calling"
+  | "camera"
+  | "occupied"
+  | "free"
+  | "offline";
+
+export function matchesSummaryFilter(
+  meta: StationFleetMeta,
+  phase: string,
+  filter: SummaryFilter,
+  isRobot?: boolean,
+): boolean {
+  switch (filter) {
+    case "robots": return Boolean(isRobot);
+    case "allClear": return meta.allClear;
+    case "alerts": return meta.alertSeverity > 0;
+    case "vendor": return meta.vendorHeld;
+    case "driver": return meta.driverReady;
+    case "powered": return meta.powerBucket === "powered";
+    case "off": return meta.powerBucket === "off";
+    case "home": return meta.home;
+    case "notHome": return meta.notHome;
+    case "calling": return meta.calling;
+    case "camera": return meta.cameraFault;
+    case "occupied": return meta.occupied;
+    case "free": return Boolean(isRobot) && !meta.occupied;
+    case "offline": return phase === "Offline";
+    default: return true;
+  }
+}

@@ -10,13 +10,13 @@ import {
 } from "../lib/cameras";
 import type { Machine } from "../lib/machine.js";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
+import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotHealth";
 import { desiredPoseView } from "../lib/robotPose";
-import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotPower.js";
 import { robotVersions } from "../lib/robotVersions";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
+import { offlineCell } from "../lib/stationCameras";
 import { stationRecoveryHint } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
-import { offlineCell } from "../lib/stationFleet";
 import { stationCardNameID } from "../lib/stationElementIDs";
 import { stationTileState, type StationTileState } from "../lib/stationTile";
 import { CameraWall } from "./CameraWall";

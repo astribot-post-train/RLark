@@ -9,6 +9,7 @@ import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
+import * as robotHealth from "../../dist/test/astribot/lib/robotHealth.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
@@ -280,7 +281,7 @@ test("a failed trend read is tried again soon, a good one at the period's own pa
 
 test("a repair that waits for its first step shows its cause and what it waits for", () => {
   const { StationRobotSection } = loadPage("StationRobotSection.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotHealth": robotHealth, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
   });
   const text = (repair) => JSON.stringify(withParts(StationRobotSection({
     zh: false, station: { metadata: { name: "robot", namespace: "ns" } },
@@ -306,7 +307,7 @@ test("the cluster name can be emptied: the default is a hint, not its value", ()
 
 test("the failed self-check items are listed in the console's language", () => {
   const { StationTileOverlay } = loadPage("StationTileOverlay.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotHealth": robotHealth, "../lib/robotRepair": robotRepair,
     "../lib/nodeNetwork": { vendorPageURL: () => "" }, "../lib/siteNodeDisplay": siteNodeDisplay,
     "../lib/stationDisplay": stationDisplay, "../lib/stationElementIDs": stationElementIDs,
   });
@@ -384,7 +385,6 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
     "../../components/shared": { PageToolbar: "Toolbar", useColumnFilter: () => ({ openFor() {} }) },
     "../../i18n": { copy }, "../i18n": i18n,
     "../components/ConfirmDialog": { confirmInPage: async (text) => asked.push(text) },
-    "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
     "../lib/storageClass": storageClass,
   });
   const page = () => withParts(render(() => StorageClassesPage({ copy: copy.en })));

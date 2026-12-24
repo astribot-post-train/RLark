@@ -6,8 +6,9 @@ import ts from "typescript";
 import { ApiError } from "../dist/test/api.js";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
+import { robotReasonLabel } from "../dist/test/astribot/lib/robotReasons.js";
 
-const { homeBlocked, poseView, robotPoseView, robotReasonLabel } = robotPose;
+const { homeBlocked, poseView, robotPoseView } = robotPose;
 const NOW = 1_000_000;
 const report = (phase, reason = "", at = NOW / 1000 - 1) => ({ phase, reason, at });
 const home = (status, reason = "") => ({ action: "home", status, reason, moving: false, at: NOW - 1000 });
@@ -220,6 +221,18 @@ test("a robot wanted home says where it is and why not home; any press value is 
   assert.equal(desiredPoseView(labels("released"), power("control_source: VR"), true).text, "已退出期望回位：控制权在别处（VR）。再点“期望回位”恢复");
   assert.equal(desiredPoseView(labels("released"), power("claimed"), true).text, "Run 占用中，已退出期望回位；再点“期望回位”会打断 Run 回位一次");
   assert.equal(desiredPoseView(labels(""), undefined, true).short, "等待上报");
+});
+
+test("a hold-to-move that ended is said in words", () => {
+  const report = { phase: "stopped", reason: "operator_hold_expired", at: 100 };
+  assert.equal(poseView(undefined, report, 101_000, true).text, "已停止（按住移动已结束）");
+  assert.equal(poseView(undefined, report, 101_000, false).text, "Stopped (the operator's hold-to-move ended)");
+});
+
+test("a joint limit is said whole in Chinese, with nothing of the vendor's English after it", () => {
+  assert.equal(robotReasonLabel("fault: 13231013,13240004", true), "硬件报错（13231013 左臂 1 号关节超限、13240004 右臂 0 号关节超限）");
+  assert.equal(robotReasonLabel("fault: 13220001,13210004", true), "硬件报错（13220001 躯干 0 号关节超限、13210004 头部 0 号关节超限）");
+  assert.equal(robotReasonLabel("fault: 13231013", false), "hardware error (13231013 Left arm joint 1 torque exceeds limit)");
 });
 
 test("a hardware fault's vendor codes are said in words", () => {

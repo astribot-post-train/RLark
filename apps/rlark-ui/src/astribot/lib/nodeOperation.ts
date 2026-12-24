@@ -19,23 +19,17 @@ export function operationStatusClass(phase?: string): string {
   return isOperationTerminal(phase) ? "status-failed" : "status-pending";
 }
 
-// Follow a Station list's continue token to its last page.
-export async function readOperationPages(
-  readPage: (pageToken: string | undefined) => Promise<{ items: NodeOperation[]; continue?: string }>,
-): Promise<NodeOperation[]> {
+// Every operation of a cluster, over all pages, in the API's order: by name.
+export async function listNodeOperations(clusterID: string, signal?: AbortSignal): Promise<NodeOperation[]> {
   const items: NodeOperation[] = [];
   let pageToken: string | undefined;
   do {
-    const page = await readPage(pageToken);
+    const page = await stationsApi.listNodeOperations(clusterID, signal, pageToken);
     items.push(...page.items);
     pageToken = page.continue;
   } while (pageToken);
   return items;
 }
-
-// Every operation of a cluster, over all pages, in the API's order: by name.
-export const listNodeOperations = (clusterID: string, signal?: AbortSignal) =>
-  readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, signal, pageToken));
 
 // The same, newest first.
 export async function readNodeOperations(clusterID: string): Promise<NodeOperation[]> {

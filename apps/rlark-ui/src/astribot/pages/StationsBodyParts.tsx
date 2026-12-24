@@ -4,7 +4,7 @@ import { isControlPlaneLabels } from "../lib/nodeRole";
 import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
 import { outstandingRestart } from "../lib/nodeRestart";
-import { stationCameraCells } from "../lib/stationFleet";
+import { stationCameraCells } from "../lib/stationCameras";
 import { CameraWallView } from "./CameraWallView";
 import { StationCardItem, StationHolderSwitch, StationInventoryRow } from "./StationListParts";
 import { AdmissionRecords } from "./AdmissionRecords";

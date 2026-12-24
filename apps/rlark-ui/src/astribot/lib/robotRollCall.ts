@@ -1,8 +1,8 @@
 import { ApiError } from "../../api.js";
 import { stationsApi, type RobotRollCallPhase, type RobotRollCallResult } from "../api.js";
 import { bilingual } from "../i18n.js";
-import { robotReasonLabel } from "./robotPose.js";
 import { robotPowerNote } from "./robotPower.js";
+import { robotReasonLabel } from "./robotReasons.js";
 
 const phaseText: Record<RobotRollCallPhase, [string, string]> = {
   homing: ["回位中", "Returning home"],

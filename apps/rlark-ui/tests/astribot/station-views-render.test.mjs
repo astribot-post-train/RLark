@@ -4,7 +4,8 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
-import { extractStationMeta, stationCameraCells } from "../../dist/test/astribot/lib/stationFleet.js";
+import { stationCameraCells } from "../../dist/test/astribot/lib/stationCameras.js";
+import { extractStationMeta } from "../../dist/test/astribot/lib/stationFleet.js";
 
 const pages = fileURLToPath(new URL("../../src/astribot/pages/", import.meta.url));
 const outDir = fileURLToPath(new URL("../../dist/test/station-views", import.meta.url));

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractStationMeta, stationCameraCells } from "../../dist/test/astribot/lib/stationFleet.js";
+import { stationCameraCells } from "../../dist/test/astribot/lib/stationCameras.js";
+import { extractStationMeta } from "../../dist/test/astribot/lib/stationFleet.js";
 import { filterFleet, groupFleet, heldRobotsOf, pageFleet } from "../../dist/test/astribot/lib/stationFleetView.js";
 import { buildStationKpis } from "../../dist/test/astribot/lib/stationKpis.js";
 import { keyOf } from "../../dist/test/astribot/lib/stationKeys.js";

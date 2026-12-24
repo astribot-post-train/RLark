@@ -13,8 +13,6 @@ const SHOWN_FOR_MS = 24 * 60 * 60 * 1000;
 export interface RobotRejoinTrack {
   clusterID: string;
   nodeName: string;
-  machineName: string;
-  requestID: string;
   operationName: string;
 }
 
@@ -60,12 +58,19 @@ const rejoinLabels: Record<RejoinPhase, ZhEn> = {
   Pending: ["重接已提交", "Rejoin submitted"],
 };
 
+export interface RobotRejoinObservation {
+  phase: string;
+  text: string;
+  title: string;
+  alert: boolean;
+}
+
 export function describeRejoin(
   phase: RejoinPhase,
   stage: string | undefined,
   reason: string,
   zh: boolean,
-): { text: string; title: string; alert: boolean } {
+): RobotRejoinObservation {
   const t = bilingual(zh);
   const step = rejoinStageLabel(stage, zh);
   const label = t(...rejoinLabels[phase]);
@@ -73,7 +78,7 @@ export function describeRejoin(
   let text = label;
   if (alert && reason) text = `${label}${t("：", ": ")}${reason}`;
   else if (phase !== "Succeeded" && step) text = `${label} · ${step}`;
-  return { alert, title: text, text };
+  return { phase, text, title: text, alert };
 }
 
 // The Gateway prefixes the request id of a rejoin's Join with "rejoin-".
@@ -96,66 +101,46 @@ export interface RobotRejoinCardState {
   submitting?: boolean;
   error?: string;
   track?: RobotRejoinTrack;
+  // As GET /node-operations answered. The rejoin POST body is a sketch, always Pending, and is not kept here.
   operation?: NodeOperation;
-  // True only after GET /node-operations/{name} returned this object. The rejoin POST body is a sketch, always Pending.
-  confirmed?: boolean;
 }
 
-// True while a click is in flight, or a task is accepted and not yet terminal. An error or a finished phase can be clicked again.
+// True while a click is in flight, or a task is accepted and not yet terminal. An error or a finished phase can be
+// clicked again, but an error about an operation that still runs does not free the button.
 export function rejoinBusy(task: RobotRejoinCardState | undefined): boolean {
   if (!task) return false;
   if (task.submitting) return true;
-  const running = task.track !== undefined && !(task.confirmed && isOperationTerminal(task.operation?.status?.phase));
-  // An error frees the button unless the task it is about is confirmed and still running.
-  return task.error ? running && Boolean(task.confirmed && task.operation) : running;
+  if (task.operation) return !isOperationTerminal(task.operation.status?.phase);
+  return Boolean(task.track) && !task.error;
 }
 
 // What the page state has to change for: a new task, a new phase bucket, or an error. A stage change inside Running is not one of these.
-export function rejoinCoarseKey(
-  task: RobotRejoinCardState | undefined,
-): string {
+export function rejoinCoarseKey(task: RobotRejoinCardState | undefined): string {
   if (!task) return "";
-  const phase =
-    task.confirmed && task.operation ? rejoinPhase(task.operation) : "";
   return [
     task.submitting ? "1" : "0",
     task.error ?? "",
     task.track?.operationName ?? "",
-    task.confirmed ? "1" : "0",
-    phase,
+    task.operation ? rejoinPhase(task.operation) : "",
   ].join("\u001f");
-}
-
-export interface RobotRejoinObservation {
-  phase: string;
-  text: string;
-  title: string;
-  alert: boolean;
 }
 
 // The line the card draws. The POST sketch is not a phase: until GET confirms the object, the card says it is reading that name.
 export function rejoinObservation(
-  task: RobotRejoinCardState,
+  { operation, error, track }: RobotRejoinCardState,
   zh: boolean,
 ): RobotRejoinObservation {
   const t = bilingual(zh);
-  const operation = task.confirmed ? task.operation : undefined;
-  if (task.submitting && !task.track) {
-    const text = t("正在提交重接…", "Submitting rejoin…");
-    return { phase: "submitting", text, title: text, alert: false };
-  }
-  if (operation) {
-    const phase = rejoinPhase(operation);
-    return { phase, ...describeRejoin(phase, operation.status?.stage, rejoinConditionReason(operation), zh) };
-  }
-  if (task.error) return { phase: "Failed", text: task.error, title: task.error, alert: true };
-  if (task.track) {
-    const name = task.track.operationName;
+  if (operation)
+    return describeRejoin(rejoinPhase(operation), operation.status?.stage, rejoinConditionReason(operation), zh);
+  if (error) return { phase: "Failed", text: error, title: error, alert: true };
+  if (track) {
+    const name = track.operationName;
     const text = t(`重接已接受，正在读取 ${name}`, `Rejoin accepted, reading ${name}`);
     return { phase: "Pending", text, title: name, alert: false };
   }
-  const text = t("正在准备重接…", "Preparing rejoin…");
-  return { phase: "Pending", text, title: text, alert: false };
+  const text = t("正在提交重接…", "Submitting rejoin…");
+  return { phase: "submitting", text, title: text, alert: false };
 }
 
 // The task for this cluster and node only. A stored id that still runs wins; otherwise the newest non-terminal rejoin,

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  listNodeOperations,
   operationStatusClass,
   pollNodeOperation,
   readNodeOperations,
-  readOperationPages,
 } from "../../dist/test/astribot/lib/nodeOperation.js";
 
 globalThis.sessionStorage = { getItem: () => null };
@@ -42,17 +42,6 @@ test("polling outlives a failed read and stops at Blocked", async (t) => {
   assert.equal(urls.length, 3);
 });
 
-test("list pages follow continue to the last page", async () => {
-  const calls = [];
-  const items = await readOperationPages(async (pageToken) => {
-    calls.push(pageToken);
-    if (!pageToken) return { items: [operation("join-rejoin-aaaa", "Running")], continue: "page-2" };
-    return { items: [operation("join-rejoin-bbbb", "Failed")], continue: "" };
-  });
-  assert.deepEqual(calls, [undefined, "page-2"]);
-  assert.deepEqual(items.map((item) => item.metadata.name), ["join-rejoin-aaaa", "join-rejoin-bbbb"]);
-});
-
 test("operations are read to the last page and listed newest first", async (t) => {
   const urls = serve(t, [
     { items: [operation("a", "Succeeded", "2026-12-01T00:00:00Z"), operation("b", "Succeeded", "2026-12-03T00:00:00Z")], continue: "next" },
@@ -60,4 +49,14 @@ test("operations are read to the last page and listed newest first", async (t) =
   ]);
   assert.deepEqual((await readNodeOperations("c1")).map((item) => item.metadata.name), ["b", "c", "a"]);
   assert.match(urls[1], /continue=next/);
+});
+
+test("list pages follow continue to the last page", async (t) => {
+  const urls = serve(t, [
+    { items: [operation("join-rejoin-aaaa", "Running")], continue: "page-2" },
+    { items: [operation("join-rejoin-bbbb", "Failed")], continue: "" },
+  ]);
+  const items = await listNodeOperations("c1");
+  assert.deepEqual(urls.map((url) => new URL(url, "http://console.test").searchParams.get("continue")), [null, "page-2"]);
+  assert.deepEqual(items.map((item) => item.metadata.name), ["join-rejoin-aaaa", "join-rejoin-bbbb"]);
 });

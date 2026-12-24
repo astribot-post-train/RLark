@@ -8,11 +8,8 @@ import {
   type LiveStreamChoice,
 } from "../lib/cameraLiveSettings";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import {
-  defaultViewModeForCount,
-  type FleetStation,
-  type FleetViewMode,
-} from "../lib/stationFleet";
+import type { FleetStation } from "../lib/stationFleet";
+import { defaultViewModeForCount, type FleetViewMode } from "../lib/stationFleetFilters";
 import type { StationFilterValues } from "../lib/stationFleetView";
 import { keyOf, selectionKey } from "../lib/stationKeys";
 import { useStationFilters } from "./useStationFilters";

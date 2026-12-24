@@ -11,7 +11,6 @@ type MockRejoinOp = {
   nodeName: string;
   requestID: string;
   startedAt: number;
-  fail: boolean;
 };
 
 // A corrupt record starts the mock afresh; the unit tests load this module without a sessionStorage at all.
@@ -25,7 +24,7 @@ function storedMockRejoinOps(): MockRejoinOp[] {
 const mockRejoinOps = new Map(storedMockRejoinOps().map((op) => [op.name, op]));
 
 // The phase and stage a simulated rejoin has reached after so many milliseconds.
-const mockRejoinTimeline: [number, "Pending" | "Running" | "Succeeded" | "Failed", string][] = [
+const mockRejoinTimeline: [number, "Pending" | "Running" | "Succeeded", string][] = [
   [5500, "Succeeded", "VerifyRLark"],
   [3500, "Running", "VerifyNode"],
   [1500, "Running", "Preflight"],
@@ -34,13 +33,7 @@ const mockRejoinTimeline: [number, "Pending" | "Running" | "Succeeded" | "Failed
 
 function mockRejoinView(op: MockRejoinOp) {
   const elapsed = Date.now() - op.startedAt;
-  const failed = op.fail && elapsed >= 2000;
-  const [, phase, stage] = failed
-    ? ([0, "Failed", "Preflight"] as const)
-    : mockRejoinTimeline.find(([after]) => elapsed >= after)!;
-  const conditions = failed
-    ? [{ type: "Failed", status: "False", reason: "EntryUnreachable", message: "mock: the entry device did not answer" }]
-    : [];
+  const [, phase, stage] = mockRejoinTimeline.find(([after]) => elapsed >= after)!;
   return {
     apiVersion: "station.rlark.io/v1alpha1",
     kind: "NodeOperation",
@@ -55,11 +48,7 @@ function mockRejoinView(op: MockRejoinOp) {
       clusterID: op.clusterID,
       requestID: `rejoin-${op.requestID}`,
     },
-    status: {
-      phase,
-      ...(stage ? { stage } : {}),
-      ...(conditions.length ? { conditions } : {}),
-    },
+    status: { phase, ...(stage ? { stage } : {}) },
   };
 }
 
@@ -91,7 +80,7 @@ export const rejoinRoute: Route = async (method, path, request) => {
     const ops = [...mockRejoinOps.values()];
     const same = ops.find((op) => op.requestID === requestID);
     if (same) return json({ data: mockRejoinView(same) }, 202);
-    const active = ops.some((op) => !["Succeeded", "Failed"].includes(mockRejoinView(op).status.phase));
+    const active = ops.some((op) => mockRejoinView(op).status.phase !== "Succeeded");
     if (active) return json({ code: "REJOIN_IN_PROGRESS", error: "another rejoin request is active" }, 409);
     const op = {
       name: `join-rejoin-${requestID.slice(0, 24)}`,
@@ -99,7 +88,6 @@ export const rejoinRoute: Route = async (method, path, request) => {
       nodeName: "s1u-02-x86",
       requestID,
       startedAt: Date.now(),
-      fail: requestID.includes("fail"),
     };
     mockRejoinOps.set(op.name, op);
     sessionStorage.setItem(MOCK_REJOIN_KEY, JSON.stringify([...mockRejoinOps.values()]));

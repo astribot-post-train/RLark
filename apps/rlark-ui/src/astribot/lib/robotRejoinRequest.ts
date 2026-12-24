@@ -27,20 +27,10 @@ function apiCode(reason: unknown): string {
   return body?.code ?? "";
 }
 
-function taskOf(
-  { clusterID, nodeName }: RejoinRobot,
-  operation: NodeOperation,
-  machineName = "",
-): RobotRejoinCardState {
-  const track = {
-    clusterID,
-    nodeName,
-    machineName,
-    requestID: operation.spec.requestID ?? "",
-    operationName: operation.metadata.name,
-  };
-  return { track, operation, confirmed: true };
-}
+const taskOf = ({ clusterID, nodeName }: RejoinRobot, operation: NodeOperation): RobotRejoinCardState => ({
+  track: { clusterID, nodeName, operationName: operation.metadata.name },
+  operation,
+});
 
 // The clusters' operations, with those the page waits for that a list left out. What cannot be read is left out.
 async function readOperations(clusterIDs: Set<string>, tracks: RobotRejoinTrack[], signal: AbortSignal) {
@@ -81,9 +71,7 @@ export async function findRejoins(
       Date.now(),
       Boolean(track),
     );
-    if (!operation) continue;
-    const task = taskOf(robot, operation, track?.machineName);
-    found.set(key, track?.operationName === operation.metadata.name ? { ...task, track } : task);
+    if (operation) found.set(key, taskOf(robot, operation));
   }
   return found;
 }
@@ -138,10 +126,7 @@ export async function submitRejoin(
         )
       );
     // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
-    return {
-      track: { clusterID, nodeName, machineName: machines[0].name, requestID, operationName: accepted.metadata.name },
-      confirmed: false,
-    };
+    return { track: { clusterID, nodeName, operationName: accepted.metadata.name } };
   } catch (reason) {
     const underWay = underWayCodes.has(apiCode(reason))
       ? await rejoinUnderWay(robot, signal).catch(() => undefined)

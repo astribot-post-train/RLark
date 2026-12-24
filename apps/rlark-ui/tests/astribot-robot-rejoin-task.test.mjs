@@ -75,9 +75,9 @@ test("the remembered task is per cluster and node, and a request id is a DNS lab
     getItem: () => JSON.stringify(saved),
     setItem: (_key, value) => { saved.splice(0, saved.length, ...JSON.parse(value)); },
   };
-  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", machineName: "m1", requestID: "card1", operationName: "join-rejoin-aaaa" });
-  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", machineName: "m1", requestID: "card2", operationName: "join-rejoin-bbbb" });
-  writeRejoinTrack(storage, { clusterID: "cluster-b", nodeName: "s1u-02-x86", machineName: "m9", requestID: "card3", operationName: "join-rejoin-cccc" });
+  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", operationName: "join-rejoin-aaaa" });
+  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", operationName: "join-rejoin-bbbb" });
+  writeRejoinTrack(storage, { clusterID: "cluster-b", nodeName: "s1u-02-x86", operationName: "join-rejoin-cccc" });
   const tracks = readRejoinTracks(storage);
   assert.equal(tracks.length, 2);
   assert.equal(tracks.find((track) => track.clusterID === "cluster-a").operationName, "join-rejoin-bbbb");
@@ -107,23 +107,23 @@ test("an operation that does not name this cluster is not this card's task", () 
 });
 
 test("the accept sketch is not a phase, and a stage change does not change the page state key", () => {
-  const track = { clusterID: "cluster-a", nodeName: "s1u-02-x86", machineName: "m1", requestID: "card", operationName: "join-rejoin-aaaa" };
-  const reading = rejoinObservation({ track, confirmed: false }, true);
+  const track = { clusterID: "cluster-a", nodeName: "s1u-02-x86", operationName: "join-rejoin-aaaa" };
+  const reading = rejoinObservation({ track }, true);
   assert.match(reading.text, /正在读取 join-rejoin-aaaa/);
   assert.equal(reading.alert, false);
   const preflight = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "Preflight", requestID: "rejoin-card" });
   const verify = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "VerifyNode", requestID: "rejoin-card" });
-  assert.equal(rejoinCoarseKey({ track, operation: preflight, confirmed: true }), rejoinCoarseKey({ track, operation: verify, confirmed: true }));
-  assert.match(rejoinObservation({ track, operation: verify, confirmed: true }, true).text, /RLark 登记/);
-  assert.equal(rejoinBusy({ track, confirmed: false }), true);
-  assert.equal(rejoinBusy({ track, operation: verify, confirmed: true }), true);
+  assert.equal(rejoinCoarseKey({ track, operation: preflight }), rejoinCoarseKey({ track, operation: verify }));
+  assert.match(rejoinObservation({ track, operation: verify }, true).text, /RLark 登记/);
+  assert.equal(rejoinBusy({ track }), true);
+  assert.equal(rejoinBusy({ track, operation: verify }), true);
   assert.equal(rejoinBusy({ error: "重接没有提交：没有 Machine" }), false);
   const failed = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Failed", {
     requestID: "rejoin-card",
     conditions: [{ type: "Failed", status: "False", reason: "EntryUnreachable", message: "hub silent" }],
   });
-  assert.equal(rejoinBusy({ track, operation: failed, confirmed: true }), false);
-  const failedView = rejoinObservation({ track, operation: failed, confirmed: true }, true);
+  assert.equal(rejoinBusy({ track, operation: failed }), false);
+  const failedView = rejoinObservation({ track, operation: failed }, true);
   assert.equal(failedView.alert, true);
   assert.match(failedView.text, /EntryUnreachable: hub silent/);
 });

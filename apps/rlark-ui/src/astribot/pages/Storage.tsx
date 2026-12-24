@@ -12,8 +12,12 @@ import {
 import { copy, type Copy } from "../../i18n";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { storageCopy } from "../i18n";
-import { storageLocation, storageProviderLabel } from "../lib/smbStorage";
-import { normalizeStorageClass, type StorageClass } from "../lib/storageClass";
+import {
+  normalizeStorageClass,
+  storageLocation,
+  storageProviderLabel,
+  type StorageClass,
+} from "../lib/storageClass";
 import { StorageClassCreatePage } from "./StorageClassCreatePage";
 import { StorageClassDetailPage } from "./StorageClassDetailPage";
 
