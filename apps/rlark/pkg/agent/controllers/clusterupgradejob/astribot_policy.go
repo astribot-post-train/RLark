@@ -21,11 +21,8 @@ func (r *pullReconciler) attemptDriver(ctx context.Context, job *rlarkv1alpha1.C
 	return driverUnder(policy, NewK8sDriver(r.c.LocalKubeClient, r.c.ManagementNamespace), r.c.ManagementClient, job), nil
 }
 
-// driverUnder is the driver a member's policy selects; without a policy the upstream installer runs.
+// driverUnder is the driver a member's policy selects.
 func driverUnder(policy *clusterupgrade.JobPolicy, upstream *K8sDriver, management client.Reader, child *rlarkv1alpha1.ClusterUpgradeJob) UpgradeDriver {
-	if policy == nil {
-		return upstream
-	}
 	attempt := &policyDriver{K8sDriver: upstream, policy: *policy, child: child}
 	if policy.Mode == clusterupgrade.DriverStock {
 		attempt.jobName, attempt.serviceAccount = clusterupgrade.LockedStockJobName(string(child.UID)), clusterupgrade.StockJobServiceAccount
@@ -35,7 +32,7 @@ func driverUnder(policy *clusterupgrade.JobPolicy, upstream *K8sDriver, manageme
 	return &imagesDriver{policyDriver: attempt, management: management}
 }
 
-// jobPolicy is the member policy an attempt runs under; nil is the upstream installer.
+// jobPolicy is the member policy an attempt runs under.
 func (r *pullReconciler) jobPolicy(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (*clusterupgrade.JobPolicy, error) {
 	if job.Status.Phase == rlarkv1alpha1.ClusterUpgradeJobUpgrading {
 		return startedPolicy(job), nil
@@ -50,20 +47,16 @@ func (r *pullReconciler) jobPolicy(ctx context.Context, job *rlarkv1alpha1.Clust
 // startedPolicy is the mode a running Job already selected. Its outcome is read
 // even when the member's policy was changed or is temporarily unavailable.
 func startedPolicy(job *rlarkv1alpha1.ClusterUpgradeJob) *clusterupgrade.JobPolicy {
-	switch job.Status.JobName {
-	case clusterupgrade.JobName(string(job.UID)):
-		return &clusterupgrade.JobPolicy{}
-	case clusterupgrade.LockedStockJobName(string(job.UID)):
+	if job.Status.JobName == clusterupgrade.LockedStockJobName(string(job.UID)) {
 		return &clusterupgrade.JobPolicy{Mode: clusterupgrade.DriverStock}
-	default:
-		return nil
 	}
+	return &clusterupgrade.JobPolicy{}
 }
 
 // verifyTarget refuses a stock attempt on a cluster that did not declare itself stock, and a managed child whose
 // approved cluster is no longer this one.
 func (r *pullReconciler) verifyTarget(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, policy *clusterupgrade.JobPolicy) error {
-	stock := policy == nil || policy.Mode == clusterupgrade.DriverStock
+	stock := policy.Mode == clusterupgrade.DriverStock
 	approvedUID := job.Annotations[clusterupgrade.ChildClusterUIDAnnotation]
 	if !stock && approvedUID == "" {
 		return nil
@@ -80,7 +73,7 @@ func (r *pullReconciler) verifyTarget(ctx context.Context, job *rlarkv1alpha1.Cl
 	if approvedUID == "" {
 		return nil
 	}
-	managed := policy != nil && policy.Mode == clusterupgrade.ManagedNodeMode
+	managed := policy.Mode == clusterupgrade.ManagedNodeMode
 	optedIn := cluster.Annotations[clusterupgrade.ManagedBatchAnnotation] == "enabled"
 	if !managed || !optedIn || approvedUID != string(cluster.UID) {
 		return fmt.Errorf("managed upgrade policy or cluster identity does not match the approved child")

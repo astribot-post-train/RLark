@@ -49,7 +49,7 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	if err != nil {
 		return executorInterrupted(ctx, err)
 	}
-	if policy == nil || policy.Deployment != request.Deployment || policy.Mode != request.Mode {
+	if policy.Deployment != request.Deployment || policy.Mode != request.Mode {
 		return errors.New("no matching image-only upgrade executor policy")
 	}
 	plan, err := ParseImagePlan(request.DeployConfig, request.Mode)

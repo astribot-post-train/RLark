@@ -8,10 +8,10 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/upgrader/kubernetes"
 )
 
-// UpgradeStockDataPlane applies the standard Kubernetes component profile.
-// It is selected by explicitly opted-in stock batch children.
+// UpgradeStockDataPlane applies the standard Kubernetes component profile to the member cluster it runs in, for a stock
+// batch child that holds the member's Lease.
 func UpgradeStockDataPlane(ctx context.Context, cfg *types.DeployConfig, rollback bool, check func(context.Context) error) error {
-	u, err := kubernetes.NewStockDataPlane(cfg, check)
+	u, err := kubernetes.NewStockDataPlane(check)
 	if err != nil {
 		return err
 	}

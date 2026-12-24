@@ -14,7 +14,6 @@ const (
 	ChildNameEnv       = "RLARK_UPGRADE_CHILD_NAME"
 	ClusterEnv         = "RLARK_UPGRADE_CLUSTER"
 	DeploymentEnv      = "RLARK_UPGRADE_DEPLOYMENT"
-	StockLockEnv       = "RLARK_UPGRADE_STOCK_LOCK"
 	ConfigFromStateEnv = "RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE"
 	PodNameEnv         = "POD_NAME"
 	PodUIDEnv          = "POD_UID"
@@ -54,7 +53,6 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 }
 
 // ConfigureLockedStock keeps the stock ServiceAccount and enables checkpoint recovery.
-// Only the locally pinned executor can be trusted to honor the lock.
 func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool) {
 	metav1.SetMetaDataLabel(&job.ObjectMeta, ChildUIDLabel, childUID)
 	configureExecutorRetry(job)
@@ -63,7 +61,6 @@ func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool
 	*job.Spec.ActiveDeadlineSeconds += *job.Spec.ActiveDeadlineSeconds/2 + 2*executorHandoffSeconds
 	container := &job.Spec.Template.Spec.Containers[0]
 	container.Env = append(container.Env, podIdentityEnv(DriverStock, childUID)...)
-	container.Env = append(container.Env, corev1.EnvVar{Name: StockLockEnv, Value: "1"})
 	if useStateConfig {
 		container.Env = append(container.Env, corev1.EnvVar{Name: ConfigFromStateEnv, Value: "1"})
 	}

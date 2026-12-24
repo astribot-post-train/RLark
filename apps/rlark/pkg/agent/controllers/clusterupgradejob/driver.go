@@ -18,10 +18,6 @@ type UpgradeDriver interface {
 	// (current image + deploy config) across upgrades.
 	StateStore() StateStore
 
-	// FindsOwnBaseline reports that the workload reads what it rolls back to by itself,
-	// so that it can roll back on a cluster without recorded state.
-	FindsOwnBaseline() bool
-
 	// OwnsState reports whether the recorded state can speak for this attempt.
 	OwnsState(state *ClusterState) bool
 

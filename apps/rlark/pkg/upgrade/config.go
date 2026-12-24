@@ -7,9 +7,7 @@ import (
 
 // Config holds the upgrade configuration
 type Config struct {
-	// StockDataPlane selects the upstream workload topology for stock batch jobs.
-	StockDataPlane bool
-	// Locked is what a stock job that holds the member's Lease adds; nil without one.
+	// Locked is a stock job's part, read under the member's Lease; nil in the standalone tool.
 	Locked *LockedStock
 
 	// DeployConfigPath is the path to the deploy config file

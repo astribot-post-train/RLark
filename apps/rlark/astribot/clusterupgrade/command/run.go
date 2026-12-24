@@ -13,35 +13,32 @@ import (
 )
 
 const (
-	ExitSuccess             = 0
-	ExitUpgradeFailed       = 1
-	ExitRolledBack          = 2
-	ExitRollbackFailed      = 3
-	ExitPrecheckFailed      = 4
-	ExitExecutorInterrupted = 143
+	exitSuccess             = 0
+	exitUpgradeFailed       = 1
+	exitRolledBack          = 2
+	exitRollbackFailed      = 3
+	exitPrecheckFailed      = 4
+	exitExecutorInterrupted = 143
 )
 
 // Run handles an Astribot execution mode and returns whether it selected one.
-func Run(ctx context.Context, mode string, config *upgrade.Config) (bool, int) {
+func Run(ctx context.Context, config *upgrade.Config) (bool, int) {
 	logger := log.GetLogger()
 	if brokerConfig := os.Getenv("RLARK_NODE_IMAGE_BROKER_CONFIG"); brokerConfig != "" {
 		if err := clusterupgrade.ServeNodeImageBroker(ctx, brokerConfig); err != nil {
 			logger.Error(err, "node image broker stopped")
-			return true, ExitPrecheckFailed
+			return true, exitPrecheckFailed
 		}
-		return true, ExitSuccess
+		return true, exitSuccess
 	}
+	mode := os.Getenv(clusterupgrade.ModeEnv)
 	switch mode {
 	case "":
 		return false, 0
-	case clusterupgrade.DriverStock:
-		if os.Getenv(clusterupgrade.StockLockEnv) != "1" {
-			return false, 0
-		}
-	case clusterupgrade.ClusterOnlyMode, clusterupgrade.ManagedNodeMode:
+	case clusterupgrade.DriverStock, clusterupgrade.ClusterOnlyMode, clusterupgrade.ManagedNodeMode:
 	default:
 		logger.Error(fmt.Errorf("unrecognized upgrade execution mode"), "invalid configuration")
-		return true, ExitPrecheckFailed
+		return true, exitPrecheckFailed
 	}
 	identity := clusterupgrade.ExecutorIdentity{
 		ChildUID: os.Getenv(clusterupgrade.ChildUIDEnv), ChildName: os.Getenv(clusterupgrade.ChildNameEnv),
@@ -58,7 +55,7 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 	data, err := os.ReadFile(config.DeployConfigPath)
 	if err != nil {
 		logger.Error(err, "read image-only upgrade config")
-		return ExitPrecheckFailed
+		return exitPrecheckFailed
 	}
 	err = clusterupgrade.RunInCluster(ctx, clusterupgrade.JobRequest{
 		ExecutorIdentity: identity,
@@ -73,7 +70,7 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 		logger.Error(err, "image-only upgrade completed with an error")
 		clusterupgrade.WriteJobDiagnostic(err)
 		if clusterupgrade.Interrupted(ctx, err) {
-			return ExitExecutorInterrupted
+			return exitExecutorInterrupted
 		}
 	}
 	return exitCode(err)
@@ -88,7 +85,7 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		requested, err = os.ReadFile(config.DeployConfigPath)
 		if err != nil {
 			logger.Error(err, "read locked stock deploy config")
-			return ExitPrecheckFailed
+			return exitPrecheckFailed
 		}
 	}
 	stock, err := clusterupgrade.HoldStockInCluster(ctx, identity)
@@ -96,16 +93,16 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		logger.Error(err, "acquire stock upgrade lease")
 		clusterupgrade.WriteJobDiagnostic(err)
 		if clusterupgrade.Interrupted(ctx, err) {
-			return ExitExecutorInterrupted
+			return exitExecutorInterrupted
 		}
-		return ExitPrecheckFailed
+		return exitPrecheckFailed
 	}
 	err = stock.Run(string(requested), fromState, config.AutoRollback, func(effective, baseline string) (clusterupgrade.StockOperations, error) {
 		config.Locked = &upgrade.LockedStock{DeployConfig: effective, RollbackConfig: baseline, CheckWrite: stock.Check}
 		return upgrade.NewUpgrader(config)
 	})
 	if stock.Finish(ctx, err) {
-		return ExitExecutorInterrupted
+		return exitExecutorInterrupted
 	}
 	if err == nil {
 		logger.Info("stock upgrade completed successfully")
@@ -120,12 +117,12 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 func exitCode(err error) int {
 	switch {
 	case err == nil:
-		return ExitSuccess
+		return exitSuccess
 	case errors.Is(err, clusterupgrade.ErrRolledBack):
-		return ExitRolledBack
+		return exitRolledBack
 	case errors.Is(err, clusterupgrade.ErrRollbackFailed):
-		return ExitRollbackFailed
+		return exitRollbackFailed
 	default:
-		return ExitUpgradeFailed
+		return exitUpgradeFailed
 	}
 }

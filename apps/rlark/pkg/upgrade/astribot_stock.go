@@ -2,74 +2,53 @@ package upgrade
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"github.com/go-logr/logr"
+
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 )
 
 // LockedStock is a stock upgrade under the member's Lease: the configurations read under it, in place of the mounted
-// files, and the check of the Lease before every write.
+// files, and the check of the Lease before every write. An empty RollbackConfig leaves nothing to return to.
 type LockedStock struct {
 	DeployConfig   string
 	RollbackConfig string
 	CheckWrite     func(context.Context) error
 }
 
-// installStock applies a configuration to the upstream data-plane components.
-func (u *Upgrader) installStock(ctx context.Context, deployConfig *types.DeployConfig, rollback bool) error {
-	var checkWrite func(context.Context) error
-	if u.config.Locked != nil {
-		checkWrite = u.config.Locked.CheckWrite
-	}
-	return rlarkadm.UpgradeStockDataPlane(ctx, deployConfig, rollback, checkWrite)
-}
-
-// loadDeployConfig reads what to install: the stored configuration read under the member Lease, or the mounted file.
-func loadDeployConfig(config *Config) (*types.DeployConfig, error) {
-	var deployConfig *types.DeployConfig
+// newLockedUpgrader takes both configurations from config.Locked.
+func newLockedUpgrader(config *Config, logger logr.Logger) (*Upgrader, error) {
+	upgrader := &Upgrader{config: config, logger: logger}
 	var err error
-	if config.Locked != nil {
-		deployConfig, err = types.ParseDeployConfig([]byte(config.Locked.DeployConfig))
-	} else {
-		deployConfig, err = rlarkadm.LoadDeployConfig(config.DeployConfigPath)
+	if upgrader.deployConfig, err = parseStockConfig(config.Locked.DeployConfig, "stock upgrade"); err != nil {
+		return nil, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("load deploy config: %w", err)
+	if config.Locked.RollbackConfig != "" {
+		if upgrader.rollbackConfig, err = parseStockConfig(config.Locked.RollbackConfig, "locked stock rollback"); err != nil {
+			return nil, err
+		}
 	}
-	if config.StockDataPlane {
-		return deployConfig, deployConfig.ValidateStockUpgrade("stock upgrade")
+	if upgrader.healthChecker, err = NewHealthChecker("", DefaultHealthThreshold()); err != nil {
+		logger.Info("failed to create health checker, health check will be skipped", "error", err)
 	}
-	if err := deployConfig.ValidateForUpgrade(); err != nil {
-		return nil, fmt.Errorf("validate deploy config: %w", err)
-	}
-	return deployConfig, nil
+	return upgrader, nil
 }
 
-// loadRollbackConfig reads what a failed upgrade returns to. The snapshot read under the member Lease is the only
-// source when there is one. An empty snapshot, or a mounted file that the stock installer cannot apply, leaves nothing to
-// return to (nil).
-func loadRollbackConfig(config *Config, deployConfig *types.DeployConfig) (*types.DeployConfig, error) {
-	if config.Locked == nil {
-		rollbackConfig, err := rlarkadm.LoadDeployConfig(config.RollbackConfigPath)
-		if err != nil {
-			// Rollback config is optional for the upstream installer.
-			log.GetLogger().Info("rollback config not found, using deploy config as fallback")
-			return deployConfig, nil
-		}
-		if config.StockDataPlane && !rollbackConfig.IsKubernetesDataPlane() {
-			log.GetLogger().Info("rollback config is not a Kubernetes data-plane DeployConfig, a failed upgrade cannot be rolled back")
-			return nil, nil
-		}
-		return rollbackConfig, nil
-	}
-	if config.Locked.RollbackConfig == "" {
-		return nil, nil
-	}
-	rollbackConfig, err := types.ParseDeployConfig([]byte(config.Locked.RollbackConfig))
+func parseStockConfig(data, label string) (*types.DeployConfig, error) {
+	config, err := types.ParseDeployConfig([]byte(data))
 	if err != nil {
-		return nil, fmt.Errorf("parse locked stock rollback config: %w", err)
+		return nil, fmt.Errorf("parse %s config: %w", label, err)
 	}
-	return rollbackConfig, rollbackConfig.ValidateStockUpgrade("locked stock rollback")
+	return config, config.ValidateStockUpgrade(label)
+}
+
+// installStock applies a configuration to the upstream data-plane components.
+func (u *Upgrader) installStock(ctx context.Context, config *types.DeployConfig, rollback bool) error {
+	if config == nil {
+		return errors.New("no verified rollback configuration")
+	}
+	return rlarkadm.UpgradeStockDataPlane(ctx, config, rollback, u.config.Locked.CheckWrite)
 }

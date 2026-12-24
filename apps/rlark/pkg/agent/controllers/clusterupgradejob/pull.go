@@ -117,15 +117,7 @@ func (r *pullReconciler) startUpgrade(ctx context.Context, job *rlarkv1alpha1.Cl
 		return ctrl.Result{}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobFailed, "", fmt.Sprintf("prepare config: %v", err))
 	}
 
-	effectiveJob := job
-	if currentImage == "" && job.Spec.AutoRollback && !r.driver.FindsOwnBaseline() {
-		r.log.Info("first upgrade, disabling auto rollback")
-		jobCopy := job.DeepCopy()
-		jobCopy.Spec.AutoRollback = false
-		effectiveJob = jobCopy
-	}
-
-	jobName, err := r.driver.StartUpgrade(ctx, effectiveJob, currentImage, configRef)
+	jobName, err := r.driver.StartUpgrade(ctx, job, currentImage, configRef)
 	if err != nil {
 		return ctrl.Result{}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobFailed, "", fmt.Sprintf("start upgrade: %v", err))
 	}

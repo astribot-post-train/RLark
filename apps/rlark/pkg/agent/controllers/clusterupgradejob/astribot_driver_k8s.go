@@ -12,19 +12,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 )
 
-// FindsOwnBaseline is false: the upstream installer goes back to what this agent recorded.
-func (*K8sDriver) FindsOwnBaseline() bool { return false }
-
-// OwnsState is always true: this agent writes the state itself, after an upgrade succeeded.
-func (*K8sDriver) OwnsState(*ClusterState) bool { return true }
-
-// selectStockComponents keeps the Job on the upstream installer profile, without the Astribot Lease or retry policy:
-// Astribot's native component catalog uses a managed node Agent by default.
-func selectStockComponents(job *batchv1.Job) {
-	executor := &job.Spec.Template.Spec.Containers[0]
-	executor.Env = append(executor.Env, corev1.EnvVar{Name: clusterupgrade.ModeEnv, Value: clusterupgrade.DriverStock})
-}
-
 // failedJobResult reads only the upgrade container of a Pod owned by this Job.
 func (d *K8sDriver) failedJobResult(ctx context.Context, job *batchv1.Job) (*JobResult, error) {
 	selector, err := metav1.LabelSelectorAsSelector(job.Spec.Selector)

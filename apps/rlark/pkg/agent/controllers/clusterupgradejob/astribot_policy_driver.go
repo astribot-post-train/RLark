@@ -26,8 +26,6 @@ type policyDriver struct {
 	serviceAccount string
 }
 
-func (*policyDriver) FindsOwnBaseline() bool { return true }
-
 func (d *policyDriver) OwnsState(state *ClusterState) bool {
 	return state.AttemptUID == string(d.child.UID)
 }

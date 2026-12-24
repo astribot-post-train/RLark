@@ -164,7 +164,6 @@ func (d *K8sDriver) upgradeJob(job *rlarkv1alpha1.ClusterUpgradeJob, rollbackIma
 // StartUpgrade creates a batchv1.Job that runs the rlark-upgrade image.
 func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (string, error) {
 	k8sJob := d.upgradeJob(job, rollbackImage, configRef)
-	selectStockComponents(k8sJob)
 	if err := d.client.Create(ctx, k8sJob); err != nil {
 		// If the job already exists (e.g. agent restarted after creating it),
 		// return the existing job name so the caller can resume monitoring.

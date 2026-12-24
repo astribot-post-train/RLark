@@ -2,14 +2,9 @@ package types
 
 import "fmt"
 
-// IsKubernetesDataPlane is what the stock installer can upgrade.
-func (c *DeployConfig) IsKubernetesDataPlane() bool {
-	return c.Plane == PlaneData && c.Kubernetes != nil
-}
-
 // ValidateStockUpgrade accepts a configuration the stock installer can upgrade. label names the request in the error.
 func (c *DeployConfig) ValidateStockUpgrade(label string) error {
-	if !c.IsKubernetesDataPlane() {
+	if c.Plane != PlaneData || c.Kubernetes == nil {
 		return fmt.Errorf("%s requires a Kubernetes data-plane DeployConfig", label)
 	}
 	if err := c.ValidateForUpgrade(); err != nil {

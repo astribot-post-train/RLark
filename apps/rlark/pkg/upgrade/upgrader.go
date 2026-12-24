@@ -56,11 +56,17 @@ type Upgrader struct {
 // NewUpgrader creates a new Upgrader
 func NewUpgrader(config *Config) (*Upgrader, error) {
 	logger := log.GetLogger()
+	if config.Locked != nil {
+		return newLockedUpgrader(config, logger)
+	}
 
 	// Load deploy config
-	deployConfig, err := loadDeployConfig(config)
+	deployConfig, err := rlarkadm.LoadDeployConfig(config.DeployConfigPath)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load deploy config: %w", err)
+	}
+	if err := deployConfig.ValidateForUpgrade(); err != nil {
+		return nil, fmt.Errorf("validate deploy config: %w", err)
 	}
 
 	// rlark-upgrade runs inside a Pod: the kubeconfig path in the deploy config
@@ -71,11 +77,12 @@ func NewUpgrader(config *Config) (*Upgrader, error) {
 	}
 
 	// Load rollback config
-	rollbackConfig, err := loadRollbackConfig(config, deployConfig)
+	rollbackConfig, err := rlarkadm.LoadDeployConfig(config.RollbackConfigPath)
 	if err != nil {
-		return nil, err
-	}
-	if rollbackConfig != nil && rollbackConfig.Kubernetes != nil {
+		// Rollback config is optional, use deploy config as fallback
+		logger.Info("rollback config not found, using deploy config as fallback")
+		rollbackConfig = deployConfig
+	} else if rollbackConfig.Kubernetes != nil {
 		rollbackConfig.Kubernetes.Kubeconfig = ""
 	}
 
@@ -143,7 +150,7 @@ func (u *Upgrader) precheck(ctx context.Context) error {
 
 // doUpgrade performs the actual upgrade (rlarkadm built-in)
 func (u *Upgrader) doUpgrade(ctx context.Context) error {
-	if u.config.StockDataPlane {
+	if u.config.Locked != nil {
 		return u.installStock(ctx, u.deployConfig, false)
 	}
 	return rlarkadm.Upgrade(u.deployConfig)
@@ -207,10 +214,7 @@ func (u *Upgrader) deepHealthCheck(ctx context.Context) error {
 
 // doRollback performs the actual rollback (rlarkadm built-in)
 func (u *Upgrader) doRollback(ctx context.Context) error {
-	if u.rollbackConfig == nil {
-		return fmt.Errorf("no verified rollback configuration")
-	}
-	if u.config.StockDataPlane {
+	if u.config.Locked != nil {
 		return u.installStock(ctx, u.rollbackConfig, true)
 	}
 	return rlarkadm.Rollback(u.rollbackConfig)

@@ -36,10 +36,6 @@ type Upgrader struct {
 // path is meaningless), fall back to the in-cluster config so the Pod's
 // ServiceAccount is used.
 func New(cfg *types.DeployConfig) (*Upgrader, error) {
-	return newUpgrader(cfg, component.ComponentsForPlane)
-}
-
-func newUpgrader(cfg *types.DeployConfig, components func(*types.DeployConfig) []types.Component) (*Upgrader, error) {
 	kubeconfig := cfg.Kubernetes.Kubeconfig
 	if kubeconfig == "" {
 		kubeconfig = clientcmd.NewDefaultClientConfigLoadingRules().GetDefaultFilename()
@@ -55,7 +51,7 @@ func newUpgrader(cfg *types.DeployConfig, components func(*types.DeployConfig) [
 		}
 	}
 
-	return newUpgraderForConfig(restConfig, kubeconfig, components)
+	return newUpgraderForConfig(restConfig, kubeconfig, component.ComponentsForPlane)
 }
 
 func newUpgraderForConfig(restConfig *rest.Config, kubeconfig string, components func(*types.DeployConfig) []types.Component) (*Upgrader, error) {
