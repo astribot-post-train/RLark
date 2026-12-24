@@ -128,31 +128,7 @@ func (r *pullReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 		return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
 	}
 
-	// Apply each manifest
-	prepare := r.preparer(ctx, mgmtAddon.Namespace)
-	for i, m := range manifests {
-		objs, err := parseManifest(m.Raw)
-		if err != nil {
-			r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, fmt.Sprintf("parse manifest %d: %v", i, err))
-			return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
-		}
-		for _, obj := range objs {
-			if err := prepare(obj); err != nil {
-				r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, err.Error())
-				return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
-			}
-			injectLabels(obj, mgmtAddon.Name, string(mgmtAddon.UID))
-			obj.SetAnnotations(mergeMaps(obj.GetAnnotations(), map[string]string{
-				AddonGenerationAnnotation: addonGeneration(&mgmtAddon),
-			}))
-			if err := r.applyObject(ctx, obj, &mgmtAddon); err != nil {
-				r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, fmt.Sprintf("apply %s/%s: %v", obj.GetKind(), obj.GetName(), err))
-				return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
-			}
-		}
-	}
-
-	if err := r.clearLeftovers(ctx, &mgmtAddon); err != nil {
+	if err := r.applyManifests(ctx, &mgmtAddon, manifests); err != nil {
 		r.updateStatus(ctx, &mgmtAddon, rlarkv1alpha1.AddonPhaseFailed, err.Error())
 		return reconcile.Result{RequeueAfter: AddonRequeueInterval}, nil
 	}
