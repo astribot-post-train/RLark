@@ -17,7 +17,6 @@ import (
 var ErrNodeIdentityChanged = errors.New("node identity changed")
 var ErrNodeDrainBlocked = errors.New("node drain blocked")
 
-// controlPlaneLabel marks a control-plane node, which is never drained.
 const controlPlaneLabel = "node-role.kubernetes.io/control-plane"
 
 // DrainWorker performs one retryable drain pass against the exact Node instance that was read.
@@ -130,10 +129,23 @@ func isInstance(node *corev1.Node, uid string) bool {
 // mayBeInstance is isInstance for an operation that learns the UID of its Node from the one it finds: with none yet it
 // may be any Node that is not going.
 func mayBeInstance(node *corev1.Node, uid string) bool {
-	return isInstance(node, uid) || uid == "" && node.DeletionTimestamp == nil
+	return isInstance(node, uid) || (uid == "" && node.DeletionTimestamp == nil)
 }
 
+// refuseControlPlane is why a control-plane node is neither removed nor drained.
+func refuseControlPlane(node *corev1.Node) error {
+	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
+		return fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
+	}
+	return nil
+}
+
+// cordon begins a drain. Preflight refused a control-plane node some passes ago; the label looked at here is of the
+// Node that is drained now.
 func cordon(ctx context.Context, client kubernetes.Interface, node *corev1.Node) error {
+	if err := refuseControlPlane(node); err != nil {
+		return err
+	}
 	if node.Spec.Unschedulable {
 		return nil
 	}

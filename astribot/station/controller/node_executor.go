@@ -121,8 +121,8 @@ func (e *NodeLifecycleExecutor) removable(ctx context.Context, op *stationv1alph
 	if node == nil {
 		return true, "", nil
 	}
-	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
-		return false, "", fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
+	if err := refuseControlPlane(node); err != nil {
+		return false, "", err
 	}
 	return true, string(node.UID), nil
 }
@@ -137,10 +137,6 @@ func (e *NodeLifecycleExecutor) drain(ctx context.Context, op *stationv1alpha1.N
 	member, node, err := memberNode(ctx, e.Members, op, "node before drain")
 	if err != nil {
 		return false, err
-	}
-	// Preflight refused one too, some passes ago: here the label is of the Node that is drained now.
-	if metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
-		return false, fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
 	}
 	if !nodeReady(node) || op.Spec.Action == stationv1alpha1.NodeOperationReturn {
 		return ForceDrainWorker(ctx, member, node)
