@@ -11,11 +11,6 @@ metadata:
   labels:
     app: {{ $name }}
 spec:
-  # Each node's Pod only installs and then idles, so a node that cannot run it
-  # (out of disk, say) must not hold back the others.
-  updateStrategy:
-    rollingUpdate:
-      maxUnavailable: 100%
   selector:
     matchLabels:
       app: {{ $name }}

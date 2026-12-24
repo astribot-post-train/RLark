@@ -13,9 +13,6 @@ spec:
   selector:
     matchLabels:
       app: {{ .AddonName }}
-  updateStrategy:
-    rollingUpdate:
-      maxUnavailable: 100%
   template:
     metadata:
       labels:

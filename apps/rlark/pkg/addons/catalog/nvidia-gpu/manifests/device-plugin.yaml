@@ -6,9 +6,6 @@ metadata:
   labels:
     app: nvidia-device-plugin
 spec:
-  updateStrategy:
-    rollingUpdate:
-      maxUnavailable: 100%
   selector:
     matchLabels:
       app: nvidia-device-plugin

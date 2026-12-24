@@ -6,10 +6,6 @@ metadata:
   labels:
     app: nvidia-runtime
 spec:
-  # Each node's Pod installs and then idles: a node that cannot run it does not hold back the others.
-  updateStrategy:
-    rollingUpdate:
-      maxUnavailable: 100%
   selector:
     matchLabels:
       app: nvidia-runtime

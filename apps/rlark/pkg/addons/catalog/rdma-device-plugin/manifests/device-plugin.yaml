@@ -18,9 +18,6 @@ metadata:
   labels:
     app: rdma-device-plugin
 spec:
-  updateStrategy:
-    rollingUpdate:
-      maxUnavailable: 100%
   selector:
     matchLabels:
       app: rdma-device-plugin

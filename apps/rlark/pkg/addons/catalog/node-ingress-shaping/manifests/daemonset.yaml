@@ -13,10 +13,6 @@ spec:
   selector:
     matchLabels:
       app: {{ .AddonName }}
-  # Every node at once: a Pod's end takes its shaping off and the new one puts it back within seconds.
-  updateStrategy:
-    rollingUpdate:
-      maxUnavailable: 100%
   template:
     metadata:
       labels:

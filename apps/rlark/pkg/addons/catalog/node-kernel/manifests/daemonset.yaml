@@ -12,10 +12,6 @@ spec:
   selector:
     matchLabels:
       app: {{ .AddonName }}
-  # Every node at once: the values stay in the running kernel while a Pod is replaced.
-  updateStrategy:
-    rollingUpdate:
-      maxUnavailable: 100%
   template:
     metadata:
       labels:
