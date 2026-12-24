@@ -74,27 +74,29 @@ func (r *Run) stockMember(ctx context.Context, name string) (*rlark.Cluster, err
 	if err := clusterupgrade.ValidateStockTarget(cluster); err != nil {
 		return nil, err
 	}
-	if err := clusterupgrade.ValidateExecutorImage(r.Desired.StockExecutor); err != nil {
-		return nil, err
-	}
 	return &cluster, nil
 }
 
 // stockPlan is what a stock member lacks of its upgrade configuration: its policy (nil when it has none), its
 // rollback state, and the executor's RBAC.
 type stockPlan struct {
-	policy       *core.ConfigMap
+	policy *core.ConfigMap
+	// executor is the image the policy names.
+	executor     string
 	stateMissing bool
 	roles        []stockRBACChange
 }
 
 // policyStale: the member has no policy, or the release's own policy names another executor; one made otherwise stays.
 func (p stockPlan) policyStale(executor string) bool {
-	return p.policy == nil || p.policy.Annotations[stockPolicyOwner] != "" && p.policy.Data["executorImage"] != executor
+	return p.policy == nil || p.policy.Annotations[stockPolicyOwner] != "" && p.executor != executor
 }
 
 // readStockPlan is read by the plan and again under the lease before the member is initialized.
 func (r *Run) readStockPlan(ctx context.Context, name string, cluster *rlark.Cluster) (stockPlan, error) {
+	if err := clusterupgrade.ValidateExecutorImage(r.Desired.StockExecutor); err != nil {
+		return stockPlan{}, err
+	}
 	configs := r.Site.Members[name].CoreV1().ConfigMaps(agentNamespace)
 	var plan stockPlan
 	policy, err := configs.Get(ctx, clusterupgrade.PolicyConfigMap, metav1.GetOptions{})
@@ -106,7 +108,7 @@ func (r *Run) readStockPlan(ctx context.Context, name string, cluster *rlark.Clu
 		if err := checkStockPolicy(policy, cluster); err != nil {
 			return stockPlan{}, err
 		}
-		plan.policy = policy
+		plan.policy, plan.executor = policy, policy.Data["executorImage"]
 	}
 	_, err = configs.Get(ctx, clusterupgrade.StockStateName, metav1.GetOptions{})
 	if plan.stateMissing = apierrors.IsNotFound(err); err != nil && !plan.stateMissing {
@@ -153,10 +155,8 @@ func (r *Run) stockPlanChanges(ctx context.Context, name string) ([]Change, erro
 		return nil, err
 	}
 	var changes []Change
-	if plan.policy == nil {
-		changes = append(changes, Change{Stage: stockUpgradeStage, What: name + " stock executor policy", To: executor})
-	} else if plan.policy.Annotations[stockPolicyOwner] != "" {
-		changed(stockUpgradeStage, name+" stock executor policy", plan.policy.Data["executorImage"], executor, &changes)
+	if plan.policyStale(executor) {
+		changes = append(changes, Change{Stage: stockUpgradeStage, What: name + " stock executor policy", From: plan.executor, To: executor})
 	}
 	if plan.stateMissing {
 		changes = append(changes, Change{Stage: stockUpgradeStage, What: name + " stock rollback state", To: "initialized"})
