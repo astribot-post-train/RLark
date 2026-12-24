@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { PageSteps } from "../../components/PageSteps";
 import { bilingual, type ZhEn } from "../../i18n";
 import type { StationMember, stationClusterLabels } from "../../lib/stationOverview";
 import type { StationMapTone } from "./linkMetrics";
@@ -92,47 +92,6 @@ function FlowEndpoint({
   );
 }
 
-function FlowPager({
-  label,
-  range,
-  page,
-  lastPage,
-  zh,
-  onPage,
-}: {
-  label: string;
-  range: string;
-  page: number;
-  lastPage: number;
-  zh: boolean;
-  onPage: (page: number) => void;
-}) {
-  const t = bilingual(zh);
-  return (
-    <nav className="station-site-flow-pager" aria-label={label}>
-      <span aria-live="polite">{range}</span>
-      <div>
-        <button
-          type="button"
-          aria-label={t("上一页", "Previous page")}
-          disabled={page === 0}
-          onClick={() => onPage(page - 1)}
-        >
-          <ChevronLeft size={15} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          aria-label={t("下一页", "Next page")}
-          disabled={page === lastPage}
-          onClick={() => onPage(page + 1)}
-        >
-          <ChevronRight size={15} aria-hidden="true" />
-        </button>
-      </div>
-    </nav>
-  );
-}
-
 function FlowList({
   direction, members, peerQuery, requestedPage, headingID, onPage, ...shared
 }: Props & {
@@ -178,14 +137,12 @@ function FlowList({
         <p>{t(...emptyFlowLabels[flows.length ? "filtered" : "none"])}</p>
       )}
       {lastPage > 0 && (
-        <FlowPager
-          label={title}
-          range={`${start + 1}–${start + visible.length} / ${total}`}
-          page={page}
-          lastPage={lastPage}
-          zh={zh}
-          onPage={onPage}
-        />
+        <nav className="station-site-flow-pager" aria-label={title}>
+          <span aria-live="polite">{`${start + 1}–${start + visible.length} / ${total}`}</span>
+          <div>
+            <PageSteps page={page} lastPage={lastPage} zh={zh} onPage={onPage} />
+          </div>
+        </nav>
       )}
     </section>
   );

@@ -329,6 +329,19 @@ test("the failed self-check items are listed in the console's language", () => {
   assert.ok(text(true).includes("camera head no frame、driver down"));
 });
 
+test("a list's page buttons stop at its ends and are named by their words or their label", () => {
+  const { PageSteps } = loadPage("../components/PageSteps.tsx", { "react/jsx-runtime": jsxRuntime, "../i18n": i18n });
+  const asked = [];
+  const buttons = (props) =>
+    findAll(withParts(PageSteps({ lastPage: 2, zh: false, onPage: (page) => asked.push(page), ...props })), ({ type }) => type === "button")
+      .map(({ props: button }) => button);
+  assert.deepEqual([0, 1, 2].map((page) => buttons({ page }).map(({ disabled }) => disabled)), [[true, false], [false, false], [false, true]]);
+  for (const button of buttons({ page: 1 })) button.onClick();
+  assert.deepEqual(asked, [0, 2]);
+  assert.deepEqual(buttons({ page: 1 }).map((button) => button["aria-label"]), ["Previous page", "Next page"]);
+  assert.deepEqual(buttons({ page: 1, inWords: true }).map(({ children }) => children), ["Previous", "Next"]);
+});
+
 test("a refused delete is told in the station's own dialog", async () => {
   const { react, render } = hookRuntime();
   const modules = {

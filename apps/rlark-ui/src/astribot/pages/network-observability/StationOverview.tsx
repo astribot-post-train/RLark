@@ -1,5 +1,6 @@
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { PageSteps } from "../../components/PageSteps";
 import { bilingual } from "../../i18n";
 import {
   buildStationOverview,
@@ -167,25 +168,11 @@ function DestinationList({
       )}
       {lastPage > 0 && (
         <div className="netobs-pagination">
-          <button
-            type="button"
-            className="netobs-btn"
-            disabled={!currentPage}
-            onClick={() => onPage(currentPage - 1)}
-          >
-            {t("上一页", "Previous")}
-          </button>
-          <span>
-            {currentPage + 1} / {lastPage + 1}
-          </span>
-          <button
-            type="button"
-            className="netobs-btn"
-            disabled={currentPage >= lastPage}
-            onClick={() => onPage(currentPage + 1)}
-          >
-            {t("下一页", "Next")}
-          </button>
+          <PageSteps page={currentPage} lastPage={lastPage} inWords buttonClass="netobs-btn" zh={zh} onPage={onPage}>
+            <span>
+              {currentPage + 1} / {lastPage + 1}
+            </span>
+          </PageSteps>
         </div>
       )}
     </section>
