@@ -57,13 +57,7 @@ func writeCandidate(basePath, treePath, name, fleet string, built map[string]str
 	if err != nil {
 		return "", err
 	}
-	path, err := candidate.Write()
-	if err != nil {
-		return "", err
-	}
-	// Read back as apply reads it: every component by its digest, every image its Addons name.
-	_, err = release.LoadRelease(path)
-	return path, err
+	return candidate.Write()
 }
 
 // registryAccess is a registry as flags name it: where this machine reaches it, the CA it is trusted by and the image

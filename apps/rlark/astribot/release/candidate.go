@@ -11,7 +11,8 @@ import (
 )
 
 // Candidate is the release of a tree: base with what the tree pins and the images built from it (component ->
-// image), the tree's Addon versions and the commits it is built from. It is written beside base.
+// image), the tree's Addon versions and the commits it is built from. It is written beside base, and is refused here
+// when LoadRelease would refuse it.
 func Candidate(base Release, tree Tree, name, fleet string, built map[string]string) (Release, error) {
 	candidate := base
 	candidate.Name, candidate.Source.RLark, candidate.Source.Fleet = name, tree.Commit, fleet
@@ -30,6 +31,9 @@ func Candidate(base Release, tree Tree, name, fleet string, built map[string]str
 	// An image of the base nothing names any more (of what the tree dropped) is not carried on.
 	named := candidateImageNames(tree, candidate.Addons, built)
 	maps.DeleteFunc(candidate.Images, func(component, _ string) bool { return !named[component] })
+	if err := candidate.check(); err != nil {
+		return Release{}, fmt.Errorf("release %s: %w", name, err)
+	}
 	return candidate, nil
 }
 
