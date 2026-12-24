@@ -2,7 +2,6 @@ package rlarkctl
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,37 +38,13 @@ with the address in the config file, readable by its owner only: RLARKCTL_CONFIG
 user's configuration directory.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			var session config
+			open := signInAtTerminal
 			if t.tokenFile != "" {
-				c, err := t.client()
-				if err != nil {
-					return err
-				}
-				if _, err := c.call(cmd.Context(), "GET", "/api/v1/clusters", nil); err != nil {
-					return err
-				}
-				session = config{URL: c.base.String(), Token: c.token}
-			} else {
-				if !term.IsTerminal(int(os.Stdin.Fd())) {
-					return errors.New("the user and the password are typed at a terminal; a program uses --token-file")
-				}
-				stored, err := loadConfig()
-				if err != nil {
-					return err
-				}
-				fmt.Fprint(cmd.ErrOrStderr(), "user: ")
-				user, err := bufio.NewReader(os.Stdin).ReadString('\n')
-				if err != nil {
-					return err
-				}
-				password, err := askSecret(cmd, "password", "")
-				if err != nil {
-					return err
-				}
-				address := strings.TrimRight(cmp.Or(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
-				if session, err = signIn(cmd.Context(), address, strings.TrimSpace(user), password); err != nil {
-					return err
-				}
+				open = signInWithToken
+			}
+			session, err := open(cmd, t)
+			if err != nil {
+				return err
 			}
 			if err := session.save(); err != nil {
 				return err
@@ -107,4 +82,36 @@ func logoutCommand() *cobra.Command {
 			return ended
 		},
 	}
+}
+
+// signInWithToken keeps the token of --token-file once a request with it is answered.
+func signInWithToken(cmd *cobra.Command, t *target) (config, error) {
+	c, err := t.client()
+	if err != nil {
+		return config{}, err
+	}
+	if _, err := c.call(cmd.Context(), "GET", "/api/v1/clusters", nil); err != nil {
+		return config{}, err
+	}
+	return config{URL: c.base.String(), Token: c.token}, nil
+}
+
+func signInAtTerminal(cmd *cobra.Command, t *target) (config, error) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return config{}, errors.New("the user and the password are typed at a terminal; a program uses --token-file")
+	}
+	stored, err := loadConfig()
+	if err != nil {
+		return config{}, err
+	}
+	fmt.Fprint(cmd.ErrOrStderr(), "user: ")
+	user, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return config{}, err
+	}
+	password, err := askSecret(cmd, "password", "")
+	if err != nil {
+		return config{}, err
+	}
+	return signIn(cmd.Context(), t.address(stored), strings.TrimSpace(user), password)
 }

@@ -85,12 +85,16 @@ func (t *target) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&t.tokenFile, "token-file", "", "A file with the token, e.g. a service account's (or RLARKCTL_TOKEN; default the login's)")
 }
 
+func (t *target) address(stored config) string {
+	return strings.TrimRight(cmp.Or(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
+}
+
 func (t *target) client() (*client, error) {
 	stored, err := loadConfig()
 	if err != nil {
 		return nil, err
 	}
-	address := strings.TrimRight(cmp.Or(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
+	address := t.address(stored)
 	if address == "" {
 		return nil, errors.New("no address: rlarkctl login --url http://<console>, or --url")
 	}
