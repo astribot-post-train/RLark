@@ -183,30 +183,45 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 	} else if view.Join != nil {
 		view.NodeJoin = &MachineNodeJoin{Phase: view.Join.Phase, Stage: view.Join.Stage, Reason: view.Join.Reason}
 	}
-	// The live s1u NodeClass declares no spec.kind: a Machine of a class is a robot.
-	class := classes[view.NodeClass]
+	view.fillIdentity(classes[view.NodeClass])
+	view.judgeRequest()
+	return view
+}
+
+// fillIdentity tells the type and model where neither its admission nor its node said them: by its join, else its class.
+func (view *Machine) fillIdentity(class MachineClass) {
 	view.MachineModel = cmp.Or(view.MachineModel, class.RobotModel)
 	if view.MachineType == "" && view.Join != nil {
 		view.MachineType, view.MachineModel = view.Join.MachineType, view.Join.MachineModel
 	}
 	classKind := "Unknown"
 	if view.NodeClass != "" {
+		// A class that does not say its kind is a robot's.
 		classKind = cmp.Or(class.Kind, "Robot")
 	}
 	view.MachineType = cmp.Or(view.MachineType, classKind)
-	// A request is acted on from when it is written until the join it starts succeeds or stops; station-controller
-	// may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
-	// Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
-	refused := view.Phase == "Discovered" && view.AdmitClusterID != "" && view.Problem != "" && view.Problem != "HubUnreachable" && view.Problem != "InspectFailed"
+}
+
+// judgeRequest tells whether the request for the Machine is being acted on, and whether it can be admitted now.
+//
+// A request is acted on from when it is written until the join it starts succeeds or stops; station-controller
+// may first read the Machine, and retries a fault that is not the Machine's. One that stands at a problem of the
+// Machine's own (a refused password, another key, a taken number) can be made anew, under another class or number.
+func (view *Machine) judgeRequest() {
+	discovered, requested := view.Phase == "Discovered", view.AdmitClusterID != ""
+	retriedByItself := view.Problem == "HubUnreachable" || view.Problem == "InspectFailed"
+	refused := discovered && requested && view.Problem != "" && !retriedByItself
 	joinEnded := view.Join != nil && slices.Contains([]string{"Succeeded", "Blocked", "Failed"}, view.Join.Phase)
-	view.Joining = !refused && view.Phase != "Joined" && view.AdmitClusterID != "" && !joinEnded
-	inspected := view.Phase == "Discovered" && view.Problem == "" && view.InspectedAt != "" && view.NodeHostKeyFingerprint != ""
-	joinStopped := view.Phase == "Admitted" && view.Problem != ""
+	view.Joining = requested && !refused && !joinEnded && view.Phase != "Joined"
+
+	sound := discovered && view.Problem == ""
 	// Read means its entry device let RLark in and the computer behind it answered.
-	entryCandidate := view.Phase == "Discovered" && view.Problem == "" && view.NodeClass == "" && view.Source == "Discovery" &&
-		view.Address != "" && view.HostKeyFingerprint != "" && view.HostKeyAlgorithm != ""
-	view.Admissible = !view.Joining && (view.Serial != "" && (inspected || joinStopped) || entryCandidate || refused)
-	return view
+	read := sound && view.InspectedAt != "" && view.NodeHostKeyFingerprint != ""
+	joinStopped := view.Phase == "Admitted" && view.Problem != ""
+	scannedEntry := view.Address != "" && view.HostKeyFingerprint != "" && view.HostKeyAlgorithm != ""
+	unclassified := sound && view.NodeClass == "" && view.Source == "Discovery" && scannedEntry
+	known := view.Serial != "" && (read || joinStopped)
+	view.Admissible = !view.Joining && (known || unclassified || refused)
 }
 
 // TimeText normalises t to UTC RFC3339, or returns "" without one.
