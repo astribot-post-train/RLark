@@ -72,9 +72,7 @@ func TestDiscoveryScanRequestsAreSiteScopedAndCoalesced(t *testing.T) {
 		t.Fatalf("target snapshot: %+v, %v", scan, err)
 	}
 	scan.StartedAt = time.Now().Add(-stationidentity.DiscoveryScanLifetime)
-	if err := stationidentity.StoreDiscoveryScan(stored, "office", scan); err != nil {
-		t.Fatal(err)
-	}
+	stationidentity.StoreDiscoveryScan(stored, "office", scan)
 	if _, err := resource.Update(ctx, stored, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -15,9 +16,6 @@ import (
 	"k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
-
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
 
 // partlyHungMembers answers for "live" only; another cluster's request ends with its context or its client's timeout.
@@ -52,7 +50,7 @@ func readsOf(t *testing.T, members MemberClients, clusters ...string) ReadRoutes
 	}
 	return ReadRoutes{Targets: KubernetesTargets{
 		Management: fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-			map[schema.GroupVersionResource]string{objects.ClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, records...),
+			map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, records...),
 		Members: members,
 		Scope:   kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(ScopeNamespace),
 	}}

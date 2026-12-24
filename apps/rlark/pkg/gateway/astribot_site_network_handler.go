@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -104,12 +106,12 @@ func siteNetworkViewOf(network *stationv1alpha1.SiteNetwork, classes []stationv1
 }
 
 func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
-	network, err := getTyped[stationv1alpha1.SiteNetwork](c.Request.Context(), g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system"), "default")
+	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](c.Request.Context(), g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace), "default")
 	if err != nil {
 		respondKubeError(c, "SiteNetwork request failed", err)
 		return
 	}
-	classes, err := listTyped[stationv1alpha1.NodeClass](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
+	classes, err := typedobject.List[stationv1alpha1.NodeClass](c.Request.Context(), g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
 	if err != nil {
 		respondKubeError(c, "NodeClass request failed", err)
 		return
@@ -220,8 +222,8 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	siteNetworks := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system")
-	network, err := getTyped[stationv1alpha1.SiteNetwork](ctx, siteNetworks, "default")
+	siteNetworks := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
+	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, siteNetworks, "default")
 	if err != nil {
 		respondKubeError(c, "SiteNetwork request failed", err)
 		return
@@ -241,7 +243,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 			respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 			return
 		}
-		if _, err := g.stationClient.Resource(stationClusterGVR).Get(ctx, discovery.From.ClusterID, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		if _, err := g.stationClient.Resource(stationidentity.RLarkClusterGVR).Get(ctx, discovery.From.ClusterID, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "from must name a Hub of the network")
 			return
 		} else if err != nil {
@@ -255,7 +257,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		respondKubeError(c, "SiteNetwork update failed", err)
 		return
 	}
-	classes, err := listTyped[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
+	classes, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
 	if err != nil {
 		respondKubeError(c, "NodeClass request failed", err)
 		return
@@ -268,7 +270,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		respondKubeError(c, "SiteNetwork update failed", err)
 		return
 	}
-	updated, err := fromUnstructured[stationv1alpha1.SiteNetwork](updatedRaw)
+	updated, err := typedobject.Decode[stationv1alpha1.SiteNetwork](updatedRaw)
 	if err != nil {
 		respondKubeError(c, "SiteNetwork update failed", err)
 		return

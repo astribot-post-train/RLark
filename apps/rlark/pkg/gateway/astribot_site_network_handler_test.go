@@ -49,7 +49,7 @@ func siteNetworkGateway() (*Gateway, *unstructured.Unstructured) {
 	clusterA := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster", "metadata": map[string]any{"name": "cluster-a"}}}
 	clusterB := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster", "metadata": map[string]any{"name": "cluster-b"}}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NodeClassGVR: "NodeClassList", stationClusterGVR: "ClusterList",
+		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.RLarkClusterGVR: "ClusterList",
 	}, network, class, withoutDiscovery, clusterA, clusterB)
 	return &Gateway{astribotState: astribotState{stationClient: client}}, network
 }

@@ -10,9 +10,9 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -96,14 +96,14 @@ func (r *joinClear) withoutNodeUID(ctx context.Context) (preserved bool, err err
 	if err != nil {
 		return false, err
 	}
-	admission, err := objects.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), j.Spec.NodeName)
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), j.Spec.NodeName)
 	if apierrors.IsNotFound(err) {
 		return false, r.withoutAdmission(ctx, receipt)
 	}
 	if err != nil {
 		return false, err
 	}
-	issuedByJoin := admission.Annotations[stationidentity.SSHJoinUIDAnnotation] == string(j.UID)
+	issuedByJoin := admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] == string(j.UID)
 	redeemed := !admission.Spec.RedeemedAt.IsZero() || admission.Spec.PublicKey != ""
 	switch {
 	case issuedByJoin && !redeemed:
@@ -195,12 +195,12 @@ func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 	j, uid := r.j, r.j.Annotations[nodeJoinNodeUID]
 	requestID := "clear-" + string(j.UID)
 	name := stationidentity.NodeOperationName(j.Spec.ClusterID, requestID)
-	operation, err := toUnstructured(&stationv1alpha1.NodeOperation{
+	operation, err := typedobject.Encode(&stationv1alpha1.NodeOperation{
 		TypeMeta: metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "NodeOperation"},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
 			Namespace:   r.namespace,
-			Annotations: map[string]string{stationidentity.SSHJoinUIDAnnotation: string(j.UID)},
+			Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID)},
 		},
 		Spec: stationv1alpha1.NodeOperationSpec{
 			RequestID: requestID, Action: "Remove", ClusterID: j.Spec.ClusterID,
@@ -217,7 +217,7 @@ func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if current.GetDeletionTimestamp() != nil || current.GetAnnotations()[stationidentity.SSHJoinUIDAnnotation] != string(j.UID) {
+		if current.GetDeletionTimestamp() != nil || current.GetAnnotations()[stationv1alpha1.SSHJoinUIDAnnotation] != string(j.UID) {
 			return fmt.Errorf("the existing removal does not belong to this SSH join")
 		}
 	} else if err != nil {

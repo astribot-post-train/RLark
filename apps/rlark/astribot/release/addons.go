@@ -10,8 +10,9 @@ import (
 	"slices"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -95,11 +96,11 @@ func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonS
 		return err
 	}
 	namespace := managed.Spec.AgentNamespace
-	client := s.Management.Resource(objects.AddonGVR).Namespace(namespace)
-	object := rlark.Addon{TypeMeta: metav1.TypeMeta{APIVersion: objects.AddonGVR.GroupVersion().String(), Kind: "Addon"},
+	client := s.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(namespace)
+	object := rlark.Addon{TypeMeta: metav1.TypeMeta{APIVersion: stationidentity.RLarkAddonGVR.GroupVersion().String(), Kind: "Addon"},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}, Spec: rlark.AddonSpec{AddonName: name}}
 	if !install {
-		if object, err = objects.Get[rlark.Addon](ctx, client, name); err != nil {
+		if object, err = typedobject.Get[rlark.Addon](ctx, client, name); err != nil {
 			return err
 		}
 	}
@@ -229,7 +230,7 @@ func (r *Run) addonSettled(ctx context.Context, cluster, name string) (string, e
 	if err != nil {
 		return "", err
 	}
-	addon, err := objects.Get[rlark.Addon](ctx, r.Site.Management.Resource(objects.AddonGVR).Namespace(managed.Spec.AgentNamespace), name)
+	addon, err := typedobject.Get[rlark.Addon](ctx, r.Site.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(managed.Spec.AgentNamespace), name)
 	if err != nil {
 		return "", err
 	}

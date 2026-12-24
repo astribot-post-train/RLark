@@ -19,9 +19,9 @@ import (
 
 func stationHandlerClient(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR:                    "ClusterList",
+		stationidentity.RLarkClusterGVR:      "ClusterList",
 		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList",
-		siteNodeGVR:                          "NodeList",
+		stationidentity.RLarkNodeGVR:         "NodeList",
 		stationidentity.NodeOperationGVR:     "NodeOperationList",
 		stationidentity.MachineGVR:           "MachineList",
 		stationidentity.NodeAdmissionGVR:     "NodeAdmissionList",

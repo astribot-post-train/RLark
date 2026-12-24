@@ -10,9 +10,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -112,7 +112,7 @@ func (h ReadRoutes) enrollmentViews(ctx context.Context, cluster member, nodes m
 			return nil, err
 		}
 		for i := range records.Items {
-			record, err := objects.Typed[stationv1alpha1.NetworkEnrollment](&records.Items[i])
+			record, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](&records.Items[i])
 			if err == nil && !record.Spec.Retired && record.DeletionTimestamp == nil && record.Spec.ClusterID == cluster.ID {
 				views = append(views, stationViewOf(cluster, &record, nodes[record.Name]))
 			}

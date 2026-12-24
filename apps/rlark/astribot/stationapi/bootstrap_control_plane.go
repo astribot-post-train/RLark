@@ -1,0 +1,59 @@
+package stationapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// controlPlane takes the administrator's credential of the cluster a machine has just become the control plane of,
+// from the machine that redeemed the code for it: the Gateway installs RLark's part with it and deletes it.
+func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
+	if b.refusesCodes(w, r) {
+		return
+	}
+	var req nodeapi.ControlPlaneHandover
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	err := b.HandOver(r.Context(), req)
+	var rejection *codeRejection
+	switch {
+	case errors.As(err, &rejection):
+		b.countWrongCode()
+		writeError(w, r, rejectionStatus(rejection), errNotForControlPlane.Reason)
+	case err != nil:
+		unavailable(w, r, "bootstrap control plane", err, "bootstrap storage unavailable")
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"state": "ready"})
+	}
+}
+
+// HandOver stores what the machine hands over, if the code is one it redeemed for a control plane and is no node yet.
+func (b *Bootstrap) HandOver(ctx context.Context, req nodeapi.ControlPlaneHandover) error {
+	admission, _, err := b.admission(ctx, req.Code)
+	if err != nil {
+		return err
+	}
+	if admission == nil || req.PublicKey == "" {
+		return errUnknownCode
+	}
+	itsOwn := admission.Spec.PublicKey == req.PublicKey && admission.Spec.ControlPlane != nil
+	if !itsOwn || admission.Status.Phase == v1alpha1.NodeAdmissionJoined {
+		return errNotForControlPlane
+	}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: stationidentity.ControlPlaneSecretName(admission.Spec.ClusterID)}, Data: map[string][]byte{
+		stationidentity.ControlPlaneKubeconfig: []byte(req.Kubeconfig), stationidentity.ControlPlaneRegistryCA: []byte(req.RegistryCA), stationidentity.ControlPlaneGPUs: []byte(req.GPUs)}}
+	_, err = b.ControlPlanes.Create(ctx, secret, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		_, err = b.ControlPlanes.Update(ctx, secret, metav1.UpdateOptions{})
+	}
+	return err
+}

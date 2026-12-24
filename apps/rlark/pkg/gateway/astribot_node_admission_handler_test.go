@@ -18,6 +18,7 @@ import (
 	"github.com/go-logr/logr/funcr"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -70,7 +71,7 @@ func nodeAdmissionGateway(objects ...runtime.Object) (*Gateway, *fakeStationBoot
 			"uplink": map[string]interface{}{"setup": map[string]interface{}{"addon": "s1u-robot", "path": "uplink.sh"}}},
 	}}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.SiteNetworkGVR: "SiteNetworkList",
+		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.SiteNetworkGVR: "SiteNetworkList",
 	}, append([]runtime.Object{stationHandlerCluster("cluster-a", "agent-a"), network, class}, objects...)...)
 	bootstrap := &fakeStationBootstrap{}
 	return &Gateway{astribotState: astribotState{stationClient: client, stationBootstrap: bootstrap}, kubeClient: clientset.NewSimpleClientset()}, bootstrap
@@ -104,11 +105,11 @@ func TestIssueNodeAdmissionStoresOnlyTheHashAndAnswersTheCommandOnce(t *testing.
 	if status != 201 {
 		t.Fatalf("status %d: %s", status, body)
 	}
-	var issued stationidentity.IssuedAdmission
+	var issued nodeadmission.Issued
 	if err := json.Unmarshal(body, &issued); err != nil {
 		t.Fatal(err)
 	}
-	if len(issued.Code) != stationidentity.JoinCodeLength || strings.Trim(issued.Code, "abcdefghijklmnopqrstuvwxyz0123456789") != "" {
+	if len(issued.Code) != nodeadmission.JoinCodeLength || strings.Trim(issued.Code, "abcdefghijklmnopqrstuvwxyz0123456789") != "" {
 		t.Fatalf("code %q", issued.Code)
 	}
 	want := `c=$(mktemp) && curl --connect-timeout 15 -fsSk https://10.11.14.128:18443/v1/bootstrap/ca -o $c && echo "cadigest  $c" | sha256sum -c - && curl -fsS --cacert $c https://10.11.14.128:18443/b/` + issued.Code + ` | sudo sh`
@@ -147,7 +148,7 @@ func TestIssueNodeAdmissionBehindADeviceLetsTheMachineOutFirst(t *testing.T) {
 	g, bootstrap := nodeAdmissionGateway()
 	status, body := nodeAdmissionCall(t, g.handleIssueNodeAdmission, "POST", "/api/v1/station/node-admissions", "",
 		`{"cluster_id":"cluster-a","node_name":"s1u-10-x86","site":"farm","node_class":"s1u"}`)
-	var issued stationidentity.IssuedAdmission
+	var issued nodeadmission.Issued
 	_ = json.Unmarshal(body, &issued)
 	if status != 201 || !strings.HasPrefix(issued.Command, `ssh -t nvidia@192.168.0.11 'f=$(mktemp) c=$(mktemp) && `) ||
 		!strings.Contains(issued.Command, `/b/`+issued.Code+`/uplink -o $f && echo "uplinkdigest  $f" | sha256sum -c - && sudo sh $f' && c=$(mktemp)`) {
@@ -201,7 +202,7 @@ func TestNewCodeForAnAdmittedNodeOpensItAgain(t *testing.T) {
 	}
 	// Reissue keeps what the admission declares and clears the redemption.
 	status, body = nodeAdmissionCall(t, g.handleReissueNodeAdmission, "POST", "/api/v1/station/node-admissions/s1u-01-x86/reissue?cluster_id=cluster-a", "s1u-01-x86", "")
-	var issued stationidentity.IssuedAdmission
+	var issued nodeadmission.Issued
 	_ = json.Unmarshal(body, &issued)
 	if status != 200 || issued.Admission.State != "Pending" || issued.Admission.IssuedBy != "alice" || issued.Admission.Address != "10.254.240.9" || issued.Admission.Labels["old"] != "label" || issued.Admission.PublicKey != "" {
 		t.Fatalf("reissue %d: %s", status, body)
@@ -281,7 +282,7 @@ func TestIssueNodeAdmissionForADeclaredKeyRedeemsThroughTheTunnel(t *testing.T) 
 	for node, address := range map[string]string{"gpu-2": "10.254.240.1:18443", "gpu-3": "10.11.14.128:18443"} {
 		status, body := nodeAdmissionCall(t, g.handleIssueNodeAdmission, "POST", "/api/v1/station/node-admissions", "",
 			`{"cluster_id":"cluster-a","node_name":"`+node+`"}`)
-		var issued stationidentity.IssuedAdmission
+		var issued nodeadmission.Issued
 		if err := json.Unmarshal(body, &issued); status != 201 || err != nil {
 			t.Fatalf("status %d: %s", status, body)
 		}
@@ -296,7 +297,7 @@ func TestIssueServerNodeAdmissionWithoutNodeClass(t *testing.T) {
 	g, bootstrap := nodeAdmissionGateway()
 	status, body := nodeAdmissionCall(t, g.handleIssueNodeAdmission, "POST", "/api/v1/station/node-admissions", "",
 		`{"cluster_id":"cluster-a","node_name":"office-server-01","machine":{"category":"Server"}}`)
-	var issued stationidentity.IssuedAdmission
+	var issued nodeadmission.Issued
 	if status != 201 || json.Unmarshal(body, &issued) != nil ||
 		!strings.HasPrefix(issued.Command, "c=$(mktemp)") || issued.Admission.State != "Pending" ||
 		strings.Join(bootstrap.paths, ",") != "/v1/bootstrap/ca" {
@@ -336,18 +337,18 @@ func TestListNodeAdmissionsPaginatesAndUsesIndexedJoin(t *testing.T) {
 	}
 	status, body := call("/api/v1/station/node-admissions?cluster_id=cluster-a&limit=1")
 	var first struct {
-		Items    []stationidentity.Admission `json:"items"`
-		Continue string                      `json:"continue"`
-		Total    int                         `json:"totalMatched"`
+		Items    []nodeadmission.View `json:"items"`
+		Continue string               `json:"continue"`
+		Total    int                  `json:"totalMatched"`
 	}
 	if err := json.Unmarshal(body, &first); status != 200 || err != nil || len(first.Items) != 1 || first.Items[0].NodeName != "node-new" || first.Items[0].JoinPhase != string(rlarkv1alpha1.ClusterProvisionRunning) || first.Items[0].JoinStage != "configure" || first.Continue != "1" || first.Total != 2 {
 		t.Fatalf("page one status=%d body=%s decoded=%+v", status, body, first)
 	}
 	status, body = call("/api/v1/station/node-admissions?cluster_id=cluster-a&limit=1&continue=" + first.Continue)
 	var second struct {
-		Items    []stationidentity.Admission `json:"items"`
-		Continue string                      `json:"continue"`
-		Total    int                         `json:"totalMatched"`
+		Items    []nodeadmission.View `json:"items"`
+		Continue string               `json:"continue"`
+		Total    int                  `json:"totalMatched"`
 	}
 	if err := json.Unmarshal(body, &second); status != 200 || err != nil || len(second.Items) != 1 || second.Items[0].NodeName != "node-old" || second.Continue != "" || second.Total != 2 {
 		t.Fatalf("page two status=%d body=%s decoded=%+v", status, body, second)

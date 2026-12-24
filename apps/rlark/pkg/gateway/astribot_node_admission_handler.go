@@ -12,12 +12,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/client-go/dynamic"
 )
 
 const (
@@ -43,7 +45,7 @@ func decodeOneJSON(c *gin.Context, limit int64, into any, emptyAllowed bool) boo
 
 // siteNetwork is the SiteNetwork; a missing one is a NotFound error.
 func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
+	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Get(ctx, "default", metav1.GetOptions{})
 }
 
 // handleListNodeAdmissions answers GET /api/v1/station/node-admissions?cluster_id=:
@@ -53,7 +55,8 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	if !ok {
 		return
 	}
-	list, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace).List(c.Request.Context(), metav1.ListOptions{})
+	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](c.Request.Context(), resource, metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
 		return
@@ -65,9 +68,9 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	}
 	joinByNode := indexNodeJoins(joins)
 	now := time.Now()
-	items := make([]stationidentity.Admission, 0, len(list.Items))
-	for i := range list.Items {
-		view := stationidentity.AdmissionView(&list.Items[i], now)
+	items := make([]nodeadmission.View, 0, len(admissions))
+	for i := range admissions {
+		view := nodeadmission.ViewOf(&admissions[i], now)
 		if j, found := joinByNode[view.NodeName]; found {
 			view.JoinPhase, view.JoinStage = string(j.Status.Phase), j.Status.Stage
 		}
@@ -118,7 +121,7 @@ func indexNodeJoins(joins []rlarkv1alpha1.NodeJoin) map[string]rlarkv1alpha1.Nod
 // admission keeps it, as what declares its tunnel address; a new code for it
 // replaces what the admission declares and opens it again.
 func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
-	var request stationidentity.IssueAdmissionRequest
+	var request nodeadmission.IssueRequest
 	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
 		return
 	}
@@ -126,42 +129,49 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	issued, status, refused := g.admissionService().Issue(c.Request.Context(), c.GetString(authSubjectKey), namespace, &request, nil)
+	issued, refused := g.admissionService().Issue(c.Request.Context(), c.GetString(authSubjectKey), namespace, &request, nil)
 	if refused != nil {
 		respondAdmissionError(c, refused)
 		return
+	}
+	status := http.StatusOK
+	if issued.Created {
+		status = http.StatusCreated
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(status, issued)
 }
 
-func (g *Gateway) admissionService() stationidentity.AdmissionService {
-	return stationidentity.AdmissionService{Client: g.stationClient, Bootstrap: g.stationBootstrap}
+func (g *Gateway) admissionService() nodeadmission.Service {
+	return nodeadmission.Service{Client: g.stationClient, Bootstrap: g.stationBootstrap}
 }
 
-func respondAdmissionError(c *gin.Context, refused *stationidentity.AdmissionError) {
-	code := map[int]string{http.StatusBadRequest: CodeInvalidRequest, http.StatusConflict: CodeResourceConflict,
-		http.StatusBadGateway: CodeUpstreamUnavailable, http.StatusServiceUnavailable: CodeUpstreamUnavailable}[refused.Status]
-	respondError(c, refused.Status, cmp.Or(code, CodeInternalError), refused.Error())
+func respondAdmissionError(c *gin.Context, refused *nodeadmission.Error) {
+	code := map[nodeadmission.Refusal]string{
+		nodeadmission.Invalid:     CodeInvalidRequest,
+		nodeadmission.Conflict:    CodeResourceConflict,
+		nodeadmission.Unavailable: CodeUpstreamUnavailable,
+	}[refused.Refusal]
+	respondError(c, refused.HTTPStatus(), code, refused.Error())
 }
 
 // handleReissueNodeAdmission answers POST /api/v1/station/node-admissions/:name/reissue:
 // a new code for what the admission declares; the earlier code stops working.
 func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
-	var request stationidentity.ReissueAdmissionRequest
+	var request nodeadmission.ReissueRequest
 	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, true) {
 		return
 	}
-	ttl, err := stationidentity.JoinCodeTTL(request.TTLSeconds)
+	ttl, err := nodeadmission.JoinCodeTTL(request.TTLSeconds)
 	if err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
-	admission, resource, ok := g.existingNodeAdmission(c)
+	admission, ok := g.existingNodeAdmission(c)
 	if !ok {
 		return
 	}
-	issued, refused := g.admissionService().Reissue(c.Request.Context(), c.GetString(authSubjectKey), admission, resource, ttl)
+	issued, refused := g.admissionService().Reissue(c.Request.Context(), c.GetString(authSubjectKey), admission, ttl)
 	if refused != nil {
 		respondAdmissionError(c, refused)
 		return
@@ -175,11 +185,11 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 // station-controller already treat as the end of the code. A code a machine
 // has redeemed is that machine's; it is not withdrawn here.
 func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
-	admission, resource, ok := g.existingNodeAdmission(c)
+	admission, ok := g.existingNodeAdmission(c)
 	if !ok {
 		return
 	}
-	view, refused := g.admissionService().Revoke(c.Request.Context(), c.GetString(authSubjectKey), admission, resource)
+	view, refused := g.admissionService().Revoke(c.Request.Context(), c.GetString(authSubjectKey), admission)
 	if refused != nil {
 		respondAdmissionError(c, refused)
 		return
@@ -187,20 +197,20 @@ func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"admission": view})
 }
 
-func (g *Gateway) existingNodeAdmission(c *gin.Context) (*unstructured.Unstructured, dynamic.ResourceInterface, bool) {
+func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAdmission, bool) {
 	_, namespace, ok := g.clusterNamespace(c)
 	if !ok {
-		return nil, nil, false
+		return nil, false
 	}
 	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
-	admission, err := resource.Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](c.Request.Context(), resource, c.Param("name"))
 	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node admission not found")
-		return nil, nil, false
+		return nil, false
 	}
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
-		return nil, nil, false
+		return nil, false
 	}
-	return admission, resource, true
+	return &admission, true
 }

@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -36,7 +36,7 @@ func reportsAnotherNode(record *stationv1alpha1.NetworkEnrollment) bool {
 // ForgetConflictingEnrollment owns only the original NetworkEnrollment. It
 // has no Node or NodeOperation client, even if another Node uses the name.
 func ForgetConflictingEnrollment(ctx context.Context, resource dynamic.ResourceInterface, name string, expected types.UID) error {
-	record, err := objects.Get[stationv1alpha1.NetworkEnrollment](ctx, resource, name)
+	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, resource, name)
 	if apierrors.IsNotFound(err) {
 		return nil
 	}

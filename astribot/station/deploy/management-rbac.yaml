@@ -126,7 +126,7 @@ rules:
   resources: ["nodes"]
   verbs: ["patch"]
 # create: a node's first report makes its record; status: every report is
-# patched into status.observation (kubernetes_observation.go).
+# patched into status.observation (observation_store.go).
 # list: a node reports its peers by public key, and station-api stores each
 # under the member enrolled with that key.
 - apiGroups: ["station.rlark.io"]

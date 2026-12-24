@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 
 	"github.com/gin-gonic/gin"
@@ -12,7 +13,7 @@ import (
 
 func (g *Gateway) registerRobotModelRoutes(admin *gin.RouterGroup) {
 	routes := stations.RobotModelRoutes{
-		Station: g.stationClient, NodeClasses: stationidentity.NodeClassGVR, Nodes: siteNodeGVR,
+		Station: g.stationClient, NodeClasses: stationidentity.NodeClassGVR, Nodes: stationidentity.RLarkNodeGVR,
 		Enrollments: stationidentity.NetworkEnrollmentGVR, Machines: stationidentity.MachineGVR,
 		Admissions: stationidentity.NodeAdmissionGVR, MachineNamespace: machineNamespace,
 		Capabilities: stationModelCapabilities,

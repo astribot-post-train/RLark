@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -76,7 +76,7 @@ func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station
 		return err
 	}
 	admissions := r.Admissions(namespace)
-	list, err := objects.List[stationv1alpha1.NodeAdmission](ctx, admissions, metav1.ListOptions{})
+	list, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, admissions, metav1.ListOptions{})
 	if err != nil {
 		return badGateway("NodeAdmission request failed")
 	}

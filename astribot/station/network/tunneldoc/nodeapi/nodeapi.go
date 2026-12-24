@@ -1,7 +1,6 @@
-// Package nodeapi is what a node's station-gateway tells Station API
-// (apps/rlark/astribot/stationidentity) under its WireGuard key. Station API
-// refuses a field it does not know, so one that serves a new field is rolled
-// out before the gateways that send it.
+// Package nodeapi is what a machine and Station API (apps/rlark/astribot/stationapi) say to each other without a Pod:
+// the redeemed code of a machine that is no node yet, and what a node's station-gateway tells under its WireGuard key.
+// Station API refuses a field it does not know, so one that serves a new field is rolled out before what sends it.
 package nodeapi
 
 import (

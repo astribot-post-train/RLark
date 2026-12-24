@@ -6,12 +6,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationagent"
 	"github.com/spf13/cobra"
 )
 
 func main() {
-	var config stationidentity.AgentConfig
+	var config stationagent.Config
 	cmd := &cobra.Command{
 		Use:   "station-agent",
 		Short: "Report pod-bound Station identity observations",
@@ -19,7 +19,7 @@ func main() {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer cancel()
-			agent, err := stationidentity.NewAgent(config)
+			agent, err := stationagent.New(config)
 			if err != nil {
 				return err
 			}

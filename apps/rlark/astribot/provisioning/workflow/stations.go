@@ -8,19 +8,18 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 )
 
 const maxNodeAdmissionRequestBytes = 16 * 1024
 
-func (g *Service) admissionService() stationidentity.AdmissionService {
-	return stationidentity.AdmissionService{Client: g.stationClient, Bootstrap: g.stationBootstrap}
+func (g *Service) admissionService() nodeadmission.Service {
+	return nodeadmission.Service{Client: g.stationClient, Bootstrap: g.stationBootstrap}
 }
 
 func (g *Service) admissions(namespace string) dynamic.ResourceInterface {
@@ -31,14 +30,6 @@ func (g *Service) machines() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
 }
 
-func toUnstructured(obj any) (*unstructured.Unstructured, error) {
-	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
-	if err != nil {
-		return nil, err
-	}
-	return &unstructured.Unstructured{Object: raw}, nil
-}
-
 func (g *Service) siteNetworks() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace)
 }
@@ -47,7 +38,7 @@ var errNoSiteNetwork = errors.New("there is no SiteNetwork (station-system/defau
 
 // siteNetwork reads the one SiteNetwork, in which a new site and its hubs are declared.
 func (g *Service) siteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, error) {
-	network, err := objects.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
+	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
 	if apierrors.IsNotFound(err) {
 		return nil, errNoSiteNetwork
 	}
@@ -65,18 +56,11 @@ func (g *Service) editSiteNetwork(ctx context.Context, change func(*stationv1alp
 		return g.siteNetwork(ctx)
 	}
 	write := func(
-		ctx context.Context, network *stationv1alpha1.SiteNetwork, options metav1.UpdateOptions,
+		ctx context.Context, network *stationv1alpha1.SiteNetwork, _ metav1.UpdateOptions,
 	) (*stationv1alpha1.SiteNetwork, error) {
-		object, err := toUnstructured(network)
-		if err != nil {
-			return nil, err
-		}
-		written, err := g.siteNetworks().Update(ctx, object, options)
-		if err != nil {
-			return nil, err
-		}
-		generation = written.GetGeneration()
-		return network, nil
+		written, err := typedobject.Update(ctx, g.siteNetworks(), network)
+		generation = written.Generation
+		return &written, err
 	}
 	err := changeObject(ctx, "default", read, write, change)
 	return generation, err
@@ -84,7 +68,7 @@ func (g *Service) editSiteNetwork(ctx context.Context, change func(*stationv1alp
 
 func (g *Service) networkEnrollment(ctx context.Context, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
 	enrollments := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
-	enrollment, err := objects.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
+	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
@@ -97,7 +81,7 @@ func (g *Service) networkEnrollment(ctx context.Context, namespace, name string)
 // admissionAddresses are the tunnel addresses the node admissions hold (pinned, or allocated by station-controller):
 // a machine that joined by a code has its address there, not in the SiteNetwork.
 func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
-	admissions, err := objects.List[stationv1alpha1.NodeAdmission](ctx, g.admissions(""), metav1.ListOptions{})
+	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, g.admissions(""), metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list node admissions: %w", err)
 	}

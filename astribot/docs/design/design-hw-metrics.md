@@ -64,7 +64,7 @@ A 是标准产品链路，有历史和 scrape freshness，支持查询、曲线�
 - apps/rlark/pkg/gateway/astribot_node_metrics_handler.go：固定指标代理、注册集群边界、Prometheus Service 查询。
 - apps/rlark/pkg/gateway/astribot_node_metrics_handler_test.go：RBAC、跨集群隔离、stale、缺组件、超时、查询白名单与响应上限。
 - apps/rlark/pkg/gateway/astribot_gateway.go、router.go、Swagger/API reference tests：注册 admin API 并验证路由文档完整。
-- apps/rlark/astribot/stationidentity/hardware_metrics.go：仅当实施 B fallback 时添加限频摘要 DTO/验证；不改原生 Agent protocol。
+- apps/rlark/astribot/stationapi/hardware_metrics.go：仅当实施 B fallback 时添加限频摘要 DTO/验证；不改原生 Agent protocol。
 - apps/rlark-ui/src/astribot/api.ts：typed API DTO/client。
 - apps/rlark-ui/src/astribot/pages/StationDetailPanel.tsx、对应 CSS：硬件状态、GPU 表格、暗色样式。
 - apps/rlark-ui/tests/astribot-node-metrics.test.mjs：mapping、缺字段、stale、GPU/Orin 展示测试。

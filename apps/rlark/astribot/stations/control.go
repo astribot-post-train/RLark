@@ -48,11 +48,9 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 	nodes.DELETE("/:name/robot-claim", r.release)
 }
 
-// A robot's Node names the robot by its number and its RobotModel; a node without a number is no robot.
-const (
-	RobotIDLabel    = "rlark.io/robot-id"
-	RobotModelLabel = "rlark.io/robot-model"
-)
+// RobotIDLabel is a robot's number on its Node, next to its model (stationv1alpha1.RobotModelLabel); a node without a
+// number is no robot.
+const RobotIDLabel = "rlark.io/robot-id"
 
 // RobotHolderLabel is who drives a robot: its vendor's software or RLark.
 const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = "rlark.io/robot-holder", "vendor", "rlark"

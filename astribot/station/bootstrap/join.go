@@ -14,30 +14,14 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
-// answer is what Station API admits a machine with.
-type answer struct {
-	State         string          `json:"state"`
-	Reason        string          `json:"reason"`
-	ClusterID     string          `json:"cluster_id"`
-	NodeName      string          `json:"node_name"`
-	TunnelAddress string          `json:"tunnel_address"`
-	Config        json.RawMessage `json:"config"`
-	Join          struct {
-		APIServer  string `json:"api_server"`
-		Token      string `json:"token"`
-		CACertHash string `json:"ca_cert_hash"`
-	} `json:"join"`
-	// ControlPlane makes the machine its new cluster's control plane instead of a worker.
-	ControlPlane *struct {
-		Name          string `json:"name"`
-		PodSubnet     string `json:"pod_subnet"`
-		ServiceSubnet string `json:"service_subnet"`
-	} `json:"control_plane"`
-	Labels string `json:"labels"`
-	Taints string `json:"taints"`
-	// The node's volumes, "NAME=SIZE:PATH,..." (lib.sh, volumes).
+// admission is what a code is redeemed for.
+type admission struct {
+	nodeapi.RedeemAnswer
+	// Volumes are the node's volumes, "NAME=SIZE:PATH,..." (lib.sh, volumes).
 	Volumes string `json:"volumes"`
 }
 
@@ -170,16 +154,16 @@ func checkClock(client *http.Client, server string) {
 // as it is told, up to an hour. A 503 (the management plane, or the machine's
 // cluster, does not answer) or 429 (too many wrong codes) is borne for two
 // minutes, like no answer at all.
-func redeem(client *http.Client, server, code, publicKey string) answer {
-	request, _ := json.Marshal(map[string]string{"code": code, "public_key": publicKey})
-	var granted answer
+func redeem(client *http.Client, server, code, publicKey string) admission {
+	request, _ := json.Marshal(nodeapi.RedeemRequest{Code: code, PublicKey: publicKey})
+	var granted admission
 	for began, heard, said := time.Now(), time.Now(), ""; ; time.Sleep(2 * time.Second) {
 		response, err := client.Post(server+"/v1/bootstrap/redeem", "application/json", bytes.NewReader(request))
 		if err == nil {
 			body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
 			_ = json.Unmarshal(body, &granted)
-			if granted.State == "ready" {
+			if granted.State == nodeapi.RedeemReady {
 				return granted
 			}
 			reason := granted.Reason

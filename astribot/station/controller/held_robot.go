@@ -30,9 +30,6 @@ const (
 	RobotHeldVendor  = "vendor"
 	RobotHeldRLark   = "rlark"
 
-	nodeCategoryKey = "rlark.io/node-category"
-	robotModelKey   = "rlark.io/robot-model"
-
 	// The RLark agent's own lease of a node's heartbeat, which the management plane judges a node by.
 	nodeHeartbeatLeasePrefix = "node-heartbeat-"
 	heldLeaseSeconds         = 90
@@ -130,9 +127,9 @@ func (r *HeldRobotReconciler) keepNode(ctx context.Context, admission *stationv1
 		return node, nil
 	}
 	// The console groups nodes by the management plane's annotation.
-	if category := admission.Spec.Labels[nodeCategoryKey]; category != "" && node.Annotations[nodeCategoryKey] != category {
+	if category := admission.Spec.Labels[stationv1alpha1.NodeCategoryLabel]; category != "" && node.Annotations[stationv1alpha1.NodeCategoryLabel] != category {
 		base := node.DeepCopy()
-		metav1.SetMetaDataAnnotation(&node.ObjectMeta, nodeCategoryKey, category)
+		metav1.SetMetaDataAnnotation(&node.ObjectMeta, stationv1alpha1.NodeCategoryLabel, category)
 		if err := r.Client.Patch(ctx, node, client.MergeFrom(base)); err != nil {
 			return nil, fmt.Errorf("write the category of held robot %s: %w", admission.Name, err)
 		}

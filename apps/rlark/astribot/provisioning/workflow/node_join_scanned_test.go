@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,7 +20,7 @@ func TestClearingAScannedJoinTakesBackItsOwnAdmissionAlone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newJoinScene(t, joinNetwork(nil, nil))
 			s.precheck = "diskfree=1\n"
-			machine, err := toUnstructured(&stationv1alpha1.Machine{
+			machine, err := typedobject.Encode(&stationv1alpha1.Machine{
 				TypeMeta:   metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "Machine"},
 				ObjectMeta: metav1.ObjectMeta{Name: "candidate-1", Namespace: "station-system", UID: "machine-uid"},
 				Spec:       stationv1alpha1.MachineSpec{Site: "office"},

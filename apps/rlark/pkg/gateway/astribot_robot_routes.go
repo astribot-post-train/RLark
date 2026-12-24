@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
@@ -125,7 +127,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 		node.Labels["rlark.io/robot-model"] == "" {
 		return conflict()
 	}
-	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(node.Namespace), node.Name)
+	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(node.Namespace), node.Name)
 	if err != nil {
 		return err
 	}
@@ -135,7 +137,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 		phase == "Retired" || phase == "Conflict" || len(validation.IsDNS1123Subdomain(clusterID)) != 0 {
 		return conflict()
 	}
-	cluster, err := getTyped[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), clusterID)
+	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationidentity.RLarkClusterGVR), clusterID)
 	if err != nil {
 		return err
 	}

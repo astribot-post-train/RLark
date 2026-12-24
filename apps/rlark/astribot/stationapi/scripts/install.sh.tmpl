@@ -1,0 +1,31 @@
+{{- /* StationAPI is the host of Station API as the machine reached it. */ -}}
+#!/bin/sh
+# RLark node bootstrap. Unpacks the installer and runs it once. The machine
+# needs curl and tar; the installer brings everything else.
+set -eu
+[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
+B=/var/lib/rlark/bootstrap
+mkdir -p $B
+cat > $B/station-api-ca.crt <<'RLARK_CA'
+{{.CA}}RLARK_CA
+want=$(curl -fsS --cacert $B/station-api-ca.crt https://{{.StationAPI}}/v1/bootstrap/bundle.sha256)
+if [ "$(cat $B/bundle.sha256 2>/dev/null)" = "$want" ]; then
+  echo "$(date +%T) the installer of sha256 $want is here already"
+else
+  echo "$(date +%T) loading the installer"
+  bundle=$B/installer.bundle.tar
+  attempt=0
+  until curl -fSs -C - --cacert $B/station-api-ca.crt -o $bundle https://{{.StationAPI}}/v1/bootstrap/bundle; do
+    attempt=$((attempt + 1))
+    [ $attempt -lt 30 ] || { echo "the installer did not load in 30 attempts" >&2; exit 1; }
+    echo "the installer's download broke off; it goes on in 10 s ($attempt/30)" >&2
+    sleep 10
+  done
+  # A part left by an earlier installer makes another file: it goes, and the line is run again.
+  echo "$want  $bundle" | sha256sum -c --status - || { rm -f $bundle; echo "the installer loaded is not of sha256 $want: run the line again" >&2; exit 1; }
+  rm -f $B/bundle.sha256
+  tar -xf $bundle -C $B
+  echo "$want" > $B/bundle.sha256
+  rm -f $bundle
+fi
+RLARK_SERVER=https://{{.StationAPI}} RLARK_CODE={{.Code}} RLARK_CA_FILE=$B/station-api-ca.crt exec $B/station-bootstrap

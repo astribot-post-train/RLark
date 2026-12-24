@@ -2,10 +2,12 @@ package gateway
 
 import (
 	"fmt"
-	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"strings"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
@@ -50,7 +52,7 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 		return
 	}
 	if request.NodeUID == "" {
-		record, err := getTyped[stationv1alpha1.NetworkEnrollment](c.Request.Context(), g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), request.NodeName)
+		record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](c.Request.Context(), g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), request.NodeName)
 		switch {
 		case err == nil && stations.HasNodeUIDConflict(&record):
 			respondError(c, http.StatusConflict, CodeResourceConflict, "the node UID is ambiguous; clear the stale enrollment or specify the Node UID to remove")
@@ -61,7 +63,7 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 		}
 	}
 	if request.RecordOnly {
-		_, err := g.stationClient.Resource(siteNodeGVR).Namespace(namespace).Get(c.Request.Context(), request.NodeName, metav1.GetOptions{})
+		_, err := g.stationClient.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace).Get(c.Request.Context(), request.NodeName, metav1.GetOptions{})
 		switch {
 		case err == nil:
 			respondError(c, http.StatusConflict, CodeResourceConflict, "the node is in the cluster: only the record of a name without a node is cleared here")
@@ -76,7 +78,7 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 	// One removal at a time per node: a second operation while one is still
 	// pending or running would power, drain, reset, and delete concurrently.
 	// A terminal failure may be retried with a new request ID.
-	operations, err := listTyped[stationv1alpha1.NodeOperation](c.Request.Context(), resource, metav1.ListOptions{})
+	operations, err := typedobject.List[stationv1alpha1.NodeOperation](c.Request.Context(), resource, metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "node operations could not be listed")
 		return

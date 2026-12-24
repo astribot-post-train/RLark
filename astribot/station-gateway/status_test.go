@@ -76,7 +76,7 @@ func TestObservedPeersCarryKeyHandshakeAndCountersOnly(t *testing.T) {
 
 // station-agent refuses a file with a field it does not know, so this is the
 // file its test reads (TestAgentForwardsWhatTheGatewayStates in
-// apps/rlark/astribot/stationidentity).
+// apps/rlark/astribot/stationagent).
 func TestObservationStatesTheProgram(t *testing.T) {
 	observed := nodeapi.GatewayObservation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC),
 		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: strings.Repeat("ab", 32)},

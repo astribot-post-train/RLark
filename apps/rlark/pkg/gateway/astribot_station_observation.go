@@ -16,7 +16,7 @@ import (
 func (g *Gateway) stationObservation() stations.ObservationRoutes {
 	return stations.ObservationRoutes{
 		StationClient:    g.stationClient,
-		Clusters:         stationClusterGVR,
+		Clusters:         stationidentity.RLarkClusterGVR,
 		Enrollments:      stationidentity.NetworkEnrollmentGVR,
 		ClusterNamespace: g.clusterNamespace,
 		ReadMember:       g.readStationMember,

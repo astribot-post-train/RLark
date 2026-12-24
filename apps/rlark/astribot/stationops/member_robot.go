@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 const (
@@ -52,7 +53,7 @@ func (r MemberRobot) read(ctx context.Context, uid string) (*corev1.Node, error)
 
 // operableS1U is a live S1U robot RLark drives (not handed to the vendor).
 func operableS1U(node *corev1.Node) bool {
-	return node.DeletionTimestamp == nil && strings.EqualFold(node.Labels[stations.RobotModelLabel], "s1u") &&
+	return node.DeletionTimestamp == nil && strings.EqualFold(node.Labels[stationv1alpha1.RobotModelLabel], "s1u") &&
 		node.Labels[stations.RobotHolderLabel] != stations.RobotHeldVendor
 }
 

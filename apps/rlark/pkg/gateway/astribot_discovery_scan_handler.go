@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -70,11 +71,11 @@ func (r discoveryScanRejected) Error() string { return r.message }
 func discoveryScanHubs(hubs []unstructured.Unstructured, site string) []types.UID {
 	var uids []types.UID
 	for i := range hubs {
-		record, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](&hubs[i])
+		record, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](&hubs[i])
 		var document struct {
 			Discovery json.RawMessage `json:"discovery"`
 		}
-		if err == nil && stationidentity.DiscoveryScanHubSite(&hubs[i]) == site &&
+		if err == nil && stationidentity.DiscoveryScanHubSite(&record) == site &&
 			json.Unmarshal([]byte(record.Status.Config), &document) == nil &&
 			len(document.Discovery) > 0 && string(document.Discovery) != "null" {
 			uids = append(uids, record.UID)
@@ -131,7 +132,7 @@ func (g *Gateway) discoveryScan(ctx context.Context, site, startID string) (resu
 		if err != nil {
 			return err
 		}
-		network, err := fromUnstructured[stationv1alpha1.SiteNetwork](rawNetwork)
+		network, err := typedobject.Decode[stationv1alpha1.SiteNetwork](rawNetwork)
 		if err != nil {
 			return err
 		}
@@ -165,9 +166,7 @@ func (g *Gateway) discoveryScan(ctx context.Context, site, startID string) (resu
 		if len(scan.Hubs) == 0 {
 			return discoveryScanRejected{http.StatusConflict, CodeResourceConflict, "no enrolled Hub has received discovery settings for this site"}
 		}
-		if err := stationidentity.StoreDiscoveryScan(rawNetwork, site, scan); err != nil {
-			return err
-		}
+		stationidentity.StoreDiscoveryScan(rawNetwork, site, scan)
 		if _, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(rawNetwork.GetNamespace()).Update(ctx, rawNetwork, metav1.UpdateOptions{}); err != nil {
 			return err
 		}

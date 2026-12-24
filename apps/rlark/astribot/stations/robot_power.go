@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -35,7 +36,7 @@ const robotPowerRefused = "a robot's desired power (label " + RobotPowerLabel + 
 // unpowerable says why a robot's desired power may not be set. It is a label its power service applies once it runs,
 // so a robot just taken over, whose service has not reported on its new Node yet, takes one as well.
 func unpowerable(node *rlarkv1alpha1.Node) *refusal {
-	if node.Labels[RobotModelLabel] != "" && node.Labels[RobotHolderLabel] != RobotHeldVendor {
+	if node.Labels[stationv1alpha1.RobotModelLabel] != "" && node.Labels[RobotHolderLabel] != RobotHeldVendor {
 		return nil
 	}
 	return undriven(node)

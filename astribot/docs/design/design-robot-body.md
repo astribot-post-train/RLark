@@ -105,7 +105,7 @@ self.units == (self.type == 'prismatic' ? 'm' : self.type == 'fixed' ? 'unitless
 | 范围 | 未来实施位置 |
 |---|---|
 | CRD | `astribot/station/api/v1alpha1/robotmodel_types.go`、`types.go` 和生成的 DeepCopy；同步 `astribot/station/config/crd/bases/station.rlark.io_{robotmodels,networkenrollments}.yaml`。型号示例归 `astribot/station/`。 |
-| 上报 | `astribot/s1u/` 内新增只读采集器和 fixtures；`apps/rlark/astribot/stationidentity/{agent,http,kubernetes_observation}.go` 及配套测试；按需调整 `apps/rlark/astribot/cmd/station-agent/`、`astribot/station/deploy/station-agent.yaml`。 |
+| 上报 | `astribot/s1u/` 内新增只读采集器和 fixtures；`apps/rlark/astribot/stationagent/agent.go`、`apps/rlark/astribot/stationapi/{api,observation_store}.go` 及配套测试；按需调整 `apps/rlark/astribot/cmd/station-agent/`、`astribot/station/deploy/station-agent.yaml`。 |
 | 对照 | `astribot/station/controller/node_reconciler.go` 及测试。可共享的归一化与对照逻辑放在 `astribot/station/` 内的独立包，供 Gateway 和 controller 调用。 |
 | Gateway | `apps/rlark/pkg/gateway/astribot_{gateway,robot_model_handler,site_node_handler}.go`、配套测试、`astribot/docs/swagger.yaml`。 |
 | 控制台与文档 | `apps/rlark-ui/src/astribot/` 内的 `api.ts`、`AdminPages.tsx`、`pages/RobotModels.tsx`、新增详情组件、`StationCard.tsx`、`StationDetailPanel.tsx`、DTO、CSS 和 mock。测试在 `apps/rlark-ui/tests/astribot-*.test.mjs`。英文和中文操作说明及发布示例均放在 `astribot/docs/`。 |

@@ -4,18 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // codeMachineWithin is how long a machine has to become the control plane once it redeemed its code.
@@ -28,7 +31,7 @@ var codeWait = 10 * time.Second
 // the new cluster's control plane, once its site is declared. A new code takes the place of the one before. It is
 // answered once, with the line to run on the machine.
 func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
-	var req stationidentity.ReissueAdmissionRequest
+	var req nodeadmission.ReissueRequest
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &req, true) {
 		return
 	}
@@ -36,45 +39,50 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 	if !found {
 		return
 	}
-	issued, status, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
-	if refused := (*stationidentity.AdmissionError)(nil); errors.As(err, &refused) {
-		c.JSON(refused.Status, gin.H{"error": refused.Error()})
+	issued, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
+	if refused := (*nodeadmission.Error)(nil); errors.As(err, &refused) {
+		c.JSON(refused.HTTPStatus(), gin.H{"error": refused.Error()})
 		return
 	}
 	if err != nil {
 		g.respondProvisionError(c, err)
 		return
 	}
+	status := http.StatusOK
+	if issued.Created {
+		status = http.StatusCreated
+	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(status, issued)
 }
 
-// issueProvisionCode gives out the code of a making that waits for its machine, with the HTTP status of a new admission or
-// of one that was there.
+// issueProvisionCode gives out the code of a making that waits for its machine.
 func (g *Service) issueProvisionCode(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, actor string, ttlSeconds int64,
-) (stationidentity.IssuedAdmission, int, error) {
-	var none stationidentity.IssuedAdmission
+) (nodeadmission.Issued, error) {
+	var none nodeadmission.Issued
 	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
 	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
-		return none, 0, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
+		return none, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
 			stageControlPlane + "): this is " + p.Status.Stage)
 	}
 	// The admission stands where the cluster's agent will be.
 	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Name}}
 	_, err := g.rawClient.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{})
 	if err != nil && !apierrors.IsAlreadyExists(err) {
-		return none, 0, fmt.Errorf("make the cluster's namespace: %w", err)
+		return none, fmt.Errorf("make the cluster's namespace: %w", err)
 	}
 	facts := p.Status.Facts
-	issued, status, refused := g.admissionService().Issue(ctx, actor, p.Name, &stationidentity.IssueAdmissionRequest{
+	issued, refused := g.admissionService().Issue(ctx, actor, p.Name, &nodeadmission.IssueRequest{
 		ClusterID: p.Name, NodeName: p.Spec.NodeName, Address: facts.TunnelAddress, TTLSeconds: ttlSeconds, Public: true,
-		ControlPlane: &stationidentity.ControlPlane{Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet},
+		ControlPlane: &stationv1alpha1.NodeAdmissionControlPlane{
+			Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet,
+		},
 	}, map[string]string{ownership.ProvisionUID: string(p.UID)})
 	if refused != nil {
-		return none, 0, refused
+		return none, refused
 	}
-	return issued, status, nil
+	return issued, nil
 }
 
 // handedOver is what the machine that became the control plane by its code handed over.
@@ -93,9 +101,9 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 		if err == nil {
 			return r.takeControlPlane(ctx, p, secret)
 		}
-		var object *unstructured.Unstructured
+		var admission stationv1alpha1.NodeAdmission
 		if apierrors.IsNotFound(err) {
-			object, err = admissions.Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
+			admission, err = typedobject.Get[stationv1alpha1.NodeAdmission](ctx, admissions, p.Spec.NodeName)
 		}
 		if err != nil {
 			waiting, late := "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
@@ -109,7 +117,7 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 			continue
 		}
 		lastCode = time.Now()
-		waiting, err := codeProgress(object)
+		waiting, err := codeProgress(&admission)
 		if err != nil {
 			return "", err
 		}
@@ -118,12 +126,12 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 }
 
 // codeProgress says what the machine of an open code is waited for to do, or why it is waited for no longer.
-func codeProgress(admission *unstructured.Unstructured) (string, error) {
-	view := stationidentity.AdmissionView(admission, time.Now())
+func codeProgress(admission *stationv1alpha1.NodeAdmission) (string, error) {
+	view := nodeadmission.ViewOf(admission, time.Now())
 	switch view.State {
-	case "Expired":
+	case nodeadmission.StateExpired:
 		return "", errors.New("the code expired or was withdrawn before a machine redeemed it: give out another, then retry")
-	case "Pending":
+	case nodeadmission.StatePending:
 		return "waiting for the machine to redeem the code, until " + view.ExpiresAt, nil
 	}
 	if redeemed, _ := time.Parse(time.RFC3339, view.RedeemedAt); time.Since(redeemed) > codeMachineWithin {

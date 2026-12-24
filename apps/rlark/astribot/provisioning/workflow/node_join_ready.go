@@ -9,8 +9,9 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -58,12 +59,12 @@ func (r *nodeJoinRun) station(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		if enrollment != nil {
 			phase, address = enrollment.Status.Phase, enrollment.Status.Address
 		}
-		admission, err := r.g.admissions(r.namespace).Get(ctx, node, metav1.GetOptions{})
+		admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), node)
 		if err != nil {
 			return false, err
 		}
-		state = stationidentity.AdmissionView(admission, time.Now()).State
-		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && state == "Joined", nil
+		state = nodeadmission.ViewOf(&admission, time.Now()).State
+		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && state == nodeadmission.StateJoined, nil
 	}); err != nil {
 		return "", err
 	}

@@ -168,7 +168,7 @@ func TestGatewayRelayTokenIsVisibleAsConditionButDormantAtDocumentLevelTwo(t *te
 		From: stationv1alpha1.SiteNetworkDiscoverySource{ClusterID: "dev", NodeName: "cailiang"},
 	}
 	token := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xa4}, 32))
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: relayTokenNamespace, Name: relayTokenName("office")}, Data: map[string][]byte{"token": []byte(token)}}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: stationv1alpha1.RelayTokenNamespace, Name: stationv1alpha1.RelayTokenSecretName("office")}, Data: map[string][]byte{"token": []byte(token)}}
 	r, c := newNetworkTest(t, networkConfig, secret)
 	reconcileNetwork(t, r)
 
@@ -200,7 +200,7 @@ func TestGatewayRelayMissingSecretSetsConditionWithoutToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	condition := apimeta.FindStatusCondition(stored.Status.Conditions, "GatewayRelayReady")
-	if condition == nil || condition.Status != metav1.ConditionFalse || condition.Reason != "SecretMissing" || !strings.Contains(condition.Message, relayTokenName("office")) {
+	if condition == nil || condition.Status != metav1.ConditionFalse || condition.Reason != "SecretMissing" || !strings.Contains(condition.Message, stationv1alpha1.RelayTokenSecretName("office")) {
 		t.Fatalf("missing relay Secret condition: %+v", condition)
 	}
 	encoded, _ := json.Marshal(stored.Status)
@@ -1007,7 +1007,7 @@ func TestARedeemedAdmissionSaysWhereItsJoinStands(t *testing.T) {
 	if step := joinStep(admission, nil); !strings.Contains(step, "JoinTokenNotFetched") {
 		t.Fatalf("before the token: %q", step)
 	}
-	admission.Annotations = map[string]string{JoinTokenIssuedAnnotation: now.Add(-4 * time.Minute).Format(time.RFC3339)}
+	admission.Annotations = map[string]string{stationv1alpha1.JoinTokenIssuedAnnotation: now.Add(-4 * time.Minute).Format(time.RFC3339)}
 	enrollment := &stationv1alpha1.NetworkEnrollment{Spec: stationv1alpha1.NetworkEnrollmentSpec{NodeUID: "old-uid"}, Status: stationv1alpha1.NetworkEnrollmentStatus{
 		Observation: &stationv1alpha1.NodeObservation{NodeUID: "old-uid", ReportedAt: metav1.NewTime(now.Add(-time.Hour))},
 		Node:        &stationv1alpha1.NetworkEnrollmentNode{Conditions: []metav1.Condition{{Type: "IdentityMatched", Status: metav1.ConditionFalse, Message: "delete this node record"}}}}}

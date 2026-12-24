@@ -12,13 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-const (
-	relayTokenNamespace = "default"
-	relayTokenPrefix    = "station-relay-token-"
-)
-
-func relayTokenName(site string) string { return relayTokenPrefix + site }
-
 // gatewayRelayCondition reads one high-entropy token per discovery-enabled site.
 // The token is never put in status or error text, and only a document level
 // that explicitly supports it receives the value.
@@ -31,8 +24,8 @@ func (r *NetworkReconciler) gatewayRelayCondition(ctx context.Context, spec stat
 		}
 		enabled = true
 		secret := &corev1.Secret{}
-		name := relayTokenName(site.Name)
-		if err := r.reader.Get(ctx, types.NamespacedName{Namespace: relayTokenNamespace, Name: name}, secret); apierrors.IsNotFound(err) {
+		name := stationv1alpha1.RelayTokenSecretName(site.Name)
+		if err := r.reader.Get(ctx, types.NamespacedName{Namespace: stationv1alpha1.RelayTokenNamespace, Name: name}, secret); apierrors.IsNotFound(err) {
 			missing = append(missing, name)
 		} else if err != nil {
 			unreadable = append(unreadable, name)

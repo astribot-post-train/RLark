@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 
 	"github.com/gin-gonic/gin"
@@ -72,7 +73,7 @@ func (g *Gateway) imagePullSecretsOf(ctx context.Context, clusterID string) ([]r
 // (station-agent.yaml).
 func withStationSecret(dockerSecret corev1.Secret) []corev1.Secret {
 	stationSecret := *dockerSecret.DeepCopy()
-	stationSecret.Namespace = "station-system"
+	stationSecret.Namespace = identity.StationNamespace
 	return []corev1.Secret{dockerSecret, stationSecret}
 }
 

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -113,7 +113,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 
 // readCluster reads a cluster's nodes and Addons, which the management plane keeps in namespace.
 func (snapshot *Snapshot) readCluster(ctx context.Context, client dynamic.Interface, clusterID, namespace string) error {
-	nodes, err := objects.List[rlark.Node](ctx, client.Resource(objects.NodeGVR).Namespace(namespace), metav1.ListOptions{})
+	nodes, err := typedobject.List[rlark.Node](ctx, client.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func (snapshot *Snapshot) readCluster(ctx context.Context, client dynamic.Interf
 
 // readEnrollments reads a cluster's enrollments and the last observation of each node.
 func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.ResourceInterface, clusterID string, now time.Time) error {
-	enrollments, err := objects.List[stationv1alpha1.NetworkEnrollment](ctx, resource, metav1.ListOptions{})
+	enrollments, err := typedobject.List[stationv1alpha1.NetworkEnrollment](ctx, resource, metav1.ListOptions{})
 	if err != nil {
 		return err
 	}

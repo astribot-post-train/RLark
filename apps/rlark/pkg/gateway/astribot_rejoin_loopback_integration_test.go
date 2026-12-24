@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 
 	"github.com/gin-gonic/gin"
 	rlarkfake "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
@@ -215,8 +216,8 @@ func loopbackStationClient() (*dynamicfake.FakeDynamicClient, error) {
 		"spec": map[string]any{"displayName": "S02"}, "status": map[string]any{"phase": "Offline"},
 	}}
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList",
-		stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", siteNodeGVR: "NodeList",
+		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList",
+		stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkNodeGVR: "NodeList",
 	}, cluster, machine, admission, class, model, enrollment, memberNode), nil
 }
 

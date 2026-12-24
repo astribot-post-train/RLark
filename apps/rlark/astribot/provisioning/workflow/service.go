@@ -9,9 +9,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"golang.org/x/crypto/ssh"
 	"k8s.io/apimachinery/pkg/types"
@@ -21,7 +21,7 @@ import (
 
 // Bootstrap is the verified Station API used to obtain installer artifacts.
 type Bootstrap interface {
-	stationidentity.AdmissionBootstrap
+	nodeadmission.Bootstrap
 	Open(ctx context.Context, path string) (io.ReadCloser, int64, error)
 	BundleDigest(ctx context.Context) (string, error)
 }

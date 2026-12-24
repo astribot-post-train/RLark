@@ -11,6 +11,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 const nodesPath = "/api/v1/rlinf.io/v1alpha1/nodes"
@@ -106,7 +107,7 @@ func (h ReadRoutes) node(w http.ResponseWriter, r *http.Request) {
 	labels := station.Node.Labels
 	httpjson.Write(w, http.StatusOK, map[string]string{
 		"name": station.Name, "node_uid": station.NodeUID, "cluster_id": station.ClusterID,
-		"model": labels[stations.RobotModelLabel], "power_state": labels[stations.RobotPowerStateLabel],
+		"model": labels[stationv1alpha1.RobotModelLabel], "power_state": labels[stations.RobotPowerStateLabel],
 	})
 }
 

@@ -184,7 +184,7 @@ func TestAnotherNodeOfTheNameTakesTheRecordOverOnlyByAnAdmission(t *testing.T) {
 		apimeta.FindStatusCondition(stored.Status.Node.Conditions, "Replaced") == nil {
 		t.Fatalf("the record must pass to the admitted Node: spec %+v node %+v", stored.Spec, stored.Status.Node)
 	}
-	if err := c.Get(context.Background(), client.ObjectKeyFromObject(admission), admission); err != nil || !strings.Contains(admission.Annotations[SelfHealedAnnotation], "uid-old") {
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(admission), admission); err != nil || !strings.Contains(admission.Annotations[stationv1alpha1.SelfHealedAnnotation], "uid-old") {
 		t.Fatalf("the admission says what was put right: %v %v", admission.Annotations, err)
 	}
 	// The spec change reconciles it again, as the new Node's.

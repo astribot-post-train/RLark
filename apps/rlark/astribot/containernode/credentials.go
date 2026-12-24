@@ -15,6 +15,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,7 +47,7 @@ type cluster struct {
 // unverified, so only the one certificate whose key the join pins is trusted;
 // the join token asks for the node's client certificate once, which then
 // renews itself.
-func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, error) {
+func connect(ctx context.Context, cfg Config, joined nodeapi.AdmittedNode) (*cluster, error) {
 	host := "https://" + joined.Join.APIServer
 	authority, err := pinnedCA(ctx, joined)
 	if err != nil {
@@ -113,7 +114,7 @@ func connect(ctx context.Context, cfg Config, joined joinResult) (*cluster, erro
 
 // pinnedCA reads the cluster's CA from kube-public/cluster-info, unverified,
 // and takes only the certificate whose key the join pins.
-func pinnedCA(ctx context.Context, joined joinResult) (*x509.Certificate, error) {
+func pinnedCA(ctx context.Context, joined nodeapi.AdmittedNode) (*x509.Certificate, error) {
 	anonymous, err := kubernetes.NewForConfig(&rest.Config{Host: "https://" + joined.Join.APIServer, TLSClientConfig: rest.TLSClientConfig{Insecure: true}})
 	if err != nil {
 		return nil, err

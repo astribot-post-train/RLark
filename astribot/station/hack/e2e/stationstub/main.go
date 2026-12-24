@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 func main() {
@@ -25,10 +27,7 @@ func main() {
 	code := regexp.MustCompile(`^[a-z0-9]{8,32}$`)
 	http.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	http.HandleFunc("/v1/bootstrap/redeem", func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Code      string `json:"code"`
-			PublicKey string `json:"public_key"`
-		}
+		var request nodeapi.RedeemRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || !code.MatchString(request.Code) {
 			http.Error(w, `{"state":"rejected","reason":"unknown code"}`, http.StatusNotFound)
 			return

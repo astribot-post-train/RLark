@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 // registerControlPlane gives RLark what it installs its part of the new cluster with: the administrator's credential, the CA of
@@ -30,7 +32,9 @@ func registerControlPlane(client *http.Client, server, code, publicKey string) e
 	}
 	// A machine with no NVIDIA driver has no GPUs to name.
 	gpus, _ := exec.Command("nvidia-smi", "--query-gpu=name", "--format=csv,noheader").Output()
-	body, _ := json.Marshal(map[string]string{"code": code, "public_key": publicKey, "kubeconfig": string(kubeconfig), "registry_ca": string(registryCA), "gpus": string(gpus)})
+	body, _ := json.Marshal(nodeapi.ControlPlaneHandover{
+		Code: code, PublicKey: publicKey, Kubeconfig: string(kubeconfig), RegistryCA: string(registryCA), GPUs: string(gpus),
+	})
 	for began := time.Now(); ; time.Sleep(5 * time.Second) {
 		response, err := client.Post(server+"/v1/bootstrap/control-plane", "application/json", bytes.NewReader(body))
 		if err == nil {

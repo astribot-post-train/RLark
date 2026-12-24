@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -28,7 +28,7 @@ const (
 
 // readMachine reads the Machine discovery recorded.
 func (g *Service) readMachine(ctx context.Context, name string) (*stationv1alpha1.Machine, error) {
-	machine, err := objects.Get[stationv1alpha1.Machine](ctx, g.machines(), name)
+	machine, err := typedobject.Get[stationv1alpha1.Machine](ctx, g.machines(), name)
 	return &machine, err
 }
 
@@ -42,7 +42,7 @@ func (g *Service) machineRelay(ctx context.Context, name string) (nodessh.Relay,
 	if _, _, err := net.SplitHostPort(endpoint); site == "" || err != nil {
 		return nodessh.Relay{}, fmt.Errorf("the scanned Machine has no valid site relay endpoint (%q)", endpoint)
 	}
-	secret, err := g.rawClient.CoreV1().Secrets("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
+	secret, err := g.rawClient.CoreV1().Secrets(stationv1alpha1.RelayTokenNamespace).Get(ctx, stationv1alpha1.RelayTokenSecretName(site), metav1.GetOptions{})
 	if err != nil || len(secret.Data["token"]) == 0 {
 		return nodessh.Relay{}, fmt.Errorf("the site relay token for %s is unavailable", site)
 	}

@@ -16,9 +16,9 @@ import (
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -71,7 +71,7 @@ func (k KubernetesTargets) station(ctx context.Context, target Target, namespace
 	if err != nil {
 		return Station{}, fmt.Errorf("read station enrollment: %w", err)
 	}
-	enrollment, err := objects.Typed[stationv1alpha1.NetworkEnrollment](raw)
+	enrollment, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](raw)
 	if err != nil || !enrolledAs(&enrollment, target) {
 		return Station{}, ErrTarget
 	}
@@ -116,13 +116,13 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	if err != nil {
 		return nil, err
 	}
-	clusters, err := k.Management.Resource(objects.ClusterGVR).List(ctx, metav1.ListOptions{})
+	clusters, err := k.Management.Resource(stationidentity.RLarkClusterGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list station clusters: %w", err)
 	}
 	decoded := make([]rlarkv1alpha1.Cluster, 0, len(clusters.Items))
 	for i := range clusters.Items {
-		cluster, err := objects.Typed[rlarkv1alpha1.Cluster](&clusters.Items[i])
+		cluster, err := typedobject.Decode[rlarkv1alpha1.Cluster](&clusters.Items[i])
 		if err != nil {
 			continue
 		}

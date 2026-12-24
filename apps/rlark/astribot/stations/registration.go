@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -55,7 +55,7 @@ func (r ObservationRoutes) clusterAgent(ctx context.Context, clusterID, namespac
 	if !prefixed || len(validation.IsDNS1123Label(agentID)) > 0 {
 		return "", refuse(http.StatusConflict, Conflict, "Cluster namespace does not identify a Kubernetes agent")
 	}
-	clusters, err := objects.List[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(r.Clusters), metav1.ListOptions{})
+	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(r.Clusters), metav1.ListOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +67,7 @@ func (r ObservationRoutes) clusterAgent(ctx context.Context, clusterID, namespac
 
 // checkEnrollment refuses a station whose record is not of the Node instance uid.
 func (r ObservationRoutes) checkEnrollment(ctx context.Context, clusterID, namespace, name, uid string) error {
-	record, err := objects.Get[stationv1alpha1.NetworkEnrollment](ctx, r.StationClient.Resource(r.Enrollments).Namespace(namespace), name)
+	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, r.StationClient.Resource(r.Enrollments).Namespace(namespace), name)
 	if err != nil {
 		return err
 	}

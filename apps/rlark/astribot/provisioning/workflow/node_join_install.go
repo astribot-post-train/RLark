@@ -11,8 +11,9 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -75,16 +76,16 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	}
 	joinLabels := map[string]string{}
 	_ = json.Unmarshal([]byte(j.Annotations[nodeJoinInstallLabelsAnnotation]), &joinLabels)
-	request := &stationidentity.IssueAdmissionRequest{
+	request := &nodeadmission.IssueRequest{
 		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels,
-		Machine: map[string]any{
-			"category": string(stationv1alpha1.MachineCategoryServer), "model": j.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation],
+		Machine: &stationv1alpha1.NodeMachine{
+			Category: stationv1alpha1.MachineCategoryServer, Model: j.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation],
 		},
 	}
-	issued, _, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
-		stationidentity.AdmissionSSHLoginAnnotation:   joinLoginOf(j).String(),
-		stationidentity.AdmissionSSHHostKeyAnnotation: j.Status.HostKey,
-		stationidentity.SSHJoinUIDAnnotation:          string(j.UID),
+	issued, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
+		nodeadmission.SSHLoginAnnotation:     joinLoginOf(j).String(),
+		nodeadmission.SSHHostKeyAnnotation:   j.Status.HostKey,
+		stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID),
 	})
 	if refused != nil {
 		return fmt.Errorf("issue the join code: %w", refused)
@@ -140,12 +141,12 @@ func (r *nodeJoinRun) followInstall(
 }
 
 // installReadback is the admission's story of the code, and how the line ended.
-func (r *nodeJoinRun) installReadback(ctx context.Context, admission types.NamespacedName, ended string) string {
-	object, err := r.g.admissions(admission.Namespace).Get(ctx, admission.Name, metav1.GetOptions{})
+func (r *nodeJoinRun) installReadback(ctx context.Context, name types.NamespacedName, ended string) string {
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(name.Namespace), name.Name)
 	if err != nil {
 		return ended
 	}
-	view := stationidentity.AdmissionView(object, time.Now())
+	view := nodeadmission.ViewOf(&admission, time.Now())
 	readback := fmt.Sprintf("code issued by %s at %s", view.IssuedBy, view.IssuedAt)
 	if view.RedeemedAt != "" {
 		readback += fmt.Sprintf("; redeemed at %s (admission %s, tunnel %s)", view.RedeemedAt, view.State, view.TunnelAddress)
@@ -160,7 +161,7 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 		failure = strings.ToValidUTF8(failure[:1000], "")
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-		"annotations": map[string]string{stationidentity.AdmissionInstallFailureAnnotation: failure},
+		"annotations": map[string]string{nodeadmission.InstallFailureAnnotation: failure},
 	}})
 	admissions := g.admissions(admission.Namespace)
 	if _, err := admissions.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {

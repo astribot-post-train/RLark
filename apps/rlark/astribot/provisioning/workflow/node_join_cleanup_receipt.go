@@ -10,7 +10,9 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -56,21 +58,17 @@ func (g *Service) retireJoinAdmission(
 	if receipt.AdmissionUID != "" && receipt.AdmissionUID != admission.UID {
 		return admissionCleanupConflict(j, "the Admission identity does not match the original cleanup")
 	}
-	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationidentity.AdmissionCleanupAnnotation, string(j.UID))
+	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, nodeadmission.CleanupAnnotation, string(j.UID))
 	admission.Spec.ExpiresAt = metav1.NewTime(time.Unix(0, 0).UTC())
-	object, err := toUnstructured(admission)
-	if err != nil {
-		return err
-	}
 	resource := g.admissions(namespace)
-	retired, err := resource.Update(ctx, object, metav1.UpdateOptions{})
+	retired, err := typedobject.Update(ctx, resource, admission)
 	if err != nil {
 		return fmt.Errorf("retire the unused SSH admission: %w", err)
 	}
 	if err := g.storeJoinAdmissionCleanup(ctx, j, joinAdmissionCleanup{AdmissionUID: admission.UID}); err != nil {
 		return fmt.Errorf("record the original SSH admission cleanup: %w", err)
 	}
-	if err := resource.Delete(ctx, admission.Name, deleteAsRead(retired)); err != nil && !apierrors.IsNotFound(err) {
+	if err := resource.Delete(ctx, admission.Name, deleteAsRead(&retired)); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete the retired SSH admission: %w", err)
 	}
 	return nil

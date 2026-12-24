@@ -4,14 +4,13 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
-	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -157,7 +156,7 @@ type MachineClassPassword struct {
 // MachineView is a Machine as the list shows it, with the join of its
 // present request among joins (each Machine's join records, by its name).
 func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJoin, classes map[string]MachineClass) Machine {
-	machine, err := objects.Typed[stationv1alpha1.Machine](object)
+	machine, err := typedobject.Decode[stationv1alpha1.Machine](object)
 	if err != nil {
 		log.GetLogger().Error(err, "decode Machine", "name", object.GetName())
 	}
@@ -170,14 +169,14 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 		ClusterID: status.ClusterID, NodeName: status.NodeName, Operation: status.Operation,
 
 		Serial: status.Serial, BodySerial: status.BodySerial,
-		InspectedAt: timeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint,
+		InspectedAt: stationidentity.Timestamp(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint,
 		ObservedIdentity: status.ObservedIdentity, IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
 
 		HostKeyFingerprint: entry.HostKeyFingerprint, HostKeyAlgorithm: entry.HostKeyAlgorithm,
 		Address: entry.Address, Port: int64(entry.Port), MAC: entry.MAC, Banner: entry.Banner,
-		LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
+		LastSeen: stationidentity.Timestamp(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
 
-		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt),
+		RequestedBy: admit.RequestedBy, RequestedAt: stationidentity.Timestamp(&admit.RequestedAt),
 		AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
 
 		Join: presentJoin(joins[machine.Name], status.Operation, machine.Generation),
@@ -250,13 +249,5 @@ func (m Machine) unrecognised() bool {
 
 // ClassModel is the robot model a NodeClass declares: spec.model, or its model label.
 func ClassModel(model string, labels map[string]string) string {
-	return cmp.Or(model, labels[RobotModelLabel])
-}
-
-// timeText normalises t to UTC RFC3339, or returns "" without one.
-func timeText(t *metav1.Time) string {
-	if t == nil || t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
+	return cmp.Or(model, labels[stationv1alpha1.RobotModelLabel])
 }
