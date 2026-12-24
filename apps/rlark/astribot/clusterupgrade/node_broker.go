@@ -84,24 +84,8 @@ func (b NodeImageBroker) execute(ctx context.Context, name string, identity Exec
 	if err := b.Management.Get(ctx, client.ObjectKey{Name: name}, cluster); err != nil {
 		return NodeImageResult{}, err
 	}
-	grant, grantErr := currentNodeImageGrant(cluster, identity)
-	issue := action == ReadNodeImage && b.Issuer != nil && errors.Is(grantErr, ErrNodeImageGrant) && mayIssueGrant(cluster, identity)
-	if grantErr != nil && !issue {
-		return NodeImageResult{}, grantErr
-	}
-	member, err := b.Member(ctx, name, cluster.UID)
+	grant, member, err := b.authorize(ctx, cluster, identity, token, action)
 	if err != nil {
-		return NodeImageResult{}, err
-	}
-	if issue {
-		grant, err = b.Issuer.approve(ctx, cluster, member, identity, token)
-		if err != nil {
-			return NodeImageResult{}, err
-		}
-		if err := b.storeGrant(ctx, cluster, grant, grant.Before); err != nil {
-			return NodeImageResult{}, err
-		}
-	} else if err := VerifyExecutor(ctx, member, token, grant.ExecutorImage, identity); err != nil {
 		return NodeImageResult{}, err
 	}
 	daemonSet, err := member.AppsV1().DaemonSets(Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
@@ -126,6 +110,28 @@ func (b NodeImageBroker) execute(ctx context.Context, name string, identity Exec
 	default:
 		return NodeImageResult{}, ErrNodeImageGrant
 	}
+}
+
+// authorize returns the verified executor's grant and its member's client. A
+// read first issues the grant of an approved batch when there is none yet.
+func (b NodeImageBroker) authorize(ctx context.Context, cluster *rlark.Cluster, identity ExecutorIdentity, token string, action NodeImageAction) (NodeImageGrant, kubernetes.Interface, error) {
+	grant, grantErr := currentNodeImageGrant(cluster, identity)
+	actionIssues := action == ReadNodeImage && b.Issuer != nil
+	issue := actionIssues && errors.Is(grantErr, ErrNodeImageGrant) && mayIssueGrant(cluster, identity)
+	if grantErr != nil && !issue {
+		return NodeImageGrant{}, nil, grantErr
+	}
+	member, err := b.Member(ctx, cluster.Name, cluster.UID)
+	if err != nil {
+		return NodeImageGrant{}, nil, err
+	}
+	if !issue {
+		return grant, member, VerifyExecutor(ctx, member, token, grant.ExecutorImage, identity)
+	}
+	if grant, err = b.Issuer.approve(ctx, cluster, member, identity, token); err != nil {
+		return NodeImageGrant{}, nil, err
+	}
+	return grant, member, b.storeGrant(ctx, cluster, grant)
 }
 
 func currentNodeImageGrant(cluster *rlark.Cluster, identity ExecutorIdentity) (NodeImageGrant, error) {
@@ -164,29 +170,28 @@ func declaredImage(grant NodeImageGrant) string {
 	return ""
 }
 
+// change spends the grant in the action's direction. A rolled back grant cannot
+// be applied again.
 func (b NodeImageBroker) change(ctx context.Context, cluster *rlark.Cluster, grant NodeImageGrant, action NodeImageAction) error {
-	var image string
-	if action == ApplyNodeImage {
-		if grant.Phase == NodeImageRolledBack {
-			return ErrNodeImageGrant
-		}
-		if grant.Phase == NodeImageApplied {
-			return nil
-		}
-		grant.Phase, image = NodeImageApplied, grant.Target
-	} else {
-		if grant.Phase == NodeImageRolledBack {
-			return nil
-		}
-		grant.Phase, image = NodeImageRolledBack, grant.Before
+	next := NodeImageApplied
+	if action == RestoreNodeImage {
+		next = NodeImageRolledBack
 	}
-	return b.storeGrant(ctx, cluster, grant, image)
+	if grant.Phase == next {
+		return nil
+	}
+	if grant.Phase == NodeImageRolledBack {
+		return ErrNodeImageGrant
+	}
+	grant.Phase = next
+	return b.storeGrant(ctx, cluster, grant)
 }
 
-func (b NodeImageBroker) storeGrant(ctx context.Context, cluster *rlark.Cluster, grant NodeImageGrant, image string) error {
+// storeGrant writes the grant together with the image that it declares.
+func (b NodeImageBroker) storeGrant(ctx context.Context, cluster *rlark.Cluster, grant NodeImageGrant) error {
 	payload, _ := json.Marshal(grant)
 	updated := cluster.DeepCopy()
-	updated.Spec.NodeAgents.Image = image
+	updated.Spec.NodeAgents.Image = declaredImage(grant)
 	updated.Annotations[NodeImageGrantAnnotation] = string(payload)
 	// A late apply cannot race a rollback. Their grant and image updates use
 	// the same Cluster resourceVersion, even if the rollback is a no-op.
