@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
@@ -57,11 +56,7 @@ type stationBodySnapshot struct {
 }
 
 func (g *Gateway) handleStationBodyState(c *gin.Context) {
-	name, uid, clusterID := c.Param("name"), c.Query("node_uid"), c.Query("cluster_id")
-	if len(validation.IsDNS1123Subdomain(name)) > 0 || len(validation.IsDNS1123Subdomain(clusterID)) > 0 || uid == "" {
-		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "valid node name, cluster_id and node_uid are required")
-		return
-	}
+	name, uid := c.Param("name"), c.Query("node_uid")
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)

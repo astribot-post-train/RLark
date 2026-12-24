@@ -49,10 +49,6 @@ type stationRunningImage struct {
 // images from the member cluster that owns the selected station record.
 func (r ObservationRoutes) runningImages(c *gin.Context) {
 	name, uid := c.Param("name"), c.Query("node_uid")
-	if len(validation.IsDNS1123Subdomain(name)) > 0 || len(validation.IsDNS1123Subdomain(c.Query("cluster_id"))) > 0 || uid == "" {
-		r.RespondError(c, http.StatusBadRequest, InvalidQuery, "valid node name, cluster_id and node_uid are required")
-		return
-	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
@@ -135,9 +131,14 @@ func runningContainers(pod *corev1.Pod) []stationRunningImage {
 	return images
 }
 
-// ResolveStation verifies the management namespace and the enrollment for an observed node instance.
+// ResolveStation verifies the management namespace and the enrollment for an observed node instance, or answers the
+// request. It names the agent of the instance's cluster.
 func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upstreamError func(error)) (string, bool) {
 	ctx := c.Request.Context()
+	if len(validation.IsDNS1123Subdomain(name)) > 0 || len(validation.IsDNS1123Subdomain(c.Query("cluster_id"))) > 0 || uid == "" {
+		r.RespondError(c, http.StatusBadRequest, InvalidQuery, "valid node name, cluster_id and node_uid are required")
+		return "", false
+	}
 	clusterID, namespace, ok := r.ClusterNamespace(c)
 	if !ok {
 		return "", false

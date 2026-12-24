@@ -74,8 +74,8 @@ func hardwareScope(c *gin.Context) (names []string, problem string) {
 		names = append(names, strings.Split(peers, ",")...)
 	}
 	namespaces, peerLists := len(query["namespace"]), len(query["peers"])
-	if namespaces != 1 || peerLists > 1 || len(query) > namespaces+peerLists || len(names) > 100 ||
-		len(validation.IsDNS1123Label(query.Get("namespace"))) != 0 {
+	onceEach := namespaces == 1 && peerLists <= 1 && len(query) <= namespaces+peerLists
+	if !onceEach || len(names) > 100 || len(validation.IsDNS1123Label(query.Get("namespace"))) != 0 {
 		return nil, "invalid hardware scope"
 	}
 	seen := map[string]bool{}

@@ -73,6 +73,18 @@ type hardwareSeriesKey struct {
 	core  int
 }
 
+// seriesKeyOf reads a series' labels; not ok when its CPU number is none.
+func seriesKeyOf(labels map[string]string) (key hardwareSeriesKey, ok bool) {
+	key.hardwareIdentity = hardwareIdentity{labels["node"], labels["member_uid"], labels["management_uid"]}
+	key.field = labels["field"]
+	if key.field != "core" {
+		return key, true
+	}
+	core, err := strconv.Atoi(labels["cpu"])
+	key.core = core
+	return key, err == nil && core >= 0 && core <= 4095 && strconv.Itoa(core) == labels["cpu"]
+}
+
 // hardwareReadings is the newest fresh reading of each allowed node.
 func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[string]*hardwareReading, error) {
 	var result instantVector
@@ -89,17 +101,13 @@ func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[
 		if !allowed[labels["node"]] {
 			continue
 		}
-		of := hardwareIdentity{labels["node"], labels["member_uid"], labels["management_uid"]}
+		key, ok := seriesKeyOf(labels)
+		of := key.hardwareIdentity
 		if len(sample.Value) != 2 || of.member == "" || of.management == "" {
 			return nil, fmt.Errorf("incomplete sample")
 		}
-		key := hardwareSeriesKey{hardwareIdentity: of, field: labels["field"]}
-		if key.field == "core" {
-			core, err := strconv.Atoi(labels["cpu"])
-			if err != nil || core < 0 || core > 4095 || strconv.Itoa(core) != labels["cpu"] {
-				continue
-			}
-			key.core = core
+		if !ok {
+			continue
 		}
 		if seen[key] {
 			return nil, fmt.Errorf("ambiguous sample")
