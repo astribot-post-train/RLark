@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -14,34 +13,38 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// remove takes away a file this program publishes; one that is not there, or has no path, is gone already.
-func remove(path, what string) {
-	if path == "" {
-		return
-	}
+// nodeFiles are the files on the node a gateway reads and keeps besides its
+// configuration; one without a path is not kept.
+type nodeFiles struct {
+	key           string   // the private key, in the directory of what is kept across restarts
+	identity      string   // the public key, for station-agent to enroll
+	observation   string   // what the interface is seen to do
+	hosts         string   // the node's hosts file
+	resolv        string   // the name servers the kubelet gives to pods
+	machineResolv []string // the machine's own, for a document without any
+}
+
+// remove takes away a file this program publishes; one that is not there, or
+// has no path, is gone already. A failure goes to report, which may exit.
+func remove(path, what string, report func(string, ...any)) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("clear %s: %v", what, err)
+		report("clear %s: %v", what, err)
 	}
 }
 
-func runTunnel(from sources) {
-	if *observationPath != "" {
-		if err := os.Remove(*observationPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Fatalf("clear interface observation: %v", err)
-		}
-		defer os.Remove(*observationPath)
-	}
-	if err := os.Remove(readinessPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Fatalf("clear readiness: %v", err)
-	}
-	key := loadKey()
+func runTunnel(from sources, files nodeFiles) {
+	remove(files.observation, "interface observation", log.Fatalf)
+	defer os.Remove(files.observation)
+	remove(readinessPath, "readiness", log.Fatalf)
+	key := loadKey(files.key)
+	directory := filepath.Dir(files.key)
 	// The directory may have been created by the kubelet with a wider mode.
-	if err := os.Chmod(filepath.Dir(*keyPath), 0700); err != nil {
+	if err := os.Chmod(directory, 0700); err != nil {
 		log.Fatalf("protect identity directory: %v", err)
 	}
 	log.Printf("wireguard public key: %s", key.PublicKey())
-	if *identityPath != "" {
-		if err := publishIdentity(*identityPath, key); err != nil {
+	if files.identity != "" {
+		if err := publishIdentity(files.identity, key); err != nil {
 			log.Fatalf("publish identity: %v", err)
 		}
 	}
@@ -50,20 +53,20 @@ func runTunnel(from sources) {
 	if err != nil {
 		log.Fatalf("read this program: %v", err)
 	}
-	linkPath := filepath.Join(filepath.Dir(*keyPath), "link.json")
+	linkPath := filepath.Join(directory, "link.json")
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	api := &stationClient{directory: filepath.Dir(*configPath), key: key}
-	t := tunnel{from: from, key: key, links: newHealer(linkPath, api, time.Now()), program: program}
+	api := &stationClient{directory: filepath.Dir(from.static), key: key}
+	t := tunnel{from: from, files: files, key: key, links: newHealer(linkPath, api, time.Now()), program: program}
 	t.pass() // the first document is there for what follows
-	if *computedPath != "" {
-		go askOwn(api, *computedPath, linkPath)
+	if from.computed != "" {
+		go askOwn(api, from.computed, linkPath)
 		// A hub of a site that declares discovery looks for machines that have not joined.
 		go discover(t.latest.Load, api)
 	}
 	var contested atomic.Bool
 	go timeService(t.latest.Load, &contested)
-	go keepClock(t.latest.Load, filepath.Dir(*keyPath), &contested)
+	go keepClock(t.latest.Load, directory, &contested)
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -81,6 +84,7 @@ type tunnel struct {
 	// latest is the document the last pass read, nil when none was usable: what the other goroutines go by.
 	latest  atomic.Pointer[desired]
 	from    sources
+	files   nodeFiles
 	key     wgtypes.Key
 	links   *healer
 	program string
@@ -102,11 +106,11 @@ func (t *tunnel) pass() {
 	}
 	if err != nil {
 		log.Printf("reconcile failed: %v", err)
-		remove(readinessPath, "readiness")
-		remove(*observationPath, "interface observation")
+		remove(readinessPath, "readiness", log.Printf)
+		remove(t.files.observation, "interface observation", log.Printf)
 		return
 	}
-	followDocument(d)
+	t.followDocument(d)
 	if source == "computed" {
 		if _, err := storeFile(t.from.lastApplied, data, 0600); err != nil {
 			log.Printf("keep last applied configuration: %v", err)
@@ -114,30 +118,30 @@ func (t *tunnel) pass() {
 	}
 	if err := writeReady(readinessPath, data, time.Now()); err != nil {
 		log.Printf("publish readiness: %v", err)
-		remove(readinessPath, "readiness")
+		remove(readinessPath, "readiness", log.Printf)
 	}
-	if *observationPath != "" {
-		if err := publishObservation(*observationPath, d, time.Now(), t.program); err != nil {
+	if t.files.observation != "" {
+		if err := publishObservation(t.files.observation, d, time.Now(), t.program); err != nil {
 			log.Printf("publish interface observation: %v", err)
-			remove(*observationPath, "interface observation")
+			remove(t.files.observation, "interface observation", log.Printf)
 		}
 	}
 }
 
 // followDocument keeps what the document states beside the tunnel. The tunnel
 // does not depend on it: what fails is said, and tried again with the next pass.
-func followDocument(d *desired) {
+func (t *tunnel) followDocument(d *desired) {
 	if err := applyForwards(d.Forwards, d.Interface); err != nil {
 		log.Printf("forward to the site's networks: %v", err)
 	}
-	if *hostsPath != "" {
-		if err := writeNames(*hostsPath, d.Names); err != nil {
-			log.Printf("keep the names in %s: %v", *hostsPath, err)
+	if t.files.hosts != "" {
+		if err := writeNames(t.files.hosts, d.Names); err != nil {
+			log.Printf("keep the names in %s: %v", t.files.hosts, err)
 		}
 	}
-	if *resolvPath != "" {
-		if err := writeResolv(*resolvPath, d.DNS, strings.Split(machineResolv, ",")); err != nil {
-			log.Printf("keep the name servers in %s: %v", *resolvPath, err)
+	if t.files.resolv != "" {
+		if err := writeResolv(t.files.resolv, d.DNS, t.files.machineResolv); err != nil {
+			log.Printf("keep the name servers in %s: %v", t.files.resolv, err)
 		}
 	}
 }

@@ -135,11 +135,10 @@ func TestKernelPassPublishesThoughAForwardFails(t *testing.T) {
 		"forwards":[{"destination":"198.18.0.0/24","sources":["10.253.7.2"]}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	*observationPath = filepath.Join(directory, "wireguard.json")
-	defer func() { *observationPath = "" }()
-	tunnel := tunnel{from: sources{static: document}, key: key, links: newHealer(filepath.Join(directory, "link.json"), &stationClient{}, time.Now())}
+	observation := filepath.Join(directory, "wireguard.json")
+	tunnel := tunnel{from: sources{static: document}, files: nodeFiles{observation: observation}, key: key, links: newHealer(filepath.Join(directory, "link.json"), &stationClient{}, time.Now())}
 	tunnel.pass()
-	if _, err := os.Stat(*observationPath); err != nil {
+	if _, err := os.Stat(observation); err != nil {
 		t.Fatalf("the tunnel is up and not observed: %v", err)
 	}
 }

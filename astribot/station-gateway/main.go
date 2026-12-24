@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -61,9 +62,9 @@ func main() {
 	case *keepPath != "":
 		keepHostProgram()
 	case *publicKey:
-		fmt.Println(loadKey().PublicKey())
+		fmt.Println(loadKey(*keyPath).PublicKey())
 	case *await:
-		if err := awaitPeers(*configPath, loadKey()); err != nil {
+		if err := awaitPeers(*configPath, loadKey(*keyPath)); err != nil {
 			log.Fatal(err)
 		}
 	case *status:
@@ -78,12 +79,13 @@ func main() {
 			os.Exit(1)
 		}
 	default:
-		runTunnel(from)
+		runTunnel(from, nodeFiles{key: *keyPath, identity: *identityPath, observation: *observationPath,
+			hosts: *hostsPath, resolv: *resolvPath, machineResolv: strings.Split(machineResolv, ",")})
 	}
 }
 
-func loadKey() wgtypes.Key {
-	key, err := keyFile(*keyPath)
+func loadKey(path string) wgtypes.Key {
+	key, err := keyFile(path)
 	if err != nil {
 		log.Fatalf("load identity: %v", err)
 	}
