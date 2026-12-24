@@ -26,14 +26,6 @@ func (d *discovery) validate() error {
 			return errors.New("invalid discovery relay token")
 		}
 	}
-	if len(d.SSHPorts) > 4 {
-		return errors.New("at most four unclassified SSH ports are allowed")
-	}
-	for i, port := range d.SSHPorts {
-		if port < 1 || port > 65535 || slices.Contains(d.SSHPorts[:i], port) {
-			return errors.New("invalid or duplicate unclassified SSH port")
-		}
-	}
 	return nil
 }
 

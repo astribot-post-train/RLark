@@ -82,9 +82,7 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 	}
 	values := make([]string, 0, len(addresses))
 	for _, address := range addresses {
-		if address.IPNet != nil {
-			values = append(values, address.IPNet.String())
-		}
+		values = append(values, address.IPNet.String())
 	}
 	sort.Strings(values)
 	observed := observation{ObservedAt: now.UTC(), Interface: d.Interface, PublicKey: device.PublicKey.String(),
@@ -95,7 +93,7 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 }
 
 // peerStatus differs from peerObservation on purpose: its field names are the
-// --status contract that station bootstrap (control-plane.sh) and the
+// --status contract that station bootstrap (control-plane-preflight.sh) and the
 // provisioning node-join workflow read.
 type peerStatus struct {
 	PublicKey     string     `json:"publicKey"`

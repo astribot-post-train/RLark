@@ -127,7 +127,7 @@ func ownInterface(d *desired) (netlink.Link, error) {
 		return nil, fmt.Errorf("inspect interface addresses: %w", err)
 	}
 	for _, address := range addresses {
-		if address.IPNet == nil || address.IPNet.String() != d.address.IPNet.String() {
+		if address.IPNet.String() != d.address.IPNet.String() {
 			return nil, fmt.Errorf("interface %s has a different IPv4 address; use a new interface for migration", d.Interface)
 		}
 	}

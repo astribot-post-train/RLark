@@ -14,8 +14,11 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// remove takes away a file this program publishes; one that is not there is gone already.
+// remove takes away a file this program publishes; one that is not there, or has no path, is gone already.
 func remove(path, what string) {
+	if path == "" {
+		return
+	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("clear %s: %v", what, err)
 	}
@@ -100,14 +103,14 @@ func (t *tunnel) pass() {
 	if err != nil {
 		log.Printf("reconcile failed: %v", err)
 		remove(readinessPath, "readiness")
-		if *observationPath != "" {
-			remove(*observationPath, "interface observation")
-		}
+		remove(*observationPath, "interface observation")
 		return
 	}
 	followDocument(d)
 	if source == "computed" {
-		t.keepLastApplied(data)
+		if _, err := storeFile(t.from.lastApplied, data, 0600); err != nil {
+			log.Printf("keep last applied configuration: %v", err)
+		}
 	}
 	if err := writeReady(readinessPath, data, time.Now()); err != nil {
 		log.Printf("publish readiness: %v", err)
@@ -136,11 +139,5 @@ func followDocument(d *desired) {
 		if err := writeResolv(*resolvPath, d.DNS, strings.Split(machineResolv, ",")); err != nil {
 			log.Printf("keep the name servers in %s: %v", *resolvPath, err)
 		}
-	}
-}
-
-func (t *tunnel) keepLastApplied(data []byte) {
-	if _, err := storeFile(t.from.lastApplied, data, 0600); err != nil {
-		log.Printf("keep last applied configuration: %v", err)
 	}
 }

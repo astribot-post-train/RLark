@@ -34,7 +34,7 @@ func tunnelRoutes(link netlink.Link, wanted []*net.IPNet) (existing, stale []net
 		listed[dst.String()] = true
 	}
 	for _, r := range existing {
-		if r.Priority == routePriority && r.Dst != nil && !listed[r.Dst.String()] {
+		if r.Priority == routePriority && !listed[r.Dst.String()] {
 			stale = append(stale, r)
 		}
 	}
@@ -46,7 +46,7 @@ func tunnelRoutes(link netlink.Link, wanted []*net.IPNet) (existing, stale []net
 func replaceTunnelRoutes(link netlink.Link, wanted []*net.IPNet, existing, stale []netlink.Route) error {
 	for _, dst := range wanted {
 		if slices.ContainsFunc(existing, func(r netlink.Route) bool {
-			return r.Dst != nil && r.Dst.String() == dst.String() && r.Priority == routePriority &&
+			return r.Dst.String() == dst.String() && r.Priority == routePriority &&
 				r.Gw == nil && r.Table == routeTable && r.Type == 1
 		}) {
 			continue
@@ -106,7 +106,7 @@ func applyUplink(routes []tunneldoc.UplinkRoute) error {
 		return fmt.Errorf("inspect uplink routes: %w", err)
 	}
 	for i, r := range mine {
-		uplink := r.Priority == routePriority && r.Gw != nil && r.Dst != nil
+		uplink := r.Priority == routePriority && r.Gw != nil
 		if !uplink || wanted[r.Dst.String()] {
 			continue
 		}
