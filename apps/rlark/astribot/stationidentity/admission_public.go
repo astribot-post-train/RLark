@@ -18,36 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// A public machine first reaches Station API through the temporary tunnel. Its normal
-// bootstrap script checks and resumes the installer download there, like any on-site join.
-const publicJoinScript = `set -eu
-[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
-modprobe wireguard || { echo "FAILED: the kernel has no wireguard module" >&2; exit 1; }
-for tool in wg:wireguard-tools curl:curl; do
-  command -v ${tool%%%%:*} >/dev/null || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy ${tool#*:}; }
-done
-echo "$(date +%%T) opening the code's tunnel"
-W=$(mktemp -d)
-trap 'ip link del rlark-join 2>/dev/null; rm -rf $W' EXIT
-ip link del rlark-join 2>/dev/null || true
-ip link add rlark-join type wireguard
-cat > $W/wg.conf <<'RLARK_WG'
-%[1]sRLARK_WG
-wg setconf rlark-join $W/wg.conf
-ip address add %[2]s dev rlark-join
-ip link set rlark-join mtu %[3]d up
-for prefix in %[4]s; do ip route replace $prefix dev rlark-join metric 49400; done
-attempt=0
-until curl --connect-timeout 5 -fsSk https://%[5]s/v1/bootstrap/ca -o $W/ca.crt; do
-  attempt=$((attempt + 1))
-  [ $attempt -lt 30 ] || { wg show rlark-join; echo "FAILED: Station API does not answer through the tunnel. Without a latest handshake above, UDP to the endpoints does not get out or the code has expired; with one, the hub does not relay" >&2; exit 1; }
-  sleep 2
-done
-echo "%[6]s  $W/ca.crt" | sha256sum -c --status - || { echo "FAILED: this is not Station API's CA" >&2; exit 1; }
-curl -fsS --cacert $W/ca.crt https://%[5]s/b/%[7]s -o $W/join.sh
-sh $W/join.sh
-`
-
 // joinDocument waits for the document station-controller computes of the tunnel of a public code just given out.
 func (svc AdmissionService) joinDocument(ctx context.Context, written *unstructured.Unstructured) (string, error) {
 	for deadline := time.Now().Add(joinDocumentWait); ; {
@@ -99,7 +69,15 @@ func (svc AdmissionService) publicCommand(ctx context.Context, written *unstruct
 		return "", errors.New("no hub with a public endpoint relays to Station API: give one relay in the SiteNetwork")
 	}
 	config = "[Interface]\nPrivateKey = " + join.privateKey + "\n" + config
-	script := fmt.Sprintf(publicJoinScript, config, tunnel.Address, tunnel.MTU, strings.Join(routes, " "), stationAPI, join.caDigest, join.code)
+	script, err := renderScript("public-join.sh.tmpl", struct {
+		codeValues
+		WireguardConfig, TunnelAddress string
+		MTU                            int
+		Routes                         string
+	}{codeValues{stationAPI, join.caDigest, join.code}, config, tunnel.Address, tunnel.MTU, strings.Join(routes, " ")})
+	if err != nil {
+		return "", err
+	}
 	return "echo " + base64.StdEncoding.EncodeToString([]byte(script)) + " | base64 -d | sudo sh", nil
 }
 
