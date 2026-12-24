@@ -57,7 +57,8 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 
 // robotAtAddress is the S1U's Node with this tunnel address, nil when there is none.
 func (g *Gateway) robotAtAddress(ctx context.Context, address string) (*rlarkv1alpha1.Node, error) {
-	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{LabelSelector: stationv1alpha1.RobotModelLabel + "=s1u"})
+	ofS1U := metav1.ListOptions{LabelSelector: stationv1alpha1.RobotModelLabel + "=" + stationv1alpha1.RobotModelS1U}
+	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, ofS1U)
 	if err != nil {
 		return nil, err
 	}

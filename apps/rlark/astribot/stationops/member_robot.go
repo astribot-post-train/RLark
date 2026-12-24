@@ -53,7 +53,7 @@ func (r MemberRobot) read(ctx context.Context, uid string) (*corev1.Node, error)
 
 // operableS1U is a live S1U robot RLark drives (not handed to the vendor).
 func operableS1U(node *corev1.Node) bool {
-	return node.DeletionTimestamp == nil && strings.EqualFold(node.Labels[stationv1alpha1.RobotModelLabel], "s1u") &&
+	return node.DeletionTimestamp == nil && strings.EqualFold(node.Labels[stationv1alpha1.RobotModelLabel], stationv1alpha1.RobotModelS1U) &&
 		node.Labels[stations.RobotHolderLabel] != stations.RobotHeldVendor
 }
 

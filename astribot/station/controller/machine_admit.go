@@ -157,7 +157,7 @@ func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber
 			Serial:    p.machine.Status.Serial,
 			IssuedBy:  admit.RequestedBy,
 			Machine: &stationv1alpha1.NodeMachine{
-				Category: stationv1alpha1.MachineCategoryRobot, Model: p.class.Spec.Model, Body: admit.Labels["rlark.io/robot-body"],
+				Category: stationv1alpha1.MachineCategoryRobot, Model: p.class.Spec.Model, Body: admit.Labels[stationv1alpha1.RobotBodyLabel],
 			},
 		},
 	}
