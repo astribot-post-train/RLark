@@ -28,10 +28,9 @@ func clusterBoundToProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.Cl
 	return cluster.UID == uid && cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
 }
 
-// clusterHeldByProvision is whether the making can go on with the Cluster: the one it reserved, live and with its own
-// agent namespace.
+// clusterHeldByProvision is whether the making can go on with the Cluster: the one it reserved, live.
 func clusterHeldByProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision, uid types.UID) bool {
-	return clusterBoundToProvision(cluster, p, uid) && cluster.DeletionTimestamp == nil && cluster.Spec.AgentNamespace == p.Name
+	return clusterBoundToProvision(cluster, p, uid) && cluster.DeletionTimestamp == nil
 }
 
 // Reserve the name before agent registration can create a Cluster independently.

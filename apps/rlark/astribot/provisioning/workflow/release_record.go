@@ -41,11 +41,10 @@ func (g *Service) currentRelease(ctx context.Context) (provisionRelease, error) 
 		return provisionRelease{}, fmt.Errorf("read the release record: %w", err)
 	}
 	current := provisionRelease{Name: record.Data["release"], Registry: record.Data["registry"], Files: map[string]string{}}
-	if err := json.Unmarshal([]byte(record.Data["images.json"]), &current.Images); err != nil {
-		return provisionRelease{}, fmt.Errorf("the release record's images.json: %w", err)
-	}
-	if err := json.Unmarshal([]byte(record.Data["addons.json"]), &current.Addons); err != nil {
-		return provisionRelease{}, fmt.Errorf("the release record's addons.json: %w", err)
+	for file, into := range map[string]any{"images.json": &current.Images, "addons.json": &current.Addons} {
+		if err := json.Unmarshal([]byte(record.Data[file]), into); err != nil {
+			return provisionRelease{}, fmt.Errorf("the release record's %s: %w", file, err)
+		}
 	}
 	var missing []string
 	for _, image := range []string{"cluster-agent", "tools", "node-agent", "station-agent", "station-wireguard", "cluster-check"} {

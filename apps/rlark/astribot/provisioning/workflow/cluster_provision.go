@@ -68,24 +68,19 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 			g.newProvisionRun(p.Name, "").start(ctx, p.Status.Stage)
 			continue
 		}
-		if err := g.interruptProvision(ctx, p.Name, p.Status.Stage); err != nil {
+		// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
+		if p.Status.Stage == stageAccept {
+			err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{})
+			if err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("delete the check Job of %s: %w", p.Name, err)
+			}
+		}
+		interrupt := func(status *rlarkv1alpha1.ClusterProvisionStatus) { interruptedStage(&status.StagedRunStatus) }
+		if err := g.writeProvisionStatus(ctx, p.Name, interrupt); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (g *Service) interruptProvision(ctx context.Context, name, stage string) error {
-	// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
-	if stage == stageAccept {
-		err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(name), metav1.DeleteOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("delete the check Job of %s: %w", name, err)
-		}
-	}
-	return g.writeProvisionStatus(ctx, name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-		interruptedStage(&status.StagedRunStatus)
-	})
 }
 
 // writeProvisionStatus changes the status of a ClusterProvision as it is now.

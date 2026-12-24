@@ -80,20 +80,15 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context) (string, error) {
 			r.line(ctx, stageControlPlane, progress)
 			continue
 		}
-		waiting, late := codeMissing(err)
+		waiting, late := "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
+		if !apierrors.IsNotFound(err) {
+			waiting, late = "reading the code again: "+err.Error(), fmt.Errorf("the code could not be read for an hour: %w", err)
+		}
 		if time.Since(lastCode) > time.Hour {
 			return "", late
 		}
 		r.line(ctx, stageControlPlane, waiting)
 	}
-}
-
-// codeMissing is what the wait for a code says while err is why none is read, and why it ends after an hour of that.
-func codeMissing(err error) (waiting string, late error) {
-	if apierrors.IsNotFound(err) {
-		return "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
-	}
-	return "reading the code again: " + err.Error(), fmt.Errorf("the code could not be read for an hour: %w", err)
 }
 
 // codeProgress says what the machine of an open code is waited for to do, or why it is waited for no longer.

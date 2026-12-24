@@ -48,11 +48,10 @@ func HasSite(network *stationv1alpha1.SiteNetwork, site string) bool {
 
 // DeclaredNode is the network's entry for a cluster's node, if it declares one.
 func DeclaredNode(network *stationv1alpha1.SiteNetwork, cluster, node string) (stationv1alpha1.SiteNetworkNode, bool) {
-	i := nodeIndex(network, cluster, node)
-	if i < 0 {
-		return stationv1alpha1.SiteNetworkNode{}, false
+	if i := nodeIndex(network, cluster, node); i >= 0 {
+		return network.Spec.Nodes[i], true
 	}
-	return network.Spec.Nodes[i], true
+	return stationv1alpha1.SiteNetworkNode{}, false
 }
 
 func nodeIndex(network *stationv1alpha1.SiteNetwork, cluster, node string) int {

@@ -18,7 +18,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/util/retry"
 )
 
 const (
@@ -83,26 +82,21 @@ func newestAddonVersion(name, released string) string {
 // or a newer one that was there.
 func (g *Service) applyAddon(ctx context.Context, cluster string, spec rlarkv1alpha1.AddonSpec) (string, error) {
 	client := g.kubeClient.RlinfV1alpha1().Addons(cluster)
+	if _, err := client.Get(ctx, spec.AddonName, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		addon := &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: spec.AddonName, Namespace: cluster}, Spec: spec}
+		_, err = client.Create(ctx, addon, metav1.CreateOptions{})
+		return spec.Version, err
+	}
 	installed := spec.Version
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := client.Get(ctx, spec.AddonName, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			addon := &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: spec.AddonName, Namespace: cluster}, Spec: spec}
-			_, err = client.Create(ctx, addon, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
+	err := changeObject(ctx, spec.AddonName, client.Get, client.Update, func(current *rlarkv1alpha1.Addon) error {
 		if installed = spec.Version; addons.VersionLess(installed, current.Spec.Version) {
 			installed = current.Spec.Version
 		}
 		if current.Spec.Version == installed && maps.Equal(current.Spec.Values, spec.Values) {
-			return nil
+			return errUnchanged
 		}
 		current.Spec.Version, current.Spec.Values = installed, spec.Values
-		_, err = client.Update(ctx, current, metav1.UpdateOptions{})
-		return err
+		return nil
 	})
 	return installed, err
 }

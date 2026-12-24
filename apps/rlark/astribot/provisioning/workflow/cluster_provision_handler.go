@@ -92,7 +92,6 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 
 // clusterProvisionRequestProblem says what of a new cluster's request is invalid, if anything.
 func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
-	byCode := req.NodeName != ""
 	switch {
 	case !provisioning.ValidClusterType(req.Type):
 		return "type must be gpu or robot"
@@ -100,12 +99,17 @@ func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
 		return "site must be lower-case letters, digits and -"
 	case !strings.HasPrefix(req.Cluster, apis.RLarkAgentNamespacePrefix) || len(validation.IsDNS1123Label(req.Cluster)) > 0:
 		return "cluster must start with " + apis.RLarkAgentNamespacePrefix + " and be lower-case letters, digits and -"
-	case byCode && (req.Address != "" || req.User != "" || req.Password != ""):
-		return "give node_name for a machine that joins by a code, or address, user and password for one RLark logs in to"
-	case byCode && len(validation.IsDNS1123Label(req.NodeName)) > 0:
-		return "node_name must be lower-case letters, digits and -"
-	case byCode:
+	}
+	if req.NodeName != "" {
+		switch {
+		case req.Address != "" || req.User != "" || req.Password != "":
+			return "give node_name for a machine that joins by a code, or address, user and password for one RLark logs in to"
+		case len(validation.IsDNS1123Label(req.NodeName)) > 0:
+			return "node_name must be lower-case letters, digits and -"
+		}
 		return ""
+	}
+	switch {
 	case net.ParseIP(req.Address) == nil && (req.Address == "" || strings.ContainsAny(req.Address, " /:@")):
 		return "address must be the machine's IP address or host name"
 	case req.User == "" || req.Password == "":
