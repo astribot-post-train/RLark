@@ -1270,10 +1270,10 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     back. The camera service asks through a file the two containers share; the reset is the Orin account's (the
     cameras' rule), of the one device whose serial the vendor's camera_info.json gives the camera."""
     robot = make_orin(tmp_path, monkeypatch)
-    sent, answer = [], ["head_rgbd bus 002 dev 008\n", 0]
+    sent, answer = [], [json.dumps(dict(reset=dict(head_rgbd="bus 002 dev 008"), failed={})), 0]
     monkeypatch.setattr(robot.trust, "known", lambda: ("ssh-ed25519 KEY", {}))
     monkeypatch.setattr(robot.login, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
-        answer[0].encode(), answer[1], b"PermissionError: [Errno 13]\n"))
+        b"repowered 2-3.3\n" if remote.startswith("sudo") else answer[0].encode(), answer[1], b"PermissionError: [Errno 13]\n"))
     orin.orin_cameras.camera_pass(robot)
     assert not sent  # no request
     (tmp_path / "reset-request").write_text(json.dumps({"id": "a" * 32, "cameras": ["head_rgbd"]}))
@@ -1299,7 +1299,7 @@ def test_the_orin_resets_a_camera_by_its_serial_once_per_request(tmp_path, monke
     assert sent[-3] == "python3 - head_rgbd left_wrist_rgbd" and sent[-2].startswith("umask 022; mkdir -p ~/rl && cat > ~/rl/.s1u-usb-repower.py")
     assert sent[-1] == "sudo -k -S -p '' python3 ~astribot/rl/.s1u-usb-repower.py "
     result = json.loads((tmp_path / "reset-result").read_text())
-    assert not result["ok"] and result["detail"] == ("reset ok head_rgbd bus 002 dev 008; head_rgbd bus 002 dev 008; "
+    assert not result["ok"] and result["detail"] == ("reset ok head_rgbd bus 002 dev 008; repowered 2-3.3; "
                                                      "back on the bus: none; no USB device of left_wrist_rgbd")
     assert result["reset"] == ["head_rgbd"] and result["missing"] == ["left_wrist_rgbd"]
     repower = tmp_path / "usb_repower.py"
@@ -1366,25 +1366,27 @@ class fcntl:
             if value is not None:
                 (tmp_path / "sys" / name / key).write_text("%s\n" % value)
     (tmp_path / "dev").mkdir()
-    said = subprocess.run([sys.executable, "-c", script, "head_rgbd", "left_wrist_rgbd", "right_wrist_rgbd"],
-                          capture_output=True, text=True, check=True).stdout
-    assert said == "head_rgbd bus 002 dev 008\nleft_wrist_rgbd bus 002 dev 010\n"
+
+    def reset(program, *names):
+        return json.loads(subprocess.run([sys.executable, "-c", program, *names], capture_output=True, text=True, check=True).stdout)
+
+    assert reset(script, "head_rgbd", "left_wrist_rgbd", "right_wrist_rgbd") == dict(
+        reset=dict(head_rgbd="bus 002 dev 008", left_wrist_rgbd="bus 002 dev 010"), failed={})
     assert (tmp_path / "dev/002-008").read_bytes() == b"reset" and (tmp_path / "dev/002-010").read_bytes() == b"reset"
     assert not (tmp_path / "dev/002-009").exists() and not (tmp_path / "dev/001-003").exists()
     # One the kernel refuses (a device gone from under its sysfs entry) is said, and the others are still reset.
     (tmp_path / "dev/002-008").unlink()
     (tmp_path / "dev/002-008").mkdir()
-    said = subprocess.run([sys.executable, "-c", script, "head_rgbd", "left_wrist_rgbd"], capture_output=True, text=True, check=True).stdout
-    assert said == "head_rgbd failed Is a directory\nleft_wrist_rgbd bus 002 dev 010\n"
+    assert reset(script, "head_rgbd", "left_wrist_rgbd") == dict(
+        reset=dict(left_wrist_rgbd="bus 002 dev 010"), failed=dict(head_rgbd="Is a directory"))
     # One whose reset makes it re-enumerate is reset, though the kernel says "No such device"; one that stays away
     # is not on the bus.
     (tmp_path / "dev/002-008").rmdir()
-    for comes_back, expected in ((True, "head_rgbd bus 002 dev 011\n"), (False, "")):
+    for comes_back, expected in ((True, dict(head_rgbd="bus 002 dev 011")), (False, {})):
         does = "(USB / '2-1.3/devnum').write_text('11')" if comes_back else "(USB / '2-1.3/serial').unlink()"
         (tmp_path / ("dev/002-0%s" % ("08" if comes_back else "11"))).touch()
         gone = script.replace("node.write(b'reset')", does + "; raise OSError(19, 'No such device')")
-        said = subprocess.run([sys.executable, "-c", gone, "head_rgbd"], capture_output=True, text=True, check=True).stdout
-        assert said == expected
+        assert reset(gone, "head_rgbd") == dict(reset=expected, failed={})
 
 
 def test_the_orin_says_where_each_camera_is_and_what_it_shows_of_a_stuck_one(tmp_path, monkeypatch):

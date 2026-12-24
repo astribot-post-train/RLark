@@ -61,16 +61,14 @@ def reset_cameras(orin, names):
     done = orin.login.run(known, "remote/usb_reset.py", *names)
     if done.returncode:
         return dict(ok=False, detail=done.stderr.decode(errors="replace").strip().splitlines()[-1][-200:])
-    lines = done.stdout.decode().splitlines()
-    failed = {line.split(" ")[0]: line.split(" failed ", 1)[1] for line in lines if " failed " in line}
-    devices = [line for line in lines if " failed " not in line]
-    reset = [name for name in names if any(line.startswith(name + " ") for line in devices)]
+    said = json.loads(done.stdout)
+    reset, failed = list(said["reset"]), said["failed"]
     missing = [name for name in names if name not in reset and name not in failed]
-    detail = ["reset ok " + ", ".join(devices)] if devices else []
+    detail = ["reset ok " + ", ".join("%s %s" % item for item in said["reset"].items())] if reset else []
     unanswering = []
     if missing or failed:
-        said, back, unanswering = repower(orin, known, missing, failed)
-        detail.append("%s; back on the bus: %s" % (said or "ports not repowered", ", ".join(back) or "none"))
+        repowered, back, unanswering = repower(orin, known, missing, failed)
+        detail.append("%s; back on the bus: %s" % (repowered or "ports not repowered", ", ".join(back) or "none"))
         reset += back
         missing = [name for name in missing if name not in back]
         failed = {name: why for name, why in failed.items() if name not in back}
