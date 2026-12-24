@@ -29,48 +29,36 @@ func (r *provisionRun) precheck(ctx context.Context) (string, error) {
 	if len(validation.IsDNS1123Label(facts.NodeName)) > 0 {
 		return readback, fmt.Errorf("the machine's hostname %q is not a node name (lower-case letters, digits and -)", facts.NodeName)
 	}
-	if taken, err := r.g.nodeNameTaken(ctx, facts.NodeName); err != nil {
+	if _, taken, err := r.g.nodeNameTaken(ctx, facts.NodeName); err != nil {
 		return readback, err
-	} else if taken != nil {
+	} else if taken != "" {
 		return readback, fmt.Errorf("a node named %s is already %s: rename the machine (hostnamectl set-hostname) and retry", facts.NodeName, taken)
 	}
 	return readback, nil
 }
 
-// nodeNameHolder is what holds a node's name: a node of cluster, or the SiteNetwork's declaration for it.
-type nodeNameHolder struct {
-	cluster  string
-	declared bool
-}
-
-func (h nodeNameHolder) String() string {
-	if h.declared {
-		return "declared in the SiteNetwork for " + h.cluster
-	}
-	return "a node of " + h.cluster
-}
-
-// nodeNameTaken is what holds the node name already, or nil.
-func (g *Service) nodeNameTaken(ctx context.Context, name string) (*nodeNameHolder, error) {
+// nodeNameTaken is the cluster that holds the node name already, by a node or a declaration in the SiteNetwork, and how it
+// does; both are empty for a free name.
+func (g *Service) nodeNameTaken(ctx context.Context, name string) (cluster, how string, err error) {
 	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
+		return "", "", fmt.Errorf("list nodes: %w", err)
 	}
 	for _, node := range nodes.Items {
 		if node.Name == name {
-			return &nodeNameHolder{cluster: node.Namespace}, nil
+			return node.Namespace, "a node of " + node.Namespace, nil
 		}
 	}
 	network, err := g.siteNetwork(ctx)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
 	for _, node := range network.Spec.Nodes {
 		if node.NodeName == name {
-			return &nodeNameHolder{cluster: node.ClusterID, declared: true}, nil
+			return node.ClusterID, "declared in the SiteNetwork for " + node.ClusterID, nil
 		}
 	}
-	return nil, nil
+	return "", "", nil
 }
 
 func (r *provisionRun) bundle(ctx context.Context) (string, error) {

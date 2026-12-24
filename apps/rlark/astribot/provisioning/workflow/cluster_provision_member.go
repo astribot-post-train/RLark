@@ -53,8 +53,14 @@ func (r *provisionRun) agent(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if readback, err := r.g.connectAgent(ctx, admin, rel, p); err != nil {
-		return readback, err
+	if err := r.g.installAgent(ctx, admin, rel, p); err != nil {
+		return "", err
+	}
+	connected := func(status rlarkv1alpha1.ClusterStatus) bool {
+		return meta.IsStatusConditionTrue(status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected)
+	}
+	if err := r.g.waitCluster(ctx, p.Name, 5*time.Minute, "its agent connected", connected); err != nil {
+		return "the agent is installed", err
 	}
 	readback, err := r.g.bringNodeAgentsOnline(ctx, member, rel, p, clusterUID)
 	if err != nil {
@@ -67,19 +73,6 @@ func (r *provisionRun) agent(ctx context.Context) (string, error) {
 	}
 	stored, err := r.g.issueReleaseCredential(ctx, member, rel, p)
 	return readback + stored, err
-}
-
-// connectAgent installs the cluster's agent and waits until it reports in.
-func (g *Service) connectAgent(
-	ctx context.Context, admin *rest.Config, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision,
-) (string, error) {
-	if err := g.installAgent(ctx, admin, rel, p); err != nil {
-		return "", err
-	}
-	connected := func(status rlarkv1alpha1.ClusterStatus) bool {
-		return meta.IsStatusConditionTrue(status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected)
-	}
-	return "the agent is installed", g.waitCluster(ctx, p.Name, 5*time.Minute, "its agent connected", connected)
 }
 
 // bringNodeAgentsOnline declares the node agents of a cluster whose agent reports in: its nodes, and so the Cluster, are

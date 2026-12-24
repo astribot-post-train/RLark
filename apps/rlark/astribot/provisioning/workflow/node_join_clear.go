@@ -119,21 +119,31 @@ func (r *joinClear) plan(ctx context.Context) (clearPlan, *stationv1alpha1.NodeA
 	if err != nil {
 		return 0, nil, err
 	}
-	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), j.Spec.NodeName)
+	found, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), j.Spec.NodeName)
+	admission := &found
 	if apierrors.IsNotFound(err) {
-		plan, err := r.planWithoutAdmission(receipt.AdmissionUID)
-		return plan, nil, err
+		admission, err = nil, nil
 	}
 	if err != nil {
 		return 0, nil, err
 	}
-	plan, err := r.planForAdmission(&admission, receipt.AdmissionUID)
-	return plan, &admission, err
+	plan, err := r.planUnreported(admission, receipt.AdmissionUID)
+	return plan, admission, err
 }
 
-// planForAdmission is the plan while an admission of the node's name is there; retired is the UID of the one an earlier
-// clear of the join retired, if any.
-func (r *joinClear) planForAdmission(admission *stationv1alpha1.NodeAdmission, retired types.UID) (clearPlan, error) {
+// planUnreported is the plan for an attempt that may have made an unreported Node; retired is the UID of the admission
+// an earlier clear of the join retired, if any.
+func (r *joinClear) planUnreported(admission *stationv1alpha1.NodeAdmission, retired types.UID) (clearPlan, error) {
+	if admission == nil {
+		facts := r.j.Status.Facts
+		// Not retired by this join, its code may have been redeemed: with the machine gone too, nothing shows whose the
+		// hub declaration is.
+		if lost := facts.DeclaredHub && facts.AdmissionIssuedAt != nil && retired == ""; lost && r.machineGone {
+			return 0, admissionCleanupConflict(r.j,
+				"issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
+		}
+		return undoUnredeemed, nil
+	}
 	issuedByJoin := admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] == string(r.j.UID)
 	redeemed := !admission.Spec.RedeemedAt.IsZero() || admission.Spec.PublicKey != ""
 	unused := issuedByJoin && !redeemed
@@ -149,18 +159,6 @@ func (r *joinClear) planForAdmission(admission *stationv1alpha1.NodeAdmission, r
 			"use Site Nodes to inspect it or select machine_gone to clear only the SSH attempt")
 	}
 	return preserveAdmission, nil
-}
-
-// planWithoutAdmission is the plan when the admission is gone. When this join did not retire it itself, its code may have
-// been redeemed: with the machine gone too, nothing shows whose the hub declaration is.
-func (r *joinClear) planWithoutAdmission(retired types.UID) (clearPlan, error) {
-	facts := r.j.Status.Facts
-	declaredAndIssued := facts.DeclaredHub && facts.AdmissionIssuedAt != nil
-	if declaredAndIssued && retired == "" && r.machineGone {
-		return 0, admissionCleanupConflict(r.j,
-			"issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
-	}
-	return undoUnredeemed, nil
 }
 
 // unredeemed takes away what a join left before its code's line ran: what it put on the machine, when the password is

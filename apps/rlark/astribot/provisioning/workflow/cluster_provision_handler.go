@@ -176,14 +176,11 @@ func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionR
 	if req.NodeName == "" {
 		return nil
 	}
-	taken, err := g.nodeNameTaken(ctx, req.NodeName)
-	if err != nil {
-		return err
+	_, taken, err := g.nodeNameTaken(ctx, req.NodeName)
+	if err == nil && taken != "" {
+		return exists("a node named " + req.NodeName + " is already " + taken)
 	}
-	if taken != nil {
-		return exists("a node named " + req.NodeName + " is already " + taken.String())
-	}
-	return nil
+	return err
 }
 
 // clusterProvisionRequestProblem says what of a new cluster's request is invalid, if anything.

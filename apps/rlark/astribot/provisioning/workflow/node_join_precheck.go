@@ -23,9 +23,9 @@ func (r *nodeJoinRun) precheck(ctx context.Context) (string, error) {
 		return login + "; " + readback, err
 	}
 	cluster, node := j.Spec.ClusterID, j.Spec.NodeName
-	if taken, err := r.g.nodeNameTaken(ctx, node); err != nil {
+	if holder, taken, err := r.g.nodeNameTaken(ctx, node); err != nil {
 		return login, err
-	} else if taken != nil && taken.cluster != cluster {
+	} else if taken != "" && holder != cluster {
 		return login, fmt.Errorf("a node named %s is already %s: choose another node name", node, taken)
 	}
 	want, err := r.g.stationBootstrap.BundleDigest(ctx)

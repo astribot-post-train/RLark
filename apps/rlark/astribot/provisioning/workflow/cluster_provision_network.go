@@ -50,13 +50,7 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.
 	if service.Spec.ClusterIP != "" {
 		cidrs = append(cidrs, service.Spec.ClusterIP+"/16")
 	}
-	var networks []netip.Prefix
-	for _, cidr := range cidrs {
-		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err == nil && prefix.Addr().Is4() {
-			networks = append(networks, prefix.Masked())
-		}
-	}
-	return networks, nil
+	return appendPrefixes(nil, cidrs...), nil
 }
 
 func (r *provisionRun) declare(ctx context.Context) (string, error) {
@@ -192,7 +186,7 @@ func (g *Service) takenNetworks(
 // appendPrefixes is taken with every cidr that parses.
 func appendPrefixes(taken []netip.Prefix, cidrs ...string) []netip.Prefix {
 	for _, cidr := range cidrs {
-		if prefix, err := netip.ParsePrefix(cidr); err == nil {
+		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err == nil {
 			taken = append(taken, prefix)
 		}
 	}
