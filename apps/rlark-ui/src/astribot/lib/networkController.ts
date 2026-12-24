@@ -106,7 +106,7 @@ export class NetworkObservabilityController {
   private readonly listeners = new Set<(next: NetworkObservabilityState) => void>();
   private started = false;
   private activeAbort: AbortController | null = null;
-  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollTimer: ReturnType<typeof setTimeout> | undefined;
   // Scope the cached overview was read for; a scope change forces a new overview.
   private overviewScope: NetworkObservabilityScope | null = null;
   // Table query the shown paths were read for; another one leaves the paths to be read by whichever cycle comes next.
@@ -155,7 +155,7 @@ export class NetworkObservabilityController {
 
   stop() {
     this.started = false;
-    this.clearPollTimer();
+    clearTimeout(this.pollTimer);
     this.abortInFlight();
     document.removeEventListener("visibilitychange", this.handleVisibilityChange);
   }
@@ -215,10 +215,10 @@ export class NetworkObservabilityController {
   // Pausing or hiding the tab stops polling and drops the request in flight; undoing it reloads at once.
   private haltOrResume(halt: boolean) {
     if (halt) {
-      this.clearPollTimer();
+      clearTimeout(this.pollTimer);
       this.abortInFlight();
       if (this.state.refreshing || this.state.loading) this.update({ loading: false, refreshing: false });
-    } else if (this.canSchedulePoll()) {
+    } else if (this.canPoll()) {
       void this.runCycle("overview");
     }
   }
@@ -228,32 +228,13 @@ export class NetworkObservabilityController {
     for (const listener of this.listeners) listener(this.state);
   }
 
-  private clearPollTimer() {
-    if (this.pollTimer === null) return;
-    clearTimeout(this.pollTimer);
-    this.pollTimer = null;
-  }
-
   private abortInFlight() {
     this.activeAbort?.abort();
     this.activeAbort = null;
   }
 
   private canPoll(): boolean {
-    return !this.state.disabled && !this.state.paused && !this.state.hidden;
-  }
-
-  private canSchedulePoll(): boolean {
-    return this.started && this.canPoll();
-  }
-
-  private scheduleNextPoll() {
-    this.clearPollTimer();
-    if (!this.canSchedulePoll()) return;
-    this.pollTimer = setTimeout(() => {
-      this.pollTimer = null;
-      if (this.canSchedulePoll()) void this.runCycle("overview");
-    }, POLL_INTERVAL_MS);
+    return this.started && !this.state.disabled && !this.state.paused && !this.state.hidden;
   }
 
   private overviewMatchesScope(): boolean {
@@ -311,7 +292,7 @@ export class NetworkObservabilityController {
 
   private async runCycle(from: CycleStart) {
     if (this.state.disabled) return;
-    this.clearPollTimer();
+    clearTimeout(this.pollTimer);
     this.abortInFlight();
     // Whatever supersedes this cycle (a newer one, a stop, a pause, a hidden tab) aborts it.
     const controller = new AbortController();
@@ -333,7 +314,7 @@ export class NetworkObservabilityController {
     } finally {
       if (!signal.aborted) {
         this.activeAbort = null;
-        this.scheduleNextPoll();
+        if (this.canPoll()) this.pollTimer = setTimeout(() => void this.runCycle("overview"), POLL_INTERVAL_MS);
       }
     }
   }

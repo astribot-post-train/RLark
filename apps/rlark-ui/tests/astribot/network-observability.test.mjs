@@ -16,9 +16,7 @@ import {
   isAnomalousPath,
   toggleOverlayLayer,
 } from "../../dist/test/astribot/lib/networkObservability.js";
-import {
-  extractTrendSeries,
-} from "../../dist/test/astribot/lib/networkTopology.js";
+import { extractTrendSeries } from "../../dist/test/astribot/lib/networkTrend.js";
 import { POLL_INTERVAL_MS, NetworkObservabilityController } from "../../dist/test/astribot/lib/networkController.js";
 
 function createStorage() {

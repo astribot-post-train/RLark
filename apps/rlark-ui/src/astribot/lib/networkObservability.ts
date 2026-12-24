@@ -29,10 +29,7 @@ export function toggleOverlayLayer(
   layers: OverlayLayers,
   layer: OverlayLayerName,
 ): OverlayLayers {
-  return {
-    business: layer === "business" ? !layers.business : layers.business,
-    diagnostic: layer === "diagnostic" ? !layers.diagnostic : layers.diagnostic,
-  };
+  return { ...layers, [layer]: !layers[layer] };
 }
 
 const noReplies = (probe: NetworkProbeSample) => probe.timeoutCount + probe.disconnectCount;
