@@ -1,8 +1,13 @@
-package main
+// Package hostprogram keeps the machine's own station-gateway at the version of
+// this one, and takes the version before it back when the new one does not work.
+package hostprogram
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"os"
@@ -18,14 +23,14 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
-// keeper keeps the machine's own station-gateway service at the version of
+// Keeper keeps the machine's own station-gateway service at the version of
 // the image of the station-agent-host DaemonSet it runs in. Replacing the
 // program does not touch the tunnel (the device is the kernel's); the unit
 // (Restart=always) starts the new file. A new program on trial that does not
 // stay up and reconcile within the wait is replaced by the one before it and
 // not tried again. A machine restarted during a trial takes the old program
 // back by itself (trialGuard): the tunnel may be its only way to the cluster.
-type keeper struct {
+type Keeper struct {
 	self        string // this program's own file
 	target      string // the machine's program as this container sees it
 	name        string // the same file as the machine's unit names it
@@ -39,19 +44,23 @@ type keeper struct {
 	now         func() time.Time
 }
 
-func newKeeper(target, name, observation, dropIn string) (*keeper, error) {
+// New returns the keeper of the program at target, which the machine's unit
+// names name. observation is the file its service rewrites, dropIn the
+// directory of its unit's drop-ins, and api what the service is told of
+// Station API.
+func New(target, name, observation, dropIn string, api stationapi.Source) (*Keeper, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	return &keeper{self: self, target: target, name: name, observation: observation, dropIn: dropIn, proc: "/proc",
+	return &Keeper{self: self, target: target, name: name, observation: observation, dropIn: dropIn, api: api, proc: "/proc",
 		wait: 2 * time.Minute, stay: 30 * time.Second,
 		signal: func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }, sleep: time.Sleep, now: time.Now}, nil
 }
 
 // running lists the service's processes: pid and whether the file it was
 // started from is still the one at its path.
-func (k *keeper) running() (map[int]bool, error) {
+func (k *Keeper) running() (map[int]bool, error) {
 	entries, err := os.ReadDir(k.proc)
 	if err != nil {
 		return nil, err
@@ -83,7 +92,7 @@ func (k *keeper) running() (map[int]bool, error) {
 // own process namespace. The pod sees every container's processes too: a
 // program of the same path inside one of them (a node of a cluster run in
 // containers, say) is not the machine's service.
-func (k *keeper) isService(process, machine string) bool {
+func (k *Keeper) isService(process, machine string) bool {
 	cmdline, err := os.ReadFile(filepath.Join(process, "cmdline"))
 	if program, _, _ := strings.Cut(string(cmdline), "\x00"); err != nil || program != k.name {
 		return false
@@ -106,7 +115,7 @@ func startedFrom(process string, file os.FileInfo) (bool, error) {
 
 // endOutdated tells every process of a file that is no longer at the path to
 // end, and reports whether one of the file that is there runs.
-func (k *keeper) endOutdated() (bool, error) {
+func (k *Keeper) endOutdated() (bool, error) {
 	processes, err := k.running()
 	if err != nil {
 		return false, err
@@ -124,7 +133,7 @@ func (k *keeper) endOutdated() (bool, error) {
 
 // replaceProgram puts the file in place of the machine's program and ends the
 // processes of the one before it, which the unit then starts anew.
-func (k *keeper) replaceProgram(from string) error {
+func (k *Keeper) replaceProgram(from string) error {
 	program, err := os.Open(from)
 	if err != nil {
 		return err
@@ -138,15 +147,15 @@ func (k *keeper) replaceProgram(from string) error {
 }
 
 // reconciling reports whether the service has written its observation lately.
-func (k *keeper) reconciling() bool {
+func (k *Keeper) reconciling() bool {
 	observed, err := os.Stat(k.observation)
 	return err == nil && k.now().Sub(observed.ModTime()) < time.Minute
 }
 
-// readiness is what the pod's readiness says: no trial stands, this
+// Readiness is what the pod's readiness says: no trial stands, this
 // version was not rejected, and a machine that has this version runs it.
-func (k *keeper) readiness() error {
-	own, err := digest(k.self)
+func (k *Keeper) Readiness() error {
+	own, err := Digest(k.self)
 	if err != nil {
 		return err
 	}
@@ -158,7 +167,7 @@ func (k *keeper) readiness() error {
 	case marks.failure != nil:
 		return marks.failure
 	}
-	theirs, err := digest(k.target)
+	theirs, err := Digest(k.target)
 	if err != nil || theirs != own {
 		return err
 	}
@@ -173,8 +182,8 @@ func (k *keeper) readiness() error {
 }
 
 // pass does one round and says what state the machine is left in.
-func (k *keeper) pass() (string, error) {
-	own, err := digest(k.self)
+func (k *Keeper) pass() (string, error) {
+	own, err := Digest(k.self)
 	if err != nil {
 		return "", err
 	}
@@ -190,7 +199,7 @@ func (k *keeper) pass() (string, error) {
 	case marks.rejected == own:
 		return "rejected", nil
 	}
-	theirs, err := digest(k.target)
+	theirs, err := Digest(k.target)
 	if err != nil {
 		return "", err
 	}
@@ -212,7 +221,7 @@ func (k *keeper) pass() (string, error) {
 
 // markFailure keeps what the last pass could not do beside the program, for
 // the pod's readiness and for whoever looks at the machine.
-func (k *keeper) markFailure(failure error) {
+func (k *Keeper) markFailure(failure error) {
 	if failure == nil {
 		os.Remove(k.target + failureMark)
 		return
@@ -223,19 +232,16 @@ func (k *keeper) markFailure(failure error) {
 	}
 }
 
-func (k *keeper) run(stop <-chan os.Signal) {
-	var state, laid statelog.Last
+// Run does a pass every 30 s until stop.
+func (k *Keeper) Run(stop <-chan os.Signal) {
+	var state, address statelog.Last
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
 		// Not part of the pass: the program is replaced whether or not the
 		// machine can be told where Station API is, and the other way round.
 		if k.api.Directory != "" {
-			said := "keeping " + stationapi.FileName + " for " + k.api.URL
-			if err := k.api.Store(); err != nil {
-				said = "keep " + stationapi.FileName + ": " + err.Error()
-			}
-			laid.Say("", said)
+			address.Say("", k.keepStationAPI())
 		}
 		next, err := k.pass()
 		k.markFailure(err)
@@ -248,4 +254,27 @@ func (k *keeper) run(stop <-chan os.Signal) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// keepStationAPI says what came of keeping the address of Station API.
+func (k *Keeper) keepStationAPI() string {
+	if err := k.api.Store(); err != nil {
+		return "keep " + stationapi.FileName + ": " + err.Error()
+	}
+	return "keeping " + stationapi.FileName + " for " + k.api.URL
+}
+
+// Digest is the sha256 of the file, streamed through the hash: the programs it is used on are
+// megabytes, read every few seconds by the keeper and its readiness probe.
+func Digest(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sum := sha256.New()
+	if _, err := io.Copy(sum, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }

@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/hostprogram"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -108,13 +109,13 @@ func loadKey(path string) wgtypes.Key {
 }
 
 func keepHostProgram() {
-	k, err := newKeeper(*keepPath, *keepName, *observationPath, *dropIn)
+	k, err := hostprogram.New(*keepPath, *keepName, *observationPath, *dropIn,
+		stationapi.Source{Directory: *apiDirectory, URL: *apiURL, CAFile: *apiCA})
 	if err != nil {
 		log.Fatalf("keep host program: %v", err)
 	}
-	k.api = stationapi.Source{Directory: *apiDirectory, URL: *apiURL, CAFile: *apiCA}
 	if *settled {
-		if err := k.readiness(); err != nil {
+		if err := k.Readiness(); err != nil {
 			log.Print(err)
 			os.Exit(1)
 		}
@@ -122,7 +123,7 @@ func keepHostProgram() {
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	k.run(stop)
+	k.Run(stop)
 }
 
 func printStatus(from sources) {

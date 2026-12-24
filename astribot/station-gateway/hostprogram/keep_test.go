@@ -1,6 +1,8 @@
-package main
+package hostprogram
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +17,7 @@ import (
 // unit that starts the file at its path again when its process is ended.
 type machine struct {
 	t       *testing.T
-	k       *keeper
+	k       *Keeper
 	clock   time.Time
 	pid     int
 	refuse  int // signals the machine refuses before it obeys
@@ -38,7 +40,7 @@ func newMachine(t *testing.T, own, theirs string) *machine {
 	os.WriteFile(filepath.Join(dir, "proc/sys/kernel/random/boot_id"), []byte("boot-1\n"), 0644)
 	os.MkdirAll(filepath.Join(dir, "proc/1/ns"), 0755)
 	os.Symlink("pid:[4026531836]", filepath.Join(dir, "proc/1/ns/pid"))
-	m.k = &keeper{self: filepath.Join(dir, "self"), target: filepath.Join(dir, "station-gateway"), name: "/opt/rlark/bin/station-gateway",
+	m.k = &Keeper{self: filepath.Join(dir, "self"), target: filepath.Join(dir, "station-gateway"), name: "/opt/rlark/bin/station-gateway",
 		observation: filepath.Join(dir, "observation"), dropIn: filepath.Join(dir, "unit.d"), proc: filepath.Join(dir, "proc"),
 		wait: 2 * time.Minute, stay: 30 * time.Second, now: func() time.Time { return m.clock }}
 	m.k.signal = func(pid int) error {
@@ -99,14 +101,14 @@ func TestKeeperReplacesTheMachinesProgramAndLeavesItAloneAfterwards(t *testing.T
 	}
 	// A pass that failed is not settled until one succeeds.
 	os.WriteFile(m.k.target+".failure", []byte("stat /proc/1/exe: permission denied\n"), 0644)
-	if err := m.k.readiness(); err == nil || !strings.Contains(err.Error(), "permission denied") {
+	if err := m.k.Readiness(); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("a failed pass counts as settled: %v", err)
 	}
 	os.Remove(m.k.target + ".failure")
 	if previous, _ := os.ReadFile(m.k.target + ".previous"); string(previous) != "old" || exists(m.k.target+".trial") || !exists(filepath.Join(m.k.dropIn, "10-trial.conf")) {
 		t.Fatalf("after the trial: previous %q, trial %v", previous, exists(m.k.target+".trial"))
 	}
-	if state, err := m.k.pass(); state != "kept" || err != nil || m.pid != 101 || m.k.readiness() != nil {
+	if state, err := m.k.pass(); state != "kept" || err != nil || m.pid != 101 || m.k.Readiness() != nil {
 		t.Fatalf("a kept program was touched: %q %v pid %d", state, err, m.pid)
 	}
 }
@@ -119,7 +121,7 @@ func TestKeeperPutsTheProgramBackWhenTheNewOneDoesNotStayUp(t *testing.T) {
 		t.Fatalf("state %q err %v program %q", state, err, m.program())
 	}
 	pid := m.pid
-	if state, err := m.k.pass(); state != "rejected" || err != nil || m.pid != pid || m.program() != "old" || m.k.readiness() == nil {
+	if state, err := m.k.pass(); state != "rejected" || err != nil || m.pid != pid || m.program() != "old" || m.k.Readiness() == nil {
 		t.Fatalf("a rejected version was tried again or counts as settled: %q %v", state, err)
 	}
 	// Another version is another attempt.
@@ -151,7 +153,7 @@ func TestKeeperDoesNotJudgeTheSuccessorOfAProgramThatWasNotRunning(t *testing.T)
 	if !strings.HasPrefix(state, "replaced; the program before it was not running") || err != nil || m.program() != "new" || exists(m.k.target+".trial") || exists(m.k.target+".rejected") {
 		t.Fatalf("state %q err %v program %q", state, err, m.program())
 	}
-	if state, _ := m.k.pass(); state != "kept, waiting for the service to start it" || m.k.readiness() == nil {
+	if state, _ := m.k.pass(); state != "kept, waiting for the service to start it" || m.k.Readiness() == nil {
 		t.Fatalf("state %q", state)
 	}
 }
@@ -164,7 +166,7 @@ func TestKeeperFinishesATrialItCouldNotStart(t *testing.T) {
 	if state, err := m.k.pass(); err == nil || !strings.Contains(err.Error(), "end process 100") || m.program() != "new" {
 		t.Fatalf("state %q err %v", state, err)
 	}
-	if err := m.k.readiness(); err == nil || !exists(m.k.target+".trial") {
+	if err := m.k.Readiness(); err == nil || !exists(m.k.target+".trial") {
 		t.Fatalf("a trial that did not start counts as settled")
 	}
 	if state, err := m.k.pass(); state != "replaced" || err != nil || m.pid != 101 || exists(m.k.target+".trial") {
@@ -244,5 +246,20 @@ func TestKeeperLeavesAContainersProgramOfTheSamePathAlone(t *testing.T) {
 	}
 	if state, err := m.k.pass(); state != "kept" || err != nil {
 		t.Fatalf("state %q err %v", state, err)
+	}
+}
+
+func TestDigestOfTheRunningProgram(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Digest("/proc/self/exe")
+	if sum := sha256.Sum256(content); err != nil || got != hex.EncodeToString(sum[:]) {
+		t.Fatalf("digest = %s, %v", got, err)
 	}
 }

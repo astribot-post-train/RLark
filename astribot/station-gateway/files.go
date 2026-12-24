@@ -2,11 +2,8 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,19 +53,4 @@ func publishIdentity(path string, key wgtypes.Key) error {
 		PublicKey string `json:"publicKey"`
 	}{key.PublicKey().String()})
 	return nodefile.Replace(path, bytes.NewReader(content), 0644)
-}
-
-// digest streams the file through the hash: the programs it is used on are
-// megabytes, read every few seconds by the keeper and its readiness probe.
-func digest(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
 }

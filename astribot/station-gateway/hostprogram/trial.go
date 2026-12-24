@@ -1,4 +1,4 @@
-package main
+package hostprogram
 
 import (
 	_ "embed"
@@ -42,7 +42,7 @@ type trialMarks struct {
 
 // readMarks reads the trial before the rejection: judge writes them the other
 // way round, so the pod's readiness never sees a failed trial as neither.
-func (k *keeper) readMarks() trialMarks {
+func (k *Keeper) readMarks() trialMarks {
 	var marks trialMarks
 	if mark, err := os.ReadFile(k.target + trialMark); err == nil {
 		marks.onTrial = true
@@ -66,14 +66,14 @@ var trialGuard string
 
 // guard writes the drop-in with its continued lines joined: a container node
 // reads it line by line.
-func (k *keeper) guard() error {
+func (k *Keeper) guard() error {
 	content := strings.NewReplacer("PROGRAM", k.name, "\\\n", "").Replace(trialGuard)
 	_, err := nodefile.Store(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
 	return err
 }
 
 // takeBack ends the trial of another version: the program before it is the known one.
-func (k *keeper) takeBack() (string, error) {
+func (k *Keeper) takeBack() (string, error) {
 	if err := k.replaceProgram(k.target + previousProgram); err != nil {
 		return "", err
 	}
@@ -84,7 +84,7 @@ func (k *keeper) takeBack() (string, error) {
 }
 
 // judge ends the trial of this program: it stays, or the one before it comes back and this version is not tried again.
-func (k *keeper) judge(own string) (string, error) {
+func (k *Keeper) judge(own string) (string, error) {
 	if reason := k.awaitTrial(); reason != "" {
 		if err := os.WriteFile(k.target+rejectedMark, []byte(own+"\n"), 0644); err != nil {
 			return "", err
@@ -106,7 +106,7 @@ func (k *keeper) judge(own string) (string, error) {
 // as the previous, and on trial when it can be judged: a program that is not
 // running cannot be made worse, and its successor cannot be judged by what
 // the machine does without it.
-func (k *keeper) begin(own string) (bool, error) {
+func (k *Keeper) begin(own string) (bool, error) {
 	if err := k.guard(); err != nil {
 		return false, err
 	}
@@ -138,7 +138,7 @@ func (k *keeper) begin(own string) (bool, error) {
 
 // awaitTrial waits for one process of the new file that stays up and reconciles,
 // and returns why there is none.
-func (k *keeper) awaitTrial() string {
+func (k *Keeper) awaitTrial() string {
 	started, serving, seen := k.now(), 0, time.Time{}
 	for k.now().Sub(started) < k.wait {
 		k.sleep(time.Second)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/rlinf/rlark/astribot/station-gateway/clock"
 	"github.com/rlinf/rlark/astribot/station-gateway/discovery"
+	"github.com/rlinf/rlark/astribot/station-gateway/hostprogram"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
@@ -57,7 +58,7 @@ func runTunnel(from sources, files nodeFiles, api *stationapi.Client) {
 		}
 	}
 	// The file this process was started from, whatever stands at its path by now.
-	program, err := digest("/proc/self/exe")
+	program, err := hostprogram.Digest("/proc/self/exe")
 	if err != nil {
 		log.Fatalf("read this program: %v", err)
 	}
