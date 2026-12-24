@@ -1,19 +1,16 @@
 package storageconfig
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
-	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
-	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
 )
 
 // ClassRequest defines the payload for creating a storage across one or more
@@ -59,13 +56,6 @@ type ClassRequest struct {
 	FSType string `json:"fs_type"`
 }
 
-func CredentialErrorMessage(err error, port string) string {
-	if strings.Contains(err.Error(), "connect smb server") {
-		return "smb server is not reachable on port " + port
-	}
-	return "storage credentials cannot access the configured bucket"
-}
-
 type RequiredFieldsError struct {
 	Fields []string
 }
@@ -94,74 +84,88 @@ func requiredStorageClassFields(req ClassRequest, storageType string) []string {
 	return missing
 }
 
-// rejectForeignFields refuses a request that sets a field its storage type
-// does not take.
-func rejectForeignFields(req ClassRequest, storageType string) error {
+type foreignField struct {
+	filled  bool
+	refusal string
+}
+
+// foreignFields lists the fields a storage of the type does not take.
+func foreignFields(req ClassRequest, storageType string) []foreignField {
 	filled := func(value string) bool { return strings.TrimSpace(value) != "" }
-	if storageType != storageref.TypeHostPath && (filled(req.Path) || filled(req.FSType)) {
-		return errors.New("path and fs_type are only supported for host-path storage")
-	}
-	if storageType == storageref.TypeSMB && req.ClusterMountEndpoints != nil && len(*req.ClusterMountEndpoints) != 0 {
-		return errors.New("cluster_mount_endpoints is only supported for S3 and host-path storage")
-	}
+	hostPathOnly := foreignField{filled(req.Path) || filled(req.FSType), "path and fs_type are only supported for host-path storage"}
 	switch storageType {
 	case storageref.TypeSMB:
-		if filled(req.MountEndpoint) {
-			return errors.New("mount_endpoint is only supported for S3 storage")
-		}
-		// Any mount_profile or mount_options, even an empty list, is refused:
-		// an SMB storage keeps none of them.
-		if filled(req.Prefix) || filled(req.VFSCacheMode) || req.MountProfile != "" || req.MountOptions != nil {
-			return errors.New("prefix and vfs_cache_mode are only supported for S3 storage")
+		return []foreignField{
+			hostPathOnly,
+			{len(ptr.Deref(req.ClusterMountEndpoints, nil)) != 0, "cluster_mount_endpoints is only supported for S3 and host-path storage"},
+			{filled(req.MountEndpoint), "mount_endpoint is only supported for S3 storage"},
+			// Any mount_profile or mount_options, even an empty list, is refused:
+			// an SMB storage keeps none of them.
+			{filled(req.Prefix) || filled(req.VFSCacheMode) || req.MountProfile != "" || req.MountOptions != nil, "prefix and vfs_cache_mode are only supported for S3 storage"},
 		}
 	case storageref.TypeHostPath:
-		fields := []struct {
-			name   string
-			filled bool
-		}{
-			{"provider", filled(req.Provider)}, {"endpoint", filled(req.Endpoint)}, {"mount_endpoint", filled(req.MountEndpoint)},
-			{"bucket", filled(req.Bucket)}, {"prefix", filled(req.Prefix)}, {"vfs_cache_mode", filled(req.VFSCacheMode)},
-			{"mount_profile", filled(req.MountProfile)}, {"mount_options", req.MountOptions != nil && len(*req.MountOptions) != 0},
-			{"access_key_id", filled(req.AccessKeyId)}, {"access_key_secret", filled(req.AccessKeySecret)},
-			{"host", filled(req.Host)}, {"share", filled(req.Share)}, {"sub_path", filled(req.SubPath)},
-			{"domain", filled(req.Domain)}, {"credentials_from", filled(req.CredentialsFrom)},
+		refuse := func(name string, filled bool) foreignField {
+			return foreignField{filled, name + " is not supported for host-path storage"}
 		}
-		for _, field := range fields {
-			if field.filled {
-				return fmt.Errorf("%s is not supported for host-path storage", field.name)
-			}
+		return []foreignField{
+			refuse("provider", filled(req.Provider)),
+			refuse("endpoint", filled(req.Endpoint)),
+			refuse("mount_endpoint", filled(req.MountEndpoint)),
+			refuse("bucket", filled(req.Bucket)),
+			refuse("prefix", filled(req.Prefix)),
+			refuse("vfs_cache_mode", filled(req.VFSCacheMode)),
+			refuse("mount_profile", filled(req.MountProfile)),
+			refuse("mount_options", len(ptr.Deref(req.MountOptions, nil)) != 0),
+			refuse("access_key_id", filled(req.AccessKeyId)),
+			refuse("access_key_secret", filled(req.AccessKeySecret)),
+			refuse("host", filled(req.Host)),
+			refuse("share", filled(req.Share)),
+			refuse("sub_path", filled(req.SubPath)),
+			refuse("domain", filled(req.Domain)),
+			refuse("credentials_from", filled(req.CredentialsFrom)),
 		}
 	}
-	return nil
+	return []foreignField{hostPathOnly}
+}
+
+// NormalizeType maps the type a request may omit to s3.
+func NormalizeType(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return storageref.TypeS3
+	}
+	return value
 }
 
 func NormalizeClass(req ClassRequest) (StoredClass, error) {
 	storageType := NormalizeType(req.Type)
-	if storageType != storageref.TypeS3 && storageType != storageref.TypeSMB && storageType != storageref.TypeHostPath {
+	if !slices.Contains([]string{storageref.TypeS3, storageref.TypeSMB, storageref.TypeHostPath}, storageType) {
 		return StoredClass{}, fmt.Errorf("unsupported storage type %q", req.Type)
 	}
 	if fields := requiredStorageClassFields(req, storageType); len(fields) != 0 {
 		return StoredClass{}, &RequiredFieldsError{Fields: fields}
 	}
-	clusters := make([]string, 0, len(req.Clusters))
-	for _, cluster := range req.Clusters {
-		cluster = strings.TrimSpace(cluster)
-		if cluster == "" {
-			return StoredClass{}, fmt.Errorf("cluster IDs must not be empty")
-		}
-		if problems := validation.IsDNS1123Label(cluster); len(problems) != 0 {
-			return StoredClass{}, fmt.Errorf("invalid cluster ID %q: %s", cluster, strings.Join(problems, "; "))
-		}
-		clusters = append(clusters, cluster)
-	}
-	if len(clusters) == 0 {
-		return StoredClass{}, fmt.Errorf("clusters is required")
-	}
-	sort.Strings(clusters)
-	if err := rejectForeignFields(req, storageType); err != nil {
+	clusters, err := normalizeClusters(req.Clusters)
+	if err != nil {
 		return StoredClass{}, err
 	}
-	stored := StoredClass{Version: DeclarationVersion, Name: strings.TrimSpace(req.Name), Description: req.Description, Clusters: slices.Compact(clusters)}
+	for _, field := range foreignFields(req, storageType) {
+		if field.filled {
+			return StoredClass{}, errors.New(field.refusal)
+		}
+	}
+	stored := StoredClass{
+		Version:               DeclarationVersion,
+		Name:                  strings.TrimSpace(req.Name),
+		Description:           req.Description,
+		Clusters:              clusters,
+		ClusterMountEndpoints: maps.Clone(ptr.Deref(req.ClusterMountEndpoints, nil)),
+	}
+	for cluster := range stored.ClusterMountEndpoints {
+		if !slices.Contains(clusters, cluster) {
+			return StoredClass{}, fmt.Errorf("cluster_mount_endpoints names cluster %q, which is not one of the storage's clusters", cluster)
+		}
+	}
 	switch storageType {
 	case storageref.TypeHostPath:
 		return normalizeHostPathStorage(req, stored)
@@ -171,33 +175,24 @@ func NormalizeClass(req ClassRequest) (StoredClass, error) {
 	return normalizeS3Storage(req, stored)
 }
 
-func ValidateClassCredentials(ctx context.Context, stored StoredClass) error {
-	switch stored.Type {
-	case storageref.TypeSMB:
-		return validateSMBReachable(ctx, stored.Host, SMBPort)
-	case storageref.TypeHostPath:
-		// The directory lives on the nodes; a Pod that cannot mount it reports
-		// FailedMount on its node.
-		return nil
+// normalizeClusters is the sorted list of the clusters, each named once.
+func normalizeClusters(requested []string) ([]string, error) {
+	clusters := make([]string, 0, len(requested))
+	for _, cluster := range requested {
+		cluster = strings.TrimSpace(cluster)
+		if cluster == "" {
+			return nil, fmt.Errorf("cluster IDs must not be empty")
+		}
+		if problems := validation.IsDNS1123Label(cluster); len(problems) != 0 {
+			return nil, fmt.Errorf("invalid cluster ID %q: %s", cluster, strings.Join(problems, "; "))
+		}
+		clusters = append(clusters, cluster)
 	}
-	config := storage.DefaultConfig()
-	config.Provider = stored.Provider
-	config.Endpoint = stored.Endpoint
-	config.AccessKeyId = stored.AccessKeyID
-	config.SecretAccessKey = stored.AccessKey
-	config.Region = stored.Region
-	config.UsePathStyle = stored.PathStyle
-	config.Bucket = stored.Bucket
-	client, err := storage.NewClient(config)
-	if err != nil {
-		return fmt.Errorf("create storage client: %w", err)
+	if len(clusters) == 0 {
+		return nil, fmt.Errorf("clusters is required")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := client.ValidateBucketCredentials(ctx); err != nil {
-		return fmt.Errorf("head storage bucket: %w", err)
-	}
-	return nil
+	slices.Sort(clusters)
+	return slices.Compact(clusters), nil
 }
 
 // CopyCredentials uses the endpoint and credentials of an existing declaration.
@@ -249,5 +244,3 @@ func (req *ClassRequest) ApplyUpdateDefaults(existing StoredClass) error {
 	}
 	return nil
 }
-
-const SMBPort = "445"
