@@ -20,7 +20,7 @@ export const rollCallActive = (phase?: RobotRollCallPhase) => Boolean(phase && p
 // Each guard keeps its own sentence. The button title and the note under it
 // both use this, so a gray roll call says which check failed.
 export function rollCallBlockReason({ blocked, powerNote, uid, number, zh }: {
-  blocked?: string; powerNote?: string; uid?: string; number?: string; zh: boolean;
+  blocked?: string; powerNote?: string; uid: string; number?: string; zh: boolean;
 }): string {
   const t = bilingual(zh);
   if (blocked) return blocked;
@@ -57,13 +57,13 @@ export async function requestRollCall(
       requestID,
       AbortSignal.timeout(8000),
     );
-    if (!reply) return { kind: "unconfirmed" };
     if (reply.status === 401 || reply.status === 403) {
       return { kind: "denied", status: reply.status, text: denialText(reply.reason, zh) };
     }
-    if (!running && !reply.phase && reply.status !== 504) return { kind: "cleared", reply };
-    if (!reply.phase) return { kind: "unconfirmed" };
-    return { kind: "accepted", reply };
+    if (reply.phase) return { kind: "accepted", reply };
+    // A start that timed out (504) may still have reached the robot; any other start without a phase did not.
+    const notStarted = !running && reply.status !== 504;
+    return notStarted ? { kind: "cleared", reply } : { kind: "unconfirmed" };
   } catch (error) {
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
       return { kind: "denied", status: error.status, text: denialText(error.message, zh) };
