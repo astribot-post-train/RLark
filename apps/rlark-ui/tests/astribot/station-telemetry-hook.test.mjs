@@ -4,7 +4,7 @@ import * as stationOverview from "../../dist/test/astribot/lib/stationOverview.j
 import * as stationTelemetry from "../../dist/test/astribot/lib/stationTelemetry.js";
 import * as stationTrends from "../../dist/test/astribot/lib/stationTrends.js";
 import * as linkHistory from "../../dist/test/astribot/pages/network-observability/linkHistory.js";
-import { mountHook, settled } from "../react-hooks.mjs";
+import { loadModule, mountHook, settled } from "../react-hooks.mjs";
 
 test("a page token that comes back ends the read and is retried at the next poll", async () => {
   const asked = [];
@@ -15,7 +15,7 @@ test("a page token that comes back ends the read and is retried at the next poll
     return { items: [], continue: "same" };
   };
   const hook = mountHook("pages/network-observability/useStationTelemetry.ts", {
-    "../../api": { stationsApi: { list } },
+    "../../lib/listAllStations": loadModule("lib/listAllStations.ts", { "../api.js": { stationsApi: { list } } }),
     "../../lib/stationOverview": stationOverview,
     "../../lib/stationTelemetry": stationTelemetry,
     "../../lib/stationTrends": stationTrends,

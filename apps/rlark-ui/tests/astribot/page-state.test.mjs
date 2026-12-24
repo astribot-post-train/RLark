@@ -206,7 +206,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
     "../lib/stationKeys": stationKeys,
   };
   const { useStationsData } = loadPage("useStationsData.ts", {
-    ...modules, "./useSiteNodes": loadPage("useSiteNodes.ts", modules),
+    ...modules, "../lib/listAllStations": loadPage("../lib/listAllStations.ts", { "../api.js": modules["../api"] }), "./useSiteNodes": loadPage("useSiteNodes.ts", modules),
   });
   const data = () => render(() => useStationsData({ clusterID: "", publicInventory: false, zh: false }));
   data();
@@ -223,13 +223,16 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
 test("a reload asked for before the cluster filter changed reads the cluster chosen now", async () => {
   const { react, render } = hookRuntime();
   const read = [];
+  let repeated;
   const { useAutoRefresh } = loadPage("../../hooks.ts", { react }, {
     window: { setInterval() {}, clearInterval() {}, addEventListener() {}, removeEventListener() {} },
     document: { hidden: true, addEventListener() {}, removeEventListener() {} },
   });
   const { useStationsData } = loadPage("useStationsData.ts", {
     react, "../../hooks": { useAutoRefresh }, "../../api": { ApiError }, "../i18n": i18n, "../lib/stationKeys": stationKeys,
-    "../api": { stationsApi: { list: async ({ cluster_id }) => { read.push(cluster_id); return { items: [] }; } } },
+    "../lib/listAllStations": loadPage("../lib/listAllStations.ts", {
+      "../api.js": { stationsApi: { list: async ({ cluster_id }) => { read.push(cluster_id); return { items: [], continue: repeated }; } } },
+    }, { Error }),
     "../components/useNodeEvents": { useNodeEvents: () => {} },
     "./useSiteNodes": { useSiteNodes: () => ({ setSiteDataState() {} }) },
   });
@@ -239,6 +242,9 @@ test("a reload asked for before the cluster filter changed reads the cluster cho
   read.length = 0;
   await load();
   assert.deepEqual(read, ["b"]);
+  repeated = "same";
+  await load();
+  assert.deepEqual([read, data("b").error], [["b", "b", "b"], "Repeated station page cursor"]);
 });
 
 test("a robot that keeps its place without a record opens its details, in its own cluster", () => {

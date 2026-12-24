@@ -6,6 +6,7 @@ import type { ClusterSummary, CRDNode } from "../../types";
 import { stationsApi, type StationItem, type StationSummary } from "../api";
 import { useNodeEvents } from "../components/useNodeEvents";
 import { bilingual } from "../i18n";
+import { listAllStations, RepeatedCursorError } from "../lib/listAllStations";
 import { indexNodes } from "../lib/stationKeys";
 import { useSiteNodes } from "./useSiteNodes";
 
@@ -18,38 +19,6 @@ function useListClock(items: StationItem[]) {
   }, []);
   useEffect(() => setNow(Date.now()), [items]);
   return now;
-}
-
-async function readStations(
-  {
-    clusterID,
-    publicInventory,
-    zh,
-  }: { clusterID: string; publicInventory: boolean; zh: boolean },
-  signal: AbortSignal,
-) {
-  const result: StationItem[] = [];
-  const tokens = new Set<string>();
-  let next: string | undefined;
-  do {
-    // The sorted inventory includes Node labels and camera metadata in each station.
-    const response = await stationsApi.list(
-      {
-        sort: publicInventory ? "name" : undefined,
-        cluster_id: clusterID || undefined,
-        limit: "200",
-        continue: next,
-      },
-      signal,
-    );
-    result.push(...response.items);
-    next = response.continue || undefined;
-    if (next && tokens.has(next)) {
-      throw new Error(bilingual(zh)("场站分页游标重复", "Repeated station page cursor"));
-    }
-    if (next) tokens.add(next);
-  } while (next);
-  return result;
 }
 
 // The Nodes by keyOf their stations, for the display names, labels and annotations of the site nodes.
@@ -99,13 +68,17 @@ export function useStationsData({
   const now = useListClock(items);
   const activeRequest = useRef<AbortController | null>(null);
 
+  // The sorted inventory includes Node labels and camera metadata in each station.
+  const listStations = (signal: AbortSignal) =>
+    listAllStations({ sort: publicInventory ? "name" : undefined, cluster_id: clusterID || undefined }, signal);
+
   const loadSummary = async (signal: AbortSignal) => {
     const summary = await stationsApi.summary(clusterID || undefined, signal).catch(() => undefined);
     if (!signal.aborted) setServerSummary(summary);
   };
 
   const loadPublicInventory = async (signal: AbortSignal) => {
-    const records = await readStations({ clusterID, publicInventory, zh }, signal);
+    const records = await listStations(signal);
     if (signal.aborted) return;
     setItems(records);
     setSiteDataState("unavailable");
@@ -114,7 +87,7 @@ export function useStationsData({
   const loadManagedStations = async (signal: AbortSignal) => {
     void loadSummary(signal);
     const [records, latestClusters, latestNodes] = await Promise.all([
-      readStations({ clusterID, publicInventory, zh }, signal),
+      listStations(signal),
       clustersApi.list<ClusterSummary>(),
       nodesApi.list(),
     ]);
@@ -125,13 +98,15 @@ export function useStationsData({
     void loadSiteNodes(latestClusters, signal);
   };
 
-  const loadErrorText = (reason: Error) =>
-    publicInventory && reason instanceof ApiError
+  const loadErrorText = (reason: Error) => {
+    if (reason instanceof RepeatedCursorError) return t("场站分页游标重复", "Repeated station page cursor");
+    return publicInventory && reason instanceof ApiError
       ? t(
           `场站列表加载失败（HTTP ${reason.status}）`,
           `Station list failed to load (HTTP ${reason.status})`,
         )
       : reason.message;
+  };
 
   const load = async () => {
     setLoading(true);
