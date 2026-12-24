@@ -8,9 +8,8 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
-
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	corev1 "k8s.io/api/core/v1"
@@ -28,10 +27,6 @@ func (g *Gateway) auditRegistryPasswordAccess() gin.HandlerFunc {
 func (g *Gateway) handleGetImageRegistryPassword(c *gin.Context) {
 	credential, ok := g.registryCredential(c)
 	if !ok {
-		return
-	}
-	if credential.Version != imageRegistryCredentialVersion || credential.Password == "" {
-		respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid image registry data")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"password": credential.Password})
