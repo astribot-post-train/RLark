@@ -53,20 +53,9 @@ func lacksNodeUID(j *rlarkv1alpha1.NodeJoin) bool {
 	return installerRan && j.Annotations[nodeJoinNodeUID] == ""
 }
 
-// run clears the join. One that succeeded leaves its node in the cluster: only its record goes (a node is removed on
-// its own page). One without its Node's UID is cleared without looking a Node up by name.
+// run clears the join: what its attempt left, the admission it gave its scanned Machine, and its record.
 func (r *joinClear) run(ctx context.Context) error {
-	var err error
-	preserved := false
-	switch {
-	case r.j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
-	case lacksNodeUID(r.j):
-		preserved, err = r.withoutNodeUID(ctx)
-	case stageBegun(r.j.Status.Stages, stageInstall):
-		err = r.removeJoinedNode(ctx)
-	default:
-		err = r.unredeemed(ctx)
-	}
+	preserved, err := r.attempt(ctx)
 	if err != nil {
 		return err
 	}
@@ -86,8 +75,21 @@ func (r *joinClear) run(ctx context.Context) error {
 	return nil
 }
 
-// withoutNodeUID clears an unverified attempt without ever looking up a native Node by name. It answers whether it left
-// the admission, and all it stands for, in place.
+// attempt takes away what the join's attempt left, as far as it got; it answers whether it left the admission, and all
+// it stands for, in place. A join that succeeded leaves its node in the cluster (a node is removed on its own page).
+func (r *joinClear) attempt(ctx context.Context) (preserved bool, err error) {
+	switch {
+	case r.j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
+		return false, nil
+	case lacksNodeUID(r.j):
+		return r.withoutNodeUID(ctx)
+	case stageBegun(r.j.Status.Stages, stageInstall):
+		return false, r.removeJoinedNode(ctx)
+	}
+	return false, r.unredeemed(ctx)
+}
+
+// withoutNodeUID clears an unverified attempt without ever looking up a native Node by name; it answers as attempt does.
 func (r *joinClear) withoutNodeUID(ctx context.Context) (preserved bool, err error) {
 	j := r.j
 	receipt, err := readJoinAdmissionCleanup(j)

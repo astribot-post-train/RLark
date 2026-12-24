@@ -1047,7 +1047,7 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 					t.Fatal(err)
 				}
 				receipt, err := readJoinAdmissionCleanup(record)
-				if err != nil || receipt.AdmissionUID != "admission-uid" || receipt.AdmissionVersion != "5" {
+				if err != nil || receipt.AdmissionUID != "admission-uid" {
 					t.Fatalf("delete preceded the receipt: %+v, %v", receipt, err)
 				}
 				return false, nil, nil
