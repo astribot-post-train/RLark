@@ -196,8 +196,8 @@ test("admin scan and robot endpoints are in the method-and-path allowlist", () =
   ]) assert.ok(allowlist.includes(route), route);
   assert.match(publicNginx, /location \/rlark\/api\/ \{[\s\S]*?auth_request \/_iam_admin_api;/);
   assert.match(publicNginx, /if \(\$public_admin_access = ""\) \{ return 404; \}/);
-  assert.match(publicNginx, /map "\$public_admin_access:\$has_bearer" \$write_without_bearer \{\s+default 0;\s+write:0 1;\s+\}/);
-  assert.match(publicNginx, /map "\$public_admin_access:\$from_own_page" \$write_from_foreign_page \{\s+default 0;\s+write:0 1;\s+\}/);
+  assert.match(publicNginx, /map "\$public_admin_access:\$http_authorization" \$write_without_bearer \{\s+default 0;\s+"~\*\^write:Bearer .*" 0;\s+~\^write: 1;\s+\}/);
+  assert.match(publicNginx, /map "\$public_admin_access\|\$http_sec_fetch_site\|\$http_origin\|\$http_host" \$write_from_foreign_page \{\s+default 0;\s+"~\^write\\\|.*" 0;\s+~\^write 1;\s+\}/);
   assert.match(publicNginx, /if \(\$write_without_bearer\) \{ return 401; \}/);
   assert.match(publicNginx, /if \(\$write_from_foreign_page\) \{ return 403; \}/);
   assert.match(publicNginx, /proxy_pass \$\{RLARK_GATEWAY_URL\}\$rlark_upstream_uri;/);

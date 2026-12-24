@@ -128,25 +128,37 @@ class InternalPrefixProxyTest(unittest.TestCase):
             calls.append(self.calls.get_nowait())
         return *result, calls
 
-    def test_prefix_and_legacy_pages_share_protected_shell(self):
-        for path, base, asset, original in (
-            ("/rlark/overview?tab=jobs", "/rlark", "/rlark/assets/app.js", "/overview?tab=jobs"),
-            ("/overview?tab=jobs", "/", "/assets/app.js", "/overview?tab=jobs"),
-        ):
-            with self.subTest(path=path):
-                status, _, _, body, calls = self.request(path, cookie="astribot_session=fixture-admin")
-                self.assertEqual(status, 200)
-                self.assertIn(f'content="{base}"'.encode(), body)
-                self.assertIn(f'src="{asset}"'.encode(), body)
-                self.assertEqual(calls[0][2], original)
+    def test_a_page_needs_a_session_and_keeps_its_address(self):
+        status, _, _, body, calls = self.request("/overview?tab=jobs", cookie="astribot_session=fixture-admin")
+        self.assertEqual(status, 200)
+        self.assertIn(b'content="/"', body)
+        self.assertIn(b'src="/assets/app.js"', body)
+        self.assertEqual(calls[0][2], "/overview?tab=jobs")
 
-    def test_anonymous_prefix_preserves_the_deep_link(self):
-        status, location, _, _, calls = self.request("/rlark/jobs?sort=created")
-        self.assertEqual((status, location), (302, "/rlark/login?next=/rlark/jobs?sort=created"))
+        status, location, _, _, calls = self.request("/jobs?sort=created")
+        self.assertEqual((status, location), (302, "/login?next=/jobs?sort=created"))
         self.assertEqual(calls[0][2], "/jobs?sort=created")
 
-    def test_prefix_login_and_api_use_the_prefixed_listener(self):
-        status, _, cookie, body, calls = self.request("/rlark/login")
+    def test_a_prefixed_page_leads_to_the_page(self):
+        for path, target in (
+            ("/rlark", "/"),
+            ("/rlark/?lang=zh", "/?lang=zh"),
+            ("/rlark/login", "/login"),
+            ("/rlark/admin/stations?hardware=north%2Fr01", "/admin/stations?hardware=north%2Fr01"),
+            ("/rlark//evil.example/", "/evil.example/"),
+            ("/rlark/%2Fevil.example/", "/evil.example/"),
+            ("/rlark/%0d%0aX-Injected:1", "/%0D%0AX-Injected:1"),
+        ):
+            with self.subTest(path=path):
+                status, location, _, _, calls = self.request(path)
+                self.assertEqual((status, location, calls), (302, target, []))
+        for path in ("/rlark/%5Cevil.example/", "/rlark/\\evil.example/"):
+            with self.subTest(path=path):
+                status, location, _, _, calls = self.request(path)
+                self.assertEqual((status, location, calls), (404, None, []))
+
+    def test_sign_in_page_and_prefixed_api(self):
+        status, _, cookie, body, calls = self.request("/login")
         self.assertEqual(status, 200)
         self.assertEqual(body, b"synthetic login")
         self.assertIn("astribot_session=; Path=/;", cookie)
@@ -172,13 +184,13 @@ class InternalPrefixProxyTest(unittest.TestCase):
                 _, _, cookie, _, _ = self.request(path + "session", port=listener)
                 self.assertNotIn("rlark_account_switch", cookie)
 
-    def test_station_operator_shell_keeps_prefix_and_assets(self):
+    def test_station_operator_shell_and_assets(self):
         status, _, _, body, calls = self.request(
-            "/rlark/admin/stations", cookie="astribot_session=fixture-operator"
+            "/admin/stations", cookie="astribot_session=fixture-operator"
         )
         self.assertEqual(status, 200)
-        self.assertIn(b'content="/rlark"', body)
-        self.assertIn(b'src="/rlark/assets/operator.js"', body)
+        self.assertIn(b'content="/"', body)
+        self.assertIn(b'src="/assets/operator.js"', body)
         self.assertEqual(calls[0][2], "/admin/stations")
 
     def test_native_login_needs_a_session_and_vendor_listener_is_unchanged(self):

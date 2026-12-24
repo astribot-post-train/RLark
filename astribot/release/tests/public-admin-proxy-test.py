@@ -207,15 +207,17 @@ class PublicProxyTest(unittest.TestCase):
                     self.assertEqual(status, 403)
                     self.assertIn(b"no access to the public console", body)
                     self.assertEqual(self.last_headers.get("Content-Type"), "text/html; charset=utf-8")
-            for internal in (True, False):
-                status, _, _ = self.request("GET", path, internal=internal, Cookie="astribot_session=unadmitted-guest")
-                self.assertEqual((status, self.last_headers.get("Location")), (302, "/rlark/login"))
+            for internal, prefix in ((True, ""), (False, "/rlark")):
+                status, _, _ = self.request(
+                    "GET", prefix + path.removeprefix("/rlark"), internal=internal, Cookie="astribot_session=unadmitted-guest"
+                )
+                self.assertEqual((status, self.last_headers.get("Location")), (302, f"{prefix}/login"))
 
     def test_only_the_public_listener_marks_the_public_edition(self):
-        for path in ("/rlark/admin/stations", "/rlark/admin/jobs"):
-            for internal, edition in ((True, b"full"), (False, b"public")):
+        for path in ("/admin/stations", "/admin/jobs"):
+            for internal, prefix, edition in ((True, "", b"full"), (False, "/rlark", b"public")):
                 with self.subTest(path=path, internal=internal):
-                    _, body, _ = self.request("GET", path, internal=internal, Cookie="astribot_session=admin")
+                    _, body, _ = self.request("GET", prefix + path, internal=internal, Cookie="astribot_session=admin")
                     self.assertIn(b'name="rlark-edition" content="' + edition + b'"', body)
 
     def test_exact_public_admin_aliases_redirect_to_stations(self):
@@ -416,7 +418,7 @@ class PublicProxyTest(unittest.TestCase):
                 self.assertEqual(guest[3]["Authorization"], "Bearer gateway-guest")
 
     def test_station_page_assets_load_for_guest_and_administrator_on_each_listener(self):
-        for internal in (True, False):
+        for internal, prefix in ((True, ""), (False, "/rlark")):
             with self.subTest(internal=internal):
                 for role, script, stylesheet in (
                     ("guest", "operator.js", "operator.css"),
@@ -424,46 +426,46 @@ class PublicProxyTest(unittest.TestCase):
                 ):
                     credentials = self.credentials(role)
                     status, body, _ = self.request(
-                        "GET", "/rlark/admin/stations", internal=internal, **credentials
+                        "GET", f"{prefix}/admin/stations", internal=internal, **credentials
                     )
                     self.assertEqual(status, 200)
-                    self.assertIn(f'/rlark/assets/{script}'.encode(), body)
-                    self.assertIn(f'/rlark/assets/{stylesheet}'.encode(), body)
+                    self.assertIn(f'"{prefix}/assets/{script}'.encode(), body)
+                    self.assertIn(f'"{prefix}/assets/{stylesheet}'.encode(), body)
 
                     for asset, content_type in (
                         (script, "application/javascript"),
                         (stylesheet, "text/css"),
                     ):
                         status, body, _ = self.request(
-                            "GET", f"/rlark/assets/{asset}", internal=internal, **credentials
+                            "GET", f"{prefix}/assets/{asset}", internal=internal, **credentials
                         )
                         self.assertEqual(status, 200)
                         self.assertEqual(self.last_headers.get("Content-Type"), content_type)
                         self.assertIn(b"bundle" if asset.endswith(".js") else b"styles", body)
 
                 status, _, _ = self.request(
-                    "GET", "/rlark/assets/operator.js", internal=internal
+                    "GET", f"{prefix}/assets/operator.js", internal=internal
                 )
                 self.assertEqual(status, 302)
                 self.assertEqual(
                     self.last_headers.get("Location"),
-                    "/rlark/login?next=/rlark/assets/operator.js",
+                    f"{prefix}/login?next={prefix}/assets/operator.js",
                 )
 
-                status, _, _ = self.request("GET", "/rlark/admin/stations", internal=internal)
+                status, _, _ = self.request("GET", f"{prefix}/admin/stations", internal=internal)
                 self.assertEqual(status, 302)
                 self.assertEqual(
                     self.last_headers.get("Location"),
-                    "/rlark/login?next=/rlark/admin/stations",
+                    f"{prefix}/login?next={prefix}/admin/stations",
                 )
 
                 guest = self.credentials("guest")
                 status, _, _ = self.request(
-                    "GET", "/rlark/admin/iam", internal=internal, **guest
+                    "GET", f"{prefix}/admin/iam", internal=internal, **guest
                 )
                 self.assertIn(status, (302, 403))
                 if status == 302:
-                    self.assertEqual(self.last_headers.get("Location"), "/rlark/")
+                    self.assertEqual(self.last_headers.get("Location"), f"{prefix}/")
                 if not internal:
                     status, _, _ = self.request("GET", PAGE, internal=internal, **guest)
                     self.assertEqual(status, 403)

@@ -51,12 +51,12 @@ test("the page's own mark, not its prefix, makes a console the public edition", 
   assert.equal(publicEdition(), true);
 });
 
-test("the internal server preserves root and legacy prefix paths", () => {
+test("the internal server serves the console at / and answers its prefixed addresses", () => {
   assert.match(iamLocations, /return 302 \$rlark_login_path\?next=\$request_uri;/);
-  assert.match(rootNginx, /^    set \$rlark_login_path \$rlark_prefix\/login;$/m);
+  assert.match(rootNginx, /^    set \$rlark_login_path \/login;$/m);
   assert.match(rootNginx, /^    set \$session_path \/;$/m);
   assert.match(vendorNginx, /listen 5141;/);
-  assert.match(rootNginx, /location \^~ \/rlark\//);
+  assert.match(rootNginx, /location ~ \^\/rlark\(\/\|\$\)/);
   assert.match(rootNginx, /listen 80;/);
   assert.doesNotMatch(rootNginx, /listen 18081;/);
 });
