@@ -55,15 +55,12 @@ func SendInstaller(
 			return installed, "", err
 		}
 		readback = fmt.Sprintf("installer sha256 %s… sent (%s in %s)",
-			ShortDigest(OutputValues(out)["sha256"]), megabytes(sent.count), time.Since(sent.started).Round(time.Second))
+			ShortDigest(want), megabytes(sent.count), time.Since(sent.started).Round(time.Second))
 	}
 	values := OutputValues(out)
 	ca, _ := base64.StdEncoding.DecodeString(values["ca"])
 	installed = InstalledBundle{SHA256: want, PublicKey: values["publickey"], RegistryCA: string(ca)}
 	readback += "; tunnel public key " + installed.PublicKey
-	if values["sha256"] != "" && values["sha256"] != want {
-		return installed, readback, fmt.Errorf("the machine holds an installer of sha256 %s, Station API's is %s", values["sha256"], want)
-	}
 	if !strings.Contains(installed.RegistryCA, "BEGIN CERTIFICATE") {
 		return installed, readback, fmt.Errorf("the installer holds no CA of %s (certs.d/%s/ca.crt)", registry, registry)
 	}

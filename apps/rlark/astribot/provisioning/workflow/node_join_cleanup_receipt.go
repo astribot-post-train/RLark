@@ -62,10 +62,6 @@ func (g *Service) storeJoinAdmissionCleanup(ctx context.Context, j *rlark.NodeJo
 func (g *Service) retireJoinAdmission(
 	ctx context.Context, j *rlark.NodeJoin, namespace string, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup,
 ) error {
-	facts := j.Status.Facts
-	if facts.DeclaredHub && (facts.PublicKey == "" || facts.TunnelAddress == "") {
-		return admissionCleanupConflict(j, "the Hub declaration has no verified key or address for cleanup")
-	}
 	if receipt.AdmissionUID != "" && receipt.AdmissionUID != admission.UID {
 		return admissionCleanupConflict(j, "the Admission identity does not match the original cleanup")
 	}

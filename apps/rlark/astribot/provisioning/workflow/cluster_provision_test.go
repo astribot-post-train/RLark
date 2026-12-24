@@ -218,10 +218,12 @@ func TestBundleStreamsStationAPIsInstallerAndChecksWhatTheMachineHolds(t *testin
 	if err != nil || len(machine.stdin) != 0 || strings.Contains(machine.ran[0], "installer.tar.new") || !strings.Contains(readback, "not sent again") {
 		t.Fatalf("a machine with the installer: %v %q %q", err, machine.ran, readback)
 	}
-	delete(machine.answers, `install -m 755 "$bootstrap/bin/station-gateway"`)
+	// The machine's refusal of an installer that is not Station API's (unpack-installer.sh) stops the stage.
 	p.Status.Facts.BundleSHA256 = ""
-	machine.answers["installer.tar.new"] = "sha256=0000\npublickey=" + key + "\nca=" + base64Std(ca)
-	if _, err := run.bundle(context.Background(), p); err == nil || !strings.Contains(err.Error(), "sha256 0000") {
+	refusing := &joinBox{answer: func(string) (string, error) {
+		return "sha256=0000\n", errors.New("the installer received is not of sha256 " + sha256Hex(fakeInstaller))
+	}}
+	if _, err := testProvisionRun(g, refusing).bundle(context.Background(), p); err == nil || !strings.Contains(err.Error(), "is not of sha256") {
 		t.Fatalf("err = %v, want the installer's mismatch", err)
 	}
 }

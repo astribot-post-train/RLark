@@ -24,8 +24,9 @@ import (
 // unchanged.
 func (g *Service) authorizeTakeover(ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin) (takeoverInspection, error) {
 	var inspected takeoverInspection
-	if j.Status.Facts.PublicKey == "" || j.Status.HostKey == "" {
-		return inspected, errors.New("historical tunnel has no verified host key or tunnel identity")
+	// A clear can come here without the key: the Gateway stopped as the tunnel stage began on a machine that needs none.
+	if j.Status.Facts.PublicKey == "" {
+		return inspected, errors.New("historical tunnel has no verified tunnel identity")
 	}
 	out, err := machine.Run(ctx, joinHostOf(j).script("inspect_takeover"), nil, nil)
 	if err != nil {

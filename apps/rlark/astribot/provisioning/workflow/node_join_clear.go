@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -176,9 +175,6 @@ func (g *Service) clearJoinTunnel(ctx context.Context, machine provisioning.Mach
 	begun := context.WithoutCancel(ctx)
 	out, err := machine.Run(begun, host.script("clear_tunnel"), nil, nil)
 	if err != nil && hasHostReason(out, "worker_credentials") {
-		if j.Status.HostKey == "" {
-			return errors.New("the SSH host fingerprint is required before resetting a worker")
-		}
 		if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
 			return err
 		}
