@@ -14,7 +14,6 @@ import (
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 )
 
 // takeDocument asks Station API for this node's document under its WireGuard
@@ -36,9 +35,6 @@ func (c *Client) takeDocument(computed string) string {
 	var document nodeapi.Document
 	if err := json.Unmarshal(answer.Body, &document); err != nil {
 		return fmt.Sprintf("%s and what cannot be read: %v", answer, err)
-	}
-	if sha256hex.Of(document.Config) != document.ConfigHash {
-		return "the document Station API at " + answer.URL + " gave does not match its hash"
 	}
 	// A hub's document holds its relay token: only root and the agent, whose directory it is, may read it.
 	if err := os.Chmod(filepath.Dir(computed), 0700); err != nil {
