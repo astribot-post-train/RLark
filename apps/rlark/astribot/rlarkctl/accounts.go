@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/iam"
 	"github.com/spf13/cobra"
 )
 
@@ -23,13 +24,6 @@ type sshKey struct {
 	Index     int    `json:"index"`
 	User      string `json:"user"`
 	PublicKey string `json:"public_key"`
-}
-
-type consoleUser struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	Role        string `json:"role"`
 }
 
 func (o *options) sshKeyDelete() *cobra.Command {
@@ -97,11 +91,11 @@ func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
 
 // setDisabled keeps the user's name and role, which the API wants with it.
 func (o *options) setDisabled(cmd *cobra.Command, c *client, username string, disabled bool) error {
-	users, err := readList[consoleUser](cmd.Context(), c, consoleUsers, nil, rowsAt("users"))
+	users, err := readList[iam.User](cmd.Context(), c, consoleUsers, nil, rowsAt("users"))
 	if err != nil {
 		return err
 	}
-	at := slices.IndexFunc(users, func(user consoleUser) bool { return user.Username == username })
+	at := slices.IndexFunc(users, func(user iam.User) bool { return user.Username == username })
 	if at < 0 {
 		return fmt.Errorf("there is no user %s", username)
 	}
