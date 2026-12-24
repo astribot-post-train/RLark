@@ -336,7 +336,6 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	answers := stations.AdmitMachines(ctx, request, joins,
 		g.machines(),
 		g.nodeClasses(),
-		g.stationClient.Resource(stations.RobotModelsResource),
 		c.GetString(authSubjectKey), time.Now())
 	c.JSON(http.StatusOK, gin.H{"machines": answers})
 }

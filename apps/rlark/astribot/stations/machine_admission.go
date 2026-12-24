@@ -51,9 +51,6 @@ func (request *MachineAdmissionRequest) Validate() error {
 	if request.ClusterID == "" || len(request.Machines) == 0 || len(request.Machines) > 500 {
 		return errors.New("cluster_id and 1 to 500 machines are required")
 	}
-	if request.MachineType == string(stationv1alpha1.MachineCategoryServer) {
-		return errors.New("machines of type Server must use the SSH NodeJoin path")
-	}
 	if request.MachineType != "" && request.MachineType != string(stationv1alpha1.MachineCategoryRobot) {
 		return errors.New("machine_type must be Robot; Server uses NodeJoin")
 	}
@@ -85,8 +82,8 @@ func (request *MachineAdmissionRequest) Validate() error {
 // AdmitMachines records the administrator's admission decision independently for
 // each selected Machine. The HTTP adapter authorizes the destination cluster.
 func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins map[string][]*MachineJoin,
-	resource, classes, models dynamic.ResourceInterface, actor string, requestedAt time.Time) []MachineAdmissionResult {
-	admission := machineAdmission{request: request, joins: joins, resource: resource, classes: classes, models: models,
+	resource, classes dynamic.ResourceInterface, actor string, requestedAt time.Time) []MachineAdmissionResult {
+	admission := machineAdmission{request: request, joins: joins, resource: resource, classes: classes,
 		actor: actor, requestedAt: metav1.NewTime(requestedAt), classCache: map[string]*stationv1alpha1.NodeClass{}}
 	answers := make([]MachineAdmissionResult, 0, len(request.Machines))
 	for _, target := range request.Machines {
@@ -105,12 +102,12 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 var errMachineRequest = errors.New("Machine request failed")
 
 type machineAdmission struct {
-	request                   MachineAdmissionRequest
-	joins                     map[string][]*MachineJoin
-	resource, classes, models dynamic.ResourceInterface
-	actor                     string
-	requestedAt               metav1.Time
-	classCache                map[string]*stationv1alpha1.NodeClass
+	request           MachineAdmissionRequest
+	joins             map[string][]*MachineJoin
+	resource, classes dynamic.ResourceInterface
+	actor             string
+	requestedAt       metav1.Time
+	classCache        map[string]*stationv1alpha1.NodeClass
 }
 
 // admit writes one Machine's admission, or returns why it is refused.
@@ -164,18 +161,13 @@ func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, vie
 	if err := checkClass(view, class); err != nil {
 		return nil, err
 	}
-	model, err := a.model(ctx, class)
-	if err != nil {
-		return nil, err
-	}
-	return a.admitSpec(target, view, class, model)
+	return a.admitSpec(target, view, class)
 }
 
 // checkClass refuses a Machine that is not of the Robot class: by its kind, the class it declares or its host key.
 func checkClass(view Machine, class *stationv1alpha1.NodeClass) error {
-	kind, _ := class.Identity()
 	switch {
-	case kind != stationv1alpha1.MachineCategoryRobot:
+	case class.Spec.Kind != stationv1alpha1.MachineCategoryRobot:
 		return fmt.Errorf("NodeClass %s is not a Robot profile", class.Name)
 	case view.NodeClass != "" && view.NodeClass != class.Name:
 		return errors.New("the selected NodeClass does not match this candidate")
@@ -196,31 +188,15 @@ func checkClass(view Machine, class *stationv1alpha1.NodeClass) error {
 	return nil
 }
 
-// model is the RobotModel the Machine is admitted as, its class's or the request's, or why it is refused.
-func (a machineAdmission) model(ctx context.Context, class *stationv1alpha1.NodeClass) (string, error) {
-	requested := a.request.MachineModel
-	_, declared := class.Identity()
-	if declared != "" {
-		if requested != "" && requested != declared {
-			return "", fmt.Errorf("the selected model does not match NodeClass %s", class.Name)
-		}
-		return declared, nil
+// admitSpec is the Machine's spec.admit, or why the request's model or labels are refused.
+func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass) (*stationv1alpha1.MachineAdmit, error) {
+	model, requested := class.Spec.Model, a.request.MachineModel
+	if model == "" {
+		return nil, fmt.Errorf("NodeClass %s declares no model", class.Name)
 	}
-	if requested == "" {
-		return "", errors.New("machine_model is required for a Robot admission")
+	if requested != "" && requested != model {
+		return nil, fmt.Errorf("the selected model does not match NodeClass %s", class.Name)
 	}
-	_, err := a.models.Get(ctx, requested, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return "", fmt.Errorf("unknown RobotModel %s", requested)
-	}
-	if err != nil {
-		return "", errors.New("RobotModel request failed")
-	}
-	return requested, nil
-}
-
-// admitSpec is the Machine's spec.admit, or why the request's labels are refused.
-func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass, model string) (*stationv1alpha1.MachineAdmit, error) {
 	for key := range a.request.Labels {
 		if _, declared := class.Spec.Labels[key]; !declared {
 			return nil, fmt.Errorf("label %s is not one NodeClass %s declares", key, class.Name)
