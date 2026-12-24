@@ -866,12 +866,8 @@ func TestAJoinedMachineForgetsTheProblemOfItsRepairedClass(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Name: "s1u"}, class); err != nil {
 		t.Fatal(err)
 	}
-	access := class.Spec.Access
-	for _, step := range []struct {
-		access  *stationv1alpha1.NodeClassAccess
-		problem string
-	}{{nil, stationv1alpha1.MachineClassIncomplete}, {access, ""}} {
-		class.Spec.Access = step.access
+	for _, step := range []struct{ model, problem string }{{"unregistered", stationv1alpha1.MachineUnknownModel}, {class.Spec.Model, ""}} {
+		class.Spec.Model = step.model
 		if err := c.Update(ctx, class); err != nil {
 			t.Fatal(err)
 		}

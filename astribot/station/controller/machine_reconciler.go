@@ -202,10 +202,6 @@ func (r *MachineReconciler) readClass(ctx context.Context, machine *stationv1alp
 		status.SetProblem(stationv1alpha1.MachineUnknownModel, name+" refers to an unregistered RobotModel")
 		return nil, nil
 	}
-	if class.Spec.Access == nil || class.Spec.Discovery == nil {
-		status.SetProblem(stationv1alpha1.MachineClassIncomplete, "NodeClass "+name+" declares no access or no discovery")
-		return nil, nil
-	}
 	return class, nil
 }
 
