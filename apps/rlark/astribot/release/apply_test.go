@@ -697,7 +697,7 @@ func TestApplyWaitsForAGatewayThatIsStarting(t *testing.T) {
 	}
 }
 
-// A Station container that runs the release's image by a registry's address (live 11-17: the cloud's wireguard by
+// A Station container that runs the release's image by a registry's address (the cloud's wireguard by
 // 10.254.240.1:5443, the tunnel's entry to be removed) is given the release's name, and the run settles on it.
 func TestApplyGivesStationContainersTheReleasesName(t *testing.T) {
 	s := newFakeSite(t)
@@ -964,7 +964,7 @@ func TestARunThatLostItsLeaseSaysSo(t *testing.T) {
 	}
 }
 
-// A Pod a Job makes meanwhile (a CronJob's, live 11-16: datatools-postgres-backup-hourly) is not one a stage made.
+// A Pod a Job makes meanwhile (a CronJob's: datatools-postgres-backup-hourly) is not one a stage made.
 func TestAJobsPodIsNoneOfAStages(t *testing.T) {
 	s := newFakeSite(t)
 	s.cronJob = "datatools-postgres-backup-hourly"
@@ -1153,7 +1153,7 @@ func TestAnAddonIsRefusedAsTheGatewayRefusesIt(t *testing.T) {
 }
 
 // The cluster agent is the Deployment of rlark-system that runs the agent with --mode=cluster, whatever its name,
-// labels and container: live 11-16 has rlark-cluster-agent (container agent), rlark-agent (container rlark-agent).
+// labels and container: rlark-cluster-agent (container agent) in one, rlark-agent (container rlark-agent) in another.
 func TestTheClusterAgentIsFoundByWhatItRuns(t *testing.T) {
 	member := fake.NewClientset(
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: "something-else"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "x", Args: []string{"--mode=node"}}}}}}},
@@ -1184,7 +1184,7 @@ func TestAGatewayProgramOfTheClustersOwn(t *testing.T) {
 	host.Spec.Template.Spec.Containers = append(host.Spec.Template.Spec.Containers, corev1.Container{Name: "gateway-program"})
 	_, environment, release := writeFiles(t)
 	gatewayChanged := func(change Change) bool { return change.What == "lab gateway-program" }
-	// The same digest by a registry's address (live 11-17: station-agent-host by 10.11.14.128:5443) is a change too: a
+	// The same digest by a registry's address is a change too: a
 	// node pulls the name, and the address is no registry of the site's.
 	for _, image := range []string{wg + "-older", strings.Replace(wg, "registry.rlark.internal:5443", "10.11.14.128:5443", 1)} {
 		host.Spec.Template.Spec.Containers[len(host.Spec.Template.Spec.Containers)-1].Image = image
@@ -1528,8 +1528,8 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	}
 }
 
-// Every Station DaemonSet pulls with the cluster's account of the site's registry and no other (live 11-16: the
-// office's station-agent had none, and a node that joined could not pull its image; 11-17: station-agent-network
+// Every Station DaemonSet pulls with the cluster's account of the site's registry and no other (the
+// office's station-agent had none, and a node that joined could not pull its image; station-agent-network
 // named the temporary station-registry besides); a cluster that states its own takes it.
 func TestStationDaemonSetsPullWithTheClustersAccount(t *testing.T) {
 	s := newFakeSite(t)
@@ -1742,7 +1742,7 @@ esac
 }
 
 // A Station DaemonSet a cluster has is made what the tree states (station-agent.yaml) by the stage that sets its
-// images: one that kept what the tree dropped (live 11-20, the wireguard-config ConfigMap's volume, its mount and
+// images: one that kept what the tree dropped (the wireguard-config ConfigMap's volume, its mount and
 // STATION_GATEWAY_CONFIG) loses it, the plan names each field, one that is as stated (what the API server fills in
 // aside) is no change, and the stage waits for the Pods of the template before.
 func TestStationDaemonSetsAreMadeWhatTheTreeStates(t *testing.T) {
