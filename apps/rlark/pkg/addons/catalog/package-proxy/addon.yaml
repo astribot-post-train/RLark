@@ -1,7 +1,7 @@
 name: package-proxy
 displayName: 包源出口
 category: network
-version: v0.1.0
+version: v0.1.1
 description: |
   没有公网出口的站点（例如云上的构建节点）取软件包的出口：装在一个有公网的集群里、带 nodeSelector 标签的那台节点上（Deployment，宿主机网络），是一个只做 HTTP CONNECT 的转发（rlark-tools idle-relay），只放行 allow 里列出的主机名或域名，其余一律 403。使用方把它设成 HTTPS_PROXY；只转发 HTTPS，所以包源地址都要写成 https://。
   监听在节点的站点隧道地址上（listen 写端口，地址由节点自己的隧道网卡决定），只有站点网络里的节点连得到。名字（例如 packages.rlark.internal）在 SiteNetwork 的名字表里指到这台节点的隧道地址。

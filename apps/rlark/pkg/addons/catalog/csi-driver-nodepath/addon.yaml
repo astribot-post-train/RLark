@@ -1,7 +1,7 @@
 name: csi-driver-nodepath
 displayName: 节点目录 CSI 驱动
 category: storage
-version: v0.1.2
+version: v0.1.3
 description: |
   RLark 节点目录型存储（如金山云 KPFS）的 CSI 驱动 nodepath.csi.rlark.io。
   它不负责挂载 KPFS：KPFS 由云厂商的客户端挂在节点上。驱动只做三件事：检查存储目录

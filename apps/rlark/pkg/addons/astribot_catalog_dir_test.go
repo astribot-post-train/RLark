@@ -2,6 +2,7 @@ package addons
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -424,7 +425,8 @@ func TestRDMADevicePluginRendersItsConfig(t *testing.T) {
 }
 
 // registry-trust on stubbed nodes: a config_path that is a list becomes its first directory and the runtime restarts
-// once; it does not on a node that has one directory already, nor where the runtime is the installer's, as on robots.
+// once; it does not on a node that has one directory already, nor where the runtime is the installer's, as on robots. The
+// runtime is the one of the kubelet's config file or, on a node of an older kubeadm, of its flag.
 func TestRegistryTrustRestartsOnlyARuntimeWithAListOfDirectories(t *testing.T) {
 	const list, single = "/etc/containerd/certs.d:/etc/docker/certs.d", "/etc/containerd/certs.d"
 	var script string
@@ -435,17 +437,18 @@ func TestRegistryTrustRestartsOnlyARuntimeWithAListOfDirectories(t *testing.T) {
 		}
 	}
 	for _, test := range []struct {
-		runtime, path, wantPath string
-		restarts                int
+		runtime, kubeletFile, setting, path, wantPath string
+		restarts                                      int
 	}{
-		{"containerd", list, single, 1},
-		{"containerd", single, single, 0},
-		{"containerd-fleet", list, list, 0},
+		{"containerd", "config.yaml", "containerRuntimeEndpoint: \"%s\"\n", list, single, 1},
+		{"containerd-robot", "kubeadm-flags.env", "KUBELET_KUBEADM_ARGS=\"--container-runtime-endpoint=%s --v=2\"\n", list, single, 1},
+		{"containerd", "config.yaml", "containerRuntimeEndpoint: \"%s\"\n", single, single, 0},
+		{"containerd-fleet", "config.yaml", "containerRuntimeEndpoint: \"%s\"\n", list, list, 0},
 	} {
 		dir := t.TempDir()
 		os.MkdirAll(filepath.Join(dir, "host/etc", test.runtime), 0o755)
 		os.MkdirAll(filepath.Join(dir, "host/var/lib/kubelet"), 0o755)
-		os.WriteFile(filepath.Join(dir, "host/var/lib/kubelet/config.yaml"), []byte("containerRuntimeEndpoint: \"unix:///run/"+test.runtime+"/containerd.sock\"\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "host/var/lib/kubelet", test.kubeletFile), []byte(fmt.Sprintf(test.setting, "unix:///run/"+test.runtime+"/containerd.sock")), 0o644)
 		config := filepath.Join(dir, "host/etc", test.runtime, "config.toml")
 		os.WriteFile(config, []byte("config_path = '"+test.path+"'\nuse_local_image_pull = false\n"), 0o644)
 		os.WriteFile(filepath.Join(dir, "nsenter"), []byte("#!/bin/sh\necho \"$*\" >> "+dir+"/asked\n"), 0o755)

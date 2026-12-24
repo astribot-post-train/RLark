@@ -1,7 +1,7 @@
 name: node-ingress-shaping
 displayName: 节点入向整形
 category: network
-version: v0.1.0
+version: v0.1.1
 description: |
   在所选节点的网卡入向上用 CAKE 整形，让云上推理节点的小流量（机器人的推理请求经隧道进来）不排在大下载（从 KS3 拷检查点）后面：云厂商在链路前面有很深的缓冲，大下载一突发，小请求就要在那里排几百毫秒。整形把速率压到略低于云给的带宽（ingressRate），队列就从厂商的缓冲移到本机，由 CAKE 按流公平调度（besteffort，isolation 默认 triple-isolate：先按源/目的主机公平，再按流），小流几乎不排队。
   一个 DaemonSet（宿主机网络，钉在带 nodeSelector 标签的节点上）：建一个 IFB 设备（ifb-ingress），把所选网卡（interface，空 = 默认路由那块，默认路由换网卡时跟着换）的全部入向重定向过去（ingress qdisc 上 pref 49 的 matchall 过滤器），在 IFB 上挂 cake bandwidth <ingressRate> besteffort <isolation> ingress；给了 egressRate 时同一块网卡的出向根上也挂 cake（handle e0:）。exempt 里的 IPv4 网段（如云内网）不重定向、不限速（pref 48 的过滤器）。节点内核没有 sch_cake 时改用 htb 加 fq_codel 同样限到这个速率，日志写明。

@@ -22,7 +22,7 @@
 
 ## 不能随手改的字节
 
-- **已发布的 Addon 版本不可变**。同一个“名字@版本”内容一变，Gateway 就回 409。改 `apps/rlark/pkg/addons/catalog/<名字>/` 下任何文件，同时升它 `addon.yaml` 的 `version`；清单里 `@shared <文件>` 指的脚本或片段在 `apps/rlark/pkg/addons/astribot_shared/`（以 Addon 名字开头的只归那个 Addon，其余几个 Addon 共用；`mount-unit.sh` 和 `volume-image.sh` 节点安装器也用，由 `astribot/station/bootstrap/lay-out-bundle.sh` 放进安装包），改了它就升每个用到它的 Addon。
+- **已发布的 Addon 版本不可变**。同一个“名字@版本”内容一变，Gateway 就回 409。改 `apps/rlark/pkg/addons/catalog/<名字>/` 下任何文件，同时升它 `addon.yaml` 的 `version`；清单里 `@shared <文件>` 指的脚本或片段在 `apps/rlark/pkg/addons/astribot_shared/`（以 Addon 名字开头的只归那个 Addon，其余几个 Addon 共用；`mount-unit.sh` 和 `volume-image.sh` 节点安装器也用，`astribot/station/bootstrap/` 下是指向它们的符号链接），改了它就升每个用到它的 Addon。
 - **发给 Orin 的两个脚本**。`apps/rlark/pkg/addons/catalog/s1u-robot/bootstrap/` 下的 `orin-uplink.sh`（上联）和 `handover/release-entry.sh`（归还）由 `astribot/s1u/orin/orin.py` 生成，必须逐字节等于它的输出（`astribot/s1u/tests/test_s1u.py` 检查）。改了 `s1u-orin-uplink.service`、`release_entry.sh`、`camera_timestamps.py` 或归还时运行的 `remote/` 脚本（`orin_release.py` 的 `PROGRAMS`），就在仓库根目录用 `python3 astribot/s1u/orin/orin.py --uplink-setup > …/orin-uplink.sh`、`… --release-entry > …/handover/release-entry.sh` 重新生成，并升 `s1u-robot` 的版本。`s1u-orin-uplink.service` 的注释还写着旧路径 `extensions/s1u`：它的字节一变，每台 Orin 都会重启上联单元，等下次真要改它时一起改。
 - **生成物**（CRD、clientset、deepcopy、控制台的 `src/generated`、`reference/crd.md`）不手改：`make generate`，`make verify-generated` 检查。
 
