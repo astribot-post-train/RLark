@@ -38,19 +38,11 @@ func (r *pullReconciler) replaceOutdatedPodsWithoutImage(ctx context.Context, mg
 		if !keepsPods {
 			continue
 		}
-		pods, err := r.podsOf(ctx, ds.Namespace, ds.Spec.Selector)
+		err := r.replacePods(ctx, ds.Namespace, ds.Spec.Selector, "replacing an outdated Pod that cannot pull its image", func(pod *corev1.Pod) (bool, error) {
+			return rollout.Outdated(pod, &ds) && runsNothingWithoutImage(pod), nil
+		})
 		if err != nil {
 			return err
-		}
-		for i := range pods {
-			pod := &pods[i]
-			stranded := pod.DeletionTimestamp == nil && rollout.Outdated(pod, &ds) && runsNothingWithoutImage(pod)
-			if !stranded {
-				continue
-			}
-			if err := r.replacePod(ctx, pod, "replacing an outdated Pod that cannot pull its image"); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -77,25 +69,16 @@ func (r *pullReconciler) replacePodsOnUnselectedNodes(ctx context.Context, mgmtA
 		if len(selector) == 0 {
 			continue
 		}
-		pods, err := r.podsOf(ctx, d.Namespace, d.Spec.Selector)
-		if err != nil {
-			return err
-		}
-		for i := range pods {
-			pod := &pods[i]
-			if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil {
-				continue
+		err := r.replacePods(ctx, d.Namespace, d.Spec.Selector, "replacing a Pod on a node its selector no longer matches", func(pod *corev1.Pod) (bool, error) {
+			if pod.Spec.NodeName == "" {
+				return false, nil
 			}
 			node := &corev1.Node{}
-			if err := r.c.LocalKubeClient.Get(ctx, types.NamespacedName{Name: pod.Spec.NodeName}, node); client.IgnoreNotFound(err) != nil {
-				return err
-			}
-			if labels.SelectorFromSet(selector).Matches(labels.Set(node.Labels)) {
-				continue
-			}
-			if err := r.replacePod(ctx, pod, "replacing a Pod on a node its selector no longer matches"); err != nil {
-				return err
-			}
+			err := r.c.LocalKubeClient.Get(ctx, types.NamespacedName{Name: pod.Spec.NodeName}, node)
+			return !labels.SelectorFromSet(selector).Matches(labels.Set(node.Labels)), client.IgnoreNotFound(err)
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -108,8 +91,29 @@ func (r *pullReconciler) podsOf(ctx context.Context, namespace string, selector 
 	return pods.Items, err
 }
 
-// replacePod deletes pod, that very one, for its controller to start another; why is what the log says of it.
-func (r *pullReconciler) replacePod(ctx context.Context, pod *corev1.Pod, why string) error {
-	log.FromContext(ctx).Info(why, "pod", pod.Name, "node", pod.Spec.NodeName)
-	return client.IgnoreNotFound(r.c.LocalKubeClient.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}))
+// replacePods deletes the stranded Pods of a workload, those very ones, for its controller to start others; why is what
+// the log says of each.
+func (r *pullReconciler) replacePods(ctx context.Context, namespace string, selector *metav1.LabelSelector, why string, stranded func(*corev1.Pod) (bool, error)) error {
+	pods, err := r.podsOf(ctx, namespace, selector)
+	if err != nil {
+		return err
+	}
+	for i := range pods {
+		pod := &pods[i]
+		if pod.DeletionTimestamp != nil {
+			continue
+		}
+		replace, err := stranded(pod)
+		if err != nil {
+			return err
+		}
+		if !replace {
+			continue
+		}
+		log.FromContext(ctx).Info(why, "pod", pod.Name, "node", pod.Spec.NodeName)
+		if err := r.c.LocalKubeClient.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); client.IgnoreNotFound(err) != nil {
+			return err
+		}
+	}
+	return nil
 }
