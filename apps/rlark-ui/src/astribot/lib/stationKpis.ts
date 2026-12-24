@@ -1,10 +1,7 @@
 import type { StationSummary } from "../api.js";
 import { bilingual } from "../i18n.js";
-import {
-  matchesSummaryFilter,
-  type StationFleetMeta,
-  type SummaryFilter,
-} from "./stationFleet.js";
+import type { StationFleetMeta } from "./stationFleet.js";
+import { matchesSummaryFilter, type SummaryFilter } from "./stationFleetFilters.js";
 
 export function buildStationKpis(
   metaByKey: Map<string, StationFleetMeta>,

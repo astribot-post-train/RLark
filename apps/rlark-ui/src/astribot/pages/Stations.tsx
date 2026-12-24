@@ -3,7 +3,7 @@ import { Boxes, KeyRound, ListFilter } from "lucide-react";
 import type { Copy } from "../../i18n";
 import { bilingual } from "../i18n";
 import { stationsOfPhase } from "../lib/nodeRemoval";
-import type { FleetViewMode } from "../lib/stationFleet";
+import type { FleetViewMode } from "../lib/stationFleetFilters";
 import { FleetPagination } from "../components/FleetPagination";
 import { StationOverlays } from "./StationOverlays";
 import { NodeOperations } from "./NodeOperations";

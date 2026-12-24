@@ -4,7 +4,8 @@ import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";
 import { WALL_PAGE_SIZE, measureWall, pageScrollport, type WallFit } from "../lib/cameraWallLayout";
 import { stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
-import { fleetAlertLabel, stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
+import { stationCameraCells } from "../lib/stationCameras";
+import { fleetAlertLabel, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
 import { CameraWall } from "./CameraWall";
 import { keyOf } from "../lib/stationKeys";
 // The alert badge on a tile is the table's.

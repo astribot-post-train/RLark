@@ -3,16 +3,15 @@ import type { StationItem } from "../api";
 import { nodeLabel } from "./displayName.js";
 import { controlledRobot, isRobotNode, type ControlledRobot } from "./robotPower.js";
 import { stationPhase } from "./stationDisplay.js";
+import type { FleetStation, StationFleetMeta } from "./stationFleet.js";
 import {
   filterAndSortFleetItems,
   matchesSummaryFilter,
   type FleetOccupancyFilter,
   type FleetPowerFilter,
   type FleetSortKey,
-  type FleetStation,
-  type StationFleetMeta,
   type SummaryFilter,
-} from "./stationFleet.js";
+} from "./stationFleetFilters.js";
 import { keyOf, selectionKey } from "./stationKeys.js";
 
 export interface StationFilterValues {

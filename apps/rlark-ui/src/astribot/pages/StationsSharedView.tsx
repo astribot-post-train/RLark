@@ -16,7 +16,7 @@ import type {
   FleetSortKey,
   FleetViewMode,
   SummaryFilter,
-} from "../lib/stationFleet";
+} from "../lib/stationFleetFilters";
 import { keyOf } from "../lib/stationKeys";
 import { FleetPagination } from "../components/FleetPagination";
 

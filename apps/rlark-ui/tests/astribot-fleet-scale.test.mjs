@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
 import * as robotReasons from "../dist/test/astribot/lib/robotReasons.js";
-import { defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
+import { extractStationMeta, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
+import { defaultViewModeForCount, filterAndSortFleetItems } from "../dist/test/astribot/lib/stationFleetFilters.js";
 import { computeFleetSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationSummary.js";
 import { computeVirtualWindow } from "../dist/test/astribot/lib/virtualWindow.js";
 
