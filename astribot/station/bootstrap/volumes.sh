@@ -14,7 +14,7 @@ set -eu
 . /var/lib/rlark/bootstrap/lib.sh
 . "$B/lib-volumes.sh"
 export PATH=/opt/rlark/bin:$PATH
-NODE=${NODE_NAME:-$(hostname | tr '[:upper:]' '[:lower:]')}
+NODE=${NODE_NAME:-$(node_name)}
 SOCKET=$(kubelet_socket)
 CTR=$(ctr_of "$SOCKET")
 RUNTIME=$(ps -o unit= -p "$(socket_pid "$SOCKET")")

@@ -293,6 +293,25 @@ func TestAFailedCopyRemovesTheVolumeItWasMaking(t *testing.T) {
 	}
 }
 
+// Run by hand, the volumes script speaks for the node the machine is, which its kubelet may name by a flag.
+func TestTheVolumesScriptNamesTheNodeAsItsKubeletDoes(t *testing.T) {
+	h := newHost(t)
+	listener, err := net.Listen("unix", filepath.Join(h.root, "c.sock"))
+	if err != nil {
+		t.Skipf("no unix socket at this path: %v", err)
+	}
+	defer listener.Close()
+	h.write("var/lib/kubelet/kubeadm-flags.env", "--container-runtime-endpoint=unix://"+listener.Addr().String()+" --hostname-override=n1")
+	h.command("ss", "")
+	h.command("ps", "echo runtime.service")
+	h.command("mountpoint", "")
+	h.command("df", "printf 'h\n/dev/x 100 0 90 10%% /\n'")
+	output, err := h.run("./volumes.sh", "NODE_VOLUMES=data=1M:"+h.path("var/lib/data"))
+	if err != nil || !strings.Contains(h.calls(), "annotate node n1 --overwrite rlark.io/node-volumes=data=1M:") {
+		t.Fatalf("%v\n%s\n%s", err, output, h.calls())
+	}
+}
+
 // The snapshot a control plane takes: etcd's under its time, the keys beside it, and the newest that are to stay.
 func TestTheSnapshotServiceKeepsTheNewest(t *testing.T) {
 	h := newHost(t)
