@@ -234,7 +234,8 @@ spec:
 # bootstrap, started before the kubelet) is labelled
 # station.rlark.io/network=host and runs only the agent: it reads the public key
 # the host service publishes in /run/station-observation and stores the
-# computed configuration in /run/station-network, where the service reads it.
+# computed configuration in /run/station-network, where the service reads it. The
+# station-agent container is the same as station-agent-network's: change both.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -263,14 +264,8 @@ spec:
       hostNetwork: true
       serviceAccountName: station-agent
       automountServiceAccountToken: false
-      # The account of the site's registry, where the images are not public: a
-      # Secret of type kubernetes.io/dockerconfigjson in this namespace. A
-      # cluster without one pulls without an account.
       imagePullSecrets:
       - name: REPLACE_IMAGE_PULL_SECRET
-      # Under disk pressure a kubelet turns away every Pod that is not
-      # critical and deletes the images nothing runs: the node's way to its
-      # site must not be among them.
       priorityClassName: system-node-critical
       tolerations:
       - operator: Exists
