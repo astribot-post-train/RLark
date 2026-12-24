@@ -72,11 +72,6 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 }
 
 func validateNodeOperationCreate(r nodeOperationCreateRequest) error {
-	for _, value := range []string{r.ClusterID, r.RequestID, r.Action, r.NodeName, r.NodeUID} {
-		if strings.TrimSpace(value) != value {
-			return fmt.Errorf("node operation fields must not contain surrounding whitespace")
-		}
-	}
 	if len(validation.IsDNS1123Subdomain(r.ClusterID)) != 0 || len(validation.IsDNS1123Subdomain(r.RequestID)) != 0 {
 		return fmt.Errorf("cluster_id and request_id must be DNS subdomains")
 	}
@@ -85,6 +80,9 @@ func validateNodeOperationCreate(r nodeOperationCreateRequest) error {
 	}
 	if len(validation.IsDNS1123Subdomain(r.NodeName)) != 0 {
 		return fmt.Errorf("node_name must be a DNS subdomain")
+	}
+	if strings.TrimSpace(r.NodeUID) != r.NodeUID {
+		return fmt.Errorf("node_uid must not contain surrounding whitespace")
 	}
 	return nil
 }
@@ -172,12 +170,8 @@ func (g *Gateway) handleGetNodeOperation(c *gin.Context) {
 		return
 	}
 	op, err := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node operation not found")
-		return
-	}
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "node operation lookup failed")
+	if refused := refuseLookup(err, "node operation not found", "node operation lookup failed"); refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
 	c.JSON(http.StatusOK, safeNodeOperation(op))
