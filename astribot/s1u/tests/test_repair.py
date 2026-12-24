@@ -262,6 +262,30 @@ def test_a_home_movement_that_is_refused_is_not_taken_for_the_last_one_that_arri
         limit_step.move_home(pose, None)
 
 
+@pytest.mark.parametrize("phase, reason", [("arrived", ""), ("stopped", "stop")])
+def test_a_home_movement_that_started_first_is_waited_for_and_judged_by_its_own_report(phase, reason):
+    """The Node's desired pose moves the robot home between the limit step's check and its start; once a person stopped
+    that movement, the step starts none of its own."""
+    starts = []
+
+    def start(before, take):
+        starts.append(before)
+        pose.moving, pose.report = True, dict(phase="moving", reason="")
+        return 409, dict(reason="moving")
+
+    def ends(_):
+        pose.moving, pose.report = False, dict(phase=phase, reason=reason)
+
+    pose = types.SimpleNamespace(moving=False, report=dict(phase="arrived", reason=""), start=start,
+                                 check=lambda take: (200, dict(before=0.0)))
+    if phase == "arrived":
+        limit_step.move_home(pose, ends)
+    else:
+        with pytest.raises(RuntimeError, match="home: stopped stop"):
+            limit_step.move_home(pose, ends)
+    assert len(starts) == 1
+
+
 def test_a_joint_moved_back_by_hand_while_the_limit_step_waits_is_not_moved(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     service.robot.monitor.past_limit = [("astribot_arm_left", 5, 0.82)]

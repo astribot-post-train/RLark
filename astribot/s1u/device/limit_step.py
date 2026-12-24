@@ -54,7 +54,7 @@ def bring_back(robot, pose, sleep):
 
 
 def move_home(pose, sleep):
-    """The home movement within HOME_SECONDS, an exception unless it starts and the robot arrives."""
+    """The home movement within HOME_SECONDS, this step's or one under way; an exception unless the robot arrives."""
     until = time.monotonic() + HOME_SECONDS
     status, answer = pose.check(take=True)
     while status != 200 and time.monotonic() < until:  # the vendor's control builds its robot after a start
@@ -62,7 +62,7 @@ def move_home(pose, sleep):
         status, answer = pose.check(take=True)
     if status == 200:
         status, answer = pose.start(answer["before"], take=True)
-    if status != 202:  # an earlier movement's report says nothing of this one
+    if status != 202 and answer["reason"] != "moving":  # one under way moves it home too, and reports for itself
         raise RuntimeError("home: %s" % answer["reason"])
     while pose.moving and time.monotonic() < until:
         sleep(0.1)
