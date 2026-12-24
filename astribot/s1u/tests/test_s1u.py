@@ -441,7 +441,7 @@ def test_the_x86_holds_its_own_address_only_and_everything_else_leaves_through_t
     script = (TUNER / "node_profile.sh").read_text().replace(
         "/etc/rlark/s1u/node_profile.env", str(TUNER / "node_profile.env")).replace(
         "STATE=/run/rlark/s1u", "STATE=%s" % tmp_path)
-    (tmp_path / "library.sh").write_text(script.rsplit('case "${1:-}" in', 1)[0])
+    (tmp_path / "library.sh").write_text(script.rsplit('case "${1:-}" in', 1)[0] + (TUNER / "node_status.sh").read_text())
     (tmp_path / "ip").write_text("""#!/bin/bash
 case "$*" in
   "-4 -o addr show to 192.168.0.10") echo "2: enp2s0    inet 192.168.0.10/24 brd 192.168.0.255 scope global enp2s0" ;;
@@ -549,7 +549,8 @@ def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
         "etc/kubernetes/kubelet.conf.d/50-rlark-s1u.conf", "etc/rlark/s1u/bodies.json", "etc/rlark/s1u/node_profile.env",
         "etc/systemd/system/containerd-fleet.service.d/rlark-s1u-cpu.conf",
         "etc/systemd/system/kubelet.service.d/rlark-s1u-cpu.conf", "etc/systemd/system/rlark-s1u-boot-report.service",
-        "etc/systemd/system/rlark-s1u-profile.service", "usr/local/sbin/rlark-s1u-boot-report",
+        "etc/systemd/system/rlark-s1u-profile.service", "usr/local/lib/rlark-s1u/node_facts.sh",
+        "usr/local/lib/rlark-s1u/node_status.sh", "usr/local/sbin/rlark-s1u-boot-report",
         "usr/local/sbin/rlark-s1u-host-cpus", "usr/local/sbin/rlark-s1u-profile"]
     assert installed.stdout.startswith("installed: ") and len(installed.stdout.splitlines()) == len(files)
     assert run("install_profile").stdout == ""  # as it is: nothing is written
@@ -568,16 +569,17 @@ def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
 def test_a_registry_credential_is_a_value_not_the_empty_section_containerd_keeps_for_it(tmp_path):
     """11-14: both robots' containerd configuration has an empty [plugins."io.containerd.grpc.v1.cri".registry.auths]
     header; the node specification read it as a credential and both nodes did not conform."""
-    script = (TUNER / "node_profile.sh").read_text()
-    pattern = re.search(r"grep -qiE '([^']+)' \"\$config\"", script.split("model registry credentials on the node=", 1)[1])[1]
     config = tmp_path / "config.toml"
 
     def read(text):
         config.write_text(text)
-        return "present" if subprocess.run(["grep", "-qiE", pattern, str(config)]).returncode == 0 else "none"
+        return subprocess.run(["bash", "-c", 'source "$0"; registry_credentials "$1" "$2"', str(TUNER / "node_facts.sh"),
+                               str(config), str(tmp_path / "config.json")], capture_output=True, text=True).stdout.strip()
 
     assert read('[plugins."io.containerd.grpc.v1.cri".registry]\n  [plugins."io.containerd.grpc.v1.cri".registry.auths]\n') == "none"
     assert read('[plugins."io.containerd.grpc.v1.cri".registry.configs."r:5443".auth]\n  username = "u"\n') == "present"
+    (tmp_path / "config.json").write_text("{}")  # kubelet's own
+    assert read("") == "present"
 
 
 def test_the_clock_servo_closes_a_second_within_its_rate_limit_and_only_while_the_site_answers():
@@ -1419,9 +1421,7 @@ def test_a_trusted_host_key_is_kept_on_the_robot_at_once(tmp_path, monkeypatch):
 def test_the_facts_need_no_time_source_variable(tmp_path):
     """11-14: Fleet's v0.11.7 tuner still restarted on a robot without a time source: its facts step (set -u) read the
     variable RLark does not render for an empty timeSource, printed nothing, and the tuner's KeyError followed."""
-    script = (TUNER / "node_profile.sh").read_text()
-    facts = script[script.index("facts() {"):script.index("\nshares() {")]
-    line = next(line for line in facts.splitlines() if "site time source=" in line)
+    line = next(line for line in (TUNER / "node_facts.sh").read_text().splitlines() if "site time source=" in line)
     said = subprocess.run(["bash", "-c", "set -u; %s" % line], capture_output=True, text=True,
                           env={"PATH": "/usr/bin:/bin"})
     assert said.returncode == 0 and said.stdout == "site time source=\n"
@@ -1974,7 +1974,7 @@ orin_keys place; orin_keys check"""], capture_output=True, text=True)
 
 def test_peoples_keys_become_the_x86_accounts_and_the_x86_says_what_it_is_known_by(tmp_path):
     script = (TUNER / "node_profile.sh").read_text()
-    functions = script[script.index("operator_keys() {"):script.index("park() {")]
+    functions = script[script.index("operator_keys() {"):script.index("park() {")] + (TUNER / "node_facts.sh").read_text()
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     (home / ".ssh/authorized_keys").write_text("ssh-ed25519 MINE mine\nssh-ed25519 GONE rlark-operator:left\n")
