@@ -15,35 +15,40 @@ import (
 // disk both the earlier and the new one would be lost.
 const answerRoom = 64 << 10
 
-// writeOut writes what get gets to a new file only its owner reads, or with - or no --out to the output. The file is
-// made before the request, and with once, of an answer that is not given again, so is the room for it: what cannot be
-// kept is not asked for.
+// writeOut writes what get gets to a new file only its owner reads, or with - or no --out to the output. once is of an
+// answer that is not given again.
 func writeOut(cmd *cobra.Command, out string, once bool, get func() (io.ReadCloser, error)) error {
 	if out == "" && cmd.Flags().Changed("out") {
 		return errors.New("--out names no file (-: the terminal)")
 	}
-	if out == "" || out == "-" {
-		from, err := get()
-		if err != nil {
-			return err
-		}
-		defer from.Close()
-		_, err = io.Copy(cmd.OutOrStdout(), from)
+	if out != "" && out != "-" {
+		return writeNewFile(out, once, get)
+	}
+	from, err := get()
+	if err != nil {
 		return err
 	}
+	defer from.Close()
+	_, err = io.Copy(cmd.OutOrStdout(), from)
+	return err
+}
+
+// writeNewFile makes the file before the request, and with once the room for the answer too: what cannot be kept is not
+// asked for. Without an answer no file is left.
+func writeNewFile(out string, once bool, get func() (io.ReadCloser, error)) error {
 	file, err := newFile(out)
 	if err != nil {
 		return err
 	}
+	unanswered := func(err error) error { return errors.Join(err, file.Close(), os.Remove(out)) }
 	if once {
-		err = reserve(file)
+		if err := reserve(file); err != nil {
+			return unanswered(err)
+		}
 	}
-	var from io.ReadCloser
-	if err == nil {
-		from, err = get()
-	}
+	from, err := get()
 	if err != nil {
-		return errors.Join(err, file.Close(), os.Remove(out))
+		return unanswered(err)
 	}
 	defer from.Close()
 	written, err := io.Copy(file, from)

@@ -70,6 +70,7 @@ func (o *options) requestRaw(cmd *cobra.Command, c *client, method, address stri
 			return err
 		}
 	}
+	// Nor does it say whether the answer is a token given once, such as a rotated one: the room for it is taken first.
 	return writeOut(cmd, request.out, method != http.MethodGet, func() (io.ReadCloser, error) {
 		response, err := c.send(cmd.Context(), method, address, contentType, body)
 		if err != nil {
