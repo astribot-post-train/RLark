@@ -1,5 +1,6 @@
 import { Layers3 } from "lucide-react";
 import type { SiteNetworkDiscovery, SiteNetworkMember } from "../api";
+import { OptionSelect, type Option } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import type { UpdateDraft } from "./SiteScanScope";
 
@@ -60,18 +61,15 @@ function DialOutHub({
   return (
     <label className="site-network-field">
       {t("管理面拨号 Hub", "Management-plane dial-out Hub")}
-      <select
+      <OptionSelect
         value={isChosen(from) ? hubKey(from) : ""}
+        options={[
+          ["", t("选择网络中的 Hub", "Select a network Hub")],
+          ...hubs.map((hub): Option<string> => [hubKey(hub), hubLabel(hub)]),
+        ]}
         disabled={locked}
-        onChange={(event) => choose(event.target.value)}
-      >
-        <option value="">{t("选择网络中的 Hub", "Select a network Hub")}</option>
-        {hubs.map((hub) => (
-          <option key={hubKey(hub)} value={hubKey(hub)}>
-            {hubLabel(hub)}
-          </option>
-        ))}
-      </select>
+        onChange={choose}
+      />
     </label>
   );
 }

@@ -13,6 +13,7 @@ function openOverview(entry) {
   const { react, render } = hookRuntime();
   const { StationOverview } = loadPage("network-observability/StationOverview.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../../i18n": i18n, "../../lib/stationOverview": stationOverview,
+    "../../components/OptionSelect": loadPage("../components/OptionSelect.tsx", { "react/jsx-runtime": jsxRuntime }),
   });
   const page = () => render(() => withParts(StationOverview({ data, labels, entry, zh: false })));
   const all = (match) => findAll(page(), match).map(({ props }) => props);

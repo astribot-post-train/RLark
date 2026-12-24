@@ -3,6 +3,7 @@ import { Eye, EyeOff, Server } from "lucide-react";
 import { clusterTypes, type ClusterType } from "../api";
 import { ClearedSteps } from "../components/ClearedSteps";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { OptionSelect } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import { defaultClusterName, type NewClusterForm } from "../lib/clusterProvision";
 import type { NewClusterField, NewClusterProblems } from "../lib/newClusterForm";
@@ -264,20 +265,26 @@ function JoinByFields({ joinBy, field, zh }: { joinBy: string; field: FieldBindi
     <div className="new-cluster-fields">
       <label className="new-cluster-field is-full">
         <span>{t("怎么接入", "How it joins")}</span>
-        <select value={joinBy} onChange={(event) => field("joinBy").onChange(event.target.value)}>
-          <option value="ssh">
-            {t(
-              "RLark 经 SSH 登录（机器有能连到的地址）",
-              "RLark logs in over SSH (the machine has an address)",
-            )}
-          </option>
-          <option value="code">
-            {t(
-              "入网码（机器只能上公网，没有公网 IP）",
-              "A join code (the machine is on the Internet with no address of its own)",
-            )}
-          </option>
-        </select>
+        <OptionSelect
+          value={joinBy}
+          options={[
+            [
+              "ssh",
+              t(
+                "RLark 经 SSH 登录（机器有能连到的地址）",
+                "RLark logs in over SSH (the machine has an address)",
+              ),
+            ],
+            [
+              "code",
+              t(
+                "入网码（机器只能上公网，没有公网 IP）",
+                "A join code (the machine is on the Internet with no address of its own)",
+              ),
+            ],
+          ]}
+          onChange={field("joinBy").onChange}
+        />
       </label>
       {joinBy === "code" && (
         <NewClusterFieldInput

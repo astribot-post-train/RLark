@@ -1,5 +1,6 @@
 import { Search } from "lucide-react";
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useMemo, useState } from "react";
+import { OptionSelect, type Option } from "../../components/OptionSelect";
 import { bilingual } from "../../i18n";
 import {
   buildStationOverview,
@@ -31,31 +32,6 @@ type Props = {
   paused: boolean;
 };
 
-function LabelledSelect({
-  label,
-  options,
-  ...select
-}: {
-  label: string;
-  options: [value: string, text: string][];
-  value: string;
-  disabled?: boolean;
-  onChange: (event: ChangeEvent<HTMLSelectElement>) => void;
-}) {
-  return (
-    <label>
-      {label}
-      <select {...select}>
-        {options.map(([id, text]) => (
-          <option key={id} value={id}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
 function RouteFiltersBar({
   filters: { sourceSites, activeSite, source, sourceOptions, clusters, activeCluster, query },
   labels,
@@ -71,33 +47,39 @@ function RouteFiltersBar({
   const nameOf = (member: StationMember) => `${member.node} (${labels.cluster(member.cluster)})`;
   return (
     <div className="station-route-filters">
-      <LabelledSelect
-        label={t("来源站点", "Source site")}
-        value={activeSite}
-        options={[
-          ["", t("全部站点", "All sites")],
-          ...sourceSites.map((site): [string, string] => [site, labels.site(site)]),
-        ]}
-        onChange={(event) => onChange({ site: event.target.value, sourceID: "" })}
-      />
-      <LabelledSelect
-        label={t("来源节点", "Source node")}
-        value={source?.id ?? ""}
-        disabled={!source}
-        options={
-          source ? sourceOptions.map((member) => [member.id, nameOf(member)]) : [["", "—"]]
-        }
-        onChange={(event) => onChange({ sourceID: event.target.value })}
-      />
-      <LabelledSelect
-        label={t("目标集群", "Destination cluster")}
-        value={activeCluster}
-        options={[
-          ["", t("全部集群", "All clusters")],
-          ...clusters.map((id): [string, string] => [id, labels.cluster(id)]),
-        ]}
-        onChange={(event) => onChange({ clusterID: event.target.value })}
-      />
+      <label>
+        {t("来源站点", "Source site")}
+        <OptionSelect
+          value={activeSite}
+          options={[
+            ["", t("全部站点", "All sites")],
+            ...sourceSites.map((site): Option<string> => [site, labels.site(site)]),
+          ]}
+          onChange={(site) => onChange({ site, sourceID: "" })}
+        />
+      </label>
+      <label>
+        {t("来源节点", "Source node")}
+        <OptionSelect
+          value={source?.id ?? ""}
+          disabled={!source}
+          options={
+            source ? sourceOptions.map((member) => [member.id, nameOf(member)]) : [["", "—"]]
+          }
+          onChange={(sourceID) => onChange({ sourceID })}
+        />
+      </label>
+      <label>
+        {t("目标集群", "Destination cluster")}
+        <OptionSelect
+          value={activeCluster}
+          options={[
+            ["", t("全部集群", "All clusters")],
+            ...clusters.map((id): Option<string> => [id, labels.cluster(id)]),
+          ]}
+          onChange={(clusterID) => onChange({ clusterID })}
+        />
+      </label>
       <label>
         {t("目标节点", "Destination node")}
         <span className="station-search">

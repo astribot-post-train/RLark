@@ -185,7 +185,7 @@ test("a label or taint that cannot be read is named beside its field, which poin
 
 test("ordinary servers can issue a code without robot configuration", () => {
   const code = page.slice(page.indexOf("function useJoinCode("));
-  assert.match(code, /<option value="Server">[\s\S]*普通服务器/);
+  assert.match(code, /\["Server", [^\]]*普通服务器/);
   assert.match(code, /const robotProfileMissing = robot &&/);
   assert.match(code, /!robotProfileMissing/);
   assert.match(code, /robot \? "s1u-09-x86" : "office-server-01"/);

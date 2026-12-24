@@ -1,4 +1,5 @@
 import type { RobotModelItem } from "../api";
+import { OptionSelect, type Option } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import type { JoinCodeFacts, JoinCodeForm } from "../lib/joinCodeForm";
 import { nodeClassModel, robotClasses, type NodeClasses } from "../lib/nodeClass";
@@ -33,21 +34,28 @@ function RobotProfileSelects({ form, facts, models: robotModels, classes, zh, on
     <>
       <label>
         {t("机器人型号 *", "Robot model *")}
-        <select value={facts.model} onChange={(event) => chooseModel(event.target.value)}>
-          <option value="">{t("选择型号", "Select model")}</option>
-          {robotModels.map((item) => (
-            <option key={item.name} value={item.name}>{item.displayName || item.name}</option>
-          ))}
-        </select>
+        <OptionSelect
+          value={facts.model}
+          options={[
+            ["", t("选择型号", "Select model")],
+            ...robotModels.map((item): Option<string> => [item.name, item.displayName || item.name]),
+          ]}
+          onChange={chooseModel}
+        />
       </label>
       <label>
         {t("机器人配置（NodeClass）*", "Robot profile (NodeClass) *")}
-        <select value={form.nodeClass} onChange={(event) => chooseClass(event.target.value)}>
-          <option value="">{t("选择 NodeClass", "Select NodeClass")}</option>
-          {offeredClasses.map(([name, item]) => (
-            <option key={name} value={name}>{name}{item.model ? ` · ${item.model}` : ""}</option>
-          ))}
-        </select>
+        <OptionSelect
+          value={form.nodeClass}
+          options={[
+            ["", t("选择 NodeClass", "Select NodeClass")],
+            ...offeredClasses.map(([name, item]): Option<string> => [
+              name,
+              [name, item.model].filter(Boolean).join(" · "),
+            ]),
+          ]}
+          onChange={chooseClass}
+        />
       </label>
     </>
   );
@@ -75,15 +83,14 @@ function MachineFields({ form, facts: { robot }, zh, onChange }: FieldsProps) {
       </label>
       <label>
         {t("机器类型", "Machine kind")}
-        <select
+        <OptionSelect
           value={form.kind}
-          onChange={(event) =>
-            onChange({ kind: event.target.value as JoinCodeForm["kind"], labels: undefined, taints: undefined })
-          }
-        >
-          <option value="Robot">Robot · {t("机器人", "Robot")}</option>
-          <option value="Server">Server · {t("普通服务器", "Server")}</option>
-        </select>
+          options={[
+            ["Robot", `Robot · ${t("机器人", "Robot")}`],
+            ["Server", `Server · ${t("普通服务器", "Server")}`],
+          ]}
+          onChange={(kind) => onChange({ kind, labels: undefined, taints: undefined })}
+        />
       </label>
     </>
   );
@@ -109,15 +116,14 @@ export function JoinCodeFields(props: FieldsProps) {
       <JoinCodeTTL seconds={form.ttl} zh={zh} onChange={(ttl) => onChange({ ttl })} />
       <label>
         {t("机器在哪", "Where the machine is")}
-        <select
+        <OptionSelect
           value={form.public ? "public" : "site"}
-          onChange={(event) => onChange({ public: event.target.value === "public" })}
-        >
-          <option value="site">{t("场站的网络里", "On a site's network")}</option>
-          <option value="public">
-            {t("只能上公网（经公网枢纽入网）", "On the Internet only (through a public hub)")}
-          </option>
-        </select>
+          options={[
+            ["site", t("场站的网络里", "On a site's network")],
+            ["public", t("只能上公网（经公网枢纽入网）", "On the Internet only (through a public hub)")],
+          ]}
+          onChange={(place) => onChange({ public: place === "public" })}
+        />
       </label>
     </div>
   );

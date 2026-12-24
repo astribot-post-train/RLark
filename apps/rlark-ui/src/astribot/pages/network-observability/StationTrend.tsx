@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { OptionSelect, type Option } from "../../components/OptionSelect";
 import { bilingual } from "../../i18n";
 import { stationFormatters } from "../../lib/stationFormat";
 import {
@@ -68,20 +69,15 @@ export function StationTrend({ samples, now, zh }: { samples: Samples; now: numb
       <div className="station-trend-head">
         <strong>{t("近 5 分钟趋势", "Last 5 minutes")}</strong>
         {latest && recent.length > 1 ? (
-          <select
+          <OptionSelect
             aria-label={t("选择采样时间", "Select sample time")}
             value={selected ? selectedTime : ""}
-            onChange={(event) => setSelectedTime(event.target.value)}
-          >
-            <option value="">
-              {t("最新", "Latest")} {formatTime(latest.time)}
-            </option>
-            {recent.map((sample) => (
-              <option key={sample.time} value={sample.time}>
-                {formatTime(sample.time)}
-              </option>
-            ))}
-          </select>
+            options={[
+              ["", `${t("最新", "Latest")} ${formatTime(latest.time)}`],
+              ...recent.map(({ time }): Option<string> => [String(time), formatTime(time)]),
+            ]}
+            onChange={setSelectedTime}
+          />
         ) : (
           <small>{latest ? formatTime(latest.time) : t("暂无样本", "No samples")}</small>
         )}

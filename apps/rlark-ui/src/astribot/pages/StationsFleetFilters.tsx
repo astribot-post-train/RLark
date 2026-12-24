@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
+import { OptionSelect, type Option } from "../components/OptionSelect";
 import { bilingual, type ZhEn } from "../i18n";
 import type {
   FleetOccupancyFilter,
@@ -32,7 +33,6 @@ export interface StationsFilterControl {
   wallControls?: ReactNode;
 }
 
-type Option<T> = [value: T, label: string];
 type LabelledOption<T> = [value: T, label: ZhEn];
 
 const powerOptions: LabelledOption<FleetPowerFilter>[] = [
@@ -56,32 +56,6 @@ const nodeSortOptions: LabelledOption<FleetSortKey>[] = [
   ["restarts", ["重启次数", "Reboots"]],
 ];
 
-function FilterSelect<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: Option<T>[];
-  value: T;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(event) => onChange(event.target.value as T)}
-    >
-      {options.map(([id, text]) => (
-        <option key={id} value={id}>
-          {text}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 function FleetSelects({ filters, zh }: { filters: StationsFilterControl; zh: boolean }) {
   const t = bilingual(zh);
   const { node } = filters;
@@ -92,36 +66,36 @@ function FleetSelects({ filters, zh }: { filters: StationsFilterControl; zh: boo
     <>
       {node && (
         <>
-          <FilterSelect
-            label={t("型号", "Model")}
+          <OptionSelect
+            aria-label={t("型号", "Model")}
             options={[["", t("所有型号", "All models")], ...named(node.models)]}
             value={node.model}
             onChange={node.onModel}
           />
-          <FilterSelect
-            label={t("区域", "Zone")}
+          <OptionSelect
+            aria-label={t("区域", "Zone")}
             options={[["", t("所有区域", "All zones")], ...named(node.zones)]}
             value={node.zone}
             onChange={node.onZone}
           />
         </>
       )}
-      <FilterSelect
-        label={t("电源与驱动", "Power and driver")}
+      <OptionSelect
+        aria-label={t("电源与驱动", "Power and driver")}
         options={labelled(powerOptions)}
         value={filters.power}
         onChange={filters.onPower}
       />
       {node && (
-        <FilterSelect
-          label={t("占用态", "Occupancy")}
+        <OptionSelect
+          aria-label={t("占用态", "Occupancy")}
           options={labelled(occupancyOptions)}
           value={node.occupancy}
           onChange={node.onOccupancy}
         />
       )}
-      <FilterSelect
-        label={t("排序", "Sort")}
+      <OptionSelect
+        aria-label={t("排序", "Sort")}
         options={labelled(node ? [...sortOptions, ...nodeSortOptions] : sortOptions)}
         value={filters.sort}
         onChange={filters.onSort}

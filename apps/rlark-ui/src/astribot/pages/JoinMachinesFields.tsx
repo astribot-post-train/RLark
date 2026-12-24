@@ -1,4 +1,5 @@
 import type { InputHTMLAttributes, RefObject } from "react";
+import { OptionSelect, type Option } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import type { Machine } from "../lib/machine";
 import { nodeClassLabel, robotClasses, type NodeClasses } from "../lib/nodeClass";
@@ -157,37 +158,33 @@ export function RobotProfileFields({
     <>
       <label className="join-machines-field astribot-input-group">
         <span>{t("机器人配置", "Robot class profile")}</span>
-        <select
+        <OptionSelect
           value={form.nodeClass}
-          onChange={(event) => form.setPickedClass(event.target.value)}
+          options={[
+            ["", t("选择 NodeClass", "Select NodeClass")],
+            ...robotClasses(classes).map(([name, item]): Option<string> => [
+              name,
+              [nodeClassLabel(name), item.model].filter(Boolean).join(" · "),
+            ]),
+          ]}
+          onChange={form.setPickedClass}
           disabled={pending}
-        >
-          <option value="">{t("选择 NodeClass", "Select NodeClass")}</option>
-          {robotClasses(classes).map(([name, item]) => (
-            <option value={name} key={name}>
-              {nodeClassLabel(name)}
-              {item.model ? ` · ${item.model}` : ""}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       <label className="join-machines-field astribot-input-group">
         <span>{t("机器人型号", "Robot model")}</span>
         {form.model ? (
           <input value={form.model} readOnly aria-label={t("NodeClass 型号", "NodeClass model")} />
         ) : (
-          <select
+          <OptionSelect
             value={form.customModel}
-            onChange={(event) => form.setCustomModel(event.target.value)}
+            options={[
+              ["", t("选择型号", "Select model")],
+              ...form.models.map((item): Option<string> => [item.name, item.displayName || item.name]),
+            ]}
+            onChange={form.setCustomModel}
             disabled={pending}
-          >
-            <option value="">{t("选择型号", "Select model")}</option>
-            {form.models.map((item) => (
-              <option value={item.name} key={item.name}>
-                {item.displayName || item.name}
-              </option>
-            ))}
-          </select>
+          />
         )}
         <ModelProblems form={form} zh={zh} />
       </label>

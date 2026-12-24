@@ -4,6 +4,7 @@ import { PageToolbar } from "../../components/shared";
 import type { Copy } from "../../i18n";
 import type { StationItem } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { OptionSelect, type Option } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import { keyOf } from "../lib/stationKeys";
 import { StationsFleetFilters, type StationsFilterControl } from "./StationsFleetFilters";
@@ -118,18 +119,18 @@ function StationsToolbar({
       />
       <label className="toolbar-filter stations-cluster-filter">
         <ListFilter size={16} />
-        <select
+        <OptionSelect
           aria-label={t("成员集群", "Member cluster")}
           value={toolbar.clusterID}
-          onChange={(event) => toolbar.onCluster(event.target.value)}
-        >
-          <option value="">{t("所有集群", "All clusters")}</option>
-          {toolbar.clusters.map((cluster) => (
-            <option key={cluster.id} value={cluster.id}>
-              {cluster.name} ({cluster.agentNamespace})
-            </option>
-          ))}
-        </select>
+          options={[
+            ["", t("所有集群", "All clusters")],
+            ...toolbar.clusters.map((cluster): Option<string> => [
+              cluster.id,
+              `${cluster.name} (${cluster.agentNamespace})`,
+            ]),
+          ]}
+          onChange={toolbar.onCluster}
+        />
       </label>
       {toolbar.extras}
     </div>

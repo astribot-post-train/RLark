@@ -4,6 +4,7 @@ import { clustersApi } from "../../backend";
 import { siteNetworkApi, type SiteNetworkView } from "../api";
 import type { ClusterSummary } from "../../types";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { OptionSelect } from "../components/OptionSelect";
 import { onTabKeyDown } from "../components/tabKeyboard";
 import { bilingual } from "../i18n";
 import { siteOfCluster } from "../lib/siteNetwork";
@@ -71,14 +72,15 @@ function JoinToolbar({ destination, zh, onSelectCluster, onScanSettings }: {
     <div className="join-toolbar">
       <label className="join-toolbar-field astribot-input-group">
         <span>{t("目标集群", "Target cluster")}</span>
-        <select value={clusterID} onChange={(event) => onSelectCluster(event.target.value)}>
-          {!clusters.length && <option value="">{t("暂无可用集群", "No available clusters")}</option>}
-          {clusters.map((cluster) => (
-            <option key={cluster.id} value={cluster.id}>
-              {cluster.name} ({cluster.agentNamespace})
-            </option>
-          ))}
-        </select>
+        <OptionSelect
+          value={clusterID}
+          options={
+            clusters.length
+              ? clusters.map((cluster) => [cluster.id, `${cluster.name} (${cluster.agentNamespace})`])
+              : [["", t("暂无可用集群", "No available clusters")]]
+          }
+          onChange={onSelectCluster}
+        />
       </label>
       <div className="join-toolbar-context">
         {siteNetwork && <span className={`astribot-status-pill join-site-hint${hint.tone}`}>{hint.text}</span>}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Check, ChevronDown, SlidersHorizontal, TerminalSquare } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
+import { OptionSelect } from "../components/OptionSelect";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
@@ -27,13 +28,11 @@ export function JoinCodeTTL({
   return (
     <label>
       {t("入网码有效期", "Code valid for")}
-      <select value={seconds} onChange={(event) => onChange(Number(event.target.value))}>
-        {ttlOptions.map((option) => (
-          <option key={option.seconds} value={option.seconds}>
-            {t(option.zh, option.en)}
-          </option>
-        ))}
-      </select>
+      <OptionSelect
+        value={String(seconds)}
+        options={ttlOptions.map((option) => [String(option.seconds), t(option.zh, option.en)])}
+        onChange={(value) => onChange(Number(value))}
+      />
     </label>
   );
 }

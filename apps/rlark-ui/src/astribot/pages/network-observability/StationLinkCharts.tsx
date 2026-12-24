@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+import { OptionSelect, type Option } from "../../components/OptionSelect";
 import { bilingual } from "../../i18n";
 import type { StationLinkHistory, StationLinkPoint } from "./linkHistory";
 import { StationLinkTracks } from "./StationLinkTracks";
@@ -88,6 +89,50 @@ function LinkReadout({
   );
 }
 
+// Chooses the link shown and one of its samples; "" is the latest.
+function LinkControls({
+  links,
+  linkID,
+  samples,
+  sampleTime,
+  clock,
+  zh,
+  onSelect,
+  onSampleTime,
+}: {
+  links: StationLinkRow[];
+  linkID: string;
+  samples: StationLinkPoint[];
+  sampleTime: string;
+  clock: Intl.DateTimeFormat;
+  zh: boolean;
+  onSelect: (linkID: string) => void;
+  onSampleTime: (time: string) => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div className="station-link-chart-controls">
+      <OptionSelect
+        aria-label={t("选择链路", "Select link")}
+        value={linkID}
+        options={links.map(({ edge, label }) => [edge.id, label])}
+        onChange={onSelect}
+      />
+      {samples.length > 1 && (
+        <OptionSelect
+          aria-label={t("选择链路采样时间", "Select link sample time")}
+          value={sampleTime}
+          options={[
+            ["", `${t("最新", "Latest")} ${clock.format(samples.at(-1)!.time)}`],
+            ...samples.map(({ time }): Option<string> => [String(time), clock.format(time)]),
+          ]}
+          onChange={onSampleTime}
+        />
+      )}
+    </div>
+  );
+}
+
 export function StationLinkTrends({
   links,
   selected,
@@ -119,8 +164,7 @@ export function StationLinkTrends({
     selection.link === edge.id
       ? samples.find((point) => String(point.time) === selection.time)
       : undefined;
-  const latest = samples.at(-1);
-  const reading = picked ?? latest;
+  const reading = picked ?? samples.at(-1);
   const clock = new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", {
     hour: "2-digit",
     minute: "2-digit",
@@ -135,35 +179,16 @@ export function StationLinkTrends({
             {t(...stationLinkStatuses[edge.tone])}
           </span>
         </div>
-        <div className="station-link-chart-controls">
-          <select
-            aria-label={t("选择链路", "Select link")}
-            value={edge.id}
-            onChange={(event) => onSelect(event.target.value)}
-          >
-            {links.map((link) => (
-              <option key={link.edge.id} value={link.edge.id}>
-                {link.label}
-              </option>
-            ))}
-          </select>
-          {samples.length > 1 && (
-            <select
-              aria-label={t("选择链路采样时间", "Select link sample time")}
-              value={picked ? selection.time : ""}
-              onChange={(event) => setSelection({ link: edge.id, time: event.target.value })}
-            >
-              <option value="">
-                {t("最新", "Latest")} {clock.format(latest!.time)}
-              </option>
-              {samples.map(({ time }) => (
-                <option key={time} value={time}>
-                  {clock.format(time)}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+        <LinkControls
+          links={links}
+          linkID={edge.id}
+          samples={samples}
+          sampleTime={picked ? selection.time : ""}
+          clock={clock}
+          zh={zh}
+          onSelect={onSelect}
+          onSampleTime={(time) => setSelection({ link: edge.id, time })}
+        />
       </header>
       <LinkReadout sites={sites} reading={reading} zh={zh} />
       {children}
