@@ -7,6 +7,7 @@ import (
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -37,9 +38,9 @@ func DiscoveryScanFor(network metav1.Object, site string) (DiscoveryScan, error)
 }
 
 // StoreDiscoveryScan sets the latest operation for a site on the object to be updated with its resource version.
-func StoreDiscoveryScan(network metav1.Object, site string, scan DiscoveryScan) {
+func StoreDiscoveryScan(network *unstructured.Unstructured, site string, scan DiscoveryScan) {
 	value, _ := json.Marshal(scan)
-	SetAnnotation(network, discoveryScanPrefix+site, string(value))
+	_ = unstructured.SetNestedField(network.Object, string(value), "metadata", "annotations", discoveryScanPrefix+site)
 }
 
 // DiscoveryScanHubSite returns the site of an enrolled Hub with a tunnel.
@@ -58,10 +59,10 @@ func DiscoveryScanHubResult(hub metav1.Object, id string) (done, failed bool) {
 }
 
 // SetDiscoveryScanHubResult records on the Hub's enrollment how the given run ended.
-func SetDiscoveryScanHubResult(hub metav1.Object, id string, failed bool) {
+func SetDiscoveryScanHubResult(hub *v1alpha1.NetworkEnrollment, id string, failed bool) {
 	result := ":ok"
 	if failed {
 		result = ":failed"
 	}
-	SetAnnotation(hub, discoveryScanResultAnnotation, id+result)
+	metav1.SetMetaDataAnnotation(&hub.ObjectMeta, discoveryScanResultAnnotation, id+result)
 }
