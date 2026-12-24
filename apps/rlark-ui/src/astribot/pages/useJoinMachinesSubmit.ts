@@ -152,20 +152,25 @@ const robotAdmitRequest = ({
   ...(Object.keys(labels).length ? { labels } : {}),
 });
 
+// A server's login that takes long is being tried through a relay: the dialog says so after ten seconds.
+function useRelayRetrying(serverPending: boolean) {
+  const [relayRetrying, setRelayRetrying] = useState(false);
+  useEffect(() => {
+    setRelayRetrying(false);
+    if (!serverPending) return;
+    const timer = window.setTimeout(() => setRelayRetrying(true), 10000);
+    return () => window.clearTimeout(timer);
+  }, [serverPending]);
+  return relayRetrying;
+}
+
 export function useJoinMachinesSubmit(input: JoinSubmitInput) {
   const { zh, clusterID, machineType, onJoined, onClose } = input;
   const [answers, setAnswers] = useState<AdmittedMachine[]>([]);
   const [problem, setProblem] = useState("");
   const [offerCode, setOfferCode] = useState(false);
-  const [relayRetrying, setRelayRetrying] = useState(false);
   const { pending, error: actionError, setError, run } = useAction();
-
-  useEffect(() => {
-    setRelayRetrying(false);
-    if (!pending || machineType !== "Server") return;
-    const timer = window.setTimeout(() => setRelayRetrying(true), 10000);
-    return () => window.clearTimeout(timer);
-  }, [pending, machineType]);
+  const relayRetrying = useRelayRetrying(pending && machineType === "Server");
 
   const submitServerJoin = async () => {
     const { selectedMachine, server, setServer } = input;
