@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
+import { Fact } from "../components/Fact";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import type { newClusterSummary } from "../lib/newClusterForm";
@@ -43,15 +43,6 @@ export function NewClusterActionButtons({
   );
 }
 
-function SummaryFact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
-
 export function NewClusterSummaryCard({
   zh,
   submitted,
@@ -84,18 +75,18 @@ export function NewClusterSummaryCard({
         </p>
       )}
       <dl>
-        <SummaryFact label={t("类型", "Type")}>{summary.clusterType}</SummaryFact>
-        <SummaryFact label={t("场地", "Site")}>{summary.site}</SummaryFact>
-        <SummaryFact label={t("集群名", "Cluster")}>
+        <Fact label={t("类型", "Type")}>{summary.clusterType}</Fact>
+        <Fact label={t("场地", "Site")}>{summary.site}</Fact>
+        <Fact label={t("集群名", "Cluster")}>
           <code>{summary.cluster}</code>
-        </SummaryFact>
-        <SummaryFact label={t("首台机器", "First machine")}>
+        </Fact>
+        <Fact label={t("首台机器", "First machine")}>
           {summary.machine}
           {summary.port && <small>:{summary.port}</small>}
-        </SummaryFact>
-        <SummaryFact label={t("隧道端点", "Tunnel endpoint")}>
+        </Fact>
+        <Fact label={t("隧道端点", "Tunnel endpoint")}>
           <code>{summary.tunnelEndpoint}</code>
-        </SummaryFact>
+        </Fact>
       </dl>
       <NewClusterActionButtons
         busy={busy}

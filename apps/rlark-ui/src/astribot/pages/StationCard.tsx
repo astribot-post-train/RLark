@@ -1,6 +1,7 @@
 import { memo, useCallback, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
+import { Fact } from "../components/Fact";
 import type { NodeRef } from "../components/NodeName";
 import { useRobotCommands } from "../components/useRobotCommands";
 import { bilingual } from "../i18n";
@@ -162,7 +163,7 @@ function StationTile({
       {admin && (
         <dl className="station-tile-facts">
           {stationFacts(station, cluster, now!, zh).slice(0, 3).map((fact) => (
-            <div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>
+            <Fact key={fact.key} label={fact.label}>{fact.value}</Fact>
           ))}
         </dl>
       )}

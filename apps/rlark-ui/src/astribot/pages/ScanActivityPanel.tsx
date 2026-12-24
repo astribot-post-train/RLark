@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Activity, Clock, Radar, RefreshCw, Server } from "lucide-react";
 import type { SiteNetworkSite } from "../api";
 import { DisclosureSummary } from "../components/DisclosureSummary";
+import { Fact } from "../components/Fact";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { seenTime } from "../lib/machine.js";
@@ -160,15 +161,6 @@ function SiteLoad({
   );
 }
 
-function Fact({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
-}
-
 function RobotFacts({ insights, zh }: { insights: Insights; zh: boolean }) {
   const t = bilingual(zh);
   const { nodesRead, robots, robotsOnline, power, cameraStats, siteOnline } = insights;
@@ -180,14 +172,13 @@ function RobotFacts({ insights, zh }: { insights: Insights; zh: boolean }) {
   const sitesText = siteOnline.map((site) => `${site.name} ${site.online}/${site.total}`).join(" · ");
   return (
     <dl className="site-network-robot-facts">
-      <Fact label={t("机器人在线", "Robots online")} value={nodesRead ? `${robotsOnline}/${robots.length}` : "—"} />
-      <Fact label={t("电源", "Power")} value={nodesRead && robots.length ? powerText : "—"} />
-      <Fact
-        label={t("相机", "Cameras")}
-        value={nodesRead && cameraStats.total ? `${cameraStats.ok}/${cameraStats.total} ${t("正常", "ok")}` : "—"}
-      />
-      <Fact label={t("正在入网", "Joining")} value={insights.machinesRead ? insights.joining : "—"} />
-      <Fact label={t("站点在线", "Sites online")} value={(nodesRead && sitesText) || "—"} />
+      <Fact label={t("机器人在线", "Robots online")}>{nodesRead ? `${robotsOnline}/${robots.length}` : "—"}</Fact>
+      <Fact label={t("电源", "Power")}>{nodesRead && robots.length ? powerText : "—"}</Fact>
+      <Fact label={t("相机", "Cameras")}>
+        {nodesRead && cameraStats.total ? `${cameraStats.ok}/${cameraStats.total} ${t("正常", "ok")}` : "—"}
+      </Fact>
+      <Fact label={t("正在入网", "Joining")}>{insights.machinesRead ? insights.joining : "—"}</Fact>
+      <Fact label={t("站点在线", "Sites online")}>{(nodesRead && sitesText) || "—"}</Fact>
     </dl>
   );
 }

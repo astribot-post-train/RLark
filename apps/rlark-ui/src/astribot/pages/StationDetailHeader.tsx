@@ -1,4 +1,5 @@
 import { AlertTriangle } from "lucide-react";
+import { Fact } from "../components/Fact";
 import { StatusPill } from "../components/StatusPill";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import { bilingual } from "../i18n";
@@ -179,18 +180,12 @@ export function StationConflictBanner({
           )}
         </p>
         <dl className="station-detail-conflict-ids">
-          <div>
-            <dt>{t("记录绑定 UID", "Recorded UID")}</dt>
-            <dd>
-              <CopyValue value={recordedUID} zh={zh} />
-            </dd>
-          </div>
-          <div>
-            <dt>{t("当前上报 UID", "Reported UID")}</dt>
-            <dd>
-              <CopyValue value={conflictUID} zh={zh} />
-            </dd>
-          </div>
+          <Fact label={t("记录绑定 UID", "Recorded UID")}>
+            <CopyValue value={recordedUID} zh={zh} />
+          </Fact>
+          <Fact label={t("当前上报 UID", "Reported UID")}>
+            <CopyValue value={conflictUID} zh={zh} />
+          </Fact>
         </dl>
       </div>
     </div>

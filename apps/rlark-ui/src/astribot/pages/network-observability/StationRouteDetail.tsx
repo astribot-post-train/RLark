@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import { ArrowLeftRight, ArrowRight } from "lucide-react";
+import { Fact } from "../../components/Fact";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationFormatters } from "../../lib/stationFormat";
 import type { stationClusterLabels, StationMember, StationNodeRoute } from "../../lib/stationOverview";
@@ -17,18 +17,6 @@ function peerReportLabel(path: StationTelemetryPath | undefined, zh: boolean): s
     : t("对端已上报", "Peer reported");
 }
 
-function Reading({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>
-        {children}
-        {note && <small>{note}</small>}
-      </dd>
-    </div>
-  );
-}
-
 function SegmentMetrics({ path, zh }: { path?: StationTelemetryPath; zh: boolean }) {
   const t = bilingual(zh);
   const { stamp, bytes, rate } = stationFormatters(zh);
@@ -36,21 +24,21 @@ function SegmentMetrics({ path, zh }: { path?: StationTelemetryPath; zh: boolean
   const total = (count: number | undefined) => `${bytes(count)} ${t("累计", "total")}`;
   return (
     <dl className="station-segment-metrics">
-      <Reading label="HTTP RTT">
+      <Fact label="HTTP RTT">
         <ProbeReading path={path} zh={zh} />
-      </Reading>
-      <Reading label={t("上传", "Upload")} note={total(path?.sentBytes)}>
+      </Fact>
+      <Fact label={t("上传", "Upload")} note={total(path?.sentBytes)}>
         {rate(upload)}
-      </Reading>
-      <Reading label={t("下载", "Download")} note={total(path?.receivedBytes)}>
+      </Fact>
+      <Fact label={t("下载", "Download")} note={total(path?.receivedBytes)}>
         {rate(download)}
-      </Reading>
-      <Reading
+      </Fact>
+      <Fact
         label={t("最近握手", "Last handshake")}
         note={`${t("上报", "Reported")} ${stamp(path?.observedAt)}`}
       >
         {stamp(path?.latestHandshake)}
-      </Reading>
+      </Fact>
     </dl>
   );
 }
@@ -105,14 +93,14 @@ function PairMetrics({ probe, zh }: { probe?: StationTelemetryPath; zh: boolean 
   const connectMs = probe?.stale ? undefined : probe?.connectMs;
   return (
     <dl className="station-pair-metrics">
-      <Reading label={t("端到端 HTTP RTT", "End-to-end HTTP RTT")}>
+      <Fact label={t("端到端 HTTP RTT", "End-to-end HTTP RTT")}>
         <ProbeReading path={probe} zh={zh} />
-      </Reading>
-      <Reading label={t("TCP 建连", "TCP connect")}>
+      </Fact>
+      <Fact label={t("TCP 建连", "TCP connect")}>
         {connectMs === undefined ? "—" : rtt(connectMs)}
-      </Reading>
-      <Reading label={t("丢包率", "Packet loss")}>{t("未采集", "Not measured")}</Reading>
-      <Reading label={t("探测时间", "Probe time")}>{stamp(probe?.observedAt)}</Reading>
+      </Fact>
+      <Fact label={t("丢包率", "Packet loss")}>{t("未采集", "Not measured")}</Fact>
+      <Fact label={t("探测时间", "Probe time")}>{stamp(probe?.observedAt)}</Fact>
     </dl>
   );
 }

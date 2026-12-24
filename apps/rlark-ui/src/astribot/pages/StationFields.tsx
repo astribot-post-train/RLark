@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { CircleCheck, CircleHelp, CircleX } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
+import { Fact } from "../components/Fact";
 import { bilingual } from "../i18n";
 import type { StationNetworkState } from "../lib/stationDisplay";
 
@@ -51,9 +52,8 @@ export function DetailField({
   wide?: boolean;
 }) {
   return (
-    <div className={`station-detail-field${wide ? " is-wide" : ""}`}>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
+    <Fact className={`station-detail-field${wide ? " is-wide" : ""}`} label={label}>
+      {children}
+    </Fact>
   );
 }

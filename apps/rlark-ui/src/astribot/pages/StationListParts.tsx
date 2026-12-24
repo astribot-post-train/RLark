@@ -1,5 +1,6 @@
 import { ChevronDown, Server } from "lucide-react";
 import type { StationItem } from "../api";
+import { Fact } from "../components/Fact";
 import { NodeName } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
@@ -114,10 +115,9 @@ export function StationInventoryRow({
         </span>
         <dl className="station-inv-facts">
           {facts.slice(0, 3).map((fact) => (
-            <div key={fact.key}>
-              <dt>{fact.label}</dt>
-              <dd>{fact.value}</dd>
-            </div>
+            <Fact key={fact.key} label={fact.label}>
+              {fact.value}
+            </Fact>
           ))}
         </dl>
         <InventoryExpander item={item} expanded={expanded} zh={zh} onToggle={station.onToggle} />
