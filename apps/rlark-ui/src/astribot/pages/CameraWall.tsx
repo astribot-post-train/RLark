@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { Camera } from "lucide-react";
 import { request } from "../../api";
 import { useCameraTransport, usePageForeground } from "../components/useCameraTransport";
-import { useCameraMjpegStream, useCameraSnapshots } from "../components/useCameraWallMedia";
+import { useCameraMjpegStream } from "../components/useCameraMjpegStream";
+import { useCameraSnapshots } from "../components/useCameraSnapshots";
 import { bilingual } from "../i18n";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";

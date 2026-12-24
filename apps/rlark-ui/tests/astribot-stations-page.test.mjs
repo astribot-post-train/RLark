@@ -34,7 +34,9 @@ const card = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraStrip.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
   readStationCard(),
-  readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useCameraMjpegStream.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useCameraSnapshots.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/liveFrames.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/lib/cameraPreview.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const robotPowerLib = await readFile(new URL("../src/astribot/lib/robotPower.ts", import.meta.url), "utf8");
@@ -377,10 +379,11 @@ test("changing the rate restarts the card's single stream at the new fps", () =>
 
 test("high-frequency camera numbers never re-render React", () => {
   // Frame age and fetch time are written to the DOM node on an animation-frame throttle.
-  assert.match(card, /metrics\.current\.textContent = live\s*\?\s*formatLiveMetrics/);
+  assert.match(card, /target\.current\.textContent = shown \? describe\(shown\) : ""/);
+  assert.match(card, /liveCaption\(metrics, \(shot\) => formatLiveMetrics\(shot, /);
   assert.match(card, /window\.requestAnimationFrame\(\(\) => \{\s*painting = 0;\s*paint\(\);\s*\}\)/);
   // One timer paints the frame-age line and closes the measured-rate window; no React state changes.
-  assert.match(card, /window\.setInterval\(\(\) => \{\s*if \(document\.hidden\) return;\s*paint\(\);\s*const measured = rate\.take\(\);/);
+  assert.match(card, /window\.setInterval\(\(\) => \{\s*if \(document\.hidden\) return;\s*caption\.paint\(\);\s*const measured = rate\.take\(\);/);
   assert.doesNotMatch(card, /setNow/);
   // A frame kept longer than ten seconds reads stale even if the camera reported a smaller age.
   assert.match(card, /at - shot\.receivedAt >= 10000 \|\| \(age !== undefined && age >= 5000\)/);
@@ -407,7 +410,8 @@ test("the card stream pauses in a hidden tab, falls back to a still and cleans u
   assert.match(card, /if \(document\.hidden \|\| connection\) return;/);
   assert.match(card, /document\.addEventListener\("visibilitychange", visibility\)/);
   assert.match(card, /document\.removeEventListener\("visibilitychange", visibility\)/);
-  assert.match(card, /onHidden: \(\) => \{\s*live = undefined;\s*paint\(\);/);
+  assert.match(card, /onHidden: caption\.clear,/);
+  assert.match(card, /clear\(\) \{\s*shown = undefined;\s*paint\(\);/);
   assert.match(card, /disconnect\(\);\s*onHidden\(\);/);
   // A gateway without a stream still shows its still-frame endpoint on the card.
   assert.match(card, /cameraFramePath\(node, namespace, streamView, nodeUID\)/);
