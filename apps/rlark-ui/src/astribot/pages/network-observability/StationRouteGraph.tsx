@@ -22,7 +22,8 @@ const rolePrefixes: Record<Role, ZhEn> = {
 };
 
 const cardHeight = 48;
-const labelWidth = 166;
+// A wire's label, over the end of the wire: how far its box ends before it and begins above it.
+const wireLabel = { width: 166, height: 38, before: 10, above: 44 };
 const width = 1012;
 const height = 132;
 const maxScale = 1.15;
@@ -89,10 +90,10 @@ function RouteWireLabel({ name, link, wire, zh }: {
   };
   return (
     <foreignObject
-      x={wire.endX - labelWidth - 10}
-      y={wire.endY - 44}
-      width={labelWidth}
-      height={38}
+      x={wire.endX - wireLabel.before - wireLabel.width}
+      y={wire.endY - wireLabel.above}
+      width={wireLabel.width}
+      height={wireLabel.height}
     >
       <div className="station-graph-edge-label" data-tone={tone} title={name}>
         <strong>{status()}</strong>

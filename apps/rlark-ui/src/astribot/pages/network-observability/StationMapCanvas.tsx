@@ -31,8 +31,24 @@ const samplingLabels: Record<"paused" | "live", ZhEn> = {
 
 const lossLabel: ZhEn = ["丢包", "Loss"];
 
-// Where the columns of a link's label begin and end, from the middle of stationLinkLabel.
-const labelColumns = { rateName: -99, sampling: -52, rateEnd: 25, probeName: 42, probeEnd: 104 };
+// Where the columns of a link's label begin and end and the baselines of its rows, from the middle of stationLinkLabel.
+const labelColumns = { rateName: -99, sampling: -52, rateEnd: 25, divider: 34, probeName: 42, probeEnd: 104, lineEnd: 102 };
+const labelRows = { outbound: -6, inbound: 15, rttName: -15, rtt: -4, loss: 16 };
+const labelIndicator = { width: 3, height: 32 };
+const labelDividerHeight = 42;
+// One line between the rates and the probe, and one between the two rates that runs on under the RTT.
+const labelDividers = [
+  `M ${labelColumns.divider} ${-labelDividerHeight / 2} v ${labelDividerHeight}`,
+  `M ${labelColumns.rateName} 0 H ${labelColumns.lineEnd}`,
+].join(" ");
+
+// Where the parts of a site's card stand, from its top left corner. Its icon, line and port keep inset from the edges.
+const cardInset = 14;
+const cardIcon = { box: 30, glyph: 16 };
+const cardName = { x: 53, y: 33, width: 136, fontSize: 14 };
+const cardDividerY = 54;
+const cardPort = { y: 69, size: 6 };
+const cardSummary = { x: 27, y: 76, width: 165, fontSize: 11 };
 
 const hasTraffic = ({ paths }: StationMapEdge) =>
   paths.some((path) => {
@@ -95,14 +111,14 @@ function linkTexts(link: StationLinkRow, trafficPending: boolean, paused: boolea
   return { outbound, inbound, roundTrip, description, title };
 }
 
-function LinkRate({ direction, name, text, missing, sampling, y }: {
+function LinkRate({ direction, name, text, missing, sampling }: {
   direction: "outbound" | "inbound";
   name: string;
   text: string;
   missing: boolean;
   sampling: boolean;
-  y: number;
 }) {
+  const y = labelRows[direction];
   return (
     <g data-direction={direction}>
       <text className="station-map-direction-name" x={labelColumns.rateName} y={y}>
@@ -122,16 +138,16 @@ function LinkProbe({ text, missing, zh }: { text: string; missing: boolean; zh: 
   const t = bilingual(zh);
   return (
     <>
-      <text className="station-map-metric-label" x={labelColumns.probeName} y={-15}>
+      <text className="station-map-metric-label" x={labelColumns.probeName} y={labelRows.rttName}>
         HTTP RTT
       </text>
-      <text textAnchor="end" x={labelColumns.probeEnd} y={-4} data-muted={missing}>
+      <text textAnchor="end" x={labelColumns.probeEnd} y={labelRows.rtt} data-muted={missing}>
         {text}
       </text>
-      <text className="station-map-metric-label" x={labelColumns.probeName} y={16}>
+      <text className="station-map-metric-label" x={labelColumns.probeName} y={labelRows.loss}>
         {t(...lossLabel)}
       </text>
-      <text textAnchor="end" x={labelColumns.probeEnd} y={16} data-muted="true">
+      <text textAnchor="end" x={labelColumns.probeEnd} y={labelRows.loss} data-muted="true">
         {t("未采集", "N/A")}
       </text>
     </>
@@ -178,11 +194,17 @@ function LinkLabel({
           {...stationLinkLabel}
           rx={5}
         />
-        <rect className="station-map-link-indicator" x={left} y={-16} width={3} height={32} rx={1.5} />
+        <rect
+          className="station-map-link-indicator"
+          x={left}
+          y={-labelIndicator.height / 2}
+          {...labelIndicator}
+          rx={labelIndicator.width / 2}
+        />
         <title>{texts.title}</title>
-        <path className="station-map-divider" d="M 34 -21 v 42 M -99 0 H 102" />
-        <LinkRate {...rate("outbound")} name={`↗ ${t("出站", "Out")}`} y={-6} />
-        <LinkRate {...rate("inbound")} name={`↙ ${t("入站", "In")}`} y={15} />
+        <path className="station-map-divider" d={labelDividers} />
+        <LinkRate {...rate("outbound")} name={`↗ ${t("出站", "Out")}`} />
+        <LinkRate {...rate("inbound")} name={`↙ ${t("入站", "In")}`} />
         <LinkProbe text={texts.roundTrip} missing={link.maxRttMs === undefined} zh={zh} />
       </g>
     </g>
@@ -208,6 +230,7 @@ function SiteCard({
     `${card.members.length} 个节点 · ${card.localPaths} 条站内观测`,
     `${card.members.length} nodes · ${card.localPaths} local reports`,
   );
+  const glyphAt = cardInset + (cardIcon.box - cardIcon.glyph) / 2;
   return (
     <g
       className="station-map-card"
@@ -223,15 +246,21 @@ function SiteCard({
     >
       <title>{name}</title>
       <rect className="station-map-device" width={stationCard.width} height={stationCard.height} rx={8} />
-      <rect className="station-map-device-icon" x={14} y={14} width={30} height={30} rx={5} />
-      <Server x={21} y={21} size={16} aria-hidden="true" />
-      <text className="station-map-device-name" x={53} y={33}>
-        {fitLabel(name, 136, 14)}
+      <rect className="station-map-device-icon" x={cardInset} y={cardInset} width={cardIcon.box} height={cardIcon.box} rx={5} />
+      <Server x={glyphAt} y={glyphAt} size={cardIcon.glyph} aria-hidden="true" />
+      <text className="station-map-device-name" x={cardName.x} y={cardName.y}>
+        {fitLabel(name, cardName.width, cardName.fontSize)}
       </text>
-      <line x1={14} x2={186} y1={54} y2={54} className="station-map-divider" />
-      <rect className="station-map-port" x={14} y={69} width={6} height={6} rx={1} />
-      <text className="station-map-device-meta" x={27} y={76}>
-        {fitLabel(summary, 165, 11)}
+      <line
+        className="station-map-divider"
+        x1={cardInset}
+        x2={stationCard.width - cardInset}
+        y1={cardDividerY}
+        y2={cardDividerY}
+      />
+      <rect className="station-map-port" x={cardInset} y={cardPort.y} width={cardPort.size} height={cardPort.size} rx={1} />
+      <text className="station-map-device-meta" x={cardSummary.x} y={cardSummary.y}>
+        {fitLabel(summary, cardSummary.width, cardSummary.fontSize)}
       </text>
     </g>
   );
