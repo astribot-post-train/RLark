@@ -47,12 +47,21 @@ func (request claimRobotRequest) valid() bool {
 		len(request.Job) <= 253 && request.LeaseSeconds >= 5 && request.LeaseSeconds <= 600
 }
 
-// robotClaimOf reads a Node's claim, and whether it has one (over or not).
-func robotClaimOf(node metav1.Object) (claim RobotClaim, held bool) {
+// robotClaimOf reads a Node's claim (over or not); nil when it has none.
+func robotClaimOf(node metav1.Object) *RobotClaim {
+	var claim RobotClaim
 	if node.GetLabels()[RobotClaimLabel] != "" {
 		_ = json.Unmarshal([]byte(node.GetAnnotations()[RobotClaimSetAnnotation]), &claim)
 	}
-	return claim, claim.Holder != ""
+	if claim.Holder == "" {
+		return nil
+	}
+	return &claim
+}
+
+// robotBusy refuses what the robot's holder, or its station's mark, does not leave to the caller; details say which.
+func (r ControlRoutes) robotBusy(c *gin.Context, message string, details map[string]any) {
+	r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, message, details)
 }
 
 // robotClaimMetadata is the patch metadata that puts the claim (nil: none) on a Node.
@@ -78,7 +87,8 @@ func robotClaimMetadata(claim *RobotClaim) map[string]any {
 func (r ControlRoutes) claim(c *gin.Context) {
 	request := claimRobotRequest{LeaseSeconds: 60}
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600")
+		r.RespondError(c, http.StatusBadRequest, InvalidBody,
+			"holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600")
 		return
 	}
 	renew, err := strconv.ParseBool(c.DefaultQuery("renew", "false"))
@@ -89,21 +99,22 @@ func (r ControlRoutes) claim(c *gin.Context) {
 	actor := r.Actor(c)
 	r.writeNode(c, "robot claim", func(existing *rlarkv1alpha1.Node) *nodeWrite {
 		if mark := existing.GetLabels()[StationMarkLabel]; mark != "" {
-			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the station is marked "+mark, map[string]any{"current": nil, "mark": mark})
+			r.robotBusy(c, "the station is marked "+mark, map[string]any{"current": nil, "mark": mark})
 			return nil
 		}
-		current, held := robotClaimOf(existing)
-		ours := held && current.Holder == request.Holder && current.By == actor
-		if held && !ours || renew && !held {
-			var holder any // null: nobody holds the robot
-			if held {
-				holder = current
-			}
-			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the robot is held by "+cmp.Or(current.Holder, "nobody"), map[string]any{"current": holder})
+		current := robotClaimOf(existing)
+		ours := current != nil && current.Holder == request.Holder && current.By == actor
+		if current != nil && !ours {
+			r.robotBusy(c, "the robot is held by "+current.Holder, map[string]any{"current": current})
+			return nil
+		}
+		if renew && !ours {
+			r.robotBusy(c, "the robot is held by nobody", map[string]any{"current": nil})
 			return nil
 		}
 		now := time.Now().UTC().Truncate(time.Second)
-		claim := RobotClaim{Holder: request.Holder, Job: request.Job, By: actor, GrantedAt: now, Until: now.Add(time.Duration(request.LeaseSeconds) * time.Second)}
+		lease := time.Duration(request.LeaseSeconds) * time.Second
+		claim := RobotClaim{Holder: request.Holder, Job: request.Job, By: actor, GrantedAt: now, Until: now.Add(lease)}
 		if ours {
 			claim.GrantedAt = current.GrantedAt
 			claim.Job = cmp.Or(claim.Job, current.Job) // a renewal that names no Job keeps the claim's
@@ -128,13 +139,14 @@ func (r ControlRoutes) release(c *gin.Context) {
 		return
 	}
 	r.writeNode(c, "robot claim", func(existing *rlarkv1alpha1.Node) *nodeWrite {
-		current, held := robotClaimOf(existing)
-		if held && !force && (current.Holder != c.Query("holder") || current.By != actor) {
-			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the robot is held by "+current.Holder, map[string]any{"current": current})
+		current := robotClaimOf(existing)
+		if current == nil {
+			c.JSON(http.StatusOK, gin.H{}) // nothing was held
 			return nil
 		}
-		if !held {
-			c.JSON(http.StatusOK, gin.H{}) // nothing was held
+		ours := current.Holder == c.Query("holder") && current.By == actor
+		if !ours && !force {
+			r.robotBusy(c, "the robot is held by "+current.Holder, map[string]any{"current": current})
 			return nil
 		}
 		return &nodeWrite{metadata: robotClaimMetadata(nil), reply: current, audit: []any{"action", "release",
@@ -178,7 +190,7 @@ func (r ControlRoutes) ExpireClaims(ctx context.Context, end bool) bool {
 	}
 	for i := range list.Items {
 		node := &list.Items[i]
-		claim, _ := robotClaimOf(node)
+		claim := cmp.Or(robotClaimOf(node), &RobotClaim{}) // a record that cannot be read is over
 		if time.Now().Before(claim.Until) {
 			continue
 		}

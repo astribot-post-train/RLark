@@ -27,7 +27,8 @@ func isUUIDv4(id string) bool {
 func (r ControlRoutes) rollCall(c *gin.Context, action, id string, robots []robotRef, allows func(metav1.Object) bool) {
 	identified := isUUIDv4(id) || action == "roll_call_status" && id == ""
 	if len(robots) != 1 || robots[0].NodeUID == "" || !identified {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)")
+		r.RespondError(c, http.StatusBadRequest, InvalidBody,
+			"roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)")
 		return
 	}
 	robot, actor := robots[0], r.Actor(c)

@@ -15,7 +15,9 @@ import (
 )
 
 // hardwareMetrics are the expressions, by the series selector, of the metrics that have a history.
-var hardwareMetrics = map[string]func(selector string) string{"cpu": hostCPU, "memory": hostMemory, "systemDisk": hostSystemDisk, "temperature": hostTemperature}
+var hardwareMetrics = map[string]func(selector string) string{
+	"cpu": hostCPU, "memory": hostMemory, "systemDisk": hostSystemDisk, "temperature": hostTemperature,
+}
 
 // hardwareSteps are the seconds between two values, by the hours looked back.
 var hardwareSteps = map[string]struct{ hours, step int64 }{"1": {1, 15}, "6": {6, 60}, "24": {24, 300}}

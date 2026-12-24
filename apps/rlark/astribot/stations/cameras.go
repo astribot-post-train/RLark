@@ -120,7 +120,8 @@ func (r CameraRoutes) cameraStream(c *gin.Context) {
 func (r CameraRoutes) cameraPath(c *gin.Context, stream bool) (string, bool) {
 	path, ok := RobotCameraPath(c.Param("camera"), stream)
 	if !ok {
-		r.RespondError(c, http.StatusNotFound, NotFound, "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, /cameras/wall.jpg and /cameras/wall/stream; the views are "+strings.Join(robotCameraViews, ", "))
+		r.RespondError(c, http.StatusNotFound, NotFound, "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, "+
+			"/cameras/wall.jpg and /cameras/wall/stream; the views are "+strings.Join(robotCameraViews, ", "))
 	}
 	return path, ok
 }

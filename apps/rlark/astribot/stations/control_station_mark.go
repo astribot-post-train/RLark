@@ -34,7 +34,8 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 		return
 	}
 	mark, reason := *request.Mark, strings.TrimSpace(request.Reason)
-	if (mark != "" && mark != "repair" && mark != "disabled") || (mark != "" && reason == "") || len(reason) > 1000 {
+	known := mark == "" || (mark == "repair" || mark == "disabled") && reason != ""
+	if !known || len(reason) > 1000 {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "repair and disabled require a reason of up to 1000 bytes")
 		return
 	}
@@ -46,8 +47,10 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 		if !r.requireRobot(c, node) {
 			return nil
 		}
-		if claim, held := robotClaimOf(node); mark != "" && held && request.Holder != "" && claim.Holder != request.Holder {
-			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the robot is held by "+claim.Holder, map[string]any{"current": claim})
+		claim := robotClaimOf(node)
+		heldByAnother := claim != nil && request.Holder != "" && claim.Holder != request.Holder
+		if mark != "" && heldByAnother {
+			r.robotBusy(c, "the robot is held by "+claim.Holder, map[string]any{"current": claim})
 			return nil
 		}
 		var previous StationMark

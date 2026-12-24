@@ -92,7 +92,8 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 	for _, target := range request.Machines {
 		answer := MachineAdmissionResult{Name: target.Name, Error: admission.admit(ctx, target)}
 		answer.Admitted = answer.Error == ""
-		log.FromContext(ctx).WithName("audit").Info("machine", "action", "admit", "actor", actor, "cluster", request.ClusterID, "machine", target.Name, "admitted", answer.Admitted)
+		log.FromContext(ctx).WithName("audit").Info("machine", "action", "admit", "actor", actor,
+			"cluster", request.ClusterID, "machine", target.Name, "admitted", answer.Admitted)
 		answers = append(answers, answer)
 	}
 	return answers

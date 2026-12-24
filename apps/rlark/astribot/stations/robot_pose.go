@@ -52,8 +52,8 @@ func (r ControlRoutes) pose(c *gin.Context) {
 	ctx, actor := c.Request.Context(), r.Actor(c)
 	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) (int, string) {
 		status, reason := do(ctx, robot, allows, actor)
-		log.FromContext(ctx).WithName("audit").Info("robot pose", "action", request.Action, "actor", actor, "namespace", robot.Namespace, "node", robot.Name,
-			"status", status, "reason", reason)
+		log.FromContext(ctx).WithName("audit").Info("robot pose", "action", request.Action, "actor", actor,
+			"namespace", robot.Namespace, "node", robot.Name, "status", status, "reason", reason)
 		return status, reason
 	}))
 }

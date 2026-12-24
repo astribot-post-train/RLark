@@ -87,7 +87,8 @@ func (r ControlRoutes) keepStation(c *gin.Context, namespace, name, station stri
 		r.RespondError(c, http.StatusConflict, Conflict, name+" has no NodeAdmission to keep its Station")
 		return false
 	}
-	if _, err := admissions.Patch(ctx, name, types.MergePatchType, stationAdmissionPatch(list[index], station), metav1.PatchOptions{}); apierrors.IsConflict(err) {
+	patch := stationAdmissionPatch(list[index], station)
+	if _, err := admissions.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); apierrors.IsConflict(err) {
 		r.RespondError(c, http.StatusConflict, Conflict, "the admission changed meanwhile; try again")
 		return false
 	} else if err != nil {
@@ -105,8 +106,10 @@ func stationAdmissionPatch(admission stationv1alpha1.NodeAdmission, station stri
 		slices.Sort(own)
 	}
 	patch, _ := json.Marshal(map[string]any{
-		"metadata": map[string]any{"resourceVersion": admission.ResourceVersion, "annotations": map[string]string{AdmissionOwnLabels: strings.Join(own, ",")}},
-		"spec":     map[string]any{"labels": map[string]string{StationLabel: station}},
+		"metadata": map[string]any{
+			"resourceVersion": admission.ResourceVersion, "annotations": map[string]string{AdmissionOwnLabels: strings.Join(own, ",")},
+		},
+		"spec": map[string]any{"labels": map[string]string{StationLabel: station}},
 	})
 	return patch
 }

@@ -52,7 +52,8 @@ func (r ControlRoutes) setPower(c *gin.Context) {
 		Robots  []robotRef `json:"robots" binding:"required,dive"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "desired must be off, powered or ready, and robots a list of {namespace, name}")
+		r.RespondError(c, http.StatusBadRequest, InvalidBody,
+			"desired must be off, powered or ready, and robots a list of {namespace, name}")
 		return
 	}
 	allows, ok := r.TenantScope(c)
@@ -64,8 +65,8 @@ func (r ControlRoutes) setPower(c *gin.Context) {
 	actor := r.Actor(c)
 	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) (int, string) {
 		status, reason, was := r.setRobotPower(ctx, robot, allows, request.Desired, actor, received)
-		log.FromContext(ctx).WithName("audit").Info("robot power", "action", "set", "actor", actor, "namespace", robot.Namespace, "node", robot.Name,
-			"desired", request.Desired, "was", was, "status", status, "reason", reason)
+		log.FromContext(ctx).WithName("audit").Info("robot power", "action", "set", "actor", actor,
+			"namespace", robot.Namespace, "node", robot.Name, "desired", request.Desired, "was", was, "status", status, "reason", reason)
 		return status, reason
 	}))
 }

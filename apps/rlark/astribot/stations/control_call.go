@@ -90,7 +90,8 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	var request struct {
 		Desired *string `json:"desired"`
 	}
-	if err := c.ShouldBindJSON(&request); err != nil || request.Desired == nil || (*request.Desired != "" && *request.Desired != "home") {
+	valid := c.ShouldBindJSON(&request) == nil && request.Desired != nil && (*request.Desired == "" || *request.Desired == "home")
+	if !valid {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "desired must be \"home\" or \"\"")
 		return
 	}
