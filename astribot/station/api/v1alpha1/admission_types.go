@@ -94,7 +94,7 @@ type NodeAdmissionSpec struct {
 	Serial string `json:"serial,omitempty"`
 }
 
-// Machine is the declared category and model installed on the admitted node.
+// NodeMachine is the declared category and model installed on the admitted node.
 type NodeMachine struct {
 	Category MachineCategory `json:"category"`
 	// +kubebuilder:validation:MaxLength=63

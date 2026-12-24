@@ -145,9 +145,7 @@ func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine 
 	}
 	observation := enrollment.Status.Observation
 	if observation != nil && observation.NodeUID == enrollment.Spec.NodeUID && observation.Identity != nil {
-		identity := observation.Identity
-		status.ObservedIdentity = &stationv1alpha1.MachineIdentity{Category: identity.Category, Model: identity.Model, Source: identity.Source,
-			ReportedAt: identity.ReportedAt.DeepCopy()}
+		status.ObservedIdentity = observation.Identity
 	}
 	if node := enrollment.Status.Node; node != nil {
 		if verified := apimeta.FindStatusCondition(node.Conditions, "IdentityVerified"); verified != nil {

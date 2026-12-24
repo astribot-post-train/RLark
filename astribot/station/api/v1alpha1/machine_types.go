@@ -6,10 +6,10 @@ import (
 
 // Machine is a machine RLark knows of, a node or not: the list an
 // administrator picks from to add nodes. A machine comes into it by being
-// seen on its site's network (source Discovery) or by registering itself
-// (source Registration). Its identity is its serial, which its class says
-// where to read; the address it was seen at is an observation. Its name is its site and the hardware address of the
-// device it was first seen through.
+// seen on its site's network (source Discovery). Its identity is its serial,
+// which its class says where to read; the address it was seen at is an
+// observation. Its name is its site and the hardware address of the device it
+// was first seen through.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced
@@ -34,7 +34,7 @@ type MachineSpec struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=63
 	NodeClass string `json:"nodeClass,omitempty"`
-	// +kubebuilder:validation:Enum=Discovery;Registration
+	// +kubebuilder:validation:Enum=Discovery
 	Source string `json:"source"`
 	// Admit is the administrator's decision that the machine is to be a
 	// node. Without it the machine is not joined.
@@ -193,7 +193,7 @@ type MachineStatus struct {
 	NodeJoin *MachineNodeJoinStatus `json:"nodeJoin,omitempty"`
 	// ObservedIdentity is read from the node's authenticated observation, never
 	// copied from the desired admission.
-	ObservedIdentity *MachineIdentity `json:"observedIdentity,omitempty"`
+	ObservedIdentity *NodeIdentityObservation `json:"observedIdentity,omitempty"`
 	// IdentityVerified is True, False or Unknown for the current observation.
 	// +kubebuilder:validation:Enum=True;False;Unknown
 	IdentityVerified string `json:"identityVerified,omitempty"`
@@ -227,17 +227,6 @@ type MachineEntry struct {
 	// DiscoveryScanID identifies the manual scan that last observed this entry.
 	// +kubebuilder:validation:MaxLength=36
 	DiscoveryScanID string `json:"discoveryScanID,omitempty"`
-}
-
-// MachineIdentity is what an authenticated node observed of its own type.
-type MachineIdentity struct {
-	// +kubebuilder:validation:Enum=Robot;Server
-	Category string `json:"category,omitempty"`
-	// +kubebuilder:validation:MaxLength=63
-	Model string `json:"model,omitempty"`
-	// +kubebuilder:validation:Enum=node-labels;node-info
-	Source     string       `json:"source,omitempty"`
-	ReportedAt *metav1.Time `json:"reportedAt,omitempty"`
 }
 
 // MachineNodeJoinStatus is the bounded NodeJoin projection on a Machine.

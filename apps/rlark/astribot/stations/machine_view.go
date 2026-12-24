@@ -70,7 +70,7 @@ type Machine struct {
 	// and the request is spent.
 	Join             *MachineJoin                     `json:"join,omitempty"`
 	NodeJoin         *MachineNodeJoin                 `json:"node_join,omitempty"`
-	ObservedIdentity *stationv1alpha1.MachineIdentity `json:"observed_identity,omitempty"`
+	ObservedIdentity *stationv1alpha1.NodeIdentityObservation `json:"observed_identity,omitempty"`
 	IdentityVerified string                           `json:"identity_verified,omitempty"`
 	IdentityReason   string                           `json:"identity_reason,omitempty"`
 }
@@ -159,7 +159,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 		log.GetLogger().Error(err, "decode Machine", "name", object.GetName())
 	}
 	spec, status, entry := machine.Spec, machine.Status, machine.Status.Entry
-	admit, identity := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{}), ptr.Deref(status.ObservedIdentity, stationv1alpha1.MachineIdentity{})
+	admit, identity := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{}), ptr.Deref(status.ObservedIdentity, stationv1alpha1.NodeIdentityObservation{})
 	view := Machine{
 		Name: machine.Name, Site: spec.Site, NodeClass: spec.NodeClass, Source: spec.Source,
 		Phase: string(status.Phase), Problem: status.Problem, Message: status.Message, Serial: status.Serial, BodySerial: status.BodySerial,

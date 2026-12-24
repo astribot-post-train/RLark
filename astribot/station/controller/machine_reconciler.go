@@ -84,14 +84,14 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req reconcile.Request
 // candidateExpired: nobody classified, admitted or joined the machine, and no scan has seen it for machineCandidateTTL.
 func (r *MachineReconciler) candidateExpired(machine *stationv1alpha1.Machine) bool {
 	spec, status := &machine.Spec, &machine.Status
-	untouched := spec.Source == "Discovery" && spec.NodeClass == "" && spec.Admit == nil &&
-		status.NodeJoin == nil && status.Operation == "" && status.NodeName == "" &&
-		(status.Phase == "" || status.Phase == stationv1alpha1.MachineDiscovered)
+	unclassified := spec.NodeClass == "" && spec.Admit == nil
+	joining := status.NodeJoin != nil || status.Operation != "" || status.NodeName != ""
+	discovered := status.Phase == "" || status.Phase == stationv1alpha1.MachineDiscovered
 	seen := machine.CreationTimestamp
 	if status.Entry.LastSeen != nil {
 		seen = *status.Entry.LastSeen
 	}
-	return untouched && !machine.CreationTimestamp.IsZero() && !r.Now().Before(seen.Add(machineCandidateTTL))
+	return unclassified && !joining && discovered && !r.Now().Before(seen.Add(machineCandidateTTL))
 }
 
 // reconcile answers for a machine as far as nobody has to log in to it.
