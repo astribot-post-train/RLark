@@ -65,7 +65,7 @@ func (x *discoveryIndex) updates(machine *v1alpha1.Machine, host nodeapi.Host, i
 	// A machine's entry key is continuity evidence after join, never a class match: such a key is not rediscovered
 	// as a generic candidate.
 	known := class != "" || entry.HostKeyFingerprint == host.HostKey || x.keepsUnclassified(host, ip)
-	discoveredHere := machine.Spec.Site == x.site && machine.Spec.Source == "Discovery"
+	discoveredHere := machine.Spec.Site == x.site && machine.Spec.Source == discoverySource
 	// Hubs on one network all see its machines. A machine stays with the Hub that reported it first in this scan,
 	// so it is not handed between them and looked at anew on every report.
 	anotherHubs := entry.Via != x.via && entry.DiscoveryScanID == x.scanID
@@ -77,7 +77,7 @@ func (x *discoveryIndex) create(ctx context.Context, machines dynamic.ResourceIn
 	object, err := machines.Create(ctx, untyped(&v1alpha1.Machine{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Machine"},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: stationNamespace},
-		Spec:       v1alpha1.MachineSpec{Site: x.site, Source: "Discovery", NodeClass: class},
+		Spec:       v1alpha1.MachineSpec{Site: x.site, Source: discoverySource, NodeClass: class},
 	}), metav1.CreateOptions{})
 	if err == nil && class == "" {
 		x.unclassified++
@@ -92,7 +92,9 @@ func (x *discoveryIndex) create(ctx context.Context, machines dynamic.ResourceIn
 }
 
 // see writes what was seen of the host on its Machine's status.
-func (x *discoveryIndex) see(ctx context.Context, machines dynamic.ResourceInterface, machine *v1alpha1.Machine, host nodeapi.Host, class string, now time.Time) error {
+func (x *discoveryIndex) see(
+	ctx context.Context, machines dynamic.ResourceInterface, machine *v1alpha1.Machine, host nodeapi.Host, class string, now time.Time,
+) error {
 	// A machine that shows its class's factory key is written with it: station-controller looks at it by that key,
 	// and a machine set up anew is joined again.
 	hostKey := host.HostKey

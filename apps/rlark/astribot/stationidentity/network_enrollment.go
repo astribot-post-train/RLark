@@ -127,7 +127,8 @@ func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidenc
 		return NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
 	}
 	pending := NetworkEnrollmentAnswer{State: "pending", Reason: "waiting for station-controller"}
-	recorded := spec.PublicKey == request.PublicKey && spec.ObservedSource == request.ObservedSource && slices.Equal(spec.Addresses, request.Addresses)
+	recorded := spec.PublicKey == request.PublicKey && spec.ObservedSource == request.ObservedSource &&
+		slices.Equal(spec.Addresses, request.Addresses)
 	if !recorded {
 		// The resourceVersion makes a concurrent writer lose instead of
 		// silently replacing a newer report.

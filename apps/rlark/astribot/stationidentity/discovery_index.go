@@ -15,6 +15,9 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
+// discoverySource is the source (Machine spec.source) of a Machine kept for a host a hub reported.
+const discoverySource = "Discovery"
+
 // discoveryIndex is what the hosts of one hub's report are matched against.
 type discoveryIndex struct {
 	site, via, scanID   string
@@ -122,7 +125,7 @@ func (x *discoveryIndex) indexMachines(machines []v1alpha1.Machine) {
 		if unclassifiedMachine(machine) {
 			x.unclassified++
 		}
-		if machine.Spec.Source != "Discovery" {
+		if machine.Spec.Source != discoverySource {
 			continue
 		}
 		entry, joined := machine.Status.Entry, machine.Status.NodeName != ""

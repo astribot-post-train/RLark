@@ -86,7 +86,9 @@ func (s *KubernetesObservationSink) peerMembers(ctx context.Context, wireguard *
 }
 
 // nameKeys names in members each of keys the index has, and returns the others.
-func nameKeys[V any](ctx context.Context, index *keyCache[V], keys []string, members map[string]string, name func(V) string) ([]string, error) {
+func nameKeys[V any](
+	ctx context.Context, index *keyCache[V], keys []string, members map[string]string, name func(V) string,
+) ([]string, error) {
 	byKey, err := index.Lookup(ctx, keys...)
 	if err != nil {
 		return nil, err

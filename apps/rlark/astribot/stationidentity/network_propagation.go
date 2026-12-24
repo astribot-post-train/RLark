@@ -44,7 +44,9 @@ type PeerPropagation struct {
 
 // Propagation reads, for each peer the document of self ("<cluster>/<node>") dials, what the peer's latest
 // observation says of self, and the longest keepalive of those peers.
-func Propagation(ctx context.Context, client dynamic.Interface, enrolled *KeyIndex, self, document string) ([]PeerPropagation, time.Duration, error) {
+func Propagation(
+	ctx context.Context, client dynamic.Interface, enrolled *KeyIndex, self, document string,
+) ([]PeerPropagation, time.Duration, error) {
 	var config tunneldoc.NodeConfig
 	if err := json.Unmarshal([]byte(document), &config); err != nil {
 		return nil, 0, fmt.Errorf("the node's document: %w", err)
@@ -54,7 +56,8 @@ func Propagation(ctx context.Context, client dynamic.Interface, enrolled *KeyInd
 	for _, peer := range config.Peers {
 		if peer.Endpoint != "" {
 			keys = append(keys, peer.PublicKey)
-			peers = append(peers, PeerPropagation{Name: "key " + peer.PublicKey[:min(8, len(peer.PublicKey))], PublicKey: peer.PublicKey, Endpoint: peer.Endpoint})
+			unnamed := "key " + peer.PublicKey[:min(8, len(peer.PublicKey))]
+			peers = append(peers, PeerPropagation{Name: unnamed, PublicKey: peer.PublicKey, Endpoint: peer.Endpoint})
 			keepalive = max(keepalive, time.Duration(peer.KeepaliveSeconds)*time.Second)
 		}
 	}
@@ -175,7 +178,10 @@ func (r propagationRound) message() string {
 //   - peers that all hold it and do not shake hands for two keepalives and 15 s: UDP to endpoint, where they dial the
 //     node, does not reach it, or, with no endpoint, the peers' endpoints do not answer the node, which alone dials;
 //   - only peers without a fresh report, for PropagationLongest.
-func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshakes map[string]time.Time, keepalive time.Duration, endpoint string, now time.Time) (string, error) {
+func JudgePropagation(
+	state *PropagationState, peers []PeerPropagation, handshakes map[string]time.Time,
+	keepalive time.Duration, endpoint string, now time.Time,
+) (string, error) {
 	if state.Keyed == nil {
 		state.Keyed = map[string]time.Time{}
 	}

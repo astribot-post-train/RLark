@@ -64,7 +64,9 @@ func unavailable(w http.ResponseWriter, what string, err error, message string) 
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	if refused, ok := w.(refusal); ok {
-		log.Printf("%s %s from %s: %d %s", refused.request.Method, joinCodePath.ReplaceAllString(refused.request.URL.Path, "/b/***"), refused.request.RemoteAddr, status, message)
+		r := refused.request
+		path := joinCodePath.ReplaceAllString(r.URL.Path, "/b/***")
+		log.Printf("%s %s from %s: %d %s", r.Method, path, r.RemoteAddr, status, message)
 	}
 	writeJSON(w, status, map[string]string{"error": message})
 }

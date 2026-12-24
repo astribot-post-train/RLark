@@ -86,7 +86,9 @@ func (svc AdmissionService) declareAdmission(
 	return written, false, refused
 }
 
-func (svc AdmissionService) update(ctx context.Context, admission *v1alpha1.NodeAdmission) (*unstructured.Unstructured, *AdmissionError) {
+func (svc AdmissionService) update(
+	ctx context.Context, admission *v1alpha1.NodeAdmission,
+) (*unstructured.Unstructured, *AdmissionError) {
 	admissions := svc.Client.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
 	written, err := admissions.Update(ctx, untyped(admission), metav1.UpdateOptions{})
 	return written, nodeAdmissionWriteError(ctx, err)

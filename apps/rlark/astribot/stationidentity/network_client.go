@@ -32,8 +32,13 @@ func newStationHTTPClient(read func(string) ([]byte, error), caFile string, time
 	if !roots.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid Station API CA")
 	}
-	return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("Station API redirects are not allowed") }}, nil
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("Station API redirects are not allowed")
+		},
+	}, nil
 }
 
 // readGatewayCredential reads what the Gateway shows Station API, as it is now: both sides read their file for each

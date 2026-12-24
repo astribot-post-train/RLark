@@ -57,7 +57,9 @@ func (r registeredReader) CurrentNodeUID(ctx context.Context, nodeName string) (
 // Authenticate resolves a Pod-bound token with a registered cluster API to
 // the Node the Pod runs on.
 func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registration, token string) (Evidence, error) {
-	review, err := client.AuthenticationV1().TokenReviews().Create(ctx, &authv1.TokenReview{Spec: authv1.TokenReviewSpec{Token: token, Audiences: []string{reg.Audience}}}, metav1.CreateOptions{})
+	review, err := client.AuthenticationV1().TokenReviews().Create(ctx, &authv1.TokenReview{
+		Spec: authv1.TokenReviewSpec{Token: token, Audiences: []string{reg.Audience}},
+	}, metav1.CreateOptions{})
 	if err != nil {
 		return Evidence{}, fmt.Errorf("%w: TokenReview request failed: %w", ErrIdentityUnavailable, err)
 	}
@@ -85,22 +87,30 @@ func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registra
 	if err != nil {
 		return Evidence{}, readError("bound Node", err)
 	}
-	registered := string(sa.UID) == reg.ServiceAccountUID && pod.Spec.ServiceAccountName == reg.ServiceAccount && slices.Contains(review.Status.Audiences, reg.Audience)
-	current := string(pod.UID) == uids[0] && pod.DeletionTimestamp == nil && sa.DeletionTimestamp == nil && node.DeletionTimestamp == nil
-	if !registered || !current {
+	ofPod := string(pod.UID) == uids[0] && pod.Spec.ServiceAccountName == reg.ServiceAccount
+	registered := string(sa.UID) == reg.ServiceAccountUID && slices.Contains(review.Status.Audiences, reg.Audience)
+	current := pod.DeletionTimestamp == nil && sa.DeletionTimestamp == nil && node.DeletionTimestamp == nil
+	if !ofPod || !registered || !current {
 		return Evidence{}, errors.New("the token is not of a current Pod of the registered ServiceAccount on a current Node")
 	}
 	// The Node is in hand for its UID; its system UUID and pressure are stored
 	// with the report it vouches for, so no agent is given a way to read or to state them.
-	e := Evidence{ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID), SystemUUID: node.Status.NodeInfo.SystemUUID,
-		NodeLabels: node.Labels, NodeInfo: node.Status.NodeInfo, NodePressures: []string{}}
-	pressures := []corev1.NodeConditionType{corev1.NodeDiskPressure, corev1.NodeMemoryPressure, corev1.NodePIDPressure}
+	return Evidence{
+		ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID), SystemUUID: node.Status.NodeInfo.SystemUUID,
+		NodeLabels: node.Labels, NodeInfo: node.Status.NodeInfo, NodePressures: pressuresOf(node),
+	}, nil
+}
+
+// pressuresOf are the pressure conditions that are True on the Node.
+func pressuresOf(node *corev1.Node) []string {
+	kinds := []corev1.NodeConditionType{corev1.NodeDiskPressure, corev1.NodeMemoryPressure, corev1.NodePIDPressure}
+	pressures := []string{}
 	for _, condition := range node.Status.Conditions {
-		if condition.Status == corev1.ConditionTrue && slices.Contains(pressures, condition.Type) {
-			e.NodePressures = append(e.NodePressures, string(condition.Type))
+		if condition.Status == corev1.ConditionTrue && slices.Contains(kinds, condition.Type) {
+			pressures = append(pressures, string(condition.Type))
 		}
 	}
-	return e, nil
+	return pressures
 }
 
 // readError is a failed read of what vouches for a token: a missing object denies the token, any other failure

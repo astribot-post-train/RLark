@@ -11,7 +11,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ControlPlaneNamespace holds what the control planes of new clusters handed over, a Secret each, apart from the member credentials Station API only reads.
+// ControlPlaneNamespace holds what the control planes of new clusters handed over, a Secret each, apart from the member
+// credentials Station API only reads.
 const ControlPlaneNamespace = "station-control-planes"
 
 // ControlPlaneSecretName is the Secret that holds what the machine that became the control plane of a cluster handed over.

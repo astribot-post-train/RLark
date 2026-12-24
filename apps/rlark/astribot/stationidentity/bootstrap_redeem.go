@@ -119,7 +119,9 @@ func (b *Bootstrap) markJoinTokenIssued(ctx context.Context, admission *v1alpha1
 // bind binds an unredeemed code to the machine's key. The code is bound only
 // once its cluster can give the machine what it joins with: a refusal leaves
 // the code as it was. (A control plane's cluster is there only once the machine is.)
-func (b *Bootstrap) bind(ctx context.Context, admission *v1alpha1.NodeAdmission, all []v1alpha1.NodeAdmission, publicKey string) (BootstrapAnswer, error) {
+func (b *Bootstrap) bind(
+	ctx context.Context, admission *v1alpha1.NodeAdmission, all []v1alpha1.NodeAdmission, publicKey string,
+) (BootstrapAnswer, error) {
 	now := metav1.NewTime(clock(b.Now))
 	if !now.Before(&admission.Spec.ExpiresAt) {
 		return BootstrapAnswer{}, errCodeExpired
@@ -152,7 +154,9 @@ func (b *Bootstrap) bind(ctx context.Context, admission *v1alpha1.NodeAdmission,
 // joined with, one of a node joining again, or one of a discovered machine
 // (Serial, the Machine's own) is not an attempt left behind. It answers the
 // names it cleared.
-func (b *Bootstrap) reclaim(ctx context.Context, redeeming *v1alpha1.NodeAdmission, all []v1alpha1.NodeAdmission, publicKey string) ([]string, error) {
+func (b *Bootstrap) reclaim(
+	ctx context.Context, redeeming *v1alpha1.NodeAdmission, all []v1alpha1.NodeAdmission, publicKey string,
+) ([]string, error) {
 	var cleared []string
 	for _, other := range all {
 		itself := other.Namespace == redeeming.Namespace && other.Name == redeeming.Name
@@ -253,7 +257,9 @@ func (b *Bootstrap) joinable(ctx context.Context, clusterID string) (member kube
 		return nil, "", "", err
 	}
 	review, err := member.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
-		Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: "kube-system", Verb: "create", Resource: "secrets"}},
+		Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+			ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: "kube-system", Verb: "create", Resource: "secrets"},
+		},
 	}, metav1.CreateOptions{})
 	if err != nil {
 		return nil, "", "", memberRefusal(clusterID, msgCheckJoinToken, "station-api-join-token", err)
