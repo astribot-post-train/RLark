@@ -63,12 +63,13 @@ func discoveryScanHubs(hubs []unstructured.Unstructured, site string) []types.UI
 	var uids []types.UID
 	for i := range hubs {
 		record, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](&hubs[i])
-		var document struct {
-			Discovery json.RawMessage `json:"discovery"`
+		if err != nil || stationidentity.DiscoveryScanHubSite(&record) != site {
+			continue
 		}
-		if err == nil && stationidentity.DiscoveryScanHubSite(&record) == site &&
-			json.Unmarshal([]byte(record.Status.Config), &document) == nil &&
-			len(document.Discovery) > 0 && string(document.Discovery) != "null" {
+		var document struct {
+			Discovery *json.RawMessage `json:"discovery"`
+		}
+		if json.Unmarshal([]byte(record.Status.Config), &document) == nil && document.Discovery != nil {
 			uids = append(uids, record.UID)
 		}
 	}

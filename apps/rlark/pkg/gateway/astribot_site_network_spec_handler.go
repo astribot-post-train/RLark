@@ -60,7 +60,7 @@ func (lists siteNetworkLists) replaceIn(network *unstructured.Unstructured) (cha
 func (g *Gateway) handleGetSiteNetworkSpec(c *gin.Context) {
 	network, err := g.siteNetwork(c.Request.Context())
 	if err != nil {
-		respondKubeError(c, "SiteNetwork request failed", err)
+		respondKubeError(c, siteNetworkRequestFailed, err)
 		return
 	}
 	c.JSON(http.StatusOK, siteNetworkListsOf(network))
@@ -80,7 +80,7 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 	ctx := c.Request.Context()
 	network, err := g.siteNetwork(ctx)
 	if err != nil {
-		respondKubeError(c, "SiteNetwork request failed", err)
+		respondKubeError(c, siteNetworkRequestFailed, err)
 		return
 	}
 	changed, refused := request.replaceIn(network)
