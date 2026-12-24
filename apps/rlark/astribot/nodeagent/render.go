@@ -9,11 +9,11 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
-	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 )
 
 // Render returns the node Agent DaemonSet for the declaration. self is the cluster Agent's own Pod.
@@ -35,36 +35,86 @@ func (r *Reconciler) Render(declared *rlarkv1alpha1.ClusterNodeAgents, self *cor
 			return nil, err
 		}
 	}
-	return nodeAgentDaemonSet(r.Namespace, r.Connection, declared, self, aliases, volumes, mounts), nil
+	daemonSet := nodeAgentDaemonSet(r.Namespace, corev1.PodSpec{
+		ServiceAccountName: Name,
+		NodeSelector:       declared.NodeSelector,
+		// The node Agent is the Node's link to RLark and must remain during workload pressure or cordoning.
+		PriorityClassName: "system-node-critical",
+		Tolerations:       nodeAgentTolerations(),
+		HostAliases:       aliases,
+		ImagePullSecrets:  self.Spec.ImagePullSecrets,
+		// The node server identifies a connecting workload by its host PID.
+		HostPID:    true,
+		Containers: []corev1.Container{nodeAgentContainer(declared.Image, r.Connection, append(mounts, hostMounts()...))},
+		Volumes:    append(volumes, hostVolumes()...),
+	})
+	// An offline node must not hold the other nodes' node Agents back.
+	rollout.Roll(daemonSet, ptr.Deref(declared.Rollout, rlarkv1alpha1.RolloutPolicy{}))
+	return daemonSet, nil
+}
+
+func nodeAgentDaemonSet(namespace string, pod corev1.PodSpec) *appsv1.DaemonSet {
+	selector := map[string]string{"app": Name}
+	return &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: Name, Namespace: namespace, Labels: map[string]string{"app": Name, ManagedByLabel: ManagedBy}},
+		Spec: appsv1.DaemonSetSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: selector},
+			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: selector}, Spec: pod},
+		},
+	}
 }
 
 // credentialMounts carries only the cluster Agent's volumes that contain Server credentials.
 func credentialMounts(conn Connection, self *corev1.Pod) ([]corev1.Volume, []corev1.VolumeMount, error) {
-	var volumes []corev1.Volume
 	var mounts []corev1.VolumeMount
 	for _, path := range []string{conn.CACert, conn.ClientCert, conn.ClientKey} {
 		if path == "" {
 			continue
 		}
-		covered := false
-		for _, container := range self.Spec.Containers {
-			for _, mount := range container.VolumeMounts {
-				if !strings.HasPrefix(path, strings.TrimSuffix(mount.MountPath, "/")+"/") {
-					continue
-				}
-				covered = true
-				if slices.ContainsFunc(mounts, func(existing corev1.VolumeMount) bool { return existing.Name == mount.Name }) {
-					continue
-				}
-				mounts = append(mounts, corev1.VolumeMount{Name: mount.Name, MountPath: mount.MountPath, SubPath: mount.SubPath, ReadOnly: true})
-				volumes = append(volumes, self.Spec.Volumes[slices.IndexFunc(self.Spec.Volumes, func(volume corev1.Volume) bool { return volume.Name == mount.Name })])
-			}
-		}
-		if !covered {
+		covering := mountsCovering(self, path)
+		if len(covering) == 0 {
 			return nil, nil, fmt.Errorf("the cluster Agent's %s is not on a volume of its Pod, so node Agents cannot mount it", path)
 		}
+		for _, mount := range covering {
+			if !slices.ContainsFunc(mounts, func(existing corev1.VolumeMount) bool { return existing.Name == mount.Name }) {
+				mounts = append(mounts, corev1.VolumeMount{Name: mount.Name, MountPath: mount.MountPath, SubPath: mount.SubPath, ReadOnly: true})
+			}
+		}
+	}
+	volumes := make([]corev1.Volume, 0, len(mounts))
+	for _, mount := range mounts {
+		named := slices.IndexFunc(self.Spec.Volumes, func(volume corev1.Volume) bool { return volume.Name == mount.Name })
+		volumes = append(volumes, self.Spec.Volumes[named])
 	}
 	return volumes, mounts, nil
+}
+
+// mountsCovering are the mounts of the Pod's containers that path lies under.
+func mountsCovering(pod *corev1.Pod, path string) []corev1.VolumeMount {
+	var covering []corev1.VolumeMount
+	for _, container := range pod.Spec.Containers {
+		for _, mount := range container.VolumeMounts {
+			if strings.HasPrefix(path, strings.TrimSuffix(mount.MountPath, "/")+"/") {
+				covering = append(covering, mount)
+			}
+		}
+	}
+	return covering
+}
+
+func hostVolumes() []corev1.Volume {
+	return []corev1.Volume{
+		{Name: "nodeserver-socket", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/run/rlark", Type: ptr.To(corev1.HostPathDirectoryOrCreate)}}},
+		{Name: "host-run", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run", Type: ptr.To(corev1.HostPathDirectory)}}},
+	}
+}
+
+func hostMounts() []corev1.VolumeMount {
+	return []corev1.VolumeMount{
+		{Name: "nodeserver-socket", MountPath: "/var/run/rlark"},
+		// Read-only is enough to connect to a Unix socket; HostToContainer follows a runtime that recreates it.
+		{Name: "host-run", MountPath: HostRun, ReadOnly: true, MountPropagation: ptr.To(corev1.MountPropagationHostToContainer)},
+	}
 }
 
 func nodeAgentArgs(conn Connection) []string {
@@ -73,9 +123,15 @@ func nodeAgentArgs(conn Connection) []string {
 		"--leader-election=false", "--in-cluster", "--image-pull-enabled=true",
 		"--rlark-server-ssh-address=" + conn.SSHAddress,
 	}
-	for _, flag := range [][2]string{{"--server-hostname", conn.ServerHostname}, {"--ca-cert", conn.CACert}, {"--client-cert", conn.ClientCert}, {"--client-key", conn.ClientKey}, {"--rlark-server-ssh-host-key", conn.SSHHostKey}} {
-		if flag[1] != "" {
-			args = append(args, flag[0]+"="+flag[1])
+	for _, flag := range []struct{ name, value string }{
+		{"--server-hostname", conn.ServerHostname},
+		{"--ca-cert", conn.CACert},
+		{"--client-cert", conn.ClientCert},
+		{"--client-key", conn.ClientKey},
+		{"--rlark-server-ssh-host-key", conn.SSHHostKey},
+	} {
+		if flag.value != "" {
+			args = append(args, flag.name+"="+flag.value)
 		}
 	}
 	if conn.InsecureSkipTLSVerify {
@@ -85,44 +141,17 @@ func nodeAgentArgs(conn Connection) []string {
 	return args
 }
 
-func nodeAgentDaemonSet(namespace string, conn Connection, declared *rlarkv1alpha1.ClusterNodeAgents, self *corev1.Pod, aliases []corev1.HostAlias, volumes []corev1.Volume, mounts []corev1.VolumeMount) *appsv1.DaemonSet {
-	directoryOrCreate := corev1.HostPathDirectoryOrCreate
-	directory := corev1.HostPathDirectory
-	volumes = append(volumes,
-		corev1.Volume{Name: "nodeserver-socket", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/run/rlark", Type: &directoryOrCreate}}},
-		corev1.Volume{Name: "host-run", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run", Type: &directory}}},
-	)
-	propagation := corev1.MountPropagationHostToContainer
-	mounts = append(mounts,
-		corev1.VolumeMount{Name: "nodeserver-socket", MountPath: "/var/run/rlark"},
-		// Read-only is enough to connect to a Unix socket; HostToContainer follows a runtime that recreates it.
-		corev1.VolumeMount{Name: "host-run", MountPath: HostRun, ReadOnly: true, MountPropagation: &propagation},
-	)
-	selector := map[string]string{"app": Name}
-	daemonSet := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{Name: Name, Namespace: namespace, Labels: map[string]string{"app": Name, ManagedByLabel: ManagedBy}},
-		Spec: appsv1.DaemonSetSpec{
-			Selector: &metav1.LabelSelector{MatchLabels: selector},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: selector},
-				Spec:       nodeAgentPodSpec(declared, self, aliases, volumes, mounts, conn),
-			},
-		},
-	}
-	var policy rlarkv1alpha1.RolloutPolicy
-	if declared.Rollout != nil {
-		policy = *declared.Rollout
-	}
-	// An offline node must not hold the other nodes' node Agents back.
-	rollout.Roll(daemonSet, policy)
-	return daemonSet
-}
-
 func nodeAgentEnvironment() []corev1.EnvVar {
 	field := func(name, path string) corev1.EnvVar {
 		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: path}}}
 	}
-	return []corev1.EnvVar{field("POD_NAME", "metadata.name"), field("POD_NAMESPACE", "metadata.namespace"), field("NODE_NAME", "spec.nodeName"), field("POD_IP", "status.podIP"), {Name: "DISABLE_HTTP2", Value: "true"}}
+	return []corev1.EnvVar{
+		field("POD_NAME", "metadata.name"),
+		field("POD_NAMESPACE", "metadata.namespace"),
+		field("NODE_NAME", "spec.nodeName"),
+		field("POD_IP", "status.podIP"),
+		{Name: "DISABLE_HTTP2", Value: "true"},
+	}
 }
 
 func nodeAgentTolerations() []corev1.Toleration {
@@ -140,23 +169,7 @@ func nodeAgentTolerations() []corev1.Toleration {
 	}
 }
 
-func nodeAgentPodSpec(declared *rlarkv1alpha1.ClusterNodeAgents, self *corev1.Pod, aliases []corev1.HostAlias, volumes []corev1.Volume, mounts []corev1.VolumeMount, conn Connection) corev1.PodSpec {
-	return corev1.PodSpec{
-		ServiceAccountName: Name,
-		NodeSelector:       declared.NodeSelector,
-		// The node Agent is the Node's link to RLark and must remain during workload pressure or cordoning.
-		PriorityClassName: "system-node-critical",
-		Tolerations:       nodeAgentTolerations(),
-		HostAliases:       aliases,
-		ImagePullSecrets:  self.Spec.ImagePullSecrets,
-		// The node server identifies a connecting workload by its host PID.
-		HostPID:    true,
-		Containers: []corev1.Container{nodeAgentContainer(declared.Image, mounts, conn)},
-		Volumes:    volumes,
-	}
-}
-
-func nodeAgentContainer(image string, mounts []corev1.VolumeMount, conn Connection) corev1.Container {
+func nodeAgentContainer(image string, conn Connection, mounts []corev1.VolumeMount) corev1.Container {
 	return corev1.Container{
 		Name: Name, Image: image, ImagePullPolicy: corev1.PullIfNotPresent,
 		Command: []string{"/usr/local/bin/agent"}, Args: nodeAgentArgs(conn), Env: nodeAgentEnvironment(),
@@ -169,7 +182,7 @@ func nodeAgentContainer(image string, mounts []corev1.VolumeMount, conn Connecti
 			// Spelled out although it is the API default to avoid defaulted diffs triggering rewrites.
 			PeriodSeconds: 5, TimeoutSeconds: 3, SuccessThreshold: 1, FailureThreshold: 3,
 		},
-		SecurityContext: &corev1.SecurityContext{Privileged: utils.Ptr(true)},
+		SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(true)},
 		VolumeMounts:    mounts,
 	}
 }
