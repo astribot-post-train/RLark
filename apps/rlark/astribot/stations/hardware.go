@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"net/url"
 	"strconv"
@@ -56,14 +55,7 @@ type hardwarePoint struct {
 }
 
 func (point *hardwarePoint) UnmarshalJSON(data []byte) error {
-	pair := []any{&point.at, &point.text}
-	if err := json.Unmarshal(data, &pair); err != nil {
-		return err
-	}
-	if len(pair) != 2 {
-		return errors.New("invalid hardware point")
-	}
-	return nil
+	return json.Unmarshal(data, &[]any{&point.at, &point.text})
 }
 
 // value is the point's when it is one the field can have; NaN never is.
@@ -79,26 +71,17 @@ func (point hardwarePoint) value(field string) (float64, bool) {
 	return v, err == nil && v >= 0 && v <= upper
 }
 
-// queryHardware asks the member's Prometheus of the hardware Addon for a resultType of T (a "vector" of samples, a
-// "matrix" of series), in an answer of at most limit bytes.
+// queryHardware asks an endpoint of the member's Prometheus, the hardware Addon's: "query" answers with samples,
+// "query_range" with series, in at most limit bytes.
 func queryHardware[T any](
-	ctx context.Context, read MemberReader, agent, endpoint, resultType string, params url.Values, limit int64,
+	ctx context.Context, read MemberReader, agent, endpoint string, params url.Values, limit int64,
 ) ([]T, error) {
 	const api = "/api/v1/namespaces/rlark-system/services/http:hardware-prometheus:http/proxy/api/v1/"
 	var answer struct {
-		Status string
-		Data   struct {
-			ResultType string
-			Result     []T
-		}
+		Data struct{ Result []T }
 	}
-	if _, err := read.readObject(ctx, agent, api+endpoint+"?"+params.Encode(), limit, &answer); err != nil {
-		return nil, err
-	}
-	if answer.Status != "success" || answer.Data.ResultType != resultType {
-		return nil, fmt.Errorf("invalid hardware %s", resultType)
-	}
-	return answer.Data.Result, nil
+	_, err := read.readObject(ctx, agent, api+endpoint+"?"+params.Encode(), limit, &answer)
+	return answer.Data.Result, err
 }
 
 // hardwareIdentity is one instance of a node: joined again, the node has another UID, and the old identity's series
@@ -112,20 +95,17 @@ type hardwareSeriesKey struct {
 	core  int
 }
 
-// key is the value of a reading the sample gives; not known is a core whose CPU has no number.
-func (sample hardwareSample) key() (key hardwareSeriesKey, known bool, err error) {
+// key is the value of a reading the sample gives; not ok is a core whose CPU has no number.
+func (sample hardwareSample) key() (key hardwareSeriesKey, ok bool) {
 	labels := sample.Metric
 	key.hardwareIdentity = hardwareIdentity{labels["node"], labels["member_uid"], labels["management_uid"]}
 	key.field = labels["field"]
-	if key.member == "" || key.management == "" {
-		return key, false, errors.New("incomplete sample")
-	}
 	if key.field != "core" {
-		return key, true, nil
+		return key, true
 	}
-	cpu := labels["cpu"]
-	key.core, err = strconv.Atoi(cpu)
-	return key, err == nil && key.core >= 0 && key.core <= 4095 && strconv.Itoa(key.core) == cpu, nil
+	core, err := strconv.Atoi(labels["cpu"])
+	key.core = core
+	return key, err == nil
 }
 
 // hardwareReadings is the newest fresh reading of each allowed node.
@@ -136,11 +116,8 @@ func hardwareReadings(samples []hardwareSample, allowed map[string]bool, now tim
 		if !allowed[sample.Metric["node"]] {
 			continue
 		}
-		key, known, err := sample.key()
-		if err != nil {
-			return nil, err
-		}
-		if !known {
+		key, ok := sample.key()
+		if !ok {
 			continue
 		}
 		if seen[key] {

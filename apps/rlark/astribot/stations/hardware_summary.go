@@ -93,7 +93,7 @@ func hardwareScope(c *gin.Context) (names []string, problem string) {
 func (r HardwareRoutes) currentHardware(ctx context.Context, agent string, names []string) (map[string]*hardwareReading, error) {
 	// Per-CPU labels push even 41 twenty-thread hosts past 256 KiB.
 	params := url.Values{"query": {hardwareQuery}}
-	samples, err := queryHardware[hardwareSample](ctx, r.ReadMember, agent, "query", "vector", params, 2<<20)
+	samples, err := queryHardware[hardwareSample](ctx, r.ReadMember, agent, "query", params, 2<<20)
 	if err != nil {
 		return nil, err
 	}

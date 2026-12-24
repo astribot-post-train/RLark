@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -85,19 +84,17 @@ func (r HardwareRoutes) readHardwareTrace(ctx context.Context, agent string, req
 	start := end - request.hours*3600
 	params := url.Values{"query": {hardwareTraceQuery(request.metric, request.node, uid)},
 		"start": {fmt.Sprint(start)}, "end": {fmt.Sprint(end)}, "step": {fmt.Sprint(request.step)}}
-	matrix, err := queryHardware[hardwareSeries](ctx, r.ReadMember, agent, "query_range", "matrix", params, 128<<10)
+	matrix, err := queryHardware[hardwareSeries](ctx, r.ReadMember, agent, "query_range", params, 128<<10)
 	if err != nil {
 		return nil, err
 	}
 	trace := &hardwareTrace{MemberUID: uid, Start: start, Step: request.step, Values: make([]*float64, (end-start)/request.step+1)}
 	// A management Node made again gives the same member a second series: together they are its trace.
 	for _, series := range matrix {
-		if series.Metric["node"] != request.node || series.Metric["member_uid"] != uid || series.Metric["management_uid"] == "" {
+		if series.Metric["node"] != request.node || series.Metric["member_uid"] != uid {
 			return nil, errors.New("hardware series of another node")
 		}
-		if err := trace.fill(request.metric, series.Values); err != nil {
-			return nil, err
-		}
+		trace.fill(request.metric, series.Values)
 	}
 	return trace, nil
 }
@@ -110,15 +107,10 @@ func hardwareTraceQuery(metric, node, uid string) string {
 }
 
 // fill puts a series' points at their steps; a value the metric cannot have stays a gap.
-func (trace *hardwareTrace) fill(metric string, points []hardwarePoint) error {
+func (trace *hardwareTrace) fill(metric string, points []hardwarePoint) {
 	for _, point := range points {
-		index := (point.at - float64(trace.Start)) / float64(trace.Step)
-		if index < 0 || index != math.Trunc(index) || index >= float64(len(trace.Values)) {
-			return errors.New("hardware point outside the steps asked for")
-		}
 		if value, valid := point.value(metric); valid {
-			trace.Values[int(index)] = &value
+			trace.Values[(int64(point.at)-trace.Start)/trace.Step] = &value
 		}
 	}
-	return nil
 }
