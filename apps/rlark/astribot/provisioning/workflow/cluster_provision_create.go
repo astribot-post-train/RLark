@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
@@ -56,10 +55,10 @@ func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alph
 // or the SiteNetwork.
 func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionRequest) error {
 	exists := func(message string) error {
-		return &refusal{status: http.StatusConflict, kind: AlreadyExists, message: message}
+		return &refusal{kind: AlreadyExists, message: message}
 	}
 	unavailable := func(err error) error {
-		return &refusal{status: http.StatusServiceUnavailable, kind: NotConfigured, message: err.Error()}
+		return &refusal{kind: NotConfigured, message: err.Error()}
 	}
 	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
 	left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{})

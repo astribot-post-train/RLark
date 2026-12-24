@@ -3,10 +3,8 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // clearSteps are what the clear of a making or a join has done so far, a line a step: they are answered also when it
@@ -55,12 +53,4 @@ func (m machineClear) run(ctx context.Context, untouched bool, steps *clearSteps
 	}
 	steps.did("machine %s: %s", m.address, done)
 	return nil
-}
-
-// clearStoppedStatus is the HTTP status of a clear that err stopped.
-func clearStoppedStatus(err error) int {
-	if apierrors.IsConflict(err) {
-		return http.StatusConflict
-	}
-	return http.StatusBadGateway
 }

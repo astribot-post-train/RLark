@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
@@ -61,25 +60,25 @@ func scannedEntryOf(machine *stationv1alpha1.Machine) scannedEntry {
 	}
 }
 
+// repeatedBy is whether the request asks for the machine as it was scanned; what it leaves out it takes from the scan.
+func (e scannedEntry) repeatedBy(request *createNodeJoinRequest) bool {
+	return request.Address == e.address && cmp.Or(request.Port, e.port) == e.port &&
+		cmp.Or(request.HostKey, e.hostKey) == e.hostKey && cmp.Or(request.HostKeyAlgorithm, e.algorithm) == e.algorithm
+}
+
 // scannedCandidate reads the scanned Machine the request names and takes its address, port and host key, which the
 // request may only repeat.
 func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinRequest) (*stationv1alpha1.Machine, error) {
 	candidate, err := g.readMachine(ctx, request.MachineName)
 	if err != nil {
-		return nil, &refusal{status: http.StatusBadRequest, message: "scanned Machine is unavailable"}
+		return nil, &refusal{kind: InvalidRequest, message: "scanned Machine is unavailable"}
 	}
 	entry := scannedEntryOf(candidate)
-	// What the request leaves out is as it was scanned.
-	asked := entry
-	asked.address = request.Address
-	asked.hostKey = cmp.Or(request.HostKey, entry.hostKey)
-	asked.algorithm = cmp.Or(request.HostKeyAlgorithm, entry.algorithm)
-	asked.port = cmp.Or(request.Port, entry.port)
 	complete := entry.address != "" && entry.hostKey != "" && entry.algorithm != ""
 	switch {
 	case candidate.Status.Phase == "Joined" || candidate.Status.ClusterID != "" || candidate.Status.NodeName != "":
 		return nil, conflict("scanned Machine is already a joined node")
-	case !complete || asked != entry:
+	case !complete || !entry.repeatedBy(request):
 		return nil, conflict("scanned candidate identity changed; refresh discovery and review the host key")
 	case entry.admitted:
 		return nil, conflict("scanned Machine already has an admission")

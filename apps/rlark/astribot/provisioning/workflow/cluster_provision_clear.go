@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -66,7 +65,7 @@ func clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Clus
 	case cluster != nil && p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 		return conflict("cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared")
 	case machineUnsettled && p.Spec.Machine != nil:
-		return &refusal{status: http.StatusBadRequest, kind: InvalidRequest,
+		return &refusal{kind: InvalidRequest,
 			message: "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
 	}
 	return nil

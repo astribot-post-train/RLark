@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -53,7 +52,7 @@ func (g *Service) recordNodeJoin(
 ) (*rlarkv1alpha1.NodeJoin, error) {
 	name := NodeJoinName(request.ClusterID, request.NodeName)
 	if len(validation.IsDNS1123Subdomain(request.NodeName)) > 0 || len(validation.IsDNS1123Subdomain(name)) > 0 {
-		return nil, &refusal{status: http.StatusBadRequest, reason: "NodeName", message: "node_name must be a DNS subdomain"}
+		return nil, &refusal{kind: InvalidRequest, reason: "NodeName", message: "node_name must be a DNS subdomain"}
 	}
 	if err := g.replaceEarlierJoin(ctx, name, request); err != nil {
 		return nil, err
@@ -103,31 +102,30 @@ func (g *Service) loginNodeJoin(
 	var failure *nodessh.Error
 	switch {
 	case errors.As(err, &failure):
-		return nil, "", &refusal{status: loginRefusedStatus(failure.Reason), reason: failure.Reason, message: failure.Err.Error()}
+		return nil, "", &refusal{kind: loginRefusedKind(failure.Reason), reason: failure.Reason, message: failure.Err.Error()}
 	case err != nil:
-		return nil, "", &refusal{status: http.StatusBadGateway, message: err.Error()}
+		return nil, "", &refusal{kind: MachineUnreachable, message: err.Error()}
 	case request.NodeName != "":
 		return machine, hostKey, nil
 	}
 	name, err := machine.Run(login, "hostname", nil, nil)
 	if request.NodeName = nodeNameOfHost(name); err != nil || request.NodeName == "" {
 		_ = machine.Close()
-		return nil, "", &refusal{status: http.StatusBadRequest, reason: "NodeName",
+		return nil, "", &refusal{kind: InvalidRequest, reason: "NodeName",
 			message: fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
 	}
 	return machine, hostKey, nil
 }
 
-// loginRefusedStatus is the answer to a refused login or sudo: 422 for a password the machine refuses (not 401,
-// which would end the console's own login).
-func loginRefusedStatus(reason string) int {
+// loginRefusedKind is the kind of failure a login or sudo refused for reason is.
+func loginRefusedKind(reason string) ErrorKind {
 	switch reason {
 	case nodessh.Unreachable, nodeJoinRelayUnavailable, nodessh.RelayRejected:
-		return http.StatusBadGateway
+		return MachineUnreachable
 	case nodessh.LoginRejected:
-		return http.StatusUnprocessableEntity
+		return LoginRejected
 	}
-	return http.StatusForbidden
+	return LoginUnusable
 }
 
 var notInNodeName = regexp.MustCompile(`[^a-z0-9.-]+`)
