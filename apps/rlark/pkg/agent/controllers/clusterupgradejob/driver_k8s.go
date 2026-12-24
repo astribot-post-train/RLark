@@ -38,7 +38,7 @@ func NewK8sDriver(c client.Client, managementCluster string) *K8sDriver {
 	}
 }
 
-// StateStore returns the ConfigMap-backed StateStore, as far as the attempt's mode leaves it to this agent.
+// StateStore returns the ConfigMap-backed StateStore, as far as the attempt's kind leaves it to this agent.
 func (d *K8sDriver) StateStore() StateStore {
 	return d.attempt.stateStore(d.stateStore)
 }
@@ -93,7 +93,7 @@ func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.Cluster
 		timeout = 600
 	}
 
-	autoRollback := job.Spec.AutoRollback
+	autoRollback := d.attempt.autoRollback(ctx, job, rollbackImage)
 	volumeMounts := []corev1.VolumeMount{{
 		Name:      "deploy-config",
 		MountPath: "/etc/rlark/deploy-config.yaml",

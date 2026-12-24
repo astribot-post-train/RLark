@@ -16,8 +16,11 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 )
 
-func (d *K8sDriver) Mode() UpgradeMode { return d.attempt.mode() }
+func (d *K8sDriver) MissingJobResult(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, state *ClusterState) (JobResult, error) {
+	return d.attempt.missingJobResult(ctx, d, job, state)
+}
 
+// VerifyMissingJobSuccess checks the checkpoint the Job of an imagesAttempt left against the live objects.
 func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (bool, error) {
 	var object corev1.ConfigMap
 	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: clusterupgrade.CheckpointConfigMap}, &object); err != nil {

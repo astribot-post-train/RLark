@@ -18,11 +18,9 @@ type UpgradeDriver interface {
 	// (current image + deploy config) across upgrades.
 	StateStore() StateStore
 
-	// Mode is what the Job of this attempt runs, and so who keeps the cluster's state.
-	Mode() UpgradeMode
-
-	// VerifyMissingJobSuccess checks the checkpoint an UpgradeModeImages Job left for its attempt.
-	VerifyMissingJobSuccess(context.Context, *rlarkv1alpha1.ClusterUpgradeJob) (bool, error)
+	// MissingJobResult judges an attempt whose Job is gone by what the Job left behind.
+	// state is nil when the cluster has no recorded state.
+	MissingJobResult(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, state *ClusterState) (JobResult, error)
 
 	// PrepareConfig persists the deploy config for an upgrade attempt.
 	// It returns an opaque configRef that is passed to StartUpgrade.

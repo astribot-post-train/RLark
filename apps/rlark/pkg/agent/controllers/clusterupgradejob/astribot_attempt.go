@@ -12,28 +12,15 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
-)
-
-// UpgradeMode is what the Job of an attempt runs. It decides who reads and writes rlark-state, the image and
-// configuration the upstream installer goes back to.
-type UpgradeMode string
-
-const (
-	// UpgradeModeUpstream runs the upstream installer; this agent keeps rlark-state around it.
-	UpgradeModeUpstream UpgradeMode = "upstream"
-	// UpgradeModeLockedStock runs the upstream installer under the member's Lease; the Job itself writes rlark-state.
-	UpgradeModeLockedStock UpgradeMode = "locked-stock"
-	// UpgradeModeImages only changes the Agents' images. The Job reads its rollback baseline from the live objects and
-	// leaves a checkpoint of its own; rlark-state is neither read nor written.
-	UpgradeModeImages UpgradeMode = "images"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 // deployConfigKey is where an attempt's ConfigMap holds the configuration its Job mounts.
 const deployConfigKey = "deploy-config.yaml"
 
-// attemptKind is everything the modes differ in. It is chosen once, when the attempt's driver is made.
+// attemptKind is everything in which the ways to run an upgrade differ. It is chosen once, when the attempt's driver is
+// made.
 type attemptKind interface {
-	mode() UpgradeMode
 	jobName(child *rlarkv1alpha1.ClusterUpgradeJob) string
 	// bindConfig checks an attempt's configuration before anything of it is written.
 	bindConfig(ctx context.Context, kube client.Client, child *rlarkv1alpha1.ClusterUpgradeJob, cm *corev1.ConfigMap) error
@@ -42,10 +29,14 @@ type attemptKind interface {
 	adoptConfig(ctx context.Context, kube client.Client, want *corev1.ConfigMap) error
 	adoptJob(ctx context.Context, kube client.Client, child *rlarkv1alpha1.ClusterUpgradeJob, want *batchv1.Job) error
 	owns(child *rlarkv1alpha1.ClusterUpgradeJob, job *batchv1.Job) bool
-	// configureJob turns the upstream upgrade Job into the one of this mode.
+	// autoRollback says whether the Job may go back by itself; recordedImage is the image rlark-state holds.
+	autoRollback(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob, recordedImage string) bool
+	// configureJob turns the upstream upgrade Job into the one of this kind.
 	configureJob(job *batchv1.Job, child *rlarkv1alpha1.ClusterUpgradeJob, cluster string)
 	// stateStore is what this agent may do with rlark-state.
 	stateStore(state StateStore) StateStore
+	// missingJobResult is the outcome of an attempt whose Job is gone; state is nil when there is no rlark-state.
+	missingJobResult(ctx context.Context, d *K8sDriver, child *rlarkv1alpha1.ClusterUpgradeJob, state *ClusterState) (JobResult, error)
 }
 
 // attemptUnder is the attempt a member's policy selects; without a policy the upstream installer runs.
@@ -54,22 +45,19 @@ func attemptUnder(policy *clusterupgrade.JobPolicy) attemptKind {
 	case policy == nil:
 		return upstreamAttempt{}
 	case policy.Mode == clusterupgrade.DriverStock:
-		return policyAttempt{
-			policy: *policy, upgradeMode: UpgradeModeLockedStock,
-			nameOf: clusterupgrade.LockedStockJobName, serviceAccount: clusterupgrade.StockJobServiceAccount,
-		}
+		return lockedStockAttempt{policyAttempt{
+			policy: *policy, nameOf: clusterupgrade.LockedStockJobName, serviceAccount: clusterupgrade.StockJobServiceAccount,
+		}}
 	default:
-		return policyAttempt{
-			policy: *policy, upgradeMode: UpgradeModeImages,
-			nameOf: clusterupgrade.JobName, serviceAccount: clusterupgrade.JobServiceAccount,
-		}
+		return imagesAttempt{policyAttempt{
+			policy: *policy, nameOf: clusterupgrade.JobName, serviceAccount: clusterupgrade.JobServiceAccount,
+		}}
 	}
 }
 
-// upstreamAttempt keeps to upstream: its objects are known by the child's name alone.
+// upstreamAttempt runs the upstream installer, and this agent keeps rlark-state, the image and configuration the
+// installer goes back to, around it. Its objects are known by the child's name alone.
 type upstreamAttempt struct{}
-
-func (upstreamAttempt) mode() UpgradeMode { return UpgradeModeUpstream }
 
 func (upstreamAttempt) jobName(child *rlarkv1alpha1.ClusterUpgradeJob) string {
 	return "upgrade-" + child.Name
@@ -89,6 +77,15 @@ func (upstreamAttempt) adoptJob(context.Context, client.Client, *rlarkv1alpha1.C
 
 func (upstreamAttempt) owns(*rlarkv1alpha1.ClusterUpgradeJob, *batchv1.Job) bool { return true }
 
+// The first upgrade has no recorded image to go back to.
+func (upstreamAttempt) autoRollback(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob, recordedImage string) bool {
+	if recordedImage == "" && child.Spec.AutoRollback {
+		log.FromContext(ctx).Info("first upgrade, disabling auto rollback")
+		return false
+	}
+	return child.Spec.AutoRollback
+}
+
 // Astribot's native component catalog uses a managed node Agent by default. Explicit stock selection keeps this Job on
 // the upstream installer profile without adding the Astribot Lease or retry policy.
 func (upstreamAttempt) configureJob(job *batchv1.Job, _ *rlarkv1alpha1.ClusterUpgradeJob, _ string) {
@@ -98,15 +95,32 @@ func (upstreamAttempt) configureJob(job *batchv1.Job, _ *rlarkv1alpha1.ClusterUp
 
 func (upstreamAttempt) stateStore(state StateStore) StateStore { return state }
 
-// policyAttempt runs under a member's policy: its objects carry the child's UID and its configuration is immutable.
+func (upstreamAttempt) missingJobResult(ctx context.Context, _ *K8sDriver, child *rlarkv1alpha1.ClusterUpgradeJob, state *ClusterState) (JobResult, error) {
+	return recordedResult(ctx, child, state, true), nil
+}
+
+// recordedResult takes an upgrade for done when rlark-state holds the requested image; ownRecord says whether the state
+// counts for this attempt.
+func recordedResult(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob, state *ClusterState, ownRecord bool) JobResult {
+	logger, requested, recorded := log.FromContext(ctx), child.Spec.Image, ""
+	if state != nil {
+		recorded = state.Image
+	}
+	if ownRecord && requested != "" && recorded == requested {
+		logger.Info("state image matches spec target, upgrade succeeded", "image", recorded)
+		return JobResult{Status: JobStatusSucceeded}
+	}
+	logger.Info("state image does not match observed target, upgrade failed", "state", recorded, "observed", requested)
+	return JobResult{Status: JobStatusFailed, ExitCode: -1}
+}
+
+// policyAttempt is what both kinds under a member's policy share: their objects carry the child's UID, and their
+// configuration is immutable.
 type policyAttempt struct {
 	policy         clusterupgrade.JobPolicy
-	upgradeMode    UpgradeMode
 	nameOf         func(childUID string) string
 	serviceAccount string
 }
-
-func (a policyAttempt) mode() UpgradeMode { return a.upgradeMode }
 
 func (a policyAttempt) jobName(child *rlarkv1alpha1.ClusterUpgradeJob) string {
 	return a.nameOf(string(child.UID))
@@ -151,24 +165,53 @@ func (a policyAttempt) owns(child *rlarkv1alpha1.ClusterUpgradeJob, job *batchv1
 		job.Spec.Template.Spec.ServiceAccountName == a.serviceAccount
 }
 
-func (a policyAttempt) configureJob(job *batchv1.Job, child *rlarkv1alpha1.ClusterUpgradeJob, cluster string) {
-	// These executors read their rollback baseline themselves, under the member Lease.
-	pod := &job.Spec.Template.Spec
+// The executor of either kind finds its own rollback baseline, so the first upgrade may roll back too.
+func (a policyAttempt) autoRollback(_ context.Context, child *rlarkv1alpha1.ClusterUpgradeJob, _ string) bool {
+	return child.Spec.AutoRollback
+}
+
+// dropRollbackConfig takes the rollback configuration out of the Job: these executors read their baseline themselves,
+// under the member Lease.
+func dropRollbackConfig(pod *corev1.PodSpec) {
 	executor := &pod.Containers[0]
 	pod.Volumes = slices.DeleteFunc(pod.Volumes, func(volume corev1.Volume) bool { return volume.Name == "rollback-config" })
 	executor.VolumeMounts = slices.DeleteFunc(executor.VolumeMounts, func(mount corev1.VolumeMount) bool { return mount.Name == "rollback-config" })
-	if a.upgradeMode == UpgradeModeLockedStock {
-		clusterupgrade.ConfigureLockedStock(job, string(child.UID), child.Spec.ConfigPatch == "")
-	} else {
-		clusterupgrade.ConfigureExecutor(job, a.policy, string(child.UID), child.Name, cluster)
-	}
 }
 
-func (a policyAttempt) stateStore(state StateStore) StateStore {
-	if a.upgradeMode == UpgradeModeImages {
-		return noState{}
+// lockedStockAttempt runs the upstream installer under the member's Lease; the Job itself writes rlark-state.
+type lockedStockAttempt struct{ policyAttempt }
+
+func (lockedStockAttempt) configureJob(job *batchv1.Job, child *rlarkv1alpha1.ClusterUpgradeJob, _ string) {
+	dropRollbackConfig(&job.Spec.Template.Spec)
+	clusterupgrade.ConfigureLockedStock(job, string(child.UID), child.Spec.ConfigPatch == "")
+}
+
+func (lockedStockAttempt) stateStore(state StateStore) StateStore { return readOnlyState{state} }
+
+func (lockedStockAttempt) missingJobResult(ctx context.Context, _ *K8sDriver, child *rlarkv1alpha1.ClusterUpgradeJob, state *ClusterState) (JobResult, error) {
+	return recordedResult(ctx, child, state, state != nil && state.AttemptUID == string(child.UID)), nil
+}
+
+// imagesAttempt only changes the Agents' images. The Job reads its rollback baseline from the live objects and leaves a
+// checkpoint of its own; rlark-state is neither read nor written.
+type imagesAttempt struct{ policyAttempt }
+
+func (a imagesAttempt) configureJob(job *batchv1.Job, child *rlarkv1alpha1.ClusterUpgradeJob, cluster string) {
+	dropRollbackConfig(&job.Spec.Template.Spec)
+	clusterupgrade.ConfigureExecutor(job, a.policy, string(child.UID), child.Name, cluster)
+}
+
+func (imagesAttempt) stateStore(StateStore) StateStore { return noState{} }
+
+func (imagesAttempt) missingJobResult(ctx context.Context, d *K8sDriver, child *rlarkv1alpha1.ClusterUpgradeJob, _ *ClusterState) (JobResult, error) {
+	verified, err := d.VerifyMissingJobSuccess(ctx, child)
+	if verified {
+		return JobResult{Status: JobStatusSucceeded}, err
 	}
-	return readOnlyState{state}
+	return JobResult{
+		Status: JobStatusFailed, ExitCode: -1,
+		Message: "the upgrade Job disappeared and its outcome could not be verified for this attempt",
+	}, err
 }
 
 // readOnlyState leaves the writing of rlark-state to the Job.

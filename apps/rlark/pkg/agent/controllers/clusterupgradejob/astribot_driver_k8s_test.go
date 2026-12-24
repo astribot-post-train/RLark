@@ -2,6 +2,7 @@ package clusterupgradejob
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,9 +73,6 @@ func TestImageOnlyJobUseIsolatedIdentityAndImmutableConfiguration(t *testing.T) 
 	if _, err := driver.PrepareConfig(t.Context(), child, conf+"  image-pull-policy: Always\n"); err == nil {
 		t.Fatal("forbidden field was accepted")
 	}
-	if driver.Mode() != UpgradeModeImages {
-		t.Fatal("first upgrade would erroneously disable rollback")
-	}
 	configRef, err := driver.PrepareConfig(t.Context(), child, conf)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +90,9 @@ func TestImageOnlyJobUseIsolatedIdentityAndImmutableConfiguration(t *testing.T) 
 		t.Fatal(err)
 	}
 	template := job.Spec.Template.Spec
+	if !slices.Contains(template.Containers[0].Env, corev1.EnvVar{Name: "AUTO_ROLLBACK", Value: "true"}) {
+		t.Fatal("the first upgrade lost its rollback")
+	}
 	if template.ServiceAccountName != clusterupgrade.JobServiceAccount || len(template.Volumes) != 1 ||
 		!template.Containers[0].VolumeMounts[0].ReadOnly {
 		t.Fatalf("upgrade Job used unsafe identity or mounts: %+v", template)
@@ -191,8 +192,11 @@ func TestAgentRequiresStockOptInForDirectUpgradeJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver, err := reconciler.newDriver(t.Context(), job)
-	if err != nil || driver == nil || driver.Mode() != UpgradeModeUpstream {
+	if err != nil {
 		t.Fatalf("explicit stock opt-in did not select stock driver: %v", err)
+	}
+	if _, ok := driver.(*K8sDriver).attempt.(upstreamAttempt); !ok {
+		t.Fatal("explicit stock opt-in did not select the upstream installer")
 	}
 }
 
@@ -250,7 +254,7 @@ func TestStockBatchJobSelectsStockTopology(t *testing.T) {
 	driver := NewK8sDriver(kube, "stock")
 	child := &rlarkv1alpha1.ClusterUpgradeJob{
 		ObjectMeta: metav1.ObjectMeta{Name: "stock-child"},
-		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: "stock-executor"},
+		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: "stock-executor", AutoRollback: true},
 	}
 	name, err := driver.StartUpgrade(t.Context(), child, "", "config")
 	if err != nil {
@@ -260,12 +264,41 @@ func TestStockBatchJobSelectsStockTopology(t *testing.T) {
 	if err := kube.Get(t.Context(), client.ObjectKey{Namespace: StateStoreNamespace, Name: name}, &job); err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range job.Spec.Template.Spec.Containers[0].Env {
-		if entry.Name == "RLARK_UPGRADE_MODE" && entry.Value == clusterupgrade.DriverStock {
-			return
-		}
+	env := job.Spec.Template.Spec.Containers[0].Env
+	if !slices.Contains(env, corev1.EnvVar{Name: "RLARK_UPGRADE_MODE", Value: clusterupgrade.DriverStock}) {
+		t.Fatal("stock Job did not select the upstream component profile")
 	}
-	t.Fatal("stock Job did not select the upstream component profile")
+	if !slices.Contains(env, corev1.EnvVar{Name: "AUTO_ROLLBACK", Value: "false"}) {
+		t.Fatal("the first stock upgrade has no recorded image to roll back to")
+	}
+}
+
+func TestMissingStockJobIsJudgedByTheRecordedState(t *testing.T) {
+	child := &rlarkv1alpha1.ClusterUpgradeJob{
+		ObjectMeta: metav1.ObjectMeta{UID: "attempt"},
+		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: "target"},
+	}
+	locked := attemptUnder(&clusterupgrade.JobPolicy{Mode: clusterupgrade.DriverStock})
+	for _, tt := range []struct {
+		name    string
+		attempt attemptKind
+		state   *ClusterState
+		want    JobStatus
+	}{
+		{"upstream without a record", upstreamAttempt{}, nil, JobStatusFailed},
+		{"upstream at the target", upstreamAttempt{}, &ClusterState{Image: "target"}, JobStatusSucceeded},
+		{"upstream at another image", upstreamAttempt{}, &ClusterState{Image: "earlier"}, JobStatusFailed},
+		{"locked without a record", locked, nil, JobStatusFailed},
+		{"locked with another attempt's record", locked, &ClusterState{Image: "target", AttemptUID: "other"}, JobStatusFailed},
+		{"locked with its own record", locked, &ClusterState{Image: "target", AttemptUID: "attempt"}, JobStatusSucceeded},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			driver := &K8sDriver{attempt: tt.attempt}
+			if result, err := driver.MissingJobResult(t.Context(), child, tt.state); err != nil || result.Status != tt.want {
+				t.Fatalf("got %+v, %v, want %s", result, err, tt.want)
+			}
+		})
+	}
 }
 
 func TestImageJobWaitsForReplacementAfterFailedPod(t *testing.T) {
@@ -319,8 +352,8 @@ func TestLockedStockKeepsUpstreamPolicyAndBindsJobIdentity(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "replaceable-name", UID: "original-uid"},
 		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: image, AutoRollback: true, TimeoutSeconds: 120},
 	}
-	if driver.Mode() != UpgradeModeLockedStock {
-		t.Fatal("locked stock must retain the upstream state model")
+	if _, ok := driver.StateStore().(readOnlyState); !ok {
+		t.Fatal("locked stock must read the upstream state and leave its writing to the Job")
 	}
 	configRef, err := driver.PrepareConfig(t.Context(), child, config)
 	if err != nil {
@@ -343,7 +376,7 @@ func TestLockedStockKeepsUpstreamPolicyAndBindsJobIdentity(t *testing.T) {
 		flags[env.Name] = env.Value
 	}
 	if flags["RLARK_UPGRADE_STOCK_LOCK"] != "1" || flags["RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE"] != "1" ||
-		flags["RLARK_UPGRADE_JOB_UID"] != string(child.UID) {
+		flags["RLARK_UPGRADE_JOB_UID"] != string(child.UID) || flags["AUTO_ROLLBACK"] != "true" {
 		t.Fatalf("missing stock lease fencing and fresh state selection: %v", flags)
 	}
 }
