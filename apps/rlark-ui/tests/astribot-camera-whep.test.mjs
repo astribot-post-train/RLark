@@ -4,6 +4,7 @@ import test, { mock } from "node:test";
 import { ApiError } from "../dist/test/api.js";
 import { createCameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
 import { cameraStreamPath } from "../dist/test/astribot/lib/cameras.js";
+import { cameraWhepPath, resolveWhepSession } from "../dist/test/astribot/lib/cameraWhepAddress.js";
 import { cameraTransportPlan, phaseAfterWhepFailure, stationWhepEnabled } from "../dist/test/astribot/lib/cameraWhepPlan.js";
 import {
   StationWhepPreview,
@@ -11,8 +12,6 @@ import {
   WHEP_FIRST_FRAME_BUDGET_MS,
   WHEP_ICE_GATHERING_TIMEOUT_MS,
   WHEP_RENEW_INTERVAL_MS,
-  cameraWhepPath,
-  resolveWhepSession,
   startScheduledStationWhepPreview,
 } from "../dist/test/astribot/lib/cameraWhepSession.js";
 
