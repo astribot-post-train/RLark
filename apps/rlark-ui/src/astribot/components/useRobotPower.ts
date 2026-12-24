@@ -4,7 +4,7 @@ import { bilingual } from "../i18n";
 import type { CRDNode } from "../../types";
 import { confirmInPage } from "./ConfirmDialog";
 import { useTrackedRequests } from "./useTrackedRequests";
-import { robotPowerState, type RobotPowerAction, type RobotPowerDesired } from "../lib/robotPower";
+import { robotPowerState, robotSafetyCheck, type RobotPowerAction, type RobotPowerDesired } from "../lib/robotPower";
 import { robotPowerNote } from "../lib/robotPowerNote";
 import { robotReasonLabel } from "../lib/robotReasons";
 
@@ -165,10 +165,7 @@ async function sendPower(
 function powerQuestion(targets: RobotPowerTarget[], { label }: RobotPowerAsk, zh: boolean): string {
   const t = bilingual(zh);
   const names = targets.map((target) => target.node).join(t("、", ", "));
-  return t(
-    `${label}：${names}\n\n请确认这些机器人周围安全、现场有人守着急停。`,
-    `${label}: ${names}\n\nMake sure the robots' surroundings are safe and someone is at their emergency stops.`,
-  );
+  return `${label}${t("：", ": ")}${names}\n\n${t(...robotSafetyCheck)}`;
 }
 
 function acceptedText({ label }: RobotPowerAsk, count: number, watched: boolean, zh: boolean): string {
@@ -212,30 +209,33 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     return generation;
   };
 
+  // Shows on the robots' cards what became of the request, and follows it on those that took it.
+  const settleCards = (items: RobotPowerBatchItem[], ask: RobotPowerAsk, generation: number) => {
+    const succeeded = items.filter((item) => item.status === "succeeded");
+    for (const { key } of succeeded) update(key, generation, { phase: "accepted" });
+    for (const { key, status, error } of items) {
+      if (status !== "failed") continue;
+      update(key, generation, { phase: "failed", error });
+      tracked.linger(key, generation);
+    }
+    if (!mounted.current) return;
+    if (watchRef.current && succeeded.length) {
+      observePower({ tracked, watch: watchRef.current, generation, ask, targets: succeeded });
+    }
+  };
+
   const set = async (targets: RobotPowerTarget[], ask: RobotPowerAsk) => {
     if (!targets.length) return;
     if (!(await confirmInPage(powerQuestion(targets, ask, zh), ask.label, zh))) return;
     const generation = showSending(targets, ask);
     const items = await sendPower(targets, ask.desired, zh);
-    const succeeded = items.filter((item) => item.status === "succeeded");
-    const failed = items.filter((item) => item.status === "failed");
-    for (const { key } of succeeded) update(key, generation, { phase: "accepted" });
-    for (const { key, error } of failed) {
-      update(key, generation, { phase: "failed", error });
-      tracked.linger(key, generation);
-    }
+    settleCards(items, ask, generation);
     if (!mounted.current) return;
-    const failures = failed.map((item) => `${item.node}: ${item.error}`);
-    if (watchRef.current && succeeded.length) {
-      observePower({ tracked, watch: watchRef.current, generation, ask, targets: succeeded });
-    }
     // The page's own message and progress are the latest request's; each robot's is its card's.
     if (generation === sequence.current) {
+      const failures = items.flatMap(({ node, status, error }) => (status === "failed" ? [`${node}: ${error}`] : []));
       setBatch(batchState(ask, items));
-      report(
-        failures.length > 0 ? failures.join("; ") : acceptedText(ask, targets.length, Boolean(watchRef.current), zh),
-        failures.length > 0,
-      );
+      report(failures.join("; ") || acceptedText(ask, targets.length, Boolean(watchRef.current), zh), failures.length > 0);
       tracked.setPending(false);
     }
     await onChanged?.();

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { pollSerially } from "../lib/pollSerially";
 import { randomUUID } from "../lib/randomUUID";
+import { robotSafetyCheck } from "../lib/robotPower";
 import { API_BASE, jsonCommand, readJSON, type Session } from "./client";
 import { guestStationKey, type RobotStation } from "./guestStation";
 import {
@@ -74,10 +75,7 @@ function prepareCommands(action: Action, targets: RobotStation[], sentRequests: 
 function confirmAction(action: Action, targets: RobotStation[]): Promise<boolean> {
   const label = actionLabels[action];
   const names = targets.map((target) => target.metadata.name).join("、");
-  return confirmInPage(
-    `确认对 ${targets.length} 台机器人执行「${label}」：${names}？\n\n请确认这些机器人周围安全、现场有人守着急停。`,
-    label, true,
-  );
+  return confirmInPage(`确认对 ${targets.length} 台机器人执行「${label}」：${names}？\n\n${robotSafetyCheck[0]}`, label, true);
 }
 
 async function sendOperatorAction(token: string, action: Action, commands: PreparedCommand[]): Promise<Receipt[]> {

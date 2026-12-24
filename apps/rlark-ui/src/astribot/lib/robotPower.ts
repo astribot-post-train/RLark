@@ -10,6 +10,12 @@ export type RobotPowerState = RobotPowerDesired | "estop" | "fault" | "unknown";
 export type RobotPowerAction =
   "power_on" | "driver_on" | "driver_off" | "power_off";
 
+// Ends the power question of the console and the command question of the operator page.
+export const robotSafetyCheck: ZhEn = [
+  "请确认这些机器人周围安全、现场有人守着急停。",
+  "Make sure the robots' surroundings are safe and someone is at their emergency stops.",
+];
+
 export function robotPowerState(
   labels?: Record<string, string>,
 ): RobotPowerState | "" {

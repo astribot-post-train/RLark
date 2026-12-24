@@ -37,7 +37,8 @@ export function RobotPoseButton({ robots, zh }: { robots: ControlledRobot[]; zh:
   const press = async () => {
     const label = t(`回位：${able.length} 台`, `Home: ${able.length} robots`);
     const list = (title: string, names: string[]) => (names.length ? `${title}${join(names)}\n` : "");
-    const question = `${label}\n\n${list(t("会动：", "Moving: "), able.map((robot) => robot.node))}${list(t("不能动：", "Not moving: "), refused)}${caution}`;
+    const moving = list(t("会动：", "Moving: "), able.map((robot) => robot.node));
+    const question = `${label}\n\n${moving}${list(t("不能动：", "Not moving: "), refused)}${caution}`;
     if (several && !(await confirmInPage(question, label, zh, true))) return;
     await askHome(able);
   };
@@ -121,10 +122,7 @@ export function RobotControls({
   const stop = showStop && <RobotStopButton robots={robots} zh={zh} all={!single} />;
   const alerts = single ? [] : toneNotes(chosen, views, "alert");
   const press = (desired: RobotPowerDesired, label: string) =>
-    void power.set(
-      chosen.map(({ key, node, namespace }) => ({ key, node, namespace })),
-      { desired, action: desired === "off" ? "power_off" : "power_on", label },
-    );
+    void power.set(chosen, { desired, action: desired === "off" ? "power_off" : "power_on", label });
   const up = t("上电并启动驱动", "Power on and start driver");
   const down = t("关闭驱动并下电", "Stop driver and power off");
   return (
