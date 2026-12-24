@@ -26,22 +26,25 @@ type certificateRevocationStore interface {
 // admitClientCertificate lets a request in on its client certificate until release: within the telemetry limits, not
 // revoked, and refused while revocations cannot be read. A request that is not admitted has been answered.
 func (s *Server) admitClientCertificate(ctx *gin.Context, client *x509.Certificate, meta map[string]string) (release func(), admitted bool) {
-	release, admitted = s.admitNetworkTelemetry(ctx, meta)
-	if !admitted {
+	leaveTelemetry, withinLimits := s.admitNetworkTelemetry(ctx, meta)
+	if !withinLimits {
 		return nil, false
 	}
+	defer func() {
+		if !admitted {
+			leaveTelemetry()
+		}
+	}()
 	revoked, err := s.checkCertRevoked(ctx, "x509", client.SerialNumber.String(), fmt.Sprintf("%x", client.SubjectKeyId))
 	if err != nil {
 		ctx.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "certificate revocation check unavailable"})
-		release()
 		return nil, false
 	}
 	if revoked {
 		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "client certificate revoked"})
-		release()
 		return nil, false
 	}
-	return release, true
+	return leaveTelemetry, true
 }
 
 // checkCertRevoked caches only revocations: caching an allow decision delays revocation and masks an unavailable
