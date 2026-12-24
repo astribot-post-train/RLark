@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -275,13 +274,11 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 
 func (g *Gateway) getNetworkSamples(c *gin.Context) {
 	key, err := pathhealth.DecodePathID(c.Param("id"))
-	rawRange := c.DefaultQuery("rangeSeconds", "300")
-	if err != nil || (rawRange != "300" && rawRange != "900") {
+	history := map[string]time.Duration{"300": 5 * time.Minute, "900": 15 * time.Minute}[c.DefaultQuery("rangeSeconds", "300")]
+	if err != nil || history == 0 {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid network path or range")
 		return
 	}
-	seconds, _ := strconv.Atoi(rawRange)
-	history := time.Duration(seconds) * time.Second
 	snapshot, inventory, ok := g.readNetworkSnapshot(c)
 	if !ok {
 		return

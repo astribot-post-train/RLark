@@ -53,27 +53,21 @@ func (g *Gateway) nodeStore() stations.NodeStore {
 	nodes := g.accessors["nodes"]
 	return stations.NodeStore{
 		GetNode: func(ctx context.Context, ns, name string) (*rlarkv1alpha1.Node, error) {
-			result, err := nodes.get(ctx, ns, name, metav1.GetOptions{})
-			if err != nil {
-				return nil, err
-			}
-			return result.(*rlarkv1alpha1.Node), nil
+			return resultAs[*rlarkv1alpha1.Node](nodes.get(ctx, ns, name, metav1.GetOptions{}))
 		},
 		ListNodes: func(ctx context.Context, ns string, opts metav1.ListOptions) (*rlarkv1alpha1.NodeList, error) {
-			result, err := nodes.list(ctx, ns, opts)
-			if err != nil {
-				return nil, err
-			}
-			return result.(*rlarkv1alpha1.NodeList), nil
+			return resultAs[*rlarkv1alpha1.NodeList](nodes.list(ctx, ns, opts))
 		},
 		PatchNode: func(ctx context.Context, ns, name string, patch []byte) (*rlarkv1alpha1.Node, error) {
-			result, err := nodes.patch(ctx, ns, name, patch)
-			if err != nil {
-				return nil, err
-			}
-			return result.(*rlarkv1alpha1.Node), nil
+			return resultAs[*rlarkv1alpha1.Node](nodes.patch(ctx, ns, name, patch))
 		},
 	}
+}
+
+// resultAs is a resourceAccessor's result in the type of its resource.
+func resultAs[T any](result any, err error) (T, error) {
+	typed, _ := result.(T)
+	return typed, err
 }
 
 func actorOf(c *gin.Context) string { return c.GetString(authSubjectKey) }

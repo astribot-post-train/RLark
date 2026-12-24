@@ -156,7 +156,7 @@ func (g *Gateway) setupProvisioningWorkflow() {
 		RespondError:              respondError,
 		RespondKubeError:          respondKubeError,
 		DecodeOneJSON:             decodeOneJSON,
-		Actor:                     func(c *gin.Context) string { return c.GetString(authSubjectKey) },
+		Actor:                     actorOf,
 		StationNamespace:          g.stationNamespace,
 		CodeInvalidRequestBody:    CodeInvalidRequestBody,
 		CodeInvalidRequest:        CodeInvalidRequest,
