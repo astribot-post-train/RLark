@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import runpy
 import shlex
 import subprocess
 import sys
@@ -1191,6 +1192,7 @@ def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, mon
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
+    import camera_timestamps
     monkeypatch.setenv("S1U_NODE_WANTED", "removed")
     robot = make_orin(tmp_path, monkeypatch)
     (tmp_path / "password").write_text("p\n")
@@ -1218,7 +1220,7 @@ def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_tr
     assert robot.reconcile()["label"] == "removed"
     assert "sudo sh -c '[ ! -x ~astribot/rl/quest-bridge/install ] || ~astribot/rl/quest-bridge/install remove'" in sent
     # The vendor's camera files back, and its driver started on them.
-    assert sent.index("sh -s cameras 192.168.0.11 192.168.0.10") == sent.index("python3 - restore") + 1
+    assert sent.index("sh -s cameras 192.168.0.11 192.168.0.10") == sent.index("python3 - " + shlex.quote(camera_timestamps.changed_files())) + 1
     assert sent[-1] == "sh -s Documents/system_setup.sh ' rlark-operator:'"  # take_back.sh, which ends the login, last
     assert patched == [{"annotations": {orin.orin_trust.HOST_KEY: None, orin.orin_trust.TRUST: None, orin.orin_trust.SERIAL: None}}]
 
@@ -2231,7 +2233,7 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
 
     def ssh(key, remote, data=b"", password=False):
         sent.append(remote)
-        if remote.startswith("python3 - apply"):
+        if remote.startswith("python3 - rlark_head"):
             # The video container's revival must wait: the lock is held while the driver restarts.
             with open(tmp_path / "driver-switch.lock") as lock:
                 try:
@@ -2250,11 +2252,11 @@ def test_the_camera_library_is_patched_only_under_the_lease_and_the_camera_switc
     assert not [line for line in sent if line.startswith("python3")]
     (tmp_path / "rollout").write_text("allowed\n")
     assert orin.orin_payloads.place(robot, "KEY", result)[1] is None
-    assert "python3 - apply rlark_head_color_depth.yaml uvckeep" in sent and locked == [True]
+    assert "python3 - rlark_head_color_depth.yaml uvckeep" in sent and locked == [True]
     sent.clear()
     robot.uvckeep = b""  # headStreamKeeper off
     orin.orin_payloads.place(robot, "KEY", result)
-    assert "python3 - apply rlark_head_color_depth.yaml" in sent and len(uploaded) == 1
+    assert "python3 - rlark_head_color_depth.yaml" in sent and len(uploaded) == 1
     sent.clear()
     result["camera_timestamps"] = "patched"
     orin.orin_payloads.place(robot, "KEY", result)
@@ -2338,6 +2340,13 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     monkeypatch.setattr(patch, "CONFIG", tmp_path / "camera_config.yaml")
     monkeypatch.setattr(patch, "KEPT", tmp_path / "kept")
     monkeypatch.setattr(patch, "WRITTEN", tmp_path / "kept/written.json")
+    monkeypatch.setattr(patch, "STOP", tmp_path / "debug_stop_camera.sh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    def restore():
+        monkeypatch.setattr(sys, "argv", ["-", patch.changed_files()])
+        runpy.run_path(str(ORIN / "remote/restore_camera_files.py"))
+
     stopped = []
     monkeypatch.setattr(patch, "stop", lambda: stopped.append(True))
     monkeypatch.setattr(patch.subprocess, "run", lambda *arguments, **options: None)
@@ -2428,7 +2437,7 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert all(path.read_text().count("LD_PRELOAD") == 1 for path in patch.STARTS)
     assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == vendor
     assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
-    patch.restore()
+    restore()
     assert patch.LIBRARY.read_bytes() == vendor and patch.CONFIG.read_text() == config and not started
     assert not own.exists() and (tmp_path / patch.D405).read_text() == d405
     assert not patch.UVCKEEP.exists() and all(
@@ -2451,7 +2460,7 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
     assert (patch.KEPT / "libastribot_camera_lib.vendor.so").read_bytes() == newer
     assert (patch.KEPT / "camera_config.vendor.yaml").read_text() == config
     patch.CONFIG.write_text(config + "# newer\n")
-    patch.restore()
+    restore()
     assert patch.LIBRARY.read_bytes() == newer and patch.CONFIG.read_text() == config + "# newer\n"
     assert (tmp_path / patch.D405).read_text() == d405 + "  Gain: 1\n"
     patch.CONFIG.write_text(config)

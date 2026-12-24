@@ -115,7 +115,7 @@ def patch_cameras(orin, key):
     with camera_switching():
         if orin.uvckeep:  # never written over the library the running driver has mapped: apply replaces that one
             orin.login.upload(key, "~/rl/.uvckeep.so", orin.uvckeep)
-        step = orin.login.run(key, "camera_timestamps.py", "apply", orin.head, *(["uvckeep"] if orin.uvckeep else []))
+        step = orin.login.run(key, "camera_timestamps.py", orin.head, *(["uvckeep"] if orin.uvckeep else []))
     print("The camera library patched, the head on %s and the wrists at %s; the camera container starts the driver" % (
         orin.head, camera_timestamps.WRIST), flush=True)
     return step
