@@ -22,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/yaml"
 )
@@ -106,9 +107,12 @@ func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secr
 	apply := distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPolicy: "Fail", DeletionPolicy: "Delete"}
 
 	manifests, _ := yaml.Marshal([]v1.Secret{{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-		ObjectMeta: metav1.ObjectMeta{Name: declared.Name, Namespace: apis.Namespace, Labels: map[string]string{"controller": "rlark", jobSecretLabel: "true"}},
-		Type:       v1.SecretTypeOpaque, StringData: req.Data,
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: declared.Name, Namespace: apis.Namespace,
+			Labels: map[string]string{"controller": "rlark", jobSecretLabel: "true"},
+		},
+		Type: v1.SecretTypeOpaque, StringData: req.Data,
 	}})
 	deliveryConfig, _ := yaml.Marshal(distribution.Config{Apply: apply})
 	delivery, _ := yaml.Marshal([]v1.Secret{{
@@ -129,7 +133,9 @@ func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secr
 }
 
 // putJobSecret creates the declaration or, with replace, writes over the one of the same name.
-func putJobSecret(ctx context.Context, client kubernetes.Interface, namespace, subject string, req jobSecretRequest, replace bool) error {
+func putJobSecret(
+	ctx context.Context, client kubernetes.Interface, namespace, subject string, req jobSecretRequest, replace bool,
+) error {
 	secret, err := buildJobSecretReplication(namespace, req)
 	if err != nil {
 		return err
@@ -154,6 +160,11 @@ func replaceJobSecret(ctx context.Context, client kubernetes.Interface, current,
 	current.Data = declaration.Data
 	_, err := client.CoreV1().Secrets(current.Namespace).Update(ctx, current, metav1.UpdateOptions{})
 	return err
+}
+
+// managementSecrets holds what RLark keeps in Secrets of its own.
+func (g *Gateway) managementSecrets() corev1client.SecretInterface {
+	return g.rawClient.CoreV1().Secrets(g.managementNamespace())
 }
 
 type jobSecretInvalid struct{ error }
@@ -193,7 +204,7 @@ func (g *Gateway) updateJobSecret(c *gin.Context) {
 	}
 	req.Name = c.Param("name")
 	ctx := c.Request.Context()
-	current, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(req.Name), metav1.GetOptions{})
+	current, err := g.managementSecrets().Get(ctx, jobSecretReplicationName(req.Name), metav1.GetOptions{})
 	if err != nil {
 		g.respondJobSecretError(c, err)
 		return
@@ -219,7 +230,7 @@ func (g *Gateway) updateJobSecret(c *gin.Context) {
 }
 
 func (g *Gateway) listJobSecrets(c *gin.Context) {
-	secrets, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).List(c.Request.Context(), metav1.ListOptions{LabelSelector: jobSecretLabel + "=true"})
+	secrets, err := g.managementSecrets().List(c.Request.Context(), metav1.ListOptions{LabelSelector: jobSecretLabel + "=true"})
 	if err != nil {
 		respondKubeError(c, fmt.Sprintf("list job secrets: %v", err), err)
 		return
@@ -239,7 +250,8 @@ func (g *Gateway) listJobSecrets(c *gin.Context) {
 }
 
 func (g *Gateway) deleteJobSecret(c *gin.Context) {
-	if err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Delete(c.Request.Context(), jobSecretReplicationName(c.Param("name")), metav1.DeleteOptions{}); err != nil {
+	declaration := jobSecretReplicationName(c.Param("name"))
+	if err := g.managementSecrets().Delete(c.Request.Context(), declaration, metav1.DeleteOptions{}); err != nil {
 		g.respondJobSecretError(c, err)
 		return
 	}
@@ -265,7 +277,7 @@ func readJobSecret(declaration *v1.Secret) (jobSecretRequest, error) {
 
 // storedJobSecretOf is the declaration of the job secret name and the request it was built from.
 func (g *Gateway) storedJobSecretOf(ctx context.Context, name string) (*v1.Secret, jobSecretRequest, error) {
-	declaration, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, jobSecretReplicationName(name), metav1.GetOptions{})
+	declaration, err := g.managementSecrets().Get(ctx, jobSecretReplicationName(name), metav1.GetOptions{})
 	if err != nil {
 		return nil, jobSecretRequest{}, err
 	}

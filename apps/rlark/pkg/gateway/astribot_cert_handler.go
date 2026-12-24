@@ -39,7 +39,9 @@ type agentCertWithPullSecretsResponse struct {
 // is stored, and adds the cluster's image registry credentials.
 func (g *Gateway) respondAgentCertStored(c *gin.Context, cert signAgentCertResponse) {
 	logger := log.FromContext(c.Request.Context())
-	if err := g.storeProvisionAgentCertSecret(c.Request.Context(), cert.ClusterID, []byte(cert.CACert), []byte(cert.AgentCert), []byte(cert.AgentKey), ""); err != nil {
+	err := g.storeProvisionAgentCertSecret(c.Request.Context(), cert.ClusterID,
+		[]byte(cert.CACert), []byte(cert.AgentCert), []byte(cert.AgentKey), "")
+	if err != nil {
 		logger.Error(err, "failed to store agent cert secret")
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to persist agent certificate")
 		return
@@ -58,7 +60,9 @@ func (g *Gateway) respondAgentCertStored(c *gin.Context, cert signAgentCertRespo
 // storeProvisionAgentCertSecret creates the cluster's agent certificate Secret, or replaces the certificate in the one
 // that is already this cluster's; a Secret of that name which is not is left alone and reported. A provision's
 // certificate (provisionUID) is written as that provision's credential.
-func (g *Gateway) storeProvisionAgentCertSecret(ctx context.Context, clusterID string, caCert, agentCert, agentKey []byte, provisionUID types.UID) error {
+func (g *Gateway) storeProvisionAgentCertSecret(
+	ctx context.Context, clusterID string, caCert, agentCert, agentKey []byte, provisionUID types.UID,
+) error {
 	secretName := "rlark-agent-cert-" + clusterID
 	namespace := g.managementNamespace()
 	secret := &corev1.Secret{
@@ -125,7 +129,8 @@ func (g *Gateway) handleRevokeCertificateViaServer(c *gin.Context) {
 	body, _ := json.Marshal(req)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(g.config.ServerAddress, "/")+"/api/revoke", bytes.NewReader(body))
+	address := strings.TrimSuffix(g.config.ServerAddress, "/") + "/api/revoke"
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
 	if err != nil {
 		respondError(c, http.StatusServiceUnavailable, CodeNotConfigured, "invalid server address")
 		return

@@ -59,7 +59,9 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 }
 
 // heldNodeNetwork is the network of a robot its vendor holds, from its record.
-func (g *Gateway) heldNodeNetwork(ctx context.Context, namespace string, node *rlarkv1alpha1.Node) (stationidentity.NodeNetworkSummary, error) {
+func (g *Gateway) heldNodeNetwork(
+	ctx context.Context, namespace string, node *rlarkv1alpha1.Node,
+) (stationidentity.NodeNetworkSummary, error) {
 	enrollment, err := g.enrollments(namespace).Get(ctx, node.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return stationidentity.NodeNetworkSummary{State: "unreported"}, nil

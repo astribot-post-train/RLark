@@ -137,7 +137,8 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 	for i := range enrollments {
 		enrollment := &enrollments[i]
 		if !enrollment.Spec.Retired {
-			results = append(results, siteNodeOf(clusterID, enrollment, nodeOf[enrollment.Name], admissionOf[enrollment.Name], machineOf[enrollment.Name]))
+			name := enrollment.Name
+			results = append(results, siteNodeOf(clusterID, enrollment, nodeOf[name], admissionOf[name], machineOf[name]))
 		}
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].NodeName < results[j].NodeName })
@@ -145,7 +146,10 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 }
 
 // siteNodeOf is a site node from its record and, where there are, its RLark Node, its NodeAdmission and its Machine.
-func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment, node *rlarkv1alpha1.Node, admission *stationv1alpha1.NodeAdmission, machine *stationv1alpha1.Machine) siteNode {
+func siteNodeOf(
+	clusterID string, enrollment *stationv1alpha1.NetworkEnrollment, node *rlarkv1alpha1.Node,
+	admission *stationv1alpha1.NodeAdmission, machine *stationv1alpha1.Machine,
+) siteNode {
 	result := siteNode{
 		ClusterID: clusterID, NodeName: enrollment.Name, NodeUID: enrollment.Spec.NodeUID,
 		Tunnel: "unknown", RLarkNode: "unknown",
@@ -165,7 +169,9 @@ func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment,
 		result.IdentityVerified, result.IdentityReason = machine.Status.IdentityVerified, machine.Status.IdentityReason
 	}
 	if node != nil {
-		result.Labels, result.Cameras, result.Link = node.Labels, node.Annotations[stations.RobotCamerasAnnotation], node.Annotations[rlarkv1alpha1.NodeLinkAnnotation]
+		result.Labels = node.Labels
+		result.Cameras = node.Annotations[stations.RobotCamerasAnnotation]
+		result.Link = node.Annotations[rlarkv1alpha1.NodeLinkAnnotation]
 	}
 	result.RobotID, result.WorkstationID = result.Labels[siteNodeRobotLabel], result.Labels[siteNodeWorkstationID]
 	if report := enrollment.Status.Node; report != nil {
@@ -209,7 +215,8 @@ func siteNodeNetworkOf(enrollment *stationv1alpha1.NetworkEnrollment) *siteNodeN
 	}
 	for _, link := range status.Links {
 		network.Links = append(network.Links, siteNodeLink{
-			Hub: link.Hub, State: string(link.State), Since: stations.TimeText(&link.Since), LatestHandshake: stations.TimeText(link.LatestHandshake),
+			Hub: link.Hub, State: string(link.State),
+			Since: stations.TimeText(&link.Since), LatestHandshake: stations.TimeText(link.LatestHandshake),
 		})
 	}
 	return network

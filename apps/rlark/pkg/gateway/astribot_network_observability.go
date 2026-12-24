@@ -59,7 +59,8 @@ func (g *Gateway) networkInventory(c *gin.Context) (pathhealth.Inventory, error)
 			continue
 		}
 		owners[cluster.Spec.AgentNamespace] = cluster.Name
-		inventory.Clusters = append(inventory.Clusters, pathhealth.ClusterRef{ID: cluster.Name, Name: cmp.Or(cluster.Spec.DisplayName, cluster.Name)})
+		shown := pathhealth.ClusterRef{ID: cluster.Name, Name: cmp.Or(cluster.Spec.DisplayName, cluster.Name)}
+		inventory.Clusters = append(inventory.Clusters, shown)
 	}
 	for _, node := range nodeRows {
 		cluster, exists := owners[node.Namespace]

@@ -62,7 +62,8 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 	}
 	if !replayed {
 		// The record of the node's SSH join goes with the node.
-		err := g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, workflow.NodeJoinName(request.ClusterID, request.NodeName), metav1.DeleteOptions{})
+		join := workflow.NodeJoinName(request.ClusterID, request.NodeName)
+		err := g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, join, metav1.DeleteOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
 			log.FromContext(ctx).Error(err, "delete the node's join record", "cluster", request.ClusterID, "node", request.NodeName)
 		}

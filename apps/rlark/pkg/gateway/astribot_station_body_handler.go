@@ -113,7 +113,9 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 const bodyObserverPods = "/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods"
 
 // readBodySnapshot asks the robot's body observer for its state, nil when no observer runs there or it serves none.
-func (g *Gateway) readBodySnapshot(ctx context.Context, observation stations.ObservationRoutes, agentID, name, uid, body string) (*stationBodySnapshot, *refusal) {
+func (g *Gateway) readBodySnapshot(
+	ctx context.Context, observation stations.ObservationRoutes, agentID, name, uid, body string,
+) (*stationBodySnapshot, *refusal) {
 	pod, err := bodyObserverPod(ctx, observation, agentID, name)
 	if err != nil {
 		return nil, refuseUnavailable("Body observer is unavailable")
@@ -121,7 +123,8 @@ func (g *Gateway) readBodySnapshot(ctx context.Context, observation stations.Obs
 	if pod == "" {
 		return nil, nil
 	}
-	response, err := g.proxyKubeRequest(ctx, http.MethodGet, agentID, bodyObserverPods+"/"+url.PathEscape(pod)+":"+stations.RobotCameraPort+"/proxy/body-state", nil)
+	path := bodyObserverPods + "/" + url.PathEscape(pod) + ":" + stations.RobotCameraPort + "/proxy/body-state"
+	response, err := g.proxyKubeRequest(ctx, http.MethodGet, agentID, path, nil)
 	if err != nil {
 		return nil, refuseUnavailable("Body observer is unavailable")
 	}
@@ -142,7 +145,8 @@ func (g *Gateway) readBodySnapshot(ctx context.Context, observation stations.Obs
 // while the Addon or such a pod is absent.
 func bodyObserverPod(ctx context.Context, observation stations.ObservationRoutes, agentID, name string) (string, error) {
 	var addon appsv1.DaemonSet
-	status, err := observation.ReadMemberObject(ctx, agentID, "/apis/apps/v1/namespaces/"+stations.RobotAddonNamespace+"/daemonsets/s1u-robot", &addon)
+	path := "/apis/apps/v1/namespaces/" + stations.RobotAddonNamespace + "/daemonsets/s1u-robot"
+	status, err := observation.ReadMemberObject(ctx, agentID, path, &addon)
 	if err != nil && status == http.StatusNotFound {
 		return "", nil
 	}

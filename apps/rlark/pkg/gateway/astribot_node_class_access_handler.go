@@ -182,7 +182,9 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 
 // nodePasswordWrites are the values to store, by secret and key, and the patch that has the class name its sudo
 // password where it named none.
-func nodePasswordWrites(host stationv1alpha1.NodeClassHost, request setNodeClassAccessRequest) (writes map[string]map[string]string, patch map[string]any) {
+func nodePasswordWrites(
+	host stationv1alpha1.NodeClassHost, request setNodeClassAccessRequest,
+) (writes map[string]map[string]string, patch map[string]any) {
 	node, sudo := host.Password, ptr.Deref(host.SudoPassword, stationv1alpha1.SecretValue{})
 	writes = map[string]map[string]string{node.Secret: {node.Key: request.NodePassword}}
 	patch = map[string]any{}
@@ -209,7 +211,8 @@ func (g *Gateway) storeNodeClassPasswords(ctx context.Context, class, actor stri
 			return true
 		})
 		if apierrors.IsNotFound(err) {
-			return refuseConflict("secret " + secret + ", which the NodeClass names, does not exist; create it with the entry device's password first")
+			return refuseConflict("secret " + secret + ", which the NodeClass names, does not exist; " +
+				"create it with the entry device's password first")
 		}
 		if err != nil {
 			log.FromContext(ctx).Error(err, "write the passwords of a NodeClass", "class", class, "secret", secret)

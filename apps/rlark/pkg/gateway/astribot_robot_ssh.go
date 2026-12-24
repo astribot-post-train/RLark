@@ -72,7 +72,8 @@ func (g *Gateway) sshNodes(ctx context.Context) ([]robotSSH, error) {
 				robot.Address = address.Address
 			}
 		}
-		robot.X86, robot.Orin = publishedSSHKeys(node.Annotations[x86SSHKeysAnnotation]), publishedSSHKeys(node.Annotations[orinSSHKeysAnnotation])
+		robot.X86 = publishedSSHKeys(node.Annotations[x86SSHKeysAnnotation])
+		robot.Orin = publishedSSHKeys(node.Annotations[orinSSHKeysAnnotation])
 		if vr := node.Annotations[vrAnnotation]; json.Valid([]byte(vr)) {
 			robot.VR = json.RawMessage(vr)
 		}

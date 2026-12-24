@@ -71,16 +71,24 @@ func defaultAstribotConfig() AstribotConfig {
 }
 
 func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
-	fs.BoolVar(&c.NetworkObservability, "network-observability", c.NetworkObservability, "Expose administrator network observability preview")
-	fs.BoolVar(&c.DisableNativeLogin, "disable-native-login", c.DisableNativeLogin, "Disable username/password login at /api/v1/auth/login.")
-	fs.StringVar(&c.SubmissionVerificationKeyPath, "submission-verification-key", c.SubmissionVerificationKeyPath, "Optional Ed25519 public key PEM for Astribot IAM workload submission assertions.")
-	fs.IntVar(&c.CameraMaxLiveStreams, "camera-max-live-streams", c.CameraMaxLiveStreams, "Maximum concurrent robot camera streams, 0 for unlimited.")
-	fs.IntVar(&c.CameraMaxLiveStreamsPerUser, "camera-max-live-streams-per-user", c.CameraMaxLiveStreamsPerUser, "Maximum concurrent robot camera streams per user, 0 for unlimited.")
-	fs.StringSliceVar(&c.RegistryBrowseAllowedHosts, "registry-browse-allowed-hosts", nil, "Exact host[:port] values or IP CIDRs permitted for read-only HTTPS registry browsing")
+	fs.BoolVar(&c.NetworkObservability, "network-observability", c.NetworkObservability,
+		"Expose administrator network observability preview")
+	fs.BoolVar(&c.DisableNativeLogin, "disable-native-login", c.DisableNativeLogin,
+		"Disable username/password login at /api/v1/auth/login.")
+	fs.StringVar(&c.SubmissionVerificationKeyPath, "submission-verification-key", c.SubmissionVerificationKeyPath,
+		"Optional Ed25519 public key PEM for Astribot IAM workload submission assertions.")
+	fs.IntVar(&c.CameraMaxLiveStreams, "camera-max-live-streams", c.CameraMaxLiveStreams,
+		"Maximum concurrent robot camera streams, 0 for unlimited.")
+	fs.IntVar(&c.CameraMaxLiveStreamsPerUser, "camera-max-live-streams-per-user", c.CameraMaxLiveStreamsPerUser,
+		"Maximum concurrent robot camera streams per user, 0 for unlimited.")
+	fs.StringSliceVar(&c.RegistryBrowseAllowedHosts, "registry-browse-allowed-hosts", nil,
+		"Exact host[:port] values or IP CIDRs permitted for read-only HTTPS registry browsing")
 	fs.StringVar(&c.StationAPIAddress, "station-api-address", "", "Station API HTTPS origin, as the Gateway reaches it")
 	fs.StringVar(&c.StationAPICAFile, "station-api-ca-file", "", "Station API CA bundle")
-	fs.StringVar(&c.StationGatewayCredentialFile, "station-gateway-credential-file", "", "Dedicated Station API network summary credential file")
-	fs.StringVar(&c.StationAPIBootstrapURL, "station-api-bootstrap-url", "", "Station API HTTPS origin as machines that join reach it")
+	fs.StringVar(&c.StationGatewayCredentialFile, "station-gateway-credential-file", "",
+		"Dedicated Station API network summary credential file")
+	fs.StringVar(&c.StationAPIBootstrapURL, "station-api-bootstrap-url", "",
+		"Station API HTTPS origin as machines that join reach it")
 }
 
 // setupAstribot is NewGateway's part for our state.
@@ -112,11 +120,13 @@ func (g *Gateway) initAstribot(ctx context.Context, restConfig *rest.Config) err
 	if len(g.config.RegistryBrowseAllowedHosts) == 0 {
 		return errors.New("--registry-browse-allowed-hosts is required")
 	}
-	g.networkSummary, err = stationidentity.NewNetworkClient(g.config.StationAPIAddress, g.config.StationAPICAFile, g.config.StationGatewayCredentialFile)
+	g.networkSummary, err = stationidentity.NewNetworkClient(
+		g.config.StationAPIAddress, g.config.StationAPICAFile, g.config.StationGatewayCredentialFile)
 	if err != nil {
 		return fmt.Errorf("configure Station network summaries: %w", err)
 	}
-	g.stationBootstrap, err = stationidentity.NewBootstrapClient(g.config.StationAPIBootstrapURL, g.config.StationAPIAddress, g.config.StationAPICAFile)
+	g.stationBootstrap, err = stationidentity.NewBootstrapClient(
+		g.config.StationAPIBootstrapURL, g.config.StationAPIAddress, g.config.StationAPICAFile)
 	if err != nil {
 		return fmt.Errorf("configure join codes: %w", err)
 	}

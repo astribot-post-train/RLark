@@ -59,7 +59,8 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 		return
 	}
-	log.FromContext(ctx).WithName("audit").Info("site node", "action", "delete", "actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name)
+	log.FromContext(ctx).WithName("audit").Info("site node", "action", "delete",
+		"actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name)
 	c.Status(http.StatusOK)
 }
 
@@ -99,7 +100,8 @@ func (g *Gateway) handleForgetConflictingStation(c *gin.Context) {
 	case err != nil:
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 	default:
-		log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict", "actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name, "recordUID", uid)
+		log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict",
+			"actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name, "recordUID", uid)
 		c.Status(http.StatusOK)
 	}
 }

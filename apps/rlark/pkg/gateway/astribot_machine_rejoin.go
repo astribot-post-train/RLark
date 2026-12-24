@@ -53,7 +53,8 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 		return
 	}
 	if !request.valid() {
-		respondError(c, http.StatusBadRequest, "INVALID_REJOIN_REQUEST", "cluster_id, request_id, and robot_model must be valid registered identifiers")
+		respondError(c, http.StatusBadRequest, "INVALID_REJOIN_REQUEST",
+			"cluster_id, request_id, and robot_model must be valid registered identifiers")
 		return
 	}
 	namespace, err := g.stationNamespace(c, request.ClusterID)
@@ -237,7 +238,8 @@ func rejoinModelRefusal(admitted, requested, classModel string) *refusal {
 		case requested == classModel:
 			return nil
 		case admitted != "" && admitted != classModel:
-			return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model must resolve the existing model conflict by matching the NodeClass")
+			return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH",
+				"robot_model must resolve the existing model conflict by matching the NodeClass")
 		case requested == "":
 			return nil
 		}

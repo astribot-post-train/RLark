@@ -63,7 +63,8 @@ func (g *Gateway) changeMachineSpec(
 // machineJoins are the NodeOperations and NodeJoins that join Machines, by the
 // Machine: it keeps those of its earlier requests too.
 func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
-	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(""), metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel})
+	ofMachines := metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel}
+	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(""), ofMachines)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +112,8 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 	}
 	view := stations.MachineView(machine, joinOf, nil)
 	if view.Phase == "Joined" || view.Joining {
-		respondError(c, http.StatusConflict, "MACHINE_IN_USE", "the machine is a node or its join is under way: remove the node or let the join stop first")
+		respondError(c, http.StatusConflict, "MACHINE_IN_USE",
+			"the machine is a node or its join is under way: remove the node or let the join stop first")
 		return
 	}
 	operations, nodeJoins, refused := g.deleteMachineJoins(ctx, machine.GetName())
@@ -125,8 +127,8 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 		respondRefusal(c, refused)
 		return
 	}
-	log.FromContext(ctx).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey), "machine", machine.GetName(),
-		"phase", view.Phase, "problem", view.Problem, "operations", operations, "nodeJoins", nodeJoins)
+	log.FromContext(ctx).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey),
+		"machine", machine.GetName(), "phase", view.Phase, "problem", view.Problem, "operations", operations, "nodeJoins", nodeJoins)
 	c.JSON(http.StatusOK, gin.H{"name": machine.GetName()})
 }
 
@@ -194,7 +196,8 @@ func (g *Gateway) stoppedMachineJoin(ctx context.Context, machine *stationv1alph
 	if machine.Status.NodeJoin != nil {
 		_, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, machine.Status.Operation, metav1.GetOptions{})
 		if err == nil {
-			return nil, refuse(http.StatusConflict, "MACHINE_JOINS_OVER_SSH", "the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
+			return nil, refuse(http.StatusConflict, "MACHINE_JOINS_OVER_SSH",
+				"the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
 		}
 		if !apierrors.IsNotFound(err) {
 			return nil, refuse(http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
@@ -265,7 +268,8 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 	site, phase := c.Query("site"), c.Query("phase")
 	items := make([]stations.Machine, 0, len(list.Items))
 	for i := range list.Items {
-		if view := stations.MachineView(&list.Items[i], joins, classes); (site == "" || view.Site == site) && (phase == "" || view.Phase == phase) {
+		view := stations.MachineView(&list.Items[i], joins, classes)
+		if (site == "" || view.Site == site) && (phase == "" || view.Phase == phase) {
 			items = append(items, view)
 		}
 	}

@@ -110,7 +110,9 @@ func siteNetworkStatusOf(status *stationv1alpha1.SiteNetworkStatus) siteNetworkS
 		Conditions:         append([]metav1.Condition{}, status.Conditions...),
 	}
 	for _, node := range status.Declared {
-		view.Declared = append(view.Declared, siteNetworkDeclaredNode{ClusterID: node.ClusterID, NodeName: node.NodeName, ConfigHash: node.ConfigHash})
+		view.Declared = append(view.Declared, siteNetworkDeclaredNode{
+			ClusterID: node.ClusterID, NodeName: node.NodeName, ConfigHash: node.ConfigHash,
+		})
 	}
 	return view
 }
@@ -194,8 +196,10 @@ func decodeSiteDiscovery(raw json.RawMessage) (*stationv1alpha1.SiteNetworkDisco
 	if value.Enabled == nil {
 		return nil, refuseInvalid("discovery.enabled is required")
 	}
-	discovery := &stationv1alpha1.SiteNetworkDiscovery{Enabled: *value.Enabled, Ranges: value.Ranges, IntervalSeconds: *cmp.Or(value.IntervalSeconds, new(int32(30))),
-		From: value.From, IncludeUnclassified: value.IncludeUnclassified, SSHPorts: value.SSHPorts}
+	discovery := &stationv1alpha1.SiteNetworkDiscovery{
+		Enabled: *value.Enabled, Ranges: value.Ranges, IntervalSeconds: *cmp.Or(value.IntervalSeconds, new(int32(30))),
+		From: value.From, IncludeUnclassified: value.IncludeUnclassified, SSHPorts: value.SSHPorts,
+	}
 	if err := checkSiteDiscovery(discovery); err != nil {
 		return nil, refuseInvalid(err.Error())
 	}
@@ -260,7 +264,9 @@ func discoverySourceString(from stationv1alpha1.SiteNetworkDiscoverySource) stri
 
 // networkWithDiscovery is the SiteNetwork of the version the caller read with the site's discovery changed, not yet
 // written, and what the discovery was.
-func (g *Gateway) networkWithDiscovery(ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refusal) {
+func (g *Gateway) networkWithDiscovery(
+	ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery,
+) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refusal) {
 	network, err := getTyped[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
 	if err != nil {
 		return nil, nil, refuseKubeError("SiteNetwork request failed", err)
@@ -273,23 +279,33 @@ func (g *Gateway) networkWithDiscovery(ctx context.Context, version, site string
 		return nil, nil, refuse(http.StatusNotFound, CodeResourceNotFound, "site not found")
 	}
 	if discovery != nil {
-		fromHub := slices.ContainsFunc(network.Spec.Nodes, func(node stationv1alpha1.SiteNetworkNode) bool {
-			return node.ClusterID == discovery.From.ClusterID && node.NodeName == discovery.From.NodeName && node.Role == "Hub"
-		})
-		if !fromHub {
-			return nil, nil, refuseInvalid(discoveryFromRule)
-		}
-		_, err := g.stationClient.Resource(stationClusterGVR).Get(ctx, discovery.From.ClusterID, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return nil, nil, refuseInvalid(discoveryFromRule)
-		}
-		if err != nil {
-			return nil, nil, refuseKubeError("Cluster request failed", err)
+		if refused := g.discoverySourceRefusal(ctx, &network.Spec, discovery.From); refused != nil {
+			return nil, nil, refused
 		}
 	}
 	previous := network.Spec.Sites[index].Discovery
 	network.Spec.Sites[index].Discovery = discovery
 	return &network, previous, nil
+}
+
+// discoverySourceRefusal is why the site is not searched from this node; nil when it is a Hub of a cluster there is.
+func (g *Gateway) discoverySourceRefusal(
+	ctx context.Context, network *stationv1alpha1.SiteNetworkSpec, from stationv1alpha1.SiteNetworkDiscoverySource,
+) *refusal {
+	isSource := func(node stationv1alpha1.SiteNetworkNode) bool {
+		return node.ClusterID == from.ClusterID && node.NodeName == from.NodeName && node.Role == "Hub"
+	}
+	if !slices.ContainsFunc(network.Nodes, isSource) {
+		return refuseInvalid(discoveryFromRule)
+	}
+	_, err := g.stationClient.Resource(stationClusterGVR).Get(ctx, from.ClusterID, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return refuseInvalid(discoveryFromRule)
+	}
+	if err != nil {
+		return refuseKubeError("Cluster request failed", err)
+	}
+	return nil
 }
 
 func (g *Gateway) writeSiteNetwork(ctx context.Context, network *stationv1alpha1.SiteNetwork) (*stationv1alpha1.SiteNetwork, *refusal) {

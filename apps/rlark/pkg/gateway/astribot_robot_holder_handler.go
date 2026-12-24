@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,7 +28,8 @@ import (
 // robot is done by itself once it answers again. The call is in the audit log.
 func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 	var request robotHolderRequest
-	if err := c.ShouldBindJSON(&request); err != nil || request.Holder != stations.RobotHeldVendor && request.Holder != stations.RobotHeldRLark {
+	err := c.ShouldBindJSON(&request)
+	if err != nil || !slices.Contains([]string{stations.RobotHeldVendor, stations.RobotHeldRLark}, request.Holder) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "holder must be vendor or rlark")
 		return
 	}
@@ -90,7 +92,9 @@ func (g *Gateway) joinedMachine(ctx context.Context, name, namespace string) (*s
 // robotHolder is who holds the robot, and whether its last change of hands stopped; refused while one is under way or
 // when nobody ever held it. A Machine without an admission (its change of hands was withdrawn, or it joined before
 // robots could change hands) is held as its NodeAdmission says, as station-controller reads it too.
-func (g *Gateway) robotHolder(ctx context.Context, machine *stationv1alpha1.Machine, namespace string) (holder string, stopped bool, refused *refusal) {
+func (g *Gateway) robotHolder(
+	ctx context.Context, machine *stationv1alpha1.Machine, namespace string,
+) (holder string, stopped bool, refused *refusal) {
 	stopped = machine.Status.Problem != ""
 	holder = ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Holder
 	discovered := machine.Status.Phase == stationv1alpha1.MachineDiscovered
@@ -111,7 +115,9 @@ func (g *Gateway) robotHolder(ctx context.Context, machine *stationv1alpha1.Mach
 }
 
 // askRobotHolder writes on the Machine who is to hold the robot; asked is false when that is who holds it already.
-func (g *Gateway) askRobotHolder(ctx context.Context, machine *stationv1alpha1.Machine, namespace string, request robotHolderRequest, actor string) (asked bool, refused *refusal) {
+func (g *Gateway) askRobotHolder(
+	ctx context.Context, machine *stationv1alpha1.Machine, namespace string, request robotHolderRequest, actor string,
+) (asked bool, refused *refusal) {
 	var holder string
 	machine, refused, err := g.changeMachineSpec(ctx, machine, func(machine *stationv1alpha1.Machine) (map[string]any, *refusal) {
 		held, stopped, refused := g.robotHolder(ctx, machine, namespace)
@@ -129,8 +135,8 @@ func (g *Gateway) askRobotHolder(ctx context.Context, machine *stationv1alpha1.M
 	if refused != nil || !asked {
 		return false, refused
 	}
-	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace, "node", machine.Status.NodeName,
-		"was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
+	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor,
+		"namespace", namespace, "node", machine.Status.NodeName, "was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
 	if apierrors.IsConflict(err) {
 		return false, refuseConflict("the robot changed meanwhile; try again")
 	}

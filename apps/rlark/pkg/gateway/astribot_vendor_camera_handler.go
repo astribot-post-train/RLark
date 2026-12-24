@@ -47,7 +47,8 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 		return
 	}
 	entry := machine.Status.Entry.Address
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, vendorCameraURL(entry), http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10))
+	offer := http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, vendorCameraURL(entry), offer)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, err.Error())
 		return
