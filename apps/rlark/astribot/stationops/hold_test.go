@@ -14,7 +14,7 @@ func TestHoldArmsOnceAndCannotRenewAfterRelease(t *testing.T) {
 	store := Holds{Records: fake.NewSimpleClientset().CoreV1().ConfigMaps("holds")}
 	target := Request{Target: Target{ClusterID: "cluster", Name: "robot", NodeUID: "current"}, ID: "gesture"}
 	at := time.Now()
-	update := func(actor, action string, elapsed time.Duration) error {
+	update := func(actor string, action holdAction, elapsed time.Duration) error {
 		return store.Update(t.Context(), target, actor, action, at.Add(elapsed))
 	}
 	read := func() Hold {

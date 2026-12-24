@@ -14,25 +14,35 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
+// stationView is an enrollment as the console reads it.
 type stationView struct {
-	Metadata struct {
-		Name      string `json:"name"`
-		Namespace string `json:"namespace"`
-		UID       string `json:"uid,omitempty"`
-	} `json:"metadata"`
-	Spec struct {
-		ClusterID string `json:"clusterID"`
-		NodeUID   string `json:"nodeUID"`
-	} `json:"spec"`
-	Status struct {
-		Node struct {
-			State         string `json:"state"`
-			PowerState    string `json:"powerState,omitempty"`
-			ControlsReady bool   `json:"controlsReady"`
-			HoldReady     bool   `json:"holdReady"`
-			RestartReady  bool   `json:"restartReady"`
-		} `json:"node"`
-	} `json:"status"`
+	Metadata stationMetadata `json:"metadata"`
+	Spec     stationSpec     `json:"spec"`
+	Status   stationStatus   `json:"status"`
+}
+
+type stationMetadata struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	UID       string `json:"uid,omitempty"`
+}
+
+type stationSpec struct {
+	ClusterID string `json:"clusterID"`
+	NodeUID   string `json:"nodeUID"`
+}
+
+type stationStatus struct {
+	Node stationNode `json:"node"`
+}
+
+// stationNode is what the station's Node says of the robot, and which commands its device takes.
+type stationNode struct {
+	State         string `json:"state"`
+	PowerState    string `json:"powerState,omitempty"`
+	ControlsReady bool   `json:"controlsReady"`
+	HoldReady     bool   `json:"holdReady"`
+	RestartReady  bool   `json:"restartReady"`
 }
 
 type member struct {
@@ -111,35 +121,41 @@ func (h ReadRoutes) enrollmentViews(ctx context.Context, cluster member, nodes m
 	}
 }
 
-// stationViewOf is an enrollment as the console shows it: Bound only when its current Node is an
-// enrolled, ready S1U that RLark drives; Conflict when the Node was replaced.
 func stationViewOf(cluster member, record *stationv1alpha1.NetworkEnrollment, node *corev1.Node) stationView {
-	var view stationView
-	view.Metadata.Name, view.Metadata.Namespace, view.Metadata.UID = record.Name, cluster.Namespace, string(record.UID)
-	view.Spec.ClusterID, view.Spec.NodeUID = cluster.ID, record.Spec.NodeUID
-	view.Status.Node.State = "Offline"
-	if node == nil || node.DeletionTimestamp != nil {
-		return view
+	return stationView{
+		Metadata: stationMetadata{Name: record.Name, Namespace: cluster.Namespace, UID: string(record.UID)},
+		Spec:     stationSpec{ClusterID: cluster.ID, NodeUID: record.Spec.NodeUID},
+		Status:   stationStatus{Node: stationNodeOf(record, node)},
 	}
-	if string(node.UID) != view.Spec.NodeUID {
-		view.Status.Node.State = "Conflict"
-		return view
+}
+
+// stationNodeOf is Bound only when the enrollment's current Node is an enrolled, ready S1U that RLark drives; Conflict
+// when the Node was replaced.
+func stationNodeOf(record *stationv1alpha1.NetworkEnrollment, node *corev1.Node) stationNode {
+	if node == nil || node.DeletionTimestamp != nil {
+		return stationNode{State: "Offline"}
+	}
+	uid := record.Spec.NodeUID
+	if string(node.UID) != uid {
+		return stationNode{State: "Conflict"}
 	}
 	ready := slices.ContainsFunc(node.Status.Conditions, func(c corev1.NodeCondition) bool {
 		return c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue
 	})
 	if record.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || !operableS1U(node) || !ready {
-		return view
+		return stationNode{State: "Offline"}
 	}
-	view.Status.Node.State = "Bound"
-	view.Status.Node.ControlsReady = node.Labels[stationControlReady] == view.Spec.NodeUID
-	view.Status.Node.HoldReady = node.Labels[stationHoldReady] == view.Spec.NodeUID
-	view.Status.Node.RestartReady = node.Labels[stationRestartReady] == view.Spec.NodeUID
+	bound := stationNode{
+		State:         "Bound",
+		ControlsReady: node.Labels[stationControlReady] == uid,
+		HoldReady:     node.Labels[stationHoldReady] == uid,
+		RestartReady:  node.Labels[stationRestartReady] == uid,
+	}
 	switch state := node.Labels[stations.RobotPowerStateLabel]; state {
 	case "off", "powered", "ready", "estop", "fault":
-		view.Status.Node.PowerState = state
+		bound.PowerState = state
 	}
-	return view
+	return bound
 }
 
 func stationOrder(station stationView) string {

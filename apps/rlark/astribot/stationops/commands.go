@@ -119,17 +119,17 @@ func (h CommandRoutes) pose(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid pose request", http.StatusBadRequest)
 		return
 	}
-	switch input.Action {
+	switch action := holdAction(input.Action); action {
 	case "stop":
 		h.batch(w, r, "pose", input.Action, input.Robots)
-	case "hold-begin", "hold-renew", "hold-release":
-		h.hold(w, r, input.Action, input.Robots)
+	case holdBegin, holdRenew, holdRelease:
+		h.hold(w, r, action, input.Robots)
 	default:
 		http.Error(w, "home requires a live hold", http.StatusBadRequest)
 	}
 }
 
-func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action string, robots []*Request) {
+func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action holdAction, robots []*Request) {
 	if len(robots) != 1 || robots[0] == nil || !robots[0].valid() || len(robots[0].ID) > 32 {
 		http.Error(w, "one valid robot and hold ID required", http.StatusBadRequest)
 		return
@@ -137,7 +137,7 @@ func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action strin
 	request := *robots[0]
 	actor, now := actorOf(r.Context()), time.Now()
 	_, err := h.Targets.Resolve(r.Context(), request.Target)
-	if err == nil && action == "hold-begin" {
+	if err == nil && action == holdBegin {
 		var created bool
 		created, err = h.Journal.Submit(r.Context(), Command{Request: request, Kind: "pose-hold", Actor: actor}, now.UTC())
 		if err == nil && !created {
@@ -148,7 +148,7 @@ func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action strin
 		err = h.Holds.Update(r.Context(), request, actor, action, now)
 	}
 	result := receipt{Request: request, Status: http.StatusServiceUnavailable}
-	result.settle(action == "hold-begin", err)
+	result.settle(action == holdBegin, err)
 	httpjson.Write(w, result.Status, result)
 }
 

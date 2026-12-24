@@ -193,7 +193,7 @@ func TestHungMemberDoesNotStopTheHoldsOfOthers(t *testing.T) {
 			requests = append(requests, target(fmt.Sprintf("hung-%d", i), "hung"))
 		}
 		for _, request := range requests {
-			for _, action := range []string{"hold-begin", "hold-renew"} {
+			for _, action := range []holdAction{holdBegin, holdRenew} {
 				if err := holds.Update(t.Context(), request, "user-1", action, time.Now()); err != nil {
 					t.Fatal(err)
 				}

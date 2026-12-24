@@ -19,6 +19,15 @@ import (
 const holdTTL = 3 * time.Second
 const holdSelector = "station.rlark.io/robot-hold=true"
 
+// holdAction is what an operator does with a hold: the pose route's actions but stop.
+type holdAction string
+
+const (
+	holdBegin   holdAction = "hold-begin"
+	holdRenew   holdAction = "hold-renew"
+	holdRelease holdAction = "hold-release"
+)
+
 type Hold struct {
 	Request
 	Actor    string
@@ -37,11 +46,9 @@ func holdName(target Target) string {
 	return commandName(Request{Target: target}) + "-hold"
 }
 
-func (h Holds) Update(ctx context.Context, request Request, actor, action string, now time.Time) error {
+func (h Holds) Update(ctx context.Context, request Request, actor string, action holdAction, now time.Time) error {
 	name := holdName(request.Target)
-	return retry.OnError(retry.DefaultBackoff, func(err error) bool {
-		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
-	}, func() error {
+	return retry.OnError(retry.DefaultBackoff, writtenMeanwhile, func() error {
 		record, err := h.Records.Get(ctx, name, metav1.GetOptions{})
 		create := apierrors.IsNotFound(err)
 		if err != nil && !create {
@@ -75,7 +82,7 @@ func (h Holds) Update(ctx context.Context, request Request, actor, action string
 
 // after is the robot's hold once the action is taken: the current one when there is nothing to change. The current
 // hold is empty when the robot never had one.
-func (h Hold) after(request Request, actor, action string, now time.Time) (Hold, error) {
+func (h Hold) after(request Request, actor string, action holdAction, now time.Time) (Hold, error) {
 	next := Hold{
 		Request: request, Actor: actor, Until: now.Add(holdTTL).UnixMilli(),
 		Revision: max(now.UnixMilli(), h.Revision+1),
@@ -83,14 +90,14 @@ func (h Hold) after(request Request, actor, action string, now time.Time) (Hold,
 	same := h.Request == request && h.Actor == actor
 	live := h.Until > now.UnixMilli()
 	switch action {
-	case "hold-begin":
+	case holdBegin:
 		if same {
 			return h, ErrConflict
 		}
 		if live {
 			return h, errHoldLive
 		}
-	case "hold-renew":
+	case holdRenew:
 		if !same || !live {
 			return h, errHoldEnded
 		}
@@ -98,13 +105,11 @@ func (h Hold) after(request Request, actor, action string, now time.Time) (Hold,
 			return h, nil
 		}
 		next.Armed = true
-	case "hold-release":
+	case holdRelease:
 		if h != (Hold{}) && !same {
 			return h, nil
 		}
 		next.Until, next.Released = 0, true
-	default:
-		return h, ErrConflict
 	}
 	return next, nil
 }

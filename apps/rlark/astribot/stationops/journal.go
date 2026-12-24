@@ -32,6 +32,11 @@ func commandName(request Request) string {
 	return "station-command-" + hex.EncodeToString(sum[:])
 }
 
+// writtenMeanwhile says that another writer made or changed the record between its read and this write.
+func writtenMeanwhile(err error) bool {
+	return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+}
+
 func (j KubernetesJournal) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {
 	content, err := json.Marshal(command)
 	if err != nil {

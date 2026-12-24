@@ -36,9 +36,7 @@ func (q RestartQueue) Submit(ctx context.Context, command Command, at time.Time)
 		return false, err
 	}
 	next := restartReservation{Command: command, At: at}
-	err = retry.OnError(retry.DefaultBackoff, func(err error) bool {
-		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
-	}, func() error { return q.reserve(ctx, &next) })
+	err = retry.OnError(retry.DefaultBackoff, writtenMeanwhile, func() error { return q.reserve(ctx, &next) })
 	if err != nil {
 		// A racing retry may have already completed the original publish.
 		if found, check := q.Commands.recorded(ctx, command); found || check != nil {
