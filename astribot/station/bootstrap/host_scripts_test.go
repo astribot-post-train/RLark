@@ -278,9 +278,11 @@ func TestTheNetworkIsRestartedByALaterRun(t *testing.T) {
 	}
 }
 
-// The runtime endpoint of a node is in either of its kubelet's configuration files, quoted or not.
+// The runtime endpoint of a node is in its kubelet's flags, which kubeadm before 1.34 wrote alone, or in either of the
+// configuration files, quoted or not.
 func TestTheRuntimeEndpointOfALeftInstallation(t *testing.T) {
 	for file, content := range map[string]string{
+		"kubeadm-flags.env":    `KUBELET_KUBEADM_ARGS="--container-runtime-endpoint=unix:///run/containerd-fleet/containerd.sock --node-ip=10.0.0.1"` + "\n",
 		"config.yaml":          `containerRuntimeEndpoint: "unix:///run/containerd-fleet/containerd.sock"` + "\n",
 		"instance-config.yaml": "containerRuntimeEndpoint: unix:///run/containerd-fleet/containerd.sock\n",
 	} {
@@ -374,6 +376,11 @@ func TestANodeIsNamedAsItsKubeletIs(t *testing.T) {
 		if output, err := h.run(". ./lib.sh; . ./lib-own-node.sh; node_name"); err != nil || output != want {
 			t.Errorf("%s: %q, %v", flags, output, err)
 		}
+	}
+	h.write("etc/default/kubelet", `KUBELET_EXTRA_ARGS="--hostname-override=gpu-07"`)
+	h.write("var/lib/kubelet/kubeadm-flags.env", `KUBELET_KUBEADM_ARGS="--node-ip=10.0.0.1"`)
+	if output, err := h.run(". ./lib.sh; . ./lib-own-node.sh; node_name"); err != nil || output != "gpu-07\n" {
+		t.Errorf("from the distribution's file: %q, %v", output, err)
 	}
 }
 

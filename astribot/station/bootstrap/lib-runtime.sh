@@ -34,11 +34,12 @@ socket_pid() { ss -Hxlp | awk -v s="$(readlink -f "$1")" '$5 == s' | sed -n 's/.
 # machine's containerd need not be in the PATH, nor be the only one.
 ctr_of() { echo "$(dirname "$(readlink "/proc/$(socket_pid "$1")/exe")")/ctr"; }
 
-# runtime_endpoint: the runtime socket this node's kubelet is configured with, or nothing. kubeadm keeps it in
-# instance-config.yaml and merges that into config.yaml.
+# runtime_endpoint: the runtime socket this node's kubelet is configured with, or nothing: its flag, which an
+# installation left by kubeadm before 1.34 has alone, or instance-config.yaml, merged into config.yaml.
 runtime_endpoint() {
-  sed -n 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' \
-    /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml 2>/dev/null | head -1
+  sed -n -e 's#.*--container-runtime-endpoint=unix://\([^ "]*\).*#\1#p' \
+    -e 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' \
+    /var/lib/kubelet/kubeadm-flags.env /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml 2>/dev/null | head -1
 }
 # kubelet_socket: that socket, which is there.
 kubelet_socket() {

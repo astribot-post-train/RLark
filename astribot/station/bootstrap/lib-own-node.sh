@@ -6,7 +6,8 @@
 as_node() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf "$@"; }
 # node_name: the name this machine has as a node: its kubelet's --hostname-override, else the hostname.
 node_name() {
-  sed -n "s/.*--hostname-override=\([^ \"']*\).*/\1/p" /var/lib/kubelet/kubeadm-flags.env 2>/dev/null | grep . ||
+  sed -n "s/.*--hostname-override=\([^ \"']*\).*/\1/p" \
+    /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet 2>/dev/null | head -1 | grep . ||
     hostname | tr '[:upper:]' '[:lower:]'
 }
 
