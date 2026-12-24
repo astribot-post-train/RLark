@@ -2432,11 +2432,9 @@ components:
           type: array
           items:
             type: object
-            required: [name, hasAccess, hasDiscovery, hostKeyFingerprints]
+            required: [name, hostKeyFingerprints]
             properties:
               name: {type: string}
-              hasAccess: {type: boolean}
-              hasDiscovery: {type: boolean}
               entryPort: {type: integer}
               hostKeyFingerprints: {type: array, items: {type: string}}
         status: {type: object, description: 'SiteNetwork status with status.declared[].config removed'}

@@ -41,7 +41,6 @@ function SiteDetails({
 
 function DiscoverableTypes({ nodeClasses, zh }: { nodeClasses: SiteNetworkNodeClass[]; zh: boolean }) {
   const t = bilingual(zh);
-  const switched = (on: boolean) => (on ? t("已开启", "on") : t("关闭", "off"));
   return (
     <section className="site-network-detail-section">
       <h4><Radar size={14} />{t("可发现类型", "Discoverable types")}</h4>
@@ -52,7 +51,7 @@ function DiscoverableTypes({ nodeClasses, zh }: { nodeClasses: SiteNetworkNodeCl
               <strong>{nodeClassLabel(item.name)}</strong>
               <small>
                 {t("入口端口", "Entry port")} {item.entryPort ?? "—"} · {t("访问", "Access")}{" "}
-                {switched(item.hasAccess)} · {t("发现", "Discovery")} {switched(item.hasDiscovery)}
+                {t("已开启", "on")} · {t("发现", "Discovery")} {t("已开启", "on")}
               </small>
             </div>
           ))}

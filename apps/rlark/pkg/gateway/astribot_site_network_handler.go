@@ -31,8 +31,6 @@ type siteNetworkMember struct {
 // siteNetworkClass is a NodeClass discovery finds machines of and RLark can log in to: no other is listed.
 type siteNetworkClass struct {
 	Name                string   `json:"name"`
-	HasAccess           bool     `json:"hasAccess"`
-	HasDiscovery        bool     `json:"hasDiscovery"`
 	EntryPort           int32    `json:"entryPort,omitempty"`
 	HostKeyFingerprints []string `json:"hostKeyFingerprints"`
 }
@@ -85,7 +83,7 @@ func siteNetworkClassesOf(classes []stationv1alpha1.NodeClass) []siteNetworkClas
 		if access == nil || discovery == nil {
 			continue
 		}
-		views = append(views, siteNetworkClass{Name: class.Name, HasAccess: true, HasDiscovery: true, EntryPort: access.Entry.Port,
+		views = append(views, siteNetworkClass{Name: class.Name, EntryPort: access.Entry.Port,
 			HostKeyFingerprints: append([]string{}, discovery.HostKeyFingerprints...)})
 	}
 	return views
