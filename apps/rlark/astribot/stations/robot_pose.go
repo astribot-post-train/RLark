@@ -18,9 +18,12 @@ import (
 const (
 	// homeTimeout is the permit's life: the start of a press held up longer is not sent. The robot refuses for 5 s after
 	// a stop, so no press made before the stop starts a movement after it.
-	homeTimeout                                   = 3 * time.Second
-	stopTimeout, stopAttemptTimeout, stopAttempts = 5 * time.Second, 1500 * time.Millisecond, 3
-	stopRetryAfter                                = 250 * time.Millisecond
+	homeTimeout = 3 * time.Second
+
+	stopTimeout        = 5 * time.Second
+	stopAttempts       = 3
+	stopAttemptTimeout = 1500 * time.Millisecond
+	stopRetryAfter     = 250 * time.Millisecond
 )
 
 // poseAction is what the pose route is asked for. The actions of a roll call go on to the robot's power service by the
@@ -53,20 +56,22 @@ func (r RobotRoutes) pose(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var do func(context.Context, robotCaller, robotRef) robotOutcome
 	switch request.Action {
 	case poseHome:
-		do = r.home
+		r.pressPose(c, caller, request.Action, request.Robots, r.home)
 	case poseStop:
-		do = r.stop
-	default:
+		r.pressPose(c, caller, request.Action, request.Robots, r.stop)
+	case rollCallStart, rollCallStop, rollCallStatus:
 		r.rollCall(c, caller, request.Action, request.RequestID, request.Robots)
-		return
 	}
+}
+
+func (r RobotRoutes) pressPose(c *gin.Context, caller robotCaller, action poseAction, robots []robotRef,
+	press func(context.Context, robotCaller, robotRef) robotOutcome) {
 	ctx := c.Request.Context()
-	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) robotOutcome {
-		outcome := do(ctx, caller, robot)
-		log.FromContext(ctx).WithName("audit").Info("robot pose", "action", request.Action, "actor", caller.actor,
+	c.JSON(http.StatusOK, batch(robots, func(robot robotRef) robotOutcome {
+		outcome := press(ctx, caller, robot)
+		log.FromContext(ctx).WithName("audit").Info("robot pose", "action", action, "actor", caller.actor,
 			"namespace", robot.Namespace, "node", robot.Name, "status", outcome.Status, "reason", outcome.Reason)
 		return outcome
 	}))
