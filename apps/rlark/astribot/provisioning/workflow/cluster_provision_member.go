@@ -22,18 +22,6 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// registryOf is the registry a docker config's single entry is for.
-func registryOf(dockerConfigJSON string) string {
-	var config struct {
-		Auths map[string]json.RawMessage `json:"auths"`
-	}
-	_ = json.Unmarshal([]byte(dockerConfigJSON), &config)
-	for registry := range config.Auths {
-		return registry
-	}
-	return ""
-}
-
 func (r *provisionRun) agent(ctx context.Context) (string, error) {
 	p := r.p
 	if err := r.g.reserveProvisionCluster(ctx, p); err != nil {
@@ -119,7 +107,11 @@ func (g *Service) registryPullSecrets(
 		return nil, "", fmt.Errorf("read the cluster's image registry credentials: %w", err)
 	}
 	for _, s := range pulls {
-		if registryOf(s.DockerConfigJSON) == relRegistry {
+		var config struct {
+			Auths map[string]json.RawMessage `json:"auths"`
+		}
+		_ = json.Unmarshal([]byte(s.DockerConfigJSON), &config)
+		if _, found := config.Auths[relRegistry]; found {
 			return pulls, s.Name, nil
 		}
 	}
