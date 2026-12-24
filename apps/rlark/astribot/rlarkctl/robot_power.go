@@ -23,12 +23,19 @@ const powerDesiredLabel = "rlark.io/power-desired"
 // desiredPower returns the power-desired label that the console button for action sets, given the current label
 // ("" means ready).
 func desiredPower(action, desired string) string {
-	switch {
-	case action == "driver-on":
-		return "ready"
-	case action == "off", desired == "off" && action == "driver-off":
+	switch action {
+	case "off":
 		return "off"
-	case action == "driver-off", desired == "off", desired == "powered":
+	case "driver-on":
+		return "ready"
+	case "driver-off":
+		if desired == "off" {
+			return "off"
+		}
+		return "powered"
+	}
+	// on starts no driver that was stopped.
+	if desired == "off" || desired == "powered" {
 		return "powered"
 	}
 	return "ready"

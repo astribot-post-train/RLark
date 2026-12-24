@@ -157,6 +157,6 @@ func (o *options) waitCommand() *cobra.Command {
 	cmd.Flags().StringSliceVar(&until.done, "until", nil, "The values that end the wait")
 	cmd.Flags().StringSliceVar(&until.failed, "fail", nil, "The values that fail it")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long to wait")
-	_ = cmd.MarkFlagRequired("until")
+	requireFlags(cmd, "until")
 	return cmd
 }

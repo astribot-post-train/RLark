@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	jobs "github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/job"
 )
 
@@ -48,7 +49,7 @@ var jobGroups = []group{
 		{verb: "list", method: http.MethodGet, path: crds + "jobs", short: "List Jobs, archived ones too",
 			query: optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order"),
 			answer: listOf([]column{
-				{"NAME", "metadata.name"}, {"DISPLAY", "metadata.annotations[rlark.io/display-name]"}, {"PHASE", "status.phase"},
+				{"NAME", "metadata.name"}, {"DISPLAY", "metadata.annotations[" + stations.DisplayNameAnnotation + "]"}, {"PHASE", "status.phase"},
 				{"SUSPENDED", "spec.suspended"}, {"BY", "metadata.annotations[rlark.io/submitted-by]"},
 				{"CREATED", "metadata.creationTimestamp"},
 			})},
@@ -67,7 +68,7 @@ var jobGroups = []group{
 		{verb: "display-name", arguments: takes("name", "displayName"), method: http.MethodPatch, path: crds + "jobs/{name}",
 			short: "Set a Job's display name",
 			body: bodyForm{own: func(args []string) object {
-				return object{"metadata": object{"annotations": object{"rlark.io/display-name": args[1]}}}
+				return object{"metadata": object{"annotations": object{stations.DisplayNameAnnotation: args[1]}}}
 			}}},
 		{verb: "set-tags", arguments: takes("name"), method: http.MethodPatch, path: crds + "jobs/{name}",
 			short: "Replace a Job's tags", body: bodyForm{filling: tagsFilling}, note: "The tags it had go."},

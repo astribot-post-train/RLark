@@ -130,8 +130,7 @@ func merge(base, over object) object {
 }
 
 func put(body object, path string, value any) object {
-	parts := segments(path)
-	for _, part := range slices.Backward(parts) {
+	for _, part := range slices.Backward(segments(path)) {
 		value = object{part: value}
 	}
 	return merge(body, value.(object))
