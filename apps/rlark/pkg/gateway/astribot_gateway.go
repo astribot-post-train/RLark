@@ -215,8 +215,8 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	imageRegistries := adminAPI.Group("/image-registries")
 	{
 		imageRegistries.GET("/:id/repositories", g.handleRegistryRepositories)
-		imageRegistries.GET("/:id/tags", g.handleRegistryTags)
-		imageRegistries.GET("/:id/tag-details", g.handleRegistryTagDetails)
+		imageRegistries.GET("/:id/tags", registryTags(g, g.registries.Tags))
+		imageRegistries.GET("/:id/tag-details", registryTags(g, g.registries.TagDetails))
 		imageRegistries.GET("/:id/manifest", g.handleRegistryManifest)
 	}
 	api.GET("/image-registries/:id/password", g.auditRegistryPasswordAccess(), requireAdmin(), g.handleGetImageRegistryPassword)

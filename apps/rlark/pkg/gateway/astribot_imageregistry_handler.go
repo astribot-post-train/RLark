@@ -27,11 +27,9 @@ func (g *Gateway) auditRegistryPasswordAccess() gin.HandlerFunc {
 }
 
 func (g *Gateway) handleGetImageRegistryPassword(c *gin.Context) {
-	account, ok := g.registryAccount(c)
-	if !ok {
-		return
+	if account, ok := g.registryAccount(c); ok {
+		c.JSON(http.StatusOK, gin.H{"password": account.Password})
 	}
-	c.JSON(http.StatusOK, gin.H{"password": account.Password})
 }
 
 func registryCredentialIn(secret *corev1.Secret) (credential storedImageRegistryCredential, err error) {

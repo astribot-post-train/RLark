@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
@@ -40,17 +42,15 @@ func (g *Gateway) handleRegistryRepositories(c *gin.Context) {
 	}
 }
 
-func (g *Gateway) handleRegistryTags(c *gin.Context) {
-	if account, ok := g.registryAccount(c); ok {
-		page, refused := g.registries.Tags(c.Request.Context(), account, c.Query("repository"), c.Query("last"))
-		respondResult(c, page, refused)
-	}
-}
-
-func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
-	if account, ok := g.registryAccount(c); ok {
-		page, refused := g.registries.TagDetails(c.Request.Context(), account, c.Query("repository"), c.Query("last"))
-		respondResult(c, page, refused)
+// registryTags answers a page of the repository's tags as list tells them.
+func registryTags[T any](
+	g *Gateway, list func(ctx context.Context, account registry.Account, repository, last string) (registry.Page[T], *refuse.Refusal),
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if account, ok := g.registryAccount(c); ok {
+			page, refused := list(c.Request.Context(), account, c.Query("repository"), c.Query("last"))
+			respondResult(c, page, refused)
+		}
 	}
 }
 
