@@ -209,7 +209,7 @@ func nodesUnpressured(baseline, current Snapshot, _ map[string]string) Result {
 	reporting := 0
 	for id, now := range current.Observations {
 		// A report that is not fresh says what the Node was under then.
-		if !now.Fresh || now.Pressures == nil {
+		if !now.Fresh {
 			continue
 		}
 		reporting++
@@ -218,14 +218,14 @@ func nodesUnpressured(baseline, current Snapshot, _ map[string]string) Result {
 			switch {
 			case slices.Contains(was, pressure):
 			case was == nil:
-				// Not known to be new, and not known to be old.
+				// The node had not reported when the run began: not known to be new, and not known to be old.
 				faults = append(faults, fmt.Sprintf("%s is under %s; the baseline has no reading of it", id, pressure))
 			default:
 				faults = append(faults, fmt.Sprintf("%s is under %s, was not", id, pressure))
 			}
 		}
 	}
-	return result(faults, fmt.Sprintf("%d nodes under no pressure they were not under before; %d not read: their last fresh report has none", reporting, len(current.Observations)-reporting))
+	return result(faults, fmt.Sprintf("%d nodes under no pressure they were not under before; %d not read: their last report is not fresh", reporting, len(current.Observations)-reporting))
 }
 
 // gatewaysUnderstand holds when every member that is given a document runs a
