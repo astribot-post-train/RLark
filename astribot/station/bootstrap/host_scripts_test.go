@@ -276,10 +276,10 @@ func TestTheNetworkIsRestartedByALaterRun(t *testing.T) {
 	}
 }
 
-// The runtime endpoint of a node made by kubeadm 1.34 or later, which has no flag for it, and one that has.
+// The runtime endpoint of a node is in either of the kubelet's configuration files, quoted or not.
 func TestTheRuntimeEndpointOfALeftInstallation(t *testing.T) {
 	for file, content := range map[string]string{
-		"kubeadm-flags.env":    `KUBELET_KUBEADM_ARGS="--container-runtime-endpoint=unix:///run/containerd-fleet/containerd.sock --node-ip=10.0.0.1"` + "\n",
+		"config.yaml":          `containerRuntimeEndpoint: "unix:///run/containerd-fleet/containerd.sock"` + "\n",
 		"instance-config.yaml": "containerRuntimeEndpoint: unix:///run/containerd-fleet/containerd.sock\n",
 	} {
 		h := newHost(t)

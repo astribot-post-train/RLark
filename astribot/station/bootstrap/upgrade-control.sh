@@ -18,7 +18,8 @@ phase_control() {
   preflight=$(cgroup_v1)
   if [ -n "$preflight" ]; then options="$options --ignore-preflight-errors=$preflight"; fi
   if [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
-    upgrade_node_configuration $options
+    logged "$keep/upgrade-node.log" "kubeadm upgrade node" kubeadm upgrade node $options
+    stamp "node configuration at $KUBE_VERSION"
   elif [ "$(control_plane_versions)" = "$KUBE_VERSION" ]; then
     rewrite_controller_manager
   else
@@ -79,15 +80,4 @@ rewrite_controller_manager() {
   logged "$keep/controller-manager.log" "kubeadm init phase control-plane controller-manager" \
     kubeadm init phase control-plane controller-manager --config "$keep/kubeadm.yaml"
   stamp "control plane at $KUBE_VERSION already: the controller manager's manifest written from the cluster's configuration"
-}
-
-# upgrade_node_configuration OPTION...: kubeadm upgrade node with the options.
-upgrade_node_configuration() {
-  # kubeadm reads the node's runtime socket from an annotation of the Node,
-  # which a node that was not joined by kubeadm join alone may lack.
-  [ -n "$(as_node get node "$node" -o jsonpath='{.metadata.annotations.kubeadm\.alpha\.kubernetes\.io/cri-socket}')" ] ||
-    as_node annotate node "$node" "kubeadm.alpha.kubernetes.io/cri-socket=unix://$SOCKET" >/dev/null
-  logged "$keep/upgrade-node.log" "kubeadm upgrade node" \
-    kubeadm upgrade node "$@"
-  stamp "node configuration at $KUBE_VERSION"
 }
