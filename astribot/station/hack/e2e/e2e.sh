@@ -124,7 +124,7 @@ services() {
   docker rm -f $X-station-api $X-station-controller >/dev/null 2>&1 || true
   docker run -d --restart unless-stopped --name $X-station-controller ${STATION_CONTROLLER_RUN:---network kind} \
     -v "$D/identity/station-controller:/identity:ro" -v "$D/pki:/pki:ro" station-v2/station-controller:"$TAG" \
-    --management-kubeconfig=/identity/kubeconfig --member-credentials-namespace=station-member-credentials ${STATION_CONTROLLER_ARGS:-} >/dev/null
+    --management-kubeconfig=/identity/kubeconfig ${STATION_CONTROLLER_ARGS:-} >/dev/null
   docker run -d --restart unless-stopped --name $X-station-api --network kind ${STATION_API_IP:+--ip $STATION_API_IP} --user 65532 \
     -v "$D/identity/station-api:/identity:ro" -v "$D/pki:/pki:ro" station-v2/rlark:"$TAG" \
     /usr/local/bin/station-api --addr=:18443 --kubeconfig=/identity/kubeconfig --member-credentials-namespace=station-member-credentials \
