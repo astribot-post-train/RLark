@@ -1,6 +1,6 @@
 import { bilingual, type ZhEn } from "../i18n.js";
 import type { ControlledRobot } from "./controlledRobot.js";
-import { robotPowerState } from "./robotPower.js";
+import { robotPowerHomeBlocked, robotPowerState } from "./robotPower.js";
 import { robotPowerNote, type RobotPoseReport } from "./robotPowerNote.js";
 import { parenthesized, robotReasonLabel } from "./robotReasons.js";
 
@@ -42,15 +42,6 @@ const texts = {
   stateUnknown: ["状态不明，按急停", "Unknown state: press the emergency stop"],
 } satisfies Record<string, ZhEn>;
 const text = (key: keyof typeof texts, zh: boolean) => bilingual(zh)(...texts[key]);
-
-// Why home cannot be pressed, by power state; any other state has not been reported.
-const homeBlockedTexts: Record<string, ZhEn> = {
-  off: ["电源未上电，先上电", "Power it on first"],
-  powered: ["驱动没在跑，先启动驱动", "Start the driver first"],
-  estop: ["急停已按下", "The emergency stop is pressed"],
-  unknown: ["读不到电源状态，厂商监控没有应答", "The power state is unreadable; the vendor's monitor does not answer"],
-  unreported: ["电源状态未上报", "The power state has not been reported"],
-};
 
 const inMotion = (report: RobotPoseReport) =>
   report.phase === "moving" || report.phase === "stopping";
@@ -146,9 +137,8 @@ export function homeBlocked(
 ): string {
   const state = robotPowerState(robot.labels);
   if (view?.moving) return view.text;
-  if (state === "ready") return "";
   if (state === "fault") return robotReasonLabel(`fault: ${robotPowerNote(robot.powerNote).errors?.join(",") ?? ""}`, zh);
-  return bilingual(zh)(...(homeBlockedTexts[state] ?? homeBlockedTexts.unreported));
+  return robotPowerHomeBlocked(state, zh);
 }
 
 // The desired pose on a robot Node: "home" for rlark.io/robot-pose "home.<when>" (each press a new value), "" for any.

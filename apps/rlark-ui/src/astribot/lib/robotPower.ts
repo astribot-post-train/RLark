@@ -106,13 +106,55 @@ export function robotPowerAfter(
   )[action];
 }
 
-// What keeps every action but power-off from acting in an alarm state, and the driver actions before power is reported.
-const powerAlerts: Partial<Record<RobotPowerState | "", ZhEn>> = {
-  estop: ["急停已按下，先解除急停", "The emergency stop is pressed; release it first"],
-  fault: ["电源状态为硬件报错", "The power reports a hardware error"],
-  unknown: ["读不到电源状态，电源服务会拒绝", "The power state is unreadable; the power service will refuse"],
-  "": ["电源状态未上报", "The power state has not been reported"],
+// What a power state keeps from being used, in the words of each place that says so.
+interface PowerLimits {
+  // Every power and driver action without an answer of its own in powerActionBlocks.
+  action?: ZhEn;
+  // The home button; with a hardware error the robot's codes say it (homeBlocked, lib/robotPose.ts).
+  home?: ZhEn;
+  // The line under a tile's controls.
+  note?: ZhEn;
+}
+
+const powerLimits: Record<RobotPowerState | "", PowerLimits> = {
+  off: {
+    home: ["电源未上电，先上电", "Power it on first"],
+    note: ["未上电：启动驱动与回位需先上电", "Power is off: start the driver and home need power first"],
+  },
+  powered: { home: ["驱动没在跑，先启动驱动", "Start the driver first"] },
+  ready: {},
+  estop: {
+    action: ["急停已按下，先解除急停", "The emergency stop is pressed; release it first"],
+    home: ["急停已按下", "The emergency stop is pressed"],
+    note: [
+      "急停已按下：上电与启动驱动不可用，下电仍可下发",
+      "Emergency stop pressed: power-on and start-driver are unavailable; power-off can still be sent",
+    ],
+  },
+  fault: {
+    action: ["电源状态为硬件报错", "The power reports a hardware error"],
+    note: [
+      "硬件报错：上电与启动驱动不可用，下电仍可下发",
+      "Hardware error: power-on and start-driver are unavailable; power-off can still be sent",
+    ],
+  },
+  unknown: {
+    action: ["读不到电源状态，电源服务会拒绝", "The power state is unreadable; the power service will refuse"],
+    home: ["读不到电源状态，厂商监控没有应答", "The power state is unreadable; the vendor's monitor does not answer"],
+    note: ["读不到电源状态：操作可能被电源服务拒绝", "The power state is unreadable: the power service may refuse the command"],
+  },
+  "": {
+    action: ["电源状态未上报", "The power state has not been reported"],
+    home: ["电源状态未上报", "The power state has not been reported"],
+    note: ["电源状态未上报：驱动操作暂不可用", "The power state has not been reported: driver controls wait for it"],
+  },
 };
+
+function powerLimit(state: RobotPowerState | "", place: keyof PowerLimits, zh: boolean): string {
+  const said = powerLimits[state][place];
+  return said ? bilingual(zh)(...said) : "";
+}
+
 // Per action, the states with their own answer: what is in the way, or null where the action can be used.
 const powerActionBlocks: Record<RobotPowerAction, Partial<Record<RobotPowerState | "", ZhEn | null>>> = {
   power_on: { powered: ["已上电", "Already powered"], ready: ["已上电，驱动在跑", "Powered; the driver is running"], off: null, "": null },
@@ -126,9 +168,12 @@ const powerActionBlocks: Record<RobotPowerAction, Partial<Record<RobotPowerState
 // looking available, and says what is in the way.
 export function robotPowerActionBlocked(action: RobotPowerAction, state: RobotPowerState | "", zh: boolean): string {
   const own = powerActionBlocks[action][state];
-  const said = own === undefined ? powerAlerts[state] : own;
-  return said ? bilingual(zh)(...said) : "";
+  if (own === undefined) return powerLimit(state, "action", zh);
+  return own ? bilingual(zh)(...own) : "";
 }
+
+// Why the power state keeps a robot from being sent home: "" when it does not.
+export const robotPowerHomeBlocked = (state: RobotPowerState | "", zh: boolean) => powerLimit(state, "home", zh);
 
 const powerActionTimings: Record<RobotPowerAction, ZhEn> = {
   power_on: ["上电约十几秒", "power-on takes seconds to tens of seconds"],
@@ -155,23 +200,6 @@ export function robotPowerActionWait(
   );
 }
 
-const powerStateNotes: Partial<Record<RobotPowerState | "", ZhEn>> = {
-  off: ["未上电：启动驱动与回位需先上电", "Power is off: start the driver and home need power first"],
-  estop: [
-    "急停已按下：上电与启动驱动不可用，下电仍可下发",
-    "Emergency stop pressed: power-on and start-driver are unavailable; power-off can still be sent",
-  ],
-  fault: [
-    "硬件报错：上电与启动驱动不可用，下电仍可下发",
-    "Hardware error: power-on and start-driver are unavailable; power-off can still be sent",
-  ],
-  unknown: ["读不到电源状态：操作可能被电源服务拒绝", "The power state is unreadable: the power service may refuse the command"],
-  "": ["电源状态未上报：驱动操作暂不可用", "The power state has not been reported: driver controls wait for it"],
-};
-
 // The visible line under a tile's controls: what in the current state makes one of them unavailable. Empty while
 // the robot reports a state in which the relevant control can act.
-export function robotPowerStateNote(state: RobotPowerState | "", zh: boolean): string {
-  const note = powerStateNotes[state];
-  return note ? bilingual(zh)(...note) : "";
-}
+export const robotPowerStateNote = (state: RobotPowerState | "", zh: boolean) => powerLimit(state, "note", zh);
