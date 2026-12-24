@@ -55,11 +55,11 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	if policy == nil || policy.Deployment != request.Deployment || policy.Mode != request.Mode {
 		return errors.New("no matching image-only upgrade executor policy")
 	}
-	target, nodeImage, err := parseImagePlan(request.DeployConfig, request.Mode == ManagedNodeMode)
+	plan, err := ParseImagePlan(request.DeployConfig, request.Mode)
 	if err != nil {
 		return err
 	}
-	attempt := imageAttempt{member: member, reader: reader, request: request, policy: policy, target: target, nodeImage: nodeImage}
+	attempt := imageAttempt{member: member, reader: reader, request: request, policy: policy, plan: plan}
 	approved := imageOnlyExecutor(request.ChildUID, policy.ExecutorImage)
 	lease, err := acquireExecutorLease(ctx, member, request.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
 		return readExecutor(ctx, member, request.ExecutorIdentity, approved)
@@ -77,12 +77,11 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 
 // imageAttempt is one Pod's run of an image-only request under the member policy.
 type imageAttempt struct {
-	member    kubernetes.Interface
-	reader    client.Reader
-	request   JobRequest
-	policy    *JobPolicy
-	target    Images
-	nodeImage string
+	member  kubernetes.Interface
+	reader  client.Reader
+	request JobRequest
+	policy  *JobPolicy
+	plan    ImagePlan
 }
 
 func (a imageAttempt) run(lease *executorLease) error {
@@ -97,7 +96,7 @@ func (a imageAttempt) run(lease *executorLease) error {
 		Deployments: a.member.AppsV1().Deployments(Namespace), ExpectedDeployment: a.request.Deployment,
 		HealthTimeout: a.request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.Check, NodeAgents: nodes,
 	}
-	return executor.Run(lease.work, a.target, a.nodeImage, a.request.AutoRollback)
+	return executor.Run(lease.work, a.plan, a.request.AutoRollback)
 }
 
 // nodeAgentImages is the mode's node Agent adapter. Under the held Lease,
@@ -108,7 +107,7 @@ func (a imageAttempt) nodeAgentImages(ctx context.Context, checkpoint ConfigMapC
 	}
 	broker := &brokerNodeImages{
 		broker: a.policy.broker, cluster: a.request.Cluster, identity: a.request.ExecutorIdentity,
-		target: a.nodeImage, deployment: a.target, token: readBrokerToken,
+		plan: a.plan, token: readBrokerToken,
 	}
 	return broker, broker.verifyRecovery(ctx, checkpoint)
 }

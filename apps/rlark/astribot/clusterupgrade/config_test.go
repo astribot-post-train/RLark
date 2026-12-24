@@ -15,9 +15,9 @@ kubernetes:
   agent-image: registry.example/agent@` + digest + `
   image: registry.example/tools@` + digest + "\n"
 
-func TestParseImages(t *testing.T) {
-	want := Images{"registry.example/agent@" + digest, "registry.example/tools@" + digest}
-	if got, err := ParseImages(imagesConfig); err != nil || got != want {
+func TestParseImagePlan(t *testing.T) {
+	want := ImagePlan{Target: Images{"registry.example/agent@" + digest, "registry.example/tools@" + digest}}
+	if got, err := ParseImagePlan(imagesConfig, ClusterOnlyMode); err != nil || got != want {
 		t.Fatalf("parse = %+v, %v", got, err)
 	}
 	for _, input := range []string{
@@ -26,11 +26,11 @@ func TestParseImages(t *testing.T) {
 		imagesConfig + "---\nplane: data\n",
 		strings.Replace(imagesConfig, "@"+digest, ":latest", 1),
 	} {
-		if _, err := ParseImages(input); err == nil {
+		if _, err := ParseImagePlan(input, ClusterOnlyMode); err == nil {
 			t.Fatalf("accepted invalid configuration: %s", input)
 		}
 	}
-	_, err := ParseImages(imagesConfig + "  image-pull-secrets: [secret]\n")
+	_, err := ParseImagePlan(imagesConfig+"  image-pull-secrets: [secret]\n", ClusterOnlyMode)
 	var field *FieldError
 	if !errors.As(err, &field) || field.Field != "kubernetes.image-pull-secrets" {
 		t.Fatalf("unexpected rejected field: %v", err)

@@ -80,7 +80,7 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 		if ValidatePinnedImage(batch.Managed.ExecutorImage) != nil {
 			return BatchPlan{}, errors.New("managed executorImage must be pinned by sha256 digest")
 		}
-		if _, _, err := parseImagePlan(batch.Managed.DeployConfig, true); err != nil {
+		if _, err := ParseImagePlan(batch.Managed.DeployConfig, ManagedNodeMode); err != nil {
 			return BatchPlan{}, fmt.Errorf("managed DeployConfig: %w", err)
 		}
 	}
@@ -116,7 +116,7 @@ func (p BatchPlan) ForCluster(cluster rlark.Cluster) (BatchTarget, error) {
 func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
 	if p.batch == nil {
 		// An unsupported field is the more specific error to report.
-		if _, err := ParseImages(p.plainDeployConfig); err != nil {
+		if _, err := ParseImagePlan(p.plainDeployConfig, ClusterOnlyMode); err != nil {
 			return BatchTarget{}, err
 		}
 	}

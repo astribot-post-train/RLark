@@ -15,9 +15,8 @@ import (
 // Checkpoint identifies one immutable upgrade attempt. The actual Job must
 // persist it before changing either workload so a replacement can resume.
 type Checkpoint struct {
+	ImagePlan
 	Deployment  DeploymentTarget
-	Target      Images
-	NodeImage   string
 	NodeAgent   NodeAgentTarget
 	RollingBack bool
 	Completed   bool
@@ -57,7 +56,7 @@ type Executor struct {
 var ErrRolledBack = errors.New("upgrade failed and the previous images were restored")
 var ErrRollbackFailed = errors.New("upgrade failed and rollback did not complete")
 
-func (e Executor) Run(ctx context.Context, target Images, nodeImage string, autoRollback bool) error {
+func (e Executor) Run(ctx context.Context, plan ImagePlan, autoRollback bool) error {
 	var checkpoint Checkpoint
 	var exists bool
 	err := retryMemberAPI(ctx, func(call context.Context) (err error) {
@@ -68,10 +67,10 @@ func (e Executor) Run(ctx context.Context, target Images, nodeImage string, auto
 		return fmt.Errorf("load upgrade checkpoint: %w", executorInterrupted(ctx, err))
 	}
 	if !exists {
-		if checkpoint, err = e.newCheckpoint(ctx, target, nodeImage); err != nil {
+		if checkpoint, err = e.newCheckpoint(ctx, plan); err != nil {
 			return executorInterrupted(ctx, err)
 		}
-	} else if checkpoint.Target != target || checkpoint.NodeImage != nodeImage || checkpoint.Deployment.Name != e.ExpectedDeployment {
+	} else if checkpoint.ImagePlan != plan || checkpoint.Deployment.Name != e.ExpectedDeployment {
 		return errors.New("upgrade request differs from the persisted checkpoint")
 	}
 	switch {
@@ -114,7 +113,7 @@ func (e Executor) recordCompletion(ctx context.Context, checkpoint Checkpoint) e
 }
 
 // newCheckpoint records the live baseline before the first write.
-func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage string) (Checkpoint, error) {
+func (e Executor) newCheckpoint(ctx context.Context, plan ImagePlan) (Checkpoint, error) {
 	if err := retryMemberAPI(ctx, e.CheckLease); err != nil {
 		return Checkpoint{}, err
 	}
@@ -131,10 +130,10 @@ func (e Executor) newCheckpoint(ctx context.Context, target Images, nodeImage st
 	if err != nil {
 		return Checkpoint{}, err
 	}
-	if (nodes.ClusterUID == "") != (nodeImage == "") {
+	if (nodes.ClusterUID == "") != (plan.NodeImage == "") {
 		return Checkpoint{}, errors.New("an explicit node Agent target is required exactly when managed node Agents are present")
 	}
-	checkpoint := Checkpoint{Deployment: deployment, Target: target, NodeImage: nodeImage, NodeAgent: nodes}
+	checkpoint := Checkpoint{ImagePlan: plan, Deployment: deployment, NodeAgent: nodes}
 	if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
 		return Checkpoint{}, fmt.Errorf("persist upgrade checkpoint: %w", err)
 	}

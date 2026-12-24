@@ -41,7 +41,7 @@ func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, m
 	if err != nil {
 		return NodeImageGrant{}, err
 	}
-	deployment, nodeImage, err := parseImagePlan(child.Spec.ConfigPatch, true)
+	plan, err := ParseImagePlan(child.Spec.ConfigPatch, ManagedNodeMode)
 	if err != nil {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
@@ -55,7 +55,7 @@ func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, m
 	}
 	return NodeImageGrant{
 		ClusterUID: cluster.UID, DaemonSetUID: ds.UID, ChildUID: child.UID,
-		Before: cluster.Spec.NodeAgents.Image, Target: nodeImage, ExecutorImage: pinned, Deployment: deployment,
+		Before: cluster.Spec.NodeAgents.Image, Target: plan.NodeImage, ExecutorImage: pinned, Deployment: plan.Target,
 		Phase: NodeImageApproved, Expires: time.Now().Add(lifetime),
 	}, nil
 }

@@ -201,17 +201,17 @@ func managedNodeDaemonSet(ds *appsv1.DaemonSet) bool {
 // after the executor is gone. Grant expiry disables writes, but does not
 // invalidate evidence for the same applied attempt.
 func VerifyManagedNodeCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, job *rlark.ClusterUpgradeJob, checkpoint Checkpoint) bool {
-	images, node, err := parseImagePlan(job.Spec.ConfigPatch, true)
+	plan, err := ParseImagePlan(job.Spec.ConfigPatch, ManagedNodeMode)
 	completed := checkpoint.Completed && !checkpoint.RollingBack
-	if err != nil || !completed || images != checkpoint.Target || node != checkpoint.NodeImage {
+	if err != nil || !completed || plan != checkpoint.ImagePlan {
 		return false
 	}
 	grant, err := readNodeImageGrant(cluster, job.UID)
 	if err != nil {
 		return false
 	}
-	sameNodeAgent := grant.ClusterUID == types.UID(checkpoint.NodeAgent.ClusterUID) && grant.Before == checkpoint.NodeAgent.Before && grant.Target == node
-	sameAttempt := grant.Phase == NodeImageApplied && grant.Deployment == images && grant.ExecutorImage == job.Spec.Image
+	sameNodeAgent := grant.ClusterUID == types.UID(checkpoint.NodeAgent.ClusterUID) && grant.Before == checkpoint.NodeAgent.Before && grant.Target == plan.NodeImage
+	sameAttempt := grant.Phase == NodeImageApplied && grant.Deployment == plan.Target && grant.ExecutorImage == job.Spec.Image
 	if !sameNodeAgent || !sameAttempt {
 		return false
 	}

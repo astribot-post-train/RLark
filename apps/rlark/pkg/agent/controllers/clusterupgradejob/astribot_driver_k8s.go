@@ -39,8 +39,8 @@ func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alp
 		return false, nil
 	}
 	if checkpoint.NodeAgent.ClusterUID == "" {
-		images, err := clusterupgrade.ParseImages(job.Spec.ConfigPatch)
-		if err != nil || checkpoint.Target != images || checkpoint.NodeImage != "" {
+		plan, err := clusterupgrade.ParseImagePlan(job.Spec.ConfigPatch, clusterupgrade.ClusterOnlyMode)
+		if err != nil || checkpoint.ImagePlan != plan {
 			return false, nil
 		}
 	}

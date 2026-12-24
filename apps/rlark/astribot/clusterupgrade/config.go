@@ -26,57 +26,56 @@ type FieldError struct{ Field string }
 
 func (e *FieldError) Error() string { return "unsupported DeployConfig field " + e.Field }
 
-// ParseImages accepts only image changes; the executor reads every other field
-// from the live Kubernetes objects. Require immutable image references to make
-// readiness checks and rollback deterministic.
-func ParseImages(input string) (Images, error) {
-	images, _, err := parseImagePlan(input, false)
-	return images, err
+// ImagePlan is all that an image-only upgrade may change. NodeImage is empty
+// outside ManagedNodeMode.
+type ImagePlan struct {
+	Target    Images
+	NodeImage string
 }
 
-func parseImagePlan(input string, managed bool) (Images, string, error) {
+// ParseImagePlan accepts only the image changes of mode; the executor reads
+// every other field from the live Kubernetes objects. Require immutable image
+// references to make readiness checks and rollback deterministic.
+func ParseImagePlan(input, mode string) (ImagePlan, error) {
 	var document yaml.Node
 	decoder := yaml.NewDecoder(strings.NewReader(input))
 	if err := decoder.Decode(&document); err != nil {
-		return Images{}, "", errors.New("invalid upgrade DeployConfig YAML")
+		return ImagePlan{}, errors.New("invalid upgrade DeployConfig YAML")
 	}
 	if decoder.Decode(new(yaml.Node)) != io.EOF {
-		return Images{}, "", errors.New("upgrade DeployConfig must contain one YAML document")
+		return ImagePlan{}, errors.New("upgrade DeployConfig must contain one YAML document")
 	}
 	if len(document.Content) != 1 {
-		return Images{}, "", errors.New("upgrade DeployConfig is required")
+		return ImagePlan{}, errors.New("upgrade DeployConfig is required")
 	}
 	root, err := fields(document.Content[0], "", "apiVersion", "kind", "plane", "kubernetes")
 	if err != nil {
-		return Images{}, "", err
+		return ImagePlan{}, err
 	}
 	if !isString(root["apiVersion"], "rlark.io/v1alpha1") || !isString(root["kind"], "DeployConfig") || !isString(root["plane"], "data") {
-		return Images{}, "", errors.New("expected a data-plane rlark.io/v1alpha1 DeployConfig")
+		return ImagePlan{}, errors.New("expected a data-plane rlark.io/v1alpha1 DeployConfig")
 	}
 	allowed := []string{"agent-image", "image"}
-	if managed {
+	if mode == ManagedNodeMode {
 		allowed = append(allowed, "node-agent-image")
 	}
 	images, err := fields(root["kubernetes"], "kubernetes.", allowed...)
 	if err != nil {
-		return Images{}, "", err
+		return ImagePlan{}, err
 	}
-	agent, err := imageReference(images["agent-image"], "agent-image")
-	if err != nil {
-		return Images{}, "", err
+	var plan ImagePlan
+	if plan.Target.Agent, err = imageReference(images, "agent-image"); err != nil {
+		return ImagePlan{}, err
 	}
-	tools, err := imageReference(images["image"], "image")
-	if err != nil {
-		return Images{}, "", err
+	if plan.Target.Tools, err = imageReference(images, "image"); err != nil {
+		return ImagePlan{}, err
 	}
-	var node string
-	if managed {
-		node, err = imageReference(images["node-agent-image"], "node-agent-image")
-		if err != nil {
-			return Images{}, "", err
+	if mode == ManagedNodeMode {
+		if plan.NodeImage, err = imageReference(images, "node-agent-image"); err != nil {
+			return ImagePlan{}, err
 		}
 	}
-	return Images{Agent: agent, Tools: tools}, node, nil
+	return plan, nil
 }
 
 func fields(n *yaml.Node, prefix string, allowed ...string) (map[string]*yaml.Node, error) {
@@ -104,11 +103,10 @@ func isString(n *yaml.Node, want string) bool {
 	return n != nil && n.Kind == yaml.ScalarNode && n.Tag == "!!str" && n.Value == want
 }
 
-func imageReference(n *yaml.Node, field string) (string, error) {
-	if n != nil && n.Kind == yaml.ScalarNode && n.Tag == "!!str" {
-		if ValidatePinnedImage(n.Value) == nil {
-			return n.Value, nil
-		}
+func imageReference(images map[string]*yaml.Node, field string) (string, error) {
+	n := images[field]
+	if n != nil && n.Kind == yaml.ScalarNode && n.Tag == "!!str" && ValidatePinnedImage(n.Value) == nil {
+		return n.Value, nil
 	}
 	return "", fmt.Errorf("DeployConfig kubernetes.%s must be an image pinned by sha256 digest", field)
 }

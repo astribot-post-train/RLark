@@ -49,15 +49,14 @@ func newBrokerConnection(origin, caPEM string) (*brokerConnection, error) {
 	}}, nil
 }
 
-// brokerNodeImages binds the executor adapter to one approved image target and
+// brokerNodeImages binds the executor adapter to one approved image plan and
 // one Pod identity. The token source is read on each call to allow rotation.
 type brokerNodeImages struct {
-	broker     *brokerConnection
-	cluster    string
-	identity   ExecutorIdentity
-	target     string
-	deployment Images
-	token      func() (string, error)
+	broker   *brokerConnection
+	cluster  string
+	identity ExecutorIdentity
+	plan     ImagePlan
+	token    func() (string, error)
 }
 
 // verifyRecovery makes a replacement Pod prove that the original grant still
@@ -124,7 +123,7 @@ func (a *brokerNodeImages) WaitReady(ctx context.Context, snap NodeAgentTarget, 
 		if !matchesNodeSnapshot(state, snap) {
 			return false, ErrNodeImageGrant
 		}
-		atTarget := state.Phase == NodeImageApplied && image == a.target
+		atTarget := state.Phase == NodeImageApplied && image == a.plan.NodeImage
 		restored := state.Phase == NodeImageRolledBack && image == snap.Before
 		return state.Ready && (atTarget || restored), nil
 	})
@@ -158,7 +157,7 @@ func (a *brokerNodeImages) call(ctx context.Context, action NodeImageAction) (No
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result); err != nil {
 		return NodeImageResult{}, err
 	}
-	if result.ClusterUID == "" || result.Before == "" || result.Target != a.target || result.Deployment != a.deployment {
+	if result.ClusterUID == "" || result.Before == "" || result.Target != a.plan.NodeImage || result.Deployment != a.plan.Target {
 		return NodeImageResult{}, ErrNodeImageGrant
 	}
 	return result, nil

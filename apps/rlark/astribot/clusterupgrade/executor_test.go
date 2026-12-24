@@ -82,7 +82,7 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 		CheckLease: held, HealthTimeout: 5 * time.Millisecond,
 	}
 	for i := 0; i < 2; i++ {
-		if err := executor.Run(t.Context(), target, "next-node-agent", true); !errors.Is(err, ErrRolledBack) {
+		if err := executor.Run(t.Context(), ImagePlan{Target: target, NodeImage: "next-node-agent"}, true); !errors.Is(err, ErrRolledBack) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 		got, err := executor.Deployments.Get(t.Context(), deployment.Name, metav1.GetOptions{})
@@ -123,20 +123,20 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
 		CheckLease: held, HealthTimeout: 3 * time.Second,
 	}
-	if err := executor.Run(t.Context(), target, "", true); err == nil {
+	if err := executor.Run(t.Context(), ImagePlan{Target: target}, true); err == nil {
 		t.Fatal("a managed node Agent upgrade accepted a missing node image")
 	}
 	if _, found, err := store.Load(t.Context()); err != nil || found {
 		t.Fatalf("invalid upgrade created a checkpoint: %v, %v", found, err)
 	}
-	if err := executor.Run(t.Context(), target, nodeTarget, true); err != nil {
+	if err := executor.Run(t.Context(), ImagePlan{Target: target, NodeImage: nodeTarget}, true); err != nil {
 		t.Fatal(err)
 	}
 	state, found, err := store.Load(t.Context())
 	if err != nil || !found || !state.Completed || state.Target != target || state.NodeImage != nodeTarget || nodes.image != nodeTarget {
 		t.Fatalf("unexpected result: node image %q, checkpoint %+v, found %v, error %v", nodes.image, state, found, err)
 	}
-	if err := executor.Run(t.Context(), target, "another-node-target", true); err == nil {
+	if err := executor.Run(t.Context(), ImagePlan{Target: target, NodeImage: "another-node-target"}, true); err == nil {
 		t.Fatal("a resumed job accepted a changed node image target")
 	}
 	// A new attempt whose node rollout fails restores its own baseline,
@@ -145,7 +145,7 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 	executor.Checkpoints = store
 	nodes.target, nodes.failImage = "broken-node", "broken-node"
 	broken := Images{Agent: "different-cluster", Tools: "different-tools"}
-	if err := executor.Run(t.Context(), broken, nodes.failImage, true); !errors.Is(err, ErrRolledBack) {
+	if err := executor.Run(t.Context(), ImagePlan{Target: broken, NodeImage: nodes.failImage}, true); !errors.Is(err, ErrRolledBack) {
 		t.Fatalf("failed node rollout was not rolled back: %v", err)
 	}
 	live, err := executor.Deployments.Get(t.Context(), deployment.Name, metav1.GetOptions{})
@@ -189,7 +189,7 @@ func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
 					Checkpoints: ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "attempt", CheckLease: held},
 				}
 				run := func() error {
-					return executor.Run(t.Context(), Images{Agent: "next-agent", Tools: "next-tools"}, "next-node", true)
+					return executor.Run(t.Context(), ImagePlan{Target: Images{Agent: "next-agent", Tools: "next-tools"}, NodeImage: "next-node"}, true)
 				}
 				if read == "get deployments" {
 					// Only a completed upgrade reads its Deployment outside the rollout.
@@ -258,7 +258,7 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes,
 					CheckLease: held, Checkpoints: store, HealthTimeout: time.Second,
 				}
-				err := executor.Run(ctx, target, "next-node", true)
+				err := executor.Run(ctx, ImagePlan{Target: target, NodeImage: "next-node"}, true)
 				if lostResponse {
 					if err != nil || completionWrites != 1 {
 						t.Fatalf("already persisted completion was written again: %d writes, %v", completionWrites, err)
@@ -273,7 +273,7 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 					}
 					outage = false
 					client.ClearActions()
-					if err := executor.Run(ctx, target, "next-node", true); err != nil {
+					if err := executor.Run(ctx, ImagePlan{Target: target, NodeImage: "next-node"}, true); err != nil {
 						t.Fatalf("replacement executor did not finish the original attempt: %v", err)
 					}
 					for _, action := range client.Actions() {

@@ -103,7 +103,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	connection, err := newBrokerConnection(server.URL, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
 	require.NoError(t, err)
 	newClient := func(cluster, token string) *brokerNodeImages {
-		return &brokerNodeImages{broker: connection, cluster: cluster, identity: id, target: grant.Target, deployment: grant.Deployment,
+		return &brokerNodeImages{broker: connection, cluster: cluster, identity: id, plan: ImagePlan{Target: grant.Deployment, NodeImage: grant.Target},
 			token: func() (string, error) { return token, nil }}
 	}
 
@@ -117,7 +117,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, snap)
 	unapproved := newClient("lab", "bound-token")
-	unapproved.target = "unapproved"
+	unapproved.plan.NodeImage = "unapproved"
 	require.ErrorIs(t, unapproved.Apply(ctx, snap), ErrNodeImageGrant)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
 	require.NoError(t, client.Apply(ctx, snap))
@@ -229,7 +229,7 @@ func TestVerifyManagedCompletionRequiresAppliedAttemptAndSameReadyDaemonSet(t *t
 	job := &rlark.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{UID: grant.ChildUID},
 		Spec: rlark.ClusterUpgradeJobSpec{Image: grant.ExecutorImage, ConfigPatch: "apiVersion: rlark.io/v1alpha1\nkind: DeployConfig\nplane: data\nkubernetes:\n  agent-image: " +
 			images.Agent + "\n  image: " + images.Tools + "\n  node-agent-image: " + grant.Target + "\n"}}
-	checkpoint := Checkpoint{Target: images, NodeImage: grant.Target,
+	checkpoint := Checkpoint{ImagePlan: ImagePlan{Target: images, NodeImage: grant.Target},
 		NodeAgent: NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, Completed: true}
 	require.True(t, VerifyManagedNodeCompletion(cluster, daemon, job, checkpoint), "expired grant should still provide read-only evidence")
 	replaced := daemon.DeepCopy()

@@ -81,7 +81,7 @@ func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, conf
 	if p.Mode == DriverStock {
 		return validateStockConfig(config, "locked stock upgrade")
 	}
-	if _, _, err := parseImagePlan(config, p.Mode == ManagedNodeMode); err != nil {
+	if _, err := ParseImagePlan(config, p.Mode); err != nil {
 		return err
 	}
 	if p.Mode == ManagedNodeMode {
