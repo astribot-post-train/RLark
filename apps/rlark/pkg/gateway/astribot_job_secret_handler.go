@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -56,103 +57,93 @@ type storedJobSecret struct {
 
 func jobSecretReplicationName(name string) string { return "js-" + name + "-replication" }
 
-func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secret, error) {
+// declared validates the request: it is what the declaration stores of itself.
+func (req jobSecretRequest) declared() (storedJobSecret, error) {
 	name := strings.TrimSpace(req.Name)
-	if problems := validation.IsDNS1123Subdomain(name); len(problems) != 0 || len(name) > 63 {
-		return nil, fmt.Errorf("invalid secret name %q", req.Name)
+	if len(validation.IsDNS1123Subdomain(name)) != 0 || len(name) > 63 {
+		return storedJobSecret{}, fmt.Errorf("invalid secret name %q", req.Name)
 	}
 	for _, prefix := range jobSecretReservedPrefixes {
 		if strings.HasPrefix(name, prefix) {
-			return nil, fmt.Errorf("secret names starting with %q are reserved", prefix)
+			return storedJobSecret{}, fmt.Errorf("secret names starting with %q are reserved", prefix)
 		}
 	}
 	if len(req.Clusters) == 0 || len(req.Data) == 0 {
-		return nil, fmt.Errorf("clusters and data are required")
+		return storedJobSecret{}, fmt.Errorf("clusters and data are required")
 	}
-	clusters := append([]string(nil), req.Clusters...)
-	sort.Strings(clusters)
+	clusters := slices.Sorted(slices.Values(req.Clusters))
 	for _, cluster := range clusters {
-		if problems := validation.IsDNS1123Label(cluster); len(problems) != 0 {
-			return nil, fmt.Errorf("invalid cluster ID %q", cluster)
+		if len(validation.IsDNS1123Label(cluster)) != 0 {
+			return storedJobSecret{}, fmt.Errorf("invalid cluster ID %q", cluster)
 		}
 	}
-	keys := make([]string, 0, len(req.Data))
 	size := 0
 	for key, value := range req.Data {
-		if problems := validation.IsConfigMapKey(key); len(problems) != 0 {
-			return nil, fmt.Errorf("invalid key %q", key)
+		if len(validation.IsConfigMapKey(key)) != 0 {
+			return storedJobSecret{}, fmt.Errorf("invalid key %q", key)
 		}
-		keys = append(keys, key)
 		size += len(value)
 	}
 	if size > 512*1024 {
-		return nil, fmt.Errorf("secret data exceeds 512 KiB")
+		return storedJobSecret{}, fmt.Errorf("secret data exceeds 512 KiB")
 	}
-	sort.Strings(keys)
-
-	delivered := v1.Secret{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: apis.Namespace, Labels: map[string]string{"controller": "rlark", jobSecretLabel: "true"}},
-		Type:       v1.SecretTypeOpaque, StringData: req.Data,
-	}
-	manifests, err := yaml.Marshal([]any{delivered})
-	if err != nil {
-		return nil, err
-	}
-	apply := distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPolicy: "Fail", DeletionPolicy: "Delete"}
-	deliveryConfig, err := yaml.Marshal(distribution.Config{Apply: apply})
-	if err != nil {
-		return nil, err
-	}
-	delivery := v1.Secret{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-		ObjectMeta: metav1.ObjectMeta{Name: "js-" + name + "-delivery", Labels: map[string]string{jobSecretLabel: "true"}},
-		Type:       distribution.DeliverySecretType,
-		Data:       map[string][]byte{"config": deliveryConfig, "manifests": manifests},
-	}
-	deliveryManifest, err := yaml.Marshal([]v1.Secret{delivery})
-	if err != nil {
-		return nil, err
-	}
-	replication := distribution.Config{Apply: apply}
-	replication.Targets.Namespaces = &distribution.GlobSelector{Include: clusters, Exclude: []string{apis.Namespace}}
-	replicationConfig, err := yaml.Marshal(replication)
-	if err != nil {
-		return nil, err
-	}
-	stored, err := json.Marshal(storedJobSecret{Version: jobSecretVersion, Name: name, Description: req.Description, Clusters: clusters, Keys: keys})
-	if err != nil {
-		return nil, err
-	}
-	return &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: jobSecretReplicationName(name), Namespace: namespace, Labels: map[string]string{jobSecretLabel: "true"}},
-		Type:       distribution.ReplicationSecretType,
-		Data:       map[string][]byte{"secret": stored, "config": replicationConfig, "manifests": deliveryManifest},
+	return storedJobSecret{
+		Version: jobSecretVersion, Name: name, Description: req.Description, Clusters: clusters,
+		Keys: slices.Sorted(maps.Keys(req.Data)),
 	}, nil
 }
 
-// putJobSecret creates the declaration or replaces the one of the same name.
+// buildJobSecretReplication is the Secret the Jobs read, in the Delivery each cluster's agent applies, in the
+// Replication that gives the clusters that Delivery.
+func buildJobSecretReplication(namespace string, req jobSecretRequest) (*v1.Secret, error) {
+	declared, err := req.declared()
+	if err != nil {
+		return nil, err
+	}
+	labels := map[string]string{jobSecretLabel: "true"}
+	apply := distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPolicy: "Fail", DeletionPolicy: "Delete"}
+
+	manifests, _ := yaml.Marshal([]v1.Secret{{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{Name: declared.Name, Namespace: apis.Namespace, Labels: map[string]string{"controller": "rlark", jobSecretLabel: "true"}},
+		Type:       v1.SecretTypeOpaque, StringData: req.Data,
+	}})
+	deliveryConfig, _ := yaml.Marshal(distribution.Config{Apply: apply})
+	delivery, _ := yaml.Marshal([]v1.Secret{{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{Name: "js-" + declared.Name + "-delivery", Labels: labels},
+		Type:       distribution.DeliverySecretType,
+		Data:       map[string][]byte{"config": deliveryConfig, "manifests": manifests},
+	}})
+	replication := distribution.Config{Apply: apply}
+	replication.Targets.Namespaces = &distribution.GlobSelector{Include: declared.Clusters, Exclude: []string{apis.Namespace}}
+	replicationConfig, _ := yaml.Marshal(replication)
+	stored, _ := json.Marshal(declared)
+	return &v1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: jobSecretReplicationName(declared.Name), Namespace: namespace, Labels: labels},
+		Type:       distribution.ReplicationSecretType,
+		Data:       map[string][]byte{"secret": stored, "config": replicationConfig, "manifests": delivery},
+	}, nil
+}
+
+// putJobSecret creates the declaration or, with replace, writes over the one of the same name.
 func putJobSecret(ctx context.Context, client kubernetes.Interface, namespace, subject string, req jobSecretRequest, replace bool) error {
 	secret, err := buildJobSecretReplication(namespace, req)
 	if err != nil {
 		return &jobSecretInvalid{err}
 	}
-	tenant.SetIdentity(secret, tenant.DefaultID, subject)
 	secrets := client.CoreV1().Secrets(namespace)
-	if !replace {
-		_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
-		return err
+	if replace {
+		current, err := secrets.Get(ctx, secret.Name, metav1.GetOptions{})
+		if err == nil {
+			return replaceJobSecret(ctx, client, current, req)
+		}
+		if !errors.IsNotFound(err) {
+			return err
+		}
 	}
-	current, err := secrets.Get(ctx, secret.Name, metav1.GetOptions{})
-	if errors.IsNotFound(err) {
-		_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	current.Data = secret.Data
-	_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
+	tenant.SetIdentity(secret, tenant.DefaultID, subject)
+	_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
 	return err
 }
 
