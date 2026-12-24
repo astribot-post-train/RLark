@@ -1,9 +1,8 @@
-import { X } from "lucide-react";
 import type { ImageRegistryItem } from "../../backend";
 import { formatChinaDateTime } from "../../utils/time.js";
 import type { RegistryTagDetailPage } from "../registryApi";
 import { CopyButton } from "../components/CopyButton";
-import { useEscape } from "../components/dialogKeyboard";
+import { Drawer } from "../components/Drawer";
 import { bilingual } from "../i18n";
 import { pullCommand } from "../lib/registryCommands";
 import type { RepositoryPreview } from "../lib/registryRows";
@@ -95,45 +94,22 @@ function RegistryVersionCard({
   );
 }
 
-function RepositoryHeader({
-  repository,
-  reference,
-  zh,
-  onClose,
-}: {
-  repository: string;
-  reference: string;
-  zh: boolean;
-  onClose: () => void;
-}) {
-  const t = bilingual(zh);
+function RepositoryHeading({ repository, reference, zh }: { repository: string; reference: string; zh: boolean }) {
   const { namespace } = splitRepository(repository);
-  const closeLabel = t("关闭", "Close");
   return (
-    <div className="addon-drawer-header registry-drawer-header">
-      <div>
-        {namespace && <span className="eyebrow">{namespace}</span>}
-        <h3 id="registry-drawer-title">{repository}</h3>
-        <div className="registry-drawer-ref">
-          <code>{reference}</code>
-          <CopyButton
-            value={reference}
-            label={t("复制仓库地址", "Copy repository")}
-            zh={zh}
-            iconOnly
-          />
-        </div>
+    <>
+      {namespace && <span className="eyebrow">{namespace}</span>}
+      <h3 id="registry-drawer-title">{repository}</h3>
+      <div className="registry-drawer-ref">
+        <code>{reference}</code>
+        <CopyButton
+          value={reference}
+          label={bilingual(zh)("复制仓库地址", "Copy repository")}
+          zh={zh}
+          iconOnly
+        />
       </div>
-      <button
-        type="button"
-        className="icon-button"
-        onClick={onClose}
-        aria-label={closeLabel}
-        title={closeLabel}
-      >
-        <X size={16} />
-      </button>
-    </div>
+    </>
   );
 }
 
@@ -257,7 +233,6 @@ export function RegistryDrawer({
     zh,
     onFirstPage,
   });
-  useEscape(onClose, false);
 
   const versions = page ? groupRegistryVersions(page.items) : [];
   // The registry pages tags by name: no single page of several tells which version is the newest.
@@ -266,54 +241,52 @@ export function RegistryDrawer({
   const base = `${item.registry}/${repository}`;
 
   return (
-    <>
-      <div className="addon-drawer-overlay" onClick={onClose} />
-      <aside
-        className="addon-drawer registry-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="registry-drawer-title"
-      >
-        <RepositoryHeader repository={repository} reference={base} zh={zh} onClose={onClose} />
-        <div className="addon-drawer-body registry-drawer-body">
-          <RepositoryFacts page={page} versions={versions} latest={latest} now={now} zh={zh} />
+    <Drawer
+      className="registry-drawer"
+      headerClassName="registry-drawer-header"
+      titleID="registry-drawer-title"
+      heading={<RepositoryHeading repository={repository} reference={base} zh={zh} />}
+      zh={zh}
+      onClose={onClose}
+    >
+      <div className="addon-drawer-body registry-drawer-body">
+        <RepositoryFacts page={page} versions={versions} latest={latest} now={now} zh={zh} />
 
-          <div className="registry-section-title">
-            <span>{t("版本（按构建时间倒序）", "Versions (newest build first)")}</span>
-            <small className="muted">
-              {t("同一 digest 的标签合并显示", "Tags with the same digest are merged")}
-            </small>
-          </div>
-          <VersionList
-            versions={versions}
-            latest={latest}
-            base={base}
-            loading={loading}
-            error={error}
-            now={now}
-            zh={zh}
-            onRetry={reload}
-          />
-          <RegistryPager
-            cursor={cursor}
-            next={error ? undefined : page?.next}
-            loading={loading}
-            nextLabel={t("下一页标签", "Next tags")}
-            zh={zh}
-            onFirst={() => {
-              setCursor("");
-              reload();
-            }}
-            onNext={setCursor}
-          />
-          <p className="registry-source-note muted">
-            {t(
-              "构建时间、大小和平台由 Gateway 读取镜像 manifest 与 config 得到，并按 digest 缓存。多平台镜像显示全部平台，时间和大小取 linux/amd64。",
-              "Build time, size and platforms come from the image manifest and config read by the Gateway and are cached by digest. Multi-platform images list every platform; time and size describe linux/amd64.",
-            )}
-          </p>
+        <div className="registry-section-title">
+          <span>{t("版本（按构建时间倒序）", "Versions (newest build first)")}</span>
+          <small className="muted">
+            {t("同一 digest 的标签合并显示", "Tags with the same digest are merged")}
+          </small>
         </div>
-      </aside>
-    </>
+        <VersionList
+          versions={versions}
+          latest={latest}
+          base={base}
+          loading={loading}
+          error={error}
+          now={now}
+          zh={zh}
+          onRetry={reload}
+        />
+        <RegistryPager
+          cursor={cursor}
+          next={error ? undefined : page?.next}
+          loading={loading}
+          nextLabel={t("下一页标签", "Next tags")}
+          zh={zh}
+          onFirst={() => {
+            setCursor("");
+            reload();
+          }}
+          onNext={setCursor}
+        />
+        <p className="registry-source-note muted">
+          {t(
+            "构建时间、大小和平台由 Gateway 读取镜像 manifest 与 config 得到，并按 digest 缓存。多平台镜像显示全部平台，时间和大小取 linux/amd64。",
+            "Build time, size and platforms come from the image manifest and config read by the Gateway and are cached by digest. Multi-platform images list every platform; time and size describe linux/amd64.",
+          )}
+        </p>
+      </div>
+    </Drawer>
   );
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as nodeOperation from "../../dist/test/astribot/lib/nodeOperation.js";
-import { findAll, hookRuntime, jsxRuntime, loadPage, settle } from "./hooks.mjs";
+import { findAll, hookRuntime, jsxRuntime, loadPage, settle, withParts } from "./hooks.mjs";
 
 const running = { metadata: { name: "op", namespace: "ns" }, spec: { action: "Join", nodeName: "n1" }, status: { phase: "Running" } };
 
@@ -10,9 +10,12 @@ const running = { metadata: { name: "op", namespace: "ns" }, spec: { action: "Jo
 async function openDrawer(poll) {
   const { react, render } = hookRuntime();
   const escapes = [];
+  const dialogKeyboard = { useEscape: (onClose, pending) => escapes.push({ onClose, pending }) };
   const { NodeOperations } = loadPage("NodeOperations.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
-    "../components/dialogKeyboard": { useEscape: (onClose, pending) => escapes.push({ onClose, pending }) },
+    "../components/Drawer": loadPage("../components/Drawer.tsx", {
+      "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "./dialogKeyboard": dialogKeyboard,
+    }),
     "../components/useAction": loadPage("../components/useAction.ts", { react }),
     "../lib/nodeOperation": { ...nodeOperation, readNodeOperations: async () => [running], pollNodeOperation: poll },
   });
@@ -26,8 +29,7 @@ async function openDrawer(poll) {
 
 test("Escape closes the operation drawer", async () => {
   const { drawer, escapes } = await openDrawer(async () => running);
-  const { type, props } = drawer();
-  type(props);
+  withParts(drawer());
   assert.equal(escapes.at(-1)?.pending, false);
   escapes.at(-1).onClose();
   assert.equal(drawer(), undefined);
