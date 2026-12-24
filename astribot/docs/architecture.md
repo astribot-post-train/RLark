@@ -152,7 +152,7 @@
 |---|---|
 | `s1u-robot` | S1U 机器人 x86 的一切：节点规格、Orin、电源、相机、时钟、设备层、常驻 Station（下一节） |
 | `site-registry` | 站点镜像仓库：`role=registry`（可推可拉，存储 `filesystem` 或 `s3`）、`role=cache`（拉取穿透缓存，回源 `upstream`）、`role=mirror`（每节点只读缓存）。密钥在一个 RLark 密钥对象里 |
-| `registry-trust` | 每台节点 kubelet 所用 containerd 的 `certs.d/<仓库名>/` 写 `hosts.toml` 和 CA；containerd 2.x 的 `config_path` 是列表时改成第一个目录并重启一次运行时（机器人上只记注解）。状态在注解 `rlark.io/registry-trust.state` |
+| `registry-trust` | 每台节点 kubelet 所用 containerd 的 `certs.d/<仓库名>/` 写 `hosts.toml` 和 CA，不改运行时的配置、不重启它。状态在注解 `rlark.io/registry-trust.state` |
 | `package-proxy` | 没有公网的站点取软件包的出口：只做 HTTP CONNECT、只放行 `allow` 里的域名，监听在节点的隧道地址上 |
 | `csi-driver-nodepath` | 节点上已挂好的文件系统（如 KPFS）当存储：核对挂载类型后 bind mount 进 Pod，给有它的节点打 `storage.rlark.io/<sc-id>=true` |
 | `storage-relay` | 把一台节点上已挂好的目录（如 KPFS）以 SMB（只应答站点隧道网段、要账号；Samba 绑不到 WireGuard 地址，所以听所有地址）共享给挂不上它的集群，见下面的“中继” |

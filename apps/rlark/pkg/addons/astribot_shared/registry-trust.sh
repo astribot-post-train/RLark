@@ -17,30 +17,10 @@ trust_hosts() {
     echo "trusted $host in $certs"
   done
 }
-# containerd 2.x pulls through its transfer service, which takes the registry config_path as one directory: a
-# list there ('a:b', the 2.x default config) leaves certs.d unread. Such a config keeps its first directory and
-# the runtime restarts once; running containers are not affected. Any other config is left alone.
-single_config_path() {
-  old=$(sed -n "s/^ *config_path *= *[\"']\([^\"']*:[^\"']*\)[\"'].*/\1/p" "$config" 2>/dev/null | head -n 1)
-  if [ -z "$old" ] || ! grep -q "^ *use_local_image_pull *= *false" "$config"; then return 0; fi
-  if [ "$ROBOT" = true ]; then
-    # Never restarted under the robot's device layer and Station: the node stays reported as deferred.
-    note="$stamp: registry config_path '$old' needs '$certs'; deferred on a robot node"
-    state="deferred $spec: containerd config_path waits for a robot restart window"
-  else
-    back_up_config registry-trust
-    sed -i "s#^\( *config_path *= *[\"']\)$old#\1$certs#" "$config"
-    restart_runtime
-    note="$stamp: registry config_path '$old' -> '$certs', $runtime restarted; was ${backup#/host}"
-  fi
-  echo "$note"
-}
-# What this node is asked for (a digest of the parameters) and whether it holds.
+# What this node is asked for (a digest of the parameters); it holds once the files are written.
 spec=$(printf '%s\n%s\n%s' "$HOSTS" "$MIRRORS" "$CA_CERT" | sha256sum | cut -c1-16)
 state="applied $spec"
-note=""  # what was done to the runtime's config, or waits
 trust_hosts
-single_config_path
 echo "$state"
-printf '{"metadata":{"annotations":{"rlark.io/registry-trust.spec":"%s","rlark.io/registry-trust.state":"%s"%s}}}\n' \
-  "$spec" "$state" "${note:+,\"rlark.io/registry-trust-containerd\":\"$note\"}" > /shared/node.json
+printf '{"metadata":{"annotations":{"rlark.io/registry-trust.spec":"%s","rlark.io/registry-trust.state":"%s"}}}\n' \
+  "$spec" "$state" > /shared/node.json
