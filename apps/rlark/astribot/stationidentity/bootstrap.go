@@ -4,24 +4,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -83,20 +80,14 @@ type BootstrapAnswer struct {
 
 func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	uplink := r.Method == http.MethodGet && strings.HasPrefix(path, "/b/") && strings.HasSuffix(path, "/uplink")
-	codeRoute := r.Method == http.MethodPost && (path == "/v1/bootstrap/redeem" || path == "/v1/bootstrap/control-plane")
-	// Every route a code opens is throttled while too many wrong codes come in.
-	if (uplink || codeRoute) && b.throttled(false) {
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusTooManyRequests, "too many wrong codes")
-		return
-	}
-	switch {
-	case uplink:
-		b.uplink(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/b/"), "/uplink"))
+	switch route := r.Method + " " + path; {
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/b/"):
-		b.script(w, r, strings.TrimPrefix(path, "/b/"))
-	case r.Method == http.MethodGet && path == "/v1/bootstrap/ca":
+		if script, uplink := strings.CutSuffix(path, "/uplink"); uplink {
+			b.uplink(w, r, strings.TrimPrefix(script, "/b/"))
+		} else {
+			b.script(w, r, strings.TrimPrefix(path, "/b/"))
+		}
+	case route == "GET /v1/bootstrap/ca":
 		// Public: an operator's command fetches it without verifying the
 		// connection, compares it with the digest the command holds, and
 		// verifies every connection after that with it. The CA outlives the
@@ -104,95 +95,39 @@ func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// certificate is renewed.
 		w.Header().Set("Content-Type", "application/x-pem-file")
 		_, _ = w.Write(b.CA)
-	case r.Method == http.MethodGet && path == "/v1/bootstrap/bundle":
-		// The archive is hundreds of megabytes; the server's write timeout is for API calls.
-		_ = http.NewResponseController(w).SetWriteDeadline(clock(b.Now).Add(30 * time.Minute))
-		w.Header().Set("Content-Type", "application/x-tar")
-		http.ServeFile(w, r, b.BundleFile)
-	case r.Method == http.MethodGet && path == "/v1/bootstrap/bundle.sha256":
-		// The first answer after the installer changes reads all of it.
-		_ = http.NewResponseController(w).SetWriteDeadline(clock(b.Now).Add(30 * time.Minute))
-		digest, err := b.BundleDigest()
-		if err != nil {
-			unavailable(w, "installer digest", err, "the installer cannot be read")
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain")
-		_, _ = io.WriteString(w, digest+"\n")
-	case r.Method == http.MethodPost && path == "/v1/bootstrap/redeem":
+	case route == "GET /v1/bootstrap/bundle":
+		b.bundle(w, r)
+	case route == "GET /v1/bootstrap/bundle.sha256":
+		b.serveBundleDigest(w)
+	case route == "POST /v1/bootstrap/redeem":
 		b.redeem(w, r)
-	case r.Method == http.MethodPost && path == "/v1/bootstrap/control-plane":
+	case route == "POST /v1/bootstrap/control-plane":
 		b.controlPlane(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
 }
 
-// script is what the operator's one command pipes into a shell: it fetches
-// the installer over a connection verified with the CA it carries and runs
-// it, the same files RLark sends a machine it joins over SSH.
-func (b *Bootstrap) script(w http.ResponseWriter, r *http.Request, code string) {
-	if !validCode(code) {
-		writeError(w, http.StatusNotFound, "not found")
-		return
+// refusesCodes answers a request with a code while too many wrong ones come in, which keeps guessing one slow: ten
+// wrong codes a minute, for everyone. Every route a code opens asks it first.
+func (b *Bootstrap) refusesCodes(w http.ResponseWriter) bool {
+	b.mu.Lock()
+	cutoff := clock(b.Now).Add(-time.Minute)
+	b.failures = slices.DeleteFunc(b.failures, func(at time.Time) bool { return at.Before(cutoff) })
+	refused := len(b.failures) > 10
+	b.mu.Unlock()
+	if refused {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "too many wrong codes")
 	}
-	w.Header().Set("Content-Type", "text/x-shellscript")
-	_, _ = fmt.Fprintf(w, `#!/bin/sh
-# RLark node bootstrap. Unpacks the installer and runs it once. The machine
-# needs curl and tar; the installer brings everything else.
-set -eu
-[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
-B=/var/lib/rlark/bootstrap
-mkdir -p $B
-cat > $B/station-api-ca.crt <<'RLARK_CA'
-%sRLARK_CA
-want=$(curl -fsS --cacert $B/station-api-ca.crt https://%s/v1/bootstrap/bundle.sha256)
-if [ "$(cat $B/bundle.sha256 2>/dev/null)" = "$want" ]; then
-  echo "$(date +%%T) the installer of sha256 $want is here already"
-else
-  echo "$(date +%%T) loading the installer"
-  bundle=$B/installer.bundle.tar
-  attempt=0
-  until curl -fSs -C - --cacert $B/station-api-ca.crt -o $bundle https://%s/v1/bootstrap/bundle; do
-    attempt=$((attempt + 1))
-    [ $attempt -lt 30 ] || { echo "the installer did not load in 30 attempts" >&2; exit 1; }
-    echo "the installer's download broke off; it goes on in 10 s ($attempt/30)" >&2
-    sleep 10
-  done
-  # A part left by an earlier installer makes another file: it goes, and the line is run again.
-  echo "$want  $bundle" | sha256sum -c --status - || { rm -f $bundle; echo "the installer loaded is not of sha256 $want: run the line again" >&2; exit 1; }
-  rm -f $B/bundle.sha256
-  tar -xf $bundle -C $B
-  echo "$want" > $B/bundle.sha256
-  rm -f $bundle
-fi
-RLARK_SERVER=https://%s RLARK_CODE=%s RLARK_CA_FILE=$B/station-api-ca.crt exec $B/station-bootstrap
-`, b.CA, r.Host, r.Host, r.Host, code)
+	return refused
 }
 
-// BundleDigest is the sha256 of the installer, computed again only when its file changes (it is about 2 GB).
-func (b *Bootstrap) BundleDigest() (string, error) {
-	b.digestMu.Lock()
-	defer b.digestMu.Unlock()
-	info, err := os.Stat(b.BundleFile)
-	if err != nil {
-		return "", err
-	}
-	stamp := fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
-	if stamp == b.bundleStamp {
-		return b.bundleDigest, nil
-	}
-	file, err := os.Open(b.BundleFile)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, file); err != nil {
-		return "", err
-	}
-	b.bundleDigest, b.bundleStamp = hex.EncodeToString(sum.Sum(nil)), stamp
-	return b.bundleDigest, nil
+// countWrongCode counts a code that is none, or not the caller's.
+func (b *Bootstrap) countWrongCode() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.failures = append(b.failures, clock(b.Now))
 }
 
 // uplink serves the device a new leaf stands behind (a robot's router): until
@@ -202,6 +137,9 @@ func (b *Bootstrap) BundleDigest() (string, error) {
 // this API does not know what is in it. The operator's command holds its
 // digest and runs it only if it is that file.
 func (b *Bootstrap) uplink(w http.ResponseWriter, r *http.Request, code string) {
+	if b.refusesCodes(w) {
+		return
+	}
 	setup, known, err := b.UplinkSetup(r.Context(), code)
 	if err != nil {
 		// The reason stays here: the caller is a machine nobody knows yet.
@@ -210,7 +148,7 @@ func (b *Bootstrap) uplink(w http.ResponseWriter, r *http.Request, code string) 
 	}
 	if setup == nil {
 		if !known {
-			b.throttled(true)
+			b.countWrongCode()
 		}
 		writeError(w, http.StatusNotFound, "not found")
 		return
@@ -242,25 +180,25 @@ func (b *Bootstrap) UplinkSetup(ctx context.Context, code string) (setup []byte,
 	if uplink == nil || uplink.Setup.Addon == "" {
 		return nil, true, nil
 	}
-	addon, path := uplink.Setup.Addon, uplink.Setup.Path
-	// A built-in addon's files are this program's own; a site's addon publishes in the directory.
-	if setup, builtIn, err := addons.Published(addon, path); builtIn {
-		if err != nil {
-			return nil, true, fmt.Errorf("read the uplink setup %s of addon %s: %w", path, addon, err)
-		}
-		return setup, true, nil
+	setup, err = b.addonFile(uplink.Setup.Addon, uplink.Setup.Path)
+	if err != nil {
+		return nil, true, fmt.Errorf("read the uplink setup %s of addon %s: %w", uplink.Setup.Path, uplink.Setup.Addon, err)
+	}
+	return setup, true, nil
+}
+
+// addonFile is a file an addon publishes: a built-in addon's is this program's own, a site's addon's is in AddonsDir.
+func (b *Bootstrap) addonFile(addon, path string) ([]byte, error) {
+	if content, builtIn, err := addons.Published(addon, path); builtIn {
+		return content, err
 	}
 	// Within the directory, whatever the declaration says.
 	root, err := os.OpenRoot(b.AddonsDir)
 	if err != nil {
-		return nil, true, fmt.Errorf("open the addons directory: %w", err)
+		return nil, fmt.Errorf("open the addons directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	setup, err = root.ReadFile(filepath.Join(addon, path))
-	if err != nil {
-		return nil, true, fmt.Errorf("read the uplink setup %s of addon %s: %w", path, addon, err)
-	}
-	return setup, true, nil
+	return root.ReadFile(filepath.Join(addon, path))
 }
 
 // admission returns the NodeAdmission the code belongs to, nil if none,
@@ -294,26 +232,15 @@ func validCode(code string) bool {
 	return true
 }
 
-// throttled keeps guessing a code slow: ten wrong codes a minute, for everyone.
-func (b *Bootstrap) throttled(failed bool) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	cutoff := clock(b.Now).Add(-time.Minute)
-	for len(b.failures) > 0 && b.failures[0].Before(cutoff) {
-		b.failures = b.failures[1:]
-	}
-	if failed {
-		b.failures = append(b.failures, clock(b.Now))
-	}
-	return len(b.failures) > 10
-}
-
 func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
+	if b.refusesCodes(w) {
+		return
+	}
 	var req redeemRequest
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if key, err := base64.StdEncoding.DecodeString(req.PublicKey); err != nil || len(key) != 32 || !validCode(req.Code) {
+	if _, valid := wireguardKey(req.PublicKey); !valid || !validCode(req.Code) {
 		writeError(w, http.StatusBadRequest, "code and a WireGuard public_key are required")
 		return
 	}
@@ -331,70 +258,7 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if status == http.StatusNotFound {
-		b.throttled(true)
+		b.countWrongCode()
 	}
 	writeJSON(w, status, answer)
-}
-
-// ControlPlaneNamespace holds those Secrets, apart from the member credentials Station API only reads.
-const ControlPlaneNamespace = "station-control-planes"
-
-// ControlPlaneSecretName is the Secret that holds what the machine that became the control plane of a cluster handed over.
-func ControlPlaneSecretName(clusterID string) string { return "control-plane-" + clusterID }
-
-// The keys of that Secret: the administrator's kubeconfig, the CA of the registry the machine's installer trusts, and
-// the models of its GPUs, a line each.
-const (
-	ControlPlaneKubeconfig = "admin.conf"
-	ControlPlaneRegistryCA = "registry-ca.crt"
-	ControlPlaneGPUs       = "gpus"
-)
-
-type controlPlaneRequest struct {
-	Code       string `json:"code"`
-	PublicKey  string `json:"public_key"`
-	Kubeconfig string `json:"kubeconfig"`
-	RegistryCA string `json:"registry_ca"`
-	GPUs       string `json:"gpus"`
-}
-
-// controlPlane takes the administrator's credential of the cluster a machine has just become the control plane of,
-// from the machine that redeemed the code for it: the Gateway installs RLark's part with it and deletes it.
-func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
-	var req controlPlaneRequest
-	if !decodeBody(w, r, &req) {
-		return
-	}
-	status, err := b.HandOver(r.Context(), req)
-	if err != nil {
-		unavailable(w, "bootstrap control plane", err, "bootstrap storage unavailable")
-		return
-	}
-	if status != http.StatusOK {
-		b.throttled(true)
-		writeError(w, status, "the code is not this machine's for a control plane")
-		return
-	}
-	writeJSON(w, status, map[string]string{"state": "ready"})
-}
-
-// HandOver stores what the machine hands over, if the code is one it redeemed for a control plane and is no node yet.
-func (b *Bootstrap) HandOver(ctx context.Context, req controlPlaneRequest) (int, error) {
-	admission, _, err := b.admission(ctx, req.Code)
-	if err != nil {
-		return 0, err
-	}
-	if admission == nil || req.PublicKey == "" {
-		return http.StatusNotFound, nil
-	}
-	if admission.Spec.PublicKey != req.PublicKey || admission.Spec.ControlPlane == nil || admission.Status.Phase == v1alpha1.NodeAdmissionJoined {
-		return http.StatusConflict, nil
-	}
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ControlPlaneSecretName(admission.Spec.ClusterID)}, Data: map[string][]byte{
-		ControlPlaneKubeconfig: []byte(req.Kubeconfig), ControlPlaneRegistryCA: []byte(req.RegistryCA), ControlPlaneGPUs: []byte(req.GPUs)}}
-	_, err = b.ControlPlanes.Create(ctx, secret, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		_, err = b.ControlPlanes.Update(ctx, secret, metav1.UpdateOptions{})
-	}
-	return http.StatusOK, err
 }

@@ -11,16 +11,17 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
@@ -165,8 +166,9 @@ func (b *Bootstrap) bind(ctx context.Context, admission *v1alpha1.NodeAdmission,
 func (b *Bootstrap) reclaim(ctx context.Context, redeeming *v1alpha1.NodeAdmission, all []v1alpha1.NodeAdmission, publicKey string) ([]string, error) {
 	var cleared []string
 	for _, other := range all {
-		if other.Namespace == redeeming.Namespace && other.Name == redeeming.Name || other.Spec.PublicKey != publicKey || other.Spec.Serial != "" ||
-			other.Status.Phase == v1alpha1.NodeAdmissionJoined || other.Status.RejoinsNodeUID != "" {
+		itself := other.Namespace == redeeming.Namespace && other.Name == redeeming.Name
+		leftBehind := other.Spec.Serial == "" && other.Status.Phase != v1alpha1.NodeAdmissionJoined && other.Status.RejoinsNodeUID == ""
+		if itself || other.Spec.PublicKey != publicKey || !leftBehind {
 			continue
 		}
 		options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &other.UID}}
@@ -187,18 +189,16 @@ func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) 
 	if err != nil {
 		return "", fmt.Errorf("list the Addons of %s: %w", clusterID, err)
 	}
-	for i := range list.Items {
-		addon := &list.Items[i]
-		phase := nestedString(addon, "status", "phase")
-		seen, _, _ := unstructured.NestedInt64(addon.Object, "status", "observedGeneration")
-		cache := nestedString(addon, "spec", "addonName") == "site-registry" && nestedString(addon, "spec", "values", "role") == "cache"
-		if !cache || phase == "Ready" && seen == addon.GetGeneration() {
+	for _, addon := range typed[rlarkv1alpha1.AddonList](list.UnstructuredContent()).Items {
+		status, ready := addon.Status, addon.Status.Phase == rlarkv1alpha1.AddonPhaseReady
+		cache := addon.Spec.AddonName == "site-registry" && addon.Spec.Values["role"] == "cache"
+		if !cache || ready && status.ObservedGeneration == addon.Generation {
 			continue
 		}
-		if message := nestedString(addon, "status", "message"); message != "" && phase != "Ready" {
-			return message, nil
+		if status.Message != "" && !ready {
+			return status.Message, nil
 		}
-		return "the site's registry cache " + addon.GetName() + " has not reported on its last change yet", nil
+		return "the site's registry cache " + addon.Name + " has not reported on its last change yet", nil
 	}
 	return "", nil
 }
@@ -259,26 +259,8 @@ func (b *Bootstrap) joinable(ctx context.Context, clusterID string) (member kube
 	if err != nil {
 		return nil, "", "", memberRefusal(clusterID, msgReadClusterInfo, "station-api-cluster-info", err)
 	}
-	kubeconfig, err := clientcmd.Load([]byte(info.Data["kubeconfig"]))
-	if err != nil || len(kubeconfig.Clusters) != 1 {
-		return nil, "", "", &RedeemRefusal{fmt.Sprintf(msgNoSingleCluster, clusterID)}
-	}
-	for _, cluster := range kubeconfig.Clusters {
-		endpoint, err := url.Parse(cluster.Server)
-		if err != nil || endpoint.Host == "" {
-			return nil, "", "", &RedeemRefusal{fmt.Sprintf(msgNoAPIAddress, clusterID)}
-		}
-		server = endpoint.Host
-		block, _ := pem.Decode(cluster.CertificateAuthorityData)
-		if block == nil {
-			return nil, "", "", &RedeemRefusal{fmt.Sprintf(msgNoCACertificate, clusterID)}
-		}
-		certificate, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, "", "", &RedeemRefusal{fmt.Sprintf(msgBadCACertificate, clusterID, err)}
-		}
-		sum := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
-		caHash = "sha256:" + hex.EncodeToString(sum[:])
+	if server, caHash, err = clusterEndpoint(clusterID, info.Data["kubeconfig"]); err != nil {
+		return nil, "", "", err
 	}
 	review, err := member.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
 		Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: "kube-system", Verb: "create", Resource: "secrets"}},
@@ -290,6 +272,29 @@ func (b *Bootstrap) joinable(ctx context.Context, clusterID string) (member kube
 		return nil, "", "", &RedeemRefusal{fmt.Sprintf(msgMemberForbidden, msgCreateJoinToken, clusterID, "station-api-join-token")}
 	}
 	return member, server, caHash, nil
+}
+
+// clusterEndpoint is where the kubeconfig of a cluster-info says the cluster's API is, and the hash of its CA.
+func clusterEndpoint(clusterID, text string) (server, caHash string, err error) {
+	kubeconfig, err := clientcmd.Load([]byte(text))
+	if err != nil || len(kubeconfig.Clusters) != 1 {
+		return "", "", &RedeemRefusal{fmt.Sprintf(msgNoSingleCluster, clusterID)}
+	}
+	cluster := slices.Collect(maps.Values(kubeconfig.Clusters))[0]
+	endpoint, err := url.Parse(cluster.Server)
+	if err != nil || endpoint.Host == "" {
+		return "", "", &RedeemRefusal{fmt.Sprintf(msgNoAPIAddress, clusterID)}
+	}
+	block, _ := pem.Decode(cluster.CertificateAuthorityData)
+	if block == nil {
+		return "", "", &RedeemRefusal{fmt.Sprintf(msgNoCACertificate, clusterID)}
+	}
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return "", "", &RedeemRefusal{fmt.Sprintf(msgBadCACertificate, clusterID, err)}
+	}
+	sum := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
+	return endpoint.Host, "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
 // newJoinToken creates a kubeadm bootstrap token that lives half an hour,
