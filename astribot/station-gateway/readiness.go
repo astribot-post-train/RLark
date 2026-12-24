@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 const readinessPath = "/tmp/rlark-station-gateway-ready.json"
@@ -23,7 +25,7 @@ type readiness struct {
 // a partial update.
 func writeReady(path string, data []byte, now time.Time) error {
 	content, _ := json.Marshal(readiness{ConfigHash: sha256.Sum256(data), CheckedAt: now.UTC()})
-	return replaceFile(path, bytes.NewReader(content), 0600)
+	return nodefile.Replace(path, bytes.NewReader(content), 0600)
 }
 
 // checkReady checks reconciliation freshness, not peer connectivity.

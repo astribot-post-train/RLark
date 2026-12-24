@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -81,7 +82,7 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 		h.take(step, d.Interface, uplinkKept(whole, hub), now)
 	}
 	data, _ := json.Marshal(h.link)
-	if err := replaceFile(h.path, bytes.NewReader(data), 0644); err != nil {
+	if err := nodefile.Replace(h.path, bytes.NewReader(data), 0644); err != nil {
 		log.Printf("link: keep %s: %v", h.path, err)
 	}
 }

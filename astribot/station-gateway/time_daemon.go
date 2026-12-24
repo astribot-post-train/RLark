@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // timeDaemon is a time daemon this machine runs: the file of its own that
@@ -43,7 +45,7 @@ func (d timeDaemon) follow() error {
 	if err := os.MkdirAll(filepath.Dir(d.path), 0755); err != nil {
 		return err
 	}
-	written, err := storeFile(d.path, []byte(d.content), 0644)
+	written, err := nodefile.Store(d.path, []byte(d.content), 0644)
 	if err != nil || !written {
 		return err
 	}

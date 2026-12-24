@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -54,7 +55,7 @@ func publishIdentity(path string, key wgtypes.Key) error {
 	content, _ := json.Marshal(struct {
 		PublicKey string `json:"publicKey"`
 	}{key.PublicKey().String()})
-	return replaceFile(path, bytes.NewReader(content), 0644)
+	return nodefile.Replace(path, bytes.NewReader(content), 0644)
 }
 
 // digest streams the file through the hash: the programs it is used on are
@@ -70,36 +71,4 @@ func digest(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil
-}
-
-// storeFile makes the file at path hold content, and says whether it was
-// written: a file that holds it already is left as it is.
-func storeFile(path string, content []byte, mode os.FileMode) (bool, error) {
-	if had, err := os.ReadFile(path); err == nil && bytes.Equal(had, content) {
-		return false, nil
-	}
-	err := replaceFile(path, bytes.NewReader(content), mode)
-	return err == nil, err
-}
-
-// replaceFile puts what content reads at path in one rename. Content is
-// streamed: a program copied this way is not held in memory, which the
-// keeper's container limits (a machine of many cores and processes has
-// little room left under them).
-func replaceFile(path string, content io.Reader, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".station-gateway-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = f.Chmod(mode); err == nil {
-		_, err = io.Copy(f, content)
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
 }

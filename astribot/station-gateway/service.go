@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -112,7 +113,7 @@ func (t *tunnel) pass() {
 	}
 	t.followDocument(d)
 	if source == "computed" {
-		if _, err := storeFile(t.from.lastApplied, data, 0600); err != nil {
+		if _, err := nodefile.Store(t.from.lastApplied, data, 0600); err != nil {
 			log.Printf("keep last applied configuration: %v", err)
 		}
 	}

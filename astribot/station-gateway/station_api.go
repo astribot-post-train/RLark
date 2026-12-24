@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -68,11 +69,11 @@ func (s stationAPISource) lay() error {
 	if err != nil {
 		return err
 	}
-	if _, err := storeFile(filepath.Join(s.directory, "ca.crt"), ca, 0644); err != nil {
+	if _, err := nodefile.Store(filepath.Join(s.directory, "ca.crt"), ca, 0644); err != nil {
 		return err
 	}
 	pointer, _ := json.Marshal(stationAPI{URL: s.url, CA: "ca.crt"})
-	_, err = storeFile(filepath.Join(s.directory, stationAPIFile), append(pointer, '\n'), 0644)
+	_, err = nodefile.Store(filepath.Join(s.directory, stationAPIFile), append(pointer, '\n'), 0644)
 	return err
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -65,7 +66,7 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 	content, _ := json.Marshal(nodeapi.GatewayObservation{ObservedAt: now.UTC(),
 		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: program},
 		Interface: d.Interface, PublicKey: device.PublicKey.String(), Addresses: values, Peers: observedPeers(device)})
-	return replaceFile(path, bytes.NewReader(content), 0644)
+	return nodefile.Replace(path, bytes.NewReader(content), 0644)
 }
 
 // peerStatus differs from nodeapi.WireguardPeer on purpose: its field names are the

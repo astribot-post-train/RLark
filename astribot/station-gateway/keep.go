@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // keeper keeps the machine's own station-gateway service at the version of
@@ -117,7 +119,7 @@ func (k *keeper) replaceProgram(from string) error {
 		return err
 	}
 	defer program.Close()
-	if err = replaceFile(k.target, program, 0755); err != nil {
+	if err = nodefile.Replace(k.target, program, 0755); err != nil {
 		return err
 	}
 	_, err = k.endOutdated()

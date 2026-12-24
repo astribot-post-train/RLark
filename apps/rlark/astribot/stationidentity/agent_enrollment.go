@@ -1,7 +1,6 @@
 package stationidentity
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,10 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // Enroll registers the node's WireGuard public key under the agent's verified
@@ -59,24 +59,10 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	if digest := sha256.Sum256(answer.Config); hex.EncodeToString(digest[:]) != answer.ConfigHash {
 		return "", errors.New("network configuration does not match its hash")
 	}
-	if current, err := os.ReadFile(a.config.NetworkConfigFile); err == nil && bytes.Equal(current, answer.Config) {
-		return answer.State, nil
-	}
-	file, err := os.CreateTemp(filepath.Dir(a.config.NetworkConfigFile), ".station-network-*")
-	if err != nil {
+	if _, err := nodefile.Store(a.config.NetworkConfigFile, answer.Config, 0644); err != nil {
 		return "", err
 	}
-	defer os.Remove(file.Name())
-	if err = file.Chmod(0644); err == nil {
-		_, err = file.Write(answer.Config)
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return "", err
-	}
-	return answer.State, os.Rename(file.Name(), a.config.NetworkConfigFile)
+	return answer.State, nil
 }
 
 // localAddress is the source address the node uses towards station-api. A UDP

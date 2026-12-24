@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // ownDocument asks Station API for this node's document under its WireGuard
@@ -43,7 +44,7 @@ func ownDocument(api *stationClient, computed string) string {
 	if err := os.Chmod(filepath.Dir(computed), 0700); err != nil {
 		return fmt.Sprintf("protect the document: %v", err)
 	}
-	stored, err := storeFile(computed, answer.Config, 0644)
+	stored, err := nodefile.Store(computed, answer.Config, 0644)
 	if err != nil {
 		return fmt.Sprintf("store the document: %v", err)
 	}

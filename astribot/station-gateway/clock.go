@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 )
 
@@ -175,7 +176,7 @@ func (k *clockKeeper) steer(device string, server netip.Addr) {
 		return
 	}
 	data, _ := json.Marshal(k.servo)
-	if err := replaceFile(servoPath, bytes.NewReader(data), 0644); err != nil {
+	if err := nodefile.Replace(servoPath, bytes.NewReader(data), 0644); err != nil {
 		k.say(fmt.Sprintf("keep the learned rate of %s: %v", device, err))
 		return
 	}

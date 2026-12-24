@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // The marks beside the machine's program are what its keeper and the unit's
@@ -66,7 +68,7 @@ var trialGuard string
 // reads it line by line.
 func (k *keeper) guard() error {
 	content := strings.NewReplacer("PROGRAM", k.name, "\\\n", "").Replace(trialGuard)
-	_, err := storeFile(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
+	_, err := nodefile.Store(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
 	return err
 }
 
@@ -117,7 +119,7 @@ func (k *keeper) begin(own string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	err = replaceFile(k.target+previousProgram, program, 0755)
+	err = nodefile.Replace(k.target+previousProgram, program, 0755)
 	program.Close()
 	if err != nil {
 		return false, err
@@ -127,7 +129,7 @@ func (k *keeper) begin(own string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if err = replaceFile(k.target+trialMark, strings.NewReader(own+" "+strings.TrimSpace(string(boot))+"\n"), 0644); err != nil {
+		if err = nodefile.Replace(k.target+trialMark, strings.NewReader(own+" "+strings.TrimSpace(string(boot))+"\n"), 0644); err != nil {
 			return false, err
 		}
 	}
