@@ -924,7 +924,7 @@ func TestJobLogsFollowPrintsEachLineOnce(t *testing.T) {
 	cmd.SetContext(t.Context())
 	printer := newLogPrinter(cmd, false)
 	for i, lines := range []int{2, 3, 3} {
-		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
+		if _, err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Count(out.String(), "same"); got != lines {
@@ -944,11 +944,11 @@ func TestJobLogsFollowPrintsNothingFromBeforeItsStart(t *testing.T) {
 	cmd.SetContext(t.Context())
 	printer := newLogPrinter(cmd, false)
 	for from, next := range map[string]string{"2026-12-01T00:00:10Z": "2026-12-01T00:00:10Z", "2026-11-30T00:00:00Z": "2026-11-30T23:59:50Z"} {
-		parameters := url.Values{"from": {from}}
-		if err := printer.read(c, jobPath("j")+"/logs", parameters); err != nil {
+		got, err := printer.read(c, jobPath("j")+"/logs", url.Values{"from": {from}})
+		if err != nil {
 			t.Fatal(err)
 		}
-		want(t, parameters.Get("from"), next)
+		want(t, got, next)
 	}
 }
 
@@ -985,7 +985,7 @@ func TestJobLogsFollowPrintsAPodsOwnLinesOnce(t *testing.T) {
 	printer := newLogPrinter(cmd, false)
 	for i, step := range steps {
 		out.Reset()
-		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
+		if _, err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.ReplaceAll(out.String(), "[w] ", ""); got != step.printed {
