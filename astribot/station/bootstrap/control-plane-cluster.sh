@@ -76,14 +76,14 @@ manifests() {
     node_ready adm "$NODE_NAME"
 }
 
-# write_snapshot_service: the program (etcd-snapshot.sh, given this control plane's
+# write_snapshot_service SOCKET: the program (etcd-snapshot.sh, given this control plane's
 # settings), the service that runs it and its timer, in the bundle's directory.
 write_snapshot_service() {
   {
     cat <<SETTINGS
 #!/bin/sh
 # Written by control-plane.sh from etcd-snapshot.sh.
-SOCKET="$SOCKET" CTR="$(ctr_of "$SOCKET")"
+SOCKET="$1" CTR="$(ctr_of "$1")"
 ETCD_SNAPSHOT_DIR="$ETCD_SNAPSHOT_DIR" ETCD_SNAPSHOT_KEEP=$ETCD_SNAPSHOT_KEEP
 SETTINGS
     sed 1d "$B/etcd-snapshot.sh"
@@ -106,10 +106,10 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 }
-# snapshots: a snapshot of etcd every day, the first one now, and the keys a control plane is rebuilt
-# from beside it (FROM_SNAPSHOT on the machine that takes this one's place).
+# snapshots SOCKET: a snapshot of etcd every day by the runtime at SOCKET, the first one now, and the keys a control
+# plane is rebuilt from beside it (FROM_SNAPSHOT on the machine that takes this one's place).
 snapshots() {
-  write_snapshot_service
+  write_snapshot_service "$1"
   rewritten=
   if ! cmp -s "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot; then
     install -m 755 "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot
@@ -161,10 +161,10 @@ node_field() { adm get node "$NODE_NAME" -o jsonpath="$1"; }
 
 # annotations SETTINGS SPEC: what this node was installed from and how that went (lib.sh, node_install).
 annotations() {
-  if [ "$(node_field '{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')" != "$2 ok" ]; then
-    node_install "$1" ok
-    changed=annotations
-  fi
+  local installed='{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}'
+  [ "$(node_field "$installed")" != "$2 ok" ] || return 0
+  node_install "$1" ok
+  changed=annotations
 }
 # rlark_label: the cluster's agent registers with the management plane the nodes that
 # carry this label; a control plane is one of them. Not its category: a node class's

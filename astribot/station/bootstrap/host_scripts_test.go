@@ -104,7 +104,7 @@ func TestAWorkerPassesThePreflightForItsOwnClustersControlPlane(t *testing.T) {
 	h.command("df", "echo 99999999")
 	h.command("kubectl", "exit 1")
 	output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
-kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine; SOCKET=$(runtime_socket); preflight_runtime`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
+kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine; preflight_runtime "$(runtime_socket)"`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}
@@ -154,7 +154,7 @@ func TestAMachineKnowsItsOwnClustersControlPlane(t *testing.T) {
 		"FROM_SNAPSHOT=" + h.path("other"):     " from " + h.path("other"),
 		"CONTROL_PLANE_NAME=cp.rlark.internal": " from ",
 	} {
-		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; echo "$own_cluster from $snapshots_from"`, setting)
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; own=; if takes_over_own_cluster; then own=yes; fi; echo "$own from $(snapshots_from)"`, setting)
 		if err != nil || output != want+"\n" {
 			t.Errorf("%s: %q %v, want %q", setting, output, err, want)
 		}
@@ -492,7 +492,7 @@ func TestAnotherRunRestartsOnlyWhatItRewrote(t *testing.T) {
 		t.Helper()
 		h.write("calls", "")
 		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
-ctr_of() { echo ctr; }; SOCKET=/run/c.sock changed=images; install_kubelet; snapshots; echo "changed: $changed"`, "SYSTEM_RESERVED_CPU=1", "SYSTEM_RESERVED_MEMORY="+reserved)
+ctr_of() { echo ctr; }; changed=images; install_kubelet; snapshots /run/c.sock; echo "changed: $changed"`, "SYSTEM_RESERVED_CPU=1", "SYSTEM_RESERVED_MEMORY="+reserved)
 		if err != nil {
 			t.Fatalf("%v\n%s", err, output)
 		}

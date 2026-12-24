@@ -50,22 +50,22 @@ install_tunnel() {
     "$ADDRESS: journalctl -u rlark-station-gateway"
 }
 
-# install_runtime: the runtime the machine has, or one of its own, with the bundle's images.
+# install_runtime: the runtime the machine has, or one of its own ($S/socket says which), with the bundle's images.
 install_runtime() {
   kernel
   volumes
   if [ ! -e "$S/socket" ]; then
     own_runtime
-    SOCKET=$OWN_SOCKET
-    echo "$SOCKET" > "$S/socket"
+    echo $OWN_SOCKET > "$S/socket"
   fi
-  registry "$SOCKET"
+  local socket; socket=$(cat "$S/socket")
+  registry "$socket"
   [ "$(cat "$S/images" 2>/dev/null)" != "$(cat "$B/tag")" ] || return 0
-  import_images "$SOCKET" "$B/images"
-  import_images "$SOCKET" "$B/images/control-plane"
+  import_images "$socket" "$B/images"
+  import_images "$socket" "$B/images/control-plane"
   cat "$B/tag" > "$S/images"
   changed=images
-  stamp "tunnel up ($ADDRESS on $TUNNEL_INTERFACE, a host service); the images of $VERSION are in the runtime at $SOCKET"
+  stamp "tunnel up ($ADDRESS on $TUNNEL_INTERFACE, a host service); the images of $VERSION are in the runtime at $socket"
 }
 
 # install_kubelet: the bundle's kubelet, and what it leaves to everything that is not
@@ -107,8 +107,8 @@ preflight_tunnel
 initialized || disk 20 10
 preflight_resources
 preflight_machine
-SOCKET=$(runtime_socket)
-preflight_runtime
+socket=$(runtime_socket)
+preflight_runtime "$socket"
 preflight_passed
 if [ "${1:-}" = check ]; then checked_only; exit 0; fi
 settings="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU"
@@ -119,17 +119,18 @@ handed_over_snapshot
 install -d "$S" "$ETCD_SNAPSHOT_DIR"
 echo "$name" > "$S/name"
 echo "$ETCD_SNAPSHOT_DIR" > "$S/snapshot-dir"
-leave
+leave "$socket"
 install_programs
 install_tunnel
 install_runtime
+socket=$(cat "$S/socket")
 skipped_check=$(cgroup_v1)
 install_kubelet
 name_this_machine
-kubeadm_init "$skipped_check"
+kubeadm_init "$socket" "$skipped_check"
 api_up
 manifests
-snapshots
+snapshots "$socket"
 addresses
 annotations "$settings" "$spec"
 rlark_label

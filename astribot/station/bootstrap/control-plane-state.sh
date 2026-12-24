@@ -1,8 +1,8 @@
 #!/bin/sh
 # What every part of control-plane.sh knows of the machine and of what it was asked for. Sourced
-# by control-plane.sh after the other parts. Only two are set later than here:
-#   SOCKET           the container runtime of the kubelet, once it is found (runtime_socket, S/socket) or made
-#   changed          what a step changed on the machine; empty at the end of a run that found everything as it is to be
+# by control-plane.sh after the other parts. Only these are set later than here:
+#   changed            what a step changed on the machine; empty at the end of a run that found everything as it is to be
+#   SYSTEM_RESERVED_*  where they are not given, by the pre-flight (reservation_defaults)
 
 # What a run leaves for a later one, for handover, resume and undo:
 #   name, snapshot-dir      CONTROL_PLANE_NAME and ETCD_SNAPSHOT_DIR
@@ -44,17 +44,14 @@ old() { "$B/bin/kubectl" --kubeconfig $K/kubelet.conf "$@"; }
 # What the control plane was made with: running this again does not change it.
 made_with() { echo "name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET address=$ADDRESS node=$NODE_NAME"; }
 
-# snapshots_from: the directory of the snapshot this control plane is made from, if it takes another's place;
-# own_cluster: yes when that is the control plane of the very cluster this machine is a node of. One that hands
-# over gives its snapshot to a node of its own only: both ends show a certificate of the cluster's CA (one that is
-# on the machine already is compared with it by preflight_handed_over).
-snapshots_from=${FROM_SNAPSHOT:-} own_cluster=
-if [ -n "${FROM_CONTROL_PLANE:-}" ]; then
-  own_cluster=yes
-  if ! initialized; then snapshots_from=$HANDOVER; fi
-elif [ -n "$snapshots_from" ] && trusts_ca_of "$snapshots_from"; then
-  own_cluster=yes
-fi
+# snapshots_from: the directory of the snapshot this control plane is made from, if it takes another's place.
+snapshots_from() { if [ -n "${FROM_CONTROL_PLANE:-}" ]; then echo "$HANDOVER"; else echo "${FROM_SNAPSHOT:-}"; fi; }
+# takes_over_own_cluster: that other one is the control plane of the very cluster this machine is a node of; asked
+# before it leaves. One that hands over gives its snapshot to a node of its own only: both ends show a certificate of
+# the cluster's CA (one that is on the machine already is compared with it by preflight_handed_over).
+takes_over_own_cluster() {
+  [ -n "${FROM_CONTROL_PLANE:-}" ] || { [ -n "${FROM_SNAPSHOT:-}" ] && trusts_ca_of "$FROM_SNAPSHOT"; }
+}
 
 # cpu request, cpu limit, memory request and limit (Mi) of the four static
 # pods: enough for a site of a hundred nodes, and no more than a workstation

@@ -138,7 +138,7 @@ subnet_free() {
 # preflight_nothing_in_the_way: the cluster's networks, the control plane's ports and etcd's directory are free.
 preflight_nothing_in_the_way() {
   # A worker of the cluster it takes over, or one that was until an earlier run, has that cluster's pod routes.
-  if [ -z "$own_cluster" ] && [ ! -e "$S/took-over" ]; then
+  if [ ! -e "$S/took-over" ] && ! takes_over_own_cluster; then
     subnet_free "$POD_SUBNET"
     subnet_free "$SERVICE_SUBNET"
   fi
@@ -176,17 +176,17 @@ runtime_socket() {
     kubelet_socket
   fi
 }
-# preflight_runtime: after a reboot the control plane comes back only if the runtime
+# preflight_runtime SOCKET: after a reboot the control plane comes back only if the runtime
 # of the machine's kubelet does.
 preflight_runtime() {
   if [ ! -e $K/kubelet.conf ] || [ -e "$S/socket" ]; then return 0; fi
-  unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$SOCKET")/cgroup" | head -1)
+  unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$1")/cgroup" | head -1)
   systemctl is-enabled "$unit" >/dev/null 2>&1 ||
-    fail "the container runtime of this node ($SOCKET, ${unit:-not a service}) is not started at boot: after a reboot" \
+    fail "the container runtime of this node ($1, ${unit:-not a service}) is not started at boot: after a reboot" \
       "the control plane would not come back. systemctl enable $unit"
-  if [ -z "$own_cluster" ] && ! old get node "$node" >/dev/null 2>&1; then
-    fail "the cluster this machine is a node of does not answer its kubelet ($(api_server $K/kubelet.conf)): the node cannot be drained" \
-      "there. Nothing was changed"
+  if ! takes_over_own_cluster && ! old get node "$node" >/dev/null 2>&1; then
+    fail "the cluster this machine is a node of does not answer its kubelet" \
+      "($(api_server $K/kubelet.conf)): the node cannot be drained there. Nothing was changed"
   fi
 }
 

@@ -25,7 +25,7 @@ say_next() {
 # a last snapshot is made, and what was running is ended: nothing of a control
 # plane that is handed over goes on beside the one that takes its place.
 stop_control_plane() {
-  SOCKET=$(cat "$S/socket")
+  socket=$(cat "$S/socket")
   back="\"control-plane resume\" starts the control plane again"
   install -d "$S/held"
   # No more writes: the API, and what writes through it. etcd answers on.
@@ -39,9 +39,9 @@ stop_control_plane() {
   retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet. $back" ports_closed 2379
   # The node's other pods end too: the cluster starts them where it goes on.
   systemctl disable --now kubelet >/dev/null 2>&1
-  ctr=$(ctr_of "$SOCKET")
-  for task in $("$ctr" -a "$SOCKET" -n k8s.io tasks ls -q); do
-    "$ctr" -a "$SOCKET" -n k8s.io tasks kill -s SIGKILL "$task" >/dev/null 2>&1 || true
+  ctr=$(ctr_of "$socket")
+  for task in $("$ctr" -a "$socket" -n k8s.io tasks ls -q); do
+    "$ctr" -a "$socket" -n k8s.io tasks kill -s SIGKILL "$task" >/dev/null 2>&1 || true
   done
   date '+%F %T' > "$S/handed-over"
   stamp "handed over. The last snapshot: $(cat "$S/last-snapshot")"
@@ -96,7 +96,7 @@ undo() {
     stamp "no control plane was made on this machine by this installer: nothing to undo"
     exit 0
   fi
-  SOCKET=$(cat "$S/socket")
+  socket=$(cat "$S/socket")
   keep=/var/backups/rlark-control-plane/removed-$(date +%Y%m%d%H%M%S)
   if initialized; then
     made_node=$(sed -n 's/.* node=//p' "$S/cluster")
@@ -107,7 +107,7 @@ undo() {
   stop_serving_snapshot
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/rlark-etcd-snapshot.timer /etc/systemd/system/rlark-etcd-snapshot.service /opt/rlark/bin/rlark-etcd-snapshot
-  kube_reset "$B/bin/kubeadm" "$SOCKET" "$keep/reset.log"
+  kube_reset "$B/bin/kubeadm" "$socket" "$keep/reset.log"
   rm -f $K/kubelet.conf.d/20-rlark-control-plane.conf
   hosts_name "" ""
   stamp "the control plane is removed"
