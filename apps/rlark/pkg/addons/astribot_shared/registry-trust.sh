@@ -1,4 +1,5 @@
-certs=$(sed -n "s/^ *config_path *= *[\"']\([^\"':]*\).*/\1/p" "$config" 2>/dev/null | grep . | head -n 1)
+directories=$(sed -n "s/^ *config_path *= *[\"']\([^\"']*\).*/\1/p" "$config" 2>/dev/null | grep . | head -n 1)
+certs=${directories%%:*}
 certs=${certs:-/etc/$runtime/certs.d}
 # hosts_toml HOST: how containerd pulls from HOST. ca is relative to the file's directory: the same file holds
 # for any runtime's certs.d, so the installer can lay down exactly these bytes before the node joins.
@@ -23,12 +24,12 @@ trust_hosts() {
 # every robot runs, has one directory from the installer, and is never restarted under a robot's device layer.
 single_config_path() {
   [ "$runtime" != containerd-fleet ] || return 0
-  list=$(sed -n "s/^ *config_path *= *[\"']\([^\"']*:[^\"']*\)[\"'].*/\1/p" "$config" 2>/dev/null | head -n 1)
-  if [ -z "$list" ] || ! grep -q "^ *use_local_image_pull *= *false" "$config"; then return 0; fi
+  case $directories in *:*) ;; *) return 0 ;; esac
+  grep -q "^ *use_local_image_pull *= *false" "$config" || return 0
   back_up_config registry-trust
-  sed -i "s#^\( *config_path *= *[\"']\)$list#\1$certs#" "$config"
+  sed -i "s#^\( *config_path *= *[\"']\)$directories#\1$certs#" "$config"
   restart_runtime
-  note="$stamp: registry config_path '$list' -> '$certs', $runtime restarted; was ${backup#/host}"
+  note="$stamp: registry config_path '$directories' -> '$certs', $runtime restarted; was ${backup#/host}"
   echo "$note"
   echo "    rlark.io/registry-trust-containerd: \"$note\"" >> /shared/node.yaml
 }
