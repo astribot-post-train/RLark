@@ -1,0 +1,167 @@
+package main
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// The marks beside the machine's program are what its keeper and the unit's
+// guard (trial-guard.conf, which spells them out too) know of a trial, each the
+// program's path with one of these after it:
+//
+//	begin     the program before is kept (.previous), this one is on .trial
+//	judge     it stays: .trial, .interrupted and .trial-of-an-earlier-boot go
+//	          it does not: .rejected, the one before comes back, .trial goes
+//	takeBack  .trial is of another version: the one before comes back, .trial goes
+//	guard     .trial is of an earlier boot: the one before comes back, .trial
+//	          becomes .trial-of-an-earlier-boot; .interrupted the first time,
+//	          .rejected the second
+const (
+	trialMark       = ".trial" // the digest on trial and the boot it began in
+	trialOverMark   = ".trial-of-an-earlier-boot"
+	previousProgram = ".previous"
+	interruptedMark = ".interrupted" // the digest of the trial a restart cut short
+	rejectedMark    = ".rejected"    // the digest that is not tried again
+	failureMark     = ".failure"     // why the last pass failed
+)
+
+// trialMarks is what the marks say.
+type trialMarks struct {
+	onTrial  bool   // a trial has its mark, whatever that says
+	trial    string // the digest on trial, "" for none
+	rejected string // the digest that is not tried again
+	failure  error  // why the last pass failed
+}
+
+// readMarks reads the trial before the rejection: judge writes them the other
+// way round, so the pod's readiness never sees a failed trial as neither.
+func (k *keeper) readMarks() trialMarks {
+	var marks trialMarks
+	if mark, err := os.ReadFile(k.target + trialMark); err == nil {
+		marks.onTrial = true
+		marks.trial, _, _ = strings.Cut(strings.TrimSpace(string(mark)), " ")
+	}
+	rejected, _ := os.ReadFile(k.target + rejectedMark)
+	marks.rejected = strings.TrimSpace(string(rejected))
+	if failure, err := os.ReadFile(k.target + failureMark); err == nil {
+		marks.failure = errors.New("the last pass failed: " + strings.TrimSpace(string(failure)))
+	}
+	return marks
+}
+
+// trialGuard is the unit's drop-in, read by systemd at boot: a trial of an
+// earlier boot gives way to the program before it. The first trial a restart
+// cuts short is tried again (interrupted), the second is the version's last
+// (rejected). This boot's trials are the keeper's.
+//
+//go:embed trial-guard.conf
+var trialGuard string
+
+// guard writes the drop-in with its continued lines joined: a container node
+// reads it line by line.
+func (k *keeper) guard() error {
+	content := strings.NewReplacer("PROGRAM", k.name, "\\\n", "").Replace(trialGuard)
+	_, err := storeFile(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
+	return err
+}
+
+// takeBack ends the trial of another version: the program before it is the known one.
+func (k *keeper) takeBack() (string, error) {
+	if err := k.replaceProgram(k.target + previousProgram); err != nil {
+		return "", err
+	}
+	if err := os.Remove(k.target + trialMark); err != nil {
+		return "", err
+	}
+	return "took back an unfinished trial", nil
+}
+
+// judge ends the trial of this program: it stays, or the one before it comes back and this version is not tried again.
+func (k *keeper) judge(own string) (string, error) {
+	if reason := k.awaitTrial(); reason != "" {
+		if err := os.WriteFile(k.target+rejectedMark, []byte(own+"\n"), 0644); err != nil {
+			return "", err
+		}
+		if err := k.replaceProgram(k.target + previousProgram); err != nil {
+			return "", fmt.Errorf("%s, and the program before it could not be put back: %w", reason, err)
+		}
+		if err := os.Remove(k.target + trialMark); err != nil {
+			return "", err
+		}
+		return "rejected", errors.New(reason + ": the program before it is back")
+	}
+	os.Remove(k.target + interruptedMark)
+	os.Remove(k.target + trialOverMark)
+	return "replaced", os.Remove(k.target + trialMark)
+}
+
+// begin puts this program in place of the machine's, the one before it kept
+// as the previous, and on trial when it can be judged: a program that is not
+// running cannot be made worse, and its successor cannot be judged by what
+// the machine does without it.
+func (k *keeper) begin(own string) (bool, error) {
+	if err := k.guard(); err != nil {
+		return false, err
+	}
+	processes, err := k.running()
+	if err != nil {
+		return false, err
+	}
+	judged := len(processes) > 0 && k.reconciling()
+	program, err := os.Open(k.target)
+	if err != nil {
+		return false, err
+	}
+	err = replaceFile(k.target+previousProgram, program, 0755)
+	program.Close()
+	if err != nil {
+		return false, err
+	}
+	if judged {
+		boot, err := os.ReadFile(filepath.Join(k.proc, "sys/kernel/random/boot_id"))
+		if err != nil {
+			return false, err
+		}
+		if err = replaceFile(k.target+trialMark, strings.NewReader(own+" "+strings.TrimSpace(string(boot))+"\n"), 0644); err != nil {
+			return false, err
+		}
+	}
+	return judged, k.replaceProgram(k.self)
+}
+
+// awaitTrial waits for one process of the new file that stays up and reconciles,
+// and returns why there is none.
+func (k *keeper) awaitTrial() string {
+	started, serving, seen := k.now(), 0, time.Time{}
+	for k.now().Sub(started) < k.wait {
+		k.sleep(time.Second)
+		processes, _ := k.running()
+		alive := false
+		for pid, current := range processes {
+			if !current {
+				continue
+			}
+			if pid != serving {
+				serving, seen = pid, k.now()
+			}
+			alive = true
+		}
+		if !alive {
+			serving = 0
+			continue
+		}
+		observed, err := os.Stat(k.observation)
+		if k.now().Sub(seen) >= k.stay && err == nil && observed.ModTime().After(seen) {
+			return ""
+		}
+	}
+	if serving == 0 {
+		return "the new program was not running after " + k.wait.String()
+	}
+	return "the new program did not stay up and reconcile within " + k.wait.String()
+}
