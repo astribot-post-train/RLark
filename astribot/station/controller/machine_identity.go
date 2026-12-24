@@ -10,7 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// robotModelRegistered says whether the RobotModel exists; a Server names none.
+// robotModelRegistered says whether the RobotModel exists; an admission that names none passes.
 func robotModelRegistered(ctx context.Context, reader client.Reader, model string) (bool, error) {
 	if model == "" {
 		return true, nil
@@ -34,22 +34,65 @@ func machineIdentityCondition(
 	if got == nil {
 		return verified(metav1.ConditionUnknown, "NotReported", "the authenticated node has not reported its machine type")
 	}
-	if admission == nil || admission.Spec.Machine == nil {
-		return verified(metav1.ConditionUnknown, "DesiredUnknown", "the admission declares no machine identity")
+	want, err := declaredMachineIdentity(ctx, reader, admission)
+	if err != nil {
+		return metav1.Condition{}, err
 	}
-	want := admission.Spec.Machine
-	if want.Category == stationv1alpha1.MachineCategoryRobot {
-		if registered, err := robotModelRegistered(ctx, reader, want.Model); err != nil {
-			return metav1.Condition{}, err
-		} else if !registered {
-			return verified(metav1.ConditionFalse, "UnknownModel", "the selected machine identity is incomplete or references an unknown RobotModel")
-		}
-	}
-	if otherModel := want.Model != "" && got.Model != want.Model; otherModel || got.Category != string(want.Category) {
+	otherModel := want.model != "" && got.Model != want.model
+	switch {
+	case want.problem != "":
+		return verified(metav1.ConditionFalse, want.problem, "the selected machine identity is incomplete or references an unknown RobotModel")
+	case want.category == "":
+		return verified(metav1.ConditionUnknown, "DesiredUnknown", "this legacy admission has no unambiguous desired machine identity")
+	case got.Category != string(want.category) || otherModel:
 		return verified(metav1.ConditionFalse, "Mismatch", fmt.Sprintf(
-			"selected identity is %s/%s; authenticated Node reports %s/%s", want.Category, want.Model, got.Category, got.Model))
+			"selected identity is %s/%s; authenticated Node reports %s/%s", want.category, want.model, got.Category, got.Model))
 	}
 	return verified(metav1.ConditionTrue, "Matched", "authenticated Node identity matches the selected machine identity")
+}
+
+// declaredIdentity is what an admission says its machine is. The problem is why what it names cannot be told; without
+// one, an empty category means that it says nothing.
+type declaredIdentity struct {
+	category       stationv1alpha1.MachineCategory
+	model, problem string
+}
+
+// declaredMachineIdentity reads an admission's own spec.machine, else its class, else its labels: a join code may be
+// given out with a class or labels alone.
+func declaredMachineIdentity(
+	ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission,
+) (declaredIdentity, error) {
+	if admission == nil {
+		return declaredIdentity{}, nil
+	}
+	var identity declaredIdentity
+	named := "" // the RobotModel it names, which has to be registered
+	if selected := admission.Spec.Machine; selected != nil {
+		identity.category, identity.model = selected.Category, selected.Model
+		if selected.Category == stationv1alpha1.MachineCategoryRobot {
+			named = selected.Model
+		}
+	} else if admission.Spec.NodeClass != "" {
+		class, err := orNone(readNodeClass(ctx, reader, admission.Spec.NodeClass))
+		if err != nil {
+			return declaredIdentity{}, err
+		}
+		if class == nil {
+			return declaredIdentity{problem: "DesiredUnknown"}, nil
+		}
+		if named = class.Spec.Model; named != "" {
+			identity.category, identity.model = class.Spec.Kind, named
+		}
+	}
+	if identity.category == "" {
+		identity.category, identity.model = stationv1alpha1.LabelledIdentity(admission.Spec.Labels)
+	}
+	registered, err := robotModelRegistered(ctx, reader, named)
+	if !registered {
+		identity.problem = "UnknownModel"
+	}
+	return identity, err
 }
 
 // observeMachineIdentity copies onto the Machine what its node reported of its type and how that compared.

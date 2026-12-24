@@ -124,8 +124,9 @@ spec:
                 maxProperties: 32
                 type: object
               machine:
-                description: Machine is what the machine was admitted as; the control
-                  plane of a new cluster declares none.
+                description: |-
+                  Machine is what the machine was admitted as. Without it, its NodeClass
+                  and then its labels say so, if they do.
                 properties:
                   body:
                     maxLength: 63
