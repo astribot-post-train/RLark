@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# robot_ssh.sh [name]: run once on a machine people work from (the 5090, a workstation). After that, `ssh s1u-083`
-# reaches that robot's x86 and `ssh s1u-083-orin` reaches its Orin through it, with keys only.
+# robot_ssh.sh [name]: run once on a machine people work from (the 5090, a workstation). After that, `ssh <robot>`
+# reaches that robot's x86 and `ssh <robot>-orin` reaches its Orin through it, with keys only.
 # - This machine's key goes on RLark's SSH key page as <name> (default: the host name). The Addon s1u-robot puts
 #   the page's keys on every robot it runs on.
 # - With the robots' password, asked for once, the key also goes on every robot's x86 and Orin from here, so those
