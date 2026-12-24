@@ -404,9 +404,12 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
   assert.deepEqual(plain(alerts(page())), ["in use"]);
 });
 
+const loadStorageForm = (modules) =>
+  loadPage("StorageClassCreatePage.tsx", { ...modules, "./useStorageForm": loadPage("useStorageForm.ts", modules) });
+
 test("a storage edit that does not go through says the save failed", async () => {
   const { react, render } = hookRuntime();
-  const { StorageClassCreatePage } = loadPage("StorageClassCreatePage.tsx", {
+  const { StorageClassCreatePage } = loadStorageForm({
     react, "react/jsx-runtime": jsxRuntime,
     "../../api": { ApiError },
     "../../backend": { clustersApi: { list: async () => [] }, storageClassesApi: { providers: async () => [], update: () => refused("Failed to fetch") } },
@@ -458,7 +461,7 @@ test("a node removal has no target while its preflight runs or after it failed",
 test("switching the edited storage in an open dialog saves the new storage's own fields", async () => {
   const { react, render } = hookRuntime();
   const updates = [];
-  const { StorageClassCreatePage } = loadPage("StorageClassCreatePage.tsx", {
+  const { StorageClassCreatePage } = loadStorageForm({
     react, "react/jsx-runtime": jsxRuntime,
     "../../api": { ApiError },
     "../../backend": {

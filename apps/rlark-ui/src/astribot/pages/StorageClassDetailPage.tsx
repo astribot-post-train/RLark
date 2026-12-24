@@ -33,7 +33,7 @@ function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>
         [s.endpoint, storage.endpoint || "—"],
         [s.mountEndpoint, storage.mount_endpoint || storage.endpoint || "—"],
       );
-      const endpoints = Object.entries(storage.cluster_mount_endpoints ?? {});
+      const endpoints = Object.entries(storage.cluster_mount_endpoints);
       if (endpoints.length) {
         connection.push([
           s.clusterEndpoints,
@@ -42,8 +42,8 @@ function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>
         ]);
       }
       const options = [
-        ...(storage.effective_mount_options ?? []),
-        ...Object.entries(storage.effective_backend_options ?? {}).map(
+        ...storage.effective_mount_options,
+        ...Object.entries(storage.effective_backend_options).map(
           ([key, value]) => `${key}=${value}`,
         ),
       ];
@@ -59,7 +59,7 @@ function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>
   }
   basic.push([s.createdAt, storage.createdAt || "—"]);
   connection.push([s.description, storage.description || "—"]);
-  const profiles = Object.entries(storage.profiles ?? {})
+  const profiles = Object.entries(storage.profiles)
     .map(([name, value]) => `${name}${name === storage.default_profile ? " *" : ""}: ${value}`)
     .join("\n");
   const usage: DetailRow[] = [

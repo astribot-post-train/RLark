@@ -1,54 +1,17 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState } from "react";
 import { AlertCircle, HardDrive, Plus, X } from "lucide-react";
-import { ApiError, errorMessage } from "../../api";
-import { clustersApi, storageClassesApi } from "../../backend";
 import type { StorageProvider } from "../../data";
 import { copy, type Copy } from "../../i18n";
-import type { ClusterSummary } from "../../types";
 import { useEscape } from "../components/dialogKeyboard";
 import { HostPathStorageFields } from "../components/HostPathStorageFields";
 import { S3StorageFields } from "../components/S3StorageFields";
 import { SmbStorageFields } from "../components/SmbStorageFields";
 import { StorageClusterSelect } from "../components/StorageClusterSelect";
 import { storageCopy } from "../i18n";
-import {
-  storageClassPayload,
-  storageClassToForm,
-  type StorageClass,
-  type StorageClassFormState,
-  type StorageType,
-} from "../lib/storageClass";
+import type { StorageClass, StorageClassFormState, StorageType } from "../lib/storageClass";
+import { useStorageForm, useStorageFormOptions, type ProviderOption } from "./useStorageForm";
 
 type StorageStrings = ReturnType<typeof storageCopy>;
-type ProviderOption = { name: string; value: string };
-type GatewayErrorBody = { code?: string; details?: { fields?: string[] } };
-
-function storageClassSubmissionError(
-  error: unknown,
-  s: StorageStrings,
-  fallback: string,
-) {
-  if (!(error instanceof ApiError)) return fallback;
-
-  const body = error.body as GatewayErrorBody | undefined;
-  if (body?.code === "STORAGE_CLASS_REQUIRED_FIELDS") {
-    const labelMap: Record<string, string> = {
-      name: s.name,
-      bucket: s.bucket,
-      access_key_secret: s.accessKeySecret,
-      host: s.host,
-      share: s.share,
-      username: s.username,
-      password: s.password,
-    };
-    const labels = (body.details?.fields ?? [])
-      .filter((field) => field in labelMap)
-      .map((field) => labelMap[field]);
-    if (labels.length > 0) return s.requiredFields(labels);
-  }
-
-  return errorMessage(error.body) || error.message || fallback;
-}
 
 function submitButtonLabel(
   submitting: boolean,
@@ -200,27 +163,6 @@ function StorageFormError({
   );
 }
 
-function useStorageFormOptions() {
-  const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [clusters, setClusters] = useState<ClusterSummary[]>([]);
-  // Providers must use the backend canonical names so rclone recognizes them.
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([
-      storageClassesApi.providers().catch(() => []),
-      clustersApi.list<ClusterSummary>().catch(() => []),
-    ]).then(([listedProviders, listedClusters]) => {
-      if (cancelled) return;
-      setProviders(listedProviders);
-      setClusters(listedClusters);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return { providers, clusters };
-}
-
 export function StorageClassCreatePage({
   copy: c,
   onBack,
@@ -234,48 +176,28 @@ export function StorageClassCreatePage({
 }) {
   const s = storageCopy(c);
   const isEdit = Boolean(initialStorageClass);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const [form, setForm] = useState<StorageClassFormState>(() =>
-    storageClassToForm(initialStorageClass),
+  const { form, patchForm, submitting, error, dismissError, submit } = useStorageForm(
+    initialStorageClass,
+    s,
+    () => {
+      onCreated?.();
+      onBack();
+    },
   );
   const { providers, clusters } = useStorageFormOptions();
   const [clustersMenuOpen, setClustersMenuOpen] = useState(false);
-  const patchForm = (patch: Partial<StorageClassFormState>) => setForm({ ...form, ...patch });
-
-  // The list can switch to another storage while the dialog stays mounted.
-  useEffect(() => {
-    setForm(storageClassToForm(initialStorageClass));
-  }, [initialStorageClass]);
 
   useEscape(() => {
     if (clustersMenuOpen) setClustersMenuOpen(false);
     else if (!submitting) onBack();
   }, false);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setError("");
-    const payload = storageClassPayload(form);
-    try {
-      if (isEdit) await storageClassesApi.update(initialStorageClass!.name, payload);
-      else await storageClassesApi.create(payload);
-      onCreated?.();
-      onBack();
-    } catch (err) {
-      setError(storageClassSubmissionError(err, s, isEdit ? s.saveFailed : s.createFailed));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
     // Keep backdrop clicks from discarding unsaved form input; close via button or Escape.
     <div className="modal-backdrop storage-create-backdrop">
       <div className="modal storage-create-modal" role="dialog" aria-modal="true">
         <StorageFormHead isEdit={isEdit} s={s} onClose={onBack} />
-        <form onSubmit={handleSubmit} className="storage-create-form">
+        <form onSubmit={submit} className="storage-create-form">
           <StorageBasicFields
             isEdit={isEdit}
             s={s}
@@ -304,7 +226,7 @@ export function StorageClassCreatePage({
               />
             </label>
           </div>
-          {error && <StorageFormError message={error} s={s} onDismiss={() => setError("")} />}
+          {error && <StorageFormError message={error} s={s} onDismiss={dismissError} />}
           <div className="form-actions">
             <button type="button" className="secondary-button" onClick={onBack}>
               {s.cancel}
