@@ -4,13 +4,13 @@ import { API_BASE, jsonCommand, readJSON, type Session } from "./client";
 import { guestStationKey, type RobotStation } from "./guestStation";
 import { requestTarget, type TargetRequest } from "./operatorActions";
 
-function startHoldSession(
-  token: string,
-  target: TargetRequest,
-  onBegin: () => void,
-  onEnd: () => void,
-  onError: () => void,
-): () => void {
+// Begins a hold and renews it until it is released, by what is returned or by a renewal that fails.
+function startHoldSession(token: string, target: TargetRequest, { onBegin, onEnd, onError }: {
+  onBegin: () => void;
+  onEnd: () => void;
+  // The begin was not confirmed; the hold has ended.
+  onError: () => void;
+}): () => void {
   let held = true;
   let timer = 0;
   const send = (action: string, keepalive = false) =>
@@ -76,17 +76,15 @@ export function useHoldHome(
     holdActive.current = true;
     const target = requestTarget(station, randomUUID());
     setHoldTarget(guestStationKey(station));
-    releaseHold.current = startHoldSession(
-      session.token,
-      target,
-      () => track(target, "回位"),
-      () => {
+    releaseHold.current = startHoldSession(session.token, target, {
+      onBegin: () => track(target, "回位"),
+      onEnd: () => {
         holdActive.current = false;
         releaseHold.current = () => {};
         setHoldTarget("");
       },
-      () => setMessage("回位请求未确认"),
-    );
+      onError: () => setMessage("回位请求未确认"),
+    });
   }
 
   return { holdTarget, beginHold, releaseHold };
