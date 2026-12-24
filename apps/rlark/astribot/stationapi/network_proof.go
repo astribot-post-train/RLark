@@ -28,8 +28,7 @@ func (d *NetworkDocuments) serverKey(challenge, publicKey []byte) *ecdh.PrivateK
 }
 
 // proven says whether the request proves its public key; if not, it has answered the request, with a challenge. Any key
-// is given one, so the answer does not say which keys are nodes. The proof is an HMAC over the challenge under the X25519 secret of the node's
-// private key and the server's key.
+// is given one, so the answer does not say which keys are nodes.
 func (d *NetworkDocuments) proven(w http.ResponseWriter, r *http.Request, request nodeapi.KeyProof) bool {
 	publicKey, valid := stationidentity.WireguardKey(request.PublicKey)
 	if !valid {
@@ -65,8 +64,5 @@ func (d *NetworkDocuments) proves(publicKey, challenge, proof []byte, now time.T
 		// A key of low order has no secret with anyone: it proves nothing.
 		return false
 	}
-	mac := hmac.New(sha256.New, shared)
-	mac.Write([]byte(nodeapi.ProofLabel))
-	mac.Write(challenge)
-	return hmac.Equal(mac.Sum(nil), proof)
+	return hmac.Equal(nodeapi.Prove(shared, challenge), proof)
 }

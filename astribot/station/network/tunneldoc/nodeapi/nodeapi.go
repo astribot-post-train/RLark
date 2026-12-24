@@ -4,6 +4,8 @@
 package nodeapi
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"time"
 )
@@ -11,6 +13,15 @@ import (
 // ProofLabel begins what a node's proof of its key is an HMAC of; the
 // challenge follows it.
 const ProofLabel = "rlark station network document v1"
+
+// Prove is the proof the holder of a key makes for a challenge: shared is the
+// X25519 secret of the node's key and the server's.
+func Prove(shared, challenge []byte) []byte {
+	mac := hmac.New(sha256.New, shared)
+	mac.Write([]byte(ProofLabel))
+	mac.Write(challenge)
+	return mac.Sum(nil)
+}
 
 // KeyProof is in every request. The first one without a proof is answered
 // with a Challenge.
