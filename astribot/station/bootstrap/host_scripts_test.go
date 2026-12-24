@@ -302,6 +302,37 @@ func TestTheVolumesAMachineKept(t *testing.T) {
 	}
 }
 
+// A volume that is mounted is left as it is by a later run: its service may have closed its root to others.
+func TestAMountedVolumeKeepsItsMode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mountpoint string
+		mode       os.FileMode
+		started    bool
+	}{"mounted": {"", 0o700, false}, "not mounted": {"exit 1", 0o755, true}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			h.command("systemd-escape", "echo data.mount")
+			h.command("mountpoint", tc.mountpoint)
+			h.write("etc/systemd/system/data.mount", "")
+			if err := os.Mkdir(h.path("var/lib/data"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			output, err := h.run("set -eu; . ./lib.sh; . ./mount-unit.sh; . ./lib-volumes.sh; volume_mount data=1M:" + h.path("var/lib/data"))
+			if err != nil {
+				t.Fatalf("%v\n%s", err, output)
+			}
+			info, err := os.Stat(h.path("var/lib/data"))
+			if err != nil || info.Mode().Perm() != tc.mode {
+				t.Fatalf("the volume's root: %v, %v, want mode %o", info, err, tc.mode)
+			}
+			if calls := h.calls(); !strings.Contains(calls, "systemctl enable -q data.mount") ||
+				strings.Contains(calls, "systemctl start data.mount") != tc.started {
+				t.Fatalf("calls:\n%s", calls)
+			}
+		})
+	}
+}
+
 // containerd 2 lists two directories by default; the site's registry is trusted in the first, not in one named by both.
 func TestTheRegistryIsTrustedInTheFirstDirectoryOfAList(t *testing.T) {
 	h := newHost(t)
