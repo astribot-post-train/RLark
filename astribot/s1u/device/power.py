@@ -17,8 +17,11 @@ import time
 
 import host
 import kube
-from convergence import DESIRED, Convergence
-from monitor import POWER_OFF_SECONDS, Monitor, NotReached, refusal
+from convergence import Convergence
+from desired_state import DESIRED, DesiredState
+from monitor import POWER_OFF_SECONDS, Monitor, NotReached, refusal, unusable
+from pose import Pose
+from repair import Repair
 from restart import Restart
 
 SERVICES = {"power_on": ("power_command", True), "power_off": ("power_command", False),
@@ -28,47 +31,27 @@ RAISES = ("power_on", "driver_on", "bring_up")
 LOWERS = {"driver_off": "powered", "power_off": "off", "shut_down": "off", "restart": "off"}
 BRING_UP_SECONDS = 60.0
 SHUT_DOWN_SECONDS = 30.0
-# A movement that takes the robot from its Run waits this long for the device layer to release the Run's session (its
-# chunk stops at the next control tick; the release stops and holds the robot and closes its capture).
-RELEASE_SECONDS = 15.0
 CLAIM = "rlark.io/robot-claim"
 
 
 class Power:
     """The robot's desired state, the Run that holds it and the vendor's three services. ``call(service, value)``
-    answers (success, message); ``record`` keeps the desired state on the host; ``hardware_serves()``: whether the
-    hardware's own service is there (the vendor's power_on before it, at a boot, is lost without a word). ``pose`` and
-    ``repair`` are set before anything runs (power_service.py)."""
+    answers (success, message); ``record`` keeps the desired state on the host, the other records beside it;
+    ``hardware_serves()``: whether the hardware's own service is there (the vendor's power_on before it, at a boot, is lost
+    without a word). ``control_address``: the vendor's control process (Pose); ``restart_cameras``, ``event``: Repair's."""
 
-    def __init__(self, call, record, driver_stop_seconds, hardware_serves):
+    def __init__(self, call, record, driver_stop_seconds, hardware_serves, control_address, restart_cameras, event):
         self.call, self.hardware_serves = call, hardware_serves
         self.changed = threading.Event()  # something the convergence goes by changed (follow)
         self.lock = threading.Lock()  # one button at a time
         self.mirroring = threading.Lock()  # the claim file is written from the watch, the convergence and the pose
         self.node = {}  # the Node as last watched: {"labels", "annotations"}, empty until it was read (watch)
-        self.monitor, self.convergence = Monitor(driver_stop_seconds, self.changed), Convergence(self)
-        self.pose = None  # its home movement (Pose), stopped before the robot is lowered or brought up for a Run
-        self.repair, self.repairing = None, ""  # the pipeline (Repair) and its step under way: nothing else acts then
-        self.restart = Restart(self, record.with_name("restarts.json"))
-        self.load(record)
-
-    def load(self, record):
-        """What is kept on the host for while the API server is away: the desired state, the one the robot was last
-        lowered to, the label as last read (None: never read, the robot is left as it is), the label a Run used the
-        robot under (wanted ready while it still reads that) and the Run a person lowered the robot under (yielded:
-        kept from it until its desired state is set again or another Run holds it)."""
-        self.record = record
-        kept = dict(desired="ready", applied="ready", label=None, used=None, yielded=None)
-        if record.exists():
-            kept.update(json.loads(record.read_text()))
-        self.desired, self.applied, self.label = kept["desired"], kept["applied"], kept["label"]
-        self.used, self.yielded = kept["used"], kept["yielded"]
-
-    def keep(self, desired, applied):
-        """The caller holds ``lock``."""
-        self.desired, self.applied = desired, applied
-        kube.replace(str(self.record), json.dumps(dict(
-            desired=desired, applied=applied, label=self.label, used=self.used, yielded=self.yielded)) + "\n")
+        self.desired, self.monitor = DesiredState(record), Monitor(driver_stop_seconds, self.changed)
+        self.convergence, self.restart = Convergence(self), Restart(self, record.with_name("restarts.json"))
+        self.repairing = ""  # the repair pipeline's step under way: nothing else acts then
+        self.repair = Repair(self, restart_cameras, event, self.repair_refusal, record.with_name("repair.json"),
+                             record.with_name("repairs.jsonl"))
+        self.pose = Pose(self, control_address)  # stopped before the robot is lowered or brought up for a Run
 
     def claim(self):
         """The Run that holds the robot by its Node as last watched, or None."""
@@ -77,7 +60,7 @@ class Power:
     def taken(self, holder):
         """Whether RLark takes the robot from the Run ``holder`` now: a person's home press, a lowering made while it
         held the robot, a maintenance that lowers it or a step of the repair pipeline."""
-        return bool(holder) and (holder == self.yielded or self.convergence.leased or bool(self.repairing)
+        return bool(holder) and (holder == self.desired.yielded or self.convergence.leased or bool(self.repairing)
                                  or self.pose.movement.taking)
 
     def mirror(self):
@@ -105,8 +88,8 @@ class Power:
     def act(self, action, sleep=time.sleep):
         """(HTTP status, body) of one button on the socket. A press that lowers the robot below its desired state is
         refused: the desired state is lowered at RLark. A bring_up above it is a session's."""
-        if action in LOWERS and DESIRED.index(self.desired) > DESIRED.index(LOWERS[action]):
-            return 409, dict(reason="desired", desired=self.desired, state=self.monitor.state())
+        if action in LOWERS and DESIRED.index(self.desired.state) > DESIRED.index(LOWERS[action]):
+            return 409, dict(reason="desired", desired=self.desired.state, state=self.monitor.state())
         if action == "bring_up":
             refused = self.session_refusal()
             if refused:
@@ -134,6 +117,18 @@ class Power:
             return "maintenance: %s" % lease["why"]
         return self.repair.driver_refusal() if action in ("driver_on", "bring_up") else ""
 
+    def repair_refusal(self):
+        """Why the repair pipeline may not touch the robot now, or ""."""
+        lease = host.maintenance()
+        refused = unusable(self.monitor.state())
+        if refused:
+            return refused
+        if lease is None:
+            return "the node tuner has not spoken since the boot"
+        if lease["kind"]:
+            return "maintenance: %s" % lease["why"]
+        return "restart %s under way" % self.restart.now["id"] if self.restart.running() else ""
+
     def press(self, action, sleep):
         """act's button, under the lock."""
         state = self.monitor.state()
@@ -154,9 +149,7 @@ class Power:
         except Exception as error:  # the service is gone or failed: the operator reads why
             return 503, dict(detail="vendor service failed: %s" % error, state=self.monitor.state())
         if action == "bring_up":
-            # A Run uses the robot: wanted ready from now on, until its desired state is set again at RLark.
-            self.used = self.label
-            self.keep("ready", "ready")
+            self.desired.use()
         return 200, answer
 
     def wait(self, check, seconds, sleep):
@@ -172,14 +165,14 @@ class Power:
             sleep(0.1)
 
     def release(self, sleep):
-        """Waits up to RELEASE_SECONDS for the device layer to end the session of the Run the robot is taken from (its
+        """Waits up to host.RELEASE_SECONDS for the device layer to end the session of the Run the robot is taken from (its
         claim withheld). RLark's work goes on after that all the same: a session stuck being admitted would hold a
         robot whose driver cannot start, and the repair would wait for ever."""
-        until = time.monotonic() + RELEASE_SECONDS
+        until = time.monotonic() + host.RELEASE_SECONDS
         while host.DEVICE_MARK in host.marks():
             if time.monotonic() >= until:
                 print("%s the Run's session was not released within %d s: going on" % (
-                    time.strftime("%F %T"), RELEASE_SECONDS), flush=True)
+                    time.strftime("%F %T"), host.RELEASE_SECONDS), flush=True)
                 return
             sleep(0.1)
 

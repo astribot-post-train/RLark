@@ -10,7 +10,8 @@ from pathlib import Path
 
 import kube
 import repair
-from convergence import DESIRED, LOOK_SECONDS
+from convergence import LOOK_SECONDS
+from desired_state import DESIRED
 from host import maintenance
 from pose import HOLD_SECONDS
 from threads import vital
@@ -119,11 +120,11 @@ def report(power, label, operator):
     and which of the operator's commands (``operator``: the Node instance as watched) took effect."""
     summary, state, pose = power.monitor.summary(), power.monitor.state(), power.pose
     repaired = power.repair.report()
-    labels = {STATE: summary, IN_FORCE: power.desired, POSE_STATE: pose.home.state or None,
+    labels = {STATE: summary, IN_FORCE: power.desired.state, POSE_STATE: pose.home.state or None,
               repair.STATE: repaired["phase"]}
     annotations = {
         ANNOTATION: json.dumps(dict(
-            desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.convergence.waiting,
+            desired=power.desired.state, used_by_a_run=power.desired.used is not None, state=summary, waiting=power.convergence.waiting,
             recovered=power.convergence.recovered, errors=state["errors"] if summary == "fault" else [],
             warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.home.waiting,
             roll_call=pose.roll_call.snapshot())),
@@ -166,7 +167,7 @@ def follow(power):
     vital(tell, told)
     while True:
         operator, read = seen.get("operator_node", {}), "labels" in seen
-        wanted = seen["labels"].get(WANTED, "") if read else power.label
+        wanted = seen["labels"].get(WANTED, "") if read else power.desired.label
         try:
             label = check_operator_power(operator, wanted, verified)
             if label is not None:

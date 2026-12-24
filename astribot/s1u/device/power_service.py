@@ -21,14 +21,12 @@ from pathlib import Path
 from xmlrpc.client import ServerProxy
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import host  # noqa: E402
 import kube  # noqa: E402
 from camera_driver import SERVICE as CAMERA_SERVICE, restart_camera_driver  # noqa: E402
 from convergence import LOOK_SECONDS  # noqa: E402
 from node_link import CALL, follow  # noqa: E402
-from pose import Pose  # noqa: E402
 from power import SERVICES, Power  # noqa: E402
-from repair import STATION_MARK, Repair  # noqa: E402
+from repair import STATION_MARK  # noqa: E402
 from roll_call import Adapter as RollCallAdapter, RollCall  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 
@@ -49,7 +47,7 @@ def power_report(power):
     labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
     mark, repair_calls = annotations.get(STATION_MARK), power.repair.calling()
     calling = annotations.get(CALL) == "true" or repair_calls
-    return dict(power.monitor.state(), restart=power.restart.now, desired=power.desired, waiting=power.convergence.waiting,
+    return dict(power.monitor.state(), restart=power.restart.now, desired=power.desired.state, waiting=power.convergence.waiting,
                 station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
                 # The label CALL_MUTE silences every call, manual and the repair's: the red lamp alone.
                 calling=calling, call_voice=calling and labels.get(CALL_MUTE) != "true",
@@ -106,7 +104,7 @@ def press_power(power, body, user):
 
 
 class PowerHandler(BaseHTTPRequestHandler):
-    """The socket's requests; handler() gives it ``power`` and ``pose``."""
+    """The socket's requests; handler() gives it ``power``."""
 
     def reply(self, status, body):
         data = json.dumps(body).encode()
@@ -127,9 +125,9 @@ class PowerHandler(BaseHTTPRequestHandler):
         elif self.path == "/pose":
             body = self.body()
             if body.get("action") in ("roll_call", "roll_call_check", "roll_call_status", "roll_call_stop"):
-                self.reply(*press_roll_call(self.pose, body))
+                self.reply(*press_roll_call(self.power.pose, body))
             else:
-                self.reply(*press_pose(self.pose, body, self.user()))
+                self.reply(*press_pose(self.power.pose, body, self.user()))
         else:
             self.reply(404, dict(detail="no such path"))
 
@@ -146,22 +144,8 @@ class PowerHandler(BaseHTTPRequestHandler):
         pass
 
 
-def handler(power, pose):
-    return type("Handler", (PowerHandler,), dict(power=power, pose=pose))
-
-
-def repair_refusal(power):
-    """Why the repair pipeline may not touch the robot now, or ""."""
-    state, lease = power.monitor.state(), host.maintenance()
-    if not state["monitor"]:
-        return "the vendor's system monitor does not answer"
-    if state["emergency_stop"]:
-        return "emergency stop"
-    if lease is None:
-        return "the node tuner has not spoken since the boot"
-    if lease["kind"]:
-        return "maintenance: %s" % lease["why"]
-    return "restart %s under way" % power.restart.now["id"] if power.restart.running() else ""
+def handler(power):
+    return type("Handler", (PowerHandler,), dict(power=power))
 
 
 def driver_process(master, caller="/s1u_power"):
@@ -227,10 +211,10 @@ def main():
     record.parent.mkdir(parents=True, exist_ok=True)
     master = ServerProxy(os.environ["ROS_MASTER_URI"])
     power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]),
-                  lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1)
-    power.repair = Repair(power, lambda: restart_camera_driver(lambda value: call(CAMERA_SERVICE, value)), tell,
-                          lambda: repair_refusal(power), record.with_name("repair.json"), record.with_name("repairs.jsonl"))
-    pose = Pose(power, (profile["S1U_ROS_IP_ADDRESS"], CONTROL_PORT))
+                  hardware_serves=lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1,
+                  control_address=(profile["S1U_ROS_IP_ADDRESS"], CONTROL_PORT),
+                  restart_cameras=lambda: restart_camera_driver(lambda value: call(CAMERA_SERVICE, value)), event=tell)
+    pose = power.pose
     served = [pose.serve]
     try:
         pose.roll_call = RollCall(pose, record.with_name("roll-call.db"), RollCallAdapter())
@@ -242,7 +226,7 @@ def main():
         vital(serving)
     # The socket first: with the robot's master down the state says so (monitor false), it is not missing.
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
-    serve(path, handler(power, pose))
+    serve(path, handler(power))
     rospy.init_node("s1u_power", disable_signals=True)  # waits for the master
     rospy.Subscriber(TOPIC, String, lambda message: power.monitor.receive(message.data), queue_size=1)
     rospy.Subscriber(HARDWARE_TOPIC, Int32MultiArray, lambda message: power.monitor.hardware(message.data), queue_size=1)

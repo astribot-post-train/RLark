@@ -108,7 +108,7 @@ class Repair:
 
     def driver_missing(self):
         """Whether the robot is wanted ready and has no driver: a silent motor shows only seconds after its start."""
-        return self.power.desired == "ready" and not self.power.monitor.state()["driver"]
+        return self.power.desired.state == "ready" and not self.power.monitor.state()["driver"]
 
     def cleared(self, fault, labels):
         """Whether the robot has shown no ``fault`` for CLEAR_SECONDS: while its monitor spoke, no camera was still on
@@ -125,7 +125,7 @@ class Repair:
         """Why the driver stays off, or "": for a silent motor that someone is called to. Started again whenever the
         motor answers for a moment, it moves an arm on a joint that can drop out. The desired state set again at RLark
         says that it was repaired."""
-        held = self.now["phase"] in CALLED and self.now["silent"] and self.now["silent_label"] == self.power.label
+        held = self.now["phase"] in CALLED and self.now["silent"] and self.now["silent_label"] == self.power.desired.label
         return "silent motor: set the desired state again after the repair" if held else ""
 
     def tick(self, labels, annotations):
@@ -156,7 +156,7 @@ class Repair:
         """``fault`` once it stayed FAULT_PERSIST_SECONDS, at once for a camera its ladder gave up and for a silent
         motor, which may answer again before that and drop out under the driver started on it; else no fault."""
         now = self.wall()
-        if self.refusal() or self.power.desired != "ready":
+        if self.refusal() or self.power.desired.state != "ready":
             self.refused_at = now
         if not fault:
             self.fault_since = None
@@ -224,9 +224,9 @@ class Repair:
         """The step that can help against ``fault``, from the ``first`` on, started, or why it waits."""
         self.blame(fault)
         self.now["next"] = self.helping(first, fault, annotations)
-        if self.now["next"] != CALL and self.power.desired != "ready":
+        if self.now["next"] != CALL and self.power.desired.state != "ready":
             self.now["steps"].append(dict(step=STEPS[self.now["next"]], at=self.wall(), ended_at=self.wall(),
-                                          result="skipped: wanted %s" % self.power.desired, evidence=""))
+                                          result="skipped: wanted %s" % self.power.desired.state, evidence=""))
             self.now["next"] = CALL
         name = STEPS[self.now["next"]]
         refused = self.refused(name, annotations)
@@ -262,7 +262,7 @@ class Repair:
         whose motors all answer. Not after a person took the call on (acknowledged): they may be at the robot."""
         if not self.power.monitor.past_limit or any(step["step"] == "limit" for step in self.now["steps"]):
             return False
-        return self.power.desired == "ready" and not self.driver_refusal() and not self.refused("limit", annotations)
+        return self.power.desired.state == "ready" and not self.driver_refusal() and not self.refused("limit", annotations)
 
     def outdated_check(self, annotations):
         """Why the self-check's failure is no cause for a step yet, or ""."""
@@ -336,7 +336,7 @@ class Repair:
         held = self.now["silent"] if self.driver_refusal() else []
         if fault.silent_motors:
             held = held + [code for code in fault.silent_motors if code not in held]
-            self.now.update(silent=held, silent_label=self.power.label)
+            self.now.update(silent=held, silent_label=self.power.desired.label)
         return held
 
     def add_to_call(self, fault, annotations):

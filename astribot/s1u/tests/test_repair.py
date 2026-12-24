@@ -107,7 +107,7 @@ def test_a_step_takes_the_robot_from_its_run_and_gives_it_back(tmp_path, monkeyp
     service, pipeline, clock, calls, events = robot(tmp_path)
     service.node.update(labels={power.CLAIM: "run-a"})
     service.mirror()
-    assert power_service.repair_refusal(service) == ""
+    assert service.repair_refusal() == ""
     seen = []
     pipeline.sleep = lambda seconds: seen.append((tmp_path / "claim").exists()) or device.unlink(missing_ok=True)
     pipeline.tick(STUCK, CAMERAS)
@@ -120,7 +120,7 @@ def test_a_session_that_is_not_released_does_not_hold_up_the_step(tmp_path, monk
     """s1u-313 12-10: a Run's session stuck being admitted kept its mark while the driver could not start; the steps
     waited for it, failed, and nothing was repaired. They go on after RELEASE_SECONDS."""
     monkeypatch.setattr(host, "IN_USE", tmp_path / "in-use")
-    monkeypatch.setattr(power, "RELEASE_SECONDS", 0.0)
+    monkeypatch.setattr(host, "RELEASE_SECONDS", 0.0)
     (tmp_path / "in-use").mkdir()
     (tmp_path / "in-use" / host.DEVICE_MARK).write_text("a session of Run run-a is being admitted to the device layer")
     service, pipeline, clock, calls, events = robot(tmp_path)
@@ -194,9 +194,9 @@ def test_a_joint_past_its_limit_is_widened_for_moved_home_and_put_back(tmp_path,
     pipeline.tick(STUCK, dict(unanswering, **{repair.STATION_MARK: '{"mark": "repair"}'}))
     pipeline.refusal = lambda: "emergency stop"
     pipeline.tick(STUCK, unanswering)
-    pipeline.refusal, service.desired = lambda: "", "powered"
+    pipeline.refusal, service.desired.state = lambda: "", "powered"
     pipeline.tick(STUCK, unanswering)
-    service.desired = "ready"
+    service.desired.state = "ready"
     pipeline.now["phase"] = "acknowledged"
     pipeline.tick(STUCK, unanswering)
     assert not calls
@@ -457,7 +457,7 @@ def test_nothing_while_in_use_and_a_robot_not_wanted_ready_calls_at_once(tmp_pat
     assert pipeline.now["phase"] == "waiting" and pipeline.now["waiting"].startswith("in use") and not calls
     clear(pipeline, clock)
     assert pipeline.now["phase"] == "repaired"
-    service.desired = "off"
+    service.desired.state = "off"
     pipeline.tick(STUCK, CAMERAS)
     assert pipeline.now["phase"] == "called" and not calls
     assert [(step["step"], step["result"]) for step in pipeline.now["steps"]] == [
@@ -514,7 +514,7 @@ def test_cameras_still_recovering_when_the_time_is_up_are_no_repair(tmp_path):
 
 def test_a_call_ended_at_rlark_is_quiet_and_the_fault_stays_marked(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
-    service.desired = "off"
+    service.desired.state = "off"
     pipeline.tick(STUCK, CAMERAS)
     assert pipeline.calling()
     pipeline.acknowledge()
@@ -602,12 +602,12 @@ def test_a_robot_no_longer_wanted_ready_is_not_judged_repaired(tmp_path, monkeyp
     service, pipeline, clock, calls, events = robot(tmp_path)
     codes(service, pipeline, clock, "12280000")
     finish(pipeline)
-    service.desired = "off"
+    service.desired.state = "off"
     service.monitor.receive("")
     clock.now += repair.VERIFY_SECONDS
     pipeline.tick(GOOD, {})
     assert pipeline.now["phase"] == "verifying"
-    service.desired = "ready"
+    service.desired.state = "ready"
     clock.now += repair.VERIFY_SECONDS - 1
     pipeline.tick(GOOD, {})
     assert pipeline.now["phase"] == "verifying"  # its time to come up

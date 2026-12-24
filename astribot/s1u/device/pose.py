@@ -6,7 +6,6 @@ import threading
 import time
 
 import host
-import power
 from desired_home import DesiredHome
 from monitor import reports
 from vendor_control import Feed, tell_vendor
@@ -73,7 +72,6 @@ class Pose:
 
     def __init__(self, power, address):
         self.power, self.address = power, address
-        power.pose = self
         self.home = DesiredHome(self)
         self.roll_call = NoRollCall()  # power_service.py gives it the robot's (roll_call.RollCall)
         self.lock = threading.Lock()  # one start at a time
@@ -95,7 +93,7 @@ class Pose:
         take = take or self.movement.taking
         if not state["monitor"]:
             return "vendor_monitor_down"
-        if self.power.desired != "ready":
+        if self.power.desired.state != "ready":
             return "desired"
         if state["emergency_stop"]:
             return "estop"
@@ -263,7 +261,7 @@ class Pose:
     def prepare(self, feed):
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be (a movement
         that takes the robot first waits for the device layer to release the Run's session); why not, or ""."""
-        until = time.monotonic() + power.RELEASE_SECONDS
+        until = time.monotonic() + host.RELEASE_SECONDS
         while self.movement.taking and host.DEVICE_MARK in host.marks() and time.monotonic() < until:  # then on all the same
             refused = self.unwanted()
             if refused:

@@ -6,9 +6,9 @@ import time
 from pathlib import Path
 
 import host
-from monitor import HEALTH_SECONDS, refusal
+from desired_state import DESIRED
+from monitor import HEALTH_SECONDS, refusal, unusable
 
-DESIRED = ("off", "powered", "ready")
 CLOCK_FILE = Path("/host/clock.json")  # the clock container's last measurement (clock/clock.py)
 # A clock about to lock: the driver waits for it (at most CLOCK_WAIT_SECONDS), since once it runs the clock only slews.
 CLOCK_SETTLING = (None, "slewing", "unreachable", "no_hardware_clock")
@@ -57,9 +57,7 @@ class Convergence:
         self.clock_wait_at = None  # since when driver_on waits for the clock
 
     def step(self, label, now, lease):
-        """One step towards the desired state: that of ``label`` (the Node's label WANTED, "<state>" or
-        "<state>.<when>"; anything else reads ready), or ready while the label is still the one a Run used the robot
-        under; under a held ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
+        """One step towards the desired state: that of ``label`` (the Node's label WANTED; DesiredState.read); under a held ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
         At most one of the vendor's services is called; ``waiting`` says why none is."""
         self.waiting = self.not_converging()
         if self.waiting:
@@ -67,7 +65,7 @@ class Convergence:
         desired = self.read_label(label)
         state = self.power.monitor.state()
         if not state["monitor"]:
-            self.waiting = "the vendor's system monitor does not answer"
+            self.waiting = unusable(state)
             return
         held = bool(lease and lease.get("held"))
         lowered = held and DESIRED.index(lease["power"]) < DESIRED.index(desired)
@@ -78,12 +76,12 @@ class Convergence:
         down = lowering_step(state, target)
         # A held lease lowers the robot also when it was lowered to its desired state before and started at the
         # vendor's page since: left alone, it would keep the maintenance waiting for good.
-        if down and (target != self.power.applied or held):
+        if down and (target != self.power.desired.applied or held):
             self.waiting = self.step_down(down, state, target, now, lease)
             return
-        if target != self.power.applied:
+        if target != self.power.desired.applied:
             # What it comes back up from was asked for: bringing it up again is no recovery.
-            self.power.keep(desired, target)
+            self.power.desired.keep(desired, target)
             self.converged = False
         self.waiting = self.step_up(state, target, now, lease)
 
@@ -95,22 +93,11 @@ class Convergence:
         return "repair: %s" % repairing if repairing else ""
 
     def read_label(self, label):
-        """The desired state by ``label``, kept when it changed."""
-        power = self.power
-        if label != power.used:
-            power.used = None  # set again at RLark since the Run: the label's state is in force
-        desired = label.split(".")[0]
-        if power.used is not None or desired not in DESIRED:
-            desired = "ready"
-        if desired != power.desired or label != power.label:
-            power.label = label
-            power.yielded = power.claim() if desired != "ready" else None
-            # A press lowers the robot to its state even if it was lowered to it before: it may have been started at
-            # the vendor's page since. applied "ready" stands for "not lowered since the press" (ready lowers nothing).
-            power.keep(desired, power.applied if desired == "ready" else "ready")
-            power.mirror()
+        """The desired state by the Node's ``label``; one set anew starts its steps over."""
+        if self.power.desired.read(label, self.power.claim()):
+            self.power.mirror()
             self.up, self.down, self.down_again_at = StepUp(), None, 0.0
-        return desired
+        return self.power.desired.state
 
     def step_up(self, state, target, now, lease):
         """A step up towards ``target``: why none is sent, or ""."""
@@ -165,8 +152,9 @@ class Convergence:
         """Why the step ``action`` up is not sent now, or ""."""
         if lease is None:
             return "the node tuner has not said yet whether this boot needs a maintenance"
-        if state["emergency_stop"]:
-            return "emergency stop"
+        stopped = unusable(state)
+        if stopped:
+            return stopped
         if state["errors"]:
             return "errors %s" % ",".join(state["errors"])
         if refusal(action, state):

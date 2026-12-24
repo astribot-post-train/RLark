@@ -70,6 +70,13 @@ def refusal(action, state):
     return None
 
 
+def unusable(state):
+    """Why RLark does nothing with a robot in ``state``, in words, or ""."""
+    if not state["monitor"]:
+        return "the vendor's system monitor does not answer"
+    return "emergency stop" if state["emergency_stop"] else ""
+
+
 class NotReached(RuntimeError):
     """The robot was not lowered or brought up: ``status`` and ``body`` are the socket's answer, a step refused (409,
     its reason) or one whose effect did not show in time (504)."""
