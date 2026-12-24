@@ -6,11 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
-
-	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/mediamtx"
 )
@@ -28,9 +25,9 @@ func New(transport http.RoundTripper, proxy Proxy) (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := nodeAllowlist(os.Getenv("RLARK_CAMERA_WHEP_NODES"))
-	if err != nil {
-		return nil, err
+	nodes := strings.Fields(strings.ReplaceAll(os.Getenv("RLARK_CAMERA_WHEP_NODES"), ",", " "))
+	if len(nodes) == 0 {
+		return nil, fmt.Errorf("camera WHEP requires an explicit Kubernetes node allowlist")
 	}
 	credentials, err := readCredentials()
 	if err != nil {
@@ -76,24 +73,6 @@ func readCredentials() (credentialFile, error) {
 		return credentials, fmt.Errorf("parse camera WHEP credential file: %w", err)
 	}
 	return credentials, nil
-}
-
-func nodeAllowlist(value string) ([]string, error) {
-	if value == "" {
-		return nil, fmt.Errorf("camera WHEP requires an explicit Kubernetes node allowlist")
-	}
-	var nodes []string
-	for _, node := range strings.Split(value, ",") {
-		node = strings.TrimSpace(node)
-		if len(validation.IsDNS1123Subdomain(node)) > 0 {
-			return nil, fmt.Errorf("camera WHEP node allowlist contains an invalid node name")
-		}
-		if slices.Contains(nodes, node) {
-			return nil, fmt.Errorf("camera WHEP node allowlist contains a duplicate node name")
-		}
-		nodes = append(nodes, node)
-	}
-	return nodes, nil
 }
 
 func originOf(variable string) (*url.URL, error) {

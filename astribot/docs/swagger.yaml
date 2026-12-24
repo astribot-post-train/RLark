@@ -202,7 +202,6 @@ paths:
                       max_offset_ms: {type: integer, description: "What the state was judged by: 5 for a node on the management plane's own network, 50 for any other (SiteNetwork spec.clock)"}
                       measured_at: {type: string, format: date-time}
                   robot_id: {type: string}
-                  workstation_id: {type: string}
                   network:
                     type: object
                     description: Absent for a node that has enrolled no tunnel key

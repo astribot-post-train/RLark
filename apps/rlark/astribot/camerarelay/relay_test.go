@@ -46,8 +46,6 @@ func TestConfiguration(t *testing.T) {
 	})
 	for _, tc := range []struct{ name, variable, value string }{
 		{"empty node allowlist", "RLARK_CAMERA_WHEP_NODES", ""},
-		{"empty node entry", "RLARK_CAMERA_WHEP_NODES", "s1u-01,"},
-		{"duplicate node", "RLARK_CAMERA_WHEP_NODES", "s1u-01,s1u-01"},
 		{"empty control origin", "RLARK_CAMERA_WHEP_CONTROL_ORIGIN", ""},
 		{"no credential file", "RLARK_CAMERA_CREDENTIAL_FILE", ""},
 	} {

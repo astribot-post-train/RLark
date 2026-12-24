@@ -17,8 +17,6 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-const workstationIDLabel = "rlark.io/workstation-id"
-
 // SiteNode is what a scheduler of work (a Fleet Run) needs of one machine: who it is, whether it is there, and the one
 // address the other machines reach it at. It carries nothing about what runs on the machine.
 type SiteNode struct {
@@ -50,7 +48,6 @@ type SiteNode struct {
 	IdentityReason   string            `json:"identity_reason,omitempty"`
 	Network          *SiteNodeNetwork  `json:"network,omitempty"`
 	RobotID          string            `json:"robot_id,omitempty"`
-	WorkstationID    string            `json:"workstation_id,omitempty"`
 	// A robot's cameras as its camera service last wrote them (the annotation rlark.io/cameras, JSON).
 	Cameras string `json:"cameras,omitempty"`
 	// The node's own record of its tunnel (the annotation rlark.io/link, JSON as in its station-gateway's link.json
@@ -161,7 +158,7 @@ func siteNodeOf(
 		result.Cameras = node.Annotations[RobotCamerasAnnotation]
 		result.Link = node.Annotations[rlarkv1alpha1.NodeLinkAnnotation]
 	}
-	result.RobotID, result.WorkstationID = result.Labels[RobotIDLabel], result.Labels[workstationIDLabel]
+	result.RobotID = result.Labels[RobotIDLabel]
 	if report := enrollment.Status.Node; report != nil {
 		result.takeReport(report)
 	}
