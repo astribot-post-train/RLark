@@ -113,7 +113,7 @@ func TestAMachineThatRunsNoContainersIsSentTheInstallerWithoutImages(t *testing.
 		_, _ = out.Write([]byte("data"))
 	}
 	_, _ = out.Close(), file.Close()
-	d := &InstallerJoinDriver{BundleFile: whole}
+	d := &Installer{BundleFile: whole}
 	small, digest, err := d.bundle(true)
 	if err != nil {
 		t.Fatal(err)

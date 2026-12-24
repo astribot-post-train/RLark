@@ -193,23 +193,18 @@ func addControllers(manager ctrl.Manager, o options) {
 func nodeLifecycleExecutor(
 	reader client.Reader, writer client.Client, access controller.NodeClassAccess, o options,
 ) *controller.NodeLifecycleExecutor {
-	members := &controller.MemberClients{Reader: reader, Namespace: o.operationCredentials}
 	return &controller.NodeLifecycleExecutor{
-		Members:    members,
+		Members:    &controller.MemberClients{Reader: reader, Namespace: o.operationCredentials},
 		Management: writer,
 		Reader:     reader,
 		Now:        time.Now,
 		Network:    o.siteNetwork,
-		Installer: &controller.InstallerJoinDriver{
-			Reader:     reader,
-			Writer:     writer,
-			Access:     access,
-			Members:    members,
+		Access:     access,
+		Installer: &controller.Installer{
 			BundleFile: o.installerBundle,
 			AddonsDirs: []string{builtInAddonsDirectory, o.addonsDirectory},
 			StationAPI: o.stationAPIBootstrapURL,
 			CAFile:     o.stationAPICAFile,
-			Now:        time.Now,
 		},
 	}
 }

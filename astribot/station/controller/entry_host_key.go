@@ -49,7 +49,7 @@ func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, nodeUI
 		return false, "", errors.New("the entry device did not name its new host key")
 	}
 	if admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation] != next {
-		if err := patchRecord(ctx, s.Writer, "record the entry device's host key", admission, func() {
+		if err := patchRecord(ctx, s.Management, "record the entry device's host key", admission, func() {
 			metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationv1alpha1.EntryHostKeyAnnotation, next)
 		}); err != nil {
 			return false, "", err

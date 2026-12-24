@@ -45,7 +45,7 @@ func (s machineStage) runHandover(
 	}
 	script := before
 	for _, name := range names {
-		text, err := s.published(s.class.Spec.Uplink.Setup.Addon, handoverDirectory+name)
+		text, err := s.Installer.published(s.class.Spec.Uplink.Setup.Addon, handoverDirectory+name)
 		if err != nil {
 			return nil, fmt.Errorf("read %s of addon %s: %w", handoverDirectory+name, s.class.Spec.Uplink.Setup.Addon, err)
 		}
@@ -82,11 +82,11 @@ func (s machineStage) take(ctx context.Context, robot robotLogin) (power string,
 	log.FromContext(ctx).Info("the vendor's software let go", "robot", s.op.Spec.NodeName, "took", said["took"])
 	wanted := stationv1alpha1.NewRobotPowerRequest(said["power"], "takeover ("+s.op.Spec.RequestedBy+")", s.Now())
 	// No management Node yet (joined for RLark straight away): s1u-robot's power service wants it ready.
-	err = s.Writer.Patch(ctx, managementNode(s.op.Namespace, s.op.Spec.NodeName), robotPowerPatch(wanted))
+	err = s.Management.Patch(ctx, managementNode(s.op.Namespace, s.op.Spec.NodeName), robotPowerPatch(wanted))
 	if err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("write the power the robot is wanted at: %w", err)
 	}
-	return wanted.Label, setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), stationv1alpha1.RobotHeldRLark)
+	return wanted.Label, setRobotHolder(ctx, s.Reader, s.Management, s.admissionName(), stationv1alpha1.RobotHeldRLark)
 }
 
 // resume takes over a robot that kept its components. One that has them no
@@ -101,14 +101,14 @@ func (s machineStage) resume(ctx context.Context, robot robotLogin) (done bool, 
 		return false, "", err
 	}
 	if said["gone"] != "" {
-		if err := setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), stationv1alpha1.RobotHeldVendor); err != nil {
+		if err := setRobotHolder(ctx, s.Reader, s.Management, s.admissionName(), stationv1alpha1.RobotHeldVendor); err != nil {
 			return false, "", err
 		}
 		return false, "", fmt.Errorf(
 			"%w: the robot no longer has its node's components (%s); take it over again and it is installed anew", ErrInstallerFailed, said["gone"])
 	}
 	installed := metadataChange{Annotations: map[string]any{installSpecOperation: said["install-spec"]}}
-	if err := s.Writer.Patch(ctx, s.op, installed.patch()); err != nil {
+	if err := s.Management.Patch(ctx, s.op, installed.patch()); err != nil {
 		return false, "", fmt.Errorf("record what the robot was installed from: %w", err)
 	}
 	return true, "", nil

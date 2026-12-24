@@ -18,20 +18,20 @@ var receiveInstallerScript string
 // bundle is the installer to send and its digest; without its container
 // images, nine tenths of it, for a machine that runs no containers. A release
 // names BundleFile by the installer's digest, so a digest is computed once.
-func (d *InstallerJoinDriver) bundle(withoutImages bool) (file, digest string, err error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+func (i *Installer) bundle(withoutImages bool) (file, digest string, err error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	if !withoutImages {
-		if d.digest == "" {
-			d.digest, err = installerDigest(d.BundleFile)
+		if i.digest == "" {
+			i.digest, err = installerDigest(i.BundleFile)
 		}
-		return d.BundleFile, d.digest, err
+		return i.BundleFile, i.digest, err
 	}
 	file = filepath.Join(os.TempDir(), "installer-without-images.tar")
-	if d.digestWithoutImages == "" {
-		d.digestWithoutImages, err = writeWithoutImages(file, d.BundleFile)
+	if i.digestWithoutImages == "" {
+		i.digestWithoutImages, err = writeWithoutImages(file, i.BundleFile)
 	}
-	return file, d.digestWithoutImages, err
+	return file, i.digestWithoutImages, err
 }
 
 func installerDigest(installer string) (string, error) {

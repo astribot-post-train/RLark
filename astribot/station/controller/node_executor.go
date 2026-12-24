@@ -58,7 +58,7 @@ func memberNode(
 }
 
 // NodeLifecycleExecutor runs the stages of an operation: those on the records of the clusters itself (this file,
-// node_power.go, node_tunnel_release.go, node_reset.go), those on the operation's machine with Installer.
+// node_power.go, node_tunnel_release.go, node_reset.go), those on the operation's machine as a machineStage.
 type NodeLifecycleExecutor struct {
 	Members NodeMemberClientSource
 	// Management holds the management plane's records of the node.
@@ -68,8 +68,9 @@ type NodeLifecycleExecutor struct {
 	Now    func() time.Time
 	// Network is the SiteNetwork.
 	Network types.NamespacedName
-	// Installer runs the stages on the operation's machine.
-	Installer *InstallerJoinDriver
+	// Access logs in to the operation's machine.
+	Access    NodeClassAccess
+	Installer *Installer
 }
 
 var ErrNodeStageUnavailable = errors.New("node operation stage is not implemented")

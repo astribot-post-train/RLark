@@ -121,9 +121,9 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	}}
 	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission, enrollment).Build()
 	member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: op.Spec.NodeName, UID: types.UID("node-uid")}})
-	driver := &InstallerJoinDriver{Reader: management, Writer: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: installMembers{member}, Now: time.Now}
+	executor := &NodeLifecycleExecutor{Reader: management, Management: asStationController(t, management), Access: NodeClassAccess{Reader: management, Namespace: "default"}, Members: installMembers{member}, Now: time.Now}
 
-	if done, uid, err := stageRejoin.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op); !done || uid != "node-uid" || err != nil {
+	if done, uid, err := stageRejoin.run(executor, ctx, op); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("rejoin with original identity: done=%v uid=%q err=%v", done, uid, err)
 	}
 	if len(robot.nodeScripts) != 1 || robot.nodeScripts[0] != config || !slices.ContainsFunc(robot.commands, func(command string) bool { return strings.Contains(command, "systemctl restart rlark-station-gateway") }) {
@@ -149,7 +149,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		}
 		return robot.observation, 0
 	}
-	if _, _, err := stageRejoin.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) {
+	if _, _, err := stageRejoin.run(executor, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing local WireGuard identity must block rejoin: %v", err)
 	}
 	if len(robot.nodeScripts) != 0 {
@@ -161,7 +161,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	failedOperation.UID = "rejoin-failed-uid"
 	failedOperation.Spec.RequestID = "rejoin-missing-identity"
 	statusClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(failedOperation).WithObjects(class, accounts, admission, enrollment, failedOperation).Build()
-	driver.Reader, driver.Writer = statusClient, statusClient
+	executor.Reader, executor.Management = statusClient, statusClient
 	robot.nodeScripts = nil
 	robot.node.run = func(command string, stdin []byte) (string, uint32) {
 		if command == "sudo -n true" {
@@ -169,7 +169,6 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		}
 		return robot.observation, 0
 	}
-	executor := &NodeLifecycleExecutor{Members: installMembers{member}, Installer: driver}
 	reconciler := &NodeOperationReconciler{Client: asStationController(t, statusClient), Reader: statusClient, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(failedOperation)}); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing local identity should stop the asynchronous operation: %v", err)
@@ -187,7 +186,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 		}
 		return "DwjZS7W8Yab4SZN62rtBuvKzrzWwoa6nHwObl1Ck2XM=\n", 0
 	}
-	if _, _, err := stageRejoin.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) || !strings.Contains(err.Error(), "does not match NodeAdmission") {
+	if _, _, err := stageRejoin.run(executor, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) || !strings.Contains(err.Error(), "does not match NodeAdmission") {
 		t.Fatalf("mismatched local identity must block without replacing records: %v", err)
 	}
 	if len(robot.nodeScripts) != 0 {
@@ -198,7 +197,7 @@ func TestRejoinRestoresOnlyTheExistingTunnelAndRejectsMissingIdentity(t *testing
 	if err := member.CoreV1().Nodes().Delete(ctx, op.Spec.NodeName, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := stageRejoin.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) {
+	if _, _, err := stageRejoin.run(executor, ctx, op); !errors.Is(err, ErrRejoinStateUnavailable) {
 		t.Fatalf("missing member Node must block rejoin: %v", err)
 	}
 }
@@ -230,10 +229,10 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class, accounts, admission).Build()
 	member := memberSelectingPods(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid"}})
-	driver := &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member},
-		BundleFile: filepath.Join(directory, "installer.tar"), AddonsDirs: []string{filepath.Join(directory, "no-such-directory"), filepath.Join(directory, "addons")}, StationAPI: "https://10.11.14.128:18443", CAFile: filepath.Join(directory, "ca.crt"), Now: time.Now}
+	executor := &NodeLifecycleExecutor{Reader: c, Management: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member}, Now: time.Now, Installer: &Installer{
+		BundleFile: filepath.Join(directory, "installer.tar"), AddonsDirs: []string{filepath.Join(directory, "no-such-directory"), filepath.Join(directory, "addons")}, StationAPI: "https://10.11.14.128:18443", CAFile: filepath.Join(directory, "ca.crt")}}
 	stage := func(stage OperationStage) (bool, string, error) {
-		return stage.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op)
+		return stage.run(executor, ctx, op)
 	}
 
 	if done, _, err := stage(stageInstallable); !done || err != nil {
@@ -390,7 +389,7 @@ func TestInstallerJoinNamesARefusedAccount(t *testing.T) {
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: "192.168.0.10", Port: 22, User: "robot", HostKeyFingerprint: robot.node.fingerprint(),
 				Jump: &stationv1alpha1.NodeSSHHop{Address: entryAddress, Port: robot.entry.port(), User: "orin", HostKeyFingerprint: robot.entry.fingerprint()}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(class, accounts, op).Build()
-	executor := &NodeLifecycleExecutor{Installer: &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}}
+	executor := &NodeLifecycleExecutor{Reader: c, Management: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Now: time.Now}
 	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "join"}}); !errors.Is(err, ErrSSHCredentialRejected) {
 		t.Fatalf("a node that refuses the class's account: %v", err)
