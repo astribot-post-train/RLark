@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"time"
@@ -151,49 +150,16 @@ func (s *Server) handleSignCertificate(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, resp)
 }
 
-func (s *Server) checkCertRevoked(ctx context.Context, certType, serialNumber, subjectKeyID string) (bool, error) {
-	cacheKey := fmt.Sprintf("%s:%s:%s", certType, serialNumber, subjectKeyID)
-	if cached, found := s.rcCache.Get(cacheKey); found {
-		ret, _ := cached.(bool)
-		return ret, nil
-	}
-	if s.rcStore == nil {
-		return false, nil
-	}
-	revoked, err := s.rcStore.IsCertificateRevoked(ctx, certType, serialNumber, subjectKeyID)
-	if err != nil {
-		return false, fmt.Errorf("check certificate revocation: %w", err)
-	}
-	// Cache only revocations. Caching an allow decision delays revocation and
-	// masks an unavailable store until the cache entry expires.
-	if revoked {
-		s.rcCache.Set(cacheKey, true, gocache.DefaultExpiration)
-	}
-	return revoked, nil
-}
-
 func (s *Server) handleCertCheck(ctx *gin.Context) {
 	var meta map[string]string
 	if len(ctx.Request.TLS.PeerCertificates) > 0 {
 		clientCert := ctx.Request.TLS.PeerCertificates[0]
 		meta, _ = cert.GetX509CertMeta(clientCert)
-		release, admitted := s.admitNetworkTelemetry(ctx, meta)
+		release, admitted := s.admitClientCertificate(ctx, clientCert, meta)
 		if !admitted {
 			return
 		}
 		defer release()
-		subjectKeyID := fmt.Sprintf("%x", clientCert.SubjectKeyId)
-		revoked, err := s.checkCertRevoked(ctx, "x509", clientCert.SerialNumber.String(), subjectKeyID)
-		if err != nil {
-			ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": "certificate revocation check unavailable"})
-			ctx.Abort()
-			return
-		}
-		if revoked {
-			ctx.JSON(http.StatusUnauthorized, gin.H{"error": "client certificate revoked"})
-			ctx.Abort()
-			return
-		}
 	} else {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "client certificate required"})
 		ctx.Abort()
