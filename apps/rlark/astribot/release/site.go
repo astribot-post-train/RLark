@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -85,7 +86,7 @@ type Site struct {
 	Plane    ControlPlane
 	// Registry is the registry the release is kept in (environment registry.source); SiteRegistry the site's own
 	// (registry.site).
-	Registry, SiteRegistry *RegistryClient
+	Registry, SiteRegistry *registry.Client
 	// Station is Station's API and controller on the management machine, where the installer is laid down.
 	Station StationHost
 }

@@ -2,7 +2,6 @@ package release
 
 import (
 	"archive/tar"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/gitarchive"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 )
@@ -92,30 +92,15 @@ func ReadTree(file string) (Tree, error) {
 	}
 	defer func() { _ = f.Close() }()
 	tree := Tree{AddonVersions: map[string]string{}, Files: map[string]string{}}
-	reader := tar.NewReader(f)
-	for {
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			break
+	tree.Commit, err = gitarchive.Read(f, func(header *tar.Header, content io.Reader) error {
+		if matched(environmentFiles, header.Name) {
+			tree.Environments = append(tree.Environments, strings.TrimSuffix(path.Base(header.Name), ".yaml"))
+			return nil
 		}
-		if err != nil {
-			return Tree{}, fmt.Errorf("%s: %w", file, err)
-		}
-		name := header.Name
-		switch {
-		case header.Typeflag == tar.TypeXGlobalHeader:
-			tree.Commit = header.PAXRecords["comment"]
-			continue
-		case matched(environmentFiles, name):
-			tree.Environments = append(tree.Environments, strings.TrimSuffix(path.Base(name), ".yaml"))
-			continue
-		}
-		if err := tree.read(name, reader); err != nil {
-			return Tree{}, err
-		}
-	}
-	if tree.Commit == "" {
-		return Tree{}, fmt.Errorf("%s has no commit in its header: it is not what `git archive <commit>` writes", file)
+		return tree.read(header.Name, content)
+	})
+	if err != nil {
+		return Tree{}, fmt.Errorf("%s: %w", file, err)
 	}
 	tree.Definitions = append(tree.Definitions, identityDefinitions()...)
 	return tree, nil

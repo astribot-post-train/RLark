@@ -1,4 +1,5 @@
-// Package registry parses, validates and observes OCI registry content.
+// Package registry reads and writes OCI registry content: it parses and validates what a registry holds, copies images
+// between two, and pushes trees.
 package registry
 
 import (
@@ -66,12 +67,15 @@ type Platform struct {
 	Variant      string `json:"variant,omitempty"`
 }
 
-// Manifest is an image manifest or an index of them, as far as RLark reads either.
+// Manifest is an image manifest or an index of them, as far as RLark reads or writes either.
 type Manifest struct {
-	MediaType string       `json:"mediaType"`
-	Config    Descriptor   `json:"config"`
-	Layers    []Descriptor `json:"layers"`
-	Manifests []Descriptor `json:"manifests"`
+	SchemaVersion int               `json:"schemaVersion"`
+	MediaType     string            `json:"mediaType"`
+	ArtifactType  string            `json:"artifactType,omitzero"`
+	Config        Descriptor        `json:"config,omitzero"`
+	Layers        []Descriptor      `json:"layers,omitzero"`
+	Manifests     []Descriptor      `json:"manifests,omitzero"`
+	Annotations   map[string]string `json:"annotations,omitzero"`
 }
 
 var digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)

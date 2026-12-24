@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"sigs.k8s.io/yaml"
 )
 
@@ -106,18 +107,10 @@ type Registry struct {
 	Name string `json:"name"`
 	// Source is the registry releases are kept in (the cloud's), which a release's images are copied into by digest
 	// once built (rlarkctl release copy); Site the one the site's own clusters pull from, which a run copies the
-	// release's images into before anything pulls them (stage images).
-	Source RegistryAccess `json:"source"`
-	Site   RegistryAccess `json:"site"`
-}
-
-// RegistryAccess is how this machine reaches a registry: its address, with its scheme; the CA an https:// one is
-// trusted by (a file beside the environment file, or an absolute path); and its account, an image registry
-// credential of the management plane (ir-…), read there by the release's identity.
-type RegistryAccess struct {
-	Address    string `json:"address"`
-	CA         string `json:"ca,omitempty"`
-	Credential string `json:"credential,omitempty"`
+	// release's images into before anything pulls them (stage images). The source's CA is a file beside the
+	// environment file, or an absolute path.
+	Source registry.Access `json:"source"`
+	Site   registry.Access `json:"site"`
 }
 
 func readYAML(path string, into any) error {

@@ -1,4 +1,4 @@
-package release
+package registry
 
 import (
 	"archive/tar"
@@ -6,14 +6,13 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/gitarchive"
 )
 
 // The trees Fleet's build Jobs build are not fetched from GitHub, which the cloud's build node does not reach: Fleet's
@@ -36,29 +35,19 @@ type treeEntry struct {
 	data   []byte
 }
 
-// sourceManifest is a tree's OCI artifact: its layers, its time, and the commit and branch it is of.
-type sourceManifest struct {
-	SchemaVersion int                   `json:"schemaVersion"`
-	MediaType     string                `json:"mediaType"`
-	ArtifactType  string                `json:"artifactType"`
-	Config        registry.Descriptor   `json:"config"`
-	Layers        []registry.Descriptor `json:"layers"`
-	Annotations   map[string]string     `json:"annotations"`
-}
-
 // PushSource writes the tree of a branch's head (a `git archive` of the commit, which its header names) under
 // repository:<commit>, and returns the commit.
-func (r *RegistryClient) PushSource(ctx context.Context, repository, branch string, archive []byte) (string, error) {
-	commit, entries, err := readArchive(archive)
+func (c *Client) PushSource(ctx context.Context, repository, branch string, archive []byte) (string, error) {
+	commit, entries, err := readTree(archive)
 	if err != nil {
 		return "", err
 	}
-	config, err := r.pushDescribed(ctx, repository, "application/vnd.oci.empty.v1+json", []byte("{}"))
+	config, err := c.pushDescribed(ctx, repository, "application/vnd.oci.empty.v1+json", []byte("{}"))
 	if err != nil {
 		return "", err
 	}
-	manifest := sourceManifest{
-		SchemaVersion: 2, MediaType: registry.MediaTypeOCIManifest, ArtifactType: sourceArtifact, Config: config,
+	manifest := Manifest{
+		SchemaVersion: 2, MediaType: MediaTypeOCIManifest, ArtifactType: sourceArtifact, Config: config,
 		Annotations: map[string]string{"org.opencontainers.image.created": time.Now().UTC().Format(time.RFC3339), branchNote: branch, commitNote: commit},
 	}
 	var groups [][]treeEntry
@@ -68,7 +57,7 @@ func (r *RegistryClient) PushSource(ctx context.Context, repository, branch stri
 		if err != nil {
 			return "", err
 		}
-		layer, err := r.pushDescribed(ctx, repository, sourceLayer, data)
+		layer, err := c.pushDescribed(ctx, repository, sourceLayer, data)
 		if err != nil {
 			return "", err
 		}
@@ -78,42 +67,25 @@ func (r *RegistryClient) PushSource(ctx context.Context, repository, branch stri
 	if err != nil {
 		return "", err
 	}
-	return commit, r.putManifest(ctx, repository, commit, registry.MediaTypeOCIManifest, data)
+	return commit, c.putManifest(ctx, repository, commit, MediaTypeOCIManifest, data)
 }
 
 // pushDescribed uploads a blob and returns its entry in a manifest.
-func (r *RegistryClient) pushDescribed(ctx context.Context, repository, mediaType string, data []byte) (registry.Descriptor, error) {
-	digest, err := r.pushBlob(ctx, repository, data)
-	return registry.Descriptor{MediaType: mediaType, Digest: digest, Size: int64(len(data))}, err
+func (c *Client) pushDescribed(ctx context.Context, repository, mediaType string, data []byte) (Descriptor, error) {
+	digest, err := c.pushBlob(ctx, repository, data)
+	return Descriptor{MediaType: mediaType, Digest: digest, Size: int64(len(data))}, err
 }
 
-// readArchive is the commit a `git archive` is of and its entries by name: whatever order the archive has them in,
-// the same files are the same layers.
-func readArchive(archive []byte) (commit string, entries []treeEntry, err error) {
-	reader := tar.NewReader(bytes.NewReader(archive))
-	for {
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return "", nil, err
-		}
-		if header.Typeflag == tar.TypeXGlobalHeader {
-			commit = header.PAXRecords["comment"]
-			continue
-		}
-		data, err := io.ReadAll(reader)
-		if err != nil {
-			return "", nil, err
-		}
+// readTree is the commit a `git archive` is of and its entries by name: whatever order the archive has them in, the
+// same files are the same layers.
+func readTree(archive []byte) (commit string, entries []treeEntry, err error) {
+	commit, err = gitarchive.Read(bytes.NewReader(archive), func(header *tar.Header, content io.Reader) error {
+		data, err := io.ReadAll(content)
 		entries = append(entries, treeEntry{header: *header, data: data})
-	}
-	if commit == "" {
-		return "", nil, errors.New("the archive names no commit in its header: it is not what `git archive <commit>` writes")
-	}
+		return err
+	})
 	slices.SortFunc(entries, func(a, b treeEntry) int { return strings.Compare(a.header.Name, b.header.Name) })
-	return commit, entries, nil
+	return commit, entries, err
 }
 
 // splitTree groups the entries below depth: all of them when they are small enough, each directory's otherwise, and

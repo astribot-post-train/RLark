@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
 const newInstaller = "registry.rlark.internal:5443/rlark/staging-artifact@sha256:bbbbbbbbbbbb00000000000000000000000000000000000000000000000000b1"
@@ -129,7 +131,12 @@ func TestStationServicesLayDownTheArtifactsBundle(t *testing.T) {
 	defer server.Close()
 	host := strings.TrimPrefix(server.URL, "https://")
 	dir := t.TempDir()
-	b := &StationServices{Dir: dir, Registry: &RegistryClient{Registry: host, base: server.URL, HTTP: server.Client()}}
+	client, err := registry.NewClient(context.Background(), host, registry.Access{Address: server.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.HTTP = server.Client()
+	b := &StationServices{Dir: dir, Registry: client}
 	artifact := host + "/rlark/staging-artifact@" + manifestDigest
 	sum, err := b.Put(context.Background(), artifact)
 	if err != nil {

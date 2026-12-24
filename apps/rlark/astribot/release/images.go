@@ -29,11 +29,11 @@ func (r *Run) missingImages(ctx context.Context) ([]siteImage, error) {
 	var missing []siteImage
 	for _, image := range r.Images {
 		name, digest, byDigest := strings.Cut(image, "@")
-		repository, ours := strings.CutPrefix(name, r.Site.Registry.Registry+"/")
+		repository, ours := strings.CutPrefix(name, r.Site.Registry.Name+"/")
 		if !byDigest || !ours || slices.Contains(missing, siteImage{repository, digest}) {
 			continue
 		}
-		held, err := r.Site.SiteRegistry.has(ctx, "/v2/"+repository+"/manifests/"+digest)
+		held, err := r.Site.SiteRegistry.HasManifest(ctx, repository, digest)
 		if err != nil {
 			return nil, err
 		}

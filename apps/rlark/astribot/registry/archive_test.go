@@ -1,4 +1,4 @@
-package release
+package registry
 
 import (
 	"archive/tar"
@@ -13,33 +13,33 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry/registrytest"
 )
 
 // The installer's archive of a platform: an index by its digest with that platform's manifest only, a single image
 // only when it is of the platform, each named as a Pod names it; every blob as the registry holds it.
 func TestTheInstallersArchiveHoldsThePlatformsImagesByTheirNames(t *testing.T) {
 	ctx := context.Background()
-	held := &fakeRegistry{blobs: map[string]bool{}, linked: map[string]bool{}, data: map[string][]byte{}, manifests: map[string]string{}}
+	held := registrytest.New()
 	server := httptest.NewServer(held)
 	defer server.Close()
-	client, err := NewRegistryClient(ctx, "registry.rlark.internal:5443", RegistryAccess{Address: server.URL}, nil)
+	client, err := NewClient(ctx, "registry.rlark.internal:5443", Access{Address: server.URL}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := func(data string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data))) }
 	image := func(repository, architecture string) string {
 		config, layer := fmt.Sprintf(`{"architecture":%q,"os":"linux"}`, architecture), "a layer of "+repository+" "+architecture
-		held.data[digest(config)], held.data[digest(layer)] = []byte(config), []byte(layer)
+		held.Data[digest(config)], held.Data[digest(layer)] = []byte(config), []byte(layer)
 		manifest := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":{"digest":%q,"size":%d},"layers":[{"digest":%q,"size":%d}]}`,
-			registry.MediaTypeOCIManifest, digest(config), len(config), digest(layer), len(layer))
-		held.manifests["/v2/"+repository+"/manifests/"+digest(manifest)] = manifest
+			MediaTypeOCIManifest, digest(config), len(config), digest(layer), len(layer))
+		held.Manifests["/v2/"+repository+"/manifests/"+digest(manifest)] = manifest
 		return manifest
 	}
 	amd64, arm64 := image("rlark/busybox", "amd64"), image("rlark/busybox", "arm64")
 	index := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[{"mediaType":%q,"digest":%q,"size":%d,"platform":{"architecture":"amd64","os":"linux"}},{"mediaType":%q,"digest":%q,"size":%d,"platform":{"architecture":"arm64","os":"linux","variant":"v8"}}]}`,
-		registry.MediaTypeOCIIndex, registry.MediaTypeOCIManifest, digest(amd64), len(amd64), registry.MediaTypeOCIManifest, digest(arm64), len(arm64))
-	held.manifests["/v2/rlark/busybox/manifests/"+digest(index)] = index
+		MediaTypeOCIIndex, MediaTypeOCIManifest, digest(amd64), len(amd64), MediaTypeOCIManifest, digest(arm64), len(arm64))
+	held.Manifests["/v2/rlark/busybox/manifests/"+digest(index)] = index
 	single := image("rlark/registry", "amd64")
 	busybox := "registry.rlark.internal:5443/rlark/busybox@" + digest(index)
 	registryImage := "registry.rlark.internal:5443/rlark/registry@" + digest(single)

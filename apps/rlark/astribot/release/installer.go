@@ -10,7 +10,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,7 +52,7 @@ type StationHost interface {
 // that joins reaches it, the CA it is verified with Dir/ca.crt.
 type StationServices struct {
 	Dir, URL string
-	Registry *RegistryClient
+	Registry *registry.Client
 }
 
 func (b *StationServices) Put(ctx context.Context, artifact string) (string, error) {
@@ -61,19 +60,15 @@ func (b *StationServices) Put(ctx context.Context, artifact string) (string, err
 	if sum, err := fileSum(target); err == nil {
 		return sum, nil
 	}
-	repository, digest, _ := strings.Cut(strings.TrimPrefix(artifact, b.Registry.Registry+"/"), "@")
-	data, _, err := b.Registry.manifest(ctx, repository, digest)
+	repository, digest, _ := strings.Cut(strings.TrimPrefix(artifact, b.Registry.Name+"/"), "@")
+	stored, err := b.Registry.ReadManifest(ctx, repository, digest)
 	if err != nil {
 		return "", err
-	}
-	var manifest registry.Manifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return "", fmt.Errorf("installer %s: %w", artifact, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return "", err
 	}
-	for _, layer := range manifest.Layers {
+	for _, layer := range stored.Manifest.Layers {
 		sum, err := b.unpack(ctx, repository, layer.Digest, target)
 		if err != nil || sum != "" {
 			return sum, err
@@ -85,7 +80,7 @@ func (b *StationServices) Put(ctx context.Context, artifact string) (string, err
 // unpack writes the .bundle.tar a layer (gzip-compressed, or a tar as it is) holds, if it holds one, to target and says
 // its SHA-256.
 func (b *StationServices) unpack(ctx context.Context, repository, digest, target string) (string, error) {
-	body, err := b.Registry.blob(ctx, repository, digest)
+	body, err := b.Registry.Blob(ctx, repository, digest)
 	if err != nil {
 		return "", err
 	}

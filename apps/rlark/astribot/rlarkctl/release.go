@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/spf13/cobra"
@@ -90,10 +91,10 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 		}
 	}
 	// The registry the release is kept in, by the account the management plane holds for it, and the site's own.
-	if site.Registry, err = release.NewRegistryClient(ctx, environment.Registry.Name, environment.Registry.Source, core); err != nil {
+	if site.Registry, err = registry.NewClient(ctx, environment.Registry.Name, environment.Registry.Source, core); err != nil {
 		return nil, err
 	}
-	if site.SiteRegistry, err = release.NewRegistryClient(ctx, environment.Registry.Name, environment.Registry.Site, core); err != nil {
+	if site.SiteRegistry, err = registry.NewClient(ctx, environment.Registry.Name, environment.Registry.Site, core); err != nil {
 		return nil, err
 	}
 	site.Station = &release.StationServices{Dir: environment.Station.BootstrapDir, URL: environment.Station.BootstrapURL, Registry: site.Registry}
@@ -289,7 +290,7 @@ func candidateCommand() *cobra.Command {
 // registryAccess is a registry as flags name it: where this machine reaches it, the CA it is trusted by and the image
 // registry credential of the management plane whose account it takes, read by the identity of a kubeconfig.
 type registryAccess struct {
-	release.RegistryAccess
+	registry.Access
 	management string
 }
 
@@ -302,7 +303,7 @@ func (a *registryAccess) flags(cmd *cobra.Command) {
 	cmd.MarkFlagsRequiredTogether("registry-credential", "management-kubeconfig")
 }
 
-func (a *registryAccess) client(ctx context.Context) (*release.RegistryClient, error) {
+func (a *registryAccess) client(ctx context.Context) (*registry.Client, error) {
 	var core kubernetes.Interface
 	if a.Credential != "" {
 		config, err := clientcmd.BuildConfigFromFlags("", a.management)
@@ -313,7 +314,7 @@ func (a *registryAccess) client(ctx context.Context) (*release.RegistryClient, e
 			return nil, err
 		}
 	}
-	return release.NewRegistryClient(ctx, "", a.RegistryAccess, core)
+	return registry.NewClient(ctx, "", a.Access, core)
 }
 
 func sourceCommand() *cobra.Command {
@@ -375,11 +376,11 @@ other way (--to site), which finds its digest.`,
 				return err
 			}
 			name := environment.Registry.Name
-			from, err := release.NewRegistryClient(cmd.Context(), name, environment.Registry.Source, core)
+			from, err := registry.NewClient(cmd.Context(), name, environment.Registry.Source, core)
 			if err != nil {
 				return err
 			}
-			into, err := release.NewRegistryClient(cmd.Context(), name, environment.Registry.Site, core)
+			into, err := registry.NewClient(cmd.Context(), name, environment.Registry.Site, core)
 			if err != nil {
 				return err
 			}
