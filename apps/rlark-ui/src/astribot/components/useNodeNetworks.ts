@@ -4,7 +4,8 @@ import { clustersApi } from "../../backend";
 import { siteNodesApi } from "../api";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { forEachLimited } from "../lib/forEachLimited";
-import { nodeNetworkKey, nodeSelfLink, type NodeNetworkDisplay, type SiteNodeLinks } from "../lib/nodeNetwork";
+import { nodeNetworkKey, type NodeNetworkDisplay, type SiteNodeLinks } from "../lib/nodeNetwork";
+import { nodeSelfLink } from "../lib/nodeSelfLink";
 import { clusterForStation } from "../lib/stationDisplay";
 
 type Summary = Omit<NonNullable<NodeNetworkDisplay["wireguard"]>, "state"> & {

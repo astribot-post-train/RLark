@@ -2,14 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  nodeLinkHealth,
-  nodeNetworkKey,
-  nodeNetworkModel,
-  nodeNetworkSearchText,
-  nodeSelfLine,
-  nodeSelfLink,
-} from "../dist/test/astribot/lib/nodeNetwork.js";
+import { nodeLinkHealth, nodeNetworkKey, nodeNetworkModel, nodeNetworkSearchText } from "../dist/test/astribot/lib/nodeNetwork.js";
+import { nodeSelfLine, nodeSelfLink } from "../dist/test/astribot/lib/nodeSelfLink.js";
 import { NodeLinkState, NodeNetworkAddresses } from "../dist/test/astribot/components/NodeNetworkAddresses.js";
 import { NodeLinks } from "../dist/test/astribot/components/NodeLinks.js";
 

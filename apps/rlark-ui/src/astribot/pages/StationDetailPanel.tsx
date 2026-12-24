@@ -4,7 +4,7 @@ import type { StationItem } from "../api";
 import { NodeLinks } from "../components/NodeLinks";
 import { bilingual } from "../i18n";
 import type { CameraView } from "../lib/cameras";
-import { nodeSelfLink } from "../lib/nodeNetwork";
+import { nodeSelfLink } from "../lib/nodeSelfLink";
 import { stationHasNodeUIDConflict } from "../lib/stationRecord";
 import { isRobotNode, type RobotPowerAction } from "../lib/robotPower.js";
 import type { SiteNode } from "../lib/siteNodeDisplay";
