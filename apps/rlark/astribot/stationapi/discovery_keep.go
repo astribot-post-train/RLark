@@ -67,32 +67,42 @@ func (r *discoveryReport) keep(ctx context.Context, reported nodeapi.Host) (full
 	if r.written[name] {
 		return false, nil
 	}
-	machine, err := typedobject.Get[v1alpha1.Machine](ctx, r.store, name)
-	switch {
-	case err == nil:
-		if !r.updates(&machine, host) {
-			return false, nil
-		}
-	case apierrors.IsNotFound(err):
-		if host.class == "" && !r.keepsUnclassified(host) {
-			return false, nil
-		}
-		if host.class == "" && r.machines.unclassified >= maxUnclassified {
-			return true, nil
-		}
-		if machine, err = r.create(ctx, name, host.class); err != nil {
-			return false, fmt.Errorf("keep Machine %s: %w", name, err)
-		}
-	default:
-		return false, fmt.Errorf("read Machine %s: %w", name, err)
+	machine, full, err := r.machineOf(ctx, name, host)
+	if machine == nil || err != nil {
+		return full, err
 	}
-	if host.class != "" && unclassifiedMachine(&machine) {
+	if host.class != "" && unclassifiedMachine(machine) {
 		machine.Spec.NodeClass = host.class
-		if machine, err = typedobject.Update(ctx, r.store, &machine); err != nil {
+		if *machine, err = typedobject.Update(ctx, r.store, machine); err != nil {
 			return false, fmt.Errorf("classify unadmitted Machine %s: %w", name, err)
 		}
 	}
-	return false, r.see(ctx, &machine, host)
+	return false, r.see(ctx, machine, host)
+}
+
+// machineOf reads the Machine of the name, or makes it; nil when the host is not to be kept, with full when that is
+// because the site has as many unclassified Machines as it may.
+func (r *discoveryReport) machineOf(
+	ctx context.Context, name string, host discoveredHost,
+) (machine *v1alpha1.Machine, full bool, err error) {
+	known, err := typedobject.Get[v1alpha1.Machine](ctx, r.store, name)
+	switch {
+	case err == nil && r.updates(&known, host):
+		return &known, false, nil
+	case err == nil:
+		return nil, false, nil
+	case !apierrors.IsNotFound(err):
+		return nil, false, fmt.Errorf("read Machine %s: %w", name, err)
+	case host.class == "" && !r.keepsUnclassified(host):
+		return nil, false, nil
+	case host.class == "" && r.machines.unclassified >= maxUnclassified:
+		return nil, true, nil
+	}
+	created, err := r.create(ctx, name, host.class)
+	if err != nil {
+		return nil, false, fmt.Errorf("keep Machine %s: %w", name, err)
+	}
+	return &created, false, nil
 }
 
 func (r *discoveryReport) keepsUnclassified(host discoveredHost) bool {
