@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -53,15 +54,11 @@ func Start(latest func() *config.Desired, directory string) {
 
 // timeServer is the time service's address; invalid where the names hold none, or on the machine that is it.
 func timeServer(own string, names []tunneldoc.HostName) netip.Addr {
-	addressOf := func(wanted string) string {
-		for _, name := range names {
-			if name.Name == wanted {
-				return name.Address
-			}
-		}
-		return ""
+	addresses := map[string]string{}
+	for _, name := range slices.Backward(names) { // the first line of a name holds, as in the hosts file
+		addresses[name.Name] = name.Address
 	}
-	server := cmp.Or(addressOf(timeName), addressOf(managementName))
+	server := cmp.Or(addresses[timeName], addresses[managementName])
 	if server == own {
 		return netip.Addr{}
 	}
@@ -149,9 +146,8 @@ func (k *keeper) say(state string) { k.said.Say("clock: ", state) }
 // measure asks the server and counts the measurements it did not answer.
 func (k *keeper) measure(server netip.Addr) (sntp.Sample, error) {
 	sample, err := sntp.Measure(context.Background(), netip.AddrPortFrom(server, ntpPort).String(), exchanges)
-	if err != nil {
-		k.unanswered++
-	} else {
+	k.unanswered++
+	if err == nil {
 		k.unanswered = 0
 	}
 	return sample, err

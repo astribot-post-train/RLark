@@ -42,7 +42,6 @@ type Keeper struct {
 	now         func() time.Time
 }
 
-// New returns the keeper of the program at target; the arguments are the Keeper's fields.
 func New(target, name, observation, dropIn string, api stationapi.Source) (*Keeper, error) {
 	self, err := os.Executable()
 	if err != nil {

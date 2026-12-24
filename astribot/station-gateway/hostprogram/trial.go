@@ -66,7 +66,8 @@ func (k *Keeper) readMarks() trialMarks {
 var trialGuard string
 
 // guard writes the drop-in with the script on one line, as a container node
-// reads it; systemd's "$$" is a "$".
+// reads it: each of its lines is a command of its own, with no single quote
+// and no comment. systemd's "$$" is a "$".
 func (k *Keeper) guard() error {
 	script := strings.NewReplacer("PROGRAM", k.name, "\n", "; ", "$", "$$").Replace(strings.TrimSpace(trialGuard))
 	content := "# Written by station-gateway --keep-host-program (station-agent-host).\n" +
