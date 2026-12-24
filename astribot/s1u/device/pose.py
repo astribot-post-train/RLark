@@ -52,29 +52,14 @@ class Movement:
         self.commanded = False  # pose_running was sent
 
 
-class NoRollCall:
-    """The roll call of a robot that has none (yet): its database could not be opened."""
-
-    def active(self):
-        return False
-
-    def interrupt(self, reason):
-        pass
-
-    def snapshot(self):
-        return None
-
-    def request(self, body):
-        return 409, dict(reason="roll_call_unavailable")
-
-
 class Pose:
-    """The home movement: one press starts it (check, start), ``serve`` watches it and stops it."""
+    """The home movement: one press starts it (check, start), ``serve`` watches it and stops it. ``roll_call(pose)`` makes
+    the robot's roll call, which moves it home first (roll_call.py)."""
 
-    def __init__(self, power, address):
+    def __init__(self, power, address, roll_call):
         self.power, self.address = power, address
         self.home = DesiredHome(self)
-        self.roll_call = NoRollCall()  # power_service.py gives it the robot's (roll_call.RollCall)
+        self.roll_call = roll_call(self)
         self.lock = threading.Lock()  # one start at a time
         # A movement a process before this one started may still run: quiet and being stopped until serve says otherwise.
         self.moving, self.why, self.quiet_until = True, "service_restarted", time.monotonic() + QUIET_SECONDS

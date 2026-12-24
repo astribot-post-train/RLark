@@ -38,20 +38,22 @@ class Power:
     """The robot's desired state, the Run that holds it and the vendor's three services. ``call(service, value)``
     answers (success, message); ``record`` keeps the desired state on the host, the other records beside it;
     ``hardware_serves()``: whether the hardware's own service is there (the vendor's power_on before it, at a boot, is lost
-    without a word). ``control_address``: the vendor's control process (Pose); ``restart_cameras``, ``event``: Repair's."""
+    without a word). ``control_address``: the vendor's control process, ``roll_call``: Pose's; ``restart_cameras``,
+    ``event``: Repair's."""
 
-    def __init__(self, call, record, driver_stop_seconds, hardware_serves, control_address, restart_cameras, event):
+    def __init__(self, call, record, driver_stop_seconds, hardware_serves, control_address, roll_call, restart_cameras, event):
         self.call, self.hardware_serves = call, hardware_serves
         self.changed = threading.Event()  # something the convergence goes by changed (follow)
         self.lock = threading.Lock()  # one button at a time
         self.mirroring = threading.Lock()  # the claim file is written from the watch, the convergence and the pose
         self.node = {}  # the Node as last watched: {"labels", "annotations"}, empty until it was read (watch)
         self.desired, self.monitor = DesiredState(record), Monitor(driver_stop_seconds, self.changed)
-        self.convergence, self.restart = Convergence(self), Restart(self, record.with_name("restarts.json"))
+        self.convergence = Convergence(self, driver_refusal=lambda: self.repair.driver_refusal())
+        self.restart = Restart(record.with_name("restarts.json"), self.lock, self.restart_refusal, self.lower, self.bring_up)
         self.repairing = ""  # the repair pipeline's step under way: nothing else acts then
         self.repair = Repair(self, restart_cameras, event, self.repair_refusal, record.with_name("repair.json"),
                              record.with_name("repairs.jsonl"))
-        self.pose = Pose(self, control_address)  # stopped before the robot is lowered or brought up for a Run
+        self.pose = Pose(self, control_address, roll_call)  # stopped before the robot is lowered or brought up for a Run
 
     def claim(self):
         """The Run that holds the robot by its Node as last watched, or None."""
@@ -97,6 +99,12 @@ class Power:
         with self.lock:
             return self.press(action, sleep)
 
+    def own_work(self):
+        """What of RLark's has the robot, so that the convergence leaves it alone, or ""."""
+        if self.restart.running():
+            return "restart %s: %s" % (self.restart.now["id"], self.restart.now["phase"])
+        return "repair: %s" % self.repairing if self.repairing else ""
+
     def session_refusal(self):
         """Why the device layer may not bring the robot up for a session, or "". The home movement is stopped: the Run
         marked the robot in use before this, so nothing starts after it."""
@@ -128,6 +136,13 @@ class Power:
         if lease["kind"]:
             return "maintenance: %s" % lease["why"]
         return "restart %s under way" % self.restart.now["id"] if self.restart.running() else ""
+
+    def restart_refusal(self):
+        """Why the restart a Run asked for may not touch the robot now, or ""."""
+        refused = unusable(self.monitor.state())
+        if refused:
+            return refused
+        return "repair %s under way" % self.repairing if self.repairing else self.repair.driver_refusal()
 
     def press(self, action, sleep):
         """act's button, under the lock."""

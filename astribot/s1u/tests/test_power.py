@@ -30,6 +30,7 @@ import node_link  # noqa: E402
 import power_service  # noqa: E402
 import vendor_control  # noqa: E402
 from robots import power_of  # noqa: E402
+from roll_call import NoRollCall  # noqa: E402
 
 NONE = dict(kind="")  # the node tuner has spoken and no maintenance holds the robot
 
@@ -270,7 +271,7 @@ def home(tmp_path, monkeypatch):
         monkeypatch.setattr(monitor if hasattr(monitor, name) else home_pose, name, value)
     vendor, service = Vendor(), power_of(lambda name, value: (True, ""), tmp_path)
     service.monitor.receive("12000000,13000000")
-    pose = service.pose = home_pose.Pose(service, vendor.server.server_address)
+    pose = service.pose = home_pose.Pose(service, vendor.server.server_address, NoRollCall)
     threading.Thread(target=pose.serve, daemon=True).start()
     until(lambda: not pose.moving)  # nothing to stop at its start
     vendor.sent.clear()
@@ -720,7 +721,7 @@ def test_the_service_stops_what_moved_before_it_started_and_as_it_ends(home, mon
     service, _, vendor = home
     vendor.step = 0.005
     vendor.take(dict(msg_id="pose_running", data=dict(pose="home_pose")))  # by a process that was killed
-    pose = service.pose = home_pose.Pose(service, vendor.server.server_address)
+    pose = service.pose = home_pose.Pose(service, vendor.server.server_address, NoRollCall)
     assert pose.check()[1]["reason"] == "moving" and pose.start(time.monotonic() + 1)[0] == 409
     threading.Thread(target=pose.serve, daemon=True).start()
     assert ended(pose) == ("stopped", "service_restarted") and vendor.parts != AT_HOME
@@ -815,8 +816,8 @@ def test_nothing_starts_after_a_stop_however_they_interleave(tmp_path, monkeypat
     monkeypatch.setattr(power, "time", fake_time)
     monkeypatch.setattr(monitor, "time", fake_time)
     monkeypatch.setattr(home_pose, "time", fake_time)
-    monkeypatch.setattr(home_pose, "print", lambda *_, **__: None, raising=False)
-    pose = service.pose = home_pose.Pose(service, None)
+    monkeypatch.setattr(kube, "say", lambda message: None)
+    pose = service.pose = home_pose.Pose(service, None, NoRollCall)
     monkeypatch.setattr(pose, "refusal", lambda take=False: "")
     pose.moving = False
     while len(stops) < 2000:

@@ -27,7 +27,7 @@ from convergence import LOOK_SECONDS  # noqa: E402
 from node_link import CALL, follow  # noqa: E402
 from power import SERVICES, Power  # noqa: E402
 from repair import STATION_MARK  # noqa: E402
-from roll_call import Adapter as RollCallAdapter, RollCall  # noqa: E402
+from roll_call import open_roll_call  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 
 TOPIC = "/astribot_error_code/multi_error_code"
@@ -211,17 +211,12 @@ def main():
     power = Power(call, record, float(profile["S1U_DRIVER_STOP_SECONDS"]),
                   hardware_serves=lambda: master.lookupService("/s1u_power", HARDWARE_SERVICE)[0] == 1,
                   control_address=(profile["S1U_ROS_IP_ADDRESS"], CONTROL_PORT),
+                  roll_call=lambda pose: open_roll_call(pose, record.with_name("roll-call.db")),
                   restart_cameras=lambda: restart_camera_driver(lambda value: call(CAMERA_SERVICE, value)), event=tell)
     pose = power.pose
-    served = [pose.serve]
-    try:
-        pose.roll_call = RollCall(pose, record.with_name("roll-call.db"), RollCallAdapter())
-        served.append(pose.roll_call.serve)
-    except sqlite3.Error as error:
-        print("roll call unavailable: %s" % error, flush=True)
     signal.signal(signal.SIGTERM, lambda *_: (pose.terminate(), os._exit(0)))
-    for serving in served:
-        vital(serving)
+    vital(pose.serve)
+    vital(pose.roll_call.serve)
     # The socket first: with the robot's master down the state says so (monitor false), it is not missing.
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     serve(path, handler(power))

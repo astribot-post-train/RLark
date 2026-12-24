@@ -46,10 +46,11 @@ class StepUp:
 
 
 class Convergence:
-    """Where the convergence of ``power`` (power.Power) is; its lock is held during a step."""
+    """Where the convergence of ``power`` (power.Power) is; its lock is held during a step. ``driver_refusal()``: why the
+    repair pipeline keeps the driver off, or ""."""
 
-    def __init__(self, power):
-        self.power = power
+    def __init__(self, power, driver_refusal):
+        self.power, self.driver_refusal = power, driver_refusal
         self.waiting, self.recovered = "", []  # why nothing converges now; the recoveries
         self.leased = False  # a maintenance's lease lowers the robot: it is taken from its Run meanwhile
         self.converged, self.steady_at = False, None  # as desired; since when it is up
@@ -58,9 +59,10 @@ class Convergence:
         self.clock_wait_at = None  # since when driver_on waits for the clock
 
     def step(self, label, now, lease):
-        """One step towards the desired state: that of ``label`` (the Node's label WANTED; DesiredState.read); under a held ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
+        """One step towards the desired state: that of ``label`` (the Node's label WANTED; DesiredState.read); under a held
+        ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
         At most one of the vendor's services is called; ``waiting`` says why none is."""
-        self.waiting = self.not_converging()
+        self.waiting = self.power.own_work()
         if self.waiting:
             return
         desired = self.read_label(label)
@@ -85,13 +87,6 @@ class Convergence:
             self.power.desired.keep(desired, target)
             self.converged = False
         self.waiting = self.step_up(state, target, now, lease)
-
-    def not_converging(self):
-        """What else has the robot, so that the convergence leaves it alone, or ""."""
-        restart, repairing = self.power.restart, self.power.repairing
-        if restart.running():
-            return "restart %s: %s" % (restart.now["id"], restart.now["phase"])
-        return "repair: %s" % repairing if repairing else ""
 
     def read_label(self, label):
         """The desired state by the Node's ``label``; one set anew starts its steps over."""
@@ -166,7 +161,7 @@ class Convergence:
 
     def driver_on_refusal(self, now):
         """Why the driver is not started on motors that are ready, or ""; one that hangs is stopped first."""
-        monitor, repair_refusal = self.power.monitor, self.power.repair.driver_refusal()
+        monitor, repair_refusal = self.power.monitor, self.driver_refusal()
         if repair_refusal:
             return repair_refusal
         if monitor.process is not None:

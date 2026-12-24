@@ -323,3 +323,34 @@ class RollCall:
                 print("roll call %s adapter error: %s" % (operation["request_id"], error), flush=True)
                 reason = "roll_call_adapter_failed"
             self.stop(operation, reason)
+
+
+class NoRollCall:
+    """The roll call of a robot whose database does not open: it refuses every request, and everything else goes on."""
+
+    def __init__(self, pose):
+        pass
+
+    def active(self):
+        return False
+
+    def interrupt(self, reason):
+        pass
+
+    def snapshot(self):
+        return None
+
+    def request(self, body):
+        return 409, dict(reason="roll_call_unavailable")
+
+    def serve(self):
+        threading.Event().wait()
+
+
+def open_roll_call(pose, path):
+    """The roll call of ``pose``'s robot with its database ``path``."""
+    try:
+        return RollCall(pose, path, Adapter())
+    except sqlite3.Error as error:
+        print("roll call unavailable: %s" % error, flush=True)
+        return NoRollCall(pose)

@@ -7,7 +7,7 @@ import time
 
 import host
 import kube
-from monitor import NotReached, unusable
+from monitor import NotReached
 
 RESTARTING = ("lowering", "raising")  # the phases of a restart under way
 RESTART_HISTORY = 32  # the restarts started on this host, by (id, holder), that are never run again
@@ -36,10 +36,12 @@ def restart_refusal(holder, lease):
 
 class Restart:
     """The last restart a holder asked for (``now``, published on the Node; None: none yet) and the (id, holder) of
-    the last RESTART_HISTORY started, kept in ``record``. One under way when this service stopped has failed."""
+    the last RESTART_HISTORY started, kept in ``record``. One under way when this service stopped has failed.
+    ``lock``: Power's, one button at a time; ``refusal()``: why the robot may not be restarted now, or ""; ``lower`` and
+    ``bring_up``: Power's."""
 
-    def __init__(self, power, record):
-        self.power, self.record = power, record
+    def __init__(self, record, lock, refusal, lower, bring_up):
+        self.record, self.lock, self.refusal, self.lower, self.bring_up = record, lock, refusal, lower, bring_up
         self.now, self.started = None, []
         self.saving = threading.Lock()  # a restart's thread writes the record too
         if record.exists():
@@ -61,7 +63,7 @@ class Restart:
         asked = request["id"], request["holder"]
         if self.running() or asked in self.started:
             return
-        with self.power.lock:
+        with self.lock:
             self.now = dict(id=request["id"], level=request["level"], holder=request["holder"], phase="lowering",
                             error="", at=time.time())
             self.started = (self.started + [asked])[-RESTART_HISTORY:]
@@ -75,25 +77,16 @@ class Restart:
         if error:
             kube.say("restart %s failed: %s" % (self.now["id"], error))
 
-    def refusal(self, lease):
-        """Why the restart asked for is not run, or ""."""
-        refused = restart_refusal(self.now["holder"], lease) or unusable(self.power.monitor.state())
-        if refused:
-            return refused
-        if self.power.repairing:
-            return "repair %s under way" % self.power.repairing
-        return self.power.repair.driver_refusal()
-
     def run(self, lease, sleep):
         """The driver stopped and the arms let sink, for level power the motors off for POWER_OFF_SECONDS (lower),
         then up to ready (bring_up)."""
-        refused = self.refusal(lease)
+        refused = restart_refusal(self.now["holder"], lease) or self.refusal()
         if refused:
             return self.phase("failed", refused)
         try:
-            self.power.lower(self.now["level"] == "power", sleep)
+            self.lower(self.now["level"] == "power", sleep)
             self.phase("raising")
-            self.power.bring_up(sleep)
+            self.bring_up(sleep)
         except NotReached as failed:
             return self.phase("failed", str(failed))
         except Exception as error:  # the vendor's service is gone or failed
