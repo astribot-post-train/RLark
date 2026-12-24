@@ -8,9 +8,9 @@ import (
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -112,7 +112,7 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if err != nil {
 		return tunnel, err
 	}
-	out, err := machine.Run(ctx, "export RLARK_PROVISION_UID="+nodessh.Quote(string(p.UID))+"\n"+provisioning.ControlPlaneScript(facts), strings.NewReader(document), func(line string) { r.line(ctx, stageControlPlane, line) })
+	out, err := machine.Run(ctx, "export RLARK_PROVISION_UID="+sshlogin.Quote(string(p.UID))+"\n"+provisioning.ControlPlaneScript(facts), strings.NewReader(document), func(line string) { r.line(ctx, stageControlPlane, line) })
 	if err != nil {
 		return tunnel, err
 	}

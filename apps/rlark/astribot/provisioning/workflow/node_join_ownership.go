@@ -11,7 +11,7 @@ import (
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -29,8 +29,8 @@ const (
 // The log is cleared before launching the unit. The attempt header makes
 // recovery safe when an earlier unit's log survives a Gateway restart.
 func joinInstallCommand(j *rlarkv1alpha1.NodeJoin, command string) string {
-	return "export RLARK_SSH_JOIN_OWNER=" + nodessh.Quote(string(j.UID)) + "; exec >" + sshJoinLog + " 2>&1; printf '%s\\n' " +
-		nodessh.Quote(joinAttemptLogPrefix+string(j.UID)) + "; (" + command + "); " +
+	return "export RLARK_SSH_JOIN_OWNER=" + sshlogin.Quote(string(j.UID)) + "; exec >" + sshJoinLog + " 2>&1; printf '%s\\n' " +
+		sshlogin.Quote(joinAttemptLogPrefix+string(j.UID)) + "; (" + command + "); " +
 		"echo \"" + sshJoinExit + "$?\""
 }
 

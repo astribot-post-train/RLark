@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -187,7 +188,7 @@ func sudoPassword(ctx context.Context, client *ssh.Client, password []byte) []by
 // machineProblem names what a failed login says of the machine, or that its
 // site's hub does not answer; empty for any other fault.
 func machineProblem(err error) string {
-	var mismatch *SSHHostKeyMismatchError
+	var mismatch *sshlogin.HostKeyMismatchError
 	behind := errors.Is(err, ErrSSHBehindJump)
 	switch {
 	case errors.Is(err, ErrClassAccessUnconfigured):

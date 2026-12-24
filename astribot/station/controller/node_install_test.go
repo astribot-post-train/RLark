@@ -23,6 +23,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -341,7 +342,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	}
 	// The device now shows a key; only the one that was written down ends the stage.
 	robot.entry.setKey(newTestSSHKey(t))
-	var mismatch *SSHHostKeyMismatchError
+	var mismatch *sshlogin.HostKeyMismatchError
 	if _, _, err := stage("RotateEntryHostKey"); !errors.As(err, &mismatch) {
 		t.Fatalf("an entry device with a key nobody wrote down: %v", err)
 	}

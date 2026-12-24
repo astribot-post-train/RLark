@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 )
 
 func TestDialNodeSSHThroughAJumpHostSendsNoCredentialToAHostWithAnotherKey(t *testing.T) {
@@ -37,7 +38,7 @@ func TestDialNodeSSHThroughAJumpHostSendsNoCredentialToAHostWithAnotherKey(t *te
 	other := newTestSSHHost(t, "entry-secret")
 	cfg := config()
 	cfg.Jump.Address = other.address()
-	var mismatch *SSHHostKeyMismatchError
+	var mismatch *sshlogin.HostKeyMismatchError
 	if _, err := DialNodeSSH(ctx, cfg); !errors.As(err, &mismatch) || mismatch.Received != other.fingerprint() || machineProblem(err) != stationv1alpha1.MachineHostKeyChanged {
 		t.Fatalf("a jump host with another key: %v", err)
 	}

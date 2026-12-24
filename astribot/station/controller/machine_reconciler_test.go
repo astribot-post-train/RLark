@@ -13,6 +13,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -797,7 +798,7 @@ func TestAMachineSaysHowItsJoinGoesAndWhatIsWrongWithIt(t *testing.T) {
 	// shows that key and stays joined. One already turned away for showing that key comes back.
 	address := machine.Status.Entry.Address
 	inspections.seen[address] = MachineInspection{Serial: "A", NodeHostKey: "SHA256:a", NodeName: "s1u-01-x86"}
-	inspections.refused[address] = &SSHHostKeyMismatchError{Received: "SHA256:its-own"}
+	inspections.refused[address] = &sshlogin.HostKeyMismatchError{Received: "SHA256:its-own"}
 	for _, phase := range []stationv1alpha1.MachinePhase{stationv1alpha1.MachineJoined, stationv1alpha1.MachineDiscovered} {
 		_ = c.Get(ctx, client.ObjectKeyFromObject(machine), stored)
 		stored.Status.Phase, stored.Status.Entry.HostKeyFingerprint, stored.Status.InspectedAt = phase, factoryKey, nil

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 )
 
 // The scripts a making or a join runs on its machine to claim it, set it up and put it back. A host is held by one
@@ -31,7 +31,7 @@ type hostScriptParams struct {
 }
 
 var hostScripts = template.Must(template.New("host").
-	Funcs(template.FuncMap{"quote": nodessh.Quote, "bootstrapDir": func() string { return provisioning.BootstrapDir }}).
+	Funcs(template.FuncMap{"quote": sshlogin.Quote, "bootstrapDir": func() string { return provisioning.BootstrapDir }}).
 	Parse(hostScriptsText))
 
 // hostScript renders the named script; the templates are fixed, so rendering cannot fail.

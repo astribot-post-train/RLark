@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 )
 
 // The reasons a login or sudo is refused, each one an administrator acts on differently.
@@ -130,46 +132,43 @@ func DialRelay(ctx context.Context, relayEndpoint, address string, port int, use
 }
 
 func dialSSHConn(ctx context.Context, conn net.Conn, target, user, hostKey, hostKeyAlgorithm string, auth []ssh.AuthMethod) (*ssh.Client, string, *Error) {
-	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stopCancel()
 	setHandshakeDeadline(ctx, conn)
-	shown := ""
-	config := &ssh.ClientConfig{
+	pin := &sshlogin.HostKeyPin{Known: hostKey}
+	client, err := sshlogin.Handshake(ctx, conn, target, &ssh.ClientConfig{
 		User: user,
 		Auth: auth,
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			shown = ssh.FingerprintSHA256(key)
-			if hostKey != "" && shown != hostKey {
-				return errHostKeyChanged
+		HostKeyCallback: func(host string, remote net.Addr, key ssh.PublicKey) error {
+			if err := pin.Check(host, remote, key); err != nil {
+				return err
 			}
 			if hostKeyAlgorithm != "" && key.Type() != hostKeyAlgorithm {
 				return errHostKeyAlgorithmChanged
 			}
 			return nil
 		},
-	}
-	connection, channels, requests, err := ssh.NewClientConn(conn, target, config)
+	})
 	if err != nil {
-		conn.Close()
-		if errors.Is(err, errHostKeyChanged) {
-			return nil, "", &Error{HostKeyChanged, fmt.Errorf("%s shows the host key %s, not %s", target, shown, hostKey)}
-		}
-		if errors.Is(err, errHostKeyAlgorithmChanged) {
-			return nil, "", &Error{HostKeyChanged, fmt.Errorf("%s shows a different host key algorithm than the scanned candidate", target)}
-		}
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, "", &Error{LoginRejected, fmt.Errorf("%s did not accept the user %s with this password or key", target, user)}
-		}
-		if isNetworkFailure(err) {
-			return nil, "", &Error{Unreachable, fmt.Errorf("no SSH login at %s: %v", target, err)}
-		}
-		return nil, "", &Error{SSHFailure, fmt.Errorf("SSH handshake with %s failed: %v", target, err)}
+		return nil, "", handshakeError(err, target, user, hostKey)
 	}
-	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(connection, channels, requests), shown, nil
+	return client, pin.Shown, nil
 }
 
-var errHostKeyChanged = errors.New("the host key changed")
+// handshakeError names the reason a machine that was reached let nobody in.
+func handshakeError(err error, target, user, hostKey string) *Error {
+	var changed *sshlogin.HostKeyMismatchError
+	switch {
+	case errors.As(err, &changed):
+		return &Error{HostKeyChanged, fmt.Errorf("%s shows the host key %s, not %s", target, changed.Received, hostKey)}
+	case errors.Is(err, errHostKeyAlgorithmChanged):
+		return &Error{HostKeyChanged, fmt.Errorf("%s shows a different host key algorithm than the scanned candidate", target)}
+	case sshlogin.Rejected(err):
+		return &Error{LoginRejected, fmt.Errorf("%s did not accept the user %s with this password or key", target, user)}
+	case isNetworkFailure(err):
+		return &Error{Unreachable, fmt.Errorf("no SSH login at %s: %v", target, err)}
+	}
+	return &Error{SSHFailure, fmt.Errorf("SSH handshake with %s failed: %v", target, err)}
+}
+
 var errHostKeyAlgorithmChanged = errors.New("the host key algorithm changed")
 
 func setHandshakeDeadline(ctx context.Context, conn net.Conn) {
@@ -288,9 +287,4 @@ func Follow(ctx context.Context, client *ssh.Client, command string, stdin io.Re
 		return ctx.Err()
 	}
 	return err
-}
-
-// Quote is text as one word of the shell.
-func Quote(text string) string {
-	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }

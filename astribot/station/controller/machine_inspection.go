@@ -9,6 +9,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -73,7 +74,7 @@ func (r *MachineReconciler) inspectionFailed(
 	// A machine of a node that shows the key its admission records, or
 	// its class's factory key (set up anew), is that machine: it is
 	// known by the key it shows and looked at again.
-	var mismatch *SSHHostKeyMismatchError
+	var mismatch *sshlogin.HostKeyMismatchError
 	if problem == stationv1alpha1.MachineHostKeyChanged && status.NodeName != "" && errors.As(err, &mismatch) {
 		if shown := mismatch.Received; shown == ownKey || slices.Contains(class.Spec.Discovery.HostKeyFingerprints, shown) {
 			status.Entry.HostKeyFingerprint, status.InspectedAt = shown, nil

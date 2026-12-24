@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -33,7 +34,7 @@ func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, nodeUI
 		return false, "", err
 	}
 	entry, sudo, err := s.dialEntry(ctx)
-	var mismatch *SSHHostKeyMismatchError
+	var mismatch *sshlogin.HostKeyMismatchError
 	if errors.As(err, &mismatch) && mismatch.Received == admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation] {
 		return true, s.op.Status.NodeUID, nil
 	}
