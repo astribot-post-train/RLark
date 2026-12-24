@@ -177,7 +177,7 @@ class Pose:
         with self.lock:  # a start that was accepted is seen here
             moving = self.moving
         if moving:
-            self.stop_moving(why)
+            self.stop(why)  # a roll call may have become active since
             if not (self.decided.wait(2.5) and self.rest.wait(1.0)):
                 kube.say("the home movement is not known to have stopped before %s" % why)
 

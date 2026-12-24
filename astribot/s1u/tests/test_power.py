@@ -578,6 +578,22 @@ def test_a_movement_that_starts_after_the_stop_is_stopped_again_and_one_that_is_
     assert pose.check()[0] == 200
 
 
+def test_a_roll_call_accepted_while_the_robot_is_being_halted_is_interrupted_too(home, monkeypatch):
+    service, pose, vendor = home
+    interrupt = pose.roll_call.interrupt
+
+    def overtaken(why):
+        interrupt(why)
+        if not pose.moving:
+            pose.roll_call.current = dict(phase="homing")
+            assert pose.begin(time.monotonic() + 1)[0] == 202
+
+    monkeypatch.setattr(pose.roll_call, "interrupt", overtaken)
+    pose.halt("driver_off")
+    assert pose.roll_call.cancel.is_set() and pose.roll_call.reason == "driver_off"
+    assert ended(pose) == ("stopped", "driver_off")
+
+
 def test_a_robot_whose_joints_are_not_read_is_not_stopped_until_they_are_or_its_driver_is_gone(home):
     service, pose, vendor = home
     for clear in (lambda: setattr(vendor, "parts", AWAY), lambda: service.robot.monitor.receive("12000000")):
