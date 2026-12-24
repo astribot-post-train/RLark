@@ -223,7 +223,6 @@ var consolePatches = map[string]string{
 	`{metadata:{annotations:annotationPatch}}`: "node annotate",
 	`{metadata:{annotations:{"rlark.io/restarted-at":newDate().toISOString(),},},spec:{suspended:false},}`: "job restart",
 	`{metadata:{annotations:{"rlark.io/display-name":trimmed},},}`:                                         "job display-name",
-	`{metadata:{labels:{[RESTART_REQUEST_LABEL]:requestID},resourceVersion,},}`:                            "robot reboot",
 	`{spec:{tags:`: "job set-tags",
 }
 

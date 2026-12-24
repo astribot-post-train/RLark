@@ -538,11 +538,10 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(page, /Run 会立即被打断/);
   assert.match(page, /A Run that is using the robot is interrupted at once/);
   assert.match(page, /nodeUID: item\.spec\.nodeUID/);
-  // Public administration uses the versioned Gateway POST. Internal administration keeps its older Node PATCH call.
+  // Every console restarts through the Gateway's checked POST, never by patching the Node itself.
   assert.match(stationsApi, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion: string, nodeUID: string\)/);
-  assert.match(stationsApi, /if \(webBase\(\) === "\/rlark"\)[\s\S]*?method: "POST", body: \{ request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion \}/);
-  assert.match(stationsApi, /labels: \{ \[RESTART_REQUEST_LABEL\]: requestID \},\s*resourceVersion,/);
-  assert.match(stationsApi, /nodesApi\.patch/);
+  assert.match(stationsApi, /\/machine-restart`, \{ namespace \}\), \{\s*method: "POST", body: \{ request_id: requestID, node_uid: nodeUID, resource_version: resourceVersion \}/);
+  assert.doesNotMatch(stationsApi, /RESTART_REQUEST_LABEL|nodesApi|webBase/);
   assert.doesNotMatch(page, /robot-restart/);
   assert.doesNotMatch(page, /wake-on-lan|WakeOnLan/i);
   // A read that passed the outstanding check pins the write: 409 asks for a re-check and is never retried.
