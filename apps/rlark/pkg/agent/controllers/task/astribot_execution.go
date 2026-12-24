@@ -1,12 +1,14 @@
 package task
 
 import (
+	"cmp"
 	"sort"
 
 	corev1 "k8s.io/api/core/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
+	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/compatibility/kubernetes/kubernetesobjects"
 	raykubernetes "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/workload/ray/kubernetes"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/coordination"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/coordination/coordinator"
@@ -56,30 +58,33 @@ func perNodeInstances(instances agentruntime.InstanceSnapshot) []rlarkv1alpha1.T
 	return result
 }
 
-// perNodeInstance: an instance is Running when its Pod runs and is ready, Failed when a container cannot start or
-// keeps crashing, and Pending otherwise. An instance on a node that is not Ready says so in its message: it does not
+// perNodeInstance projects one instance. Of one on a node that is not Ready the message says only that: it does not
 // count toward the Task's phase.
 func perNodeInstance(instance agentruntime.Instance) rlarkv1alpha1.TaskInstanceStatus {
-	state := raykubernetes.ReadInstanceState(instance)
-	status := rlarkv1alpha1.TaskInstanceStatus{Name: instance.Name, Phase: rlarkv1alpha1.TaskInstancePending, Node: state.Node, Image: state.Image}
-	single := agentruntime.InstanceSnapshot{Instances: []agentruntime.Instance{instance}}
-	failure, failed := raykubernetes.InstanceFailureMessage(single)
-	pending, held := raykubernetes.PendingReason(single)
-	running := instance.Phase == agentruntime.InstancePhase(corev1.PodRunning)
-	switch {
-	case failed:
-		status.Phase, status.Message = rlarkv1alpha1.TaskInstanceFailed, failure
-	case running && state.Ready:
-		status.Phase = rlarkv1alpha1.TaskInstanceRunning
-	case held:
-		status.Message = pending
-	case state.Waiting != "":
-		status.Message = state.Waiting
-	case running:
-		status.Message = "not ready"
-	}
+	state := kubernetesobjects.ReadInstanceState(instance)
+	phase, message := perNodePhase(instance, state)
 	if !state.NodeReady {
-		status.Message = "node not ready"
+		message = "node not ready"
 	}
-	return status
+	return rlarkv1alpha1.TaskInstanceStatus{Name: instance.Name, Phase: phase, Message: message, Node: state.Node, Image: state.Image}
+}
+
+// perNodePhase: an instance is Running when its Pod runs and is ready, Failed when a container cannot start or keeps
+// crashing, and Pending with the reason otherwise.
+func perNodePhase(instance agentruntime.Instance, state kubernetesobjects.InstanceState) (rlarkv1alpha1.TaskInstancePhase, string) {
+	single := agentruntime.InstanceSnapshot{Instances: []agentruntime.Instance{instance}}
+	if failure, failed := raykubernetes.InstanceFailureMessage(single); failed {
+		return rlarkv1alpha1.TaskInstanceFailed, failure
+	}
+	running := instance.Phase == agentruntime.InstancePhase(corev1.PodRunning)
+	if running && state.Ready {
+		return rlarkv1alpha1.TaskInstanceRunning, ""
+	}
+	if reason, held := raykubernetes.PendingReason(single); held {
+		return rlarkv1alpha1.TaskInstancePending, reason
+	}
+	if running {
+		return rlarkv1alpha1.TaskInstancePending, cmp.Or(state.Waiting, "not ready")
+	}
+	return rlarkv1alpha1.TaskInstancePending, state.Waiting
 }

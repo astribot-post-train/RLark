@@ -8,36 +8,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/compatibility/kubernetes/kubernetesobjects"
 	agentruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/runtime"
 )
-
-// InstanceState is what a per-node Task's instance reports through its conditions (perNodeConditions).
-type InstanceState struct {
-	Node, Image, Revision, Waiting string
-	NodeReady, NodeInUse, Ready    bool
-}
-
-// ReadInstanceState reads an instance's conditions; Waiting is the reason of the first container that waits.
-func ReadInstanceState(instance agentruntime.Instance) InstanceState {
-	state := InstanceState{NodeReady: true}
-	for _, condition := range instance.Conditions {
-		switch {
-		case condition.Scope == "node" && condition.Reason == "NotReady":
-			state.NodeReady = false
-		case condition.Scope == "node":
-			state.Node, state.NodeInUse = condition.Subject, state.NodeInUse || condition.Reason == "InUse"
-		case condition.Scope == "revision":
-			state.Revision = condition.Message
-		case condition.Scope == "image" && condition.Subject == "main":
-			state.Image = condition.Message
-		case condition.Scope == "instance" && condition.Reason == "Ready":
-			state.Ready = true
-		case condition.Scope == "container" && state.Waiting == "":
-			state.Waiting = condition.Reason
-		}
-	}
-	return state
-}
 
 // DaemonSetStatusPhase projects a per-node Task's DaemonSet and its instances. Only instances on Ready nodes
 // count: the Task is Running when each runs the current template and is ready, Pending while one is updated,
@@ -53,7 +26,7 @@ func DaemonSetStatusPhase(daemonSet *appsv1.DaemonSet, instances agentruntime.In
 	whenIdle := rollout.WhenIdle
 	counted, current, offline, waiting := 0, 0, 0, 0
 	for _, instance := range instances.Instances {
-		state := ReadInstanceState(instance)
+		state := kubernetesobjects.ReadInstanceState(instance)
 		if !state.NodeReady {
 			offline++
 			continue
@@ -129,7 +102,7 @@ func PendingReason(snapshot agentruntime.InstanceSnapshot) (string, bool) {
 	for _, reason := range pendingReasons {
 		for _, instance := range snapshot.Instances {
 			for _, condition := range instance.Conditions {
-				if condition.Scope != "instance" || condition.Reason != reason {
+				if condition.Scope != kubernetesobjects.InstanceScopeInstance || condition.Reason != reason {
 					continue
 				}
 				if condition.Message == "" {

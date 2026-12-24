@@ -61,26 +61,26 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 }
 
 // perNodeConditions add a per-node instance's node state, template generation (tells updated from old), readiness
-// and images. They travel as conditions so the runtime-neutral Instance needs no Kubernetes fields.
+// and images, which kubernetesobjects.ReadInstanceState reads back.
 func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.InstanceCondition {
 	var conditions []agentruntime.InstanceCondition
 	add := func(scope, subject, reason, message string) {
 		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: scope, Subject: subject, Reason: reason, Message: message})
 	}
 	if node.notReady {
-		add("node", pod.Spec.NodeName, "NotReady", "")
+		add(kubernetesobjects.InstanceScopeNode, pod.Spec.NodeName, kubernetesobjects.InstanceNodeNotReady, "")
 	}
 	if node.inUse != "" {
-		add("node", pod.Spec.NodeName, "InUse", node.inUse)
+		add(kubernetesobjects.InstanceScopeNode, pod.Spec.NodeName, kubernetesobjects.InstanceNodeInUse, node.inUse)
 	}
 	if generation, found := pod.Labels[rollout.TemplateGenerationLabel]; found {
-		add("revision", pod.Name, "", generation)
+		add(kubernetesobjects.InstanceScopeRevision, pod.Name, "", generation)
 	}
 	if rollout.PodReady(pod) {
-		add("instance", pod.Name, "Ready", "")
+		add(kubernetesobjects.InstanceScopeInstance, pod.Name, kubernetesobjects.InstanceReady, "")
 	}
 	for _, container := range pod.Spec.Containers {
-		add("image", container.Name, "", container.Image)
+		add(kubernetesobjects.InstanceScopeImage, container.Name, "", container.Image)
 	}
 	return conditions
 }
