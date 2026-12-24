@@ -35,8 +35,8 @@ func (r *NetworkReconciler) allocateAddresses(ctx context.Context, p *networkPas
 	for i := range admissions {
 		admission := &admissions[i]
 		node := p.node(memberID(admission.Spec.ClusterID, admission.Name))
-		// A node the SiteNetwork declares stays as declared there: its
-		// admission only lets a machine in under that declaration.
+		// A node the SiteNetwork declares stays as declared there: its admission only lets a machine in under
+		// that declaration, and has its address where that has none.
 		address := allocate(node, cmp.Or(node.declared.Address, admission.Spec.Address, admission.Status.Address))
 		joinAddress := admission.Status.JoinAddress
 		if r.joins(admission) {
@@ -52,9 +52,10 @@ func (r *NetworkReconciler) allocateAddresses(ctx context.Context, p *networkPas
 		if inSpec := node.declared.NodeName != ""; !inSpec {
 			node.declared = stationv1alpha1.SiteNetworkNode{
 				ClusterID: admission.Spec.ClusterID, NodeName: admission.Name, Role: string(network.RoleLeaf),
-				Address: address, Uplink: admission.Spec.Uplink, Site: admission.Spec.Site,
+				Uplink: admission.Spec.Uplink, Site: admission.Spec.Site,
 			}
 		}
+		node.declared.Address = address
 	}
 	return nil
 }
@@ -142,66 +143,81 @@ func (r *NetworkReconciler) answerAdmissions(ctx context.Context, p *networkPass
 	return nil
 }
 
+// joinState is where a machine stands between its code and being the node.
+type joinState int
+
+const (
+	joinOpen         joinState = iota // the code can be redeemed
+	joinExpired                       // the code was not redeemed in time
+	joinUnconfigured                  // redeemed, and the SiteNetwork has no document for the machine
+	joinUnderway                      // the machine has its document and is not enrolled yet
+	joinAgain                         // the machine is this node already and joins again (rejoinedNodeUID)
+	joinDone
+)
+
+var phaseOfJoin = map[joinState]stationv1alpha1.NodeAdmissionPhase{
+	joinOpen:         stationv1alpha1.NodeAdmissionPending,
+	joinExpired:      stationv1alpha1.NodeAdmissionExpired,
+	joinUnconfigured: stationv1alpha1.NodeAdmissionRedeemed,
+	joinUnderway:     stationv1alpha1.NodeAdmissionRedeemed,
+	joinAgain:        stationv1alpha1.NodeAdmissionRedeemed,
+	joinDone:         stationv1alpha1.NodeAdmissionJoined,
+}
+
+func (n *networkNode) joinState(now time.Time) joinState {
+	redeemed := n.admission.Spec.PublicKey != ""
+	isNode := n.membership == enrolledMember || n.admission.Status.Phase == stationv1alpha1.NodeAdmissionJoined
+	switch {
+	case n.rejoinedNodeUID() != "":
+		return joinAgain
+	case redeemed && isNode:
+		return joinDone
+	case n.computed.Config != "": // redeemed, or declared with its key
+		return joinUnderway
+	case redeemed:
+		return joinUnconfigured
+	case !now.Before(n.admission.Spec.ExpiresAt.Time):
+		return joinExpired
+	}
+	return joinOpen
+}
+
 // redemption says where the code's redemption and the machine's join stand,
 // with the node's document as compute answered it until it has joined.
 func (p *networkPass) redemption(node *networkNode, now time.Time) stationv1alpha1.NodeAdmissionStatus {
-	admission, computed, enrolled := node.admission, node.computed, node.membership == enrolledMember
-	rejoins := rejoinedNodeUID(admission, node.enrollment, enrolled)
-	rejoining, configured := rejoins != "", computed.Config != ""
-	phase := redemptionPhase(admission, enrolled, rejoining, configured, now)
-	answer := stationv1alpha1.NodeAdmissionStatus{
-		ObservedGeneration: admission.Generation, Address: admission.Status.Address,
-		Phase: phase, Reason: p.redemptionReason(node, phase, rejoining || configured),
+	admission, state, answer := node.admission, node.joinState(now), node.computed
+	switch {
+	case state == joinDone:
+		answer = stationv1alpha1.NodeAdmissionStatus{}
+	case state == joinAgain && node.membership == enrolledMember: // it keeps the document it has
+		answer.Config, answer.ConfigHash, answer.PublicKey = node.answer.Config, node.answer.ConfigHash, admission.Spec.PublicKey
 	}
+	answer.ObservedGeneration, answer.Address = admission.Generation, admission.Status.Address
+	answer.Phase, answer.Reason, answer.RejoinsNodeUID = phaseOfJoin[state], p.joinReason(node, state), node.rejoinedNodeUID()
 	if admission.Spec.PublicKey != "" {
 		answer.RedeemedAt = admission.Spec.RedeemedAt
-	}
-	if phase == stationv1alpha1.NodeAdmissionJoined {
-		return answer
-	}
-	answer.RejoinsNodeUID = rejoins
-	answer.Config, answer.ConfigHash, answer.PublicKey = computed.Config, computed.ConfigHash, computed.PublicKey
-	if rejoining && enrolled {
-		answer.Config, answer.ConfigHash, answer.PublicKey = node.answer.Config, node.answer.ConfigHash, admission.Spec.PublicKey
 	}
 	return answer
 }
 
-func redemptionPhase(
-	admission *stationv1alpha1.NodeAdmission, enrolled, rejoining, configured bool, now time.Time,
-) stationv1alpha1.NodeAdmissionPhase {
-	redeemed := admission.Spec.PublicKey != ""
-	switch {
-	case rejoining:
-		return stationv1alpha1.NodeAdmissionRedeemed
-	case redeemed && (enrolled || admission.Status.Phase == stationv1alpha1.NodeAdmissionJoined):
-		return stationv1alpha1.NodeAdmissionJoined
-	case redeemed || configured:
-		return stationv1alpha1.NodeAdmissionRedeemed
-	case !now.Before(admission.Spec.ExpiresAt.Time):
-		return stationv1alpha1.NodeAdmissionExpired
-	}
-	return stationv1alpha1.NodeAdmissionPending
-}
-
-// redemptionReason says what keeps the machine from being a node; the first that holds is said.
-func (p *networkPass) redemptionReason(node *networkNode, phase stationv1alpha1.NodeAdmissionPhase, configurable bool) string {
+// joinReason says what keeps the machine from being a node; the first that holds is said.
+func (p *networkPass) joinReason(node *networkNode, state joinState) string {
 	site := p.siteOf(node.admission.Spec.ClusterID, node)
 	switch {
 	case node.noAddress != nil:
 		return "no tunnel address: " + node.noAddress.Error()
-	case phase == stationv1alpha1.NodeAdmissionJoined:
+	case state == joinDone:
 		return ""
 	case site != "" && !p.sites.siteDeclared[site]:
 		// A machine admitted into a site nothing declares never gets as far
 		// as an enrollment that could be rejected: its admission says it.
-		return "the node names the site " + site + ", which the SiteNetwork does not have"
-	case phase != stationv1alpha1.NodeAdmissionRedeemed:
-		return ""
-	case !configurable:
+		return unknownSite(site)
+	case state == joinUnconfigured:
 		return "the node is not configurable in the current SiteNetwork"
+	case state == joinUnderway, state == joinAgain:
+		return joinStep(node.admission, node.enrollment)
 	}
-	return joinStep(node.admission, node.enrollment)
+	return ""
 }
 
 // rejoinedNodeUID is the Node UID of a machine that joins again as the node it
@@ -209,20 +225,20 @@ func (p *networkPass) redemptionReason(node *networkNode, phase stationv1alpha1.
 // plane. It is seen once, when the redemption is first answered, and holds
 // until the node has enrolled under another UID. Until then the admission
 // answers with the configuration the machine has and keeps it among its peers.
-func rejoinedNodeUID(admission *stationv1alpha1.NodeAdmission, enrollment *stationv1alpha1.NetworkEnrollment, enrolled bool) string {
-	key := admission.Spec.PublicKey
+func (n *networkNode) rejoinedNodeUID() string {
+	key, redeemedAt := n.admission.Spec.PublicKey, n.admission.Spec.RedeemedAt
 	if key == "" {
 		return ""
 	}
-	sameKey := enrollment != nil && enrollment.Spec.PublicKey == key
-	if !admission.Spec.RedeemedAt.Equal(admission.Status.RedeemedAt) { // not answered yet
+	sameKey := n.enrollment != nil && n.enrollment.Spec.PublicKey == key
+	if answered := redeemedAt.Equal(n.admission.Status.RedeemedAt); !answered {
 		if sameKey {
-			return enrollment.Spec.NodeUID
+			return n.enrollment.Spec.NodeUID
 		}
 		return ""
 	}
-	rejoins := admission.Status.RejoinsNodeUID
-	if enrolled && sameKey && enrollment.Spec.NodeUID != rejoins {
+	rejoins := n.admission.Status.RejoinsNodeUID
+	if n.membership == enrolledMember && sameKey && n.enrollment.Spec.NodeUID != rejoins {
 		return ""
 	}
 	return rejoins

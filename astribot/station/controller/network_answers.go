@@ -30,18 +30,14 @@ func (p *networkPass) compute(topology network.Topology, status *stationv1alpha1
 		}
 	}
 	p.answerMembers(result, status, now)
-	unreachable := p.unreachablePairs(result)
+	// A tunnel a code is redeemed through is to reach Station API, not every member.
+	unreachable := slices.DeleteFunc(result.Unreachable, func(pair network.Pair) bool {
+		return p.joinTunnels[pair.From] != nil || p.joinTunnels[pair.To] != nil
+	})
 	for _, pair := range unreachable[:min(32, len(unreachable))] { // the field's limit
 		status.Unreachable = append(status.Unreachable, pair.From+" -> "+pair.To)
 	}
 	return []metav1.Condition{p.readyCondition(), connectedCondition(len(unreachable))}
-}
-
-// unreachablePairs leaves out the tunnels codes are redeemed through: one is to reach Station API, not every member.
-func (p *networkPass) unreachablePairs(result network.Result) []network.Pair {
-	return slices.DeleteFunc(result.Unreachable, func(pair network.Pair) bool {
-		return p.joinTunnels[pair.From] != nil || p.joinTunnels[pair.To] != nil
-	})
 }
 
 func (p *networkPass) readyCondition() metav1.Condition {

@@ -80,6 +80,10 @@ func (p *networkPass) siteOf(clusterID string, node *networkNode) string {
 	return p.sites.siteOfCluster[clusterID]
 }
 
+func unknownSite(site string) string {
+	return "the node names the site " + site + ", which the SiteNetwork does not have"
+}
+
 // enrollmentMembers answers every enrollment that cannot take part with why,
 // and makes a member of every other one.
 func (p *networkPass) enrollmentMembers(enrollments []stationv1alpha1.NetworkEnrollment) {
@@ -106,16 +110,11 @@ func (p *networkPass) enrollmentMembers(enrollments []stationv1alpha1.NetworkEnr
 		// hubs would otherwise only ever know the key it enrolled with.
 		answer.PublicKey = cmp.Or(declared.PublicKey, answer.PublicKey)
 		answer.Role = cmp.Or(declared.Role, string(network.RoleLeaf))
-		// A node the SiteNetwork declares without an address has its admission's.
-		address := declared.Address
-		if address == "" && node.admission != nil {
-			address = node.admission.Status.Address
-		}
-		if address == "" {
+		if declared.Address == "" {
 			answer.Reason = "the node has no tunnel address: it needs a node admission, or an address declared in SiteNetwork.spec.nodes"
 			continue
 		}
-		member := nodeMember(id, answer.Site, network.Role(answer.Role), answer.PublicKey, address, declared)
+		member := nodeMember(id, answer.Site, network.Role(answer.Role), answer.PublicKey, declared)
 		for i := range member.Endpoints {
 			if member.Endpoints[i].Address == "" && len(enrollment.Spec.Addresses) > 0 {
 				port := cmp.Or(int(declared.ListenPort), int(p.spec.ListenPort))
@@ -155,7 +154,7 @@ func (p *networkPass) leftOut(node *networkNode, id, movedTo string) bool {
 	case answer.Site == "":
 		answer.Reason = "cluster " + enrollment.Spec.ClusterID + " is not in any site of the SiteNetwork"
 	case !p.sites.siteDeclared[answer.Site]:
-		answer.Reason = "the node names the site " + answer.Site + ", which the SiteNetwork does not have"
+		answer.Reason = unknownSite(answer.Site)
 		answer.Site = ""
 	case movedTo != "" && movedTo != id:
 		// The enrollment the machine left behind, under the same key, no longer speaks for it.
@@ -169,10 +168,10 @@ func (p *networkPass) leftOut(node *networkNode, id, movedTo string) bool {
 }
 
 // nodeMember is the member a node of the SiteNetwork is, with its endpoints and advertisements as declared.
-func nodeMember(id, site string, role network.Role, publicKey, address string, node stationv1alpha1.SiteNetworkNode) network.Member {
+func nodeMember(id, site string, role network.Role, publicKey string, node stationv1alpha1.SiteNetworkNode) network.Member {
 	return network.Member{
 		ID: id, Site: site, Role: role, Relay: node.Relay, PublicKey: publicKey,
-		Address: address, NodeAddress: node.NodeAddress, Interface: node.Interface, ListenPort: int(node.ListenPort),
+		Address: node.Address, NodeAddress: node.NodeAddress, Interface: node.Interface, ListenPort: int(node.ListenPort),
 		// enrollmentMembers fills in the address of an endpoint that declares none.
 		Endpoints: slices.Clone(node.Endpoints), Advertise: node.Advertise,
 	}
@@ -194,6 +193,6 @@ func (p *networkPass) declaredMembers() {
 		}
 		node.membership = declaredMember
 		site := p.siteOf(declared.ClusterID, node)
-		p.members = append(p.members, nodeMember(id, site, network.Role(declared.Role), declared.PublicKey, declared.Address, declared))
+		p.members = append(p.members, nodeMember(id, site, network.Role(declared.Role), declared.PublicKey, declared))
 	}
 }
