@@ -107,5 +107,5 @@ func newMemberKubernetesClient(kubeconfig []byte) (kubernetes.Interface, error) 
 }
 
 func secureMemberRESTConfig(kubeconfig []byte) (*rest.Config, error) {
-	return memberclient.RESTConfig(kubeconfig, 10*time.Second, "invalid member kubeconfig")
+	return memberclient.RESTConfig(kubeconfig, 10*time.Second)
 }
