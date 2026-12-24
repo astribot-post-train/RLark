@@ -20,9 +20,8 @@ type SiteNetwork struct {
 }
 
 type SiteNetworkSpec struct {
-	// Mode says how the nodes of the network reach each other.
+	// Mode is how the nodes of the network reach each other; there is one way, so it need not be said.
 	// +kubebuilder:validation:Enum=Tunnel
-	// +kubebuilder:default=Tunnel
 	Mode string `json:"mode,omitempty"`
 	// Pool is the IPv4 prefix tunnel addresses are allocated from.
 	// +kubebuilder:validation:MinLength=9
@@ -241,6 +240,7 @@ type SiteNetworkDiscovery struct {
 	// +kubebuilder:validation:MaxItems=8
 	// +listType=set
 	Ranges []string `json:"ranges"`
+	// IntervalSeconds has no effect: a scan runs when it is asked for.
 	// +kubebuilder:validation:Minimum=10
 	// +kubebuilder:validation:Maximum=3600
 	// +kubebuilder:default=30

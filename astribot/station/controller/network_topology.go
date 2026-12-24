@@ -87,8 +87,7 @@ func siteDiscovery(looked network.Discovery, declared stationv1alpha1.SiteNetwor
 	looked.HostKeys = slices.Concat(looked.HostKeys, machineKeys)
 	slices.Sort(looked.HostKeys)
 	looked.HostKeys = slices.Compact(looked.HostKeys)
-	looked.Ranges, looked.IntervalSeconds = declared.Ranges, int(declared.IntervalSeconds)
-	looked.IncludeUnclassified = declared.IncludeUnclassified
+	looked.Ranges, looked.IncludeUnclassified = declared.Ranges, declared.IncludeUnclassified
 	looked.SSHPorts = make([]int, len(declared.SSHPorts))
 	for i, port := range declared.SSHPorts {
 		looked.SSHPorts[i] = int(port)

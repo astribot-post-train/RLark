@@ -79,10 +79,10 @@ type Discovery struct {
 	// host that shows any key, at Ports and SSHPorts.
 	HostKeys            []string `json:"hostKeys"`
 	IncludeUnclassified bool     `json:"includeUnclassified"`
-	// IntervalSeconds is read by no gateway: a scan runs when it is asked for.
-	// It stays while documents carry it, since a gateway refuses a field it
-	// does not know.
-	IntervalSeconds int   `json:"intervalSeconds"`
+	// IntervalSeconds is neither written nor read any more: a scan runs when it
+	// is asked for. A hub may start on a document that has it, and a gateway
+	// refuses a field it does not know.
+	IntervalSeconds int   `json:"intervalSeconds,omitempty"`
 	Ports           []int `json:"ports"`
 	// Ranges are the IPv4 prefixes to look in besides the networks the hub
 	// is attached to.

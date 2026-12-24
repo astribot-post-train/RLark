@@ -95,8 +95,8 @@ spec:
                 minimum: 1
                 type: integer
               mode:
-                default: Tunnel
-                description: Mode says how the nodes of the network reach each other.
+                description: Mode is how the nodes of the network reach each other;
+                  there is one way, so it need not be said.
                 enum:
                 - Tunnel
                 type: string
@@ -309,6 +309,8 @@ spec:
                           type: boolean
                         intervalSeconds:
                           default: 30
+                          description: 'IntervalSeconds has no effect: a scan runs
+                            when it is asked for.'
                           format: int32
                           maximum: 3600
                           minimum: 10
