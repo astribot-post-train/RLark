@@ -79,7 +79,7 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 	nodes := &fakeNodeImages{image: "previous-node-agent", target: "next-node-agent"}
 	executor := Executor{
 		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
-		CheckLease: held, HealthTimeout: 5 * time.Millisecond,
+		HealthTimeout: 5 * time.Millisecond,
 	}
 	for i := 0; i < 2; i++ {
 		if err := executor.Run(t.Context(), ImagePlan{Target: target, NodeImage: "next-node-agent"}, true); !errors.Is(err, ErrRolledBack) {
@@ -121,7 +121,7 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 	nodes := &fakeNodeImages{image: "old-node", target: nodeTarget}
 	executor := Executor{
 		Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes, Checkpoints: store,
-		CheckLease: held, HealthTimeout: 3 * time.Second,
+		HealthTimeout: 3 * time.Second,
 	}
 	if err := executor.Run(t.Context(), ImagePlan{Target: target, NodeImage: nodeTarget}, true); err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestExecutorReadsSurviveAnUnavailableAPI(t *testing.T) {
 				})
 				held := func(context.Context) error { return nil }
 				executor := Executor{
-					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", CheckLease: held, HealthTimeout: time.Second,
+					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", HealthTimeout: time.Second,
 					NodeAgents:  &fakeNodeImages{image: "old-node", target: "next-node", readErr: func() error { return refuse("read node Agents") }},
 					Checkpoints: ConfigMapCheckpoint{ConfigMaps: client.CoreV1().ConfigMaps(Namespace), JobUID: "attempt", CheckLease: held},
 				}
@@ -250,7 +250,7 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 				nodes := &fakeNodeImages{image: "old-node", target: "next-node"}
 				executor := Executor{
 					Deployments: client.AppsV1().Deployments(Namespace), ExpectedDeployment: "cluster-agent", NodeAgents: nodes,
-					CheckLease: held, Checkpoints: store, HealthTimeout: time.Second,
+					Checkpoints: store, HealthTimeout: time.Second,
 				}
 				err := executor.Run(ctx, ImagePlan{Target: target, NodeImage: "next-node"}, true)
 				if lostResponse {

@@ -137,18 +137,16 @@ func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error)
 
 func (g *Guard) recordStockMutation(ctx context.Context) error {
 	return retryMemberAPI(ctx, func(call context.Context) error {
-		return retry.RetryOnConflict(retry.DefaultRetry, func() error { return g.markStockMutation(call) })
+		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			current, err := g.checkedLease(call)
+			if err != nil || current.Annotations[stockMutationAnnotation] == g.executor {
+				return err
+			}
+			current.Annotations[stockMutationAnnotation] = g.executor
+			_, err = g.leases.Update(call, current, metav1.UpdateOptions{})
+			return err
+		})
 	})
-}
-
-func (g *Guard) markStockMutation(ctx context.Context) error {
-	current, err := g.checkedLease(ctx)
-	if err != nil || current.Annotations[stockMutationAnnotation] == g.executor {
-		return err
-	}
-	current.Annotations[stockMutationAnnotation] = g.executor
-	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
-	return err
 }
 
 // ownedLease reads the Lease, with a LeaseConflict once it names another holder or executor.

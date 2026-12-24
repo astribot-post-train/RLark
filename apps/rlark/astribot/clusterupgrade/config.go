@@ -117,7 +117,8 @@ func ValidateStockTarget(cluster rlark.Cluster) error {
 		return fmt.Errorf("upgrade target %s has managed node Agents and cannot use the stock installer", cluster.Name)
 	}
 	if cluster.Annotations[DriverAnnotation] != DriverStock {
-		return fmt.Errorf("upgrade target %s must explicitly declare %s=%s to use the stock installer", cluster.Name, DriverAnnotation, DriverStock)
+		return fmt.Errorf("upgrade target %s must explicitly declare %s=%s to use the stock installer",
+			cluster.Name, DriverAnnotation, DriverStock)
 	}
 	return nil
 }

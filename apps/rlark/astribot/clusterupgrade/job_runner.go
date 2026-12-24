@@ -17,12 +17,21 @@ type JobRequest struct {
 	HealthTimeout             time.Duration
 }
 
+// ImageAttempt is a request that the member policy approved, under the held Lease.
+type ImageAttempt struct {
+	JobRequest
+	Plan        ImagePlan
+	Broker      BrokerTrust
+	Checkpoints ConfigMapCheckpoint
+}
+
 // ConnectNodeImages returns the node Agent adapter of a managed attempt, once a
 // resumed one has proven that its grant still stands.
-type ConnectNodeImages func(ctx context.Context, broker BrokerTrust, request JobRequest, plan ImagePlan, checkpoint ConfigMapCheckpoint) (NodeAgentImages, error)
+type ConnectNodeImages func(context.Context, ImageAttempt) (NodeAgentImages, error)
 
 // RunImageJob executes the mode approved by the member policy.
-func RunImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest, connect ConnectNodeImages) error {
+func RunImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest,
+	connect ConnectNodeImages) error {
 	policy, err := ResolveJobPolicy(ctx, reader)
 	if err != nil {
 		return executorInterrupted(ctx, err)
@@ -34,11 +43,17 @@ func RunImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	if err != nil {
 		return err
 	}
-	lease, err := acquireExecutorLease(ctx, member, request.ExecutorIdentity, imageOnlyExecutor(request.ChildUID, policy.ExecutorImage))
+	approved := imageOnlyExecutor(request.ChildUID, policy.ExecutorImage)
+	lease, err := acquireExecutorLease(ctx, member, request.ExecutorIdentity, approved)
 	if err != nil {
 		return err
 	}
-	err = runImagePlan(lease, reader, *policy, request, plan, connect)
+	err = runImageAttempt(lease, reader, ImageAttempt{
+		JobRequest: request, Plan: plan, Broker: policy.Broker,
+		Checkpoints: ConfigMapCheckpoint{
+			ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: request.ChildUID, CheckLease: lease.Check,
+		},
+	}, connect)
 	cause := context.Cause(lease.work)
 	if lease.Finish(lease.work, err, "release member upgrade lease") {
 		return errors.Join(err, ErrExecutorInterrupted, cause)
@@ -46,21 +61,20 @@ func RunImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	return err
 }
 
-func runImagePlan(lease *executorLease, reader client.Reader, policy JobPolicy, request JobRequest, plan ImagePlan, connect ConnectNodeImages) error {
-	checkpoint := ConfigMapCheckpoint{ConfigMaps: lease.member.CoreV1().ConfigMaps(Namespace), JobUID: request.ChildUID, CheckLease: lease.Check}
+func runImageAttempt(lease *executorLease, reader client.Reader, attempt ImageAttempt, connect ConnectNodeImages) error {
 	nodes, err := readMemberAPI(lease.work, func(call context.Context) (NodeAgentImages, error) {
 		// Under the held Lease, topology and grants are rechecked on every recovery.
-		if policy.Mode == ClusterOnlyMode {
+		if attempt.Mode == ClusterOnlyMode {
 			return noNodeAgents{}, ValidateClusterOnly(call, reader)
 		}
-		return connect(call, policy.Broker, request, plan, checkpoint)
+		return connect(call, attempt)
 	})
 	if err != nil {
 		return executorInterrupted(lease.work, err)
 	}
 	executor := Executor{
-		Deployments: lease.member.AppsV1().Deployments(Namespace), ExpectedDeployment: request.Deployment,
-		HealthTimeout: request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.Check, NodeAgents: nodes,
+		Deployments: lease.member.AppsV1().Deployments(Namespace), ExpectedDeployment: attempt.Deployment,
+		HealthTimeout: attempt.HealthTimeout, Checkpoints: attempt.Checkpoints, NodeAgents: nodes,
 	}
-	return executor.Run(lease.work, plan, request.AutoRollback)
+	return executor.Run(lease.work, attempt.Plan, attempt.AutoRollback)
 }

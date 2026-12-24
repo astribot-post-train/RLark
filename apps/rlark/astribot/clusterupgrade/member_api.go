@@ -21,7 +21,8 @@ func TemporaryAPIError(err error) bool {
 	overloaded := apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err)
 	failing := apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err)
 	var answer apierrors.APIStatus
-	badGateway := errors.As(err, &answer) && slices.Contains([]int32{http.StatusBadGateway, http.StatusGatewayTimeout}, answer.Status().Code)
+	badGateway := errors.As(err, &answer) &&
+		slices.Contains([]int32{http.StatusBadGateway, http.StatusGatewayTimeout}, answer.Status().Code)
 	var network net.Error
 	unreachable := errors.As(err, &network) && !errors.Is(err, context.Canceled)
 	return overloaded || failing || badGateway || unreachable

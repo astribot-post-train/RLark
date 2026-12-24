@@ -52,7 +52,6 @@ type Executor struct {
 	ExpectedDeployment string
 	NodeAgents         NodeAgentImages
 	Checkpoints        ConfigMapCheckpoint
-	CheckLease         func(context.Context) error
 	HealthTimeout      time.Duration
 }
 
@@ -83,7 +82,12 @@ func (e Executor) Run(ctx context.Context, plan ImagePlan, autoRollback bool) er
 		return e.verifyCompleted(ctx, checkpoint)
 	}
 	if err = e.upgrade(ctx, checkpoint); err == nil {
-		return e.recordCompletion(ctx, checkpoint)
+		checkpoint.Completed = true
+		if err = e.saveCheckpoint(ctx, checkpoint); err != nil {
+			// The rollout has converged: the same Job may verify and record it again.
+			return fmt.Errorf("record completed upgrade: %w", executorInterrupted(ctx, err))
+		}
+		return nil
 	}
 	if Interrupted(ctx, err) || !autoRollback {
 		return errors.Join(err, context.Cause(ctx))
@@ -93,20 +97,6 @@ func (e Executor) Run(ctx context.Context, plan ImagePlan, autoRollback bool) er
 		return errors.Join(err, ErrRollbackFailed, saveErr)
 	}
 	return e.rollback(ctx, checkpoint, err)
-}
-
-func (e Executor) recordCompletion(ctx context.Context, checkpoint Checkpoint) error {
-	checkpoint.Completed = true
-	err := e.saveCheckpoint(ctx, checkpoint)
-	if TemporaryAPIError(err) {
-		// The rollout has already converged. Retain the original
-		// baseline and let the same Job verify and record it again.
-		err = errors.Join(ErrExecutorInterrupted, err)
-	}
-	if err != nil {
-		return fmt.Errorf("record completed upgrade: %w", err)
-	}
-	return nil
 }
 
 // newCheckpoint records the live baseline before the first write.
@@ -207,7 +197,7 @@ func (e Executor) writeDeployment(ctx context.Context, target DeploymentTarget, 
 
 func (e Executor) waitDeployment(ctx context.Context, target DeploymentTarget, images Images) error {
 	err := wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		if err := retryMemberAPI(ctx, e.CheckLease); err != nil {
+		if err := retryMemberAPI(ctx, e.Checkpoints.CheckLease); err != nil {
 			return false, err
 		}
 		deployment, err := e.Deployments.Get(ctx, target.Name, metav1.GetOptions{})

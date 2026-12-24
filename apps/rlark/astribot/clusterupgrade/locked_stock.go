@@ -11,12 +11,48 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const stockCheckpointKey = "stock-upgrade-checkpoint"
+const (
+	StockStateName     = "rlark-state"
+	StockAttemptKey    = "upgrade-attempt-uid"
+	stockCheckpointKey = "stock-upgrade-checkpoint"
+)
 
-// stockRecordKeys are the state entries that this executor writes.
-var stockRecordKeys = []string{stockCheckpointKey, "image", "deploy-config", StockAttemptKey}
+// LockedStock is a stock upgrade attempt that holds the member Lease.
+type LockedStock struct {
+	*executorLease
+	childUID, podUID, image string
+}
+
+func (s *LockedStock) readState(ctx context.Context) (*corev1.ConfigMap, error) {
+	return s.member.CoreV1().ConfigMaps(Namespace).Get(ctx, StockStateName, metav1.GetOptions{})
+}
+
+// HoldStock acquires the same member Lease as rlarkctl release.
+// The old upstream image cannot opt itself in: the member policy pins the
+// actual executor digest, and the stock Job and Pod identities are verified.
+func HoldStock(ctx context.Context, member kubernetes.Interface, reader client.Reader, identity ExecutorIdentity) (*LockedStock, error) {
+	policy, err := readMemberAPI(ctx, func(call context.Context) (*JobPolicy, error) {
+		return ResolveJobPolicy(call, reader)
+	})
+	if err != nil {
+		return nil, executorInterrupted(ctx, err)
+	}
+	if policy == nil || policy.Mode != DriverStock {
+		return nil, errors.New("member has no enabled locked-stock upgrade policy")
+	}
+	approved := approvedExecutor{
+		jobName: LockedStockJobName(identity.ChildUID), account: StockJobServiceAccount, image: policy.ExecutorImage,
+	}
+	lease, err := acquireExecutorLease(ctx, member, identity, approved)
+	if err != nil {
+		return nil, err
+	}
+	return &LockedStock{executorLease: lease, childUID: identity.ChildUID, podUID: identity.PodUID, image: policy.ExecutorImage}, nil
+}
 
 type stockPhase string
 
@@ -158,8 +194,8 @@ func (s *LockedStock) savedCheckpoint(state *corev1.ConfigMap) (stockCheckpoint,
 	}
 	var saved stockCheckpoint
 	decoded := json.Unmarshal([]byte(record), &saved) == nil && saved.StateUID == string(state.UID)
-	knownPhase := slices.Contains([]stockPhase{stockApplying, stockRollingBack, stockRolledBack, stockCompleted, stockFailed}, saved.Phase)
-	if !decoded || !knownPhase {
+	phases := []stockPhase{stockApplying, stockRollingBack, stockRolledBack, stockCompleted, stockFailed}
+	if !decoded || !slices.Contains(phases, saved.Phase) {
 		return stockCheckpoint{}, false, ErrStockRecoveryUnverified
 	}
 	return saved, true, nil
@@ -259,8 +295,9 @@ func (a *stockAttempt) write(ctx context.Context, phase stockPhase) error {
 			if readErr != nil {
 				return errors.Join(err, readErr)
 			}
+			written := []string{stockCheckpointKey, "image", "deploy-config", StockAttemptKey}
 			differs := func(key string) bool { return current.Data[key] != next.Data[key] }
-			if current.UID != next.UID || slices.ContainsFunc(stockRecordKeys, differs) {
+			if current.UID != next.UID || slices.ContainsFunc(written, differs) {
 				return err
 			}
 			updated = current

@@ -64,7 +64,7 @@ func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, fr
 	}
 	selected.Image = to.Agent
 	clusteragent.SetArgument(selected.Args, "--image", to.Tools)
-	if err := e.CheckLease(ctx); err != nil {
+	if err := e.Checkpoints.CheckLease(ctx); err != nil {
 		return fmt.Errorf("check cluster upgrade lease before writing Agent: %w", err)
 	}
 	_, err = e.Deployments.Update(ctx, deployment, metav1.UpdateOptions{})

@@ -98,7 +98,8 @@ func (b broker) execute(ctx context.Context, request imageRequest, token string)
 	}
 	grant, err := authorize(ctx, cluster, member, request.Executor, token)
 	// Any action but observing also re-issues a grant that an operator removed.
-	issue := errors.Is(err, errNoGrant) && request.Action != observeRollout && mayIssueGrant(cluster, types.UID(request.Executor.ChildUID))
+	issue := errors.Is(err, errNoGrant) && request.Action != observeRollout &&
+		mayIssueGrant(cluster, types.UID(request.Executor.ChildUID))
 	if issue {
 		grant, err = b.approve(ctx, cluster, member, request.Executor, token)
 	}
@@ -159,7 +160,8 @@ func (b broker) member(cluster *rlark.Cluster) (brokerMember, error) {
 
 func readGrant(cluster *rlark.Cluster, childUID types.UID) (imageGrant, error) {
 	var grant imageGrant
-	imageOnly := cluster.DeletionTimestamp == nil && cluster.Annotations[clusterupgrade.DriverAnnotation] == clusterupgrade.DriverImageOnly
+	imageOnly := cluster.DeletionTimestamp == nil &&
+		cluster.Annotations[clusterupgrade.DriverAnnotation] == clusterupgrade.DriverImageOnly
 	parsed := json.Unmarshal([]byte(cluster.Annotations[grantAnnotation]), &grant) == nil
 	forChild := grant.ClusterUID == cluster.UID && grant.ChildUID == childUID
 	if !imageOnly || !parsed || !forChild {

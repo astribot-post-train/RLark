@@ -109,8 +109,11 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	trust := clusterupgrade.BrokerTrust{Origin: origin, Roots: x509.NewCertPool()}
 	trust.Roots.AddCert(server.Certificate())
 	newClient := func(cluster, token string) *brokerClient {
-		client := newBrokerClient(trust, clusterupgrade.JobRequest{ExecutorIdentity: id, Cluster: cluster},
-			clusterupgrade.ImagePlan{Target: grant.Deployment, NodeImage: grant.Target}, func(context.Context) error { return nil })
+		client := newBrokerClient(clusterupgrade.ImageAttempt{
+			JobRequest: clusterupgrade.JobRequest{ExecutorIdentity: id, Cluster: cluster}, Broker: trust,
+			Plan:        clusterupgrade.ImagePlan{Target: grant.Deployment, NodeImage: grant.Target},
+			Checkpoints: clusterupgrade.ConfigMapCheckpoint{CheckLease: func(context.Context) error { return nil }},
+		})
 		client.token = func() (string, error) { return token, nil }
 		return client
 	}
@@ -125,11 +128,11 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, clusterupgrade.NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}, snap)
 	unapproved := newClient("lab", "bound-token")
-	unapproved.plan.NodeImage = "unapproved"
+	unapproved.attempt.Plan.NodeImage = "unapproved"
 	require.ErrorIs(t, unapproved.Apply(ctx, snap), errNoGrant)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
 	fenced := newClient("lab", "bound-token")
-	fenced.checkLease = func(context.Context) error { return clusterupgrade.ErrLeaseLost }
+	fenced.attempt.Checkpoints.CheckLease = func(context.Context) error { return clusterupgrade.ErrLeaseLost }
 	require.ErrorIs(t, fenced.Apply(ctx, snap), clusterupgrade.ErrLeaseLost)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
 	replaced := clusterupgrade.NodeAgentTarget{ClusterUID: snap.ClusterUID, Before: "another baseline"}

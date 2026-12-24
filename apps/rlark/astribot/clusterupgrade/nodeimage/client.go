@@ -20,44 +20,38 @@ func readBrokerToken() (string, error) {
 	return strings.TrimSpace(string(data)), err
 }
 
-// brokerClient binds the executor adapter to one approved image plan and
-// one Pod identity. The token source is read on each call to allow rotation.
+// brokerClient binds the executor adapter to one attempt. The token source is read on each call to allow rotation.
 type brokerClient struct {
-	endpoint   string
-	http       *http.Client
-	cluster    string
-	identity   clusterupgrade.ExecutorIdentity
-	plan       clusterupgrade.ImagePlan
-	token      func() (string, error)
-	checkLease func(context.Context) error
+	endpoint string
+	http     *http.Client
+	attempt  clusterupgrade.ImageAttempt
+	token    func() (string, error)
 }
 
 // Connect is the node Agent adapter of an attempt under a managed member policy.
-func Connect(ctx context.Context, broker clusterupgrade.BrokerTrust, request clusterupgrade.JobRequest,
-	plan clusterupgrade.ImagePlan, checkpoint clusterupgrade.ConfigMapCheckpoint) (clusterupgrade.NodeAgentImages, error) {
-	client := newBrokerClient(broker, request, plan, checkpoint.CheckLease)
-	return client, client.verifyRecovery(ctx, checkpoint)
+func Connect(ctx context.Context, attempt clusterupgrade.ImageAttempt) (clusterupgrade.NodeAgentImages, error) {
+	client := newBrokerClient(attempt)
+	return client, client.verifyRecovery(ctx)
 }
 
-func newBrokerClient(broker clusterupgrade.BrokerTrust, request clusterupgrade.JobRequest,
-	plan clusterupgrade.ImagePlan, checkLease func(context.Context) error) *brokerClient {
+func newBrokerClient(attempt clusterupgrade.ImageAttempt) *brokerClient {
 	return &brokerClient{
-		endpoint: broker.Origin.JoinPath(brokerPath).String(),
+		endpoint: attempt.Broker.Origin.JoinPath(brokerPath).String(),
 		http: &http.Client{
 			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: broker.Roots},
+				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: attempt.Broker.Roots},
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Timeout:       15 * time.Second,
 		},
-		cluster: request.Cluster, identity: request.ExecutorIdentity, plan: plan, token: readBrokerToken, checkLease: checkLease,
+		attempt: attempt, token: readBrokerToken,
 	}
 }
 
 // verifyRecovery makes a replacement Pod prove that the original grant still
 // exists before it can perform any further Deployment writes.
-func (c *brokerClient) verifyRecovery(ctx context.Context, checkpoint clusterupgrade.ConfigMapCheckpoint) error {
-	saved, exists, err := checkpoint.Load(ctx)
+func (c *brokerClient) verifyRecovery(ctx context.Context) error {
+	saved, exists, err := c.attempt.Checkpoints.Load(ctx)
 	if err != nil || !exists {
 		return err
 	}
@@ -93,7 +87,7 @@ func (c *brokerClient) Restore(ctx context.Context, snap clusterupgrade.NodeAgen
 }
 
 func (c *brokerClient) spendGrant(ctx context.Context, snap clusterupgrade.NodeAgentTarget, action imageAction) error {
-	if err := c.checkLease(ctx); err != nil {
+	if err := c.attempt.Checkpoints.CheckLease(ctx); err != nil {
 		return err
 	}
 	_, err := c.call(ctx, action, &snap)
@@ -109,7 +103,7 @@ func (c *brokerClient) WaitReady(ctx context.Context, snap clusterupgrade.NodeAg
 		if err != nil {
 			return false, err
 		}
-		atTarget := state.Phase == grantApplied && image == c.plan.NodeImage
+		atTarget := state.Phase == grantApplied && image == c.attempt.Plan.NodeImage
 		restored := state.Phase == grantRolledBack && image == snap.Before
 		return state.Ready && (atTarget || restored), nil
 	})
@@ -122,7 +116,9 @@ func (c *brokerClient) call(ctx context.Context, action imageAction,
 	if err != nil {
 		return imageResult{}, err
 	}
-	payload, _ := json.Marshal(imageRequest{Cluster: c.cluster, Executor: c.identity, Action: action, Plan: c.plan, Recorded: recorded})
+	payload, _ := json.Marshal(imageRequest{
+		Cluster: c.attempt.Cluster, Executor: c.attempt.ExecutorIdentity, Action: action, Plan: c.attempt.Plan, Recorded: recorded,
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return imageResult{}, err

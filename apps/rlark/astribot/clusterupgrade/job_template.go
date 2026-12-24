@@ -49,7 +49,8 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 			}}},
 		},
 	})
-	executor.VolumeMounts = append(executor.VolumeMounts, corev1.VolumeMount{Name: volume, MountPath: BrokerTokenMount, ReadOnly: true})
+	executor.VolumeMounts = append(executor.VolumeMounts,
+		corev1.VolumeMount{Name: volume, MountPath: BrokerTokenMount, ReadOnly: true})
 	executor.Env = append(executor.Env,
 		corev1.EnvVar{Name: ClusterEnv, Value: cluster},
 		corev1.EnvVar{Name: ChildNameEnv, Value: childName},

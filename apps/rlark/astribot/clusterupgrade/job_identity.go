@@ -40,13 +40,15 @@ func imageOnlyExecutor(childUID, image string) approvedExecutor {
 
 // readExecutor returns the live Pod and Job of identity, or refuses them when
 // they are not the approved executor's.
-func readExecutor(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity, approved approvedExecutor) (*corev1.Pod, *batchv1.Job, error) {
+func readExecutor(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity,
+	approved approvedExecutor) (*corev1.Pod, *batchv1.Job, error) {
 	pod, err := member.CoreV1().Pods(Namespace).Get(ctx, identity.PodName, metav1.GetOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
 	owner := controllingJob(pod, approved.jobName)
-	livePod := pod.DeletionTimestamp == nil && string(pod.UID) == identity.PodUID && pod.Spec.ServiceAccountName == approved.account
+	livePod := pod.DeletionTimestamp == nil && string(pod.UID) == identity.PodUID &&
+		pod.Spec.ServiceAccountName == approved.account
 	if !livePod || owner == nil {
 		return nil, nil, ErrUnverifiedExecutor
 	}
@@ -84,9 +86,9 @@ func leaseExecutor(pod *corev1.Pod) string {
 
 // VerifyExecutor authenticates the projected Pod-bound token on the intended
 // member API, then rechecks the Pod's owner, the approved executor digest and
-// the Lease. A legacy unbound ServiceAccount token cannot pass this check.
-// The broker handler has already required a token and a complete identity.
-func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, approvedImage string, identity ExecutorIdentity) error {
+// the Lease. The broker handler has already required a token and a complete identity.
+func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, approvedImage string,
+	identity ExecutorIdentity) error {
 	review, err := member.AuthenticationV1().TokenReviews().Create(ctx, &authv1.TokenReview{
 		Spec: authv1.TokenReviewSpec{Token: token, Audiences: []string{BrokerAudience}},
 	}, metav1.CreateOptions{})
@@ -98,7 +100,8 @@ func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, app
 	podUIDs := status.User.Extra["authentication.kubernetes.io/pod-uid"]
 	authenticated := status.Authenticated && status.Error == "" && slices.Contains(status.Audiences, BrokerAudience)
 	executorAccount := status.User.Username == "system:serviceaccount:"+Namespace+":"+JobServiceAccount
-	boundToPod := slices.Equal(podNames, authv1.ExtraValue{identity.PodName}) && slices.Equal(podUIDs, authv1.ExtraValue{identity.PodUID})
+	boundToPod := slices.Equal(podNames, authv1.ExtraValue{identity.PodName}) &&
+		slices.Equal(podUIDs, authv1.ExtraValue{identity.PodUID})
 	if !authenticated || !executorAccount || !boundToPod {
 		return ErrUnverifiedExecutor
 	}
