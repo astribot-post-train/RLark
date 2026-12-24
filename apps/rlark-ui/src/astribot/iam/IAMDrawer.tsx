@@ -61,7 +61,7 @@ function IAMDrawerUser({ zh, user, sessions, currentUserId, onAction }: {
   return (
     <>
       <div className="iam-drawer-person">
-        <span className="iam-avatar is-large">{initials(user.displayName || user.username)}</span>
+        <span className="iam-avatar is-large">{initials(user.displayName)}</span>
         <div><strong>{user.displayName}</strong><span>@{user.username}</span></div>
         <span className={`iam-status ${user.status}`}><i />{text(zh, user.status)}</span>
       </div>

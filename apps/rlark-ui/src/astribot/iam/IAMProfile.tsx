@@ -11,7 +11,7 @@ function ProfileHero({ zh, user, activeCount }: { zh: boolean; user: IAMUser; ac
     <section className="iam-profile-hero" aria-label={text(zh, "accountInfo")}>
       <div className="iam-profile-hero-main">
         <span className="iam-profile-hero-avatar" aria-hidden="true">
-          {initials(user.displayName || user.username)}
+          {initials(user.displayName)}
         </span>
         <div className="iam-profile-hero-copy">
           <h2>{user.displayName}</h2>

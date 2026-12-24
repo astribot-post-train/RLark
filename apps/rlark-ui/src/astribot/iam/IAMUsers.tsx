@@ -90,7 +90,7 @@ function UserRow({ zh, user, self, menuOpen, setMenuOpen, onAction, onSelect }: 
     >
       <td data-label={text(zh, "userColumn")}>
         <span className={`iam-user-cell ${adminClass}`}>
-          <span className="iam-avatar">{initials(user.displayName || user.username)}</span>
+          <span className="iam-avatar">{initials(user.displayName)}</span>
           <span><strong>{user.username}</strong><small>{user.displayName}</small></span>
         </span>
       </td>
