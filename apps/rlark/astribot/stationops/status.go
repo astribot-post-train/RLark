@@ -11,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/utils/ptr"
 )
 
 type OperationStatus struct {
@@ -25,10 +26,7 @@ func (h OperationStatus) Register(mux *http.ServeMux) {
 
 func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	request := Request{
-		ID:     r.PathValue("id"),
-		Target: Target{ClusterID: r.URL.Query().Get("cluster_id"), Name: r.PathValue("name"), NodeUID: r.URL.Query().Get("node_uid")},
-	}
+	request := Request{ID: r.PathValue("id"), Target: requestedTarget(r)}
 	actor, _ := ctx.Value(actorKey{}).(string)
 	if !request.valid() || actor == "" {
 		http.Error(w, "invalid station operation", http.StatusBadRequest)
@@ -43,10 +41,8 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "operation status unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	var command Command
-	issued, err := time.Parse(time.RFC3339Nano, record.Data[issuedDataKey])
-	if err != nil || record.Immutable == nil || !*record.Immutable ||
-		json.Unmarshal([]byte(record.Data[commandDataKey]), &command) != nil || command.Request != request || command.Actor != actor {
+	command, issued, recorded := issuedCommand(record)
+	if !recorded || command.Request != request || command.Actor != actor {
 		http.NotFound(w, r)
 		return
 	}
@@ -80,6 +76,13 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"state": state})
 }
 
+// issuedCommand reads a command's immutable record, and when it was issued.
+func issuedCommand(record *corev1.ConfigMap) (command Command, issued time.Time, ok bool) {
+	issued, err := time.Parse(time.RFC3339Nano, record.Data[issuedDataKey])
+	ok = err == nil && ptr.Deref(record.Immutable, false) && json.Unmarshal([]byte(record.Data[commandDataKey]), &command) == nil
+	return command, issued, ok
+}
+
 // deliveredOperation is the state of a command the device has not reported on yet.
 func deliveredOperation(command Command, issued time.Time, delivery ExecutionState) string {
 	window := time.Minute
@@ -100,6 +103,7 @@ func deliveredOperation(command Command, issued time.Time, delivery ExecutionSta
 	return "queued"
 }
 
+// observedOperation is the state the device reports of a command, or "" while it has not.
 func observedOperation(command Command, issued time.Time, node *corev1.Node) string {
 	switch command.Kind {
 	case "power":
@@ -115,23 +119,28 @@ func observedOperation(command Command, issued time.Time, node *corev1.Node) str
 			return "expired"
 		}
 	case "pose-hold":
-		var observation struct {
-			ID    string `json:"request_id"`
-			Phase string `json:"phase"`
-		}
-		err := json.Unmarshal([]byte(node.Annotations["station.rlark.io/operator-hold-report"]), &observation)
-		if err == nil && observation.ID == command.ID {
-			switch observation.Phase {
-			case "arrived":
-				return "completed"
-			case "moving", "stopping", "stopped", "failed", "refused":
-				return observation.Phase
-			}
-		}
+		return observedHold(command, node.Annotations["station.rlark.io/operator-hold-report"])
 	case "pose":
 		if node.Annotations["station.rlark.io/operator-stop-applied"] == "stop."+strconv.FormatInt(issued.UnixMilli(), 10) {
 			return "completed"
 		}
+	}
+	return ""
+}
+
+func observedHold(command Command, report string) string {
+	var observation struct {
+		ID    string `json:"request_id"`
+		Phase string `json:"phase"`
+	}
+	if json.Unmarshal([]byte(report), &observation) != nil || observation.ID != command.ID {
+		return ""
+	}
+	switch observation.Phase {
+	case "arrived":
+		return "completed"
+	case "moving", "stopping", "stopped", "failed", "refused":
+		return observation.Phase
 	}
 	return ""
 }
