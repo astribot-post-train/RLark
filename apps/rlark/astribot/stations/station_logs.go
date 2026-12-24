@@ -2,11 +2,15 @@ package stations
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 )
+
+// stationLogLimit bounds a log in bytes: a kubelet asked for so many may answer with slightly more.
+const stationLogLimit = 128 << 10
 
 // stationLogs reads the bounded tail of the standing Station container.
 func (r CameraRoutes) stationLogs(c *gin.Context) {
@@ -24,7 +28,8 @@ func (r CameraRoutes) stationLogs(c *gin.Context) {
 }
 
 func (r CameraRoutes) readStationLogs(ctx context.Context, agent, pod string) (string, *refusal) {
-	answer, err := r.ReadMember(ctx, agent, robotAddonPods+"/"+pod+"/log?container=station&tailLines=200&limitBytes=131072")
+	path := fmt.Sprintf("%s/%s/log?container=station&tailLines=200&limitBytes=%d", robotAddonPods, pod, stationLogLimit)
+	answer, err := r.ReadMember(ctx, agent, path)
 	if err != nil {
 		return "", badGateway("Station logs: %v", err)
 	}
@@ -32,7 +37,7 @@ func (r CameraRoutes) readStationLogs(ctx context.Context, agent, pod string) (s
 	if answer.StatusCode != http.StatusOK {
 		return "", badGateway("Station logs: HTTP %d", answer.StatusCode)
 	}
-	logs, err := io.ReadAll(io.LimitReader(answer.Body, 131072))
+	logs, err := io.ReadAll(io.LimitReader(answer.Body, stationLogLimit))
 	if err != nil {
 		return "", badGateway("Station logs: %v", err)
 	}
