@@ -13,7 +13,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -116,12 +115,10 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 		return err
 	}
 	phase := stations.EnrollmentPhase(&record)
-	clusterID := record.Spec.ClusterID
-	if record.Spec.NodeUID != uid || record.GetDeletionTimestamp() != nil ||
-		phase == "Retired" || phase == "Conflict" || len(validation.IsDNS1123Subdomain(clusterID)) != 0 {
+	if record.Spec.NodeUID != uid || record.GetDeletionTimestamp() != nil || phase == "Retired" || phase == "Conflict" {
 		return conflict()
 	}
-	cluster, err := getTyped[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), clusterID)
+	cluster, err := getTyped[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), record.Spec.ClusterID)
 	if err != nil {
 		return err
 	}
@@ -133,7 +130,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 
 func (g *Gateway) validateRollCallMember(ctx context.Context, namespace, name, uid string) error {
 	agent, ok := strings.CutPrefix(namespace, apis.RLarkAgentNamespacePrefix)
-	if !ok || len(validation.IsDNS1123Label(agent)) != 0 || len(validation.IsDNS1123Subdomain(name)) != 0 {
+	if !ok {
 		return apierrors.NewBadRequest("invalid member node identity")
 	}
 	var node corev1.Node
@@ -144,7 +141,7 @@ func (g *Gateway) validateRollCallMember(ctx context.Context, namespace, name, u
 	if err != nil {
 		return fmt.Errorf("member node is unavailable: %w", err)
 	}
-	if node.Name != name || string(node.UID) != uid || node.DeletionTimestamp != nil {
+	if string(node.UID) != uid || node.DeletionTimestamp != nil {
 		return apierrors.NewConflict(corev1.Resource("nodes"), name, errors.New("member node identity does not match the site node record"))
 	}
 	return nil

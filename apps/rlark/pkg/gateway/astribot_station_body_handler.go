@@ -86,7 +86,7 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 		}
 		return
 	}
-	if node.Name != name || string(node.UID) != uid {
+	if string(node.UID) != uid {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "Member node identity does not match the site node record")
 		return
 	}
