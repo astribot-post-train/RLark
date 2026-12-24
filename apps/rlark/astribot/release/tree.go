@@ -76,12 +76,16 @@ type Pinned struct {
 	Installer []string `json:"installer"`
 }
 
+// catalogFiles are the Addon catalog's items: official RLark's and ours.
+var catalogFiles = []string{
+	"apps/rlark/pkg/addons/catalog/*/addon.yaml",
+	"apps/rlark/astribot/addoncatalog/catalog/*/addon.yaml",
+}
+
 const (
-	catalogFiles          = "apps/rlark/pkg/addons/catalog/*/addon.yaml"
-	extensionCatalogFiles = "apps/rlark/astribot/addoncatalog/catalog/*/addon.yaml"
-	pinnedFile            = "astribot/release/pinned.yaml"
-	composeFile           = "astribot/release/control-plane/rlark.compose.yaml"
-	environmentFiles      = "astribot/release/environments/*.yaml"
+	pinnedFile       = "astribot/release/pinned.yaml"
+	composeFile      = "astribot/release/control-plane/rlark.compose.yaml"
+	environmentFiles = "astribot/release/environments/*.yaml"
 )
 
 // ReadTree reads what a release takes of its tree out of an archive of it.
@@ -112,10 +116,20 @@ func matched(pattern, name string) bool { ok, _ := path.Match(pattern, name); re
 // or a recorded file as it is; other files are skipped.
 func (tree *Tree) read(name string, file io.Reader) error {
 	matches := func(pattern string) bool { return matched(pattern, name) }
-	catalog := matches(catalogFiles) || matches(extensionCatalogFiles)
-	definitions, memberDefinitions := slices.ContainsFunc(definitionFiles, matches), slices.ContainsFunc(memberDefinitionFiles, matches)
 	recorded, isRecorded := recordedFiles[name]
-	if !catalog && !definitions && !memberDefinitions && !isRecorded && name != pinnedFile && name != composeFile {
+	take := func(string, []byte) error { return nil }
+	switch {
+	case name == composeFile:
+		take = func(_ string, data []byte) error { tree.Compose = string(data); return nil }
+	case name == pinnedFile:
+		take = tree.readPinned
+	case slices.ContainsFunc(catalogFiles, matches):
+		take = tree.readCatalogItem
+	case slices.ContainsFunc(definitionFiles, matches):
+		take = readDefinitions(&tree.Definitions)
+	case slices.ContainsFunc(memberDefinitionFiles, matches):
+		take = readDefinitions(&tree.MemberDefinitions)
+	case !isRecorded:
 		return nil
 	}
 	data, err := io.ReadAll(file)
@@ -125,25 +139,16 @@ func (tree *Tree) read(name string, file io.Reader) error {
 	if isRecorded {
 		tree.Files[recorded] = string(data)
 	}
-	switch {
-	case name == composeFile:
-		tree.Compose = string(data)
-	case catalog:
-		return tree.readCatalogItem(name, data)
-	case name == pinnedFile:
-		return tree.readPinned(name, data)
-	case definitions || memberDefinitions:
+	return take(name, data)
+}
+
+// readDefinitions reads a file of definitions into the ones there are.
+func readDefinitions(into *[]*unstructured.Unstructured) func(name string, data []byte) error {
+	return func(name string, data []byte) error {
 		parsed, err := ParseDefinitions(name, data)
-		if err != nil {
-			return err
-		}
-		if memberDefinitions {
-			tree.MemberDefinitions = append(tree.MemberDefinitions, parsed...)
-		} else {
-			tree.Definitions = append(tree.Definitions, parsed...)
-		}
+		*into = append(*into, parsed...)
+		return err
 	}
-	return nil
 }
 
 func (tree *Tree) readCatalogItem(name string, data []byte) error {
