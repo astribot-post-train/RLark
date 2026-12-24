@@ -33,8 +33,6 @@ const (
 	// CacheVolume is the site cache's volume, made when the machine has room for it beside the floor.
 	CacheVolume         = "site-cache=300G:/var/lib/rlark/site-cache"
 	provisionCacheFloor = 300<<30 + DiskFloor
-	// TunnelPort is the WireGuard port of a site's hub that has an address of its own.
-	TunnelPort = 51820
 )
 
 // requirements are what a machine that becomes a node of a site must have, by the key the precheck prints for it.

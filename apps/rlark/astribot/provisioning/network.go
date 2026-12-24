@@ -2,6 +2,7 @@
 package provisioning
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -179,8 +180,8 @@ func NeighborSites(network *stationv1alpha1.SiteNetwork, subnet netip.Prefix) []
 	var sites []string
 	for _, node := range network.Spec.Nodes {
 		for _, endpoint := range node.Endpoints {
-			address, err := netip.ParseAddrPort(endpoint.Address)
-			if err != nil || endpoint.Scope != "Site" || !subnet.Contains(address.Addr()) {
+			address, _ := netip.ParseAddrPort(endpoint.Address)
+			if endpoint.Scope != "Site" || !subnet.Contains(address.Addr()) {
 				continue
 			}
 			if site := SiteOf(network, node.ClusterID); site != "" && !slices.Contains(sites, site) {
@@ -191,12 +192,12 @@ func NeighborSites(network *stationv1alpha1.SiteNetwork, subnet netip.Prefix) []
 	return sites
 }
 
-// OwnSubnet is the narrowest of routes that holds address.
+// OwnSubnet is the narrowest of routes that holds address, as the precheck read them (machineFacts).
 func OwnSubnet(address string, routes []string) netip.Prefix {
 	var own netip.Prefix
-	parsed, err := netip.ParseAddr(address)
+	parsed, _ := netip.ParseAddr(address)
 	for _, route := range routes {
-		if prefix, e := netip.ParsePrefix(route); err == nil && e == nil && prefix.Contains(parsed) && prefix.Bits() > own.Bits() {
+		if prefix, _ := netip.ParsePrefix(route); prefix.Contains(parsed) && prefix.Bits() > own.Bits() {
 			own = prefix
 		}
 	}
@@ -212,6 +213,11 @@ func AddReach(network *stationv1alpha1.SiteNetwork, a, b string) {
 			site.Reaches = append(site.Reaches, to)
 		}
 	}
+}
+
+// TunnelEndpoint is where other sites dial a machine's tunnel: the endpoint given, or its address at port 51820.
+func TunnelEndpoint(given, address string) string {
+	return cmp.Or(given, net.JoinHostPort(address, "51820"))
 }
 
 // ValidTunnelEndpoint is an IPv4 ip:port with a port, as a SiteNetwork endpoint is.

@@ -1,11 +1,11 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -32,6 +32,16 @@ type createClusterProvisionRequest struct {
 	NodeName string `json:"node_name"`
 	// TunnelEndpoint is the ip:port other sites dial for the machine's tunnel; empty, the address at port 51820.
 	TunnelEndpoint string `json:"tunnel_endpoint"`
+}
+
+// fillIn trims what was typed and gives what was left out its default.
+func (req *createClusterProvisionRequest) fillIn() {
+	for _, field := range []*string{&req.Site, &req.Cluster, &req.Address, &req.User, &req.TunnelEndpoint, &req.NodeName} {
+		*field = strings.TrimSpace(*field)
+	}
+	req.Cluster = cmp.Or(req.Cluster, apis.RLarkAgentNamespacePrefix+req.Site+"-"+req.Type)
+	req.Port = cmp.Or(req.Port, 22)
+	req.TunnelEndpoint = provisioning.TunnelEndpoint(req.TunnelEndpoint, req.Address)
 }
 
 // clusterProvisionRequest retries a making from the stage it stopped at, or clears it. User, when given, is the account
@@ -69,18 +79,7 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	if !g.http.BindJSON(c, &req) {
 		return
 	}
-	for _, field := range []*string{&req.Site, &req.Cluster, &req.Address, &req.User, &req.TunnelEndpoint, &req.NodeName} {
-		*field = strings.TrimSpace(*field)
-	}
-	if req.Cluster == "" {
-		req.Cluster = apis.RLarkAgentNamespacePrefix + req.Site + "-" + req.Type
-	}
-	if req.Port == 0 {
-		req.Port = 22
-	}
-	if req.TunnelEndpoint == "" {
-		req.TunnelEndpoint = net.JoinHostPort(req.Address, strconv.Itoa(provisioning.TunnelPort))
-	}
+	req.fillIn()
 	if problem := clusterProvisionRequestProblem(req); problem != "" {
 		g.http.RespondError(c, http.StatusBadRequest, InvalidRequest, problem)
 		return

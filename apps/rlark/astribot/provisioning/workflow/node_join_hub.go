@@ -1,13 +1,10 @@
 package workflow
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net"
-	"strconv"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -17,11 +14,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// joinTunnelEndpoint is where other sites dial the machine's tunnel: the one given, or its address at port 51820. The
-// precheck refuses a join through a tunnel whose endpoint is not valid (joinRoute).
+// joinTunnelEndpoint is where other sites dial the machine's tunnel. The precheck refuses a join through a tunnel whose
+// endpoint is not valid (joinRoute).
 func joinTunnelEndpoint(j *rlarkv1alpha1.NodeJoin) string {
-	given, address := j.Spec.Machine.TunnelEndpoint, j.Spec.Machine.Address
-	return cmp.Or(given, net.JoinHostPort(address, strconv.Itoa(provisioning.TunnelPort)))
+	return provisioning.TunnelEndpoint(j.Spec.Machine.TunnelEndpoint, j.Spec.Machine.Address)
 }
 
 func (r *nodeJoinRun) bundle(ctx context.Context) (string, error) {
