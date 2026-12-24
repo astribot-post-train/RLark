@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The CPUs the host's own threads run on: node_profile.sh runs it as root in the host's PID namespace, and installs it as
-/usr/local/sbin/rlark-s1u-host-cpus for the boot unit and for park.
+"""The CPUs the host's own threads run on: node_profile.sh runs it as root in the host's PID namespace, and installs it
+as /usr/local/sbin/rlark-s1u-host-cpus for the boot unit and for park.
 
     move     takes every thread of the host off the device layer's CPUs (--device), systemd itself among them, whose
              children inherit it; the --units (kubelet and its container runtime) go to --kubernetes
@@ -21,7 +21,8 @@ PF_KTHREAD = 0x00200000
 
 def cpus(text):
     """The CPUs of a list such as "0-2,16-19"."""
-    return {cpu for part in text.split(",") if part for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)}
+    ranges = [part.split("-") for part in text.split(",") if part]
+    return {cpu for ends in ranges for cpu in range(int(ends[0]), int(ends[-1]) + 1)}
 
 
 def wanted(sets, now, ours, realtime):
@@ -53,8 +54,9 @@ def host_threads():
             flags = int(open(path).read().rsplit(")", 1)[1].split()[6])
             if flags & PF_KTHREAD:
                 continue
-            thread = Thread(task, open("/proc/%s/comm" % process).read().strip(), open("/proc/%s/cgroup" % process).read(),
-                            os.sched_getaffinity(task), os.sched_getscheduler(task))
+            name = open("/proc/%s/comm" % process).read().strip()
+            cgroups = open("/proc/%s/cgroup" % process).read()
+            thread = Thread(task, name, cgroups, os.sched_getaffinity(task), os.sched_getscheduler(task))
         except OSError:  # it ended meanwhile
             continue
         if "kubepods" not in thread.cgroups:
@@ -79,7 +81,8 @@ def main():
     for thread in host_threads():
         ours = any(line.endswith(units) for line in thread.cgroups.splitlines())
         if asked.verb == "reset":
-            target = kernels if thread.cpus == asked.host or ours and thread.cpus == asked.kubernetes else thread.cpus
+            placed_here = thread.cpus == asked.host or (ours and thread.cpus == asked.kubernetes)
+            target = kernels if placed_here else thread.cpus
         else:
             realtime = thread.process == asked.driver and thread.policy in (os.SCHED_FIFO, os.SCHED_RR)
             target = wanted(asked, thread.cpus, ours, realtime)

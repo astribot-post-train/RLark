@@ -1,5 +1,5 @@
-"""What the s1u-robot containers share: the API server with the Pod's service account, the station operator's commands on
-the Node, the node profile and the log's timed lines.
+"""What the s1u-robot containers share: the API server with the Pod's service account, the station operator's commands
+on the Node, the node profile and the log's timed lines.
 Standard library only (Python 3.8: the image's /usr/bin/python3 and ROS noetic's)."""
 import json
 import os
@@ -7,6 +7,8 @@ import ssl
 import time
 from http.client import HTTPException
 from urllib.request import Request, urlopen
+
+from tuner.host_cpus import cpus  # defined there: that program is installed on the host as one file
 
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 OPERATOR_PREFIX = "station.rlark.io/operator-command-"
@@ -110,8 +112,3 @@ def replace(path, text):
         with open(path + ".new", "w") as told:
             told.write(text)
         os.replace(path + ".new", path)
-
-
-def cpus(text):
-    """The CPUs of a list such as "0-2,16-19"."""
-    return {cpu for part in text.split(",") for cpu in range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1)}
