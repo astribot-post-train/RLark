@@ -1,5 +1,10 @@
 package stations
 
+import (
+	"fmt"
+	"net/http"
+)
+
 // ErrorKind describes the failure without coupling station routes to Gateway error codes.
 type ErrorKind int
 
@@ -13,3 +18,14 @@ const (
 	Forbidden
 	RobotBusy
 )
+
+// refusal is why a request is not done, for a caller to answer in its own way.
+type refusal struct {
+	status  int
+	kind    ErrorKind
+	message string
+}
+
+func badGateway(format string, args ...any) *refusal {
+	return &refusal{http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf(format, args...)}
+}
