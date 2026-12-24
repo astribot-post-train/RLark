@@ -21,7 +21,7 @@ import (
 
 // clusterNetworks are the Pod and Service networks of a cluster, as its API shows them: kubeadm's configuration, each
 // node's Pod CIDR, and the /16 around the API's own Service address.
-func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.Prefix, error) {
+func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]string, error) {
 	var kubeadm corev1.ConfigMap
 	var nodes corev1.NodeList
 	var service corev1.Service
@@ -47,7 +47,7 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.
 	for _, node := range nodes.Items {
 		cidrs = append(cidrs, node.Spec.PodCIDRs...)
 	}
-	return appendPrefixes(nil, append(cidrs, service.Spec.ClusterIP+"/16")...), nil
+	return append(cidrs, service.Spec.ClusterIP+"/16"), nil
 }
 
 func (r *provisionRun) declare(ctx context.Context) (string, error) {
@@ -145,7 +145,7 @@ func checkProvisionSite(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.C
 // the clusters that were offline and so not read.
 func (g *Service) takenNetworks(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision,
-) (taken []netip.Prefix, addresses, unread []string, err error) {
+) (taken, addresses, unread []string, err error) {
 	others, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("list cluster provisions: %w", err)
@@ -153,7 +153,7 @@ func (g *Service) takenNetworks(
 	for _, other := range others.Items {
 		if other.Name != p.Name {
 			addresses = append(addresses, other.Status.Facts.TunnelAddress)
-			taken = appendPrefixes(taken, other.Status.Facts.PodSubnet, other.Status.Facts.ServiceSubnet)
+			taken = append(taken, other.Status.Facts.PodSubnet, other.Status.Facts.ServiceSubnet)
 		}
 	}
 	if p.Status.Facts.PodSubnet != "" {
@@ -180,21 +180,28 @@ func (g *Service) takenNetworks(
 	return taken, addresses, unread, nil
 }
 
-// appendPrefixes is taken with every cidr that parses.
-func appendPrefixes(taken []netip.Prefix, cidrs ...string) []netip.Prefix {
+// parsePrefixes reads the networks others hold. An empty one is not chosen yet; one that does not parse stops the
+// choice of subnets, which could overlap it.
+func parsePrefixes(cidrs []string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
 	for _, cidr := range cidrs {
-		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err == nil {
-			taken = append(taken, prefix)
+		if cidr = strings.TrimSpace(cidr); cidr == "" {
+			continue
 		}
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return nil, err
+		}
+		prefixes = append(prefixes, prefix)
 	}
-	return taken
+	return prefixes, nil
 }
 
 // allocateProvisionNetwork names the provision's control plane and gives it its tunnel address (the one the SiteNetwork
 // declares for it, or the lowest free) and, once, Pod and Service subnets free of every network in sight. An address
 // chosen before is held by the SiteNetwork alone: when the update that declared it was refused, another may have it.
 func allocateProvisionNetwork(
-	network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, taken []netip.Prefix, otherAddresses []string,
+	network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, taken, otherAddresses []string,
 ) error {
 	facts := &p.Status.Facts
 	facts.ControlPlaneName = controlPlaneName(p.Name)
@@ -207,13 +214,17 @@ func allocateProvisionNetwork(
 		}
 	}
 	if facts.PodSubnet == "" {
-		taken = appendPrefixes(slices.Clone(taken), append([]string{network.Spec.Pool}, facts.Routes...)...)
+		cidrs := slices.Concat(taken, []string{network.Spec.Pool}, facts.Routes)
 		for _, node := range network.Spec.Nodes {
 			for _, advertised := range node.Advertise {
-				taken = appendPrefixes(taken, advertised.CIDR)
+				cidrs = append(cidrs, advertised.CIDR)
 			}
 		}
-		if facts.PodSubnet, facts.ServiceSubnet, err = provisioning.ChooseSubnets(taken); err != nil {
+		held, err := parsePrefixes(cidrs)
+		if err != nil {
+			return fmt.Errorf("read the networks a new cluster must not overlap: %w", err)
+		}
+		if facts.PodSubnet, facts.ServiceSubnet, err = provisioning.ChooseSubnets(held); err != nil {
 			return err
 		}
 	}

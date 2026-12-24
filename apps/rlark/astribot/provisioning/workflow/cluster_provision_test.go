@@ -152,6 +152,19 @@ func TestChooseSubnetsTakesTheFirstPairFreeOfEveryNetwork(t *testing.T) {
 	}
 }
 
+// A network that cannot be read could be overlapped: no subnets are chosen beside it. A making that has none yet holds none.
+func TestSubnetsAreNotChosenBesideANetworkThatIsNotRead(t *testing.T) {
+	network := &stationv1alpha1.SiteNetwork{}
+	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(provisionTestNetwork().Object, network)
+	for taken, want := range map[string]string{"": "10.200.0.0/16", " 10.200.0.0/16": "10.202.0.0/16", "10.200.0.0": ""} {
+		p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-east-gpu"}}
+		err := allocateProvisionNetwork(network, p, []string{taken}, nil)
+		if got := p.Status.Facts.PodSubnet; got != want || (err == nil) != (want != "") {
+			t.Errorf("beside %q: %q %v, want %q", taken, got, err, want)
+		}
+	}
+}
+
 func TestAllocateTakesTheLowestFreeAddressAfterTheManagementMachine(t *testing.T) {
 	network := &stationv1alpha1.SiteNetwork{}
 	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(provisionTestNetwork().Object, network)
