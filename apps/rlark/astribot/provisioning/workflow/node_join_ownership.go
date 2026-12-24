@@ -27,10 +27,7 @@ func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.Node
 	}
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
 	err := changeObject(ctx, j.Name, client.Get, client.Update, func(current *rlarkv1alpha1.NodeJoin) error {
-		if current.UID != j.UID {
-			return fmt.Errorf("the SSH join was replaced")
-		}
-		if err := setReceipt(&current.ObjectMeta, nodeJoinNodeUID, uid, "the native Node UID of this SSH join changed"); err != nil {
+		if err := setReceipt(&current.ObjectMeta, j.UID, nodeJoinNodeUID, uid, "the native Node UID of this SSH join changed"); err != nil {
 			return err
 		}
 		return g.verifyNativeJoinUID(ctx, current, uid)

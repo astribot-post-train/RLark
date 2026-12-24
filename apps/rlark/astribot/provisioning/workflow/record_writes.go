@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -61,12 +62,15 @@ func changeAccount[T any](
 	return written, nil
 }
 
-// setReceipt records on the object the UID of what the run made, once; one that is there already must be the same, or
-// the change is refused with replaced.
-func setReceipt(object *metav1.ObjectMeta, annotation, uid, replaced string) error {
-	switch object.Annotations[annotation] {
+// setReceipt records on the run's record, the one of UID owner, the UID of what the run made, once; one that is there
+// already must be the same, or the change is refused with replaced.
+func setReceipt(record *metav1.ObjectMeta, owner types.UID, annotation, uid, replaced string) error {
+	if record.UID != owner {
+		return fmt.Errorf("the record %s was replaced", record.Name)
+	}
+	switch record.Annotations[annotation] {
 	case "":
-		metav1.SetMetaDataAnnotation(object, annotation, uid)
+		metav1.SetMetaDataAnnotation(record, annotation, uid)
 		return nil
 	case uid:
 		return errUnchanged

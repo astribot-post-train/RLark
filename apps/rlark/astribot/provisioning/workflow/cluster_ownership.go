@@ -40,8 +40,8 @@ func requireReservedCluster(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.Clu
 	return nil
 }
 
-// Reserve the name before agent registration can create a Cluster independently, and record the Cluster's UID on p.
-// A later attempt to reserve the same name needs the same provisioning receipt.
+// reserveProvisionCluster reserves the name before agent registration can create a Cluster independently, and records the
+// Cluster's UID on p. A later attempt to reserve the same name needs the same provisioning receipt.
 func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) error {
 	client := g.kubeClient.RlinfV1alpha1().Clusters()
 	cluster, err := client.Get(ctx, p.Name, metav1.GetOptions{})
@@ -59,10 +59,7 @@ func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.
 	}
 	provisions := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
 	err = changeObject(ctx, p.Name, provisions.Get, provisions.Update, func(current *rlarkv1alpha1.ClusterProvision) error {
-		if current.UID != p.UID || current.DeletionTimestamp != nil {
-			return fmt.Errorf("cluster provision %s was replaced", p.Name)
-		}
-		return setReceipt(&current.ObjectMeta, provisionClusterReceipt, string(cluster.UID), "cluster "+p.Name+" was replaced")
+		return setReceipt(&current.ObjectMeta, p.UID, provisionClusterReceipt, string(cluster.UID), "cluster "+p.Name+" was replaced")
 	})
 	if err == nil {
 		metav1.SetMetaDataAnnotation(&p.ObjectMeta, provisionClusterReceipt, string(cluster.UID))
@@ -97,8 +94,8 @@ func provisionNetworkReceipt(p *rlarkv1alpha1.ClusterProvision, network *station
 	return network.Annotations[siteProvisionAnnotation(p.Name)], receipt
 }
 
-// A declaration can be partially removed. Remaining entries must still agree
-// with the provision, and sibling node and site records stay independent.
+// provisionNetworkDeclared says whether the network holds declarations for the provision's cluster, and whether all of them
+// are the provision's: a clear that was cut off may have removed some.
 func provisionNetworkDeclared(p *rlarkv1alpha1.ClusterProvision, network *stationv1alpha1.SiteNetwork) (present, matches bool) {
 	facts := p.Status.Facts
 	matches = true
