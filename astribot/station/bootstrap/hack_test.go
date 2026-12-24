@@ -145,3 +145,24 @@ esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")
 		t.Fatalf("want a failed run that asked for the workers and started no job: %v\n%s\n%s", err, output, calls)
 	}
 }
+
+// A node is upgraded, and drained, only once its scheduling state is noted on it: a run that goes on after a failed one
+// would otherwise take the drain's cordon for the administrator's.
+func TestAnUpgradeStopsWhenTheSchedulingStateIsNotNoted(t *testing.T) {
+	output, calls, err := hack(t, `
+case "$*" in
+"version -o json") echo '{"serverVersion":{"gitVersion":"v1.36.5"}}' ;;
+"get nodes -l node-role"*) ;;
+"get nodes -l !"*) echo node/w1 ;;
+"get nodes -o jsonpath"*) echo w1 True ;;
+"-n rlark-system get daemonset"*) exit 1 ;;
+*jsonpath*unschedulable*) ;;
+"annotate node w1"*) exit 1 ;;
+"get node "*) echo True ;;
+*"get job"*) echo 1/ ;;
+*"apply -f"*) cat >/dev/null ;;
+esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")
+	if err == nil || !strings.Contains(calls, "annotate node w1 rlark.io/unschedulable-before-upgrade=false") || strings.Contains(calls, "kube-upgrade-control-w1") || strings.Contains(calls, "drain") {
+		t.Fatalf("want a run that ends at the note: %v\n%s\n%s", err, output, calls)
+	}
+}
