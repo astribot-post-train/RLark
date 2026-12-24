@@ -39,8 +39,8 @@ func join() {
 	log.Printf("admitted as %s in %s, tunnel address %s", granted.NodeName, granted.ClusterID, granted.TunnelAddress)
 
 	var tunnel tunneldoc.NodeConfig
-	if err := json.Unmarshal(granted.Config, &tunnel); err != nil {
-		log.Fatalf("the tunnel configuration: %v", err)
+	if err := json.Unmarshal(granted.Config, &tunnel); err != nil || tunnel.Interface == "" || len(tunnel.Peers) == 0 {
+		log.Fatalf("the tunnel configuration names no interface or no peer: %v", err)
 	}
 	storeDocument(server, ca, granted.Config)
 	settings := append(os.Environ(),
