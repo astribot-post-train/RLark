@@ -5,7 +5,7 @@ import {
   latestRemovalOperation, parseStoredRemovals, removalAppliesToNode, removalFailureMessage, removalIsActive,
   removalNextPollDelayMs, removalOperationKey, removalOutcome,
 } from "../lib/nodeRemoval";
-import { listNodeOperations } from "../lib/nodeOperation";
+import { listNodeOperations, operationCreatedAt } from "../lib/nodeOperation";
 import { randomUUID } from "../lib/randomUUID";
 import { RemovalTaskCard, RemovalToast } from "./RemovalNotices";
 import { RemovalOperationDrawer } from "./RemovalOperationDrawer";
@@ -86,8 +86,7 @@ function useRemovalNotifications(zh: boolean) {
       // Notify on a transition this session saw, or on a terminal operation created just now,
       // not on historical Blocked operations loaded when the page opens.
       const transitioned = !!existing?.operation && removalIsActive(existing.operation);
-      const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
-      const justCreated = Number.isFinite(createdAt) && Date.now() - createdAt < 60_000;
+      const justCreated = Date.now() - operationCreatedAt(operation) < 60_000;
       if (outcome === "active" || (!transitioned && !justCreated) || finished.current.has(operationKey)) return;
       finished.current.add(operationKey);
       const succeeded = outcome === "succeeded";
@@ -128,11 +127,10 @@ function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotificat
         return;
       }
       notifyTerminal(key, nodeName, operation, existing);
-      const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
       save([...without(entriesRef.current, key), {
         clusterID, nodeName,
         nodeUID: operation.spec.nodeUID ?? existing?.nodeUID ?? "",
-        startedAt: existing?.startedAt ?? (createdAt || Date.now()),
+        startedAt: existing?.startedAt ?? (operationCreatedAt(operation) || Date.now()),
         operation,
         operationName: operation.metadata.name,
       }]);
