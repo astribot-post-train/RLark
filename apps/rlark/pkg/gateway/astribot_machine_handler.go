@@ -274,25 +274,21 @@ func (g *Gateway) respondRejoinPending(c *gin.Context, machine *stationv1alpha1.
 // machineNamespace is where the Machines are: with the SiteNetwork.
 const machineNamespace = "station-system"
 
-// machineOperationLabel is on the NodeOperation that joins a Machine and names
-// it, machineRequestAnnotation the Machine's generation it was started for
-// (station-controller, MachineLabel and machineRequestAnnotation).
-const (
-	machineOperationLabel    = "station.rlark.io/machine"
-	machineRequestAnnotation = "station.rlark.io/machine-generation"
-)
+// machineRequestAnnotation is, on the NodeOperation that joins a Machine, the
+// Machine's generation it was started for (station-controller).
+const machineRequestAnnotation = "station.rlark.io/machine-generation"
 
 // machineJoins are the NodeOperations and NodeJoins that join Machines, by the
 // Machine: it keeps those of its earlier requests too.
 func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
-	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(""), metav1.ListOptions{LabelSelector: machineOperationLabel})
+	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(""), metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel})
 	if err != nil {
 		return nil, err
 	}
 	joinOf := map[string][]*stations.MachineJoin{}
 	for i := range joins {
 		op := &joins[i]
-		machineName := op.Labels[machineOperationLabel]
+		machineName := op.Labels[stationv1alpha1.MachineLabel]
 		joinOf[machineName] = append(joinOf[machineName], &stations.MachineJoin{
 			Operation: op.Name, Generation: op.Annotations[machineRequestAnnotation], Phase: op.Status.Phase, Stage: op.Status.Stage,
 			Action: op.Spec.Action, Holder: op.Spec.Holder,
@@ -304,7 +300,7 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.Mach
 	}
 	for i := range nodeJoins.Items {
 		join := &nodeJoins.Items[i]
-		machineName := join.Labels["station.rlark.io/machine"]
+		machineName := join.Labels[stationv1alpha1.MachineLabel]
 		if machineName == "" {
 			continue
 		}
@@ -340,7 +336,7 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 		respondError(c, http.StatusConflict, "MACHINE_IN_USE", "the machine is a node or its join is under way: remove the node or let the join stop first")
 		return
 	}
-	selector := metav1.ListOptions{LabelSelector: machineOperationLabel + "=" + machine.GetName()}
+	selector := metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel + "=" + machine.GetName()}
 	operations := g.stationClient.Resource(stationidentity.NodeOperationGVR)
 	list, err := operations.Namespace("").List(ctx, selector)
 	if err != nil {

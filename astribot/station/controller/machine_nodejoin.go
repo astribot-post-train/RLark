@@ -17,7 +17,7 @@ import (
 func (r *MachineReconciler) projectNodeJoin(ctx context.Context, machine *stationv1alpha1.Machine) error {
 	status, admit := &machine.Status, machine.Spec.Admit
 	joins := &rlarkv1alpha1.NodeJoinList{}
-	if err := r.Reader.List(ctx, joins, client.MatchingLabels{MachineLabel: machine.Name}); err != nil {
+	if err := r.Reader.List(ctx, joins, client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}); err != nil {
 		return fmt.Errorf("list NodeJoins for Machine %s: %w", machine.Name, err)
 	}
 	ofMachine := slices.DeleteFunc(joins.Items, func(join rlarkv1alpha1.NodeJoin) bool {
@@ -62,7 +62,7 @@ func projectProgress(status *stationv1alpha1.MachineStatus, join *rlarkv1alpha1.
 // collectCandidate removes a candidate that expired, unless a NodeJoin is of it.
 func (r *MachineReconciler) collectCandidate(ctx context.Context, machine *stationv1alpha1.Machine) (reconcile.Result, error) {
 	joins := &rlarkv1alpha1.NodeJoinList{}
-	if err := r.Reader.List(ctx, joins, client.MatchingLabels{MachineLabel: machine.Name}); err != nil {
+	if err := r.Reader.List(ctx, joins, client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}); err != nil {
 		return reconcile.Result{}, fmt.Errorf("check NodeJoins before collecting Machine %s: %w", machine.Name, err)
 	}
 	if len(joins.Items) != 0 {

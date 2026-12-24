@@ -23,11 +23,9 @@ import (
 )
 
 const (
-	// MachineLabel is on the NodeOperation that joins a Machine, and on the
-	// Server NodeJoin the Gateway makes for it, and names the Machine.
-	MachineLabel = "station.rlark.io/machine"
-	// machineRequestAnnotation is, on that NodeOperation, the generation of
-	// the Machine it was made for: a request made anew gets a new operation.
+	// machineRequestAnnotation is, on the NodeOperation that joins a Machine,
+	// the generation of the Machine it was made for: a request made anew gets a
+	// new operation.
 	machineRequestAnnotation = "station.rlark.io/machine-generation"
 	// machineLabelsAnnotation lists, on a NodeAdmission, the labels its
 	// machine has values of its own for; the class does not put them back.
@@ -58,7 +56,7 @@ type MachineReconciler struct {
 
 func (r *MachineReconciler) SetupWithManager(mgr manager.Manager) error {
 	ofMachine := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, object client.Object) []reconcile.Request {
-		if name := object.GetLabels()[MachineLabel]; name != "" {
+		if name := object.GetLabels()[stationv1alpha1.MachineLabel]; name != "" {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: r.Namespace, Name: name}}}
 		}
 		return nil

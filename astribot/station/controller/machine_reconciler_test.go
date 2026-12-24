@@ -90,7 +90,7 @@ func TestServerMachineProjectsNodeJoinWithoutRobotInspection(t *testing.T) {
 	machine.Spec.Admit = &stationv1alpha1.MachineAdmit{ClusterID: "robots", Type: stationv1alpha1.MachineCategoryServer, RequestedBy: "alice", RequestedAt: metav1.Now()}
 	// Looked at between its admission and its NodeJoin's creation.
 	machine.Status.Problem, machine.Status.Message = stationv1alpha1.MachineJoinNotStarted, "Server admission exists but its NodeJoin has not been created"
-	join := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "robots.server-02", Labels: map[string]string{MachineLabel: machine.Name}},
+	join := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "robots.server-02", Labels: map[string]string{stationv1alpha1.MachineLabel: machine.Name}},
 		Spec:   rlarkv1alpha1.NodeJoinSpec{ClusterID: "robots", NodeName: "server-02"},
 		Status: rlarkv1alpha1.NodeJoinStatus{Phase: "Running", Stage: "Install"}}
 	r, c, inspections := machineFixture(t, machine, join)
@@ -196,7 +196,7 @@ func TestTenMachinesAdmittedAtOnceGetTenNamesAndTenJoins(t *testing.T) {
 			t.Fatal(err)
 		}
 		if operation.Spec.Admission != admission.Name || operation.Spec.NodeClass != "s1u" || operation.Spec.SSH.Jump.Address != machine.Status.Entry.Address ||
-			operation.Spec.SSH.Jump.HostKeyFingerprint != factoryKey || operation.Spec.SSH.HostKeyFingerprint != stored.Status.NodeHostKeyFingerprint || operation.Labels[MachineLabel] != machine.Name {
+			operation.Spec.SSH.Jump.HostKeyFingerprint != factoryKey || operation.Spec.SSH.HostKeyFingerprint != stored.Status.NodeHostKeyFingerprint || operation.Labels[stationv1alpha1.MachineLabel] != machine.Name {
 			t.Fatalf("operation %s: %+v", operation.Name, operation.Spec)
 		}
 	}

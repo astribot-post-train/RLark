@@ -138,7 +138,7 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 		}
 	}
 	operation := &stationv1alpha1.NodeOperation{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: request.operation, Labels: map[string]string{MachineLabel: machine.Name}, Annotations: annotations},
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: request.operation, Labels: map[string]string{stationv1alpha1.MachineLabel: machine.Name}, Annotations: annotations},
 		Spec: stationv1alpha1.NodeOperationSpec{RequestID: request.id, Action: action, ClusterID: status.ClusterID, NodeName: status.NodeName, NodeUID: request.nodeUID,
 			Admission: status.NodeName, NodeClass: class.Name, RequestedBy: request.by, Holder: request.holder,
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: access.Node.Address, Port: access.Node.Port, User: access.Node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,

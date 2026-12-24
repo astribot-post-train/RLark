@@ -1620,10 +1620,9 @@
       <h3>NodeJoin：用 annotations，不改 api/</h3>
       <div class="table-wrap">
         <table>
-          <caption>NodeJoin.metadata.annotations（都不是秘密）</caption>
+          <caption>NodeJoin.metadata.annotations（都不是秘密）；Machine 候选名在 label <code>station.rlark.io/machine</code></caption>
           <thead><tr><th>Key</th><th>值</th></tr></thead>
           <tbody>
-            <tr><td><code>station.rlark.io/machine</code></td><td>Machine 候选名，只作引用；同时写 label 供 controller watch</td></tr>
             <tr><td><code>station.rlark.io/machine-model</code></td><td>普通服务器型号，可选</td></tr>
             <tr><td><code>station.rlark.io/host-key</code></td><td>扫描到的 SHA256 指纹；首次连接必须匹配</td></tr>
             <tr><td><code>station.rlark.io/host-key-algorithm</code></td><td><code>ssh-ed25519</code> / <code>ecdsa-sha2-nistp256</code> / <code>rsa-sha2-512</code></td></tr>

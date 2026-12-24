@@ -4,6 +4,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// MachineLabel is on the NodeOperation or the Server NodeJoin that joins a
+// Machine, and names the Machine.
+const MachineLabel = "station.rlark.io/machine"
+
 // Machine is a machine RLark knows of, a node or not: the list an
 // administrator picks from to add nodes. A machine comes into it by being
 // seen on its site's network (source Discovery) or by registering itself
