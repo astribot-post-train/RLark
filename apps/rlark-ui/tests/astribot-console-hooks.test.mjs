@@ -336,6 +336,20 @@ test("a camera opened again shows its latency from the last clock sample, and ke
   assert.equal(browser.timers.size, 1);
 });
 
+test("the node search finds the nodes that run a task", () => {
+  const nodes = ["a", "b"].map((name) => ({ metadata: { name: `node-${name}`, namespace: "agent" }, spec: {} }));
+  const mounted = mountHook("components/useNodeBrowserFilters.ts", {
+    "../../utils/nodes": { categoryLabels: new Proxy({}, { get: () => ({ zh: "", en: "" }) }), getNodeCategories: () => ["edge"], getNodeLocation: () => "" },
+    "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}) },
+    "../lib/nodeRole": { isControlPlaneLabels: () => false },
+    "../i18n": { bilingual }, "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork,
+  }, (module) => module.useNodeBrowserFilters({
+    nodes, clusters: [], nodeWorkloads: { "agent/node-b": { jobs: ["train-pick"], workers: 1 } }, nodeNetworks: {},
+    c: { status: {} }, zh: false, initialCategory: "all", initialQuery: "train-pick",
+  }));
+  assert.deepEqual(mounted.current.filteredNodes.map((node) => node.metadata.name), ["node-b"]);
+});
+
 test("the IAM page asks again on a retry, and signs in and out of a console without the portal", async () => {
   const ann = { id: "u1", username: "ann", displayName: "Ann", role: "admin", disabled: false, createdAt: "", lastLoginAt: null };
   let me = async () => { throw new ApiError(502, "unreachable"); };

@@ -98,7 +98,7 @@ export function useNodeBrowserFilters({
       .filter((node) =>
         (category === "all" || hasNodeCategory(node, category)) &&
         matchesColumns(node, clusters, columnFilters) &&
-        searchText(node, clusters, nodeNetworks[nodeNetworkKey(node)], nodeWorkloads[node.metadata.name]).includes(wanted))
+        searchText(node, clusters, nodeNetworks[nodeNetworkKey(node)], nodeWorkloads[nodeNetworkKey(node)]).includes(wanted))
       // Control planes first: each cluster is only as up as its control plane.
       .sort((a, b) => controlPlane(b) - controlPlane(a) || nodeLabel(a).localeCompare(nodeLabel(b), locale, { numeric: true }));
   }, [category, columnFilters, clusters, nodeWorkloads, nodes, nodeNetworks, query, locale]);
