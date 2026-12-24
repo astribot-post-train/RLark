@@ -1249,14 +1249,16 @@ def test_what_the_orins_account_runs_does_it_and_is_taken_back(tmp_path, monkeyp
         assert (ended.returncode, ended.stdout, ended.stderr) == (0, b"python3 killed (pid 7)\n", b"")
         assert launcher.read_text() == "roscore\n#s1u-stopped# python3 led_driver/led1.py /dev/ttyLED0\n"
         assert (tmp_path / "asked").read_text().splitlines() == ["-e", "-f", "--", pattern]
-    # A payload switched to: the older version goes, a directory from before the versions is kept aside.
+    # A payload switched to: the older version goes, what else is there stays. A directory in the link's place is refused.
     old, new = "0" * 16, "1" * 16
-    for path in ("bridge", "bridge." + old, "bridge." + new, "bridge-two." + old):
+    for path in ("bridge", "bridge." + old, "bridge." + new, "bridge-two." + old, "bridge.before_" + old):
         (tmp_path / "rl" / path).mkdir(parents=True)
-    (tmp_path / "rl/bridge/mine").touch()
+    refused = on_the_orin(tmp_path, "switch_payload.sh", "bridge", new)
+    assert refused.returncode and refused.stderr and (tmp_path / "rl" / ("bridge." + old)).exists()
+    (tmp_path / "rl/bridge").rmdir()
     assert on_the_orin(tmp_path, "switch_payload.sh", "bridge", new).returncode == 0
     assert sorted(path.name for path in (tmp_path / "rl").iterdir()) == [
-        "bridge", "bridge-two." + old, "bridge." + new, "bridge.before_" + new]
+        "bridge", "bridge-two." + old, "bridge." + new, "bridge.before_" + old]
     assert os.readlink(tmp_path / "rl/bridge") == "bridge." + new
     (tmp_path / "rl" / ("bridge." + old)).mkdir()
     assert on_the_orin(tmp_path, "switch_payload.sh", "bridge", old).returncode == 0
