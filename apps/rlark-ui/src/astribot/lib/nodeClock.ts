@@ -1,25 +1,22 @@
 import { bilingual } from "../i18n.js";
 import { formatMilliseconds } from "./format.js";
 
-// site-nodes clock: Off is further off than max_offset_ms, Unknown is not measured now (reason). A clock more than
-// one phc2sys sets is Unknown with a reason that starts with "Contested" (astribot/station/controller/clock.go).
+// site-nodes clock: Off is further off than max_offset_ms, Unknown is not measured now (reason), contested when more
+// than one phc2sys sets it.
 export interface NodeClock {
   state: "Aligned" | "Off" | "Unknown";
   since: string;
   reason?: string;
+  contested?: boolean;
   offset_ms: number;
   round_trip_ms: number;
   max_offset_ms: number;
   measured_at?: string;
 }
 
-export function nodeClockContested(clock: NodeClock): boolean {
-  return clock.state === "Unknown" && Boolean(clock.reason?.startsWith("Contested"));
-}
-
 export function nodeClockLine(clock: NodeClock, zh: boolean): string {
   const t = bilingual(zh);
-  if (nodeClockContested(clock))
+  if (clock.contested)
     return t("不准：不止一个 phc2sys 在改系统时钟", "Contested: more than one phc2sys sets it");
   if (clock.state === "Unknown") return t("测不到", "Not measured");
   const offset = (clock.offset_ms < 0 ? "−" : "+") + formatMilliseconds(Math.abs(clock.offset_ms));

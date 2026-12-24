@@ -121,6 +121,8 @@ type NodeClock struct {
 	// Reason says why State is Unknown.
 	// +kubebuilder:validation:MaxLength=256
 	Reason string `json:"reason,omitempty"`
+	// Contested: State is Unknown because more than one phc2sys sets the node's system clock.
+	Contested bool `json:"contested,omitempty"`
 	// OffsetMicroseconds is how far the node's clock was ahead at MeasuredAt; the measurement is within half of
 	// RoundTripMicroseconds of it.
 	OffsetMicroseconds    int64 `json:"offsetMicroseconds"`

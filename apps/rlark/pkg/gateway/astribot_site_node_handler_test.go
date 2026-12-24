@@ -61,7 +61,7 @@ func TestGetSiteNodeJoinsIdentityNetworkAndRobot(t *testing.T) {
 	gateway := &Gateway{astribotState: astribotState{stationClient: client}}
 
 	code, got := siteNodeRequest(t, gateway, "s1u-01-x86", "?cluster_id=cluster-a")
-	want := siteNode{ClusterID: "cluster-a", NodeName: "s1u-01-x86", NodeUID: "uid-1", Phase: "Bound", Online: true, DeclaredType: "Robot", DeclaredModel: "s1u", ObservedType: "Robot", ObservedModel: "s1u-v2", IdentityVerified: "False", IdentityReason: "ModelMismatch",
+	want := siteNode{ClusterID: "cluster-a", NodeName: "s1u-01-x86", NodeUID: "uid-1", Phase: "Bound", Online: true, DeclaredType: "Robot", DeclaredModel: "s1u", Model: "s1u", ObservedType: "Robot", ObservedModel: "s1u-v2", IdentityVerified: "False", IdentityReason: "ModelMismatch",
 		LastSeenTime: "2026-11-12T08:00:00Z", RobotID: "s1u-01", Cameras: `{"state":"ok"}`, Link: `{"state":"up","since":1800000000,"restarts":0,"actions":[]}`, Tunnel: "failed", RLarkNode: "unknown", BootTime: "2026-11-12T03:58:58Z", Reboots: 1,
 		Clock: &siteNodeClock{State: "Off", Since: "2026-11-12T07:00:00Z", OffsetMS: -101.16, RoundTripMS: 0.3, MaxOffsetMS: 50, MeasuredAt: "2026-11-12T08:00:00Z"}}
 	if code != 200 || !reflect.DeepEqual(got.Network, &siteNodeNetwork{State: "Enrolled", Site: "lab", Role: "Leaf", Address: "10.254.240.3", TunnelAddress: "10.254.240.3", PublicKey: "key",

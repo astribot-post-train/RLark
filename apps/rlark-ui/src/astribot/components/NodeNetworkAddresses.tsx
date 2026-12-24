@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import type { CRDNode } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
 import { bilingual } from "../i18n.js";
-import { nodeClockContested, nodeClockLine } from "../lib/nodeClock.js";
+import { nodeClockLine } from "../lib/nodeClock.js";
 import {
   nodeLinkHealth,
   nodeLinkLine,
@@ -93,7 +93,7 @@ export function NodeLinkState({ network, zh }: { network?: NodeNetworkDisplay; z
   const site = network.site;
   const selfLine = nodeSelfLine(site, zh);
   const clockTone = (clock: NonNullable<typeof site.clock>) =>
-    nodeClockContested(clock) ? "down" : { Aligned: "connected", Off: "down", Unknown: "unknown" }[clock.state];
+    clock.contested ? "down" : { Aligned: "connected", Off: "down", Unknown: "unknown" }[clock.state];
   return (
     <span className="node-network-addresses">
       <NetworkLine label={t("链路", "Link")} tone={`node-link ${nodeLinkHealth(site)}`} title={site.summary || undefined}>

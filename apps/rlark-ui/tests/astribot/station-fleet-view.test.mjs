@@ -74,7 +74,7 @@ test("the search also finds a site node by its machine's UUID and its Node's dis
 });
 
 test("a server the site inventory names is no free robot", () => {
-  const server = { ...station("gpu-2", "a", "Bound", {}), site: { declared_type: "Server" } };
+  const server = { ...station("gpu-2", "a", "Bound", {}), site: { model: "Server" } };
   const items = [server, station("s1u-2", "b")];
   const metas = new Map(items.map((item) => [keyOf(item), extractStationMeta(item)]));
   const robotPlaces = new Set(["ns-b/s1u-2"]);
