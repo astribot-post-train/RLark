@@ -98,24 +98,24 @@ const cameras = (entries: Partial<Record<CameraView, CameraReport>>) =>
   JSON.stringify({ state: "ok", cameras: entries, updated_at: Math.floor(now / 1000) });
 
 type ConditionType = "Observed" | "IdentityMatched" | "NetworkVerified" | "RLarkLinked" | "Rebooted";
-type ConditionRow = [status: "True" | "False" | "Unknown", reason: string, message: string, seconds: number];
+type ConditionRow = [status: "True" | "False" | "Unknown", reason: string, message: string, seconds?: number];
 
 const healthy: Record<ConditionType, ConditionRow> = {
-  Observed: ["True", "NodeReported", "The node reported its state.", 64],
-  IdentityMatched: ["True", "Matched", "Bound UID and report agree.", 64],
-  NetworkVerified: ["True", "ProbeSucceeded", "The last probe succeeded.", 58],
-  RLarkLinked: ["True", "LinkEstablished", "The node is connected to the management plane.", 58],
-  Rebooted: ["Unknown", "NoRecentReboot", "No recent reboot was observed.", 78],
+  Observed: ["True", "NodeReported", "The node reported its state."],
+  IdentityMatched: ["True", "Matched", "Bound UID and report agree."],
+  NetworkVerified: ["True", "ProbeSucceeded", "The last probe succeeded."],
+  RLarkLinked: ["True", "LinkEstablished", "The node is connected to the management plane."],
+  Rebooted: ["Unknown", "NoRecentReboot", "No recent reboot was observed."],
 };
 
-// A Station's five conditions, the healthy ones unless overridden.
-const conditions = (overrides: Partial<Record<ConditionType, ConditionRow>> = {}) =>
+// A Station's five conditions, the healthy ones unless overridden, each as old as it says or else age seconds.
+const conditions = (overrides: Partial<Record<ConditionType, ConditionRow>> = {}, age = 60) =>
   Object.entries({ ...healthy, ...overrides }).map(([type, [status, reason, message, seconds]]) => ({
     type,
     status,
     reason,
     message,
-    lastTransitionTime: ago(seconds),
+    lastTransitionTime: ago(seconds ?? age),
   }));
 
 const station = (
@@ -180,13 +180,7 @@ export const mockStations: StationItem[] = [
     bootTime: ago(3 * 86400 + 14400),
     lastSeenTime: ago(24),
     reboots: 2,
-    conditions: conditions({
-      Observed: ["True", "NodeReported", "The node reported its state.", 24],
-      IdentityMatched: ["True", "Matched", "Bound UID and report agree.", 24],
-      NetworkVerified: ["False", "ProbeUnavailable", "The last probe did not get through.", 31],
-      RLarkLinked: ["True", "LinkEstablished", "The node is connected to the management plane.", 24],
-      Rebooted: ["Unknown", "NoRecentReboot", "No recent reboot was observed.", 24],
-    }),
+    conditions: conditions({ NetworkVerified: ["False", "ProbeUnavailable", "The last probe did not get through.", 31] }, 24),
   }),
   station(local, "office-hub-2", 3, { bootTime: ago(4 * 86400 + 14400), lastSeenTime: ago(32) }),
   station(robotCluster, "lab-hub", 4, { bootTime: ago(5 * 86400 + 14400), lastSeenTime: ago(40), reboots: 1 }),
@@ -195,12 +189,11 @@ export const mockStations: StationItem[] = [
     state: "Offline",
     lastSeenTime: ago(2 * 3600),
     conditions: conditions({
-      Observed: ["Unknown", "ReportStale", "The node has not reported recently.", 7200],
-      IdentityMatched: ["Unknown", "AwaitingReport", "Waiting for the node to report.", 7200],
-      NetworkVerified: ["Unknown", "AwaitingProbe", "No probe result is available.", 7200],
-      RLarkLinked: ["Unknown", "ObservationMissing", "Waiting for the node to report.", 7200],
-      Rebooted: ["Unknown", "NoRecentReboot", "No recent reboot was observed.", 7200],
-    }),
+      Observed: ["Unknown", "ReportStale", "The node has not reported recently."],
+      IdentityMatched: ["Unknown", "AwaitingReport", "Waiting for the node to report."],
+      NetworkVerified: ["Unknown", "AwaitingProbe", "No probe result is available."],
+      RLarkLinked: ["Unknown", "ObservationMissing", "Waiting for the node to report."],
+    }, 7200),
   }),
   // A different node reported under s1u-03's name: its observed UID is not the bound one.
   station(

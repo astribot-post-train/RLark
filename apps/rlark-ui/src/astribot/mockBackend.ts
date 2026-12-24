@@ -182,16 +182,25 @@ const stationRoute: Route = async (method, path, request) => {
     return json({ items: mockAdmissions.filter((item) => !cluster || item.cluster_id === cluster) });
   if (method === "GET" && path === "/api/v1/station/machines")
     return json({ items: [mockRejoinMachine], classes: {} });
-  const cameraReport = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)\/cameras$/);
-  if (method === "GET" && cameraReport) return json(mockStationCameraReport(decodeURIComponent(cameraReport[1])));
-  const cameraFrame = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/[^/]+\/cameras\/([^/]+)\.jpg$/);
-  if (method === "GET" && cameraFrame)
-    return new Response(mockStationCameraFrame(cameraFrame[1]), { headers: { "Content-Type": "image/svg+xml" } });
   if (method === "DELETE" && /^\/api\/v1\/station\/stations\/[^/]+(\/conflict)?$/.test(path)) return json({});
-  if (path.endsWith("/robots/power") || path.endsWith("/robots/pose")) {
-    const { robots, action } = await request.json();
-    return json(robots.map((robot: RobotRef) => ({ ...robot, status: action === "home" ? 202 : 200, reason: "" })));
-  }
+};
+
+// A robot's camera report, and a view's still.
+const cameraRoute: Route = async (method, path) => {
+  const route = path.match(/^\/api\/v1\/rlinf\.io\/v1alpha1\/nodes\/([^/]+)\/cameras(?:\/([^/]+)\.jpg)?$/);
+  if (method !== "GET" || !route) return;
+  const [, node, view] = route;
+  if (!view) return json(mockStationCameraReport(decodeURIComponent(node)));
+  return new Response(mockStationCameraFrame(view), { headers: { "Content-Type": "image/svg+xml" } });
+};
+
+const robotCommandRoute: Route = async (_method, path, request) => {
+  if (!path.endsWith("/robots/power") && !path.endsWith("/robots/pose")) return;
+  const { robots, action } = await request.json();
+  return json(robots.map((robot: RobotRef) => ({ ...robot, status: action === "home" ? 202 : 200, reason: "" })));
+};
+
+const unavailableRoute: Route = async (_method, path) => {
   if (path.startsWith("/api/v1/station/") || path.startsWith("/api/v1/site-nodes"))
     return json({ error: "Station is unavailable in mock mode" }, 503);
 };
@@ -265,11 +274,11 @@ const registryRoute: Route = async (method, path, _request, state) => {
   }
 };
 
-// The answer to a request on one of our routes; undefined for RLark's own. Order matters: stationRoute comes after
-// every other route under /api/v1/station/, because it refuses the rest of them in mock mode.
+// The answer to a request on one of our routes; undefined for RLark's own. unavailableRoute is last: it refuses the
+// rest of the station routes.
 const routes = [
-  siteNetworkRoute, stationNodeRoute, rejoinRoute, admissionRoute, stationRoute,
-  provisionRoute, clusterNameRoute, nodeNameRoute, registryRoute,
+  siteNetworkRoute, stationNodeRoute, rejoinRoute, admissionRoute, stationRoute, cameraRoute, robotCommandRoute,
+  provisionRoute, clusterNameRoute, nodeNameRoute, registryRoute, unavailableRoute,
 ];
 export async function astribotMockRoute(method: string, path: string, request: Request, state: MockState) {
   for (const route of routes) {
