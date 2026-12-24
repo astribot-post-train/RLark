@@ -29,9 +29,6 @@ type BatchGrantIssuer struct {
 // approve derives an immutable grant from the approved parent, its owned child
 // and the live member baseline. The caller has already acquired the member lease.
 func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, member kubernetes.Interface, identity ExecutorIdentity, token string) (NodeImageGrant, error) {
-	if identity.ChildName == "" {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
 	pinned, ok := i.ApprovedExecutor(cluster.Name, cluster.UID)
 	if !ok {
 		return NodeImageGrant{}, ErrNodeImageGrant

@@ -32,7 +32,7 @@ const brokerDigest = "@sha256:1234567890abcdef1234567890abcdef1234567890abcdef12
 
 func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	ctx := t.Context()
-	id := ExecutorIdentity{ChildUID: "attempt", PodName: "executor", PodUID: "executor-pod"}
+	id := ExecutorIdentity{ChildUID: "attempt", ChildName: "batch-lab", PodName: "executor", PodUID: "executor-pod"}
 	grant := NodeImageGrant{
 		ClusterUID: "lab-uid", DaemonSetUID: "ds-uid", ChildUID: types.UID(id.ChildUID),
 		Before: "registry.example/node-old" + brokerDigest, Target: "registry.example/node-new" + brokerDigest,
@@ -150,7 +150,6 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 
 	// Exercise automatic issuance with the same live verifier fixture and
 	// a management child whose spec must agree with the owned parent.
-	id.ChildName = "batch-lab"
 	lease.Spec.HolderIdentity = ptr.To("upgrade-job/" + id.ChildUID)
 	_, err = member.CoordinationV1().Leases(Namespace).Update(ctx, lease, metav1.UpdateOptions{})
 	require.NoError(t, err)

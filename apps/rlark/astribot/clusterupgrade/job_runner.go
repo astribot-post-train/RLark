@@ -111,7 +111,7 @@ type clusterOnlyNodeImages struct{}
 func (clusterOnlyNodeImages) Read(context.Context) (NodeAgentTarget, error) {
 	return NodeAgentTarget{}, nil
 }
-func (clusterOnlyNodeImages) Apply(context.Context, NodeAgentTarget) error { return errClusterOnly }
+func (clusterOnlyNodeImages) Apply(context.Context, NodeAgentTarget) error   { return errClusterOnly }
 func (clusterOnlyNodeImages) Restore(context.Context, NodeAgentTarget) error { return errClusterOnly }
 func (clusterOnlyNodeImages) WaitReady(context.Context, NodeAgentTarget, string) error {
 	return errClusterOnly

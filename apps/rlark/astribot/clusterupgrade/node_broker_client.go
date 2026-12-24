@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -155,22 +152,8 @@ func (a *brokerNodeImages) call(ctx context.Context, action NodeImageAction) (No
 		return NodeImageResult{}, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	switch response.StatusCode {
-	case http.StatusOK:
-	case http.StatusPreconditionFailed:
-		return NodeImageResult{}, ErrBatchAuthority
-	case http.StatusUnprocessableEntity:
-		return NodeImageResult{}, ErrManagedBaseline
-	case http.StatusUnauthorized:
-		return NodeImageResult{}, ErrUnverifiedExecutor
-	case http.StatusForbidden:
-		return NodeImageResult{}, ErrNodeImageGrant
-	case http.StatusConflict:
-		return NodeImageResult{}, ErrTargetChanged
-	case http.StatusBadGateway, http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusTooManyRequests:
-		return NodeImageResult{}, apierrors.NewGenericServerResponse(response.StatusCode, "POST", schema.GroupResource{}, "", "node image broker temporarily unavailable", 0, false)
-	default:
-		return NodeImageResult{}, fmt.Errorf("node image broker returned HTTP %d", response.StatusCode)
+	if response.StatusCode != http.StatusOK {
+		return NodeImageResult{}, readBrokerError(response.StatusCode)
 	}
 	var result NodeImageResult
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result); err != nil {
