@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"sort"
 	"time"
@@ -12,22 +11,8 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/vishvananda/netlink"
-	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
-
-func readDevice(name string) (*wgtypes.Device, error) {
-	client, err := wgctrl.New()
-	if err != nil {
-		return nil, fmt.Errorf("open wireguard: %w", err)
-	}
-	defer client.Close()
-	device, err := client.Device(name)
-	if err != nil {
-		return nil, fmt.Errorf("read wireguard device: %w", err)
-	}
-	return device, nil
-}
 
 func observedPeers(device *wgtypes.Device) []nodeapi.WireguardPeer {
 	peers := make([]nodeapi.WireguardPeer, 0, len(device.Peers))
