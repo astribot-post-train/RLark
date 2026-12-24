@@ -265,11 +265,8 @@ func (r *provisionRun) siteCache(ctx context.Context, release provisionRelease) 
 func (g *Service) pointSiteName(ctx context.Context, site, name, address string) error {
 	_, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
 		for _, declared := range network.Spec.Sites {
-			if declared.Name != site {
-				continue
-			}
 			for i := range declared.Names {
-				if declared.Names[i].Name == name {
+				if declared.Name == site && declared.Names[i].Name == name {
 					declared.Names[i].Address = address
 				}
 			}

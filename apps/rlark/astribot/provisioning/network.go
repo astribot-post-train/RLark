@@ -17,6 +17,11 @@ import (
 // through the tunnel until it has a cache of its own (site-registry, role=cache).
 const OriginName = "origin.rlark.internal"
 
+// ClusterTypeLabel records the site classification of a Cluster.
+const ClusterTypeLabel = "rlark.io/cluster-type"
+
+func ValidClusterType(value string) bool { return value == "gpu" || value == "robot" }
+
 // NameAddress is the address names give name, if any.
 func NameAddress(names []stationv1alpha1.SiteNetworkName, name string) string {
 	if i := slices.IndexFunc(names, func(n stationv1alpha1.SiteNetworkName) bool { return n.Name == name }); i >= 0 {
@@ -105,7 +110,7 @@ func AllocateAddress(network *stationv1alpha1.SiteNetwork, others []string) (str
 	for _, name := range network.Spec.Names {
 		taken = append(taken, name.Address)
 	}
-	// A node or a making that has no address yet takes none.
+	// A node, an admission or a making that has no address yet takes none.
 	taken = slices.DeleteFunc(taken, func(address string) bool { return address == "" })
 	address, err := stationnetwork.Allocate(network.Spec.Pool, taken)
 	if err != nil {
