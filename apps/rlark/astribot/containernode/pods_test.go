@@ -39,7 +39,7 @@ func testPods(t *testing.T, cfg Config, pod *corev1.Pod) (*pods, *fake.Clientset
 
 func testPod(containers ...string) *corev1.Pod {
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod", UID: "uid-1", CreationTimestamp: metav1.Unix(1000, 0)},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod", UID: testUID, CreationTimestamp: metav1.Unix(1000, 0)},
 		Spec:       corev1.PodSpec{NodeName: "node-a", RestartPolicy: corev1.RestartPolicyAlways, SecurityContext: &corev1.PodSecurityContext{}},
 	}
 	for _, name := range containers {
@@ -77,7 +77,7 @@ func TestProvidedDaemonSetPodIsReportedRunningOnce(t *testing.T) {
 		t.Fatalf("status = %s %s %s", s.Phase, s.PodIP, s.HostIP)
 	}
 	main := s.ContainerStatuses[0]
-	if main.State.Running == nil || !main.Ready || main.ContainerID != "provided://uid-1/plugin" {
+	if main.State.Running == nil || !main.Ready || main.ContainerID != "provided://"+testUID+"/plugin" {
 		t.Fatalf("container status = %+v", main)
 	}
 	if s.InitContainerStatuses[0].State.Terminated == nil || s.InitContainerStatuses[0].State.Terminated.Reason != "Completed" {
