@@ -72,7 +72,7 @@ func SummarizeEnrollments(records []stationv1alpha1.NetworkEnrollment, now time.
 func (cluster *clusterSummary) add(record *stationv1alpha1.NetworkEnrollment) {
 	labels := record.Labels
 	cluster.Total++
-	if labels["rlark.io/robot-model"] != "" || labels[rlarkv1alpha1.LabelNodeCategory] == "robot" {
+	if labels[stationv1alpha1.RobotModelLabel] != "" || labels[rlarkv1alpha1.LabelNodeCategory] == "robot" {
 		cluster.Robots++
 	}
 	switch EnrollmentPhase(record) {

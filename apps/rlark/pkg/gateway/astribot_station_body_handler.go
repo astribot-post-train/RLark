@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 //go:embed astribot_s1u_capabilities.json
@@ -90,7 +91,7 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "Member node identity does not match the site node record")
 		return
 	}
-	model, body := node.Labels["rlark.io/robot-model"], node.Labels["rlark.io/robot-body"]
+	model, body := node.Labels[stationv1alpha1.RobotModelLabel], node.Labels["rlark.io/robot-body"]
 	capabilities := stationModelCapabilities(model)
 	c.Header("Cache-Control", "no-store")
 	if capabilities == nil || !s1uBodyVariants[body] {

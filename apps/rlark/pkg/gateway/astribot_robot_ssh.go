@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // The machines people work from and the nodes know each other's ssh keys through RLark. A key on the SSH key page
@@ -62,7 +63,7 @@ func (g *Gateway) sshNodes(ctx context.Context) ([]robotSSH, error) {
 	}
 	robots := make([]robotSSH, 0, len(nodes.Items))
 	for _, node := range nodes.Items {
-		if _, robot := node.Labels["rlark.io/robot-model"]; !robot && node.Annotations[x86SSHKeysAnnotation] == "" {
+		if _, robot := node.Labels[stationv1alpha1.RobotModelLabel]; !robot && node.Annotations[x86SSHKeysAnnotation] == "" {
 			continue
 		}
 		robot := robotSSH{Name: node.Name, Namespace: node.Namespace, DisplayName: node.Spec.DisplayName}

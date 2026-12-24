@@ -118,7 +118,7 @@ func enrollmentModel(record *stationv1alpha1.NetworkEnrollment) string {
 	if observation := record.Status.Observation; observation != nil && observation.Identity != nil {
 		observed = observation.Identity.Model
 	}
-	return cmp.Or(record.Labels["rlark.io/robot-model"], record.Labels[rlarkv1alpha1.LabelNodeCategory], observed)
+	return cmp.Or(record.Labels[stationv1alpha1.RobotModelLabel], record.Labels[rlarkv1alpha1.LabelNodeCategory], observed)
 }
 
 // EnrollmentFilter is which site nodes a list keeps and in what order, as the query keys q, phase, model, zone,

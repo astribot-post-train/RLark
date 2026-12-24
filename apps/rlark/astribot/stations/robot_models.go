@@ -136,7 +136,7 @@ func (r RobotModelRoutes) nodeReferences(ctx context.Context) (map[string]int, e
 	for i := range nodes.Items {
 		item, labels := &nodes.Items[i], nodes.Items[i].GetLabels()
 		key := item.GetNamespace() + "/" + item.GetName()
-		record(labels["rlark.io/robot-model"], key)
+		record(labels[stationv1alpha1.RobotModelLabel], key)
 		record(labels["station.rlark.io/machine-model"], key)
 	}
 	enrollments, err := r.Station.Resource(r.Enrollments).List(ctx, metav1.ListOptions{})
@@ -147,7 +147,7 @@ func (r RobotModelRoutes) nodeReferences(ctx context.Context) (map[string]int, e
 		var enrollment stationv1alpha1.NetworkEnrollment
 		_ = runtime.DefaultUnstructuredConverter.FromUnstructured(enrollments.Items[i].Object, &enrollment)
 		key := enrollment.Namespace + "/" + enrollment.Name
-		record(enrollment.Labels["rlark.io/robot-model"], key)
+		record(enrollment.Labels[stationv1alpha1.RobotModelLabel], key)
 		if enrollment.Status.Observation != nil && enrollment.Status.Observation.Identity != nil {
 			record(enrollment.Status.Observation.Identity.Model, key)
 		}

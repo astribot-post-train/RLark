@@ -103,7 +103,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 		return apierrors.NewConflict(resource, node.Name, errors.New("site node no longer matches this robot instance"))
 	}
 	if uid == "" || string(node.Status.KubernetesNodeUID) != uid || node.GetDeletionTimestamp() != nil ||
-		node.Labels["rlark.io/robot-model"] == "" {
+		node.Labels[stationv1alpha1.RobotModelLabel] == "" {
 		return conflict()
 	}
 	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(node.Namespace), node.Name)

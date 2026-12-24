@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // vendorCameraURL is where an S1U's Orin, at its address on the site's own network, takes a WebRTC offer.
@@ -66,7 +67,7 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 
 // robotAtAddress is the S1U's Node with this tunnel address, nil when there is none.
 func (g *Gateway) robotAtAddress(ctx context.Context, address string) (*rlarkv1alpha1.Node, error) {
-	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{LabelSelector: "rlark.io/robot-model=s1u"})
+	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{LabelSelector: stationv1alpha1.RobotModelLabel + "=s1u"})
 	if err != nil {
 		return nil, err
 	}
