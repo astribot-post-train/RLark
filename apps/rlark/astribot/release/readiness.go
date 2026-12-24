@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,12 +22,10 @@ func outOfService(node corev1.Node) string {
 	if node.Spec.Unschedulable {
 		return "cordoned"
 	}
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
-			return ""
-		}
+	if !rollout.NodeReady(&node) {
+		return "not Ready"
 	}
-	return "not Ready"
+	return ""
 }
 
 // deploymentSettled: every replica is of the current template, runs image
@@ -49,9 +48,9 @@ func deploymentSettled(ctx context.Context, member kubernetes.Interface, namespa
 }
 
 // daemonSetSettled: every node the DaemonSet is for has a Pod, and on every node in service the Pod is of its current
-// template, runs the images (container name -> image; "" is every container) and is ready. A node out of service
-// (cordoned, not Ready, or gone) holds nobody up, nor does a Pod left on one: such a Pod is never confirmed gone.
-func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespace, name string, images map[string]string) (string, error) {
+// template, runs containers that are asStated and is ready. A node out of service (cordoned, not Ready, or gone) holds
+// nobody up, nor does a Pod left on one: such a Pod is never confirmed gone.
+func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespace, name string, asStated func(corev1.Container) bool) (string, error) {
 	daemonSet, err := member.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err) && name == nodeAgentDaemon:
@@ -59,8 +58,7 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	case apierrors.IsNotFound(err):
 		// One of Station's the cluster does not run.
 		return "", nil
-	}
-	if err != nil {
+	case err != nil:
 		return "", err
 	}
 	if daemonSet.Status.ObservedGeneration < daemonSet.Generation {
@@ -85,29 +83,15 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	var behind []string
 	withPod := map[string]bool{}
 	for _, pod := range pods.Items {
-		node, placed := pod.Spec.NodeName, ""
-		if node == "" {
-			// The scheduler found no room for it: the node is the one the DaemonSet controller made it for.
-			node = pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchFields[0].Values[0]
-			placed = " (not placed)"
-		}
+		node, placed := podNode(pod)
 		withPod[node] = true
-		if !inService[node] {
+		if !inService[node] || podCurrent(pod, daemonSet, asStated) {
 			continue
 		}
-		// The DaemonSet controller's own marks, which the cluster agent's rollout replaces Pods by.
-		current := podReady(pod) && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
-		for _, container := range pod.Spec.Containers {
-			if image, named := images[container.Name]; named || images[""] != "" {
-				if !named {
-					image = images[""]
-				}
-				current = current && container.Image == image
-			}
+		if !placed {
+			node += " (not placed)"
 		}
-		if !current {
-			behind = append(behind, node+placed)
-		}
+		behind = append(behind, node)
 	}
 	if len(behind) > 0 {
 		slices.Sort(behind)
@@ -118,6 +102,24 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 		return fmt.Sprintf("%s/%s: %d nodes have no Pod yet", namespace, name, missing), nil
 	}
 	return "", nil
+}
+
+// podNode is the node a DaemonSet's Pod is on, or, when the scheduler found no room for it (placed is false), the one
+// the DaemonSet controller made it for.
+func podNode(pod corev1.Pod) (name string, placed bool) {
+	if pod.Spec.NodeName != "" {
+		return pod.Spec.NodeName, true
+	}
+	required := pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+	return required.NodeSelectorTerms[0].MatchFields[0].Values[0], false
+}
+
+// podCurrent: the Pod is ready, runs what is stated, and is of the DaemonSet's current template by the DaemonSet
+// controller's own marks, which the cluster agent's rollout replaces Pods by.
+func podCurrent(pod corev1.Pod, daemonSet *appsv1.DaemonSet, asStated func(corev1.Container) bool) bool {
+	return podReady(pod) &&
+		pod.Labels[rollout.TemplateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration] &&
+		!slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool { return !asStated(container) })
 }
 
 func podReady(pod corev1.Pod) bool {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -16,34 +17,43 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+const stationAgentStage = "station-agents"
+
 // stationAgentChanges are the Station agents' images and pull account, and with a tree every field of a Station
 // DaemonSet that differs from what the tree states.
 func (r *Run) stationAgentChanges(ctx context.Context, current State) ([]Change, error) {
-	const stage = "station-agents"
-	changes := Changes(stage, current, r.Desired)
+	changes := Changes(stationAgentStage, current, r.Desired)
 	if r.Tree == nil {
 		return changes, nil
 	}
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		for _, name := range StationDaemonSets {
-			has, made, err := r.stationDaemonSet(ctx, cluster, name)
+			made, err := r.stationTemplateChanges(ctx, cluster, name)
 			if err != nil {
 				return nil, err
 			}
-			if has == nil {
-				continue
-			}
-			// What the cluster's API server makes of it, so that what it fills in is no difference.
-			served, err := r.Site.Members[cluster].AppsV1().DaemonSets(stationNamespace).Update(ctx, made, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
-			if err != nil {
-				return nil, fmt.Errorf("cluster %s: DaemonSet %s as the tree states it: %w", cluster, name, err)
-			}
-			for _, differs := range differences(stationDaemonSetView(has), stationDaemonSetView(served), true) {
-				// The images and the pull account are the lines above.
-				if !strings.HasSuffix(differs.path, "].image") && !strings.Contains(differs.path, ".imagePullSecrets") {
-					changes = append(changes, Change{Stage: stage, What: cluster + " DaemonSet " + name + " " + differs.path, From: differs.from, To: differs.to})
-				}
-			}
+			changes = append(changes, made...)
+		}
+	}
+	return changes, nil
+}
+
+// stationTemplateChanges are the fields of a cluster's Station DaemonSet the run changes, but its images and pull
+// account, which stationAgentDiff names.
+func (r *Run) stationTemplateChanges(ctx context.Context, cluster, name string) ([]Change, error) {
+	has, made, err := r.stationDaemonSet(ctx, cluster, name)
+	if err != nil || has == nil {
+		return nil, err
+	}
+	// What the cluster's API server makes of it, so that what it fills in is no difference.
+	served, err := r.Site.Members[cluster].AppsV1().DaemonSets(stationNamespace).Update(ctx, made, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
+	if err != nil {
+		return nil, fmt.Errorf("cluster %s: DaemonSet %s as the tree states it: %w", cluster, name, err)
+	}
+	var changes []Change
+	for _, differs := range differences(stationDaemonSetView(has), stationDaemonSetView(served), true) {
+		if !strings.HasSuffix(differs.path, "].image") && !strings.Contains(differs.path, ".imagePullSecrets") {
+			changes = append(changes, Change{Stage: stationAgentStage, What: cluster + " DaemonSet " + name + " " + differs.path, From: differs.from, To: differs.to})
 		}
 	}
 	return changes, nil
@@ -93,30 +103,32 @@ func (r *Run) setStationAgents(ctx context.Context, _ State) error {
 
 // nodeAgentsLeft are the node agents' DaemonSets of every cluster not yet replaced and ready.
 func (r *Run) nodeAgentsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
-	return r.daemonSetsLeft(ctx, agentNamespace, func(want ClusterState) map[string]map[string]string {
-		return map[string]map[string]string{nodeAgentDaemon: {"": want.NodeAgent}}
+	return r.daemonSetsLeft(ctx, agentNamespace, []string{nodeAgentDaemon}, func(want ClusterState, container corev1.Container) bool {
+		return want.NodeAgent == "" || container.Image == want.NodeAgent
 	})
 }
 
 // stationAgentsLeft are Station's DaemonSets of every cluster not yet replaced and ready.
 func (r *Run) stationAgentsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
-	return r.daemonSetsLeft(ctx, stationNamespace, func(want ClusterState) map[string]map[string]string {
-		daemonSets := map[string]map[string]string{}
-		for _, name := range StationDaemonSets {
-			daemonSets[name] = map[string]string{"station-agent": want.StationAgent, "wireguard": want.StationWireguard}
+	return r.daemonSetsLeft(ctx, stationNamespace, StationDaemonSets, func(want ClusterState, container corev1.Container) bool {
+		switch container.Name {
+		case "station-agent":
+			return container.Image == want.StationAgent
+		case "wireguard":
+			return container.Image == want.StationWireguard
 		}
-		return daemonSets
+		return true
 	})
 }
 
-// daemonSetsLeft are the DaemonSets in namespace of every cluster, as stated of it (name -> container -> image), not
-// yet replaced and ready.
-func (r *Run) daemonSetsLeft(ctx context.Context, namespace string, stated func(ClusterState) map[string]map[string]string) ([]string, error) {
+// daemonSetsLeft are the DaemonSets names in namespace of every cluster not yet replaced and ready; asStated says
+// whether a container of theirs runs the image stated of its cluster.
+func (r *Run) daemonSetsLeft(ctx context.Context, namespace string, names []string, asStated func(ClusterState, corev1.Container) bool) ([]string, error) {
 	var left []string
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
-		daemonSets := stated(r.Desired.Clusters[cluster])
-		for _, name := range slices.Sorted(maps.Keys(daemonSets)) {
-			reading, err := daemonSetSettled(ctx, r.Site.Members[cluster], namespace, name, daemonSets[name])
+		want := r.Desired.Clusters[cluster]
+		for _, name := range slices.Sorted(slices.Values(names)) {
+			reading, err := daemonSetSettled(ctx, r.Site.Members[cluster], namespace, name, func(container corev1.Container) bool { return asStated(want, container) })
 			if err != nil {
 				return nil, err
 			}
@@ -162,15 +174,15 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 		made.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: want.StationPullSecret}}
 	}
 	made.Spec.UpdateStrategy = appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType}
-	if _, set := made.Annotations[rolloutAnnotation]; !set {
-		metav1.SetMetaDataAnnotation(&made.ObjectMeta, rolloutAnnotation, "{}")
+	if _, set := made.Annotations[rlark.RolloutAnnotation]; !set {
+		metav1.SetMetaDataAnnotation(&made.ObjectMeta, rlark.RolloutAnnotation, "{}")
 	}
 	return has, made, nil
 }
 
 // stationDaemonSetView is what a run compares of a Station DaemonSet, as JSON has it.
 func stationDaemonSetView(daemonSet *appsv1.DaemonSet) any {
-	return jsonValue(map[string]any{"metadata": map[string]any{"annotations": map[string]string{rolloutAnnotation: daemonSet.Annotations[rolloutAnnotation]}}, "spec": daemonSet.Spec})
+	return jsonValue(map[string]any{"metadata": map[string]any{"annotations": map[string]string{rlark.RolloutAnnotation: daemonSet.Annotations[rlark.RolloutAnnotation]}}, "spec": daemonSet.Spec})
 }
 
 // statedStationDaemonSet is the DaemonSet name of the tree's astribot/station/deploy/station-agent.yaml, rendered with the

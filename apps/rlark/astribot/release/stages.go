@@ -117,7 +117,7 @@ func init() {
 		"controller":      {services: []string{stationController}, left: (*Run).controllerReady},
 		"cluster-agents":  {diff: agentChanges, act: (*Run).setAgents, recreates: clusterAgentOwners},
 		"node-agents":     {diff: nodeAgentChanges, act: (*Run).setNodeAgents, left: (*Run).nodeAgentsLeft},
-		"station-agents":  {diff: stationAgentDiff, changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},
+		stationAgentStage: {diff: stationAgentDiff, changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},
 		"server":          {services: []string{"rlark-server", "rlark-controller-manager"}},
 		"console":         {services: []string{"astribot-iam", "rlark-ui"}, act: (*Run).operatorPreflight},
 		"addons":          {diff: addonChanges, act: (*Run).putAddons, left: (*Run).addonsLeft},

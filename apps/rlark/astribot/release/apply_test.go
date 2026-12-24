@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	appsv1 "k8s.io/api/apps/v1"
@@ -301,7 +303,7 @@ func (s *fakeSite) rollDeployment(cluster string, deployment *appsv1.Deployment)
 
 func (s *fakeSite) rollDaemonSet(cluster string, daemonSet *appsv1.DaemonSet) {
 	pod := s.pod(cluster, daemonSet.Namespace, daemonSet.Name, "DaemonSet", "", daemonSet.Spec.Template.Spec.Containers...)
-	pod.Labels[templateGenerationLabel] = daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
+	pod.Labels[rollout.TemplateGenerationLabel] = daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
 	_ = s.members[cluster].Tracker().Update(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, pod, pod.Namespace)
 }
 
@@ -1250,7 +1252,8 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 	pod("serving", newRLark, corev1.ConditionTrue)
 	pod("cordoned", newRLark, corev1.ConditionFalse) // ContainerCreating on a node whose network is broken
 	pod("down", oldRLark, corev1.ConditionTrue)
-	reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark})
+	ofTheRelease := func(container corev1.Container) bool { return container.Image == newRLark }
+	reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, ofTheRelease)
 	if err != nil || reading != "" {
 		t.Fatalf("%q %v", reading, err)
 	}
@@ -1262,7 +1265,7 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 		if _, err := daemonSets.UpdateStatus(context.Background(), daemonSet, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark}); err != nil || reading != want {
+		if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, ofTheRelease); err != nil || reading != want {
 			t.Fatalf("%d nodes desired: %q %v", desired, reading, err)
 		}
 	}
@@ -1276,7 +1279,7 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark}); err != nil || !strings.HasSuffix(reading, "ready on serving (not placed)") {
+	if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, ofTheRelease); err != nil || !strings.HasSuffix(reading, "ready on serving (not placed)") {
 		t.Fatalf("a Pod not placed: %q %v", reading, err)
 	}
 
@@ -1750,7 +1753,7 @@ func TestStationDaemonSetsAreMadeWhatTheTreeStates(t *testing.T) {
 	}
 	daemonSets := s.members["lab"].AppsV1().DaemonSets(stationNamespace)
 	stated, _ := daemonSets.Get(ctx, "station-agent-network", metav1.GetOptions{})
-	if stated.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType || stated.Annotations[rolloutAnnotation] != "{}" || stated.Spec.Template.Spec.Affinity == nil ||
+	if stated.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType || stated.Annotations[rlark.RolloutAnnotation] != "{}" || stated.Spec.Template.Spec.Affinity == nil ||
 		stated.Spec.Template.Spec.Containers[1].Image != wg || len(stated.Spec.Template.Spec.Volumes) != 7 {
 		t.Fatalf("station-agent-network is not as the tree states it: %+v", stated)
 	}
