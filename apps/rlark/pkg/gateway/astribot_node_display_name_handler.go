@@ -40,7 +40,8 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 		}
 		for _, other := range all.(*rlarkv1alpha1.NodeList).Items {
 			if (other.Namespace != namespace || other.Name != name) && (other.Name == displayName || other.Spec.DisplayName == displayName) {
-				respondError(c, http.StatusConflict, CodeResourceConflict, errDisplayNameUsed.Error()+" by "+other.Namespace+"/"+other.Name)
+				used := displayNameUsedError(other.Namespace + "/" + other.Name)
+				respondErrorWithDetails(c, http.StatusConflict, CodeResourceConflict, used.Error(), displayNameConflict(used))
 				return
 			}
 		}

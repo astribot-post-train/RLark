@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -81,7 +80,7 @@ func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 			}
 			for _, other := range clusters.Items {
 				if other.Name != cluster.Name && (other.Name == displayName || strings.TrimSpace(other.Spec.DisplayName) == displayName) {
-					return was, fmt.Errorf("%w by %s", errDisplayNameUsed, other.Name)
+					return was, displayNameUsedError(other.Name)
 				}
 			}
 		}

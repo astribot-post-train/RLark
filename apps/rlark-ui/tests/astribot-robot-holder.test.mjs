@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { returnsOffline, robotHolderConfirm, robotHolderState } from "../dist/test/astribot/lib/robotHolder.js";
+import { ApiError } from "../dist/test/api.js";
+import { returnsOffline, robotHolderConfirm, robotHolderRefusal, robotHolderState } from "../dist/test/astribot/lib/robotHolder.js";
 
 const node = (holder) => ({ metadata: { name: "s1u-314", labels: holder ? { "rlark.io/robot-holder": holder } : {} } });
 
@@ -34,4 +35,11 @@ test("only a return stopped at a robot that does not answer goes on offline", ()
   assert.equal(returnsOffline(stopped("vendor", "JoinBlocked")), false);
   assert.equal(returnsOffline(stopped("rlark", "NodeUnreachable")), false);
   assert.equal(returnsOffline(undefined), false);
+});
+
+test("a refused change of hands is said by the Gateway's reason", () => {
+  const refused = new ApiError(409, "the robot is changing hands already", { reason: "ChangingHands" });
+  assert.equal(robotHolderRefusal(refused, true), "正在交接中，等它完成");
+  assert.equal(robotHolderRefusal(refused, false), "the robot is changing hands already");
+  assert.equal(robotHolderRefusal(new Error("network down"), true), "network down");
 });

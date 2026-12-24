@@ -66,10 +66,10 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 		}
 		switch {
 		case view.Phase == "Admitted" && view.Problem == "":
-			respondError(c, http.StatusConflict, CodeResourceConflict, "the robot is changing hands already")
+			respondErrorFull(c, http.StatusConflict, CodeResourceConflict, "ChangingHands", "the robot is changing hands already", nil)
 			return
 		case holder == "" || view.Phase == "Discovered":
-			respondError(c, http.StatusConflict, CodeResourceConflict, "the robot did not join held by its vendor or by RLark")
+			respondErrorFull(c, http.StatusConflict, CodeResourceConflict, "NoHolder", "the robot did not join held by its vendor or by RLark", nil)
 			return
 		case holder == request.Holder && view.Problem == "":
 			c.JSON(http.StatusOK, gin.H{"holder": holder})
@@ -101,7 +101,7 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 		log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace, "node", name, "was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
 		switch {
 		case apierrors.IsConflict(err):
-			respondError(c, http.StatusConflict, CodeResourceConflict, "the robot changed meanwhile; try again")
+			respondErrorFull(c, http.StatusConflict, CodeResourceConflict, "ChangedMeanwhile", "the robot changed meanwhile; try again", nil)
 		case err != nil:
 			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
 		default:
@@ -128,7 +128,7 @@ func (g *Gateway) joinedMachine(c *gin.Context, machines dynamic.ResourceInterfa
 			}
 		}
 	}
-	respondError(c, http.StatusNotFound, CodeResourceNotFound, "no robot joined from the list of machines is this node")
+	respondErrorFull(c, http.StatusNotFound, CodeResourceNotFound, "NoMachine", "no robot joined from the list of machines is this node", nil)
 	return nil, false
 }
 

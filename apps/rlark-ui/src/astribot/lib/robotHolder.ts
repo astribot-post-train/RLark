@@ -1,4 +1,5 @@
 import { bilingual, type ZhEn } from "../i18n.js";
+import { errorBody } from "./errorBody.js";
 import type { Machine } from "./machine.js";
 
 // Who holds a robot (the Node label rlark.io/robot-holder) and who is to (its Machine, which only an administrator
@@ -120,14 +121,14 @@ export function robotOfflineReturnConfirm(name: string, zh: boolean): string {
   );
 }
 
+// The Gateway's refusals of a change of hands (PUT nodes/{name}/robot-holder), by its reason.
 const holderRefusals: Record<string, string> = {
-  "the robot is changing hands already": "正在交接中，等它完成",
-  "the robot did not join held by its vendor or by RLark": "没有归属记录，不能交接",
-  "the robot changed meanwhile; try again": "机器人状态刚变了，再试一次",
-  "no robot joined from the list of machines is this node": "机器列表里没有接入的这台机器人",
+  ChangingHands: "正在交接中，等它完成",
+  NoHolder: "没有归属记录，不能交接",
+  ChangedMeanwhile: "机器人状态刚变了，再试一次",
+  NoMachine: "机器列表里没有接入的这台机器人",
 };
 
-// The Gateway's refusal of a change of hands (PUT nodes/{name}/robot-holder), in words.
-export function robotHolderRefusal(message: string, zh: boolean): string {
-  return (zh && holderRefusals[message]) || message;
+export function robotHolderRefusal(error: Error, zh: boolean): string {
+  return (zh && holderRefusals[errorBody(error).reason ?? ""]) || error.message;
 }

@@ -135,7 +135,7 @@ test("the mock refuses a display name as the Gateway does, and the console says 
 test("only the Gateway's 400 and 409 are display-name refusals", () => {
   assert.equal(displayNameRefusal(new Error("network down")), undefined);
   assert.equal(displayNameRefusal(new ApiError(500, "HTTP 500: boom")), undefined);
-  assert.deepEqual(displayNameRefusal(new ApiError(409, "HTTP 409: display name already used by rlark-baidu-gpu")), {
+  assert.deepEqual(displayNameRefusal(new ApiError(409, "display name already used by rlark-baidu-gpu", { details: { usedBy: "rlark-baidu-gpu" } })), {
     status: 409,
     usedBy: "rlark-baidu-gpu",
   });
@@ -152,7 +152,7 @@ test("ClusterName adds the cluster ID only when it differs from the label", () =
 });
 
 test("a failed save says why the name was refused, or the error itself", () => {
-  const taken = new ApiError(409, "HTTP 409: display name already used by rlark-baidu-gpu");
+  const taken = new ApiError(409, "display name already used by rlark-baidu-gpu", { details: { usedBy: "rlark-baidu-gpu" } });
   assert.equal(displayNameFailure(taken, "cluster", false), "Already used by cluster rlark-baidu-gpu (as its display name or ID)");
   assert.equal(displayNameFailure(new Error("network down"), "node", true), "network down");
 });

@@ -23,9 +23,20 @@ const displayNameMaxLength = 64
 // the gateway runs as one replica.
 var displayNameMu sync.Mutex
 
-// errDisplayNameUsed is a display name another object already shows, as its
-// display name or as its metadata.name.
-var errDisplayNameUsed = errors.New("display name already used")
+// displayNameUsedError is a display name the object it names already shows, as
+// its display name or as its metadata.name.
+type displayNameUsedError string
+
+func (by displayNameUsedError) Error() string { return "display name already used by " + string(by) }
+
+// displayNameConflict is the details of the 409 for a displayNameUsedError; nil for any other error.
+func displayNameConflict(err error) map[string]any {
+	var by displayNameUsedError
+	if !errors.As(err, &by) {
+		return nil
+	}
+	return map[string]any{"usedBy": string(by)}
+}
 
 // validateDisplayName binds {displayName} and answers 400 for a name the CRD
 // would refuse. The name is trimmed; an empty one clears the display name.

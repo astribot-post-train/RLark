@@ -32,7 +32,7 @@ function useHolderChange(zh: boolean) {
     );
     const failed = results
       .flatMap((result, i) =>
-        result.status === "rejected" ? [`${nodeLabel(nodes[i])}: ${robotHolderRefusal((result.reason as Error).message, zh)}`] : [])
+        result.status === "rejected" ? [`${nodeLabel(nodes[i])}: ${robotHolderRefusal(result.reason as Error, zh)}`] : [])
       .join(bilingual(zh)("；", "; "));
     setError(failed);
     setSent(failed ? "" : sentText);
