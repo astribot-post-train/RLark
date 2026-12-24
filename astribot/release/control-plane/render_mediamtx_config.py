@@ -47,8 +47,6 @@ def render(settings, credentials):
         user("reader", [{"action": "read", "path": path} for path in paths]),
         user("control", [{"action": "api"}]),
     ]
-    if len({entry["user"] for entry in users}) != len(users):
-        raise ValueError("MediaMTX roles must use distinct usernames")
 
     config = {
         "logLevel": "info",
@@ -83,7 +81,6 @@ def write_private_file(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp")
     with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as stream:
-        os.fchmod(stream.fileno(), 0o600)
         stream.write(content)
     os.replace(temporary, path)
 
