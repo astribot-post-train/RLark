@@ -1,5 +1,4 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { bilingual } from "../i18n";
+import { PageSteps } from "./PageSteps";
 
 const looks = {
   icons: { frame: "stations-pagination", button: "secondary-button" },
@@ -20,33 +19,21 @@ export function FleetPagination({
   zh: boolean;
   onPage: (page: number) => void;
 }) {
-  const t = bilingual(zh);
   const { frame, button } = looks[look];
   return (
     <div className={frame}>
-      <button
-        type="button"
-        className={button}
-        disabled={page <= 1}
-        onClick={() => onPage(page - 1)}
-        aria-label={t("上一页", "Previous page")}
-        title={t("上一页", "Previous page")}
+      <PageSteps
+        page={page - 1}
+        lastPage={pageCount - 1}
+        inWords={look === "words"}
+        buttonClass={button}
+        zh={zh}
+        onPage={(index) => onPage(index + 1)}
       >
-        {look === "words" ? t("上一页", "Previous") : <ChevronLeft size={14} aria-hidden="true" />}
-      </button>
-      <span aria-live="polite">
-        {page} / {pageCount}
-      </span>
-      <button
-        type="button"
-        className={button}
-        disabled={page >= pageCount}
-        onClick={() => onPage(page + 1)}
-        aria-label={t("下一页", "Next page")}
-        title={t("下一页", "Next page")}
-      >
-        {look === "words" ? t("下一页", "Next") : <ChevronRight size={14} aria-hidden="true" />}
-      </button>
+        <span aria-live="polite">
+          {page} / {pageCount}
+        </span>
+      </PageSteps>
     </div>
   );
 }

@@ -12,6 +12,7 @@ import * as machineSelection from "../../dist/test/astribot/lib/machineSelection
 import * as nodeClass from "../../dist/test/astribot/lib/nodeClass.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import * as paging from "../../dist/test/astribot/lib/paging.js";
+import * as readAllPages from "../../dist/test/astribot/lib/readAllPages.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
@@ -164,11 +165,12 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
     "../api": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
     "../components/useAbortableRead": useAbortableReadOf(react),
     "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
+    "../components/tabKeyboard": loadPage("../components/tabKeyboard.ts", {}),
   });
   const handed = [];
   const page = () => render(() => {
     const tree = JoinNodePage({ zh: false });
-    for (const { props } of findAll(tree, ({ type }) => type === "SSHJoin")) handed.push([props.clusterID, props.selectedOperation?.record]);
+    for (const { props } of findAll(withParts(tree), ({ type }) => type === "SSHJoin")) handed.push([props.clusterID, props.selectedOperation?.record]);
     return tree;
   });
   const only = (name) => findAll(page(), ({ type }) => type === name || type.name === name)[0].props;
@@ -182,6 +184,19 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
   toolbar.onSelectCluster("b");
   page();
   assert.deepEqual(handed.filter(([cluster]) => cluster === "b"), [["b", undefined]]);
+});
+
+test("only the active tab of a list is reached by Tab, and an arrow chooses the next one", () => {
+  const { tabProps } = loadPage("../components/tabKeyboard.ts", {});
+  const chosen = [];
+  const tab = (id, active) => tabProps({ id, panelID: active ? "panel" : undefined, active, onSelect: () => chosen.push(id) });
+  const tabs = [tab("a", true), tab("b", false)];
+  assert.deepEqual(tabs.map((props) => [props.role, props["aria-selected"], props["aria-controls"], props.tabIndex]),
+    [["tab", true, "panel", 0], ["tab", false, undefined, -1]]);
+  const buttons = tabs.map((props) => ({ focus() {}, click: props.onClick }));
+  buttons[0].parentElement = { querySelectorAll: () => buttons };
+  tabs[0].onKeyDown({ key: "ArrowRight", currentTarget: buttons[0], preventDefault() {} });
+  assert.deepEqual(chosen, ["b"]);
 });
 
 test("the SSH ports are typed as text and the draft gets the numbers", () => {
@@ -307,7 +322,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
     "../lib/stationKeys": stationKeys,
   };
   const { useStationsData } = loadPage("useStationsData.ts", {
-    ...modules, "./useSiteNodes": loadPage("useSiteNodes.ts", modules),
+    ...modules, "../lib/listAllStations": loadPage("../lib/listAllStations.ts", { "../api.js": modules["../api"], "./readAllPages.js": readAllPages }), "./useSiteNodes": loadPage("useSiteNodes.ts", modules),
   });
   const data = () => render(() => useStationsData({ clusterID: "", publicInventory: false, zh: false }));
   data();
@@ -324,14 +339,19 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
 test("a reload asked for before the cluster filter changed reads the cluster chosen now", async () => {
   const { react, render } = hookRuntime();
   const read = [];
+  let repeated;
   const { useAutoRefresh } = loadPage("../../hooks.ts", { react }, {
     window: { setInterval() {}, clearInterval() {}, addEventListener() {}, removeEventListener() {} },
     document: { hidden: true, addEventListener() {}, removeEventListener() {} },
   });
   const { useStationsData } = loadPage("useStationsData.ts", {
     react, "../../hooks": { useAutoRefresh }, "../../api": { ApiError }, "../i18n": i18n, "../lib/stationKeys": stationKeys,
-    "../api": { stationsApi: { list: async ({ cluster_id }) => { read.push(cluster_id); return { items: [] }; } } },
     "../components/useAbortableRead": useAbortableReadOf(react),
+    "../lib/listAllStations": loadPage("../lib/listAllStations.ts", {
+      "../api.js": { stationsApi: { list: async ({ cluster_id }) => { read.push(cluster_id); return { items: [], continue: repeated }; } } },
+      "./readAllPages.js": readAllPages,
+    }),
+    "../lib/readAllPages": readAllPages,
     "../components/useNodeEvents": { useNodeEvents: () => {} },
     "./useSiteNodes": { useSiteNodes: () => ({ setSiteDataState() {} }) },
   });
@@ -341,6 +361,9 @@ test("a reload asked for before the cluster filter changed reads the cluster cho
   read.length = 0;
   await load();
   assert.deepEqual(read, ["b"]);
+  repeated = "same";
+  await load();
+  assert.deepEqual([read, data("b").error], [["b", "b", "b"], "Repeated station page cursor"]);
 });
 
 test("a robot that keeps its place without a record opens its details, in its own cluster", () => {
@@ -468,12 +491,28 @@ test("the failed self-check items are listed in the console's language", () => {
   });
   const selfCheck = JSON.stringify({ failed: [{ name: "camera head", detail: "no frame" }, { name: "driver", detail: "down" }] });
   const text = (zh) => JSON.stringify(withParts(StationTileOverlay({
-    zh, station: { metadata: { name: "robot", namespace: "ns" }, spec: {} }, tile: {}, versions: {},
-    labels: { "rlark.io/self-check-state": "failed" },
-    node: { metadata: { name: "robot", annotations: { "rlark.io/self-check": selfCheck } } },
+    card: {
+      zh, station: { metadata: { name: "robot", namespace: "ns" }, spec: {} },
+      labels: { "rlark.io/self-check-state": "failed" },
+      node: { metadata: { name: "robot", annotations: { "rlark.io/self-check": selfCheck } } },
+    },
+    tile: {}, facts: {}, versions: {}, camera: {},
   })));
   assert.ok(text(false).includes("camera head no frame, driver down"));
   assert.ok(text(true).includes("camera head no frame、driver down"));
+});
+
+test("a list's page buttons stop at its ends and are named by their words or their label", () => {
+  const { PageSteps } = loadPage("../components/PageSteps.tsx", { "react/jsx-runtime": jsxRuntime, "../i18n": i18n });
+  const asked = [];
+  const buttons = (props) =>
+    findAll(withParts(PageSteps({ lastPage: 2, zh: false, onPage: (page) => asked.push(page), ...props })), ({ type }) => type === "button")
+      .map(({ props: button }) => button);
+  assert.deepEqual([0, 1, 2].map((page) => buttons({ page }).map(({ disabled }) => disabled)), [[true, false], [false, false], [false, true]]);
+  for (const button of buttons({ page: 1 })) button.onClick();
+  assert.deepEqual(asked, [0, 2]);
+  assert.deepEqual(buttons({ page: 1 }).map((button) => button["aria-label"]), ["Previous page", "Next page"]);
+  assert.deepEqual(buttons({ page: 1, inWords: true }).map(({ children }) => children), ["Previous", "Next"]);
 });
 
 test("a refused delete is told in the station's own dialog", async () => {
@@ -768,6 +807,7 @@ test("a refused cluster action stays told in its dialog through the polls", asyn
     "./useClusterFilters": { useClusterFilters: () => ({ types: [], phases: [] }) },
     "./useClusterLifecycle": loadPage("useClusterLifecycle.ts", {
       react, "../../backend": { clustersApi: { lifecycle: () => refused("jobs are running") } },
+      "../components/useAction": { useAction: useActionOf(react) },
     }),
     "./useManagedClusters": loadPage("useManagedClusters.ts", {
       react,

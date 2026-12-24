@@ -104,16 +104,20 @@ function GuestRobotActions({ station, controls }: { station: RobotStation; contr
 function GuestStationCard({ station, controls }: { station: GuestStation; controls: GuestCardControls }) {
   const { detail, busy, selected, onOperate, onToggleSelect, onZoom } = controls;
   const key = guestStationKey(station);
-  return <StationCard surface="guest" variant="robot" zh station={station} node={{ metadata: { name: station.metadata.name } }}
-    nodeUID={station.spec.nodeUID} labels={station.labels} siteDataState="unavailable"
-    mediaClient={guestCameraMedia} mediaActive liveEnabled={false} fps={DEFAULT_CAMERA_FPS}
+  return <StationCard variant="robot" zh station={station} node={{ metadata: { name: station.metadata.name } }}
+    labels={station.labels} liveEnabled={false} fps={DEFAULT_CAMERA_FPS}
     expanded={detail !== undefined && guestStationKey(detail) === key}
-    chosen={selected.includes(key)} chooseDisabled={!guestSelectable(station)}
+    chosen={selected.includes(key)}
     power={{ pending: busy, press: (action) => onOperate(robotPowerAfter(action, robotPowerDesired(station.labels)), [station]) }}
     onToggle={() => controls.onOpenDetail(station)}
     onChoose={(checked) => onToggleSelect(key, checked)}
     onZoom={(view) => onZoom({ station, view, cell: guestPictureCells(station).find((cell) => cell.view === view) })}
-    guestActions={<GuestRobotActions station={station} controls={controls} />} />;
+    guest={{
+      actions: <GuestRobotActions station={station} controls={controls} />,
+      chooseDisabled: !guestSelectable(station),
+      mediaClient: guestCameraMedia,
+      nodeUID: station.spec.nodeUID,
+    }} />;
 }
 
 function GuestStationGroups({ fleet, collapsed, onToggleGroup, controls }: {

@@ -161,7 +161,6 @@ export function RouteDirectionDetail({
   onToggleReverse,
 }: RouteHeadProps & { trends: StationTrends | undefined; trendNow: number; paused: boolean }) {
   const t = bilingual(zh);
-  const { rtt, rate } = stationFormatters(zh);
   return (
     <section className="station-node-detail" aria-label={t("节点路径详情", "Node path details")}>
       <RouteHead
@@ -177,8 +176,6 @@ export function RouteDirectionDetail({
         source={directionSource}
         route={direction}
         labelCluster={labels.cluster}
-        formatRate={rate}
-        formatRtt={rtt}
         zh={zh}
         paused={paused}
       />

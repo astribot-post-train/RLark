@@ -20,7 +20,7 @@ import { bilingual } from "../i18n";
 import { formatUtcClock, type NetworkTone, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
 import type { NetworkObservabilityError, NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
 import type { NetworkObservabilityScope } from "./scope";
-import { recordedTransportLabel } from "../pages/network-observability/model";
+import { transportLabels } from "./transportLabels";
 
 const PROBE_STATE_OPTIONS = [
   { value: "", zh: "全部探测状态", en: "All probe states" },
@@ -247,7 +247,7 @@ export function PathFilters({ tableQuery, nodes, lang, searchText, onSearch, onQ
       >
         <option value="">{t("全部链路", "All transports")}</option>
         {(["ssh_relay", "direct_tcp"] as const).map((transport) => (
-          <option key={transport} value={transport}>{recordedTransportLabel(transport, zh)}</option>
+          <option key={transport} value={transport}>{t(...transportLabels[transport])}</option>
         ))}
       </select>
       <select

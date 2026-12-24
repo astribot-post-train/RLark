@@ -5,13 +5,13 @@ import type {
 } from "../api.js";
 import { bilingual } from "../i18n.js";
 
+export const clusterTitle = (id: string, displayNames: Record<string, string>) => displayNames[id]?.trim() || id;
+
 export function siteDisplay(
   site: SiteNetworkSite,
   displayNames: Record<string, string>,
 ) {
-  const clusterNames = site.clusters.map(
-    (id) => displayNames[id]?.trim() || id,
-  );
+  const clusterNames = site.clusters.map((id) => clusterTitle(id, displayNames));
   return {
     title: clusterNames.length === 1 ? clusterNames[0] : site.name,
     clusterNames,

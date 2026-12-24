@@ -12,13 +12,15 @@ import {
   stationSiteNetwork,
 } from "../../dist/test/astribot/pages/network-observability/siteFlows.js";
 import {
-  buildStationMap,
   stationDisplayDirection,
   stationLinkDistribution,
   stationLinkMetrics,
   stationLinkPriority,
-  stationLinkRows,
   stationLinkTone,
+} from "../../dist/test/astribot/pages/network-observability/linkMetrics.js";
+import {
+  buildStationMap,
+  stationLinkRows,
 } from "../../dist/test/astribot/pages/network-observability/stationMap.js";
 import {
   stationCard,
@@ -51,7 +53,7 @@ const paths = [
 ];
 
 test("groups physical peers and preserves directed samples", () => {
-  const map = buildStationMap(paths);
+  const map = buildStationMap(paths, []);
   assert.deepEqual(
     map.cards.map((card) => card.id),
     ["Cloud", "Lab", "Office"],
@@ -69,7 +71,7 @@ test("groups physical peers and preserves directed samples", () => {
 test("uses the two-row layout for more than six sites and places labels clear of cards", () => {
   const sites = ["A", "B", "C", "D", "E", "F", "G"];
   const wide = sites.slice(1).map((site, i) => row("a/01", `s${i}/01`, "A", site));
-  const scene = buildStationMap(wide);
+  const scene = buildStationMap(wide, []);
   assert.equal(scene.cards.length, 7);
   assert.equal(scene.edges.length, 6);
   for (const edge of scene.edges) {
@@ -214,7 +216,7 @@ test("site trends preserve sampled values, skip repeated reports, and leave a ga
     sentDelta: 600,
     sampleSeconds: 30,
   });
-  const [edge] = buildStationMap([report]).edges;
+  const [edge] = buildStationMap([report], []).edges;
   const first = recordStationLinkHistory(undefined, [report], now);
   assert.deepEqual(first.get(edge.id).points, [
     { time: now, traffic: 20, outbound: undefined, inbound: 20, maxRttMs: 2.4 },
@@ -397,7 +399,7 @@ test("site network counts distinct peers and keeps inbound and outbound readings
     }),
     row("b/01", "unknown", "Cloud", undefined),
   ];
-  const [hub, robot, silent] = stationSiteNetwork("Office", inventory, paths);
+  const [hub, robot, silent] = stationSiteNetwork("Office", inventory, paths, inventory);
   assert.equal(hub.id, "a/hub");
   assert.equal(hub.isRelay, true);
   assert.deepEqual([hub.localPeers, hub.externalPeers], [1, 1]);
@@ -417,7 +419,7 @@ test("site network counts distinct peers and keeps inbound and outbound readings
   assert.equal(silent.id, "a/02");
   assert.deepEqual(silent.outbound, []);
   assert.deepEqual(silent.inbound, []);
-  assert.deepEqual(stationSiteNetwork("Missing", inventory, paths), []);
+  assert.deepEqual(stationSiteNetwork("Missing", inventory, paths, inventory), []);
 });
 
 
@@ -455,7 +457,7 @@ test("a link reads from its left site, whichever end its paths start at", () => 
   const report = row("a/01", "b/01", "Office", "Cloud", {
     wireguardPeer: true, sentDelta: 100, sampleSeconds: 10,
   });
-  const edge = { ...buildStationMap([report]).edges[0], from: "Cloud", to: "Office" };
+  const edge = { ...buildStationMap([report], []).edges[0], from: "Cloud", to: "Office" };
   const card = (id, x, y) => ({ id, x, y });
   const read = (cards) => stationLinkRows({ cards, edges: [edge] }, (site) => site.toUpperCase())[0];
   const right = read([card("Cloud", 600, 0), card("Office", 0, 0)]);

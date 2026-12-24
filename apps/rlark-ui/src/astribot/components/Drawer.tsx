@@ -1,47 +1,29 @@
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { bilingual } from "../i18n";
+import { useEscape } from "./dialogKeyboard";
 
-// The panel that opens at the page's side: what it is about, the button that closes it, and its body.
-export function Drawer({
-  titleID,
-  overlayClass = "",
-  className,
-  headClass,
-  head,
-  zh,
-  onClose,
-  children,
-}: {
-  // The id of the heading in head, which names the panel.
-  titleID: string;
-  overlayClass?: string;
+// A panel over the right side of the page, closed by its button, by Escape or by a click beside it. heading holds the
+// element with titleID, which names the panel.
+export function Drawer({ className, headerClassName, overlayClassName = "", titleID, heading, zh, onClose, children }: {
   className: string;
-  headClass: string;
-  head: ReactNode;
+  headerClassName: string;
+  overlayClassName?: string;
+  titleID: string;
+  heading: ReactNode;
   zh: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
-  const closeLabel = bilingual(zh)("关闭", "Close");
+  const close = bilingual(zh)("关闭", "Close");
+  useEscape(onClose, false);
   return (
     <>
-      <div className={`addon-drawer-overlay ${overlayClass}`.trim()} onClick={onClose} />
-      <aside
-        className={`addon-drawer ${className}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleID}
-      >
-        <div className={`addon-drawer-header ${headClass}`}>
-          <div>{head}</div>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={onClose}
-            aria-label={closeLabel}
-            title={closeLabel}
-          >
+      <div className={`addon-drawer-overlay ${overlayClassName}`.trim()} onClick={onClose} />
+      <aside className={`addon-drawer ${className}`} role="dialog" aria-modal="true" aria-labelledby={titleID}>
+        <div className={`addon-drawer-header ${headerClassName}`}>
+          <div>{heading}</div>
+          <button type="button" className="icon-button" aria-label={close} title={close} onClick={onClose}>
             <X size={16} />
           </button>
         </div>

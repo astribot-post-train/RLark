@@ -1,9 +1,10 @@
 import { bilingual } from "../i18n";
-import { outstandingRestart, restartPhaseLabel, type NodeRestartOutstanding } from "../lib/nodeRestart";
+import {
+  outstandingRestart, restartPhaseLabel, type NodeRestartOutstanding, type StationRestart,
+} from "../lib/nodeRestart";
 import { rejoinBusy, rejoinObservation } from "../lib/robotRejoinTask";
 import { machineModel } from "../lib/siteNodeDisplay";
 import { stationPhase } from "../lib/stationDisplay";
-import type { StationRestart } from "./StationTileActions";
 import type { StationRejoinControl } from "./StationTileRecovery";
 import type { StationView } from "./stationView";
 import type { StationActions } from "./useStationsPage";

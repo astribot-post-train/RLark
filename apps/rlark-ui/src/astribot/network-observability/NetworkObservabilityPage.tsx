@@ -21,7 +21,6 @@ import {
 } from "./scope";
 import { withWebBase } from "../lib/webBase";
 import { StationTelemetry } from "../pages/network-observability/StationTelemetry";
-import { shouldShowRegistryFallback } from "../pages/network-observability/model";
 import { KpiTiles } from "./KpiTiles";
 import { PageHeader, PathFilters, ScopeBar } from "./NetworkObservabilityViews";
 import { PathDetail } from "./PathDetail";
@@ -195,8 +194,7 @@ export function NetworkObservabilityPage({ lang }: { lang: Lang }) {
   const anomalyCursorRef = useRef(0);
   const network = useNetworkObservability();
   const { controller, state, syncScope } = network;
-  const podPathUnavailable = shouldShowRegistryFallback({ disabled: state.disabled, errorStatus: state.error?.status ?? null });
-  const fallbackNode = useRegistryNodeName(podPathUnavailable, state.scope.node);
+  const fallbackNode = useRegistryNodeName(state.disabled, state.scope.node);
   const view = useMemo(() => derivePodMetricsView(state, searchText), [state, searchText]);
   const scoped = Boolean(state.scope.cluster || state.scope.node);
   const showPodMetrics = view.hasPodMetrics || showEmptyPodMetrics;
@@ -213,7 +211,7 @@ export function NetworkObservabilityPage({ lang }: { lang: Lang }) {
     </button>
   );
 
-  if (podPathUnavailable) {
+  if (state.disabled) {
     return (
       <PodPathUnavailableView
         zh={zh} paused={state.hidden} cluster={state.scope.cluster} node={fallbackNode}

@@ -5,7 +5,6 @@ import type { RegistryTagDetailPage } from "../registryApi";
 import { CopyButton } from "../components/CopyButton";
 import { Drawer } from "../components/Drawer";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { useEscape } from "../components/dialogKeyboard";
 import { bilingual } from "../i18n";
 import { pullCommand } from "../lib/registryCommands";
 import type { RepositoryPreview } from "../lib/registryRows";
@@ -105,15 +104,7 @@ function RegistryVersionCard({
   );
 }
 
-function RepositoryHeading({
-  repository,
-  reference,
-  zh,
-}: {
-  repository: string;
-  reference: string;
-  zh: boolean;
-}) {
+function RepositoryHeading({ repository, reference, zh }: { repository: string; reference: string; zh: boolean }) {
   const { namespace } = splitRepository(repository);
   return (
     <>
@@ -267,7 +258,6 @@ export function RegistryDrawer({
     zh,
     onFirstPage,
   });
-  useEscape(onClose, false);
 
   const versions = page ? groupRegistryVersions(page.items) : [];
   const latest = newestVersion(versions, onlyPage);
@@ -275,10 +265,10 @@ export function RegistryDrawer({
 
   return (
     <Drawer
-      titleID="registry-drawer-title"
       className="registry-drawer"
-      headClass="registry-drawer-header"
-      head={<RepositoryHeading repository={repository} reference={base} zh={zh} />}
+      headerClassName="registry-drawer-header"
+      titleID="registry-drawer-title"
+      heading={<RepositoryHeading repository={repository} reference={base} zh={zh} />}
       zh={zh}
       onClose={onClose}
     >

@@ -7,6 +7,8 @@ import { stationsApi, type StationItem, type StationSummary } from "../api";
 import { useLatestRead } from "../components/useAbortableRead";
 import { useNodeEvents } from "../components/useNodeEvents";
 import { bilingual } from "../i18n";
+import { listAllStations } from "../lib/listAllStations";
+import { RepeatedCursorError } from "../lib/readAllPages";
 import { indexNodes } from "../lib/stationKeys";
 import { useSiteNodes } from "./useSiteNodes";
 
@@ -19,35 +21,6 @@ function useListClock(items: StationItem[]) {
   }, []);
   useEffect(() => setNow(Date.now()), [items]);
   return now;
-}
-
-async function listStations(clusterID: string, publicInventory: boolean, signal: AbortSignal) {
-  const result: StationItem[] = [];
-  let next: string | undefined;
-  do {
-    // The sorted inventory has the Node labels and camera metadata in each station.
-    const page = await stationsApi.list(
-      {
-        sort: publicInventory ? "name" : undefined,
-        cluster_id: clusterID || undefined,
-        limit: "200",
-        continue: next,
-      },
-      signal,
-    );
-    result.push(...page.items);
-    next = page.continue || undefined;
-  } while (next);
-  return result;
-}
-
-async function readManagedStations(clusterID: string, signal: AbortSignal) {
-  const [records, clusters, nodes] = await Promise.all([
-    listStations(clusterID, false, signal),
-    clustersApi.list<ClusterSummary>(),
-    nodesApi.list(),
-  ]);
-  return { records, clusters, nodesByKey: indexNodes(nodes) };
 }
 
 type NodesByKey = Record<string, CRDNode>;
@@ -88,13 +61,14 @@ function useNodesByKey(publicInventory: boolean) {
   return { nodesByKey, updateNodes, nodeAt, nodeOf };
 }
 
-const readErrorText = (reason: unknown, publicInventory: boolean, zh: boolean) =>
-  publicInventory && reason instanceof ApiError
-    ? bilingual(zh)(
-        `场站列表加载失败（HTTP ${reason.status}）`,
-        `Station list failed to load (HTTP ${reason.status})`,
-      )
-    : (reason as Error).message;
+function readErrorText(reason: unknown, publicInventory: boolean, zh: boolean) {
+  const t = bilingual(zh);
+  if (reason instanceof RepeatedCursorError) return t("场站分页游标重复", "Repeated station page cursor");
+  if (publicInventory && reason instanceof ApiError) {
+    return t(`场站列表加载失败（HTTP ${reason.status}）`, `Station list failed to load (HTTP ${reason.status})`);
+  }
+  return (reason as Error).message;
+}
 
 export function useStationsData({
   clusterID,
@@ -112,13 +86,17 @@ export function useStationsData({
   const { loadSiteNodes, setSiteDataState, ...site } = useSiteNodes(clusters, clusterID);
   const now = useListClock(items);
 
+  // The sorted inventory includes Node labels and camera metadata in each station.
+  const listStations = (signal: AbortSignal) =>
+    listAllStations({ sort: publicInventory ? "name" : undefined, cluster_id: clusterID || undefined }, signal);
+
   const loadSummary = async (signal: AbortSignal) => {
     const summary = await stationsApi.summary(clusterID || undefined, signal).catch(() => undefined);
     if (!signal.aborted) setServerSummary(summary);
   };
 
   const loadPublicInventory = async (signal: AbortSignal) => {
-    const records = await listStations(clusterID, true, signal);
+    const records = await listStations(signal);
     if (signal.aborted) return;
     setItems(records);
     setSiteDataState("unavailable");
@@ -126,12 +104,16 @@ export function useStationsData({
 
   const loadManagedStations = async (signal: AbortSignal) => {
     void loadSummary(signal);
-    const latest = await readManagedStations(clusterID, signal);
+    const [records, latestClusters, latestNodes] = await Promise.all([
+      listStations(signal),
+      clustersApi.list<ClusterSummary>(),
+      nodesApi.list(),
+    ]);
     if (signal.aborted) return;
-    setClusters(latest.clusters);
-    nodes.updateNodes(() => latest.nodesByKey);
-    setItems(latest.records);
-    void loadSiteNodes(latest.clusters, signal);
+    setClusters(latestClusters);
+    nodes.updateNodes(() => indexNodes(latestNodes));
+    setItems(records);
+    void loadSiteNodes(latestClusters, signal);
   };
 
   // Set by the page's refresh button, until the read it asked for is over.

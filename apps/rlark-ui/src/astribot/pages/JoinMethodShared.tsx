@@ -137,7 +137,7 @@ export function MethodPanel({
 }) {
   return (
     <section className="join-method-panel astribot-panel-card">
-      <header className="join-method-head">
+      <header className="astribot-panel-head join-method-head">
         <div>
           <h3>{title}</h3>
           <p>{description}</p>

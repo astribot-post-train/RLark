@@ -25,7 +25,7 @@ function ActivityCard({
 }) {
   return (
     <article className="site-network-card">
-      <header className="site-network-card-head">
+      <header className="astribot-panel-head site-network-card-head">
         <div>
           <h3>{icon}{title}</h3>
           <p>{note}</p>

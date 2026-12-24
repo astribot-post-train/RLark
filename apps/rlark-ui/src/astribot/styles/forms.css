@@ -57,6 +57,29 @@
   background: var(--panel);
 }
 
+/* The head of a panel or a card in it: a title with a note under it, and what can be done to the panel. */
+.astribot-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+.astribot-panel-head :is(h2, h3) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.astribot-panel-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
 .astribot-select-card {
   min-width: 0;
   border: 1px solid var(--line);
@@ -151,6 +174,18 @@
   background: var(--orange);
 }
 
+/* The hint under a field or beside a switch. */
+.join-method-fields small,
+.join-machines-field small,
+.site-network-field small,
+.site-network-field-head small,
+.site-network-switch small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
 .astribot-input-group :is(input, select, textarea) {
   width: 100%;
   min-width: 0;
@@ -204,4 +239,10 @@
 
 .astribot-disclosure:not([open]) > :not(summary) {
   display: none;
+}
+
+@media (max-width: 760px) {
+  .astribot-page-head h2 {
+    font-size: 22px;
+  }
 }

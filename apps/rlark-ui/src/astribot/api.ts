@@ -320,7 +320,8 @@ export interface SiteNetworkNodeClass {
 export interface SiteNetworkDiscovery {
   enabled: boolean;
   ranges: string[];
-  intervalSeconds: number;
+  // The Gateway fills in its own when it is left out.
+  intervalSeconds?: number;
   from: { clusterID: string; nodeName: string };
   includeUnclassified?: boolean;
   sshPorts?: number[];

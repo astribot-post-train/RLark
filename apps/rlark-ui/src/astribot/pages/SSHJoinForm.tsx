@@ -4,22 +4,21 @@ import { TextField } from "../components/TextField";
 import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
-import type { NodeJoinTarget } from "../lib/nodeJoin";
 import { sshJoinFailure, sshJoinFailureReason } from "../lib/joinForm";
 import { AdvancedField } from "./AdvancedField";
 import { JoinAdvancedSummary } from "./JoinMethodShared";
 
-const emptyForm = (prefill?: NodeJoinTarget) => ({
-  address: prefill?.address ?? "",
-  user: prefill?.user ?? "",
+const emptyForm = {
+  address: "",
+  user: "",
   password: "",
   sudoPassword: "",
-  port: prefill?.port ?? "22",
-  nodeName: prefill?.nodeName ?? "",
+  port: "22",
+  nodeName: "",
   tunnelEndpoint: "",
-});
+};
 
-type SSHJoinFormState = ReturnType<typeof emptyForm>;
+type SSHJoinFormState = typeof emptyForm;
 
 // One field's value, change handler and disabled state, spread into its input.
 type FieldBinding = (field: keyof SSHJoinFormState) => {
@@ -172,7 +171,6 @@ function AdvancedFields({
 type SSHJoinFormProps = {
   zh: boolean;
   clusterID: string;
-  prefill?: NodeJoinTarget;
   pending: boolean;
   run: ReturnType<typeof useAction>["run"];
   onSubmit: () => void;
@@ -184,7 +182,6 @@ type SSHJoinFormProps = {
 export function SSHJoinForm({
   zh,
   clusterID,
-  prefill,
   pending,
   run,
   onSubmit,
@@ -192,7 +189,7 @@ export function SSHJoinForm({
   children,
 }: SSHJoinFormProps) {
   const t = bilingual(zh);
-  const [form, setForm] = useState(() => emptyForm(prefill));
+  const [form, setForm] = useState(emptyForm);
   const update = (patch: Partial<SSHJoinFormState>) => setForm((cur) => ({ ...cur, ...patch }));
   const field: FieldBinding = (name) => ({
     value: form[name],

@@ -1,5 +1,6 @@
 import { stationsApi, type NodeOperation } from "../api.js";
-import { isRejoinTerminal, readOperationPages } from "./robotRejoinTask.js";
+import { readAllPages } from "./readAllPages.js";
+import { isRejoinTerminal } from "./robotRejoinTask.js";
 
 export function operationStatusClass(phase?: string): string {
   if (phase === "Succeeded") return "status-online";
@@ -8,7 +9,7 @@ export function operationStatusClass(phase?: string): string {
 
 // Every operation of a cluster, over all pages, in the API's order: by name.
 export const listNodeOperations = (clusterID: string, signal?: AbortSignal) =>
-  readOperationPages((pageToken) => stationsApi.listNodeOperations(clusterID, signal, pageToken));
+  readAllPages((pageToken) => stationsApi.listNodeOperations(clusterID, signal, pageToken));
 
 // The same, newest first.
 export async function readNodeOperations(clusterID: string): Promise<NodeOperation[]> {

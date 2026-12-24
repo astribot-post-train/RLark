@@ -1,7 +1,7 @@
 import type { StationItem } from "../api";
 import { bilingual, type ZhEn } from "../i18n.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
-import { machineModel, type SiteNode } from "./siteNodeDisplay.js";
+import { stationModel, type SiteNode } from "./siteNodeDisplay.js";
 import {
   robotSelfCheckState,
   robotSelfCheckFailures,
@@ -11,7 +11,7 @@ import {
   vendorHolds,
   type RobotPowerState,
 } from "./robotPower.js";
-import { robotRepair } from "./robotRepair.js";
+import { robotCall } from "./robotRepair.js";
 import { robotPoseDesired } from "./robotPose.js";
 import { vendorCodesLabel } from "./vendorCodes.js";
 import { cameraCells, publishedCameras, type CameraCell } from "./cameras.js";
@@ -67,6 +67,8 @@ export interface FleetStation extends StationItem {
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
   site?: SiteNode;
+  // Its Node's annotation rlark.io/cameras, or the site view's copy while the page has no such Node.
+  cameraReport?: string;
 }
 
 export function defaultViewModeForCount(
@@ -132,28 +134,19 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
   const labels = item.labels ?? {};
   const annotations = item.annotations ?? {};
   const power = robotPowerState(labels);
-  const cameraFault = cameraCells(
-    publishedCameras(annotations["rlark.io/cameras"] ?? item.site?.cameras),
-    false,
-  ).some((camera) => camera.tone === "failed");
+  const cameraFault = cameraCells(publishedCameras(item.cameraReport), false).some(
+    (camera) => camera.tone === "failed",
+  );
   const cause = alertCause(labels, stationPhase(item), cameraFault);
   const alert: FleetAlert | undefined = cause && fleetAlerts[cause];
 
   const wantedHome = robotPoseDesired(labels) === "home";
   const atHome = labels["rlark.io/pose-state"] === "home";
   const notHome = wantedHome && !atHome;
-  // Called from RLark, or by the robot itself once its repair gave up.
-  const calling =
-    annotations["rlark.io/robot-call"] === "true" ||
-    robotRepair(annotations["rlark.io/repair"])?.phase === "called";
+  const { fromRLark, byItself } = robotCall(annotations);
+  const calling = fromRLark || byItself;
   return {
-    model:
-      machineModel(labels) ||
-      item.site?.declared_model ||
-      item.site?.observed_model ||
-      item.site?.declared_type ||
-      item.site?.observed_type ||
-      "",
+    model: stationModel(labels, item.site),
     zone: item.status?.site ?? "",
     powerBucket: powerBuckets[power] ?? "unknown",
     driverReady: power === "ready",
@@ -287,9 +280,6 @@ export function offlineCell(cell: CameraCell, zh: boolean): CameraCell {
 }
 
 export function stationCameraCells(item: FleetStation, zh: boolean) {
-  const cells = cameraCells(
-    publishedCameras(item.annotations?.["rlark.io/cameras"] ?? item.site?.cameras),
-    zh,
-  );
+  const cells = cameraCells(publishedCameras(item.cameraReport), zh);
   return stationTileState(item, item.labels).offline ? cells.map((cell) => offlineCell(cell, zh)) : cells;
 }

@@ -47,11 +47,11 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
   const t = bilingual(zh);
   return (
     <Drawer
-      titleID="station-operation-title"
-      overlayClass="stations-operation-overlay"
       className="station-drawer station-operation-drawer"
-      headClass="station-drawer-header"
-      head={
+      headerClassName="station-drawer-header"
+      overlayClassName="stations-operation-overlay"
+      titleID="station-operation-title"
+      heading={
         <>
           <span className="eyebrow">
             <Server size={13} />
@@ -88,7 +88,7 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
   );
 }
 
-// The operations of a cluster, and the one shown: read at once and every 3 s until it ends, for three minutes.
+// The operations of a cluster, and the one shown: read at once and every 3 s until it ends or is closed.
 function useNodeOperations(clusterID: string) {
   const [operations, setOperations] = useState<NodeOperation[]>([]);
   const [shown, setShown] = useState<NodeOperation>();
@@ -108,7 +108,7 @@ function useNodeOperations(clusterID: string) {
     const controller = new AbortController();
     void pollNodeOperation(shownName, clusterID, {
       intervalMs: 3000,
-      maxAttempts: 60,
+      maxAttempts: Infinity,
       signal: controller.signal,
       onUpdate: (operation) => {
         setShownError("");

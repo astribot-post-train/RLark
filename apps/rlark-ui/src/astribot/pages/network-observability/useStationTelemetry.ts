@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { stationsApi, type StationItem } from "../../api";
+import type { StationItem } from "../../api";
+import { listAllStations } from "../../lib/listAllStations";
 import { buildStationOverview } from "../../lib/stationOverview";
 import {
   stationTelemetryFreshnessMs,
@@ -36,20 +37,6 @@ function stationMapPaths(
       (!cluster || path.sourceCluster === cluster) &&
       (!node || path.sourceNode === node),
   );
-}
-
-async function listStations(signal: AbortSignal) {
-  const items: StationItem[] = [];
-  const seen = new Set<string>();
-  let next: string | undefined;
-  do {
-    if (next && seen.has(next)) throw new Error("Station pagination did not advance");
-    if (next) seen.add(next);
-    const page = await stationsApi.list({ limit: "200", continue: next }, signal);
-    items.push(...page.items);
-    next = page.continue;
-  } while (next);
-  return items;
 }
 
 function nextSnapshot(
@@ -104,7 +91,7 @@ export function useStationTelemetry(paused: boolean, cluster: string, node: stri
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
-        const items = await listStations(abort.signal);
+        const items = await listAllStations({}, abort.signal);
         if (abort.signal.aborted) return;
         const now = Date.now();
         setSnapshot((previous) => nextSnapshot(previous, items, { cluster, node }, now));

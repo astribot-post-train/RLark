@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentProps } from "react";
 import { AlertTriangle, Boxes, ChevronLeft, RefreshCw } from "lucide-react";
 import { RefreshOverlay } from "../../components/shared";
 import type { SiteNetworkView } from "../api";
 import { bilingual } from "../i18n";
-import { siteDisplay, validateDiscovery } from "../lib/siteNetwork";
+import { clusterTitle, siteDisplay, validateDiscovery } from "../lib/siteNetwork";
 import { NetworkDiagnostics } from "./NetworkDiagnostics";
 import { SiteDiscoveryEditor } from "./SiteDiscoveryEditor";
 import { SiteTabs } from "./SiteTabs";
@@ -14,6 +14,7 @@ import "./SiteNetworkSettings.css";
 import "./SiteDiscoveryEditor.css";
 
 type Navigate = (id: string, sub?: string) => void;
+type SiteDrafts = ReturnType<typeof useSiteDrafts>;
 
 // The spec has changes the SiteNetwork controller has not applied yet.
 const isGenerationPending = (data: SiteNetworkView) => (data.status.observedGeneration ?? 0) < data.generation;
@@ -73,7 +74,7 @@ function NetworkStatusBanner({ data, zh }: { data: SiteNetworkView; zh: boolean 
   );
 }
 
-function ErrorBanners({ network, zh }: { network: ReturnType<typeof useSiteDrafts>; zh: boolean }) {
+function ErrorBanners({ network, zh }: { network: SiteDrafts; zh: boolean }) {
   const t = bilingual(zh);
   const { readOnly, loadError, actionError } = network;
   return (
@@ -98,10 +99,9 @@ function ErrorBanners({ network, zh }: { network: ReturnType<typeof useSiteDraft
   );
 }
 
-type Network = ReturnType<typeof useSiteDrafts>;
-
-// The network's Hubs, how many each site has, and what the page reads about the sites, again for every new data.
-function useHubsAndInsights(data: SiteNetworkView, { savedEvents }: Network, zh: boolean) {
+// The chosen site (the first until one is), the Hubs of the network and what was read of its sites.
+function useChosenSite(data: SiteNetworkView, savedEvents: SiteDrafts["savedEvents"], zh: boolean) {
+  const [chosenSite, selectSite] = useState("");
   const hubs = useMemo(() => data.members.filter((member) => member.role === "Hub"), [data]);
   const hubCounts = useMemo(
     () => new Map(data.sites.map(({ name }) => [name, hubs.filter((hub) => hub.site === name).length])),
@@ -110,59 +110,81 @@ function useHubsAndInsights(data: SiteNetworkView, { savedEvents }: Network, zh:
   const insights = useSiteInsights(data, hubCounts, savedEvents, zh);
   const { loadInsights } = insights;
   useEffect(() => void loadInsights(data), [data, loadInsights]);
-  return { hubs, hubCounts, insights };
+  const site = data.sites.find((item) => item.name === chosenSite) ?? data.sites[0];
+  return { site, selectSite, hubs, hubCounts, insights };
 }
 
-type SiteWorkbenchProps = { data: SiteNetworkView; network: Network; zh: boolean; navigate: Navigate };
+type SharedPanelProps = Pick<
+  ComponentProps<typeof SiteDiscoveryEditor>,
+  "siteHubs" | "clusterTitle" | "generationPending" | "readOnly" | "zh"
+>;
 
-function SiteWorkbench({ data, network, zh, navigate }: SiteWorkbenchProps) {
-  const [chosenSite, selectSite] = useState("");
-  const [unclassifiedOpen, setUnclassifiedOpen] = useState<Record<string, boolean>>({});
-  const { hubs, hubCounts, insights } = useHubsAndInsights(data, network, zh);
+// The tabs of the sites and the editor of the chosen one.
+function SiteBoard({ data, network, chosen, shared }: {
+  data: SiteNetworkView;
+  network: SiteDrafts;
+  chosen: ReturnType<typeof useChosenSite>;
+  shared: SharedPanelProps;
+}) {
+  const { site, selectSite, hubs, hubCounts, insights } = chosen;
   const { clusterDisplayNames } = insights;
-  const site = data.sites.find((item) => item.name === chosenSite) ?? data.sites[0];
+  const { pending, refreshing } = network;
+  const { zh } = shared;
+  const [unclassifiedOpen, setUnclassifiedOpen] = useState<Record<string, boolean>>({});
   const draft = network.draftOf(site);
   const dirty = network.isDirty(site.name);
-  const { pending, refreshing, readOnly } = network;
-  const shared = {
+  return (
+    <div className="refreshable-region" aria-busy={pending || refreshing}>
+      <div className="site-network-board">
+        <SiteTabs
+          sites={data.sites}
+          selectedSite={site.name}
+          clusterDisplayNames={clusterDisplayNames}
+          hubCounts={hubCounts}
+          isDirty={network.isDirty}
+          zh={zh}
+          onSelectSite={selectSite}
+        />
+        <SiteDiscoveryEditor
+          {...shared}
+          site={site}
+          display={siteDisplay(site, clusterDisplayNames)}
+          draft={draft}
+          dirty={dirty}
+          validation={dirty || !site.discovery?.enabled ? validateDiscovery(draft, zh) : ""}
+          notice={network.notices[site.name]}
+          hubs={hubs}
+          pending={pending}
+          unclassifiedOpen={unclassifiedOpen[site.name] ?? Boolean(draft.includeUnclassified)}
+          onToggleUnclassified={(isOpen) => setUnclassifiedOpen((current) => ({ ...current, [site.name]: isOpen }))}
+          onUpdateDraft={(update) => network.updateDraft(site, update)}
+          onDiscard={() => network.discard(site)}
+          onSave={() => network.save(site)}
+        />
+      </div>
+      <RefreshOverlay visible={refreshing} label={bilingual(zh)("正在刷新站点网络…", "Refreshing site network…")} />
+    </div>
+  );
+}
+
+function SiteWorkbench({ data, network, zh, navigate }: {
+  data: SiteNetworkView;
+  network: SiteDrafts;
+  zh: boolean;
+  navigate: Navigate;
+}) {
+  const chosen = useChosenSite(data, network.savedEvents, zh);
+  const { site, selectSite, hubs, insights } = chosen;
+  const shared: SharedPanelProps = {
     siteHubs: hubs.filter((hub) => hub.site === site.name),
-    clusterTitle: (id: string) => clusterDisplayNames[id]?.trim() || id,
+    clusterTitle: (id) => clusterTitle(id, insights.clusterDisplayNames),
     generationPending: isGenerationPending(data),
-    readOnly,
+    readOnly: network.readOnly,
     zh,
   };
   return (
     <>
-      <div className="refreshable-region" aria-busy={pending || refreshing}>
-        <div className="site-network-board">
-          <SiteTabs
-            sites={data.sites}
-            selectedSite={site.name}
-            clusterDisplayNames={clusterDisplayNames}
-            hubCounts={hubCounts}
-            isDirty={network.isDirty}
-            zh={zh}
-            onSelectSite={selectSite}
-          />
-          <SiteDiscoveryEditor
-            {...shared}
-            site={site}
-            display={siteDisplay(site, clusterDisplayNames)}
-            draft={draft}
-            dirty={dirty}
-            validation={dirty || !site.discovery?.enabled ? validateDiscovery(draft, zh) : ""}
-            notice={network.notices[site.name]}
-            hubs={hubs}
-            pending={pending}
-            unclassifiedOpen={unclassifiedOpen[site.name] ?? Boolean(draft.includeUnclassified)}
-            onToggleUnclassified={(isOpen) => setUnclassifiedOpen((current) => ({ ...current, [site.name]: isOpen }))}
-            onUpdateDraft={(update) => network.updateDraft(site, update)}
-            onDiscard={() => network.discard(site)}
-            onSave={() => network.save(site)}
-          />
-        </div>
-        <RefreshOverlay visible={refreshing} label={bilingual(zh)("正在刷新站点网络…", "Refreshing site network…")} />
-      </div>
+      <SiteBoard data={data} network={network} chosen={chosen} shared={shared} />
       <NetworkDiagnostics
         {...shared}
         data={data}

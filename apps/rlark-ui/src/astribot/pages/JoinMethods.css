@@ -2,28 +2,11 @@
    JoinMethodShared). */
 
 .join-method-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
-}
-
-.join-method-head h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
 .join-method-head p {
-  margin: 4px 0 0;
-  color: var(--muted);
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -65,13 +48,6 @@
   font-weight: 600;
 }
 
-.join-method-fields small {
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.45;
-}
-
 /* ---------- advanced disclosures ---------- */
 
 .join-node-advanced {
@@ -102,11 +78,6 @@
 
 .join-form-advanced > summary:hover {
   background: var(--sunken);
-}
-
-.join-form-advanced > summary:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 
 .join-form-advanced[open] > summary {

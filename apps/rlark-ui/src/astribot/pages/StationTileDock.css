@@ -103,18 +103,28 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The administrator's whole-machine restart, on the card: a chip carrying the state the Node records (submitted,
-   waiting with the tuner's reason, restarting, restarted, failed) and one control group of its own. */
-.stations-page .station-tile-restart.is-sending,
-.stations-page .station-tile-restart.is-submitted { color: color-mix(in srgb, var(--blue) 76%, var(--ink)); }
+/* How far each has come: blue on its way, orange held back or under way, green reached, red failed. */
+.stations-page .station-tile-rejoin-status,
+.stations-page .station-tile-restart:is(.is-sending, .is-submitted),
+.stations-page .station-tile-request:is(.is-sending, .is-accepted) { color: color-mix(in srgb, var(--blue) 76%, var(--ink)); }
 
 .stations-page .station-tile-restart.is-waiting { color: color-mix(in srgb, var(--orange) 82%, var(--ink)); }
+
+.stations-page .station-tile-desired-pose,
+.stations-page .station-tile-request.is-unconfirmed { color: color-mix(in srgb, var(--orange) 80%, var(--ink)); }
+
+.stations-page .station-tile-rejoin-status.is-Running,
 .stations-page .station-tile-restart.is-acting { color: color-mix(in srgb, var(--orange) 76%, var(--ink)); }
-.stations-page .station-tile-restart.is-done { color: var(--green-ink); }
 
-.stations-page .station-tile-restart.is-failed,
-.stations-page .station-tile-restart.is-unconfirmed { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
+.stations-page .station-tile-rejoin-status.is-Succeeded,
+.stations-page .station-tile-restart.is-done,
+.stations-page .station-tile-request.is-observed { color: var(--green-ink); }
 
+.stations-page .station-tile-rejoin-status:is(.is-Failed, .is-Blocked),
+.stations-page .station-tile-restart:is(.is-failed, .is-unconfirmed),
+.stations-page .station-tile-request.is-failed { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
+
+/* The administrator's whole-machine restart has a control group of its own. */
 .stations-page .station-tile-action-group.is-restart { border-color: color-mix(in srgb, var(--orange) 46%, var(--line)); }
 .stations-page .station-tile-action-group.is-restart.is-blocked { opacity: .72; }
 .stations-page .station-tile-action.is-restart { color: color-mix(in srgb, var(--orange) 70%, var(--ink)); }
@@ -185,17 +195,6 @@
 
 #root .stations-page .station-tile-actions .robot-pose-button:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 12%, transparent); }
 #root .stations-page .station-tile-actions .robot-pose-button:disabled { opacity: .52; }
-
-/* A robot wanted home that is not there: why, in the status line. */
-.stations-page .station-tile-desired-pose { color: color-mix(in srgb, var(--orange) 80%, var(--ink)); }
-
-/* The request's own progress: sending, accepted, then the robot's report or the reason it has not arrived. */
-.stations-page .station-tile-request.is-accepted,
-.stations-page .station-tile-request.is-sending { color: color-mix(in srgb, var(--blue) 76%, var(--ink)); }
-
-.stations-page .station-tile-request.is-observed { color: var(--green-ink); }
-.stations-page .station-tile-request.is-unconfirmed { color: color-mix(in srgb, var(--orange) 80%, var(--ink)); }
-.stations-page .station-tile-request.is-failed { color: color-mix(in srgb, var(--red) 78%, var(--ink)); }
 
 .stations-page .station-tile-action-note {
   order: 1;

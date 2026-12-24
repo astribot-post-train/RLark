@@ -17,7 +17,7 @@ import {
   type RobotPowerAction,
 } from "../lib/robotPower.js";
 import { robotRepair, robotRepairStepLabel, type RobotRepair } from "../lib/robotRepair";
-import { clockTime } from "../lib/stationFormat";
+import { sampleClock } from "../lib/stationFormat";
 import type { StationView } from "./stationView";
 
 type OnPower = (action: RobotPowerAction, label: string) => void;
@@ -30,7 +30,7 @@ const powerSequence = (["power_on", "driver_on", "driver_off", "power_off"] as c
 const selfCheckClasses: Record<string, string> = { ok: "status-online", failed: "status-failed" };
 
 function formatClock(seconds: number | null | undefined, zh: boolean): string {
-  return seconds ? clockTime(seconds, zh) : "—";
+  return seconds ? sampleClock(zh).format(seconds * 1000) : "—";
 }
 
 function RobotPowerFacts({ labels, zh }: { labels?: Record<string, string>; zh: boolean }) {

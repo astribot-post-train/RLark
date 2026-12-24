@@ -7,7 +7,6 @@ import {
   type CameraCell,
   type CameraView,
 } from "../lib/cameras";
-import type { SiteNode } from "../lib/siteNodeDisplay";
 import { stationExpanderID } from "../lib/stationElementIDs";
 import { keyOf } from "../lib/stationKeys";
 
@@ -48,14 +47,13 @@ function useStationZoom() {
     cameraView: CameraView,
     trigger: HTMLElement,
     context: {
-      siteNode?: SiteNode;
-      cameraAnnotation?: string;
+      cameraReport?: string;
       zh: boolean;
       camerasAvailable: boolean;
     },
   ) => {
     const cells = cameraCells(
-      publishedCameras(context.cameraAnnotation ?? context.siteNode?.cameras),
+      publishedCameras(context.cameraReport),
       context.zh,
       context.camerasAvailable,
     );

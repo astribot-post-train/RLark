@@ -13,6 +13,8 @@ const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/useStationFilters.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationOverlays.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/listAllStations.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/readAllPages.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useSiteNodes.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationAdmissions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useRobotFleetToggles.ts", import.meta.url), "utf8"),
@@ -24,6 +26,7 @@ const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/stationCardControls.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationExpander.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const operator = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
@@ -113,7 +116,7 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
 
 test("one station opens at a time and its detail opens as a dialog", () => {
   assert.match(page, /const \[openKey, setOpenKey\] = useState\(""\)/);
-  assert.match(page, /expanded: overlayState\.openKey === report\.key,[\s\S]*?const \{ key, \.\.\.view \} = station;[\s\S]*?<StationCard\s+\{\.\.\.view\}/);
+  assert.match(page, /expanded: overlayState\.openKey === report\.key,[\s\S]*?<StationCard\s[\s\S]*?expanded=\{station\.expanded\}/);
   assert.match(page, /aria-expanded=\{expanded\}/);
   assert.match(page, /const toggleOpen =/);
   assert.match(page, /const closePanel =/);
@@ -172,8 +175,8 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   assert.match(card, /variant === "control"/);
   assert.match(card, /station-control-row/);
   // An alert robot (power fault, e-stop, failed self-check, maintenance) rings its tile.
-  assert.match(card, /tileAlert/);
-  assert.match(card, /station-tile\$\{expanded \? " is-expanded" : ""\}/);
+  assert.match(card, /needsAttention\(tile, labels\) && "is-alert"/);
+  assert.match(card, /"station-tile",\s*expanded && "is-expanded"/);
   // Details are no longer rendered inside the card.
   assert.doesNotMatch(card, /stations-card-details|stations-card-tabs|role="tablist"/);
   assert.doesNotMatch(card, /<NodeCameras/);
@@ -192,8 +195,9 @@ test("power and driver actions are always on the tile, grouped by function", () 
   assert.match(card, /RobotPoseButton/);
   // A disabled action explains the state that blocks it; the note line says it visibly.
   assert.match(card, /robotPowerActionBlocked\(action, powerNow, zh\)/);
-  assert.match(card, /power\.press\(action, label\)/);
-  assert.match(card, /robotPowerStateNote\(powerNow, zh\)/);
+  assert.match(card, /onPress=\{power\.press\}/);
+  assert.match(card, /onPress\(action, label\)/);
+  assert.match(card, /robotPowerStateNote\(tile\.power, zh\)/);
   assert.match(card, /station-tile-action-note/);
   assert.match(cardsStyles, /station-tile-action-group/);
   assert.match(cardsStyles, /station-tile-action-note/);
@@ -242,9 +246,13 @@ test("a power request reports sending, acceptance and the robot's own observatio
   assert.match(cardsStyles, /stations-power-spinner/);
 });
 
-test("a faulted power state and the Node's power note are visible", () => {
+test("a faulted power state and the Node's power note are visible", async () => {
   assert.match(robotPowerLib, /fault:\s*\["硬件报错"/);
-  assert.match(card, /robotPowerShortLabel\(powerNow, zh\)/);
+  const { actualPowerPill } = await import("../dist/test/astribot/lib/stationTile.js");
+  assert.deepEqual(actualPowerPill({ power: "fault", offline: false }, true), { tone: "alert", text: "硬件报错" });
+  assert.deepEqual(actualPowerPill({ power: "", offline: false }, true), { tone: "none", text: "未上报" });
+  assert.deepEqual(actualPowerPill({ power: "ready", offline: true }, true), { tone: "offline", text: "离线" });
+  assert.match(card, /actualPowerPill\(tile, zh\)/);
   assert.match(controls, /回位不可用/);
   assert.match(panel, /powerNote/);
   assert.match(page, /rlark\.io\/power/);
@@ -359,7 +367,7 @@ test("the card shows the robot's round trip, flagged past 10 ms", () => {
 
 test("the card top line carries the main camera name, frame age and fetch time", () => {
   // The main camera's name, frame age and fetch time sit with the robot's name, above the model / UID line.
-  assert.match(card, /className="station-tile-title"[\s\S]*?<small\s+ref=\{cameraMetrics\}\s+className="station-tile-camera-metrics"/);
+  assert.match(card, /className="station-tile-title"[\s\S]*?<small\s+ref=\{camera\.metrics\}\s+className="station-tile-camera-metrics"/);
   assert.match(card, /station-tile-title[\s\S]*?UID \{shortUID\(station\.spec\.nodeUID\)\}/);
   assert.match(card, /`\$\{bigName\} · \$\{t\("帧龄", "Frame age"\)\} \$\{formatCameraMilliseconds\(age\)\}`/);
   assert.match(card, /`\$\{t\("取图", "Fetch"\)\} \$\{formatCameraMilliseconds\(shot\.fetchMs\)\}`/);
@@ -406,7 +414,7 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   // Distinct frames are counted after the identical-frame check, in windows of about one second from the first frame.
   assert.match(card, /if \(since\) frames\+\+;\s*else since = at;/);
   assert.match(card, /const rate = \(frames \* 1000\) \/ \(now - since\)/);
-  assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
+  assert.match(card, /<small ref=\{camera\.measuredFps\} className="station-tile-measured-fps"[\s\S]*?className="station-tile-phase"/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
   assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
   assert.match(card, /function noFramesLabel\([\s\S]*?text: t\("抽帧", "Snapshots"\)/);
@@ -465,7 +473,7 @@ test("an offline robot offers a bounded re-check and says where the browser stop
   assert.match(stationDisplay, /export function stationRecoveryHint/);
   assert.match(stationDisplay, /现场或走带外接入/);
   assert.match(stationDisplay, /out-of-band path/);
-  assert.match(card, /stationRecoveryHint\(station, now!, zh\)/);
+  assert.match(card, /stationRecoveryHint\(station, now, zh\)/);
   assert.match(card, /station-tile-recovery/);
   assert.match(card, /station-tile-recovery-note/);
   assert.match(card, /station-tile-recheck/);
@@ -474,7 +482,7 @@ test("an offline robot offers a bounded re-check and says where the browser stop
   assert.match(page, /const \[recheckKey, setRecheckKey\] = useState\(""\)/);
   assert.match(page, /const recheck = async \(item: StationItem\)/);
   assert.match(page, /await load\(\);\s*\} finally \{\s*setRecheckKey\(""\);/);
-  assert.match(page, /recheck=\{\{\s*pending: actions\.recheckKey === key,\s*run: \(\) => void actions\.recheck\(item\),\s*\}\}/);
+  assert.match(page, /recheck: \{\s*pending: actions\.recheckKey === key,\s*run: \(\) => void actions\.recheck\(item\),\s*\}/);
   // The open detail repeats the note and offers the same re-read.
   assert.match(panel, /stationRecoveryHint\(station, now, zh\)/);
   assert.match(panel, /station-detail-recovery/);
@@ -591,6 +599,17 @@ test("restart records tell submitted, waiting, restarting, done and failed apart
   assert.equal(restartUIDMatches("uid-a", "uid-a"), true);
   assert.equal(restartUIDMatches("uid-a", "uid-b"), false);
   assert.equal(restartUIDMatches("", "uid-a"), false);
+});
+
+test("another restart waits for the one asked for here to end", async () => {
+  const { restartBlockedReason, restartUnfinished } = await import("../dist/test/astribot/lib/nodeRestart.js");
+  const asked = (phase) => ({ request: { requestID: "ui-abc", phase } });
+  for (const phase of ["sending", "submitted", "waiting", "acting", "unconfirmed"]) {
+    assert.equal(restartUnfinished(asked(phase)), true);
+    assert.match(restartBlockedReason(asked(phase), false), /has not finished/);
+  }
+  for (const restart of [{}, asked("done"), asked("failed")]) assert.equal(restartBlockedReason(restart, false), "");
+  assert.equal(restartBlockedReason({ blocked: "offline", ...asked("acting") }, false), "offline");
 });
 
 test("fleet views share KPI filters and select across all loaded pages", () => {

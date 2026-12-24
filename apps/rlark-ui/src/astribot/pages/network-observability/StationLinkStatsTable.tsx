@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { bilingual } from "../../i18n";
-import { LinkMetricBar } from "./StationLinkDistribution";
-import { formatByteRate, formatRttMs, linkWords, type StationLinkRow } from "./stationMap";
+import { LinkMetricBar } from "./LinkMetricBar";
+import { linkFormatters, linkWords } from "./linkText";
+import type { StationLinkRow } from "./stationMap";
 
 const collapsedRows = 6;
 
 type Props = {
-  id: string;
+  headingID: string;
   links: StationLinkRow[];
   expanded: boolean;
   selectedLinkID?: string;
@@ -26,8 +27,49 @@ function MetricCell({ label, direction, children }: { label: string; direction?:
   );
 }
 
+function LinkStatsRow({ link, selected, maxTraffic, maxRtt, rttLabel, zh, onSelectLink }: {
+  link: StationLinkRow;
+  selected: boolean;
+  maxTraffic: number;
+  maxRtt: number;
+  rttLabel: string;
+  zh: boolean;
+  onSelectLink: (linkID: string) => void;
+}) {
+  const t = bilingual(zh);
+  const { rate, rtt } = linkFormatters(zh);
+  const noSample = t(...linkWords.noSample);
+  const { edge, sites, label, maxRttMs } = link;
+  return (
+    <tr role="row" data-selected={selected}>
+      <th scope="row">
+        <button
+          type="button"
+          data-tone={edge.tone}
+          aria-label={label}
+          onClick={() => onSelectLink(edge.id)}
+        >
+          <i aria-hidden="true" />
+          <span>
+            {sites[0]}
+            <small>{sites[1]}</small>
+          </span>
+        </button>
+      </th>
+      {(["outbound", "inbound"] as const).map((direction) => (
+        <MetricCell key={direction} label={t(...linkWords[direction])} direction={direction}>
+          <LinkMetricBar value={link[direction]} max={maxTraffic} text={rate(link[direction], noSample)} />
+        </MetricCell>
+      ))}
+      <MetricCell label={rttLabel}>
+        <LinkMetricBar value={maxRttMs} max={maxRtt} text={rtt(maxRttMs, noSample)} />
+      </MetricCell>
+    </tr>
+  );
+}
+
 export function StationLinkStatsTable({
-  id,
+  headingID,
   links,
   expanded,
   selectedLinkID,
@@ -43,11 +85,11 @@ export function StationLinkStatsTable({
   const rttLabel = t("最高 HTTP RTT", "Highest HTTP RTT");
 
   return (
-    <section className="station-link-stats" aria-labelledby={`${id}-link-stats`}>
-      <h3 id={`${id}-link-stats`} tabIndex={-1}>
+    <section className="station-link-stats" aria-labelledby={headingID}>
+      <h3 id={headingID} tabIndex={-1}>
         {t("站间链路统计", "Inter-site link statistics")}
       </h3>
-      <table role="table" aria-labelledby={`${id}-link-stats`}>
+      <table role="table" aria-labelledby={headingID}>
         <thead role="rowgroup">
           <tr role="row">
             <th scope="col">{t("站点链路", "Site link")}</th>
@@ -57,40 +99,18 @@ export function StationLinkStatsTable({
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {visible.map((link) => {
-            const { edge, sites, label, maxRttMs } = link;
-            return (
-              <tr role="row" key={edge.id} data-selected={edge.id === selectedLinkID}>
-                <th scope="row">
-                  <button
-                    type="button"
-                    data-tone={edge.tone}
-                    aria-label={label}
-                    onClick={() => onSelectLink(edge.id)}
-                  >
-                    <i aria-hidden="true" />
-                    <span>
-                      {sites[0]}
-                      <small>{sites[1]}</small>
-                    </span>
-                  </button>
-                </th>
-                {(["outbound", "inbound"] as const).map((direction) => (
-                  <MetricCell key={direction} label={t(...linkWords[direction])} direction={direction}>
-                    <LinkMetricBar
-                      value={link[direction]}
-                      max={maxTraffic}
-                      text={formatByteRate(link[direction], zh)}
-                      zh={zh}
-                    />
-                  </MetricCell>
-                ))}
-                <MetricCell label={rttLabel}>
-                  <LinkMetricBar value={maxRttMs} max={maxRtt} text={formatRttMs(maxRttMs, zh)} zh={zh} />
-                </MetricCell>
-              </tr>
-            );
-          })}
+          {visible.map((link) => (
+            <LinkStatsRow
+              key={link.edge.id}
+              link={link}
+              selected={link.edge.id === selectedLinkID}
+              maxTraffic={maxTraffic}
+              maxRtt={maxRtt}
+              rttLabel={rttLabel}
+              zh={zh}
+              onSelectLink={onSelectLink}
+            />
+          ))}
         </tbody>
       </table>
       {links.length > collapsedRows && (

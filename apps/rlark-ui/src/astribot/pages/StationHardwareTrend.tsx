@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { HostHistory, HostMetric } from "../api";
 import { bilingual } from "../i18n";
-import { clockTime } from "../lib/stationFormat";
+import { sampleClock } from "../lib/stationFormat";
 
 const VIEW_WIDTH = 1000;
 const VIEW_HEIGHT = 180;
@@ -133,7 +133,7 @@ export function StationHardwareTrend({
     return <p>{t("此时段暂无样本", "No samples in this period")}</p>;
   }
 
-  const time = (i: number) => clockTime(start + step * i, zh, "short");
+  const time = (i: number) => sampleClock(zh, "short").format((start + step * i) * 1000);
   const top = scaleTop(values, metric);
   const index = Math.min(point ?? last, last);
   const reading = formatMetric(values[index], metric);

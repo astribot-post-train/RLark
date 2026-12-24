@@ -1,4 +1,3 @@
-import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import type { useRobotMachines } from "../components/useRobotMachines";
 import type { CameraView } from "../lib/cameras";
@@ -30,10 +29,10 @@ function stationReport(
   const node = data.nodesByKey[key];
   const labels = fleet.labelsOf(item);
   const siteDataState = data.siteDataStateOf(item);
-  const cameraReport = fleet.fleetByKey.get(key)?.annotations?.["rlark.io/cameras"];
+  const cameraReport = fleet.fleetByKey.get(key)?.cameraReport;
   const holderMachine = holderMachines[name];
   // The Node with the labels the page shows for it; it may be away while the robot changes hands.
-  const holderNode = { ...node, metadata: { ...node?.metadata, name, namespace, labels } } as CRDNode;
+  const holderNode = { ...node, metadata: { ...node?.metadata, name, namespace, labels } };
   return {
     item, key, cluster, labels, siteDataState, cameraReport, holderMachine,
     now: data.now,
@@ -72,8 +71,7 @@ export function stationView(
     onChoose: (checked: boolean) => selection.choose(item, checked),
     onZoom: (cameraView: CameraView, trigger: HTMLElement) =>
       overlayState.openZoom(item, cameraView, trigger, {
-        siteNode: report.siteNode,
-        cameraAnnotation: report.cameraReport,
+        cameraReport: report.cameraReport,
         zh,
         camerasAvailable: reads.publicInventory || report.siteDataState !== "unavailable",
       }),

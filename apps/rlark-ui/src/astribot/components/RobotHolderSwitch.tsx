@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
 import { nodeLabel } from "../lib/displayName";
 import {
@@ -8,9 +7,11 @@ import {
   robotHolderRefusal,
   robotHolderState,
   robotOfflineReturnConfirm,
+  type HolderNode,
   type RobotHolder,
 } from "../lib/robotHolder";
 import type { Machine } from "../lib/machine";
+import { hasHolder } from "../lib/robotPower";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { bilingual } from "../i18n";
 import { nodeNetworkKey } from "../lib/nodeNetwork";
@@ -22,7 +23,7 @@ function useHolderChange(zh: boolean) {
   const [error, setError] = useState("");
   const [sent, setSent] = useState("");
   const [asking, setAsking] = useState<RobotHolder>();
-  const press = async (nodes: CRDNode[], holder: RobotHolder, sentText: string, offline = false) => {
+  const press = async (nodes: HolderNode[], holder: RobotHolder, sentText: string, offline = false) => {
     setAsking(undefined);
     setPending(true);
     setSent("");
@@ -45,7 +46,7 @@ function useHolderChange(zh: boolean) {
 }
 
 function HolderConfirm({ nodes, holder, zh, onAnswer }: {
-  nodes: CRDNode[];
+  nodes: HolderNode[];
   holder: RobotHolder;
   zh: boolean;
   onAnswer: (yes: boolean) => void;
@@ -62,7 +63,7 @@ function HolderConfirm({ nodes, holder, zh, onAnswer }: {
 }
 
 // One robot's slider: to the right RLark holds it, to the left its vendor does.
-export function RobotHolderSwitch({ node, machine, zh }: { node: CRDNode; machine?: Machine; zh: boolean }) {
+export function RobotHolderSwitch({ node, machine, zh }: { node: HolderNode; machine?: Machine; zh: boolean }) {
   const { pending, error, receipt, asking, setAsking, press, clear } = useHolderChange(zh);
   const [askingOffline, setAskingOffline] = useState(false);
   const state = robotHolderState(node, machine, zh);
@@ -121,13 +122,13 @@ export function RobotHolderSwitch({ node, machine, zh }: { node: CRDNode; machin
 // The robots of a list that pass between their vendor and RLark, all or the chosen ones at once: the same bar on every
 // page that lists nodes. nodes are those the page shows, chosen their keys (namespace/name).
 export function RobotHolderBar({ nodes, chosen, onChoose, zh }: {
-  nodes: CRDNode[];
+  nodes: HolderNode[];
   chosen: ReadonlySet<string>;
   onChoose: (keys: string[], on: boolean) => void;
   zh: boolean;
 }) {
   const { pending, error, receipt, asking, setAsking, press } = useHolderChange(zh);
-  const robots = nodes.filter((node) => node.metadata.labels?.["rlark.io/robot-holder"]);
+  const robots = nodes.filter((node) => hasHolder(node.metadata.labels));
   const picked = robots.filter((node) => chosen.has(nodeNetworkKey(node)));
   if (!robots.length) return null;
   const t = bilingual(zh);

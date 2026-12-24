@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractStationMeta, stationCameraCells } from "../../dist/test/astribot/lib/stationFleet.js";
-import { filterFleet, groupFleet, heldRobotsOf, pageFleet } from "../../dist/test/astribot/lib/stationFleetView.js";
+import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
+import * as stationDisplay from "../../dist/test/astribot/lib/stationDisplay.js";
+import * as stationFleet from "../../dist/test/astribot/lib/stationFleet.js";
+import * as stationFleetView from "../../dist/test/astribot/lib/stationFleetView.js";
 import { buildStationKpis } from "../../dist/test/astribot/lib/stationKpis.js";
-import { keyOf } from "../../dist/test/astribot/lib/stationKeys.js";
+import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
+import * as stationSummary from "../../dist/test/astribot/lib/stationSummary.js";
+import { hookRuntime, loadPage } from "./hooks.mjs";
+
+const { extractStationMeta, stationCameraCells } = stationFleet;
+const { filterFleet, groupFleet, heldRobotsOf, pageFleet } = stationFleetView;
+const { keyOf } = stationKeys;
 
 const robotLabels = { "rlark.io/robot-model": "s1u", "rlark.io/node-category": "robot" };
 const station = (name, clusterID, state = "Bound", labels = robotLabels) => ({
@@ -64,9 +72,28 @@ test("a station's zone is the site its record names", () => {
   assert.equal(extractStationMeta({ ...item, status: { ...item.status, site: "dongguan" } }).zone, "dongguan");
 });
 
-test("the camera alert and the camera cells read the same report", () => {
+test("the camera alert and the camera cells read the same report: the Node's, else the site view's", () => {
   const report = (state) => JSON.stringify({ state, updated_at: 0, cameras: { head: { state, fps: 30, age_seconds: 0 } } });
-  const item = { ...station("s1u-2", "b"), annotations: { "rlark.io/cameras": report("absent") }, site: { cameras: report("ok") } };
-  assert.equal(extractStationMeta(item).cameraFault, true);
-  assert.equal(stationCameraCells(item, true)[0].tone, "failed");
+  const item = station("s1u-2", "b");
+  const clusters = [{ id: "b", name: "b", agentNamespace: "ns-b" }];
+  const siteNodes = { "b/s1u-2": { cameras: report("ok") } };
+  const node = { metadata: { ...item.metadata, labels: robotLabels, annotations: { "rlark.io/cameras": report("absent") } } };
+  const shown = (nodesByKey) => {
+    const { react, render } = hookRuntime();
+    const { useStationFleet } = loadPage("useStationFleet.ts", {
+      react,
+      "../lib/nodeRestart": {}, "../lib/robotPower.js": robotPower, "../lib/stationDisplay": stationDisplay,
+      "../lib/stationFleet": stationFleet, "../lib/stationFleetView": stationFleetView, "../lib/stationKeys": stationKeys,
+      "../lib/stationSummary": stationSummary, "../lib/cameraWallLayout": { WALL_PAGE_SIZE: 9 },
+    });
+    const { fleetByKey, metaByKey } = render(() => useStationFleet({
+      data: { items: [item], clusters, nodesByKey, siteNodes }, admissionsByKey: new Map(), holderMachines: {},
+      publicInventory: false, filters, chosen: new Set(),
+      layout: { collapsed: new Set(), cardPage: 1, cardPageSize: 9, wallKeys: new Set(), wallPage: 1 },
+    }));
+    const key = keyOf(item);
+    return [metaByKey.get(key).cameraFault, stationCameraCells(fleetByKey.get(key), true)[0].tone];
+  };
+  assert.deepEqual(shown({ [keyOf(item)]: node }), [true, "failed"]);
+  assert.deepEqual(shown({}), [false, "online"]);
 });

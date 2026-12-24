@@ -1,21 +1,16 @@
-import { ChevronDown, Server } from "lucide-react";
-import type { StationItem } from "../api";
+import { Server } from "lucide-react";
 import { Fact } from "../components/Fact";
 import { NodeName } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
 import type { CameraFps } from "../lib/cameras";
 import { admissionStateLabel } from "../lib/siteNodeDisplay";
-import {
-  shortUID,
-  stationPhase,
-  stationPhaseLabel,
-  stationStatusClass,
-} from "../lib/stationDisplay";
+import { shortUID, stationPhase } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
-import { stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
 import { StationCard, type StationCardVariant } from "./StationCard";
 import { rejoinControl, restartControl } from "./stationCardControls";
+import { StationExpander } from "./StationExpander";
+import { PhaseStatus } from "./StationFields";
 import type { StationView } from "./stationView";
 import type { StationActions } from "./useStationsPage";
 
@@ -45,36 +40,6 @@ function InventoryName({
       </small>
       {holder && <RobotHolderSwitch {...holder} zh={zh} />}
     </div>
-  );
-}
-
-function InventoryExpander({
-  item,
-  expanded,
-  zh,
-  onToggle,
-}: {
-  item: StationItem;
-  expanded: boolean;
-  zh: boolean;
-  onToggle: () => void;
-}) {
-  const t = bilingual(zh);
-  const label = expanded ? t("关闭详情", "Close details") : t("展开详情", "Expand details");
-  return (
-    <button
-      id={stationExpanderID(item)}
-      type="button"
-      className="station-inv-expand"
-      aria-expanded={expanded}
-      aria-haspopup="dialog"
-      aria-controls={stationDetailsID(item)}
-      aria-label={label}
-      title={label}
-      onClick={onToggle}
-    >
-      <ChevronDown size={16} className={expanded ? "is-open" : ""} aria-hidden="true" />
-    </button>
   );
 }
 
@@ -109,10 +74,7 @@ export function StationInventoryRow({
           </span>
         )}
         <InventoryName station={station} admissionsRead={admissionsRead} />
-        <span className={`station-inv-status status ${stationStatusClass(phase)}`}>
-          <i />
-          {stationPhaseLabel(phase, zh)}
-        </span>
+        <PhaseStatus phase={phase} className="station-inv-status" zh={zh} />
         <dl className="station-inv-facts">
           {facts.slice(0, 3).map((fact) => (
             <Fact key={fact.key} label={fact.label}>
@@ -120,7 +82,14 @@ export function StationInventoryRow({
             </Fact>
           ))}
         </dl>
-        <InventoryExpander item={item} expanded={expanded} zh={zh} onToggle={station.onToggle} />
+        <StationExpander
+          station={item}
+          expanded={expanded}
+          className="station-inv-expand"
+          iconSize={16}
+          label={expanded ? t("关闭详情", "Close details") : t("展开详情", "Expand details")}
+          onToggle={station.onToggle}
+        />
       </div>
     </div>
   );
@@ -139,27 +108,42 @@ export function StationCardItem({
   fps: CameraFps;
   variant: StationCardVariant;
 }) {
-  const { key, ...view } = station;
-  const { item } = view;
+  const { item, key } = station;
   return (
     <StationCard
-      {...view}
       station={item}
-      siteDataState={view.cardDataState}
+      node={station.node}
+      labels={station.labels}
+      zh={station.zh}
+      expanded={station.expanded}
+      chosen={station.chosen}
       liveEnabled={liveEnabled}
       fps={fps}
       variant={variant}
+      onToggle={station.onToggle}
+      onChoose={station.onChoose}
+      onZoom={station.onZoom}
       power={{
         pending: actions.power.pending,
         request: actions.power.requests[key],
         press: (action, label) => actions.powerPress(item, action, label),
       }}
-      restart={restartControl(station, actions)}
-      recheck={{
-        pending: actions.recheckKey === key,
-        run: () => void actions.recheck(item),
+      admin={{
+        now: station.now,
+        siteDataState: station.cardDataState,
+        cluster: station.cluster,
+        siteNode: station.siteNode,
+        cameraReport: station.cameraReport,
+        admission: station.admission,
+        holderMachine: station.holderMachine,
+        powerNote: station.powerNote,
+        restart: restartControl(station, actions),
+        recheck: {
+          pending: actions.recheckKey === key,
+          run: () => void actions.recheck(item),
+        },
+        rejoin: rejoinControl(station, actions),
       }}
-      rejoin={rejoinControl(station, actions)}
     />
   );
 }

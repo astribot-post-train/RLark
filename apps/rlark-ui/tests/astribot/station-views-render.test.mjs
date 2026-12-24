@@ -19,20 +19,24 @@ await build({
     rollupOptions: {
       input: {
         table: `${pages}StationsTableView.tsx`,
+        guestCard: `${pages}GuestStationTile.tsx`,
         inspector: `${pages}network-observability/StationMapInspector.tsx`,
+        mapIDs: `${pages}network-observability/stationMapIDs.ts`,
       },
       output: { entryFileNames: "[name].js" },
     },
   },
 });
 const { StationsTableView } = await import(`${outDir}/table.js`);
+const { GuestStationTile } = await import(`${outDir}/guestCard.js`);
 const { StationMapInspector } = await import(`${outDir}/inspector.js`);
+const { stationMapIDs } = await import(`${outDir}/mapIDs.js`);
 
 function tableRow(state) {
   const item = {
     metadata: { namespace: "ns", name: "s1u-001" },
     labels: { "rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready" },
-    annotations: { "rlark.io/cameras": JSON.stringify({ state: "degraded", cameras: { head: { state: "stale" } } }) },
+    cameraReport: JSON.stringify({ state: "degraded", cameras: { head: { state: "stale" } } }),
     spec: {},
     status: { node: { state } },
   };
@@ -58,9 +62,9 @@ test("the table shows an offline robot's power and cameras as offline, not as la
 });
 
 test("a robot that is not seen keeps no live state or picture of its last camera report", () => {
-  const cameras = JSON.stringify({ state: "ok", cameras: { head: { state: "ok", fps: 30, age_seconds: 0.1 } } });
+  const cameraReport = JSON.stringify({ state: "ok", cameras: { head: { state: "ok", fps: 30, age_seconds: 0.1 } } });
   const head = (state) => {
-    const { badge, frames } = stationCameraCells({ spec: {}, status: { node: { state } }, annotations: { "rlark.io/cameras": cameras } }, false)
+    const { badge, frames } = stationCameraCells({ spec: {}, status: { node: { state } }, cameraReport }, false)
       .find(({ view }) => view === "head");
     return { badge, frames };
   };
@@ -71,11 +75,28 @@ test("a robot that is not seen keeps no live state or picture of its last camera
 test("the link list names the sites in the order of the other views", () => {
   const link = { edge: { id: "a-b", from: "a", to: "b", tone: "good", paths: [] }, sites: ["b", "a"], label: "b ↔ a" };
   const html = renderToStaticMarkup(React.createElement(StationMapInspector, {
-    id: "map",
+    ids: stationMapIDs("map"),
     zh: false,
     links: [link],
-    observed: [link],
+    selection: {},
     siteLabel: (site) => site,
   }));
   assert.match(html, /<span>b<\/span><span>a<\/span>/);
+});
+
+test("the robot operator's card has power, driver and the page's own buttons, and nothing of the administrator's", () => {
+  globalThis.document = { hidden: false };
+  const html = renderToStaticMarkup(React.createElement(GuestStationTile, {
+    card: {
+      station: { metadata: { name: "s1u-001", namespace: "ns" }, spec: { nodeUID: "uid" }, status: { node: { state: "Bound" } } },
+      node: { metadata: { name: "s1u-001" } },
+      labels: { "rlark.io/node-category": "robot", "rlark.io/power-state": "powered" },
+      zh: false, expanded: false, chosen: false, liveEnabled: false, fps: 10, power: { pending: false, press() {} },
+    },
+    guest: { actions: React.createElement("b", null, "hold"), chooseDisabled: true, mediaClient: {}, nodeUID: "uid" },
+  }));
+  delete globalThis.document;
+  assert.match(html, /aria-label="Power"[\s\S]*aria-label="Driver"[\s\S]*<b>hold<\/b>/);
+  assert.match(html, /station-card-check"[^>]*disabled/);
+  assert.doesNotMatch(html, /is-pose|is-call|robot-holder|station-tile-facts|station-tile-vendor|station-tile-recovery/);
 });

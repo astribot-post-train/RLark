@@ -6,7 +6,7 @@ import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
 import { usePolledRead } from "../components/usePolledRead";
 import { bilingual } from "../i18n";
-import type { NodeJoin, NodeJoinTarget } from "../lib/nodeJoin";
+import type { NodeJoin } from "../lib/nodeJoin";
 import { MethodGuide, MethodPanel } from "./JoinMethodShared";
 import { SSHJoinForm } from "./SSHJoinForm";
 import { SSHJoinRecords } from "./SSHJoinRecords";
@@ -118,10 +118,9 @@ type SSHJoinProps = {
   initial?: string;
   // The record opened from the lists: a new object on each click, so opening the same one again shows it again.
   selectedOperation?: { record: string };
-  prefill?: NodeJoinTarget;
 };
 
-export function SSHJoin({ zh, clusterID, initial, selectedOperation, prefill }: SSHJoinProps) {
+export function SSHJoin({ zh, clusterID, initial, selectedOperation }: SSHJoinProps) {
   const t = bilingual(zh);
   const { pending, error, run } = useAction();
   const { joins, pollError, selected, choose, refresh } = useSSHJoins(
@@ -158,7 +157,6 @@ export function SSHJoin({ zh, clusterID, initial, selectedOperation, prefill }: 
       <SSHJoinForm
         zh={zh}
         clusterID={clusterID}
-        prefill={prefill}
         pending={pending}
         run={run}
         onSubmit={() => setCleared([])}

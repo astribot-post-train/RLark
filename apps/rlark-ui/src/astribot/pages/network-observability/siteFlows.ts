@@ -1,5 +1,5 @@
 import type { StationMember } from "../../lib/stationOverview.js";
-import type { StationTelemetryPath } from "../../lib/stationTelemetry.js";
+import { stationDirectionKey, type StationTelemetryPath } from "../../lib/stationTelemetry.js";
 import {
   pathRttMs,
   stationLinkNeedsAttention,
@@ -7,7 +7,7 @@ import {
   stationMapTone,
   stationTrafficDirections,
   type StationMapTone,
-} from "./stationMap.js";
+} from "./linkMetrics.js";
 
 export type SiteFlow = {
   source: string;
@@ -22,23 +22,24 @@ export type SiteNode = ReturnType<typeof stationSiteNetwork>[number];
 /** One flow per observed direction: the probe of its own report and the rate of either end's counters. */
 function siteFlows(paths: StationTelemetryPath[]): SiteFlow[] {
   const flows = new Map<string, SiteFlow>();
-  const key = (source: string, destination: string) =>
-    JSON.stringify([source, destination]);
   for (const path of paths) {
-    const { source, destination } = path;
-    flows.set(key(source, destination), {
-      source,
-      destination,
+    flows.set(stationDirectionKey(path), {
+      source: path.source,
+      destination: path.destination,
       tone: stationMapTone(path),
       rttMs: pathRttMs(path),
     });
   }
-  for (const { source, destination, rate } of stationTrafficDirections(paths)) {
-    const id = key(source, destination);
-    flows.set(id, { ...flows.get(id), source, destination, rate });
+  for (const direction of stationTrafficDirections(paths)) {
+    const key = stationDirectionKey(direction);
+    flows.set(key, { ...flows.get(key), ...direction });
   }
   return [...flows.values()];
 }
+
+/** The other end of a flow of a node: who it sends to, or who it hears from. */
+export const flowPeer = ({ source, destination }: SiteFlow, direction: FlowDirection) =>
+  direction === "outbound" ? destination : source;
 
 const flowPriority = ({ tone }: SiteFlow) =>
   tone && stationLinkNeedsAttention(tone) ? stationLinkPriority(tone) : 3;
@@ -54,7 +55,7 @@ export function stationSiteNetwork(
   site: string,
   inventory: StationMember[],
   paths: StationTelemetryPath[],
-  scope = inventory,
+  scope: StationMember[],
 ) {
   const relays = new Set(inventory.map(({ relay }) => relay));
   const siteIDs = new Set(
@@ -111,10 +112,9 @@ export function stationSiteFlowPage(
   requestedPage: number,
 ) {
   const term = query.trim().toLocaleLowerCase();
-  const matches = flows.filter(({ source, destination }) => {
-    const peer = direction === "outbound" ? destination : source;
-    return peer.toLocaleLowerCase().includes(term);
-  });
+  const matches = flows.filter((flow) =>
+    flowPeer(flow, direction).toLocaleLowerCase().includes(term),
+  );
   const total = matches.length;
   const lastPage = Math.max(0, Math.ceil(total / stationSiteFlowPageSize) - 1);
   const page = Math.min(requestedPage, lastPage);

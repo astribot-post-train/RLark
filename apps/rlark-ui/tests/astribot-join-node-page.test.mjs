@@ -107,14 +107,12 @@ test("the join page CSS is full width at desktop, uses valid tokens, and rows be
   assert.match(page, /onJoin=\{\(\) => onJoin\(\[machine\]\)\}/);
 });
 
-test("rejoin opens the node's existing SSH record, or starts its form with the mapped values", () => {
+test("rejoin opens the node's existing SSH record on its own cluster only, or a blank form", () => {
   assert.match(page, /sshJoin\?: NodeJoinTarget/);
-  assert.match(page, /selectedOperation\?: \{ record: string \};\s*prefill\?: NodeJoinTarget/);
-  assert.match(page, /const sshInitial = sshJoinOnCluster \? sshJoin\?\.name : undefined/);
-  assert.match(page, /const sshPrefill =\s*sshJoin && !sshJoin\.name && \(!sshJoin\.clusterID \|\| sshJoinOnCluster\)/);
-  assert.match(page, /<SSHJoin[\s\S]*key=\{clusterID\}[\s\S]*initial=\{sshInitial\}[\s\S]*prefill=\{sshPrefill\}/);
-  assert.match(page, /address: prefill\?\.address \?\? "",[\s\S]*user: prefill\?\.user \?\? "",[\s\S]*password: "",[\s\S]*sudoPassword: "",[\s\S]*port: prefill\?\.port \?\? "22",[\s\S]*nodeName: prefill\?\.nodeName \?\? ""/);
-  assert.match(page, /const sshJoinOnCluster = sshJoin\?\.clusterID !== undefined && clusterID === sshJoin\.clusterID/);
+  assert.match(page, /selectedOperation\?: \{ record: string \}/);
+  assert.match(page, /initialSSH=\{sshJoin\?\.clusterID === clusterID \? sshJoin\.name : undefined\}/);
+  assert.match(page, /<SSHJoin key=\{clusterID\}[^>]*initial=\{initialSSH\}/);
+  assert.match(page, /address: "",\s*user: "",\s*password: "",\s*sudoPassword: "",\s*port: "22",\s*nodeName: ""/);
 });
 
 test("the password dialog writes class credentials before admitting", () => {

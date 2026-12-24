@@ -1,19 +1,14 @@
 import { formatChinaDateTime } from "../../utils/time.js";
-import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
-import { admissionStateClass, admissionStateLabel, type NodeAdmission } from "../lib/siteNodeDisplay";
+import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { AdmissionStatus } from "./AdmissionStatus";
 import { MethodRecords } from "./JoinMethodShared";
 
 function JoinCodeRecord({ admission, zh }: { admission: NodeAdmission; zh: boolean }) {
-  const { stuck, state } = admission;
   return (
     <div className="join-code-record">
       <strong>{admission.node_name}</strong>
-      <span title={admission.reason}>
-        <StatusPill tone={stuck ? "status-failed" : admissionStateClass(state)}>
-          {stuck ? bilingual(zh)("入网停住", "Join stopped") : admissionStateLabel(state, zh)}
-        </StatusPill>
-      </span>
+      <AdmissionStatus admission={admission} stuckLabel={["入网停住", "Join stopped"]} zh={zh} />
       <small>{formatChinaDateTime(admission.expires_at)}</small>
     </div>
   );

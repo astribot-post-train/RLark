@@ -1,42 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import {
-  fitLabel,
-  shouldShowRegistryFallback,
-  textWidth,
-} from "../../dist/test/astribot/pages/network-observability/model.js";
-
-test("registry fallback follows disabled 404 and ignores 401 and 403", () => {
-  assert.equal(
-    shouldShowRegistryFallback({ disabled: true, errorStatus: null }),
-    true,
-  );
-  assert.equal(
-    shouldShowRegistryFallback({ disabled: true, errorStatus: 404 }),
-    true,
-  );
-  assert.equal(
-    shouldShowRegistryFallback({ disabled: false, errorStatus: null }),
-    false,
-  );
-  assert.equal(
-    shouldShowRegistryFallback({ disabled: false, errorStatus: 401 }),
-    false,
-  );
-  assert.equal(
-    shouldShowRegistryFallback({ disabled: false, errorStatus: 403 }),
-    false,
-  );
-  assert.equal(
-    shouldShowRegistryFallback({ disabled: true, errorStatus: 401 }),
-    false,
-  );
-  assert.equal(
-    shouldShowRegistryFallback({ disabled: true, errorStatus: 403 }),
-    false,
-  );
-});
+import { fitLabel, textWidth } from "../../dist/test/astribot/pages/network-observability/fitLabel.js";
 
 test("labels stay within the box width", () => {
   const fitted = fitLabel("n".repeat(80), 40, 12);
@@ -69,7 +34,7 @@ test("Station is the only page topology and stays reachable when Pod metrics are
   assert.match(page, /<PathDetail/);
   assert.match(page, /retryAfterDisabled/);
   assert.match(canvasStyles, /station-map-port/);
-  assert.match(page, /shouldShowRegistryFallback/);
+  assert.match(page, /if \(state\.disabled\)/);
   assert.match(page, /page-content resource-page network-observability-page/);
   assert.doesNotMatch(page, /mockBackend|NETWORK_OBS_V1ALPHA1/);
   assert.doesNotMatch(admin, /setNetworkObsDisabled|networkObservabilityApi/);
@@ -100,8 +65,8 @@ test("Station link labels paint above the hit areas of crossing wires", async ()
 
 test("site drill-down expands after the global topology with independent traffic directions", async () => {
   const directory = "../../src/astribot/pages/network-observability/";
-  const [map, site, styles] = await Promise.all(
-    ["StationMap.tsx", "StationSiteNetwork.tsx", "station-site-network.css"].map(
+  const [map, flows, styles] = await Promise.all(
+    ["StationMap.tsx", "StationNodeFlows.tsx", "station-site-network.css"].map(
       (file) => readFile(new URL(directory + file, import.meta.url), "utf8"),
     ),
   );
@@ -110,6 +75,6 @@ test("site drill-down expands after the global topology with independent traffic
   assert.ok(topology >= 0 && drillDown > topology);
   assert.doesNotMatch(map, /data-site-open/);
   assert.doesNotMatch(styles, /data-site-open/);
-  assert.match(site, /\["inbound", "outbound"\]/);
-  assert.match(site, /reverse: !outgoing/);
+  assert.match(flows, /\["inbound", "outbound"\]/);
+  assert.match(flows, /reverse: !outgoing/);
 });

@@ -72,6 +72,18 @@ export function machineModel(labels?: Record<string, string>): string {
   return labels?.["rlark.io/robot-model"] ?? labels?.["rlark.io/node-category"] ?? "";
 }
 
+// A site node's model: by its labels, else as its admission declares it or its node reports it; "" for none of these.
+export function stationModel(labels?: Record<string, string>, siteNode?: SiteNode): string {
+  return (
+    machineModel(labels) ||
+    siteNode?.declared_model ||
+    siteNode?.observed_model ||
+    siteNode?.declared_type ||
+    siteNode?.observed_type ||
+    ""
+  );
+}
+
 export function admissionStateClass(state: NodeAdmissionState): string {
   return (
     {

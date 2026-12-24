@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { nodeAdmissionsApi, selfHealApi, type NodeOperation } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
+import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { pollNodeOperation } from "../lib/nodeOperation";
 import { isRejoinTerminal } from "../lib/robotRejoinTask";
@@ -25,19 +26,12 @@ export function useAdmissionActions({ zh, onReissued, onChanged }: {
   onChanged: () => Promise<void>;
 }) {
   const t = bilingual(zh);
-  const [pending, setPending] = useState("");
-  const [error, setError] = useState("");
+  const [actedOn, setActedOn] = useState("");
+  const { pending, error, setError, run } = useAction();
 
-  const act = async (nodeName: string, work: () => Promise<unknown>) => {
-    setPending(nodeName);
-    setError("");
-    try {
-      await work();
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setPending("");
-    }
+  const act = (nodeName: string, work: () => Promise<unknown>) => {
+    setActedOn(nodeName);
+    return run(work);
   };
 
   const reissue = ({ node_name, cluster_id }: NodeAdmission) =>
@@ -75,5 +69,5 @@ export function useAdmissionActions({ zh, onReissued, onChanged }: {
     });
   };
 
-  return { pending, error, reissue, revoke, restart };
+  return { pending: pending ? actedOn : "", error, reissue, revoke, restart };
 }

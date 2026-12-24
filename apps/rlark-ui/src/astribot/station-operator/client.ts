@@ -4,6 +4,7 @@ import {
   type CameraCell,
   type CameraMediaClient,
 } from "../lib/cameras";
+import { readAllPages } from "../lib/readAllPages";
 import type { FleetStation } from "../lib/stationFleet";
 import { withWebBase } from "../lib/webBase";
 
@@ -104,16 +105,11 @@ export async function readJSON<T>(path: string, options: RequestInit = {}): Prom
   return response.json() as Promise<T>;
 }
 
-export async function loadStations(signal: AbortSignal): Promise<RobotStation[]> {
-  const items: RobotStation[] = [];
-  const query = new URLSearchParams({ limit: "100" });
-  for (;;) {
-    const page = await readJSON<{ items: RobotStation[]; continue?: string }>(`/api/v1/station/stations?${query}`, { signal });
-    items.push(...page.items);
-    if (!page.continue) return items;
-    query.set("continue", page.continue);
-  }
-}
+export const loadStations = (signal: AbortSignal) =>
+  readAllPages<RobotStation>((pageToken) => {
+    const query = new URLSearchParams({ limit: "100", ...(pageToken && { continue: pageToken }) });
+    return readJSON(`/api/v1/station/stations?${query}`, { signal });
+  });
 
 export const jsonCommand = (token: string, body: unknown) => ({
   headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },

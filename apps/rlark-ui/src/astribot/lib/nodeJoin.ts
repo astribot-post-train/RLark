@@ -4,18 +4,14 @@ import { stagesView, stageUpTo, type Lang } from "./clusterProvision.js";
 // As the Gateway lists it: a stored join always has its name.
 export type NodeJoin = INodeJoin & { metadata: { name: string } };
 
-// A join page opened for one known machine: the cluster, an SSH join to show when one already exists, and the
-// values the SSH form starts with when none does. Nothing here submits a join; the operator still does that.
+// A join page opened for one known machine: its cluster, and the SSH join to show or the method to open. Nothing
+// here submits a join; the operator still does that.
 export interface NodeJoinTarget {
   clusterID?: string;
-  // The method to open: an SSH join (the default when the target carries SSH fields), or the machine workspace a
-  // robot's manual rejoin opens. An existing NodeJoin's metadata.name (cluster.node) opens instead of a blank form.
-  method?: "machines" | "code";
+  // An existing NodeJoin's metadata.name (cluster.node), opened instead of a blank SSH form.
   name?: string;
-  nodeName?: string;
-  address?: string;
-  user?: string;
-  port?: string;
+  // The machine workspace, which a robot's manual rejoin opens; without it, SSH.
+  method?: "machines";
 }
 
 // The stages the Gateway joins a machine over SSH in, in order (astribot_node_join.go).
