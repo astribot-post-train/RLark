@@ -81,7 +81,8 @@ func (a *brokerNodeImages) Read(ctx context.Context) (NodeAgentTarget, error) {
 	if err != nil {
 		return NodeAgentTarget{}, err
 	}
-	if state.Phase != NodeImageApproved {
+	// Without a baseline there would be nothing to restore.
+	if state.Phase != NodeImageApproved || state.Before == "" {
 		return NodeAgentTarget{}, ErrNodeImageGrant
 	}
 	return NodeAgentTarget{ClusterUID: string(state.ClusterUID), Before: state.Before}, nil
@@ -157,7 +158,7 @@ func (a *brokerNodeImages) call(ctx context.Context, action NodeImageAction) (No
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result); err != nil {
 		return NodeImageResult{}, err
 	}
-	if result.ClusterUID == "" || result.Before == "" || result.Target != a.plan.NodeImage || result.Deployment != a.plan.Target {
+	if result.Target != a.plan.NodeImage || result.Deployment != a.plan.Target {
 		return NodeImageResult{}, ErrNodeImageGrant
 	}
 	return result, nil

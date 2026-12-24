@@ -19,29 +19,24 @@ import (
 
 var ErrManagedBaseline = errors.New("node Agent baseline has not converged")
 
-type BatchGrantIssuer struct {
-	Management client.Reader
-	// ApprovedExecutor comes from the broker's operator-controlled inventory.
-	ApprovedExecutor         func(cluster string, uid types.UID) (string, bool)
-	CheckControllerOwnership func(ctx context.Context, namespace, childName, parentName string) error
+type batchGrantIssuer struct {
+	management client.Reader
+	authorizer kubernetes.Interface
 }
 
 // approve derives an immutable grant from the approved parent, its owned child
 // and the live member baseline. The caller has already acquired the member lease.
-func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, member kubernetes.Interface, identity ExecutorIdentity, token string) (NodeImageGrant, error) {
-	pinned, ok := i.ApprovedExecutor(cluster.Name, cluster.UID)
-	if !ok {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
+func (i batchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, member brokerMember, identity ExecutorIdentity, token string) (NodeImageGrant, error) {
+	pinned := member.ExecutorImage
 	// Authenticate before resolving parent or disclosing member baseline.
-	if err := VerifyExecutor(ctx, member, token, pinned, identity); err != nil {
+	if err := VerifyExecutor(ctx, member.client, token, pinned, identity); err != nil {
 		return NodeImageGrant{}, err
 	}
 	target, err := i.approvedTarget(ctx, cluster, identity, pinned)
 	if err != nil {
 		return NodeImageGrant{}, err
 	}
-	ds, err := managedBaseline(ctx, member, cluster)
+	ds, err := managedBaseline(ctx, member.client, cluster)
 	if err != nil {
 		return NodeImageGrant{}, err
 	}
@@ -54,20 +49,20 @@ func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, m
 
 // approvedTarget returns what the approved parent plans for this Cluster, once
 // the executor's child still equals it.
-func (i BatchGrantIssuer) approvedTarget(ctx context.Context, cluster *rlark.Cluster, identity ExecutorIdentity, pinned string) (BatchTarget, error) {
+func (i batchGrantIssuer) approvedTarget(ctx context.Context, cluster *rlark.Cluster, identity ExecutorIdentity, pinned string) (BatchTarget, error) {
 	var child rlark.ClusterUpgradeJob
-	if err := i.Management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
+	if err := i.management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
 		return BatchTarget{}, err
 	}
 	owner := metav1.GetControllerOf(&child)
 	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) || child.Spec.Image != pinned {
 		return BatchTarget{}, ErrNodeImageGrant
 	}
-	if err := i.CheckControllerOwnership(ctx, cluster.Name, child.Name, owner.Name); err != nil {
+	if err := verifyBatchWriters(ctx, i.authorizer, cluster.Name, child.Name, owner.Name); err != nil {
 		return BatchTarget{}, err
 	}
 	var parent rlark.UpgradeJob
-	if err := i.Management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
+	if err := i.management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
 		return BatchTarget{}, err
 	}
 	activeParent := parent.UID == owner.UID && parent.DeletionTimestamp == nil && parent.Status.CompletionTime == nil
@@ -109,13 +104,12 @@ func managedBaseline(ctx context.Context, member kubernetes.Interface, cluster *
 }
 
 // activeChild is a still-running ClusterUpgradeJob that the owning UpgradeJob
-// created for exactly this Cluster.
+// created for exactly this Cluster. The name admits only one such child.
 func activeChild(child *rlark.ClusterUpgradeJob, cluster *rlark.Cluster, owner *metav1.OwnerReference) bool {
 	running := child.Status.Phase == "" || child.Status.Phase == rlark.ClusterUpgradeJobPending || child.Status.Phase == rlark.ClusterUpgradeJobUpgrading
-	forCluster := child.Annotations[ChildClusterUIDAnnotation] == string(cluster.UID) && child.Labels["rlark.io/cluster"] == cluster.Name
 	ownedByUpgradeJob := owner != nil && owner.Kind == "UpgradeJob" && owner.APIVersion == rlark.GroupVersion.String()
-	return running && child.DeletionTimestamp == nil && forCluster && ownedByUpgradeJob &&
-		child.Spec.UpgradeJobName == owner.Name && child.Name == owner.Name+"-"+cluster.Name
+	return running && child.DeletionTimestamp == nil && ownedByUpgradeJob &&
+		child.Annotations[ChildClusterUIDAnnotation] == string(cluster.UID) && child.Name == owner.Name+"-"+cluster.Name
 }
 
 func batchSelects(spec rlark.UpgradeJobSpec, cluster rlark.Cluster) bool {
