@@ -353,14 +353,17 @@ func TestAJoinWithATunnelEndpointBuildsTheTunnelThoughStationAPIIsReached(t *tes
 	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"`+joinPassword+`","tunnel_endpoint":"1.2.3.4:40001"}`); code != http.StatusCreated {
 		t.Fatalf("create = %d %v", code, out)
 	}
-	route := rlarkv1alpha1.NodeJoinRoute("")
+	route, readback := rlarkv1alpha1.NodeJoinRoute(""), ""
 	for deadline := time.Now().Add(5 * time.Second); route == "" && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if j, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(context.Background(), "cluster-a.box", metav1.GetOptions{}); err == nil {
-			route = j.Status.Facts.Route
+			route, readback = j.Status.Facts.Route, joinStageOf(j, stagePrecheck).Readback
 		}
 	}
 	if route != rlarkv1alpha1.NodeJoinRouteTunnel {
 		t.Fatalf("route = %q, want the machine's own tunnel", route)
+	}
+	if !strings.Contains(readback, "10.11.14.128:18443 reached directly, but a tunnel endpoint was given → the machine's own tunnel first") {
+		t.Fatalf("precheck readback %q", readback)
 	}
 }
 

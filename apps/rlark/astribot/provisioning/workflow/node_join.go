@@ -262,8 +262,15 @@ func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machin
 		return route + " reached directly → no tunnel needed", nil
 	}
 	facts.Route = rlarkv1alpha1.NodeJoinRouteTunnel
+	why := " unreachable"
+	switch {
+	case reached && declared.PublicKey != "":
+		why = " reached, but the machine is declared with another tunnel key"
+	case reached:
+		why = " reached directly, but a tunnel endpoint was given"
+	}
 	_, err = joinTunnelEndpoint(j)
-	return route + " unreachable → the machine's own tunnel first", err
+	return route + why + " → the machine's own tunnel first", err
 }
 
 // routeSkip is the reason a stage of the tunnel has nothing to do on a machine of route.
