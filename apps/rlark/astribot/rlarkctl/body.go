@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,21 +76,14 @@ func (f *commandFlags) putSecrets(cmd *cobra.Command, secrets []parameter, body 
 	return body, nil
 }
 
-// conflictingField is the path of a field that the command itself sends and to which body gives another value; "" when
-// there is none. With one, the object acted on would not be the one asked about.
+// conflictingField is a field that the command itself sends and to which body gives another value; "" when there is
+// none. With one, the object acted on would not be the one asked about.
 func conflictingField(own, body object) string {
-	for key, value := range own {
-		given, isGiven := body[key]
-		inner, isObject := value.(object)
-		givenInner, givenObject := given.(object)
-		switch {
-		case !isGiven:
-		case isObject && givenObject:
-			if field := conflictingField(inner, givenInner); field != "" {
-				return key + "." + field
-			}
-		case isObject, given != value:
-			return key
+	given := merge(own, body)
+	asked := merge(given, own)
+	for field := range own {
+		if !reflect.DeepEqual(given[field], asked[field]) {
+			return field
 		}
 	}
 	return ""

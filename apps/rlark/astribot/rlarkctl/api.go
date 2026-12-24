@@ -38,11 +38,11 @@ moves by itself once it is idle and ready.`,
 	}
 	o.flags(cmd)
 	cmd.PersistentFlags().Lookup("output").Usage = "As it comes, or json or yaml"
-	cmd.Flags().StringVarP(&request.data, "data", "d", "", "The body: JSON or YAML, @file, or @- for standard input")
-	cmd.Flags().StringVarP(&request.file, "file", "f", "", "A file with the body, JSON or YAML (-: standard input)")
-	cmd.MarkFlagsMutuallyExclusive("data", "file")
+	bodyFlags(cmd, &request.data, &request.file, "The body: JSON or YAML, @file, or @- for standard input",
+		"A file with the body, JSON or YAML (-: standard input)")
 	cmd.Flags().StringArrayVarP(&request.query, "query", "q", nil, "A parameter of the query, key=value (repeatable)")
-	cmd.Flags().StringVar(&request.contentType, "content-type", "application/json", "The body's type; one of another type is sent as it is")
+	cmd.Flags().StringVar(&request.contentType, "content-type", "application/json",
+		"The body's type; one of another type is sent as it is")
 	cmd.Flags().StringVar(&request.out, "out", "", "A new file for the answer, readable by its owner only")
 	return cmd
 }
@@ -60,10 +60,6 @@ func (o *options) requestRaw(cmd *cobra.Command, c *client, method, address stri
 	if err != nil {
 		return err
 	}
-	contentType := request.contentType
-	if body == nil {
-		contentType = ""
-	}
 	// A path does not say what it costs to call it: only reading is taken to cost nothing.
 	if method != http.MethodGet {
 		if err := o.confirm(cmd, method+" "+address); err != nil {
@@ -72,7 +68,7 @@ func (o *options) requestRaw(cmd *cobra.Command, c *client, method, address stri
 	}
 	// Nor does it say whether the answer is a token given once, such as a rotated one: the room for it is taken first.
 	return writeOut(cmd, request.out, method != http.MethodGet, func() (io.ReadCloser, error) {
-		response, err := c.send(cmd.Context(), method, address, contentType, body)
+		response, err := c.send(cmd.Context(), method, address, request.contentType, body)
 		if err != nil {
 			return nil, err
 		}

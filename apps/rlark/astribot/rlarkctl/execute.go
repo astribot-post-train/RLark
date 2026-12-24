@@ -234,16 +234,13 @@ func (in *invocation) queryOf(one aimed) (url.Values, error) {
 }
 
 // bodyOf is the operation's own body with what the command line gives put into it; nil when there is neither.
-func (in *invocation) bodyOf(args []string) any {
+func (in *invocation) bodyOf(args []string) object {
 	form, body := in.operation.body, in.given
 	if form.own != nil {
 		body = merge(form.own(args), body)
 	}
 	if _, given := body[form.id.name]; form.id.name != "" && !given {
 		body = merge(body, object{form.id.name: form.id.prefix + uuid.NewString()})
-	}
-	if body == nil {
-		return nil
 	}
 	return body
 }
@@ -258,7 +255,7 @@ func (in *invocation) writeRaw(address string) error {
 	})
 }
 
-func (in *invocation) writeSealed(address string, body any) error {
+func (in *invocation) writeSealed(address string, body object) error {
 	return writeOut(in.cmd, in.flags.out, true, func() (io.ReadCloser, error) {
 		answer, err := in.client.call(in.cmd.Context(), in.operation.method, address, body)
 		if err != nil {

@@ -79,14 +79,19 @@ func fieldUsage(p parameter) string {
 	return usage
 }
 
+func bodyFlags(cmd *cobra.Command, data, file *string, dataUsage, fileUsage string) {
+	cmd.Flags().StringVarP(data, "data", "d", "", dataUsage)
+	cmd.Flags().StringVarP(file, "file", "f", "", fileUsage)
+	cmd.MarkFlagsMutuallyExclusive("data", "file")
+}
+
 // defineShared defines the flags that operations of one kind share: the whole body, where the answer goes, every
 // cluster, and the waiting.
 func (f *commandFlags) defineShared(cmd *cobra.Command, op operation) {
 	flags := cmd.Flags()
 	if op.body.fields != nil || op.body.whole {
-		flags.StringVarP(&f.data, "data", "d", "", "The body, JSON or YAML; the flags' fields are put into it")
-		flags.StringVarP(&f.file, "file", "f", "", "A file with the body, JSON or YAML (-: standard input)")
-		cmd.MarkFlagsMutuallyExclusive("data", "file")
+		bodyFlags(cmd, &f.data, &f.file, "The body, JSON or YAML; the flags' fields are put into it",
+			"A file with the body, JSON or YAML (-: standard input)")
 	}
 	if op.body.whole {
 		cmd.MarkFlagsOneRequired("data", "file")

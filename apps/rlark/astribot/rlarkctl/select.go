@@ -36,19 +36,19 @@ func parseSelectors(given []string) ([]selector, error) {
 func (s selector) String() string { return s.path + s.operator + s.value }
 
 func (s selector) matches(row any) bool {
-	is := text(row, s.path)
+	cell := text(row, s.path)
 	switch s.operator {
 	case "=":
-		return is == s.value
+		return cell == s.value
 	case "!=":
-		return is != s.value
+		return cell != s.value
 	}
-	return strings.Contains(is, s.value)
+	return strings.Contains(cell, s.value)
 }
 
 // selected are the rows that every selector matches.
 func selected(rows []any, selectors []selector) []any {
-	var kept []any
+	kept := []any{}
 	for _, row := range rows {
 		if !slices.ContainsFunc(selectors, func(s selector) bool { return !s.matches(row) }) {
 			kept = append(kept, row)

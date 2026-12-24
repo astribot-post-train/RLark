@@ -43,7 +43,7 @@ type apiError struct {
 func (e *apiError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.message) }
 
 // send makes the request and returns an answer of status 2xx, whose body the caller closes.
-func (c *client) send(ctx context.Context, method, address string, contentType string, body io.Reader) (*http.Response, error) {
+func (c *client) send(ctx context.Context, method, address, contentType string, body io.Reader) (*http.Response, error) {
 	reference, err := url.Parse(address)
 	if err != nil {
 		return nil, err
@@ -66,7 +66,7 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 	if c.token != "" {
 		request.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	if contentType != "" {
+	if body != nil && contentType != "" {
 		request.Header.Set("Content-Type", contentType)
 	}
 	response, err := c.http.Do(request)
@@ -79,19 +79,13 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 	return nil, answerError(response)
 }
 
-// answerError is a failed answer's error: the error or message its JSON body names, else the body's text.
+// answerError is a failed answer's error: the message or error its JSON body names, else the body's text.
 func answerError(response *http.Response) error {
 	defer response.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-	message := strings.TrimSpace(string(data))
-	var said object
-	if json.Unmarshal(data, &said) == nil {
-		for _, field := range []string{"error", "message"} {
-			if text, ok := said[field].(string); ok && text != "" {
-				message = text
-			}
-		}
-	}
+	var said struct{ Error, Message string }
+	_ = json.Unmarshal(data, &said)
+	message := cmp.Or(said.Message, said.Error, strings.TrimSpace(string(data)))
 	if response.StatusCode == http.StatusUnauthorized {
 		message = cmp.Or(message, "not signed in") + " (rlarkctl login)"
 	}
@@ -99,17 +93,16 @@ func answerError(response *http.Response) error {
 }
 
 // fetch sends body as JSON (nil: none) and returns the answer.
-func (c *client) fetch(ctx context.Context, method, address string, body any) ([]byte, error) {
+func (c *client) fetch(ctx context.Context, method, address string, body object) ([]byte, error) {
 	var reader io.Reader
-	contentType := ""
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
 		}
-		reader, contentType = bytes.NewReader(data), "application/json"
+		reader = bytes.NewReader(data)
 	}
-	response, err := c.send(ctx, method, address, contentType, reader)
+	response, err := c.send(ctx, method, address, "application/json", reader)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +111,7 @@ func (c *client) fetch(ctx context.Context, method, address string, body any) ([
 }
 
 // call is fetch with the answer decoded: JSON, or its text when it is not.
-func (c *client) call(ctx context.Context, method, address string, body any) (any, error) {
+func (c *client) call(ctx context.Context, method, address string, body object) (any, error) {
 	data, err := c.fetch(ctx, method, address, body)
 	if err != nil {
 		return nil, err
@@ -132,7 +125,7 @@ func read[T any](ctx context.Context, c *client, address string) (T, error) {
 }
 
 // ask is fetch with the answer read as T.
-func ask[T any](ctx context.Context, c *client, method, address string, body any) (T, error) {
+func ask[T any](ctx context.Context, c *client, method, address string, body object) (T, error) {
 	var object T
 	data, err := c.fetch(ctx, method, address, body)
 	if err != nil {

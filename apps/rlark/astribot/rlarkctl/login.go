@@ -19,7 +19,7 @@ func signIn(ctx context.Context, address, user, password string) (config, error)
 	if err != nil {
 		return config{}, err
 	}
-	answer, err := c.call(ctx, http.MethodPost, "/api/iam/login", map[string]string{"username": user, "password": password})
+	answer, err := c.call(ctx, http.MethodPost, "/api/iam/login", object{"username": user, "password": password})
 	if err != nil {
 		return config{}, err
 	}
