@@ -1,13 +1,9 @@
 package containernode
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,100 +11,101 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 )
 
-// A container's run: its process started from the image, its probes and
-// lifecycle handlers.
+// A container's run: its process started from the image.
 
 // startContainer creates and starts one run of c. A failed attempt leaves c
 // waiting with the kubelet's reason and retries after the back-off.
 func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *container) {
-	recorder := w.p.c.recorder
-	fail := func(reason string, err error) {
-		w.mu.Lock()
-		st.state = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: err.Error()}}
-		st.backOff()
-		w.mu.Unlock()
-		recorder.Eventf(pod, corev1.EventTypeWarning, "Failed", "%s: %v", reason, err)
-	}
 	w.mu.Lock()
 	st.state.Waiting = &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}
+	run := st.restarts
+	if st.ran {
+		run++
+	}
 	w.mu.Unlock()
 
 	// The image stays in the cache until the container has its copy.
 	w.p.images.mu.RLock()
 	defer w.p.images.mu.RUnlock()
-	recorder.Eventf(pod, corev1.EventTypeNormal, "Pulling", "Pulling image %q", c.Image)
-	img, err := w.p.images.pull(w.start, pod, c.Image, c.ImagePullPolicy)
+	img, spec, reason, err := w.prepareRun(pod, c, st.backoff > 0, run)
 	if err != nil {
-		reason := "ErrImagePull"
-		if st.backoff > 0 {
-			reason = "ImagePullBackOff"
-		}
-		fail(reason, err)
+		w.startFailed(pod, st, reason, err)
 		return
+	}
+	cmd, err := start(w.p.cfg, spec)
+	if err != nil {
+		w.startFailed(pod, st, "RunContainerError", err)
+		return
+	}
+	w.p.c.recorder.Eventf(pod, corev1.EventTypeNormal, "Started", "Started container %s", c.Name)
+
+	startedAt := metav1.Now().Rfc3339Copy()
+	id := fmt.Sprintf("proot://%s/%d", spec.Marker, run)
+	exited := make(chan struct{})
+	probes, stopProbes := context.WithCancel(context.Background())
+	w.mu.Lock()
+	st.state = corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: startedAt}}
+	st.restarts, st.ran = run, true
+	st.id, st.imageID = id, img.Digest
+	st.spec, st.proot, st.exited = spec, cmd.Process.Pid, exited
+	w.mu.Unlock()
+	go w.await(cmd, st, startedAt, id, exited, stopProbes)
+	go w.probe(probes, pod, c, st, spec)
+}
+
+func (w *podWorker) startFailed(pod *corev1.Pod, st *container, reason string, err error) {
+	w.mu.Lock()
+	st.state = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: err.Error()}}
+	st.backOff()
+	w.mu.Unlock()
+	w.p.c.recorder.Eventf(pod, corev1.EventTypeWarning, "Failed", "%s: %v", reason, err)
+}
+
+// prepareRun pulls c's image and makes everything run number run of it starts
+// from. An error comes with the kubelet's reason for it.
+func (w *podWorker) prepareRun(pod *corev1.Pod, c *corev1.Container, retried bool, run int32) (img image, spec containerSpec, reason string, err error) {
+	recorder := w.p.c.recorder
+	recorder.Eventf(pod, corev1.EventTypeNormal, "Pulling", "Pulling image %q", c.Image)
+	if img, err = w.p.images.pull(w.start, pod, c.Image, c.ImagePullPolicy); err != nil {
+		if retried {
+			return img, spec, "ImagePullBackOff", err
+		}
+		return img, spec, "ErrImagePull", err
 	}
 	recorder.Eventf(pod, corev1.EventTypeNormal, "Pulled", "Pulled image %q (%s)", c.Image, img.Digest)
 
 	gpuLimit := c.Resources.Limits["nvidia.com/gpu"]
 	indices, err := w.p.gpus.assign(pod.UID, c.Name, int(gpuLimit.Value()))
 	if err != nil {
-		fail("CreateContainerError", err)
-		return
+		return img, spec, "CreateContainerError", err
 	}
 	dir := filepath.Join(w.dir, "containers", c.Name)
 	gpuBinds, err := w.p.gpus.binds(indices, filepath.Join(dir, "dev"))
 	if err != nil {
-		fail("CreateContainerError", err)
-		return
+		return img, spec, "CreateContainerError", err
 	}
-	spec, err := w.process(pod, c, img)
-	if err != nil {
-		fail("CreateContainerConfigError", err)
-		return
+	if spec, err = w.process(pod, c, img); err != nil {
+		return img, spec, "CreateContainerConfigError", err
 	}
-	w.mu.Lock()
-	restarts := st.restarts
-	if st.ran {
-		restarts++
-	}
-	w.mu.Unlock()
 	// The root at its own path too: /proc/self/maps, which proot does not
 	// translate, names the loaded libraries by their paths here, and programs
 	// open them again by those (vLLM finds libcudart so).
 	spec.Root = filepath.Join(dir, "rootfs")
 	spec.Binds = slices.Concat(gpuBinds, spec.Binds, [][2]string{{spec.Root, spec.Root}})
 	spec.Marker = string(pod.UID) + "/" + c.Name
-	spec.Log = filepath.Join(w.dir, "logs", c.Name, fmt.Sprintf("%d.log", restarts))
-	removeOldLogs(filepath.Dir(spec.Log), restarts)
+	spec.Log = filepath.Join(w.dir, "logs", c.Name, fmt.Sprintf("%d.log", run))
+	removeOldLogs(filepath.Dir(spec.Log), run)
 	if err := w.prepareRoot(img, spec, len(indices) > 0); err != nil {
-		fail("CreateContainerError", err)
-		return
+		return img, spec, "CreateContainerError", err
 	}
 	recorder.Eventf(pod, corev1.EventTypeNormal, "Created", "Created container %s", c.Name)
-	cmd, err := start(w.p.cfg, spec)
-	if err != nil {
-		fail("RunContainerError", err)
-		return
-	}
-	recorder.Eventf(pod, corev1.EventTypeNormal, "Started", "Started container %s", c.Name)
-
-	startedAt := metav1.Now().Rfc3339Copy()
-	id := fmt.Sprintf("proot://%s/%d", spec.Marker, restarts)
-	exited := make(chan struct{})
-	probes, stopProbes := context.WithCancel(context.Background())
-	w.mu.Lock()
-	st.state = corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: startedAt}}
-	st.spec, st.id, st.imageID, st.proot, st.exited, st.restarts, st.ran = spec, id, img.Digest, cmd.Process.Pid, exited, restarts, true
-	w.mu.Unlock()
-	go w.await(cmd, st, startedAt, id, exited, stopProbes)
-	go w.probe(probes, pod, c, st, spec)
+	return img, spec, "", nil
 }
 
 // await records how a run ended once its process exits, stops its probes and
@@ -142,17 +139,40 @@ func (w *podWorker) process(pod *corev1.Pod, c *corev1.Container, img image) (co
 		return containerSpec{}, err
 	}
 	if hca := c.Resources.Limits["rdma/hca"]; !hca.IsZero() && !w.p.cfg.RDMA.Available {
-		// The HCAs cannot be opened here: NCCL would fail on them, so it uses
-		// sockets on the interface the other nodes reach.
-		env = slices.DeleteFunc(env, func(e string) bool {
-			name, _, _ := strings.Cut(e, "=")
-			return strings.HasPrefix(name, "NCCL_IB_") || slices.Contains([]string{"NCCL_NET", "NCCL_SOCKET_IFNAME", "GLOO_SOCKET_IFNAME"}, name)
-		})
-		iface := w.p.cfg.RDMA.SocketInterface
-		env = append(env, "NCCL_NET=Socket", "NCCL_SOCKET_IFNAME="+iface, "GLOO_SOCKET_IFNAME="+iface)
+		env = withoutRDMA(env, w.p.cfg.RDMA.SocketInterface)
 	}
+	uid, gid, err := runAs(pod, c, img)
+	if err != nil {
+		return containerSpec{}, err
+	}
+	binds, err := w.networkFiles(pod)
+	if err != nil {
+		return containerSpec{}, err
+	}
+	for _, m := range c.VolumeMounts {
+		source, err := mountSource(w.mounts, m)
+		if err != nil {
+			return containerSpec{}, err
+		}
+		binds = append(binds, [2]string{source, m.MountPath})
+	}
+	return containerSpec{Argv: commandLine(c, img, vars), Env: env, WorkingDir: cmp.Or(c.WorkingDir, img.Config.WorkingDir),
+		UID: uint32(uid), GID: uint32(gid), Binds: binds}, nil
+}
 
-	// Command and args see the variables env expansion sees, as with the kubelet.
+// withoutRDMA is env for a container whose HCAs cannot be opened here: NCCL
+// would fail on them, so it uses sockets on the interface the other nodes reach.
+func withoutRDMA(env []string, socketInterface string) []string {
+	env = slices.DeleteFunc(env, func(e string) bool {
+		name, _, _ := strings.Cut(e, "=")
+		return strings.HasPrefix(name, "NCCL_IB_") || slices.Contains([]string{"NCCL_NET", "NCCL_SOCKET_IFNAME", "GLOO_SOCKET_IFNAME"}, name)
+	})
+	return append(env, "NCCL_NET=Socket", "NCCL_SOCKET_IFNAME="+socketInterface, "GLOO_SOCKET_IFNAME="+socketInterface)
+}
+
+// commandLine is the image's command with what c puts in its place. Command and
+// args see the variables env expansion sees, as with the kubelet.
+func commandLine(c *corev1.Container, img image, vars map[string]string) []string {
 	expandAll := func(in []string) []string {
 		out := make([]string, len(in))
 		for i, s := range in {
@@ -160,49 +180,49 @@ func (w *podWorker) process(pod *corev1.Pod, c *corev1.Container, img image) (co
 		}
 		return out
 	}
-	command := slices.Concat(img.Config.Entrypoint, img.Config.Cmd)
 	switch {
 	case len(c.Command) > 0:
-		command = slices.Concat(expandAll(c.Command), expandAll(c.Args))
+		return slices.Concat(expandAll(c.Command), expandAll(c.Args))
 	case len(c.Args) > 0:
-		command = slices.Concat(img.Config.Entrypoint, expandAll(c.Args))
+		return slices.Concat(img.Config.Entrypoint, expandAll(c.Args))
 	}
+	return slices.Concat(img.Config.Entrypoint, img.Config.Cmd)
+}
 
-	uid, gid, err := imageUser(img.Root, img.Config.User)
+// runAs is the user c runs as: the image's, unless the pod or, before it, c names one.
+func runAs(pod *corev1.Pod, c *corev1.Container, img image) (uid, gid int64, err error) {
+	uid, gid, err = imageUser(img.Root, img.Config.User)
 	if err != nil {
-		return containerSpec{}, fmt.Errorf("image user %q: %w", img.Config.User, err)
+		return 0, 0, fmt.Errorf("image user %q: %w", img.Config.User, err)
 	}
-	for _, sc := range []*corev1.SecurityContext{{RunAsUser: pod.Spec.SecurityContext.RunAsUser, RunAsGroup: pod.Spec.SecurityContext.RunAsGroup}, c.SecurityContext} {
-		if sc != nil && sc.RunAsUser != nil {
-			uid = *sc.RunAsUser
-		}
-		if sc != nil && sc.RunAsGroup != nil {
-			gid = *sc.RunAsGroup
-		}
+	uid = ptr.Deref(pod.Spec.SecurityContext.RunAsUser, uid)
+	gid = ptr.Deref(pod.Spec.SecurityContext.RunAsGroup, gid)
+	if c.SecurityContext != nil {
+		uid = ptr.Deref(c.SecurityContext.RunAsUser, uid)
+		gid = ptr.Deref(c.SecurityContext.RunAsGroup, gid)
 	}
+	return uid, gid, nil
+}
 
+// networkFiles writes the pod's hosts file and binds it and the resolver's
+// configuration: every pod shares the machine's network.
+func (w *podWorker) networkFiles(pod *corev1.Pod) ([][2]string, error) {
 	hosts, err := os.ReadFile("/etc/hosts")
+	if err != nil {
+		return nil, err
+	}
 	for _, alias := range pod.Spec.HostAliases {
 		hosts = fmt.Appendf(hosts, "%s\t%s\n", alias.IP, strings.Join(alias.Hostnames, "\t"))
 	}
-	if err == nil {
-		err = os.WriteFile(filepath.Join(w.dir, "hosts"), hosts, 0o644)
+	hostsFile := filepath.Join(w.dir, "hosts")
+	if err := os.WriteFile(hostsFile, hosts, 0o644); err != nil {
+		return nil, err
 	}
 	resolv := "/etc/rlark/station/resolv.conf" // the site's resolver, when the node has joined one
-	if _, statErr := os.Stat(resolv); statErr != nil {
+	if _, err := os.Stat(resolv); err != nil {
 		resolv = "/etc/resolv.conf"
 	}
-	binds := [][2]string{{filepath.Join(w.dir, "hosts"), "/etc/hosts"}, {resolv, "/etc/resolv.conf"}}
-	for _, m := range c.VolumeMounts {
-		source, mountErr := mountSource(w.mounts, m)
-		err = errors.Join(err, mountErr)
-		binds = append(binds, [2]string{source, m.MountPath})
-	}
-	if err != nil {
-		return containerSpec{}, err
-	}
-	return containerSpec{Argv: command, Env: env, WorkingDir: cmp.Or(c.WorkingDir, img.Config.WorkingDir),
-		UID: uint32(uid), GID: uint32(gid), Binds: binds}, nil
+	return [][2]string{{hostsFile, "/etc/hosts"}, {resolv, "/etc/resolv.conf"}}, nil
 }
 
 // prepareRoot copies the image into the container's root and creates its
@@ -225,139 +245,6 @@ func (w *podWorker) prepareRoot(img image, spec containerSpec, gpus bool) error 
 	line := argv(w.p.cfg, containerSpec{Root: spec.Root, Binds: spec.Binds, Log: spec.Log, Argv: []string{"/sbin/ldconfig"}})
 	if out, err := exec.Command(line[0], line[1:]...).CombinedOutput(); err != nil {
 		return fmt.Errorf("ldconfig in the container: %w: %s", err, out)
-	}
-	return nil
-}
-
-// probe runs the startup probe, then liveness and readiness, until the run
-// ends. Without a startup probe the container counts as started at once, and
-// without a readiness probe as ready.
-func (w *podWorker) probe(ctx context.Context, pod *corev1.Pod, c *corev1.Container, st *container, spec containerSpec) {
-	if c.StartupProbe != nil && !w.check(ctx, pod, c, st, spec, "Startup", c.StartupProbe) {
-		return
-	}
-	// The run may have ended since the probe passed: its exit cleared these.
-	w.mu.Lock()
-	if ctx.Err() == nil {
-		st.started, st.ready = true, c.ReadinessProbe == nil
-	}
-	w.mu.Unlock()
-	w.notify()
-	if c.LivenessProbe != nil {
-		go w.check(ctx, pod, c, st, spec, "Liveness", c.LivenessProbe)
-	}
-	if c.ReadinessProbe != nil {
-		w.check(ctx, pod, c, st, spec, "Readiness", c.ReadinessProbe)
-	}
-}
-
-// check runs one probe every period with the kubelet's thresholds. A startup
-// probe returns true on success; a failed startup or liveness probe restarts
-// the container; readiness follows its result until the run ends.
-func (w *podWorker) check(ctx context.Context, pod *corev1.Pod, c *corev1.Container, st *container, spec containerSpec, kind string, probe *corev1.Probe) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(time.Duration(probe.InitialDelaySeconds) * time.Second):
-	}
-	tick := time.NewTicker(time.Duration(probe.PeriodSeconds) * time.Second)
-	defer tick.Stop()
-	successes, failures := int32(0), int32(0)
-	for {
-		attempt, cancel := context.WithTimeout(ctx, time.Duration(probe.TimeoutSeconds)*time.Second)
-		// gRPC probes have no handler here and always pass.
-		err := w.action(attempt, c, spec, corev1.LifecycleHandler{Exec: probe.Exec, HTTPGet: probe.HTTPGet, TCPSocket: probe.TCPSocket})
-		cancel()
-		if ctx.Err() != nil {
-			return false
-		}
-		if err == nil {
-			successes, failures = successes+1, 0
-		} else {
-			successes, failures = 0, failures+1
-			w.p.c.recorder.Eventf(pod, corev1.EventTypeWarning, "Unhealthy", "%s probe failed: %v", kind, err)
-		}
-		switch {
-		case kind == "Startup" && successes >= probe.SuccessThreshold:
-			return true
-		case kind != "Readiness" && failures >= probe.FailureThreshold:
-			grace := time.Duration(ptr.Deref(probe.TerminationGracePeriodSeconds, ptr.Deref(pod.Spec.TerminationGracePeriodSeconds, 30))) * time.Second
-			w.kill(pod, c, st, grace, fmt.Sprintf("Container %s failed %s probe, will be restarted", c.Name, strings.ToLower(kind)))
-			return false
-		case kind == "Readiness" && (successes >= probe.SuccessThreshold || failures >= probe.FailureThreshold):
-			w.mu.Lock()
-			if ctx.Err() == nil {
-				st.ready = err == nil
-			}
-			w.mu.Unlock()
-			w.notify()
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-tick.C:
-		}
-	}
-}
-
-// action runs a probe or lifecycle handler against the container: exec in
-// its root, or httpGet and tcpSocket on the node's address it shares.
-func (w *podWorker) action(ctx context.Context, c *corev1.Container, spec containerSpec, h corev1.LifecycleHandler) error {
-	port := func(p intstr.IntOrString) string {
-		for _, named := range c.Ports {
-			if p.Type == intstr.String && named.Name == p.StrVal {
-				return strconv.Itoa(int(named.ContainerPort))
-			}
-		}
-		return p.String()
-	}
-	switch {
-	case h.Exec != nil:
-		cmd := command(w.p.cfg, spec, h.Exec.Command)
-		// The handler is over when its command is, with that status, as in start.
-		cmd.Args = slices.Insert(cmd.Args, 1, "--kill-on-exit")
-		var out bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &out
-		// Killing proot alone leaves its tracees running and holding the output
-		// pipe: the timeout kills the whole group and stops waiting for the pipe.
-		cmd.WaitDelay = time.Second
-		if err := cmd.Start(); err != nil {
-			return err
-		}
-		defer context.AfterFunc(ctx, func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })()
-		if err := cmd.Wait(); err != nil {
-			return fmt.Errorf("%w: %s", err, bytes.TrimSpace(out.Bytes()))
-		}
-	case h.HTTPGet != nil:
-		get := h.HTTPGet
-		url := fmt.Sprintf("%s://%s%s", strings.ToLower(string(cmp.Or(get.Scheme, corev1.URISchemeHTTP))),
-			net.JoinHostPort(cmp.Or(get.Host, w.p.address), port(get.Port)), get.Path)
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return err
-		}
-		for _, header := range get.HTTPHeaders {
-			request.Header.Set(header.Name, header.Value)
-		}
-		response, err := probeClient.Do(request)
-		if err != nil {
-			return err
-		}
-		response.Body.Close()
-		if response.StatusCode < 200 || response.StatusCode >= 400 {
-			return fmt.Errorf("HTTP probe failed with statuscode: %d", response.StatusCode)
-		}
-	case h.TCPSocket != nil:
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(cmp.Or(h.TCPSocket.Host, w.p.address), port(h.TCPSocket.Port)))
-		if err != nil {
-			return err
-		}
-		conn.Close()
-	case h.Sleep != nil:
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Duration(h.Sleep.Seconds) * time.Second):
-		}
 	}
 	return nil
 }

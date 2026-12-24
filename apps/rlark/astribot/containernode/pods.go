@@ -2,11 +2,9 @@ package containernode
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,10 +76,6 @@ const (
 	maxBackoff   = 5 * time.Minute
 	resetBackoff = 10 * time.Minute // a run this long forgets earlier crashes
 )
-
-// probeClient checks httpGet probes; like the kubelet it does not verify
-// the container's certificate.
-var probeClient = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}}
 
 func newPods(cfg Config, c *cluster, address string, g *gpus) *pods {
 	informer := coreinformers.NewFilteredPodInformer(c.client, metav1.NamespaceAll, 0, cache.Indexers{}, func(o *metav1.ListOptions) {
@@ -440,7 +434,7 @@ func (w *podWorker) kill(pod *corev1.Pod, c *corev1.Container, st *container, gr
 func (w *podWorker) terminate(ctx context.Context, exists bool) bool {
 	w.cancelStart()
 	pod := w.pod
-	seconds := ptr.Deref(pod.DeletionGracePeriodSeconds, ptr.Deref(pod.Spec.TerminationGracePeriodSeconds, 30))
+	seconds := ptr.Deref(pod.DeletionGracePeriodSeconds, *pod.Spec.TerminationGracePeriodSeconds)
 	var wg sync.WaitGroup
 	for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
 		wg.Go(func() {
