@@ -32,7 +32,7 @@ export function stationClusterLabels(
   members: StationMember[],
 ) {
   const names = new Map(clusters.map(({ id, name }) => [id, name]));
-  const cluster = (id: string) => names.get(id) || id;
+  const cluster = (id: string) => names.get(id) ?? id;
   const sites = new Map<string, Set<string>>();
   for (const member of members) {
     const ids = sites.get(member.site) ?? new Set<string>();

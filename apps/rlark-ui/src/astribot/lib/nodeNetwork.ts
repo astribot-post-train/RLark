@@ -113,7 +113,7 @@ export function nodeLinkLine(site: SiteNodeLinks, zh: boolean): string {
   for (const [state, line] of linkProblems) {
     const hubs = site.links
       .filter((link) => link.state === state)
-      .map((link) => link.hub.split("/")[1] ?? link.hub)
+      .map((link) => link.hub.split("/")[1])
       .join(t("、", ", "));
     if (hubs) return t(...line(hubs));
   }

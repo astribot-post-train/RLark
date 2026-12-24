@@ -140,7 +140,7 @@ export interface StoredRemoval {
 // an operation is of a request the reload cut off: the server's list says whether it was accepted.
 export function parseStoredRemovals(value: string | null, now = Date.now()): StoredRemoval[] {
   return parseJSON<StoredRemoval[]>(value, [])
-    .filter((item) => item.operationName && now >= item.startedAt && now - item.startedAt <= DAY_MS)
+    .filter((item) => item.operationName && now - item.startedAt <= DAY_MS)
     .slice(0, 10);
 }
 
