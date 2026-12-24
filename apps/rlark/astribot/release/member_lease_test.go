@@ -7,6 +7,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -58,16 +59,16 @@ func TestTheReleaseHoldsTheMemberLeaseByItsOwnRBAC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rbac, err := os.ReadFile("../../../../" + releaseMemberRBAC)
+	rbac, err := os.ReadFile("../../../../" + membercredential.RBACFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	definitions, err := declared.Definitions(releaseMemberRBAC, rbac)
+	definitions, err := declared.Definitions(membercredential.RBACFile, rbac)
 	if err != nil {
 		t.Fatal(err)
 	}
 	memberConfig := rest.CopyConfig(config)
-	memberConfig.Impersonate.UserName = "system:serviceaccount:" + agentNamespace + ":" + releaseAccount
+	memberConfig.Impersonate.UserName = "system:serviceaccount:" + agentNamespace + ":" + "rlark-release"
 	member, err := kubernetes.NewForConfig(memberConfig)
 	if err != nil {
 		t.Fatal(err)

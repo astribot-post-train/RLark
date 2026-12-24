@@ -16,6 +16,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry/registrytest"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 )
 
 func TestReadTree(t *testing.T) {
@@ -37,16 +38,16 @@ func TestReadTree(t *testing.T) {
 			"addons:\n  site-registry: {values: {relayImage: \"{{images.relay}}\"}}\n  nvidia-gpu: {values: {toolkitImage: \"{{images.cluster-check}}\"}}\n",
 	}
 	// What the release may do in a member cluster, as shipped.
-	releaseRBAC, err := os.ReadFile("../../../../" + releaseMemberRBAC)
+	releaseRBAC, err := os.ReadFile("../../../../" + membercredential.RBACFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	files[releaseMemberRBAC] = string(releaseRBAC)
+	files[membercredential.RBACFile] = string(releaseRBAC)
 	tree, err := ReadTree(registrytest.WriteTree(t, "0123456789012345678901234567890123456789", files))
 	if err != nil {
 		t.Fatal(err)
 	}
-	releaseDefinitions, err := declared.Definitions(releaseMemberRBAC, releaseRBAC)
+	releaseDefinitions, err := declared.Definitions(membercredential.RBACFile, releaseRBAC)
 	if err != nil {
 		t.Fatal(err)
 	}

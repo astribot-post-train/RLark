@@ -11,6 +11,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/gitarchive"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 )
@@ -29,11 +30,8 @@ var definitionFiles = []string{
 var memberDefinitionFiles = []string{
 	"astribot/station/deploy/member-rbac.yaml",
 	"astribot/station/deploy/node-operation-member-rbac.yaml",
-	releaseMemberRBAC,
+	membercredential.RBACFile,
 }
-
-// releaseMemberRBAC is what the release may do in a member cluster (IssueMemberCredential).
-const releaseMemberRBAC = "astribot/release/member-rbac.yaml"
 
 // recordedFiles are the tree's files the record of the release a site runs carries as they are (CurrentRelease), by
 // the key they have there: what a cluster made after the release is given (the Gateway's image has no tree).
@@ -46,7 +44,7 @@ var recordedFiles = map[string]string{
 	"astribot/station/deploy/member-rbac.yaml":                "member-rbac.yaml",
 	"astribot/station/deploy/node-operation-member-rbac.yaml": "node-operation-member-rbac.yaml",
 	"astribot/station/deploy/station-agent.yaml":              "station-agent.yaml",
-	releaseMemberRBAC: "release-member-rbac.yaml",
+	membercredential.RBACFile:                                 "release-member-rbac.yaml",
 }
 
 // Tree is the source of a release as `git archive <commit>` writes it: the commit is in the archive's own header, so

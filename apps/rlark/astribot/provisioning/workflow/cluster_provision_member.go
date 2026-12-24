@@ -14,6 +14,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm"
 	rlarkadmtypes "github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
@@ -166,18 +167,18 @@ func (g *Service) bringNodeAgentsOnline(
 }
 
 // issueReleaseCredential gives the release an account of its own in the cluster, which the release's tree states, at the
-// address the site's names give the control plane's name (release.ReachedAs).
+// address the site's names give the control plane's name (membercredential.ReachedAs).
 func (g *Service) issueReleaseCredential(
 	ctx context.Context, member *stationmember.Member, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision,
 ) (string, error) {
-	reached := release.ReachedMember{
+	reached := membercredential.Member{
 		Cluster: p.Name, Client: member.Client, Definitions: member.Dynamic,
 		Server: member.Config.Host, ServerName: p.Status.Facts.ControlPlaneName,
 	}
-	if err := release.IssueProvisionedCredential(ctx, g.rawClient, reached, []byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID); err != nil {
+	if err := membercredential.IssueProvisioned(ctx, g.rawClient, reached, []byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID); err != nil {
 		return "", fmt.Errorf("the release's credential: %w", err)
 	}
-	return "; the release's credential stored (" + release.CredentialNamespace + "/" + release.CredentialName(p.Name) + ")", nil
+	return "; the release's credential stored (" + membercredential.Namespace + "/" + membercredential.SecretName(p.Name) + ")", nil
 }
 
 // registryPullSecrets returns all pull secrets delivered to agentID and the name of the one for relRegistry.

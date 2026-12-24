@@ -10,6 +10,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -85,7 +86,7 @@ func verifyMemberIdentity(ctx context.Context, inventory dynamic.Interface, mana
 	if registered.Spec.Delisted || registered.DeletionTimestamp != nil {
 		return nil, errors.New("station operator credentials require an active registered member")
 	}
-	trusted, err := release.MemberCredential(ctx, management, cluster)
+	trusted, err := membercredential.Config(ctx, management, cluster)
 	if err != nil {
 		return nil, err
 	}

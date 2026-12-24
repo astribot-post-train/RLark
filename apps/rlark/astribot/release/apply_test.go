@@ -21,6 +21,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -1506,31 +1507,31 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	if _, err := s.management.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	server, serverName, err := ReachedAs(context.Background(), s.management, &rest.Config{Host: "https://cp.lab.rlark.internal:6443"})
+	server, serverName, err := membercredential.ReachedAs(context.Background(), s.management, &rest.Config{Host: "https://cp.lab.rlark.internal:6443"})
 	if err != nil || server != "https://10.254.240.5:6443" || serverName != "cp.lab.rlark.internal" {
 		t.Fatalf("%s %s %v", server, serverName, err)
 	}
 	// A cluster whose API the site does not name: as its administrator reaches it.
-	if server, serverName, err := ReachedAs(context.Background(), s.management, &rest.Config{Host: "https://10.11.14.128:6443", TLSClientConfig: rest.TLSClientConfig{ServerName: "office"}}); err != nil || server != "https://10.11.14.128:6443" || serverName != "office" {
+	if server, serverName, err := membercredential.ReachedAs(context.Background(), s.management, &rest.Config{Host: "https://10.11.14.128:6443", TLSClientConfig: rest.TLSClientConfig{ServerName: "office"}}); err != nil || server != "https://10.11.14.128:6443" || serverName != "office" {
 		t.Errorf("%s %s %v", server, serverName, err)
 	}
 
-	rbac, err := os.ReadFile("../../../../" + releaseMemberRBAC)
+	rbac, err := os.ReadFile("../../../../" + membercredential.RBACFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The token the cluster fills in for the ServiceAccount.
 	s.create(s.members["lab"], &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-system", Name: "rlark-release-token"},
 		Data: map[string][]byte{"token": []byte("the-token"), "ca.crt": []byte("the-ca")}})
-	lab := ReachedMember{Cluster: "lab", Client: s.members["lab"], Definitions: s.memberDefinitions["lab"], Server: server, ServerName: serverName}
-	if err := IssueMemberCredential(context.Background(), s.mcore, lab, rbac); err != nil {
+	lab := membercredential.Member{Cluster: "lab", Client: s.members["lab"], Definitions: s.memberDefinitions["lab"], Server: server, ServerName: serverName}
+	if err := membercredential.Issue(context.Background(), s.mcore, lab, rbac); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(s.writes, "lab definition clusterroles rlark-release") || !slices.Contains(s.writes, "lab definition secrets rlark-release-token") {
 		t.Errorf("the permissions are not written: %v", s.writes)
 	}
-	secret, err := s.mcore.CoreV1().Secrets(CredentialNamespace).Get(context.Background(), "release-lab", metav1.GetOptions{})
-	if err != nil || secret.Labels[clusterLabel] != "lab" {
+	secret, err := s.mcore.CoreV1().Secrets(membercredential.Namespace).Get(context.Background(), "release-lab", metav1.GetOptions{})
+	if err != nil || secret.Labels["rlark.io/cluster-id"] != "lab" {
 		t.Fatalf("%v %v", secret, err)
 	}
 	config, err := clientcmd.Load(secret.Data["kubeconfig"])
@@ -1541,18 +1542,18 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 		t.Errorf("the credential: %+v %+v", api, config.AuthInfos)
 	}
 	// Issued again (a token replaced): the same Secret, updated.
-	if err := IssueMemberCredential(context.Background(), s.mcore, lab, rbac); err != nil {
+	if err := membercredential.Issue(context.Background(), s.mcore, lab, rbac); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := MemberConfigs(context.Background(), s.management, s.mcore); err == nil || !strings.Contains(err.Error(), "cluster office has no credential of the release") {
+	if _, _, err := membercredential.Configs(context.Background(), s.management, s.mcore); err == nil || !strings.Contains(err.Error(), "cluster office has no credential of the release") {
 		t.Errorf("a cluster without its credential: %v", err)
 	}
-	reachedOffice := ReachedMember{Cluster: "office", Client: s.members["lab"], Definitions: s.memberDefinitions["lab"], Server: "https://10.11.14.128:6443"}
-	if err := IssueMemberCredential(context.Background(), s.mcore, reachedOffice, rbac); err != nil {
+	reachedOffice := membercredential.Member{Cluster: "office", Client: s.members["lab"], Definitions: s.memberDefinitions["lab"], Server: "https://10.11.14.128:6443"}
+	if err := membercredential.Issue(context.Background(), s.mcore, reachedOffice, rbac); err != nil {
 		t.Fatal(err)
 	}
-	configs, _, err := MemberConfigs(context.Background(), s.management, s.mcore)
+	configs, _, err := membercredential.Configs(context.Background(), s.management, s.mcore)
 	if err != nil || len(configs) != 2 || configs["lab"].Host != server || configs["lab"].ServerName != "cp.lab.rlark.internal" || configs["lab"].BearerToken != "the-token" {
 		t.Errorf("%+v %v", configs, err)
 	}
@@ -1563,14 +1564,14 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	if office, err = s.management.Resource(stationidentity.RLarkClusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if configs, delisted, err := MemberConfigs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 2 || delisted != nil {
+	if configs, delisted, err := membercredential.Configs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 2 || delisted != nil {
 		t.Errorf("with office Offline: %+v %v %v", configs, delisted, err)
 	}
 	_ = unstructured.SetNestedField(office.Object, true, "spec", "delisted")
 	if _, err := s.management.Resource(stationidentity.RLarkClusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if configs, delisted, err := MemberConfigs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 1 || configs["lab"] == nil || !slices.Equal(delisted, []string{"office"}) {
+	if configs, delisted, err := membercredential.Configs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 1 || configs["lab"] == nil || !slices.Equal(delisted, []string{"office"}) {
 		t.Errorf("with office delisted: %+v %v %v", configs, delisted, err)
 	}
 }

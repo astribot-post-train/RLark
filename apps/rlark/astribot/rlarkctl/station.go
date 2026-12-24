@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 )
@@ -67,7 +67,7 @@ func (r memberRegistration) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if memberConfig.Host, r.APIName, err = release.ReachedAs(ctx, managementDynamic, memberConfig); err != nil {
+	if memberConfig.Host, r.APIName, err = membercredential.ReachedAs(ctx, managementDynamic, memberConfig); err != nil {
 		return err
 	}
 	memberConfig.TLSClientConfig.ServerName = r.APIName
