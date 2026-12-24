@@ -3,6 +3,7 @@ import type { ZhEn } from "../i18n";
 import type { Lang, StageState as RecordedState } from "../lib/clusterProvision";
 import { seenTime, type Machine } from "../lib/machine.js";
 import { machineJoinProgress, machineJoinSteps, type MachineJoinRow } from "../lib/machineJoin";
+import { isJoinOf } from "../lib/machineSelection";
 import { joinStageLabel, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
 import { randomUUID } from "../lib/randomUUID";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
@@ -84,13 +85,11 @@ const startedAt = (time: string | undefined, now: number) => ({
 
 const batchStatus = { joined: "success", failed: "failed", running: "running" } as const;
 
-function batchOperation(row: MachineJoinRow, sshJoins: NodeJoin[], now: number, lang: Lang): JoinOperation {
+function batchOperation(row: MachineJoinRow, now: number, lang: Lang): JoinOperation {
   const { machine, done = 0 } = row;
   const status = batchStatus[row.state];
   const total = row.done === undefined ? 0 : machineJoinSteps.length;
   const steps = machineJoinSteps.map((step) => step[lang]);
-  // A scanned server joins over SSH: it is cleared from its SSH record.
-  const overSSH = sshJoins.some((join) => join.metadata?.name === machine.operation);
   return {
     key: `batch:${machine.name}`,
     name: machine.node_name || machine.serial || machine.name,
@@ -102,7 +101,7 @@ function batchOperation(row: MachineJoinRow, sshJoins: NodeJoin[], now: number, 
     ...startedAt(machine.requested_at, now),
     reason: status === "failed" ? row.text : "",
     detail: total ? stageStates(steps, Math.min(done, total - 1), status) : [],
-    clear: status === "failed" && !overSSH ? () => machinesApi.withdraw(row.machine.name) : undefined,
+    clear: status === "failed" ? () => machinesApi.withdraw(machine.name) : undefined,
   };
 }
 
@@ -154,10 +153,13 @@ export function joinOperations(
 ): JoinOperation[] {
   const now = Date.now();
   const lang = zh ? "zh" : "en";
+  // A scanned server or a code used over SSH is shown by its NodeJoin alone.
+  const overSSH = ({ machine }: MachineJoinRow) => sshJoins.some((join) => isJoinOf(join, machine));
   return [
-    ...machineJoinProgress(machines, clusterID, now, zh).rows.map((row) => batchOperation(row, sshJoins, now, lang)),
+    ...machineJoinProgress(machines, clusterID, now, zh)
+      .rows.filter((row) => !overSSH(row))
+      .map((row) => batchOperation(row, now, lang)),
     ...sshJoins.map((join) => sshOperation(join, now, lang)),
-    // One that joined over SSH is shown by its NodeJoin.
     ...admissions
       .filter((admission) => !admission.ssh_login)
       .map((admission) => codeOperation(admission, clusterID, now, lang)),

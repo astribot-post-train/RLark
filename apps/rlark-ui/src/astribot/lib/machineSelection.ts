@@ -54,9 +54,19 @@ export function stillJoinable(
   );
 }
 
-export const manualJoinRows = (joins: NodeJoin[], zh: boolean): ManualJoinRow[] =>
+// A scanned server joins over SSH too: its operation is then its NodeJoin's name.
+export const isJoinOf = (join: NodeJoin, machine: Machine) =>
+  join.metadata?.name === machine.operation;
+
+// The unfinished SSH joins of machines the scan does not list itself.
+export const manualJoinRows = (
+  joins: NodeJoin[],
+  scanned: Machine[],
+  zh: boolean,
+): ManualJoinRow[] =>
   joins
     .filter((join) => join.status?.phase !== "Succeeded")
+    .filter((join) => !scanned.some((machine) => isJoinOf(join, machine)))
     .map((join) => ({
       record: join.metadata?.name ?? "",
       name: join.spec.nodeName || join.spec.machine.address,
