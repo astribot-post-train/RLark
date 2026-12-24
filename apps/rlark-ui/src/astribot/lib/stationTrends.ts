@@ -54,37 +54,48 @@ export function stationSegmentTrend(
   return trends?.get(key(source, destination))?.points ?? [];
 }
 
+/** The line through the samples and a point at each; it breaks at a missing reading and after a missed poll. */
+export function traceSamples<Sample extends { time: number }>(
+  samples: Sample[],
+  read: (sample: Sample) => number | undefined,
+  scale: { x: (time: number) => number; y: (value: number) => number },
+) {
+  let line = "";
+  let last: number | undefined;
+  const points = [];
+  for (const sample of samples) {
+    const { time } = sample;
+    const value = read(sample);
+    if (value === undefined) {
+      last = undefined;
+      continue;
+    }
+    const point = { x: scale.x(time), y: scale.y(value), value, time };
+    const joined = last !== undefined && time - last <= stationTrendGapMs;
+    line += `${joined ? "L" : "M"} ${point.x} ${point.y} `;
+    points.push(point);
+    last = time;
+  }
+  return { line, points };
+}
+
+// Where a segment's trend is drawn in its 112 by 16 picture: from lowest to highest reading, or on the middle line when
+// all are the same.
+const trendPlot = { left: 2, width: 108, bottom: 14, height: 12, middle: 8 };
+
+/** The trend of one metric over the window that ends now. */
 export function stationTrendPlot(
   samples: StationTrendPoint[],
   metric: StationTrendMetric,
   now: number,
 ) {
-  const recent = samples.filter(
-    ({ time }) => time >= now - stationTrendWindowMs && time <= now,
-  );
-  const values = recent.flatMap((sample) => {
-    const value = sample[metric];
-    return value !== undefined && Number.isFinite(value) ? [value] : [];
-  });
-  if (!values.length) return { path: "", points: [] };
+  const values = samples.flatMap((sample) => sample[metric] ?? []);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  let line = "";
-  let last: number | undefined;
-  const points = [];
-  for (const sample of recent) {
-    const value = sample[metric];
-    if (value === undefined || !Number.isFinite(value)) {
-      last = undefined;
-      continue;
-    }
-    const x =
-      2 +
-      ((sample.time - now + stationTrendWindowMs) / stationTrendWindowMs) * 108;
-    const y = max === min ? 8 : 14 - ((value - min) / (max - min)) * 12;
-    line += ` ${last === undefined || sample.time - last > stationTrendGapMs ? "M" : "L"} ${x} ${y}`;
-    points.push({ x, y, value, time: sample.time });
-    last = sample.time;
-  }
-  return { path: line.trim(), points };
+  const { left, width, bottom, height, middle } = trendPlot;
+  const { line, points } = traceSamples(samples, (sample) => sample[metric], {
+    x: (time) => left + ((time - now + stationTrendWindowMs) / stationTrendWindowMs) * width,
+    y: (value) => (max === min ? middle : bottom - ((value - min) / (max - min)) * height),
+  });
+  return { path: line, points };
 }

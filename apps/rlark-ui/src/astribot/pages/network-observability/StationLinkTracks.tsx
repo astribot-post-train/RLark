@@ -72,13 +72,13 @@ function TrackPlot({ track, plot }: { track: Track; plot: Plot }) {
           ))}
         </svg>
         {traces.flatMap(({ key, label, points }) =>
-          points.map(({ cx, cy, time, value }) => (
+          points.map(({ x: left, y: top, time, value }) => (
             <i
               key={`${key}/${time}`}
               data-direction={key}
               className="station-chart-point"
               data-active={reading?.time === time}
-              style={{ left: `${cx}%`, top: `${cy}%` }}
+              style={{ left: `${left}%`, top: `${top}%` }}
               title={`${label} · ${clock.format(time)} · ${format(value)}`}
             />
           )),

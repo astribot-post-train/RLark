@@ -1,5 +1,5 @@
 import type { StationTelemetryPath } from "../../lib/stationTelemetry.js";
-import { stationTrendGapMs, stationTrendWindowMs } from "../../lib/stationTrends.js";
+import { stationTrendWindowMs, traceSamples } from "../../lib/stationTrends.js";
 import { groupPathsByLink, stationLinkMetrics, type LinkPaths } from "./linkMetrics.js";
 
 export type StationLinkPoint = ReturnType<typeof stationLinkMetrics> & {
@@ -38,22 +38,10 @@ export function stationLinkTrace(
   maximum: number,
   x: (time: number) => number,
 ) {
-  let line = "";
-  let last: number | undefined;
-  const points = [];
-  for (const { time, [metric]: value } of samples) {
-    if (value === undefined) {
-      last = undefined;
-      continue;
-    }
-    const cx = x(time);
-    const cy = maximum ? 100 - (value / maximum) * 100 : 100;
-    const joined = last !== undefined && time - last <= stationTrendGapMs;
-    line += `${joined ? "L" : "M"} ${cx} ${cy} `;
-    points.push({ cx, cy, value, time });
-    last = time;
-  }
-  return { line, points };
+  return traceSamples(samples, (sample) => sample[metric], {
+    x,
+    y: (value) => (maximum ? 100 - (value / maximum) * 100 : 100),
+  });
 }
 
 export function stationLinkTrafficPending(
