@@ -36,25 +36,27 @@ shape() {
   h tc qdisc show dev "$1" ingress | grep -q . || h tc qdisc add dev "$1" handle ffff: ingress || return 1
   exempt_networks "$1" && redirect_ingress "$1"
 }
-egress_limited() { h tc qdisc show dev "$1" root | grep -Eq "qdisc (cake|htb) $EGRESS "; }
+# limited DEVICE HANDLE: whether the queue limit made is still there.
+limited() { h tc qdisc show dev "$1" root | grep -Eq "qdisc (cake|htb) $2 "; }
 shaped() {
   h ip link show "$IFB" 2>/dev/null | grep -q ',UP' || return 1
-  h tc qdisc show dev "$IFB" root | grep -Eq "qdisc (cake|htb) 1: " || return 1
+  limited "$IFB" 1: || return 1
   h tc filter show dev "$1" ingress pref "$REDIRECT_PREF" | grep -q "Redirect to device $IFB" || return 1
   [ -z "$EXEMPT" ] || h tc filter show dev "$1" ingress pref "$EXEMPT_PREF" | grep -q . || return 1
-  [ -z "$EGRESS_RATE" ] || egress_limited "$1"
+  [ -z "$EGRESS_RATE" ] || limited "$1" "$EGRESS"
+}
+# The ingress qdisc of $1, unless filters of others are on it.
+remove_ingress_qdisc() {
+  h tc qdisc show dev "$1" ingress | grep -q "qdisc ingress ffff:" || return
+  h tc filter show dev "$1" ingress | grep -q . || h tc qdisc del dev "$1" ingress
 }
 # Everything shape put on $1 taken off again: the interface as the kernel had it.
 unshape() {
   h tc filter del dev "$1" ingress pref "$REDIRECT_PREF" 2>/dev/null
   h tc filter del dev "$1" ingress pref "$EXEMPT_PREF" 2>/dev/null
-  if h tc qdisc show dev "$1" ingress | grep -q "qdisc ingress ffff:" && ! h tc filter show dev "$1" ingress | grep -q .; then
-    h tc qdisc del dev "$1" ingress
-  fi
+  remove_ingress_qdisc "$1"
   h ip link del "$IFB" 2>/dev/null
-  if [ -n "$EGRESS_RATE" ] && egress_limited "$1"; then
-    h tc qdisc del dev "$1" root
-  fi
+  if [ -n "$EGRESS_RATE" ] && limited "$1" "$EGRESS"; then h tc qdisc del dev "$1" root; fi
   rm -f /tmp/shaped
   log "$1: shaping removed"
 }
@@ -68,14 +70,17 @@ put_shaping_on() {
     log "$1: shaping failed, tried again in 10 s"
   fi
 }
+# The interface to shape, $dev: when it changes, the one before is let go.
+follow_interface() {
+  now=$(device)
+  [ "$now" != "$dev" ] || return 0
+  [ -z "$dev" ] || unshape "$dev"
+  dev=$now handled=false
+}
 trap '[ -n "$dev" ] && unshape "$dev"; exit 0' TERM INT
 dev="" handled=false
 while :; do
-  now=$(device)
-  if [ "$now" != "$dev" ]; then
-    [ -n "$dev" ] && unshape "$dev"
-    dev=$now handled=false
-  fi
+  follow_interface
   if [ -z "$dev" ]; then
     $handled || log "no interface: no default route and none given"
   # Always once at the start: a Pod killed without its cleanup may have left another rate in place.
