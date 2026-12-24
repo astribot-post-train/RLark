@@ -1,16 +1,7 @@
 """The S1U's power and driver (the vendor control centre's 电源 / 启动 / 重启 without its page), for the power service
-(power_service.py); the whole description is astribot/docs/s1u-robot.md.
-
-The vendor's buttons are std_srvs/SetBool calls to its system monitor (robot.SERVICES), whose services check nothing:
-the page's refusals are RLark's (monitor.refusal), and every way to off is the model's: the driver stopped first, the
-motors off S1U_DRIVER_STOP_SECONDS after it, so that the arms sink. monitor.py reads what the robot is, convergence.py
-brings it to its desired state, the Node's label rlark.io/robot-power (off | powered | ready[.<when>]; none: ready).
-
-A Run that uses the robot wants it ready until a person sets it again. RLark waits for no Run: a lowering, a
-maintenance (the node tuner's lease /run/rlark/s1u/maintenance), a repair or a person's home press takes the robot from
-the Run that holds it (its claim withheld from the device layer, Robot.mirror) and gives it back after. A restart the
-holding Run asks for (rlark.io/robot-restart) runs once per id and holder (restart.py).
-"""
+(power_service.py); the whole description is astribot/docs/s1u-robot.md. The vendor's services check nothing: the page's
+refusals are RLark's (monitor.refusal), and every way to off is Robot.lower's, the arms let sink before the motors go
+off."""
 import time
 
 import host
@@ -22,6 +13,7 @@ from repair import STATION_MARK, Repair
 from repair_record import Record
 from restart import Restart
 from robot import LOWERS, Robot
+from roll_call_record import UnderWay
 
 RAISES = ("power_on", "driver_on", "bring_up")
 CALL = "rlark.io/robot-call"
@@ -40,8 +32,9 @@ class Power:
         kept = Record(record.with_name("repair.json"), record.with_name("repairs.jsonl"), self.robot.desired)
         self.convergence = Convergence(self.robot, hardware_serves, self.own_work, kept.driver_refusal)
         # Stopped before the robot is lowered or brought up for a Run.
-        self.pose = Pose(self.robot, self.restart.running, control_address,
-                         lambda pose: roll_call(pose, self.roll_call_refusal))
+        self.pose = Pose(self.robot, self.restart.running, control_address, UnderWay())
+        self.roll_call = roll_call(self.pose, self.roll_call_refusal)
+        self.robot.before_lowering = self.pose.give_way
         self.repair = Repair(self.robot, self.pose, self.convergence, kept, restart_cameras, event, self.repair_refusal)
 
     def act(self, action, sleep=time.sleep):
@@ -73,39 +66,28 @@ class Power:
 
     def busy_refusal(self, action):
         """Why ``action`` is not sent beside what RLark does with the robot now, or ""."""
-        lease = host.maintenance()
         if self.robot.repairing:
             return "repairing: %s" % self.robot.repairing
         if self.restart.running():
             return "restarting"
-        if action in RAISES and lease and lease["kind"]:
-            return "maintenance: %s" % lease["why"]
-        return self.repair.record.driver_refusal() if action in ("driver_on", "bring_up") else ""
+        held = host.maintenance_refusal(host.maintenance()) if action in RAISES else ""
+        return held or (self.repair.record.driver_refusal() if action in ("driver_on", "bring_up") else "")
 
     def repair_refusal(self):
         """Why the repair pipeline may not touch the robot now, or ""."""
         lease = host.maintenance()
-        refused = unusable(self.robot.monitor.state())
-        if refused:
-            return refused
-        if lease is None:
-            return "the node tuner has not spoken since the boot"
-        if lease["kind"]:
-            return "maintenance: %s" % lease["why"]
-        return "restart %s under way" % self.restart.now["id"] if self.restart.running() else ""
+        unspoken = "the node tuner has not spoken since the boot" if lease is None else ""
+        restarting = "restart %s under way" % self.restart.now["id"] if self.restart.running() else ""
+        return unusable(self.robot.monitor.state()) or unspoken or host.maintenance_refusal(lease) or restarting
 
     def restart_refusal(self):
         """Why the restart a Run asked for may not touch the robot now, or ""."""
-        refused = unusable(self.robot.monitor.state())
-        if refused:
-            return refused
-        if self.robot.repairing:
-            return "repair %s under way" % self.robot.repairing
-        return self.repair.record.driver_refusal()
+        repairing = "repair %s under way" % self.robot.repairing if self.robot.repairing else ""
+        return unusable(self.robot.monitor.state()) or repairing or self.repair.record.driver_refusal()
 
     def roll_call_refusal(self):
         """Why the robot may not answer a roll call beside what is done at its Station now, or ""."""
-        annotations = self.robot.node.get("annotations", {})
+        annotations = self.robot.node.annotations
         if annotations.get(STATION_MARK) or self.robot.repairing:
             return "station_unavailable"
         called = annotations.get(CALL) in ("true", "silent") or self.repair.calling()
@@ -135,8 +117,7 @@ class Power:
         return 200, answer
 
     def shut_down(self, sleep):
-        """The driver stopped and the motors off (lower), once the session of the Run the robot is taken from is
-        released."""
+        """The robot lowered once the session of the Run it is taken from is released."""
         self.robot.release(sleep)
         self.robot.lower(True, sleep)
         return dict(sent="shut_down", value=False, success=True, message="off", state=self.robot.monitor.state())

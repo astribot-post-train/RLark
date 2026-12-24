@@ -1,11 +1,9 @@
 """Coordinate one S1U roll call through Home and a node-local hardware adapter (roll_call_adapter.py)."""
 
-import math
 import re
 import sqlite3
 import threading
 import time
-import uuid
 
 from roll_call_adapter import ADAPTER_ERRORS, Adapter
 from roll_call_record import ACTIVE, Operations
@@ -14,14 +12,7 @@ SPEAK_INTERVAL = 5.0
 POLL = 0.25
 HOME_TIMEOUT = 15.0
 LAMP_TIMEOUT = 2.0
-ROBOT_ID = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", re.ASCII)
-
-
-def is_uuid4(text):
-    try:
-        return str(uuid.UUID(text, version=4)) == text
-    except (TypeError, ValueError, AttributeError):
-        return False
+UUID4 = re.compile("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 
 class Interrupted(Exception):
@@ -31,44 +22,31 @@ class Interrupted(Exception):
 class RollCall:
     """One roll call at a time, each request's outcome kept in the database ``path`` (roll_call_record.py): a request
     seen again is answered from there, never run again, and one this service was stopped under is stopped at its next
-    start. ``node`` and ``changed``: the Robot's; ``station_refusal()``: why its Station admits none now, or ""."""
+    start. ``under_way``: ``pose``'s roll_call; ``station_refusal()``: why its Station admits none now, or ""."""
 
-    def __init__(self, pose, node, changed, station_refusal, path, adapter):
-        self.pose, self.adapter = pose, adapter
-        self.node, self.changed, self.station_refusal = node, changed, station_refusal
-        self.lock = threading.Lock()
-        self.cancel, self.wake = threading.Event(), threading.Event()
-        self.reason = ""
+    def __init__(self, pose, station_refusal, path, adapter):
+        self.pose, self.robot, self.under_way = pose, pose.robot, pose.roll_call
+        self.station_refusal, self.adapter = station_refusal, adapter
+        self.lock, self.wake = threading.RLock(), threading.Event()
         self.permit = None
         self.operations = Operations(path)
-        self.current = self.operations.last()
-        if self.active():
-            self.reason = "stop" if self.current["reason"] == "stop" else "service_restarted"
-            self.cancel.set()
+        last = self.under_way.current = self.operations.last()
+        if self.under_way.active():
+            self.under_way.interrupt("stop" if last["reason"] == "stop" else "service_restarted")
             self.wake.set()
 
-    def active(self):
-        return self.current.get("phase") in ACTIVE
-
     def snapshot(self):
-        return dict(self.current, available=self.adapter.available())
-
-    def interrupt(self, reason):
-        # Pose's stop path must never wait for a device command or contend with its worker.
-        if self.active():
-            self.reason = reason
-            self.cancel.set()
+        return dict(self.under_way.current, available=self.adapter.available())
 
     def update(self, operation, phase, reason=""):
         updated = dict(operation, phase=phase, reason=reason)
-        self.operations.save(updated)
-        self.current = updated
-        self.changed.set()
+        with self.lock:
+            self.operations.save(updated)
+            self.under_way.current = updated
+        self.robot.changed.set()
 
-    def refusal(self, operation, robot_id):
-        labels = self.node.get("labels", {})
-        if self.node.get("uid") != operation["node_uid"]:
-            return "robot_identity_changed"
+    def refusal(self, robot_id):
+        labels = self.robot.node.labels
         if labels.get("rlark.io/robot-holder") != "rlark":
             return "held_by_vendor"
         if labels.get("rlark.io/robot-id") != robot_id:
@@ -78,27 +56,24 @@ class RollCall:
 
     def request(self, body):
         """A person's request, its request_id a UUID v4 (empty: a status of the last one)."""
-        action = body.get("action")
-        operation = {name: body.get(name) for name in ("request_id", "node_uid")}
-        of_the_last = action == "roll_call_status" and operation["request_id"] == ""
-        if not (operation["node_uid"] and isinstance(operation["node_uid"], str)
-                and (of_the_last or is_uuid4(operation["request_id"]))):
+        action, request_id = body.get("action"), body.get("request_id")
+        operation = dict(request_id=request_id, node_uid=body.get("node_uid"))
+        of_the_last = action == "roll_call_status" and request_id == ""
+        identified = isinstance(request_id, str) and UUID4.fullmatch(request_id)
+        if not operation["node_uid"] or not (identified or of_the_last):
             return 400, dict(reason="invalid_roll_call_request")
-        if self.node.get("uid") != operation["node_uid"]:
+        if self.robot.node.metadata.get("uid") != operation["node_uid"]:
             return 409, dict(reason="robot_identity_changed")
         if action == "roll_call_status":
             return self.status(operation)
         if action == "roll_call_stop":
             return self.ask_to_stop(operation)
         robot_id = body.get("robot_id")
-        if not isinstance(robot_id, str) or len(robot_id) > 63 or not ROBOT_ID.fullmatch(robot_id):  # it is said aloud
+        if not robot_id:
             return 409, dict(reason="missing_robot_id")
         if action == "roll_call_check":
             return self.check(operation, robot_id)
-        before = body.get("before")
-        if type(before) not in (float, int) or not math.isfinite(before):
-            return 400, dict(reason="invalid_roll_call_permit")
-        return self.start(operation, robot_id, before)
+        return self.start(operation, robot_id, body.get("before"))
 
     def status(self, operation):
         with self.lock:
@@ -113,9 +88,9 @@ class RollCall:
             previous = self.operations.find(operation)
             if previous:
                 return 200, previous
-            if self.active():
+            if self.under_way.active():
                 return 409, dict(reason="roll_call_busy")
-        refused = self.refusal(operation, robot_id)
+        refused = self.refusal(robot_id)
         if refused:
             return 409, dict(reason=refused)
         try:
@@ -138,46 +113,43 @@ class RollCall:
             if self.permit != (operation, robot_id, before) or time.monotonic() >= before:
                 return 409, dict(reason="expired")
             self.permit = None
-            refused = "roll_call_busy" if self.active() else self.refusal(operation, robot_id)
+            refused = "roll_call_busy" if self.under_way.active() else self.refusal(robot_id)
             if refused:
                 return 409, dict(reason=refused)
             if not self.adapter.available():
                 return 409, dict(reason="roll_call_unavailable")
-            self.reason = ""
-            self.cancel.clear()
+            self.under_way.reason = ""
+            self.under_way.cancel.clear()
             operation = dict(operation, robot_id=robot_id)
             self.update(operation, "homing")
-            status, answer = self.pose.start(before, roll_call=True, take=True)
+            status, answer = self.pose.begin(before, take=True)
             if status != 202:
                 self.update(operation, "failed", answer["reason"])
-                return status, self.current
+                return status, self.under_way.current
             self.wake.set()
-            return 202, self.current
+            return 202, self.under_way.current
 
     def ask_to_stop(self, operation):
         with self.lock:
             previous = self.operations.find(operation)
             if previous and previous["phase"] not in ACTIVE:
                 return 200, previous
-            if any(self.current.get(name) != operation[name] for name in operation):
+            if any(self.under_way.current.get(name) != operation[name] for name in operation):
                 # A stop may overtake the start. Remember it without replacing the active operation.
                 self.operations.close_ahead(operation)
                 return 200, dict(operation, phase="closed", reason="stop")
-            self.interrupt("stop")
-            if self.current["phase"] not in ("stopping", "stop_unconfirmed"):
-                self.update(self.current, "stopping", "stop")
-            return 202, self.current
+            self.under_way.interrupt("stop")
+            if self.under_way.current["phase"] not in ("stopping", "stop_unconfirmed"):
+                self.update(self.under_way.current, "stopping", "stop")
+            return 202, self.under_way.current
 
     def watch(self, operation):
-        if self.cancel.is_set():
-            raise Interrupted(self.reason)
-        refused = self.refusal(operation, operation["robot_id"])
+        if self.under_way.cancel.is_set():
+            raise Interrupted(self.under_way.reason)
+        same_node = self.robot.node.metadata.get("uid") == operation["node_uid"]
+        refused = self.refusal(operation["robot_id"]) if same_node else "robot_identity_changed"
         if refused:
             raise Interrupted(refused)
-
-    def phase(self, operation, phase, reason=""):
-        with self.lock:
-            self.update(operation, phase, reason)
 
     def alive(self, operation):
         state = self.adapter("status", operation)
@@ -187,26 +159,26 @@ class RollCall:
 
     def wait(self, operation, until, late):
         """One POLL of a wait that must end by ``until``, else the roll call fails for ``late``."""
-        if self.cancel.wait(POLL) or time.monotonic() >= until:
-            raise Interrupted(self.reason or late)
+        if self.under_way.cancel.wait(POLL) or time.monotonic() >= until:
+            raise Interrupted(self.under_way.reason or late)
         self.watch(operation)
 
     def run(self, operation):
         until = time.monotonic() + HOME_TIMEOUT
-        while self.pose.moving:
+        while self.pose.mover.moving:
             self.wait(operation, until, "roll_call_home_timeout")
-        if self.pose.report["phase"] != "arrived":
+        if self.pose.mover.report["phase"] != "arrived":
             raise Interrupted("roll_call_home_failed")
         # Home, the robot nods without end (down to the lowest its head goes and back) until it is closed; the lamp
         # flashes and the robot's number is said meanwhile. Each poll renews the adapter's lease on all of it.
         self.watch(operation)
-        self.phase(operation, "nodding")
+        self.update(operation, "nodding")
         self.adapter("nod", operation)
         self.adapter("signal", operation)
         until = time.monotonic() + LAMP_TIMEOUT
         while not self.alive(operation)["signaling"]:
             self.wait(operation, until, "roll_call_adapter_failed")
-        self.phase(operation, "answering")
+        self.update(operation, "answering")
         self.answer(operation)
 
     def answer(self, operation):
@@ -220,36 +192,35 @@ class RollCall:
             now = time.monotonic()
             if now >= due:
                 if not state["speaking"]:
-                    self.watch(operation)
                     self.adapter("speak", operation, text=operation["robot_id"] + "，我在")
                 due = now + SPEAK_INTERVAL
-            self.cancel.wait(POLL)
+            self.under_way.cancel.wait(POLL)
 
     def stop(self, operation, reason):
-        self.phase(operation, "stopping", reason)
-        if self.pose.moving:
-            self.pose.stop(reason, cancel_roll_call=False)
+        self.update(operation, "stopping", reason)
+        if self.pose.mover.moving:
+            self.pose.mover.stop(reason)
         while True:
             try:
                 stopped = self.adapter("stop", operation)["stopped"]
             except ADAPTER_ERRORS:
                 stopped = False
-            if stopped and not self.pose.moving:
-                self.phase(operation, "closed" if reason == "stop" else "failed", reason)
+            if stopped and not self.pose.mover.moving:
+                self.update(operation, "closed" if reason == "stop" else "failed", reason)
                 return
-            if not stopped or (self.pose.report or {}).get("reason") == "not_stopped":
-                if self.current["phase"] != "stop_unconfirmed":
-                    self.phase(operation, "stop_unconfirmed", reason)
+            unconfirmed = not stopped or self.pose.mover.report["reason"] == "not_stopped"
+            if unconfirmed and self.under_way.current["phase"] != "stop_unconfirmed":
+                self.update(operation, "stop_unconfirmed", reason)
             time.sleep(1.0)
 
     def serve(self):
         while True:
             self.wake.wait()
             self.wake.clear()
-            operation = self.current
+            operation = self.under_way.current
             try:
-                if self.cancel.is_set():
-                    raise Interrupted(self.reason)
+                if self.under_way.cancel.is_set():
+                    raise Interrupted(self.under_way.reason)
                 self.run(operation)
             except Interrupted as error:
                 reason = str(error)
@@ -261,12 +232,6 @@ class RollCall:
 
 class NoRollCall:
     """The roll call of a robot whose database does not open: it refuses every request, and everything else goes on."""
-
-    def active(self):
-        return False
-
-    def interrupt(self, reason):
-        pass
 
     def snapshot(self):
         return None
@@ -281,7 +246,7 @@ class NoRollCall:
 def open_roll_call(pose, station_refusal, path):
     """The roll call of ``pose``'s robot with its database ``path``."""
     try:
-        return RollCall(pose, pose.robot.node, pose.robot.changed, station_refusal, path, Adapter())
+        return RollCall(pose, station_refusal, path, Adapter())
     except sqlite3.Error as error:
         print("roll call unavailable: %s" % error, flush=True)
         return NoRollCall()

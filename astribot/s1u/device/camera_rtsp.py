@@ -82,7 +82,7 @@ def publish(camera_frame, destination, fps, lease_active):
                 return "encoder_exited"
             began = time.monotonic()
             jpeg, age, sequence = camera_frame()
-            fresh = jpeg and age is not None and age < 5 and sequence != previous
+            fresh = jpeg and age < 5 and sequence != previous
             failed = write_frame(descriptor, poll, jpeg, began + 2, lease_active) if fresh else None
             if failed:
                 return failed
@@ -117,9 +117,7 @@ class SourceLease:
         self.readers = {}
 
     def prune(self, now):
-        expired = [reader for reader, deadline in self.readers.items() if deadline <= now]
-        for reader in expired:
-            del self.readers[reader]
+        self.readers = {reader: deadline for reader, deadline in self.readers.items() if deadline > now}
 
     def renew(self, view, reader):
         with self.lock:

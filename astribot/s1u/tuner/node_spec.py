@@ -1,17 +1,8 @@
 """The S1U robot node's specification: every item a robot x86 must agree on with every other (a hundred robots alike),
-who makes it so, and whether this node conforms. The node tuner (node_tuner.py) evaluates it every minute and
-publishes on its Node
+who makes it so, and whether this node conforms. The node tuner evaluates it every minute (node_report.py).
 
-    label       rlark.io/node-conformance             ok | not-ok
-    annotation  rlark.io/node-conformance-report      each item that does not hold, with who converges it
-    annotation  rlark.io/node-fingerprint-model       the same on every S1U of every site
-    annotation  rlark.io/node-fingerprint-site        the same on every robot of a site
-    annotation  rlark.io/node-fingerprint-body        the same on every robot of a body type
-    annotation  rlark.io/node-facts                   the values the fingerprints are of
-    annotation  rlark.io/node-spec                    the digest of this file and the node profile
-
-A fingerprint is of configuration that should be equal, never of what is one node's (its name, addresses, serial
-numbers, host keys) or changes by itself (a clock's offset, whether the Orin answers): the latter decide conformance
+A fingerprint is of configuration that should be equal (on every S1U, on every robot of a site, of a body type), never
+of what is one node's (its name, addresses, host keys) or changes by itself (a clock's offset): that decides conformance
 only. An item belongs to exactly one mechanism, which alone holds its expected value:
 
     node-profile    the node tuner makes the host follow node_profile.env (node_profile.sh status)
@@ -21,11 +12,8 @@ only. An item belongs to exactly one mechanism, which alone holds its expected v
     installer, registry-trust   RLark's; each says on the Node what it wants and whether it holds
                     (REFERENCES), and this file repeats neither its values nor its checks
 
-The site tunnel is not an item: its document is one node's (its address, key and peers), whether it holds changes by
-itself, and this report reaches the Node through it, so a node could never say that it does not. RLark has it on the
-node's management Node (rlark.io/link).
-
-Standard library only."""
+The site tunnel is not an item: this report reaches the Node through it. RLark has it on the node's management Node
+(rlark.io/link)."""
 import hashlib
 
 CONFORMANCE, REPORT = "rlark.io/node-conformance", "rlark.io/node-conformance-report"

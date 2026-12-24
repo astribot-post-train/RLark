@@ -1,19 +1,8 @@
-"""The robot's cameras, a container of the Addon s1u-robot (video): the one reader of the body's cameras (the
-vendor's /astribot_camera/<camera>/color_compress/compressed, received raw) for whoever looks, and their keeper; the
-whole description is astribot/docs/s1u-robot.md. Python 3.8.
-
-Read-only HTTP on the node's address (S1U_NODE_ADDRESS), port PORT, which RLark's Gateway reaches through the API
-server's proxy of this Pod:
-    GET /cameras                       the report: state, each view's state, fps, age and place on the ladder
-    GET /cameras/<view>.jpg            the newest JPEG (X-Age-Seconds)
-    GET /cameras/<view>/stream?fps=N&scale=S&kbps=K    multipart JPEGs, optionally re-encoded at 1/S, capped at K kbit/s
-    GET /cameras/wall.jpg, /cameras/wall/stream        the four views in one image
-    GET /body-state                    the read-only body observer's snapshot (body_observer.py)
-    PUT, DELETE /cameras/<view>/h264-lease/<reader>    the H.264 publisher's lease (camera_rtsp.py)
-
-A camera is ok | slow | stale | absent. Every camera silent at once is a driver that is gone: it is started (revive).
-A camera down for SETTLE_SECONDS climbs a ladder (camera_recovery.Recovery), each step an Event on the Node. The state
-is on the Node: label rlark.io/camera-state ok | recovering | degraded | stuck, annotation rlark.io/cameras the report.
+"""The robot's cameras, a container of the Addon s1u-robot (video): the one reader of the body's cameras (the vendor's
+TOPIC, received raw) for whoever looks, and their keeper. It serves camera_http.py's paths read-only on the node's
+address (S1U_NODE_ADDRESS), port PORT, which RLark's Gateway reaches through the API server's proxy of this Pod. The
+paths, the cameras' states and their ladder (camera_recovery.py) are described in astribot/docs/s1u-robot.md.
+Python 3.8.
 """
 
 import json
@@ -44,8 +33,6 @@ LOOK_SECONDS = 0.1
 SUBSCRIBED_SECONDS = 3.0  # a driver that runs has sent by then
 CALL_SECONDS = 30.0  # the vendor's monitor answers a call within this, or the call failed
 
-STATE, ANNOTATION = "rlark.io/camera-state", "rlark.io/cameras"
-
 
 def publish(said, published, patch):
     """``said`` (a report) written to the Node through ``patch`` when it differs from what was last written in more
@@ -55,7 +42,8 @@ def publish(said, published, patch):
     if key == published:
         return published
     try:
-        patch(dict(labels={STATE: said["state"]}, annotations={ANNOTATION: json.dumps(said, ensure_ascii=False)}))
+        patch(dict(labels={kube.CAMERA_STATE: said["state"]},
+                   annotations={kube.CAMERAS: json.dumps(said, ensure_ascii=False)}))
     except OSError as error:
         print("the Node is not written: %s" % error, flush=True)
         return published
@@ -65,7 +53,6 @@ def publish(said, published, patch):
 
 
 def follow(cameras, recovery):
-    """Every second the rates and one step of the ladder; the state on the Node the moment it changed."""
     published, ticked = None, -float("inf")
     while True:
         now = cameras.clock()
@@ -165,12 +152,9 @@ def main():
         rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg,
                          lambda message, view=view: cameras.receive(view, message._buff),
                          queue_size=1, buff_size=16 * 1024 * 1024)
-    vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.restarted_at)
-    try:
-        capabilities = json.loads(Path("/s1u/device/capabilities.json").read_text())
-        body_state.append(body_observer.subscribe(rospy, capabilities, body, metadata["uid"]))
-    except (OSError, ValueError, KeyError) as error:
-        print("Read-only body state unavailable: %s" % error, flush=True)
+    vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.driver.last_at)
+    capabilities = json.loads(Path(__file__).with_name("capabilities.json").read_text())  # the image's (Dockerfile)
+    body_state.append(body_observer.subscribe(rospy, capabilities, body, metadata["uid"]))
     threading.Event().wait()
 
 

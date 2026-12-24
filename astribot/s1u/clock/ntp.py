@@ -54,19 +54,23 @@ def answer(request, received, now):
     return head + stamp(now) + request[40:48] + stamp(received) + stamp(now)
 
 
+def answer_requests(address):
+    """Every request at ``address`` answered, until its network is gone (OSError)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        server.bind((address, 123))
+        while True:
+            request, client = server.recvfrom(512)
+            received = time.time()
+            if len(request) >= 48:
+                server.sendto(answer(request, received, time.time()), client)
+
+
 def serve(address):
-    """NTP for the robot's own network (its Orin, whose start script sets its clock by NTP before its time chain
-    starts: S1U_ORIN_NTP_NAMES), from this host's clock, which this container holds to the site's. The robot's network
-    may come up after this container or go away: served again once it is there."""
+    """NTP for the robot's own network (its Orin, whose start script sets its clock by it before its time chain starts:
+    S1U_ORIN_NTP_NAMES), from this host's clock. The network may come up after this container or go away."""
     while True:
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
-                server.bind((address, 123))
-                while True:
-                    request, client = server.recvfrom(512)
-                    received = time.time()
-                    if len(request) >= 48:
-                        server.sendto(answer(request, received, time.time()), client)
+            answer_requests(address)
         except OSError as error:
             print("NTP for the Orin is not served on %s, again in %d s: %s" % (
                 address, RETRY_SERVE_SECONDS, error), flush=True)

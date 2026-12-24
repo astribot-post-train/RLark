@@ -34,7 +34,7 @@ class Trust:
         # The Node is the record. Its last reading stays on the robot's disk for the time the cluster is away: the
         # x86's uplink is this Orin, and it is then that the Orin must still be kept.
         try:
-            annotations = kube.node_metadata().get("annotations", {})
+            annotations = kube.node_metadata()["annotations"]
         except OSError:
             if not os.path.exists(KEPT):
                 raise

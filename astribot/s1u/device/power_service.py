@@ -46,7 +46,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 def power_report(power):
     """What GET /power answers."""
     robot = power.robot
-    labels, annotations = robot.node.get("labels", {}), robot.node.get("annotations", {})
+    labels, annotations = robot.node.labels, robot.node.annotations
     mark, repair_calls = annotations.get(STATION_MARK), power.repair.calling()
     calling = annotations.get(CALL) == "true" or repair_calls
     return dict(robot.monitor.state(), restart=power.restart.now, desired=robot.desired.state,
@@ -59,7 +59,7 @@ def power_report(power):
 
 def stop_pose(pose):
     """(HTTP status, body) of the stop button."""
-    moving = pose.moving
+    moving = pose.mover.moving
     if not pose.stop():
         return 503, dict(detail="the vendor did not take pose_stop")
     if pose.roll_call.active():
@@ -67,10 +67,10 @@ def stop_pose(pose):
     return 200, dict(moving=moving)
 
 
-def press_roll_call(pose, body):
+def press_roll_call(roll_call, body):
     """(HTTP status, body) of one of the roll call's actions."""
     try:
-        return pose.roll_call.request(body)
+        return roll_call.request(body)
     except sqlite3.Error as error:
         print("roll call could not read or persist its state: %s" % error, flush=True)
         return 503, dict(reason="roll_call_storage_unavailable")
@@ -126,7 +126,7 @@ class PowerHandler(BaseHTTPRequestHandler):
         elif self.path == "/pose":
             body = self.body()
             if body.get("action") in ("roll_call", "roll_call_check", "roll_call_status", "roll_call_stop"):
-                self.reply(*press_roll_call(self.power.pose, body))
+                self.reply(*press_roll_call(self.power.roll_call, body))
             else:
                 self.reply(*press_pose(self.power.pose, body, self.user()))
         else:
@@ -137,9 +137,6 @@ class PowerHandler(BaseHTTPRequestHandler):
 
     def user(self):
         return self.headers.get("X-Remote-User", "?")
-
-    def address_string(self):
-        return "unix"
 
     def log_message(self, *arguments):
         pass
@@ -161,8 +158,7 @@ def driver_process(master, caller="/s1u_power"):
 
 
 def watch_driver(monitor, process):
-    """Tells the ``monitor`` the end of the driver's process the moment it ends: ``process()`` is its process now or
-    None."""
+    """Tells the ``monitor`` the moment the driver's process (``process()``, None without one) ends."""
     system_call = ctypes.CDLL(None, use_errno=True).syscall
     while True:
         try:
@@ -221,7 +217,7 @@ def main():
     pose, monitor = power.pose, power.robot.monitor
     signal.signal(signal.SIGTERM, lambda *_: (pose.terminate(), os._exit(0)))
     vital(pose.serve)
-    vital(pose.roll_call.serve)
+    vital(power.roll_call.serve)
     # The socket first: with the robot's master down the state says so (monitor false), it is not missing.
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     serve(path, handler(power))

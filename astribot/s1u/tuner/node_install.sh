@@ -61,8 +61,7 @@ kubelet_configuration() {
   # out this CPU's single-thread cores first). Pods without exclusive CPUs run on all but the exclusive ones, the
   # reserved CPUs too unless strict-cpu-reservation takes them out.
   # The Pods' memory together: S1U_KUBERNETES_MEMORY_MIB.
-  # A changed byte here is a restart of every robot's kubelet, its comment lines included: the first keeps this
-  # script's former path until something else here changes.
+  # A changed byte below, comments included, restarts every robot's kubelet, so the script's former path stays.
   local total; total=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
   cat <<CONFIG
 # scripts/deploy/robot/node_profile.sh, of the host's $total MiB and $(nproc --all) CPUs.
@@ -103,20 +102,18 @@ reserved() {  # every CPU of the host that no Pod may use, as a CPU list
 uninstall_profile() {
   # Remove everything the current profile installs, keeping a backup under $BACKUP.
   mkdir -p "$BACKUP"
-  [[ ! -f $PROFILE ]] || { source "$PROFILE"; operator_keys remove; }
+  [[ ! -f $PROFILE ]] || { source "$PROFILE"; place_operator_keys /dev/null; }
   systemctl disable --quiet rlark-s1u-profile.service rlark-s1u-boot-report.service 2>/dev/null || true
   local path
-  # The last line is an earlier profile version's: the sysctl drop-in, the CPU drop-ins of system.conf.d and slice.d.
   for path in "$PROFILE" "$BODIES" $UNITS/*.service.d/rlark-s1u-cpu.conf $KUBELET_CONFIG \
       $UNITS/rlark-s1u-profile.service $UNITS/rlark-s1u-boot-report.service \
-      "$BOOT_REPORT" "$HOST_CPUS" "$LIBRARY"/*.sh "$SELF" $CPU_MANAGER_STATE.profile \
-      /etc/sysctl.d/90-rlark-s1u.conf /etc/systemd/system.conf.d/rlark-s1u.conf $UNITS/*.slice.d/rlark-s1u-cpu.conf; do
+      "$BOOT_REPORT" "$HOST_CPUS" "$LIBRARY"/*.sh "$SELF" $CPU_MANAGER_STATE.profile; do
     [[ -f $path ]] || continue
     install -D -m 600 "$path" "$BACKUP$path"
     rm "$path"
     changed+=("$path")
   done
-  rmdir --ignore-fail-on-non-empty /etc/rlark/s1u "$LIBRARY" $UNITS/*.service.d $UNITS/*.slice.d 2>/dev/null || true
+  rmdir --ignore-fail-on-non-empty /etc/rlark/s1u "$LIBRARY" $UNITS/*.service.d 2>/dev/null || true
   rm -rf /var/lib/rlark/s1u
   restore_grub
   # kubelet refuses to start without the static policy on the state the static policy left. For its next start

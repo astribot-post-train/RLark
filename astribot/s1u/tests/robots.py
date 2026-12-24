@@ -3,6 +3,7 @@ pipeline with nothing to repair."""
 import power
 from pose import Pose
 from roll_call import NoRollCall
+from roll_call_record import UnderWay
 
 
 def power_of(call, directory, driver_stop_seconds=0.0):
@@ -11,10 +12,12 @@ def power_of(call, directory, driver_stop_seconds=0.0):
                           roll_call=lambda pose, refusal: NoRollCall(), restart_cameras=lambda: None,
                           event=lambda *event: None)
     service.repair.refusal = lambda: ""
-    service.pose.moving = False
+    service.pose.mover.moving = False
     return service
 
 
 def pose_of(service, address):
     """The pose of ``service``'s robot as its start leaves it, by the vendor's control process at ``address``."""
-    return Pose(service.robot, service.restart.running, address, lambda pose: NoRollCall())
+    pose = Pose(service.robot, service.restart.running, address, UnderWay())
+    service.robot.before_lowering = pose.give_way
+    return pose

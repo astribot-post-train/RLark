@@ -21,14 +21,14 @@ def report(cameras, recovery, now, wall):
     """What GET /cameras answers and the Node's annotation holds."""
     states = cameras.states(now, SILENT_SECONDS)
     down = [view for view, state in states.items() if state in ("stale", "absent")]
-    if recovery.miswired or any(view in recovery.stuck for view in down):
+    if recovery.wiring.miswired or any(view in recovery.ladder.stuck for view in down):
         overall = "stuck"
-    elif down or recovery.stuck:  # a stuck camera that sends is not back before it has sent for HEALTHY_SECONDS
+    elif down or recovery.ladder.stuck:  # a stuck camera that sends is not back before it has sent for HEALTHY_SECONDS
         overall = "recovering"
     else:
-        overall = "degraded" if "slow" in states.values() or recovery.stops >= LINK_STOPS else "ok"
+        overall = "degraded" if "slow" in states.values() or recovery.wiring.stops >= LINK_STOPS else "ok"
     return dict(state=overall, updated_at=round(wall(), 1), cameras={
-        view: dict(vars(recovery.records[view]), state=states[view],
+        view: dict(vars(recovery.ladder.records[view]), state=states[view],
                    fps=cameras.fps(view), age_seconds=cameras.age(view, now))
         for view in cameras.views})
 
@@ -42,12 +42,6 @@ class CameraHandler(BaseHTTPRequestHandler):
 
     def log_message(self, *arguments):
         pass
-
-    def do_PUT(self):
-        self.change_source_lease()
-
-    def do_DELETE(self):
-        self.change_source_lease()
 
     def change_source_lease(self):
         match = re.fullmatch(r"/cameras/([a-z_]+)/h264-lease/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", self.path)
@@ -66,6 +60,8 @@ class CameraHandler(BaseHTTPRequestHandler):
         elif not self.source_lease.renew(view, reader):
             return self.refuse(409, "A different camera publisher is active or stopping")
         self.answer(204, "text/plain", b"")
+
+    do_PUT = do_DELETE = change_source_lease
 
     def answer(self, status, kind, body, **headers):
         self.send_response(status)
@@ -109,8 +105,7 @@ class CameraHandler(BaseHTTPRequestHandler):
     def answer_report(self):
         received_ms = self.wall() * 1000
         said = report(self.cameras, self.recovery, self.cameras.clock(), self.wall)
-        # Only the HTTP report carries clock samples. The Node annotation is
-        # still the state report, without per-request timestamps.
+        # Not in the Node's annotation, which would change with every request's times.
         said["clock"] = dict(received_ms=received_ms, sent_ms=self.wall() * 1000)
         self.answer(200, "application/json", json.dumps(said, ensure_ascii=False).encode())
 

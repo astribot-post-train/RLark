@@ -1,21 +1,8 @@
-"""The node tuner of the Addon s1u-robot, on every S1U robot x86; the whole description is astribot/docs/s1u-robot.md.
-Standard library only (any image with python3, bash and nsenter). Usage: node_tuner.py [--once]
-
-- node_profile.sh install once, then apply and status every minute, in the host's namespaces; the result on the Node:
-  label rlark.io/node-profile-state = ok | drift | kubelet-restart-required, annotation rlark.io/node-profile-report;
-- one maintenance at a time (maintenance.py), under the lease that lowers the robot and keeps sessions off it: the
-  kubelet restart the profile needs (S1U_NODE_REBOOT idle), a restart a person asks for (restart_request.py: labels
-  rlark.io/restart-request and station.rlark.io/operator-command-restart), the Orin container's switch of a payload, the
-  jump of the clock.
-  None waits for a Run; none begins under an emergency stop or a fault, and with S1U_NODE_POWER_OFF attended an
-  operator's restart of a powered robot waits for a person. Where it stands: label rlark.io/maintenance-state,
-  annotations rlark.io/maintenance and rlark.io/node-profile-restart (each restart's attempts); S1U_NODE_ROLLOUT
-  paused holds every maintenance;
-- the robot's restart the host's station-gateway asks for when the site is gone for minutes (link_restart.py);
-- the node's conformance to the S1U specification (node_spec.py), its body, images, ssh keys and self-check
-  (node_report.py), and /run/rlark/s1u/robot.json, which starts the device layer.
-
-With S1U_NODE_WANTED removed it takes the profile back instead (node_profile.sh uninstall)."""
+"""The node tuner of the Addon s1u-robot, on every S1U robot x86: the host follows the node profile (node_profile.sh),
+one maintenance at a time runs under the lease that lowers the robot (maintenance.py, restart_request.py,
+link_restart.py), and the Node says what the host is and where it stands (node_report.py). With S1U_NODE_WANTED removed
+it takes the profile back instead. The whole description is astribot/docs/s1u-robot.md.
+Standard library only (any image with python3, bash and nsenter)."""
 import functools
 import hashlib
 import json
@@ -92,9 +79,9 @@ def follow(profile, source):
     value, report = state(node_host.host("status")[1])
     reading = READER.submit(node_host.host, "facts", quiet=True)  # while the robot comes down, not after it
     metadata = kube.node_metadata()
-    labels, annotations = metadata.get("labels", {}), metadata.get("annotations", {})
+    labels, annotations = metadata["labels"], metadata["annotations"]
     identify(labels, value)
-    records = {key: json.loads(annotations.get(key, "{}")) for key in (RESTART, REQUESTED, OPERATOR_RESTART_STATE)}
+    records = {key: kube.noted(annotations, key) for key in (RESTART, REQUESTED, OPERATOR_RESTART_STATE)}
     seen = Seen(value, report, metadata, records, *restart_request.restart_request(labels, metadata, records), profile,
                 source, time.time())
     work, answer = kubelet_restart(seen), restart_request.Answer(records[seen.request_record])
@@ -103,8 +90,8 @@ def follow(profile, source):
         work = answer.work or own_maintenance(seen)
     step = advance(work, seen)
     asked = answer.record
-    if step.where == "failed" and work.record == REQUESTED:
-        asked = restart_request.failed(asked, work.key, step.why)
+    if step.where == "failed" and work.record == REQUESTED:  # a person asks again: it is not begun again by itself
+        asked = dict(asked if asked.get("profile") == work.key else {}, profile=work.key, failed=step.why)
     seen = seen._replace(records=dict(records, **{seen.request_record: asked}))
     report = answer.note + report
     if work:
@@ -168,12 +155,6 @@ def install():
         owner.write("s1u-robot\n")
 
 
-def leave_the_robots_cpus():
-    """What this container runs on the host every minute stays with it. Only on a robot: another node need not have
-    these CPUs."""
-    kube.leave_the_robots_cpus(kube.profile(f"{SOURCE}/node_profile.env"))
-
-
 def keep_host():
     """What needs no API server: a robot cut off from the site still follows its profile."""
     kube.replace(f"{node_host.HOST}/operator_keys", open(SSH_KEYS).read() if os.path.exists(SSH_KEYS) else "")
@@ -185,12 +166,12 @@ def node_category():
     RESTART_OWNER is there) is a robot: it follows its profile meanwhile and is restarted when its gateway asks."""
     while True:
         try:
-            return kube.node_metadata().get("labels", {}).get(CATEGORY)
+            return kube.node_metadata()["labels"].get(CATEGORY)
         except AWAY as error:
             print("the Node is not reached, again in a minute: %s" % error, flush=True)
         installed = os.environ["S1U_NODE_WANTED"] != "removed" and os.path.exists(RESTART_OWNER)
         if installed:
-            leave_the_robots_cpus()
+            kube.leave_the_robots_cpus(kube.profile(f"{SOURCE}/node_profile.env"))
             keep_host()
         time.sleep(10 if installed and link_restart.relink() else 60)
 
@@ -213,7 +194,8 @@ def main():
         *HOST_FILES, "node_spec.py"))).hexdigest()[:16]
     # The Addon's timeSource: declared, the clock must be locked to it. An empty one comes as no variable at all.
     source = os.environ.get("S1U_SITE_TIME_SOURCE", "")
-    leave_the_robots_cpus()
+    # What this container runs on the host every minute stays with it. Only a robot is sure to have these CPUs.
+    kube.leave_the_robots_cpus(kube.profile(f"{SOURCE}/node_profile.env"))
     requested = threading.Event()
     threading.Thread(target=watch, args=(requested,), daemon=True).start()
     while True:
@@ -229,8 +211,6 @@ def main():
                 follow(profile, source)
         except AWAY as error:
             print("the Node is not reached, again in a minute: %s" % error, flush=True)
-        if "--once" in sys.argv:
-            return
         requested.wait(10 if relinking else 60)
 
 

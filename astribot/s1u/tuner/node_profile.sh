@@ -105,40 +105,46 @@ before() {  # before NAME VALUE: keeps the first value of NAME this boot
   [[ -e $BEFORE/$1 ]] || echo "$2" > "$BEFORE/$1"
 }
 
-orin_keys() {  # orin_keys check|place: each client account's known_hosts against the Orin's host keys (by orin.py)
-  local account known wanted have
-  wanted=$(sort "$STATE/orin_host_keys")
+ssh_file() {  # ssh_file ACCOUNT NAME: the path of a file of the account's .ssh
+  local home; home=$(getent passwd "$1" | cut -d: -f6) && echo "$home/.ssh/$2"
+}
+
+accounts_without_orin() {  # the client accounts that do not know the Orin by its host keys ($STATE/orin_host_keys)
+  local account known have
   for account in $S1U_ORIN_CLIENTS; do
-    known=$(getent passwd "$account" | cut -d: -f6)/.ssh/known_hosts
+    known=$(ssh_file "$account" known_hosts)
     # Both fail where the account does not know the Orin yet (no known_hosts, or a line with its address and no key).
     have=$(ssh-keygen -F "$S1U_ORIN_IP_ADDRESS" -f "$known" 2> /dev/null | grep -v '^#' \
       | awk '{print $2, $3}' | sort || true)
-    [[ $have != "$wanted" ]] || continue
-    if [[ $1 == check ]]; then echo "$account"; continue; fi
+    [[ $have == "$(sort "$STATE/orin_host_keys")" ]] || echo "$account"
+  done
+}
+
+place_orin_keys() {
+  local account accounts known
+  accounts=$(accounts_without_orin)
+  for account in $accounts; do
+    known=$(ssh_file "$account" known_hosts)
     install -d -m 700 -o "$account" -g "$account" "${known%/*}"
     if [[ -f $known ]]; then
       ssh-keygen -q -R "$S1U_ORIN_IP_ADDRESS" -f "$known" > /dev/null 2>&1 || true
       sed -i "/^${S1U_ORIN_IP_ADDRESS//./\\.}[ ,]/d" "$known"
     fi
-    sed "s/^/$S1U_ORIN_IP_ADDRESS /" <<< "$wanted" >> "$known"
+    sort "$STATE/orin_host_keys" | sed "s/^/$S1U_ORIN_IP_ADDRESS /" >> "$known"
     chown "$account:$account" "$known"
     echo "the Orin's ssh host keys in $known"
   done
 }
 
-operator_keys() {
-  # operator_keys check|place|remove: people's keys (the node tuner's $STATE/operator_keys) as the account's.
-  local keys wanted="" placed
-  keys=$(getent passwd "$S1U_OPERATOR_ACCOUNT" | cut -d: -f6)/.ssh/authorized_keys
-  [[ $1 == remove ]] || wanted=$(sort "$STATE/operator_keys")
-  placed=$(grep -h "$OPERATOR" "$keys" 2>/dev/null | sort || true)
-  if [[ $1 == check ]]; then [[ $placed == "$wanted" ]]; return; fi
-  [[ $1 == remove || $placed != "$wanted" ]] || return 0
+operator_keys_placed() {  # whether the account has people's keys as the node tuner's $STATE/operator_keys has them
+  local keys; keys=$(ssh_file "$S1U_OPERATOR_ACCOUNT" authorized_keys)
+  [[ $(grep -h "$OPERATOR" "$keys" 2> /dev/null | sort) == "$(sort "$STATE/operator_keys")" ]]
+}
+
+place_operator_keys() {  # place_operator_keys FILE: its lines as people's keys of the account, whose own stay
+  local keys; keys=$(ssh_file "$S1U_OPERATOR_ACCOUNT" authorized_keys)
   install -d -m 700 -o "$S1U_OPERATOR_ACCOUNT" -g "$S1U_OPERATOR_ACCOUNT" "${keys%/*}"
-  {
-    grep -v "$OPERATOR" "$keys" 2>/dev/null || true
-    [[ $1 == remove ]] || cat "$STATE/operator_keys"
-  } > "$keys.rlark"
+  { grep -v "$OPERATOR" "$keys" 2> /dev/null || true; cat "$1"; } > "$keys.rlark"
   chown "$S1U_OPERATOR_ACCOUNT:$S1U_OPERATOR_ACCOUNT" "$keys.rlark"
   chmod 600 "$keys.rlark"
   mv "$keys.rlark" "$keys"
@@ -180,7 +186,6 @@ up() {  # up host|kubelet: says why that restart cannot be made yet and returns 
 apply() {
   source "$PROFILE"
   local governor name
-  # What the host has first this boot, for park.
   before governor "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2> /dev/null)"
   before ports "$(sysctl -n net.ipv4.ip_local_reserved_ports)"
   for name in latency_ns min_granularity_ns wakeup_granularity_ns; do before $name "$(cat $SCHEDULER/$name)"; done
@@ -201,8 +206,8 @@ apply() {
   moved=$(host_cpus move)
   [[ -z $moved ]] || echo "moved to their CPUs: $moved"
   stop_nomachine_updates
-  [[ ! -s $STATE/orin_host_keys ]] || orin_keys place
-  [[ ! -f $STATE/operator_keys ]] || operator_keys place
+  [[ ! -s $STATE/orin_host_keys ]] || place_orin_keys
+  [[ ! -f $STATE/operator_keys ]] || operator_keys_placed || place_operator_keys "$STATE/operator_keys"
   echo "$S1U_SCHEDULER_PERIOD_NS" > $SCHEDULER/latency_ns
   echo "$S1U_SCHEDULER_SLICE_NS" > $SCHEDULER/min_granularity_ns
   echo "$S1U_SCHEDULER_WAKEUP_NS" > $SCHEDULER/wakeup_granularity_ns
@@ -282,8 +287,7 @@ restart_kubelet() {
 
 restart_robot() {
   # The whole robot, as the vendor control centre's 重启 does (motors off, the Orin, then this x86): after a restart of
-  # the x86 alone the Orin's nodes (the cameras) are unknown to the new ROS master. Without the vendor's system monitor
-  # (a box whose vendor software is not up), the x86 alone.
+  # the x86 alone the Orin's nodes (the cameras) are unknown to the new ROS master.
   if up host; then exit 1; fi
   echo "restarting the robot for its node profile"
   # The vendor's service answers at once and checks nothing: whether the restart happened is the caller's to see

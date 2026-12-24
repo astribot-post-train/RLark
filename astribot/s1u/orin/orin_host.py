@@ -44,19 +44,19 @@ systemctl enable --quiet {name}
 """.format(digest=hashlib.sha256(unit.encode()).hexdigest()[:16], name=UPLINK, unit=unit)
 
 
-def keep_host(orin, key, result):
-    """The Orin's facts into ``result`` and onto the host, and its system set where it differs: the steps taken."""
+def keep_host(orin, key):
+    """The Orin's facts onto the host, and its system set where it differs: (the steps taken, the state's fields)."""
     done = orin.login.run(key, "remote/orin_facts.py", UPLINK, CAMERA_RULE, orin.robot_address)
     if done.returncode:
         raise RuntimeError("the Orin's facts are not read: %s" % said(done))
     read = json.loads(done.stdout)
     tell_host(read)
-    result.update(facts(read, orin.head, orin.uvckeep))
-    return [*start_time_chain(orin, key, result["time_chain_down"].split()),
-            *start_accessory_monitor(orin, key, read),
-            *place_uplink(orin, key, read),
-            *place_ntp_hosts(orin, key, read),
-            *place_camera_rule(orin, key, read)]
+    steps = [*start_time_chain(orin, key, read["time_chain"].split()),
+             *start_accessory_monitor(orin, key, read),
+             *place_uplink(orin.login, key, read),
+             *place_ntp_hosts(orin, key, read),
+             *place_camera_rule(orin.login, key, read)]
+    return steps, facts(read, orin.head, orin.uvckeep)
 
 
 def tell_host(read):
@@ -68,7 +68,6 @@ def tell_host(read):
 
 
 def facts(read, head, uvckeep):
-    """The state's fields the probe answers."""
     down = read["time_chain"]
     log = "%s; NTP step: %s" % (read["time_chain_log"], read["time_chain_ntp"])
     return dict(
@@ -101,10 +100,9 @@ def start_time_chain(orin, key, down):
 
 
 def start_accessory_monitor(orin, key, read):
-    registered, age, uptime = read["accessory_monitor"].split()
-    age, uptime = int(age), int(uptime)
+    age, uptime = int(read["accessory_monitor_age"]), int(read["uptime"])
     overdue = age >= MONITOR_REGISTERS_SECONDS or age < 0 and uptime >= MONITOR_STARTS_SECONDS
-    if registered != "unregistered" or not overdue:
+    if read["accessory_monitor"] != "unregistered" or not overdue:
         return []
     step = orin.login.run(key, "remote/start_vendor.sh", "accessory_monitor", orin.login.address, orin.robot_address)
     print("The vendor's accessory monitor started again: unknown to the x86's master (process age %ss)" % age,
@@ -112,31 +110,30 @@ def start_accessory_monitor(orin, key, read):
     return [step]
 
 
-def place_uplink(orin, key, read):
+def place_uplink(login, key, read):
     if (read["unit"] == hashlib.sha256((HERE / UPLINK).read_bytes()).hexdigest()
             and read["active"] == "active" and read["forwarding"] == "1"):
         return []
-    steps = [orin.login.upload(key, "~/rl/.s1u-orin-uplink.sh", uplink_setup().encode()),
-             orin.login.sudo(key, "sh -c 'sh ~%s/rl/.s1u-orin-uplink.sh'" % orin.login.user)]
+    steps = [login.upload(key, "~/rl/.s1u-orin-uplink.sh", uplink_setup().encode()),
+             login.sudo(key, "sh -c 'sh ~%s/rl/.s1u-orin-uplink.sh'" % login.user)]
     print("The x86's uplink placed and started on the Orin", flush=True)
     return steps
 
 
 def place_ntp_hosts(orin, key, read):
-    """Ours replaced whole, the vendor's lines of /etc/hosts left as they are."""
     if read["ntp_hosts"] == orin.ntp_hosts.replace("\n", "|"):
         return []
     return [orin.login.upload(key, "~/rl/.s1u-ntp-hosts", orin.ntp_hosts.encode()),
             orin.login.sudo(key, script("place_ntp_hosts.sh", orin.login.user))]
 
 
-def place_camera_rule(orin, key, read):
+def place_camera_rule(login, key, read):
     """The cameras' USB devices are the account's."""
-    uid = orin.login.ssh(key, "id -u").stdout.decode().strip()
+    uid = login.ssh(key, "id -u").stdout.decode().strip()
     rules = ['SUBSYSTEM=="usb", ATTR{idVendor}=="%s", OWNER="%s", MODE="0660"' % (vendor, uid)
              for vendor in orin_cameras.CAMERA_VENDORS]
     if read["camera"] == " ".join(rules):  # as read: the file's lines on one
         return []
-    placed = script("place_camera_rule.sh", orin.login.user, CAMERA_RULE, *orin_cameras.CAMERA_VENDORS)
-    return [orin.login.upload(key, "~/rl/.s1u-camera.rules", "".join(rule + "\n" for rule in rules).encode()),
-            orin.login.sudo(key, placed)]
+    placed = script("place_camera_rule.sh", login.user, CAMERA_RULE, *orin_cameras.CAMERA_VENDORS)
+    return [login.upload(key, "~/rl/.s1u-camera.rules", "".join(rule + "\n" for rule in rules).encode()),
+            login.sudo(key, placed)]

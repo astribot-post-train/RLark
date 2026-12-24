@@ -12,6 +12,9 @@ from tuner.host_cpus import cpus  # defined there: that program is installed on 
 
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
 OPERATOR_PREFIX = "station.rlark.io/operator-command-"
+# What the camera service and the node tuner write on the Node for the repair pipeline: each a label and an annotation.
+CAMERA_STATE, CAMERAS = "rlark.io/camera-state", "rlark.io/cameras"
+SELF_CHECK_STATE, SELF_CHECK = "rlark.io/self-check-state", "rlark.io/self-check"
 
 
 def api_server():
@@ -74,6 +77,11 @@ def issued(metadata, kind):
     """The operator's ``kind`` label when it was issued for this Node instance, else ""."""
     labels, key = metadata.get("labels", {}), OPERATOR_PREFIX + kind
     return labels.get(key, "") if labels.get(key + "-uid") == metadata.get("uid") else ""
+
+
+def noted(annotations, name):
+    """The JSON object of the Node's annotation ``name``, empty before it was first written."""
+    return json.loads(annotations.get(name, "{}"))
 
 
 def say(message):

@@ -40,9 +40,8 @@ status_cpus() {
 }
 
 status_network() {
-  # The uplink: this host holds its address on the robot's network and no other, everything else leaves through
-  # the Orin, which forwards it under its own address (s1u-orin-uplink.service there, kept by orin.py), whatever
-  # address and uplink the Orin has.
+  # The uplink: this host holds its address on the robot's network and no other, and everything else leaves through the
+  # Orin, which forwards it under its own address (s1u-orin-uplink.service there).
   local device addresses kept
   device=$(robot_interface)
   addresses=$(ip -4 -o addr show dev "$device" | awk '{print $4}' | cut -d/ -f1 | xargs) || true
@@ -58,8 +57,7 @@ status_network() {
 }
 
 status_orin_addresses() {
-  # The Orin's uplink addresses as its container last read them (orin.py): the x86 holding one of them answers
-  # for the Orin or is hidden by it.
+  # As the Orin's container last read them: an x86 holding one of them answers for the Orin or is hidden by it.
   if [[ ! -f $STATE/orin_addresses ]]; then
     echo "note   addresses of the Orin's uplink: not read yet (the Orin's container)"
     return
@@ -67,8 +65,7 @@ status_orin_addresses() {
   local own=${S1U_ROS_IP_ADDRESS%.*}
   rule "addresses of the Orin's uplink that this host holds too" \
     "$(comm -12 <(tr ' ' '\n' < $STATE/orin_addresses | sort) <(hostname -I | tr ' ' '\n' | sort) | xargs)" ""
-  # All the uplink asks of a site: an address for the Orin that is not of the robot's own network (the Orin
-  # could not tell the site from the robot), and a way from there to the Hubs, which the tunnel itself shows.
+  # With one of the robot's own network the Orin could not tell the site from the robot.
   rule "addresses of the Orin's uplink inside the robot's own network $own.0/24" \
     "$(tr ' ' '\n' < $STATE/orin_addresses | grep "^$own\." | xargs)" ""
 }
@@ -82,25 +79,26 @@ status_scheduler() {
 
 status_keys() {
   if [[ -s $STATE/orin_host_keys ]]; then
-    rule "accounts that know the Orin by other ssh host keys than it has" "$(orin_keys check | xargs)" ""
+    rule "accounts that know the Orin by other ssh host keys than it has" "$(accounts_without_orin | xargs)" ""
   else
     echo "note   the Orin's ssh host keys: not read yet (the Orin's container)"
   fi
   if [[ -f $STATE/operator_keys ]]; then
     rule "people's ssh keys of $S1U_OPERATOR_ACCOUNT as RLark's SSH key page has them" \
-      "$(operator_keys check && echo same || echo other)" same
+      "$(operator_keys_placed && echo same || echo other)" same
   fi
 }
 
 status_services() {
-  local unit
+  local unit updates held
   if [[ -f $NOMACHINE_CONFIG ]]; then
-    rule "NoMachine's update checks and downloads" "$(grep -x 'UpdateFrequency [0-9]*' "$NOMACHINE_CONFIG" | xargs)$(
-      pgrep -f '^/usr/NX/bin/nxrunner.bin --update' > /dev/null && echo ', downloading')" "UpdateFrequency 0"
+    updates=$(grep -x 'UpdateFrequency [0-9]*' "$NOMACHINE_CONFIG" | xargs) || true
+    ! pgrep -f '^/usr/NX/bin/nxrunner.bin --update' > /dev/null || updates+=", downloading"
+    rule "NoMachine's update checks and downloads" "$updates" "UpdateFrequency 0"
   fi
   rule "local ports kept from outgoing connections" "$(sysctl -n net.ipv4.ip_local_reserved_ports)" "$S1U_LOCAL_PORTS"
-  rule "CPU shares (login sessions, system services, the vendor's units)" \
-    "$(while read -r unit _; do shares_of "$unit"; done < <(shares) | xargs)" "$(shares | cut -d' ' -f2 | xargs)"
+  held=$(while read -r unit _; do shares_of "$unit"; done < <(shares) | xargs) || true
+  rule "CPU shares (login sessions, system services, the vendor's units)" "$held" "$(shares | cut -d' ' -f2 | xargs)"
 }
 
 status_kubelet() {

@@ -12,14 +12,18 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 import roll_call  # noqa: E402
+from robot import Node  # noqa: E402
+from roll_call_record import UnderWay  # noqa: E402
 
 
 class FakePose:
     def __init__(self):
         labels = {"rlark.io/robot-holder": "rlark", "rlark.io/robot-id": "S1U-336"}
-        self.robot = SimpleNamespace(node={"uid": "node-a", "labels": labels}, changed=threading.Event())
+        node = Node(labels=labels, metadata={"uid": "node-a"})
+        self.robot, self.roll_call = SimpleNamespace(node=node, changed=threading.Event()), UnderWay()
         self.station_refusal = lambda: ""
-        self.moving, self.report, self.starts, self.stops = False, None, 0, 0
+        self.mover = SimpleNamespace(moving=False, report=None, stop=self.stop_moving)
+        self.starts, self.stops = 0, 0
         self.blocked = ""
 
     def refusal(self, take):
@@ -30,18 +34,17 @@ class FakePose:
         assert take
         return 200, {"before": time.monotonic() + 1}
 
-    def start(self, before, roll_call, take):
-        assert roll_call and take and before > time.monotonic()
+    def begin(self, before, take):
+        assert take and before > time.monotonic()
         self.starts += 1
-        self.moving, self.report = True, {"phase": "moving"}
+        self.mover.moving, self.mover.report = True, {"phase": "moving"}
         return 202, {}
 
     def arrive(self, phase="arrived"):
-        self.report = {"phase": phase}
-        self.moving = False
+        self.mover.report = {"phase": phase}
+        self.mover.moving = False
 
-    def stop(self, reason, cancel_roll_call):
-        assert not cancel_roll_call
+    def stop_moving(self, reason):
         self.stops += 1
         self.arrive("stopped")
 
@@ -70,7 +73,7 @@ class FakeAdapter:
 
 
 def roll_call_of(pose, path, adapter):
-    return roll_call.RollCall(pose, pose.robot.node, pose.robot.changed, lambda: pose.station_refusal(), path, adapter)
+    return roll_call.RollCall(pose, lambda: pose.station_refusal(), path, adapter)
 
 
 def eventually(check):
@@ -103,13 +106,12 @@ def start(operation, id):
     return request(operation, "roll_call", id, before=reply["before"])
 
 
-@pytest.mark.parametrize("node", [{"uid": "node-b"}, {}])
-def test_a_permit_starts_nothing_once_the_node_was_replaced_or_deleted(robot, node):
+@pytest.mark.parametrize("metadata", [{"uid": "node-b"}, {}])
+def test_a_permit_starts_nothing_once_the_node_was_replaced_or_deleted(robot, metadata):
     pose, adapter, operation = robot
     id = str(uuid.uuid4())
     permit = request(operation, "roll_call_check", id)[1]["before"]
-    pose.robot.node.pop("uid")
-    pose.robot.node.update(node)
+    pose.robot.node.metadata = metadata
     for action in ("roll_call", "roll_call_check"):
         assert request(operation, action, id, before=permit) == (409, {"reason": "robot_identity_changed"})
     assert pose.starts == 0 and adapter.actions() == ["check"]
@@ -129,7 +131,7 @@ def test_home_then_nodding_with_the_lamp_and_repeated_speech_until_closed(robot)
     time.sleep(.11)
     assert adapter.actions().count("speak") == 2
     assert request(operation, "roll_call_stop", id)[0] == 202
-    eventually(lambda: operation.current["phase"] == "closed")
+    eventually(lambda: operation.under_way.current["phase"] == "closed")
     assert adapter.actions()[-1] == "stop" and pose.starts == 1
     assert request(operation, "roll_call_check", id)[1]["phase"] == "closed"
 
@@ -142,9 +144,9 @@ def test_close_interrupts_each_stage_before_the_voice(robot, stage):
     assert start(operation, id)[0] == 202
     if stage != "homing":
         pose.arrive()
-    eventually(lambda: operation.current["phase"] == stage)
+    eventually(lambda: operation.under_way.current["phase"] == stage)
     assert request(operation, "roll_call_stop", id)[1]["phase"] == "stopping"
-    eventually(lambda: operation.current["phase"] == "closed")
+    eventually(lambda: operation.under_way.current["phase"] == "closed")
     assert "speak" not in adapter.actions()
     assert bool(pose.stops) == (stage == "homing")
 
@@ -161,12 +163,12 @@ def test_speech_waits_for_the_lamp_bridge_acknowledgment(robot):
     adapter.lamp_acknowledged = True
     eventually(lambda: "speak" in adapter.actions())
     request(operation, "roll_call_stop", request_id)
-    eventually(lambda: operation.current["phase"] == "closed")
+    eventually(lambda: operation.under_way.current["phase"] == "closed")
 
 
 def test_accepts_registered_s1u_numbers_with_underscores(robot):
     pose, adapter, operation = robot
-    pose.robot.node["labels"]["rlark.io/robot-id"] = "s1u_083"
+    pose.robot.node.labels["rlark.io/robot-id"] = "s1u_083"
     status, _ = operation.request(dict(action="roll_call_check", request_id=str(uuid.uuid4()),
                                        node_uid="node-a", robot_id="s1u_083"))
     assert status == 200
@@ -185,18 +187,16 @@ def test_unavailable_adapter_and_loss_of_control_block_motion(robot):
     pose.arrive()
     eventually(lambda: "nod" in adapter.actions())
     pose.blocked = "estop"
-    eventually(lambda: operation.current["phase"] == "failed")
-    assert operation.current["reason"] == "estop" and "speak" not in adapter.actions()
+    eventually(lambda: operation.under_way.current["phase"] == "failed")
+    assert operation.under_way.current["reason"] == "estop" and "speak" not in adapter.actions()
 
 
 def test_a_start_moves_the_robot_only_with_the_permit_its_own_check_gave(robot):
     pose, _, operation = robot
     id, other = str(uuid.uuid4()), str(uuid.uuid4())
     before = request(operation, "roll_call_check", id)[1]["before"]
-    for asked, permit in ((other, before), (id, before + 1)):
+    for asked, permit in ((other, before), (id, before + 1), (id, None), (id, True), (id, float("nan"))):
         assert request(operation, "roll_call", asked, before=permit) == (409, {"reason": "expired"})
-    for permit in (None, True, float("nan")):
-        assert request(operation, "roll_call", id, before=permit) == (400, {"reason": "invalid_roll_call_permit"})
     assert pose.starts == 0
     assert request(operation, "roll_call", id, before=before)[0] == 202
 
@@ -209,9 +209,10 @@ def test_a_malformed_request_is_refused(robot):
         for request_id, node_uid in ((None, "node-a"), ("not-a-uuid", "node-a"), (id, ""), (id, None)):
             assert operation.request(dict(action=action, request_id=request_id, node_uid=node_uid)) == invalid
     assert request(operation, "roll_call_stop", "") == invalid
-    for robot_id in (None, 336, "A" * 64, "S1U 336"):
+    for robot_id, reason in ((None, "missing_robot_id"), ("", "missing_robot_id"), (336, "robot_identity_changed"),
+                             ("S1U 336", "robot_identity_changed")):
         body = dict(action="roll_call_check", request_id=id, node_uid="node-a", robot_id=robot_id)
-        assert operation.request(body) == (409, {"reason": "missing_robot_id"})
+        assert operation.request(body) == (409, {"reason": reason})
     assert not adapter.calls and pose.starts == 0
 
 
@@ -229,7 +230,7 @@ def test_a_nod_that_ends_by_itself_ends_the_roll_call(robot):
     pose.arrive()
     eventually(lambda: "speak" in adapter.actions())
     adapter.nodding = False
-    eventually(lambda: operation.current["phase"] == "failed")
+    eventually(lambda: operation.under_way.current["phase"] == "failed")
 
 
 def test_delayed_stop_cannot_cancel_a_new_operation(robot):
@@ -239,9 +240,9 @@ def test_delayed_stop_cannot_cancel_a_new_operation(robot):
     assert request(operation, "roll_call_check", old)[1]["phase"] == "closed"
     assert start(operation, new)[0] == 202
     assert request(operation, "roll_call_stop", old)[1]["phase"] == "closed"
-    assert operation.current["phase"] == "homing" and pose.starts == 1
+    assert operation.under_way.current["phase"] == "homing" and pose.starts == 1
     request(operation, "roll_call_stop", new)
-    eventually(lambda: operation.current["phase"] == "closed")
+    eventually(lambda: operation.under_way.current["phase"] == "closed")
 
 
 def test_failed_stop_keeps_the_operation_active_until_the_adapter_confirms(robot):
@@ -252,10 +253,10 @@ def test_failed_stop_keeps_the_operation_active_until_the_adapter_confirms(robot
     eventually(lambda: "speak" in adapter.actions())
     adapter.stopped = False
     request(operation, "roll_call_stop", id)
-    eventually(lambda: operation.current["phase"] == "stop_unconfirmed")
+    eventually(lambda: operation.under_way.current["phase"] == "stop_unconfirmed")
     assert request(operation, "roll_call_check", str(uuid.uuid4()))[1]["reason"] == "roll_call_busy"
     adapter.stopped = True
-    eventually(lambda: operation.current["phase"] == "closed")
+    eventually(lambda: operation.under_way.current["phase"] == "closed")
 
 
 def test_restart_stops_the_original_operation_and_never_replays_motion(tmp_path):
@@ -268,7 +269,7 @@ def test_restart_stops_the_original_operation_and_never_replays_motion(tmp_path)
     first.operations.db.close()
     second = roll_call_of(FakePose(), path, adapter)
     threading.Thread(target=second.serve, daemon=True).start()
-    eventually(lambda: second.current["phase"] == "failed")
-    assert second.current["reason"] == "service_restarted"
+    eventually(lambda: second.under_way.current["phase"] == "failed")
+    assert second.under_way.current["reason"] == "service_restarted"
     assert adapter.actions() == ["check", "stop"]
     assert request(second, "roll_call_check", id)[1]["phase"] == "failed"

@@ -3,7 +3,7 @@
 The programs of the Addon `s1u-robot` (`astribot/s1u/`) keep a short contract in their module docstrings. This page
 summarizes their current behaviour, contracts, and node profile settings; the code is the authority where the two differ.
 
-## Power, pose, and Node link (`device/power_service.py`, `power.py`, `robot.py`, `monitor.py`, `desired_state.py`, `convergence.py`, `restart.py`, `pose.py`, `desired_home.py`, `vendor_control.py`, `roll_call.py`, `roll_call_adapter.py`, `roll_call_record.py`, `node_link.py`, `host.py`, `threads.py`)
+## Power, pose, and Node link (`device/power_service.py`, `power.py`, `robot.py`, `monitor.py`, `desired_state.py`, `convergence.py`, `restart.py`, `pose.py`, `home_movement.py`, `desired_home.py`, `vendor_control.py`, `roll_call.py`, `roll_call_adapter.py`, `roll_call_record.py`, `node_link.py`, `operator_commands.py`, `host.py`, `threads.py`)
 
 Exposes the vendor's three control actions (`std_srvs/SetBool` on the vendor's system monitor) as a Unix-socket service
 (`S1U_SERVICE_SOCKET`) on every S1U x86, speaking ROS Noetic to `S1U_ROS_IP_ADDRESS`:
@@ -51,7 +51,7 @@ restores the claim afterward.
 - Steps down only on a lowering of desired state or under a held maintenance lease (`/run/rlark/s1u/maintenance`).
 - Waits for the node tuner's first lease file after boot before powering on a robot.
 
-## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_orin.py`, `camera_reasons.py`, `camera_driver.py`, `camera_switch.py`, `camera_rtsp.py`, `body_observer.py`)
+## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_ladder.py`, `camera_wiring.py`, `camera_orin.py`, `camera_reasons.py`, `camera_driver.py`, `camera_switch.py`, `camera_rtsp.py`, `body_observer.py`)
 
 Subscribes raw (`rospy.AnyMsg`) to `/astribot_camera/<camera>/color_compress/compressed` for each view of the robot's
 body (`rlark.io/robot-body`, `bodies.json`) and serves read-only HTTP on `S1U_NODE_ADDRESS:18891`:

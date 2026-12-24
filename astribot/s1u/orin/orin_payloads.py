@@ -36,26 +36,24 @@ def payload(directory, environment):
     return version, archive.getvalue()
 
 
-def place(orin, key, result):
-    """The MAXN power mode, the camera files and the declared payloads at their versions, those no longer declared
-    removed: (the steps taken, what waits for the robot's maintenance or None). The payloads' state goes into
-    ``result``."""
+def place(orin, key, power_mode, camera_timestamps):
+    """The MAXN power mode and the camera files, where the Orin's facts read otherwise, and the declared payloads at
+    their versions, those no longer declared removed: (the steps taken, what waits for the robot's maintenance or None,
+    each payload's state)."""
     told = Path(HOST + "/rollout")
     allowed = told.exists() and told.read_text().startswith("allowed")
     questions = {name: "cat ~/rl/%s/VERSION 2>/dev/null" % name for name in orin.payloads}
     on = orin.login.read(key, dict(declared=DECLARED, **questions))
     steps, waiting = [], []
-    if result["power_mode"] != "0000":
-        if allowed:
-            steps.append(set_power_mode(orin, key, result["power_mode"]))
-        else:
-            waiting.append("the MAXN power mode starts with the robot's maintenance")
-    if result["camera_timestamps"] == "vendor":
-        if allowed:
-            steps.append(patch_cameras(orin, key))
-        else:
-            waiting.append("the camera timestamps start with the robot's maintenance")
-    states = result["payloads"] = {}
+    if power_mode != "0000" and allowed:
+        steps.append(set_power_mode(orin.login, key, power_mode))
+    elif power_mode != "0000":
+        waiting.append("the MAXN power mode starts with the robot's maintenance")
+    if camera_timestamps == "vendor" and allowed:
+        steps.append(patch_cameras(orin, key))
+    elif camera_timestamps == "vendor":
+        waiting.append("the camera timestamps start with the robot's maintenance")
+    states = {}
     for name, (version, _) in orin.payloads.items():
         switched, running, waits = switch(orin, key, name, on[name] or "none", allowed)
         steps += switched
@@ -63,26 +61,26 @@ def place(orin, key, result):
         if waits:
             waiting.append("%s %s is on the Orin; it starts with the robot's maintenance" % (name, version))
     steps += declare(orin, key, on["declared"].split())
-    steps += check(orin, key, states)
-    return steps, "; ".join(waiting) or None
+    steps += check(orin.login, key, states)
+    return steps, "; ".join(waiting) or None, states
 
 
 def declare(orin, key, declared):
     """The payloads on the Orin that are no longer ``declared`` dropped, and the list of those that are kept there."""
     steps = []
     for name in set(declared) - set(orin.payloads):
-        steps += drop(orin, key, name)
+        steps += drop(orin.login, key, name)
         print("Payload %s removed from the Orin: no longer declared" % name, flush=True)
     listed = "mkdir -p ~/rl && echo %s > ~/rl/.rlark-payloads" % " ".join(sorted(orin.payloads))
     return [*steps, orin.login.ssh(key, listed)]
 
 
-def check(orin, key, states):
+def check(login, key, states):
     """The health of each payload that runs its declared version, into its state."""
     current = sorted(name for name, versions in states.items() if versions["running"] == versions["wanted"])
     if not current:
         return []
-    step = orin.login.sudo(key, script("payload_status.sh", orin.login.user, *current))
+    step = login.sudo(key, script("payload_status.sh", login.user, *current))
     for name, health in parse_health(step.stdout.decode(errors="replace")).items():
         states[name]["health"] = health
     return [step]
@@ -102,11 +100,11 @@ def down(payloads):
     return lines
 
 
-def set_power_mode(orin, key, mode):
+def set_power_mode(login, key, mode):
     """Mode 0, MAXN on the AGX Orin, which nvpmodel keeps from then on: the cameras' decode and JPEG encode run on the
     Orin's CPUs, and a lower mode (fewer, slower cores) delays every image. Leaving a mode with another memory clock
     takes a reboot, which --force does."""
-    step = orin.login.sudo(key, "nvpmodel -m 0 --force")
+    step = login.sudo(key, "nvpmodel -m 0 --force")
     print("The Orin's power mode set to MAXN (was %s)" % mode, flush=True)
     return step
 
@@ -122,14 +120,13 @@ def patch_cameras(orin, key):
 
 
 def switch(orin, key, name, running, allowed):
-    """The declared version of ``name`` installed on the Orin beside the ``running`` one, and switched to where
-    ``allowed``: (the steps taken, the version running now, whether the switch waits). One that does not unpack or
-    install leaves the version before in place and running."""
+    """The declared version of ``name`` installed beside the ``running`` one, and switched to where ``allowed`` and
+    installed: (the steps taken, the version running now, whether the switch waits)."""
     version, archive = orin.payloads[name]
     if running == version:
         return [], version, False
     directory = "~/rl/%s.%s" % (name, version)
-    placed = orin.login.ssh(key, "rm -rf {0} && mkdir -p {0} && tar -xz -C {0}".format(directory), archive)
+    placed = orin.login.ssh(key, script("unpack_payload.sh", "%s.%s" % (name, version)), archive)
     if placed.returncode:
         return [placed], running, False
     installed = orin.login.sudo(key, "%s/install" % directory)
@@ -155,8 +152,7 @@ def parse_health(said):
     return states
 
 
-def drop(orin, key, name):
+def drop(login, key, name):
     """The steps that take a payload off the Orin: its own removal, then its files."""
-    install = "~%s/rl/%s/install" % (orin.login.user, name)
-    return [orin.login.sudo(key, "sh -c '[ ! -x {0} ] || {0} remove'".format(install)),
-            orin.login.ssh(key, "cd ~/rl && rm -rf {0} {0}.????????????????".format(name))]
+    return [login.sudo(key, script("remove_payload.sh", login.user, name)),
+            login.ssh(key, "cd ~/rl && rm -rf {0} {0}.????????????????".format(name))]

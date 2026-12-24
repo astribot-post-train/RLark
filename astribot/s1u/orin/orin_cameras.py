@@ -32,7 +32,7 @@ def watch_cameras(orin):
 
 
 def camera_pass(orin):
-    """One look at the camera service's requests, each done once whatever comes of it, its result beside it."""
+    """The camera service's requests, each done once whatever comes of it."""
     for action, do in (("reset", reset_cameras), ("diagnose", diagnose_cameras)):
         try:
             request = json.loads(Path(CAMERAS + "/%s-request" % action).read_text())
@@ -53,8 +53,7 @@ def camera_pass(orin):
 
 
 def reset_cameras(orin, names):
-    """Reset the USB devices of ``names`` as the Orin's account; for any camera missing or refusing the reset, give its
-    hub port its power anew and wait for it to return."""
+    """The USB devices of ``names`` reset; one that is missing or refuses gets its hub port's power anew."""
     known, _ = orin.trust.known()
     if known is None:
         return dict(ok=False, detail="the Orin's host key is not trusted yet")
@@ -127,15 +126,12 @@ def diagnose_cameras(orin, names):
     said = {}
     for name in names:
         camera = facts["cameras"].get(name)
-        lines = [on_usb(camera) if camera else off_usb(name, facts), process]
+        lines = ["在 USB %s（%dM，经 %d 级 hub）" % (camera["path"], camera["speed"], len(camera["hubs"])) if camera
+                 else off_usb(name, facts), process]
         if camera and camera["vendor"] == ORBBEC and camera["driver"] == "usbfs":  # held by the SDK, not by UVC
             lines.append("Orbbec SDK：" + sdk_streams(facts["sdk"]))
         said[name] = "；".join(lines)
     return dict(cameras=said)
-
-
-def on_usb(camera):
-    return "在 USB %s（%dM，经 %d 级 hub）" % (camera["path"], camera["speed"], len(camera["hubs"]))
 
 
 def off_usb(name, facts):

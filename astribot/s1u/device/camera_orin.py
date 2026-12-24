@@ -3,7 +3,6 @@ it found each camera on the Orin's USB."""
 import json
 import uuid
 from pathlib import Path
-from typing import NamedTuple
 
 import kube
 
@@ -14,48 +13,41 @@ VIEWS = tuple(VENDOR)
 ANSWER_SECONDS = 300.0  # the orin container's answer is waited for this long
 
 
-class Asked(NamedTuple):
-    """What the orin container was asked for, when and for which cameras."""
-    id: str
-    at: float
-    views: list
+class OrinRequest:
+    """One ``action`` (reset, diagnose) asked of the orin container through ``directory``, one request at a time;
+    ``views``: the cameras it is asked for and has not answered yet."""
 
+    def __init__(self, directory, action):
+        self.request, self.result = (Path(directory) / (action + name) for name in ("-request", "-result"))
+        self.withdraw()  # an earlier run's request, which nobody waits for
 
-class OrinRequests:
-    """The requests in ``directory``, one of each action (reset, diagnose) at a time."""
+    def ask(self, views, now):
+        self.id, self.at, self.views = uuid.uuid4().hex, now, views
+        kube.replace(str(self.request), json.dumps(dict(id=self.id, cameras=[VENDOR[view] for view in views])) + "\n")
 
-    def __init__(self, directory):
-        self.directory = Path(directory)
-        for action in ("reset", "diagnose"):  # an earlier run's request, which nobody waits for
-            self.withdraw(action)
+    def withdraw(self):
+        self.views = []
+        self.request.unlink(missing_ok=True)
 
-    def ask(self, action, views, now):
-        """The orin container asked to ``action`` the cameras ``views``."""
-        asked = Asked(uuid.uuid4().hex, now, views)
-        kube.replace(str(self.directory / (action + "-request")),
-                     json.dumps(dict(id=asked.id, cameras=[VENDOR[view] for view in views])) + "\n")
-        return asked
-
-    def withdraw(self, action):
-        (self.directory / (action + "-request")).unlink(missing_ok=True)
-
-    def answer(self, action, asked, now):
-        """The orin container's result for ``asked``: None while it is awaited, {} when it did not come in time. The
-        request is taken back once answered or no longer waited for: each is done once."""
+    def answer(self, now):
+        """(the cameras asked for, the orin container's result): None while it is awaited, {} for one that did not come
+        in time. The request is taken back once answered or no longer waited for: each is done once."""
         try:
-            result = json.loads((self.directory / (action + "-result")).read_text())
+            result = json.loads(self.result.read_text())
         except (OSError, ValueError):  # none yet, or being written
             result = {}
-        if result.get("id") != asked.id:
-            if now - asked.at < ANSWER_SECONDS:
+        if result.get("id") != self.id:
+            if now - self.at < ANSWER_SECONDS:
                 return None
             result = {}
-        self.withdraw(action)
-        return result
+        views = self.views
+        self.withdraw()
+        return views, result
 
-    def usb(self):
-        """Each camera's USB device by the vendor's name as last found, None before the first look."""
-        try:
-            return json.loads((self.directory / "usb").read_text())
-        except OSError:
-            return None
+
+def usb_devices(directory):
+    """Each camera's USB device by the vendor's name as last found, None before the first look."""
+    try:
+        return json.loads((Path(directory) / "usb").read_text())
+    except OSError:
+        return None

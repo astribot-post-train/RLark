@@ -126,6 +126,7 @@ addons:
 - `csi-driver-nodepath` v0.1.2：只去掉模板里 `Render` 已经做过的 `nodeSelector` 检查，渲染出的对象不变。
 - `storage-relay` v0.1.4：只简化模板里 `readOnly` 的比较，渲染出的对象不变。
 - `site-registry` v0.3.2、`fleet-episode-relay` v0.1.2、`shared-workspace` v0.1.1：建卷和挂载的脚本与节点安装器共用（`astribot_shared/volume-image.sh`、`mount-unit.sh`），做出的卷不变；`node-volumes.sh` 已删，目录里已有数据时的报错改为先把数据挪开。
+- `s1u-robot` v1.10.19（v1.10.18 已被主线用掉）：归还脚本 `release-entry.sh` 随 `camera_timestamps.py` 重新生成，做的事不变；和这棵树构建的 `rlark/s1u-robot` 镜像一起上线。
 
 ## 提高文档级别的改动（分两次 apply）
 

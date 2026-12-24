@@ -9,6 +9,7 @@ import host
 import kube
 from desired_state import DESIRED
 from monitor import HEALTH_SECONDS, refusal, unusable
+from robot import LEASE
 
 CLOCK_FILE = Path("/host/clock.json")  # the clock container's last measurement (clock/clock.py)
 # A clock about to lock: the driver waits for it (at most CLOCK_WAIT_SECONDS), since once it runs the clock only slews.
@@ -67,20 +68,19 @@ class Convergence:
         self.waiting = self.own_work()
         if self.waiting:
             return
-        desired = self.read_label(label)
+        if self.robot.desired.read(label, self.robot.claim()):  # set anew: its steps start over
+            self.robot.mirror()
+            self.up, self.down, self.down_again_at = StepUp(), None, 0.0
+        desired = self.robot.desired.state
         state = self.robot.monitor.state()
         if not state["monitor"]:
             self.waiting = unusable(state)
             return
-        held = bool(lease and lease.get("held"))
-        lowered = held and DESIRED.index(lease["power"]) < DESIRED.index(desired)
-        if lowered != self.robot.leased:
-            self.robot.leased = lowered
-            self.robot.mirror()
-        target = lease["power"] if lowered else desired
+        target = self.lowered_for(lease) or desired
         down = lowering_step(state, target)
         # A held lease lowers the robot also when it was lowered to its desired state before and started at the
         # vendor's page since: left alone, it would keep the maintenance waiting for good.
+        held = lease and lease.get("held")
         if down and (target != self.robot.desired.applied or held):
             self.waiting = self.step_down(down, state, target, now, lease)
             return
@@ -90,17 +90,22 @@ class Convergence:
             self.converged = False
         self.waiting = self.step_up(state, target, now, lease)
 
-    def read_label(self, label):
-        """The desired state by the Node's ``label``; one set anew starts its steps over."""
-        if self.robot.desired.read(label, self.robot.claim()):
-            self.robot.mirror()
-            self.up, self.down, self.down_again_at = StepUp(), None, 0.0
-        return self.robot.desired.state
+    def lowered_for(self, lease):
+        """What a held ``lease`` lowers the robot to, which takes it from its Run, or "" where it is wanted no
+        higher."""
+        lowered = (lease and lease.get("held")
+                   and DESIRED.index(lease["power"]) < DESIRED.index(self.robot.desired.state))
+        if lowered and LEASE not in self.robot.takers:
+            self.robot.take(LEASE)
+        elif not lowered and LEASE in self.robot.takers:
+            self.robot.give_back(LEASE)
+        return lease["power"] if lowered else ""
 
     def step_up(self, state, target, now, lease):
         """A step up towards ``target``: why none is sent, or ""."""
-        if lease and lease["kind"]:
-            return "maintenance: %s" % lease["why"]
+        held = host.maintenance_refusal(lease)
+        if held:
+            return held
         action = raising_step(state, target)
         if action is None:
             self.stay_up(now)
@@ -129,7 +134,8 @@ class Convergence:
         self.converged, self.clock_wait_at = True, None
         self.steady_at = now if self.steady_at is None else self.steady_at
         if now - self.steady_at >= STEADY_SECONDS:
-            self.up, self.robot.monitor.past_limit = StepUp(), []
+            self.up = StepUp()
+            self.robot.monitor.within_limits()
 
     def step_down(self, action, state, target, now, lease):
         """Lowered by a person or for a maintenance, whatever marks the robot in use, once the device layer has
@@ -141,14 +147,14 @@ class Convergence:
             return "power_off waits: the arms sink for %.0f s after the driver's stop" % sinking
         if action == self.down and now < self.down_again_at:
             return "%s: asked for" % action
-        why = "maintenance: %s" % lease["why"] if self.robot.leased else "the desired state is %s" % target
+        leased = LEASE in self.robot.takers
+        why = host.maintenance_refusal(lease) if leased else "the desired state is %s" % target
         kube.say("%s: %s" % (action, why))
         self.robot.send(action)
         self.up, self.down, self.down_again_at = StepUp(), action, now + DOWN_RETRY_SECONDS
         return ""
 
     def up_refusal(self, action, state, now, lease):
-        """Why the step ``action`` up is not sent now, or ""."""
         if lease is None:
             return "the node tuner has not said yet whether this boot needs a maintenance"
         stopped = unusable(state)

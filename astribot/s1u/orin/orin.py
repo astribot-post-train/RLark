@@ -1,28 +1,8 @@
 """Each S1U robot's x86 keeps its own Orin, a container of the Addon s1u-robot: every minute it logs into the Orin
-over the robot's internal network and makes it what the Addon declares; the whole description is
-astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
-
-- the x86's uplink (s1u-orin-uplink.service, also handed to a new Orin as the Addon's bootstrap/orin-uplink.sh), the
-  NTP names the Orin's start script waits for, the cameras' USB rule, people's ssh keys, the site's adb key;
-- the vendor process S1U_ORIN_STOPPED ended and its launcher line commented out;
-- the camera library patched to stamp each frame with when it was taken, the head on color and depth or color only
-  as the Addon's headDepth says, the wrists at 1280x720 color only, the head's stream kept over USB errors (uvckeep.c)
-  unless headStreamKeeper is off,
-  all by camera_timestamps.py, under the node tuner's lease like a payload, since it restarts the camera driver;
-- the declared payloads (orinPayloads) as ~/rl/NAME.<version>, switched only when the node tuner allows it
-  (/run/rlark/s1u/rollout), and each one's service health;
-- the camera service's requests (orin_cameras.py) and VR headset adb probe (orin_vr.py).
-
-What the Orin's system must have is orin_host.py's, its account's keys orin_keys.py's, what it switches to under the
-lease orin_payloads.py's; the programs that run on the Orin itself are camera_timestamps.py and those in remote/, which
-the robot's return to its vendor runs there as well (orin_release.py).
-
-The login (orin_ssh.py) is the Addon's secret orinAccessSecret at /orin-access. The Orin's host key (orin_trust.py) is
-trusted on first use and kept on the Node (s1u.rlark.io/orin-host-key); a changed one stops everything until a person
-confirms it
-(s1u.rlark.io/orin-host-key-confirm) or RLark rotated it (rlark.io/entry-host-key). The state is on the Node: label
-s1u.rlark.io/orin-state (ok | updating | no_access | unreachable | login_failed | identity_changed | payload_down |
-time_chain_down | failed | removing | removed), annotation s1u.rlark.io/orin the whole state.
+(orin_ssh.py, its host key trusted by orin_trust.py) over the robot's internal network and makes it what the Addon
+declares; the whole description is astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
+The programs that run on the Orin itself are camera_timestamps.py and those in remote/, which the robot's return to its
+vendor runs there as well (orin_release.py).
 """
 import json
 import os
@@ -109,35 +89,32 @@ class Orin:
 
     def converge(self, key, result):
         """The trusted Orin made what the Addon declares: ``result`` with what was found and the label."""
-        refused = orin_keys.log_in(self, key)
+        refused = orin_keys.log_in(self.login, key)
         if refused:
             return dict(result, label="login_failed", error=refused)
         result["serial"] = self.login.ssh(key, "tr -d '\\0' < /proc/device-tree/serial-number").stdout.decode().strip()
         self.trust.record_serial(result["serial"])
-        self.end_stopped_process(key)
-        steps = orin_host.keep_host(self, key, result)
-        steps += orin_keys.place_adb_key(self, key)
-        steps += orin_keys.place_operator_keys(self, key, result)
-        placed, waiting = orin_payloads.place(self, key, result)
-        steps += placed
-        failed = next((step for step in steps if step.returncode), None)
-        if failed:
-            return dict(result, label="failed", error=said(failed))
-        down = orin_payloads.down(result["payloads"])
-        if down:
-            return dict(result, label="payload_down", error="; ".join(down), waiting=waiting)
-        if result.get("time_chain_down"):
-            error = ("%s does not run on the Orin: its clock does not follow the x86 (the vendor's monitor reports "
-                     "12260000); its start script's log: %s" % (
-                         result["time_chain_down"], result["time_chain_log"] or "none"))
-            return dict(result, label="time_chain_down", error=error, waiting=waiting)
-        return dict(result, label="updating" if waiting else "ok", error=None, waiting=waiting)
-
-    def end_stopped_process(self, key):
-        """S1U_ORIN_STOPPED ended, and its line in the vendor's launcher commented out."""
+        # S1U_ORIN_STOPPED, and its line in the vendor's launcher commented out.
         ended = self.login.run(key, "remote/end_stopped.sh", self.stopped, self.launcher).stdout.decode().strip()
         if ended:
             print("Ended on the Orin: %s" % ended.replace("\n", "; "), flush=True)
+        host_steps, facts = orin_host.keep_host(self, key)
+        adb_steps = orin_keys.place_adb_key(self.login, key)
+        key_steps, ssh_keys = orin_keys.place_operator_keys(self.login, key)
+        placed, waiting, payloads = orin_payloads.place(self, key, facts["power_mode"], facts["camera_timestamps"])
+        result.update(facts, ssh_keys=ssh_keys, payloads=payloads)
+        failed = next((step for step in host_steps + adb_steps + key_steps + placed if step.returncode), None)
+        if failed:
+            return dict(result, label="failed", error=said(failed))
+        down = orin_payloads.down(payloads)
+        if down:
+            return dict(result, label="payload_down", error="; ".join(down), waiting=waiting)
+        if facts["time_chain_down"]:
+            error = ("%s does not run on the Orin: its clock does not follow the x86 (the vendor's monitor reports "
+                     "12260000); its start script's log: %s" % (
+                         facts["time_chain_down"], facts["time_chain_log"] or "none"))
+            return dict(result, label="time_chain_down", error=error, waiting=waiting)
+        return dict(result, label="updating" if waiting else "ok", error=None, waiting=waiting)
 
     def remove(self, key):
         """Takes back what converge placed on the Orin, the x86's login last; ``key`` is the trusted host key, None
@@ -145,7 +122,7 @@ class Orin:
         if key is None or self.login.ssh(key, "true").returncode:
             return dict(label="removed", error=None, waiting=None)
         listed = self.login.read(key, dict(declared=orin_payloads.DECLARED))["declared"]
-        steps = [step for name in listed.split() for step in orin_payloads.drop(self, key, name)]
+        steps = [step for name in listed.split() for step in orin_payloads.drop(self.login, key, name)]
         restored = self.login.run(key, "camera_timestamps.py", "restore")
         steps.append(restored)
         if not restored.returncode:

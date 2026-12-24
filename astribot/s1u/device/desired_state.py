@@ -6,6 +6,7 @@ import json
 import kube
 
 DESIRED = ("off", "powered", "ready")
+WANTED = "rlark.io/robot-power"  # the Node's label of it
 
 
 class DesiredState:
