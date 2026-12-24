@@ -27,6 +27,7 @@ import (
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/utils/ptr"
 )
 
 // Member is a member cluster, reached as its administrator.
@@ -82,8 +83,7 @@ func (m *Member) Apply(ctx context.Context, manifest string) error {
 		if err != nil {
 			return err
 		}
-		force := true
-		options := metav1.PatchOptions{FieldManager: "rlark-gateway", Force: &force}
+		options := metav1.PatchOptions{FieldManager: "rlark-gateway", Force: ptr.To(true)}
 		if _, err := client.Patch(ctx, object.GetName(), types.ApplyPatchType, data, options); err != nil {
 			return fmt.Errorf("%s %s: %w", gvk.Kind, object.GetName(), err)
 		}
@@ -108,10 +108,15 @@ func (m *Member) Token(ctx context.Context, namespace, serviceAccount, secret st
 	return string(filled.Data[corev1.ServiceAccountTokenKey]), nil
 }
 
-// Kubeconfig is how the management plane reaches the member's API with a token: at the address the member is
-// reached at here (m.Config.Host: the address the SiteNetwork's names give the control plane's name), verified as
-// name, the name the API's certificate holds. station-controller keeps the address at what the names say.
-func (m *Member) Kubeconfig(name, token string) ([]byte, error) {
+// kubeconfig is how the management plane reaches the member's API as one of Station's ServiceAccounts there: at the
+// address the member is reached at here (m.Config.Host: the address the SiteNetwork's names give the control plane's
+// name), verified as name, the name the API's certificate holds. station-controller keeps the address at what the
+// names say.
+func (m *Member) kubeconfig(ctx context.Context, serviceAccount, name string) ([]byte, error) {
+	token, err := m.Token(ctx, Namespace, serviceAccount, serviceAccount+"-token")
+	if err != nil {
+		return nil, err
+	}
 	config := clientcmdapi.NewConfig()
 	config.Clusters["member"] = &clientcmdapi.Cluster{
 		Server: m.Config.Host, CertificateAuthorityData: m.Config.CAData, TLSServerName: name,

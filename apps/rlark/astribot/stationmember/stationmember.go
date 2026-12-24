@@ -56,17 +56,13 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 	if err := installAgents(ctx, m, r); err != nil {
 		return err
 	}
-	reader, err := m.Token(ctx, Namespace, "station-api-reader", "station-api-reader-token")
+	readerConfig, err := m.kubeconfig(ctx, "station-api-reader", r.APIName)
 	if err != nil {
 		return err
 	}
 	agent, err := m.Client.CoreV1().ServiceAccounts(Namespace).Get(ctx, "station-agent", metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("the ServiceAccount station-agent: %w", err)
-	}
-	readerConfig, err := m.Kubeconfig(r.APIName, reader)
-	if err != nil {
-		return err
 	}
 	name := memberclient.SecretName(r.Cluster)
 	annotations := map[string]string{memberclient.ClusterIDAnnotation: r.Cluster}
@@ -82,11 +78,7 @@ func Register(ctx context.Context, m *Member, management kubernetes.Interface, r
 	if err := m.Apply(ctx, r.Manifests.OperationRBAC); err != nil {
 		return fmt.Errorf("Station's node operation RBAC: %w", err)
 	}
-	operator, err := m.Token(ctx, Namespace, "station-node-operator", "station-node-operator-token")
-	if err != nil {
-		return err
-	}
-	operatorConfig, err := m.Kubeconfig(r.APIName, operator)
+	operatorConfig, err := m.kubeconfig(ctx, "station-node-operator", r.APIName)
 	if err != nil {
 		return err
 	}
