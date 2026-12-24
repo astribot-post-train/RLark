@@ -159,23 +159,28 @@ func TestAWorkerThatIsNotResetKeepsItsTunnel(t *testing.T) {
 	}
 }
 
-// kubeadm keeps a worker's runtime socket in the kubelet's configuration, which the installer's lib-runtime.sh reads; without
-// that installer kubeadm finds the socket itself.
+// kubeadm keeps a worker's runtime socket in the kubelet's configuration, which the installer reads: its lib-runtime.sh,
+// or the lib.sh of an older one. Without an installer kubeadm finds the socket itself.
 func TestAWorkerIsResetWithTheRuntimeItsKubeletHas(t *testing.T) {
-	for runtime, want := range map[string]string{
-		"": "reset --force\n",
-		"runtime_endpoint() { echo /run/c.sock; }\n": "reset --force --cri-socket unix:///run/c.sock\n",
+	const fail, endpoint = "fail() { :; }\n", "runtime_endpoint() { echo /run/c.sock; }\n"
+	const withSocket = "reset --force --cri-socket unix:///run/c.sock\n"
+	for _, test := range []struct {
+		installer map[string]string
+		want      string
+	}{
+		{nil, "reset --force\n"},
+		{map[string]string{"lib.sh": fail, "lib-runtime.sh": endpoint}, withSocket},
+		{map[string]string{"lib.sh": fail + endpoint}, withSocket},
 	} {
 		h := newScriptHost(t)
 		h.write("etc/kubernetes/kubelet.conf", "", 0600)
 		h.write(joinTunnelHostMarker+".identity", "cluster-a/box", 0600)
-		if runtime != "" {
-			h.write("var/lib/rlark/bootstrap/lib.sh", "fail() { :; }\n", 0600)
-			h.write("var/lib/rlark/bootstrap/lib-runtime.sh", runtime, 0600)
+		for name, text := range test.installer {
+			h.write("var/lib/rlark/bootstrap/"+name, text, 0600)
 		}
 		h.program("opt/rlark/bin/kubeadm", `echo "$*"; rm -f `+filepath.Join(h.root, "etc/kubernetes/kubelet.conf"))
-		if out := h.must(joinHostScript(joinOfBox(""), "reset_worker")); out != want {
-			t.Fatalf("kubeadm was given %q, want %q", out, want)
+		if out := h.must(joinHostScript(joinOfBox(""), "reset_worker")); out != test.want {
+			t.Fatalf("installer %v: kubeadm was given %q, want %q", test.installer, out, test.want)
 		}
 	}
 }

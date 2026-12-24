@@ -234,11 +234,11 @@ handle @camera_video {
 
 ## 10. 上线顺序
 
-1. 把 `video-relay` 和 `s1u-robot` v1.10.18 从已推送的提交拷进 `/home/server/rl/management/addons/<名字>-<版本>/`（现网 Gateway 内置的目录里没有它们），用 `rlarkctl addon show` 核对。
+1. 把 `video-relay` 和 `s1u-robot` v1.10.19 从已推送的提交拷进 `/home/server/rl/management/addons/<名字>-<版本>/`（现网 Gateway 内置的目录里没有它们）。`s1u-robot` 的清单里 `@shared <文件>` 引用的文件，从 `apps/rlark/pkg/addons/astribot_shared/` 拷到同一个目录，和 `addon.yaml` 并排。现网 Gateway（2614e565 起）认得这种行，不用先换。用 `rlarkctl addon show` 核对。
 2. 两台节点打标签，装两份 `video-relay`，5090 的 `uplinkInterface` 留空。此时没人用，也没有整形。
 3. 测办公室真实上行（隧道外的上传也在跑时），按九成填 `uplinkRate`，再填 `uplinkInterface` 打开整形。没有视频时比较开关前后推理图像上传的 p50 和 p90，变慢就置空。用 `tc -s class show dev st-wg0` 核对两类。
 4. 给公网 Caddy 加 §5.5 那一条。
-5. 换 `s1u-robot`，所有机器人一起换。它会重启设备层，打断 Run。旧页面仍能看单路画面；`wall` 变大后，旧 Dashboard 的相机墙在这几分钟里没有画面。
+5. 换 `s1u-robot` v1.10.19，所有机器人一起换；现网取值里有 `cameraRTSPPrefix`、`cameraSourceSecret` 就先删掉。它会重启设备层，打断 Run。旧页面仍能看单路画面；`wall` 变大后，旧 Dashboard 的相机墙在这几分钟里没有画面。
 6. 紧接着一起换 Gateway、IAM、`rlark-ui`（控制台和 18081 的 nginx 是同一个镜像、同一个容器）和 Fleet Dashboard。新 Gateway 不再有旧控制台用的相机 WebSocket，新控制台要新 Gateway 的 `/video`，所以这几个不能拆开。
 7. 新 Dashboard 上线后的下一个 `s1u-robot` 版本：删掉 `/stream` 的 `scale`、`kbps` 和 `scaled()`，连同 Gateway 的转发。在这之前旧 Dashboard 还在用。
 
