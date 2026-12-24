@@ -232,7 +232,7 @@ test("a hidden diagnostic overlay blanks every column of its probe", async () =>
   const end = (name) => ({ name, clusterId: "a" });
   const table = (diagnostic) => renderToStaticMarkup(createElement(PathTable, {
     items: [{ pathId: "p", source: end("n1"), destination: end("n2"), transport: "direct_tcp", health: {}, probe: { state: "fresh", connectP95Ms: 41.5, rttP95Ms: 12.5 } }],
-    state: { overlays: { diagnostic, business: true } }, lang: "en", clusterNameById: new Map(), onSort: () => {}, onSelect: () => {},
+    state: { overlays: { diagnostic, business: true } }, lang: "en", clusterNameOf: (id) => id, onSort: () => {}, onSelect: () => {},
   }));
   assert.match(table(true), /41\.5/);
   assert.doesNotMatch(table(false), /41\.5|12\.5/);

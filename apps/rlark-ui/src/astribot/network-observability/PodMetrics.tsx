@@ -36,7 +36,7 @@ function PathsPanel({ lang, network, view, searchText, onSearch }: {
         />
       </div>
       <PathTable
-        items={items} state={state} lang={lang} clusterNameById={view.clusterNameById}
+        items={items} state={state} lang={lang} clusterNameOf={view.clusterNameOf}
         onSort={network.sort} onSelect={(pathId) => void controller.selectPath(pathId)}
       />
       {items.length === 0 && (
@@ -68,7 +68,7 @@ export function PodMetrics({ lang, network, view, searchText, onSearch, backToGl
     <>
       <ScopeBar
         state={state} lang={lang} clusters={view.clusters} nodes={view.nodes}
-        clusterName={view.clusterNameById.get(cluster) ?? cluster}
+        clusterName={view.clusterNameOf(cluster)}
         nodeName={view.selectedNodeLabel} backToGlobal={backToGlobal} onScope={network.syncScope}
         onOverlay={(layer) => controller.toggleOverlay(layer)}
       />

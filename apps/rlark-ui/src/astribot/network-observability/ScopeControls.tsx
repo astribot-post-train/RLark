@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Eye, EyeOff, Search } from "lucide-react";
 import type { NetworkClusterRef, NetworkNodeRef, NetworkProbeState, NetworkTransport } from "./api";
 import type { Lang } from "../../i18n";
-import { bilingual, type ZhEn } from "../i18n";
+import { bilingual, type Translate, type ZhEn } from "../i18n";
 import { transportLabels, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
 import type { NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
 import type { NetworkObservabilityScope } from "./scope";
@@ -19,8 +19,6 @@ const PROBE_STATE_OPTIONS: [NetworkProbeState | "", ZhEn][] = [
   ["unsupported", ["不支持", "Unsupported"]],
   ["unknown", ["未知", "Unknown"]],
 ];
-
-type Translate = ReturnType<typeof bilingual>;
 
 function NodeOptions({ nodes }: { nodes: NetworkNodeRef[] }) {
   return nodes.map((node) => (

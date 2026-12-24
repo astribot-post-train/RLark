@@ -1,6 +1,6 @@
 import type { Lang } from "../../i18n.js";
 import { clusterTypes } from "../clustersApi.js";
-import { bilingual } from "../i18n.js";
+import { bilingual, type Translate } from "../i18n.js";
 import {
   defaultClusterName,
   provisionStages,
@@ -13,7 +13,6 @@ import { isPort } from "./networkInput.js";
 
 export type NewClusterField = keyof NewClusterForm;
 export type NewClusterProblems = Partial<Record<NewClusterField, string>>;
-type Bilingual = ReturnType<typeof bilingual>;
 
 // The cluster's name: the one given, or the default of its site and type; "" before both are there.
 function clusterNameOf(form: NewClusterForm, site: string): string {
@@ -37,13 +36,13 @@ export function newClusterFieldProblems(form: NewClusterForm, lang: Lang): NewCl
   return { ...problems, ...(form.joinBy === "code" ? codeJoinProblems(form, t) : sshJoinProblems(form, lang, t)) };
 }
 
-function codeJoinProblems(form: NewClusterForm, t: Bilingual): NewClusterProblems {
+function codeJoinProblems(form: NewClusterForm, t: Translate): NewClusterProblems {
   return dnsLabel.test(form.nodeName.trim())
     ? {}
     : { nodeName: t("节点名只能用小写字母、数字和 -", "The node name is lower-case letters, digits and -") };
 }
 
-function sshJoinProblems(form: NewClusterForm, lang: Lang, t: Bilingual): NewClusterProblems {
+function sshJoinProblems(form: NewClusterForm, lang: Lang, t: Translate): NewClusterProblems {
   const problems: NewClusterProblems = {};
   const address = form.address.trim();
   const isIPv6 = /^[0-9a-fA-F:]+$/.test(address);

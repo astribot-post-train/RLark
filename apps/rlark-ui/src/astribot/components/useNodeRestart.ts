@@ -3,7 +3,7 @@ import { ApiError } from "../../api";
 import { nodesApi } from "../../backend";
 import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
-import { bilingual, type ZhEn } from "../i18n";
+import { bilingual, type Translate, type ZhEn } from "../i18n";
 import { useTrackedRequests } from "./useTrackedRequests";
 import {
   outstandingRestart, readNodeRestart, restartPhaseOf, restartUIDMatches, restartWhy,
@@ -69,7 +69,7 @@ function readProgress(
   node: CRDNode,
   target: NodeRestartTarget,
   requestID: string,
-  t: ReturnType<typeof bilingual>,
+  t: Translate,
 ): Partial<NodeRestartRequest> {
   const observedUID = node.status?.kubernetesNodeUID;
   if (!restartUIDMatches(target.nodeUID, observedUID))

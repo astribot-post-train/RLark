@@ -20,6 +20,7 @@ import * as robotHolder from "../../dist/test/astribot/lib/robotHolder.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
+import * as displayName from "../../dist/test/astribot/lib/displayName.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as nodeRestart from "../../dist/test/astribot/lib/nodeRestart.js";
 import * as siteNodeDisplay from "../../dist/test/astribot/lib/siteNodeDisplay.js";
@@ -169,7 +170,7 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
     "../../backend": { clustersApi: { list: async () => [{ id: "a" }, { id: "b" }] } },
     "../siteNetworkApi": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
     "../components/useAbortableRead": useAbortableReadOf(react),
-    "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
+    "../lib/displayName": displayName, "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
     "../components/tabKeyboard": loadPage("../components/tabKeyboard.ts", {}),
   });
   const handed = [];

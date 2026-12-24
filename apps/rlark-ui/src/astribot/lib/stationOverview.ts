@@ -1,5 +1,6 @@
 import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
+import { clusterName } from "./displayName.js";
 import {
   enrolledStations,
   memberID,
@@ -31,8 +32,7 @@ export function stationClusterLabels(
   clusters: Pick<ClusterSummary, "id" | "name">[],
   members: StationMember[],
 ) {
-  const names = new Map(clusters.map(({ id, name }) => [id, name]));
-  const cluster = (id: string) => names.get(id) ?? id;
+  const cluster = (id: string) => clusterName(clusters, id);
   const sites = new Map<string, Set<string>>();
   for (const member of members) {
     const ids = sites.get(member.site) ?? new Set<string>();

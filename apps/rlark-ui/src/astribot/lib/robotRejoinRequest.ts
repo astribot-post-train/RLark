@@ -1,5 +1,5 @@
 import { stationsApi, type NodeOperation } from "../api.js";
-import type { bilingual, ZhEn } from "../i18n.js";
+import type { Translate, ZhEn } from "../i18n.js";
 import { machinesApi } from "../joiningApi.js";
 import { errorBody } from "./errorBody.js";
 import { DAY_MS } from "./format.js";
@@ -150,7 +150,7 @@ const noMachine: ZhEn = [
 export async function submitRejoin(
   robot: RejoinRobot,
   modelLabel: string | undefined,
-  t: ReturnType<typeof bilingual>,
+  t: Translate,
   signal: AbortSignal,
 ): Promise<RobotRejoinCardState> {
   const notSubmitted = (message: string): RobotRejoinCardState => ({
