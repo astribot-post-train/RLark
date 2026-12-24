@@ -74,12 +74,11 @@ export async function requestRollCall(
 
 // What the note under the button says of a roll call: the request being sent, else what is not confirmed, else the
 // robot's phase and why it is in it.
-export function rollCallStatus({ phase, reason, busy, unconfirmed, closing, zh }: {
-  phase?: RobotRollCallPhase; reason?: string; busy?: "start" | "stop"; unconfirmed: boolean; closing: boolean; zh: boolean;
+export function rollCallStatus({ phase, reason, sending, unconfirmed, closing, zh }: {
+  phase?: RobotRollCallPhase; reason?: string; sending: boolean; unconfirmed: boolean; closing: boolean; zh: boolean;
 }): string {
   const t = bilingual(zh);
-  if (busy === "stop") return t(...phaseText.stopping);
-  if (busy === "start") return t("正在开启", "Starting roll call");
+  if (sending) return closing ? t(...phaseText.stopping) : t("正在开启", "Starting roll call");
   if (unconfirmed) return closing ? t(...phaseText.stop_unconfirmed) : t("点名状态未确认", "Roll call state unconfirmed");
   const said = phase && t(...phaseText[phase]);
   const why = reason === "roll_call_unavailable" ? unavailable(zh) : reason && reason !== "stop" && robotReasonLabel(reason, zh);
