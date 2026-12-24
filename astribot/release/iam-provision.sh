@@ -110,32 +110,24 @@ generate_tokens() {
 	done
 }
 
-# Put back the Secrets of the roles named, removing those that did not exist.
+# Put every Secret back as it was, removing those that did not exist: the running IAM still calls with the old tokens.
 restore_secrets() {
-	local role rollback_failed=false
-	for role in "$@"; do
+	local role
+	for role in "${roles[@]}"; do
 		if [[ -s $work_dir/$role.old.json ]]; then
-			if ! management_kubectl apply -f "$work_dir/$role.old.json" >/dev/null; then
-				printf 'Failed to restore prior Secret astribot-iam-%s.\n' "$role" >&2
-				rollback_failed=true
-			fi
-		elif ! management_kubectl -n "$namespace" delete secret "rlark-service-account-astribot-iam-$role" --ignore-not-found >/dev/null; then
-			printf 'Failed to remove newly created Secret astribot-iam-%s.\n' "$role" >&2
-			rollback_failed=true
-		fi
+			management_kubectl apply -f "$work_dir/$role.old.json" >/dev/null
+		else
+			management_kubectl -n "$namespace" delete secret "rlark-service-account-astribot-iam-$role" --ignore-not-found >/dev/null
+		fi || printf 'Failed to put back Secret astribot-iam-%s; inspect the management namespace before retrying.\n' "$role" >&2
 	done
-	if [[ $rollback_failed == true ]]; then
-		printf 'Secret rollback was incomplete; inspect the management namespace before retrying.\n' >&2
-	fi
 }
 
 apply_secrets() {
-	local role attempted=()
+	local role
 	for role in "${roles[@]}"; do
-		attempted+=("$role")
 		if ! management_kubectl apply -f "$work_dir/$role.json" >/dev/null; then
 			printf 'Could not provision Gateway service account astribot-iam-%s in namespace %s; restoring prior Secret state.\n' "$role" "$namespace" >&2
-			restore_secrets "${attempted[@]}"
+			restore_secrets
 			exit 1
 		fi
 	done
