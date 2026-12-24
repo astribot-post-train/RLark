@@ -3,6 +3,7 @@ package stationapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -326,14 +327,14 @@ func TestDiscoveryKeepsNoMoreUnclassifiedMachinesThanTheLimit(t *testing.T) {
 		host nodeapi.Host
 		full bool
 	}{{host("192.168.31.7", "a"), false}, {host("192.168.31.8", "b"), true}, {host("203.0.113.9", "c"), false}} {
-		if full, err := report.keep(t.Context(), seen.host); err != nil || full != seen.full {
-			t.Fatalf("%s: full %v, %v", seen.host.Address, full, err)
+		if err := report.keep(t.Context(), seen.host); errors.Is(err, errSiteFull) != seen.full || (err != nil && !seen.full) {
+			t.Fatalf("%s: %v", seen.host.Address, err)
 		}
 	}
 	// A Machine kept before the limit was reached is still updated.
 	report.written = map[string]bool{}
-	if full, err := report.keep(t.Context(), host("192.168.31.70", "a")); err != nil || full {
-		t.Fatalf("a known host at the limit: full %v, %v", full, err)
+	if err := report.keep(t.Context(), host("192.168.31.70", "a")); err != nil {
+		t.Fatalf("a known host at the limit: %v", err)
 	}
 	name := hostKeyMachineName("lab", host("", "a").HostKey)
 	if kept, err := typedobject.Get[stationv1alpha1.Machine](t.Context(), machines, name); err != nil || kept.Status.Entry.Address != "192.168.31.70" {

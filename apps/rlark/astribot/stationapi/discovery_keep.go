@@ -2,6 +2,7 @@ package stationapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
@@ -78,53 +79,41 @@ func (d discoveryScans) newDiscoveryReport(ctx context.Context, scan *pendingSca
 	}, nil
 }
 
-// keep writes what was seen of one host on its Machine, creating it if need be; full says the host was left out
-// because the site has as many unclassified Machines as it may.
-func (r *discoveryReport) keep(ctx context.Context, reported nodeapi.Host) (full bool, err error) {
+// errSiteFull leaves a host out because the site has as many unclassified Machines as it may.
+var errSiteFull = errors.New("the site has reached its unclassified Machine limit")
+
+// keep writes what was seen of one host on its Machine, and makes one for a host not seen before.
+func (r *discoveryReport) keep(ctx context.Context, reported nodeapi.Host) error {
 	if !validHost(reported) {
-		return false, nil
+		return nil
 	}
 	host := discoveredHost{Host: reported, ip: net.ParseIP(reported.Address), class: r.knowledge.classOf[reported.HostKey]}
 	name := r.machines.nameOf(host)
 	if r.written[name] {
-		return false, nil
+		return nil
 	}
-	machine, full, err := r.machineOf(ctx, name, host)
-	if machine == nil || err != nil {
-		return full, err
-	}
-	if host.class != "" && unclassifiedMachine(machine) {
-		machine.Spec.NodeClass = host.class
-		if *machine, err = typedobject.Update(ctx, r.store, machine); err != nil {
-			return false, fmt.Errorf("classify unadmitted Machine %s: %w", name, err)
+	machine, err := typedobject.Get[v1alpha1.Machine](ctx, r.store, name)
+	switch {
+	case err == nil:
+		if !r.updates(&machine, host) {
+			return nil
+		}
+	case !apierrors.IsNotFound(err):
+		return fmt.Errorf("read Machine %s: %w", name, err)
+	case host.class == "" && !r.keepsUnclassified(host):
+		return nil
+	default:
+		if machine, err = r.create(ctx, name, host.class); err != nil {
+			return fmt.Errorf("keep Machine %s: %w", name, err)
 		}
 	}
-	return false, r.see(ctx, machine, host)
-}
-
-// machineOf reads the Machine of the name, or makes it; nil when the host is not to be kept, with full when that is
-// because the site has as many unclassified Machines as it may.
-func (r *discoveryReport) machineOf(
-	ctx context.Context, name string, host discoveredHost,
-) (machine *v1alpha1.Machine, full bool, err error) {
-	known, err := typedobject.Get[v1alpha1.Machine](ctx, r.store, name)
-	switch {
-	case err == nil && r.updates(&known, host):
-		return &known, false, nil
-	case err == nil:
-		return nil, false, nil
-	case !apierrors.IsNotFound(err):
-		return nil, false, fmt.Errorf("read Machine %s: %w", name, err)
-	case host.class == "" && !r.keepsUnclassified(host):
-		return nil, false, nil
-	case host.class == "" && r.machines.unclassified >= maxUnclassified:
-		return nil, true, nil
+	if host.class != "" && unclassifiedMachine(&machine) {
+		machine.Spec.NodeClass = host.class
+		if machine, err = typedobject.Update(ctx, r.store, &machine); err != nil {
+			return fmt.Errorf("classify unadmitted Machine %s: %w", name, err)
+		}
 	}
-	created, err := r.create(ctx, name, host.class)
-	if err != nil {
-		return nil, false, fmt.Errorf("keep Machine %s: %w", name, err)
-	}
-	return &created, false, nil
+	return r.see(ctx, &machine, host)
 }
 
 func (r *discoveryReport) keepsUnclassified(host discoveredHost) bool {
@@ -146,6 +135,9 @@ func (r *discoveryReport) updates(machine *v1alpha1.Machine, host discoveredHost
 
 // create makes the Machine of a host not seen before; one made meanwhile, by another Hub's report, is that Machine.
 func (r *discoveryReport) create(ctx context.Context, name, class string) (v1alpha1.Machine, error) {
+	if class == "" && r.machines.unclassified >= maxUnclassified {
+		return v1alpha1.Machine{}, errSiteFull
+	}
 	machine, err := typedobject.Create(ctx, r.store, &v1alpha1.Machine{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Machine"},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: identity.StationNamespace},

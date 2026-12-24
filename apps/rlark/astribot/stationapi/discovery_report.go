@@ -2,6 +2,7 @@ package stationapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
@@ -41,7 +42,7 @@ func (d discoveryScans) serveDiscovered(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if full {
-		writeError(w, r, http.StatusTooManyRequests, "the site has reached its unclassified Machine limit")
+		writeError(w, r, http.StatusTooManyRequests, errSiteFull.Error())
 		return
 	}
 	httpjson.Write(w, http.StatusOK, map[string]int{"hosts": len(request.Hosts)})
@@ -71,11 +72,11 @@ func (d discoveryScans) keepHosts(ctx context.Context, hosts []nodeapi.Host, sca
 		return false, err
 	}
 	for _, host := range hosts {
-		left, err := report.keep(ctx, host)
-		if err != nil {
+		err := report.keep(ctx, host)
+		if err != nil && !errors.Is(err, errSiteFull) {
 			return false, err
 		}
-		full = full || left
+		full = full || err != nil
 	}
 	return full, nil
 }
