@@ -163,13 +163,10 @@ func (s StationTunnelRelease) deleteAdmission(ctx context.Context, admission *st
 
 // claimedByMachine says whether a Machine is the operation's node.
 func (s StationTunnelRelease) claimedByMachine(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	machines := &stationv1alpha1.MachineList{}
-	if err := s.Reader.List(ctx, machines); err != nil {
-		return false, fmt.Errorf("list Machines: %w", err)
-	}
+	machines, err := listRecords(ctx, s.Reader, "Machines", &stationv1alpha1.MachineList{})
 	return slices.ContainsFunc(machines.Items, func(machine stationv1alpha1.Machine) bool {
 		return machineIsNode(&machine, op.Spec.ClusterID, op.Spec.NodeName)
-	}), nil
+	}), err
 }
 
 const (

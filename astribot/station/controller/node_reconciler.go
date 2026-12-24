@@ -331,9 +331,9 @@ func (r *NodeReconciler) livePeers(ctx context.Context, failed []string) ([]stri
 	if len(failed) == 0 {
 		return nil, nil
 	}
-	var enrollments stationv1alpha1.NetworkEnrollmentList
-	if err := r.Client.List(ctx, &enrollments); err != nil {
-		return nil, fmt.Errorf("list NetworkEnrollments for probe targets: %w", err)
+	enrollments, err := listRecords(ctx, r.Client, "NetworkEnrollments for probe targets", &stationv1alpha1.NetworkEnrollmentList{})
+	if err != nil {
+		return nil, err
 	}
 	online := map[string]bool{}
 	for i := range enrollments.Items {

@@ -32,9 +32,9 @@ func (p machinePass) admit(ctx context.Context) (reconcile.Result, error) {
 	if err != nil {
 		return reconcile.Result{}, fmt.Errorf("resolve cluster %s: %w", admit.ClusterID, err)
 	}
-	admissions := &stationv1alpha1.NodeAdmissionList{}
-	if err := p.Reader.List(ctx, admissions, client.InNamespace(namespace)); err != nil {
-		return reconcile.Result{}, fmt.Errorf("list NodeAdmissions: %w", err)
+	admissions, err := listRecords(ctx, p.Reader, "NodeAdmissions", &stationv1alpha1.NodeAdmissionList{}, client.InNamespace(namespace))
+	if err != nil {
+		return reconcile.Result{}, err
 	}
 	name := "" // the one bound to its serial
 	for i := range admissions.Items {

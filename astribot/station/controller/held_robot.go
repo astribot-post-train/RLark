@@ -143,9 +143,9 @@ func (r *HeldRobotReconciler) keepNode(ctx context.Context, admission *stationv1
 
 // handOver takes back the offline of the robot's Machine, whose reconciler then returns the robot with it.
 func (r *HeldRobotReconciler) handOver(ctx context.Context, admission *stationv1alpha1.NodeAdmission) error {
-	machines := &stationv1alpha1.MachineList{}
-	if err := r.Reader.List(ctx, machines, client.InNamespace(r.Machines)); err != nil {
-		return fmt.Errorf("list Machines: %w", err)
+	machines, err := listRecords(ctx, r.Reader, "Machines", &stationv1alpha1.MachineList{}, client.InNamespace(r.Machines))
+	if err != nil {
+		return err
 	}
 	for i := range machines.Items {
 		machine := &machines.Items[i]

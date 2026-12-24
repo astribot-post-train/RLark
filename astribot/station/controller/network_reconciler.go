@@ -107,15 +107,15 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 	if siteNetwork == nil || err != nil {
 		return reconcile.Result{}, err
 	}
-	var enrollments stationv1alpha1.NetworkEnrollmentList
-	if err := r.reader.List(ctx, &enrollments); err != nil {
-		return reconcile.Result{}, fmt.Errorf("list NetworkEnrollments: %w", err)
+	enrollments, err := listRecords(ctx, r.reader, "NetworkEnrollments", &stationv1alpha1.NetworkEnrollmentList{})
+	if err != nil {
+		return reconcile.Result{}, err
 	}
-	var admissionList stationv1alpha1.NodeAdmissionList
-	if err := r.reader.List(ctx, &admissionList); err != nil {
-		return reconcile.Result{}, fmt.Errorf("list NodeAdmissions: %w", err)
+	admissions, err := listRecords(ctx, r.reader, "NodeAdmissions", &stationv1alpha1.NodeAdmissionList{})
+	if err != nil {
+		return reconcile.Result{}, err
 	}
-	slices.SortFunc(admissionList.Items, func(a, b stationv1alpha1.NodeAdmission) int {
+	slices.SortFunc(admissions.Items, func(a, b stationv1alpha1.NodeAdmission) int {
 		return strings.Compare(memberID(a.Spec.ClusterID, a.Name), memberID(b.Spec.ClusterID, b.Name))
 	})
 	slices.SortFunc(enrollments.Items, func(a, b stationv1alpha1.NetworkEnrollment) int {
@@ -129,7 +129,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 	pass := &networkPass{
 		spec: spec, sites: sites, nodes: map[string]*networkNode{}, holderOf: map[string]string{}, joinTunnels: map[string]*networkNode{},
 	}
-	if err := r.allocateAddresses(ctx, pass, admissionList.Items); err != nil {
+	if err := r.allocateAddresses(ctx, pass, admissions.Items); err != nil {
 		return reconcile.Result{}, err
 	}
 	pass.enrollmentMembers(enrollments.Items)

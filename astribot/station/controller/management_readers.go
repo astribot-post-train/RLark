@@ -41,6 +41,16 @@ func readRecord[T client.Object](ctx context.Context, reader client.Reader, kind
 	return record, nil
 }
 
+// listRecords lists records of the management plane into list; what names them in its error.
+func listRecords[T client.ObjectList](
+	ctx context.Context, reader client.Reader, what string, list T, options ...client.ListOption,
+) (T, error) {
+	if err := reader.List(ctx, list, options...); err != nil {
+		return list, fmt.Errorf("list %s: %w", what, err)
+	}
+	return list, nil
+}
+
 // orNone answers a record that is missing with nil instead of an error.
 func orNone[T any](record *T, err error) (*T, error) {
 	if apierrors.IsNotFound(err) {
@@ -78,9 +88,9 @@ func readEnrollment(ctx context.Context, reader client.Reader, namespace, name s
 type ManagementClusterResolver struct{ Reader client.Reader }
 
 func (r ManagementClusterResolver) ClusterOfNamespace(ctx context.Context, namespace string) (string, error) {
-	list := &rlarkv1alpha1.ClusterList{}
-	if err := r.Reader.List(ctx, list); err != nil {
-		return "", fmt.Errorf("list RLark Clusters: %w", err)
+	list, err := listRecords(ctx, r.Reader, "RLark Clusters", &rlarkv1alpha1.ClusterList{})
+	if err != nil {
+		return "", err
 	}
 	clusterID := ""
 	for i := range list.Items {

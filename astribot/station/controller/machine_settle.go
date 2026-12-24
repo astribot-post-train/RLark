@@ -19,9 +19,9 @@ const machinePresent = 5 * time.Minute
 // one that is none can be admitted.
 func (p machinePass) settle(ctx context.Context, seen MachineInspection) (reconcile.Result, error) {
 	status := &p.machine.Status
-	others := &stationv1alpha1.MachineList{}
-	if err := p.Reader.List(ctx, others, client.InNamespace(p.machine.Namespace)); err != nil {
-		return reconcile.Result{}, fmt.Errorf("list Machines: %w", err)
+	others, err := listRecords(ctx, p.Reader, "Machines", &stationv1alpha1.MachineList{}, client.InNamespace(p.machine.Namespace))
+	if err != nil {
+		return reconcile.Result{}, err
 	}
 	for i := range others.Items {
 		other := &others.Items[i]
@@ -100,9 +100,9 @@ func (p machinePass) settleNode(ctx context.Context, seen MachineInspection) (re
 		noNode(status)
 		return p.admit(ctx)
 	}
-	admissions := &stationv1alpha1.NodeAdmissionList{}
-	if err := p.Reader.List(ctx, admissions); err != nil {
-		return reconcile.Result{}, fmt.Errorf("list NodeAdmissions: %w", err)
+	admissions, err := listRecords(ctx, p.Reader, "NodeAdmissions", &stationv1alpha1.NodeAdmissionList{})
+	if err != nil {
+		return reconcile.Result{}, err
 	}
 	for i := range admissions.Items {
 		admission := &admissions.Items[i]

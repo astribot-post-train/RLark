@@ -14,11 +14,9 @@ import (
 )
 
 func (r *MachineReconciler) nodeJoins(ctx context.Context, machine *stationv1alpha1.Machine) ([]rlarkv1alpha1.NodeJoin, error) {
-	joins := &rlarkv1alpha1.NodeJoinList{}
-	if err := r.Reader.List(ctx, joins, client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}); err != nil {
-		return nil, fmt.Errorf("list NodeJoins for Machine %s: %w", machine.Name, err)
-	}
-	return joins.Items, nil
+	ofMachine := client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}
+	joins, err := listRecords(ctx, r.Reader, "NodeJoins for Machine "+machine.Name, &rlarkv1alpha1.NodeJoinList{}, ofMachine)
+	return joins.Items, err
 }
 
 // projectNodeJoin says on a Server Machine how the NodeJoin the Gateway made for it goes.

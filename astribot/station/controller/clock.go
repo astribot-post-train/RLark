@@ -59,9 +59,9 @@ func (r *ClockReporter) report(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	enrollments := &stationv1alpha1.NetworkEnrollmentList{}
-	if err := r.Reader.List(ctx, enrollments); err != nil {
-		return fmt.Errorf("list NetworkEnrollments: %w", err)
+	enrollments, err := listRecords(ctx, r.Reader, "NetworkEnrollments", &stationv1alpha1.NetworkEnrollmentList{})
+	if err != nil {
+		return err
 	}
 	inTunnel := slices.DeleteFunc(enrollments.Items, func(enrollment stationv1alpha1.NetworkEnrollment) bool {
 		enrolled := !enrollment.Spec.Retired && enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled
