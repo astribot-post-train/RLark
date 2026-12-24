@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,12 +40,13 @@ func (r *Run) hold(ctx context.Context) (context.Context, func(), error) {
 	if err := lease.take(ctx); err != nil {
 		return ctx, nil, err
 	}
+	renewal := clusterupgrade.LeaseRenewal{Duration: leaseSeconds * time.Second, RetryDelay: 5 * time.Second, Renew: lease.renew, Lost: siteLeaseLost}
 	renewing, stop := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := renewSiteLease(renewing, started, leaseSeconds*time.Second, 5*time.Second, lease.renew); err != nil {
-			stop(err)
+		if err := renewal.Keep(renewing, started); err != nil {
+			stop(fmt.Errorf("the site release lease was not renewed: %w", err))
 		}
 	}()
 
@@ -106,33 +108,7 @@ func (l siteLease) release(ctx context.Context) {
 	}
 }
 
-// renewSiteLease retries bounded API failures while the last confirmed renewal
-// is still valid. Loss of the observed holder fences the release immediately.
-func renewSiteLease(ctx context.Context, started time.Time, duration, retryDelay time.Duration, renew func(context.Context) error) error {
-	expires := started.Add(duration)
-	timer := time.NewTimer(max(0, time.Until(started.Add(duration/5))))
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-timer.C:
-		}
-		at := time.Now()
-		if !at.Before(expires) {
-			return errors.New("the site release lease expired")
-		}
-		call, cancel := context.WithTimeout(ctx, min(10*time.Second, time.Until(expires)))
-		err := renew(call)
-		cancel()
-		if err == nil {
-			expires = at.Add(duration)
-			timer.Reset(max(0, time.Until(at.Add(duration/5))))
-			continue
-		}
-		if errors.Is(err, errSiteLeaseReplaced) || apierrors.IsNotFound(err) || time.Until(expires) <= 0 {
-			return fmt.Errorf("the site release lease was not renewed: %w", err)
-		}
-		timer.Reset(min(retryDelay, time.Until(expires)))
-	}
+// siteLeaseLost: another run holds the lease, or it is gone.
+func siteLeaseLost(err error) bool {
+	return errors.Is(err, errSiteLeaseReplaced) || apierrors.IsNotFound(err)
 }

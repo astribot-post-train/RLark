@@ -21,7 +21,6 @@ const (
 	LeaseName              = "rlark-agent-upgrade"
 	Namespace              = "rlark-system"
 	leaseDurationSeconds   = 300
-	renewPeriod            = time.Minute
 	executorHandoffSeconds = leaseDurationSeconds + 60
 )
 
@@ -118,7 +117,7 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 	work, cancel := context.WithCancelCause(ctx)
 	guard := &Guard{leases: leases, holder: holder, executor: executor,
 		stockMutationRecorded: current.Annotations[stockMutationAnnotation] != "", cancel: cancel, done: make(chan struct{})}
-	go guard.renew(work, now.Add(leaseDurationSeconds*time.Second))
+	go guard.renew(work, now)
 	return guard, work, nil
 }
 
@@ -165,32 +164,18 @@ func (g *Guard) recordStockMutation(ctx context.Context) error {
 	})
 }
 
-func (g *Guard) renew(ctx context.Context, expires time.Time) {
+func (g *Guard) renew(ctx context.Context, claimed time.Time) {
 	defer close(g.done)
-	timer := time.NewTimer(renewPeriod)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			started := time.Now()
-			call, cancel := context.WithTimeout(ctx, min(10*time.Second, time.Until(expires)))
-			err := g.update(call, false)
-			cancel()
-			if err == nil {
-				expires = started.Add(leaseDurationSeconds * time.Second)
-				timer.Reset(renewPeriod)
-				continue
-			}
+	renewal := LeaseRenewal{
+		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
+		Renew: func(call context.Context) error { return g.update(call, false) },
+		Lost: func(err error) bool {
 			var conflict *LeaseConflict
-			if remaining := time.Until(expires); remaining > 0 && !errors.As(err, &conflict) {
-				timer.Reset(min(5*time.Second, remaining))
-				continue
-			}
-			g.cancel(errors.Join(ErrLeaseLost, err))
-			return
-		}
+			return errors.As(err, &conflict)
+		},
+	}
+	if err := renewal.Keep(ctx, claimed); err != nil {
+		g.cancel(errors.Join(ErrLeaseLost, err))
 	}
 }
 

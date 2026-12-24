@@ -17,6 +17,7 @@ import (
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -1903,7 +1904,7 @@ func TestStationDaemonSetsAreMadeWhatTheTreeStates(t *testing.T) {
 func TestSiteLeaseRenewalRetriesUntilOwnershipChanges(t *testing.T) {
 	var attempts int
 	transient := errors.New("API temporarily unavailable")
-	err := renewSiteLease(t.Context(), time.Now(), time.Second, time.Millisecond, func(context.Context) error {
+	renew := func(context.Context) error {
 		attempts++
 		switch attempts {
 		case 1:
@@ -1913,7 +1914,9 @@ func TestSiteLeaseRenewalRetriesUntilOwnershipChanges(t *testing.T) {
 		default:
 			return errSiteLeaseReplaced
 		}
-	})
+	}
+	renewal := clusterupgrade.LeaseRenewal{Duration: time.Second, RetryDelay: time.Millisecond, Renew: renew, Lost: siteLeaseLost}
+	err := renewal.Keep(t.Context(), time.Now())
 	if attempts != 3 || !errors.Is(err, errSiteLeaseReplaced) {
 		t.Fatalf("renewal attempts: %d, error: %v", attempts, err)
 	}
