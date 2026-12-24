@@ -44,35 +44,16 @@ func runTunnel(from sources, files nodeFiles, api *stationapi.Client) {
 	remove(files.observation, "interface observation", log.Fatalf)
 	defer os.Remove(files.observation)
 	remove(readinessPath, "readiness", log.Fatalf)
-	key := loadKey(files.key)
-	api.Key = key
-	directory := filepath.Dir(files.key)
-	// The directory may have been created by the kubelet with a wider mode.
-	if err := os.Chmod(directory, 0700); err != nil {
-		log.Fatalf("protect identity directory: %v", err)
-	}
-	log.Printf("wireguard public key: %s", key.PublicKey())
-	if files.identity != "" {
-		if err := publishIdentity(files.identity, key); err != nil {
-			log.Fatalf("publish identity: %v", err)
-		}
-	}
-	// The file this process was started from, whatever stands at its path by now.
-	program, err := hostprogram.Digest("/proc/self/exe")
-	if err != nil {
-		log.Fatalf("read this program: %v", err)
-	}
-	linkPath := filepath.Join(directory, "link.json")
+	t := newTunnel(from, files, api)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	t := tunnel{from: from, files: files, key: key, links: newHealer(linkPath, api, time.Now()), program: program}
 	t.pass() // the first document is there for what follows
 	if from.computed != "" {
-		go askOwn(api, from.computed, linkPath)
+		go askOwn(api, from.computed, t.links.path)
 		// A hub of a site that declares discovery looks for machines that have not joined.
 		go discovery.Run(t.discovery, api)
 	}
-	clock.Start(t.names, directory)
+	clock.Start(t.names, filepath.Dir(files.key))
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -97,6 +78,30 @@ type tunnel struct {
 	origin  statelog.Last
 }
 
+// newTunnel reads the node's key, for api too, and publishes the public one.
+func newTunnel(from sources, files nodeFiles, api *stationapi.Client) *tunnel {
+	key := loadKey(files.key)
+	api.Key = key
+	directory := filepath.Dir(files.key)
+	// The directory may have been created by the kubelet with a wider mode.
+	if err := os.Chmod(directory, 0700); err != nil {
+		log.Fatalf("protect identity directory: %v", err)
+	}
+	log.Printf("wireguard public key: %s", key.PublicKey())
+	if files.identity != "" {
+		if err := publishIdentity(files.identity, key); err != nil {
+			log.Fatalf("publish identity: %v", err)
+		}
+	}
+	// The file this process was started from, whatever stands at its path by now.
+	program, err := hostprogram.Digest("/proc/self/exe")
+	if err != nil {
+		log.Fatalf("read this program: %v", err)
+	}
+	links := newHealer(filepath.Join(directory, "link.json"), api, time.Now())
+	return &tunnel{from: from, files: files, key: key, links: links, program: program}
+}
+
 // pass reconciles the kernel with the first usable document and publishes
 // what came of it.
 func (t *tunnel) pass() {
@@ -117,6 +122,12 @@ func (t *tunnel) pass() {
 		return
 	}
 	t.followDocument(d)
+	t.publish(data, d, source)
+}
+
+// publish keeps a computed document that was reconciled and tells the probes
+// and station-agent of the pass.
+func (t *tunnel) publish(data []byte, d *desired, source string) {
 	if source == "computed" {
 		if _, err := nodefile.Store(t.from.lastApplied, data, 0600); err != nil {
 			log.Printf("keep last applied configuration: %v", err)

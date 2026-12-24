@@ -1,5 +1,9 @@
 // station-gateway is a minimal WireGuard bootstrap reconciler. It manages only
 // the explicitly named and labelled link and its protocol-tagged routes.
+//
+// This package is that reconciler and the program's flags. What else a node or
+// a hub needs of the program is in packages of their own: clock, discovery and
+// hostprogram.
 package main
 
 import (
