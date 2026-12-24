@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -316,5 +317,22 @@ func TestDamagedGrantBlocksIssuing(t *testing.T) {
 			cluster := &rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{NodeImageGrantAnnotation: test.grant}}}
 			require.Equal(t, test.want, mayIssueGrant(cluster, ExecutorIdentity{ChildUID: test.child}))
 		})
+	}
+}
+
+func TestBrokerConnectionRequiresABareHTTPSOrigin(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+	for origin, valid := range map[string]bool{
+		"https://broker.example": true, "https://10.0.0.1:8443": true, "https://[fd00::1]:8443": true, "HTTPS://broker.example": true,
+		"": false, "broker.example": false, "http://broker.example": false, "https://": false, "https://:8443": false,
+		"https:broker.example": false, "https://user@broker.example": false, "https://@broker.example": false,
+		"https://broker.example/": false, "https://broker.example/path": false, "https://broker.example?": false,
+		"https://broker.example?a=b": false, "https://broker.example#part": false,
+	} {
+		if _, err := newBrokerConnection(origin, ca); (err == nil) != valid {
+			t.Errorf("origin %q: %v", origin, err)
+		}
 	}
 }

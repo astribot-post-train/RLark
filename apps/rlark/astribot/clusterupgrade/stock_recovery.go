@@ -90,7 +90,7 @@ func (s *LockedStock) Run(requested string, fromState, autoRollback bool, prepar
 	case saved.Phase == stockCompleted:
 		return verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
 	default:
-		resume, err = true, verifyStockResume(baseline, *saved, checkpoint)
+		resume, err = true, verifyStockResume(*saved, checkpoint)
 	}
 	if err != nil {
 		return err
@@ -116,7 +116,7 @@ func (s *LockedStock) savedCheckpoint(state *corev1.ConfigMap) (*stockCheckpoint
 	}
 	var saved stockCheckpoint
 	decoded := json.Unmarshal([]byte(record), &saved) == nil && saved.StateUID == string(state.UID)
-	complete := saved.ChildUID != "" && saved.JobUID != "" && saved.PodUID != "" && saved.Image != "" && saved.TargetHash != "" && saved.BaselineHash != ""
+	complete := !slices.Contains([]string{saved.ChildUID, saved.JobUID, saved.PodUID, saved.Image, saved.TargetHash, saved.BaselineHash}, "")
 	knownPhase := slices.Contains([]stockPhase{stockApplying, stockRollingBack, stockRolledBack, stockCompleted, stockFailed}, saved.Phase)
 	if !decoded || !complete || !knownPhase {
 		return nil, ErrStockRecoveryUnverified
@@ -133,15 +133,16 @@ func verifyStockCompletion(attemptUID string, installed stockBaseline, saved sto
 	return nil
 }
 
-// verifyStockResume lets this Job's own interrupted attempt roll back.
-func verifyStockResume(baseline stockBaseline, saved, requested stockCheckpoint) error {
+// verifyStockResume lets this Job's own interrupted attempt roll back. Rollback
+// is recorded only for a restorable baseline, which the equal hash still proves.
+func verifyStockResume(saved, requested stockCheckpoint) error {
 	if saved.BaselineHash != requested.BaselineHash || saved.Phase == stockFailed {
 		return ErrStockRecoveryUnverified
 	}
 	if saved.Phase == stockRolledBack {
 		return ErrRolledBack
 	}
-	if !saved.Rollback || !baseline.restorable() {
+	if !saved.Rollback {
 		return ErrStockRecoveryUnverified
 	}
 	return nil

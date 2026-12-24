@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
+	"slices"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -16,12 +18,13 @@ var ErrExecutorInterrupted = errors.New("upgrade executor Pod was interrupted")
 
 // TemporaryAPIError reports an API or network failure that may pass by itself.
 func TemporaryAPIError(err error) bool {
+	overloaded := apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err)
+	failing := apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err)
+	var answer apierrors.APIStatus
+	badGateway := errors.As(err, &answer) && slices.Contains([]int32{http.StatusBadGateway, http.StatusGatewayTimeout}, answer.Status().Code)
 	var network net.Error
-	var status apierrors.APIStatus
-	return apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err) ||
-		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) ||
-		(errors.As(err, &status) && (status.Status().Code == 502 || status.Status().Code == 504)) ||
-		(errors.As(err, &network) && !errors.Is(err, context.Canceled))
+	unreachable := errors.As(err, &network) && !errors.Is(err, context.Canceled)
+	return overloaded || failing || badGateway || unreachable
 }
 
 func retryMemberAPI(ctx context.Context, action func(context.Context) error) error {
