@@ -53,7 +53,7 @@ func (r RobotRoutes) pose(c *gin.Context) {
 	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) robotOutcome {
 		outcome := do(ctx, robot, allows, actor)
 		log.FromContext(ctx).WithName("audit").Info("robot pose", "action", request.Action, "actor", actor,
-			"namespace", robot.Namespace, "node", robot.Name, "status", outcome.status, "reason", outcome.reason)
+			"namespace", robot.Namespace, "node", robot.Name, "status", outcome.Status, "reason", outcome.Reason)
 		return outcome
 	}))
 }
@@ -69,10 +69,10 @@ func (r RobotRoutes) home(ctx context.Context, robot robotRef, allows func(metav
 	}
 	if refused != nil {
 		if refused.status == http.StatusNotFound || refused.status == http.StatusConflict {
-			return *refused
+			return refused.outcome()
 		}
 		// Not the management API's own status: its 504 would say that the robot may move.
-		return robotOutcome{http.StatusBadGateway, "not_started: " + refused.reason}
+		return robotOutcome{http.StatusBadGateway, "not_started: " + refused.message}
 	}
 	check := r.askPose(ctx, robot, actor, map[string]any{"action": "check"})
 	if check.status == http.StatusConflict {
@@ -96,7 +96,7 @@ func (r RobotRoutes) stop(ctx context.Context, robot robotRef, allows func(metav
 	defer cancel()
 	if allows != nil {
 		if _, refused := r.robotNode(ctx, robot, allows); refused != nil {
-			return *refused
+			return refused.outcome()
 		}
 	}
 	var stopped poseAnswer
@@ -108,7 +108,7 @@ func (r RobotRoutes) stop(ctx context.Context, robot robotRef, allows func(metav
 		stopped = r.askPose(attemptCtx, robot, actor, map[string]any{"action": "stop"})
 		done()
 		if stopped.status == http.StatusOK {
-			return robotOutcome{status: http.StatusOK}
+			return robotOutcome{Status: http.StatusOK}
 		}
 	}
 	return robotOutcome{http.StatusBadGateway, "unconfirmed: " + stopped.failure}

@@ -34,7 +34,7 @@ const robotPowerRefused = "a robot's desired power (label " + RobotPowerLabel + 
 
 // unpowerable says why a robot's desired power may not be set. It is a label its power service applies once it runs,
 // so a robot just taken over, whose service has not reported on its new Node yet, takes one as well.
-func unpowerable(node *rlarkv1alpha1.Node) *robotOutcome {
+func unpowerable(node *rlarkv1alpha1.Node) *refusal {
 	if node.Labels[RobotModelLabel] != "" && node.Labels[RobotHolderLabel] != RobotHeldVendor {
 		return nil
 	}
@@ -66,7 +66,7 @@ func (r RobotRoutes) setPower(c *gin.Context) {
 	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) robotOutcome {
 		outcome, was := r.setRobotPower(ctx, robot, allows, request.Desired, actor, received)
 		log.FromContext(ctx).WithName("audit").Info("robot power", "action", "set", "actor", actor,
-			"namespace", robot.Namespace, "node", robot.Name, "desired", request.Desired, "was", was, "status", outcome.status, "reason", outcome.reason)
+			"namespace", robot.Namespace, "node", robot.Name, "desired", request.Desired, "was", was, "status", outcome.Status, "reason", outcome.Reason)
 		return outcome
 	}))
 }
@@ -80,7 +80,7 @@ func (r RobotRoutes) setRobotPower(ctx context.Context, robot robotRef, allows f
 			refused = unpowerable(node)
 		}
 		if refused != nil {
-			return *refused, was
+			return refused.outcome(), was
 		}
 		was = node.Labels[RobotPowerLabel]
 		_, at, _ := strings.Cut(was, ".")
@@ -92,10 +92,10 @@ func (r RobotRoutes) setRobotPower(ctx context.Context, robot robotRef, allows f
 			"annotations": map[string]string{RobotPowerSetAnnotation: desiredRecord(desired, actor, received)},
 		}))
 		if err == nil {
-			return robotOutcome{status: http.StatusOK}, was
+			return robotOutcome{Status: http.StatusOK}, was
 		}
 		if !apierrors.IsConflict(err) {
-			return *kubeFailure(err), was
+			return kubeFailure(err).outcome(), was
 		}
 	}
 }

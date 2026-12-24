@@ -46,7 +46,7 @@ func (r RobotRoutes) rollCall(c *gin.Context, action, id string, robots []robotR
 			"status", answer.status, "reason", answer.Reason)
 	}
 	c.JSON(http.StatusOK, []rollCallResult{{
-		robotResult: robotResult{robot, answer.status, answer.Reason},
+		robotResult: robotResult{robot, robotOutcome{answer.status, answer.Reason}},
 		RequestID:   answer.RequestID,
 		Phase:       answer.Phase,
 	}})
@@ -75,7 +75,7 @@ func (r RobotRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.Node
 	// Use the registered robot number. A caller cannot choose text for the speaker.
 	number := node.Labels[RobotIDLabel]
 	if number == "" {
-		return poseAnswer{status: http.StatusConflict, Reason: "missing_robot_id"}
+		return refuse(http.StatusConflict, Conflict, "missing_robot_id").answer()
 	}
 	request["robot_id"], request["action"] = number, "roll_call_check"
 	check := r.askRollCall(ctx, robot, actor, request)
@@ -97,8 +97,8 @@ func (r RobotRoutes) askRollCall(ctx context.Context, robot robotRef, actor stri
 }
 
 // answer is the refusal in the form of the robot's own.
-func (outcome robotOutcome) answer() poseAnswer {
-	return poseAnswer{status: outcome.status, Reason: outcome.reason}
+func (refused *refusal) answer() poseAnswer {
+	return poseAnswer{status: refused.status, Reason: refused.message}
 }
 
 func rollCallAnswer(answer poseAnswer, upstreamStatus int, upstreamReason string) poseAnswer {
