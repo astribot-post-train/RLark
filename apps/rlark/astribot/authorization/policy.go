@@ -22,15 +22,14 @@ type rule struct {
 }
 
 func loadPolicy() []rule {
-	rows, err := csv.NewReader(strings.NewReader(policyData)).ReadAll()
+	reader := csv.NewReader(strings.NewReader(policyData))
+	reader.FieldsPerRecord = 5
+	rows, err := reader.ReadAll()
 	if err != nil {
 		panic("parse Astribot authorization policy: " + err.Error())
 	}
 	rules := make([]rule, 0, len(rows))
 	for _, row := range rows {
-		if len(row) != 5 {
-			panic("invalid Astribot authorization policy row")
-		}
 		r := rule{scope: row[0], roles: row[1], methods: row[2], path: row[3], effect: row[4]}
 		if !r.valid() {
 			panic("invalid Astribot authorization policy row")
