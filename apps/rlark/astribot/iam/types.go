@@ -26,13 +26,13 @@ type User struct {
 }
 
 type Session struct {
-	ID         string
-	UserID     string
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	LastSeenAt time.Time
-	UserAgent  string
-	IP         string
+	ID         string    `json:"id"`
+	UserID     string    `json:"-"`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastSeenAt time.Time `json:"lastSeenAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	UserAgent  string    `json:"userAgent"`
+	IP         string    `json:"ip"`
 }
 
 type AuditEvent struct {
@@ -65,12 +65,8 @@ type Store interface {
 	ListAudit(context.Context, string, string, string, int) ([]AuditEvent, error)
 }
 
+// SessionView is a session as its user reads it; Current is the one that asks.
 type SessionView struct {
-	ID         string    `json:"id"`
-	CreatedAt  time.Time `json:"createdAt"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
-	ExpiresAt  time.Time `json:"expiresAt"`
-	UserAgent  string    `json:"userAgent"`
-	IP         string    `json:"ip"`
-	Current    bool      `json:"current"`
+	Session
+	Current bool `json:"current"`
 }

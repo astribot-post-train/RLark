@@ -59,10 +59,10 @@ func TestStationOperatorCredentialReachesOnlyDedicatedGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := NewServer(store, time.Hour, false, nil, wrongKey)
-	if err := server.ConfigureStationOperator(wrongKey); err == nil {
+	if err := server.ConfigureStationOperator(wrongKey, ""); err == nil {
 		t.Fatal("shared workload signing key was accepted")
 	}
-	if err := server.ConfigureStationOperator(private); err != nil {
+	if err := server.ConfigureStationOperator(private, ""); err != nil {
 		t.Fatal(err)
 	}
 	iam := server.Handler()
@@ -142,10 +142,9 @@ func TestStationOperatorCanaryRejectsOtherExistingSessions(t *testing.T) {
 	}
 	store := newMemoryStore()
 	server := NewServer(store, time.Hour, false, nil, nil)
-	if err := server.ConfigureStationOperator(private); err != nil {
+	if err := server.ConfigureStationOperator(private, "canary"); err != nil {
 		t.Fatal(err)
 	}
-	server.RestrictStationOperator("canary")
 	handler := server.Handler()
 	for _, check := range []struct {
 		id   string

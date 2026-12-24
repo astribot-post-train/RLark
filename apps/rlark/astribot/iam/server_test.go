@@ -147,7 +147,7 @@ func (m *memoryStore) ListSessions(_ context.Context, userID, currentID string) 
 	out := []SessionView{}
 	for _, s := range m.sessions {
 		if s.UserID == userID {
-			out = append(out, SessionView{ID: s.ID, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt, LastSeenAt: s.LastSeenAt, UserAgent: s.UserAgent, IP: s.IP, Current: s.ID == currentID})
+			out = append(out, SessionView{Session: s, Current: s.ID == currentID})
 		}
 	}
 	return out, nil

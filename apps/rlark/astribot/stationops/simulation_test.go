@@ -71,7 +71,7 @@ func TestStationOperatorThroughIAMGatewayAndSimulatedDevice(t *testing.T) {
 	}
 	store := &sessionFixture{role: "robot-operator"}
 	identity := iam.NewServer(store, time.Hour, false, nil, nil)
-	if err := identity.ConfigureStationOperator(private); err != nil {
+	if err := identity.ConfigureStationOperator(private, ""); err != nil {
 		t.Fatal(err)
 	}
 	kube := kubefake.NewSimpleClientset()
