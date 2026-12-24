@@ -2,13 +2,9 @@ package stationapi
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -20,8 +16,7 @@ type NodeNetworkSummaryReader struct {
 	Now        func() time.Time
 }
 
-// Read answers from the report of the Node that is in the cluster now: a record of another Node UID, or of a removed
-// node, is no report of it.
+// Read answers from the report of the Node that is in the cluster now.
 func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName string) (stationidentity.NodeNetworkSummary, error) {
 	reader, err := s.Registry.Reader(ctx, clusterID)
 	if err != nil {
@@ -35,12 +30,6 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 	if err != nil {
 		return stationidentity.NodeNetworkSummary{}, err
 	}
-	enrollment, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), nodeName)
-	if apierrors.IsNotFound(err) {
-		return stationidentity.NodeNetworkSummary{State: "unreported"}, nil
-	}
-	if err != nil {
-		return stationidentity.NodeNetworkSummary{}, fmt.Errorf("read NetworkEnrollment: %w", err)
-	}
-	return stationidentity.SummaryOf(&enrollment, nodeUID, s.Now()), nil
+	enrollments := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	return stationidentity.ReadNodeNetwork(ctx, enrollments, nodeName, nodeUID, s.Now())
 }

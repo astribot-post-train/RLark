@@ -12,7 +12,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -45,7 +44,7 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 	var summary stationidentity.NodeNetworkSummary
 	if node.Labels[stations.RobotHolderLabel] == stations.RobotHeldVendor && node.Status.KubernetesNodeUID == "" {
 		// Its cluster has no Node of it to ask Station API about: its record is of the management Node.
-		summary, err = g.heldNodeNetwork(c.Request.Context(), namespace, node)
+		summary, err = stationidentity.ReadNodeNetwork(c.Request.Context(), g.enrollments(namespace), nodeName, string(node.UID), time.Now())
 	} else {
 		summary, err = g.networkSummary.Read(c.Request.Context(), clusterID, nodeName)
 	}
@@ -59,17 +58,4 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, summary)
-}
-
-// heldNodeNetwork is the network of a robot its vendor holds, from its record.
-func (g *Gateway) heldNodeNetwork(
-	ctx context.Context, namespace string, node *rlarkv1alpha1.Node,
-) (stationidentity.NodeNetworkSummary, error) {
-	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(namespace), node.Name)
-	if apierrors.IsNotFound(err) {
-		return stationidentity.NodeNetworkSummary{State: "unreported"}, nil
-	} else if err != nil {
-		return stationidentity.NodeNetworkSummary{}, err
-	}
-	return stationidentity.SummaryOf(&enrollment, string(node.UID), time.Now()), nil
 }

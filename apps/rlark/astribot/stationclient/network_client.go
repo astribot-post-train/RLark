@@ -56,7 +56,7 @@ func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (station
 	if err != nil {
 		return result, err
 	}
-	body, _ := json.Marshal(map[string]string{"cluster_id": cluster, "node_name": node})
+	body, _ := json.Marshal(stationidentity.NodeNetworkRequest{ClusterID: cluster, NodeName: node})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return result, err
@@ -68,7 +68,7 @@ func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (station
 		return result, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	if resp.StatusCode == http.StatusUnauthorized {
 		return result, ErrNetworkCredentialRejected
 	}
 	if resp.StatusCode != http.StatusOK {
