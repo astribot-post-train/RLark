@@ -78,15 +78,12 @@ func (c *clusterAgent) prepareAstribot(ctx context.Context, mm, localManager ctr
 	if err := (&rollout.Updater{Local: localManager.GetClient(), Now: time.Now}).Setup(localManager); err != nil {
 		return nil, fmt.Errorf("setup DaemonSet rollout controller: %w", err)
 	}
-	for _, object := range []client.Object{&rlarkv1alpha1.Cluster{}, &rlarkv1alpha1.Task{}, &rlarkv1alpha1.Node{}, &rlarkv1alpha1.Pod{}, &rlarkv1alpha1.Addon{}} {
-		if _, err := mm.GetCache().GetInformer(ctx, object, cache.BlockUntilSynced(false)); err != nil {
-			return nil, fmt.Errorf("watch %T of the management plane: %w", object, err)
-		}
+	if err := askForWatches(ctx, mm.GetCache(), "the management plane",
+		&rlarkv1alpha1.Cluster{}, &rlarkv1alpha1.Task{}, &rlarkv1alpha1.Node{}, &rlarkv1alpha1.Pod{}, &rlarkv1alpha1.Addon{}); err != nil {
+		return nil, err
 	}
-	for _, object := range []client.Object{&corev1.Node{}, &corev1.Pod{}, &appsv1.DaemonSet{}} {
-		if _, err := localManager.GetCache().GetInformer(ctx, object, cache.BlockUntilSynced(false)); err != nil {
-			return nil, fmt.Errorf("watch %T of the cluster: %w", object, err)
-		}
+	if err := askForWatches(ctx, localManager.GetCache(), "the cluster", &corev1.Node{}, &corev1.Pod{}, &appsv1.DaemonSet{}); err != nil {
+		return nil, err
 	}
 	return func(ctx context.Context) error {
 		return startTogether(ctx, mm.Start, lm.Start, func(ctx context.Context) error {
@@ -98,4 +95,13 @@ func (c *clusterAgent) prepareAstribot(ctx context.Context, mm, localManager ctr
 			return nil
 		})
 	}, nil
+}
+
+func askForWatches(ctx context.Context, informers cache.Cache, side string, objects ...client.Object) error {
+	for _, object := range objects {
+		if _, err := informers.GetInformer(ctx, object, cache.BlockUntilSynced(false)); err != nil {
+			return fmt.Errorf("watch %T of %s: %w", object, side, err)
+		}
+	}
+	return nil
 }
