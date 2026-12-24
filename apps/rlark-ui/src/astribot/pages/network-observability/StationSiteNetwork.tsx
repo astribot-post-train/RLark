@@ -39,14 +39,7 @@ function RosterButton({ node, active, labels, zh, onPick }: {
   );
 }
 
-function SiteRoster({
-  nodes,
-  activeID,
-  headingID,
-  labels,
-  zh,
-  onPick,
-}: {
+function SiteRoster({ nodes, activeID, headingID, labels, zh, onPick }: {
   nodes: SiteNode[];
   activeID: string;
   headingID: string;
@@ -121,17 +114,7 @@ function SiteHeading({ title, nodes, headingID, zh, back }: {
   );
 }
 
-export function StationSiteNetwork({
-  site,
-  headingID,
-  inventory,
-  scope,
-  paths,
-  labels,
-  zh,
-  back,
-  inspect,
-}: {
+export function StationSiteNetwork({ site, headingID, inventory, scope, paths, labels, zh, back, inspect }: {
   site: string;
   headingID: string;
   inventory: StationMember[];

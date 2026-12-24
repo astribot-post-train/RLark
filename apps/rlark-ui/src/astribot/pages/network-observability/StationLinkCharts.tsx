@@ -70,16 +70,7 @@ function LinkReadout({
   );
 }
 
-function LinkControls({
-  links,
-  linkID,
-  samples,
-  pickedTime,
-  clock,
-  zh,
-  onSelect,
-  onPickTime,
-}: {
+function LinkControls({ links, linkID, samples, pickedTime, clock, zh, onSelect, onPickTime }: {
   links: StationLinkRow[];
   linkID: string;
   samples: StationLinkPoint[];
@@ -123,15 +114,7 @@ function LinkControls({
   );
 }
 
-export function StationLinkTrends({
-  links,
-  selected,
-  onSelect,
-  history,
-  now,
-  zh,
-  children,
-}: {
+export function StationLinkTrends({ links, selected, onSelect, history, now, zh, children }: {
   links: StationLinkRow[];
   selected?: string;
   onSelect: (linkID: string) => void;

@@ -77,12 +77,20 @@ function NoStations({ loading, zh }: { loading: boolean; zh: boolean }) {
   );
 }
 
-export function StationTelemetry({
-  zh,
-  paused,
-  cluster,
-  node,
-}: {
+/** The view shown, and the pair of nodes the path view opens on. */
+function useTopologyView(tabID: string) {
+  const [view, setView] = useState<View>("global");
+  // Every inspection is a visit of its own, so choosing the same pair again opens it anew.
+  const [entry, setEntry] = useState<StationNodeSelection & { visit: number }>({ visit: 0 });
+  const inspect = (selection: StationNodeSelection) => {
+    setEntry((previous) => ({ ...selection, visit: previous.visit + 1 }));
+    setView("station");
+    requestAnimationFrame(() => document.getElementById(`${tabID}-station-tab`)?.focus());
+  };
+  return { view, setView, entry, inspect };
+}
+
+export function StationTelemetry({ zh, paused, cluster, node }: {
   zh: boolean;
   paused: boolean;
   cluster: string;
@@ -91,51 +99,24 @@ export function StationTelemetry({
   const t = bilingual(zh);
   const clusters = useClusters();
   const tabID = useId();
-  const [view, setView] = useState<View>("global");
-  // Every inspection is a visit of its own, so choosing the same pair again opens it anew.
-  const [entry, setEntry] = useState<StationNodeSelection & { visit: number }>({
-    visit: 0,
-  });
+  const { view, setView, entry, inspect } = useTopologyView(tabID);
   const { loading, failed, now, paths, mapPaths, overview, trends, linkHistory } =
     useStationTelemetry(paused, cluster, node);
-  const labels = useMemo(
-    () => stationClusterLabels(clusters, overview.nodes),
-    [clusters, overview.nodes],
-  );
-  const inspect = (selection: StationNodeSelection) => {
-    setEntry((previous) => ({ ...selection, visit: previous.visit + 1 }));
-    setView("station");
-    requestAnimationFrame(() =>
-      document.getElementById(`${tabID}-station-tab`)?.focus(),
-    );
-  };
+  const labels = useMemo(() => stationClusterLabels(clusters, overview.nodes), [clusters, overview.nodes]);
+  const hasStations = mapPaths.length > 0 || overview.scoped.length > 0;
   return (
-    <section
-      className="netobs-panel station-observability-panel"
-      aria-labelledby="station-telemetry-heading"
-    >
-      {failed && (
-        <p role="status">
-          {t("无法刷新 Station 上报", "Could not refresh Station reports")}
-        </p>
-      )}
+    <section className="netobs-panel station-observability-panel" aria-labelledby="station-telemetry-heading">
+      {failed && <p role="status">{t("无法刷新 Station 上报", "Could not refresh Station reports")}</p>}
       <div className="station-topology-header">
         <h2 id="station-telemetry-heading">{t("网络拓扑", "Network topology")}</h2>
         <TopologyTabs id={tabID} view={view} zh={zh} onView={setView} />
       </div>
       <TopologyPanel id={tabID} tab="global" view={view}>
-        {mapPaths.length > 0 || overview.scoped.length > 0 ? (
+        {hasStations ? (
           <StationMap
-            paths={mapPaths}
-            stationPaths={paths}
-            members={overview.nodes}
-            history={linkHistory}
-            now={now}
-            inventory={overview.scoped}
-            labels={labels}
-            zh={zh}
-            paused={paused || view !== "global"}
-            onInspect={inspect}
+            paths={mapPaths} stationPaths={paths} members={overview.nodes} inventory={overview.scoped}
+            labels={labels} history={linkHistory} now={now} zh={zh}
+            paused={paused || view !== "global"} onInspect={inspect}
           />
         ) : (
           <NoStations loading={loading} zh={zh} />
@@ -143,15 +124,8 @@ export function StationTelemetry({
       </TopologyPanel>
       <TopologyPanel id={tabID} tab="station" view={view}>
         <StationOverview
-          key={entry.visit}
-          entry={entry}
-          zh={zh}
-          data={overview}
-          labels={labels}
-          trends={trends}
-          trendNow={now}
-          loading={loading}
-          paused={paused || view !== "station"}
+          key={entry.visit} entry={entry} data={overview} labels={labels} trends={trends} trendNow={now}
+          loading={loading} zh={zh} paused={paused || view !== "station"}
         />
       </TopologyPanel>
     </section>
