@@ -30,7 +30,7 @@ func leafUplinkOf(network *v1alpha1.SiteNetwork, clusterID, nodeName, site strin
 		if site == "" {
 			its = slices.Contains(entry.Clusters, clusterID)
 		}
-		if its && entry.LeafUplink != nil && entry.LeafUplink.Gateway != "" {
+		if its && entry.LeafUplink != nil {
 			return entry.LeafUplink.Gateway
 		}
 	}
@@ -80,7 +80,7 @@ func (svc AdmissionService) leafDevice(ctx context.Context, admission Admission,
 		return nil, fmt.Errorf("read NodeClass %s: %w", class, err)
 	}
 	declared := typed[v1alpha1.NodeClass](object.Object).Spec
-	if declared.Uplink == nil || declared.Access == nil || declared.Access.Entry.User == "" {
+	if declared.Uplink == nil || declared.Access == nil {
 		return nil, nil
 	}
 	digest, err := svc.Bootstrap.Digest(ctx, "/b/"+join.code+"/uplink")

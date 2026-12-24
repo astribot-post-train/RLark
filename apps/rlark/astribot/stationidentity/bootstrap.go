@@ -166,7 +166,7 @@ func (b *Bootstrap) UplinkSetup(ctx context.Context, code string) (setup []byte,
 		return nil, true, fmt.Errorf("read NodeClass %s: %w", name, err)
 	}
 	uplink := typed[v1alpha1.NodeClass](object.Object).Spec.Uplink
-	if uplink == nil || uplink.Setup.Addon == "" {
+	if uplink == nil {
 		return nil, true, nil
 	}
 	setup, err = b.addonFile(uplink.Setup.Addon, uplink.Setup.Path)

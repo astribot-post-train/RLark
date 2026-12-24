@@ -29,11 +29,8 @@ func validateObservation(o Observation, now time.Time) error {
 		return errors.New("observation exceeds limits")
 	}
 	for _, probe := range o.Probes {
-		if probe.Target == "" || len(probe.Target) > 256 || len(probe.Via) > 256 || !within(probe.RTTMillis, 600000) {
-			return errors.New("invalid probe")
-		}
-		if probe.ResponseMicros != nil && !probe.OK || !within(probe.ResponseMicros, stationPeerProbeBudget.Microseconds()) {
-			return errors.New("invalid Station peer response duration")
+		if err := validateProbe(probe); err != nil {
+			return err
 		}
 	}
 	if o.Wireguard != nil {
@@ -50,9 +47,21 @@ func validateObservation(o Observation, now time.Time) error {
 	return nil
 }
 
+func validateProbe(probe v1alpha1.StationProbe) error {
+	named := probe.Target != "" && len(probe.Target) <= 256 && len(probe.Via) <= 256
+	if !named || !within(probe.RTTMillis, 600000) {
+		return errors.New("invalid probe")
+	}
+	answeredUnconnected := probe.ResponseMicros != nil && !probe.OK
+	if answeredUnconnected || !within(probe.ResponseMicros, stationPeerProbeBudget.Microseconds()) {
+		return errors.New("invalid Station peer response duration")
+	}
+	return nil
+}
+
 // within says a reported duration, if there is one, is from 0 to limit.
 func within(duration *int64, limit int64) bool {
-	return duration == nil || *duration >= 0 && *duration <= limit
+	return duration == nil || (*duration >= 0 && *duration <= limit)
 }
 
 // wireguardObservationPeers is ten times what a hub of a hundred leaves reports.

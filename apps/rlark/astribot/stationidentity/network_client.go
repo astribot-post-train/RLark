@@ -49,7 +49,7 @@ func readGatewayCredential(path string) (string, error) {
 		return "", err
 	}
 	credential := strings.TrimSpace(string(data))
-	if len(credential) < 32 || len(credential) > 4096 || strings.ContainsAny(credential, " \t\r\n") {
+	if len(credential) < 32 {
 		return "", errors.New("invalid Station credential")
 	}
 	return credential, nil
