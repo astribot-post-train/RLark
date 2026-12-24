@@ -91,23 +91,6 @@ export function removalStageProgress(stage: string | undefined): number {
   return Math.round((removalStagesDone(stage) / removalStages.length) * 100);
 }
 
-// Since the last completed stage, or since it was asked for while none is.
-export function removalNoProgressMs(
-  operation: NodeOperation,
-  now = Date.now(),
-): number | undefined {
-  if (!removalIsActive(operation)) return undefined;
-  const since = Date.parse(operationProgress(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
-  return Number.isFinite(since) ? Math.max(0, now - since) : undefined;
-}
-
-export function removalLooksStuck(
-  operation: NodeOperation,
-  now = Date.now(),
-): boolean {
-  return (removalNoProgressMs(operation, now) ?? 0) > 10 * 60 * 1000;
-}
-
 export function removalOperationKey(
   clusterID: string,
   nodeName: string,
@@ -179,12 +162,20 @@ export function durationLabel(milliseconds: number, zh: boolean): string {
   return hours ? t(`${hours} 小时 ${minutes} 分钟`, `${hours}h ${minutes}m`) : t(`${minutes} 分钟`, `${minutes}m`);
 }
 
-export function removalStuckState(operation: NodeOperation | undefined, zh: boolean) {
+const stuckAfterMs = 10 * 60 * 1000;
+
+// Since the last completed stage, or since it was asked for while none is; 0 for one that ended or that does not
+// say when it was asked for.
+function timeWithoutProgress(operation: NodeOperation, now: number): number {
+  const since = Date.parse(operationProgress(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
+  return removalIsActive(operation) && since < now ? now - since : 0;
+}
+
+export function removalStuckState(operation: NodeOperation | undefined, zh: boolean, now = Date.now()) {
   const stage = operation?.status?.stage;
   const done = removalStagesDone(stage);
   const currentLabel = removalStageLabel(removalStages[Math.min(done, removalStages.length - 1)], zh);
   const completedLabel = stage ? removalStageLabel(stage, zh) : "—";
-  const noProgressMs = (operation && removalNoProgressMs(operation)) ?? 0;
-  const stuck = operation !== undefined && removalLooksStuck(operation);
-  return { stage, currentLabel, completedLabel, done, stuck, noProgressMs };
+  const noProgressMs = operation ? timeWithoutProgress(operation, now) : 0;
+  return { stage, currentLabel, completedLabel, done, stuck: noProgressMs > stuckAfterMs, noProgressMs };
 }
