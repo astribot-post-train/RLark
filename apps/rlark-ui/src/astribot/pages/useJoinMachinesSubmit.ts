@@ -45,10 +45,12 @@ function robotJoinProblem(
   { machines, zh }: Joining,
 ): string {
   const t = bilingual(zh);
-  if ((unclassified || machines.length === 1) && (!nodeClass || !selectedRobotModel)) {
+  const choosesClass = unclassified || machines.length === 1;
+  if (choosesClass && (!nodeClass || !selectedRobotModel)) {
     return t("请选择机器人配置和型号。", "Select a robot class profile and model.");
   }
-  if (unclassified && machines.some((m) => m.node_class && m.node_class !== nodeClass)) {
+  const ofAnotherClass = (machine: Machine) => machine.node_class && machine.node_class !== nodeClass;
+  if (unclassified && machines.some(ofAnotherClass)) {
     return t(
       "所选机器里有别的机型，请分开加入。",
       "Some selected machines are of another class. Join them separately.",
