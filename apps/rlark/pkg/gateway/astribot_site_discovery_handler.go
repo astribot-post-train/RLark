@@ -12,6 +12,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
+	"github.com/rlinf/rlark/apps/rlark/astribot/sitenetwork"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -45,7 +46,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 	log.FromContext(ctx).WithName("audit").WithValues("action", "update", "actor", actorOf(c), "site", site).
 		WithValues(discoveryChange(previous, discovery)...).
 		Info("site network discovery", "resourceVersion", request.ResourceVersion, "newResourceVersion", updated.ResourceVersion)
-	c.JSON(http.StatusOK, siteNetworkViewOf(&updated, classes))
+	c.JSON(http.StatusOK, sitenetwork.ViewOf(&updated, classes))
 }
 
 // discoveryChange is what the audit log says of a site's discovery before and after; one that is not there is empty.
