@@ -189,7 +189,6 @@ func TestStationSummaryAggregatesClustersPhasesAndAlerts(t *testing.T) {
 	bound := stationHandlerRecord("robot-a", "agent-a")
 	_ = unstructured.SetNestedField(bound.Object, "Bound", "status", "node", "state")
 	_ = unstructured.SetNestedField(bound.Object, "cluster-a", "spec", "clusterID")
-	_ = unstructured.SetNestedField(bound.Object, []interface{}{map[string]interface{}{"type": "SelfCheck", "status": "True"}}, "status", "node", "conditions")
 	offline := stationHandlerRecord("node-b", "agent-a")
 	_ = unstructured.SetNestedField(offline.Object, "cluster-a", "spec", "clusterID")
 	_ = unstructured.SetNestedField(offline.Object, "Offline", "status", "node", "state")
