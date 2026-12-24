@@ -111,43 +111,34 @@ func ReadTree(file string) (Tree, error) {
 
 func matched(pattern, name string) bool { ok, _ := path.Match(pattern, name); return ok }
 
-// read takes what the tree's file name is to the release: its catalog item, pinned images, compose file, definitions,
-// or a recorded file as it is; other files are skipped.
+// read takes what the tree's file name is to the release: its compose file, pinned images, catalog item, definitions, or
+// a recorded file as it is; other files are skipped.
 func (tree *Tree) read(name string, file io.Reader) error {
-	matches := func(pattern string) bool { return matched(pattern, name) }
-	recorded, isRecorded := recordedFiles[name]
-	take := func(string, []byte) error { return nil }
-	switch {
-	case name == composeFile:
-		take = func(_ string, data []byte) error { tree.Compose = string(data); return nil }
-	case name == pinnedFile:
-		take = tree.readPinned
-	case slices.ContainsFunc(catalogFiles, matches):
-		take = tree.readCatalogItem
-	case slices.ContainsFunc(definitionFiles, matches):
-		take = readDefinitions(&tree.Definitions)
-	case slices.ContainsFunc(memberDefinitionFiles, matches):
-		take = readDefinitions(&tree.MemberDefinitions)
-	case !isRecorded:
-		return nil
-	}
 	data, err := io.ReadAll(file)
 	if err != nil {
 		return err
 	}
-	if isRecorded {
+	if recorded, isRecorded := recordedFiles[name]; isRecorded {
 		tree.Files[recorded] = string(data)
 	}
-	return take(name, data)
-}
-
-// readDefinitions reads a file of definitions into the ones there are.
-func readDefinitions(into *[]*unstructured.Unstructured) func(name string, data []byte) error {
-	return func(name string, data []byte) error {
-		parsed, err := declared.Definitions(name, data)
-		*into = append(*into, parsed...)
+	matches := func(pattern string) bool { return matched(pattern, name) }
+	switch {
+	case name == composeFile:
+		tree.Compose = string(data)
+	case name == pinnedFile:
+		return tree.readPinned(data)
+	case slices.ContainsFunc(catalogFiles, matches):
+		return tree.readCatalogItem(name, data)
+	case slices.ContainsFunc(definitionFiles, matches):
+		definitions, err := declared.Definitions(name, data)
+		tree.Definitions = append(tree.Definitions, definitions...)
+		return err
+	case slices.ContainsFunc(memberDefinitionFiles, matches):
+		definitions, err := declared.Definitions(name, data)
+		tree.MemberDefinitions = append(tree.MemberDefinitions, definitions...)
 		return err
 	}
+	return nil
 }
 
 func (tree *Tree) readCatalogItem(name string, data []byte) error {
@@ -165,13 +156,13 @@ func (tree *Tree) readCatalogItem(name string, data []byte) error {
 	return nil
 }
 
-func (tree *Tree) readPinned(name string, data []byte) error {
+func (tree *Tree) readPinned(data []byte) error {
 	if err := yaml.UnmarshalStrict(data, &tree.Pinned); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+		return fmt.Errorf("%s: %w", pinnedFile, err)
 	}
 	for component, image := range tree.Pinned.Images {
 		if !strings.Contains(image, "@sha256:") {
-			return fmt.Errorf("%s: image %s is not named by its digest", name, component)
+			return fmt.Errorf("%s: image %s is not named by its digest", pinnedFile, component)
 		}
 	}
 	return nil
