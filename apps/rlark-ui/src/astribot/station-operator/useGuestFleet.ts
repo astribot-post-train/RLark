@@ -12,7 +12,7 @@ import {
   type StationFleetMeta,
   type SummaryFilter,
 } from "../lib/stationFleet";
-import { pageOf } from "../lib/stationFleetView";
+import { groupFleet, groupOf, pageOf } from "../lib/stationFleetView";
 import { keyOf } from "../lib/stationKeys";
 import { computeFleetSummary } from "../lib/stationSummary";
 import { asFleet, type GuestStation, type RobotStation } from "./client";
@@ -72,21 +72,42 @@ function visibleStations(fleet: GuestStation[], metaOf: MetaOf, filters: GuestFi
   });
 }
 
-function groupByCluster(items: GuestStation[]): Map<string, GuestStation[]> {
-  const groups = new Map<string, GuestStation[]>();
-  for (const item of items) {
-    const { clusterID } = item.spec;
-    groups.set(clusterID, [...(groups.get(clusterID) ?? []), item]);
-  }
-  return groups;
+// The visible robots by cluster. A group counts all of its robots but holds only the cards of the current page, and a
+// folded one takes no room on the pages.
+function useCardGroups(visible: GuestStation[], metaByKey: Map<string, StationFleetMeta>, sort: FleetSortKey) {
+  const [collapsed, setCollapsed] = useState(new Set<string>());
+  const [pageSize, setPageSize] = useState(12);
+  const [wantedPage, setPage] = useState(1);
+  const { groupedItems, groups } = groupFleet(visible, metaByKey, new Set(), sort);
+  const { items, page, pages } = pageOf(groupedItems.filter((item) => !collapsed.has(groupOf(item))), pageSize, wantedPage);
+  const onPage = new Set(items.map(keyOf));
+
+  const toggleGroup = (id: string) => {
+    setCollapsed((current) => (current.has(id) ? new Set([...current].filter((other) => other !== id)) : new Set([...current, id])));
+    setPage(1);
+  };
+  const setSize = (size: number) => {
+    setPageSize(size);
+    setPage(1);
+  };
+  return {
+    cards: { page, pages, size: pageSize, setSize, setPage },
+    toggleGroup,
+    groups: [...groups.values()]
+      .map(({ id, online, alerts, items: members }) => ({
+        id, online, alerts,
+        total: members.length,
+        collapsed: collapsed.has(id),
+        cards: visible.filter((item) => groupOf(item) === id && onPage.has(keyOf(item))),
+      }))
+      .filter((group) => group.collapsed || group.cards.length > 0),
+  };
 }
 
 // The station list as the page shows it: filtered, sorted and cut into pages; a new filter starts from the first page.
 export function useGuestFleet(stations: RobotStation[]) {
   const [filters, setFilters] = useState(noFilters);
   const [view, setView] = useState<FleetViewMode>("cards");
-  const [cardPageSize, setCardPageSize] = useState(12);
-  const [cardPage, setCardPage] = useState(1);
   const [wallPage, setWallPage] = useState(1);
 
   const known = useMemo(() => {
@@ -96,21 +117,15 @@ export function useGuestFleet(stations: RobotStation[]) {
     return { fleet, metaByKey, metaOf, clusters: memberClusters(stations), kpis: fleetKpis(fleet, metaOf) };
   }, [stations]);
   const visible = useMemo(() => visibleStations(known.fleet, known.metaOf, filters), [known, filters]);
-  const cards = pageOf(visible, cardPageSize, cardPage);
+  const cardGroups = useCardGroups(visible, known.metaByKey, filters.sort);
 
   const filter = (patch: Partial<GuestFilters>) => {
     setFilters((current) => ({ ...current, ...patch }));
-    setCardPage(1);
+    cardGroups.cards.setPage(1);
     setWallPage(1);
   };
-  const resizeCardPage = (size: number) => {
-    setCardPageSize(size);
-    setCardPage(1);
-  };
   return {
-    ...known, visible, filters, filter, view, setView,
-    groups: groupByCluster(cards.items),
-    cards: { ...cards, size: cardPageSize, setSize: resizeCardPage, setPage: setCardPage },
+    ...known, ...cardGroups, visible, filters, filter, view, setView,
     wall: { ...pageOf(visible, WALL_PAGE_SIZE, wallPage), setPage: setWallPage },
   };
 }

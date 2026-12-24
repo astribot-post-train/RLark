@@ -115,21 +115,11 @@ function GuestStationCard({ station, controls }: { station: GuestStation; contro
     guestActions={<GuestRobotActions station={station} controls={controls} />} />;
 }
 
-function GuestStationGroups({ fleet, collapsed, onToggleGroup, controls }: {
-  fleet: GuestFleet;
-  collapsed: Set<string>;
-  onToggleGroup: (id: string) => void;
-  controls: GuestCardControls;
-}) {
+function GuestStationGroups({ fleet, controls }: { fleet: GuestFleet; controls: GuestCardControls }) {
   return <>
-    {[...fleet.groups].map(([id, items]) => (
-      <StationGroup
-        key={id} name={id} zh
-        online={items.filter((item) => stationPhase(item) === "Bound").length} total={items.length}
-        alerts={items.filter((item) => fleet.metaOf(item).alertSeverity > 0).length}
-        collapsed={collapsed.has(id)} onToggle={() => onToggleGroup(id)}
-      >
-        <CardGrid items={items} className="is-robot-grid"
+    {fleet.groups.map(({ id, cards, ...counts }) => (
+      <StationGroup key={id} name={id} zh {...counts} onToggle={() => fleet.toggleGroup(id)}>
+        <CardGrid items={cards} className="is-robot-grid"
           renderCard={(station) => <GuestStationCard station={station} controls={controls} />} />
       </StationGroup>
     ))}
@@ -216,14 +206,9 @@ export function GuestStationsPage({
   const { detail, busy, onOperate } = robotControls;
   const fleet = useGuestFleet(stations);
   const selection = useGuestSelection(stations);
-  const [collapsed, setCollapsed] = useState(new Set<string>());
   const [zoom, setZoom] = useState<GuestZoom>();
   const { visible, filters, filter } = fleet;
 
-  const toggleGroup = (id: string) => {
-    setCollapsed((current) => (current.has(id) ? new Set([...current].filter((other) => other !== id)) : new Set([...current, id])));
-    fleet.cards.setPage(1);
-  };
   const listing = () => {
     if (fleet.view === "wall") return <CameraWallView items={visible} metaByKey={fleet.metaByKey} zh
       fps={DEFAULT_CAMERA_FPS} page={fleet.wall.page} allowWhep={false} liveEnabled={false}
@@ -231,7 +216,7 @@ export function GuestStationsPage({
       onPreview={(station, view) =>
         setZoom({ station, view, cell: guestHeadWallCells(station).find((cell) => cell.view === view) })} />;
     if (visible.length === 0) return <div className="stations-state muted">没有匹配的场站节点</div>;
-    return <GuestStationGroups fleet={fleet} collapsed={collapsed} onToggleGroup={toggleGroup}
+    return <GuestStationGroups fleet={fleet}
       controls={{ ...robotControls, selected: selection.selected, onToggleSelect: selection.toggle, onZoom: setZoom }} />;
   };
 
