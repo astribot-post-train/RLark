@@ -122,7 +122,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		outage := true
 		members.PrependReactor("update", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
 			next := action.(ktesting.UpdateAction).GetObject().(*corev1.ConfigMap)
-			saved, _, err := ReadCheckpoint(next, childUID)
+			saved, err := ReadCheckpoint(next, childUID)
 			if err != nil {
 				return true, nil, err
 			}
@@ -193,9 +193,9 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	completion, found, err := ReadCheckpoint(record, childUID)
-	if err != nil || !found || !completion.Completed || completion.RollingBack || completion.Deployment.UID != object.UID {
-		t.Fatalf("completed attempt was not recorded: %+v, found=%v, err=%v", completion, found, err)
+	completion, err := ReadCheckpoint(record, childUID)
+	if err != nil || completion == nil || !completion.Completed || completion.RollingBack || completion.Deployment.UID != object.UID {
+		t.Fatalf("completed attempt was not recorded: %+v, err=%v", completion, err)
 	}
 	read, err := members.CoordinationV1().Leases(clusterupgrade.Namespace).Get(t.Context(), clusterupgrade.LeaseName, metav1.GetOptions{})
 	if err != nil || read.Spec.HolderIdentity != nil {

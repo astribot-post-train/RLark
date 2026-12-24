@@ -91,8 +91,8 @@ func TestFirstUpgradeCanRollBackWithoutOldUpgradeState(t *testing.T) {
 		if err != nil || got.Spec.Template.Spec.Containers[0].Image != old.Agent || nodes.image != "previous-node-agent" {
 			t.Fatalf("rollback did not restore original state: %v, node image %q", err, nodes.image)
 		}
-		checkpoint, saved, err := store.Load(t.Context())
-		if err != nil || !saved || !checkpoint.RollingBack || checkpoint.Deployment.Before != old {
+		checkpoint, err := store.Load(t.Context())
+		if err != nil || checkpoint == nil || !checkpoint.RollingBack || checkpoint.Deployment.Before != old {
 			t.Fatalf("rollback checkpoint lost: %v", err)
 		}
 	}
@@ -128,9 +128,9 @@ func TestExecutorKeepsNodeAgentImageIndependent(t *testing.T) {
 	if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: nodeTarget}, true); err != nil {
 		t.Fatal(err)
 	}
-	state, found, err := store.Load(t.Context())
-	if err != nil || !found || !state.Completed || state.Target != target || state.NodeImage != nodeTarget || nodes.image != nodeTarget {
-		t.Fatalf("unexpected result: node image %q, checkpoint %+v, found %v, error %v", nodes.image, state, found, err)
+	state, err := store.Load(t.Context())
+	if err != nil || state == nil || !state.Completed || state.Target != target || state.NodeImage != nodeTarget || nodes.image != nodeTarget {
+		t.Fatalf("unexpected result: node image %q, checkpoint %+v, error %v", nodes.image, state, err)
 	}
 	if err := executor.Run(t.Context(), clusterupgrade.ImagePlan{Target: target, NodeImage: "another-node-target"}, true); err == nil {
 		t.Fatal("a resumed job accepted a changed node image target")
@@ -229,11 +229,11 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 				outage, completionWrites := true, 0
 				client.PrependReactor("update", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
 					next := action.(ktesting.UpdateAction).GetObject().(*corev1.ConfigMap)
-					checkpoint, found, err := ReadCheckpoint(next, "attempt")
+					checkpoint, err := ReadCheckpoint(next, "attempt")
 					if err != nil {
 						return true, nil, err
 					}
-					if !found || !checkpoint.Completed {
+					if checkpoint == nil || !checkpoint.Completed {
 						return false, nil, nil
 					}
 					completionWrites++
@@ -263,8 +263,8 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 					if !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) || !apierrors.IsServiceUnavailable(err) || completionWrites < 2 {
 						t.Fatalf("completion outage was not retryable: %d writes, %v", completionWrites, err)
 					}
-					saved, exists, err := store.Load(ctx)
-					if err != nil || !exists || saved.Completed || saved.RollingBack || saved.Deployment.Before != old {
+					saved, err := store.Load(ctx)
+					if err != nil || saved == nil || saved.Completed || saved.RollingBack || saved.Deployment.Before != old {
 						t.Fatalf("original checkpoint changed during the outage: %+v, %v", saved, err)
 					}
 					outage = false
@@ -278,8 +278,8 @@ func TestCompletionReceiptSurvivesAnUnavailableOrLostUpdate(t *testing.T) {
 						}
 					}
 				}
-				saved, exists, err := store.Load(ctx)
-				if err != nil || !exists || !saved.Completed || saved.RollingBack || saved.Deployment.Before != old || nodes.image != "next-node" {
+				saved, err := store.Load(ctx)
+				if err != nil || saved == nil || !saved.Completed || saved.RollingBack || saved.Deployment.Before != old || nodes.image != "next-node" {
 					t.Fatalf("completion lost the original baseline: %+v, image=%s, %v", saved, nodes.image, err)
 				}
 			})

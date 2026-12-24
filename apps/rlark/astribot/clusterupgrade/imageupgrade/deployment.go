@@ -52,9 +52,6 @@ func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, fr
 	if err != nil {
 		return err
 	}
-	if !clusteragent.RunsMode(*selected, "cluster") {
-		return clusterupgrade.ErrTargetChanged
-	}
 	if live == to {
 		return nil
 	}
@@ -73,7 +70,8 @@ func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, fr
 
 // liveImages finds the original workload's target container and the image
 // pair it currently declares.
-func liveImages(deployment *appsv1.Deployment, target DeploymentTarget) (*corev1.Container, clusterupgrade.Images, error) {
+func liveImages(deployment *appsv1.Deployment,
+	target DeploymentTarget) (*corev1.Container, clusterupgrade.Images, error) {
 	containers := deployment.Spec.Template.Spec.Containers
 	at := slices.IndexFunc(containers, func(container corev1.Container) bool { return container.Name == target.Container })
 	if deployment.UID != target.UID || deployment.DeletionTimestamp != nil || at < 0 {
@@ -86,8 +84,10 @@ func containerImages(container corev1.Container) clusterupgrade.Images {
 	return clusterupgrade.Images{Agent: container.Image, Tools: clusteragent.Argument(container.Args, "--image")}
 }
 
-// DeploymentAtTarget checks the original workload identity, image pair, and rollout status.
-func DeploymentAtTarget(deployment *appsv1.Deployment, target DeploymentTarget, images clusterupgrade.Images) (bool, error) {
+// DeploymentAtTarget reports the finished rollout of images. Its only error is ErrTargetChanged: the workload or its
+// images are not those of the attempt.
+func DeploymentAtTarget(deployment *appsv1.Deployment, target DeploymentTarget,
+	images clusterupgrade.Images) (bool, error) {
 	_, live, err := liveImages(deployment, target)
 	if err != nil || live != images {
 		return false, clusterupgrade.ErrTargetChanged

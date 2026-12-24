@@ -46,21 +46,23 @@ func Run(ctx context.Context, member kubernetes.Interface, reader client.Reader,
 	return err
 }
 
-func runAttempt(lease *clusterupgrade.ExecutorLease, reader client.Reader, request Request, plan clusterupgrade.ImagePlan) error {
+func runAttempt(lease *clusterupgrade.ExecutorLease, reader client.Reader, request Request,
+	plan clusterupgrade.ImagePlan) error {
 	checkpoints := ConfigMapCheckpoint{
-		ConfigMaps: lease.Member.CoreV1().ConfigMaps(clusterupgrade.Namespace), JobUID: request.ChildUID, CheckLease: lease.Check,
+		ConfigMaps: lease.Member.CoreV1().ConfigMaps(clusterupgrade.Namespace),
+		JobUID:     request.ChildUID, CheckLease: lease.Check,
 	}
 	// Under the held Lease, topology and grants are rechecked on every recovery.
 	nodes, err := clusterupgrade.ReadMemberAPI(lease.Work, func(call context.Context) (NodeAgentImages, error) {
 		if request.Mode == clusterupgrade.ClusterOnlyMode {
 			return noNodeAgents{}, clusterupgrade.ValidateClusterOnly(call, reader)
 		}
-		saved, resumed, err := checkpoints.Load(call)
+		saved, err := checkpoints.Load(call)
 		if err != nil {
 			return nil, err
 		}
 		broker := nodeimage.NewClient(lease.Policy.Broker, request.Cluster, request.ExecutorIdentity, plan, lease.Check)
-		if resumed {
+		if saved != nil {
 			err = broker.VerifyRecovery(call, saved.NodeAgent, saved.RollingBack)
 		}
 		return broker, err

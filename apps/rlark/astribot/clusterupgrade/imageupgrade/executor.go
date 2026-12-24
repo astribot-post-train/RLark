@@ -54,21 +54,9 @@ type Executor struct {
 }
 
 func (e Executor) Run(ctx context.Context, plan clusterupgrade.ImagePlan, autoRollback bool) error {
-	var checkpoint Checkpoint
-	var exists bool
-	err := clusterupgrade.RetryMemberAPI(ctx, func(call context.Context) (err error) {
-		checkpoint, exists, err = e.Checkpoints.Load(call)
-		return err
-	})
+	checkpoint, err := e.openCheckpoint(ctx, plan)
 	if err != nil {
-		return fmt.Errorf("load upgrade checkpoint: %w", clusterupgrade.ExecutorInterrupted(ctx, err))
-	}
-	if !exists {
-		if checkpoint, err = e.newCheckpoint(ctx, plan); err != nil {
-			return clusterupgrade.ExecutorInterrupted(ctx, err)
-		}
-	} else if checkpoint.ImagePlan != plan || checkpoint.Deployment.Name != e.ExpectedDeployment {
-		return errors.New("upgrade request differs from the persisted checkpoint")
+		return err
 	}
 	switch {
 	case checkpoint.RollingBack:
@@ -76,9 +64,10 @@ func (e Executor) Run(ctx context.Context, plan clusterupgrade.ImagePlan, autoRo
 	case checkpoint.Completed:
 		return e.verifyCompleted(ctx, checkpoint)
 	}
-	if err = e.upgrade(ctx, checkpoint); err == nil {
+	err = e.upgrade(ctx, checkpoint)
+	if err == nil {
 		checkpoint.Completed = true
-		if err = e.saveCheckpoint(ctx, checkpoint); err != nil {
+		if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
 			// The rollout has converged: the same Job may verify and record it again.
 			return fmt.Errorf("record completed upgrade: %w", clusterupgrade.ExecutorInterrupted(ctx, err))
 		}
@@ -92,6 +81,25 @@ func (e Executor) Run(ctx context.Context, plan clusterupgrade.ImagePlan, autoRo
 		return errors.Join(err, clusterupgrade.ErrRollbackFailed, saveErr)
 	}
 	return e.rollback(ctx, checkpoint, err)
+}
+
+// openCheckpoint is the checkpoint that an earlier Pod of this Job left, or a new one.
+func (e Executor) openCheckpoint(ctx context.Context, plan clusterupgrade.ImagePlan) (Checkpoint, error) {
+	saved, err := clusterupgrade.ReadMemberAPI(ctx, e.Checkpoints.Load)
+	if err != nil {
+		return Checkpoint{}, fmt.Errorf("load upgrade checkpoint: %w", clusterupgrade.ExecutorInterrupted(ctx, err))
+	}
+	if saved == nil {
+		created, err := e.newCheckpoint(ctx, plan)
+		if err != nil {
+			return Checkpoint{}, clusterupgrade.ExecutorInterrupted(ctx, err)
+		}
+		return created, nil
+	}
+	if saved.ImagePlan != plan || saved.Deployment.Name != e.ExpectedDeployment {
+		return Checkpoint{}, errors.New("upgrade request differs from the persisted checkpoint")
+	}
+	return *saved, nil
 }
 
 // newCheckpoint records the live baseline before the first write.
@@ -125,11 +133,7 @@ func (e Executor) verifyCompleted(ctx context.Context, checkpoint Checkpoint) er
 	if err != nil {
 		return clusterupgrade.ExecutorInterrupted(ctx, err)
 	}
-	ready, err := DeploymentAtTarget(deployment, checkpoint.Deployment, checkpoint.Target)
-	if err != nil {
-		return err
-	}
-	if !ready {
+	if ready, err := DeploymentAtTarget(deployment, checkpoint.Deployment, checkpoint.Target); err != nil || !ready {
 		return clusterupgrade.ErrTargetChanged
 	}
 	health, cancel := context.WithTimeout(ctx, e.HealthTimeout)

@@ -2,7 +2,6 @@ package clusterupgradejob
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -58,11 +57,11 @@ func (d *imagesDriver) completedByCheckpoint(ctx context.Context) (bool, error) 
 	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: imageupgrade.CheckpointConfigMap}, &object); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	checkpoint, found, err := imageupgrade.ReadCheckpoint(&object, string(d.child.UID))
+	checkpoint, err := imageupgrade.ReadCheckpoint(&object, string(d.child.UID))
 	if err != nil {
 		return false, fmt.Errorf("read upgrade checkpoint: %w", err)
 	}
-	if !found || !recordsCompletion(checkpoint, d.child) {
+	if checkpoint == nil || !recordsCompletion(checkpoint, d.child) {
 		return false, nil
 	}
 	var deployment appsv1.Deployment
@@ -70,23 +69,23 @@ func (d *imagesDriver) completedByCheckpoint(ctx context.Context) (bool, error) 
 		return false, client.IgnoreNotFound(err)
 	}
 	ready, err := imageupgrade.DeploymentAtTarget(&deployment, checkpoint.Deployment, checkpoint.Target)
-	if errors.Is(err, clusterupgrade.ErrTargetChanged) {
+	if err != nil || !ready {
 		return false, nil
 	}
-	if !ready || err != nil || !changedNodeAgents(checkpoint) {
-		return ready, err
+	if !changedNodeAgents(checkpoint) {
+		return true, nil
 	}
 	return d.nodeAgentsCompleted(ctx, checkpoint)
 }
 
 // changedNodeAgents reports whether the attempt also changed the managed node Agents' image.
-func changedNodeAgents(checkpoint imageupgrade.Checkpoint) bool {
+func changedNodeAgents(checkpoint *imageupgrade.Checkpoint) bool {
 	return checkpoint.NodeAgent.ClusterUID != ""
 }
 
 // recordsCompletion reports whether the attempt's checkpoint says that it finished without rolling back and, when it
 // changed the cluster Agent alone, that it installed the requested images.
-func recordsCompletion(checkpoint imageupgrade.Checkpoint, child *rlarkv1alpha1.ClusterUpgradeJob) bool {
+func recordsCompletion(checkpoint *imageupgrade.Checkpoint, child *rlarkv1alpha1.ClusterUpgradeJob) bool {
 	if !checkpoint.Completed || checkpoint.RollingBack {
 		return false
 	}
@@ -97,7 +96,7 @@ func recordsCompletion(checkpoint imageupgrade.Checkpoint, child *rlarkv1alpha1.
 	return err == nil && checkpoint.ImagePlan == plan
 }
 
-func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint imageupgrade.Checkpoint) (bool, error) {
+func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint *imageupgrade.Checkpoint) (bool, error) {
 	var cluster rlarkv1alpha1.Cluster
 	if err := d.management.Get(ctx, client.ObjectKey{Name: d.managementCluster}, &cluster); err != nil {
 		return false, client.IgnoreNotFound(err)

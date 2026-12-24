@@ -19,22 +19,22 @@ type ConfigMapCheckpoint struct {
 	CheckLease func(context.Context) error
 }
 
-func (s ConfigMapCheckpoint) Load(ctx context.Context) (Checkpoint, bool, error) {
+func (s ConfigMapCheckpoint) Load(ctx context.Context) (*Checkpoint, error) {
 	object, err := s.ConfigMaps.Get(ctx, CheckpointConfigMap, metav1.GetOptions{})
 	if err != nil {
-		return Checkpoint{}, false, err
+		return nil, err
 	}
 	return ReadCheckpoint(object, s.JobUID)
 }
 
-// ReadCheckpoint decodes a checkpoint only for the supplied attempt UID.
-func ReadCheckpoint(object *corev1.ConfigMap, jobUID string) (Checkpoint, bool, error) {
+// ReadCheckpoint decodes the checkpoint of the attempt jobUID; nil when object holds none of it.
+func ReadCheckpoint(object *corev1.ConfigMap, jobUID string) (*Checkpoint, error) {
 	if object.Data["jobUID"] != jobUID {
-		return Checkpoint{}, false, nil
+		return nil, nil
 	}
 	var value Checkpoint
 	err := json.Unmarshal([]byte(object.Data["snapshot.json"]), &value)
-	return value, err == nil, err
+	return &value, err
 }
 
 func (s ConfigMapCheckpoint) Save(ctx context.Context, state Checkpoint) error {
@@ -45,11 +45,11 @@ func (s ConfigMapCheckpoint) Save(ctx context.Context, state Checkpoint) error {
 	if object.Data == nil {
 		object.Data = make(map[string]string)
 	}
-	saved, exists, err := ReadCheckpoint(object, s.JobUID)
+	saved, err := ReadCheckpoint(object, s.JobUID)
 	if err != nil {
 		return err
 	}
-	if exists && saved == state {
+	if saved != nil && *saved == state {
 		// A previous update may have committed before its response was lost.
 		return s.CheckLease(ctx)
 	}
