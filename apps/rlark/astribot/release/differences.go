@@ -36,21 +36,10 @@ func differ(path string, actual, desired any, exact bool, into *[]difference) {
 		}
 	case []any:
 		actual, both := actual.([]any)
-		actualNames, actualItems := namedItems(actual)
-		names, items := namedItems(desired)
+		has, want := namedItems(actual), namedItems(desired)
 		switch {
-		case both && actualItems != nil && items != nil:
-			for _, name := range actualNames {
-				differ(path+"["+name+"]", actualItems[name], items[name], exact, into)
-			}
-			added := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return slices.Contains(actualNames, name) })
-			for _, name := range added {
-				differ(path+"["+name+"]", nil, items[name], exact, into)
-			}
-			// The same items in another order (a container's env refers to the ones before it).
-			if kept := slices.DeleteFunc(slices.Clone(actualNames), func(name string) bool { return !slices.Contains(names, name) }); len(added) == 0 && len(kept) == len(names) && !slices.Equal(kept, names) {
-				*into = append(*into, difference{path + " order", strings.Join(actualNames, ","), strings.Join(names, ",")})
-			}
+		case both && has.items != nil && want.items != nil:
+			differNamed(path, has, want, exact, into)
 			return
 		case both && len(actual) == len(desired):
 			for i := range desired {
@@ -64,20 +53,40 @@ func differ(path string, actual, desired any, exact bool, into *[]difference) {
 	}
 }
 
-// namedItems are a list's items by their names, and the names in the list's order; nothing where an item has none or
-// two have one.
-func namedItems(list []any) ([]string, map[string]any) {
-	var names []string
-	items := map[string]any{}
+// differNamed compares lists of named items: item by item, then, where both hold the same ones, their order, which
+// counts too (a container's env refers to the ones before it).
+func differNamed(path string, has, want namedList, exact bool, into *[]difference) {
+	for _, name := range has.names {
+		differ(path+"["+name+"]", has.items[name], want.items[name], exact, into)
+	}
+	added := slices.DeleteFunc(slices.Clone(want.names), func(name string) bool { return slices.Contains(has.names, name) })
+	for _, name := range added {
+		differ(path+"["+name+"]", nil, want.items[name], exact, into)
+	}
+	kept := slices.DeleteFunc(slices.Clone(has.names), func(name string) bool { return !slices.Contains(want.names, name) })
+	if len(added) == 0 && !slices.Equal(kept, want.names) {
+		*into = append(*into, difference{path + " order", strings.Join(has.names, ","), strings.Join(want.names, ",")})
+	}
+}
+
+// namedList is a list's items by their names, and the names in the list's order.
+type namedList struct {
+	names []string
+	items map[string]any
+}
+
+// namedItems is the list by its items' names; nothing where an item has none or two have one.
+func namedItems(list []any) namedList {
+	named := namedList{items: map[string]any{}}
 	for _, item := range list {
 		fields, _ := item.(map[string]any)
-		name, named := fields["name"].(string)
-		if _, twice := items[name]; !named || twice {
-			return nil, nil
+		name, has := fields["name"].(string)
+		if _, twice := named.items[name]; !has || twice {
+			return namedList{}
 		}
-		names, items[name] = append(names, name), item
+		named.names, named.items[name] = append(named.names, name), item
 	}
-	return names, items
+	return named
 }
 
 func jsonLine(value any) string {
