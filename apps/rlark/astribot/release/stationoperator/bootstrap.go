@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
@@ -20,7 +21,6 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-const accountNamespace = "station-operator"
 const policyName = "station-operator-node-intents"
 
 // BootstrapManagement writes the operator's accounts and permissions of the management plane.
@@ -128,8 +128,8 @@ func applyPolicy(ctx context.Context, member kubernetes.Interface, admin *rest.C
 	}
 	writer := rest.CopyConfig(admin)
 	writer.Impersonate = rest.ImpersonationConfig{
-		UserName: "system:serviceaccount:" + accountNamespace + ":writer",
-		Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:" + accountNamespace, "system:authenticated"},
+		UserName: "system:serviceaccount:" + identity.StationOperatorNamespace + ":writer",
+		Groups:   []string{"system:serviceaccounts", "system:serviceaccounts:" + identity.StationOperatorNamespace, "system:authenticated"},
 	}
 	probe, err := kubernetes.NewForConfig(writer)
 	if err != nil {

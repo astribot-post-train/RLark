@@ -11,9 +11,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/utils/ptr"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 )
 
-const ScopeNamespace = "station-operator"
 const ScopeName = "station-operator-scope"
 
 // MemberScope authorizes all active members or a fixed set of registrations.
@@ -63,7 +64,7 @@ func ScopeRecord(all bool, members map[string]string) (*corev1.ConfigMap, error)
 		return nil, err
 	}
 	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: ScopeName, Namespace: ScopeNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: ScopeName, Namespace: identity.StationOperatorNamespace},
 		Data:       data, Immutable: ptr.To(true),
 	}, nil
 }

@@ -8,9 +8,10 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -150,12 +151,8 @@ func Tokens(ctx context.Context, kcp kubernetes.Interface, c Component) ([]corev
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(list.Items, func(i, j int) bool {
-		a, b := list.Items[i].CreationTimestamp, list.Items[j].CreationTimestamp
-		if a.Equal(&b) {
-			return list.Items[i].Name < list.Items[j].Name
-		}
-		return a.Before(&b)
+	slices.SortFunc(list.Items, func(a, b corev1.Secret) int {
+		return cmp.Or(a.CreationTimestamp.Compare(b.CreationTimestamp.Time), cmp.Compare(a.Name, b.Name))
 	})
 	return list.Items, nil
 }
@@ -180,13 +177,9 @@ func NewToken(ctx context.Context, kcp kubernetes.Interface, c Component) (*core
 // WaitToken waits until a cluster's token controller has put the token into a ServiceAccount token Secret.
 func WaitToken(ctx context.Context, cluster kubernetes.Interface, namespace, name string) (*corev1.Secret, error) {
 	var secret *corev1.Secret
-	err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
-		s, err := cluster.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		secret = s
-		return len(s.Data[corev1.ServiceAccountTokenKey]) > 0, nil
+	err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (filled bool, err error) {
+		secret, err = cluster.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+		return err == nil && len(secret.Data[corev1.ServiceAccountTokenKey]) > 0, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("the token controller has not filled %s/%s: %w", namespace, name, err)

@@ -17,6 +17,9 @@ const Namespace = "rlark-system"
 // StationNamespace holds Station's accounts in kcp.
 const StationNamespace = "station-system"
 
+// StationOperatorNamespace holds the station operator's accounts, in kcp and in the member clusters, and its scope.
+const StationOperatorNamespace = "station-operator"
+
 // Server is kcp's address for the components: the administrator's, or override's scheme and host with
 // the administrator's path (the root workspace's).
 func Server(admin, override string) (string, error) {
@@ -76,8 +79,8 @@ func Station() []Component {
 // StationOperator accounts receive only the bindings from the companion release manifest.
 func StationOperator() []Component {
 	return []Component{
-		{Name: "station-operator-gateway", Namespace: "station-operator", ServiceAccount: "gateway"},
-		{Name: "station-operator-dispatcher", Namespace: "station-operator", ServiceAccount: "dispatcher"},
+		{Name: "station-operator-gateway", Namespace: StationOperatorNamespace, ServiceAccount: "gateway"},
+		{Name: "station-operator-dispatcher", Namespace: StationOperatorNamespace, ServiceAccount: "dispatcher"},
 	}
 }
 

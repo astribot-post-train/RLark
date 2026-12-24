@@ -21,8 +21,8 @@ func credentialNamespace(role string) string { return "station-operator-" + role
 // publishCredential keeps a role's token in a member as its kubeconfig in the management plane, once the
 // role proves through it to hold exactly its permissions.
 func publishCredential(ctx context.Context, member, management kubernetes.Interface, trusted *rest.Config, cluster, role string) error {
-	component := identity.Component{Name: "station-operator-" + role, Namespace: accountNamespace, ServiceAccount: role}
-	account, err := member.CoreV1().ServiceAccounts(accountNamespace).Get(ctx, role, metav1.GetOptions{})
+	component := identity.Component{Name: "station-operator-" + role, Namespace: identity.StationOperatorNamespace, ServiceAccount: role}
+	account, err := member.CoreV1().ServiceAccounts(identity.StationOperatorNamespace).Get(ctx, role, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ func publishCredential(ctx context.Context, member, management kubernetes.Interf
 		return err
 	}
 	return writeCredential(ctx, management, cluster, role, map[string][]byte{
-		memberclient.KubeconfigKey: data, "service-account-name": []byte(role), "service-account-namespace": []byte(accountNamespace),
+		memberclient.KubeconfigKey: data, "service-account-name": []byte(role), "service-account-namespace": []byte(identity.StationOperatorNamespace),
 		"service-account-uid": []byte(account.UID), "audience": []byte("kubernetes-service-account"),
 	})
 }

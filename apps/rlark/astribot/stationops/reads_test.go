@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -52,7 +53,7 @@ func readsOf(t *testing.T, members MemberClients, clusters ...string) ReadRoutes
 		Management: fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 			map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, records...),
 		Members: members,
-		Scope:   kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(ScopeNamespace),
+		Scope:   kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(identity.StationOperatorNamespace),
 	}}
 }
 
