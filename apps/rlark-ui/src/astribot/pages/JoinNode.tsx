@@ -13,6 +13,7 @@ import type { JoinMethod } from "./JoinMethodShared";
 import { JoinOperationRail } from "./JoinOperationRail";
 import { SSHJoin } from "./SSHJoin";
 import { UnjoinedMachines } from "./UnjoinedMachines";
+import type { SetTicked } from "./UnjoinedMachineSelection";
 import "../styles/forms.css";
 import "./JoinNode.css";
 import "./UnjoinedMachines.css";
@@ -167,20 +168,50 @@ function JoinHeader({ zh, onBack, onScanSettings }: { zh: boolean; onBack: () =>
   );
 }
 
-// The SSH form for the machine the page was opened for: the join it already has, or its address to start one with.
-// Another cluster chosen since then takes neither.
-function sshFormStart(sshJoin: NodeJoinTarget | undefined, clusterID: string) {
-  const sshJoinOnCluster = sshJoin?.clusterID !== undefined && clusterID === sshJoin.clusterID;
-  const sshInitial = sshJoinOnCluster ? sshJoin?.name : undefined;
-  const sshPrefill =
-    sshJoin && !sshJoin.name && (!sshJoin.clusterID || sshJoinOnCluster)
-      ? { nodeName: sshJoin.nodeName, address: sshJoin.address, user: sshJoin.user, port: sshJoin.port }
-      : undefined;
-  return { sshInitial, sshPrefill };
-}
-
 function showJoinOperations() {
   document.querySelector(".join-rail")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// The chosen method's panel. Each is keyed by the cluster: choosing another one starts it afresh.
+function JoinPanel({
+  method, destination, initialSSH, selectedSSH, reissued, ticked, zh, setTicked, onUseMethod, onOpenSSHJoin,
+}: {
+  method: JoinMethod;
+  destination: ReturnType<typeof useJoinDestination>;
+  // The SSH join the page was opened for, and the one opened from the lists since.
+  initialSSH?: string;
+  selectedSSH?: { record: string };
+  reissued?: IssuedNodeAdmission;
+  ticked: string[];
+  zh: boolean;
+  setTicked: SetTicked;
+  onUseMethod: (method: JoinMethod) => void;
+  onOpenSSHJoin: (record: string) => void;
+}) {
+  const t = bilingual(zh);
+  const { clusterID, clusterName, siteNetwork, site, scanEnabled } = destination;
+  if (method === "ssh") {
+    return <SSHJoin key={clusterID} zh={zh} clusterID={clusterID} initial={initialSSH} selectedOperation={selectedSSH} />;
+  }
+  if (method === "code") {
+    return <JoinCode key={`${clusterID}:${reissued?.code ?? ""}`} zh={zh} clusterID={clusterID} reissued={reissued} />;
+  }
+  const scanSetupNeeded = scanEnabled ? undefined : t("请先配置站点扫描", "Configure site discovery first");
+  return (
+    <UnjoinedMachines
+      key={`${clusterID}:${site}`}
+      zh={zh}
+      clusterID={clusterID}
+      clusterName={clusterName}
+      site={site}
+      scanDisabledReason={siteNetwork ? scanSetupNeeded : t("还没读到站点网络", "Site network not read yet")}
+      ticked={ticked}
+      setTicked={setTicked}
+      onViewProgress={showJoinOperations}
+      onUseMethod={onUseMethod}
+      onOpenSSHJoin={onOpenSSHJoin}
+    />
+  );
 }
 
 export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: {
@@ -190,9 +221,8 @@ export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: 
   onBack: () => void;
   onScanSettings: () => void;
 }) {
-  const t = bilingual(zh);
   const destination = useJoinDestination(reissued?.admission.cluster_id ?? sshJoin?.clusterID ?? "");
-  const { clusterID, clusterName, siteNetwork, site, scanEnabled, error } = destination;
+  const { clusterID, error } = destination;
   const [method, setMethod] = useState<JoinMethod>(
     reissued ? "code" : sshJoin?.method ?? (sshJoin ? "ssh" : "machines"),
   );
@@ -213,10 +243,6 @@ export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: 
     setMethod("ssh");
   };
 
-  const scanSetupNeeded = scanEnabled ? undefined : t("请先配置站点扫描", "Configure site discovery first");
-  const scanDisabledReason = siteNetwork ? scanSetupNeeded : t("还没读到站点网络", "Site network not read yet");
-  const { sshInitial, sshPrefill } = sshFormStart(sshJoin, clusterID);
-
   return (
     <div className="page-content resource-page create-cluster-page astribot-form-page join-node-page">
       <JoinHeader zh={zh} onBack={onBack} onScanSettings={onScanSettings} />
@@ -232,37 +258,18 @@ export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: 
             id={`join-panel-${method}`}
             aria-labelledby={`join-method-${method}`}
           >
-            {method === "machines" ? (
-              <UnjoinedMachines
-                key={`${clusterID}:${site}`}
-                zh={zh}
-                clusterID={clusterID}
-                clusterName={clusterName}
-                site={site}
-                scanDisabledReason={scanDisabledReason}
-                ticked={machineSelection}
-                setTicked={setMachineSelection}
-                onViewProgress={showJoinOperations}
-                onUseMethod={setMethod}
-                onOpenSSHJoin={openSSHRecord}
-              />
-            ) : method === "ssh" ? (
-              <SSHJoin
-                key={clusterID}
-                zh={zh}
-                clusterID={clusterID}
-                initial={sshInitial}
-                prefill={sshPrefill}
-                selectedOperation={selectedSSH}
-              />
-            ) : (
-              <JoinCode
-                key={`${clusterID}:${railReissued?.code ?? ""}`}
-                zh={zh}
-                clusterID={clusterID}
-                reissued={railReissued ?? (clusterID === reissued?.admission.cluster_id ? reissued : undefined)}
-              />
-            )}
+            <JoinPanel
+              method={method}
+              destination={destination}
+              initialSSH={sshJoin?.clusterID === clusterID ? sshJoin.name : undefined}
+              selectedSSH={selectedSSH}
+              reissued={railReissued ?? (reissued?.admission.cluster_id === clusterID ? reissued : undefined)}
+              ticked={machineSelection}
+              zh={zh}
+              setTicked={setMachineSelection}
+              onUseMethod={setMethod}
+              onOpenSSHJoin={openSSHRecord}
+            />
           </section>
         </main>
         <aside className="join-rail-wrap">

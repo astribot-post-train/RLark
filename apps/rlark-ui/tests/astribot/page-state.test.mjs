@@ -73,7 +73,7 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
   const handed = [];
   const page = () => render(() => {
     const tree = JoinNodePage({ zh: false });
-    for (const { props } of findAll(tree, ({ type }) => type === "SSHJoin")) handed.push([props.clusterID, props.selectedOperation?.record]);
+    for (const { props } of findAll(withParts(tree), ({ type }) => type === "SSHJoin")) handed.push([props.clusterID, props.selectedOperation?.record]);
     return tree;
   });
   const only = (name) => findAll(page(), ({ type }) => type === name || type.name === name)[0].props;

@@ -24,8 +24,8 @@ export function AstribotAdminPages({
 }) {
   // A reissued code, shown once on the page that adds a node.
   const [reissued, setReissued] = useState<IssuedNodeAdmission>();
-  // The join target a station's Rejoin opens: an SSH join for a Server (the admission records or the station's own
-  // cluster, node name and mapped login), or the machine workspace a robot's manual rejoin opens.
+  // The join target a record or station opens: an SSH join of the admission records, or the machine workspace a
+  // robot's manual rejoin opens.
   const [sshJoin, setSSHJoin] = useState<NodeJoinTarget>();
   if (page === "iam") return <IAMPage zh={zh} />;
   if (page !== "stations") return null;

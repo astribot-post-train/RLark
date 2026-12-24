@@ -4,7 +4,7 @@ import { useAutoRefresh } from "../../hooks";
 import { nodeJoinsApi } from "../api";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
-import type { NodeJoin, NodeJoinTarget } from "../lib/nodeJoin";
+import type { NodeJoin } from "../lib/nodeJoin";
 import { MethodGuide } from "./JoinMethodShared";
 import { SSHJoinForm } from "./SSHJoinForm";
 import { SSHJoinRecords } from "./SSHJoinRecords";
@@ -92,14 +92,12 @@ export function SSHJoin({
   clusterID,
   initial,
   selectedOperation,
-  prefill,
 }: {
   zh: boolean;
   clusterID: string;
   initial?: string;
   // The record opened from the lists: a new object on each click, so opening the same one again shows it again.
   selectedOperation?: { record: string };
-  prefill?: NodeJoinTarget;
 }) {
   const t = bilingual(zh);
   const { pending, error, run } = useAction();
@@ -128,7 +126,6 @@ export function SSHJoin({
           <SSHJoinForm
             zh={zh}
             clusterID={clusterID}
-            prefill={prefill}
             pending={pending}
             run={run}
             onSubmit={() => setCleared([])}
