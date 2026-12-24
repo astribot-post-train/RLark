@@ -15,7 +15,7 @@ import {
 import { groupFleet, groupOf, pageOf } from "../lib/stationFleetView";
 import { keyOf } from "../lib/stationKeys";
 import { computeFleetSummary } from "../lib/stationSummary";
-import { asFleet, type GuestStation, type RobotStation } from "./client";
+import { asFleet, type GuestStation, type RobotStation } from "./guestStation";
 
 export interface GuestFilters {
   search: string;
@@ -129,3 +129,5 @@ export function useGuestFleet(stations: RobotStation[]) {
     wall: { ...pageOf(visible, WALL_PAGE_SIZE, wallPage), setPage: setWallPage },
   };
 }
+
+export type GuestFleet = ReturnType<typeof useGuestFleet>;

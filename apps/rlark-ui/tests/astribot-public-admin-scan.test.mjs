@@ -34,6 +34,10 @@ const guest = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/useOperatorCommands.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/GuestStationCards.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/guestStation.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/operatorActions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/useHoldHome.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const scan = await readFile(new URL("../src/astribot/components/DiscoveryScan.tsx", import.meta.url), "utf8");

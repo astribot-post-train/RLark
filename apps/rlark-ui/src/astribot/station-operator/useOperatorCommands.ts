@@ -1,22 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { randomUUID } from "../lib/randomUUID";
+import { API_BASE, jsonCommand, readJSON, type Session } from "./client";
+import { guestStationKey, type RobotStation } from "./guestStation";
 import {
-  API_BASE,
   actionLabels,
   finalStates,
-  guestStationKey,
-  jsonCommand,
-  readJSON,
   refusalText,
   requestTarget,
   type Action,
   type Receipt,
-  type RobotStation,
-  type Session,
   type TargetRequest,
   type TrackedOperation,
-} from "./client";
+} from "./operatorActions";
+import { useHoldHome } from "./useHoldHome";
 
 async function fetchOperationState(target: TargetRequest, signal: AbortSignal): Promise<[string, string | undefined]> {
   const query = new URLSearchParams({ cluster_id: target.cluster_id, node_uid: target.node_uid });
@@ -57,94 +54,6 @@ function useOperationObserver(
     return () => { controller.abort(); window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, activeKey]);
-}
-
-function startHoldSession(
-  token: string,
-  target: TargetRequest,
-  onBegin: () => void,
-  onEnd: () => void,
-  onError: () => void,
-): () => void {
-  let held = true;
-  let timer = 0;
-  const send = (action: string, keepalive = false) =>
-    readJSON(`${API_BASE}/robots/pose`, { method: "POST", keepalive, ...jsonCommand(token, { action, robots: [target] }) });
-  const release = () => {
-    if (!held) return;
-    held = false;
-    window.clearTimeout(timer);
-    onEnd();
-    void send("hold-release", true).catch(() => {});
-  };
-  const renew = async () => {
-    if (!held) return;
-    try {
-      await send("hold-renew");
-      if (held) timer = window.setTimeout(() => void renew(), 650);
-    } catch {
-      release();
-    }
-  };
-  void send("hold-begin")
-    .then(() => {
-      onBegin();
-      if (held) void renew();
-      else void send("hold-release", true).catch(() => {});
-    })
-    .catch(() => {
-      release();
-      onError();
-    });
-  return release;
-}
-
-// Home moves only while it is held: a begin, a renewal every 650 ms and a release the moment the hold ends.
-function useHoldHome(
-  session: Session | undefined,
-  inFlight: { current: boolean },
-  track: (target: TargetRequest, action: string) => void,
-  setMessage: (msg: string) => void,
-) {
-  const [holdTarget, setHoldTarget] = useState("");
-  const releaseHold = useRef<() => void>(() => {});
-  const holdActive = useRef(false);
-
-  useEffect(() => {
-    const release = () => releaseHold.current();
-    const hidden = () => { if (document.hidden) release(); };
-    window.addEventListener("blur", release);
-    window.addEventListener("pagehide", release);
-    window.addEventListener("pointerup", release);
-    document.addEventListener("visibilitychange", hidden);
-    return () => {
-      release();
-      window.removeEventListener("blur", release);
-      window.removeEventListener("pagehide", release);
-      window.removeEventListener("pointerup", release);
-      document.removeEventListener("visibilitychange", hidden);
-    };
-  }, []);
-
-  function beginHold(station: RobotStation) {
-    if (!session || inFlight.current || holdActive.current) return;
-    holdActive.current = true;
-    const target = requestTarget(station, randomUUID());
-    setHoldTarget(guestStationKey(station));
-    releaseHold.current = startHoldSession(
-      session.token,
-      target,
-      () => track(target, "回位"),
-      () => {
-        holdActive.current = false;
-        releaseHold.current = () => {};
-        setHoldTarget("");
-      },
-      () => setMessage("回位请求未确认"),
-    );
-  }
-
-  return { holdTarget, beginHold, releaseHold };
 }
 
 // How long a repeated press counts as a retry of the same command: the server's own observation window.
