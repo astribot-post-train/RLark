@@ -628,7 +628,6 @@ test("another restart waits for the one asked for here to end", async () => {
 });
 
 test("fleet views share KPI filters and select across all loaded pages", () => {
-  assert.match(page, /stationsApi\s*\.summary\(clusterID/);
   assert.match(page, /computeFleetSummary\(fleet, /);
   assert.match(page, /setSummaryFilter/);
   assert.match(page, /defaultViewModeForCount/);

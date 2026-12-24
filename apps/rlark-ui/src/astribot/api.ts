@@ -87,34 +87,6 @@ export interface StationItem {
   };
 }
 
-export type StationSummaryPhase = "Bound" | "Offline" | "Conflict" | "Retired" | "Unknown";
-
-export interface StationClusterSummary {
-  clusterId: string;
-  namespace: string;
-  total: number;
-  robots: number;
-  bound: number;
-  offline: number;
-  conflict: number;
-  alerts: number;
-  driverReady: number;
-  cameraFault: number;
-}
-
-export interface StationSummary {
-  total: number;
-  robots: number;
-  otherNodes: number;
-  byPhase: Record<StationSummaryPhase, number>;
-  alerts: number;
-  driverReady: number;
-  cameraFault: number;
-  occupied: number;
-  clusters: StationClusterSummary[];
-  generatedAt?: string;
-}
-
 export interface StationRunningImage {
   namespace: string;
   pod: string;
@@ -139,9 +111,6 @@ export const stationsApi = {
     const { powerState, alertOnly, ...rest } = query;
     const filters = { ...rest, power_state: powerState, alert_only: alertOnly };
     return requestJson<Page<StationItem>>(withQuery("/api/v1/station/stations", filters), { signal });
-  },
-  summary(clusterId?: string, signal?: AbortSignal) {
-    return requestJson<StationSummary>(withQuery("/api/v1/station/summary", { cluster_id: clusterId }), { signal });
   },
   bodyState(name: string, clusterID: string, nodeUID: string, signal: AbortSignal) {
     return requestJson<StationBodyState>(withQuery(`${stationPath(name)}/body-state`, { cluster_id: clusterID, node_uid: nodeUID }), { signal });

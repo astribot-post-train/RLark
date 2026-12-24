@@ -320,7 +320,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
       siteNodesApi: { list: (id) => id === broken ? refused("502") : Promise.resolve({ items: [{ cluster_id: id, node_name: "robot", online: true }] }) },
     },
     "../api": {
-      stationsApi: { summary: async () => ({}), list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
+      stationsApi: { list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
     },
     "../components/useAbortableRead": useAbortableReadOf(react),
     "../components/useNodeEvents": { useNodeEvents: () => {} },
