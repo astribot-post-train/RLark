@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,22 +140,14 @@ func (k *Keeper) begin(own string) (bool, error) {
 // awaitTrial waits for one process of the new file that stays up and reconciles,
 // and returns why there is none.
 func (k *Keeper) awaitTrial() string {
-	started, serving, seen := k.now(), 0, time.Time{}
+	started, seen := k.now(), time.Time{}
+	var serving map[int]bool // the processes of the new file, unchanged since seen
 	for k.now().Sub(started) < k.wait {
 		k.sleep(time.Second)
 		processes, _ := k.running()
-		alive := false
-		for pid, current := range processes {
-			if !current {
-				continue
-			}
-			if pid != serving {
-				serving, seen = pid, k.now()
-			}
-			alive = true
-		}
-		if !alive {
-			serving = 0
+		maps.DeleteFunc(processes, func(_ int, current bool) bool { return !current })
+		if len(processes) != 1 || !maps.Equal(processes, serving) {
+			serving, seen = processes, k.now()
 			continue
 		}
 		observed, err := os.Stat(k.observation)
@@ -162,7 +155,7 @@ func (k *Keeper) awaitTrial() string {
 			return ""
 		}
 	}
-	if serving == 0 {
+	if len(serving) == 0 {
 		return "the new program was not running after " + k.wait.String()
 	}
 	return "the new program did not stay up and reconcile within " + k.wait.String()
