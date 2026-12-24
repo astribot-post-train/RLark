@@ -81,8 +81,9 @@ class Recovery:
             (self.directory / (action + "-request")).unlink(missing_ok=True)
 
     def mark(self, views, now, timed=True, **fields):
-        """What the ladder did for ``views``, as GET /cameras says it; ``timed``: it acts again at their next_at."""
-        for view in views:
+        """What the ladder did for ``views``, as GET /cameras says it; ``timed``: it acts again at their next_at. A stuck
+        camera's record keeps its step 3 and why: the repair pipeline, the next retry and replugged go by them."""
+        for view in set(views) - self.stuck:
             place = self.ladder[view]
             self.records[view].update(fields, step=place["step"], attempts=place["attempts"], next_attempt_at=(
                 round(self.wall() + place["next_at"] - now) if timed else None))

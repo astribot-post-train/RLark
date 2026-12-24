@@ -391,6 +391,31 @@ def test_a_camera_connected_but_silent_on_the_usb_is_said_so_and_not_called_miss
     assert not (tmp_path / "reset-request").exists() and len(robot.restarts) == 2
 
 
+def test_a_stuck_camera_off_the_bus_stays_stuck_for_its_reason_when_its_retry_reset_is_not_answered(tmp_path):
+    """Its record is what the repair pipeline and the next retry go by: a lost reason had the whole driver restarted."""
+    robot = Robot(tmp_path)
+    robot.sending.discard("head")
+    robot.run(225)
+    request = json.loads((tmp_path / "reset-request").read_text())
+    (tmp_path / "reset-result").write_text(json.dumps(dict(id=request["id"], ok=False, reset=[], missing=["head_rgbd"], failed={},
+                                                           detail="no USB device of head_rgbd")))
+    robot.run(1)
+    stuck = robot.said()["cameras"]["head"]
+    assert stuck["step"] == 3 and stuck["last_result"] == camera_recovery.NO_DEVICE
+    robot.run(camera_recovery.STUCK_RETRY_SECONDS)
+    asked = json.loads((tmp_path / "reset-request").read_text())["id"]
+    robot.run(camera_recovery.ANSWER_SECONDS)
+    head = robot.said()["cameras"]["head"]
+    assert robot.events[-1] == ("CameraUsbReset", "USB reset of head: the orin container did not answer", "Warning")
+    assert (head["step"], head["last_result"], head["next_attempt_at"]) == (3, camera_recovery.NO_DEVICE, None)
+    robot.run(camera_recovery.STUCK_RETRY_SECONDS - camera_recovery.ANSWER_SECONDS)
+    assert json.loads((tmp_path / "reset-request").read_text())["id"] != asked and len(robot.restarts) == 2  # its port again
+    # Back on the bus, the Orin powered anew: its ladder from the start.
+    (tmp_path / "usb").write_text(json.dumps({"head_rgbd": dict(path="2-3.3.3", device=13)}))
+    robot.run(1)
+    assert robot.events[-1] == ("CameraBack", "head is no longer stuck: it is on USB 2-3.3.3 again", "Normal")
+
+
 def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_wait(tmp_path):
     robot = Robot(tmp_path, "s1u_observer")
     robot.sending = set()  # after a boot: the driver does not run yet
