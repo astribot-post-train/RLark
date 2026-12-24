@@ -3,7 +3,8 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { bilingual } from "../../i18n";
 import type { StationLinkHistory, StationLinkPoint } from "./linkHistory";
 import { stationDisplayDirection } from "./linkMetrics";
-import { formatByteRate, formatRttMs, linkWords, stationLinkStatuses } from "./linkText";
+import { MetricTrack } from "./LinkMetricBar";
+import { linkFormatters, linkWords, stationLinkStatuses } from "./linkText";
 import { StationLinkTracks } from "./StationLinkTracks";
 import type { StationLinkRow } from "./stationMap";
 
@@ -30,6 +31,7 @@ function LinkReadout({
   zh: boolean;
 }) {
   const t = bilingual(zh);
+  const { rate, rtt } = linkFormatters(zh);
   const noSample = t(...linkWords.noSample);
   const maximum = Math.max(reading?.outbound ?? 0, reading?.inbound ?? 0);
   const directions = [
@@ -42,36 +44,26 @@ function LinkReadout({
       aria-label={t("链路流量与时延", "Link traffic and latency")}
     >
       <div className="station-flow-readout">
-        {directions.map(({ key, from, to, Arrow }) => {
-          const rate = reading?.[key];
-          return (
-            <div className="station-flow-row" key={key} data-direction={key}>
-              <div className="station-flow-names">
-                <span>{t(...linkWords[key])}</span>
-                <strong>
-                  {from}
-                  <ArrowRight size={13} aria-hidden="true" />
-                  {to}
-                </strong>
-              </div>
-              <strong className="station-flow-value">{formatByteRate(rate, zh, noSample)}</strong>
-              <div
-                className="station-flow-track"
-                data-missing={rate === undefined}
-                aria-hidden="true"
-              >
-                {rate !== undefined && (
-                  <i style={{ width: `${maximum > 0 ? (100 * rate) / maximum : 0}%` }} />
-                )}
-                <Arrow size={13} />
-              </div>
+        {directions.map(({ key, from, to, Arrow }) => (
+          <div className="station-flow-row" key={key} data-direction={key}>
+            <div className="station-flow-names">
+              <span>{t(...linkWords[key])}</span>
+              <strong>
+                {from}
+                <ArrowRight size={13} aria-hidden="true" />
+                {to}
+              </strong>
             </div>
-          );
-        })}
+            <strong className="station-flow-value">{rate(reading?.[key], noSample)}</strong>
+            <MetricTrack className="station-flow-track" value={reading?.[key]} max={maximum}>
+              <Arrow size={13} />
+            </MetricTrack>
+          </div>
+        ))}
       </div>
       <div className="station-latency-readout">
         <span>{t("最高 HTTP RTT", "Highest HTTP RTT")}</span>
-        <strong>{formatRttMs(reading?.maxRttMs, zh, noSample)}</strong>
+        <strong>{rtt(reading?.maxRttMs, noSample)}</strong>
         <small>{t("丢包率未采集", "Packet loss not measured")}</small>
       </div>
     </div>

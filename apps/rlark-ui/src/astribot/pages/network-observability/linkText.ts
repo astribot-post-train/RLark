@@ -1,5 +1,5 @@
 import type { ZhEn } from "../../i18n.js";
-import { formatByteCount } from "../../lib/stationTelemetry.js";
+import { stationFormatters } from "../../lib/stationFormat.js";
 import type { StationMapTone } from "./linkMetrics.js";
 
 export const probeFailedLabel: ZhEn = ["探测失败", "Probe failed"];
@@ -22,10 +22,5 @@ export const linkWords: Record<
   lossNotMeasured: ["未采集", "Not measured"],
 };
 
-export const formatByteRate = (value: number | undefined, zh: boolean, missing = "—") =>
-  value === undefined ? missing : formatByteCount(value, zh, "/s", 1);
-
-export const formatRttMs = (ms: number | undefined, zh: boolean, missing = "—") =>
-  ms === undefined
-    ? missing
-    : `${ms.toLocaleString(zh ? "zh-CN" : "en", { maximumFractionDigits: 2 })} ms`;
+// The map and its tables have room for one digit of a rate.
+export const linkFormatters = (zh: boolean) => stationFormatters(zh, 1);

@@ -5,7 +5,7 @@ import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates } from "../../lib/stationTelemetry";
 import { stationLinkTrafficPending, type StationLinkHistory } from "./linkHistory";
 import { fitLabel } from "./fitLabel";
-import { formatByteRate, formatRttMs, linkWords, stationLinkStatuses } from "./linkText";
+import { linkFormatters, linkWords, stationLinkStatuses } from "./linkText";
 import type { StationLinkRow } from "./stationMap";
 import { stationCard, stationLinkLabel, type StationMapEdge, type StationMapVertex } from "./stationMapLayout";
 
@@ -78,22 +78,23 @@ function LinkWire({
 /** What the label of a link says. A link whose first counters wait for a second reading has no rate yet. */
 function linkTexts(link: StationLinkRow, trafficPending: boolean, paused: boolean, zh: boolean) {
   const t = bilingual(zh);
+  const { rate, rtt } = linkFormatters(zh);
   const { edge, sites: [first, second], label } = link;
   const noSample = t(...linkWords.noSample);
   const noRate = trafficPending ? t(...samplingLabels[paused ? "paused" : "live"]) : noSample;
-  const outbound = formatByteRate(link.outbound, zh, noRate);
-  const inbound = formatByteRate(link.inbound, zh, noRate);
-  const rtt = formatRttMs(link.maxRttMs, zh, noSample);
+  const outbound = rate(link.outbound, noRate);
+  const inbound = rate(link.inbound, noRate);
+  const roundTrip = rtt(link.maxRttMs, noSample);
   const description = [
     label,
     t(...stationLinkStatuses[edge.tone]),
     `${t(...linkWords.outbound)} ${first} → ${second} ${outbound}`,
     `${t(...linkWords.inbound)} ${second} → ${first} ${inbound}`,
-    `HTTP RTT ${rtt}`,
+    `HTTP RTT ${roundTrip}`,
     `${t(...lossLabel)} ${t(...linkWords.lossNotMeasured)}`,
   ].join(", ");
   const title = `${first} → ${second}  ${outbound}\n${second} → ${first}  ${inbound}`;
-  return { outbound, inbound, rtt, description, title };
+  return { outbound, inbound, roundTrip, description, title };
 }
 
 function LinkRate({ direction, name, text, missing, sampling, y }: {
@@ -119,7 +120,7 @@ function LinkRate({ direction, name, text, missing, sampling, y }: {
   );
 }
 
-function LinkProbe({ rtt, missing, zh }: { rtt: string; missing: boolean; zh: boolean }) {
+function LinkProbe({ text, missing, zh }: { text: string; missing: boolean; zh: boolean }) {
   const t = bilingual(zh);
   return (
     <>
@@ -127,7 +128,7 @@ function LinkProbe({ rtt, missing, zh }: { rtt: string; missing: boolean; zh: bo
         HTTP RTT
       </text>
       <text textAnchor="end" x={labelColumns.probeEnd} y={-4} data-muted={missing}>
-        {rtt}
+        {text}
       </text>
       <text className="station-map-metric-label" x={labelColumns.probeName} y={16}>
         {t(...lossLabel)}
@@ -184,7 +185,7 @@ function LinkLabel({
         <path className="station-map-divider" d="M 34 -21 v 42 M -99 0 H 102" />
         <LinkRate {...rate("outbound")} name={`↗ ${t("出站", "Out")}`} y={-6} />
         <LinkRate {...rate("inbound")} name={`↙ ${t("入站", "In")}`} y={15} />
-        <LinkProbe rtt={texts.rtt} missing={link.maxRttMs === undefined} zh={zh} />
+        <LinkProbe text={texts.roundTrip} missing={link.maxRttMs === undefined} zh={zh} />
       </g>
     </g>
   );

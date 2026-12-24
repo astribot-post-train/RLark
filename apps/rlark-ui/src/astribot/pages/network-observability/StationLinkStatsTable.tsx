@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { bilingual } from "../../i18n";
-import { LinkMetricBar } from "./StationLinkDistribution";
-import { formatByteRate, formatRttMs, linkWords } from "./linkText";
+import { LinkMetricBar } from "./LinkMetricBar";
+import { linkFormatters, linkWords } from "./linkText";
 import type { StationLinkRow } from "./stationMap";
 
 const collapsedRows = 6;
@@ -37,6 +37,8 @@ function LinkStatsRow({ link, selected, maxTraffic, maxRtt, rttLabel, zh, onSele
   onSelectLink: (linkID: string) => void;
 }) {
   const t = bilingual(zh);
+  const { rate, rtt } = linkFormatters(zh);
+  const noSample = t(...linkWords.noSample);
   const { edge, sites, label, maxRttMs } = link;
   return (
     <tr role="row" data-selected={selected}>
@@ -56,16 +58,11 @@ function LinkStatsRow({ link, selected, maxTraffic, maxRtt, rttLabel, zh, onSele
       </th>
       {(["outbound", "inbound"] as const).map((direction) => (
         <MetricCell key={direction} label={t(...linkWords[direction])} direction={direction}>
-          <LinkMetricBar
-            value={link[direction]}
-            max={maxTraffic}
-            text={formatByteRate(link[direction], zh)}
-            zh={zh}
-          />
+          <LinkMetricBar value={link[direction]} max={maxTraffic} text={rate(link[direction], noSample)} />
         </MetricCell>
       ))}
       <MetricCell label={rttLabel}>
-        <LinkMetricBar value={maxRttMs} max={maxRtt} text={formatRttMs(maxRttMs, zh)} zh={zh} />
+        <LinkMetricBar value={maxRttMs} max={maxRtt} text={rtt(maxRttMs, noSample)} />
       </MetricCell>
     </tr>
   );

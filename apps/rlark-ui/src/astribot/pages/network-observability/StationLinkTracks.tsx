@@ -6,7 +6,7 @@ import {
   type StationLinkMetric,
   type StationLinkPoint,
 } from "./linkHistory";
-import { formatByteRate, formatRttMs, linkWords } from "./linkText";
+import { linkFormatters, linkWords } from "./linkText";
 
 type Plot = {
   start: number;
@@ -23,6 +23,7 @@ type Track = {
 
 function linkTracks(samples: StationLinkPoint[], zh: boolean): Track[] {
   const t = bilingual(zh);
+  const { rate, rtt } = linkFormatters(zh);
   const drawn = stationLinkTrendMetrics(samples);
   const tracks: Track[] = [
     {
@@ -31,12 +32,12 @@ function linkTracks(samples: StationLinkPoint[], zh: boolean): Track[] {
         { key: "outbound", label: t(...linkWords.outbound) },
         { key: "inbound", label: t(...linkWords.inbound) },
       ],
-      format: (rate) => formatByteRate(rate, zh),
+      format: rate,
     },
     {
       title: "HTTP RTT",
       series: [{ key: "maxRttMs", label: "HTTP RTT" }],
-      format: (ms) => formatRttMs(ms, zh),
+      format: rtt,
     },
   ];
   return tracks.filter(({ series }) => series.some(({ key }) => drawn.includes(key)));

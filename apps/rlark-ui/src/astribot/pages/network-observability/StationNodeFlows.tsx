@@ -3,13 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { bilingual, type ZhEn } from "../../i18n";
 import type { StationMember, stationClusterLabels } from "../../lib/stationOverview";
 import type { StationMapTone } from "./linkMetrics";
-import {
-  formatByteRate,
-  formatRttMs,
-  linkWords,
-  probeFailedLabel,
-  stationLinkStatuses,
-} from "./linkText";
+import { linkFormatters, linkWords, probeFailedLabel, stationLinkStatuses } from "./linkText";
 import { NodeIcon } from "./NodeIcon";
 import {
   flowPeer,
@@ -45,17 +39,19 @@ function missingRttLabel(tone: StationMapTone | undefined): ZhEn {
   return tone === "stale" ? stationLinkStatuses.stale : linkWords.noSample;
 }
 
-function FlowReading({ flow: { rate, rttMs, tone }, zh }: { flow: SiteFlow; zh: boolean }) {
+function FlowReading({ flow, zh }: { flow: SiteFlow; zh: boolean }) {
   const t = bilingual(zh);
+  const { rate, rtt } = linkFormatters(zh);
+  const { tone } = flow;
   return (
     <div className="station-site-branch-reading" data-tone={tone}>
       <span className="station-site-branch-rate">
         <span className="sr-only">{t("速率 ", "Rate ")}</span>
-        {formatByteRate(rate, zh, t(...linkWords.noSample))}
+        {rate(flow.rate, t(...linkWords.noSample))}
       </span>
       <i aria-hidden="true" />
       <small className="station-site-branch-rtt">
-        HTTP RTT {formatRttMs(rttMs, zh, t(...missingRttLabel(tone)))}
+        HTTP RTT {rtt(flow.rttMs, t(...missingRttLabel(tone)))}
       </small>
     </div>
   );

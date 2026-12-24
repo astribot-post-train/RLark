@@ -4,13 +4,7 @@ import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
 import { StationLinkHealth } from "./StationLinkCharts";
 import { pathRttMs, stationMapTone, stationNodeName } from "./linkMetrics";
-import {
-  formatByteRate,
-  formatRttMs,
-  linkWords,
-  probeFailedLabel,
-  stationLinkStatuses,
-} from "./linkText";
+import { linkFormatters, linkWords, probeFailedLabel, stationLinkStatuses } from "./linkText";
 import type { StationLinkRow, StationNodeSelection } from "./stationMap";
 import type { StationMapVertex } from "./stationMapLayout";
 
@@ -60,17 +54,18 @@ function RailHeader({ title, closeLabel, onClose }: { title: string; closeLabel:
 
 function PathReadings({ path, zh }: { path: StationTelemetryPath; zh: boolean }) {
   const t = bilingual(zh);
+  const { rate, rtt } = linkFormatters(zh);
   const tone = stationMapTone(path);
   const { upload, download } = stationLinkRates(path);
   const readings: { label: string; value: ReactNode; tone?: string }[] = [
-    { label: "HTTP RTT", value: formatRttMs(pathRttMs(path), zh) },
+    { label: "HTTP RTT", value: rtt(pathRttMs(path)) },
     {
       label: t("探测状态", "Probe status"),
       value: t(...(tone === "down" ? probeFailedLabel : stationLinkStatuses[tone])),
       tone,
     },
-    { label: t("上传速率", "Upload rate"), value: formatByteRate(upload, zh) },
-    { label: t("下载速率", "Download rate"), value: formatByteRate(download, zh) },
+    { label: t("上传速率", "Upload rate"), value: rate(upload) },
+    { label: t("下载速率", "Download rate"), value: rate(download) },
     { label: t("丢包率", "Packet loss"), value: t(...linkWords.lossNotMeasured) },
     {
       label: t("上报时间", "Reported"),
@@ -91,12 +86,13 @@ function PathReadings({ path, zh }: { path: StationTelemetryPath; zh: boolean })
 
 function LinkDirections({ link, zh }: { link: StationLinkRow; zh: boolean }) {
   const t = bilingual(zh);
+  const { rate } = linkFormatters(zh);
   return (
     <div className="station-rail-directions" aria-label={t("站间流量", "Inter-site traffic")}>
       {(["outbound", "inbound"] as const).map((direction) => (
         <div data-direction={direction} key={direction}>
           <span>{t(...linkWords[direction])}</span>
-          <strong>{formatByteRate(link[direction], zh, t(...linkWords.noSample))}</strong>
+          <strong>{rate(link[direction], t(...linkWords.noSample))}</strong>
         </div>
       ))}
     </div>
@@ -224,7 +220,7 @@ function LinkList({
             ))}
           </span>
           <span className="station-rail-signal">
-            <strong>{formatRttMs(maxRttMs, zh)}</strong>
+            <strong>{linkFormatters(zh).rtt(maxRttMs)}</strong>
             <small>{t(...stationLinkStatuses[edge.tone])}</small>
           </span>
         </button>
