@@ -372,7 +372,7 @@ test("changing the rate restarts the card's single stream at the new fps", () =>
   assert.match(card, /fetchMs \?\?= receivedAt - started/);
   // Only one subscription exists: the render for a new rate aborts the old one first.
   assert.match(card, /\[streaming, node, namespace, streamView, fps, zh, nodeUID, load, keepShot\]/);
-  assert.match(card, /const disconnect = \(\) => \{\s*window\.clearTimeout\(retry\);\s*connection\?\.abort\(\);\s*connection = undefined;/);
+  assert.match(card, /private disconnect\(\) \{\s*window\.clearTimeout\(this\.retryTimer\);\s*this\.connection\?\.abort\(\);\s*this\.connection = undefined;/);
 });
 
 test("high-frequency camera numbers never re-render React", () => {
@@ -396,19 +396,19 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
   assert.match(card, /target\.textContent = t\("抽帧", "Snapshots"\)/);
   assert.match(card, /label\.textContent = snapshots \? \(zh \? "抽帧" : "Snapshots"\) : ""/);
-  assert.match(card, /const disconnect = \(\) => \{[\s\S]*?onDisconnected\(refusal\)/);
-  assert.match(card, /connection = undefined;\s*onDisconnected\(refusal\)/);
+  assert.match(card, /private disconnect\(\) \{[\s\S]*?this\.options\.onDisconnected\(this\.refusal\)/);
+  assert.match(card, /this\.connection = undefined;\s*this\.options\.onDisconnected\(this\.refusal\)/);
   assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeSnapshotsLabel\(measuredFps\.current, refusal, zh\)/);
   // The dialog keeps its own measured rate, apart from the card's.
   assert.match(dialog, /station-preview-actual-fps/);
 });
 
 test("the card stream pauses in a hidden tab, falls back to a still and cleans up completely", () => {
-  assert.match(card, /if \(document\.hidden \|\| connection\) return;/);
-  assert.match(card, /document\.addEventListener\("visibilitychange", visibility\)/);
-  assert.match(card, /document\.removeEventListener\("visibilitychange", visibility\)/);
+  assert.match(card, /if \(document\.hidden \|\| this\.connection\) return;/);
+  assert.match(card, /document\.addEventListener\("visibilitychange", this\.handleVisibilityChange\)/);
+  assert.match(card, /document\.removeEventListener\("visibilitychange", this\.handleVisibilityChange\)/);
   assert.match(card, /onHidden: \(\) => \{\s*live = undefined;\s*paint\(\);/);
-  assert.match(card, /disconnect\(\);\s*onHidden\(\);/);
+  assert.match(card, /this\.disconnect\(\);\s*this\.options\.onHidden\(\);/);
   // A gateway without a stream still shows its still-frame endpoint on the card.
   assert.match(card, /cameraFramePath\(node, namespace, streamView, nodeUID\)/);
   // Unmount and rate changes release timers, subscriptions, animation frames and object URLs.

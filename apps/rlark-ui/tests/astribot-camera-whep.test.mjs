@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { mock } from "node:test";
 import { ApiError } from "../dist/test/api.js";
-import { createCameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
+import { CameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
 import { cameraStreamPath } from "../dist/test/astribot/lib/cameras.js";
 import { cameraWhepPath, resolveWhepSession } from "../dist/test/astribot/lib/cameraWhepAddress.js";
 import { cameraTransportPlan, phaseAfterWhepFailure, stationWhepEnabled } from "../dist/test/astribot/lib/cameraWhepPlan.js";
@@ -513,7 +513,7 @@ test("timeout, ICE failure, and other technical errors snapshot first and use MJ
   assert.equal(timedOut.pc.closed, true);
   assert.equal(timedOut.playing, false);
 
-  const full = createCameraMediaScheduler({ maxLiveStreams: 1 });
+  const full = new CameraMediaScheduler(1);
   let busy = false;
   full.acquire("busy", "card", (active) => { busy = active; });
   assert.equal(busy, true);
@@ -528,7 +528,7 @@ test("timeout, ICE failure, and other technical errors snapshot first and use MJ
   assert.equal(waiting.requestMjpeg, true);
   assert.equal(waiting.postWhep, false);
 
-  const open = createCameraMediaScheduler({ maxLiveStreams: 1 });
+  const open = new CameraMediaScheduler(1);
   let granted = false;
   open.acquire("camera", "dialog", (active) => { granted = active; });
   assert.equal(granted, true);

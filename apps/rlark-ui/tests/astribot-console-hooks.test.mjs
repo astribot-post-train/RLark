@@ -179,7 +179,10 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   const mounted = mountHook("components/useCameraWallMedia.ts", {
     "../i18n": { bilingual },
     "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
-    "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
+    "../lib/cameraPreview": { CameraPreview: class {
+      constructor(options) { preview = options; }
+      close() { preview.onDisconnected(""); }
+    } },
   }, (module) => module.useCameraMjpegStream({
     ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
     bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
@@ -231,10 +234,10 @@ function mountRestart(node) {
     "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); } } },
     "../i18n": { bilingual },
     "../lib/nodeRestart": nodeRestart,
+    "../lib/requestID": requestID,
     "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
   }), (module) => module.useNodeRestart(false, () => reloads.push(1)), { performance: { now: () => 0 } });
   const tick = async () => {
-    "../lib/requestID": requestID,
     for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); }
     await settled();
   };

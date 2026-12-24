@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import { bilingual } from "../i18n";
 import { nextSnapshotDelayMs } from "../lib/cameraMediaScheduler";
-import { fetchCameraSnapshot, openCameraPreview, type CameraSnapshot, type FrameTimes } from "../lib/cameraPreview";
+import { CameraPreview, fetchCameraSnapshot, type CameraSnapshot, type FrameTimes } from "../lib/cameraPreview";
 import {
   cameraFramePath,
   cameraStreamPath,
@@ -258,7 +258,7 @@ export function useCameraMjpegStream({
       schedulePaint();
     };
 
-    const close = openCameraPreview({
+    const preview = new CameraPreview({
       streamPath: cameraStreamPath(node, namespace, streamView, fps, nodeUID),
       framePath: cameraFramePath(node, namespace, streamView, nodeUID),
       load,
@@ -285,7 +285,7 @@ export function useCameraMjpegStream({
     }, 1000);
 
     return () => {
-      close();
+      preview.close();
       window.clearInterval(tick);
       window.cancelAnimationFrame(painting);
       const url = urls.release();
