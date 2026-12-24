@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { clustersApi } from "../../backend";
+import { useAction } from "../components/useAction";
 import type { ClusterAction } from "../lib/clusterActions";
 import type { ClusterSummary } from "../lib/clusterDisplay";
 
@@ -13,8 +14,7 @@ export function useClusterLifecycle({
 }) {
   const [openMenuID, setOpenMenuID] = useState<string>();
   const [asked, setAsked] = useState<{ cluster: ClusterSummary; action: ClusterAction }>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const { pending, error, setError, run } = useAction();
 
   const ask = (cluster: ClusterSummary, action: ClusterAction) => {
     setError("");
@@ -22,10 +22,8 @@ export function useClusterLifecycle({
     setAsked({ cluster, action });
   };
 
-  const confirm = async (cluster: ClusterSummary, action: ClusterAction) => {
-    setPending(true);
-    setError("");
-    try {
+  const confirm = (cluster: ClusterSummary, action: ClusterAction) =>
+    run(async () => {
       if (action === "delete") {
         await clustersApi.remove(cluster.id);
         onDeleted(cluster.id);
@@ -34,12 +32,7 @@ export function useClusterLifecycle({
       }
       await reload();
       setAsked(undefined);
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setPending(false);
-    }
-  };
+    });
 
   return { openMenuID, setOpenMenuID, asked, ask, cancel: () => setAsked(undefined), confirm, pending, error };
 }

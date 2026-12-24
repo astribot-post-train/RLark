@@ -508,6 +508,7 @@ test("a refused cluster action stays told in its dialog through the polls", asyn
     "./useClusterFilters": { useClusterFilters: () => ({ types: [], phases: [] }) },
     "./useClusterLifecycle": loadPage("useClusterLifecycle.ts", {
       react, "../../backend": { clustersApi: { lifecycle: () => refused("jobs are running") } },
+      "../components/useAction": { useAction: useActionOf(react) },
     }),
     "./useManagedClusters": loadPage("useManagedClusters.ts", {
       react,
