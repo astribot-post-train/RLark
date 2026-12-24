@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -176,7 +177,7 @@ func (e *NodeLifecycleExecutor) stopNetworkPod(ctx context.Context, op *stationv
 		return false, fmt.Errorf("list the node's network DaemonSet pods: %w", err)
 	}
 	// No kubelet stops the pod on a node that no longer reports.
-	if !nodeReady(node) {
+	if !rlarkv1alpha1.KubernetesNodeReady(node) {
 		for _, pod := range pods {
 			if err := deleteNow(ctx, member, pod); err != nil {
 				return false, fmt.Errorf("delete network DaemonSet pod %s: %w", pod.Name, err)

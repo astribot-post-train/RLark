@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -128,10 +129,7 @@ func stationNodeOf(record *stationv1alpha1.NetworkEnrollment, node *corev1.Node)
 	if string(node.UID) != uid {
 		return stationNode{State: "Conflict"}
 	}
-	ready := slices.ContainsFunc(node.Status.Conditions, func(c corev1.NodeCondition) bool {
-		return c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue
-	})
-	if record.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || !operableS1U(node) || !ready {
+	if record.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled || !operableS1U(node) || !rlarkv1alpha1.KubernetesNodeReady(node) {
 		return stationNode{State: "Offline"}
 	}
 	bound := stationNode{

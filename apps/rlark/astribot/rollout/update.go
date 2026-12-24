@@ -56,7 +56,7 @@ func (u *Updater) Setup(localManager ctrl.Manager) error {
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(u.daemonSets), builder.WithPredicates(predicate.Funcs{
 			UpdateFunc: func(e event.UpdateEvent) bool {
 				before, after := e.ObjectOld.(*corev1.Node), e.ObjectNew.(*corev1.Node)
-				return Idle(before) != Idle(after) || NodeReady(before) != NodeReady(after)
+				return Idle(before) != Idle(after) || rlarkv1alpha1.KubernetesNodeReady(before) != rlarkv1alpha1.KubernetesNodeReady(after)
 			},
 		})).
 		Complete(u)
@@ -79,18 +79,6 @@ func Roll(daemonSet *appsv1.DaemonSet, policy rlarkv1alpha1.RolloutPolicy) {
 func Idle(node *corev1.Node) bool {
 	value, reported := node.Annotations[rlarkv1alpha1.NodeInUseAnnotation]
 	return reported && value == ""
-}
-
-func NodeReady(node *corev1.Node) bool { return NodeReadiness(node) == corev1.ConditionTrue }
-
-// NodeReadiness is the status of node's Ready condition, "" for a node that has reported none.
-func NodeReadiness(node *corev1.Node) corev1.ConditionStatus {
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady {
-			return condition.Status
-		}
-	}
-	return ""
 }
 
 func (u *Updater) daemonSets(ctx context.Context, _ client.Object) []reconcile.Request {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	appsv1 "k8s.io/api/apps/v1"
@@ -23,7 +24,7 @@ func outOfService(node corev1.Node) string {
 	if node.Spec.Unschedulable {
 		return "cordoned"
 	}
-	if !rollout.NodeReady(&node) {
+	if !rlarkv1alpha1.KubernetesNodeReady(&node) {
 		return "not Ready"
 	}
 	return ""

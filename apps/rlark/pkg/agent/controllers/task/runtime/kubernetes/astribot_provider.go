@@ -41,7 +41,7 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 			continue
 		}
 		*objectsForRevision = append(*objectsForRevision, &node)
-		nodes[name] = kubernetesobjects.InstanceNode{Name: name, NotReady: !rollout.NodeReady(&node), InUse: !rollout.Idle(&node)}
+		nodes[name] = kubernetesobjects.InstanceNode{Name: name, NotReady: !rlarkv1alpha1.KubernetesNodeReady(&node), InUse: !rollout.Idle(&node)}
 	}
 	return nodes, nil
 }

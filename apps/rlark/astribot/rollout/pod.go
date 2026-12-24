@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,7 +57,7 @@ func daemonSetWaitsForImage(ctx context.Context, reader client.Reader, daemonSet
 			return false, fmt.Errorf("get node %s: %w", pod.Spec.NodeName, err)
 		}
 		// A node that is gone has no Ready condition.
-		if NodeReady(&node) {
+		if rlarkv1alpha1.KubernetesNodeReady(&node) {
 			return true, nil
 		}
 	}
