@@ -1,9 +1,7 @@
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
-import { createPortal } from "react-dom";
-import { LoaderCircle, Trash2, X } from "lucide-react";
+import { LoaderCircle, Trash2 } from "lucide-react";
 import type { CRDNode } from "../../types";
-import { overlayContainer } from "../../utils/overlayContainer";
-import { trapFocus, useNodeDialog } from "../components/dialogKeyboard";
+import { NodeDialog } from "../components/NodeDialog";
 import { NodeName } from "../components/NodeName";
 import { useRemovalProgress, type RemovalEntry } from "../components/removalProgressContext";
 import { useAction } from "../components/useAction";
@@ -23,54 +21,6 @@ function useInitialFocus<T extends HTMLElement>() {
     return () => previouslyFocused?.focus();
   }, []);
   return initial;
-}
-
-function RemoveNodeHeader({
-  node,
-  clusterName,
-  pending,
-  zh,
-  onClose,
-}: {
-  node: CRDNode;
-  clusterName?: string;
-  pending: boolean;
-  zh: boolean;
-  onClose: () => void;
-}) {
-  const t = bilingual(zh);
-  return (
-    <header className="astribot-node-dialog-head remove-node-head">
-      <span className="astribot-node-dialog-icon remove-node-icon">
-        <Trash2 size={19} aria-hidden="true" />
-      </span>
-      <div className="astribot-node-dialog-heading remove-node-heading">
-        <span className="eyebrow">{t("删除节点", "Remove node")}</span>
-        <h2 id="remove-node-title">
-          {t("删除 ", "Remove ")}
-          <NodeName node={node} />
-        </h2>
-        {clusterName !== undefined && (
-          <div className="remove-node-subtitle">
-            <NodePhaseBadge node={node} zh={zh} />
-            <span title={clusterName}>{clusterName}</span>
-          </div>
-        )}
-        <p id="remove-node-description">
-          {t("请核对节点身份和删除影响。", "Review the node identity and removal impact.")}
-        </p>
-      </div>
-      <button
-        type="button"
-        className="icon-button"
-        onClick={onClose}
-        aria-label={t("关闭", "Close")}
-        disabled={pending}
-      >
-        <X size={17} />
-      </button>
-    </header>
-  );
 }
 
 function PreflightLoading({ zh }: { zh: boolean }) {
@@ -256,44 +206,48 @@ export function RemoveNodeDialog({
   node: CRDNode;
   onClose: () => void;
 }) {
+  const t = bilingual(zh);
   const preflight = useRemovalPreflight(node, zh);
   const removal = useRemovalRequest(preflight.target, node.metadata.name, onClose);
   const { pending, active } = removal;
   const cancelRef = useInitialFocus<HTMLButtonElement>();
-  useNodeDialog(onClose, pending);
+  const clusterName = preflight.target?.cluster.name;
 
-  return createPortal(
-    <div
-      className="modal-backdrop remove-node-backdrop"
-      onMouseDown={(event) => event.target === event.currentTarget && !pending && onClose()}
+  return (
+    <NodeDialog
+      name="remove-node"
+      icon={<Trash2 size={19} aria-hidden="true" />}
+      eyebrow={t("删除节点", "Remove node")}
+      title={
+        <>
+          {t("删除 ", "Remove ")}
+          <NodeName node={node} />
+        </>
+      }
+      subtitle={
+        clusterName !== undefined && (
+          <div className="remove-node-subtitle">
+            <NodePhaseBadge node={node} zh={zh} />
+            <span title={clusterName}>{clusterName}</span>
+          </div>
+        )
+      }
+      description={t("请核对节点身份和删除影响。", "Review the node identity and removal impact.")}
+      pending={pending}
+      busy={preflight.loading || pending}
+      backdropCloses
+      zh={zh}
+      onClose={onClose}
     >
-      <section
-        className="modal astribot-node-dialog remove-node-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="remove-node-title"
-        aria-describedby="remove-node-description"
-        aria-busy={preflight.loading || pending}
-        onKeyDown={trapFocus}
-      >
-        <RemoveNodeHeader
-          node={node}
-          clusterName={preflight.target?.cluster.name}
-          pending={pending}
-          zh={zh}
-          onClose={onClose}
-        />
-        <DialogBody node={node} preflight={preflight} removal={removal} zh={zh} onClose={onClose} />
-        <RemoveNodeFooter
-          active={Boolean(active)}
-          pending={pending}
-          cancelRef={cancelRef}
-          zh={zh}
-          onClose={onClose}
-          onConfirm={removal.submit}
-        />
-      </section>
-    </div>,
-    overlayContainer(),
+      <DialogBody node={node} preflight={preflight} removal={removal} zh={zh} onClose={onClose} />
+      <RemoveNodeFooter
+        active={Boolean(active)}
+        pending={pending}
+        cancelRef={cancelRef}
+        zh={zh}
+        onClose={onClose}
+        onConfirm={removal.submit}
+      />
+    </NodeDialog>
   );
 }
