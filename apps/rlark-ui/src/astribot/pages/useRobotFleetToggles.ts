@@ -7,19 +7,45 @@ import { bilingual } from "../i18n";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
 import type { ControlledRobot } from "../lib/robotPower.js";
 
-const keysOf = (robots: ControlledRobot[]) => robots.map((robot) => robot.key).join();
+interface SwitchContext {
+  zh: boolean;
+  setError: (message: string) => void;
+  load: () => Promise<void>;
+}
 
 // A switch shows what was asked of its robots until their Nodes report the same; for other robots it shows their report.
-function useRequestedSwitch(robots: ControlledRobot[], reportedOn: (robot: ControlledRobot) => boolean) {
+function useRobotSwitch(
+  robots: ControlledRobot[],
+  reportedOn: (robot: ControlledRobot) => boolean,
+  { zh, setError, load }: SwitchContext,
+) {
   const [pending, setPending] = useState(false);
   const [requested, setRequested] = useState<{ robotKeys: string; on: boolean }>();
-  const robotKeys = keysOf(robots);
+  const robotKeys = robots.map((robot) => robot.key).join();
   const reported = robots.length > 0 && robots.every(reportedOn);
   const on = requested?.robotKeys === robotKeys ? requested.on : reported;
   useEffect(() => {
     if (requested && (requested.robotKeys !== robotKeys || requested.on === reported)) setRequested(undefined);
   }, [requested, robotKeys, reported]);
-  return { on, pending, setPending, setRequested };
+
+  const turn = async (wanted: boolean, write: (robot: ControlledRobot) => Promise<unknown>) => {
+    setPending(true);
+    setError("");
+    setRequested({ robotKeys, on: wanted });
+    const results = await Promise.allSettled(robots.map(write));
+    const failed = results.flatMap((result, index) =>
+      result.status === "rejected"
+        ? [`${robots[index].node}: ${(result.reason as Error).message}`]
+        : [],
+    );
+    setPending(false);
+    void load();
+    if (failed.length) {
+      setRequested(undefined);
+      setError(failed.join(bilingual(zh)("；", "; ")));
+    }
+  };
+  return { on, pending, turn };
 }
 
 function confirmHome(robots: ControlledRobot[], zh: boolean) {
@@ -49,65 +75,42 @@ export function useRobotFleetToggles({
   zh: boolean;
   load: () => Promise<void>;
 }) {
-  const t = bilingual(zh);
   // The robots that refused, until the next press or a manual refresh; load() has its own error.
   const [error, setError] = useState("");
+  const context = { zh, setError, load };
 
+  // The Node's own labels first: the fleet's also merge reports in which a label just removed still shows.
   const labelsOf = (robot: ControlledRobot) =>
     nodesByKey[robot.key]?.metadata?.labels ?? robot.labels;
 
   // Declarative desired call mute (rlark.io/robot-call-mute): applies to every held robot without selection.
-  const mute = useRequestedSwitch(
+  const mute = useRobotSwitch(
     heldRobots,
     (robot) => labelsOf(robot)?.["rlark.io/robot-call-mute"] === "true",
+    context,
   );
-  // Declarative desired pose (rlark.io/robot-pose=home.<when>) for the chosen robots.
-  const pose = useRequestedSwitch(chosenEntries, (robot) => {
-    const labels = labelsOf(robot);
-    return robotPoseDesired(labels) === "home" && labels?.["rlark.io/pose-state"] !== "released";
-  });
-  const notHome = chosenEntries.flatMap((robot) => {
-    const powerNote =
-      nodesByKey[robot.key]?.metadata?.annotations?.["rlark.io/power"] ?? robot.powerNote;
-    const view = desiredPoseView(labelsOf(robot), powerNote, zh);
-    return view && !view.home ? [`${robot.node}：${view.text}`] : [];
-  });
-
-  const switchRobots = async (
-    robots: ControlledRobot[],
-    { setPending, setRequested }: ReturnType<typeof useRequestedSwitch>,
-    on: boolean,
-    write: (robot: ControlledRobot) => Promise<unknown>,
-  ) => {
-    setPending(true);
-    setError("");
-    setRequested({ robotKeys: keysOf(robots), on });
-    const results = await Promise.allSettled(robots.map(write));
-    const failed = results.flatMap((result, index) =>
-      result.status === "rejected"
-        ? [`${robots[index].node}: ${(result.reason as Error).message}`]
-        : [],
-    );
-    setPending(false);
-    void load();
-    if (failed.length) {
-      setRequested(undefined);
-      setError(failed.join(t("；", "; ")));
-    }
-  };
-
   const muteCalls = () =>
-    switchRobots(heldRobots, mute, !mute.on, (robot) =>
+    mute.turn(!mute.on, (robot) =>
       stationsApi.setRobotCallMute(robot.node, robot.namespace, !mute.on),
     );
 
+  // Declarative desired pose (rlark.io/robot-pose=home.<when>) for the chosen robots.
+  const wantedHome = (robot: ControlledRobot) => {
+    const labels = labelsOf(robot);
+    return robotPoseDesired(labels) === "home" && labels?.["rlark.io/pose-state"] !== "released";
+  };
+  const pose = useRobotSwitch(chosenEntries, wantedHome, context);
   const toggleDesiredPose = async () => {
     const home = !pose.on;
     if (home && !(await confirmHome(chosenEntries, zh))) return;
-    await switchRobots(chosenEntries, pose, home, (robot) =>
+    await pose.turn(home, (robot) =>
       stationsApi.setRobotPose(robot.node, robot.namespace, home ? "home" : ""),
     );
   };
+  const notHome = chosenEntries.flatMap((robot) => {
+    const view = desiredPoseView(labelsOf(robot), robot.powerNote, zh);
+    return view && !view.home ? [`${robot.node}${bilingual(zh)("：", ": ")}${view.text}`] : [];
+  });
 
   return {
     error,

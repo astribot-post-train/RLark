@@ -16,14 +16,14 @@ import {
   groupOf,
   heldRobotsOf,
   isRetired,
+  orderClusters,
   pageFleet,
   robotOf,
   type FleetLayout,
   type StationFilterValues,
 } from "../lib/stationFleetView";
-import { keyOf, selectionKey } from "../lib/stationKeys";
+import { clusterNodeKey, keyOf, selectionKey } from "../lib/stationKeys";
 import { computeFleetSummary, selectFleetSummary } from "../lib/stationSummary";
-import { WALL_PAGE_SIZE } from "../lib/cameraWallLayout";
 import type { useStationsData } from "./useStationsData";
 
 type StationsData = Pick<
@@ -51,6 +51,7 @@ function useFleetItems({
   publicInventory: boolean;
   clusterID: string;
 }) {
+  // Every robot shown so far, filled after each render: the memos below find in it the robots of the renders before.
   const seenRobots = useRef(new Map<string, StationItem>());
   const places = useMemo(() => {
     const present = new Set(items.map(keyOf));
@@ -67,8 +68,9 @@ function useFleetItems({
     () =>
       places.map((item): FleetStation => {
         const cluster = clusterForStation(clusters, item.metadata.namespace);
-        const site = siteNodes[`${cluster?.id}/${item.metadata.name}`];
-        const admission = admissionsByKey.get(`${cluster?.id}/${item.metadata.name}`);
+        const machineKey = clusterNodeKey(cluster?.id, item.metadata.name);
+        const site = siteNodes[machineKey];
+        const admission = admissionsByKey.get(machineKey);
         const node = nodesByKey[keyOf(item)];
         return {
           ...item,
@@ -128,9 +130,7 @@ function useFleetLookups(
       const node = nodesByKey[keyOf(item)];
       return readNodeRestart(node?.metadata?.labels, node?.metadata?.annotations);
     },
-    powerNoteOf: (key: string) =>
-      nodesByKey[key]?.metadata.annotations?.["rlark.io/power"] ??
-      fleetByKey.get(key)?.annotations?.["rlark.io/power"],
+    powerNoteOf: (key: string) => fleetByKey.get(key)?.annotations?.["rlark.io/power"],
   };
 }
 
@@ -179,12 +179,7 @@ export function useStationFleet({
     [fleet, robotPlaces],
   );
   const orderedClusters = useMemo(
-    () =>
-      [...clusters].sort(
-        (a, b) =>
-          Number(robotClusterIDs.has(b.id)) - Number(robotClusterIDs.has(a.id)) ||
-          a.name.localeCompare(b.name),
-      ),
+    () => orderClusters(clusters, robotClusterIDs),
     [clusters, robotClusterIDs],
   );
   const { groupedItems, groups } = groupFleet(visible, metaByKey, robotClusterIDs, filters.sort);
@@ -195,18 +190,10 @@ export function useStationFleet({
 
   return {
     ...lookups,
-    ...pageFleet({
-      fleet,
-      groupedItems,
-      visibleRobots,
-      isRobotItem,
-      layout,
-      wallPageSize: WALL_PAGE_SIZE,
-    }),
+    ...pageFleet({ fleet, groupedItems, visibleRobots, isRobotItem, layout }),
     places,
     metrics,
     robotPlaces,
-    robotCount: metrics.robots,
     visible,
     models: distinct(metas.map((meta) => meta.model)),
     zones: distinct(metas.map((meta) => meta.zone)),

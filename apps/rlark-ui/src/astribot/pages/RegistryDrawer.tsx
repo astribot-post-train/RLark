@@ -271,7 +271,7 @@ export function RegistryDrawer({
   onClose: () => void;
 }) {
   const t = bilingual(zh);
-  const { cursor, setCursor, page, onlyPage, error, loading, reload } = useRepositoryTags({
+  const { cursor, setCursor, openFirstPage, page, onlyPage, error, loading, reload } = useRepositoryTags({
     registryID: item.id,
     repository,
     initial,
@@ -312,10 +312,7 @@ export function RegistryDrawer({
             loading={loading}
             nextLabel={t("下一页标签", "Next tags")}
             zh={zh}
-            onFirst={() => {
-              setCursor("");
-              reload();
-            }}
+            onFirst={openFirstPage}
             onNext={setCursor}
           />
           <p className="registry-source-note muted">

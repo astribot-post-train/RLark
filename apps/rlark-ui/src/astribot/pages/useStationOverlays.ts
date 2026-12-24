@@ -39,6 +39,38 @@ function dropHardwareLink() {
   window.history.replaceState(window.history.state, "", url);
 }
 
+// The camera shown large; closing it gives the focus back to what opened it.
+function useStationZoom() {
+  const [zoom, setZoom] = useState<StationZoomState>();
+
+  const openZoom = (
+    item: StationItem,
+    cameraView: CameraView,
+    trigger: HTMLElement,
+    context: {
+      siteNode?: SiteNode;
+      cameraAnnotation?: string;
+      zh: boolean;
+      camerasAvailable: boolean;
+    },
+  ) => {
+    const cells = cameraCells(
+      publishedCameras(context.cameraAnnotation ?? context.siteNode?.cameras),
+      context.zh,
+      context.camerasAvailable,
+    );
+    setZoom({ item, view: cameraView, cell: cells.find((cell) => cell.view === cameraView), trigger });
+  };
+
+  const closeZoom = () => {
+    const trigger = zoom?.trigger;
+    setZoom(undefined);
+    window.requestAnimationFrame(() => trigger?.focus());
+  };
+
+  return { zoom, openZoom, closeZoom };
+}
+
 // The toasts' place in the open dialog, which is in the document two frames after the state changed.
 function useToastHost(openKey: string, zoom: StationZoomState | undefined) {
   const [toastHost, setToastHost] = useState<HTMLElement | null>(null);
@@ -74,7 +106,7 @@ export function useStationOverlays() {
   const [showAdmissions, setShowAdmissions] = useState(false);
   const [showNodeOperations, setShowNodeOperations] = useState(false);
   const [openKey, setOpenKey] = useOpenStationKey();
-  const [zoom, setZoom] = useState<StationZoomState>();
+  const { zoom, openZoom, closeZoom } = useStationZoom();
   const toastHost = useToastHost(openKey, zoom);
   const confirmHost = useConfirmHost();
   const stopHost = confirmHost ?? toastHost;
@@ -89,31 +121,6 @@ export function useStationOverlays() {
     const key = keyOf(item);
     if (openKey === key) closePanel(item);
     else setOpenKey(key);
-  };
-
-  const openZoom = (
-    item: StationItem,
-    cameraView: CameraView,
-    trigger: HTMLElement,
-    context: {
-      siteNode?: SiteNode;
-      cameraAnnotation?: string;
-      zh: boolean;
-      camerasAvailable: boolean;
-    },
-  ) => {
-    const cells = cameraCells(
-      publishedCameras(context.cameraAnnotation ?? context.siteNode?.cameras),
-      context.zh,
-      context.camerasAvailable,
-    );
-    setZoom({ item, view: cameraView, cell: cells.find((cell) => cell.view === cameraView), trigger });
-  };
-
-  const closeZoom = () => {
-    const trigger = zoom?.trigger;
-    setZoom(undefined);
-    window.requestAnimationFrame(() => trigger?.focus());
   };
 
   return {

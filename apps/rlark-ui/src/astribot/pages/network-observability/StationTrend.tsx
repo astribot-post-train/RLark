@@ -2,8 +2,8 @@ import { useState } from "react";
 import { bilingual } from "../../i18n";
 import { stationFormatters } from "../../lib/stationFormat";
 import {
+  recentTrendSamples,
   stationTrendPlot,
-  stationTrendWindowMs,
   type stationSegmentTrend,
   type StationTrendMetric,
 } from "../../lib/stationTrends";
@@ -59,9 +59,7 @@ export function StationTrend({ samples, now, zh }: { samples: Samples; now: numb
     second: "2-digit",
   });
   const formatTime = (time: number) => clock.format(time);
-  const recent = samples.filter(
-    (sample) => sample.time >= now - stationTrendWindowMs && sample.time <= now,
-  );
+  const recent = recentTrendSamples(samples, now);
   const selected = recent.find((sample) => String(sample.time) === selectedTime);
   const latest = recent.at(-1);
   const channel = { samples: recent, reading: selected ?? latest, now, formatTime };

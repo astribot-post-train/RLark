@@ -73,7 +73,7 @@ function SiteTrafficTable({
                   {node.name}
                 </th>
                 {(["outbound", "inbound"] as const).map((direction) => (
-                  <td key={direction}>
+                  <td key={direction} data-direction={direction}>
                     <LinkMetricBar
                       value={node[direction]}
                       max={maximum}

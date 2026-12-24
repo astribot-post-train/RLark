@@ -13,10 +13,14 @@ import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
+import * as nodeRestart from "../../dist/test/astribot/lib/nodeRestart.js";
 import * as siteNodeDisplay from "../../dist/test/astribot/lib/siteNodeDisplay.js";
 import * as stationDisplay from "../../dist/test/astribot/lib/stationDisplay.js";
 import * as stationElementIDs from "../../dist/test/astribot/lib/stationElementIDs.js";
+import * as stationFleet from "../../dist/test/astribot/lib/stationFleet.js";
+import * as stationFleetView from "../../dist/test/astribot/lib/stationFleetView.js";
 import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
+import * as stationSummary from "../../dist/test/astribot/lib/stationSummary.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
 import { copy } from "../../dist/test/i18n.js";
 import { findAll, hookRuntime, jsxRuntime, loadPage, settle, withParts } from "./hooks.mjs";
@@ -281,7 +285,7 @@ test("a robot that keeps its place without a record opens its details, in its ow
     "./useRobotFleetToggles": { useRobotFleetToggles: () => ({}) },
     "./useStationActions": { useStationActions: () => ({}) },
     "./useStationAdmissions": { useStationAdmissions: ({ admissionsScope }) => { scope = admissionsScope; return { admissionsByKey: new Map() }; } },
-    "./useStationFleet": { useStationFleet: () => ({ fleetByKey: new Map([["ns-one/s1u-001", kept]]) }) },
+    "./useStationFleet": { useStationFleet: () => ({ fleetByKey: new Map([["ns-one/s1u-001", kept]]), metrics: { robots: 1 } }) },
     "./useStationsData": { useStationsData: () => ({ items: [], clusters: [{ id: "one", agentNamespace: "ns-one" }] }) },
     "./useStationsViewState": {
       useStationsViewState: () => ({ filters: {}, viewState: {}, selection: {}, overlays: { openKey: "ns-one/s1u-001" } }),
@@ -290,6 +294,28 @@ test("a robot that keeps its place without a record opens its details, in its ow
   });
   assert.equal(render(() => useStationsPage(copy.en, () => {})).detailItem, kept);
   assert.equal(scope, "one");
+});
+
+test("a robot's power note is its Node's, or the station's own in the public list", () => {
+  const annotated = (note) => ({ namespace: "ns", name: "robot", annotations: { "rlark.io/power": note } });
+  const noteShown = (publicInventory, nodesByKey) => {
+    const { react, render } = hookRuntime();
+    const { useStationFleet } = loadPage("useStationFleet.ts", {
+      react, "../lib/nodeRestart": nodeRestart, "../lib/robotPower.js": robotPower, "../lib/stationDisplay": stationDisplay,
+      "../lib/stationFleet": stationFleet, "../lib/stationFleetView": stationFleetView, "../lib/stationKeys": stationKeys,
+      "../lib/stationSummary": stationSummary,
+    }, { Map, Set });
+    const items = [{ metadata: annotated("station"), spec: { nodeUID: "uid" } }];
+    const fleet = render(() => useStationFleet({
+      data: { items, clusters: [], nodesByKey, siteNodes: {} }, admissionsByKey: new Map(), holderMachines: {}, publicInventory,
+      filters: { clusterID: "", phase: "", search: "", summaryFilter: "", alertOnly: false, model: "", zone: "", powerFilter: "all", occupancy: "all", sort: "name" },
+      layout: { collapsed: new Set(), cardPage: 1, cardPageSize: 48, wallKeys: new Set(), wallPage: 1 }, chosen: new Set(),
+    }));
+    return fleet.powerNoteOf("ns/robot");
+  };
+  assert.equal(noteShown(false, { "ns/robot": { metadata: annotated("node") } }), "node");
+  assert.equal(noteShown(false, {}), undefined);
+  assert.equal(noteShown(true, {}), "station");
 });
 
 test("a failed trend read is tried again soon, a good one at the period's own pace", async () => {
@@ -487,7 +513,7 @@ test("the last page of a repository's tags never passes for its only one on the 
   const pages = { "": { items: [], next: "m" }, m: { items: [], next: "" } };
   let fail = false;
   const { useRepositoryTags } = loadPage("useRepositoryTags.ts", {
-    react,
+    react, "../components/useAbortableRead": loadPage("../components/useAbortableRead.ts", { react }),
     "../registryApi": {
       registryBrowseApi: { tagDetails: async (_registry, _repository, cursor) => fail ? refused("down") : pages[cursor] },
       registryError: (reason) => reason.message,
@@ -519,6 +545,7 @@ test("a node removal has no target while its preflight runs or after it failed",
   let clusters = () => refused("502");
   const { useRemovalPreflight } = loadPage("useRemovalPreflight.ts", {
     react, "../i18n": i18n, "../lib/machine": machine, "../lib/nodeRemoval": nodeRemoval,
+    "../components/useAbortableRead": loadPage("../components/useAbortableRead.ts", { react }),
     "../../backend": { clustersApi: { list: () => clusters() }, podsApi: { list: async () => [] } },
     "../api": {
       stationsApi: { list: async () => ({ items: [{ metadata: { namespace: "ns", name: "n1" }, spec: { nodeUID: "uid-1" } }] }) },
@@ -534,6 +561,28 @@ test("a node removal has no target while its preflight runs or after it failed",
   assert.deepEqual([preflight().loading, preflight().target, preflight().error], [true, null, ""]);
   await settle();
   assert.deepEqual([preflight().target.cluster.id, preflight().target.nodeUID], ["c1", "uid-1"]);
+});
+
+test("a repository's tags start from the page the list read, and the first page is read anew after a later one", async () => {
+  const { react, render } = hookRuntime();
+  const read = [];
+  const { useRepositoryTags } = loadPage("useRepositoryTags.ts", {
+    react, "../components/useAbortableRead": loadPage("../components/useAbortableRead.ts", { react }),
+    "../registryApi": { registryBrowseApi: { tagDetails: async (_, repository, cursor) => { read.push(cursor); return { items: [cursor || "fresh"] }; } } },
+  });
+  const seen = [];
+  const onFirstPage = (repository, { page }) => seen.push([repository, page.items[0]]);
+  const initial = { items: ["listed"] };
+  const tags = () => render(() => useRepositoryTags({ registryID: "r", repository: "app", initial, zh: false, onFirstPage }));
+  assert.deepEqual([tags().loading, tags().page.items[0], read], [false, "listed", []]);
+  tags().setCursor("next");
+  assert.equal(tags().loading, true);
+  await settle();
+  assert.deepEqual([tags().loading, tags().page.items[0]], [false, "next"]);
+  tags().openFirstPage();
+  tags();
+  await settle();
+  assert.deepEqual([tags().page.items[0], read, seen], ["fresh", ["next", ""], [["app", "fresh"]]]);
 });
 
 test("switching the edited storage in an open dialog saves the new storage's own fields", async () => {
@@ -579,6 +628,18 @@ test("the pose asked of one robot is never shown for the next one chosen", async
   assert.equal(toggles().poseDesiredHome, false);
   await toggles().toggleDesiredPose();
   assert.deepEqual(sent, [["a", "home"], ["b", "home"]]);
+});
+
+test("a robot that is not home yet is named in the console's own punctuation", () => {
+  for (const [zh, separator] of [[true, "："], [false, ": "]]) {
+    const { react, render } = hookRuntime();
+    const { useRobotFleetToggles } = loadPage("useRobotFleetToggles.ts", {
+      react, "../i18n": i18n, "../lib/robotPose": { ...robotPose, desiredPoseView: () => ({ home: false, text: "moving" }) },
+    });
+    const chosenEntries = [{ key: "ns/a", node: "a", namespace: "ns" }];
+    const { notHome } = render(() => useRobotFleetToggles({ heldRobots: [], chosenEntries, nodesByKey: {}, zh, load: async () => {} }));
+    assert.deepEqual(plain(notHome), [`a${separator}moving`]);
+  }
 });
 
 test("a refused cluster action stays told in its dialog through the polls", async () => {

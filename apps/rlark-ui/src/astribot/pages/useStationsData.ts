@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api";
 import { clustersApi, nodesApi } from "../../backend";
 import { useAutoRefresh } from "../../hooks";
@@ -20,20 +20,12 @@ function useListClock(items: StationItem[]) {
   return now;
 }
 
-async function readStations(
-  {
-    clusterID,
-    publicInventory,
-    zh,
-  }: { clusterID: string; publicInventory: boolean; zh: boolean },
-  signal: AbortSignal,
-) {
+async function listStations(clusterID: string, publicInventory: boolean, signal: AbortSignal) {
   const result: StationItem[] = [];
-  const tokens = new Set<string>();
   let next: string | undefined;
   do {
-    // The sorted inventory includes Node labels and camera metadata in each station.
-    const response = await stationsApi.list(
+    // The sorted inventory has the Node labels and camera metadata in each station.
+    const page = await stationsApi.list(
       {
         sort: publicInventory ? "name" : undefined,
         cluster_id: clusterID || undefined,
@@ -42,22 +34,42 @@ async function readStations(
       },
       signal,
     );
-    result.push(...response.items);
-    next = response.continue || undefined;
-    if (next && tokens.has(next)) {
-      throw new Error(bilingual(zh)("场站分页游标重复", "Repeated station page cursor"));
-    }
-    if (next) tokens.add(next);
+    result.push(...page.items);
+    next = page.continue || undefined;
   } while (next);
   return result;
 }
 
+async function readManagedStations(clusterID: string, signal: AbortSignal) {
+  const [records, clusters, nodes] = await Promise.all([
+    listStations(clusterID, false, signal),
+    clustersApi.list<ClusterSummary>(),
+    nodesApi.list(),
+  ]);
+  return { records, clusters, nodesByKey: indexNodes(nodes) };
+}
+
+type NodesByKey = Record<string, CRDNode>;
+export type UpdateNodes = (update: (current: NodesByKey) => NodesByKey) => void;
+
 // The Nodes by keyOf their stations, for the display names, labels and annotations of the site nodes.
 function useNodesByKey(publicInventory: boolean) {
-  const [nodesByKey, setNodesByKey] = useState<Record<string, CRDNode>>({});
+  // A robot keeps its name while its Node is away (it changes hands): lastSeen has every Node read so far.
+  const [{ nodesByKey, lastSeen }, setNodes] = useState<Record<"nodesByKey" | "lastSeen", NodesByKey>>({
+    nodesByKey: {},
+    lastSeen: {},
+  });
+  const updateNodes = useCallback<UpdateNodes>(
+    (update) =>
+      setNodes((current) => {
+        const latest = update(current.nodesByKey);
+        return { nodesByKey: latest, lastSeen: { ...current.lastSeen, ...latest } };
+      }),
+    [],
+  );
   useNodeEvents(
     (nodes, gone) =>
-      setNodesByKey((current) => {
+      updateNodes((current) => {
         const next = { ...current, ...indexNodes(nodes) };
         for (const key of gone) delete next[key];
         return next;
@@ -65,18 +77,55 @@ function useNodesByKey(publicInventory: boolean) {
     !publicInventory,
   );
 
-  // A robot keeps its name while its Node is away (it changes hands).
-  const lastNodes = useRef<Record<string, CRDNode>>({});
-  Object.assign(lastNodes.current, nodesByKey);
   const nodeAt = (namespace: string, name: string) =>
-    lastNodes.current[`${namespace}/${name}`] ?? { metadata: { name } };
+    lastSeen[`${namespace}/${name}`] ?? { metadata: { name } };
   const nodeOf = (item: StationItem) =>
     publicInventory
       ? { metadata: item.metadata }
       : nodeAt(item.metadata.namespace, item.metadata.name);
 
-  return { nodesByKey, setNodesByKey, nodeAt, nodeOf };
+  return { nodesByKey, updateNodes, nodeAt, nodeOf };
 }
+
+// One read of the page at a time: a new one, or cancel, drops the one that runs.
+function useLatestLoad(
+  read: (signal: AbortSignal) => Promise<void>,
+  errorText: (reason: Error) => string,
+) {
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const activeRequest = useRef<AbortController | null>(null);
+  const cancel = useCallback(() => activeRequest.current?.abort(), []);
+
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    cancel();
+    const controller = new AbortController();
+    const { signal } = controller;
+    activeRequest.current = controller;
+    try {
+      await read(signal);
+    } catch (reason) {
+      if (!signal.aborted) setError(errorText(reason as Error));
+    } finally {
+      if (!signal.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  };
+  return { status: { loading, refreshing, setRefreshing, error }, load, cancel };
+}
+
+const publicErrorText = (reason: Error, zh: boolean) =>
+  reason instanceof ApiError
+    ? bilingual(zh)(
+        `场站列表加载失败（HTTP ${reason.status}）`,
+        `Station list failed to load (HTTP ${reason.status})`,
+      )
+    : reason.message;
 
 export function useStationsData({
   clusterID,
@@ -87,17 +136,12 @@ export function useStationsData({
   publicInventory: boolean;
   zh: boolean;
 }) {
-  const t = bilingual(zh);
   const [items, setItems] = useState<StationItem[]>([]);
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const nodes = useNodesByKey(publicInventory);
   const [serverSummary, setServerSummary] = useState<StationSummary>();
   const { loadSiteNodes, setSiteDataState, ...site } = useSiteNodes(clusters, clusterID);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
   const now = useListClock(items);
-  const activeRequest = useRef<AbortController | null>(null);
 
   const loadSummary = async (signal: AbortSignal) => {
     const summary = await stationsApi.summary(clusterID || undefined, signal).catch(() => undefined);
@@ -105,7 +149,7 @@ export function useStationsData({
   };
 
   const loadPublicInventory = async (signal: AbortSignal) => {
-    const records = await readStations({ clusterID, publicInventory, zh }, signal);
+    const records = await listStations(clusterID, true, signal);
     if (signal.aborted) return;
     setItems(records);
     setSiteDataState("unavailable");
@@ -113,63 +157,24 @@ export function useStationsData({
 
   const loadManagedStations = async (signal: AbortSignal) => {
     void loadSummary(signal);
-    const [records, latestClusters, latestNodes] = await Promise.all([
-      readStations({ clusterID, publicInventory, zh }, signal),
-      clustersApi.list<ClusterSummary>(),
-      nodesApi.list(),
-    ]);
+    const latest = await readManagedStations(clusterID, signal);
     if (signal.aborted) return;
-    setClusters(latestClusters);
-    nodes.setNodesByKey(indexNodes(latestNodes));
-    setItems(records);
-    void loadSiteNodes(latestClusters, signal);
+    setClusters(latest.clusters);
+    nodes.updateNodes(() => latest.nodesByKey);
+    setItems(latest.records);
+    void loadSiteNodes(latest.clusters, signal);
   };
 
-  const loadErrorText = (reason: Error) =>
-    publicInventory && reason instanceof ApiError
-      ? t(
-          `场站列表加载失败（HTTP ${reason.status}）`,
-          `Station list failed to load (HTTP ${reason.status})`,
-        )
-      : reason.message;
-
-  const load = async () => {
-    setLoading(true);
-    setError("");
-    activeRequest.current?.abort();
-    const controller = new AbortController();
-    const { signal } = controller;
-    activeRequest.current = controller;
-    try {
-      await (publicInventory ? loadPublicInventory(signal) : loadManagedStations(signal));
-    } catch (reason) {
-      if (!signal.aborted) setError(loadErrorText(reason as Error));
-    } finally {
-      if (!signal.aborted) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  };
-
+  const { status, load, cancel } = useLatestLoad(
+    (signal) => (publicInventory ? loadPublicInventory(signal) : loadManagedStations(signal)),
+    (reason) => (publicInventory ? publicErrorText(reason, zh) : reason.message),
+  );
   useEffect(() => {
     setServerSummary(undefined);
-    return () => activeRequest.current?.abort();
-  }, [clusterID]);
+    return cancel;
+  }, [clusterID, cancel]);
   // What waits minutes before it reloads (a restart) still reads the cluster chosen by then.
   const { refresh } = useAutoRefresh(load, 30000, [clusterID]);
 
-  return {
-    items,
-    clusters,
-    ...nodes,
-    serverSummary,
-    ...site,
-    loading,
-    refreshing,
-    setRefreshing,
-    error,
-    now,
-    load: refresh,
-  };
+  return { items, clusters, ...nodes, serverSummary, ...site, ...status, now, load: refresh };
 }

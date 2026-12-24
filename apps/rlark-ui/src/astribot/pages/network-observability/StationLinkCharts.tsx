@@ -191,7 +191,7 @@ export function StationLinkHealth({
   const slices = counts.flatMap(({ tone, count }) => {
     if (!count) return [];
     const end = start + (count / links.length) * 100;
-    const slice = `var(--station-${tone}) ${start}% ${end}%`;
+    const slice = `var(--station-map-${tone}) ${start}% ${end}%`;
     start = end;
     return [slice];
   });

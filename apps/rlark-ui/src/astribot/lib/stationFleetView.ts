@@ -1,5 +1,6 @@
-import type { CRDNode } from "../../types";
+import type { ClusterSummary, CRDNode } from "../../types";
 import type { StationItem } from "../api";
+import { WALL_PAGE_SIZE } from "./cameraWallLayout.js";
 import { nodeLabel } from "./displayName.js";
 import { controlledRobot, isRobotNode, type ControlledRobot } from "./robotPower.js";
 import { stationPhase } from "./stationDisplay.js";
@@ -107,6 +108,14 @@ export function filterFleet({
   });
 }
 
+// The clusters with robots first, each part by name.
+export const orderClusters = (clusters: ClusterSummary[], robotClusterIDs: Set<string>) =>
+  [...clusters].sort(
+    (a, b) =>
+      Number(robotClusterIDs.has(b.id)) - Number(robotClusterIDs.has(a.id)) ||
+      a.name.localeCompare(b.name),
+  );
+
 // By cluster, the clusters with robots first.
 export function groupFleet(
   visible: FleetStation[],
@@ -168,21 +177,19 @@ export function pageFleet({
   visibleRobots,
   isRobotItem,
   layout,
-  wallPageSize,
 }: {
   fleet: FleetStation[];
   groupedItems: FleetStation[];
   visibleRobots: FleetStation[];
   isRobotItem: (item: StationItem) => boolean;
   layout: FleetLayout;
-  wallPageSize: number;
 }) {
   const unfolded = groupedItems.filter((item) => !layout.collapsed.has(groupOf(item)));
   const cards = pageOf(unfolded, layout.cardPageSize, layout.cardPage);
   const wallItems = layout.wallKeys.size
     ? fleet.filter((item) => isRobotItem(item) && layout.wallKeys.has(selectionKey(item)))
     : visibleRobots;
-  const wall = pageOf(wallItems, wallPageSize, layout.wallPage);
+  const wall = pageOf(wallItems, WALL_PAGE_SIZE, layout.wallPage);
   return {
     unfolded,
     cardPages: cards.pages,
