@@ -50,23 +50,18 @@ func scopeFromData(data map[string]string) (MemberScope, error) {
 	return MemberScope{}, errors.New("station operator scope requires all mode or a nonempty selected member list")
 }
 
-// ScopeRecord creates the immutable record consumed by the release and both services.
-func ScopeRecord(all bool, members map[string]string) (*corev1.ConfigMap, error) {
-	if all && len(members) != 0 {
-		return nil, errors.New("all mode cannot specify selected members")
-	}
+// ScopeRecord is the immutable record consumed by the release and both services: all members, or the selected ones, the
+// UIDs of their registrations by cluster ID.
+func ScopeRecord(all bool, members map[string]string) *corev1.ConfigMap {
 	data := map[string]string{"mode": "all"}
 	if !all {
 		encoded, _ := json.Marshal(members)
 		data = map[string]string{"mode": "selected", "members": string(encoded)}
 	}
-	if _, err := scopeFromData(data); err != nil {
-		return nil, err
-	}
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: ScopeName, Namespace: identity.StationOperatorNamespace},
 		Data:       data, Immutable: ptr.To(true),
-	}, nil
+	}
 }
 
 func ReadMemberScope(ctx context.Context, configs coreclient.ConfigMapInterface) (MemberScope, error) {

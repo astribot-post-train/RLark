@@ -58,10 +58,7 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 	if _, err := management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("member-b").Create(t.Context(), excluded, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	scope, err := ScopeRecord(false, map[string]string{"cluster-a": "cluster-a-uid"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	scope := ScopeRecord(false, map[string]string{"cluster-a": "cluster-a-uid"})
 	scopeStore := kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(identity.StationOperatorNamespace)
 	device := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name: "robot", UID: "original", Labels: map[string]string{"rlark.io/robot-model": "s1u", stationRestartReady: "original"},

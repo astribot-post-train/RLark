@@ -16,12 +16,15 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/util/retry"
 )
 
 // LabelIdentity marks the token Secrets of an identity with the component's name.
@@ -143,6 +146,38 @@ func Upsert[T metav1.Object](ctx context.Context, client objects[T], desired T, 
 	change(current)
 	_, err = client.Update(ctx, current, metav1.UpdateOptions{})
 	return err
+}
+
+// Amend writes the object of template's name, or template itself where there is none, as change leaves it. Nothing is
+// written when change refuses it or leaves an object that is there as it was; when another writer was faster, change
+// judges the object anew.
+func Amend[T interface {
+	metav1.Object
+	runtime.Object
+}](ctx context.Context, client objects[T], template T, change func(current T) error) error {
+	writtenMeanwhile := func(err error) bool { return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err) }
+	return retry.OnError(retry.DefaultBackoff, writtenMeanwhile, func() error {
+		current, err := client.Get(ctx, template.GetName(), metav1.GetOptions{})
+		absent := apierrors.IsNotFound(err)
+		if absent {
+			current = template.DeepCopyObject().(T)
+		} else if err != nil {
+			return err
+		}
+		read := current.DeepCopyObject()
+		if err := change(current); err != nil {
+			return err
+		}
+		if absent {
+			_, err = client.Create(ctx, current, metav1.CreateOptions{})
+			return err
+		}
+		if equality.Semantic.DeepEqual(read, current) {
+			return nil
+		}
+		_, err = client.Update(ctx, current, metav1.UpdateOptions{})
+		return err
+	})
 }
 
 // Tokens lists the component's token Secrets, the newest last.

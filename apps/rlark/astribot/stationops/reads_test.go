@@ -45,10 +45,7 @@ func readsOf(t *testing.T, members MemberClients, clusters ...string) ReadRoutes
 				"metadata": map[string]any{"name": "robot", "namespace": "agent-" + name},
 				"spec":     map[string]any{"clusterID": name, "nodeUID": "robot-uid"}, "status": map[string]any{"phase": "Enrolled"}}})
 	}
-	scope, err := ScopeRecord(true, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	scope := ScopeRecord(true, nil)
 	return ReadRoutes{Targets: KubernetesTargets{
 		Management: fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 			map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, records...),

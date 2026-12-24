@@ -35,10 +35,7 @@ func SetScope(ctx context.Context, management dynamic.Interface, core kubernetes
 		}
 		members[id] = string(cluster.UID)
 	}
-	record, err := stationops.ScopeRecord(all, members)
-	if err != nil {
-		return err
-	}
+	record := stationops.ScopeRecord(all, members)
 	store := core.CoreV1().ConfigMaps(identity.StationOperatorNamespace)
 	if _, err := store.Create(ctx, record, metav1.CreateOptions{}); !apierrors.IsAlreadyExists(err) {
 		return err
