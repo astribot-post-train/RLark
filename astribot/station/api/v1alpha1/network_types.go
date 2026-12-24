@@ -224,6 +224,13 @@ type SiteNetworkUplink struct {
 	Gateway string `json:"gateway"`
 }
 
+// RelayTokenNamespace holds the relay token of each site with discovery, on the management plane.
+const RelayTokenNamespace = "default"
+
+// RelayTokenSecretName is the Secret of a site's relay token (key "token"), which management-rbac.yaml lets
+// station-controller and Station API read by name.
+func RelayTokenSecretName(site string) string { return "station-relay-token-" + site }
+
 // SiteNetworkDiscovery has the hubs of a site look, on the site's own
 // network, for machines that are not nodes yet: hosts whose SSH host key is
 // one a NodeClass declares as its factory's. A hub reads the key and asks for

@@ -2,20 +2,13 @@ package stationidentity
 
 import (
 	"context"
-	"crypto/ecdh"
-	"crypto/hkdf"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,65 +45,6 @@ func NewNetworkDocuments(client dynamic.Interface, enrolled *KeyIndex) *NetworkD
 	return d
 }
 
-const documentChallengeLife = time.Minute
-
-type documentRequest struct {
-	PublicKey string `json:"public_key"`
-	Challenge string `json:"challenge,omitempty"`
-	Proof     string `json:"proof,omitempty"`
-}
-
-// serverKey is the server's key for one challenge of one node.
-func (d *NetworkDocuments) serverKey(challenge, publicKey []byte) *ecdh.PrivateKey {
-	// Neither call fails for these lengths.
-	seed, _ := hkdf.Key(sha256.New, d.secret[:], nil, "rlark station network document challenge"+string(challenge)+string(publicKey), 32)
-	key, _ := ecdh.X25519().NewPrivateKey(seed)
-	return key
-}
-
-// proven says whether the request proves its public key; if not, it has
-// answered the request, with a challenge.
-func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest) bool {
-	publicKey, valid := wireguardKey(request.PublicKey)
-	if !valid {
-		writeError(w, http.StatusBadRequest, "public_key must be a WireGuard public key")
-		return false
-	}
-	now := d.Now()
-	challenge, _ := base64.StdEncoding.DecodeString(request.Challenge)
-	proof, _ := base64.StdEncoding.DecodeString(request.Proof)
-	if d.proves(publicKey, challenge, proof, now) {
-		return true
-	}
-	// Also the answer to a proof that is wrong, too old or for the
-	// challenge of another process: the node starts over with this one.
-	challenge = binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
-	challenge = append(challenge, make([]byte, 16)...)
-	_, _ = rand.Read(challenge[8:])
-	writeJSON(w, http.StatusUnauthorized, map[string]string{
-		"challenge":  base64.StdEncoding.EncodeToString(challenge),
-		"server_key": base64.StdEncoding.EncodeToString(d.serverKey(challenge, publicKey).PublicKey().Bytes()),
-	})
-	return false
-}
-
-// proves says whether proof is the one the holder of the key's private half makes for a challenge that is still good.
-func (d *NetworkDocuments) proves(publicKey, challenge, proof []byte, now time.Time) bool {
-	if len(challenge) != 24 || now.Sub(time.Unix(int64(binary.BigEndian.Uint64(challenge)), 0)) > documentChallengeLife {
-		return false
-	}
-	node, _ := ecdh.X25519().NewPublicKey(publicKey)
-	shared, err := d.serverKey(challenge, publicKey).ECDH(node)
-	if err != nil {
-		// A key of low order has no secret with anyone: it proves nothing.
-		return false
-	}
-	mac := hmac.New(sha256.New, shared)
-	mac.Write([]byte(nodeapi.ProofLabel))
-	mac.Write(challenge)
-	return hmac.Equal(mac.Sum(nil), proof)
-}
-
 func (d *NetworkDocuments) ServeDocument(w http.ResponseWriter, r *http.Request) {
 	var request documentRequest
 	if !decodeBody(w, r, &request) || !d.proven(w, request) {
@@ -131,11 +65,8 @@ func (d *NetworkDocuments) ServeDocument(w http.ResponseWriter, r *http.Request)
 // document is the document of the node that holds the key (holder), "" when there is none.
 func (d *NetworkDocuments) document(ctx context.Context, key string) (config, hash string, err error) {
 	holder, err := d.holder(ctx, key)
-	if holder == nil || err != nil {
+	if err != nil || holder == nil || holder.config == "" {
 		return "", "", err
-	}
-	if holder.config == "" {
-		return "", "", nil
 	}
 	return documentWithRelayToken(ctx, d.Client, holder)
 }
@@ -167,11 +98,12 @@ func documentWithRelayToken(ctx context.Context, client dynamic.Interface, holde
 	return string(data), hexDigest(data), nil
 }
 
-// relayToken is the relay token of a site, "" when its Secret is not there or not among those this API may read: the
-// Hub keeps its tunnel without one, and the SiteNetwork's condition GatewayRelayReady names the Secret.
+// relayToken is the relay token of a site, "" when its Secret is not there or its Role does not name it: the Hub keeps
+// its tunnel without one, and station-controller, which reads the Secrets by the same Role, names what is missing in
+// the SiteNetwork's condition GatewayRelayReady.
 func relayToken(ctx context.Context, client dynamic.Interface, site string) (string, error) {
 	secrets := corev1.SchemeGroupVersion.WithResource("secrets")
-	secret, err := client.Resource(secrets).Namespace("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
+	secret, err := client.Resource(secrets).Namespace(v1alpha1.RelayTokenNamespace).Get(ctx, v1alpha1.RelayTokenSecretName(site), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
 		return "", nil
 	}
@@ -179,43 +111,4 @@ func relayToken(ctx context.Context, client dynamic.Interface, site string) (str
 		return "", errors.New("could not read the Hub's relay token")
 	}
 	return string(typed[corev1.Secret](secret.Object).Data["token"]), nil
-}
-
-// holder is what holds the document of the node with the key: its enrollment, or else the admission the machine
-// redeemed and has not yet enrolled from; nil, none.
-func (d *NetworkDocuments) holder(ctx context.Context, key string) (*KeyHolder, error) {
-	enrollment, err := d.enrollment(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	if enrollment == nil {
-		admitted, err := d.Admitted.Lookup(ctx, key)
-		return admitted[key], err
-	}
-	// The key may have left the enrollment since it was listed.
-	if enrollment.Status.PublicKey != key {
-		return nil, nil
-	}
-	return enrolledHolder(enrollment), nil
-}
-
-// enrollment is the enrollment the index has for the key, as it is now; nil when it is not Enrolled any more.
-func (d *NetworkDocuments) enrollment(ctx context.Context, key string) (*v1alpha1.NetworkEnrollment, error) {
-	enrolled, err := d.Enrolled.Lookup(ctx, key)
-	if err != nil || enrolled[key] == nil {
-		return nil, err
-	}
-	indexed := enrolled[key]
-	object, err := d.Client.Resource(NetworkEnrollmentGVR).Namespace(indexed.namespace).Get(ctx, indexed.name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	enrollment := typed[v1alpha1.NetworkEnrollment](object.Object)
-	if enrollment.Status.Phase != v1alpha1.NetworkEnrollmentEnrolled {
-		return nil, nil
-	}
-	return enrollment, nil
 }

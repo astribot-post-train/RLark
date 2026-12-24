@@ -12,13 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-const (
-	relayTokenNamespace = "default"
-	relayTokenPrefix    = "station-relay-token-"
-)
-
-func relayTokenName(site string) string { return relayTokenPrefix + site }
-
 func validRelayToken(value []byte) bool {
 	decoded, err := base64.StdEncoding.DecodeString(string(value))
 	return err == nil && len(decoded) == 32 && base64.StdEncoding.EncodeToString(decoded) == string(value)
@@ -36,8 +29,8 @@ func (r *NetworkReconciler) gatewayRelayCondition(ctx context.Context, spec stat
 		}
 		enabled = true
 		secret := &corev1.Secret{}
-		name := relayTokenName(site.Name)
-		if err := r.reader.Get(ctx, types.NamespacedName{Namespace: relayTokenNamespace, Name: name}, secret); apierrors.IsNotFound(err) {
+		name := stationv1alpha1.RelayTokenSecretName(site.Name)
+		if err := r.reader.Get(ctx, types.NamespacedName{Namespace: stationv1alpha1.RelayTokenNamespace, Name: name}, secret); apierrors.IsNotFound(err) {
 			missing = append(missing, name)
 		} else if err != nil {
 			unreadable = append(unreadable, name)

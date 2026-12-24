@@ -51,7 +51,7 @@ func (g *Service) machineRelay(ctx context.Context, name string) (string, string
 	if _, _, err := net.SplitHostPort(endpoint); site == "" || err != nil {
 		return "", "", fmt.Errorf("the scanned Machine has no valid site relay endpoint (%q)", endpoint)
 	}
-	secret, err := g.rawClient.CoreV1().Secrets("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
+	secret, err := g.rawClient.CoreV1().Secrets(stationv1alpha1.RelayTokenNamespace).Get(ctx, stationv1alpha1.RelayTokenSecretName(site), metav1.GetOptions{})
 	if err != nil || len(secret.Data["token"]) == 0 {
 		return endpoint, "", fmt.Errorf("the site relay token for %s is unavailable", site)
 	}
