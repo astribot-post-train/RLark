@@ -1,12 +1,14 @@
 package stationidentity
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -234,29 +236,24 @@ func observationStatus(evidence Evidence, observation Observation, wireguard *wi
 	return status
 }
 
+// observedNodeIdentity is the machine type and model the Node's labels declare: rlark.io/robot-model and
+// rlark.io/node-category on a robot, station.rlark.io/machine-type where an admission or an administrator names the
+// type. Labels that name no type are no identity.
 func observedNodeIdentity(evidence Evidence, receivedAt time.Time) map[string]interface{} {
 	labels := evidence.NodeLabels
-	category := ""
-	switch strings.ToLower(labels["station.rlark.io/machine-type"]) {
-	case "robot":
-		category = "Robot"
-	case "server":
-		category = "Server"
-	}
+	declared, robotModel, nodeCategory := strings.ToLower(labels["station.rlark.io/machine-type"]), labels["rlark.io/robot-model"], labels["rlark.io/node-category"]
 	model := labels["station.rlark.io/machine-model"]
-	// Nodes labelled before station.rlark.io/machine-type existed carry only
-	// rlark.io/robot-model or rlark.io/node-category.
-	if category == "" {
-		if legacyModel := labels["rlark.io/robot-model"]; legacyModel != "" || labels["rlark.io/node-category"] == "robot" {
-			category = "Robot"
-			if model == "" {
-				model = legacyModel
-			}
-		} else if labels["rlark.io/node-category"] != "" {
-			category = "Server"
-		}
-	}
-	if category == "" && model == "" {
+	var category v1alpha1.MachineCategory
+	switch {
+	case declared == "robot":
+		category = v1alpha1.MachineCategoryRobot
+	case declared == "server":
+		category = v1alpha1.MachineCategoryServer
+	case robotModel != "" || nodeCategory == "robot":
+		category, model = v1alpha1.MachineCategoryRobot, cmp.Or(model, robotModel)
+	case nodeCategory != "":
+		category = v1alpha1.MachineCategoryServer
+	default:
 		return nil
 	}
 	return map[string]interface{}{

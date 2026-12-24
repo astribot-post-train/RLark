@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,33 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	_, gateway := reported["gateway"]
 	if pressures, found := reported["pressures"].([]interface{}); reported["nodeUID"] != "reinstalled" || wireguard || bootTime || gateway || !found || len(pressures) != 0 {
 		t.Fatalf("the latest report kept what the one before it said, or its pressures are not an empty list: %v", reported)
+	}
+}
+
+// The record's schema takes no identity without a category: one written for a model alone had the whole report refused.
+func TestObservedNodeIdentityIsOfLabelsThatNameAMachineType(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		labels          map[string]string
+		category, model string
+	}{
+		{"a robot by its model", map[string]string{"rlark.io/robot-model": "s1u"}, "Robot", "s1u"},
+		{"a robot by its category", map[string]string{"rlark.io/node-category": "robot"}, "Robot", ""},
+		{"a server by its type", map[string]string{"station.rlark.io/machine-type": "server", "station.rlark.io/machine-model": "r740"}, "Server", "r740"},
+		{"a server by its category", map[string]string{"rlark.io/node-category": "cloud"}, "Server", ""},
+		{"a model without a type", map[string]string{"station.rlark.io/machine-model": "r740"}, "", ""},
+		{"no labels", nil, "", ""},
+	} {
+		identity := observedNodeIdentity(Evidence{NodeLabels: test.labels}, time.Now())
+		if test.category == "" {
+			if identity != nil {
+				t.Errorf("%s: %v", test.name, identity)
+			}
+			continue
+		}
+		if fmt.Sprint(identity["category"]) != test.category || identity["model"] != test.model {
+			t.Errorf("%s: %v", test.name, identity)
+		}
 	}
 }
 
