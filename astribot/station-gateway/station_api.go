@@ -82,6 +82,8 @@ func (s stationAPISource) lay() error {
 type stationClient struct {
 	directory string // holds station-api.json
 	key       wgtypes.Key
+	// hubURL and hubCAFile are for askAsHub where there is no station-api.json.
+	hubURL, hubCAFile string
 
 	mu      sync.Mutex
 	url     string    // asked last, "" when nothing was asked yet
@@ -106,9 +108,9 @@ func (c *stationClient) ask(path string, request provable) (string, int, []byte,
 // no station-api.json: its pod is given the address and mounts the CA.
 func (c *stationClient) askAsHub(path string, request provable) (int, []byte, error) {
 	url, ca, err := stationAPIOf(c.directory)
-	if given := os.Getenv("STATION_API_URL"); errors.Is(err, errNoStationAPI) && given != "" {
-		url = given
-		ca, err = os.ReadFile(os.Getenv("STATION_API_CA_FILE"))
+	if errors.Is(err, errNoStationAPI) && c.hubURL != "" {
+		url = c.hubURL
+		ca, err = os.ReadFile(c.hubCAFile)
 	}
 	if err != nil {
 		return 0, nil, err

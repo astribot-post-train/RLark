@@ -170,6 +170,21 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	}
 }
 
+// A hub whose tunnel a pod runs has no station-api.json: what only a hub asks
+// goes to the address its pod was given, and nothing else is asked.
+func TestAHubWithoutTheFileAsksWhereItsPodIsTold(t *testing.T) {
+	mounted := t.TempDir()
+	server := newDocumentServer(t, mounted, `{"interface":"st-wg0"}`)
+	key, _ := wgtypes.GeneratePrivateKey()
+	api := &stationClient{directory: t.TempDir(), key: key, hubURL: server.URL, hubCAFile: filepath.Join(mounted, "ca.crt")}
+	if status, _, err := api.askAsHub("/v1/network/document", &nodeapi.KeyProof{}); status != http.StatusOK || err != nil {
+		t.Fatalf("as a hub: %d %v", status, err)
+	}
+	if state := ownDocument(api, filepath.Join(mounted, "computed.json")); state != "" {
+		t.Fatalf("its own document was asked for: %q", state)
+	}
+}
+
 func TestOwnDocumentProof(t *testing.T) {
 	directory := t.TempDir()
 	server := newDocumentServer(t, directory, "")

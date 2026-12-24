@@ -34,6 +34,11 @@ var (
 	resolvPath = flag.String("resolv-file", os.Getenv("STATION_GATEWAY_RESOLV_FILE"),
 		"optional file in which the configuration's name servers are kept, "+
 			"for the kubelet to give to pods; without any, the machine's own")
+	apiURL = flag.String("station-api-url", os.Getenv("STATION_API_URL"),
+		"Station API's address, for a hub whose tunnel a pod runs; "+
+			"with --station-api-directory: the address to keep there, as the machine reaches it")
+	apiCA = flag.String("station-api-ca", os.Getenv("STATION_API_CA_FILE"),
+		"the file that holds the CA of Station API's certificate, for --station-api-url")
 	machineResolv = cmp.Or(os.Getenv("STATION_GATEWAY_MACHINE_RESOLV"), "/run/systemd/resolve/resolv.conf,/etc/resolv.conf")
 	publicKey     = flag.Bool("public-key", false, "create the node's key if it has none, print the public key and exit")
 	await         = flag.Bool("await-peers", false,
@@ -56,10 +61,6 @@ var (
 	apiDirectory = flag.String("station-api-directory", "",
 		"with --keep-host-program: the directory of the machine's service configuration, "+
 			"as the container sees it, in which to keep station-api.json and the CA")
-	apiURL = flag.String("station-api-url", "",
-		"with --station-api-directory: Station API's address, as the machine reaches it")
-	apiCA = flag.String("station-api-ca", "",
-		"with --station-api-directory: the file that holds the CA of Station API's certificate")
 )
 
 func main() {
@@ -92,7 +93,8 @@ func main() {
 		}
 	default:
 		runTunnel(from, nodeFiles{key: *keyPath, identity: *identityPath, observation: *observationPath,
-			hosts: *hostsPath, resolv: *resolvPath, machineResolv: strings.Split(machineResolv, ",")})
+			hosts: *hostsPath, resolv: *resolvPath, machineResolv: strings.Split(machineResolv, ",")},
+			&stationClient{directory: filepath.Dir(*configPath), hubURL: *apiURL, hubCAFile: *apiCA})
 	}
 }
 

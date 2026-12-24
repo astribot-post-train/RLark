@@ -33,11 +33,13 @@ func remove(path, what string, report func(string, ...any)) {
 	}
 }
 
-func runTunnel(from sources, files nodeFiles) {
+// runTunnel is the service: api is without the key, which is read here.
+func runTunnel(from sources, files nodeFiles, api *stationClient) {
 	remove(files.observation, "interface observation", log.Fatalf)
 	defer os.Remove(files.observation)
 	remove(readinessPath, "readiness", log.Fatalf)
 	key := loadKey(files.key)
+	api.key = key
 	directory := filepath.Dir(files.key)
 	// The directory may have been created by the kubelet with a wider mode.
 	if err := os.Chmod(directory, 0700); err != nil {
@@ -57,7 +59,6 @@ func runTunnel(from sources, files nodeFiles) {
 	linkPath := filepath.Join(directory, "link.json")
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	api := &stationClient{directory: filepath.Dir(from.static), key: key}
 	t := tunnel{from: from, files: files, key: key, links: newHealer(linkPath, api, time.Now()), program: program}
 	t.pass() // the first document is there for what follows
 	if from.computed != "" {
