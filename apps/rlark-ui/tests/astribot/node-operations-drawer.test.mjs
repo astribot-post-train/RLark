@@ -31,3 +31,17 @@ test("Escape closes the operation drawer", async () => {
   escapes.at(-1).onClose();
   assert.equal(drawer(), undefined);
 });
+
+test("an open drawer follows its operation until it ends, however long it runs", async () => {
+  const reads = [];
+  const poll = (name, clusterID, { maxAttempts, onUpdate }) => {
+    for (let attempt = 1; attempt <= Math.min(maxAttempts, 200); attempt++) {
+      reads.push(attempt);
+      onUpdate({ ...running, status: { phase: attempt === 200 ? "Succeeded" : "Running" } });
+    }
+  };
+  const { drawer } = await openDrawer(async (...args) => poll(...args));
+  drawer();
+  assert.equal(drawer().props.operation.status.phase, "Succeeded");
+  assert.equal(reads.length, 200);
+});

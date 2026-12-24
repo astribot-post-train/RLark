@@ -75,7 +75,7 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
   );
 }
 
-// The operations of a cluster, and the one shown: read at once and every 3 s until it ends, for three minutes.
+// The operations of a cluster, and the one shown: read at once and every 3 s until it ends or is closed.
 function useNodeOperations(clusterID: string) {
   const [operations, setOperations] = useState<NodeOperation[]>([]);
   const [loading, setLoading] = useState(false);
@@ -106,7 +106,7 @@ function useNodeOperations(clusterID: string) {
     const controller = new AbortController();
     void pollNodeOperation(shownName, clusterID, {
       intervalMs: 3000,
-      maxAttempts: 60,
+      maxAttempts: Infinity,
       signal: controller.signal,
       onUpdate: (operation) => {
         setShownError("");
