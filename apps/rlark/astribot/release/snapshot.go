@@ -1,8 +1,6 @@
-// Package release holds what a release batch is checked against: a snapshot
-// of the management plane, the checks that compare two snapshots, and the
-// stages of a batch with the checks each one names. The checks are the
-// readings a person took at each step of a rollout; a controller that walks
-// the stages calls the same ones.
+// Package release brings a site to a release. A Run walks the stages of stages.yaml; the Site is what it reads and
+// writes; each stage is done once its changes read back and its checks hold, which compare a Snapshot of the
+// management plane with the one taken before the run.
 package release
 
 import (

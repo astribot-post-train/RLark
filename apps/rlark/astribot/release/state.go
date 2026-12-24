@@ -102,10 +102,9 @@ func short(value string) string {
 	return value
 }
 
-// samePlaneImage: two references are one image of the control plane's machine when they name the same digest, by
-// whichever registry or repository the machine pulls it from (environment controlPlane.images: localhost:5555);
-// without digests, when they are equal. A member cluster's image is the name the release states, nothing else: a
-// node pulls it by that name, so another registry's name for the same digest is a change.
+// samePlaneImage: two references are one image of the control plane's machine when they name the same digest, whichever
+// registry the machine pulls it from (environment controlPlane.images); without digests, when they are equal. It is not
+// for a member cluster's image: a node pulls by the name, so another name for the same digest is a change there.
 func samePlaneImage(a, b string) bool {
 	_, da, digestA := strings.Cut(a, "@sha256:")
 	_, db, digestB := strings.Cut(b, "@sha256:")

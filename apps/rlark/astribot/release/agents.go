@@ -133,10 +133,9 @@ func (r *Run) daemonSetsLeft(ctx context.Context, namespace string, names []stri
 }
 
 // stationDaemonSet is one of Station's DaemonSets as a cluster has it and as the run makes it; neither where the
-// cluster does not run it. A run with a tree makes it what the tree's station-agent.yaml states, the whole spec but
-// the selector (which a DaemonSet keeps), with the release's images: the template and the binaries it starts are one
-// commit's and are written at once. A run without one (going back, or to a record) sets its images only. The cluster's
-// rollout policy (the annotation rlark.io/rollout, which the DaemonSet was made with) stays as it is.
+// cluster does not run it. A run with a tree writes the spec the tree states and the release's images at once, so that
+// a template never starts another commit's binaries; a run without one sets the images only. The selector and the
+// annotation rlark.io/rollout, both the DaemonSet's since it was made, stay.
 func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, made *appsv1.DaemonSet, err error) {
 	has, err = r.Site.Members[cluster].AppsV1().DaemonSets(stationNamespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
