@@ -1,7 +1,6 @@
 package release
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -9,14 +8,12 @@ import (
 	"strings"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/yaml"
 )
 
 // The objects of a member cluster the release deploys by itself: what a
@@ -249,82 +246,4 @@ func agreeing(read, image string) string {
 		return read
 	}
 	return read + " | " + image
-}
-
-// clusterAgent is the cluster's agent, whatever it was named when it was installed: the Deployment of
-// rlark-system whose container runs the agent in its cluster mode (--mode=cluster), and that container's index.
-func clusterAgent(ctx context.Context, member kubernetes.Interface) (*appsv1.Deployment, int, error) {
-	deployments, err := member.AppsV1().Deployments(agentNamespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, 0, err
-	}
-	var found []*appsv1.Deployment
-	at := 0
-	for i := range deployments.Items {
-		for c, container := range deployments.Items[i].Spec.Template.Spec.Containers {
-			if runsInClusterMode(slices.Concat(container.Command, container.Args)) {
-				found, at = append(found, &deployments.Items[i]), c
-			}
-		}
-	}
-	if len(found) != 1 {
-		return nil, 0, fmt.Errorf("%d Deployments of %s run the agent with --mode=cluster; a cluster has one", len(found), agentNamespace)
-	}
-	return found[0], at, nil
-}
-
-// argument is the value of the flag name in args, given as name=value or as name value.
-func argument(args []string, name string) string {
-	for i, arg := range args {
-		if value, found := strings.CutPrefix(arg, name+"="); found {
-			return value
-		} else if arg == name && i+1 < len(args) {
-			return args[i+1]
-		}
-	}
-	return ""
-}
-
-// setArgument gives the flag name in args value, in the form it is given; when appendMissing is true and name is
-// absent, it appends name=value.
-func setArgument(args []string, name, value string, appendMissing bool) []string {
-	for i, arg := range args {
-		if strings.HasPrefix(arg, name+"=") {
-			args[i] = name + "=" + value
-			return args
-		} else if arg == name && i+1 < len(args) {
-			args[i+1] = value
-			return args
-		}
-	}
-	if appendMissing {
-		return append(args, name+"="+value)
-	}
-	return args
-}
-
-func runsInClusterMode(args []string) bool {
-	for i, arg := range args {
-		if arg == "--mode=cluster" || arg == "--mode" && i+1 < len(args) && args[i+1] == "cluster" {
-			return true
-		}
-	}
-	return false
-}
-
-// statedStationDaemonSet is the DaemonSet name of the tree's astribot/station/deploy/station-agent.yaml, rendered with the
-// cluster's images and the site's pull account.
-func statedStationDaemonSet(file, name string, want ClusterState) (*appsv1.DaemonSet, error) {
-	rendered := strings.NewReplacer("REPLACE_RLARK_IMAGE", want.StationAgent, "REPLACE_PRIVATE_WIREGUARD_IMAGE", want.StationWireguard,
-		"REPLACE_IMAGE_PULL_SECRET", want.StationPullSecret).Replace(file)
-	for _, document := range bytes.Split([]byte(rendered), []byte("\n---")) {
-		var daemonSet appsv1.DaemonSet
-		if err := yaml.Unmarshal(document, &daemonSet); err != nil {
-			return nil, fmt.Errorf("station-agent.yaml: %w", err)
-		}
-		if daemonSet.Kind == "DaemonSet" && daemonSet.Name == name {
-			return &daemonSet, nil
-		}
-	}
-	return nil, fmt.Errorf("station-agent.yaml has no DaemonSet %s", name)
 }

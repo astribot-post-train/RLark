@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -11,10 +12,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/yaml"
 )
 
 // stationAgentChanges are the Station agents' images and pull account, and with a tree every field of a Station
@@ -48,27 +47,6 @@ func (r *Run) stationAgentChanges(ctx context.Context, current State) ([]Change,
 		}
 	}
 	return changes, nil
-}
-
-// setAgents writes each cluster's agent, one cluster at a time: the next only once this one's agent is ready.
-func (r *Run) setAgents(ctx context.Context, _ State) error {
-	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
-		member, want := r.Site.Members[name], r.Desired.Clusters[name]
-		var deployment string
-		// The Deployment's controller writes its status meanwhile: a write that conflicts reads it anew.
-		if err := r.retryWrite(ctx, func() (err error) {
-			deployment, err = setAgent(ctx, member, want, r.memberLease(name))
-			return err
-		}); err != nil {
-			return fmt.Errorf("cluster %s: %w", name, err)
-		}
-		if err := r.wait(ctx, "cluster-agents: cluster "+name, r.Timeout, func() (string, error) {
-			return deploymentSettled(ctx, member, agentNamespace, deployment, want.Agent)
-		}); err != nil {
-			return fmt.Errorf("cluster %s: %w", name, err)
-		}
-	}
-	return nil
 }
 
 // setNodeAgents changes each cluster's declared node agent image, which its cluster agent rolls out.
@@ -150,52 +128,6 @@ func (r *Run) daemonSetsLeft(ctx context.Context, namespace string, stated func(
 	return left, nil
 }
 
-// agentReadyPort is where the cluster agent answers /readyz.
-const agentReadyPort = 10382
-
-// The cluster agent's metrics and pprof, on its node's loopback only (it runs on the host network), and the memory
-// it may hold: past the limit the agent is restarted instead of starving the node's workloads.
-const (
-	agentMetricsAddress = "127.0.0.1:10381"
-	agentMemoryLimit    = "4Gi"
-	agentMemoryRequest  = "256Mi"
-)
-
-// agentShape is what setAgent states of the agent besides its images, as Read reads it back.
-var agentShape = agentShapeOf(agentMemoryLimit, agentMetricsAddress)
-
-func agentShapeOf(memoryLimit, metrics string) string {
-	return fmt.Sprintf("memory limit %s, metrics %s", memoryLimit, metrics)
-}
-
-// setAgent gives the cluster agent its image, the tools it hands to Tasks, its readiness probe and its shape. The
-// agent is one Pod on its node's network: the one before goes before the next comes, or the two want the same ports.
-// It returns the agent's Deployment's name.
-func setAgent(ctx context.Context, member kubernetes.Interface, want ClusterState, check func(context.Context) error) (string, error) {
-	deployment, at, err := clusterAgent(ctx, member)
-	if err != nil {
-		return "", err
-	}
-	container := &deployment.Spec.Template.Spec.Containers[at]
-	container.Image = want.Agent
-	container.Args = setArgument(container.Args, "--image", want.Tools, false)
-	container.Args = setArgument(container.Args, "--metrics-bind-address", agentMetricsAddress, true)
-	container.Resources.Requests = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryRequest)}
-	container.Resources.Limits = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryLimit)}
-	container.ReadinessProbe = &corev1.Probe{
-		ProbeHandler:  corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(agentReadyPort)}},
-		PeriodSeconds: 5, TimeoutSeconds: 3, FailureThreshold: 3,
-	}
-	if deployment.Spec.Template.Spec.HostNetwork {
-		deployment.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
-	}
-	if err := check(ctx); err != nil {
-		return "", err
-	}
-	_, err = member.AppsV1().Deployments(agentNamespace).Update(ctx, deployment, metav1.UpdateOptions{})
-	return deployment.Name, err
-}
-
 // stationDaemonSet is one of Station's DaemonSets as a cluster has it and as the run makes it; neither where the
 // cluster does not run it. A run with a tree makes it what the tree's station-agent.yaml states, the whole spec but
 // the selector (which a DaemonSet keeps), with the release's images: the template and the binaries it starts are one
@@ -239,4 +171,21 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 // stationDaemonSetView is what a run compares of a Station DaemonSet, as JSON has it.
 func stationDaemonSetView(daemonSet *appsv1.DaemonSet) any {
 	return jsonValue(map[string]any{"metadata": map[string]any{"annotations": map[string]string{rolloutAnnotation: daemonSet.Annotations[rolloutAnnotation]}}, "spec": daemonSet.Spec})
+}
+
+// statedStationDaemonSet is the DaemonSet name of the tree's astribot/station/deploy/station-agent.yaml, rendered with the
+// cluster's images and the site's pull account.
+func statedStationDaemonSet(file, name string, want ClusterState) (*appsv1.DaemonSet, error) {
+	rendered := strings.NewReplacer("REPLACE_RLARK_IMAGE", want.StationAgent, "REPLACE_PRIVATE_WIREGUARD_IMAGE", want.StationWireguard,
+		"REPLACE_IMAGE_PULL_SECRET", want.StationPullSecret).Replace(file)
+	for _, document := range bytes.Split([]byte(rendered), []byte("\n---")) {
+		var daemonSet appsv1.DaemonSet
+		if err := yaml.Unmarshal(document, &daemonSet); err != nil {
+			return nil, fmt.Errorf("station-agent.yaml: %w", err)
+		}
+		if daemonSet.Kind == "DaemonSet" && daemonSet.Name == name {
+			return &daemonSet, nil
+		}
+	}
+	return nil, fmt.Errorf("station-agent.yaml has no DaemonSet %s", name)
 }

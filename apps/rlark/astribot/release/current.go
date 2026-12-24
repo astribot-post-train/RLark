@@ -91,3 +91,20 @@ func createNamespace(ctx context.Context, core kubernetes.Interface, name string
 	}
 	return err
 }
+
+// record writes the record of the release the site now runs (CurrentRelease), which a run without a tree does not
+// state: it leaves the one there is.
+func (r *Run) record(ctx context.Context, before State) error {
+	switch {
+	case r.Desired.Record == nil:
+		r.log.printf("the record %s/%s is left as it is: the run has no tree", RecordNamespace, RecordName)
+		return nil
+	case maps.Equal(before.Record, r.Desired.Record):
+		return nil
+	}
+	if err := writeRecord(ctx, r.Site.Core, r.Desired.Record); err != nil {
+		return fmt.Errorf("the record %s/%s: %w", RecordNamespace, RecordName, err)
+	}
+	r.log.printf("the record %s/%s is release %s", RecordNamespace, RecordName, r.Desired.Record["release"])
+	return nil
+}

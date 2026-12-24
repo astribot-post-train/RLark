@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -126,4 +127,20 @@ func podReady(pod corev1.Pod) bool {
 		}
 	}
 	return false
+}
+
+// printOutOfService prints the nodes the run leaves out of its reading back (outOfService).
+func (r *Run) printOutOfService(ctx context.Context) error {
+	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
+		nodes, err := r.Site.Members[cluster].CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return err
+		}
+		for _, node := range nodes.Items {
+			if why := outOfService(node); why != "" {
+				r.log.printf("  %s/%s is %s: left out of the read-back", cluster, node.Name, why)
+			}
+		}
+	}
+	return nil
 }
