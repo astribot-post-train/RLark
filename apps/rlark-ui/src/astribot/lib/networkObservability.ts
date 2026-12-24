@@ -4,7 +4,7 @@ import type {
   NetworkProbeSample,
   NetworkSourceState,
 } from "../network-observability/api.js";
-import type { ZhEn } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { formatAgo } from "./stationDisplay.js";
 
 // Shared vocabulary of the network observability page: path status, tones and value formatters.
@@ -100,24 +100,24 @@ function pathStatusRow(path: NetworkPathSummary): PathStatusRow {
 
 export function classifyPathStatus(path: NetworkPathSummary, lang: "zh" | "en"): PathStatusInfo {
   const [key, tone, label, hint] = pathStatusRow(path);
-  const index = lang === "zh" ? 0 : 1;
-  return { key, label: label[index], tone, hint: hint[index] };
+  const t = bilingual(lang === "zh");
+  return { key, label: t(...label), tone, hint: t(...hint) };
 }
 
-const SOURCE_STATES: Record<NetworkSourceState, [NetworkTone, string, string]> = {
-  fresh: ["good", "新鲜", "Fresh"],
-  stale: ["muted", "过期", "Stale"],
-  unavailable: ["warn", "不可用", "Unavailable"],
-  unsupported: ["muted", "不支持", "Unsupported"],
-  missing: ["muted", "缺失", "Missing"],
+const SOURCE_STATES: Record<NetworkSourceState, [NetworkTone, ZhEn]> = {
+  fresh: ["good", ["新鲜", "Fresh"]],
+  stale: ["muted", ["过期", "Stale"]],
+  unavailable: ["warn", ["不可用", "Unavailable"]],
+  unsupported: ["muted", ["不支持", "Unsupported"]],
+  missing: ["muted", ["缺失", "Missing"]],
 };
 
 export function describeSourceState(
   state: NetworkSourceState | null | undefined,
   lang: "zh" | "en",
 ): { label: string; tone: NetworkTone } {
-  const [tone, zh, en] = SOURCE_STATES[state ?? "missing"];
-  return { label: lang === "zh" ? zh : en, tone };
+  const [tone, label] = SOURCE_STATES[state ?? "missing"];
+  return { label: bilingual(lang === "zh")(...label), tone };
 }
 
 export function formatRateMbps(bps: number | null | undefined): string {

@@ -1,3 +1,5 @@
+import { bilingual } from "../i18n.js";
+
 // The S1U vendor's status codes (12… power and hardware, 13… driver; the third digit 1 warning, 2 error) as its SDK's
 // core/astribot_api/error_mapping.yaml says them, the level dropped; the Info ones are left out. The regular families
 // (EtherCAT boards, motors, joints) are generated below; update both from that file when the vendor changes it.
@@ -201,5 +203,5 @@ export function vendorCodesLabel(list: string, zh: boolean): string {
   return list
     .split(",")
     .map((code) => vendorCodeLabel(code.trim(), zh))
-    .join(zh ? "、" : ", ");
+    .join(bilingual(zh)("、", ", "));
 }

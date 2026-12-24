@@ -1,5 +1,7 @@
 // The addresses of a WHEP session: where it is asked for, and which of the answers may be renewed and deleted.
 
+import { withQuery } from "../../api.js";
+
 export type ResolvedWhepSession =
   | { ok: true; url: string }
   | {
@@ -11,15 +13,8 @@ export type ResolvedWhepSession =
 // An earlier "stream" (a node name, for example) stays put, and the query keeps
 // the namespace alone so fps and any other stream parameter are not forwarded.
 export function cameraWhepPath(streamPath: string): string {
-  const base = new URL(streamPath, "https://whep.invalid");
-  const segments = base.pathname.split("/");
-  if (segments[segments.length - 1] === "stream")
-    segments[segments.length - 1] = "whep";
-  const namespace = base.searchParams.get("namespace");
-  const query = new URLSearchParams();
-  if (namespace) query.set("namespace", namespace);
-  const search = query.toString();
-  return `${segments.join("/")}${search ? `?${search}` : ""}`;
+  const { pathname, searchParams } = new URL(streamPath, "https://whep.invalid");
+  return withQuery(pathname.replace(/\/stream$/, "/whep"), { namespace: searchParams.get("namespace")! });
 }
 
 // Gateway sessions are uuid.NewString(): 8-4-4-4-12 hex. Anything else is not a

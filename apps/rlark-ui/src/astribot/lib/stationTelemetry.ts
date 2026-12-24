@@ -151,12 +151,7 @@ export function stationTelemetrySample(
         sentDelta: last.sentDelta,
         sampleSeconds: last.sampleSeconds,
       };
-    if (
-      !Number.isFinite(elapsed) ||
-      elapsed < 0 ||
-      elapsed > stationTelemetryFreshnessMs
-    )
-      return row;
+    if (elapsed < 0 || elapsed > stationTelemetryFreshnessMs) return row;
     const received = counterDelta(row.receivedBytes, last.receivedBytes);
     const sent = counterDelta(row.sentBytes, last.sentBytes);
     if ((received ?? 0) < 0 || (sent ?? 0) < 0) return row;

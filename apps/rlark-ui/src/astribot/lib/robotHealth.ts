@@ -32,8 +32,12 @@ export function robotSelfCheckFailures(annotation?: string): string[] {
   return report.failed.map((item) => `${item.name} ${item.detail}`);
 }
 
-const selfCheckStates: Record<string, string> = { ok: "通过", failed: "没过", pending: "还没有结果" };
+const selfCheckStates: Record<string, ZhEn> = {
+  ok: ["通过", "ok"],
+  failed: ["没过", "failed"],
+  pending: ["还没有结果", "pending"],
+};
 
 export function robotSelfCheckLabel(state: string, zh: boolean): string {
-  return (zh && selfCheckStates[state]) || state;
+  return bilingual(zh)(...(selfCheckStates[state] ?? [state, state]));
 }

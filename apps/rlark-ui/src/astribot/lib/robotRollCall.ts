@@ -1,10 +1,10 @@
 import { ApiError } from "../../api.js";
 import { stationsApi, type RobotRollCallPhase, type RobotRollCallResult } from "../api.js";
-import { bilingual } from "../i18n.js";
+import { bilingual, type ZhEn } from "../i18n.js";
 import { robotPowerNote } from "./robotPower.js";
 import { robotReasonLabel } from "./robotReasons.js";
 
-const phaseText: Record<RobotRollCallPhase, [string, string]> = {
+const phaseText: Record<RobotRollCallPhase, ZhEn> = {
   homing: ["回位中", "Returning home"],
   nodding: ["点头中", "Nodding"],
   answering: ["点名中", "Answering roll call"],
