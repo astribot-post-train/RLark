@@ -6,6 +6,7 @@ import { robotOf } from "../lib/controlledRobot";
 import { readNodeRestart } from "../lib/nodeRestart";
 import { isRobotNode } from "../lib/robotPower.js";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { cameraReportOf } from "../lib/stationCameras";
 import { clusterForStation } from "../lib/stationDisplay";
 import {
   extractStationMeta,
@@ -120,6 +121,10 @@ function useFleetLookups(
     fleetByKey,
     metaByKey,
     labelsOf,
+    cameraReportOf: (item: StationItem) => {
+      const place = fleetByKey.get(keyOf(item));
+      return place && cameraReportOf(place);
+    },
     isRobotItem: (item: StationItem) => isRobotNode(labelsOf(item)) && !isRetired(item),
     isRobotPlace: (item: StationItem) => robotPlaces.has(keyOf(item)),
     isHolderItem: (item: StationItem) =>

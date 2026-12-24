@@ -13,6 +13,7 @@ import {
   type FleetStation,
   type StationFleetMeta,
 } from "../lib/stationFleet";
+import { cameraReportOf } from "../lib/stationCameras";
 import { computeVirtualWindow } from "../lib/virtualWindow";
 import {
   stationPhaseLabel,
@@ -110,8 +111,7 @@ function CameraButton({
   const label = () => {
     if (offline) return t("离线", "Offline");
     if (cameraFault) return t("异常", "Fault");
-    const reported = item.annotations?.["rlark.io/cameras"] || item.site?.cameras;
-    return reported ? t("预览", "Preview") : t("未上报", "No report");
+    return cameraReportOf(item) ? t("预览", "Preview") : t("未上报", "No report");
   };
   return (
     <button

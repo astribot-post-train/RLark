@@ -114,7 +114,7 @@ function StationTile({
   const commands = useRobotCommands(station, labels, annotations, zh);
   const observedRejoin = useRejoinObservation(rejoin);
 
-  const published = publishedCameras(cameraReport ?? siteNode?.cameras);
+  const published = publishedCameras(cameraReport);
   const versions = robotVersions(annotations, published, zh);
   const fetchPictures = admin || guestMediaActive === true;
   const reportedCells = admin

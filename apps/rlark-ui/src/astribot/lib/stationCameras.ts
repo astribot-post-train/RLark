@@ -3,9 +3,11 @@ import { cameraCells, publishedCameras, type CameraCell } from "./cameras.js";
 import type { FleetStation } from "./stationFleet.js";
 import { stationTileState } from "./stationTile.js";
 
-// A robot's cameras as its Node's annotation last had them, or the site-node view where the page reads no Nodes.
+// A robot's camera report as its Node's annotation last had it, or the site-node view's where the page reads no Nodes.
+export const cameraReportOf = (item: FleetStation) => item.annotations?.["rlark.io/cameras"] ?? item.site?.cameras;
+
 export const reportedCameraCells = (item: FleetStation, zh: boolean) =>
-  cameraCells(publishedCameras(item.annotations?.["rlark.io/cameras"] ?? item.site?.cameras), zh);
+  cameraCells(publishedCameras(cameraReportOf(item)), zh);
 
 // A camera of a robot the plane does not see: its last report is not shown as live, and no frame is asked for.
 export function offlineCell(cell: CameraCell, zh: boolean): CameraCell {

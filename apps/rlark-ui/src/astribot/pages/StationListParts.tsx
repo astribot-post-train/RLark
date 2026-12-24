@@ -148,7 +148,7 @@ export function StationCardItem({
   const { actions, data, fleet, overlayState, selection, viewState, zh } = page;
   const t = bilingual(zh);
   const key = keyOf(item);
-  const cameraReport = page.cameraReportOf(item);
+  const cameraReport = fleet.cameraReportOf(item);
   const rejoinTask = actions.rejoinTasks[key];
   return (
     <StationCard
