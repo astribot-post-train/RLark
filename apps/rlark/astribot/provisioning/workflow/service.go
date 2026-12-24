@@ -30,27 +30,24 @@ type Bootstrap interface {
 // Hooks are the cross-feature infrastructure needed by the provisioning stages.
 type Hooks struct {
 	GetKCPAdminCerts              func() (certPEM, keyPEM, caPEM []byte, err error)
-	SignCertViaServer             func(clusterID string) (certPEM, keyPEM string, err error)
-	StoreProvisionAgentCertSecret func(context.Context, string, []byte, []byte, []byte, types.UID) error
-	ImagePullSecretsOf            func(context.Context, string) ([]registry.ImagePullSecret, error)
-	ProxyKubeRequest              func(context.Context, string, string, string, []byte) (*http.Response, error)
-	PublishAddonPackage           func(context.Context, string, string, string) (addons.ItemMeta, int, error)
-	FetchPodLogs                  func(context.Context, string, string, string) (string, error)
-	DistributeJobSecret           func(context.Context, string, string) error
+	SignCertViaServer             func(agentID string) (certPEM, keyPEM string, err error)
+	StoreProvisionAgentCertSecret func(ctx context.Context, agentID string, caPEM, certPEM, keyPEM []byte, provisionUID types.UID) error
+	ImagePullSecretsOf            func(ctx context.Context, agentID string) ([]registry.ImagePullSecret, error)
+	ProxyKubeRequest              func(ctx context.Context, method, agentID, path string, body []byte) (*http.Response, error)
+	PublishAddonPackage           func(ctx context.Context, cluster, addon, version string) (addons.ItemMeta, int, error)
+	FetchPodLogs                  func(ctx context.Context, agentID, podNamespace, podName string) (string, error)
+	DistributeJobSecret           func(ctx context.Context, secret, cluster string) error
 }
 
-// HTTP keeps the Gateway's existing API envelopes, actor identity and cluster namespace mapping.
+// HTTP keeps the Gateway's existing API envelopes, actor identity and cluster namespace mapping. BindJSON, DecodeOneJSON
+// and StationNamespace have answered the request when they fail.
 type HTTP struct {
-	RespondError              func(*gin.Context, int, string, string)
-	RespondKubeError          func(*gin.Context, string, error)
-	DecodeOneJSON             func(*gin.Context, int64, any, bool) bool
-	Actor                     func(*gin.Context) string
-	StationNamespace          func(*gin.Context, string) (string, error)
-	CodeInvalidRequestBody    string
-	CodeInvalidRequest        string
-	CodeResourceConflict      string
-	CodeResourceAlreadyExists string
-	CodeNotConfigured         string
+	RespondError     func(c *gin.Context, status int, kind ErrorKind, message string)
+	RespondKubeError func(c *gin.Context, message string, err error)
+	BindJSON         func(c *gin.Context, into any) bool
+	DecodeOneJSON    func(c *gin.Context, limit int64, into any, emptyAllowed bool) bool
+	Actor            func(c *gin.Context) string
+	StationNamespace func(c *gin.Context, clusterID string) (string, error)
 }
 
 type Config struct {

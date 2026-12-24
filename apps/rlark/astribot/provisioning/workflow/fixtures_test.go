@@ -17,8 +17,8 @@ const authSubjectKey = "actor"
 
 func testHTTP() HTTP {
 	return HTTP{
-		RespondError: func(c *gin.Context, status int, code, message string) {
-			c.AbortWithStatusJSON(status, gin.H{"code": code, "message": message})
+		RespondError: func(c *gin.Context, status int, kind ErrorKind, message string) {
+			c.AbortWithStatusJSON(status, gin.H{"kind": kind, "message": message})
 		},
 		RespondKubeError: func(c *gin.Context, message string, err error) {
 			status := http.StatusBadGateway
@@ -29,6 +29,13 @@ func testHTTP() HTTP {
 				status = http.StatusConflict
 			}
 			c.AbortWithStatusJSON(status, gin.H{"message": message})
+		},
+		BindJSON: func(c *gin.Context, into any) bool {
+			if err := c.ShouldBindJSON(into); err != nil {
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"message": err.Error()})
+				return false
+			}
+			return true
 		},
 		DecodeOneJSON: func(c *gin.Context, limit int64, into any, emptyAllowed bool) bool {
 			decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
@@ -52,11 +59,6 @@ func testHTTP() HTTP {
 			c.AbortWithStatus(http.StatusNotFound)
 			return "", apierrors.NewBadRequest("unknown fixture cluster")
 		},
-		CodeInvalidRequestBody:    "INVALID_REQUEST_BODY",
-		CodeInvalidRequest:        "INVALID_REQUEST",
-		CodeResourceConflict:      "RESOURCE_CONFLICT",
-		CodeResourceAlreadyExists: "RESOURCE_ALREADY_EXISTS",
-		CodeNotConfigured:         "NOT_CONFIGURED",
 	}
 }
 

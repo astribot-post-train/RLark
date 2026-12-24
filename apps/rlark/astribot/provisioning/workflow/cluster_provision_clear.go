@@ -27,8 +27,7 @@ import (
 // its key, and a new cluster of the name is refused. It answers what it did, a line a step.
 func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 	var req clusterProvisionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
+	if !g.http.BindJSON(c, &req) {
 		return
 	}
 	p, found := g.provisionOf(c)
@@ -72,7 +71,7 @@ func (g *Service) startProvisionClear(
 		return nil, err
 	}
 	reached := stageBegun(p.Status.Stages, stageControlPlane)
-	if err := g.clearRefusal(p, cluster, reached && req.Password == "" && !req.MachineGone); err != nil {
+	if err := clearRefusal(p, cluster, reached && req.Password == "" && !req.MachineGone); err != nil {
 		return nil, err
 	}
 	if p.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.provisions.start(p.Name) {
@@ -88,15 +87,15 @@ func (g *Service) startProvisionClear(
 
 // clearRefusal is why the making cannot be cleared, if it cannot: cluster is the Cluster of its name, if there is one, and
 // machineUnsettled that it reached the machine, of which the request says nothing.
-func (g *Service) clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, machineUnsettled bool) error {
+func clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, machineUnsettled bool) error {
 	switch {
 	case cluster != nil && !clusterBoundToProvision(cluster, p, types.UID(p.Annotations[provisionClusterReceipt])):
 		return conflict("the live Cluster UID is not bound to this provision")
 	case cluster != nil && p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 		return conflict("cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared")
 	case machineUnsettled && p.Spec.Machine != nil:
-		return &refusal{http.StatusBadRequest, g.http.CodeInvalidRequest,
-			"the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
+		return &refusal{status: http.StatusBadRequest, kind: InvalidRequest,
+			message: "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
 	}
 	return nil
 }

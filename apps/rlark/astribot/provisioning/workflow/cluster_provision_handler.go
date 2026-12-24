@@ -72,8 +72,7 @@ func (g *Service) HandleGetClusterProvision(c *gin.Context) {
 
 func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	var req createClusterProvisionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
+	if !g.http.BindJSON(c, &req) {
 		return
 	}
 	for _, field := range []*string{&req.Site, &req.Cluster, &req.Address, &req.User, &req.TunnelEndpoint, &req.NodeName} {
@@ -89,7 +88,7 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 		req.TunnelEndpoint = net.JoinHostPort(req.Address, strconv.Itoa(provisioning.TunnelPort))
 	}
 	if problem := clusterProvisionRequestProblem(req); problem != "" {
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, problem)
+		g.http.RespondError(c, http.StatusBadRequest, InvalidRequest, problem)
 		return
 	}
 	p, err := g.createProvision(c.Request.Context(), req, g.http.Actor(c))
@@ -145,10 +144,10 @@ func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alph
 // or the SiteNetwork.
 func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionRequest) error {
 	exists := func(message string) error {
-		return &refusal{http.StatusConflict, g.http.CodeResourceAlreadyExists, message}
+		return &refusal{status: http.StatusConflict, kind: AlreadyExists, message: message}
 	}
 	unavailable := func(err error) error {
-		return &refusal{http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error()}
+		return &refusal{status: http.StatusServiceUnavailable, kind: NotConfigured, message: err.Error()}
 	}
 	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
 	left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{})
@@ -217,8 +216,7 @@ func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
 
 func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 	var req clusterProvisionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
+	if !g.http.BindJSON(c, &req) {
 		return
 	}
 	p, found := g.provisionOf(c)

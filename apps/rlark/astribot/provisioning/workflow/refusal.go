@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"cmp"
 	"errors"
 	"net/http"
 	"slices"
@@ -10,18 +9,30 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 )
 
+// ErrorKind describes a failure without coupling the workflows to the Gateway's error codes.
+type ErrorKind int
+
+const (
+	Conflict ErrorKind = iota
+	AlreadyExists
+	InvalidRequest
+	NotConfigured
+)
+
 // refusal is why a request is not done, with the HTTP status that says it. Any other error of a request is the
-// management API's, whose status is that error's own.
+// management API's, whose status is that error's own. The envelope of the cluster provisions says the kind, that of the
+// node joins the reason, when there is one.
 type refusal struct {
-	status        int
-	code, message string
+	status          int
+	kind            ErrorKind
+	reason, message string
 }
 
 func (r *refusal) Error() string { return r.message }
 
 // conflict refuses what the objects as they are now do not allow.
 func conflict(message string) error {
-	return &refusal{status: http.StatusConflict, message: message}
+	return &refusal{status: http.StatusConflict, kind: Conflict, message: message}
 }
 
 // retryRefusal is why a run, which what names, does not go on from the stage it stopped at, if it does not.
@@ -36,16 +47,16 @@ func retryRefusal(what string, phase rlarkv1alpha1.ClusterProvisionPhase, stage 
 	return nil
 }
 
-// respondProvisionError answers in the envelope of the cluster provisions, where a refusal without a code is a conflict.
+// respondProvisionError answers in the envelope of the cluster provisions.
 func (g *Service) respondProvisionError(c *gin.Context, err error) {
 	if refused := (*refusal)(nil); errors.As(err, &refused) {
-		g.http.RespondError(c, refused.status, cmp.Or(refused.code, g.http.CodeResourceConflict), refused.message)
+		g.http.RespondError(c, refused.status, refused.kind, refused.message)
 		return
 	}
 	g.http.RespondKubeError(c, err.Error(), err)
 }
 
-// respondJoinError answers in the envelope of the node joins; a refusal's code is its reason, when it has one.
+// respondJoinError answers in the envelope of the node joins.
 func (g *Service) respondJoinError(c *gin.Context, err error) {
 	refused := (*refusal)(nil)
 	if !errors.As(err, &refused) {
@@ -53,8 +64,8 @@ func (g *Service) respondJoinError(c *gin.Context, err error) {
 		return
 	}
 	body := gin.H{"error": refused.message}
-	if refused.code != "" {
-		body["reason"] = refused.code
+	if refused.reason != "" {
+		body["reason"] = refused.reason
 	}
 	c.JSON(refused.status, body)
 }

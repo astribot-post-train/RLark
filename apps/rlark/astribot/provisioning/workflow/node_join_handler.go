@@ -115,7 +115,7 @@ func (g *Service) recordNodeJoin(
 ) (*rlarkv1alpha1.NodeJoin, error) {
 	name := NodeJoinName(request.ClusterID, request.NodeName)
 	if len(validation.IsDNS1123Subdomain(request.NodeName)) > 0 || len(validation.IsDNS1123Subdomain(name)) > 0 {
-		return nil, &refusal{http.StatusBadRequest, "NodeName", "node_name must be a DNS subdomain"}
+		return nil, &refusal{status: http.StatusBadRequest, reason: "NodeName", message: "node_name must be a DNS subdomain"}
 	}
 	if err := g.replaceEarlierJoin(ctx, name, request); err != nil {
 		return nil, err
@@ -165,7 +165,7 @@ func (g *Service) loginNodeJoin(
 	var failure *nodessh.Error
 	switch {
 	case errors.As(err, &failure):
-		return nil, "", &refusal{loginRefusedStatus(failure.Reason), failure.Reason, failure.Err.Error()}
+		return nil, "", &refusal{status: loginRefusedStatus(failure.Reason), reason: failure.Reason, message: failure.Err.Error()}
 	case err != nil:
 		return nil, "", &refusal{status: http.StatusBadGateway, message: err.Error()}
 	case request.NodeName != "":
@@ -174,8 +174,8 @@ func (g *Service) loginNodeJoin(
 	name, err := machine.Run(login, "hostname", nil, nil)
 	if request.NodeName = nodeNameOfHost(name); err != nil || request.NodeName == "" {
 		_ = machine.Close()
-		return nil, "", &refusal{http.StatusBadRequest, "NodeName",
-			fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
+		return nil, "", &refusal{status: http.StatusBadRequest, reason: "NodeName",
+			message: fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
 	}
 	return machine, hostKey, nil
 }
@@ -280,7 +280,7 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 		return
 	}
 	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the SSH join is being cleared; retry cleanup")
+		g.http.RespondError(c, http.StatusConflict, Conflict, "the SSH join is being cleared; retry cleanup")
 		return
 	}
 	if err := retryRefusal("the join of "+j.Spec.NodeName, j.Status.Phase, j.Status.Stage, joinStages); err != nil {
