@@ -140,10 +140,14 @@ func nextJPEG(reader *multipart.Reader, limit int) ([]byte, error) {
 		return nil, err
 	}
 	frame, err := io.ReadAll(io.LimitReader(part, int64(limit)+1))
-	if err == nil && (part.Header.Get("Content-Type") != "image/jpeg" || len(frame) > limit || !bytes.HasPrefix(frame, jpegMagic)) {
-		err = errors.New("invalid camera JPEG frame")
+	if err != nil {
+		return nil, err
 	}
-	return frame, err
+	isJPEG := part.Header.Get("Content-Type") == "image/jpeg" && bytes.HasPrefix(frame, jpegMagic)
+	if !isJPEG || len(frame) > limit {
+		return nil, errors.New("invalid camera JPEG frame")
+	}
+	return frame, nil
 }
 
 // media opens what the robot's camera service answers at path. A connection is bounded, a stream's

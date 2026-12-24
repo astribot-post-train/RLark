@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -102,7 +103,7 @@ func (h CommandRoutes) power(w http.ResponseWriter, r *http.Request) {
 		Desired string     `json:"desired"`
 		Robots  []*Request `json:"robots"`
 	}
-	if !decode(w, r, &input) || input.Desired != "off" && input.Desired != "powered" && input.Desired != "ready" {
+	if !decode(w, r, &input) || !slices.Contains(desiredPowers, input.Desired) {
 		http.Error(w, "invalid power request", http.StatusBadRequest)
 		return
 	}

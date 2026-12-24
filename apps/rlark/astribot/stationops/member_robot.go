@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,9 @@ func operableS1U(node *corev1.Node) bool {
 		node.Labels[stations.RobotHolderLabel] != stations.RobotHeldVendor
 }
 
+// desiredPowers are the power states a robot can be asked to have.
+var desiredPowers = []string{"off", "powered", "ready"}
+
 // intent is one request to the device, written as labels on its Node.
 type intent struct {
 	kind  string
@@ -71,7 +75,7 @@ func commandIntent(command Command, issued time.Time) (intent, error) {
 	timed := command.Value + "." + strconv.FormatInt(issued.UnixMilli(), 10)
 	switch command.Kind {
 	case "power":
-		if command.Value == "off" || command.Value == "powered" || command.Value == "ready" {
+		if slices.Contains(desiredPowers, command.Value) {
 			return intent{"power", timed, stationControlReady}, nil
 		}
 	case "pose":
