@@ -6,6 +6,7 @@ import "../styles.css";
 import "../pages/Stations.css";
 import "../pages/StationsSelection.css";
 import "../pages/StationsCards.css";
+import { pollSerially } from "../lib/pollSerially";
 import { withWebBase } from "../lib/webBase";
 import { guestFetch, loadStations, readJSON, type Session } from "./client";
 import type { RobotStation } from "./guestStation";
@@ -38,25 +39,22 @@ function useStationList(session: Session | undefined, paused: boolean) {
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
     if (!session || paused) return;
-    const controller = new AbortController();
-    let timer = 0;
-    const load = async () => {
+    let begun = false;
+    return pollSerially(async (signal) => {
+      // The first read is made even in a tab opened behind another.
+      if (begun && document.hidden) return STATION_POLL_MS;
+      begun = true;
       try {
-        const loaded = await loadStations(controller.signal);
-        if (controller.signal.aborted) return;
+        const loaded = await loadStations(signal);
+        if (signal.aborted) return;
         setStations(loaded);
         setError("");
       } catch (failure) {
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         setError((failure as Error).message);
       }
-      schedule();
-    };
-    const schedule = () => {
-      timer = window.setTimeout(() => (document.hidden ? schedule() : void load()), STATION_POLL_MS);
-    };
-    void load();
-    return () => { controller.abort(); window.clearTimeout(timer); };
+      return STATION_POLL_MS;
+    });
   }, [session, generation, paused]);
   return { stations, error, refresh: () => setGeneration((current) => current + 1) };
 }

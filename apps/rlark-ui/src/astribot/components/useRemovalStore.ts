@@ -6,6 +6,7 @@ import {
   removalOperationKey, removalOutcome,
 } from "../lib/nodeRemoval";
 import { listNodeOperations } from "../lib/nodeOperation";
+import { pollSerially } from "../lib/pollSerially";
 import { randomUUID } from "../lib/randomUUID";
 import { addDismissed, entryKey, entryOutcome, persistRemovals, readDismissed, readStoredRemovals } from "./removalEntries";
 import type { RemovalEntry, RemovalNotification } from "./removalProgressContext";
@@ -14,38 +15,32 @@ const withoutKey = (entries: RemovalEntry[], key: string) => entries.filter((ent
 
 // Reads each cluster's operations: every 3 s while one of its removals is unfinished, less often after failed reads, and
 // otherwise every 30 s, for the removals started elsewhere.
-function useRemovalPoller(
-  clusterIDs: string[],
-  entriesRef: MutableRefObject<RemovalEntry[]>,
-  mergeList: (clusterID: string, operations: NodeOperation[]) => void,
-  nodeRevision: number,
-  pollRevision: number,
-) {
+function useRemovalPoller({ clusterIDs, entriesRef, mergeList, revision }: {
+  clusterIDs: string[];
+  entriesRef: MutableRefObject<RemovalEntry[]>;
+  mergeList: (clusterID: string, operations: NodeOperation[]) => void;
+  // Another one reads every cluster anew at once.
+  revision: number;
+}) {
   const failedPolls = useRef<Record<string, number>>({});
   useEffect(() => {
-    const controller = new AbortController();
-    const timers = new Map<string, number>();
-    const poll = async (clusterID: string) => {
-      const again = (delay: number) => timers.set(clusterID, window.setTimeout(() => void poll(clusterID), delay));
-      if (controller.signal.aborted) return;
-      if (document.hidden) { again(1000); return; }
+    const read = async (clusterID: string, signal: AbortSignal) => {
+      if (document.hidden) return 1000;
       try {
-        mergeList(clusterID, await listNodeOperations(clusterID, controller.signal));
-        failedPolls.current[clusterID] = 0;
+        mergeList(clusterID, await listNodeOperations(clusterID, signal));
       } catch {
-        if (!controller.signal.aborted) failedPolls.current[clusterID] = (failedPolls.current[clusterID] ?? 0) + 1;
+        if (signal.aborted) return;
+        const failures = (failedPolls.current[clusterID] ?? 0) + 1;
+        failedPolls.current[clusterID] = failures;
+        return removalNextPollDelayMs(failures);
       }
-      if (controller.signal.aborted) return;
-      const failures = failedPolls.current[clusterID];
+      failedPolls.current[clusterID] = 0;
       const pending = entriesRef.current.some((entry) => entry.clusterID === clusterID && entryOutcome(entry) === "active");
-      again(failures ? removalNextPollDelayMs(failures) : pending ? 3000 : 30_000);
+      return pending ? 3000 : 30_000;
     };
-    clusterIDs.forEach((clusterID) => void poll(clusterID));
-    return () => {
-      controller.abort();
-      timers.forEach((timer) => window.clearTimeout(timer));
-    };
-  }, [clusterIDs, entriesRef, mergeList, nodeRevision, pollRevision]);
+    const stops = clusterIDs.map((clusterID) => pollSerially((signal) => read(clusterID, signal)));
+    return () => stops.forEach((stop) => stop());
+  }, [clusterIDs, entriesRef, mergeList, revision]);
 }
 
 const dropByKey = (key: string) => (notifications: RemovalNotification[]) =>
@@ -107,8 +102,10 @@ function useNodeCreations() {
   const [nodeRevision, setNodeRevision] = useState(0);
   const registerNodes = useCallback((clusterID: string, nodes: ListedNode[]) => {
     const previous = nodeCreations.current[clusterID] ?? {};
-    if (Object.keys(previous).length === nodes.length && nodes.every((node) => previous[node.name] === node.creationTimestamp)) return;
-    nodeCreations.current = { ...nodeCreations.current, [clusterID]: Object.fromEntries(nodes.map((node) => [node.name, node.creationTimestamp])) };
+    const sameCount = Object.keys(previous).length === nodes.length;
+    if (sameCount && nodes.every((node) => previous[node.name] === node.creationTimestamp)) return;
+    const creations = Object.fromEntries(nodes.map((node) => [node.name, node.creationTimestamp]));
+    nodeCreations.current = { ...nodeCreations.current, [clusterID]: creations };
     setNodeRevision((revision) => revision + 1);
   }, []);
   return { nodeCreations, nodeRevision, registerNodes };
@@ -170,7 +167,8 @@ function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotificat
 // The removals of the clusters a page registered: read, asked for again, and dismissed.
 export function useRemovalStore(zh: boolean) {
   const { completionRevision, notifications, notify, dropNotification, notifyTerminal } = useRemovalNotifications(zh);
-  const { entries, entriesRef, entryAt, save, mergeOperation, mergeList, registerNodes, nodeRevision } = useRemovalEntries(notifyTerminal);
+  const { entries, entriesRef, entryAt, save, mergeOperation, mergeList, registerNodes, nodeRevision } =
+    useRemovalEntries(notifyTerminal);
   const [clusterIDs, setClusterIDs] = useState<string[]>(() => [...new Set(entries.map((entry) => entry.clusterID))]);
   const [pollRevision, setPollRevision] = useState(0);
 
@@ -205,8 +203,8 @@ export function useRemovalStore(zh: boolean) {
     try {
       await submit(clusterID, nodeName, entry.nodeUID || entry.operation?.spec.nodeUID || "");
     } catch (reason) {
-      const message = bilingual(zh)(`${nodeName} 的删除没有提交：`, `The removal of ${nodeName} was not submitted: `) + (reason as Error).message;
-      notify({ key, outcome: "failed", message });
+      const notSubmitted = bilingual(zh)(`${nodeName} 的删除没有提交：`, `The removal of ${nodeName} was not submitted: `);
+      notify({ key, outcome: "failed", message: notSubmitted + (reason as Error).message });
     }
   }, [entryAt, notify, submit, zh]);
 
@@ -218,7 +216,8 @@ export function useRemovalStore(zh: boolean) {
     dropNotification(key);
   }, [dropNotification, entriesRef, entryAt, save]);
 
-  useRemovalPoller(clusterIDs, entriesRef, mergeList, nodeRevision, pollRevision);
+  // Both only grow, so either one moving moves the sum.
+  useRemovalPoller({ clusterIDs, entriesRef, mergeList, revision: nodeRevision + pollRevision });
 
   return { entries, completionRevision, notifications, dropNotification, registerClusters, registerNodes, submit, retry, dismiss };
 }

@@ -3,7 +3,7 @@ import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
 import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
-import { fakeWindow, loadModule, mountHook, settled } from "../react-hooks.mjs";
+import { fakeWindow, loadModule, mountHook, pollingOn, settled } from "../react-hooks.mjs";
 
 const bilingual = (zh) => (chinese, english) => (zh ? chinese : english);
 
@@ -32,7 +32,8 @@ test("the node page polls its cameras only while they are shown, keeps the last 
       return { url: `frame-${++frame}` };
     } },
     "../lib/cameras": cameras,
-    "./useCameraSnapshots": loadModule("components/useCameraSnapshots.ts", {}, globals),
+    "../lib/pollSerially": pollingOn(browser),
+    "./useCameraSnapshots": loadModule("components/useCameraSnapshots.ts", { "../lib/pollSerially": pollingOn(browser) }, globals),
     "./useCameraTransport": { usePageForeground: () => props.foreground },
   }, (module) => module.useNodeCameras(true, props.node, "site", props.active), globals);
   const tick = tickOf(browser);
@@ -113,10 +114,11 @@ function mountRollCall(answers) {
   };
   const props = { note: { available: true, node_uid: "uid-1" } };
   let made = 0;
-  const globals = { AbortSignal, setTimeout: browser.window.setTimeout, clearTimeout: browser.window.clearTimeout };
+  const globals = { AbortSignal };
   const modules = { "../api.js": { stationsApi }, "../i18n.js": { bilingual }, "../lib/robotPower.js": robotPower };
   const mounted = mountHook("components/RobotRollCall.tsx", {
     ...modules,
+    "../lib/pollSerially.js": pollingOn(browser),
     "../lib/randomUUID.js": { randomUUID: () => `call-${++made}` },
     "../lib/robotRollCall.js": loadModule("lib/robotRollCall.ts", {
       "../../api.js": { ApiError }, "../api.js": { stationsApi }, "../i18n.js": { bilingual }, "./robotPower.js": robotPower,

@@ -3,7 +3,7 @@ import test from "node:test";
 import * as nodeRemoval from "../dist/test/astribot/lib/nodeRemoval.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import { randomUUID } from "../dist/test/astribot/lib/randomUUID.js";
-import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
+import { fakeWindow, loadModule, mountHook, pollingOn, settled } from "./react-hooks.mjs";
 
 const removal = (name, phase, { ageHours = 1, nodeName = "worker-1" } = {}) => ({
   metadata: { name, creationTimestamp: new Date(Date.now() - ageHours * 3600_000).toISOString() },
@@ -26,6 +26,7 @@ async function mountProvider({ pages, removeNode }) {
     "../api": api,
     "../lib/nodeRemoval": nodeRemoval,
     "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./robotRejoinTask.js": robotRejoinTask }),
+    "../lib/pollSerially": pollingOn(browser),
     "../lib/randomUUID": { randomUUID },
     "../i18n": { bilingual: (zh) => (chinese, english) => (zh ? chinese : english) },
     "./removalProgressContext": { RemovalProgressContext: { Provider: "Provider" } },

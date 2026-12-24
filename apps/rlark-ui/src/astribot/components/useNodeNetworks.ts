@@ -5,6 +5,7 @@ import { siteNodesApi } from "../siteNetworkApi";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { forEachLimited } from "../lib/forEachLimited";
 import { nodeNetworkKey, nodeSelfLink, type NodeNetworkDisplay, type SiteNodeLinks } from "../lib/nodeNetwork";
+import { pollSerially } from "../lib/pollSerially";
 import { clusterForStation } from "../lib/stationDisplay";
 
 type Summary = Omit<NonNullable<NodeNetworkDisplay["wireguard"]>, "state"> & {
@@ -76,20 +77,12 @@ export function useNodeNetworks(nodes: CRDNode[]) {
   );
   useEffect(() => {
     const targets: [string, string][] = JSON.parse(targetsKey);
-    const controller = new AbortController();
-    let timer = 0;
-    const refresh = async () => {
-      const next = await readNetworks(targets, controller.signal);
-      if (controller.signal.aborted) return;
-      setNetworks(next);
-      timer = window.setTimeout(refresh, 30000);
-    };
     setNetworks({});
-    void refresh();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
+    return pollSerially(async (signal) => {
+      const next = await readNetworks(targets, signal);
+      if (!signal.aborted) setNetworks(next);
+      return 30_000;
+    });
   }, [targetsKey]);
   return networks;
 }

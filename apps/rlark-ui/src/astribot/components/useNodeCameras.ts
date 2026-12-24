@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { request, requestJson } from "../../api.js";
 import { fetchCameraSnapshot, type CameraSnapshot } from "../lib/cameraPreview";
 import { cameraCells, cameraFramePath, camerasPath, type CamerasReport, type CameraView } from "../lib/cameras";
+import { pollSerially } from "../lib/pollSerially";
 import { pollSnapshots } from "./useCameraSnapshots";
 import { usePageForeground } from "./useCameraTransport";
 
@@ -15,22 +16,15 @@ const within = (signal: AbortSignal, ms: number) => AbortSignal.any([signal, Abo
 
 // Reads the cameras' report until stopped: asked for, answered or timed out, a pause, again.
 function pollReport(path: string, onReport: (report?: CamerasReport, failure?: string) => void) {
-  const closing = new AbortController();
-  let timer = 0;
-  const read = async () => {
+  return pollSerially(async (signal) => {
     try {
-      const report = await requestJson<CamerasReport>(path, { signal: within(closing.signal, 5000) });
-      if (!closing.signal.aborted) onReport(report);
+      const report = await requestJson<CamerasReport>(path, { signal: within(signal, 5000) });
+      if (!signal.aborted) onReport(report);
     } catch (error) {
-      if (!closing.signal.aborted) onReport(undefined, (error as Error).message);
+      if (!signal.aborted) onReport(undefined, (error as Error).message);
     }
-    if (!closing.signal.aborted) timer = window.setTimeout(() => void read(), REPORT_PAUSE_MS);
-  };
-  void read();
-  return () => {
-    closing.abort();
-    window.clearTimeout(timer);
-  };
+    return REPORT_PAUSE_MS;
+  });
 }
 
 // The node's last frames, whose pictures live as long as the node is shown.

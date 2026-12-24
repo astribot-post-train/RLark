@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import { fetchCameraSnapshot, type CameraSnapshot } from "../lib/cameraPreview";
 import { cameraFramePath, type CameraCell, type CameraMediaClient, type CameraView } from "../lib/cameras";
+import { pollSerially } from "../lib/pollSerially";
 
 // Each camera's last picture ("<namespace>/<node>/<view>"), kept through what starts a preview anew
 // (scrolled away and back, a live slot given or taken, the robot's cameras restarting).
@@ -23,26 +24,19 @@ export function pollSnapshots(
     onMissed?: (view: CameraView, reason: string) => void;
   } = {},
 ) {
-  const closing = new AbortController();
-  let timer = 0;
-  const ask = async () => {
+  return pollSerially(async (signal) => {
     const started = performance.now();
     for (const view of views) {
       if (document.hidden) return;
       // A failed fetch keeps the last picture until the next successful one.
-      const shot = await fetchShot(view, closing.signal).catch((error: Error) => {
-        if (!closing.signal.aborted) onMissed?.(view, error.message);
+      const shot = await fetchShot(view, signal).catch((error: Error) => {
+        if (!signal.aborted) onMissed?.(view, error.message);
       });
       if (shot) onShot(view, shot);
-      if (closing.signal.aborted) return;
+      if (signal.aborted) return;
     }
-    if (!document.hidden) timer = window.setTimeout(() => void ask(), nextDelayMs(performance.now() - started));
-  };
-  timer = window.setTimeout(() => void ask(), firstDelayMs);
-  return () => {
-    closing.abort();
-    window.clearTimeout(timer);
-  };
+    if (!document.hidden) return nextDelayMs(performance.now() - started);
+  }, firstDelayMs);
 }
 
 // A card's still frames by view, and what keeps another as a view's last picture.

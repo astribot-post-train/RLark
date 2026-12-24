@@ -12,7 +12,7 @@ import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import * as stationKeys from "../dist/test/astribot/lib/stationKeys.js";
 import { ApiError } from "../dist/test/api.js";
 import * as nodeWorkloads from "../dist/test/utils/nodeWorkloads.js";
-import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
+import { fakeWindow, loadModule, mountHook, pollingOn, settled } from "./react-hooks.mjs";
 
 const bilingual = (zh) => (chinese, english) => (zh ? chinese : english);
 
@@ -288,6 +288,7 @@ test("a card asks for each view's still in turn, keeps the last one when a fetch
       if (failing.has(view)) throw new Error("no frame");
       return { url: `${view}-${asked.length}` };
     } },
+    "../lib/pollSerially": pollingOn(browser),
   }, (module) => module.useCameraSnapshots({
     cells: [{ view: "head" }, { view: "torso" }], node: "s1u-01", namespace: "site", snapshotKey: "head,torso", load: undefined, ...props,
   }), { document, performance, window: browser.window, URL: { revokeObjectURL() {} } });

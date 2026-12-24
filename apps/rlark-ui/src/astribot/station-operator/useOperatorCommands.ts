@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmInPage } from "../components/ConfirmDialog";
+import { pollSerially } from "../lib/pollSerially";
 import { randomUUID } from "../lib/randomUUID";
 import { API_BASE, jsonCommand, readJSON, type Session } from "./client";
 import { guestStationKey, type RobotStation } from "./guestStation";
@@ -38,20 +39,15 @@ function useOperationObserver(
   // Follow the commands still in flight, eight per round, until the device reports how each ended.
   useEffect(() => {
     if (!session || activeOperations.length === 0) return;
-    const controller = new AbortController();
-    let timer = 0;
     let next = 0;
-    async function observe() {
+    return pollSerially(async (signal) => {
       const batch = activeOperations.slice(next, next + 8);
       next = next + batch.length >= activeOperations.length ? 0 : next + batch.length;
-      const updates = await Promise.all(batch.map(({ target }) => fetchOperationState(target, controller.signal)));
-      if (controller.signal.aborted) return;
-      const states = new Map(updates);
+      const states = new Map(await Promise.all(batch.map(({ target }) => fetchOperationState(target, signal))));
+      if (signal.aborted) return;
       setOperations((prev) => prev.map((entry) => ({ ...entry, state: states.get(entry.target.request_id) ?? entry.state })));
-      timer = window.setTimeout(() => void observe(), 2000);
-    }
-    timer = window.setTimeout(() => void observe(), 900);
-    return () => { controller.abort(); window.clearTimeout(timer); };
+      return 2000;
+    }, 900);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, activeKey]);
 }

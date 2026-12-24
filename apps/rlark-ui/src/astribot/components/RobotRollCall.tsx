@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stationsApi, type RobotRollCallPhase, type RobotRollCallResult } from "../api.js";
 import { bilingual } from "../i18n.js";
+import { pollSerially } from "../lib/pollSerially.js";
 import { randomUUID } from "../lib/randomUUID.js";
 import { robotPowerNote } from "../lib/robotPower.js";
 import {
@@ -31,27 +32,23 @@ function useRollCallPoller({ node, namespace, uid }: RollCallRobot, { id, sendin
 }) {
   useEffect(() => {
     if (!id || sending || phase === "closed" || phase === "failed") return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
+    return pollSerially(async (signal) => {
       try {
         const [reply] = await stationsApi.robotRollCall(
           { name: node, namespace, node_uid: uid },
           "roll_call_status",
           id,
-          AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+          AbortSignal.any([signal, AbortSignal.timeout(8000)]),
         );
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         onReply(reply);
         if (reply.phase === "closed" || reply.phase === "failed") return;
       } catch {
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         onReply();
       }
-      timer = setTimeout(poll, 2500);
-    };
-    timer = setTimeout(poll, 800);
-    return () => { controller.abort(); clearTimeout(timer); };
+      return 2500;
+    }, 800);
   }, [node, namespace, uid, id, sending, phase, onReply]);
 }
 
