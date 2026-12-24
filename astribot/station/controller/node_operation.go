@@ -145,9 +145,9 @@ func (r *NodeOperationReconciler) block(ctx context.Context, op *stationv1alpha1
 	return r.writeStatus(ctx, op, "record node operation failure", func(status *stationv1alpha1.NodeOperationStatus) {
 		status.Phase = stationv1alpha1.NodeOperationBlocked
 		reason, message := nodeOperationFailureCondition(stage, failure)
-		apimeta.SetStatusCondition(&status.Conditions, metav1.Condition{
-			Type: "Progressing", Status: metav1.ConditionFalse, Reason: reason, Message: message, ObservedGeneration: op.Generation,
-		})
+		stopped := conditionOf("Progressing", metav1.ConditionFalse, reason, message)
+		stopped.ObservedGeneration = op.Generation
+		apimeta.SetStatusCondition(&status.Conditions, stopped)
 	})
 }
 
@@ -160,9 +160,9 @@ func (r *NodeOperationReconciler) recordStage(ctx context.Context, target *stati
 	}
 	return r.writeStatus(ctx, target, "record node operation stage", func(status *stationv1alpha1.NodeOperationStatus) {
 		status.Phase, status.Stage, status.NodeUID = stationv1alpha1.NodeOperationRunning, stage, cmp.Or(uid, status.NodeUID)
-		apimeta.SetStatusCondition(&status.Conditions, metav1.Condition{
-			Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", Message: message, ObservedGeneration: target.Generation,
-		})
+		progressing := conditionOf("Progressing", metav1.ConditionTrue, "StageCompleted", message)
+		progressing.ObservedGeneration = target.Generation
+		apimeta.SetStatusCondition(&status.Conditions, progressing)
 		// The time of this stage, by which the console tells an operation that hangs: SetStatusCondition keeps the first's.
 		apimeta.FindStatusCondition(status.Conditions, "Progressing").LastTransitionTime = metav1.Now()
 	})

@@ -38,10 +38,8 @@ func (r *NetworkReconciler) gatewayRelayCondition(ctx context.Context, spec stat
 	if !enabled {
 		return metav1.Condition{}, false
 	}
-	condition := metav1.Condition{
-		Type: "GatewayRelayReady", Status: metav1.ConditionTrue, Reason: "TokensAvailable",
-		Message: "Gateway relay tokens are configured for discovery-enabled sites",
-	}
+	condition := conditionOf("GatewayRelayReady", metav1.ConditionTrue, "TokensAvailable",
+		"Gateway relay tokens are configured for discovery-enabled sites")
 	unavailable := func(reason, remedy string, names []string) {
 		condition.Status, condition.Reason = metav1.ConditionFalse, reason
 		condition.Message = "Gateway relay is unavailable; " + remedy + ": " + strings.Join(names, ", ")

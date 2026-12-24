@@ -14,7 +14,7 @@ func machineIdentityCondition(
 	admission *stationv1alpha1.NodeAdmission, observation *stationv1alpha1.NodeObservation, fresh bool,
 ) metav1.Condition {
 	verified := func(status metav1.ConditionStatus, reason, message string) metav1.Condition {
-		return nodeCondition("IdentityVerified", status, reason, message)
+		return conditionOf("IdentityVerified", status, reason, message)
 	}
 	got := observation.Identity
 	switch {
