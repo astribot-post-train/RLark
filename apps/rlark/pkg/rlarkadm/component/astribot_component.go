@@ -113,8 +113,13 @@ func placeClusterAgent(dep *appsv1.Deployment, c *types.Component) {
 	dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	spec := &dep.Spec.Template.Spec
 	spec.HostNetwork, spec.DNSPolicy = true, corev1.DNSClusterFirstWithHostNet
-	spec.Tolerations = []corev1.Toleration{{Key: constants.ControlPlaneNodeRole, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
-	spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{
-		Weight: 100, Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: constants.ControlPlaneNodeRole, Operator: corev1.NodeSelectorOpExists}}},
-	}}}}
+	spec.Tolerations = []corev1.Toleration{{
+		Key: constants.ControlPlaneNodeRole, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule,
+	}}
+	onControlPlane := corev1.NodeSelectorTerm{
+		MatchExpressions: []corev1.NodeSelectorRequirement{{Key: constants.ControlPlaneNodeRole, Operator: corev1.NodeSelectorOpExists}},
+	}
+	spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{Weight: 100, Preference: onControlPlane}},
+	}}
 }
