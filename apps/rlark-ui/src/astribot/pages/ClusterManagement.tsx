@@ -53,6 +53,37 @@ function ClusterFilterPopover({
   return null;
 }
 
+function ClusterListHeading({ zh }: { zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <div className="section-heading">
+      <div>
+        <span className="eyebrow">{t("资源纳管", "Resource management")}</span>
+        <h2>{t("集群管理", "Cluster Management")}</h2>
+        <p>
+          {t(
+            "查看集群运行状态和节点规模，点击集群进入资源详情。",
+            "Review cluster health and capacity, then open a cluster for details.",
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+interface ClusterListProps {
+  copy: Copy;
+  zh: boolean;
+  adminMode: boolean;
+  filters: ReturnType<typeof useClusterFilters>;
+  lifecycle: ReturnType<typeof useClusterLifecycle>;
+  loading: boolean;
+  refreshing: boolean;
+  error: string;
+  onRefresh: () => Promise<void>;
+  onSelectCluster: (id?: string) => void;
+}
+
 function ClusterList({
   copy: c,
   zh,
@@ -64,35 +95,13 @@ function ClusterList({
   error,
   onRefresh,
   onSelectCluster,
-}: {
-  copy: Copy;
-  zh: boolean;
-  adminMode: boolean;
-  filters: ReturnType<typeof useClusterFilters>;
-  lifecycle: ReturnType<typeof useClusterLifecycle>;
-  loading: boolean;
-  refreshing: boolean;
-  error: string;
-  onRefresh: () => Promise<void>;
-  onSelectCluster: (id?: string) => void;
-}) {
+}: ClusterListProps) {
   const t = bilingual(zh);
   const columnFilter = useColumnFilter();
   const { asked } = lifecycle;
   return (
     <div className="page-content resource-page cluster-management-page">
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">{t("资源纳管", "Resource management")}</span>
-          <h2>{t("集群管理", "Cluster Management")}</h2>
-          <p>
-            {t(
-              "查看集群运行状态和节点规模，点击集群进入资源详情。",
-              "Review cluster health and capacity, then open a cluster for details.",
-            )}
-          </p>
-        </div>
-      </div>
+      <ClusterListHeading zh={zh} />
       <PageToolbar
         placeholder={t("搜索集群名称、类型或区域...", "Search cluster, type or region...")}
         value={filters.query}
@@ -141,6 +150,15 @@ function ClusterList({
   );
 }
 
+interface ClusterManagementPageProps {
+  copy: Copy;
+  selectedClusterID?: string;
+  onSelectCluster: (id?: string) => void;
+  onSelectNode: (name: string) => void;
+  workerOnly?: boolean;
+  adminMode?: boolean;
+}
+
 export function ClusterManagementPage({
   copy: c,
   selectedClusterID,
@@ -148,14 +166,7 @@ export function ClusterManagementPage({
   onSelectNode,
   workerOnly = false,
   adminMode = false,
-}: {
-  copy: Copy;
-  selectedClusterID?: string;
-  onSelectCluster: (id?: string) => void;
-  onSelectNode: (name: string) => void;
-  workerOnly?: boolean;
-  adminMode?: boolean;
-}) {
+}: ClusterManagementPageProps) {
   const zh = c.nav.overview === "总览";
   const { clusters, selectedCluster, selectedNodes, loading, error, reload } =
     useManagedClusters({ selectedClusterID, workerOnly, adminMode });

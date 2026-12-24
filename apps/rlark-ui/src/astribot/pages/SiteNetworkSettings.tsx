@@ -15,6 +15,7 @@ import "./SiteDiscoveryEditor.css";
 import "./NetworkDiagnostics.css";
 
 type Navigate = (id: string, sub?: string) => void;
+type SiteDrafts = ReturnType<typeof useSiteDrafts>;
 
 // The spec has changes the SiteNetwork controller has not applied yet.
 const isGenerationPending = (data: SiteNetworkView) => (data.status.observedGeneration ?? 0) < data.generation;
@@ -74,7 +75,7 @@ function NetworkStatusBanner({ data, zh }: { data: SiteNetworkView; zh: boolean 
   );
 }
 
-function ErrorBanners({ network, zh }: { network: ReturnType<typeof useSiteDrafts>; zh: boolean }) {
+function ErrorBanners({ network, zh }: { network: SiteDrafts; zh: boolean }) {
   const t = bilingual(zh);
   const { readOnly, loadError, actionError } = network;
   return (
@@ -99,25 +100,32 @@ function ErrorBanners({ network, zh }: { network: ReturnType<typeof useSiteDraft
   );
 }
 
-function SiteWorkbench({ data, network, zh, navigate }: {
-  data: SiteNetworkView;
-  network: ReturnType<typeof useSiteDrafts>;
-  zh: boolean;
-  navigate: Navigate;
-}) {
+// The chosen site (the first until one is), the Hubs of the network and what was read of its sites.
+function useChosenSite(data: SiteNetworkView, savedEvents: SiteDrafts["savedEvents"], zh: boolean) {
   const [chosenSite, selectSite] = useState("");
-  const [unclassifiedOpen, setUnclassifiedOpen] = useState<Record<string, boolean>>({});
-  const [contextOpen, setContextOpen] = useState(true);
   const hubs = useMemo(() => data.members.filter((member) => member.role === "Hub"), [data]);
   const hubCounts = useMemo(
     () => new Map(data.sites.map(({ name }) => [name, hubs.filter((hub) => hub.site === name).length])),
     [data, hubs],
   );
-  const insights = useSiteInsights(data, hubCounts, network.savedEvents, zh);
-  const { loadInsights, clusterDisplayNames } = insights;
+  const insights = useSiteInsights(data, hubCounts, savedEvents, zh);
+  const { loadInsights } = insights;
   useEffect(() => void loadInsights(data), [data, loadInsights]);
-
   const site = data.sites.find((item) => item.name === chosenSite) ?? data.sites[0];
+  return { site, selectSite, hubs, hubCounts, insights };
+}
+
+function SiteWorkbench({ data, network, zh, navigate }: {
+  data: SiteNetworkView;
+  network: SiteDrafts;
+  zh: boolean;
+  navigate: Navigate;
+}) {
+  const { site, selectSite, hubs, hubCounts, insights } = useChosenSite(data, network.savedEvents, zh);
+  const { clusterDisplayNames } = insights;
+  const [unclassifiedOpen, setUnclassifiedOpen] = useState<Record<string, boolean>>({});
+  const [contextOpen, setContextOpen] = useState(true);
+
   const draft = network.draftOf(site);
   const dirty = network.isDirty(site.name);
   const { pending, refreshing, readOnly } = network;

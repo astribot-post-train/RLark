@@ -2,21 +2,19 @@ import { KeyRound } from "lucide-react";
 import type { ClusterSummary } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
 import { bilingual } from "../i18n";
-import { joinStageLabel, type NodeJoinTarget } from "../lib/nodeJoin";
+import { joinStageLabel } from "../lib/nodeJoin";
 import {
   admissionStateClass,
   admissionStateLabel,
   keyFingerprint,
-  type IssuedNodeAdmission,
   type NodeAdmission,
 } from "../lib/siteNodeDisplay";
 import { useAdmissionActions } from "./useAdmissionActions";
-
-type OnJoin = (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void;
+import type { OpenJoin } from "./useStationsPage";
 
 const none = <span className="muted">—</span>;
 
-function AdmissionNode({ admission, zh, onJoin }: { admission: NodeAdmission; zh: boolean; onJoin: OnJoin }) {
+function AdmissionNode({ admission, zh, onJoin }: { admission: NodeAdmission; zh: boolean; onJoin: OpenJoin }) {
   const t = bilingual(zh);
   const { node_name, cluster_id, join_phase } = admission;
   const stage = joinStageLabel(admission.join_stage ?? "", zh ? "zh" : "en");
@@ -71,7 +69,7 @@ function AdmissionRow({ admission, cluster, actions, zh, onJoin }: {
   cluster?: ClusterSummary;
   actions: ReturnType<typeof useAdmissionActions>;
   zh: boolean;
-  onJoin: OnJoin;
+  onJoin: OpenJoin;
 }) {
   const t = bilingual(zh);
   const { pending, reissue, revoke, restart } = actions;
@@ -109,6 +107,45 @@ function AdmissionRow({ admission, cluster, actions, zh, onJoin }: {
   );
 }
 
+function AdmissionTable({ admissions, clusters, actions, zh, onJoin }: {
+  admissions: NodeAdmission[];
+  clusters: ClusterSummary[];
+  actions: ReturnType<typeof useAdmissionActions>;
+  zh: boolean;
+  onJoin: OpenJoin;
+}) {
+  const t = bilingual(zh);
+  return (
+    <table className="stations-table">
+      <thead>
+        <tr>
+          <th>{t("节点", "Node")}</th>
+          <th>{t("集群", "Cluster")}</th>
+          <th>{t("状态", "State")}</th>
+          <th>{t("发码人", "Issued by")}</th>
+          <th>{t("发码时间", "Issued")}</th>
+          <th>{t("过期时间", "Expires")}</th>
+          <th>{t("WireGuard 公钥", "WireGuard key")}</th>
+          <th>{t("隧道地址", "Tunnel address")}</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {admissions.map((admission) => (
+          <AdmissionRow
+            key={`${admission.cluster_id}/${admission.node_name}`}
+            admission={admission}
+            cluster={clusters.find((cluster) => cluster.id === admission.cluster_id)}
+            actions={actions}
+            zh={zh}
+            onJoin={onJoin}
+          />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 // One record per node that joined by a code or over SSH: reissue, revoke, or clear a join that never made a node
 // (one Redeemed, not Joined).
 export function AdmissionRecords({ admissions, clusters, loadError, zh, onJoin, onChanged }: {
@@ -117,7 +154,7 @@ export function AdmissionRecords({ admissions, clusters, loadError, zh, onJoin, 
   // Why the admissions of a cluster could not be read.
   loadError: string;
   zh: boolean;
-  onJoin: OnJoin;
+  onJoin: OpenJoin;
   onChanged: () => Promise<void>;
 }) {
   const t = bilingual(zh);
@@ -141,33 +178,7 @@ export function AdmissionRecords({ admissions, clusters, loadError, zh, onJoin, 
       {admissions.length === 0 ? (
         <div className="stations-state muted">{t("没有入网记录", "No admission records")}</div>
       ) : (
-        <table className="stations-table">
-          <thead>
-            <tr>
-              <th>{t("节点", "Node")}</th>
-              <th>{t("集群", "Cluster")}</th>
-              <th>{t("状态", "State")}</th>
-              <th>{t("发码人", "Issued by")}</th>
-              <th>{t("发码时间", "Issued")}</th>
-              <th>{t("过期时间", "Expires")}</th>
-              <th>{t("WireGuard 公钥", "WireGuard key")}</th>
-              <th>{t("隧道地址", "Tunnel address")}</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {admissions.map((admission) => (
-              <AdmissionRow
-                key={`${admission.cluster_id}/${admission.node_name}`}
-                admission={admission}
-                cluster={clusters.find((cluster) => cluster.id === admission.cluster_id)}
-                actions={actions}
-                zh={zh}
-                onJoin={onJoin}
-              />
-            ))}
-          </tbody>
-        </table>
+        <AdmissionTable admissions={admissions} clusters={clusters} actions={actions} zh={zh} onJoin={onJoin} />
       )}
     </section>
   );

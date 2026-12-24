@@ -19,7 +19,7 @@ async function openDrawer(poll) {
   const drawer = () => findAll(panel(), ({ type }) => type.name === "NodeOperationDrawer")[0];
   panel();
   await settle();
-  findAll(panel(), ({ props }) => props.className === "station-operation-history-row")[0].props.onClick();
+  findAll(panel(), ({ type }) => type.name === "OperationRow")[0].props.onOpen();
   return { drawer, escapes };
 }
 
