@@ -18,6 +18,31 @@ import { formatRelativeTime } from "../lib/stationDisplay";
 import { RegistryPager, TagChips } from "./RegistryParts";
 import { useRepositoryTags } from "./useRepositoryTags";
 
+function VersionMeta({
+  version: { created, size, platforms },
+  now,
+  zh,
+}: {
+  version: RegistryVersion;
+  now: number;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  if (!created && size === undefined && platforms.length === 0) return null;
+  return (
+    <div className="registry-version-meta">
+      <span>
+        {t("构建", "Built")} <strong>{formatChinaDateTime(created)}</strong>
+      </span>
+      <span>{formatRelativeTime(created, now, zh)}</span>
+      <span>
+        {t("大小", "Size")} <strong>{formatBytes(size)}</strong>
+      </span>
+      <span>{platforms.join(" · ") || "—"}</span>
+    </div>
+  );
+}
+
 function RegistryVersionCard({
   version,
   base,
@@ -33,8 +58,6 @@ function RegistryVersionCard({
 }) {
   const t = bilingual(zh);
   const reference = `${base}:${version.tags[0]}`;
-  const hasMeta =
-    Boolean(version.created) || version.size !== undefined || version.platforms.length > 0;
   return (
     <article className={`registry-version${isLatest ? " is-latest" : ""}`}>
       <div className="registry-version-top">
@@ -53,18 +76,9 @@ function RegistryVersionCard({
             "Image metadata unavailable (unsupported format or registry redirect)",
           )}
         </small>
-      ) : hasMeta ? (
-        <div className="registry-version-meta">
-          <span>
-            {t("构建", "Built")} <strong>{formatChinaDateTime(version.created)}</strong>
-          </span>
-          <span>{formatRelativeTime(version.created, now, zh)}</span>
-          <span>
-            {t("大小", "Size")} <strong>{formatBytes(version.size)}</strong>
-          </span>
-          <span>{version.platforms.join(" · ") || "—"}</span>
-        </div>
-      ) : null}
+      ) : (
+        <VersionMeta version={version} now={now} zh={zh} />
+      )}
       <div className="registry-version-actions">
         {version.digest && (
           <code className="registry-digest" title={version.digest}>
@@ -202,6 +216,12 @@ function VersionList({
   const t = bilingual(zh);
   return (
     <>
+      <div className="registry-section-title">
+        <span>{t("版本（按构建时间倒序）", "Versions (newest build first)")}</span>
+        <small className="muted">
+          {t("同一 digest 的标签合并显示", "Tags with the same digest are merged")}
+        </small>
+      </div>
       {loading && (
         <p className="muted" role="status">
           {t("加载中…", "Loading…")}
@@ -276,13 +296,6 @@ export function RegistryDrawer({
         <RepositoryHeader repository={repository} reference={base} zh={zh} onClose={onClose} />
         <div className="addon-drawer-body registry-drawer-body">
           <RepositoryFacts page={page} versions={versions} latest={latest} now={now} zh={zh} />
-
-          <div className="registry-section-title">
-            <span>{t("版本（按构建时间倒序）", "Versions (newest build first)")}</span>
-            <small className="muted">
-              {t("同一 digest 的标签合并显示", "Tags with the same digest are merged")}
-            </small>
-          </div>
           <VersionList
             versions={versions}
             latest={latest}

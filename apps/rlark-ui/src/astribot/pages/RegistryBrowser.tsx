@@ -137,6 +137,37 @@ function RepositoryResults({
   );
 }
 
+// The search, namespace and order of a page of repositories, and the rows they leave.
+function useRepositoryFilter(
+  names: string[],
+  previews: ReturnType<typeof useRegistryRepositories>["previews"],
+) {
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<RepositorySort>("time");
+  const [namespace, setNamespace] = useState<string | null>(null);
+  const namespaces = useMemo(() => namespaceCounts(names), [names]);
+  const rows = useMemo(
+    () => repositoryRows(names, previews, { query, namespace, sort }),
+    [names, previews, query, namespace, sort],
+  );
+  return { query, setQuery, sort, setSort, namespace, setNamespace, namespaces, rows };
+}
+
+function RepositoryHeading({ zh }: { zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <div className="registry-browser-heading">
+      <h3>{t("仓库镜像", "Registry images")}</h3>
+      <p className="muted">
+        {t(
+          "实时读取仓库，每页最多 50 个镜像；搜索和筛选仅针对当前页。",
+          "Read live from the registry, up to 50 repositories per page; search and filters apply to the current page.",
+        )}
+      </p>
+    </div>
+  );
+}
+
 // One page of the registry's repositories, searched, filtered and sorted.
 function RepositoryPanel({
   item,
@@ -156,16 +187,9 @@ function RepositoryPanel({
 }) {
   const t = bilingual(zh);
   const { page, cursor, setCursor, reload, loading, error, readAt, previews } = repositories;
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<RepositorySort>("time");
-  const [namespace, setNamespace] = useState<string | null>(null);
-
   const names = useMemo(() => page?.items ?? [], [page]);
-  const namespaces = useMemo(() => namespaceCounts(names), [names]);
-  const rows = useMemo(
-    () => repositoryRows(names, previews, { query, namespace, sort }),
-    [names, previews, query, namespace, sort],
-  );
+  const { query, setQuery, sort, setSort, namespace, setNamespace, namespaces, rows } =
+    useRepositoryFilter(names, previews);
 
   const openPage = (next: string) => {
     setCursor(next);
@@ -175,15 +199,7 @@ function RepositoryPanel({
 
   return (
     <section className="node-detail-section storage-detail-panel registry-browser-panel">
-      <div className="registry-browser-heading">
-        <h3>{t("仓库镜像", "Registry images")}</h3>
-        <p className="muted">
-          {t(
-            "实时读取仓库，每页最多 50 个镜像；搜索和筛选仅针对当前页。",
-            "Read live from the registry, up to 50 repositories per page; search and filters apply to the current page.",
-          )}
-        </p>
-      </div>
+      <RepositoryHeading zh={zh} />
       <PageToolbar
         placeholder={t("搜索镜像或标签...", "Search images or tags...")}
         value={query}
