@@ -4,12 +4,12 @@ package discoveryscan
 
 import (
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -41,9 +41,12 @@ func Of(network metav1.Object, site string) (Scan, error) {
 }
 
 // Store sets the latest operation for a site on the object to be updated with its resource version.
-func Store(network *unstructured.Unstructured, site string, scan Scan) {
+func Store(network metav1.Object, site string, scan Scan) {
 	value, _ := json.Marshal(scan)
-	_ = unstructured.SetNestedField(network.Object, string(value), "metadata", "annotations", annotationPrefix+site)
+	annotations := map[string]string{}
+	maps.Copy(annotations, network.GetAnnotations())
+	annotations[annotationPrefix+site] = string(value)
+	network.SetAnnotations(annotations)
 }
 
 // HubSite returns the site of an enrolled Hub with a tunnel.
