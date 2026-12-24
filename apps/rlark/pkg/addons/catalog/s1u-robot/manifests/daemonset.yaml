@@ -195,6 +195,8 @@ spec:
             {{- if and .Values.cameraRTSPPrefix .Values.cameraSourceSecret }}
             - name: S1U_CAMERA_RTSP_PREFIX
               value: {{ .Values.cameraRTSPPrefix | printf "%q" }}
+            # Optional: without one of the three the cameras are served and recovered all the same, and the log says
+            # that the publisher is off.
             - name: S1U_CAMERA_SOURCE_KEY
               valueFrom:
                 secretKeyRef:
@@ -269,8 +271,8 @@ spec:
             capabilities:
               drop: [ALL]
               add: [SYS_NICE]
-          # The requests stay what fits a node still on the old, smaller profile: this Pod's node tuner raises
-          # the Pods' memory, so a Pod asking more than the old profile leaves would never start to raise it.
+          # The requests fit the node profile a robot already has: this Pod's own node tuner writes the profile, so a
+          # Pod that asked for more than the present one leaves would never start to raise it.
           resources:
             requests: {cpu: "2", memory: 2Gi}
             limits: {cpu: "8", memory: 3Gi}
