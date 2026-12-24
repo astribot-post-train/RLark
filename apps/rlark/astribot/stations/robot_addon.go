@@ -8,7 +8,9 @@ import (
 	"slices"
 
 	"github.com/gin-gonic/gin"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // A robot's cameras are served by its model Addon (s1u-robot's video container, astribot/s1u/device/cameras.py) on
@@ -57,6 +59,11 @@ func RunningPods(pods []corev1.Pod) []corev1.Pod {
 	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool {
 		return pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning
 	})
+}
+
+// RunningPodsOf are the RunningPods that the robot Addon's DaemonSet made, and no other Pod with its labels.
+func RunningPodsOf(addon *appsv1.DaemonSet, pods []corev1.Pod) []corev1.Pod {
+	return slices.DeleteFunc(RunningPods(pods), func(pod corev1.Pod) bool { return !metav1.IsControlledBy(&pod, addon) })
 }
 
 // stationLogs reads the bounded tail of the standing Station container.

@@ -26,6 +26,8 @@ type refusal struct {
 	message string
 }
 
+func (refused *refusal) Error() string { return refused.message }
+
 func badGateway(format string, args ...any) *refusal {
 	return &refusal{http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf(format, args...)}
 }

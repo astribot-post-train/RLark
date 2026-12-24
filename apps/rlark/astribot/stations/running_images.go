@@ -3,6 +3,7 @@ package stations
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -55,46 +56,54 @@ func (r ObservationRoutes) runningImages(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
-	clusterID := c.Query("cluster_id")
 	upstreamError := func(err error) {
-		log.FromContext(ctx).Error(err, "Cannot read station running images", "cluster", clusterID, "node", name)
+		log.FromContext(ctx).Error(err, "Cannot read station running images", "cluster", c.Query("cluster_id"), "node", name)
 		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, "Running container images are unavailable")
 	}
 	agentID, ok := r.ResolveStation(c, name, uid, upstreamError)
 	if !ok {
 		return
 	}
-
-	// A Pod names its node without a UID. Check the member Node on both
-	// sides of the read so name reuse during the snapshot cannot mix instances.
-	verifyNode := func() bool {
-		var node corev1.Node
-		status, err := r.ReadMemberObject(ctx, agentID, "/api/v1/nodes/"+url.PathEscape(name), &node)
-		switch {
-		case status == http.StatusNotFound:
-			r.RespondError(c, http.StatusNotFound, NotFound, "Node is absent from the member cluster")
-		case err != nil:
-			upstreamError(err)
-		case node.Name != name || string(node.UID) != uid:
-			r.RespondError(c, http.StatusConflict, Conflict, "Member node identity does not match the site node record")
-		default:
-			return true
-		}
-		return false
-	}
-	if !verifyNode() {
+	images, err := r.imagesOfInstance(ctx, agentID, name, uid)
+	if refused, ok := errors.AsType[*refusal](err); ok {
+		r.RespondError(c, refused.status, refused.kind, refused.message)
 		return
 	}
-	images, err := r.nodeImages(ctx, agentID, name)
 	if err != nil {
 		upstreamError(err)
 		return
 	}
-	if !verifyNode() {
-		return
-	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"items": images})
+}
+
+// imagesOfInstance is nodeImages of the Node instance uid. A Pod names its node without a UID: the Node is checked on
+// both sides of the read, so that a name used again meanwhile cannot mix two instances.
+func (r ObservationRoutes) imagesOfInstance(ctx context.Context, agentID, name, uid string) ([]stationRunningImage, error) {
+	if err := r.verifyInstance(ctx, agentID, name, uid); err != nil {
+		return nil, err
+	}
+	images, err := r.nodeImages(ctx, agentID, name)
+	if err != nil {
+		return nil, err
+	}
+	return images, r.verifyInstance(ctx, agentID, name, uid)
+}
+
+// verifyInstance refuses a member Node that is absent or not the instance uid.
+func (r ObservationRoutes) verifyInstance(ctx context.Context, agentID, name, uid string) error {
+	var node corev1.Node
+	status, err := r.ReadMemberObject(ctx, agentID, "/api/v1/nodes/"+url.PathEscape(name), &node)
+	if status == http.StatusNotFound {
+		return &refusal{status, NotFound, "Node is absent from the member cluster"}
+	}
+	if err != nil {
+		return err
+	}
+	if node.Name != name || string(node.UID) != uid {
+		return &refusal{http.StatusConflict, Conflict, "Member node identity does not match the site node record"}
+	}
+	return nil
 }
 
 // nodeImages lists, page by page, the images of the running containers of the node's Pods that have not ended.
@@ -145,7 +154,7 @@ func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upst
 		upstreamError(err)
 		return "", false
 	}
-	if !ownsNamespaceAlone(clusters, clusterID, namespace) {
+	if !OwnsNamespaceAlone(clusters, clusterID, namespace) {
 		r.RespondError(c, http.StatusConflict, Conflict, "Cluster namespace ownership could not be verified")
 		return "", false
 	}
@@ -155,26 +164,11 @@ func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upst
 		r.RespondKubeError(c, "Could not read site node record", err)
 		return "", false
 	}
-	if record.Spec.Retired || record.Spec.NodeUID != uid || record.Spec.ClusterID != clusterID {
+	if !EnrollmentOf(&record, clusterID, uid) {
 		r.RespondError(c, http.StatusConflict, Conflict, "Site node record no longer matches this node instance")
 		return "", false
 	}
 	return agentID, true
-}
-
-// ownsNamespaceAlone says that the Cluster clusterID has the agent namespace, and no other Cluster claims it.
-func ownsNamespaceAlone(clusters []rlarkv1alpha1.Cluster, clusterID, namespace string) bool {
-	owned := false
-	for _, cluster := range clusters {
-		if cluster.Spec.AgentNamespace != namespace {
-			continue
-		}
-		if cluster.Name != clusterID {
-			return false
-		}
-		owned = true
-	}
-	return owned
 }
 
 // ReadMemberObject decodes the member's object or list at path; the status is 0 when no answer came.
