@@ -158,7 +158,7 @@ function cameraCell(view: CameraView, report: CamerasReport | undefined, zh: boo
     ...cameraBadge(camera, zh),
     age: cameraAge(camera.age_seconds, zh),
     frames: camera.state !== "absent",
-    note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join("；") : undefined,
+    note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join(t("；", "; ")) : undefined,
     advice: camera.usb_advice ?? undefined,
   };
 }
