@@ -26,6 +26,12 @@ func clusterBoundToProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.Cl
 	return cluster.UID == uid && cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
 }
 
+// clusterHeldByProvision is whether the making can go on with the Cluster: the one it reserved, live and with its own
+// agent namespace.
+func clusterHeldByProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision, uid types.UID) bool {
+	return clusterBoundToProvision(cluster, p, uid) && cluster.DeletionTimestamp == nil && cluster.Spec.AgentNamespace == p.Name
+}
+
 // Reserve the name before agent registration can create a Cluster independently.
 // A later attempt to reserve the same name needs the same provisioning receipt.
 func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (types.UID, error) {
@@ -40,7 +46,7 @@ func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.
 	if err != nil {
 		return "", err
 	}
-	if !clusterBoundToProvision(cluster, p, cluster.UID) || cluster.DeletionTimestamp != nil || cluster.Spec.AgentNamespace != p.Name {
+	if !clusterHeldByProvision(cluster, p, cluster.UID) {
 		return "", fmt.Errorf("cluster %s does not belong to this provision", p.Name)
 	}
 	provisions := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
@@ -71,7 +77,7 @@ func (g *Service) checkProvisionCluster(ctx context.Context, p *rlarkv1alpha1.Cl
 	if err != nil {
 		return err
 	}
-	if !clusterBoundToProvision(cluster, p, uid) || cluster.DeletionTimestamp != nil || cluster.Spec.AgentNamespace != p.Name {
+	if !clusterHeldByProvision(cluster, p, uid) {
 		return fmt.Errorf("the live Cluster UID is not bound to this provision")
 	}
 	return nil
@@ -88,9 +94,12 @@ func (g *Service) provisionCredentials(name string) map[string]provisionCredenti
 	}
 }
 
+// provisionNetworkReceipt is the receipt the SiteNetwork holds for the declarations of the provision's cluster, and the
+// one it holds when they are this provision's.
 func provisionNetworkReceipt(p *rlarkv1alpha1.ClusterProvision, network *stationv1alpha1.SiteNetwork) (owner, receipt string) {
 	facts := p.Status.Facts
-	return network.Annotations[siteProvisionAnnotation(p.Name)], siteProvisionReceipt(p.UID, network.UID, controlPlaneName(p.Name), facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
+	receipt = siteProvisionReceipt(p.UID, network.UID, controlPlaneName(p.Name), facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
+	return network.Annotations[siteProvisionAnnotation(p.Name)], receipt
 }
 
 // A declaration can be partially removed. Remaining entries must still agree

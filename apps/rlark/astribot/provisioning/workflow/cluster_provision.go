@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 )
@@ -100,17 +101,29 @@ func newProvisionStatus() rlarkv1alpha1.ClusterProvisionStatus {
 	return rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: provisionStages[0], Stages: pendingStages(provisionStages)}
 }
 
+type provisionStageFunc = func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error)
+
+// onReservedCluster is the work of a stage after agent, which reserved the Cluster: it goes on with that one alone.
+func onReservedCluster(work provisionStageFunc) provisionStageFunc {
+	return func(r *provisionRun, ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
+		if err := r.g.checkProvisionCluster(ctx, p, types.UID(p.Annotations[provisionClusterReceipt])); err != nil {
+			return "", err
+		}
+		return work(r, ctx, p)
+	}
+}
+
 // provisionStageFuncs are the stages' work. Each returns what it read back; it records what it found or chose in
 // p.Status.Facts, which is written with its stage.
-var provisionStageFuncs = map[string]func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error){
+var provisionStageFuncs = map[string]provisionStageFunc{
 	stagePrecheck:     (*provisionRun).precheck,
 	stageBundle:       (*provisionRun).bundle,
 	stageDeclare:      (*provisionRun).declare,
 	stageControlPlane: (*provisionRun).controlPlane,
 	stageAgent:        (*provisionRun).agent,
-	stageStation:      (*provisionRun).station,
-	stageAddons:       (*provisionRun).addons,
-	stageAccept:       (*provisionRun).accept,
+	stageStation:      onReservedCluster((*provisionRun).station),
+	stageAddons:       onReservedCluster((*provisionRun).addons),
+	stageAccept:       onReservedCluster((*provisionRun).accept),
 }
 
 func (r *provisionRun) stages() []string { return provisionStages }

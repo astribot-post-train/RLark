@@ -135,9 +135,6 @@ func (g *Service) awaitAddonReady(ctx context.Context, cluster, name string) err
 }
 
 func (r *provisionRun) addons(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	if err := r.g.checkProvisionCluster(ctx, p, types.UID(p.Annotations[provisionClusterReceipt])); err != nil {
-		return "", err
-	}
 	release, err := r.g.currentRelease(ctx)
 	if err != nil {
 		return "", err
@@ -348,9 +345,6 @@ func checkJob(name, image string, facts rlarkv1alpha1.ClusterProvisionFacts) (*r
 // accept runs a small Job on the new cluster's node and reads what it printed: the GPUs it was given, or the
 // node it ran on. Its image is the release's cluster-check. The Job is deleted once its output is read.
 func (r *provisionRun) accept(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	if err := r.g.checkProvisionCluster(ctx, p, types.UID(p.Annotations[provisionClusterReceipt])); err != nil {
-		return "", err
-	}
 	release, err := r.g.currentRelease(ctx)
 	if err != nil {
 		return "", err

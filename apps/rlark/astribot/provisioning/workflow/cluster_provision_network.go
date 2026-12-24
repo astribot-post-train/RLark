@@ -232,14 +232,12 @@ func allocateProvisionNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1al
 // names give the management machine, where the Gateway runs.
 func editProvisionSiteNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, registryHost, origin, management string) error {
 	facts := p.Status.Facts
-	receiptKey := siteProvisionAnnotation(p.Name)
-	receipt := siteProvisionReceipt(p.UID, network.UID, facts.ControlPlaneName, facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
-	existing := network.Annotations[receiptKey]
+	owner, receipt := provisionNetworkReceipt(p, network)
 	declared := provisioning.SiteOf(network, p.Name) != "" || provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) != ""
-	if existing != receipt && (existing != "" || declared) {
+	if owner != receipt && (owner != "" || declared) {
 		return fmt.Errorf("the SiteNetwork declaration for %s does not belong to this provision", p.Name)
 	}
-	metav1.SetMetaDataAnnotation(&network.ObjectMeta, receiptKey, receipt)
+	metav1.SetMetaDataAnnotation(&network.ObjectMeta, siteProvisionAnnotation(p.Name), receipt)
 	if provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) == "" {
 		network.Spec.Names = append(network.Spec.Names, stationv1alpha1.SiteNetworkName{Name: facts.ControlPlaneName, Address: facts.TunnelAddress})
 	}

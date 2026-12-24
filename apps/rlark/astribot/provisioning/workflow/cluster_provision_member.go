@@ -242,9 +242,6 @@ func (g *Service) waitCluster(ctx context.Context, name string, within time.Dura
 // plane reaches its API. The tunnel of a node the installer made is a host service (station.rlark.io/network=host,
 // which the installer gives the node), so the node runs station-agent-host.
 func (r *provisionRun) station(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
-	if err := r.g.checkProvisionCluster(ctx, p, types.UID(p.Annotations[provisionClusterReceipt])); err != nil {
-		return "", err
-	}
 	admin, err := r.needAdmin(ctx, p)
 	if err != nil {
 		return "", err
