@@ -3,9 +3,7 @@ package controller
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -150,7 +149,7 @@ func (i *Installer) published(addon, name string) ([]byte, error) {
 
 // push sends the installer to the machine unless it has it; done when it has.
 func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err error) {
-	file, digest, err := s.Installer.bundle(s.op.Spec.Holder == stationv1alpha1.RobotHeldVendor)
+	file, sum, err := s.Installer.bundle(s.op.Spec.Holder == stationv1alpha1.RobotHeldVendor)
 	if err != nil {
 		return false, "", err
 	}
@@ -163,7 +162,7 @@ func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err 
 	if err != nil {
 		return false, "", fmt.Errorf("read the installer on the machine: %w", err)
 	}
-	if seen.Installer == digest {
+	if seen.Installer == sum {
 		return true, "", nil
 	}
 	// A machine that is this node already is sent nothing: its join installs nothing.
@@ -178,7 +177,7 @@ func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err 
 		return false, "", fmt.Errorf("open the installer: %w", err)
 	}
 	defer bundle.Close()
-	if _, err := RunNodeSudoStream(ctx, node, sshlogin.Assign("DIGEST", digest)+receiveInstallerScript, sudo, bundle); err != nil {
+	if _, err := RunNodeSudoStream(ctx, node, sshlogin.Assign("DIGEST", sum)+receiveInstallerScript, sudo, bundle); err != nil {
 		return false, "", fmt.Errorf("send the installer to the machine: %w", err)
 	}
 	return false, "", nil
@@ -267,9 +266,9 @@ func (s machineStage) issueCode(ctx context.Context) (string, error) {
 		return "", err
 	}
 	code := strings.ToLower(rand.Text())[:24]
-	hash, now := sha256.Sum256([]byte(code)), metav1.NewTime(s.Now())
+	now := metav1.NewTime(s.Now())
 	spec := &admission.Spec
-	spec.CodeHash, spec.ExpiresAt = hex.EncodeToString(hash[:]), metav1.NewTime(now.Add(time.Hour))
+	spec.CodeHash, spec.ExpiresAt = digest.Hex([]byte(code)), metav1.NewTime(now.Add(time.Hour))
 	spec.PublicKey, spec.RedeemedAt = "", nil
 	spec.IssuedBy, spec.IssuedAt = s.op.Spec.RequestedBy, &now
 	if err := s.Management.Update(ctx, admission); err != nil {

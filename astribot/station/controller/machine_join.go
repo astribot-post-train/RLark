@@ -160,7 +160,7 @@ func (p machinePass) createOperation(
 			return false, nil
 		}
 	}
-	return false, nil
+	return false, fmt.Errorf("start the join of Machine %s: NodeOperation %s is of another request", p.machine.Name, operation.Name)
 }
 
 // robotHands is how a joined machine stands with who is to hold it.

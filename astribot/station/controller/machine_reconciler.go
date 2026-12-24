@@ -58,13 +58,15 @@ func (r *MachineReconciler) Reconcile(ctx context.Context, req reconcile.Request
 	if r.candidateExpired(machine) {
 		return r.collectCandidate(ctx, machine)
 	}
-	before := machine.DeepCopy()
-	result, err := r.reconcile(ctx, machine)
-	if !reflect.DeepEqual(before.Status, machine.Status) {
-		patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
-		if patchErr := r.Client.Status().Patch(ctx, machine, patch); patchErr != nil && !apierrors.IsNotFound(patchErr) {
-			return reconcile.Result{}, fmt.Errorf("write Machine status: %w", patchErr)
-		}
+	after := machine.DeepCopy()
+	result, err := r.reconcile(ctx, after)
+	if reflect.DeepEqual(machine.Status, after.Status) {
+		return result, err
+	}
+	if patchErr := patchStatus(ctx, r.Client, "write Machine status", machine, func() {
+		machine.Status = after.Status
+	}, client.MergeFromWithOptimisticLock{}); patchErr != nil && !apierrors.IsNotFound(patchErr) {
+		return reconcile.Result{}, patchErr
 	}
 	return result, err
 }
