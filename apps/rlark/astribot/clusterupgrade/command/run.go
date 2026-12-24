@@ -4,7 +4,6 @@ package command
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"time"
 
@@ -28,35 +27,35 @@ const (
 
 // Run handles an Astribot execution mode and returns whether it selected one.
 func Run(ctx context.Context, mode string) (bool, int) {
-	logger := log.GetLogger()
-	if brokerConfig := os.Getenv("RLARK_NODE_IMAGE_BROKER_CONFIG"); brokerConfig != "" {
-		if err := clusterupgrade.ServeNodeImageBroker(ctx, brokerConfig); err != nil {
-			logger.Error(err, "node image broker stopped")
-			return true, ExitPrecheckFailed
-		}
-		return true, ExitSuccess
-	}
-	switch mode {
-	case "":
+	brokerConfig := os.Getenv(clusterupgrade.BrokerConfigEnv)
+	locked := os.Getenv(clusterupgrade.StockLockEnv) == "1"
+	switch {
+	case brokerConfig != "":
+		return true, serveBroker(ctx, brokerConfig)
+	case mode == clusterupgrade.DriverStock && locked:
+		return true, runLockedStock(ctx, ConfigFromEnv(true), executorIdentity())
+	case mode == "", mode == clusterupgrade.DriverStock:
 		return false, 0
-	case clusterupgrade.DriverStock:
-		if os.Getenv(clusterupgrade.StockLockEnv) != "1" {
-			return false, 0
-		}
-	case clusterupgrade.ClusterOnlyMode, clusterupgrade.ManagedNodeMode:
-	default:
-		logger.Error(fmt.Errorf("unrecognized upgrade execution mode"), "invalid configuration")
-		return true, ExitPrecheckFailed
+	case mode == clusterupgrade.ClusterOnlyMode, mode == clusterupgrade.ManagedNodeMode:
+		return true, runImageOnly(ctx, mode, ConfigFromEnv(true), executorIdentity())
 	}
-	config := ConfigFromEnv(true)
-	identity := clusterupgrade.ExecutorIdentity{
+	log.GetLogger().Error(errors.New("unrecognized upgrade execution mode"), "invalid configuration")
+	return true, ExitPrecheckFailed
+}
+
+func serveBroker(ctx context.Context, config string) int {
+	if err := clusterupgrade.ServeNodeImageBroker(ctx, config); err != nil {
+		log.GetLogger().Error(err, "node image broker stopped")
+		return ExitPrecheckFailed
+	}
+	return ExitSuccess
+}
+
+func executorIdentity() clusterupgrade.ExecutorIdentity {
+	return clusterupgrade.ExecutorIdentity{
 		ChildUID: os.Getenv(clusterupgrade.ChildUIDEnv), ChildName: os.Getenv(clusterupgrade.ChildNameEnv),
 		PodName: os.Getenv(clusterupgrade.PodNameEnv), PodUID: os.Getenv(clusterupgrade.PodUIDEnv),
 	}
-	if mode == clusterupgrade.DriverStock {
-		return true, runLockedStock(ctx, config, identity)
-	}
-	return true, runImageOnly(ctx, mode, config, identity)
 }
 
 // ConfigFromEnv is what the Agent's Job hands to every executor, the stock installer included.
