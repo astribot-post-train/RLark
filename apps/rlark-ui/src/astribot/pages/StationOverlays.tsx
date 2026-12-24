@@ -187,7 +187,17 @@ function OperationToasts({
   return host ? createPortal(toasts, host) : toasts;
 }
 
-// The dialogs, the toasts and the page's stop, which stays in reach under an open dialog by moving into it.
+// The page's stop, which stays in reach under an open dialog by moving into the dialog's own host.
+function StopAll({ robots, host, zh }: { robots: ControlledRobot[]; host: HTMLElement | null; zh: boolean }) {
+  const stopAll = (
+    <div className="stations-stop-all">
+      <RobotStopButton robots={robots} zh={zh} all />
+    </div>
+  );
+  return host ? createPortal(stopAll, host) : stopAll;
+}
+
+// What lies over the page: the dialogs, the toasts and the stop.
 export function StationOverlays({
   detail,
   actions,
@@ -210,11 +220,6 @@ export function StationOverlays({
   const { zoom, toastHost, stopHost } = overlays;
   const { power } = actions;
   const barePage = !detail && !zoom;
-  const stopAll = (
-    <div className="stations-stop-all">
-      <RobotStopButton robots={heldRobots} zh={zh} all />
-    </div>
-  );
   return (
     <>
       {zoom && (
@@ -240,7 +245,7 @@ export function StationOverlays({
           onRefresh={onRefresh}
         />
       )}
-      {heldRobots.length > 0 && (stopHost ? createPortal(stopAll, stopHost) : stopAll)}
+      {heldRobots.length > 0 && <StopAll robots={heldRobots} host={stopHost} zh={zh} />}
       {barePage && (
         <BatchProgressPanel
           batch={power.batch}

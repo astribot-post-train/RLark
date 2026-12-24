@@ -22,6 +22,7 @@ const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationCardControls.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const operator = (await Promise.all([
@@ -112,7 +113,7 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
 
 test("one station opens at a time and its detail opens as a dialog", () => {
   assert.match(page, /const \[openKey, setOpenKey\] = useState\(""\)/);
-  assert.match(page, /expanded: overlayState\.openKey === report\.key,[\s\S]*?expanded=\{station\.expanded\}/);
+  assert.match(page, /expanded: overlayState\.openKey === report\.key,[\s\S]*?const \{ key, \.\.\.view \} = station;[\s\S]*?<StationCard\s+\{\.\.\.view\}/);
   assert.match(page, /aria-expanded=\{expanded\}/);
   assert.match(page, /const toggleOpen =/);
   assert.match(page, /const closePanel =/);
@@ -252,7 +253,8 @@ test("a faulted power state and the Node's power note are visible", () => {
 test("home is one press and its stop is always at hand", () => {
   for (const source of [controls, robotPose, card, panel, page]) assert.doesNotMatch(source, /onPointerDown|setInterval\(tick|releasePoseSessions|按住回位/);
   // The page's stop is outside the filters, the views and the choice, and moves into an open dialog.
-  assert.match(page, /heldRobots\.length > 0 && \(stopHost \? createPortal\(stopAll, stopHost\) : stopAll\)/);
+  assert.match(page, /heldRobots\.length > 0 && <StopAll robots=\{heldRobots\} host=\{stopHost\}/);
+  assert.match(page, /function StopAll\([\s\S]*?return host \? createPortal\(stopAll, host\) : stopAll;/);
   assert.match(page, /const stopHost = confirmHost \?\? toastHost/);
   assert.match(page, /isRobotNode\(robot\.labels\) && !retired\.has\(robot\.key\)/);
   // The host of an open dialog takes no clicks itself.
