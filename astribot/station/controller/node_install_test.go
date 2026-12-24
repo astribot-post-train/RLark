@@ -367,7 +367,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 		t.Fatalf("a machine whose node was removed is sent the installer: %v %v %q", done, err, robot.received)
 	}
 	scripts := len(robot.nodeScripts)
-	if done, _, err := stage(stageInstall); done || err != nil || len(robot.nodeScripts) != scripts+1 || robot.nodeScripts[scripts] != staleNodeResetScript+kubeadmResetScript {
+	if done, _, err := stage(stageInstall); done || err != nil || len(robot.nodeScripts) != scripts+1 || robot.nodeScripts[scripts] != "STOP_KUBELET='true'\n"+staleNodeResetScript+kubeadmResetScript {
 		t.Fatalf("a machine whose node was removed is reset first: %v %v %q", done, err, robot.nodeScripts[scripts:])
 	}
 }

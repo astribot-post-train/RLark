@@ -241,7 +241,8 @@ func (s machineStage) existingNode(
 	}
 	// The node was removed while the machine could not be reached:
 	// what it kept of the node goes, and it is installed anew.
-	if _, err := RunNodeSudoScript(ctx, node, staleNodeResetScript+kubeadmResetScript, sudo); err != nil {
+	reset := sshlogin.Assign("STOP_KUBELET", "true") + staleNodeResetScript + kubeadmResetScript
+	if _, err := RunNodeSudoScript(ctx, node, reset, sudo); err != nil {
 		return false, "", fmt.Errorf("reset what the machine kept of removed node %s: %w", seen.Node, err)
 	}
 	return false, "", nil
