@@ -76,47 +76,42 @@ func (s *LockedStock) Run(requested string, fromState, autoRollback bool, prepar
 		TargetHash: stockHash(effective), BaselineHash: stockHash(baseline.image, baseline.config),
 		Rollback: autoRollback && baseline.restorable(), Phase: stockApplying,
 	}
-	step, checkpoint, err := s.nextStep(ctx, state, baseline, checkpoint)
-	if err != nil || step == stockDone {
+	saved, err := s.savedCheckpoint(state)
+	if err != nil {
 		return err
+	}
+	resuming := saved != nil && saved.ChildUID == s.childUID
+	if resuming {
+		if finished, err := verifyOwnAttempt(state, baseline, *saved, checkpoint); finished || err != nil {
+			return err
+		}
+		checkpoint = *saved
+	} else if saved != nil {
+		if err := s.verifySuccession(ctx, baseline, *saved, checkpoint); err != nil {
+			return err
+		}
 	}
 	runner, err := prepare(effective, baseline.config)
 	if err != nil {
 		return err
 	}
 	attempt := &stockAttempt{LockedStock: s, current: state, saved: checkpoint, effective: effective}
-	if step == stockResume {
+	if resuming {
 		return attempt.rollBack(ctx, runner, nil)
 	}
 	return attempt.upgrade(ctx, runner)
 }
 
-// stockStep is what this Pod has to do about the attempt that the state records.
-type stockStep int
-
-const (
-	stockStart stockStep = iota
-	stockResume
-	stockDone
-)
-
-// nextStep decides from the recorded attempt how the requested one goes on, and
-// returns the checkpoint it goes on from.
-func (s *LockedStock) nextStep(ctx context.Context, state *corev1.ConfigMap, baseline stockBaseline, requested stockCheckpoint) (stockStep, stockCheckpoint, error) {
-	saved, err := s.savedCheckpoint(state)
-	if err != nil || saved == nil {
-		return stockStart, requested, err
-	}
-	if saved.ChildUID != requested.ChildUID {
-		return stockStart, requested, s.verifySuccession(ctx, baseline, *saved, requested)
-	}
+// verifyOwnAttempt checks the attempt that an earlier Pod of this child
+// recorded. A finished one leaves nothing to do, any other has to roll back.
+func verifyOwnAttempt(state *corev1.ConfigMap, baseline stockBaseline, saved, requested stockCheckpoint) (finished bool, err error) {
 	if saved.JobUID != requested.JobUID || saved.Image != requested.Image || saved.TargetHash != requested.TargetHash {
-		return stockStart, requested, ErrStockRecoveryUnverified
+		return false, ErrStockRecoveryUnverified
 	}
 	if saved.Phase == stockCompleted {
-		return stockDone, *saved, verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
+		return true, verifyStockCompletion(state.Data[StockAttemptKey], baseline, saved)
 	}
-	return stockResume, *saved, verifyStockResume(*saved, requested)
+	return false, verifyStockResume(saved, requested)
 }
 
 // savedCheckpoint decodes the last recorded attempt, nil when there was none.
@@ -171,7 +166,7 @@ func (s *LockedStock) verifySuccession(ctx context.Context, baseline stockBaseli
 	if saved.BaselineHash != requested.BaselineHash || (!sameTarget && !restoresBaseline) {
 		return ErrStockRecoveryUnverified
 	}
-	exited, err := s.previousJobExited(ctx, saved)
+	exited, err := formerJobExited(ctx, s.member, []string{LockedStockJobName(saved.ChildUID)}, saved.ChildUID, saved.JobUID, nil)
 	if err != nil {
 		return executorInterrupted(ctx, err)
 	}

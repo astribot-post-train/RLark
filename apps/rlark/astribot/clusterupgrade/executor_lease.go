@@ -127,19 +127,7 @@ func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHo
 	if err != nil || !stopped {
 		return false, err
 	}
-	job, err := findFormerJob(ctx, member, jobNames, former)
-	if err != nil {
-		return false, err
-	}
-	if job == nil {
-		// The original Job UID no longer exists.
-		return true, nil
-	}
-	if job.Labels[ChildUIDLabel] != child {
-		return false, nil
-	}
-	sameJobResumes := resuming != nil && resuming.UID == job.UID && job.DeletionTimestamp == nil
-	return sameJobResumes || JobTerminal(job), nil
+	return formerJobExited(ctx, member, jobNames, child, former.jobUID, resuming)
 }
 
 // formerPodStopped reports whether the former executor's Pod is gone, or
@@ -160,21 +148,23 @@ func formerPodStopped(ctx context.Context, member kubernetes.Interface, jobNames
 	return finished && owner != nil && string(owner.UID) == former.jobUID, nil
 }
 
-// findFormerJob returns the Job that ran the former executor, nil when it is gone.
-func findFormerJob(ctx context.Context, member kubernetes.Interface, names []string, former formerExecutor) (*batchv1.Job, error) {
+// formerJobExited reports that the Job which ran child's former executor is
+// gone, terminal, or the one that resumes, so no other writer can start.
+func formerJobExited(ctx context.Context, member kubernetes.Interface, names []string, child, jobUID string, resuming *batchv1.Job) (bool, error) {
 	for _, name := range names {
 		job, err := member.BatchV1().Jobs(Namespace).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		if string(job.UID) == former.jobUID {
-			return job, nil
+		if string(job.UID) == jobUID {
+			sameJobResumes := resuming != nil && resuming.UID == job.UID && job.DeletionTimestamp == nil
+			return job.Labels[ChildUIDLabel] == child && (sameJobResumes || JobTerminal(job)), nil
 		}
 	}
-	return nil, nil
+	return true, nil
 }
 
 // JobTerminal reports a Job that can start no further Pod.

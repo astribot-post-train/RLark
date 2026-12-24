@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -49,20 +48,4 @@ func holdStock(ctx context.Context, member kubernetes.Interface, reader client.R
 		return nil, err
 	}
 	return &LockedStock{executorLease: lease, childUID: identity.ChildUID, podUID: identity.PodUID, image: policy.ExecutorImage}, nil
-}
-
-// previousJobExited reports whether the stock Job of a saved attempt is
-// gone, replaced, or terminal, so it can no longer write.
-func (s *LockedStock) previousJobExited(ctx context.Context, saved stockCheckpoint) (bool, error) {
-	old, err := s.member.BatchV1().Jobs(Namespace).Get(ctx, LockedStockJobName(saved.ChildUID), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if string(old.UID) != saved.JobUID {
-		return true, nil
-	}
-	return old.Labels[ChildUIDLabel] == saved.ChildUID && JobTerminal(old), nil
 }
