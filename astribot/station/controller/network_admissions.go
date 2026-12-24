@@ -16,9 +16,12 @@ import (
 
 // allocateAddresses gives every admission its tunnel address, durable in its
 // own status before anything uses it. An admission is the declaration of a
-// node that joins by a one-time code.
-func (r *NetworkReconciler) allocateAddresses(ctx context.Context, p *networkPass, admissions []stationv1alpha1.NodeAdmission) error {
-	taken := p.takenAddresses(admissions)
+// node that joins by a one-time code. holderOf is the node each address is of
+// by the admissions there were.
+func (r *NetworkReconciler) allocateAddresses(
+	ctx context.Context, p *networkPass, admissions []stationv1alpha1.NodeAdmission,
+) (holderOf map[string]string, err error) {
+	taken, holderOf := p.takenAddresses(admissions)
 	// allocate is the address there is, or the next free one of the pool; with none left it says so of the node.
 	allocate := func(node *networkNode, address string) string {
 		if address != "" {
@@ -34,7 +37,7 @@ func (r *NetworkReconciler) allocateAddresses(ctx context.Context, p *networkPas
 	}
 	for i := range admissions {
 		admission := &admissions[i]
-		node := p.node(memberID(admission.Spec.ClusterID, admission.Name))
+		node := p.node(admissionID(admission))
 		// A node the SiteNetwork declares stays as declared there: its admission only lets a machine in under
 		// that declaration, and has its address where that has none.
 		address := allocate(node, cmp.Or(node.declared.Address, admission.Spec.Address, admission.Status.Address))
@@ -45,7 +48,7 @@ func (r *NetworkReconciler) allocateAddresses(ctx context.Context, p *networkPas
 		if admission.Status.Address != address || admission.Status.JoinAddress != joinAddress {
 			admission.Status.Address, admission.Status.JoinAddress = address, joinAddress
 			if err := r.Client.Status().Update(ctx, admission); err != nil {
-				return fmt.Errorf("record the address of NodeAdmission %s/%s: %w", admission.Namespace, admission.Name, err)
+				return nil, fmt.Errorf("record the address of NodeAdmission %s/%s: %w", admission.Namespace, admission.Name, err)
 			}
 		}
 		node.admission = admission
@@ -57,12 +60,12 @@ func (r *NetworkReconciler) allocateAddresses(ctx context.Context, p *networkPas
 		}
 		node.declared.Address = address
 	}
-	return nil
+	return holderOf, nil
 }
 
-// takenAddresses notes the declared nodes and who holds which address, and answers every address nobody else may get.
-func (p *networkPass) takenAddresses(admissions []stationv1alpha1.NodeAdmission) []string {
-	var taken []string
+// takenAddresses notes the declared nodes, and answers every address nobody else may get and whose the admissions' are.
+func (p *networkPass) takenAddresses(admissions []stationv1alpha1.NodeAdmission) (taken []string, holderOf map[string]string) {
+	holderOf = map[string]string{}
 	for _, declared := range p.spec.Nodes {
 		p.node(memberID(declared.ClusterID, declared.NodeName)).declared = declared
 		if declared.Address != "" {
@@ -77,13 +80,13 @@ func (p *networkPass) takenAddresses(admissions []stationv1alpha1.NodeAdmission)
 		admission := &admissions[i]
 		if address := cmp.Or(admission.Spec.Address, admission.Status.Address); address != "" {
 			taken = append(taken, address)
-			p.holderOf[address] = memberID(admission.Spec.ClusterID, admission.Name)
+			holderOf[address] = admissionID(admission)
 		}
 		if admission.Status.JoinAddress != "" {
 			taken = append(taken, admission.Status.JoinAddress)
 		}
 	}
-	return taken
+	return taken, holderOf
 }
 
 // admissionMembers: a redeemed admission takes part as a leaf until the node

@@ -20,9 +20,7 @@ type networkPass struct {
 	sites networkSites
 	// nodes are by member ID.
 	nodes map[string]*networkNode
-	// holderOf is the node an address is by its admission. A node the SiteNetwork
-	// declares at such an address is left out (addressTaken), never let take it from the node that has it.
-	holderOf     map[string]string
+	// addressTaken says which declared nodes are left out for the address they are declared at.
 	addressTaken []string
 	members      []network.Member
 	// joinTunnels are, by member ID, the tunnels codes are redeemed through, each with the node its code is of.
@@ -95,7 +93,7 @@ func (p *networkPass) enrollmentMembers(enrollments []stationv1alpha1.NetworkEnr
 	}
 	for i := range enrollments {
 		enrollment := &enrollments[i]
-		id := memberID(enrollment.Spec.ClusterID, enrollment.Name)
+		id := enrollmentID(enrollment)
 		answer := &stationv1alpha1.NetworkEnrollmentStatus{
 			ObservedGeneration: enrollment.Generation, Phase: stationv1alpha1.NetworkEnrollmentRejected, PublicKey: enrollment.Spec.PublicKey,
 		}
@@ -180,14 +178,16 @@ func nodeMember(id, site string, role network.Role, publicKey string, node stati
 // declaredMembers: a declared node with a key takes part before it can enroll:
 // its peers must know it for its tunnel, and with it its path to Station API,
 // to exist. Its own document is published in the SiteNetwork's status (Declared).
-func (p *networkPass) declaredMembers() {
+// One declared at an address another node has by its admission (holderOf) is
+// left out, never let take it from that node.
+func (p *networkPass) declaredMembers(holderOf map[string]string) {
 	for _, declared := range p.spec.Nodes {
 		id := memberID(declared.ClusterID, declared.NodeName)
 		node := p.node(id)
 		if declared.PublicKey == "" || declared.Address == "" || node.membership == enrolledMember {
 			continue
 		}
-		if holder := p.holderOf[declared.Address]; holder != "" && holder != id {
+		if holder := holderOf[declared.Address]; holder != "" && holder != id {
 			p.addressTaken = append(p.addressTaken, fmt.Sprintf("%s is declared at %s, which is %s's", id, declared.Address, holder))
 			continue
 		}

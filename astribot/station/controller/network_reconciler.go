@@ -82,6 +82,17 @@ func (r *NetworkReconciler) SetupWithManager(mgr manager.Manager) error {
 // memberID is the ID of a node in the network: the key of its member, and its name in links and documents.
 func memberID(clusterID, nodeName string) string { return clusterID + "/" + nodeName }
 
+func admissionID(a *stationv1alpha1.NodeAdmission) string { return memberID(a.Spec.ClusterID, a.Name) }
+
+func enrollmentID(e *stationv1alpha1.NetworkEnrollment) string {
+	return memberID(e.Spec.ClusterID, e.Name)
+}
+
+// sortByID gives the network's computation its input in one order, whatever order it was read in.
+func sortByID[T any](items []T, id func(*T) string) {
+	slices.SortFunc(items, func(a, b T) int { return strings.Compare(id(&a), id(&b)) })
+}
+
 // Reconcile answers every enrollment. station-api writes admissions while this
 // runs; losing such a race is not an error, the network is computed again.
 func (r *NetworkReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
@@ -108,27 +119,22 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	slices.SortFunc(admissions.Items, func(a, b stationv1alpha1.NodeAdmission) int {
-		return strings.Compare(memberID(a.Spec.ClusterID, a.Name), memberID(b.Spec.ClusterID, b.Name))
-	})
-	slices.SortFunc(enrollments.Items, func(a, b stationv1alpha1.NetworkEnrollment) int {
-		return strings.Compare(memberID(a.Spec.ClusterID, a.Name), memberID(b.Spec.ClusterID, b.Name))
-	})
+	sortByID(admissions.Items, admissionID)
+	sortByID(enrollments.Items, enrollmentID)
 	spec := siteNetwork.Spec
 	topology, sites, err := r.topology(ctx, spec)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	pass := &networkPass{
-		spec: spec, sites: sites, nodes: map[string]*networkNode{}, holderOf: map[string]string{}, joinTunnels: map[string]*networkNode{},
-	}
-	if err := r.allocateAddresses(ctx, pass, admissions.Items); err != nil {
+	pass := &networkPass{spec: spec, sites: sites, nodes: map[string]*networkNode{}, joinTunnels: map[string]*networkNode{}}
+	holderOf, err := r.allocateAddresses(ctx, pass, admissions.Items)
+	if err != nil {
 		return reconcile.Result{}, err
 	}
 	pass.enrollmentMembers(enrollments.Items)
-	pass.declaredMembers()
+	pass.declaredMembers(holderOf)
 	r.admissionMembers(pass)
-	slices.SortFunc(pass.members, func(a, b network.Member) int { return strings.Compare(a.ID, b.ID) })
+	sortByID(pass.members, func(member *network.Member) string { return member.ID })
 	now, status := r.Now(), siteNetwork.Status.DeepCopy()
 	conditions := pass.compute(topology, status, now)
 	if err := r.answerEnrollments(ctx, pass, enrollments.Items); err != nil {
@@ -173,7 +179,7 @@ func (r *NetworkReconciler) answerEnrollments(
 ) error {
 	for i := range enrollments {
 		enrollment := &enrollments[i]
-		answer := pass.node(memberID(enrollment.Spec.ClusterID, enrollment.Name)).answer
+		answer := pass.node(enrollmentID(enrollment)).answer
 		// The report, the node's state and its clock are their writers', who write them
 		// with every heartbeat: the answer carries them as they are, and the
 		// patch holds the network's fields alone, whatever version the record has.
