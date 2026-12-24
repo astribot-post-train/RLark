@@ -165,6 +165,39 @@ function RepositoryHeading({ zh }: { zh: boolean }) {
   );
 }
 
+function RepositoryToolbar({
+  filter: { query, setQuery, sort, setSort, rows },
+  loading,
+  zh,
+  copy,
+  onRefresh,
+}: {
+  filter: ReturnType<typeof useRepositoryFilter>;
+  loading: boolean;
+  zh: boolean;
+  copy: Copy;
+  onRefresh: () => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <PageToolbar
+      placeholder={t("搜索镜像或标签...", "Search images or tags...")}
+      value={query}
+      onChange={setQuery}
+      count={rows.length}
+      copy={copy}
+      refreshing={loading}
+      onRefresh={onRefresh}
+      filterValue={sort}
+      onFilterChange={(value) => setSort(value as RepositorySort)}
+      filterOptions={[
+        { value: "time", label: t("最近更新优先", "Recently updated") },
+        { value: "name", label: t("按名称", "By name") },
+      ]}
+    />
+  );
+}
+
 // One page of the registry's repositories, searched, filtered and sorted.
 function RepositoryPanel({
   item,
@@ -182,11 +215,10 @@ function RepositoryPanel({
   // Opens a repository's drawer; "" closes it.
   onSelect: (repository: string) => void;
 }) {
-  const t = bilingual(zh);
   const { page, cursor, setCursor, reload, loading, error, readAt, previews } = repositories;
   const names = useMemo(() => page?.items ?? [], [page]);
-  const { query, setQuery, sort, setSort, namespace, setNamespace, namespaces, rows } =
-    useRepositoryFilter(names, previews);
+  const filter = useRepositoryFilter(names, previews);
+  const { sort, namespace, setNamespace, namespaces, rows } = filter;
 
   const openPage = (next: string) => {
     setCursor(next);
@@ -197,23 +229,15 @@ function RepositoryPanel({
   return (
     <section className="node-detail-section storage-detail-panel registry-browser-panel">
       <RepositoryHeading zh={zh} />
-      <PageToolbar
-        placeholder={t("搜索镜像或标签...", "Search images or tags...")}
-        value={query}
-        onChange={setQuery}
-        count={rows.length}
+      <RepositoryToolbar
+        filter={filter}
+        loading={loading}
+        zh={zh}
         copy={copy}
-        refreshing={loading}
         onRefresh={() => {
           onSelect("");
           reload();
         }}
-        filterValue={sort}
-        onFilterChange={(value) => setSort(value as RepositorySort)}
-        filterOptions={[
-          { value: "time", label: t("最近更新优先", "Recently updated") },
-          { value: "name", label: t("按名称", "By name") },
-        ]}
       />
       {namespaces.length > 1 && (
         <NamespaceChips
@@ -239,7 +263,7 @@ function RepositoryPanel({
         cursor={cursor}
         next={error ? undefined : page?.next}
         loading={loading}
-        nextLabel={t("下一页", "Next page")}
+        nextLabel={bilingual(zh)("下一页", "Next page")}
         zh={zh}
         onFirst={() => openPage("")}
         onNext={openPage}
