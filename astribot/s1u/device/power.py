@@ -77,7 +77,7 @@ class Power:
         """Whether RLark takes the robot from the Run ``holder`` now: a person's home press, a lowering made while it
         held the robot, a maintenance that lowers it or a step of the repair pipeline."""
         return bool(holder) and (holder == self.yielded or self.convergence.leased or bool(self.repairing)
-                                 or self.pose.taking)
+                                 or self.pose.movement.taking)
 
     def mirror(self):
         """The claim of the Node as last watched into CLAIM_FILE for the device layer, withheld while RLark takes the

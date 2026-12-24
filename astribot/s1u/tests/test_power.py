@@ -381,10 +381,12 @@ def test_only_a_movement_that_was_sent_or_a_program_that_keeps_the_control_holds
 
 def test_a_press_made_while_a_movement_ran_is_not_held_behind_its_failure(home):
     service, pose, vendor = home
-    pose.desired, pose.label, pose.started_for, pose.commanded = "home", "home.2", "home.1", True
+    pose.desired, pose.label, pose.movement = "home", "home.2", home_pose.Movement(press="home.1")
+    pose.movement.commanded = True
     pose.end(types.SimpleNamespace(closed=False), "failed", "not_arrived")
     assert (pose.state_name, pose.retry_after) == ("away", 0.0)
-    pose.started_for = "home.2"
+    pose.movement = home_pose.Movement(press="home.2")
+    pose.movement.commanded = True
     pose.end(types.SimpleNamespace(closed=False), "failed", "not_arrived")
     assert pose.retry_after > time.monotonic() + home_pose.POSE_CHECK_SECONDS
 
@@ -1534,10 +1536,10 @@ def test_operator_power_only_changes_current_node_and_respects_newer_legacy_inte
         node_link.OPERATOR_PREFIX + "power": "off.19000",
         node_link.OPERATOR_PREFIX + "power-uid": "original",
     }
-    assert node_link.operator_power(labels, "original", "ready.18000") == "off.19000"
-    assert node_link.operator_power(labels, "replacement", "ready.18000") == "ready.18000"
-    assert node_link.operator_power(labels, "original", "ready.20000") == "ready.20000"
-    assert node_link.operator_power({}, "original", None) is None  # a fresh robot before its Node was read
+    assert node_link.operator_power(dict(uid="original", labels=labels), "ready.18000") == "off.19000"
+    assert node_link.operator_power(dict(uid="replacement", labels=labels), "ready.18000") == "ready.18000"
+    assert node_link.operator_power(dict(uid="original", labels=labels), "ready.20000") == "ready.20000"
+    assert node_link.operator_power(dict(uid="original", labels={}), None) is None  # a fresh robot before its Node was read
 
 
 def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
@@ -1613,7 +1615,7 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
         md["annotations"].update(patch["annotations"])
 
     class Pose:
-        held = home_pose.Hold()
+        movement = home_pose.Movement()
         quiet_until = 0
         hold = home_pose.Pose.hold
 
@@ -1625,7 +1627,7 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
 
         def start(self, before, held, take=False):
             calls.append(held.request)
-            self.held = held
+            self.movement = home_pose.Movement(held)
             return 202, {}
 
     monkeypatch.setattr(node_link.kube, "patch_node", patch_node)
@@ -1635,18 +1637,18 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
     assert calls == ["gesture"] and home_pose.Pose.unwanted(pose) == ""
     tick[0] += 1
     node_link.operator_hold(pose, md)
-    assert pose.held.deadline == 63
+    assert pose.movement.hold.deadline == 63
     wall[0] += 1
     labels[node_link.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
     node_link.operator_hold(pose, md)
-    assert pose.held.deadline == 64
+    assert pose.movement.hold.deadline == 64
     labels[node_link.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000004000"
     node_link.operator_hold(pose, md)
-    assert pose.held.deadline == 64
+    assert pose.movement.hold.deadline == 64
     tick[0] = 64.1
     assert home_pose.Pose.unwanted(pose) == "operator_hold_expired"
     node_link.operator_hold(pose, md)
-    assert pose.held.deadline == 0
-    pose.held = home_pose.Hold()
+    assert pose.movement.hold.deadline == 0
+    pose.movement = home_pose.Movement()
     node_link.operator_hold(pose, md)
     assert calls == ["gesture"]

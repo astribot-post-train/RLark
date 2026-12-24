@@ -47,6 +47,16 @@ class Hold:
             self.deadline = time.monotonic() + min(HOLD_SECONDS, remaining) if renewed else 0.0
 
 
+class Movement:
+    """One home movement from its start to its end: for an operator's ``hold`` or none, for the ``press`` (the desired
+    pose's value then), ``taking`` the robot from its Run for as long (Power.mirror), or started by the service itself for
+    the desired pose (``auto``)."""
+
+    def __init__(self, hold=None, press=None, taking=False, auto=False):
+        self.hold, self.press, self.taking, self.auto = hold or Hold(), press, taking, auto
+        self.commanded = False  # pose_running was sent
+
+
 class Pose:
     """The home movement: one press starts it (check, start), ``serve`` watches it and stops it."""
 
@@ -63,22 +73,19 @@ class Pose:
         self.decided, self.rest = threading.Event(), threading.Event()  # pose_running is behind it; it lies still
         self.decided.set()
         self.report = None  # {phase, reason, at}
-        self.held, self.hold_report = Hold(), None  # the operator's hold under way, what became of the last one
-        self.desired, self.state_name, self.auto = "", "", False
+        self.movement = Movement()  # the one under way, or none's
+        self.hold_report = None  # what became of the last operator's hold
+        self.desired, self.state_name = "", ""
         self.released, self.waiting = "", ""  # what took the desired home over, why the robot is not there
         self.label = None  # the desired pose's value; None until the Node was read
         self.retry_after = 0.0
-        self.commanded = False  # pose_running was sent for the movement under way
-        self.started_for = None  # the press the movement under way was started for
-        # A person's press takes the robot from its Run for the movement (Power.mirror); the desired pose's value it
-        # did so for, once: after it a Run takes the robot over again (released).
-        self.taking, self.taken_for = False, None
+        self.taken_for = None  # the press that took the robot from its Run, once: after it a Run takes it over again (released)
 
     def refusal(self, take=False):
         """Why the robot may not be moved home now, or "". A Run's claim or use refuses it unless the movement takes
         the robot (``take``, a person's press)."""
         state, lease = self.power.monitor.state(), host.maintenance()
-        take = take or self.taking
+        take = take or self.movement.taking
         if not state["monitor"]:
             return "vendor_monitor_down"
         if self.power.desired != "ready":
@@ -91,7 +98,8 @@ class Pose:
             return "not_powered"
         if not state["driver"]:
             return "driver_not_running"
-        if any(code.startswith("15") and code[3] == "1" for code in self.power.monitor.codes):
+        teleoperated = any(code.startswith("15") and code[3] == "1" for code in self.power.monitor.codes)  # the VR driver's
+        if teleoperated:
             return "teleoperation"
         if self.power.restart.running():
             return "restarting"
@@ -107,7 +115,7 @@ class Pose:
 
     def unwanted(self):
         """Why the movement under way must not go on, or ""."""
-        if self.held.lapsed():
+        if self.movement.hold.lapsed():
             return "operator_hold_expired"
         return self.why if time.monotonic() < self.quiet_until else self.refusal()
 
@@ -129,21 +137,19 @@ class Pose:
             return 409, dict(reason=refused, state=self.power.monitor.state())
         return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
 
-    def start(self, before, held=None, *, roll_call=False, take=False):
+    def start(self, before, held=None, *, roll_call=False, take=False, auto=False):
         """(HTTP status, body) of a movement started under the permit ``before`` (check), for an operator's hold
         (``held``) only while that lasts."""
-        held = held or Hold()
         with self.lock:
             refused = self.busy(roll_call, take) or ("" if time.monotonic() < before else "expired")
             if refused:
                 return 409, dict(reason=refused, state=self.power.monitor.state())
-            if held.lapsed():
+            if held and held.lapsed():
                 return 409, dict(reason="operator_hold_expired")
-            self.held = held
-            self.moving, self.lowering, self.state_name, self.commanded = True, False, "moving", False
-            self.started_for = self.label
+            self.movement = Movement(held, self.label, take, auto)
+            self.moving, self.lowering, self.state_name = True, False, "moving"
             if take:
-                self.taking, self.taken_for = True, self.label
+                self.taken_for = self.label
                 self.power.mirror()
             self.decided.clear()
             self.rest.clear()
@@ -198,8 +204,8 @@ class Pose:
 
     def tell(self, phase, reason):
         self.report = dict(phase=phase, reason=reason, at=time.time())
-        if self.held.request:
-            self.hold_report = dict(self.report, request_id=self.held.request)
+        if self.movement.hold.request:
+            self.hold_report = dict(self.report, request_id=self.movement.hold.request)
         self.power.changed.set()
         print("%s home: %s %s" % (time.strftime("%F %T"), phase, reason), flush=True)
 
@@ -235,22 +241,22 @@ class Pose:
     def end(self, feed, phase, reason):
         feed.closed = True
         self.tell(phase, reason)
-        self.auto = False
+        movement = self.movement
+        movement.auto = False
         if phase == "arrived":
             self.state_name, self.waiting = "home", ""
         elif self.desired == "home":
             # A movement that did not get there, or a live SDK program that keeps the control, waits
             # POSE_RETRY_SECONDS; one stopped before it set off POSE_CHECK_SECONDS. A press made meanwhile does not.
-            self.state_name, self.waiting = "away" if self.commanded else "waiting", reason or phase
-            pause = POSE_RETRY_SECONDS if self.commanded or reason == "control_not_taken" else POSE_CHECK_SECONDS
-            self.retry_after = 0.0 if self.label != self.started_for else time.monotonic() + pause
+            self.state_name, self.waiting = "away" if movement.commanded else "waiting", reason or phase
+            pause = POSE_RETRY_SECONDS if movement.commanded or reason == "control_not_taken" else POSE_CHECK_SECONDS
+            self.retry_after = 0.0 if self.label != movement.press else time.monotonic() + pause
         self.decided.set()
         self.rest.set()
-        self.held = Hold()
-        if self.taking:  # the Run gets its robot back
-            self.taking = False
+        self.movement = Movement()
+        if movement.taking:  # the Run gets its robot back
             self.power.mirror()
-        self.moving = False  # last: from here on another start clears them
+        self.moving = False  # last: from here on another start may begin
 
     def want(self, label):
         """The desired pose as the Node says: "home.<when>" (each press a new value), or any. A movement this service
@@ -265,7 +271,7 @@ class Pose:
             if self.desired:  # a new press: looked at now, not held behind an earlier failure's retry
                 self.retry_after = 0.0
                 self.look.set()
-        if not self.desired and self.moving and self.auto:
+        if not self.desired and self.moving and self.movement.auto:
             self.stop("desired_pose_cleared")
 
     def reconcile(self):
@@ -296,17 +302,15 @@ class Pose:
         elif frames[-1][2] < 1.0:
             self.state_name, self.waiting, self.taken_for = "home", "", self.label
         else:
-            self.auto = True
-            status, answer = self.start(time.monotonic() + PERMIT_SECONDS, take=take)
+            status, answer = self.start(time.monotonic() + PERMIT_SECONDS, take=take, auto=True)
             if status != 202:  # nothing was sent: looked at again next time
-                self.auto = False
                 self.state_name, self.waiting = "waiting", answer["reason"]
 
     def prepare(self, feed):
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be (a movement
         that takes the robot first waits for the device layer to release the Run's session); why not, or ""."""
         until = time.monotonic() + power.RELEASE_SECONDS
-        while self.taking and host.DEVICE_MARK in host.marks() and time.monotonic() < until:  # then on all the same
+        while self.movement.taking and host.DEVICE_MARK in host.marks() and time.monotonic() < until:  # then on all the same
             refused = self.unwanted()
             if refused:
                 return refused
@@ -331,7 +335,7 @@ class Pose:
         refused = self.unwanted()
         if refused:
             return "stopped", refused
-        self.commanded = True
+        self.movement.commanded = True
         if not self.vendor("pose_running", pose="home_pose"):  # it may have reached the robot all the same
             return "failed", "vendor_failed"
         self.decided.set()
