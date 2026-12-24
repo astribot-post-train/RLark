@@ -38,7 +38,9 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "at most 256 hosts")
 		return
 	}
-	if request.ScanID == "" || request.Failed && (!request.Final || len(request.Hosts) != 0) {
+	// A scan that failed is said so once, at its end, with no hosts.
+	failure := request.Final && len(request.Hosts) == 0
+	if request.ScanID == "" || request.Failed && !failure {
 		writeError(w, http.StatusBadRequest, "invalid discovery scan result")
 		return
 	}
@@ -51,15 +53,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusConflict, "the discovery scan is no longer pending for this Hub")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), scan.deadline().Sub(clock(d.Now)))
-	defer cancel()
-	full := false
-	if !request.Failed {
-		full, err = d.discovered(ctx, request.Hosts, scan)
-	}
-	if err == nil && request.Final {
-		err = d.finishDiscoveryScan(ctx, scan, request.PublicKey, request.Failed || full)
-	}
+	full, err := d.takeScanResult(r.Context(), scan, request)
 	if err != nil {
 		unavailable(w, "discovered machines", err, "machine storage unavailable")
 		return
@@ -69,6 +63,22 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"hosts": len(request.Hosts)})
+}
+
+// takeScanResult keeps the hosts of one part of the scan's result, within the time the scan has left, and ends the
+// scan with its final part; full is that of discovered.
+func (d *NetworkDocuments) takeScanResult(ctx context.Context, scan *pendingScan, result discoveredRequest) (full bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, scan.deadline().Sub(clock(d.Now)))
+	defer cancel()
+	if !result.Failed {
+		if full, err = d.discovered(ctx, result.Hosts, scan); err != nil {
+			return false, err
+		}
+	}
+	if result.Final {
+		err = d.finishDiscoveryScan(ctx, scan, result.PublicKey, result.Failed || full)
+	}
+	return full, err
 }
 
 // discovered keeps a Machine for every host it may; full says some were left out because the site has as many
