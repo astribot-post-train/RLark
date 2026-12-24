@@ -299,6 +299,52 @@ func TestGatewayRelayRequiresTokenAndRestrictsTargets(t *testing.T) {
 	}
 }
 
+// Another document reaches the relay without a new listener; another address or no declaration ends the listener.
+func TestTheRelayFollowsTheDocument(t *testing.T) {
+	var relay relayService
+	follow := func(declared *site, at string) net.Listener {
+		t.Helper()
+		if err := relay.follow(declared, at); err != nil {
+			t.Fatal(err)
+		}
+		return relay.listener
+	}
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, at := free.Addr().String(), "127.0.0.1:0"
+	defer free.Close()
+	port := free.Addr().(*net.TCPAddr).Port
+	first := follow(siteOf(&tunneldoc.Discovery{RelayFrom: "127.0.0.1"}), at)
+	at = first.Addr().String()
+	ask := func() string {
+		conn, err := net.Dial("tcp", at)
+		if err != nil {
+			return "closed"
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.WriteString(conn, target+"\n")
+		answer, _ := io.ReadAll(io.LimitReader(conn, 3))
+		return string(answer)
+	}
+	if got := ask(); got != "ref" {
+		t.Fatalf("a port the document does not have: %q", got)
+	}
+	wider := &tunneldoc.Discovery{RelayFrom: "127.0.0.1", Ranges: []string{"127.0.0.0/30"}, Ports: []int{port}}
+	if follow(siteOf(wider), at) != first || ask() != "ok\n" {
+		t.Fatal("the relay does not serve the later document from the listener it has")
+	}
+	moved := follow(siteOf(wider), "127.0.0.2:0")
+	if moved == first || ask() != "closed" {
+		t.Fatal("the relay still listens at the address before")
+	}
+	if follow(nil, "") != nil {
+		t.Fatal("a relay no document declares still listens")
+	}
+}
+
 func TestReportDiscoveryScanSendsFinalBatchIncludingAnEmptyScan(t *testing.T) {
 	for _, size := range []int{0, 257} {
 		batches, total := 0, 0
