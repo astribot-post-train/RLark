@@ -227,7 +227,8 @@ class RollCall:
             if any(self.current.get(name) != operation[name] for name in operation):
                 # A stop may overtake the start. Remember it without replacing the active operation.
                 with self.db:
-                    self.db.execute("INSERT OR IGNORE INTO operations VALUES (:request_id, :node_uid, 'closed', 'stop')", operation)
+                    self.db.execute("""INSERT OR IGNORE INTO operations
+                        VALUES (:request_id, :node_uid, 'closed', 'stop')""", operation)
                 return 200, dict(operation, phase="closed", reason="stop")
             self.interrupt("stop")
             if self.current["phase"] not in ("stopping", "stop_unconfirmed"):

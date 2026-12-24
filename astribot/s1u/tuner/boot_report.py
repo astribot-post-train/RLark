@@ -62,8 +62,8 @@ def active(unit):
 
 def node_name():
     """This host's Node, as kubelet registers it: its --hostname-override, else the host name."""
-    flags = Path("/var/lib/kubelet/kubeadm-flags.env").read_text() if Path("/var/lib/kubelet/kubeadm-flags.env").exists() else ""
-    named = re.search(r"--hostname-override=([^ \"]+)", flags)
+    flags = Path("/var/lib/kubelet/kubeadm-flags.env")
+    named = re.search(r"--hostname-override=([^ \"]+)", flags.read_text() if flags.exists() else "")
     return named[1] if named else socket.gethostname().lower()
 
 

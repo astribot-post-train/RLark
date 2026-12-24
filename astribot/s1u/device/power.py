@@ -41,7 +41,8 @@ class Power:
     without a word). ``control_address``: the vendor's control process, ``roll_call``: Pose's; ``restart_cameras``,
     ``event``: Repair's."""
 
-    def __init__(self, call, record, driver_stop_seconds, hardware_serves, control_address, roll_call, restart_cameras, event):
+    def __init__(self, call, record, driver_stop_seconds, hardware_serves, control_address, roll_call, restart_cameras,
+                 event):
         self.call, self.hardware_serves = call, hardware_serves
         self.changed = threading.Event()  # something the convergence goes by changed (follow)
         self.lock = threading.Lock()  # one button at a time

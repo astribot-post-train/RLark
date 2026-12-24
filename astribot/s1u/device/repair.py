@@ -381,7 +381,8 @@ class Repair:
         if not self.calling():
             return
         self.now["phase"] = "acknowledged"
-        self.event("RepairCallAcknowledged", "the call was ended at RLark; the fault stays marked: %s" % self.now["cause"], "Normal")
+        self.event("RepairCallAcknowledged",
+                   "the call was ended at RLark; the fault stays marked: %s" % self.now["cause"], "Normal")
         self.save()
 
     def report(self):

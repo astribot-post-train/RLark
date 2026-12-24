@@ -124,8 +124,9 @@ def report(power, label, operator):
               repair.STATE: repaired["phase"]}
     annotations = {
         ANNOTATION: json.dumps(dict(
-            desired=power.desired.state, used_by_a_run=power.desired.used is not None, state=summary, waiting=power.convergence.waiting,
-            recovered=power.convergence.recovered, errors=state["errors"] if summary == "fault" else [],
+            desired=power.desired.state, used_by_a_run=power.desired.used is not None, state=summary,
+            waiting=power.convergence.waiting, recovered=power.convergence.recovered,
+            errors=state["errors"] if summary == "fault" else [],
             warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.home.waiting,
             roll_call=pose.roll_call.snapshot())),
         repair.ANNOTATION: json.dumps(repaired, ensure_ascii=False)}

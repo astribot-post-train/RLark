@@ -88,7 +88,8 @@ class Orin:
         key, fingerprint = scanned
         trusted, trust = self.trust.known()
         if trusted not in (None, key) and fingerprint in (self.trust.confirm, self.trust.rotated):
-            trust = self.trust.accept(key, fingerprint, "confirmed" if self.trust.confirm == fingerprint else "rotated by RLark")
+            how = "confirmed" if self.trust.confirm == fingerprint else "rotated by RLark"
+            trust = self.trust.accept(key, fingerprint, how)
             trusted = key
         if trusted not in (None, key):
             # Nothing more goes to this address, the password least of all, until a person confirms.
@@ -183,9 +184,9 @@ def main():
         return
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     kube.leave_the_robots_cpus(profile)
-    depth = os.environ["S1U_HEAD_DEPTH"] == "true"
+    depth, keeper = os.environ["S1U_HEAD_DEPTH"] == "true", os.environ["S1U_HEAD_STREAM_KEEPER"] == "true"
     orin = Orin(profile, camera_timestamps.HEAD_SDK if depth else camera_timestamps.HEAD_COLOR,
-                Path(__file__).with_name("uvckeep.so").read_bytes() if os.environ["S1U_HEAD_STREAM_KEEPER"] == "true" else b"")
+                Path(__file__).with_name("uvckeep.so").read_bytes() if keeper else b"")
     print("Orin of %s at %s: payloads %s" % (os.environ["NODE_NAME"], orin.login.address, ", ".join(
         "%s %s" % (name, version) for name, (version, _) in orin.payloads.items()) or "none"), flush=True)
     threading.Thread(target=orin_cameras.watch_cameras, args=(orin,), daemon=True).start()

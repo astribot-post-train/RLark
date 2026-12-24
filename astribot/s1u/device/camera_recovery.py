@@ -139,7 +139,8 @@ class Recovery:
             self.restart()
         except Exception as error:  # the vendor's monitor is away or refused: said, and tried again
             self.unanswered = True
-            self.event("CameraDriverRestart", "the camera driver was not restarted for %s (%s): %s" % (", ".join(views), why, error), "Warning")
+            self.event("CameraDriverRestart", "the camera driver was not restarted for %s (%s): %s" % (
+                ", ".join(views), why, error), "Warning")
             return False, "vendor service failed: %s" % error
         self.unanswered = False
         self.event("CameraDriverRestart", "the camera driver restarted for %s (%s)" % (", ".join(views), why), "Normal")
@@ -285,7 +286,8 @@ class Recovery:
             return
         views, self.request = self.request.views, None
         detail, failures = result.get("detail", "the orin container did not answer"), result.get("failed", {})
-        self.event("CameraUsbReset", "USB reset of %s: %s" % (", ".join(views), detail), "Normal" if result.get("ok") else "Warning")
+        self.event("CameraUsbReset", "USB reset of %s: %s" % (", ".join(views), detail),
+                   "Normal" if result.get("ok") else "Warning")
         reset = [view for view in views if VENDOR[view] in result.get("reset", ())]
         missing = [view for view in views if VENDOR[view] in result.get("missing", ())]
         failed = {view: RESET_FAILED.of(failures[VENDOR[view]]) for view in views if VENDOR[view] in failures}

@@ -47,8 +47,8 @@ def power_report(power):
     labels, annotations = power.node.get("labels", {}), power.node.get("annotations", {})
     mark, repair_calls = annotations.get(STATION_MARK), power.repair.calling()
     calling = annotations.get(CALL) == "true" or repair_calls
-    return dict(power.monitor.state(), restart=power.restart.now, desired=power.desired.state, waiting=power.convergence.waiting,
-                station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
+    return dict(power.monitor.state(), restart=power.restart.now, desired=power.desired.state,
+                waiting=power.convergence.waiting, station=labels.get(STATION), station_mark=json.loads(mark) if mark else None,
                 # The label CALL_MUTE silences every call, manual and the repair's: the red lamp alone.
                 calling=calling, call_voice=calling and labels.get(CALL_MUTE) != "true",
                 call_reason=power.repair.call_reason() if repair_calls else "")

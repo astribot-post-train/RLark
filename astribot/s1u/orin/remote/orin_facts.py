@@ -20,6 +20,7 @@ WORKSPACE = os.path.expanduser("~/astribot_workspace")
 CAMERA = WORKSPACE + "/astribot_device_driver/astribot_camera_abs/astribot_camera"
 CAMERA_START = WORKSPACE + "/astribot_scripts/scripts/debug_scripts/debug_low_camera.sh"
 TIME_CHAIN_LOGS = os.path.expanduser("~/logs/systemd_log/watch_log_ptp_sync_time_orin_*.log")
+NTP_STEP_LINES = slice(134, 215)  # of the vendor's orin_sync.sh: where it waits for an NTP answer
 NTP_TOOLS = ("/usr/bin/ntpdate", "/usr/sbin/chronyd", "/usr/sbin/ntpdate")
 ANSWER_SECONDS = 3
 
@@ -100,7 +101,7 @@ def time_chain_ntp():
     found = ["hosts=%d" % len(ours), *filter(shutil.which, ("ntpdate", "chronyd"))]
     found += ["%s=%s" % (name, answers_ntp(name)) for name in (line.split(" ")[1] for line in ours)]
     tools = "".join(path + " " for path in NTP_TOOLS if os.path.exists(path))
-    step = read(os.path.expanduser("~/start_script/orin_sync.sh")).splitlines()[134:215]
+    step = read(os.path.expanduser("~/start_script/orin_sync.sh")).splitlines()[NTP_STEP_LINES]
     return "%s |%s|%s" % (" ".join(found), tools, listed((line for line in step if not re.match(" *(#|$)", line)), 110))
 
 

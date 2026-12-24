@@ -55,7 +55,8 @@ RESTART_OWNER = os.path.join(os.path.dirname(link_restart.LINK_FILE), "restart-o
 
 def keep_api_server():
     """The API server of this robot's kubelet, for every container of the robot that mounts /host (kube.api_server)."""
-    kube.replace(f"{node_host.HOST}/api-server", re.search(r"server:\s*https://(\S+)", open(KUBELET_CONFIG).read())[1] + "\n")
+    server = re.search(r"server:\s*https://(\S+)", open(KUBELET_CONFIG).read())[1]
+    kube.replace(f"{node_host.HOST}/api-server", server + "\n")
 
 
 def state(status):
