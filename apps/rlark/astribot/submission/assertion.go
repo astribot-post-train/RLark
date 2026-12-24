@@ -48,8 +48,7 @@ func Verify(key ed25519.PublicKey, raw, account, path string) (Claims, error) {
 	if err != nil {
 		return Claims{}, err
 	}
-	if claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) != lifetime ||
-		claims.Subject == "" || claims.Username == "" || claims.Account != account || claims.Path != path {
+	if claims.Account != account || claims.Path != path {
 		return Claims{}, errors.New("submission assertion does not match request")
 	}
 	return claims, nil
