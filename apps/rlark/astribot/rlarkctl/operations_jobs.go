@@ -72,7 +72,7 @@ var jobGroups = []group{
 		{verb: "log-values", arguments: takes("name"), method: http.MethodGet, path: crds + "jobs/{name}/logs/label-values",
 			short:  "The workers (or another label's values) a Job's stored logs have",
 			query:  []parameter{{path: "label", value: "pod"}, {path: "from"}, {path: "to"}, {path: "task"}, {path: "pod"}},
-			answer: answerForm{kind: listAnswer, rows: rowsAt("values")}},
+			answer: listAt("values", nil)},
 	}...)},
 	{name: "task", short: "Tasks of Jobs", operations: taskResource.operations()},
 	{name: "workflow", short: "Workflows", operations: append(workflowResource.operations(), []operation{

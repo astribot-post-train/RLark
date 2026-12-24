@@ -5,21 +5,15 @@ import "net/http"
 const dataPlaneNodes = "/api/v1/data-plane-nodes"
 
 var nodeGroups = []group{
-	{name: "node", short: "Nodes", operations: []operation{
+	{name: "node", short: "Nodes", operations: append(wholeObject("management Node", nodes+"/{name}", inNodeNamespace, patched), []operation{
 		{verb: "list", method: http.MethodGet, path: nodes, short: "List Nodes",
 			query: optional("namespace", "limit", "continue"),
 			answer: listOf([]column{
 				{"NAME", "metadata.name"}, {"DISPLAY", "spec.displayName"}, {"NAMESPACE", "metadata.namespace"},
 				{"PHASE", "status.phase"}, {"UNSCHEDULABLE", "spec.unschedulable"},
 			})},
-		{verb: "get", arguments: takes("name"), method: http.MethodGet, path: nodes + "/{name}", short: "Read a Node",
-			query: inNodeNamespace},
 		{verb: "create", method: http.MethodPost, path: nodes, short: "Create a management Node (--file)",
 			query: required("namespace"), body: bodyForm{whole: true}, note: patched},
-		{verb: "replace", arguments: takes("name"), method: http.MethodPut, path: nodes + "/{name}",
-			short: "Replace a management Node (--file)", query: inNodeNamespace, body: bodyForm{whole: true}, note: patched},
-		{verb: "patch", arguments: takesEach("name"), method: http.MethodPatch, path: nodes + "/{name}",
-			short: "Patch a management Node (--data)", query: inNodeNamespace, body: bodyForm{whole: true}, note: patched},
 		{verb: "cordon", arguments: takesEach("name"), method: http.MethodPatch, path: nodes + "/{name}",
 			short: "Stop new work on a Node", query: inNodeNamespace,
 			body: bodyForm{own: always(object{"spec": object{"unschedulable": true}})}},
@@ -66,18 +60,18 @@ var nodeGroups = []group{
 		{verb: "operation", arguments: takes("name"), method: http.MethodGet, path: nodeOperations + "/{name}",
 			short: "Read a join or a removal", query: required("cluster_id")},
 		{verb: "unmanaged", method: http.MethodGet, path: dataPlaneNodes, short: "The clusters' own Nodes, managed or not",
-			answer: answerForm{kind: listAnswer, columns: []column{
+			answer: listAt("clusters", []column{
 				{"CLUSTER", "cluster"}, {"NAMESPACE", "namespace"}, {"ERROR", "error"}, {"NODES", "nodes"},
-			}, rows: rowsAt("clusters")}},
+			})},
 		{verb: "unmanaged-in", arguments: takes("agent_id"), method: http.MethodGet, path: dataPlaneNodes + "/{agent_id}",
 			short: "One cluster's own Nodes, managed or not",
-			answer: answerForm{kind: listAnswer, columns: []column{
+			answer: listAt("nodes", []column{
 				{"NAME", "name"}, {"READY", "ready"}, {"MANAGED", "managed"},
-			}, rows: rowsAt("nodes")}},
+			})},
 		{verb: "manage", arguments: takes("agent_id", "node"), method: http.MethodPost,
 			path: dataPlaneNodes + "/{agent_id}/nodes/{node}/manage", short: "Manage a Node of a cluster"},
 		{verb: "unmanage", arguments: takes("agent_id", "node"), method: http.MethodPost,
 			path: dataPlaneNodes + "/{agent_id}/nodes/{node}/unmanage", short: "Stop managing a Node of a cluster",
 			note: "RLark no longer schedules on it."},
-	}},
+	}...)},
 }

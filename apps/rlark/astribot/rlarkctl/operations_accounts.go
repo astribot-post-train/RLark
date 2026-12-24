@@ -56,10 +56,10 @@ var accountGroups = []group{
 	{name: "user", short: "Console users, sessions and the audit log", operations: []operation{
 		{verb: "me", method: http.MethodGet, path: "/api/iam/me", short: "Who the session is"},
 		{verb: "list", method: http.MethodGet, path: consoleUsers, short: "List console users",
-			answer: answerForm{kind: listAnswer, columns: []column{
+			answer: listAt("users", []column{
 				{"ID", "id"}, {"USERNAME", "username"}, {"DISPLAY", "displayName"}, {"ROLE", "role"}, {"DISABLED", "disabled"},
 				{"LASTLOGIN", "lastLoginAt"},
-			}, rows: rowsAt("users")}},
+			})},
 		{verb: "create", method: http.MethodPost, path: consoleUsers, short: "Create a console user",
 			body: bodyForm{
 				fields: []parameter{
@@ -82,18 +82,18 @@ var accountGroups = []group{
 			short: "Change one's own password; sign in again after it",
 			body:  bodyForm{secrets: required("currentPassword", "newPassword")}},
 		{verb: "sessions", method: http.MethodGet, path: "/api/iam/sessions", short: "One's own sessions",
-			answer: answerForm{kind: listAnswer, columns: []column{
+			answer: listAt("sessions", []column{
 				{"ID", "id"}, {"CREATED", "createdAt"}, {"SEEN", "lastSeenAt"}, {"EXPIRES", "expiresAt"}, {"IP", "ip"},
 				{"CURRENT", "current"},
-			}, rows: rowsAt("sessions")}},
+			})},
 		{verb: "revoke-others", method: http.MethodPost, path: "/api/iam/sessions/revoke-others",
 			short: "End one's other sessions", note: "Every other session of yours ends."},
 		{verb: "audit", method: http.MethodGet, path: "/api/iam/audit", short: "The audit log",
 			query: optional("actor", "action", "result", "limit"),
-			answer: answerForm{kind: listAnswer, columns: []column{
+			answer: listAt("events", []column{
 				{"TIME", "time"}, {"ACTOR", "actor"}, {"ACTION", "action"}, {"TARGET", "target"}, {"RESULT", "result"},
 				{"IP", "ip"},
-			}, rows: rowsAt("events")}},
+			})},
 	}},
 	{name: "tenant", short: "Tenants and the Gateway's users", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: "/api/v1/tenants", short: "List tenants", answer: listOf(nil)},

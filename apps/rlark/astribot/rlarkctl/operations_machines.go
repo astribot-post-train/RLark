@@ -12,16 +12,33 @@ const (
 )
 
 var (
-	recordEnds    = ending{"data.status.phase", succeeded, []string{"Failed"}}
-	provisioned   = &waitFor{path: answeredIn(clusterProvisions), ending: recordEnds}
-	reprovisioned = &waitFor{path: provisioned.path, ending: recordEnds, fresh: writtenSince}
-	joined        = &waitFor{path: answeredIn(nodeJoins), ending: recordEnds}
-	rejoined      = &waitFor{path: joined.path, ending: recordEnds, fresh: writtenSince}
-	nodeOperated  = &waitFor{path: func(s started) string {
+	recordEnds   = ending{"data.status.phase", succeeded, []string{"Failed"}}
+	provisioned  = &waitFor{path: answeredIn(clusterProvisions), ending: recordEnds}
+	joined       = &waitFor{path: answeredIn(nodeJoins), ending: recordEnds}
+	nodeOperated = &waitFor{path: func(s started) string {
 		cluster, _ := s.given["cluster_id"].(string)
 		return nodeOperationAddress(s.answered.Name, cluster)
 	}, ending: ending{"status.phase", succeeded, []string{"Failed", "Blocked"}}}
 )
+
+// retryAndClear go on with, or take away, a record of what RLark does on a machine it logs in to. clearable says which
+// records can be cleared, and otherSecrets are asked for beside the machine's password.
+func retryAndClear(collection, noun, clearable string, otherSecrets ...string) []operation {
+	return []operation{
+		{verb: "retry", arguments: takes("name"), method: http.MethodPost, path: collection + "/{name}/retry",
+			short: "Go on from the stage a " + noun + " stopped at",
+			body:  bodyForm{fields: required("user"), secrets: append(required("password"), optional(otherSecrets...)...)},
+			note:  "RLark logs in to the machine and goes on changing it.",
+			wait:  &waitFor{path: answeredIn(collection), ending: recordEnds, fresh: writtenSince}},
+		{verb: "clear", arguments: takes("name"), method: http.MethodPost, path: collection + "/{name}/clear",
+			short: "Take away a " + noun + " " + clearable + ", with what it left",
+			body: bodyForm{
+				fields:  []parameter{{path: "user"}, {path: "machine_gone", kind: boolField}},
+				secrets: append(optional("password"), optional(otherSecrets...)...),
+			},
+			note: "What the " + noun + " put on the machine is removed."},
+	}
+}
 
 var machineGroups = []group{
 	{name: "station", short: "Site node records", operations: []operation{
@@ -50,7 +67,7 @@ var machineGroups = []group{
 			short: "The images that run on a node", query: []parameter{nodeCluster, nodeUID},
 			answer: listOf([]column{{"NAMESPACE", "namespace"}, {"POD", "pod"}, {"CONTAINER", "container"}, {"IMAGE", "image"}})},
 	}},
-	{name: "provision", short: "Making a new cluster from its first machine", operations: []operation{
+	{name: "provision", short: "Making a new cluster from its first machine", operations: append([]operation{
 		{verb: "list", method: http.MethodGet, path: clusterProvisions, short: "List the clusters made from a machine",
 			answer: listOf([]column{
 				{"NAME", "metadata.name"}, {"TYPE", "spec.type"}, {"SITE", "spec.site"}, {"PHASE", "status.phase"},
@@ -80,18 +97,7 @@ var machineGroups = []group{
 			short:  "A join code for the first machine; an earlier one stops working",
 			body:   bodyForm{fields: []parameter{{path: "ttl_seconds", kind: numberField, value: "3600"}}},
 			answer: answerForm{kind: sealedAnswer}, note: "An earlier code stops working."},
-		{verb: "retry", arguments: takes("name"), method: http.MethodPost, path: clusterProvisions + "/{name}/retry",
-			short: "Go on from the stage a making stopped at",
-			body:  bodyForm{fields: required("user"), secrets: required("password")},
-			note:  "RLark logs in to the machine and goes on changing it.", wait: reprovisioned},
-		{verb: "clear", arguments: takes("name"), method: http.MethodPost, path: clusterProvisions + "/{name}/clear",
-			short: "Take away a making that stopped, with what it left",
-			body: bodyForm{
-				fields:  []parameter{{path: "user"}, {path: "machine_gone", kind: boolField}},
-				secrets: optional("password"),
-			},
-			note: "What the making put on the machine is removed."},
-	}},
+	}, retryAndClear(clusterProvisions, "making", "that stopped")...)},
 	{name: "machine", short: "Machines found on the sites' networks, and their joining", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: siteMachines,
 			short: "List the machines RLark knows of, nodes or not", query: optional("site", "phase"),
@@ -158,7 +164,7 @@ var machineGroups = []group{
 			note: "What RLark keeps of the node is removed.",
 			wait: nodeOperated},
 	}},
-	{name: "join", short: "Joins over SSH", operations: []operation{
+	{name: "join", short: "Joins over SSH", operations: append([]operation{
 		{verb: "list", method: http.MethodGet, path: nodeJoins, short: "List a cluster's joins over SSH",
 			query: required("cluster_id"),
 			answer: listOf([]column{
@@ -178,21 +184,7 @@ var machineGroups = []group{
 				secrets: []parameter{{path: "password", required: true}, {path: "sudo_password"}},
 			},
 			note: "RLark logs in to the machine and makes it a node.", wait: joined},
-		{verb: "retry", arguments: takes("name"), method: http.MethodPost, path: nodeJoins + "/{name}/retry",
-			short: "Go on from the stage a join stopped at",
-			body: bodyForm{
-				fields:  required("user"),
-				secrets: []parameter{{path: "password", required: true}, {path: "sudo_password"}},
-			},
-			note: "RLark logs in to the machine and goes on changing it.", wait: rejoined},
-		{verb: "clear", arguments: takes("name"), method: http.MethodPost, path: nodeJoins + "/{name}/clear",
-			short: "Take away a join that is not running, with what it left",
-			body: bodyForm{
-				fields:  []parameter{{path: "user"}, {path: "machine_gone", kind: boolField}},
-				secrets: optional("password", "sudo_password"),
-			},
-			note: "What the join put on the machine is removed."},
-	}},
+	}, retryAndClear(nodeJoins, "join", "that is not running", "sudo_password")...)},
 	{name: "nodeclass", short: "Machine classes: passwords and naming", operations: []operation{
 		{verb: "access", arguments: takes("name"), method: http.MethodGet, path: nodeClasses + "/{name}/access",
 			short: "Which passwords of a class have been entered; never the passwords"},

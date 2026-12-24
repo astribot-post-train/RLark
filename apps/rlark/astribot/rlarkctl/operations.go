@@ -117,6 +117,11 @@ func listOf(columns []column) answerForm {
 	return answerForm{kind: listAnswer, columns: columns, rows: items}
 }
 
+// listAt is a list whose answer has the rows in a field of its own.
+func listAt(field string, columns []column) answerForm {
+	return answerForm{kind: listAnswer, columns: columns, rows: rowsAt(field)}
+}
+
 // column is a list's column: its heading and the path of its cells.
 type column struct{ name, path string }
 
@@ -211,19 +216,22 @@ type resource struct {
 	createWait             *waitFor
 }
 
+// wholeObject reads and writes the object at a path as it is stored.
+func wholeObject(kind, path string, query []parameter, replaceNote string) []operation {
+	return []operation{
+		{verb: "get", arguments: takes("name"), method: http.MethodGet, path: path, short: "Read a " + kind, query: query},
+		{verb: "replace", arguments: takes("name"), method: http.MethodPut, path: path,
+			short: "Replace a " + kind + " (--file, of get -o json)", query: query, body: bodyForm{whole: true}, note: replaceNote},
+		{verb: "patch", arguments: takesEach("name"), method: http.MethodPatch, path: path,
+			short: "Patch a " + kind + " (--data, a merge patch)", query: query, body: bodyForm{whole: true}, note: patched},
+	}
+}
+
 func (r resource) operations() []operation {
 	path := crds + r.name + "s"
-	one := path + "/{name}"
-	ops := []operation{
-		{verb: "get", arguments: takes("name"), method: http.MethodGet, path: one, short: "Read a " + r.name, query: r.query},
-		{verb: "replace", arguments: takes("name"), method: http.MethodPut, path: one,
-			short: "Replace a " + r.name + " (--file, of get -o json)", query: r.query,
-			body: bodyForm{whole: true}, note: "The stored " + r.name + " becomes the file's."},
-		{verb: "patch", arguments: takesEach("name"), method: http.MethodPatch, path: one,
-			short: "Patch a " + r.name + " (--data, a merge patch)", query: r.query, body: bodyForm{whole: true}, note: patched},
-		{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: one,
-			short: "Delete a " + r.name, query: r.query, note: r.note},
-	}
+	ops := append(wholeObject(r.name, path+"/{name}", r.query, "The stored "+r.name+" becomes the file's."),
+		operation{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: path + "/{name}",
+			short: "Delete a " + r.name, query: r.query, note: r.note})
 	if r.columns != nil {
 		ops = append(ops, operation{verb: "list", method: http.MethodGet, path: path, short: "List " + r.name + "s",
 			query: optional("namespace", "labelSelector", "fieldSelector", "limit"), answer: listOf(r.columns)})
