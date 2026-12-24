@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -79,6 +80,12 @@ type Manifest struct {
 	Annotations   map[string]string `json:"annotations,omitzero"`
 }
 
+// ManifestContent is a manifest's bytes as a registry holds them, their digest and the media type it answers them with.
+type ManifestContent struct {
+	Digest, MediaType string
+	Data              []byte
+}
+
 var digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 // ValidDigest reports whether a string can be used as a sha256 registry digest.
@@ -91,26 +98,23 @@ type Read func(context.Context, string) (*http.Response, error)
 var errRegistryImageUnavailable = errors.New("image metadata unavailable")
 
 // ResolveImageInfo reads a manifest and verifies the config and any selected child digest.
-func ResolveImageInfo(ctx context.Context, read Read, repository string, body []byte, mediaType string) (ImageInfo, error) {
+func ResolveImageInfo(ctx context.Context, read Read, repository string, content ManifestContent) (ImageInfo, error) {
 	var document Manifest
-	if err := json.Unmarshal(body, &document); err != nil {
+	if err := json.Unmarshal(content.Data, &document); err != nil {
 		return ImageInfo{}, errRegistryImageUnavailable
 	}
-	if document.MediaType != "" {
-		mediaType = document.MediaType
-	}
-	switch mediaType {
+	switch cmp.Or(document.MediaType, content.MediaType) {
 	case MediaTypeOCIIndex, MediaTypeDockerList:
 		platforms, chosen := indexPlatforms(document.Manifests)
 		if chosen == nil {
 			return ImageInfo{}, errRegistryImageUnavailable
 		}
-		childBody, _, _, err := FetchManifest(ctx, read, repository, chosen.Digest, chosen.Digest)
+		fetched, err := FetchManifest(ctx, read, repository, chosen.Digest, chosen.Digest)
 		if err != nil {
 			return ImageInfo{}, err
 		}
 		var child Manifest
-		if err := json.Unmarshal(childBody, &child); err != nil {
+		if err := json.Unmarshal(fetched.Data, &child); err != nil {
 			return ImageInfo{}, errRegistryImageUnavailable
 		}
 		// An OCI manifest may leave its own media type out; an index in an index is no image.
@@ -196,25 +200,25 @@ func imageInfoFromManifest(ctx context.Context, read Read, repository string, ma
 
 // FetchManifest GETs a manifest by tag or digest and verifies that its
 // content matches the digest reported by the registry (or the requested one).
-func FetchManifest(ctx context.Context, read Read, repository, reference, expected string) ([]byte, string, string, error) {
+func FetchManifest(ctx context.Context, read Read, repository, reference, expected string) (ManifestContent, error) {
 	response, err := read(ctx, "/v2/"+repository+"/manifests/"+reference)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("fetch manifest: %w", err)
+		return ManifestContent{}, fmt.Errorf("fetch manifest: %w", err)
 	}
 	defer response.Body.Close()
 	body, err := readLimited(response.Body, registryManifestLimit)
 	if err != nil {
-		return nil, "", "", err
+		return ManifestContent{}, err
 	}
 	digest := Digest(body)
 	if reported := response.Header.Get("Docker-Content-Digest"); reported != "" && reported != digest {
-		return nil, "", "", errRegistryImageUnavailable
+		return ManifestContent{}, errRegistryImageUnavailable
 	}
 	if expected != "" && expected != digest {
-		return nil, "", "", fmt.Errorf("%w: %s@%s: the registry answered a manifest of %s", errRegistryImageUnavailable, repository, reference, digest)
+		return ManifestContent{}, fmt.Errorf("%w: %s@%s: the registry answered a manifest of %s", errRegistryImageUnavailable, repository, reference, digest)
 	}
 	mediaType, _, _ := strings.Cut(response.Header.Get("Content-Type"), ";")
-	return body, strings.TrimSpace(mediaType), digest, nil
+	return ManifestContent{Digest: digest, MediaType: strings.TrimSpace(mediaType), Data: body}, nil
 }
 
 func readLimited(reader io.Reader, limit int64) ([]byte, error) {

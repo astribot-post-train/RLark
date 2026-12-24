@@ -120,11 +120,10 @@ func (c *Client) has(ctx context.Context, path string) (bool, error) {
 	return false, err
 }
 
-// StoredManifest is a manifest as the registry holds it: its bytes, by their digest, and what they say.
+// StoredManifest is a manifest as the registry holds it, and what it says.
 type StoredManifest struct {
-	Digest, MediaType string
-	Data              []byte
-	Manifest          Manifest
+	ManifestContent
+	Manifest Manifest
 }
 
 // ReadManifest is repository's manifest by reference; one asked for by its digest is that digest's.
@@ -136,12 +135,12 @@ func (c *Client) ReadManifest(ctx context.Context, repository, reference string)
 	read := func(ctx context.Context, path string) (*http.Response, error) {
 		return c.do(ctx, http.MethodGet, path, nil, 0, http.StatusOK, "Accept", manifestTypes)
 	}
-	data, mediaType, digest, err := FetchManifest(ctx, read, repository, reference, expected)
+	content, err := FetchManifest(ctx, read, repository, reference, expected)
 	if err != nil {
 		return StoredManifest{}, err
 	}
-	stored := StoredManifest{Digest: digest, MediaType: mediaType, Data: data}
-	if err := json.Unmarshal(data, &stored.Manifest); err != nil {
+	stored := StoredManifest{ManifestContent: content}
+	if err := json.Unmarshal(content.Data, &stored.Manifest); err != nil {
 		return StoredManifest{}, fmt.Errorf("%s@%s: %w", repository, reference, err)
 	}
 	return stored, nil

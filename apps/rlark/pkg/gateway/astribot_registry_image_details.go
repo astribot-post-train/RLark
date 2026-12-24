@@ -67,17 +67,17 @@ func (g *Gateway) describeRegistryTag(ctx context.Context, browser *registryBrow
 		}
 		return response, nil
 	}
-	body, mediaType, digest, err := registry.FetchManifest(ctx, read, repository, tag, "")
+	manifest, err := registry.FetchManifest(ctx, read, repository, tag, "")
 	if err != nil {
 		detail.Error = "unavailable"
 		return detail
 	}
-	detail.Digest = digest
-	key := credential.Registry + "/" + repository + "@" + digest
+	detail.Digest = manifest.Digest
+	key := credential.Registry + "/" + repository + "@" + manifest.Digest
 	cached, found := g.registryImages.Get(key)
 	info, _ := cached.(registry.ImageInfo)
 	if !found {
-		info, err = registry.ResolveImageInfo(ctx, read, repository, body, mediaType)
+		info, err = registry.ResolveImageInfo(ctx, read, repository, manifest)
 		if err != nil {
 			detail.Error = "unavailable"
 			return detail
