@@ -85,16 +85,7 @@ interface ClusterListProps {
 }
 
 function ClusterList({
-  copy: c,
-  zh,
-  adminMode,
-  filters,
-  lifecycle,
-  loading,
-  refreshing,
-  error,
-  onRefresh,
-  onSelectCluster,
+  copy: c, zh, adminMode, filters, lifecycle, loading, refreshing, error, onRefresh, onSelectCluster,
 }: ClusterListProps) {
   const t = bilingual(zh);
   const columnFilter = useColumnFilter();
@@ -159,13 +150,20 @@ interface ClusterManagementPageProps {
   adminMode?: boolean;
 }
 
+// The refresh button's read: one at a time, shown while it runs.
+function useManualRefresh(reload: () => Promise<void>) {
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    await reload();
+    setRefreshing(false);
+  };
+  return { refreshing, refresh };
+}
+
 export function ClusterManagementPage({
-  copy: c,
-  selectedClusterID,
-  onSelectCluster,
-  onSelectNode,
-  workerOnly = false,
-  adminMode = false,
+  copy: c, selectedClusterID, onSelectCluster, onSelectNode, workerOnly = false, adminMode = false,
 }: ClusterManagementPageProps) {
   const zh = c.nav.overview === "总览";
   const { clusters, selectedCluster, selectedNodes, loading, error, reload } =
@@ -178,17 +176,10 @@ export function ClusterManagementPage({
     },
   });
   const robotPower = useRobotPower(zh, reload);
-  const [refreshing, setRefreshing] = useState(false);
+  const { refreshing, refresh } = useManualRefresh(reload);
   // The robots chosen in a robot cluster's node list, by namespace/name.
   const [chosenRobotKeys, setChosenRobotKeys] = useState<Set<string>>(new Set());
   useEffect(() => setChosenRobotKeys(new Set()), [selectedClusterID]);
-
-  const refresh = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    await reload();
-    setRefreshing(false);
-  };
 
   if (!selectedCluster) {
     return (
