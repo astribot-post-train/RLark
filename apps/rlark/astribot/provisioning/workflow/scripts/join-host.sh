@@ -103,18 +103,27 @@ marker_digest() {
   [ ! -e "$marker" ] || digest_of "$marker"
 }
 
-# inspect_takeover prints the worker's identity (when a worker is left without a join identity), the digests of the
-# marker and of the tunnel document, and the document in base64.
-inspect_takeover() {
-  lock_host
-  require_no_control_plane
-  require_idle_installer 'the historical SSH host still has an active installer'
+# residual_worker prints the identity of a worker that is left without a join identity, and nothing for any other host.
+residual_worker() {
   if [ ! -e "$marker.identity" ] && kubelet_credentials; then
-    worker=$(worker_identity)
-    printf 'worker=%s\n' "$worker"
+    worker_identity
   else
     verify_worker_identity
   fi
+}
+
+hold_historical_host() {
+  lock_host
+  require_no_control_plane
+  require_idle_installer 'the historical SSH host still has an active installer'
+}
+
+# inspect_takeover prints the worker's identity (when a worker is left without a join identity), the digests of the
+# marker and of the tunnel document, and the document in base64.
+inspect_takeover() {
+  hold_historical_host
+  worker=$(residual_worker)
+  [ -z "$worker" ] || printf 'worker=%s\n' "$worker"
   marker_found=$(marker_digest)
   document_found=$(digest_of "$tunnel_document")
   document=$(base64 -w0 "$tunnel_document")
@@ -122,15 +131,9 @@ inspect_takeover() {
 }
 
 claim_takeover() {
-  lock_host
-  require_no_control_plane
-  require_idle_installer 'the historical SSH host still has an active installer'
-  if [ -n "$inspected_worker" ]; then
-    [ ! -e "$marker.identity" ] && [ "$(worker_identity)" = "$inspected_worker" ] ||
-      fail 'historical worker identity changed while verifying its ownership'
-  else
-    verify_worker_identity
-  fi
+  hold_historical_host
+  worker=$(residual_worker)
+  [ "$worker" = "$inspected_worker" ] || fail 'historical worker identity changed while verifying its ownership'
   [ "$(marker_digest)" = "$inspected_marker" ] || fail 'historical tunnel owner changed while verifying its identity'
   [ "$(digest_of "$tunnel_document")" = "$inspected_document" ] || fail 'historical tunnel changed while verifying its identity'
   reset_worker

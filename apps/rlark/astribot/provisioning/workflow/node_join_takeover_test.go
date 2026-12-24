@@ -110,7 +110,11 @@ func TestAnInspectedHostIsTakenOver(t *testing.T) {
 	if want := inspectedHost("worker="+worker+"\n", "{}\n"); out != want {
 		t.Fatalf("inspection %q, want %q", out, want)
 	}
-	inspected := takeoverInspection{worker: worker, documentDigest: provisioning.OutputValues(out)["document_digest"]}
+	inspected := takeoverInspection{documentDigest: provisioning.OutputValues(out)["document_digest"]}
+	if out, err := h.run(joinHostScript(host, "claim_takeover", inspected.variables()...)); err == nil || !h.exists("etc/kubernetes/kubelet.conf") {
+		t.Fatalf("claimed a host whose worker was not inspected: %s", out)
+	}
+	inspected.worker = worker
 	h.must(joinHostScript(host, "clear_takeover", append(inspected.variables(), "may_reset_worker", "no")...))
 	if h.exists("etc/kubernetes/kubelet.conf") || h.exists("etc/rlark/station/bootstrap.json") {
 		t.Fatal("the worker or the tunnel document is still there")
