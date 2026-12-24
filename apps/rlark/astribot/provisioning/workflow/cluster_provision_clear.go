@@ -54,9 +54,7 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 	if err != nil {
 		cluster = nil
 	}
-	reached := slices.ContainsFunc(p.Status.Stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool {
-		return s.Name == stageControlPlane && s.State != rlarkv1alpha1.ClusterProvisionStagePending
-	})
+	reached := stageBegun(p.Status.Stages, stageControlPlane)
 	if err := g.clearRefusal(p, cluster, reached && req.Password == "" && !req.MachineGone); err != nil {
 		g.respondProvisionError(c, err)
 		return

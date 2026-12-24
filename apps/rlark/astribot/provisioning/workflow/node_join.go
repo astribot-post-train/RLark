@@ -97,7 +97,7 @@ func (g *Service) writeJoinStatus(ctx context.Context, name string, change func(
 }
 
 func joinBook(status *rlarkv1alpha1.NodeJoinStatus) stageBook {
-	return stageBook{phase: &status.Phase, stage: &status.Stage, stages: &status.Stages}
+	return stageBook{phase: &status.Phase, stage: &status.Stage, stages: status.Stages}
 }
 
 // InterruptNodeJoins marks every join that was running when the Gateway stopped: it stopped where it was, and is

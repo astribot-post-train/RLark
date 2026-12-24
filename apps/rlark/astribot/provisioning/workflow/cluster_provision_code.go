@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -41,9 +40,7 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 		return
 	}
 	facts := p.Status.Facts
-	declared := slices.ContainsFunc(p.Status.Stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool {
-		return s.Name == stageDeclare && s.State == rlarkv1alpha1.ClusterProvisionStageDone
-	})
+	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
 	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
 		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "a code is given out for a machine that joins by one, while its cluster waits for it (stage "+stageControlPlane+"): this is "+p.Status.Stage)
 		return

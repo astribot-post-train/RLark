@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
@@ -32,17 +31,10 @@ func (r *joinClear) did(format string, args ...any) {
 	r.steps = append(r.steps, fmt.Sprintf(format, args...))
 }
 
-// installReached is whether the join's code may have been redeemed: its install stage ran, or a later one.
-func installReached(j *rlarkv1alpha1.NodeJoin) bool {
-	return slices.Index(joinStages, j.Status.Stage) >= slices.Index(joinStages, stageInstall) ||
-		slices.ContainsFunc(j.Status.Stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool {
-			return s.Name == stageInstall && s.State != rlarkv1alpha1.ClusterProvisionStagePending && s.State != rlarkv1alpha1.ClusterProvisionStageSkipped
-		})
-}
-
-// lacksNodeUID is whether the join's installer may have made a Node whose UID it never reported.
+// lacksNodeUID is whether the join's installer may have made a Node whose UID it never reported: once its install stage
+// ran, its code may have been redeemed.
 func lacksNodeUID(j *rlarkv1alpha1.NodeJoin) bool {
-	return j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded && installReached(j) && j.Annotations[nodeJoinNodeUID] == ""
+	return j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded && stageBegun(j.Status.Stages, stageInstall) && j.Annotations[nodeJoinNodeUID] == ""
 }
 
 // run clears the join. One that succeeded leaves its node in the cluster: only its record goes (a node is removed on
@@ -54,7 +46,7 @@ func (r *joinClear) run(ctx context.Context) error {
 	case r.j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 	case lacksNodeUID(r.j):
 		preserved, err = r.withoutNodeUID(ctx)
-	case installReached(r.j):
+	case stageBegun(r.j.Status.Stages, stageInstall):
 		err = r.removeJoinedNode(ctx)
 	default:
 		err = r.unredeemed(ctx)
@@ -146,9 +138,7 @@ func (r *joinClear) unredeemed(ctx context.Context) error {
 // machine puts the machine back: the tunnel, when its stage began, and RLark's login key.
 func (r *joinClear) machine(ctx context.Context) error {
 	address := r.j.Spec.Machine.Address
-	tunnelBegun := slices.ContainsFunc(r.j.Status.Stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool {
-		return s.Name == stageTunnel && s.State != rlarkv1alpha1.ClusterProvisionStagePending && s.State != rlarkv1alpha1.ClusterProvisionStageSkipped
-	})
+	tunnelBegun := stageBegun(r.j.Status.Stages, stageTunnel)
 	untouched := r.machineGone || len(r.password) == 0
 	switch {
 	case untouched && tunnelBegun:

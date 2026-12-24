@@ -590,7 +590,7 @@ func TestCreateRefusesATakenSiteOrClusterAndAMissingRelease(t *testing.T) {
 
 func TestAMakingRunningWhenTheGatewayStartsIsMarkedStopped(t *testing.T) {
 	status := newProvisionStatus()
-	setStage(&status.Stages, &status.Stage, stageAgent, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
+	setStage(status.Stages, &status.Stage, stageAgent, rlarkv1alpha1.ClusterProvisionStageRunning, "", "")
 	g := provisionGateway(t, provisionTestNetwork(), &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}, Status: status})
 	if err := g.InterruptProvisions(context.Background()); err != nil {
 		t.Fatal(err)

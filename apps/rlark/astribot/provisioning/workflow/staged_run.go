@@ -44,7 +44,7 @@ type stagedRecord interface {
 type stageBook struct {
 	phase  *rlarkv1alpha1.ClusterProvisionPhase
 	stage  *string
-	stages *[]rlarkv1alpha1.ClusterProvisionStage
+	stages []rlarkv1alpha1.ClusterProvisionStage
 }
 
 // skipped is a stage that had nothing to do, and why.
@@ -178,9 +178,7 @@ func (r *stagedRun) line(ctx context.Context, stage, text string) {
 	}
 	r.progressSent = time.Now()
 	_ = r.record.writeStatus(ctx, false, func(b stageBook) {
-		if i := slices.IndexFunc(*b.stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool { return s.Name == stage }); i >= 0 {
-			(*b.stages)[i].Message = text
-		}
+		stageOf(b.stages, stage).Message = text
 	})
 }
 
@@ -217,15 +215,27 @@ func interruptedStage(b stageBook) {
 	setStage(b.stages, b.stage, *b.stage, rlarkv1alpha1.ClusterProvisionStageFailed, "", "the Gateway restarted during this stage; retry goes on from it")
 }
 
-// setStage records where one stage of stages stands, and makes it the current one.
-func setStage(stages *[]rlarkv1alpha1.ClusterProvisionStage, current *string, name string, state rlarkv1alpha1.ClusterProvisionStageState, readback, message string) {
-	now := metav1.Now()
-	i := slices.IndexFunc(*stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool { return s.Name == name })
-	if i < 0 {
-		*stages = append(*stages, rlarkv1alpha1.ClusterProvisionStage{Name: name})
-		i = len(*stages) - 1
+// stageOf is the record's stage of that name. A record holds every stage from its first status on; one that was never
+// given a status has begun none.
+func stageOf(stages []rlarkv1alpha1.ClusterProvisionStage, name string) *rlarkv1alpha1.ClusterProvisionStage {
+	for i := range stages {
+		if stages[i].Name == name {
+			return &stages[i]
+		}
 	}
-	stage := &(*stages)[i]
+	return &rlarkv1alpha1.ClusterProvisionStage{Name: name, State: rlarkv1alpha1.ClusterProvisionStagePending}
+}
+
+// stageBegun is whether the stage has started its work, however that ended.
+func stageBegun(stages []rlarkv1alpha1.ClusterProvisionStage, name string) bool {
+	state := stageOf(stages, name).State
+	return state != rlarkv1alpha1.ClusterProvisionStagePending && state != rlarkv1alpha1.ClusterProvisionStageSkipped
+}
+
+// setStage records where one stage of stages stands, and makes it the current one.
+func setStage(stages []rlarkv1alpha1.ClusterProvisionStage, current *string, name string, state rlarkv1alpha1.ClusterProvisionStageState, readback, message string) {
+	now := metav1.Now()
+	stage := stageOf(stages, name)
 	stage.State, stage.Message = state, message
 	switch state {
 	case rlarkv1alpha1.ClusterProvisionStageRunning:

@@ -92,7 +92,7 @@ func (g *Service) writeProvisionStatus(ctx context.Context, name string, change 
 }
 
 func provisionBook(status *rlarkv1alpha1.ClusterProvisionStatus) stageBook {
-	return stageBook{phase: &status.Phase, stage: &status.Stage, stages: &status.Stages}
+	return stageBook{phase: &status.Phase, stage: &status.Stage, stages: status.Stages}
 }
 
 // newProvisionStatus is the status of a making that has not started: every stage pending.

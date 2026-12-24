@@ -291,12 +291,10 @@ func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID 
 	return items, nil
 }
 
+// joinExpired is whether the join's last stage ended more than joinKeptFor ago.
 func joinExpired(stages []rlarkv1alpha1.ClusterProvisionStage) bool {
-	if len(stages) == 0 {
-		return false
-	}
-	finished := stages[len(stages)-1].FinishedAt
-	return finished != nil && !finished.IsZero() && time.Since(finished.Time) > joinKeptFor
+	finished := stageOf(stages, joinStages[len(joinStages)-1]).FinishedAt
+	return finished != nil && time.Since(finished.Time) > joinKeptFor
 }
 
 func (g *Service) HandleGetNodeJoin(c *gin.Context) {
