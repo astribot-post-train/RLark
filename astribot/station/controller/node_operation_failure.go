@@ -42,11 +42,12 @@ func nodeOperationFailureCondition(stage string, err error) (string, string) {
 		return "MemberClusterUnreachable", "Node operation stage " + stage + " could not reach the member cluster API before the timeout. " +
 			"The cluster, its API endpoint, or its credentials may be offline; retry once the cluster is reachable."
 	}
+	if busy, ok := errors.AsType[VendorBusyError](err); ok {
+		return "VendorBusy", string(busy)
+	}
 	switch {
 	case errors.Is(err, ErrRejoinStateUnavailable):
 		return "RejoinStateUnavailable", err.Error()
-	case errors.Is(err, ErrVendorBusy):
-		return "VendorBusy", err.Error()
 	case errors.Is(err, ErrInstallerFailed):
 		return "InstallerFailed", err.Error()
 	case errors.Is(err, ErrNodeIdentityChanged):

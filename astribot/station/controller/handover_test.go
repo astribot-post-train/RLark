@@ -91,7 +91,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	}
 	// The vendor's software has it: refused with what it says, and the robot stays the vendor's.
 	said["# idle.sh"] = "busy=厂商遥操作在跑\n"
-	if done, err := run("Idle"); done || !errors.Is(err, ErrVendorBusy) || !strings.Contains(err.Error(), "厂商遥操作在跑") || holder() != stationv1alpha1.RobotHeldVendor {
+	if done, err := run("Idle"); done || !errors.Is(err, VendorBusyError("厂商遥操作在跑")) || holder() != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("a busy robot: %v %v, held by %s", done, err, holder())
 	}
 	said["# idle.sh"] = "power=ready\nbusy=\n"
@@ -127,7 +127,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	}
 	// Somebody uses it: it stays RLark's, and nothing of its entry device is taken back.
 	said["# release.sh"] = "busy=机器人在用\n"
-	if done, err := run("Park"); done || !errors.Is(err, ErrVendorBusy) || len(robot.entryScripts) != 0 {
+	if done, err := run("Park"); done || !errors.Is(err, VendorBusyError("机器人在用")) || len(robot.entryScripts) != 0 {
 		t.Fatalf("a robot in use: %v %v %q", done, err, robot.entryScripts)
 	}
 	said["# release.sh"] = "busy=\n"

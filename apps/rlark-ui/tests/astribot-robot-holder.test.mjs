@@ -18,7 +18,7 @@ test("a robot says who holds it, what it is changing to and why that stopped", (
   const returning = { holder: "vendor", phase: "Admitted", join: { stage: "Preflight" } };
   assert.equal(robotHolderState(node("rlark"), returning, true).text, "归还中 · 停节点组件");
   assert.equal(robotHolderState(node("rlark"), { ...returning, offline: true }, true).text, "归还中 · 清理任务");
-  const stopped = robotHolderState(node("vendor"), { holder: "rlark", phase: "Admitted", problem: "JoinBlocked", message: "the vendor's software has the robot: 厂商遥操作在跑" }, true);
+  const stopped = robotHolderState(node("vendor"), { holder: "rlark", phase: "Admitted", problem: "JoinBlocked", message: "厂商遥操作在跑" }, true);
   assert.equal(stopped.phase, "stopped");
   assert.match(stopped.text, /接管停住：厂商遥操作在跑/);
 });
