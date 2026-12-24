@@ -257,12 +257,10 @@ func TokenKubeconfig(cluster, server, serverName string, ca []byte, user, token 
 }
 
 func credential(c Component, server string, ca []byte, secret *corev1.Secret) (*Credential, error) {
-	config := clientcmdapi.NewConfig()
-	config.Clusters["kcp"] = &clientcmdapi.Cluster{Server: server, CertificateAuthorityData: ca}
+	config := TokenKubeconfig("kcp", server, "", ca, c.Name, "")
 	// The token is read from the file next to the kubeconfig and read again when it changes.
-	config.AuthInfos[c.Name] = &clientcmdapi.AuthInfo{TokenFile: TokenKey}
-	config.Contexts[c.Name] = &clientcmdapi.Context{Cluster: "kcp", AuthInfo: c.Name, Namespace: c.Namespace}
-	config.CurrentContext = c.Name
+	config.AuthInfos[c.Name].TokenFile = TokenKey
+	config.Contexts["kcp"].Namespace = c.Namespace
 	kubeconfig, err := clientcmd.Write(*config)
 	if err != nil {
 		return nil, err

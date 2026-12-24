@@ -86,20 +86,26 @@ var (
 	rw   = []string{"get", "list", "watch", "create", "update", "patch", "delete"}
 )
 
+// allow lets a component do verbs on resources of an API group.
+func allow(group string, verbs []string, resources ...string) rbacv1.PolicyRule {
+	return rbacv1.PolicyRule{APIGroups: []string{group}, Resources: resources, Verbs: verbs}
+}
+
 // The controller-manager's permissions, from what it reads and writes. Its replication
 // applies whatever a declaration names, which today is Secrets and ConfigMaps.
 var controllerManagerRules = []rbacv1.PolicyRule{
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"jobs", "workflows", "tasks", "nodes", "clusters", "domains", "domainpeers"}, Verbs: rw},
+	allow("rlinf.io", rw, "jobs", "workflows", "tasks", "nodes", "clusters", "domains", "domainpeers"),
 	// addons: whether a Job's cluster has RDMA cards, and their environment (job/astribot_rdma.go).
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"pods", "addons"}, Verbs: read},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"jobs/status", "workflows/status", "tasks/status", "nodes/status", "clusters/status", "domains/status", "jobs/finalizers", "workflows/finalizers"}, Verbs: []string{"update", "patch"}},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"upgradejobs"}, Verbs: []string{"get", "list", "watch", "update"}},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"upgradejobs/status", "upgradejobs/finalizers"}, Verbs: []string{"update", "patch"}},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"clusterupgradejobs"}, Verbs: []string{"get", "list", "watch", "create", "delete"}},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"clusterupgradejobs/status"}, Verbs: []string{"get"}},
-	{APIGroups: []string{""}, Resources: []string{"secrets", "configmaps"}, Verbs: rw},
-	{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: read},
-	{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: rw},
+	allow("rlinf.io", read, "pods", "addons"),
+	allow("rlinf.io", []string{"update", "patch"}, "jobs/status", "workflows/status", "tasks/status", "nodes/status", "clusters/status", "domains/status",
+		"jobs/finalizers", "workflows/finalizers"),
+	allow("rlinf.io", []string{"get", "list", "watch", "update"}, "upgradejobs"),
+	allow("rlinf.io", []string{"update", "patch"}, "upgradejobs/status", "upgradejobs/finalizers"),
+	allow("rlinf.io", []string{"get", "list", "watch", "create", "delete"}, "clusterupgradejobs"),
+	allow("rlinf.io", []string{"get"}, "clusterupgradejobs/status"),
+	allow("", rw, "secrets", "configmaps"),
+	allow("", read, "namespaces"),
+	allow("coordination.k8s.io", rw, "leases"),
 	{APIGroups: []string{"", "events.k8s.io"}, Resources: []string{"events"}, Verbs: []string{"create", "patch"}},
 }
 
@@ -109,30 +115,31 @@ var controllerManagerRules = []rbacv1.PolicyRule{
 // what its checks read; the record of the release the site runs; its credentials for the member clusters; and its
 // lease.
 var releaseRules = []rbacv1.PolicyRule{
-	{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, Verbs: []string{"get", "list", "create", "update", "patch"}},
-	{APIGroups: []string{"rbac.authorization.k8s.io"}, Resources: []string{"clusterroles", "clusterrolebindings", "roles", "rolebindings"}, Verbs: []string{"get", "list", "create", "update", "patch", "escalate", "bind"}},
-	{APIGroups: []string{""}, Resources: []string{"serviceaccounts", "namespaces"}, Verbs: []string{"get", "list", "create", "update", "patch"}},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"clusters", "addons", "jobs"}, Verbs: []string{"get", "list", "watch", "create", "update"}},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"nodes"}, Verbs: read},
-	{APIGroups: []string{"station.rlark.io"}, Resources: []string{"sitenetworks", "networkenrollments"}, Verbs: read},
+	allow("apiextensions.k8s.io", []string{"get", "list", "create", "update", "patch"}, "customresourcedefinitions"),
+	allow("rbac.authorization.k8s.io", []string{"get", "list", "create", "update", "patch", "escalate", "bind"},
+		"clusterroles", "clusterrolebindings", "roles", "rolebindings"),
+	allow("", []string{"get", "list", "create", "update", "patch"}, "serviceaccounts", "namespaces"),
+	allow("rlinf.io", []string{"get", "list", "watch", "create", "update"}, "clusters", "addons", "jobs"),
+	allow("rlinf.io", read, "nodes"),
+	allow("station.rlark.io", read, "sitenetworks", "networkenrollments"),
 	// Addon Packages and the record of the release the site runs (rlark-system/rlark-release-current).
-	{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get", "create", "update"}},
+	allow("", []string{"get", "create", "update"}, "configmaps"),
 	// The release's credentials for the member clusters (rlark-release-member-credentials).
-	{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"get", "list", "create", "update"}},
-	{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: rw},
+	allow("", []string{"get", "list", "create", "update"}, "secrets"),
+	allow("coordination.k8s.io", rw, "leases"),
 }
 
 // The gateway's permissions: the API it serves over RLark's and Station's objects.
 var gatewayRules = []rbacv1.PolicyRule{
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"jobs", "workflows", "domains", "nodes", "tasks", "pods", "clusters", "addons"}, Verbs: append(rw, "deletecollection")},
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"upgradejobs"}, Verbs: []string{"get", "list", "create", "delete"}},
+	allow("rlinf.io", append(rw, "deletecollection"), "jobs", "workflows", "domains", "nodes", "tasks", "pods", "clusters", "addons"),
+	allow("rlinf.io", []string{"get", "list", "create", "delete"}, "upgradejobs"),
 	// A new cluster is made, and a machine joined over SSH, by the Gateway, which records how it goes (ClusterProvision, NodeJoin).
-	{APIGroups: []string{"rlinf.io"}, Resources: []string{"clusterprovisions", "clusterprovisions/status", "nodejoins", "nodejoins/status"}, Verbs: rw},
-	{APIGroups: []string{""}, Resources: []string{"secrets", "configmaps"}, Verbs: append(rw, "deletecollection")},
+	allow("rlinf.io", rw, "clusterprovisions", "clusterprovisions/status", "nodejoins", "nodejoins/status"),
+	allow("", append(rw, "deletecollection"), "secrets", "configmaps"),
 	// The namespaces of the member clusters' credentials a new cluster's are written into.
-	{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: []string{"get", "create"}},
-	{APIGroups: []string{"station.rlark.io"}, Resources: []string{"networkenrollments", "nodeoperations", "nodeadmissions", "nodeclasses", "machines", "sitenetworks"}, Verbs: rw},
+	allow("", []string{"get", "create"}, "namespaces"),
+	allow("station.rlark.io", rw, "networkenrollments", "nodeoperations", "nodeadmissions", "nodeclasses", "machines", "sitenetworks"),
 	// The robot model catalog: the console lists models with their reference counts and deletes unreferenced
 	// ones. Models enter only by applying them to the management API, so no create or update here.
-	{APIGroups: []string{"station.rlark.io"}, Resources: []string{"robotmodels"}, Verbs: []string{"get", "list", "delete"}},
+	allow("station.rlark.io", []string{"get", "list", "delete"}, "robotmodels"),
 }
