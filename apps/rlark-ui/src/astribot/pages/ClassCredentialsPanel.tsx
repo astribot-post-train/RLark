@@ -34,10 +34,7 @@ function useClassPassword(name: string, onSaved: () => Promise<unknown>) {
   };
   const save = () =>
     run(async () => {
-      await machinesApi.setClassAccess(name, {
-        node_password: password,
-        ...(sudo ? { sudo_password: sudo } : {}),
-      });
+      await machinesApi.setClassAccess(name, { password, sudo });
       close();
       await onSaved();
     });

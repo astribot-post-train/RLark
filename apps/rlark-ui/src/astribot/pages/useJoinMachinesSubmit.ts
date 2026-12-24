@@ -89,11 +89,7 @@ const relayFailures = ["Unreachable", "RelayUnavailable", "RelayRejected"];
 async function saveClassPasswords({ groups, credentials }: JoinMachinesForm) {
   for (const group of groups) {
     const typed = credentials[group.name];
-    if (!typed?.password.trim()) continue;
-    await machinesApi.setClassAccess(group.name, {
-      node_password: typed.password,
-      ...(typed.sudo.trim() ? { sudo_password: typed.sudo } : {}),
-    });
+    if (typed?.password.trim()) await machinesApi.setClassAccess(group.name, typed);
   }
 }
 

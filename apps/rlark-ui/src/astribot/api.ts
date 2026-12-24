@@ -534,11 +534,11 @@ export const machinesApi = {
   withdraw(name: string) {
     return requestJson<{ name: string }>(`/api/v1/station/machines/${encodeURIComponent(name)}/withdraw`, { method: "POST", body: {} });
   },
-  // The node's passwords of a NodeClass: written, never read back.
-  setClassAccess(nodeClass: string, input: { node_password: string; sudo_password?: string }) {
+  // The node's passwords of a NodeClass: written, never read back. A blank sudo password is the login password.
+  setClassAccess(nodeClass: string, { password, sudo }: { password: string; sudo: string }) {
     return requestJson<NodeClassAccess>(`/api/v1/station/node-classes/${encodeURIComponent(nodeClass)}/access`, {
       method: "PUT",
-      body: input,
+      body: { node_password: password, ...(sudo.trim() ? { sudo_password: sudo } : {}) },
     });
   },
 };

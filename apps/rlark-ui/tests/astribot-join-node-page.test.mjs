@@ -127,7 +127,7 @@ test("the password dialog writes class credentials before admitting", () => {
   assert.match(dialog, /await saveClassPasswords\(form\);\s*const result = await machinesApi\.admit\(/);
   assert.ok(dialog.indexOf("!joining.canSubmitMachines()") < dialog.indexOf("machinesApi.setClassAccess"), "stale selection is rejected before writing credentials");
   assert.ok(dialog.indexOf("machinesApi.setClassAccess") < dialog.indexOf("machinesApi.admit"), "credentials are written before admit");
-  assert.match(dialog, /node_password: typed\.password/);
+  assert.match(dialog, /if \(typed\?\.password\.trim\(\)\) await machinesApi\.setClassAccess\(group\.name, typed\);/);
   assert.match(dialog, /cluster_id: clusterID/);
   assert.match(dialog, /type="password"/);
   assert.doesNotMatch(dialog, /window\.location|URLSearchParams|new URL\(/);
