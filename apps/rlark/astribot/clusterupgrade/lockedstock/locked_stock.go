@@ -18,7 +18,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const checkpointKey = "stock-upgrade-checkpoint"
+const (
+	checkpointKey = "stock-upgrade-checkpoint"
+	// mutationAnnotation of the member Lease outlives a lost state: a stock installer may have changed the member.
+	mutationAnnotation = "rlark.io/stock-upgrade-mutation"
+)
 
 // LockedStock is a stock upgrade attempt that holds the member Lease.
 type LockedStock struct{ *clusterupgrade.ExecutorLease }
@@ -30,7 +34,8 @@ func (s *LockedStock) readState(ctx context.Context) (*corev1.ConfigMap, error) 
 // Hold acquires the same member Lease as rlarkctl release.
 // The old upstream image cannot opt itself in: the member policy pins the
 // actual executor digest, and the stock Job and Pod identities are verified.
-func Hold(ctx context.Context, member kubernetes.Interface, reader client.Reader, identity clusterupgrade.ExecutorIdentity) (*LockedStock, error) {
+func Hold(ctx context.Context, member kubernetes.Interface, reader client.Reader,
+	identity clusterupgrade.ExecutorIdentity) (*LockedStock, error) {
 	policy, err := clusterupgrade.ReadMemberAPI(ctx, func(call context.Context) (*clusterupgrade.JobPolicy, error) {
 		return clusterupgrade.ResolveJobPolicy(call, reader)
 	})
@@ -144,20 +149,16 @@ func (s *LockedStock) recordToContinue(ctx context.Context, state *corev1.Config
 	if saved.ChildUID != requested.ChildUID {
 		return requested, s.verifySuccession(ctx, baseline, saved, requested)
 	}
-	if saved.JobUID != requested.JobUID || saved.Image != requested.Image || saved.TargetHash != requested.TargetHash {
-		return checkpoint{}, clusterupgrade.ErrStockRecoveryUnverified
-	}
-	if saved.Phase == completed {
-		// A completed attempt replaced the baseline with its own release.
-		ownRelease := baseline.image == saved.Image && hash(baseline.config) == saved.TargetHash
-		if state.Data[clusterupgrade.StockAttemptKey] != saved.ChildUID || !ownRelease {
-			return checkpoint{}, clusterupgrade.ErrStockRecoveryUnverified
-		}
-		return saved, nil
-	}
+	sameJob := saved.JobUID == requested.JobUID && saved.Image == requested.Image && saved.TargetHash == requested.TargetHash
 	// Rollback is recorded only for a restorable baseline, which the equal hash
 	// still proves, and never for a failed attempt.
-	if !saved.Rollback || saved.BaselineHash != requested.BaselineHash {
+	proven := saved.Rollback && saved.BaselineHash == requested.BaselineHash
+	if saved.Phase == completed {
+		// A completed attempt replaced the baseline with its own release.
+		proven = state.Data[clusterupgrade.StockAttemptKey] == saved.ChildUID &&
+			baseline.image == saved.Image && hash(baseline.config) == saved.TargetHash
+	}
+	if !sameJob || !proven {
 		return checkpoint{}, clusterupgrade.ErrStockRecoveryUnverified
 	}
 	return saved, nil
@@ -167,13 +168,11 @@ func (s *LockedStock) recordToContinue(ctx context.Context, state *corev1.Config
 // The state ConfigMap is shared with the stock installer: fail closed.
 func (s *LockedStock) savedCheckpoint(state *corev1.ConfigMap) (checkpoint, bool, error) {
 	record := state.Data[checkpointKey]
-	if record == "" && !s.Guard.StockMutationRecorded {
+	if record == "" && s.Guard.Annotations[mutationAnnotation] == "" {
 		return checkpoint{}, false, nil
 	}
 	var saved checkpoint
-	decoded := json.Unmarshal([]byte(record), &saved) == nil && saved.StateUID == string(state.UID)
-	phases := []phase{applying, rollingBack, rolledBack, completed, failed}
-	if !decoded || !slices.Contains(phases, saved.Phase) {
+	if json.Unmarshal([]byte(record), &saved) != nil || saved.StateUID != string(state.UID) {
 		return checkpoint{}, false, clusterupgrade.ErrStockRecoveryUnverified
 	}
 	return saved, true, nil
@@ -190,8 +189,8 @@ func (s *LockedStock) verifySuccession(ctx context.Context, baseline baselineRel
 	if saved.BaselineHash != requested.BaselineHash || (!sameTarget && !restoresBaseline) {
 		return clusterupgrade.ErrStockRecoveryUnverified
 	}
-	formerJob := []string{clusterupgrade.LockedStockJobName(saved.ChildUID)}
-	exited, err := clusterupgrade.FormerJobExited(ctx, s.Member, formerJob, saved.ChildUID, saved.JobUID, "")
+	exited, err := clusterupgrade.FormerJobExited(ctx, s.Member,
+		[]string{clusterupgrade.LockedStockJobName(saved.ChildUID)}, saved.ChildUID, saved.JobUID, "")
 	if err != nil {
 		return clusterupgrade.ExecutorInterrupted(ctx, err)
 	}
@@ -220,7 +219,8 @@ func (a *attempt) upgrade(ctx context.Context, runner Operations) error {
 	if err == nil {
 		return clusterupgrade.ExecutorInterrupted(ctx, a.write(ctx, completed))
 	}
-	if interrupted := clusterupgrade.ExecutorInterrupted(ctx, err); errors.Is(interrupted, clusterupgrade.ErrExecutorInterrupted) {
+	interrupted := clusterupgrade.ExecutorInterrupted(ctx, err)
+	if errors.Is(interrupted, clusterupgrade.ErrExecutorInterrupted) {
 		return interrupted
 	}
 	if !a.record.Rollback {
@@ -249,7 +249,7 @@ func (a *attempt) rollBack(ctx context.Context, runner Operations, upgradeErr er
 // beforeMutation also stops an attempt whose Pod was interrupted while the
 // record was written, before the installer changes anything.
 func (a *attempt) beforeMutation(ctx context.Context) error {
-	return clusterupgrade.ExecutorInterrupted(ctx, a.Guard.RecordStockMutation(ctx))
+	return clusterupgrade.ExecutorInterrupted(ctx, a.Guard.Annotate(ctx, mutationAnnotation))
 }
 
 func (a *attempt) write(ctx context.Context, reached phase) error {

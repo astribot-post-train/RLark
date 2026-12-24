@@ -136,7 +136,7 @@ func TestStockRecoveryRequiresOriginalAttemptAndBaseline(t *testing.T) {
 				t.Fatalf("original execution: %v", err)
 			}
 			runIn(t, stock, job, "child", "pod-2")
-			stock.Guard.StockMutationRecorded = true
+			stock.Guard.Annotations[mutationAnnotation] = "pod-1"
 			state, err := stock.readState(ctx)
 			if err != nil {
 				t.Fatal(err)

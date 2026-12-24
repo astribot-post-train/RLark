@@ -30,7 +30,6 @@ const (
 var ErrLeaseLost = errors.New("member upgrade lease lost")
 
 const executorAnnotation = "rlark.io/upgrade-executor"
-const stockMutationAnnotation = "rlark.io/stock-upgrade-mutation"
 
 // LeaseConflict describes who must release the member cluster before it can be
 // changed. Job executors require independent termination evidence.
@@ -48,8 +47,8 @@ type Guard struct {
 	holder       string
 	executor     string
 	stopRenewing func()
-	// StockMutationRecorded says that a stock installer may have changed the member before this executor came.
-	StockMutationRecorded bool
+	// Annotations are those of the Lease when it was claimed.
+	Annotations map[string]string
 }
 
 // exitProof independently proves that the executor of a Lease holder terminated.
@@ -81,8 +80,7 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 	if _, err := leases.Update(ctx, current, metav1.UpdateOptions{}); err != nil {
 		return nil, ctx, fmt.Errorf("claim member upgrade lease: %w", err)
 	}
-	guard := &Guard{leases: leases, holder: holder, executor: executor,
-		StockMutationRecorded: current.Annotations[stockMutationAnnotation] != ""}
+	guard := &Guard{leases: leases, holder: holder, executor: executor, Annotations: current.Annotations}
 	work, stop := leaserenewal.Renewal{
 		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
 		Renew: guard.extend, Lost: heldByAnother, Stopped: ErrLeaseLost,
@@ -136,15 +134,15 @@ func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error)
 	return current, nil
 }
 
-// RecordStockMutation marks the Lease before the stock installer writes.
-func (g *Guard) RecordStockMutation(ctx context.Context) error {
+// Annotate names this executor in an annotation of the Lease that it holds.
+func (g *Guard) Annotate(ctx context.Context, annotation string) error {
 	return RetryMemberAPI(ctx, func(call context.Context) error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			current, err := g.checkedLease(call)
-			if err != nil || current.Annotations[stockMutationAnnotation] == g.executor {
+			if err != nil || current.Annotations[annotation] == g.executor {
 				return err
 			}
-			current.Annotations[stockMutationAnnotation] = g.executor
+			current.Annotations[annotation] = g.executor
 			_, err = g.leases.Update(call, current, metav1.UpdateOptions{})
 			return err
 		})
@@ -170,15 +168,11 @@ func heldByAnother(err error) bool {
 }
 
 func (g *Guard) extend(ctx context.Context) error {
-	current, err := g.ownedLease(ctx)
+	current, err := g.checkedLease(ctx)
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	if leaseExpired(current, now) {
-		return errors.New("member upgrade lease expired")
-	}
-	current.Spec.RenewTime = ptr.To(metav1.NewMicroTime(now))
+	current.Spec.RenewTime = ptr.To(metav1.NowMicro())
 	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
 	return err
 }
