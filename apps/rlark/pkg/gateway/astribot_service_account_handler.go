@@ -21,18 +21,17 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
 
-// A service account is how a program, not a person, calls this API: Fleet's
-// Dashboard submitting and stopping Jobs for its operators. It has a role and
-// tenants like a user, and one token that does not expire and is revoked by
-// rotating it or deleting the account. Only the token's hash is stored. The
-// token can be delivered as a job secret, so the program that uses it reads
-// it from a mounted file and nobody copies it by hand.
+// A service account is how a program, not a person, calls this API: Fleet's Dashboard submitting and stopping Jobs for
+// its operators. It has a role and tenants like a user, and one token that does not expire and is revoked by rotating it
+// or deleting the account. Only the token's hash is stored. The token can be delivered as a job secret, so the program
+// that uses it reads it from a mounted file and nobody copies it by hand.
 const (
 	serviceAccountLabel       = "rlark.io/service-account"
 	serviceAccountTokenPrefix = "rlsa."
@@ -123,20 +122,17 @@ func serviceAccountFromSecret(secret *v1.Secret) serviceAccountView {
 }
 
 // newServiceAccountToken returns a token and the hash that is stored for it.
-func newServiceAccountToken(name string) (string, string, error) {
+func newServiceAccountToken(name string) (token, hash string) {
 	random := make([]byte, 32)
-	if _, err := rand.Read(random); err != nil {
-		return "", "", err
-	}
-	token := serviceAccountTokenPrefix + name + "." + base64.RawURLEncoding.EncodeToString(random)
+	_, _ = rand.Read(random) // it never fails: the process ends instead
+	token = serviceAccountTokenPrefix + name + "." + base64.RawURLEncoding.EncodeToString(random)
 	digest := sha256.Sum256([]byte(token))
-	return token, hex.EncodeToString(digest[:]), nil
+	return token, hex.EncodeToString(digest[:])
 }
 
-// authenticateServiceAccount accepts a bearer token of a service account. The
-// account is read on every request, so a rotated or deleted one stops working
-// at once. Its tenants become the request's scope directly: a service account
-// is not in the user directory. On false it has answered.
+// authenticateServiceAccount accepts a bearer token of a service account, which is read on every request, so a rotated or
+// deleted one stops working at once. Its tenants become the request's scope directly: a service account is not in the
+// user directory. On false it has answered.
 func (g *Gateway) authenticateServiceAccount(c *gin.Context, token string) bool {
 	refuse := func() bool {
 		respondError(c, http.StatusUnauthorized, CodeUnauthorized, "invalid or revoked service account token")
@@ -173,12 +169,10 @@ func (g *Gateway) authenticateServiceAccount(c *gin.Context, token string) bool 
 // failed (delivery_error): the previous token no longer works, and this one is stored nowhere else.
 func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, secret *v1.Secret, create bool) (gin.H, error) {
 	account := serviceAccountFromSecret(secret)
-	token, hash, err := newServiceAccountToken(account.Name)
-	if err != nil {
-		return nil, err
-	}
+	token, hash := newServiceAccountToken(account.Name)
 	secret.Data["token-sha256"] = []byte(hash)
 	secrets := g.managementSecrets()
+	var err error
 	if create {
 		_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
 	} else {
@@ -189,7 +183,7 @@ func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, 
 	}
 	answer := gin.H{"success": true, "name": account.Name, "token": token}
 	if account.DeliverSecret != "" {
-		err = g.putJobSecret(ctx, subject, jobSecretRequest{
+		err = g.jobSecrets().Put(ctx, subject, jobsecret.Secret{
 			Name: account.DeliverSecret, Description: "token of service account " + account.Name, Clusters: account.DeliverClusters,
 			Data: map[string]string{"token": token, "service-account": account.Name},
 		})
@@ -232,7 +226,7 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 
 // tokenDeliveryRefusal is why a new account's token cannot be delivered as asked; nil when it can.
 func (g *Gateway) tokenDeliveryRefusal(ctx context.Context, deliver *tokenDelivery) *refuse.Refusal {
-	declaration, err := buildJobSecretReplication(g.managementNamespace(), jobSecretRequest{
+	declaration, err := jobsecret.Declaration(g.managementNamespace(), jobsecret.Secret{
 		Name: deliver.SecretName, Clusters: deliver.Clusters, Data: map[string]string{"token": "x"},
 	})
 	if err != nil {
@@ -285,13 +279,12 @@ func (g *Gateway) deleteServiceAccount(c *gin.Context) {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
-	secrets := g.managementSecrets()
-	if err := secrets.Delete(c.Request.Context(), secret.Name, metav1.DeleteOptions{}); err != nil {
+	if err := g.managementSecrets().Delete(c.Request.Context(), secret.Name, metav1.DeleteOptions{}); err != nil {
 		respondKubeError(c, fmt.Sprintf("delete service account: %v", err), err)
 		return
 	}
 	if delivered := string(secret.Data["deliver-secret"]); delivered != "" {
-		err := secrets.Delete(c.Request.Context(), jobSecretReplicationName(delivered), metav1.DeleteOptions{})
+		err := g.jobSecrets().Delete(c.Request.Context(), delivered)
 		if err != nil && !errors.IsNotFound(err) {
 			respondKubeError(c, fmt.Sprintf("remove delivered token: %v", err), err)
 			return

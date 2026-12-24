@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
+	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"strings"
@@ -38,7 +39,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	if status, body := nodeAdmissionCall(t, g.handleSetNodeClassAccess, "PUT", path, "s1u", `{"node_password":"x86-secret"}`); status != 409 {
 		t.Fatalf("a password for a secret that does not exist: %d %s", status, body)
 	}
-	if err := g.putJobSecret(ctx, "bob", jobSecretRequest{Name: "orin-access", Description: "the Orins", Clusters: []string{"robots"},
+	if err := g.jobSecrets().Put(ctx, "bob", jobsecret.Secret{Name: "orin-access", Description: "the Orins", Clusters: []string{"robots"},
 		Data: map[string]string{"password": "orin-secret", "ssh_key": "a key"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,11 +87,11 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	}
 
 	// The values are in the secret the class names, beside what was there; the class names the sudo password.
-	declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobSecretReplicationName("orin-access"), metav1.GetOptions{})
+	declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobsecret.DeclarationName("orin-access"), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := readJobSecret(declaration)
+	stored, err := jobsecret.Read(declaration)
 	if err != nil || len(stored.Data) != 4 || stored.Data["password"] != "orin-secret" || stored.Data["ssh_key"] != "a key" || stored.Data["x86_password"] != "x86-secret" ||
 		stored.Data["x86_password_sudo"] != "sudo-secret" || stored.Description != "the Orins" || len(stored.Clusters) != 1 || stored.Clusters[0] != "robots" {
 		t.Fatalf("the secret after entering: %v, description %q, clusters %v, %d values", err, stored.Description, stored.Clusters, len(stored.Data))
@@ -105,8 +106,8 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	if status, body := nodeAdmissionCall(t, g.handleSetNodeClassAccess, "PUT", path, "s1u", `{"node_password":"another"}`); status != 200 {
 		t.Fatalf("entered again: %d %s", status, body)
 	}
-	declaration, _ = g.rawClient.CoreV1().Secrets("management").Get(ctx, jobSecretReplicationName("orin-access"), metav1.GetOptions{})
-	if stored, _ := readJobSecret(declaration); stored.Data["x86_password"] != "another" || stored.Data["x86_password_sudo"] != "sudo-secret" {
+	declaration, _ = g.rawClient.CoreV1().Secrets("management").Get(ctx, jobsecret.DeclarationName("orin-access"), metav1.GetOptions{})
+	if stored, _ := jobsecret.Read(declaration); stored.Data["x86_password"] != "another" || stored.Data["x86_password_sudo"] != "sudo-secret" {
 		t.Fatal("entering the node's password again changed the sudo password or kept the old one")
 	}
 	if status, _ := nodeAdmissionCall(t, g.handleGetNodeClassAccess, "GET", "/api/v1/station/node-classes/none/access", "none", ""); status != 404 {

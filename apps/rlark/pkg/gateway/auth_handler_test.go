@@ -76,10 +76,7 @@ func TestLoginCanBeDisabledWithoutAffectingServiceAccountAuthentication(t *testi
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-service-account-fleet", Namespace: "test", Labels: map[string]string{serviceAccountLabel: "true"}},
 		Data:       map[string][]byte{"name": []byte("fleet"), "role": []byte("user"), "tenant-ids": []byte("default")},
 	}), jwtSigningKey: key}
-	token, digest, err := newServiceAccountToken("fleet")
-	if err != nil {
-		t.Fatal(err)
-	}
+	token, digest := newServiceAccountToken("fleet")
 	secret, err := g.rawClient.CoreV1().Secrets("test").Get(t.Context(), serviceAccountSecretName("fleet"), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)

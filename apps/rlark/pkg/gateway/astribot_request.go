@@ -20,10 +20,11 @@ const (
 
 // refusalCodes are the codes of the refusals whose status says it all.
 var refusalCodes = map[int]string{
-	http.StatusBadRequest: CodeInvalidRequest,
-	http.StatusNotFound:   CodeResourceNotFound,
-	http.StatusConflict:   CodeResourceConflict,
-	http.StatusBadGateway: CodeUpstreamUnavailable,
+	http.StatusBadRequest:          CodeInvalidRequest,
+	http.StatusNotFound:            CodeResourceNotFound,
+	http.StatusConflict:            CodeResourceConflict,
+	http.StatusBadGateway:          CodeUpstreamUnavailable,
+	http.StatusInternalServerError: CodeInternalError,
 }
 
 func respondRefusal(c *gin.Context, refused *refuse.Refusal) {

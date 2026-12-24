@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/yaml"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 )
@@ -88,15 +89,15 @@ func TestASecretGoesToAnotherClusterWithTheValuesItHas(t *testing.T) {
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
 	updated := performJSONRequest(t, router, http.MethodPut, "/api/v1/secrets/site-registry", map[string]any{"clusters": []string{"rlark-ksyun-gpu", "rlark-baidu-gpu"}})
 	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
-	replication, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), jobSecretReplicationName("site-registry"), metav1.GetOptions{})
+	replication, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), jobsecret.DeclarationName("site-registry"), metav1.GetOptions{})
 	require.NoError(t, err)
-	read, err := readJobSecret(replication)
+	read, err := jobsecret.Read(replication)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"tls.key": "k", "htpasswd": "h"}, read.Data)
 	var config distribution.Config
 	require.NoError(t, yaml.Unmarshal(replication.Data["config"], &config))
 	assert.Equal(t, []string{"rlark-baidu-gpu", "rlark-ksyun-gpu"}, config.Targets.Namespaces.Include)
-	var stored storedJobSecret
+	var stored jobsecret.Stored
 	require.NoError(t, json.Unmarshal(replication.Data["secret"], &stored))
 	assert.Equal(t, "the cache's", stored.Description)
 }

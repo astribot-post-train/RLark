@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 )
@@ -61,7 +62,7 @@ func accessRequest(handler http.Handler, method, path, token, body string) *http
 // deliveredSecret returns the Secret a job secret declaration puts on its clusters.
 func deliveredSecret(t *testing.T, gateway *Gateway, name string) (clusters []string, namespace string, data map[string]string) {
 	t.Helper()
-	declaration, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), jobSecretReplicationName(name), metav1.GetOptions{})
+	declaration, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), jobsecret.DeclarationName(name), metav1.GetOptions{})
 	require.NoError(t, err)
 	replication, err := distribution.Parse(declaration.Data)
 	require.NoError(t, err)
@@ -129,7 +130,7 @@ func TestServiceAccountTokenAuthenticatesUntilRotatedOrDeleted(t *testing.T) {
 	// Deletion revokes it and removes the delivered secret.
 	require.Equal(t, http.StatusOK, accessRequest(router, "DELETE", "/api/v1/service-accounts/fleet-dashboard", admin, "").Code)
 	assert.Equal(t, http.StatusUnauthorized, accessRequest(router, "GET", "/api/v1/whoami", answer.Token, "").Code)
-	_, err = gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), jobSecretReplicationName("fleet-rlark-token"), metav1.GetOptions{})
+	_, err = gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), jobsecret.DeclarationName("fleet-rlark-token"), metav1.GetOptions{})
 	assert.Error(t, err)
 
 	for name, body := range map[string]string{
@@ -159,7 +160,7 @@ func TestRotatedTokenIsReturnedWhenItsDeliveryFails(t *testing.T) {
 	gateway, router, admin := accessTestRouter(t)
 	require.Equal(t, http.StatusCreated, accessRequest(router, "POST", "/api/v1/service-accounts", admin, `{"name":"fleet","deliver":{"clusters":["a"],"secret_name":"fleet-token"}}`).Code)
 	gateway.rawClient.(*fake.Clientset).PrependReactor("update", "secrets", func(action clienttesting.Action) (bool, runtime.Object, error) {
-		delivery := action.(clienttesting.UpdateAction).GetObject().(*v1.Secret).Name == jobSecretReplicationName("fleet-token")
+		delivery := action.(clienttesting.UpdateAction).GetObject().(*v1.Secret).Name == jobsecret.DeclarationName("fleet-token")
 		return delivery, nil, apierrors.NewServiceUnavailable("down")
 	})
 	rotated := accessRequest(router, "POST", "/api/v1/service-accounts/fleet/token", admin, "")
@@ -184,27 +185,6 @@ func TestUnreadableServiceAccountIsNotARevokedOne(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, accessRequest(router, "GET", "/api/v1/whoami", answer.Token, "").Code)
 	assert.Equal(t, http.StatusServiceUnavailable, accessRequest(router, "POST", "/api/v1/service-accounts/fleet/token", admin, "").Code)
 	assert.Equal(t, http.StatusServiceUnavailable, accessRequest(router, "DELETE", "/api/v1/service-accounts/fleet", admin, "").Code)
-}
-
-// Two clusters provisioned at once each add themselves to the site's registry secret.
-func TestDistributeJobSecretKeepsAClusterAddedMeanwhile(t *testing.T) {
-	gateway, router, admin := accessTestRouter(t)
-	require.Equal(t, http.StatusCreated, accessRequest(router, "POST", "/api/v1/secrets", admin, `{"name":"registry","clusters":["x"],"data":{"password":"p"}}`).Code)
-	raced := false
-	client := gateway.rawClient.(*fake.Clientset)
-	client.PrependReactor("update", "secrets", func(action clienttesting.Action) (bool, runtime.Object, error) {
-		if raced {
-			return false, nil, nil
-		}
-		raced = true
-		meanwhile, err := buildJobSecretReplication("management", jobSecretRequest{Name: "registry", Clusters: []string{"x", "b"}, Data: map[string]string{"password": "p"}})
-		require.NoError(t, err)
-		require.NoError(t, client.Tracker().Update(action.GetResource(), meanwhile, "management"))
-		return true, nil, apierrors.NewConflict(v1.Resource("secrets"), "js-registry-replication", nil)
-	})
-	require.NoError(t, gateway.distributeJobSecret(t.Context(), "registry", "a"))
-	clusters, _, _ := deliveredSecret(t, gateway, "registry")
-	assert.Equal(t, []string{"a", "b", "x"}, clusters)
 }
 
 func TestJobSecretIsDeliveredByNameAndNeverListedWithValues(t *testing.T) {

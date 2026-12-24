@@ -14,6 +14,7 @@ import (
 
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	api "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 )
@@ -67,12 +68,12 @@ func TestPeoplesKeysGoToEveryClusterAndTheNodesKeysComeBackAsSSHConfigAndKnownHo
 	}
 
 	// Reading the nodes delivered people's keys to every cluster, each line named by its owner.
-	delivered := func() jobSecretRequest {
-		declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobSecretReplicationName(robotSSHKeysSecret), metav1.GetOptions{})
+	delivered := func() jobsecret.Secret {
+		declaration, err := g.rawClient.CoreV1().Secrets("management").Get(ctx, jobsecret.DeclarationName(robotSSHKeysSecret), metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		stored, err := readJobSecret(declaration)
+		stored, err := jobsecret.Read(declaration)
 		if err != nil {
 			t.Fatal(err)
 		}

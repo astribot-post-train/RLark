@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -23,16 +24,13 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-// The passwords every machine of a NodeClass has are values of job secrets:
-// the class names each by secret and key (access.entry.password,
-// access.node.password, access.node.sudoPassword) and station-controller
-// reads them where it logs in. The node's passwords are entered here, by an
-// administrator, once for the class. What is entered is never answered: a
-// read says whether a value is there, and who entered it when.
+// The passwords every machine of a NodeClass has are values of job secrets: the class names each by secret and key
+// (access.entry.password, access.node.password, access.node.sudoPassword) and station-controller reads them where it
+// logs in. The node's are entered here, once for the class. What is entered is never answered: a read says whether a
+// value is there, and who entered it when.
 
-// nodeClassPasswordsSetAnnotation says, on the NodeClass, who entered the
-// node's passwords and when. Writing it is also what has station-controller
-// look at the class's machines anew.
+// nodeClassPasswordsSetAnnotation says, on the NodeClass, who entered the node's passwords and when. Writing it is also
+// what has station-controller look at the class's machines anew.
 const nodeClassPasswordsSetAnnotation = "station.rlark.io/node-passwords-set"
 
 type setNodeClassAccessRequest struct {
@@ -65,7 +63,7 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 		if _, read := values[secret]; read || secret == "" {
 			continue
 		}
-		_, stored, err := g.storedJobSecretOf(ctx, secret)
+		_, stored, err := g.jobSecrets().Get(ctx, secret)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, err
 		}
@@ -119,12 +117,9 @@ func (g *Gateway) handleGetNodeClassAccess(c *gin.Context) {
 	c.JSON(http.StatusOK, access)
 }
 
-// handleSetNodeClassAccess answers PUT /api/v1/station/node-classes/{name}/access:
-// the password of the computers of the class and, where sudo asks for
-// another, that one. Each becomes the value the class names, in a job secret
-// that exists; the secret's other values stay as they are. The sudo password
-// of a class that names none is kept beside the node's password, and the
-// class then names it.
+// handleSetNodeClassAccess answers PUT /api/v1/station/node-classes/{name}/access: the password of the class's computers
+// and, where sudo asks for another, that one. Each becomes the value the class names. The sudo password of a class that
+// names none is kept beside the node's password, and the class then names it.
 func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 	var request setNodeClassAccessRequest
 	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
@@ -191,7 +186,7 @@ func nodePasswordWrites(
 // values as they are.
 func (g *Gateway) storeNodeClassPasswords(ctx context.Context, class, actor string, writes map[string]map[string]string) *refuse.Refusal {
 	for secret, values := range writes {
-		err := g.changeJobSecret(ctx, secret, func(stored *jobSecretRequest) bool {
+		err := g.jobSecrets().Change(ctx, secret, func(stored *jobsecret.Secret) bool {
 			maps.Copy(stored.Data, values)
 			return true
 		})

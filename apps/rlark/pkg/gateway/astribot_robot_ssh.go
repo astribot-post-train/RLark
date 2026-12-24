@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -186,7 +187,7 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 	if err != nil || len(clusters) == 0 {
 		return err
 	}
-	want := jobSecretRequest{
+	want := jobsecret.Secret{
 		Name:        robotSSHKeysSecret,
 		Description: robotSSHKeysDescription,
 		Data:        map[string]string{robotSSHKeysKey: operatorAuthorizedKeys(secret)},
@@ -195,9 +196,9 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 		want.Clusters = append(want.Clusters, cluster.Name)
 	}
 	sort.Strings(want.Clusters)
-	_, stored, err := g.storedJobSecretOf(ctx, robotSSHKeysSecret)
+	_, stored, err := g.jobSecrets().Get(ctx, robotSSHKeysSecret)
 	if err == nil && stored.Data[robotSSHKeysKey] == want.Data[robotSSHKeysKey] && slices.Equal(stored.Clusters, want.Clusters) {
 		return nil
 	}
-	return g.putJobSecret(ctx, "rlark:ssh-keys", want)
+	return g.jobSecrets().Put(ctx, "rlark:ssh-keys", want)
 }

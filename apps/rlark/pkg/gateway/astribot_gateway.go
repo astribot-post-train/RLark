@@ -62,10 +62,8 @@ type AstribotConfig struct {
 	StationAPIAddress            string
 	StationAPICAFile             string
 	StationGatewayCredentialFile string
-	// StationAPIBootstrapURL is the HTTPS origin of Station API as a machine
-	// that joins reaches it (the api-url station-agent has), for join codes.
-	// StationAPIAddress is where the Gateway itself reaches Station API, which
-	// may be another address.
+	// StationAPIBootstrapURL is where a machine that joins reaches Station API (station-agent's api-url), for join
+	// codes; StationAPIAddress is where the Gateway does.
 	StationAPIBootstrapURL string
 }
 
@@ -151,7 +149,9 @@ func (g *Gateway) setupProvisioningWorkflow() {
 		ProxyKubeRequest:              g.proxyKubeRequest,
 		PublishAddonPackage:           g.publishAddonPackage,
 		FetchPodLogs:                  g.fetchPodLogs,
-		DistributeJobSecret:           g.distributeJobSecret,
+		DistributeJobSecret: func(ctx context.Context, name, cluster string) error {
+			return g.jobSecrets().Distribute(ctx, name, cluster)
+		},
 	}, workflow.HTTP{
 		RespondError:              respondError,
 		RespondKubeError:          respondKubeError,
