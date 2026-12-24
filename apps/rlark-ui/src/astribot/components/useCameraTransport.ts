@@ -1,9 +1,9 @@
 import { useEffect, useState, type RefObject } from "react";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import { camerasPath, type CameraFps, type CameraMediaClient, type CameraView } from "../lib/cameras";
+import { camerasPath, type CameraMediaClient } from "../lib/cameras";
 import { cameraTransportPlan, stationWhepEnabled, whepRetryBlocked } from "../lib/cameraWhepPlan";
 import { useCameraClock } from "./useCameraClock";
-import { useStationWhep } from "./useStationWhep";
+import { useStationWhep, type StationWhepInputs } from "./useStationWhep";
 
 export function usePageForeground() {
   const [foreground, setForeground] = useState(!document.hidden);
@@ -32,14 +32,7 @@ export function useCameraTransport(
     whepWanted,
     mjpegWanted,
     showing,
-  }: {
-    leaseID: string;
-    priority: "dialog" | "card";
-    node: string;
-    namespace: string;
-    view: CameraView | undefined;
-    fps: CameraFps;
-    nodeUID?: string;
+  }: Omit<StationWhepInputs, "enabled"> & {
     mediaClient?: CameraMediaClient;
     allowWhep: boolean;
     // Whether the view may take a stream now, over either transport.

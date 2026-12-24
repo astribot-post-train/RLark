@@ -1,5 +1,5 @@
 import { readCameraAge, type CameraMediaClient } from "./cameras.js";
-import { cameraFrames, type CameraFrame } from "./cameraStream.js";
+import { cameraFrames } from "./cameraStream.js";
 
 const STILL_TIMEOUT_MS = 4000;
 // The stream this one takes over from needs this long to end at the Gateway.
@@ -44,11 +44,12 @@ export async function fetchCameraSnapshot(
   };
 }
 
-// fetchMs is what the connection took to give its first frame.
-type OnJpeg = (jpeg: CameraFrame["jpeg"], times: FrameTimes) => void;
+// A streamed frame: its object URL, the receiver's to revoke, and its times, where fetchMs is what the connection took to
+// give its first frame.
+type OnFrame = (url: string, times: FrameTimes) => void;
 
 // Plays one connection until it ends. Gives why the Gateway refused it, "" when it did not.
-async function playFrames(path: string, signal: AbortSignal, onFrame: OnJpeg): Promise<string> {
+async function playFrames(path: string, signal: AbortSignal, onFrame: OnFrame): Promise<string> {
   const started = performance.now();
   let fetchMs: number | undefined;
   try {
@@ -56,7 +57,7 @@ async function playFrames(path: string, signal: AbortSignal, onFrame: OnJpeg): P
       if (signal.aborted) break;
       const receivedAt = performance.now();
       fetchMs ??= receivedAt - started;
-      onFrame(jpeg, { capturedAtMs, ageSeconds, fetchMs, receivedAt });
+      onFrame(URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" })), { capturedAtMs, ageSeconds, fetchMs, receivedAt });
     }
     return "";
   } catch (error) {
@@ -66,22 +67,22 @@ async function playFrames(path: string, signal: AbortSignal, onFrame: OnJpeg): P
 
 // Plays a camera's stream until stopped: connected again retryMs() after it ends, and closed while the tab is hidden.
 // Returns what stops it.
-function playCameraStream(
+export function playCameraStream(
   path: string,
   {
     onFrame,
     onDisconnected,
     onStopped,
     onHidden,
-    retryMs,
+    retryMs = () => RECONNECT_MS,
   }: {
-    onFrame: OnJpeg;
+    onFrame: OnFrame;
     // The stream ended by itself.
     onDisconnected: (refusal: string) => void;
     // It was stopped or hidden, perhaps between two connections: refusal is then that of the last one.
     onStopped: (refusal: string) => void;
     onHidden: () => void;
-    retryMs: () => number;
+    retryMs?: () => number;
   },
 ): () => void {
   let connection: AbortController | undefined;
@@ -165,8 +166,8 @@ export function openCameraPreview({
   streamPath: string;
   framePath: string;
   load: CameraMediaClient["request"];
-  onStill: (url: string, times: FrameTimes) => void;
-  onFrame: (url: string, times: FrameTimes) => void;
+  onStill: OnFrame;
+  onFrame: OnFrame;
   // refusal is why the Gateway refused the stream, "" when it did not.
   onDisconnected: (refusal: string) => void;
   onHidden: () => void;
@@ -174,9 +175,9 @@ export function openCameraPreview({
   const still = standInStill(load, framePath, onStill);
   let hasFrame = false;
   return playCameraStream(streamPath, {
-    onFrame: (jpeg, times) => {
+    onFrame: (url, times) => {
       hasFrame = true;
-      onFrame(URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" })), times);
+      onFrame(url, times);
     },
     onDisconnected: (refusal) => {
       onDisconnected(refusal);

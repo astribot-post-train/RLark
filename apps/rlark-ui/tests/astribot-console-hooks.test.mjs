@@ -229,6 +229,49 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   assert.equal(browser.timers.size, 0);
 });
 
+test("the dialog's stream gives its measured rate, starts it anew after an interruption, and frees its pictures", async () => {
+  const clock = { now: 1000 };
+  const browser = fakeWindow();
+  const revoked = [];
+  const performance = { now: () => clock.now };
+  const URL = { revokeObjectURL: (url) => url && revoked.push(url) };
+  const props = { liveGranted: true };
+  let stream;
+  let stopped = 0;
+  const mounted = mountHook("components/useCameraDialogMedia.ts", {
+    "../lib/cameras": { cameraStreamPath: () => "/stream" },
+    "../lib/cameraPreview": { playCameraStream: (_path, events) => { stream = events; return () => { stopped++; events.onStopped(""); }; } },
+    "../lib/liveFrames": loadModule("lib/liveFrames.ts", {}, { performance, URL }),
+  }, (module) => module.useCameraDialogMedia({
+    node: "s1u-01", namespace: "site", view: "head", fps: 15, fetchable: true, requestMjpeg: true, wantsStills: false, ...props,
+  }), { performance, URL, window: { ...browser.window, cancelAnimationFrame() {} } });
+  const tick = async () => { for (const step of browser.timers.values()) step(); await settled(); };
+
+  await tick();
+  assert.equal(mounted.current.actualFps, null);
+  for (const url of ["one", "two", "three"]) {
+    stream.onFrame(url, { capturedAtMs: 5, receivedAt: clock.now });
+    clock.now += 500;
+  }
+  await tick();
+  assert.equal(mounted.current.frame.url, "three");
+  assert.equal(mounted.current.actualFps.toFixed(1), "1.3");
+  assert.deepEqual(revoked, ["one"]);
+
+  stream.onDisconnected("stream limit reached");
+  await tick();
+  assert.deepEqual([mounted.current.actualFps, mounted.current.reconnecting, mounted.current.refusal], [null, true, "stream limit reached"]);
+  stream.onFrame("four", { receivedAt: clock.now });
+  await settled();
+  assert.equal(mounted.current.reconnecting, false);
+
+  props.liveGranted = false;
+  mounted.render();
+  assert.equal(stopped, 1);
+  assert.deepEqual(revoked, ["one", "two", "three", "four"]);
+  assert.equal(browser.timers.size, 0);
+});
+
 test("a card asks for each view's still in turn, keeps the last one when a fetch fails, and stops with the card", async () => {
   const browser = fakeWindow();
   const asked = [];

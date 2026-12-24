@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { cameraDisplayLatency, type CameraClock } from "../lib/cameraLatency";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import { fetchCameraSnapshot } from "../lib/cameraPreview";
+import { fetchCameraSnapshot, playCameraStream } from "../lib/cameraPreview";
 import {
   cameraFramePath,
   cameraStreamPath,
@@ -9,101 +9,10 @@ import {
   type CameraMediaClient,
   type CameraView,
 } from "../lib/cameras";
-import { cameraFrames, type CameraFrame } from "../lib/cameraStream";
+import { frameRate, frameURLs } from "../lib/liveFrames";
+import { pollSnapshots } from "./useCameraSnapshots";
 
 export type PreviewShot = { url: string; capturedAtMs?: number };
-
-type StreamEvents = {
-  onFrame: (frame: CameraFrame) => void;
-  // The different frames per second, once a second from the first frame on.
-  onRate: (fps: number) => void;
-  // The stream ended, with the reason it gave; it is opened again by itself.
-  onLost: (reason: string) => void;
-  onHidden: () => void;
-};
-
-// Plays the stream until stopped: opened again 1.5 s after it ends, and closed while the page is hidden.
-function playCameraStream(path: string, { onFrame, onRate, onLost, onHidden }: StreamEvents) {
-  let connection: AbortController | undefined;
-  let retry = 0;
-  let sample = 0;
-
-  const connect = async () => {
-    if (document.hidden || connection) return;
-    const controller = new AbortController();
-    connection = controller;
-    let distinct = 0;
-    let measuredAt = 0;
-    let reason = "";
-    sample = window.setInterval(() => {
-      if (!measuredAt) return;
-      const now = performance.now();
-      onRate((distinct * 1000) / (now - measuredAt));
-      distinct = 0;
-      measuredAt = now;
-    }, 1000);
-    try {
-      for await (const frame of cameraFrames(path, controller.signal)) {
-        if (connection !== controller || controller.signal.aborted) break;
-        if (measuredAt) distinct++;
-        else measuredAt = performance.now();
-        onFrame(frame);
-      }
-    } catch (error) {
-      reason = (error as Error).message;
-    } finally {
-      controller.abort();
-      if (connection === controller) {
-        window.clearInterval(sample);
-        connection = undefined;
-        onLost(reason);
-        if (!document.hidden) retry = window.setTimeout(() => void connect(), 1500);
-      }
-    }
-  };
-  const disconnect = () => {
-    window.clearTimeout(retry);
-    window.clearInterval(sample);
-    const active = connection;
-    connection = undefined;
-    active?.abort();
-  };
-  const visibility = () => {
-    if (!document.hidden) return void connect();
-    disconnect();
-    onHidden();
-  };
-
-  document.addEventListener("visibilitychange", visibility);
-  // Give the background stream time to close before opening the dialog stream.
-  retry = window.setTimeout(() => void connect(), 100);
-  return () => {
-    document.removeEventListener("visibilitychange", visibility);
-    disconnect();
-  };
-}
-
-// Asks for one still frame after another until stopped. A failed one keeps the last picture.
-function pollCameraStills(load: CameraMediaClient["request"], framePath: string, onStill: (url: string) => void) {
-  const closing = new AbortController();
-  let timer = 0;
-  const ask = async () => {
-    try {
-      const still = await fetchCameraSnapshot(load, framePath, closing.signal);
-      if (still) onStill(still.url);
-    } catch {
-      // The next one is asked for all the same.
-    }
-    if (!closing.signal.aborted) {
-      timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
-    }
-  };
-  timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs(1800, 300));
-  return () => {
-    closing.abort();
-    window.clearTimeout(timer);
-  };
-}
 
 type DialogMediaOptions = {
   node: string;
@@ -149,48 +58,55 @@ export function useCameraDialogMedia({
     clearMeasures();
     setReconnecting(false);
     if (!fetchable || !liveGranted || !requestMjpeg) return;
-    let url = "";
-    let previousUrl = "";
+    const urls = frameURLs();
+    const rate = frameRate();
     const stop = playCameraStream(cameraStreamPath(node, namespace, view, fps, nodeUID), {
-      onFrame: ({ jpeg, capturedAtMs }) => {
+      onFrame: (url, { capturedAtMs, receivedAt }) => {
+        rate.count(receivedAt);
         setReconnecting(false);
-        // Keep the last URL alive while the browser decodes the replacement.
-        if (previousUrl) URL.revokeObjectURL(previousUrl);
-        previousUrl = url;
-        url = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
+        urls.show(url);
         setFrame({ url, capturedAtMs });
       },
-      onRate: (rate) => {
-        setActualFps(rate);
-        setLatency((value) => (value && performance.now() - value.displayAt < 2000 ? value : undefined));
-      },
-      onLost: (reason) => {
+      onDisconnected: (reason) => {
+        rate.reset();
         clearMeasures();
         setReconnecting(true);
         setRefusal(reason);
       },
+      onStopped: rate.reset,
       onHidden: () => {
         window.cancelAnimationFrame(paint.current);
         clearMeasures();
       },
     });
+    const tick = window.setInterval(() => {
+      const measured = rate.take();
+      if (measured === null) return;
+      setActualFps(measured);
+      setLatency((value) => (value && performance.now() - value.displayAt < 2000 ? value : undefined));
+    }, 1000);
     return () => {
       stop();
+      window.clearInterval(tick);
       window.cancelAnimationFrame(paint.current);
-      if (url) URL.revokeObjectURL(url);
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
+      URL.revokeObjectURL(urls.release());
     };
   }, [node, namespace, view, fetchable, fps, liveGranted, requestMjpeg, nodeUID]);
 
   useEffect(() => {
     if (!wantsStills) return;
     let url = "";
-    const stop = pollCameraStills(load, cameraFramePath(node, namespace, view, nodeUID), (still) => {
-      if (url) URL.revokeObjectURL(url);
-      url = still;
-      setFrame({ url });
-      setReconnecting(false);
-    });
+    const stop = pollSnapshots(
+      [view],
+      cameraMediaScheduler.nextSnapshotDelayMs(1800, 300),
+      (_view, signal) => fetchCameraSnapshot(load, cameraFramePath(node, namespace, view, nodeUID), signal),
+      (_view, still) => {
+        if (url) URL.revokeObjectURL(url);
+        url = still.url;
+        setFrame({ url });
+        setReconnecting(false);
+      },
+    );
     return () => {
       stop();
       if (url) URL.revokeObjectURL(url);

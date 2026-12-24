@@ -11,8 +11,8 @@ function shotKeyOf(namespace: string, node: string, view: CameraView) {
   return `${namespace}/${node}/${view}`;
 }
 
-// Asks for one frame per view every few seconds, until stopped or the tab is hidden: the card starts it anew.
-function pollSnapshots(
+// Asks for one frame per view every few seconds, until stopped or the tab is hidden: the page starts it anew.
+export function pollSnapshots(
   views: CameraView[],
   firstDelayMs: number,
   fetchShot: (view: CameraView, signal: AbortSignal) => Promise<CameraSnapshot | undefined>,

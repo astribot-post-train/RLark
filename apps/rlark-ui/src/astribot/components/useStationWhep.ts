@@ -5,7 +5,7 @@ import { cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import { phaseAfterWhepFailure, whepRetryBlocked, type WhepUiPhase } from "../lib/cameraWhepPlan";
 import { startScheduledStationWhepPreview } from "../lib/cameraWhepSession";
 
-interface StationWhepInputs {
+export interface StationWhepInputs {
   leaseID: string;
   priority: "dialog" | "card";
   node: string;

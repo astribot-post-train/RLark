@@ -1,5 +1,6 @@
-// The object URLs of the frames shown on an <img>. The last but one lives on while the browser decodes its replacement.
-export function frameURLs(image: HTMLImageElement | null) {
+// The object URLs of the frames shown on an <img>, or without one by the caller. The last but one lives on while the
+// browser decodes its replacement.
+export function frameURLs(image?: HTMLImageElement | null) {
   let url = "";
   let previousUrl = "";
   return {
