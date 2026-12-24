@@ -2,30 +2,17 @@
 # A build on the management machine, as root, of the tree build.sh sent into WORK
 # (/var/lib/rlark/release/builds/<name>: rlark.tar, the git archive of RLARK_COMMIT, unpacked into rlark/). build.sh
 # holds /var/lib/rlark/release/builds/lock from before it lays WORK down until this ends: one build at a time.
-#   run.sh release WORK RLARK_COMMIT FLEET_COMMIT   the release ci-<r7>-<f7>
+#   run.sh release WORK RLARK_COMMIT FLEET_COMMIT   the release ci-<r7>-<f7>: WORK/rlark/astribot/release/releases/<name>.yaml
 #   run.sh base WORK RLARK_COMMIT                   the installer's base of the tree's Kubernetes version
-# A release:
-#   1. the public images the Dockerfiles start from, into the site's registry's mirror/… (the file mirror, skopeo);
-#   2. RLark's tests (Dockerfile.test, s1u-robot's --target test), then its images (the file images), pushed into the
-#      office registry at its local entry (127.0.0.1:5443, which every node names registry.rlark.internal:5443);
-#   3. the release's command: rlarkctl of the rlark-server image built (WORK/rlarkctl);
-#   4. the live environment's installer and upgrade bundle: Dockerfile.installer over environments/live.yaml's
-#      installer.base, with its registry's CA, over the tree's installer images of each platform (rlarkctl release
-#      archive), as an artifact (installer-live) and as an image (rlark/node-bootstrap, hack/upgrade-cluster.sh IMAGE);
-#   5. Fleet's robot image of FLEET_COMMIT, which Fleet's build Jobs push into the cloud's registry
-#      (fleet/robot:<f7>), copied into the site's registry by its digest; not there, it stops the build. Fleet's
-#      other images are the base release's, as all are when FLEET_COMMIT is the base's (a release of RLark alone);
-#   6. the release: environments/live.yaml's with these images and the tree's pins and Addon versions (rlarkctl
-#      release candidate), WORK/rlark/astribot/release/releases/<name>.yaml;
-#   7. every image built here copied by digest into the cloud's registry (registry.source), which the cloud's cluster
-#      pulls from and Station's installer is read from (rlarkctl release copy).
-# The base: Dockerfile.base into rlark/staging-artifact:install-<version>-<r7>, an environment's next installer.base.
-# BuildKit runs in a container of BUILD_MEMORY GB (6), BUILD_CPUS CPUs (4) and BUILD_PARALLELISM steps and Go packages
-# at once (2): the machine also runs the control plane and a cluster's node, and a
-# build step starts only once BUILD_MEMORY GB and BUILD_RESERVE GB (3) more for them are available, waited for
-# up to BUILD_WAIT minutes (120). Fleet's own BuildKit on this machine is not bounded by these: the two are not run at
-# once. VITE_STATION_WHEP and VITE_STATION_WHEP_NODES, the console's camera options, come from build.sh. The build's log
-# is WORK/build.log.
+# The numbered steps below are a release's, in the order the end of this file runs them. The log is WORK/build.log.
+# From the environment, as build.sh passes them:
+#   BUILD_MEMORY (6 GB), BUILD_CPUS (4)   what BuildKit's container may use
+#   BUILD_PARALLELISM (2)                 steps, and Go packages, built at once
+#   BUILD_RESERVE (3 GB)                  what must be available beside BUILD_MEMORY before a build step starts: the
+#                                         machine also runs the control plane and a cluster's node
+#   BUILD_WAIT (120 minutes)              how long a step waits for that
+#   VITE_STATION_WHEP, VITE_STATION_WHEP_NODES   the console's camera options
+# Fleet's own BuildKit on this machine is not bounded by these: the two are not run at once.
 set -euo pipefail
 what=$1 WORK=$2 RLARK_COMMIT=$3 FLEET_COMMIT=${4:-}
 MEMORY=${BUILD_MEMORY:-6} RESERVE=${BUILD_RESERVE:-3} CPUS=${BUILD_CPUS:-4} PARALLELISM=${BUILD_PARALLELISM:-2} WAIT=${BUILD_WAIT:-120}
@@ -92,7 +79,8 @@ build() {
 push() { echo "type=image,name=$LOCAL/$1,push=true,registry.insecure=true,rewrite-timestamp=true"; }
 digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$LOCAL/$1"; }
 
-# 1. The base images the registry lacks, copied as they are (Docker Hub limits what is asked of it).
+# 1. The public images the Dockerfiles start from (the file mirror), into the site's registry's mirror/…: those it
+# lacks, copied as they are (Docker Hub limits what is asked of it).
 mirror_base_images() {
   local mirror source
   while read -r mirror source; do
@@ -127,6 +115,7 @@ TOML
   timeout 120 bash -c 'until docker exec rlark-build buildctl debug workers > /dev/null 2>&1; do sleep 1; done'
 }
 
+# The installer's base, an environment's next installer.base.
 build_base() {
   local dockerfile=astribot/station/bootstrap/Dockerfile.base tag
   tag=install-$(sed -n 's/^ARG VERSION=//p' "$TREE/$dockerfile")-${RLARK_COMMIT:0:7}
@@ -136,7 +125,7 @@ build_base() {
   echo "base $REGISTRY/rlark/staging-artifact@$(digest "rlark/staging-artifact:$tag"): environments/live.yaml's installer.base, for the releases built after it"
 }
 
-# 2. Tests, then images.
+# 2. RLark's tests (Dockerfile.test, s1u-robot's --target test), then its images.
 run_tests() {
   build astribot/release/Dockerfile.test \
     "$(base_image GO_IMAGE mirror/golang:1.26)" "$(base_image NODE_IMAGE mirror/node)" \
@@ -146,6 +135,8 @@ run_tests() {
   echo "tests passed: $(grep -c '^ok' "$WORK/tests/go-tests.log") Go packages, the console's, s1u-robot's ($(grep -o '[0-9]* passed' "$WORK/tests-s1u.log" | tail -1))"
 }
 
+# The images of the file images, pushed into the office registry at its local entry ($LOCAL, which every node names
+# $REGISTRY).
 build_images() {
   local repository dockerfile components bases base options component reference log
   while read -r repository dockerfile components bases; do
@@ -176,7 +167,8 @@ extract_rlarkctl() {
   echo "the release's command: rlarkctl of $server"
 }
 
-# 4. The live environment's installer and upgrade bundle.
+# 4. The live environment's installer and upgrade bundle, over the environment's installer.base with its registry's CA.
+# The images of each platform that the installer carries:
 archive_installer_images() {
   local platform name
   rm -rf "$WORK/installer-images"
@@ -189,7 +181,8 @@ archive_installer_images() {
   done
 }
 
-# build_installer <Dockerfile.installer's target> <repository>: leaves what it pushed in $reference.
+# build_installer <Dockerfile.installer's target> <repository>: leaves what it pushed in $reference. The target artifact
+# is the release's installer-live; image is what hack/upgrade-cluster.sh takes as IMAGE.
 build_installer() {
   local target=$1 repository=$2 live=$RELEASE/environments/live.yaml log=build-installer-$1.log
   build astribot/station/bootstrap/Dockerfile.installer \
@@ -202,7 +195,9 @@ build_installer() {
   echo "installer ($target) $reference"
 }
 
-# 5. Fleet's robot image; a release of RLark alone (the base's Fleet commit) keeps the base's.
+# 5. Fleet's robot image, which Fleet's build Jobs push into the cloud's registry, copied into the site's by its digest;
+# not there, it stops the build. Fleet's other images are the base release's, as all are when FLEET_COMMIT is the
+# base's (a release of RLark alone).
 copy_fleet_image() {
   local fleet=${FLEET_COMMIT:0:7} reference
   if [[ $FLEET_COMMIT == "$(yaml_value "$BASE" source fleet)" ]]; then
@@ -238,11 +233,12 @@ rm -rf "$WORK/installer-images"
 cd "$RELEASE"
 copy_fleet_image
 
-# 6. The release.
+# 6. The release: the live environment's with these images and the tree's pins and Addon versions.
 CANDIDATE=$("$RLARKCTL" release candidate --base "$BASE" --tree "$WORK/rlark.tar" --name "$NAME" --fleet "$FLEET_COMMIT" "${images[@]}")
 echo "release $CANDIDATE"
 
-# 7. The images built here, in the cloud's registry too.
+# 7. The images built here, by digest, in the cloud's registry too (registry.source): the cloud's cluster pulls from it
+# and Station's installer is read from it.
 "$RLARKCTL" release copy -e environments/live.yaml --to source "${built[@]}"
 
 cat <<EOF
