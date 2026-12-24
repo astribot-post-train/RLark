@@ -65,3 +65,32 @@ export function formatRelativeTime(value: string | undefined, now: number, zh: b
   const time = Date.parse(value ?? "");
   return Number.isNaN(time) ? "—" : formatAgo(Math.max(0, (now - time) / 1000), zh);
 }
+
+const two = (value: number) => String(value).padStart(2, "0");
+
+// When a hub last saw a machine, in local time: the time alone today, with its date before.
+export function seenTime(lastSeen: string | undefined, now: number): string {
+  if (!lastSeen) return "—";
+  const seen = new Date(lastSeen);
+  const today = new Date(now);
+  const time = `${two(seen.getHours())}:${two(seen.getMinutes())}`;
+  if (seen.toDateString() === today.toDateString())
+    return `${time}:${two(seen.getSeconds())}`;
+  const date = `${two(seen.getMonth() + 1)}-${two(seen.getDate())} ${time}`;
+  return seen.getFullYear() === today.getFullYear()
+    ? date
+    : `${seen.getFullYear()}-${date}`;
+}
+
+// How long no hub has seen the machine, in its largest unit.
+export function unseenFor(
+  lastSeen: string | undefined,
+  now: number,
+  zh: boolean,
+): string {
+  const seconds = (now - Date.parse(lastSeen ?? "")) / 1000;
+  const t = bilingual(zh);
+  if (!Number.isFinite(seconds)) return t("没有被看到过", "never seen");
+  const span = formatDuration(seconds, zh);
+  return t(`Hub 已 ${span}没看到`, `not seen by a hub for ${span}`);
+}

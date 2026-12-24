@@ -1,10 +1,9 @@
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
-import {
-  joiningCluster, machineStateLabel, machineUnseen, seenTime, unseenFor, type Machine, type MachineList,
-} from "../lib/machine.js";
+import { seenTime, unseenFor } from "../lib/format";
+import { machineStateLabel, machineUnseen, type Machine, type MachineList } from "../lib/machine.js";
 import { hasRegisteredRobotClass, machineNotTickable, machineReach, reachLabel, type Reach } from "../lib/machineReach.js";
-import { machineKindLabel, type ManualJoinRow } from "../lib/machineSelection";
+import { joiningCluster, machineKindLabel, type ManualJoinRow } from "../lib/machineSelection";
 
 const reachPills = {
   ok: "status-online",

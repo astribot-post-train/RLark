@@ -6,8 +6,8 @@ import { StatusPill } from "../components/StatusPill";
 import { TextField } from "../components/TextField";
 import { useAction } from "../components/useAction";
 import { bilingual, type ZhEn } from "../i18n";
-import { classPasswordLabel, type NodeClassAccess, type NodeClassPassword } from "../lib/machine.js";
-import { nodeClassLabel } from "../lib/nodeClass";
+import type { NodeClassAccess, NodeClassPassword } from "../lib/machine.js";
+import { classPasswordLabel, nodeClassLabel } from "../lib/nodeClass";
 
 type ScanClass = { name: string; access: NodeClassAccess };
 

@@ -13,14 +13,9 @@ import {
   robotIDOfNode,
   sshJoinFailure,
 } from "../dist/test/astribot/lib/joinForm.js";
-import {
-  classPasswordLabel,
-  machineClassAccess,
-  machineLabelChoices,
-  machineStateLabel,
-  unseenMachineOf,
-  unjoinedMachines,
-} from "../dist/test/astribot/lib/machine.js";
+import { machineStateLabel, unseenMachineOf } from "../dist/test/astribot/lib/machine.js";
+import { unjoinedMachines } from "../dist/test/astribot/lib/machineSelection.js";
+import { classPasswordLabel, machineClassAccess, machineLabelChoices } from "../dist/test/astribot/lib/nodeClass.js";
 import { hasRegisteredRobotClass, machineNotTickable, machineReach } from "../dist/test/astribot/lib/machineReach.js";
 import {
   isRobot,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { machineLabelChoices, type Machine } from "../lib/machine.js";
+import type { Machine } from "../lib/machine.js";
 import { canJoinCluster, labelOverrides } from "../lib/machineSelection";
+import { machineLabelChoices } from "../lib/nodeClass";
 import type { useUnjoinedMachines } from "./useUnjoinedMachines";
 
 export type SetTicked = (update: string[] | ((current: string[]) => string[])) => void;

@@ -2,13 +2,14 @@ import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { DiscoveryScanControl } from "../components/DiscoveryScan";
 import { bilingual } from "../i18n";
-import { machineClassAccess, type Machine } from "../lib/machine.js";
+import type { Machine } from "../lib/machine.js";
 import {
   canJoinCluster,
   filterMachines,
   type MachineFilter,
   type MachineSource,
 } from "../lib/machineSelection";
+import { machineClassAccess } from "../lib/nodeClass";
 import { ClassCredentialsPanel } from "./ClassCredentialsPanel";
 import type { JoinMethod } from "./JoinMethodShared";
 import { UnjoinedMachineFilters } from "./UnjoinedMachineFilters";

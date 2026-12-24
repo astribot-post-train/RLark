@@ -1,13 +1,7 @@
 import { bilingual, type ZhEn } from "../i18n.js";
 import type { Stage } from "./stages.js";
-import { DAY_MS } from "./format.js";
-import {
-  machineStateLabel,
-  machineUnseen,
-  seenTime,
-  unseenFor,
-  type Machine,
-} from "./machine.js";
+import { DAY_MS, seenTime, unseenFor } from "./format.js";
+import { machineStateLabel, machineUnseen, type Machine } from "./machine.js";
 import { joinStages } from "./nodeJoin.js";
 import { holderChange } from "./robotHolder.js";
 
