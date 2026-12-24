@@ -126,15 +126,14 @@ type machinePass struct {
 // joined one alone unless its node was removed or it was set up anew, and inspects and admits the others.
 func (p machinePass) reconcileSeen(ctx context.Context) (reconcile.Result, error) {
 	status := &p.machine.Status
-	shown, loginKey := p.entryKey()
-	if shown == entryKeyMissed {
-		status.Entry.HostKeyFingerprint, status.InspectedAt = loginKey, nil
-	}
+	p.returnToOwnKey()
+	seen, loginKey := status.Entry.HostKeyFingerprint, entryLoginKey(p.machine, p.node.ownKey)
+	keyChanged := seen != loginKey
 	switch status.Phase {
 	case stationv1alpha1.MachineAdmitted:
 		return p.follow(ctx, loginKey)
 	case stationv1alpha1.MachineJoined:
-		next, err := p.nextOfJoined(ctx, shown == entryKeyFactory)
+		next, err := p.nextOfJoined(ctx, !keyChanged && p.isFactoryKey(seen))
 		if next != lookAnew {
 			// A problem its class had goes here once the class is repaired.
 			status.ClearProblem()
@@ -149,7 +148,7 @@ func (p machinePass) reconcileSeen(ctx context.Context) (reconcile.Result, error
 		status.InspectedAt = nil
 	}
 	switch {
-	case shown == entryKeyChanged:
+	case keyChanged:
 		status.Phase, status.InspectedAt = stationv1alpha1.MachineDiscovered, nil
 		status.SetProblem(stationv1alpha1.MachineHostKeyChanged,
 			"the machine no longer shows the key it was admitted with; admit it again if it is the same machine")

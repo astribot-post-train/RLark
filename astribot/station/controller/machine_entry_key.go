@@ -7,41 +7,17 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-// entryKey is what the key a machine's entry device was last seen with says of the machine.
-type entryKey int
-
-const (
-	entryKeyKnown entryKey = iota
-	// entryKeyFactory: the key its class left the factory with: the machine has not joined, or was set up anew.
-	entryKeyFactory
-	// entryKeyMissed: another than the one it was given when it joined, by which it is to be looked at again.
-	entryKeyMissed
-	// entryKeyChanged: no class recognises the machine, and it was neither admitted nor joined with this key.
-	entryKeyChanged
-)
-
-// entryKey judges the key the machine's entry device was last seen with, and answers the one RLark logs in to it by.
-//
-// A machine whose entry device was given keys of its own when it joined is known by the key its NodeAdmission records,
-// whatever key was last written of it; one turned away for showing a key is looked at by that one again. A joined
-// machine written with its class's factory key is looked at by that key: set up anew, it shows it.
-func (p machinePass) entryKey() (state entryKey, loginKey string) {
+// returnToOwnKey has a machine whose entry device was given keys of its own when it joined looked at by the key its
+// NodeAdmission records again, whatever key was last written of it, once it joined or was turned away for showing a
+// key. A joined machine written with its class's factory key keeps that one: set up anew, it shows it.
+func (p machinePass) returnToOwnKey() {
 	status, ownKey := &p.machine.Status, p.node.ownKey
 	seen := status.Entry.HostKeyFingerprint
-	isFactorys := p.isFactoryKey(seen)
-	joinedWithOwn := status.Phase == stationv1alpha1.MachineJoined && !isFactorys
+	joinedWithOwn := status.Phase == stationv1alpha1.MachineJoined && !p.isFactoryKey(seen)
 	turnedAway := status.Problem == stationv1alpha1.MachineHostKeyChanged
 	if ownKey != "" && seen != ownKey && (joinedWithOwn || turnedAway) {
-		return entryKeyMissed, ownKey
+		status.Entry.HostKeyFingerprint, status.InspectedAt = ownKey, nil
 	}
-	loginKey = entryLoginKey(p.machine, ownKey)
-	switch {
-	case seen != loginKey:
-		return entryKeyChanged, loginKey
-	case isFactorys:
-		return entryKeyFactory, loginKey
-	}
-	return entryKeyKnown, loginKey
 }
 
 // entryLoginKey is the key RLark logs in to a machine's entry device by: the
