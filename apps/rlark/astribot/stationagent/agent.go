@@ -60,6 +60,7 @@ type Agent struct {
 	program    v1alpha1.AgentProgram
 }
 
+// New is the agent of the config, which states the program it was started from.
 func New(config Config) (*Agent, error) {
 	agent, err := newAgent(config, os.ReadFile, time.Now)
 	if err != nil {
@@ -88,6 +89,7 @@ func newAgent(config Config, read func(string) ([]byte, error), now func() time.
 	return agent, nil
 }
 
+// Run reports and enrolls until ctx ends, and says on stderr when the answer to either changes.
 func (a *Agent) Run(ctx context.Context) error {
 	probeServer := &http.Server{
 		Addr: a.config.ProbeAddress, Handler: a.probeHandler(),
@@ -103,9 +105,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	backoff, enrollment, reported := time.Second, "", ""
 	maxBackoff := min(a.config.Interval, 30*time.Second)
 	for {
-		// A refused report is tried again sooner, and does not keep the node
-		// from asking for its network: its tunnel document must not hang on
-		// what station-api makes of an observation.
+		// A refused report is tried again sooner, and does not keep the node from asking for its network: its tunnel
+		// document must not hang on what Station API makes of an observation.
 		wait, refusal := a.config.Interval, ""
 		if err := a.Report(ctx); err != nil {
 			wait, refusal = backoff, err.Error()
@@ -128,8 +129,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			enrollment = state
 			fmt.Fprintln(os.Stderr, "network enrollment:", state)
 		}
-		// The controller answers a new request within seconds; do not
-		// make a joining node wait a whole interval for it.
+		// The controller answers a new request within seconds; do not make a joining node wait a whole interval for it.
 		if state == stationidentity.EnrollmentPending {
 			wait = min(wait, pendingEnrollmentRetry)
 		}

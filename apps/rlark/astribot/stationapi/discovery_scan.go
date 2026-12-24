@@ -7,8 +7,6 @@ import (
 	"slices"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -93,11 +91,7 @@ func (d *NetworkDocuments) finishDiscoveryScan(ctx context.Context, scan *pendin
 	hub := scan.hub
 	enrollments := d.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(hub.Namespace)
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		object, err := enrollments.Get(ctx, hub.Name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		current, err := typedobject.Decode[v1alpha1.NetworkEnrollment](object)
+		current, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, enrollments, hub.Name)
 		if err != nil {
 			return err
 		}
@@ -105,11 +99,11 @@ func (d *NetworkDocuments) finishDiscoveryScan(ctx context.Context, scan *pendin
 		if !sameHub || current.Status.PublicKey != key {
 			return errDiscoveryHubChanged
 		}
-		if done, _ := stationidentity.DiscoveryScanHubResult(object, scan.ID); done {
+		if done, _ := stationidentity.DiscoveryScanHubResult(&current, scan.ID); done {
 			return nil
 		}
-		stationidentity.SetDiscoveryScanHubResult(object, scan.ID, failed)
-		_, err = enrollments.Update(ctx, object, metav1.UpdateOptions{})
+		stationidentity.SetDiscoveryScanHubResult(&current, scan.ID, failed)
+		_, err = typedobject.Update(ctx, enrollments, &current)
 		return err
 	})
 }

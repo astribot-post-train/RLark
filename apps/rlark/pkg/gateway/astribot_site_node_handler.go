@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -106,13 +105,6 @@ type siteNodeLink struct {
 	LatestHandshake string `json:"latest_handshake,omitempty"`
 }
 
-func formatMetaTime(t *metav1.Time) string {
-	if t == nil || t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
-}
-
 // siteNodes is, for one cluster, every unretired site node (NetworkEnrollment) with its RLark Node's labels, by name.
 func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]siteNode, error) {
 	ctx := c.Request.Context()
@@ -183,7 +175,7 @@ func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment,
 	result.RobotID, result.WorkstationID = result.Labels[siteNodeRobotLabel], result.Labels[siteNodeWorkstationID]
 	if n := enrollment.Status.Node; n != nil {
 		result.Phase, result.Reboots = string(n.State), n.Reboots
-		result.LastSeenTime, result.BootTime = formatMetaTime(n.LastSeenTime), formatMetaTime(n.BootTime)
+		result.LastSeenTime, result.BootTime = stationidentity.Timestamp(n.LastSeenTime), stationidentity.Timestamp(n.BootTime)
 		result.Online = n.State == stationv1alpha1.NodeStateBound
 		for _, condition := range n.Conditions {
 			status := string(condition.Status)
@@ -198,9 +190,9 @@ func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment,
 	if clock := enrollment.Status.Clock; clock != nil {
 		// Passed on for display as station-controller wrote it; no metric is labelled with it.
 		result.Clock = &siteNodeClock{
-			State: string(clock.State), Since: formatMetaTime(&clock.Since), Reason: clock.Reason,
+			State: string(clock.State), Since: stationidentity.Timestamp(&clock.Since), Reason: clock.Reason,
 			OffsetMS: float64(clock.OffsetMicroseconds) / 1000, RoundTripMS: float64(clock.RoundTripMicroseconds) / 1000,
-			MaxOffsetMS: int64(clock.MaxOffsetMilliseconds), MeasuredAt: formatMetaTime(clock.MeasuredAt),
+			MaxOffsetMS: int64(clock.MaxOffsetMilliseconds), MeasuredAt: stationidentity.Timestamp(clock.MeasuredAt),
 		}
 	}
 	// A node without a key is not in the tunnel network.
@@ -212,7 +204,7 @@ func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment,
 		}
 		for _, link := range st.Links {
 			result.Network.Links = append(result.Network.Links, siteNodeLink{
-				Hub: link.Hub, State: string(link.State), Since: formatMetaTime(&link.Since), LatestHandshake: formatMetaTime(link.LatestHandshake),
+				Hub: link.Hub, State: string(link.State), Since: stationidentity.Timestamp(&link.Since), LatestHandshake: stationidentity.Timestamp(link.LatestHandshake),
 			})
 		}
 	}

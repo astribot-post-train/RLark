@@ -21,9 +21,8 @@ type Observation struct {
 	BootTime  *time.Time              `json:"bootTime,omitempty"`
 	Wireguard *WireguardObservation   `json:"wireguard,omitempty"`
 	Probes    []v1alpha1.StationProbe `json:"probes,omitempty"`
-	// Gateway is what the node's station-gateway states of itself in its
-	// observation file (none while it is not reconciling), Agent the
-	// station-agent that sends the report.
+	// Gateway is what the node's station-gateway states of itself in its observation file (none while it is not
+	// reconciling), Agent the station-agent that sends the report.
 	Gateway *v1alpha1.GatewayProgram `json:"gateway,omitempty"`
 	Agent   v1alpha1.AgentProgram    `json:"agent"`
 }
@@ -77,9 +76,8 @@ func within(duration *int64, limit int64) bool {
 // WireguardObservationPeers is ten times what a hub of a hundred leaves reports.
 const WireguardObservationPeers = 1024
 
-// WireguardObservation is what a node reports of its tunnel. It tells its
-// peers by public key and names none: the name a peer is stored under is the
-// member the server finds enrolled with that key.
+// WireguardObservation is what a node reports of its tunnel. It tells its peers by public key and names none: the name a
+// peer is stored under is the member the server finds enrolled with that key.
 type WireguardObservation struct {
 	Interface string          `json:"interface"`
 	PublicKey string          `json:"publicKey,omitempty"`

@@ -4,13 +4,12 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
-	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -163,11 +162,11 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 	view := Machine{
 		Name: machine.Name, Site: spec.Site, NodeClass: spec.NodeClass, Source: spec.Source,
 		Phase: string(status.Phase), Problem: status.Problem, Message: status.Message, Serial: status.Serial, BodySerial: status.BodySerial,
-		InspectedAt: timeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint, HostKeyFingerprint: entry.HostKeyFingerprint,
-		Address: entry.Address, MAC: entry.MAC, LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
+		InspectedAt: stationidentity.Timestamp(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint, HostKeyFingerprint: entry.HostKeyFingerprint,
+		Address: entry.Address, MAC: entry.MAC, LastSeen: stationidentity.Timestamp(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
 		Port: int64(entry.Port), HostKeyAlgorithm: entry.HostKeyAlgorithm, Banner: entry.Banner,
 		ClusterID: status.ClusterID, NodeName: status.NodeName,
-		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
+		RequestedBy: admit.RequestedBy, RequestedAt: stationidentity.Timestamp(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
 		Operation:        status.Operation,
 		Join:             presentJoin(joins[machine.Name], status.Operation, machine.Generation),
 		ObservedIdentity: status.ObservedIdentity,
@@ -210,12 +209,4 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 // ClassModel is the robot model a NodeClass declares: spec.model, or the live s1u class's model label.
 func ClassModel(model string, labels map[string]string) string {
 	return cmp.Or(model, labels["rlark.io/robot-model"])
-}
-
-// timeText normalises t to UTC RFC3339, or returns "" without one.
-func timeText(t *metav1.Time) string {
-	if t == nil || t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }

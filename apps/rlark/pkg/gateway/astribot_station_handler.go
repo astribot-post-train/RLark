@@ -319,7 +319,7 @@ func stationLastSeen(record *stationv1alpha1.NetworkEnrollment) string {
 	if record.Status.Node == nil {
 		return ""
 	}
-	return formatMetaTime(record.Status.Node.LastSeenTime)
+	return stationidentity.Timestamp(record.Status.Node.LastSeenTime)
 }
 
 // sortStations orders by name, or by alert severity (the default) or latest heartbeat and then by cluster and name.
