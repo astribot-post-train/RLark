@@ -6,7 +6,7 @@
 #
 # phase_certs says for the other functions where the node's API server ($endpoint) and
 # its etcd ($client, $peer) are and which certificates lack a name of theirs ($lacking);
-# keep_before_reissue where the old ones are kept ($dir) and how they come back ($undo).
+# reissue_certs where the old ones are kept ($dir) and the script that puts them back ($undo).
 
 phase_certs() {
   M=/etc/kubernetes/manifests P=/etc/kubernetes/pki
@@ -42,6 +42,7 @@ phase_certs() {
 reissue_certs() {
   echo "$lacking" | while read -r line; do stamp "$line"; done
   dir=/var/backups/rlark-kube-upgrade/certs-$(date +%Y%m%d%H%M%S)
+  undo=$dir/undo.sh
   keep_before_reissue
   for crt in $(echo "$lacking" | cut -d' ' -f1); do reissue_cert "$crt"; done
   stamp "issued anew by kubeadm $(kubeadm version -o short): $(echo "$lacking" | cut -d' ' -f1 | tr '\n' ' ')"
@@ -75,7 +76,6 @@ INIT
   } > "$dir/kubeadm.yaml"
   # Only the certificates are taken out of the archive on the way back: the
   # kubelet makes every static pod anew whose manifest is written again.
-  undo=$dir/undo.sh
   cat > "$undo" <<UNDO
 #!/bin/sh
 . $B/lib.sh

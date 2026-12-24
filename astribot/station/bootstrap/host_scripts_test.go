@@ -395,7 +395,7 @@ func TestAnUpgradeKeepsTheNodeAsItWasBeforeIt(t *testing.T) {
 		h.write("etc/kubernetes/kubelet.conf", settings)
 		h.write("var/lib/kubelet/config.yaml", settings)
 		output, err := h.run(`set -eu; B=$PWD BIN=`+h.path("bin")+` from=v1.36.6 keep=`+h.path(kept)+`; as_node() { :; }
-sed -n '/^keep_before_upgrade() {/,/^}/p; /^keep_etcd_snapshot() {/,/^}/p' upgrade.sh > functions.sh; . ./functions.sh; keep_before_upgrade`, "KUBE_VERSION="+target)
+. ./lib-kubelet.sh; . ./upgrade-control.sh; keep_before_upgrade`, "KUBE_VERSION="+target)
 		if err != nil {
 			t.Fatalf("%v\n%s", err, output)
 		}
@@ -419,7 +419,7 @@ sed -n '/^keep_before_upgrade() {/,/^}/p; /^keep_etcd_snapshot() {/,/^}/p' upgra
 	h.write("etc/systemd/system/.keep", "")
 	h.command("curl", "")
 	output, err := h.run(`set -eu; . ./lib.sh; BIN=`+h.path("bin")+`; disarm() { :; }
-sed -n '/^phase_rollback() {/,/^}/p' upgrade.sh > functions.sh; . ./functions.sh; phase_rollback`, "KUBE_VERSION=v1.36.6")
+. ./upgrade-rollback.sh; phase_rollback`, "KUBE_VERSION=v1.36.6")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}
