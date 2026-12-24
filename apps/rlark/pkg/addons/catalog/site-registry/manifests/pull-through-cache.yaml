@@ -1,6 +1,33 @@
 @shared site-registry-config.yaml
+{{- define "config" }}
+            config.yml: |
+              version: 0.1
+              log:
+                level: warn
+              storage:
+                filesystem:
+                  rootdirectory: /var/lib/registry
+              proxy:
+                remoteurl: {{ .Values.upstream }}
+                ttl: {{ .Values.ttl }}
+                # The login comes from a credential helper rather than username/password: with the latter the cache
+                # asks the origin for its login method when it starts and exits if the origin is unreachable, so a
+                # site cut off from the origin could not serve even what it holds.
+                exec:
+                  command: /etc/distribution/credential-helper
+              {{- template "https-with-accounts" . }}
+            upstream-ca.crt: |
+{{ indent 14 .Values.caCert }}
+            credential-helper: |
+              #!/bin/sh
+              # docker credential helper protocol: "get", the server URL on stdin; answers the cache's login to its origin
+              [ "$1" = get ] || exit 1
+              cat > /dev/null
+              printf '{"Username":"%s","Secret":"%s"}' "$(cat /run/site-registry/proxy-username)" "$(cat /run/site-registry/proxy-password)"
+{{- end }}
 {{- if eq .Values.role "cache" }}
 {{- $directory := .Values.cacheDir }}
+@shared site-registry-configmap.yaml
 # The site's pull-through cache: one process on the chosen node, its layers in a volume of that node.
 apiVersion: apps/v1
 kind: Deployment
