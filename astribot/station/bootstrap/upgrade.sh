@@ -34,20 +34,16 @@ find_node() {
   export PATH="$BIN:$PATH:$B/bin"
 }
 
-# kubelet_takes_swap: this node's kubelet is configured to start where swap is on.
-kubelet_takes_swap() {
-  grep -rqs '^failSwapOn: *false' /var/lib/kubelet/config.yaml $KUBELET_CONF_D || [ "$(kubelet_flag fail-swap-on)" = false ]
-}
 # refuse_swap: a kubelet checks for swap only when it starts: where swap was turned on under a running one, no kubelet
 # starts again, the old one included. Asked with the images, before the cluster's control plane is upgraded, and again
 # before the kubelet is replaced: swap may be turned on in between. Not asked to confirm: a refusal there would leave
 # the watchdog to restart a kubelet that runs.
 refuse_swap() {
-  if [ "$(wc -l < /proc/swaps)" -gt 1 ] && ! kubelet_takes_swap; then
+  [ "$(wc -l < /proc/swaps)" -gt 1 ] || return 0
+  grep -rqs '^failSwapOn: *false' /var/lib/kubelet/config.yaml $KUBELET_CONF_D ||
     fail "swap is on ($(sed -n 2p /proc/swaps | cut -d' ' -f1)) and this node's kubelet is not configured for it" \
       "(failSwapOn: false): a restarted kubelet would exit at once. Turn the swap off or declare failSwapOn: false for" \
       "the node, then upgrade it"
-  fi
 }
 
 phase_images() {
