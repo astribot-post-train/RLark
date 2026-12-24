@@ -64,15 +64,14 @@ func (k KubernetesTargets) station(ctx context.Context, target Target, namespace
 		return Station{}, ErrTarget
 	}
 	target.ClusterID, namespace = members[index].ID, members[index].Namespace
-	raw, err := k.Management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, target.Name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
+	enrollment, err := stations.RegisteredStation(ctx, k.Management, target.ClusterID, namespace, target.Name, target.NodeUID)
+	if apierrors.IsNotFound(err) || errors.Is(err, stations.ErrStationReplaced) {
 		return Station{}, ErrTarget
 	}
 	if err != nil {
 		return Station{}, fmt.Errorf("read station enrollment: %w", err)
 	}
-	enrollment, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](raw)
-	if err != nil || !enrolledAs(&enrollment, target) {
+	if enrollment.DeletionTimestamp != nil || enrollment.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled {
 		return Station{}, ErrTarget
 	}
 	client, node, err := k.memberNode(ctx, target)
@@ -104,35 +103,21 @@ func (k KubernetesTargets) memberNode(ctx context.Context, target Target) (kuber
 	return client, node, nil
 }
 
-// enrolledAs says whether the record is the live enrollment of exactly this Node.
-func enrolledAs(enrollment *stationv1alpha1.NetworkEnrollment, target Target) bool {
-	return stations.EnrollmentOf(enrollment, target.ClusterID, target.NodeUID) && enrollment.DeletionTimestamp == nil &&
-		enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled
-}
-
 // members are the registered clusters in scope whose agent namespace is theirs alone, by ID.
 func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	scope, err := ReadMemberScope(ctx, k.Scope)
 	if err != nil {
 		return nil, err
 	}
-	clusters, err := k.Management.Resource(stationidentity.RLarkClusterGVR).List(ctx, metav1.ListOptions{})
+	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, k.Management.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list station clusters: %w", err)
 	}
-	decoded := make([]rlarkv1alpha1.Cluster, 0, len(clusters.Items))
-	for i := range clusters.Items {
-		cluster, err := typedobject.Decode[rlarkv1alpha1.Cluster](&clusters.Items[i])
-		if err != nil {
-			continue
-		}
-		decoded = append(decoded, cluster)
-	}
-	result := make([]member, 0, len(decoded))
-	for _, cluster := range decoded {
+	result := make([]member, 0, len(clusters))
+	for _, cluster := range clusters {
 		namespace := cluster.Spec.AgentNamespace
 		active := namespace != "" && !cluster.Spec.Delisted && cluster.DeletionTimestamp == nil
-		if active && scope.Allows(cluster.Name, string(cluster.UID)) && stations.OwnsNamespaceAlone(decoded, cluster.Name, namespace) {
+		if active && scope.Allows(cluster.Name, string(cluster.UID)) && stationidentity.OwnsNamespaceAlone(clusters, cluster.Name, namespace) {
 			name := cmp.Or(cluster.Spec.DisplayName, cluster.Name)
 			result = append(result, member{ID: cluster.Name, Name: name, Namespace: namespace})
 		}

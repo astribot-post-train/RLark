@@ -9,8 +9,10 @@ import (
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -33,7 +35,7 @@ func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upst
 		r.Refuse(c, err, upstreamError)
 		return "", false
 	}
-	if err := r.checkEnrollment(ctx, clusterID, namespace, name, uid); err != nil {
+	if _, err := RegisteredStation(ctx, r.StationClient, clusterID, namespace, name, uid); err != nil {
 		r.Refuse(c, err, func(err error) { r.RespondKubeError(c, "Could not read site node record", err) })
 		return "", false
 	}
@@ -55,26 +57,29 @@ func (r ObservationRoutes) clusterAgent(ctx context.Context, clusterID, namespac
 	if !prefixed || len(validation.IsDNS1123Label(agentID)) > 0 {
 		return "", refuse(http.StatusConflict, Conflict, "Cluster namespace does not identify a Kubernetes agent")
 	}
-	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(r.Clusters), metav1.ListOptions{})
+	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
 	if err != nil {
 		return "", err
 	}
-	if !OwnsNamespaceAlone(clusters, clusterID, namespace) {
+	if !stationidentity.OwnsNamespaceAlone(clusters, clusterID, namespace) {
 		return "", refuse(http.StatusConflict, Conflict, "Cluster namespace ownership could not be verified")
 	}
 	return agentID, nil
 }
 
-// checkEnrollment refuses a station whose record is not of the Node instance uid.
-func (r ObservationRoutes) checkEnrollment(ctx context.Context, clusterID, namespace, name, uid string) error {
-	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, r.StationClient.Resource(r.Enrollments).Namespace(namespace), name)
-	if err != nil {
-		return err
+// ErrStationReplaced refuses a station whose record is not of the Node instance asked for.
+var ErrStationReplaced = refuse(http.StatusConflict, Conflict, "Site node record no longer matches this node instance")
+
+// RegisteredStation reads the enrollment, not retired, of the Node instance uid in a cluster, by its agent namespace.
+func RegisteredStation(
+	ctx context.Context, management dynamic.Interface, clusterID, namespace, name, uid string,
+) (stationv1alpha1.NetworkEnrollment, error) {
+	enrollments := management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
+	if err == nil && (record.Spec.Retired || record.Spec.ClusterID != clusterID || record.Spec.NodeUID != uid) {
+		err = ErrStationReplaced
 	}
-	if !EnrollmentOf(&record, clusterID, uid) {
-		return refuse(http.StatusConflict, Conflict, "Site node record no longer matches this node instance")
-	}
-	return nil
+	return record, err
 }
 
 // StationNode reads the station's Node in its cluster, which must be the instance uid.
@@ -89,24 +94,4 @@ func (read MemberReader) StationNode(ctx context.Context, agentID, name, uid str
 		return node, refuse(http.StatusConflict, Conflict, "Member node identity does not match the site node record")
 	}
 	return node, nil
-}
-
-// OwnsNamespaceAlone says that the Cluster clusterID has the agent namespace, and no other Cluster claims it.
-func OwnsNamespaceAlone(clusters []rlarkv1alpha1.Cluster, clusterID, namespace string) bool {
-	owned := false
-	for _, cluster := range clusters {
-		if cluster.Spec.AgentNamespace != namespace {
-			continue
-		}
-		if cluster.Name != clusterID {
-			return false
-		}
-		owned = true
-	}
-	return owned
-}
-
-// EnrollmentOf says whether the record is the enrollment, not retired, of that Node instance in that cluster.
-func EnrollmentOf(record *stationv1alpha1.NetworkEnrollment, clusterID, nodeUID string) bool {
-	return !record.Spec.Retired && record.Spec.ClusterID == clusterID && record.Spec.NodeUID == nodeUID
 }

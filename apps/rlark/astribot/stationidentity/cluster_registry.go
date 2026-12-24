@@ -91,6 +91,21 @@ func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID st
 	return registeredReader{registration: reg, client: client}, nil
 }
 
+// OwnsNamespaceAlone says that the Cluster clusterID has the agent namespace, and no other Cluster claims it.
+func OwnsNamespaceAlone(clusters []rlarkv1alpha1.Cluster, clusterID, namespace string) bool {
+	owned := false
+	for _, cluster := range clusters {
+		if cluster.Spec.AgentNamespace != namespace {
+			continue
+		}
+		if cluster.Name != clusterID {
+			return false
+		}
+		owned = true
+	}
+	return owned
+}
+
 func newMemberKubernetesClient(kubeconfig []byte) (kubernetes.Interface, error) {
 	config, err := memberclient.RESTConfig(kubeconfig, 10*time.Second)
 	if err != nil {

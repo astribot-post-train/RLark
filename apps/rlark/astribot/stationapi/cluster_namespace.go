@@ -3,6 +3,7 @@ package stationapi
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -25,18 +26,13 @@ func (r KubernetesClusterNamespaceResolver) ResolveObservationNamespace(ctx cont
 	if err != nil {
 		return "", fmt.Errorf("list registered RLark Clusters: %w", err)
 	}
-	// Node records are named by node alone: in a namespace two Clusters claim, one's nodes would write the other's.
-	namespace, claims := "", map[string]int{}
-	for _, cluster := range clusters {
-		claims[cluster.Spec.AgentNamespace]++
-		if cluster.Name == clusterID {
-			namespace = cluster.Spec.AgentNamespace
-		}
-	}
-	if namespace == "" {
+	index := slices.IndexFunc(clusters, func(cluster rlarkv1alpha1.Cluster) bool { return cluster.Name == clusterID })
+	if index < 0 || clusters[index].Spec.AgentNamespace == "" {
 		return "", stationidentity.ErrClusterNotRegistered
 	}
-	if claims[namespace] > 1 {
+	namespace := clusters[index].Spec.AgentNamespace
+	// Node records are named by node alone: in a namespace two Clusters claim, one's nodes would write the other's.
+	if !stationidentity.OwnsNamespaceAlone(clusters, clusterID, namespace) {
 		return "", fmt.Errorf("multiple RLark Clusters claim agent namespace %q", namespace)
 	}
 	return namespace, nil

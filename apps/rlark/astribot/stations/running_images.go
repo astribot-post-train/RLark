@@ -11,7 +11,6 @@ import (
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/fields"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -19,12 +18,11 @@ import (
 
 // ObservationRoutes is assembled by the Gateway after applying admin middleware.
 type ObservationRoutes struct {
-	StationClient         dynamic.Interface
-	Clusters, Enrollments schema.GroupVersionResource
-	ClusterNamespace      func(*gin.Context) (string, string, bool)
-	ReadMember            MemberReader
-	RespondError          ErrorResponder
-	RespondKubeError      func(*gin.Context, string, error)
+	StationClient    dynamic.Interface
+	ClusterNamespace func(*gin.Context) (string, string, bool)
+	ReadMember       MemberReader
+	RespondError     ErrorResponder
+	RespondKubeError func(*gin.Context, string, error)
 }
 
 func (r ObservationRoutes) Register(admin *gin.RouterGroup) {
