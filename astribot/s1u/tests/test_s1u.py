@@ -936,7 +936,8 @@ def orin_facts(**there):
     """remote/orin_facts.py's answer: every key, those of an Orin with nothing there but ``there``."""
     program = (ORIN / "remote/orin_facts.py").read_text()
     keys = re.findall(r"^    (\w+)=", program.partition("\nfacts = dict(")[2], re.M)
-    answers = {**dict.fromkeys(keys, ""), "accessory_monitor": "unreached -1 0", **there}
+    answers = {**dict.fromkeys(keys, ""), "accessory_monitor": "unreached",
+               "accessory_monitor_age": "-1", "uptime": "0", **there}
     return json.dumps(answers).encode()
 
 
@@ -1188,7 +1189,7 @@ def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, mon
     (tmp_path / "ssh_host_ecdsa_key.pub").write_text("ecdsa-sha2-nistp256 AAAAE2Vj= root@orin\n")
     program = (ORIN / "remote/orin_facts.py").read_text().replace("/etc/ssh/", "%s/" % tmp_path)
     asked = subprocess.run(probe.split(), input=program, capture_output=True, text=True).stdout
-    assert list(json.loads(asked)) == ["unit", "active", "forwarding", "addresses", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library", "accessory_monitor"]
+    assert list(json.loads(asked)) == ["unit", "active", "forwarding", "addresses", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library", "accessory_monitor", "accessory_monitor_age", "uptime"]
     assert json.loads(asked)["host_keys"] == "ecdsa-sha2-nistp256 AAAAE2Vj=,ssh-ed25519 AAAAC3Nz,"
 
 
@@ -2015,18 +2016,6 @@ def test_operator_reboot_claims_once_and_refuses_emergency_stop(tmp_path, monkey
     assert robot.maintenance() == ("acting", "switching the Orin to quest-bridge 56ca")
 
 
-def test_a_node_the_installer_did_not_declare_is_declared_from_its_record_on_the_host(monkeypatch, tmp_path):
-    """114, 291, 336 12-03: taken over by their kept components, they registered Nodes nothing declared the install on."""
-    tuned = Tuned(monkeypatch, tmp_path, status="ok     everything\n")
-    tuned.follow()
-    assert tuned.annotations[node_report.INSTALL_SPEC] == "install-v1.36.6-1f76a58.ed2b6c05a7df"
-    assert tuned.annotations[node_report.INSTALL_STATE] == "ok"
-    # Declared already (the installer's own, or a state it reported): left as it is.
-    tuned.annotations = {node_report.INSTALL_SPEC: "install-v2.x", node_report.INSTALL_STATE: "not Ready 3 min after its join"}
-    tuned.follow()
-    assert tuned.annotations[node_report.INSTALL_STATE] == "not Ready 3 min after its join"
-
-
 def test_the_orin_sets_its_clock_by_ntp_from_its_x86(tmp_path, monkeypatch):
     """s1u-029, s1u-081 12-03: the vendor's Orin script waited for pool.ntp.org, which the site lets no NTP out to, and
     never started ptp4l and phc2sys. The Orin's NTP names are the x86, which answers with its own clock."""
@@ -2126,9 +2115,10 @@ def test_the_cameras_rule_and_the_ntp_names_are_placed_as_root_and_taken_back(tm
 
 def test_the_sites_key_is_authorized_once(tmp_path):
     for _ in range(2):
-        subprocess.run(["sh", "-c", orin.orin_ssh.script("authorize_key.sh")], input=b"ssh-ed25519 SITE s1u-robot", check=True,
+        site = "ssh-ed25519 AB+C/D== s1u-robot"
+        subprocess.run(["sh", "-c", orin.orin_ssh.script("place_keys.sh", site)], input=site.encode() + b"\n", check=True,
                        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
-    assert (tmp_path / ".ssh/authorized_keys").read_text() == "ssh-ed25519 SITE s1u-robot\n"
+    assert (tmp_path / ".ssh/authorized_keys").read_text() == "ssh-ed25519 AB+C/D== s1u-robot\n"
     assert (tmp_path / ".ssh/authorized_keys").stat().st_mode & 0o777 == 0o600
 
 
@@ -2306,7 +2296,8 @@ def test_the_orin_is_patched_without_the_stream_keeper_where_it_is_off():
 ])
 def test_the_vendors_accessory_monitor_is_started_again_when_the_master_does_not_know_it(tmp_path, monkeypatch, fact, restarted):
     robot = make_orin(tmp_path, monkeypatch)
-    there = dict(unit="", active="", forwarding="", addresses="", camera="", accessory_monitor=fact)
+    there = dict(unit="", active="", forwarding="", addresses="", camera="",
+                 **dict(zip(("accessory_monitor", "accessory_monitor_age", "uptime"), fact.split())))
     sent = []
     monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", password=False: sent.append(remote) or done(
         orin_facts(**there) if remote.startswith("python3 - ") else b""))

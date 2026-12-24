@@ -101,10 +101,9 @@ def start_time_chain(orin, key, down):
 
 
 def start_accessory_monitor(orin, key, read):
-    registered, age, uptime = read["accessory_monitor"].split()
-    age, uptime = int(age), int(uptime)
+    age, uptime = int(read["accessory_monitor_age"]), int(read["uptime"])
     overdue = age >= MONITOR_REGISTERS_SECONDS or age < 0 and uptime >= MONITOR_STARTS_SECONDS
-    if registered != "unregistered" or not overdue:
+    if read["accessory_monitor"] != "unregistered" or not overdue:
         return []
     step = orin.login.run(key, "remote/start_vendor.sh", "accessory_monitor", orin.login.address, orin.robot_address)
     print("The vendor's accessory monitor started again: unknown to the x86's master (process age %ss)" % age,

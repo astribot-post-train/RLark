@@ -19,7 +19,7 @@ def log_in(login, key):
         return ""
     public = subprocess.run(["ssh-keygen", "-y", "-f", orin_ssh.ACCESS + "/ssh_key"], capture_output=True,
                             text=True, check=True).stdout.strip() + " s1u-robot"
-    authorized = login.ssh(key, orin_ssh.script("authorize_key.sh"), public.encode(), True)
+    authorized = login.ssh(key, orin_ssh.script("place_keys.sh", public), public.encode() + b"\n", True)
     if authorized.returncode:
         return orin_ssh.said(authorized)
     print("First login to the Orin by password: the site's ssh key is authorized there now", flush=True)
@@ -52,5 +52,5 @@ def place_operator_keys(login, key):
     if placed == wanted:
         return [], known_by
     print("People's ssh keys on the Orin: %d" % len(wanted), flush=True)
-    placing = orin_ssh.script("place_operator_keys.sh", OPERATOR)
+    placing = orin_ssh.script("place_keys.sh", OPERATOR)
     return [login.ssh(key, placing, "".join(line + "\n" for line in wanted).encode())], known_by

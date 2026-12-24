@@ -141,16 +141,20 @@ def camera_library():
 
 
 def accessory_monitor():
-    """The vendor's accessory monitor (it serves the camera driver's start and stop): registered with the x86's master
-    or not, its process's age and the Orin's uptime in seconds (-1: no process)."""
+    """Whether the vendor's accessory monitor (it serves the camera driver's start and stop) is registered with the
+    x86's master."""
     try:
         master = xmlrpc.client.ServerProxy("http://%s:%d" % (ROBOT_ADDRESS, ROS_MASTER_PORT))
-        registered = "registered" if master.lookupService("/rlark", CAMERA_SERVICE)[0] == 1 else "unregistered"
+        return "registered" if master.lookupService("/rlark", CAMERA_SERVICE)[0] == 1 else "unregistered"
     except Exception:  # no master there, or something else answers
-        registered = "unreached"
+        return "unreached"
+
+
+def accessory_monitor_age():
+    """Of its process, in seconds, -1 without one."""
     process = said("pgrep", "-f", "^python3 .*acc_system_monitor.py").split()
     age = said("ps", "-o", "etimes=", "-p", process[0]).strip() if process else ""
-    return "%s %s %s" % (registered, age or "-1", read("/proc/uptime").split(".")[0])
+    return age or "-1"
 
 
 facts = dict(
@@ -172,5 +176,7 @@ facts = dict(
     power_mode="\n".join(re.findall("^pmode:(.*)", read("/var/lib/nvpmodel/status"), re.M)),
     camera_library=camera_library(),
     accessory_monitor=accessory_monitor(),
+    accessory_monitor_age=accessory_monitor_age(),
+    uptime=read("/proc/uptime").split(".")[0],
 )
 print(json.dumps({name: text.rstrip("\n").replace("\n", " ") for name, text in facts.items()}))

@@ -86,6 +86,7 @@ WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n'
 WRIST_WIDTH, WRIST_HEIGHT = 1280, 720
 WRIST = "%dx%d" % (WRIST_WIDTH, WRIST_HEIGHT)
 STARTS = [SCRIPTS / ("debug_%s_camera.sh" % mode) for mode in ("low", "high")]
+USBDEVFS_RESET = 0x5514
 PRELOAD = re.compile(rb"^export LD_PRELOAD=.*\n", re.M)  # never the vendor's: ours, from an apply cut short
 # Each file the keeper changes and the name of the vendor's original in KEPT.
 FILES = {LIBRARY: "libastribot_camera_lib.vendor.so", CONFIG: "camera_config.vendor.yaml",
@@ -130,10 +131,10 @@ def stop():
     for device in Path("/sys/bus/usb/devices").iterdir():
         if (device / "product").exists() and "Femto Bolt" in (device / "product").read_text():
             place = tuple(int((device / name).read_text()) for name in ("busnum", "devnum"))
-            # USBDEVFS_RESET, the device the account's by the cameras' USB rule. One re-enumerating by itself is gone
-            # already (ENODEV): it comes back as well.
+            # The device is the account's by the cameras' USB rule. One re-enumerating by itself is gone already
+            # (ENODEV): it comes back as well.
             with contextlib.suppress(OSError), open("/dev/bus/usb/%03d/%03d" % place, "wb") as usb:
-                fcntl.ioctl(usb, 0x5514)
+                fcntl.ioctl(usb, USBDEVFS_RESET)
     for _ in range(30):
         if list(Path("/dev/v4l/by-id").glob("*Femto_Bolt*")):
             return
