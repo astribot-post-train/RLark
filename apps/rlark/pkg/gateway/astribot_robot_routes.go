@@ -115,7 +115,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 	if err != nil {
 		return err
 	}
-	phase := stationPhase(&record)
+	phase := stations.EnrollmentPhase(&record)
 	clusterID := record.Spec.ClusterID
 	if record.Spec.NodeUID != uid || record.GetDeletionTimestamp() != nil ||
 		phase == "Retired" || phase == "Conflict" || len(validation.IsDNS1123Subdomain(clusterID)) != 0 {
