@@ -253,7 +253,7 @@ def test_restart_stops_the_original_operation_and_never_replays_motion(tmp_path)
     id, late = str(uuid.uuid4()), str(uuid.uuid4())
     assert start(first, id)[0] == 202
     request(first, "roll_call_stop", late)  # a newer tombstone must not hide the active operation on recovery
-    first.db.close()
+    first.operations.db.close()
     second = roll_call_of(FakePose(), path, adapter)
     threading.Thread(target=second.serve, daemon=True).start()
     eventually(lambda: second.current["phase"] == "failed")
