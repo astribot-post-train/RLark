@@ -56,44 +56,66 @@ type Credential struct {
 
 // Ensure makes the component's ServiceAccount and permissions what they should be.
 func Ensure(ctx context.Context, kcp kubernetes.Interface, c Component) error {
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: c.Namespace}}
-	if _, err := kcp.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := CreateNamespace(ctx, kcp, c.Namespace); err != nil {
 		return fmt.Errorf("namespace %s: %w", c.Namespace, err)
 	}
 	account := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: c.ServiceAccount, Namespace: c.Namespace}}
 	if _, err := kcp.CoreV1().ServiceAccounts(c.Namespace).Create(ctx, account, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("service account %s/%s: %w", c.Namespace, c.ServiceAccount, err)
 	}
-	role := c.ClusterRole
-	if c.Rules != nil {
-		role = c.Name
-		desired := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: role}, Rules: c.Rules}
-		err := Upsert(ctx, kcp.RbacV1().ClusterRoles(), desired, func(current *rbacv1.ClusterRole) { current.Rules = c.Rules })
+	role, binding := c.Permissions()
+	if role != nil {
+		err := Upsert(ctx, kcp.RbacV1().ClusterRoles(), role, func(current *rbacv1.ClusterRole) { current.Rules = role.Rules })
 		if err != nil {
-			return fmt.Errorf("cluster role %s: %w", role, err)
+			return fmt.Errorf("cluster role %s: %w", role.Name, err)
 		}
 	}
-	if role == "" {
+	if binding == nil {
 		return nil
 	}
-	if err := bind(ctx, kcp, c, role); err != nil {
-		return fmt.Errorf("cluster role binding %s: %w", c.Name, err)
+	if err := bind(ctx, kcp, binding); err != nil {
+		return fmt.Errorf("cluster role binding %s: %w", binding.Name, err)
 	}
 	return nil
 }
 
-// bind gives the component the ClusterRole through the binding of the component's name.
-func bind(ctx context.Context, kcp kubernetes.Interface, c Component, role string) error {
-	bindings := kcp.RbacV1().ClusterRoleBindings()
-	desired := &rbacv1.ClusterRoleBinding{
+// CreateNamespace makes the namespace where there is none.
+func CreateNamespace(ctx context.Context, cluster kubernetes.Interface, name string) error {
+	_, err := cluster.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
+	return err
+}
+
+// Permissions are the ClusterRole of the component's Rules and the binding of its role, both of the component's name;
+// nil where it has none.
+func (c Component) Permissions() (role *rbacv1.ClusterRole, binding *rbacv1.ClusterRoleBinding) {
+	typeMeta := func(kind string) metav1.TypeMeta {
+		return metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: kind}
+	}
+	bound := c.ClusterRole
+	if c.Rules != nil {
+		bound = c.Name
+		role = &rbacv1.ClusterRole{TypeMeta: typeMeta("ClusterRole"), ObjectMeta: metav1.ObjectMeta{Name: bound}, Rules: c.Rules}
+	}
+	if bound == "" {
+		return nil, nil
+	}
+	return role, &rbacv1.ClusterRoleBinding{
+		TypeMeta:   typeMeta("ClusterRoleBinding"),
 		ObjectMeta: metav1.ObjectMeta{Name: c.Name},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: bound},
 		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: c.ServiceAccount, Namespace: c.Namespace}},
 	}
-	current, err := bindings.Get(ctx, c.Name, metav1.GetOptions{})
+}
+
+func bind(ctx context.Context, kcp kubernetes.Interface, desired *rbacv1.ClusterRoleBinding) error {
+	bindings := kcp.RbacV1().ClusterRoleBindings()
+	current, err := bindings.Get(ctx, desired.Name, metav1.GetOptions{})
 	if err == nil && current.RoleRef != desired.RoleRef {
 		// A binding's role cannot be changed in place.
-		if err := bindings.Delete(ctx, c.Name, metav1.DeleteOptions{}); err != nil {
+		if err := bindings.Delete(ctx, desired.Name, metav1.DeleteOptions{}); err != nil {
 			return err
 		}
 	}
@@ -222,6 +244,16 @@ func Retire(ctx context.Context, kcp kubernetes.Interface, c Component, keep str
 		retired = append(retired, s.Name)
 	}
 	return retired, nil
+}
+
+// TokenKubeconfig is a kubeconfig of one cluster at server, verified as serverName by ca, as user by token.
+func TokenKubeconfig(cluster, server, serverName string, ca []byte, user, token string) *clientcmdapi.Config {
+	config := clientcmdapi.NewConfig()
+	config.Clusters[cluster] = &clientcmdapi.Cluster{Server: server, TLSServerName: serverName, CertificateAuthorityData: ca}
+	config.AuthInfos[user] = &clientcmdapi.AuthInfo{Token: token}
+	config.Contexts[cluster] = &clientcmdapi.Context{Cluster: cluster, AuthInfo: user}
+	config.CurrentContext = cluster
+	return config
 }
 
 func credential(c Component, server string, ca []byte, secret *corev1.Secret) (*Credential, error) {

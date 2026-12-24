@@ -2,7 +2,6 @@ package stationmember
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
@@ -26,7 +24,6 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 // Member is a member cluster, reached as its administrator.
@@ -78,13 +75,7 @@ func (m *Member) Apply(ctx context.Context, manifest string) error {
 		if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
 			client = resource.Namespace(object.GetNamespace())
 		}
-		data, err := json.Marshal(object.Object)
-		if err != nil {
-			return err
-		}
-		force := true
-		options := metav1.PatchOptions{FieldManager: "rlark-gateway", Force: &force}
-		if _, err := client.Patch(ctx, object.GetName(), types.ApplyPatchType, data, options); err != nil {
+		if _, err := client.Apply(ctx, object.GetName(), object, metav1.ApplyOptions{FieldManager: "rlark-gateway", Force: true}); err != nil {
 			return fmt.Errorf("%s %s: %w", gvk.Kind, object.GetName(), err)
 		}
 	}
@@ -112,14 +103,7 @@ func (m *Member) Token(ctx context.Context, namespace, serviceAccount, secret st
 // reached at here (m.Config.Host: the address the SiteNetwork's names give the control plane's name), verified as
 // name, the name the API's certificate holds. station-controller keeps the address at what the names say.
 func (m *Member) Kubeconfig(name, token string) ([]byte, error) {
-	config := clientcmdapi.NewConfig()
-	config.Clusters["member"] = &clientcmdapi.Cluster{
-		Server: m.Config.Host, CertificateAuthorityData: m.Config.CAData, TLSServerName: name,
-	}
-	config.AuthInfos["member"] = &clientcmdapi.AuthInfo{Token: token}
-	config.Contexts["member"] = &clientcmdapi.Context{Cluster: "member", AuthInfo: "member"}
-	config.CurrentContext = "member"
-	return clientcmd.Write(*config)
+	return clientcmd.Write(*identity.TokenKubeconfig("member", m.Config.Host, name, m.Config.CAData, "member", token))
 }
 
 // DaemonSetReady waits until a DaemonSet runs its current Pods on every node it wants.
