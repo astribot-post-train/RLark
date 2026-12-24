@@ -26,12 +26,8 @@ const (
 
 var joinStages = []string{stagePrecheck, stageBundle, stageDeclare, stageTunnel, stageInstall, stageNodeReady, stageStation, stageGPU}
 
-const (
-	// joinDiskFloor is the free space /var/lib needs for the installer and a node's images.
-	joinDiskFloor = 20 << 30
-	// joinKeptFor is how long a join that succeeded is listed.
-	joinKeptFor = 7 * 24 * time.Hour
-)
+// joinDiskFloor is the free space /var/lib needs for the installer and a node's images.
+const joinDiskFloor = 20 << 30
 
 // joinStageFuncs are the stages' work. Each returns what it read back, or skipped with why it had nothing to do; it
 // records what it found or chose in j.Status.Facts, which is written with its stage.

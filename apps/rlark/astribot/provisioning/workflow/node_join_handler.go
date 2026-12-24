@@ -7,14 +7,12 @@ import (
 	"net"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
@@ -252,61 +250,6 @@ func nodeJoinRequestProblem(request createNodeJoinRequest, password, sudoPasswor
 		}
 	}
 	return ""
-}
-
-// HandleListNodeJoins answers GET /api/v1/station/node-joins?cluster_id=: the cluster's joins, running ones first,
-// then the newest.
-func (g *Service) HandleListNodeJoins(c *gin.Context) {
-	clusterID := c.Query("cluster_id")
-	if clusterID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id is required"})
-		return
-	}
-	items, err := NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)
-	if err != nil {
-		g.http.RespondKubeError(c, "list node joins: "+err.Error(), err)
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"items": items})
-}
-
-// NodeJoinsOf lists a cluster's joins, running ones first and then the newest, and deletes those that succeeded more
-// than joinKeptFor ago.
-func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID string) ([]rlarkv1alpha1.NodeJoin, error) {
-	client := kubeClient.RlinfV1alpha1().NodeJoins()
-	list, err := client.List(ctx, metav1.ListOptions{LabelSelector: nodeJoinClusterLabel + "=" + clusterID})
-	if err != nil {
-		return nil, err
-	}
-	items := make([]rlarkv1alpha1.NodeJoin, 0, len(list.Items))
-	for _, j := range list.Items {
-		// A join that succeeded is listed for joinKeptFor after its last stage.
-		if j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded && joinExpired(j.Status.Stages) {
-			if err := client.Delete(ctx, j.Name, deleteAsRead(&j)); err != nil && !apierrors.IsNotFound(err) {
-				return nil, err
-			}
-			continue
-		}
-		items = append(items, j)
-	}
-	slices.SortStableFunc(items, func(a, b rlarkv1alpha1.NodeJoin) int {
-		aRuns, bRuns := a.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning, b.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning
-		switch {
-		case aRuns && !bRuns:
-			return -1
-		case bRuns && !aRuns:
-			return 1
-		}
-		return b.CreationTimestamp.Compare(a.CreationTimestamp.Time)
-	})
-	return items, nil
-}
-
-// joinExpired is whether the join's last stage ended more than joinKeptFor ago.
-func joinExpired(stages []rlarkv1alpha1.ClusterProvisionStage) bool {
-	finished := stageOf(stages, joinStages[len(joinStages)-1]).FinishedAt
-	return finished != nil && time.Since(finished.Time) > joinKeptFor
 }
 
 // nodeJoinOf reads the join the request names; when it is not read, the request is answered and found is false.
