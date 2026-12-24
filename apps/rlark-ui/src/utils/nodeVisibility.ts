@@ -75,7 +75,5 @@ export function hasNodeCategory(node: CRDNode, category: NodeCategory) {
 // visibility.
 export function isBusinessWorkerNode(node: CRDNode): boolean {
   const labels = getNodeAllLabels(node);
-  const enabled =
-    labels[NODE_ENABLED_LABEL] ?? node.metadata.labels?.[NODE_ENABLED_LABEL];
-  return enabled === "true";
+  return labels[NODE_ENABLED_LABEL] === "true";
 }

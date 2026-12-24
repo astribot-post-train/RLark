@@ -2,23 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isBusinessWorkerNode } from "../dist/test/utils/nodeVisibility.js";
 
-function node(name, labels = {}) {
-  return { metadata: { name, labels } };
-}
-
 test("the enabled marker alone makes a node a worker, whatever its Kubernetes role", () => {
-  const controlPlane = node("gpu-control-plane", {
-    "node-role.kubernetes.io/control-plane": "",
-    "rlark.io/enabled": "true",
+  const node = (labels, observedNodeLabels) => ({
+    metadata: { name: "gpu", labels },
+    status: { allocatable: { "nvidia.com/gpu": "8" }, observedNodeLabels },
   });
-  controlPlane.status = { allocatable: { "nvidia.com/gpu": "8" } };
-  assert.equal(isBusinessWorkerNode(controlPlane), true);
-  const unmarked = node("gpu-unmarked", { "rlark.io/node-category": "cloud" });
-  unmarked.status = { allocatable: { "nvidia.com/gpu": "8" }, observedNodeLabels: {} };
-  assert.equal(isBusinessWorkerNode(unmarked), false);
-  unmarked.status.observedNodeLabels = { "rlark.io/enabled": "false" };
-  unmarked.metadata.labels["rlark.io/enabled"] = "true";
-  assert.equal(isBusinessWorkerNode(unmarked), false);
+  const enabled = { "rlark.io/enabled": "true" };
+  assert.equal(isBusinessWorkerNode(node(enabled, { ...enabled, "node-role.kubernetes.io/control-plane": "" })), true);
+  assert.equal(isBusinessWorkerNode(node({ "rlark.io/node-category": "cloud" }, {})), false);
+  // What the agent saw on the Kubernetes Node counts, not the copy on the management Node.
+  assert.equal(isBusinessWorkerNode(node(enabled, { "rlark.io/enabled": "false" })), false);
+  assert.equal(isBusinessWorkerNode(node(enabled, {})), false);
 });
 
 test("a cluster's control plane is the node its Kubernetes role says, with its InternalIP", async () => {
