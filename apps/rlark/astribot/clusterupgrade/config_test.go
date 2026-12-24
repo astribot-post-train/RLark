@@ -74,3 +74,15 @@ func TestPublicMessageFiltersUnstructuredTerminationOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalResultIsPublishedByAllItsCauses(t *testing.T) {
+	for kind, err := range map[string]error{
+		"rollback-conflict": errors.Join(ErrRollbackFailed, ErrTargetChanged),
+		"rollout-failed":    errors.Join(ErrRolledBack, errors.New("timeout")),
+		"execution-failed":  errors.Join(ErrRollbackFailed, errors.New("timeout")),
+	} {
+		if got := diagnose(err); got != (Diagnostic{Kind: kind}) {
+			t.Errorf("%v is published as %+v", err, got)
+		}
+	}
+}
