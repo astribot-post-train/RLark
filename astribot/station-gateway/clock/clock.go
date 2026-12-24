@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/rlinf/rlark/astribot/station-gateway/holder"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
@@ -39,18 +40,15 @@ const (
 	nearRoundTrip  = 20 * time.Millisecond
 )
 
-// Document is what the node's configuration says at this moment: its tunnel
-// address and the names it is given, neither before there is one.
-type Document func() (address string, names []tunneldoc.HostName)
-
 // Start serves the time and holds the node's clock to it from then on. The
 // learned rate of a hardware clock is kept in the directory: relearning it
-// after a restart takes the clock milliseconds off.
-func Start(document Document, directory string) {
+// after a restart takes the clock milliseconds off. latest is the document
+// the last pass read, nil when none was usable.
+func Start(latest func() *config.Desired, directory string) {
 	// Whether more than one phc2sys sets this machine's clock: the time served here then says so.
 	var contested atomic.Bool
-	go serve(document, &contested)
-	go hold(document, directory, &contested)
+	go serve(latest, &contested)
+	go hold(latest, directory, &contested)
 }
 
 // timeServer is the time service's address; invalid where the names hold none, or on the machine that is it.
@@ -106,14 +104,17 @@ type keeper struct {
 	said       statelog.Last
 }
 
-// hold holds the node's clock to the time service, every period.
-func hold(document Document, directory string, contested *atomic.Bool) {
+func hold(latest func() *config.Desired, directory string, contested *atomic.Bool) {
 	k := keeper{directory: directory}
 	for ; ; time.Sleep(period) {
 		commands := commandLines()
 		writers := clockWriters(commands)
 		contested.Store(writers > 1)
-		if server := timeServer(document()); server.IsValid() {
+		d := latest()
+		if d == nil {
+			continue
+		}
+		if server := timeServer(d.Address.IP.String(), d.Names); server.IsValid() {
 			k.round(server, hardwareClockOf(commands, filepath.Glob), writers)
 		}
 	}
@@ -129,7 +130,7 @@ func (k *keeper) round(server netip.Addr, device string, writers int) {
 		k.say("the hardware clock is the robot's Addon's")
 	case ofManyPhc2sys:
 		if err := setRate(device, 0); err != nil {
-			k.sayRateFailed(device, err)
+			k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
 			return
 		}
 		k.say(fmt.Sprintf("contested: %d phc2sys set the system clock; %s is left at its own rate", writers, device))
@@ -144,10 +145,6 @@ func (k *keeper) round(server netip.Addr, device string, writers int) {
 }
 
 func (k *keeper) say(state string) { k.said.Say("clock: ", state) }
-
-func (k *keeper) sayRateFailed(device string, err error) {
-	k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
-}
 
 // measure asks the server and counts the measurements it did not answer.
 func (k *keeper) measure(server netip.Addr) (sntp.Sample, error) {
@@ -185,7 +182,7 @@ func (k *keeper) steer(device string, server netip.Addr) {
 		return
 	}
 	if err := setRate(device, k.servo.frequency(-sample.Offset, sample.RoundTrip)); err != nil {
-		k.sayRateFailed(device, err)
+		k.say(fmt.Sprintf("set the rate of %s: %v", device, err))
 		return
 	}
 	if err := k.servo.keep(k.directory); err != nil {

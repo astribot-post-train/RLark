@@ -18,7 +18,6 @@ type scanAttempt struct {
 	scanErr error
 }
 
-// stationAPI posts a request to Station API.
 type stationAPI func(path string, request stationapi.Request) (stationapi.Answer, error)
 
 // run asks whether a scan is requested, and reports what the probe found for

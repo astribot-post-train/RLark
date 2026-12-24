@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/netip"
 	"slices"
 	"strings"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 type siteNetworkView struct {
@@ -151,15 +151,11 @@ func checkSiteDiscovery(discovery *stationv1alpha1.SiteNetworkDiscovery) error {
 		return errors.New(discoveryRangesRule)
 	}
 	for i, raw := range discovery.Ranges {
-		prefix, err := netip.ParsePrefix(raw)
-		if err != nil || !prefix.Addr().Is4() || prefix.Bits() < 22 {
+		network, ok := tunneldoc.ParseRange(raw)
+		if !ok || slices.Contains(discovery.Ranges[:i], network.String()) {
 			return errors.New(discoveryRangesRule)
 		}
-		network := prefix.Masked().String()
-		if slices.Contains(discovery.Ranges[:i], network) {
-			return errors.New(discoveryRangesRule)
-		}
-		discovery.Ranges[i] = network
+		discovery.Ranges[i] = network.String()
 	}
 	if discovery.IntervalSeconds < 10 || discovery.IntervalSeconds > 3600 {
 		return errors.New("intervalSeconds must be between 10 and 3600")

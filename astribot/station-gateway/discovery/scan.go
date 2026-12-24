@@ -79,7 +79,6 @@ func (s *site) scanTargets(networks []netip.Prefix, own []netip.Addr) []scanTarg
 	return targets
 }
 
-// probe reads the host key at the target and says whether the host is one looked for.
 func (s *site) probe(ctx context.Context, target scanTarget, attached []netip.Prefix,
 	hardware func(string) string) (nodeapi.Host, bool) {
 	host := nodeapi.Host{Address: target.address.String(), Port: target.port}

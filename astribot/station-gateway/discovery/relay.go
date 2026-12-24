@@ -3,12 +3,12 @@ package discovery
 import (
 	"bufio"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -16,14 +16,13 @@ import (
 
 // relayService is the relay this hub runs, as the document last declared it.
 type relayService struct {
-	declared string       // the discovery it serves, as JSON
+	declared *site        // what it serves
 	listener net.Listener // nil while none is declared, or it could not listen
 }
 
 // follow makes the relay serve what is declared at the address, none for nil.
 func (r *relayService) follow(declared *site, at string) error {
-	content, _ := json.Marshal(declared)
-	if r.listener != nil && (r.listener.Addr().String() != at || r.declared != string(content)) {
+	if r.listener != nil && (r.listener.Addr().String() != at || !reflect.DeepEqual(r.declared, declared)) {
 		_ = r.listener.Close()
 		r.listener = nil
 	}
@@ -34,12 +33,11 @@ func (r *relayService) follow(declared *site, at string) error {
 	if err != nil {
 		return fmt.Errorf("the relay cannot listen at %s: %w", at, err)
 	}
-	r.declared, r.listener = string(content), listener
+	r.declared, r.listener = declared, listener
 	go declared.serve(listener)
 	return nil
 }
 
-// serve relays every connection the listener takes until it is closed.
 func (s *site) serve(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
@@ -101,7 +99,6 @@ func (s *site) relayForController(conn net.Conn, reader *bufio.Reader, target st
 
 var errOutsideDiscovery = errors.New("target is outside the discovery ports or networks")
 
-// dial connects to the target when it is at one of the ports and in the discovery networks.
 func (s *site) dial(raw string, ports []int, attached []netip.Prefix) (net.Conn, error) {
 	target, err := netip.ParseAddrPort(raw)
 	if err != nil || !target.Addr().Is4() || !slices.Contains(ports, int(target.Port())) {

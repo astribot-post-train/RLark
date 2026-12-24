@@ -21,7 +21,6 @@ import (
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -58,9 +57,9 @@ func runTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) {
 	if from.Computed != "" {
 		go api.KeepNode(from.Computed, t.links.Path)
 		// A hub of a site that declares discovery looks for machines that have not joined.
-		go discovery.Run(t.discovery, api)
+		go discovery.Run(t.latest.Load, api)
 	}
-	clock.Start(t.names, filepath.Dir(files.key))
+	clock.Start(t.latest.Load, filepath.Dir(files.key))
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -150,24 +149,6 @@ func (t *tunnel) publish(data []byte, d *config.Desired, source string) {
 			remove(t.files.observation, "interface observation", log.Printf)
 		}
 	}
-}
-
-// names are those of the latest document, and the node's tunnel address.
-func (t *tunnel) names() (address string, names []tunneldoc.HostName) {
-	d := t.latest.Load()
-	if d == nil {
-		return "", nil
-	}
-	return d.Address.IP.String(), d.Names
-}
-
-// discovery is what the latest document declares of it, and the node's tunnel address.
-func (t *tunnel) discovery() (declared *tunneldoc.Discovery, address string) {
-	d := t.latest.Load()
-	if d == nil {
-		return nil, ""
-	}
-	return d.Discovery, d.Address.IP.String()
 }
 
 // followDocument keeps what the document states beside the tunnel. The tunnel
