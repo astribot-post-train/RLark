@@ -122,14 +122,10 @@ func (n *nodeAgent) Build(ctx context.Context) error {
 		var taskInformer cache.SharedIndexInformer
 		var imgPuller *imagepull.Puller
 		agentType := n.a.config.RuntimeKind()
-		socket, pull, err := n.runtimeSocket(ctx, agentType)
-		if err != nil {
-			return err
-		}
-		if pull {
+		if n.a.config.ImagePullEnabled && imagepull.RuntimeFor(agentType) != imagepull.RuntimeNone {
 			rt := imagepull.NewImagePuller(
 				imagepull.RuntimeFor(agentType),
-				socket,
+				n.a.config.ContainerdSocket,
 				n.a.config.ContainerdNamespace,
 				logger,
 			)

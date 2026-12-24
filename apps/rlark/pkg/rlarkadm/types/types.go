@@ -208,9 +208,6 @@ func ParseDeployConfig(data []byte) (*DeployConfig, error) {
 	if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal deploy config: %w", err)
 	}
-	if cfg.Kubernetes != nil && cfg.Kubernetes.ContainerdSocket != "" {
-		return nil, errContainerdSocket
-	}
 	return &cfg, nil
 }
 

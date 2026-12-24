@@ -1,11 +1,6 @@
 package types
 
-import (
-	"errors"
-	"fmt"
-)
-
-var errContainerdSocket = errors.New("kubernetes.containerd-socket is not supported: node agents take the runtime socket from each node's kubeadm.alpha.kubernetes.io/cri-socket annotation")
+import "fmt"
 
 // ValidateStockUpgrade accepts a configuration the stock installer can upgrade. label names the request in the error.
 func (c *DeployConfig) ValidateStockUpgrade(label string) error {
