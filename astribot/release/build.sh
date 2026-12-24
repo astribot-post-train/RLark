@@ -18,21 +18,21 @@ if [[ $VITE_STATION_WHEP == 1 && -z $VITE_STATION_WHEP_NODES ]]; then
 fi
 
 if [[ $1 == base ]]; then
+  what=base
   rlark=$(git rev-parse --verify "${2:?the RLark commit}^{commit}")
-  name=base-${rlark:0:7} run=(base)
+  name=base-${rlark:0:7}
 else
   rlark=$(git rev-parse --verify "$1^{commit}") fleet=${2:?the Fleet commit, in full}
   [[ $fleet =~ ^[0-9a-f]{40}$ ]] || { echo "Fleet's commit is named in full (40 hex digits), not $fleet" >&2; exit 1; }
-  name=ci-${rlark:0:7}-${fleet:0:7} run=(release)
+  what=release name=ci-${rlark:0:7}-${fleet:0:7}
 fi
-builds=/var/lib/rlark/release/builds
-work=$builds/$name
-run+=("$work" "$rlark" ${fleet:+"$fleet"})
+work=/var/lib/rlark/release/builds/$name
 mapfile -t limits < <(env | grep -E '^BUILD_(MEMORY|RESERVE|CPUS|PARALLELISM|WAIT)=[0-9]+$')
-limits+=("VITE_STATION_WHEP=$VITE_STATION_WHEP" "VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
-# ssh joins its words into one line for the login shell there: each is quoted (@Q), so it arrives as it is here.
-command=(sudo bash -c "$(cat astribot/release/receive.sh)" build "$builds" "$work"
-  "${limits[@]}" "$work/rlark/astribot/release/run.sh" "${run[@]}")
+camera=("VITE_STATION_WHEP=$VITE_STATION_WHEP" "VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
+# receive.sh runs there from its text, with run.sh's arguments and environment. ssh joins its words into one line for
+# the login shell there: each is quoted (@Q), so it arrives as it is here.
+receive=$(<astribot/release/receive.sh)
+command=(sudo env "${limits[@]}" "${camera[@]}" bash -c "$receive" receive.sh "$what" "$work" "$rlark" ${fleet:+"$fleet"})
 git archive "$rlark" | ssh -o ServerAliveInterval=30 "$entry" "${command[@]@Q}"
 [[ $1 == base ]] && exit 0
 ssh "$entry" sudo cat "$work/rlark/astribot/release/releases/$name.yaml" > "astribot/release/releases/$name.yaml"
