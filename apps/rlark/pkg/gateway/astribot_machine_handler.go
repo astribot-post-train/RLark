@@ -79,7 +79,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 	for i := range typedClasses {
 		nc := &typedClasses[i]
 		class := machineClass(nc)
-		if class.Access, err = g.nodeClassAccessOf(ctx, nc); err != nil {
+		if class.Access, err = g.classAccess().Of(ctx, nc); err != nil {
 			respondUnavailable(c, "NodeClass access status request failed")
 			return
 		}

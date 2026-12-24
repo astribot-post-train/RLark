@@ -1,203 +1,36 @@
 package gateway
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
-	"maps"
 	"net/http"
-	"slices"
-	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
-	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/classaccess"
 )
 
-// The passwords every machine of a NodeClass has are values of job secrets: the class names each by secret and key
-// (access.entry.password, access.node.password, access.node.sudoPassword) and station-controller reads them where it
-// logs in. The node's are entered here, once for the class. What is entered is never answered: a read says whether a
-// value is there, and who entered it when.
-
-// nodeClassPasswordsSetAnnotation says, on the NodeClass, who entered the node's passwords and when. Writing it is also
-// what has station-controller look at the class's machines anew.
-const nodeClassPasswordsSetAnnotation = "station.rlark.io/node-passwords-set"
-
-type setNodeClassAccessRequest struct {
-	NodePassword string `json:"node_password"`
-	// SudoPassword is given where the node's sudo asks for another password.
-	SudoPassword string `json:"sudo_password,omitempty"`
-}
-
-func (r setNodeClassAccessRequest) validate() error {
-	for _, value := range []string{r.NodePassword, r.SudoPassword} {
-		if len(value) > 256 || strings.ContainsAny(value, "\r\n\x00") {
-			return errors.New("a password is one line of at most 256 characters")
-		}
-	}
-	if r.NodePassword == "" {
-		return errors.New("node_password is required")
-	}
-	return nil
-}
-
-// nodeClassAccessOf reads which passwords of a class are there, nil for a class that declares no access.
-func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.NodeClass) (*stations.MachineClassAccess, error) {
-	if class.Spec.Access == nil {
-		return nil, nil
-	}
-	entry, node := class.Spec.Access.Entry.Password, class.Spec.Access.Node.Password
-	sudo := ptr.Deref(class.Spec.Access.Node.SudoPassword, stationv1alpha1.SecretValue{})
-	values := map[string]map[string]string{}
-	for _, secret := range []string{entry.Secret, node.Secret, sudo.Secret} {
-		if _, read := values[secret]; read || secret == "" {
-			continue
-		}
-		_, stored, err := g.jobSecrets().Get(ctx, secret)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return nil, err
-		}
-		values[secret] = stored.Data
-	}
-	password := func(ref stationv1alpha1.SecretValue) stations.MachineClassPassword {
-		return stations.MachineClassPassword{Secret: ref.Secret, Key: ref.Key, Configured: values[ref.Secret][ref.Key] != ""}
-	}
-	var set struct{ By, At string }
-	_ = json.Unmarshal([]byte(class.Annotations[nodeClassPasswordsSetAnnotation]), &set)
-	enteredHere := func(ref stationv1alpha1.SecretValue) stations.MachineClassPassword {
-		read := password(ref)
-		if read.Configured {
-			read.SetBy, read.SetAt = set.By, set.At
-		}
-		return read
-	}
-	access := &stations.MachineClassAccess{Entry: password(entry), Node: enteredHere(node)}
-	if sudo.Secret != "" {
-		access.Sudo = ptr.To(enteredHere(sudo))
-	}
-	return access, nil
-}
-
-// nodeClassWithAccess is the NodeClass the request names, which has to declare access. On failure it has answered.
-func (g *Gateway) nodeClassWithAccess(c *gin.Context) (*stationv1alpha1.NodeClass, bool) {
-	class, err := typedobject.Get[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), c.Param("name"))
-	if answerRefusal(c, refuse.Lookup(err, "no such NodeClass", nodeClassRequestFailed)) {
-		return nil, false
-	}
-	if class.Spec.Access == nil {
-		respondError(c, http.StatusConflict, CodeResourceConflict, "the NodeClass declares no access")
-		return nil, false
-	}
-	return &class, true
+func (g *Gateway) classAccess() classaccess.Service {
+	return classaccess.Service{NodeClasses: g.nodeClasses(), Secrets: g.jobSecrets()}
 }
 
 // handleGetNodeClassAccess answers GET /api/v1/station/node-classes/{name}/access.
 func (g *Gateway) handleGetNodeClassAccess(c *gin.Context) {
-	class, ok := g.nodeClassWithAccess(c)
-	if !ok {
-		return
-	}
-	access, err := g.nodeClassAccessOf(c.Request.Context(), class)
-	if err != nil {
-		log.FromContext(c.Request.Context()).Error(err, "read the passwords of a NodeClass", "class", class.Name)
-		respondUnavailable(c, "secret request failed")
+	access, refused := g.classAccess().Read(c.Request.Context(), c.Param("name"))
+	if answerRefusal(c, refused) {
 		return
 	}
 	c.JSON(http.StatusOK, access)
 }
 
 // handleSetNodeClassAccess answers PUT /api/v1/station/node-classes/{name}/access: the password of the class's computers
-// and, where sudo asks for another, that one. Each becomes the value the class names. The sudo password of a class that
-// names none is kept beside the node's password, and the class then names it.
+// and, where sudo asks for another, that one.
 func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
-	var request setNodeClassAccessRequest
+	var request classaccess.Request
 	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
 		return
 	}
-	if err := request.validate(); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
-		return
-	}
-	class, ok := g.nodeClassWithAccess(c)
-	if !ok {
-		return
-	}
-	ctx, name, actor := c.Request.Context(), class.Name, actorOf(c)
-	writes, patch := nodePasswordWrites(class.Spec.Access.Node, request)
-	if answerRefusal(c, g.storeNodeClassPasswords(ctx, name, actor, writes)) {
-		return
-	}
-	set, _ := json.Marshal(map[string]string{"by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
-	patch["metadata"] = map[string]any{"annotations": map[string]any{nodeClassPasswordsSetAnnotation: string(set)}}
-	body, _ := json.Marshal(patch)
-	var updated stationv1alpha1.NodeClass
-	patched, err := g.nodeClasses().Patch(ctx, name, types.MergePatchType, body, metav1.PatchOptions{})
-	if err == nil {
-		updated, err = typedobject.Decode[stationv1alpha1.NodeClass](patched)
-	}
-	if err != nil {
-		log.FromContext(ctx).Error(err, "record who entered the passwords of a NodeClass", "class", name)
-		respondUnavailable(c, nodeClassRequestFailed)
-		return
-	}
-	access, err := g.nodeClassAccessOf(ctx, &updated)
-	if err != nil {
-		respondUnavailable(c, "secret request failed")
+	access, refused := g.classAccess().Enter(c.Request.Context(), c.Param("name"), request, actorOf(c))
+	if answerRefusal(c, refused) {
 		return
 	}
 	c.JSON(http.StatusOK, access)
-}
-
-// nodePasswordWrites are the values to store, by secret and key, and the patch that has the class name its sudo
-// password where it named none.
-func nodePasswordWrites(
-	host stationv1alpha1.NodeClassHost, request setNodeClassAccessRequest,
-) (writes map[string]map[string]string, patch map[string]any) {
-	node, sudo := host.Password, ptr.Deref(host.SudoPassword, stationv1alpha1.SecretValue{})
-	writes = map[string]map[string]string{node.Secret: {node.Key: request.NodePassword}}
-	patch = map[string]any{}
-	if request.SudoPassword == "" {
-		return writes, patch
-	}
-	if sudo.Secret == "" {
-		sudo = stationv1alpha1.SecretValue{Secret: node.Secret, Key: node.Key + "_sudo"}
-		patch["spec"] = map[string]any{"access": map[string]any{"node": map[string]any{"sudoPassword": sudo}}}
-	}
-	if writes[sudo.Secret] == nil {
-		writes[sudo.Secret] = map[string]string{}
-	}
-	writes[sudo.Secret][sudo.Key] = request.SudoPassword
-	return writes, patch
-}
-
-// storeNodeClassPasswords writes the values into the job secrets that exist, by secret and key, leaving their other
-// values as they are.
-func (g *Gateway) storeNodeClassPasswords(ctx context.Context, class, actor string, writes map[string]map[string]string) *refuse.Refusal {
-	for secret, values := range writes {
-		err := g.jobSecrets().Change(ctx, secret, func(stored *jobsecret.Secret) bool {
-			maps.Copy(stored.Data, values)
-			return true
-		})
-		if apierrors.IsNotFound(err) {
-			return refuse.Conflict("secret " + secret + ", which the NodeClass names, does not exist; " +
-				"create it with the entry device's password first")
-		}
-		if err != nil {
-			log.FromContext(ctx).Error(err, "write the passwords of a NodeClass", "class", class, "secret", secret)
-			return refuse.Unavailable("secret request failed")
-		}
-		log.FromContext(ctx).WithName("audit").Info("node class access", "action", "set", "actor", actor, "class", class, "secret", secret,
-			"keys", strings.Join(slices.Collect(maps.Keys(values)), ","))
-	}
-	return nil
 }

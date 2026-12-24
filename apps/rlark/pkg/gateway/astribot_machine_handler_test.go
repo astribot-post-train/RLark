@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
 
@@ -75,7 +76,7 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	}, stationHandlerCluster("cluster-a", "agent-a"), class, earlier, blockedJoin, spentJoin,
 		handlerMachine("lab-01", "Discovered", "", "1794925030610"), handlerMachine("lab-02", "Discovered", "CredentialRejected", "1794925029733"),
 		blocked, handlerMachine("lab-04", "Joined", "", "1794925031000"), unread)
-	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), rawClient: fake.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 
 	status, body := nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines?phase=Discovered", "", "")
 	var listed struct {
@@ -170,7 +171,7 @@ func TestMachineShowsTheJoinOfItsPresentRequest(t *testing.T) {
 		admitted("running", "Admitted", "", "join-s1u-7-10", 10), join("running", "join-s1u-7-10", "10", "Running"), join("running", "join-s1u-7-9", "9", "Succeeded"),
 		admitted("node-removed", "Discovered", "", "", 2), join("node-removed", "join-s1u-8-2", "2", "Succeeded"),
 		admitted("admitted-again", "Discovered", "", "", 3), join("admitted-again", "join-s1u-9-2", "2", "Succeeded"))
-	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
+	g := &Gateway{kubeClient: clientset.NewSimpleClientset(), rawClient: fake.NewSimpleClientset(), astribotState: astribotState{stationClient: client}}
 	_, body := nodeAdmissionCall(t, g.handleListMachines, "GET", "/api/v1/station/machines", "", "")
 	var listed struct {
 		Items []stations.Machine `json:"items"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
+	"github.com/rlinf/rlark/apps/rlark/astribot/classaccess"
 	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
@@ -98,7 +99,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 	}
 	written, _ := g.stationClient.Resource(stationidentity.NodeClassGVR).Get(ctx, "s1u", metav1.GetOptions{})
 	if sudo, _, _ := unstructured.NestedStringMap(written.Object, "spec", "access", "node", "sudoPassword"); sudo["secret"] != "orin-access" || sudo["key"] != "x86_password_sudo" ||
-		!strings.Contains(written.GetAnnotations()[nodeClassPasswordsSetAnnotation], `"by":"alice"`) {
+		!strings.Contains(written.GetAnnotations()[classaccess.PasswordsSetAnnotation], `"by":"alice"`) {
 		t.Fatalf("the NodeClass after entering: %v", written.Object)
 	}
 
