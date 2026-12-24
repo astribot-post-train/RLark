@@ -22,14 +22,20 @@ type networkTelemetry struct {
 	endpoint  string
 }
 
-// startNetworkTelemetry observes the node server's relays, probes the configured paths and reports both, when
-// --network-telemetry-config is set. The node serves its workloads whether or not telemetry can start.
-func (n *nodeAgent) startNetworkTelemetry(ctx context.Context, parts *together, network interface {
+// probedNetwork is the container network, whose paths are probed.
+type probedNetwork interface {
 	ObserveRoutes()
 	ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) observability.ProbeResult
-}, relays interface {
+}
+
+// observedRelays is the node server, whose relays report the bytes they carry.
+type observedRelays interface {
 	ObserveBusiness(func(observability.Route) func(bool, int))
-}) {
+}
+
+// startNetworkTelemetry observes the node server's relays, probes the configured paths and reports both, when
+// --network-telemetry-config is set. The node serves its workloads whether or not telemetry can start.
+func (n *nodeAgent) startNetworkTelemetry(ctx context.Context, parts *together, network probedNetwork, relays observedRelays) {
 	if n.a.config.NetworkTelemetryConfig == "" {
 		return
 	}
@@ -112,9 +118,6 @@ func (t *networkTelemetry) send(ctx context.Context, batch observability.Batch) 
 		var receipt observability.BatchReceipt
 		if err := json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&receipt); err != nil {
 			return 0, fmt.Errorf("decode telemetry receipt: %w", err)
-		}
-		if err := receipt.Validate(len(batch.Windows)); err != nil {
-			return 0, err
 		}
 		return 0, fmt.Errorf("%w: %d destinations' windows (%s)", observability.ErrBatchRejected,
 			len(receipt.RejectedWindows), observability.DestinationUnregistered)
