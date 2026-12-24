@@ -21,26 +21,32 @@ func (s *Server) grantOwnClusterReader(ctx context.Context, agentID, namespace, 
 			{APIGroups: []string{"rlinf.io"}, Resources: []string{"clusters"}, ResourceNames: []string{namespace}, Verbs: []string{"get", "list", "watch"}},
 		},
 	}
-	if _, err := s.kubeClient.RbacV1().ClusterRoles().Update(ctx, reader, metav1.UpdateOptions{}); err != nil {
-		if !errors.IsNotFound(err) {
-			return fmt.Errorf("update ClusterRole %s: %w", readerName, err)
-		}
-		if _, err := s.kubeClient.RbacV1().ClusterRoles().Create(ctx, reader, metav1.CreateOptions{}); err != nil && !errors.IsAlreadyExists(err) {
-			return fmt.Errorf("create ClusterRole %s: %w", readerName, err)
-		}
+	if err := updateOrCreate(ctx, s.kubeClient.RbacV1().ClusterRoles(), "ClusterRole", reader); err != nil {
+		return err
 	}
 	readerBinding := &rbacv1.ClusterRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: readerName},
 		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: saName, Namespace: namespace}},
 		RoleRef:    rbacv1.RoleRef{Kind: "ClusterRole", Name: readerName, APIGroup: "rbac.authorization.k8s.io"},
 	}
-	if _, err := s.kubeClient.RbacV1().ClusterRoleBindings().Update(ctx, readerBinding, metav1.UpdateOptions{}); err != nil {
-		if !errors.IsNotFound(err) {
-			return fmt.Errorf("update ClusterRoleBinding %s: %w", readerName, err)
-		}
-		if _, err := s.kubeClient.RbacV1().ClusterRoleBindings().Create(ctx, readerBinding, metav1.CreateOptions{}); err != nil && !errors.IsAlreadyExists(err) {
-			return fmt.Errorf("create ClusterRoleBinding %s: %w", readerName, err)
-		}
+	return updateOrCreate(ctx, s.kubeClient.RbacV1().ClusterRoleBindings(), "ClusterRoleBinding", readerBinding)
+}
+
+// updateOrCreate writes object over the one of its name, or creates it where there is none. One created meanwhile, by
+// another connection of the same agent, is as good.
+func updateOrCreate[T metav1.Object](ctx context.Context, objects interface {
+	Update(context.Context, T, metav1.UpdateOptions) (T, error)
+	Create(context.Context, T, metav1.CreateOptions) (T, error)
+}, kind string, object T) error {
+	_, err := objects.Update(ctx, object, metav1.UpdateOptions{})
+	if err == nil {
+		return nil
+	}
+	if !errors.IsNotFound(err) {
+		return fmt.Errorf("update %s %s: %w", kind, object.GetName(), err)
+	}
+	if _, err := objects.Create(ctx, object, metav1.CreateOptions{}); err != nil && !errors.IsAlreadyExists(err) {
+		return fmt.Errorf("create %s %s: %w", kind, object.GetName(), err)
 	}
 	return nil
 }
