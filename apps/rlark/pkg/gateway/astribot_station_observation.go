@@ -7,7 +7,6 @@ import (
 	"net/url"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -16,8 +15,6 @@ import (
 func (g *Gateway) stationObservation() stations.ObservationRoutes {
 	return stations.ObservationRoutes{
 		StationClient:    g.stationClient,
-		Clusters:         stationidentity.RLarkClusterGVR,
-		Enrollments:      stationidentity.NetworkEnrollmentGVR,
 		ClusterNamespace: g.clusterNamespace,
 		ReadMember:       g.readStationMember,
 		RespondKubeError: respondKubeError,
