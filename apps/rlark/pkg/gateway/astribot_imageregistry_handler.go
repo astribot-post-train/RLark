@@ -76,7 +76,7 @@ func withStationSecret(dockerSecret corev1.Secret) []corev1.Secret {
 	return []corev1.Secret{dockerSecret, stationSecret}
 }
 
-// givenOr is the account an update names, else the stored one. An update leaves out the username and the password
+// givenOr is the username or password an update names, else the stored one. An update leaves out the username and the password
 // (updateImageRegistryRequest) to keep them, so a change of the registry's name or of the clusters it goes to needs
 // nobody to know the account.
 func givenOr(given *string, stored string) string {

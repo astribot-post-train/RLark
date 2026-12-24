@@ -402,7 +402,9 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "invalid request body")
 		return
 	}
-	if req.Password != nil && *req.Password == "" || req.Username != nil && strings.TrimSpace(*req.Username) == "" {
+	emptyPassword := req.Password != nil && *req.Password == ""
+	emptyUsername := req.Username != nil && strings.TrimSpace(*req.Username) == ""
+	if emptyPassword || emptyUsername {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "username and password are left out to keep them, never empty")
 		return
 	}
@@ -411,11 +413,8 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
-	password := "placeholder"
-	if req.Password != nil {
-		password = *req.Password
-	}
-	if _, err := normalizeImageRegistryCredential(req.Name, req.Registry, "kept", password, selection); err != nil {
+	// The stored account is read only below: a placeholder stands for what the request leaves out.
+	if _, err := normalizeImageRegistryCredential(req.Name, req.Registry, givenOr(req.Username, "placeholder"), givenOr(req.Password, "placeholder"), selection); err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
@@ -430,11 +429,7 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		if err := json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &old); err != nil {
 			return fmt.Errorf("decode stored credential: %w", err)
 		}
-		password := old.Password
-		if req.Password != nil {
-			password = *req.Password
-		}
-		credential, err := normalizeImageRegistryCredential(req.Name, req.Registry, givenOr(req.Username, old.Username), password, req.ClusterSelection)
+		credential, err := normalizeImageRegistryCredential(req.Name, req.Registry, givenOr(req.Username, old.Username), givenOr(req.Password, old.Password), req.ClusterSelection)
 		if err != nil {
 			return err
 		}
