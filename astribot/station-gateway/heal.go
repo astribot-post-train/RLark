@@ -123,7 +123,9 @@ func (l *link) restartWait() time.Duration {
 	if l.Restarts == 0 {
 		return 0
 	}
-	return min(healRestartFirst<<(l.Restarts-1), healRestartLast)
+	// The shift is bounded too: restarts are counted without end, and a wait
+	// that overflowed would ask for one with every pass.
+	return min(healRestartFirst<<min(l.Restarts-1, 4), healRestartLast)
 }
 
 func (l *link) record(now time.Time, step, result string) {

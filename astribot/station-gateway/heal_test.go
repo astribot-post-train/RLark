@@ -71,6 +71,17 @@ func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 	}
 }
 
+func TestTheWaitForAnotherRestartNeverShrinks(t *testing.T) {
+	last := time.Duration(0)
+	for restarts := range 100 {
+		wait := (&link{Link: nodeapi.Link{Restarts: restarts}}).restartWait()
+		if wait < last || restarts >= 5 && wait != healRestartLast {
+			t.Fatalf("after %d restarts: wait %s, before it %s", restarts, wait, last)
+		}
+		last = wait
+	}
+}
+
 // A machine nothing owns the restart of (a workstation, a GPU node) is not
 // asked of: the record says once per outage that a person restarts it.
 func TestLinkAsksNoRestartOfAMachineWithoutAnOwner(t *testing.T) {
