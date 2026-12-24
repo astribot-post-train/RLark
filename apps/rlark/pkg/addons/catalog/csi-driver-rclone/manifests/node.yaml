@@ -28,7 +28,7 @@ spec:
       nodeSelector:
         {{- $parts := splitList "=" .Values.nodeSelector }}
         {{- if eq (len $parts) 2 }}
-        {{ index $parts 0 }}: {{ index $parts 1 }}
+        {{ index $parts 0 }}: "{{ index $parts 1 }}"
         {{- end }}
       {{- end }}
       tolerations:

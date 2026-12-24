@@ -103,6 +103,15 @@ func TestRcloneControllerFollowsItsSelector(t *testing.T) {
 	}
 }
 
+// A label value is a string whatever YAML would make of it bare.
+func TestRcloneNodesFollowASelectorThatReadsAsABoolean(t *testing.T) {
+	for _, object := range render(t, "csi-driver-rclone", map[string]string{"nodeSelector": "rlark.io/rclone-csi=true"}) {
+		if daemonSet, ok := object.(*appsv1.DaemonSet); ok && daemonSet.Spec.Template.Spec.NodeSelector["rlark.io/rclone-csi"] != "true" {
+			t.Fatalf("node selector %v", daemonSet.Spec.Template.Spec.NodeSelector)
+		}
+	}
+}
+
 // Item.Render repeats the official embeddedAddon.Render (parameter defaults, template data and functions). Every
 // built-in item must come out of both the same (the bytes, or the error of a value a template cannot take), so a change
 // official RLark makes to its own shows here. The official one knows no @shared lines: they are filled in after it.
