@@ -86,7 +86,7 @@ go -C apps/rlark test ./astribot/authorization ./astribot/iam ./astribot/station
 | 发布接线 | `astribot/release/rlark.Dockerfile`（其中 `iam` target 是 IAM 的独立镜像）、`astribot/release/rlark-ui.Dockerfile`、`astribot/release/images`、`astribot/release/control-plane/rlark.compose.yaml`、`astribot/release/rlark-ui.nginx.conf` |
 | 服务账号供给 | `astribot/release/iam-provision.sh`（通过 Kubernetes 写入 service account Secret 哈希，不调用原生登录；明文 token 只写进 `${R}/iam/upstream-tokens.json`，0600） |
 
-compose 里 `astribot-iam` 只在内部网络监听 8081，不发布宿主端口；`rlark-ui` 通过 `ASTRIBOT_IAM_URL` 转发。服务的镜像取 `ASTRIBOT_IAM_IMAGE`，缺省回落到发布里 `rlark-server` 的镜像（其中带有同一个二进制）。网关的 `19000` 端口保持原样（Fleet 依赖），后续如需收敛用网络策略限制来源。
+compose 里 `astribot-iam` 只在内部网络监听 8081，不发布宿主端口；`rlark-ui` 通过 `ASTRIBOT_IAM_URL` 转发。服务的镜像取 `ASTRIBOT_IAM_IMAGE`，由发布写进 env 文件；缺了它 compose 拒绝整个文件。网关的 `19000` 端口保持原样（Fleet 依赖），后续如需收敛用网络策略限制来源。
 
 Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `data.token-sha256` 中保存 SHA-256 十六进制摘要；Bearer token 格式为 `rlsa.<name>.<random>`，明文只存在于权限为 0600 的 IAM token 文件中。
 当 Gateway 的 `--kube-namespace` 不是 `default` 时，将 `RLARK_MANAGEMENT_NAMESPACE` 设为相同命名空间；供给脚本必须写入 Gateway 使用的命名空间。
