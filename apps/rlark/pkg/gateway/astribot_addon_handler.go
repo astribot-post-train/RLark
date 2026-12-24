@@ -17,14 +17,16 @@ import (
 // the Addon is pinned to it and a later catalog changes nothing for it, and the values must give every required
 // parameter. It answers the request and returns false when any of that fails.
 func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string, version *string, values map[string]string) bool {
-	meta, status, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version)
-	if err != nil {
-		code := map[int]string{
-			http.StatusNotFound:            CodeResourceNotFound,
-			http.StatusConflict:            CodeResourceConflict,
-			http.StatusInternalServerError: CodeInternalError,
-		}[status]
-		respondError(c, status, code, err.Error())
+	meta, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version)
+	switch {
+	case errors.Is(err, addons.ErrNotInCatalog):
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, err.Error())
+		return false
+	case errors.Is(err, addons.ErrPublishedOtherwise):
+		respondError(c, http.StatusConflict, CodeResourceConflict, err.Error())
+		return false
+	case err != nil:
+		respondError(c, http.StatusInternalServerError, CodeInternalError, err.Error())
 		return false
 	}
 	*version = meta.Version
@@ -45,16 +47,6 @@ func (g *Gateway) deleteAddonPackages(c *gin.Context, clusterID, name string) bo
 	return true
 }
 
-// publishAddonPackage publishes the Package (addons.Publish) and returns, on failure, the HTTP status to answer with.
-func (g *Gateway) publishAddonPackage(ctx context.Context, clusterID, name, version string) (addons.ItemMeta, int, error) {
-	meta, err := addons.Publish(ctx, g.rawClient.CoreV1().ConfigMaps(clusterID), clusterID, name, version)
-	switch {
-	case errors.Is(err, addons.ErrNotInCatalog):
-		return meta, http.StatusNotFound, err
-	case errors.Is(err, addons.ErrPublishedOtherwise):
-		return meta, http.StatusConflict, err
-	case err != nil:
-		return meta, http.StatusInternalServerError, err
-	}
-	return meta, 0, nil
+func (g *Gateway) publishAddonPackage(ctx context.Context, clusterID, name, version string) (addons.ItemMeta, error) {
+	return addons.Publish(ctx, g.rawClient.CoreV1().ConfigMaps(clusterID), clusterID, name, version)
 }

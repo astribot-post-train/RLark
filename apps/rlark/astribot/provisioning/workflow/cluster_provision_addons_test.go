@@ -33,10 +33,10 @@ func TestANewClustersAddonsAreTheNewest(t *testing.T) {
 				Spec:       rlarkv1alpha1.AddonSpec{AddonName: "nvidia-gpu", Version: c.installed},
 				Status:     rlarkv1alpha1.AddonStatus{Phase: rlarkv1alpha1.AddonPhaseReady},
 			})
-			g.hooks.PublishAddonPackage = func(_ context.Context, _, addon, version string) (addons.ItemMeta, int, error) {
+			g.hooks.PublishAddonPackage = func(_ context.Context, _, addon, version string) (addons.ItemMeta, error) {
 				var meta addons.ItemMeta
 				meta.Name, meta.Version = addon, version
-				return meta, 0, nil
+				return meta, nil
 			}
 			release := provisionRelease{Name: "r", Addons: map[string]releaseAddon{"nvidia-gpu": {Version: c.release, Values: map[string]string{"toolkitImage": "t"}}}}
 			if _, err := g.installProvisionAddon(context.Background(), "rlark-shenzhen-gpu", release, provisionAddon{name: "nvidia-gpu"}); err != nil {

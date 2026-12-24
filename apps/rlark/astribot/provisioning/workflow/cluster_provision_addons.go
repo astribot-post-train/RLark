@@ -50,7 +50,7 @@ func (g *Service) installProvisionAddon(
 	maps.Copy(values, brought.Values)
 	maps.Copy(values, addon.sited)
 	version := newestAddonVersion(addon.name, brought.Version)
-	meta, _, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version)
+	meta, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version)
 	if err != nil {
 		return "", fmt.Errorf("publish %s %s: %w", addon.name, version, err)
 	}

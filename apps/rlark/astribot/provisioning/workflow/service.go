@@ -33,7 +33,7 @@ type Hooks struct {
 	StoreProvisionAgentCertSecret func(context.Context, string, []byte, []byte, []byte, types.UID) error
 	ImagePullSecretsOf            func(context.Context, string) ([]registry.ImagePullSecret, error)
 	ProxyKubeRequest              func(context.Context, string, string, string, []byte) (*http.Response, error)
-	PublishAddonPackage           func(context.Context, string, string, string) (addons.ItemMeta, int, error)
+	PublishAddonPackage           func(context.Context, string, string, string) (addons.ItemMeta, error)
 	FetchPodLogs                  func(context.Context, string, string, string) (string, error)
 	DistributeJobSecret           func(context.Context, string, string) error
 }
