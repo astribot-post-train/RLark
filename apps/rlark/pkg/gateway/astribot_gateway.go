@@ -254,8 +254,8 @@ func (g *Gateway) registerStationRoutes(adminAPI *gin.RouterGroup) {
 	adminAPI.GET("/station/site-network/spec", g.handleGetSiteNetworkSpec)
 	adminAPI.PUT("/station/site-network/spec", g.handleUpdateSiteNetworkSpec)
 	adminAPI.PUT("/station/site-network/sites/:site/discovery", g.handleUpdateSiteDiscovery)
-	adminAPI.GET("/station/site-network/sites/:site/scan", g.handleDiscoveryScan)
-	adminAPI.POST("/station/site-network/sites/:site/scan", g.handleDiscoveryScan)
+	adminAPI.GET("/station/site-network/sites/:site/scan", g.handleGetDiscoveryScan)
+	adminAPI.POST("/station/site-network/sites/:site/scan", g.handleStartDiscoveryScan)
 	g.registerRobotModelRoutes(adminAPI)
 }
 

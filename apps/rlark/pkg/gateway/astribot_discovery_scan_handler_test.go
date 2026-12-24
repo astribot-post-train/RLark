@@ -37,7 +37,11 @@ func TestDiscoveryScanRequestsAreSiteScopedAndCoalesced(t *testing.T) {
 	const nextID = "ef512a23-8c56-47b7-a55e-3f72da5ff401"
 	call := func(method, role, body string) (int, []byte) {
 		t.Helper()
-		return siteNetworkCall(t, g, g.handleDiscoveryScan, method, path, body, role)
+		handler := g.handleGetDiscoveryScan
+		if method == http.MethodPost {
+			handler = g.handleStartDiscoveryScan
+		}
+		return siteNetworkCall(t, g, handler, method, path, body, role)
 	}
 	if status, _ := call(http.MethodGet, "user", ""); status != http.StatusForbidden {
 		t.Fatalf("non-admin scan read got %d", status)
