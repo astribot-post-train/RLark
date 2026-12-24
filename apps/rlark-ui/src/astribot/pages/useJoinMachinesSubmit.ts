@@ -19,16 +19,17 @@ type Joining = {
   onClose: () => void;
 };
 
-type MachineWithHostKey = Machine & { host_key: string; host_key_algorithm: string };
+// A machine with what the Gateway holds its SSH login to: where the scan saw it, and its host key.
+type ScannedServer = Machine & { address: string; host_key: string; host_key_algorithm: string };
 
-const hasHostKey = (machine: Machine | undefined): machine is MachineWithHostKey =>
-  Boolean(machine?.host_key && machine.host_key_algorithm);
+const isScannedServer = (machine: Machine | undefined): machine is ScannedServer =>
+  Boolean(machine?.address && machine.host_key && machine.host_key_algorithm);
 
 // Why the join cannot be sent; without a problem, server is the one to log in to when it is a server's.
-type JoinCheck = { problem?: string; server?: MachineWithHostKey };
+type JoinCheck = { problem?: string; server?: ScannedServer };
 
 function checkServerJoin({ selectedMachine, server }: JoinMachinesForm, zh: boolean): JoinCheck {
-  if (server.user.trim() && server.password && hasHostKey(selectedMachine)) {
+  if (server.user.trim() && server.password && isScannedServer(selectedMachine)) {
     return { server: selectedMachine };
   }
   return {
@@ -64,22 +65,19 @@ function robotJoinProblem(
   return "";
 }
 
+// The dialog offers no submit before the machine type is chosen.
 function validateJoinSubmit(form: JoinMachinesForm, joining: Joining): JoinCheck {
-  const { machineType } = form;
-  const t = bilingual(joining.zh);
+  const { zh } = joining;
   if (!joining.canSubmitMachines()) {
     return {
-      problem: t(
+      problem: bilingual(zh)(
         "所选机器的发现记录已过期或已不可加入。请返回列表重新选择。",
         "A selected machine is no longer recently seen or joinable. Return to the list and select again.",
       ),
     };
   }
-  if (machineType === "Unknown") {
-    return { problem: t("请选择机器人或普通服务器。", "Choose Robot or Server.") };
-  }
-  return machineType === "Server"
-    ? checkServerJoin(form, joining.zh)
+  return form.machineType === "Server"
+    ? checkServerJoin(form, zh)
     : { problem: robotJoinProblem(form, joining) };
 }
 
@@ -99,14 +97,14 @@ async function saveClassPasswords({ groups, credentials }: JoinMachinesForm) {
 
 const serverJoinRequest = (
   clusterID: string,
-  selectedMachine: MachineWithHostKey,
+  selectedMachine: ScannedServer,
   server: ServerForm,
 ) => ({
   cluster_id: clusterID,
   machine_name: selectedMachine.name,
   machine_type: "Server" as const,
   ...(selectedMachine.machine_model ? { machine_model: selectedMachine.machine_model } : {}),
-  address: selectedMachine.address ?? "",
+  address: selectedMachine.address,
   port: selectedMachine.port ?? 22,
   host_key: selectedMachine.host_key,
   host_key_algorithm: selectedMachine.host_key_algorithm,
@@ -151,7 +149,7 @@ export function useJoinMachinesSubmit(form: JoinMachinesForm, joining: Joining) 
   const { pending, error: actionError, setError, run } = useAction();
   const relayRetrying = useRelayRetrying(pending && form.machineType === "Server");
 
-  const submitServerJoin = async (machine: MachineWithHostKey) => {
+  const submitServerJoin = async (machine: ScannedServer) => {
     try {
       await nodeJoinsApi.create(serverJoinRequest(clusterID, machine, form.server));
       await onJoined([machine.name]);

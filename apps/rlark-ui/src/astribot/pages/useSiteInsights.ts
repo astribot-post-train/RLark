@@ -100,7 +100,7 @@ function useSiteReadings(zh: boolean) {
 }
 
 export function useSiteInsights(
-  data: SiteNetworkView | undefined,
+  { sites }: SiteNetworkView,
   hubsBySite: Map<string, number>,
   savedEvents: ScanEvent[],
   zh: boolean,
@@ -110,14 +110,14 @@ export function useSiteInsights(
   const seenTimes = machines.map((machine) => machine.last_seen).filter(Boolean).sort();
   const now = Date.now();
 
-  const siteLoad = (data?.sites ?? []).map((site) => ({
+  const siteLoad = sites.map((site) => ({
     name: site.name,
     title: siteDisplay(site, readings.clusterDisplayNames).title,
     count: machines.filter((machine) => machine.site === site.name).length,
     hubs: hubsBySite.get(site.name) ?? 0,
   }));
   const siteNodes = useMemo(() => Object.values(nodesByCluster).flat(), [nodesByCluster]);
-  const siteOnline = (data?.sites ?? [])
+  const siteOnline = sites
     .filter((site) => site.clusters.some((id) => id in nodesByCluster))
     .map((site) => {
       const nodes = siteNodes.filter((node) => site.clusters.includes(node.cluster_id));
