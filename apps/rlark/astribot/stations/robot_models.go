@@ -20,8 +20,6 @@ var RobotModelsResource = stationv1alpha1.GroupVersion.WithResource("robotmodels
 type RobotModelRoutes struct {
 	Station        dynamic.Interface
 	NodeJoinModels func(context.Context) ([]string, error)
-	// Capabilities is what the console may show of a model's bodies (the station's body-state handler's).
-	Capabilities func(model string) json.RawMessage
 }
 
 func (r RobotModelRoutes) Register(admin *gin.RouterGroup) {
@@ -54,7 +52,7 @@ func (r RobotModelRoutes) list(c *gin.Context) {
 	for _, model := range models {
 		items = append(items, robotModelView{
 			Name: model.Name, DisplayName: model.Spec.DisplayName, Vendor: model.Spec.Vendor,
-			Description: model.Spec.Description, References: *references.of(model.Name), Capabilities: r.Capabilities(model.Name),
+			Description: model.Spec.Description, References: *references.of(model.Name), Capabilities: BodyCapabilities(model.Name),
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})

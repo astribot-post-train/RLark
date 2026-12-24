@@ -2,9 +2,7 @@ package stations
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -98,21 +96,4 @@ func runningPods(pods []corev1.Pod) []corev1.Pod {
 	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool {
 		return pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning
 	})
-}
-
-const (
-	BodySnapshotPath  = "/body-state"
-	bodySnapshotLimit = 32 << 10
-)
-
-// ReadBodySnapshot reads what the robot Addon answers at BodySnapshotPath; ok when it is a readable snapshot of that
-// Node instance.
-func ReadBodySnapshot(answer io.Reader, nodeUID string) (snapshot json.RawMessage, ok bool) {
-	var source struct {
-		Version int    `json:"version"`
-		NodeUID string `json:"nodeUID"`
-	}
-	snapshot, err := io.ReadAll(io.LimitReader(answer, bodySnapshotLimit))
-	readable := err == nil && json.Unmarshal(snapshot, &source) == nil && source.Version == 1
-	return snapshot, readable && source.NodeUID == nodeUID
 }

@@ -228,7 +228,7 @@ func (g *Gateway) registerStationRoutes(adminAPI *gin.RouterGroup) {
 	{
 		station.GET("", g.handleListStations)
 		station.GET("/:name", g.handleGetStation)
-		g.stationObservation().Register(station)
+		station.GET("/:name/running-images", g.handleStationImages)
 		station.GET("/:name/body-state", g.handleStationBodyState)
 		station.DELETE("/:name", g.handleDeleteStation)
 		station.DELETE("/:name/conflict", g.handleForgetConflictingStation)

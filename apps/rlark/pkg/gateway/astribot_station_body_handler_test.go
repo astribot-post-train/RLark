@@ -76,11 +76,11 @@ func TestStationBodyState(t *testing.T) {
 			var payload struct {
 				State        string
 				Capabilities json.RawMessage
-				Snapshot     *stationBodySnapshot
+				Snapshot     *stations.BodySnapshot
 			}
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &payload))
 			require.Equal(t, tc.state, payload.State)
-			require.JSONEq(t, string(stationModelCapabilities("s1u")), string(payload.Capabilities))
+			require.JSONEq(t, string(stations.BodyCapabilities("s1u")), string(payload.Capabilities))
 			require.Equal(t, tc.state == "available", payload.Snapshot != nil)
 			require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
 		})

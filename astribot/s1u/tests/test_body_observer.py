@@ -13,7 +13,7 @@ from body_observer import Latest, decode  # noqa: E402
 
 
 def test_catalog_camera_variants_match_camera_service():
-    payload = S1U.parents[1] / "apps/rlark/pkg/gateway/astribot_s1u_capabilities.json"
+    payload = S1U.parents[1] / "apps/rlark/astribot/stations/s1u_capabilities.json"
     catalog = json.loads(payload.read_text())
     assert {v["id"]: v["cameras"] for v in catalog["variants"]} == json.loads((S1U / "tuner/bodies.json").read_text())
 
