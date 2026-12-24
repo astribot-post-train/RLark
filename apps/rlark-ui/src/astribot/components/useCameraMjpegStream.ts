@@ -132,59 +132,65 @@ type CameraStream = {
   keepShot: (view: CameraView, shot: CameraSnapshot) => void;
 };
 
-// Main camera MJPEG stream. Frames paint straight onto the <img> and metrics/rate straight onto their
-// DOM nodes, throttled by requestAnimationFrame and a 1s tick, so a 30 FPS preview never re-renders React.
-export function useCameraMjpegStream({
-  streaming, node, namespace, streamView, bigName, fps, zh, nodeUID, load, bigImage, metrics, measuredFps,
-  stillsLabel: { text: stillsText, title: stillsTitle }, cameraClock, keepShot,
-}: CameraStream) {
+// Paints one view's stream until the returned function ends it, which keeps the last frame as the view's still. Frames
+// go straight onto the <img> and metrics/rate straight onto their DOM nodes, throttled by requestAnimationFrame and a
+// 1s tick, so a 30 FPS preview never re-renders React.
+function playStream(
+  { node, namespace, bigName, fps, zh, nodeUID, load, bigImage, metrics, measuredFps, cameraClock, keepShot }: CameraStream,
+  streamView: CameraView,
+  onLive: () => void,
+) {
+  writeRateLabel(measuredFps.current, noFramesLabel("", zh));
+  const urls = frameURLs(bigImage.current);
+  const rate = frameRate();
+  const caption = liveCaption(metrics, (shot) => formatLiveMetrics(shot, bigName, cameraClock.current?.offsetMs, zh));
+  const show = (url: string, times: FrameTimes) => {
+    urls.show(url);
+    caption.show(times);
+    onLive();
+  };
+  const close = openCameraPreview({
+    streamPath: cameraStreamPath(node, namespace, streamView, fps, nodeUID),
+    framePath: cameraFramePath(node, namespace, streamView, nodeUID),
+    load,
+    onStill: show,
+    onFrame: (url, times) => {
+      rate.count(times.receivedAt);
+      show(url, times);
+    },
+    onDisconnected: (refusal) => {
+      rate.reset();
+      writeRateLabel(measuredFps.current, noFramesLabel(refusal, zh));
+      caption.schedulePaint();
+    },
+    onHidden: caption.clear,
+  });
+  const tick = window.setInterval(() => {
+    if (document.hidden) return;
+    caption.paint();
+    const measured = rate.take();
+    if (measured !== null) writeRateLabel(measuredFps.current, measuredLabel(measured, zh));
+  }, 1000);
+  return () => {
+    close();
+    window.clearInterval(tick);
+    const last = caption.stop();
+    const url = urls.release();
+    if (url) keepShot(streamView, lastShot(url, last));
+  };
+}
+
+// Plays the main camera while its card streams; tells whether a frame of it is shown.
+export function useCameraMjpegStream(stream: CameraStream) {
+  const { streaming, node, namespace, streamView, fps, zh, nodeUID, load, metrics, measuredFps, keepShot } = stream;
+  const { text: stillsText, title: stillsTitle } = stream.stillsLabel;
   const [hasLiveFrame, setHasLiveFrame] = useState(false);
 
   useEffect(() => {
     setHasLiveFrame(false);
     if (metrics.current) metrics.current.textContent = "";
     if (!streaming || !streamView) return;
-    writeRateLabel(measuredFps.current, noFramesLabel("", zh));
-
-    const urls = frameURLs(bigImage.current);
-    const rate = frameRate();
-    const caption = liveCaption(metrics, (shot) => formatLiveMetrics(shot, bigName, cameraClock.current?.offsetMs, zh));
-    const show = (url: string, times: FrameTimes) => {
-      urls.show(url);
-      caption.show(times);
-      setHasLiveFrame(true);
-    };
-
-    const close = openCameraPreview({
-      streamPath: cameraStreamPath(node, namespace, streamView, fps, nodeUID),
-      framePath: cameraFramePath(node, namespace, streamView, nodeUID),
-      load,
-      onStill: show,
-      onFrame: (url, times) => {
-        rate.count(times.receivedAt);
-        show(url, times);
-      },
-      onDisconnected: (refusal) => {
-        rate.reset();
-        writeRateLabel(measuredFps.current, noFramesLabel(refusal, zh));
-        caption.schedulePaint();
-      },
-      onHidden: caption.clear,
-    });
-    const tick = window.setInterval(() => {
-      if (document.hidden) return;
-      caption.paint();
-      const measured = rate.take();
-      if (measured !== null) writeRateLabel(measuredFps.current, measuredLabel(measured, zh));
-    }, 1000);
-
-    return () => {
-      close();
-      window.clearInterval(tick);
-      const last = caption.stop();
-      const url = urls.release();
-      if (url) keepShot(streamView, lastShot(url, last));
-    };
+    return playStream(stream, streamView, () => setHasLiveFrame(true));
     // bigName follows streamView and zh, and the refs keep their identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streaming, node, namespace, streamView, fps, zh, nodeUID, load, keepShot]);
