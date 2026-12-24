@@ -193,7 +193,7 @@ func (s *PostgresStore) InsertAudit(ctx context.Context, e AuditEvent) error {
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO astribot_iam_audit(
 			ts,actor,actor_id,action,target,result,ip,detail)
-		VALUES(COALESCE(?,now()),?,NULLIF(?,''),?,?,?,?,?::jsonb)`,
+		VALUES(?,?,NULLIF(?,''),?,?,?,?,?::jsonb)`,
 		e.Time, e.Actor, e.ActorID, e.Action, e.Target, e.Result, e.IP, string(detail))
 	return err
 }

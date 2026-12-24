@@ -35,7 +35,8 @@ type denial struct {
 func (s *Server) readAsked(r *http.Request, adminOnly bool) (askedRequest, *denial) {
 	asked := askedRequest{method: r.Header.Get("X-Original-Method"), uri: r.Header.Get("X-Original-URI"), user: anonymous}
 	if asked.method == "" || asked.uri == "" {
-		return askedRequest{user: anonymous}, &denial{http.StatusForbidden, auditFailure, map[string]any{"reason": "missing original request metadata"}}
+		return askedRequest{user: anonymous}, &denial{http.StatusForbidden, auditFailure,
+			map[string]any{"reason": "missing original request metadata"}}
 	}
 	a, err := s.authenticate(r, false)
 	if err != nil {
