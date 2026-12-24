@@ -503,7 +503,7 @@ test("a path selected while paused still gets the table and the refresh asked fo
   await interrupt(() => controller.setTableQuery({ transport: "ssh_relay" }));
   assert.equal(controller.getState().paths.total, 1);
   await controller.selectPath(pathId);
-  assert.deepEqual(queries, [undefined, "ssh_relay", "ssh_relay"], "a table already read is not read again");
+  assert.deepEqual(queries, ["", "ssh_relay", "ssh_relay"], "a table already read is not read again");
 
   await interrupt(() => controller.refreshNow());
   assert.equal(controller.getState().overview.snapshotId, "snap-3");

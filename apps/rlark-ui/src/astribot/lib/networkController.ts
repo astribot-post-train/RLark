@@ -241,42 +241,23 @@ export class NetworkObservabilityController {
     return this.overviewScope?.cluster === this.state.scope.cluster && this.overviewScope?.node === this.state.scope.node;
   }
 
-  private fetchOverview(signal: AbortSignal) {
-    const { cluster, node } = this.state.scope;
-    return this.api.getOverview({ cluster: cluster || undefined, node: node || undefined }, { signal });
-  }
-
   private async readSnapshot(overview: NetworkOverviewResponse, signal: AbortSignal) {
-    const { tableQuery: query, scope } = this.state;
-    const paths = await this.api.getPaths(
-      {
-        snapshotId: overview.snapshotId,
-        cluster: scope.cluster || undefined,
-        node: scope.node || undefined,
-        cursor: query.cursor || undefined,
-        limit: query.limit,
-        transport: query.transport || undefined,
-        state: query.state || undefined,
-        source: query.source || undefined,
-        destination: query.destination || undefined,
-        sort: query.sort,
-        order: query.order,
-      },
-      { signal },
-    );
+    const { scope, tableQuery } = this.state;
+    const paths = await this.api.getPaths({ snapshotId: overview.snapshotId, ...scope, ...tableQuery }, { signal });
     const selectedPathId = pickSelectedPathId(this.state.selectedPathId, paths, overview);
     const samples = selectedPathId ? await this.fetchSamples(selectedPathId, overview, signal) : null;
     return { overview, paths, selectedPathId, samples, lastUpdatedAt: overview.serverTime };
   }
 
   private fetchSamples(pathId: string, overview: NetworkOverviewResponse, signal: AbortSignal) {
-    return this.api.getPathSamples(pathId, { snapshotId: overview.snapshotId, rangeSeconds: this.state.rangeSeconds }, { signal });
+    const { rangeSeconds } = this.state;
+    return this.api.getPathSamples(pathId, { snapshotId: overview.snapshotId, rangeSeconds }, { signal });
   }
 
   private async load(from: CycleStart, signal: AbortSignal): Promise<Partial<NetworkObservabilityState>> {
-    const { selectedPathId, tableQuery } = this.state;
+    const { scope, selectedPathId, tableQuery } = this.state;
     const cached = from !== "overview" && this.overviewMatchesScope() ? this.state.overview : null;
-    const overview = cached ?? (await this.fetchOverview(signal));
+    const overview = cached ?? (await this.api.getOverview(scope, { signal }));
     try {
       if (cached && from === "samples" && selectedPathId && this.pathsQuery === tableQuery)
         return { samples: await this.fetchSamples(selectedPathId, cached, signal) };
@@ -284,7 +265,7 @@ export class NetworkObservabilityController {
     } catch (error) {
       if (!isStatusError(error, 409)) throw error;
       // The snapshot expired between requests: take a new one and read everything from it.
-      const renewed = await this.fetchOverview(signal);
+      const renewed = await this.api.getOverview(scope, { signal });
       const staleRefresh = { count: this.state.staleRefresh.count + 1, lastRefreshedAt: renewed.serverTime };
       return { ...(await this.readSnapshot(renewed, signal)), staleRefresh };
     }
@@ -310,7 +291,8 @@ export class NetworkObservabilityController {
       this.update({ ...settled, ...loaded });
     } catch (error) {
       if (signal.aborted) return;
-      this.update(isStatusError(error, 404) ? { ...settled, disabled: true } : { ...settled, error: toObservabilityError(error) });
+      const outcome = isStatusError(error, 404) ? { disabled: true } : { error: toObservabilityError(error) };
+      this.update({ ...settled, ...outcome });
     } finally {
       if (!signal.aborted) {
         this.activeAbort = null;
