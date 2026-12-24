@@ -159,10 +159,20 @@ func configureDevice(d *desired, key wgtypes.Key, dialling *redial) error {
 	if config.ListenPort == nil || *config.ListenPort != 0 {
 		return nil
 	}
-	// A peer that answers learns the new port from the next packet it gets,
-	// so each gets one now: what it sends meanwhile goes to the old.
+	nudge(d, current)
+	return nil
+}
+
+// nudge sends every peer that answers a packet through the tunnel. A peer
+// learns the node's new port from the next packet it gets; what it sends
+// meanwhile goes to the old.
+func nudge(d *desired, current *wgtypes.Device) {
+	answered := map[wgtypes.Key]bool{}
 	for _, p := range current.Peers {
-		if time.Since(p.LastHandshakeTime) > handshakeAge || len(p.AllowedIPs) == 0 {
+		answered[p.PublicKey] = time.Since(p.LastHandshakeTime) <= handshakeAge
+	}
+	for _, p := range d.peers {
+		if !answered[p.PublicKey] {
 			continue
 		}
 		if conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: p.AllowedIPs[0].IP, Port: 9}); err == nil {
@@ -170,7 +180,6 @@ func configureDevice(d *desired, key wgtypes.Key, dialling *redial) error {
 			conn.Close()
 		}
 	}
-	return nil
 }
 
 // apply reconciles the kernel with d, and removes the routes it installed on

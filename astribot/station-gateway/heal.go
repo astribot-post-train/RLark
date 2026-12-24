@@ -168,8 +168,10 @@ func peerTo(url string, d *desired) (wgtypes.Key, bool) {
 		return wgtypes.Key{}, false
 	}
 	for _, p := range d.peers {
-		if slices.ContainsFunc(p.AllowedIPs, func(allowed net.IPNet) bool { return slices.ContainsFunc(addresses, allowed.Contains) }) {
-			return p.PublicKey, true
+		for _, allowed := range p.AllowedIPs {
+			if slices.ContainsFunc(addresses, allowed.Contains) {
+				return p.PublicKey, true
+			}
 		}
 	}
 	return wgtypes.Key{}, false
