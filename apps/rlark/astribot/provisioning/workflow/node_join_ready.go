@@ -57,7 +57,7 @@ func (r *nodeJoinRun) station(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		if enrollment != nil {
 			phase, address = enrollment.Status.Phase, enrollment.Status.Address
 		}
-		admission, err := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(r.namespace).Get(ctx, node, metav1.GetOptions{})
+		admission, err := r.g.admissions(r.namespace).Get(ctx, node, metav1.GetOptions{})
 		if err != nil {
 			return false, err
 		}

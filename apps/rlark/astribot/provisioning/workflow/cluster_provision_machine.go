@@ -140,7 +140,9 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 
 // installControlPlane runs the installer on the machine, bound to this making before it starts and with the UID of the
 // cluster it made recorded after, so that a clear knows both for its own.
-func (r *provisionRun) installControlPlane(ctx context.Context, machine provisioning.Machine, p *rlarkv1alpha1.ClusterProvision, document string) (string, error) {
+func (r *provisionRun) installControlPlane(
+	ctx context.Context, machine provisioning.Machine, p *rlarkv1alpha1.ClusterProvision, document string,
+) (string, error) {
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "bind_installer"), nil, nil); err != nil {
 		return "", fmt.Errorf("bind the installer to this making: %w", err)
 	}

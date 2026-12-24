@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 )
 
 const machineNamespace = "station-system"
@@ -19,6 +20,14 @@ const maxNodeAdmissionRequestBytes = 16 * 1024
 
 func (g *Service) admissionService() stationidentity.AdmissionService {
 	return stationidentity.AdmissionService{Client: g.stationClient, Bootstrap: g.stationBootstrap}
+}
+
+func (g *Service) admissions(namespace string) dynamic.ResourceInterface {
+	return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+}
+
+func (g *Service) machines() dynamic.ResourceInterface {
+	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
 }
 
 func fromUnstructured[T any](u *unstructured.Unstructured) (*T, error) {
@@ -86,7 +95,7 @@ func (g *Service) networkEnrollment(ctx context.Context, namespace, name string)
 // admissionAddresses are the tunnel addresses the node admissions hold (pinned, or allocated by station-controller):
 // a machine that joined by a code has its address there, not in the SiteNetwork.
 func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
-	admissions, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("").List(ctx, metav1.ListOptions{})
+	admissions, err := g.admissions("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list node admissions: %w", err)
 	}

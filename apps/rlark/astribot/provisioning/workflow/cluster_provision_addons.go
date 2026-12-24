@@ -83,7 +83,8 @@ func (g *Service) applyAddon(ctx context.Context, cluster string, spec rlarkv1al
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current, err := client.Get(ctx, spec.AddonName, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
-			_, err = client.Create(ctx, &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: spec.AddonName, Namespace: cluster}, Spec: spec}, metav1.CreateOptions{})
+			addon := &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: spec.AddonName, Namespace: cluster}, Spec: spec}
+			_, err = client.Create(ctx, addon, metav1.CreateOptions{})
 			return err
 		}
 		if err != nil {

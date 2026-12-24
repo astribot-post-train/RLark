@@ -26,7 +26,9 @@ const (
 // dialNodeJoinMachine logs in to the join's machine, which must show the host key it was scanned with, or the one the
 // request gave, or the one its first login showed. A scanned machine is reached through its site's relay when the
 // management plane cannot dial it directly.
-func (g *Service) dialNodeJoinMachine(ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte) (provisioning.Machine, string, error) {
+func (g *Service) dialNodeJoinMachine(
+	ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte,
+) (provisioning.Machine, string, error) {
 	if len(sudoPassword) == 0 {
 		sudoPassword = password
 	}

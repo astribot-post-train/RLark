@@ -77,7 +77,9 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	if model := j.Annotations[NodeJoinModelAnnotation]; model != "" {
 		machineIntent["model"] = model
 	}
-	request := &stationidentity.IssueAdmissionRequest{ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels, Machine: machineIntent}
+	request := &stationidentity.IssueAdmissionRequest{
+		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels, Machine: machineIntent,
+	}
 	issued, _, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
 		stationidentity.AdmissionSSHLoginAnnotation:   joinLogin(j),
 		stationidentity.AdmissionSSHHostKeyAnnotation: j.Status.HostKey,
@@ -101,7 +103,9 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 }
 
 // followInstall follows the unit rlark-join to its end, and records the Node UID its installer reports.
-func (r *nodeJoinRun) followInstall(ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin, admission types.NamespacedName) (string, error) {
+func (r *nodeJoinRun) followInstall(
+	ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin, admission types.NamespacedName,
+) (string, error) {
 	last, status := "", ""
 	var receipts []string
 	_, err := machine.Run(ctx, joinUnitScript(j, "follow_unit", ""), nil, func(line string) {
@@ -136,7 +140,7 @@ func (r *nodeJoinRun) followInstall(ctx context.Context, machine provisioning.Ma
 
 // installReadback is the admission's story of the code, and how the line ended.
 func (r *nodeJoinRun) installReadback(ctx context.Context, admission types.NamespacedName, ended string) string {
-	object, err := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(admission.Namespace).Get(ctx, admission.Name, metav1.GetOptions{})
+	object, err := r.g.admissions(admission.Namespace).Get(ctx, admission.Name, metav1.GetOptions{})
 	if err != nil {
 		return ended
 	}
@@ -154,9 +158,10 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 	if len(failure) > 1000 {
 		failure = strings.ToValidUTF8(failure[:1000], "")
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{stationidentity.AdmissionInstallFailureAnnotation: failure}}})
-	admissions := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(admission.Namespace)
-	if _, err := admissions.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
+		"annotations": map[string]string{stationidentity.AdmissionInstallFailureAnnotation: failure},
+	}})
+	if _, err := g.admissions(admission.Namespace).Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", admission.String())
 	}
 }

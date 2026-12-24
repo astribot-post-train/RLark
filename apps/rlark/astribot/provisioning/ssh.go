@@ -31,9 +31,11 @@ func DialMachine(
 
 // DialMachineRelay reaches the same pinned host through an authorized relay.
 func DialMachineRelay(
-	ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm, relayEndpoint, relayToken string,
+	ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte,
+	hostKey, hostKeyAlgorithm, relayEndpoint, relayToken string,
 ) (Machine, string, error) {
-	client, shown, err := nodessh.DialRelay(ctx, relayEndpoint, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, relayToken, password)
+	client, shown, err := nodessh.DialRelay(
+		ctx, relayEndpoint, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, relayToken, password)
 	return withSudo(ctx, client, shown, err, machine.User, sudoPassword)
 }
 
@@ -61,7 +63,9 @@ func ForgetLoginKey(ctx context.Context, machine Machine) error {
 }
 
 // withSudo finishes a login: the account must be able to use sudo with sudoPassword.
-func withSudo(ctx context.Context, client *ssh.Client, shown string, dialErr *nodessh.Error, user string, sudoPassword []byte) (Machine, string, error) {
+func withSudo(
+	ctx context.Context, client *ssh.Client, shown string, dialErr *nodessh.Error, user string, sudoPassword []byte,
+) (Machine, string, error) {
 	if dialErr != nil {
 		return nil, "", dialErr
 	}
@@ -82,7 +86,8 @@ func (m *provisionSSH) Run(ctx context.Context, script string, stdin io.Reader, 
 	input := nodessh.SudoInput(m.sudoPassword)
 	defer clear(input)
 	var out strings.Builder
-	err := nodessh.Follow(ctx, m.client, nodessh.Sudo(m.user)+"sh -c "+nodessh.Quote(script)+" 2>&1", nodessh.SudoStdin(m.user, input, stdin), func(text string) {
+	command := nodessh.Sudo(m.user) + "sh -c " + nodessh.Quote(script) + " 2>&1"
+	err := nodessh.Follow(ctx, m.client, command, nodessh.SudoStdin(m.user, input, stdin), func(text string) {
 		out.WriteString(text + "\n")
 		if line != nil {
 			line(text)

@@ -122,12 +122,15 @@ func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alph
 		Status:     newProvisionStatus(),
 	}
 	if req.NodeName == "" {
-		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{Address: req.Address, Port: req.Port, User: req.User, TunnelEndpoint: req.TunnelEndpoint}
+		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{
+			Address: req.Address, Port: req.Port, User: req.User, TunnelEndpoint: req.TunnelEndpoint,
+		}
 		return p, provisionStages[0]
 	}
 	// The machine that joins by a code checks itself and brings its installer (the code's line).
 	for _, stage := range []string{stagePrecheck, stageBundle} {
-		setStage(p.Status.Stages, &p.Status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageSkipped, "done by the line of the code on the machine", "")
+		setStage(p.Status.Stages, &p.Status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageSkipped,
+			"done by the line of the code on the machine", "")
 	}
 	p.Status.Facts.NodeName = req.NodeName
 	return p, stageDeclare

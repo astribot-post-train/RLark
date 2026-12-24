@@ -84,7 +84,8 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 		as = "hub, endpoint " + p.Spec.Machine.TunnelEndpoint
 	}
 	readback := fmt.Sprintf("site %s; %s → %s; node %s at %s, %s; %s → %s; Pod %s, Service %s",
-		p.Spec.Site, facts.ControlPlaneName, facts.TunnelAddress, facts.NodeName, facts.TunnelAddress, as, registryHost, origin, facts.PodSubnet, facts.ServiceSubnet)
+		p.Spec.Site, facts.ControlPlaneName, facts.TunnelAddress, facts.NodeName, facts.TunnelAddress, as,
+		registryHost, origin, facts.PodSubnet, facts.ServiceSubnet)
 	if len(unread) > 0 {
 		readback += "; not read (offline): " + strings.Join(unread, ", ")
 	}
@@ -100,7 +101,9 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 
 // declareNetworks chooses the provision's address and subnets, declares them in the SiteNetwork and records them in the
 // provision. One making at a time: the next one sees what this one chose in its record.
-func (g *Service) declareNetworks(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, registryHost, server string) (origin string, unread []string, err error) {
+func (g *Service) declareNetworks(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, registryHost, server string,
+) (origin string, unread []string, err error) {
 	g.declaring.Lock()
 	defer g.declaring.Unlock()
 	taken, otherAddresses, unread, err := g.takenNetworks(ctx, p)
@@ -155,7 +158,9 @@ func checkProvisionSite(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.C
 // takenNetworks are the Pod and Service networks and tunnel addresses other clusters hold: other makings' records
 // and, until the provision has chosen its subnets, every online cluster's own API. unread names
 // the clusters that were offline and so not read.
-func (g *Service) takenNetworks(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (taken []netip.Prefix, addresses, unread []string, err error) {
+func (g *Service) takenNetworks(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision,
+) (taken []netip.Prefix, addresses, unread []string, err error) {
 	others, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("list cluster provisions: %w", err)
@@ -202,7 +207,9 @@ func appendPrefixes(taken []netip.Prefix, cidrs ...string) []netip.Prefix {
 // allocateProvisionNetwork names the provision's control plane and gives it its tunnel address (the one the SiteNetwork
 // declares for it, or the lowest free) and, once, Pod and Service subnets free of every network in sight. An address
 // chosen before is held by the SiteNetwork alone: when the update that declared it was refused, another may have it.
-func allocateProvisionNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, taken []netip.Prefix, otherAddresses []string) error {
+func allocateProvisionNetwork(
+	network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, taken []netip.Prefix, otherAddresses []string,
+) error {
 	facts := &p.Status.Facts
 	facts.ControlPlaneName = controlPlaneName(p.Name)
 	node, _ := provisioning.DeclaredNode(network, p.Name, facts.NodeName)
@@ -230,7 +237,9 @@ func allocateProvisionNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1al
 // editProvisionSiteNetwork declares the provision's site, control-plane name and, for a machine RLark logs in to,
 // its hub, under a receipt that proves the declarations are this provision's. management is the name the global
 // names give the management machine, where the Gateway runs.
-func editProvisionSiteNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, registryHost, origin, management string) error {
+func editProvisionSiteNetwork(
+	network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, registryHost, origin, management string,
+) error {
 	facts := p.Status.Facts
 	owner, receipt := provisionNetworkReceipt(p, network)
 	declared := provisioning.SiteOf(network, p.Name) != "" || provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) != ""

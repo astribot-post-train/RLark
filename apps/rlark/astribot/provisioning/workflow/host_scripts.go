@@ -59,7 +59,8 @@ func (h joinHost) script(function string) string {
 	if h.mayResetWorker {
 		mayReset = "yes"
 	}
-	return "set -eu\n" + provisioning.Assign("bootstrap", provisioning.BootstrapDir, "marker", joinTunnelHostMarker, "owner", string(h.owner),
+	return "set -eu\n" + provisioning.Assign(
+		"bootstrap", provisioning.BootstrapDir, "marker", joinTunnelHostMarker, "owner", string(h.owner),
 		"join_identity", h.identity, "may_reset_worker", mayReset,
 		"inspected_worker", h.inspected.worker, "inspected_marker", h.inspected.markerDigest, "inspected_document", h.inspected.documentDigest) +
 		hostClaimFunctions + joinHostFunctions + function + "\n"

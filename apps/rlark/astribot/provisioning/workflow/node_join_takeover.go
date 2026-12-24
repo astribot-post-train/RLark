@@ -50,8 +50,9 @@ func (g *Service) authorizeTakeover(ctx context.Context, machine provisioning.Ma
 	if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
 		return inspected, err
 	}
+	inspected.markerDigest = markerDigest
 	// Machine.Run captures complete lines and can normalize the final newline: hash the shell's representation.
-	inspected.markerDigest, inspected.documentDigest = markerDigest, fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimRight(document, "\n"))))
+	inspected.documentDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimRight(document, "\n"))))
 	return inspected, nil
 }
 

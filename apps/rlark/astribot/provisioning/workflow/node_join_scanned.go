@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -27,7 +26,7 @@ const (
 
 // readMachine reads the Machine discovery recorded.
 func (g *Service) readMachine(ctx context.Context, name string) (*stationv1alpha1.Machine, error) {
-	object, err := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(ctx, name, metav1.GetOptions{})
+	object, err := g.machines().Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -60,8 +59,10 @@ type scannedEntry struct {
 
 func scannedEntryOf(machine *stationv1alpha1.Machine) scannedEntry {
 	entry := machine.Status.Entry
-	return scannedEntry{address: entry.Address, hostKey: entry.HostKeyFingerprint, algorithm: entry.HostKeyAlgorithm, site: machine.Spec.Site,
-		port: entry.Port, admitted: machine.Spec.Admit != nil}
+	return scannedEntry{
+		address: entry.Address, port: entry.Port, hostKey: entry.HostKeyFingerprint, algorithm: entry.HostKeyAlgorithm,
+		site: machine.Spec.Site, admitted: machine.Spec.Admit != nil,
+	}
 }
 
 // scannedCandidate reads the scanned Machine the request names and takes its address, port and host key, which the
@@ -96,7 +97,9 @@ func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinR
 
 // claimScannedMachine records the join's admission on the scanned Machine, if it is still the one the login
 // reached, and marks join as its claimant. The patch carries the version read, so a concurrent change refuses it.
-func (g *Service) claimScannedMachine(ctx context.Context, candidate *stationv1alpha1.Machine, request createNodeJoinRequest, join *rlarkv1alpha1.NodeJoin) error {
+func (g *Service) claimScannedMachine(
+	ctx context.Context, candidate *stationv1alpha1.Machine, request createNodeJoinRequest, join *rlarkv1alpha1.NodeJoin,
+) error {
 	changed := conflict("scanned Machine changed before its admission was recorded; refresh and retry")
 	latest, err := g.readMachine(ctx, candidate.Name)
 	if err != nil {
@@ -113,8 +116,7 @@ func (g *Service) claimScannedMachine(ctx context.Context, candidate *stationv1a
 			RequestedBy: join.Spec.RequestedBy, RequestedAt: metav1.Now(),
 		}},
 	})
-	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
-	if _, err := machines.Patch(ctx, latest.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	if _, err := g.machines().Patch(ctx, latest.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return changed
 	}
 	join.Labels[nodeJoinMachineAnnotation] = candidate.Name
@@ -125,10 +127,11 @@ func (g *Service) claimScannedMachine(ctx context.Context, candidate *stationv1a
 
 // clearNodeJoinMachineAdmission takes back the admission the join recorded on its scanned Machine, if it is still there.
 func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1alpha1.NodeJoin) error {
-	name, uid, claim := j.Annotations[nodeJoinMachineAnnotation], types.UID(j.Annotations[nodeJoinMachineUID]), j.Annotations[nodeJoinMachineClaim]
+	claim := j.Annotations[nodeJoinMachineClaim]
 	if claim == "" {
 		return nil
 	}
+	name, uid := j.Annotations[nodeJoinMachineAnnotation], types.UID(j.Annotations[nodeJoinMachineUID])
 	machine, err := g.readMachine(ctx, name)
 	if apierrors.IsNotFound(err) {
 		return nil
@@ -147,6 +150,6 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 		"metadata": map[string]any{"resourceVersion": machine.ResourceVersion, "annotations": map[string]any{nodeJoinMachineClaim: nil}},
 		"spec":     map[string]any{"admit": nil},
 	})
-	_, err = g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err = g.machines().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
 }

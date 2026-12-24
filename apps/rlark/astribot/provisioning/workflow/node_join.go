@@ -69,7 +69,9 @@ func NodeJoinName(cluster, node string) string { return cluster + "." + node }
 
 // newJoinStatus is the status of a join that has not started: every stage pending.
 func newJoinStatus(hostKey string) rlarkv1alpha1.NodeJoinStatus {
-	return rlarkv1alpha1.NodeJoinStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: joinStages[0], HostKey: hostKey, Stages: pendingStages(joinStages)}
+	return rlarkv1alpha1.NodeJoinStatus{
+		Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: joinStages[0], HostKey: hostKey, Stages: pendingStages(joinStages),
+	}
 }
 
 // writeJoinStatus changes the status of a NodeJoin as it is now.
@@ -104,7 +106,8 @@ func (g *Service) InterruptNodeJoins(ctx context.Context) error {
 		if j.Status.Phase != rlarkv1alpha1.ClusterProvisionRunning {
 			continue
 		}
-		if err := g.writeJoinStatus(ctx, j.Name, func(status *rlarkv1alpha1.NodeJoinStatus) { interruptedStage(joinBook(status)) }); err != nil {
+		interrupt := func(status *rlarkv1alpha1.NodeJoinStatus) { interruptedStage(joinBook(status)) }
+		if err := g.writeJoinStatus(ctx, j.Name, interrupt); err != nil {
 			return err
 		}
 	}

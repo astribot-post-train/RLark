@@ -65,7 +65,7 @@ func (g *Service) retireJoinAdmission(
 	if receipt.AdmissionUID != "" && receipt.AdmissionUID != admission.UID {
 		return admissionCleanupConflict(j, "the Admission identity does not match the original cleanup")
 	}
-	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+	resource := g.admissions(namespace)
 	version, err := fenceAdmission(ctx, resource, j, admission, receipt)
 	if err != nil {
 		return err

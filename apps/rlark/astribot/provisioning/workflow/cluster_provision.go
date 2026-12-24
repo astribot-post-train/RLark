@@ -66,11 +66,13 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 		default:
 			// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
 			if p.Status.Stage == stageAccept {
-				if err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{})
+				if err != nil && !apierrors.IsNotFound(err) {
 					return fmt.Errorf("delete the check Job of %s: %w", p.Name, err)
 				}
 			}
-			if err := g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) { interruptedStage(provisionBook(status)) }); err != nil {
+			interrupt := func(status *rlarkv1alpha1.ClusterProvisionStatus) { interruptedStage(provisionBook(status)) }
+			if err := g.writeProvisionStatus(ctx, p.Name, interrupt); err != nil {
 				return err
 			}
 		}
@@ -98,7 +100,9 @@ func provisionBook(status *rlarkv1alpha1.ClusterProvisionStatus) stageBook {
 
 // newProvisionStatus is the status of a making that has not started: every stage pending.
 func newProvisionStatus() rlarkv1alpha1.ClusterProvisionStatus {
-	return rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: provisionStages[0], Stages: pendingStages(provisionStages)}
+	return rlarkv1alpha1.ClusterProvisionStatus{
+		Phase: rlarkv1alpha1.ClusterProvisionRunning, Stage: provisionStages[0], Stages: pendingStages(provisionStages),
+	}
 }
 
 type provisionStageFunc = func(*provisionRun, context.Context, *rlarkv1alpha1.ClusterProvision) (string, error)
@@ -158,7 +162,8 @@ func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}
 	if p.Status.HostKey == "" {
-		if err := r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) { status.HostKey = hostKey }); err != nil {
+		pin := func(status *rlarkv1alpha1.ClusterProvisionStatus) { status.HostKey = hostKey }
+		if err := r.g.writeProvisionStatus(ctx, r.name, pin); err != nil {
 			_ = machine.Close()
 			return nil, err
 		}

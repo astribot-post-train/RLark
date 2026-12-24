@@ -124,10 +124,14 @@ func (g *Service) recordNodeJoin(
 		return nil, err
 	}
 	join := &rlarkv1alpha1.NodeJoin{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{nodeJoinClusterLabel: request.ClusterID}, Annotations: nodeJoinAnnotations(request, hostKey)},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name, Labels: map[string]string{nodeJoinClusterLabel: request.ClusterID}, Annotations: nodeJoinAnnotations(request, hostKey),
+		},
 		Spec: rlarkv1alpha1.NodeJoinSpec{
 			ClusterID: request.ClusterID, NodeName: request.NodeName, RequestedBy: actor,
-			Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User, TunnelEndpoint: request.TunnelEndpoint},
+			Machine: rlarkv1alpha1.NodeJoinMachine{
+				Address: request.Address, Port: request.Port, User: request.User, TunnelEndpoint: request.TunnelEndpoint,
+			},
 		},
 	}
 	if candidate != nil {
@@ -153,12 +157,16 @@ func (g *Service) recordNodeJoin(
 
 // loginNodeJoin logs in to the request's machine, within a minute, and names its node after its host when the
 // request names none. It answers the host key the machine showed.
-func (g *Service) loginNodeJoin(ctx context.Context, request *createNodeJoinRequest, password, sudoPassword []byte) (provisioning.Machine, string, error) {
+func (g *Service) loginNodeJoin(
+	ctx context.Context, request *createNodeJoinRequest, password, sudoPassword []byte,
+) (provisioning.Machine, string, error) {
 	login, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	probe := &rlarkv1alpha1.NodeJoin{
 		ObjectMeta: metav1.ObjectMeta{Annotations: nodeJoinAnnotations(*request, request.HostKey)},
-		Spec:       rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User}},
+		Spec: rlarkv1alpha1.NodeJoinSpec{
+			Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User},
+		},
 	}
 	machine, hostKey, err := g.dialNodeJoinMachine(login, probe, password, sudoPassword)
 	var failure *nodessh.Error
@@ -173,7 +181,8 @@ func (g *Service) loginNodeJoin(ctx context.Context, request *createNodeJoinRequ
 	name, err := machine.Run(login, "hostname", nil, nil)
 	if request.NodeName = nodeNameOfHost(name); err != nil || request.NodeName == "" {
 		_ = machine.Close()
-		return nil, "", &refusal{http.StatusBadRequest, "NodeName", fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
+		return nil, "", &refusal{http.StatusBadRequest, "NodeName",
+			fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
 	}
 	return machine, hostKey, nil
 }
@@ -227,7 +236,7 @@ func nodeJoinRequestProblem(request createNodeJoinRequest, password, sudoPasswor
 	switch {
 	case request.ClusterID == "":
 		return "cluster_id is required"
-	case request.Address == "" || net.ParseIP(request.Address) == nil && len(validation.IsDNS1123Subdomain(request.Address)) > 0:
+	case net.ParseIP(request.Address) == nil && len(validation.IsDNS1123Subdomain(request.Address)) > 0:
 		return "address must be an IP address or host name"
 	case request.Port < 1 || request.Port > 65535:
 		return "port must be 1-65535"
@@ -285,10 +294,11 @@ func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID 
 		items = append(items, j)
 	}
 	slices.SortStableFunc(items, func(a, b rlarkv1alpha1.NodeJoin) int {
-		if running := (a.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning); running != (b.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning) {
-			if running {
-				return -1
-			}
+		aRuns, bRuns := a.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning, b.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning
+		switch {
+		case aRuns && !bRuns:
+			return -1
+		case bRuns && !aRuns:
 			return 1
 		}
 		return b.CreationTimestamp.Compare(a.CreationTimestamp.Time)
@@ -408,7 +418,10 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 		g.respondJoinError(c, conflict("the SSH join has no verified original Node UID; provide the SSH password or select machine_gone to abandon the attempt"))
 		return
 	}
-	run := &joinClear{g: g, j: j, namespace: namespace, actor: g.http.Actor(c), password: password, sudoPassword: sudoPassword, machineGone: request.MachineGone}
+	run := &joinClear{
+		g: g, j: j, namespace: namespace, actor: g.http.Actor(c),
+		password: password, sudoPassword: sudoPassword, machineGone: request.MachineGone,
+	}
 	if err := run.run(c.Request.Context()); err != nil {
 		status := http.StatusBadGateway
 		if apierrors.IsConflict(err) {

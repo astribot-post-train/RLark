@@ -56,7 +56,8 @@ type provisionRelease struct {
 func (g *Service) currentRelease(ctx context.Context) (provisionRelease, error) {
 	record, err := g.rawClient.CoreV1().ConfigMaps(release.RecordNamespace).Get(ctx, release.RecordName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return provisionRelease{}, fmt.Errorf("there is no release record (%s/%s): a cluster is made at the release the site is at, which the release command records",
+		return provisionRelease{}, fmt.Errorf("there is no release record (%s/%s): "+
+			"a cluster is made at the release the site is at, which the release command records",
 			release.RecordNamespace, release.RecordName)
 	}
 	if err != nil {
@@ -228,7 +229,9 @@ func (g *Service) declareNodeAgents(ctx context.Context, p *rlarkv1alpha1.Cluste
 }
 
 // waitCluster waits until the Cluster's status is what reached tells, which what names.
-func (g *Service) waitCluster(ctx context.Context, name string, within time.Duration, what string, reached func(rlarkv1alpha1.ClusterStatus) bool) error {
+func (g *Service) waitCluster(
+	ctx context.Context, name string, within time.Duration, what string, reached func(rlarkv1alpha1.ClusterStatus) bool,
+) error {
 	phase := "absent"
 	return await(within, func() string { return fmt.Sprintf("cluster %s is %s after %s, not %s", name, phase, within, what) }, func() (bool, error) {
 		cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, name, metav1.GetOptions{})
@@ -271,7 +274,8 @@ func (r *provisionRun) station(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 		StationAPIURL: "https://" + r.g.stationBootstrap.TunnelAddress(), StationAPICA: ca,
 		AgentImage: release.Images["station-agent"], WireguardImage: release.Images["station-wireguard"], PullSecret: pull,
 		Manifests: stationmember.Manifests{
-			MemberRBAC: release.Files[releaseFileMemberRBAC], OperationRBAC: release.Files[releaseFileOperationRBAC], StationAgent: release.Files[releaseFileStationAgent],
+			MemberRBAC: release.Files[releaseFileMemberRBAC], OperationRBAC: release.Files[releaseFileOperationRBAC],
+			StationAgent: release.Files[releaseFileStationAgent],
 		},
 	}); err != nil {
 		return "", err

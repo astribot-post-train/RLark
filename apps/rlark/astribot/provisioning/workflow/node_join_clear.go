@@ -33,7 +33,8 @@ func (r *joinClear) did(format string, args ...any) {
 // lacksNodeUID is whether the join's installer may have made a Node whose UID it never reported: once its install stage
 // ran, its code may have been redeemed.
 func lacksNodeUID(j *rlarkv1alpha1.NodeJoin) bool {
-	return j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded && stageBegun(j.Status.Stages, stageInstall) && j.Annotations[nodeJoinNodeUID] == ""
+	installerRan := j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded && stageBegun(j.Status.Stages, stageInstall)
+	return installerRan && j.Annotations[nodeJoinNodeUID] == ""
 }
 
 // run clears the join. One that succeeded leaves its node in the cluster: only its record goes (a node is removed on
@@ -76,7 +77,7 @@ func (r *joinClear) withoutNodeUID(ctx context.Context) (preserved bool, err err
 	if err != nil {
 		return false, err
 	}
-	object, err := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(r.namespace).Get(ctx, j.Spec.NodeName, metav1.GetOptions{})
+	object, err := r.g.admissions(r.namespace).Get(ctx, j.Spec.NodeName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		if receipt.AdmissionUID == "" && r.machineGone && j.Status.Facts.AdmissionIssuedAt != nil && j.Status.Facts.DeclaredHub {
 			return false, admissionCleanupConflict(j, "issued admission is missing, so the SSH join and its Hub declaration require ownership verification")

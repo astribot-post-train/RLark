@@ -45,7 +45,9 @@ func (e *Error) Error() string { return e.Err.Error() }
 // before and its key is accepted; with it, a machine without that key is
 // refused before anything is sent to authenticate. A non-empty
 // hostKeyAlgorithm is the type of key the machine must show.
-func DialPinned(ctx context.Context, address string, port int, user, hostKey, hostKeyAlgorithm string, password []byte) (*ssh.Client, string, *Error) {
+func DialPinned(
+	ctx context.Context, address string, port int, user, hostKey, hostKeyAlgorithm string, password []byte,
+) (*ssh.Client, string, *Error) {
 	target := net.JoinHostPort(address, strconv.Itoa(port))
 	return login{directly(ctx, target), target, user, passwordAuth(password)}.dial(ctx, hostKey, hostKeyAlgorithm)
 }
@@ -93,7 +95,9 @@ func (c *bufferedConn) Read(buffer []byte) (int, error) { return c.reader.Read(b
 // DialRelay asks an authenticated Station Hub relay to connect to target, then
 // performs the ordinary pinned SSH/password handshake over the returned byte
 // stream. Only the relay token and target address are sent to the Hub.
-func DialRelay(ctx context.Context, relayEndpoint, address string, port int, user, hostKey, hostKeyAlgorithm, token string, password []byte) (*ssh.Client, string, *Error) {
+func DialRelay(
+	ctx context.Context, relayEndpoint, address string, port int, user, hostKey, hostKeyAlgorithm, token string, password []byte,
+) (*ssh.Client, string, *Error) {
 	if strings.TrimSpace(token) == "" || strings.ContainsAny(token, "\r\n \t") {
 		return nil, "", &Error{RelayRejected, errors.New("relay token is missing or malformed")}
 	}

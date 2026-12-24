@@ -37,7 +37,9 @@ const (
 )
 
 // requirements are what a machine that becomes a node of a site must have, by the key the precheck prints for it.
-var requirements = map[string]string{"systemd": "systemd", "tar": "tar", "wireguard": "the wireguard kernel module", "curl": "curl (apt-get could not install it)"}
+var requirements = map[string]string{
+	"systemd": "systemd", "tar": "tar", "wireguard": "the wireguard kernel module", "curl": "curl (apt-get could not install it)",
+}
 
 // ReadMachine reads what a machine that becomes a node of a site needs, and refuses one that lacks it: systemd, tar,
 // curl, the wireguard module, an address of its own network, floor bytes free in /var/lib. It reads too the sha256 of the

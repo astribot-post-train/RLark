@@ -23,8 +23,9 @@ import (
 func checkJob(name, image string, facts rlarkv1alpha1.ClusterProvisionFacts) (*rlarkv1alpha1.Job, string) {
 	// A Pod's hostname is its own name: the node it runs on comes from the downward API.
 	run, want := "echo node=$NODE_NAME; sleep infinity", "node="+facts.NodeName
+	nodeName := &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}
 	container := corev1.Container{Name: "main", Image: image, ImagePullPolicy: corev1.PullIfNotPresent,
-		Env: []corev1.EnvVar{{Name: "NODE_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}}}}
+		Env: []corev1.EnvVar{{Name: "NODE_NAME", ValueFrom: nodeName}}}
 	if len(facts.GPUs) > 0 {
 		run, want = "nvidia-smi -L; sleep infinity", "GPU 0: "
 		container.Resources.Limits = corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")}
@@ -132,7 +133,8 @@ func (g *Service) jobOutput(ctx context.Context, job string) (string, error) {
 	var out strings.Builder
 	var unread []error
 	for _, task := range tasks.Items {
-		pods, err := g.kubeClient.RlinfV1alpha1().Pods(task.Namespace).List(ctx, metav1.ListOptions{LabelSelector: rlarkv1alpha1.PodLabelTaskName + "=" + task.Name})
+		ofTask := metav1.ListOptions{LabelSelector: rlarkv1alpha1.PodLabelTaskName + "=" + task.Name}
+		pods, err := g.kubeClient.RlinfV1alpha1().Pods(task.Namespace).List(ctx, ofTask)
 		if err != nil {
 			unread = append(unread, err)
 			continue

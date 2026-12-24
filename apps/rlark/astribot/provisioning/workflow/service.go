@@ -79,7 +79,10 @@ type Service struct {
 	nodeJoins stagedRuns
 }
 
-func New(config Config, client versioned.Interface, raw kubernetes.Interface, station dynamic.Interface, bootstrap Bootstrap, hooks Hooks, httpTools HTTP) *Service {
+func New(
+	config Config, client versioned.Interface, raw kubernetes.Interface, station dynamic.Interface,
+	bootstrap Bootstrap, hooks Hooks, httpTools HTTP,
+) *Service {
 	return &Service{
 		kubeClient: client, rawClient: raw, stationClient: station, stationBootstrap: bootstrap,
 		namespace: config.ManagementNamespace, serverAddress: config.ServerAddress, stationCAFile: config.StationCAFile,

@@ -230,7 +230,8 @@ func (r *stagedRun) sendInstaller(ctx context.Context, known provisioning.Instal
 // from there.
 func interruptedStage(b stageBook) {
 	*b.phase = rlarkv1alpha1.ClusterProvisionFailed
-	setStage(b.stages, b.stage, *b.stage, rlarkv1alpha1.ClusterProvisionStageFailed, "", "the Gateway restarted during this stage; retry goes on from it")
+	setStage(b.stages, b.stage, *b.stage, rlarkv1alpha1.ClusterProvisionStageFailed, "",
+		"the Gateway restarted during this stage; retry goes on from it")
 }
 
 // stageOf is the record's stage of that name. A record holds every stage from its first status on; one that was never
@@ -251,7 +252,10 @@ func stageBegun(stages []rlarkv1alpha1.ClusterProvisionStage, name string) bool 
 }
 
 // setStage records where one stage of stages stands, and makes it the current one.
-func setStage(stages []rlarkv1alpha1.ClusterProvisionStage, current *string, name string, state rlarkv1alpha1.ClusterProvisionStageState, readback, message string) {
+func setStage(
+	stages []rlarkv1alpha1.ClusterProvisionStage, current *string, name string,
+	state rlarkv1alpha1.ClusterProvisionStageState, readback, message string,
+) {
 	now := metav1.Now()
 	stage := stageOf(stages, name)
 	stage.State, stage.Message = state, message
