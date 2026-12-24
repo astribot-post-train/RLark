@@ -35,7 +35,7 @@ func ReadDeploymentTarget(ctx context.Context, deployments apps.DeploymentInterf
 		return DeploymentTarget{}, errors.New("the cluster Agent Deployment is being deleted")
 	}
 	container := deployment.Spec.Template.Spec.Containers[at]
-	images := Images{Agent: container.Image, Tools: clusteragent.Argument(container.Args, "--image")}
+	images := containerImages(container)
 	if images.Tools == "" {
 		return DeploymentTarget{}, errors.New("cannot identify the current cluster Agent and tools images")
 	}
@@ -79,7 +79,11 @@ func liveImages(deployment *appsv1.Deployment, target DeploymentTarget) (*corev1
 	if deployment.UID != target.UID || deployment.DeletionTimestamp != nil || at < 0 {
 		return nil, Images{}, ErrTargetChanged
 	}
-	return &containers[at], Images{Agent: containers[at].Image, Tools: clusteragent.Argument(containers[at].Args, "--image")}, nil
+	return &containers[at], containerImages(containers[at]), nil
+}
+
+func containerImages(container corev1.Container) Images {
+	return Images{Agent: container.Image, Tools: clusteragent.Argument(container.Args, "--image")}
 }
 
 // DeploymentAtTarget checks the original workload identity, image pair, and rollout status.
