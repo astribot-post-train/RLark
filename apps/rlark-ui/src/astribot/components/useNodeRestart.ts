@@ -182,6 +182,7 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     } catch (reason) {
       const error = submitFailure(reason, t);
       update(target.key, requestID, { phase: "failed", error });
+      tracked.linger(target.key, requestID);
       fail(`${target.node}: ${error}`);
       return;
     }

@@ -220,14 +220,14 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   assert.equal(browser.timers.size, 0);
 });
 
-function mountRestart(node) {
+function mountRestart(node, answer = () => {}) {
   const browser = fakeWindow();
   const sent = [];
   const reloads = [];
   const mounted = mountHook("components/useNodeRestart.ts", (react) => ({
     "../../api": { ApiError },
     "../../backend": { nodesApi: { get: async () => node.answer() } },
-    "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); } } },
+    "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); answer(); } } },
     "../i18n": { bilingual },
     "../lib/nodeRestart": nodeRestart,
     "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
@@ -288,6 +288,16 @@ test("a restart is not written to a replaced machine or over an unfinished reque
   await tick();
   assert.equal(request().phase, "failed");
   assert.match(request().error, /no longer matches the record's uid-1/);
+});
+
+test("a restart the Gateway refuses goes from the card after a while, and the page keeps the reason", async () => {
+  const { tick, start, request, message } = mountRestart({ answer: () => restartNode("uid-1") }, () => { throw new ApiError(409, "conflict"); });
+  await start();
+  assert.equal(request().phase, "failed");
+  assert.match(request().error, /not retried automatically/);
+  await tick();
+  assert.equal(request(), undefined);
+  assert.match(message(), /not retried automatically/);
 });
 
 test("the IAM page asks again on a retry, and signs in and out of a console without the portal", async () => {
