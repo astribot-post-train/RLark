@@ -54,6 +54,8 @@ https://36.103.180.169:51821 {
 		Referrer-Policy no-referrer
 		X-Frame-Options DENY
 	}
+	# What this origin refuses, for Fleet as for RLark. 18081 judges the administrator writes to RLark's API again: the
+	# tunnel reaches it without this proxy.
 	@foreign_origin {
 		header Origin *
 		not header Origin https://36.103.180.169:51821
@@ -63,15 +65,17 @@ https://36.103.180.169:51821 {
 		header Sec-Fetch-Site *
 		not header Sec-Fetch-Site same-origin
 	}
-	@foreign_websocket {
+	# These two must name their origin; a foreign one is refused before them.
+	@websocket_without_origin {
 		header Upgrade websocket
-		not header Origin https://36.103.180.169:51821
+		not header Origin *
 	}
-	@api_write {
+	@write_without_origin {
 		path /fleet/api/* /rlark/api/*
 		not method GET HEAD
-		not header Origin https://36.103.180.169:51821
+		not header Origin *
 	}
+	# The console's addresses written without its prefix.
 	@legacy_document {
 		method GET HEAD
 		path / /overview /admin /admin/ /login
@@ -94,8 +98,8 @@ https://36.103.180.169:51821 {
 		respond @ambiguous_path 404
 		respond @foreign_origin 403
 		respond @foreign_api 403
-		respond @foreign_websocket 403
-		respond @api_write 403
+		respond @websocket_without_origin 403
+		respond @write_without_origin 403
 		redir @legacy_document /rlark/ 302
 		redir @rlark_entry /rlark/admin/stations 302
 		redir @fleet_login /rlark/login?{query} 302
