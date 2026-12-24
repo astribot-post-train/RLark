@@ -192,8 +192,7 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 		g.respondProvisionError(c, err)
 		return
 	}
-	defer g.provisions.end(p.Name)
-	defer clearing.discard()
+	defer clearing.end()
 	if err := clearing.takeBack(c.Request.Context()); err != nil {
 		c.JSON(clearStoppedStatus(err), gin.H{"success": false, "message": err.Error(), "steps": clearing.steps})
 		return

@@ -13,7 +13,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -83,7 +82,7 @@ func (g *Service) recordNodeJoin(
 	written, err := client.UpdateStatus(ctx, j, metav1.UpdateOptions{})
 	if err != nil {
 		_, _ = g.clearNodeJoinMachineAdmission(ctx, join)
-		_ = client.Delete(ctx, name, deleteAsRead(j))
+		_ = deleteAsRead(ctx, j, client.Delete)
 		return nil, fmt.Errorf("write the node join's status: %w", err)
 	}
 	return written, nil
@@ -147,7 +146,7 @@ func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request c
 		sameMachine := other.Spec.Machine.Address == request.Address && other.Spec.Machine.Port == request.Port
 		switch {
 		case other.Name == name && other.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
-			if err := client.Delete(ctx, name, deleteAsRead(&other)); err != nil && !apierrors.IsNotFound(err) {
+			if err := deleteAsRead(ctx, &other, client.Delete); err != nil {
 				return fmt.Errorf("delete the earlier join: %w", err)
 			}
 		case other.Name == name:

@@ -202,7 +202,7 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	// Another Gateway starts while the making waits.
 	restarted := &Service{kubeClient: g.kubeClient, rawClient: g.rawClient, stationClient: g.stationClient, hooks: g.hooks, http: g.http, stationBootstrap: g.stationBootstrap, namespace: g.namespace,
 		apiDial: g.apiDial, waitStep: g.waitStep, now: g.now}
-	if err := g.writeProvisionStatus(context.Background(), "rlark-shenzhen-gpu", func(s *rlarkv1alpha1.ClusterProvisionStatus) { s.Phase = rlarkv1alpha1.ClusterProvisionRunning }); err != nil {
+	if err := g.newProvisionRun("rlark-shenzhen-gpu", "").writeStatus(context.Background(), false, func(s *rlarkv1alpha1.StagedRunStatus) { s.Phase = rlarkv1alpha1.ClusterProvisionRunning }); err != nil {
 		t.Fatal(err)
 	}
 	if err := restarted.InterruptProvisions(context.Background()); err != nil {

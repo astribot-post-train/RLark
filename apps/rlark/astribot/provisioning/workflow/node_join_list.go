@@ -10,7 +10,6 @@ import (
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
@@ -61,7 +60,7 @@ func (g *Service) deleteExpiredJoins(ctx context.Context) error {
 		if !joinExpired(&j) {
 			continue
 		}
-		if err := client.Delete(ctx, j.Name, deleteAsRead(&j)); err != nil && !apierrors.IsNotFound(err) {
+		if err := deleteAsRead(ctx, &j, client.Delete); err != nil {
 			failed = append(failed, err)
 		}
 	}

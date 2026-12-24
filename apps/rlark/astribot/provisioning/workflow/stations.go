@@ -122,9 +122,3 @@ func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
 	}
 	return out, nil
 }
-
-// deleteAsRead deletes the object only if it is still the one read: of that UID, and unchanged.
-func deleteAsRead(object metav1.Object) metav1.DeleteOptions {
-	uid, version := object.GetUID(), object.GetResourceVersion()
-	return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}}
-}

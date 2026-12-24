@@ -66,7 +66,7 @@ func (r *provisionRun) declare(ctx context.Context) (string, error) {
 	if err != nil || server.Hostname() == "" {
 		return "", fmt.Errorf("the Gateway's --server-address %q names no host", r.g.serverAddress)
 	}
-	origin, unread, err := r.g.declareNetworks(ctx, p, registryHost, server.Hostname())
+	origin, unread, err := r.declareNetworks(ctx, registryHost, server.Hostname())
 	if err != nil {
 		return "", err
 	}
@@ -92,9 +92,8 @@ func (r *provisionRun) declare(ctx context.Context) (string, error) {
 
 // declareNetworks chooses the provision's address and subnets, declares them in the SiteNetwork and records them in the
 // provision. One making at a time: the next one sees what this one chose in its record.
-func (g *Service) declareNetworks(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, registryHost, server string,
-) (origin string, unread []string, err error) {
+func (r *provisionRun) declareNetworks(ctx context.Context, registryHost, server string) (origin string, unread []string, err error) {
+	g, p := r.g, r.p
 	g.declaring.Lock()
 	defer g.declaring.Unlock()
 	taken, otherAddresses, unread, err := g.takenNetworks(ctx, p)
@@ -118,9 +117,7 @@ func (g *Service) declareNetworks(
 	if err != nil {
 		return "", nil, err
 	}
-	return origin, unread, g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-		status.Facts = p.Status.Facts
-	})
+	return origin, unread, r.saveFacts(ctx)
 }
 
 // checkProvisionSite refuses a site or cluster the SiteNetwork already has elsewhere, and a SiteNetwork without the

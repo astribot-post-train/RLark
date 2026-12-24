@@ -99,7 +99,7 @@ func (r *joinClear) takeBack(ctx context.Context) error {
 		}
 	}
 	joins := r.g.kubeClient.RlinfV1alpha1().NodeJoins()
-	if err := joins.Delete(ctx, r.j.Name, deleteAsRead(r.j)); err != nil && !apierrors.IsNotFound(err) {
+	if err := deleteAsRead(ctx, r.j, joins.Delete); err != nil {
 		return err
 	}
 	r.steps.did("deleted the record of this SSH join")

@@ -175,8 +175,7 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 		g.respondJoinError(c, err)
 		return
 	}
-	defer g.nodeJoins.end(j.Name)
-	defer clearing.discard()
+	defer clearing.end()
 	if err := clearing.takeBack(c.Request.Context()); err != nil {
 		c.JSON(clearStoppedStatus(err), gin.H{"error": err.Error(), "steps": clearing.steps})
 		return

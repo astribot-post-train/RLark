@@ -74,23 +74,11 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 				return fmt.Errorf("delete the check Job of %s: %w", p.Name, err)
 			}
 		}
-		interrupt := func(status *rlarkv1alpha1.ClusterProvisionStatus) { interruptedStage(&status.StagedRunStatus) }
-		if err := g.writeProvisionStatus(ctx, p.Name, interrupt); err != nil {
+		if err := g.newProvisionRun(p.Name, "").writeStatus(ctx, false, interruptedStage); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// writeProvisionStatus changes the status of a ClusterProvision as it is now.
-func (g *Service) writeProvisionStatus(
-	ctx context.Context, name string, change func(*rlarkv1alpha1.ClusterProvisionStatus),
-) error {
-	client := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
-	return changeObject(ctx, name, client.Get, client.UpdateStatus, func(p *rlarkv1alpha1.ClusterProvision) error {
-		change(&p.Status)
-		return nil
-	})
 }
 
 type provisionStageFunc = func(*provisionRun, context.Context) (string, error)
@@ -119,11 +107,13 @@ var provisionStageFuncs = map[string]provisionStageFunc{
 }
 
 func (r *provisionRun) writeStatus(ctx context.Context, withFacts bool, change func(*rlarkv1alpha1.StagedRunStatus)) error {
-	return r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
+	client := r.g.kubeClient.RlinfV1alpha1().ClusterProvisions()
+	return changeObject(ctx, r.name, client.Get, client.UpdateStatus, func(p *rlarkv1alpha1.ClusterProvision) error {
 		if withFacts {
-			status.Facts = r.p.Status.Facts
+			p.Status.Facts = r.p.Status.Facts
 		}
-		change(&status.StagedRunStatus)
+		change(&p.Status.StagedRunStatus)
+		return nil
 	})
 }
 
@@ -153,8 +143,8 @@ func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}
 	if p.Status.HostKey == "" {
-		pin := func(status *rlarkv1alpha1.ClusterProvisionStatus) { status.HostKey = hostKey }
-		if err := r.g.writeProvisionStatus(ctx, p.Name, pin); err != nil {
+		pin := func(status *rlarkv1alpha1.StagedRunStatus) { status.HostKey = hostKey }
+		if err := r.writeStatus(ctx, false, pin); err != nil {
 			_ = machine.Close()
 			return nil, err
 		}

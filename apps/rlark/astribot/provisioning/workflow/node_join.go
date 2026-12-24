@@ -61,18 +61,6 @@ func (g *Service) newNodeJoinRun(name, namespace, password, sudoPassword string)
 
 func NodeJoinName(cluster, node string) string { return cluster + "." + node }
 
-// writeJoinStatus changes the status of a NodeJoin as it is now.
-func (g *Service) writeJoinStatus(ctx context.Context, name string, change func(*rlarkv1alpha1.NodeJoinStatus)) error {
-	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	return changeObject(ctx, name, client.Get, client.UpdateStatus, func(j *rlarkv1alpha1.NodeJoin) error {
-		if j.Annotations[nodeJoinCleanupAnnotation] != "" {
-			return admissionCleanupConflict(j, "the SSH join is being cleared; retry cleanup")
-		}
-		change(&j.Status)
-		return nil
-	})
-}
-
 // InterruptNodeJoins marks every join that was running when the Gateway stopped: it stopped where it was, and is
 // retried from there. A unit rlark-join still running on the machine is followed again by the retry.
 func (g *Service) InterruptNodeJoins(ctx context.Context) error {
@@ -84,8 +72,7 @@ func (g *Service) InterruptNodeJoins(ctx context.Context) error {
 		if j.Status.Phase != rlarkv1alpha1.ClusterProvisionRunning {
 			continue
 		}
-		interrupt := func(status *rlarkv1alpha1.NodeJoinStatus) { interruptedStage(&status.StagedRunStatus) }
-		if err := g.writeJoinStatus(ctx, j.Name, interrupt); err != nil {
+		if err := g.newNodeJoinRun(j.Name, "", "", "").writeStatus(ctx, false, interruptedStage); err != nil {
 			return err
 		}
 	}
@@ -93,17 +80,17 @@ func (g *Service) InterruptNodeJoins(ctx context.Context) error {
 }
 
 func (r *nodeJoinRun) writeStatus(ctx context.Context, withFacts bool, change func(*rlarkv1alpha1.StagedRunStatus)) error {
-	return r.g.writeJoinStatus(ctx, r.name, func(status *rlarkv1alpha1.NodeJoinStatus) {
-		if withFacts {
-			status.Facts = r.j.Status.Facts
+	client := r.g.kubeClient.RlinfV1alpha1().NodeJoins()
+	return changeObject(ctx, r.name, client.Get, client.UpdateStatus, func(j *rlarkv1alpha1.NodeJoin) error {
+		if j.Annotations[nodeJoinCleanupAnnotation] != "" {
+			return admissionCleanupConflict(j, "the SSH join is being cleared; retry cleanup")
 		}
-		change(&status.StagedRunStatus)
+		if withFacts {
+			j.Status.Facts = r.j.Status.Facts
+		}
+		change(&j.Status.StagedRunStatus)
+		return nil
 	})
-}
-
-// saveFacts writes the facts of the stage that runs, before its end.
-func (r *nodeJoinRun) saveFacts(ctx context.Context) error {
-	return r.writeStatus(ctx, true, func(*rlarkv1alpha1.StagedRunStatus) {})
 }
 
 func (r *nodeJoinRun) read(ctx context.Context) (err error) {

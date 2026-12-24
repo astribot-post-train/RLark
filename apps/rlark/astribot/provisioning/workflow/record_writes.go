@@ -8,6 +8,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // errUnchanged is a change that found nothing to write.
@@ -34,6 +35,15 @@ func changeObject[T any](
 		return nil
 	}
 	return err
+}
+
+// deleteAsRead deletes the object only if it is still the one read, of that UID and unchanged; one that is gone is no error.
+func deleteAsRead(
+	ctx context.Context, object metav1.Object, remove func(context.Context, string, metav1.DeleteOptions) error,
+) error {
+	uid, version := object.GetUID(), object.GetResourceVersion()
+	asRead := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}}
+	return client.IgnoreNotFound(remove(ctx, object.GetName(), asRead))
 }
 
 // resume goes on with the stopped run of record, which what names, from its stage. user, when the request gives one, is

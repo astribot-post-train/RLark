@@ -71,6 +71,12 @@ func (r *stagedRun) start(ctx context.Context, stage string) bool {
 	return true
 }
 
+// end lets go of the object, once the run or the clear that held it is over.
+func (r *stagedRun) end() {
+	r.discard()
+	r.runs.end(r.name)
+}
+
 // discard ends the run's session on the machine and clears its passwords.
 func (r *stagedRun) discard() {
 	if r.machine != nil {
@@ -82,8 +88,7 @@ func (r *stagedRun) discard() {
 
 func (r *stagedRun) run(ctx context.Context, from string) {
 	logger := log.FromContext(ctx).WithValues(r.kind, r.name)
-	defer r.runs.end(r.name)
-	defer r.discard()
+	defer r.end()
 	for _, stage := range r.stages[slices.Index(r.stages, from):] {
 		if !r.step(ctx, logger, stage) {
 			return
@@ -157,6 +162,11 @@ func (r *stagedRun) endStage(ctx context.Context, logger logr.Logger, ended rlar
 		r.record.audit(ctx, ended.Name, ended.State)
 	}
 	return written
+}
+
+// saveFacts writes the facts of the stage that runs, before its end.
+func (r *stagedRun) saveFacts(ctx context.Context) error {
+	return r.record.writeStatus(ctx, true, func(*rlarkv1alpha1.StagedRunStatus) {})
 }
 
 // untilAnswered repeats a read or write of the run's object while the management API is away: a run that gave up there

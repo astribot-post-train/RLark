@@ -102,7 +102,7 @@ func (r *provisionClear) takeBack(ctx context.Context) error {
 		r.steps.did("deleted the cluster %s this making created", p.Name)
 	}
 	provisions := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
-	if err := provisions.Delete(ctx, p.Name, deleteAsRead(p)); err != nil && !apierrors.IsNotFound(err) {
+	if err := deleteAsRead(ctx, p, provisions.Delete); err != nil {
 		return fmt.Errorf("delete the record of the making: %w", err)
 	}
 	r.steps.did("deleted the record of this making")
@@ -124,7 +124,7 @@ func (r *provisionClear) credentials(ctx context.Context) error {
 			r.steps.did("kept credential %s: it has no matching UID ownership record", credential)
 			continue
 		}
-		if err := client.Delete(ctx, credential.Name, deleteAsRead(secret)); err != nil && !apierrors.IsNotFound(err) {
+		if err := deleteAsRead(ctx, secret, client.Delete); err != nil {
 			return fmt.Errorf("delete the credential %s: %w", credential, err)
 		}
 		r.steps.did("deleted the credential %s this making created", credential)
