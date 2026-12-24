@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/idlerelay"
+	"github.com/rlinf/rlark/apps/rlark/astribot/netinterface"
 )
 
 // runTunnel is the tunnel unit of an admitted machine (lib.sh, tunnel_service)
@@ -90,7 +90,7 @@ func preStartCommands(dropIn string) ([]string, error) {
 // InternalIP, the only one the site's other members reach it at.
 func (m *machine) tunnelAddress(ctx context.Context) (string, error) {
 	for waited := false; ; waited = true {
-		if address, err := idlerelay.InterfaceAddress(m.cfg.TunnelInterface); err == nil {
+		if address, err := netinterface.IPv4Address(m.cfg.TunnelInterface); err == nil {
 			return address, nil
 		}
 		if !waited {

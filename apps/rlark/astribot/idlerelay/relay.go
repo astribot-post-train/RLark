@@ -11,7 +11,6 @@ package idlerelay
 import (
 	"bufio"
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -35,25 +34,6 @@ func Allowed(allow []string, target string) bool {
 		}
 	}
 	return len(allow) == 0
-}
-
-// InterfaceAddress is the IPv4 address of the network interface name: a relay that listens there is reached
-// through that interface's network alone (a node's site tunnel).
-func InterfaceAddress(name string) (string, error) {
-	device, err := net.InterfaceByName(name)
-	if err != nil {
-		return "", err
-	}
-	addresses, err := device.Addrs()
-	if err != nil {
-		return "", err
-	}
-	for _, address := range addresses {
-		if network, ok := address.(*net.IPNet); ok && network.IP.To4() != nil {
-			return network.IP.String(), nil
-		}
-	}
-	return "", fmt.Errorf("interface %s has no IPv4 address", name)
 }
 
 // Serve relays CONNECT tunnels accepted on ln, to the targets of allow, until ctx ends.

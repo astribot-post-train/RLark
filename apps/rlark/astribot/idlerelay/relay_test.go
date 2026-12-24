@@ -149,12 +149,3 @@ func TestRelayRefusesATargetThatIsNotAllowed(t *testing.T) {
 		t.Errorf("target outside the list: %d", code)
 	}
 }
-
-func TestInterfaceAddressIsTheInterfacesIPv4(t *testing.T) {
-	if address, err := InterfaceAddress("lo"); err != nil || address != "127.0.0.1" {
-		t.Errorf("lo: %q, %v", address, err)
-	}
-	if _, err := InterfaceAddress("no-such-interface"); err == nil {
-		t.Error("an interface that does not exist")
-	}
-}

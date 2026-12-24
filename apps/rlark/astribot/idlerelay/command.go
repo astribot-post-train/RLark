@@ -6,6 +6,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/netinterface"
 	"github.com/spf13/cobra"
 )
 
@@ -21,7 +22,7 @@ func Command() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if device != "" {
-				address, err := InterfaceAddress(device)
+				address, err := netinterface.IPv4Address(device)
 				if err != nil {
 					return err
 				}
