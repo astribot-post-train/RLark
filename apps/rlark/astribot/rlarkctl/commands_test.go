@@ -2,7 +2,6 @@ package rlarkctl
 
 import (
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -901,7 +900,7 @@ func TestJobLogsFollowPrintsEachLineOnce(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
 	cmd.SetContext(t.Context())
-	printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(&out)}
+	printer := newLogPrinter(cmd, false)
 	for i, lines := range []int{2, 3, 3} {
 		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
 			t.Fatal(err)
@@ -921,13 +920,55 @@ func TestJobLogsFollowPrintsNothingFromBeforeItsStart(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetOut(io.Discard)
 	cmd.SetContext(t.Context())
-	printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(io.Discard)}
+	printer := newLogPrinter(cmd, false)
 	for from, next := range map[string]string{"2026-12-01T00:00:10Z": "2026-12-01T00:00:10Z", "2026-11-30T00:00:00Z": "2026-11-30T23:59:50Z"} {
 		parameters := url.Values{"from": {from}}
 		if err := printer.read(c, jobPath("j")+"/logs", parameters); err != nil {
 			t.Fatal(err)
 		}
 		want(t, parameters.Get("from"), next)
+	}
+}
+
+// A Pod's own log is read whole each time: its last 1000 lines, which may all be one line, or why it cannot be read.
+func TestJobLogsFollowPrintsAPodsOwnLinesOnce(t *testing.T) {
+	waiting := strings.Repeat("waiting for data\n", 400)
+	pod := func(log string) string {
+		data, _ := json.Marshal(map[string]any{"pods": []any{map[string]string{"podName": "w", "logs": log}}})
+		return string(data)
+	}
+	refused := "error fetching logs: call server proxy: EOF"
+	steps := []struct{ log, printed string }{
+		{"begin\n" + waiting, "begin\n" + waiting},
+		{"begin\n" + waiting, ""},
+		{"begin\n" + waiting + "waiting for data\n", "waiting for data\n"},
+		{refused, refused + "\n"},
+		{refused, ""},
+		{waiting + "waiting for data\nready\n", "ready\n"},
+		{"ready\ndone\n", "done\n"},
+	}
+	var answers []string
+	for _, step := range steps {
+		answers = append(answers, pod(step.log))
+	}
+	console(t, map[string]any{"GET " + crds + "jobs/j/logs": in(answers...)})
+	c, err := (&target{}).client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	cmd.SetContext(t.Context())
+	printer := newLogPrinter(cmd, false)
+	for i, step := range steps {
+		out.Reset()
+		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.ReplaceAll(out.String(), "[w] ", ""); got != step.printed {
+			t.Fatalf("read %d printed %d bytes, not %d:\n%.200s", i, len(got), len(step.printed), got)
+		}
 	}
 }
 

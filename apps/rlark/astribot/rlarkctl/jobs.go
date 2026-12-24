@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -111,7 +112,7 @@ func (o *options) jobLogs() *cobra.Command {
 				}
 			}
 			parameters.Set("from", cmp.Or(from, time.Now().Add(-since).UTC().Format(time.RFC3339)))
-			printer := &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, csv: csv.NewWriter(cmd.OutOrStdout()), asCSV: asCSV}
+			printer := newLogPrinter(cmd, asCSV)
 			if asCSV {
 				_ = printer.csv.Write([]string{"timestamp", "worker", "role", "message"})
 			}
@@ -143,13 +144,51 @@ func (o *options) jobLogs() *cobra.Command {
 }
 
 // logPrinter prints what it has not printed: of the stored entries of one time, worker and text as many as told does not
-// count yet, of a Pod's own log what follows its end.
+// count yet, of a Pod's own log what follows its end. notices are what the Gateway last said in place of a Pod's log.
 type logPrinter struct {
-	cmd   *cobra.Command
-	told  map[string]int
-	pods  map[string]string
-	csv   *csv.Writer
-	asCSV bool
+	cmd           *cobra.Command
+	told          map[string]int
+	pods, notices map[string]string
+	csv           *csv.Writer
+	asCSV         bool
+}
+
+func newLogPrinter(cmd *cobra.Command, asCSV bool) *logPrinter {
+	return &logPrinter{cmd: cmd, told: map[string]int{}, pods: map[string]string{}, notices: map[string]string{}, csv: csv.NewWriter(cmd.OutOrStdout()), asCSV: asCSV}
+}
+
+// podNotice is what the Gateway puts in place of a Pod's log that it cannot read.
+var podNotice = regexp.MustCompile(`^(error fetching logs: |pod is \S*, no logs available$)`)
+
+// freshLog is what log has after printed. Both are the Pod's latest lines, so log begins with the end of printed: the
+// longest such end counts, since a log may repeat one line many times.
+func freshLog(printed, log string) string {
+	for end := printed; end != ""; {
+		if fresh, ok := strings.CutPrefix(log, end); ok {
+			return fresh
+		}
+		_, end, _ = strings.Cut(end, "\n")
+	}
+	return log
+}
+
+// podLog prints what is new of a Pod's own log. A notice is printed once, and the log printed before it still counts.
+func (p *logPrinter) podLog(name, task, log string) {
+	fresh := freshLog(p.pods[name], log)
+	if podNotice.MatchString(log) {
+		if log == p.notices[name] {
+			return
+		}
+		p.notices[name], fresh = log, log
+	} else {
+		p.pods[name] = log
+		delete(p.notices, name)
+	}
+	for _, line := range strings.Split(strings.TrimRight(fresh, "\n"), "\n") {
+		if line != "" {
+			p.line("", name, task, line)
+		}
+	}
 }
 
 func (p *logPrinter) line(timestamp, worker, role, message string) {
@@ -174,21 +213,7 @@ func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 		}
 		pods, _ := lookup(answer, "pods").([]any)
 		for _, pod := range pods {
-			name, log := text(pod, "podName"), text(pod, "logs")
-			fresh := log
-			// The log is the Pod's latest lines: what follows the end of what was printed is new.
-			if printed := p.pods[name]; printed != "" {
-				tail := printed[max(0, len(printed)-4096):]
-				if _, after, ok := strings.Cut(log, tail); ok {
-					fresh = after
-				}
-			}
-			p.pods[name] = log
-			for _, line := range strings.Split(strings.TrimRight(fresh, "\n"), "\n") {
-				if line != "" {
-					p.line("", name, text(pod, "taskName"), line)
-				}
-			}
+			p.podLog(text(pod, "podName"), text(pod, "taskName"), text(pod, "logs"))
 		}
 		entries, _ := lookup(answer, "entries").([]any)
 		for _, entry := range entries {
