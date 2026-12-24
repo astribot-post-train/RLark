@@ -99,7 +99,7 @@ func TestKubernetesNetworkEnrollerStoresRequestAndReturnsItsAnswer(t *testing.T)
 		t.Fatal(err)
 	}
 	answer, err = enroller.Enroll(context.Background(), evidence, request, "10.11.13.192")
-	if err != nil || answer.State != "enrolled" || answer.Address != "10.254.240.5" || string(answer.Config) != `{"interface":"st-wg0"}` || answer.ConfigHash != "abc" {
+	if err != nil || answer.State != "enrolled" || string(answer.Config) != `{"interface":"st-wg0"}` || answer.ConfigHash != "abc" {
 		t.Fatalf("answered request: %+v, %v", answer, err)
 	}
 

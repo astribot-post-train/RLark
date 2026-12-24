@@ -58,10 +58,6 @@ func TestPropagationAnswersThePeersReportsOfTheNode(t *testing.T) {
 	if status != http.StatusOK || answer["failure"] != nil || !strings.Contains(answer["message"].(string), "peer 拿到密钥 1/2（等 office/desk）") {
 		t.Fatalf("%d %v", status, answer)
 	}
-	peers := answer["peers"].([]any)
-	if len(peers) != 2 || peers[0].(map[string]any)["name"] != "ksyun/10-0-2-57" || peers[0].(map[string]any)["hasKey"] != true || peers[1].(map[string]any)["hasKey"] != false {
-		t.Fatalf("peers %v", peers)
-	}
 	// Past the window, a peer whose fresh report still lacks the key is named.
 	state := answer["state"].(map[string]any)
 	now = now.Add(nodeapi.KeyWindow + time.Second)

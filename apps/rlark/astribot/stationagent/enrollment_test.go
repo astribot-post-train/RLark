@@ -83,7 +83,7 @@ func TestAgentEnrollsPublicKeyAndStoresComputedConfiguration(t *testing.T) {
 	if _, err := agent.Enroll(context.Background()); err == nil {
 		t.Fatal("accepted a configuration that does not match its hash")
 	}
-	answer = stationidentity.NetworkEnrollmentAnswer{State: "rejected", Reason: "retired"}
+	answer = stationidentity.NetworkEnrollmentAnswer{State: "rejected"}
 	if state, err := agent.Enroll(context.Background()); err != nil || state != "rejected" {
 		t.Fatalf("rejected: %q, %v", state, err)
 	}

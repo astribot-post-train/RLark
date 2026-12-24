@@ -88,8 +88,7 @@ func (s *KubernetesNetworkEnroller) Enroll(
 		}
 	}
 	if !recorded || status.ObservedGeneration != enrollment.Generation || status.PublicKey != request.PublicKey {
-		answer.State, answer.Reason = stationidentity.EnrollmentPending, "waiting for station-controller"
-		return answer, nil
+		return stationidentity.NetworkEnrollmentAnswer{State: stationidentity.EnrollmentPending}, nil
 	}
 	return s.answer(ctx, &enrollment)
 }
@@ -98,12 +97,8 @@ func (s *KubernetesNetworkEnroller) Enroll(
 func (s *KubernetesNetworkEnroller) answer(
 	ctx context.Context, enrollment *v1alpha1.NetworkEnrollment,
 ) (stationidentity.NetworkEnrollmentAnswer, error) {
-	status := enrollment.Status
-	answer := stationidentity.NetworkEnrollmentAnswer{
-		State: stationidentity.EnrollmentPending, Reason: status.Reason,
-		Address: status.Address, TunnelAddress: status.TunnelAddress,
-	}
-	switch status.Phase {
+	answer := stationidentity.NetworkEnrollmentAnswer{State: stationidentity.EnrollmentPending}
+	switch enrollment.Status.Phase {
 	case v1alpha1.NetworkEnrollmentEnrolled:
 		config, hash, err := documentWithRelayToken(ctx, s.Client, keyindex.EnrolledHolder(enrollment))
 		if err != nil {

@@ -26,14 +26,13 @@ const Longest = 15 * time.Minute
 // key (its observation names the node, which it does only for a key in its kernel), and its last handshake with it.
 type Peer struct {
 	// Name is the peer as "<cluster>/<node>", or its key's beginning when no member holds the key.
-	Name      string `json:"name"`
-	PublicKey string `json:"publicKey"`
+	Name, PublicKey string
 	// Endpoint is where the node dials the peer.
-	Endpoint string `json:"endpoint"`
+	Endpoint string
 	// ObservedAt is when the peer last reported; nil, never.
-	ObservedAt *time.Time `json:"observedAt,omitempty"`
-	HasKey     bool       `json:"hasKey"`
-	Handshake  *time.Time `json:"handshake,omitempty"`
+	ObservedAt *time.Time
+	HasKey     bool
+	Handshake  *time.Time
 }
 
 // Read reads, for each peer the document of self ("<cluster>/<node>") dials, what the peer's latest
@@ -45,8 +44,11 @@ func Read(
 	if err := json.Unmarshal([]byte(document), &config); err != nil {
 		return nil, 0, fmt.Errorf("the node's document: %w", err)
 	}
-	var keys []string
-	peers, keepalive := []Peer{}, time.Duration(0)
+	var (
+		keys      []string
+		peers     []Peer
+		keepalive time.Duration
+	)
 	for _, peer := range config.Peers {
 		if peer.Endpoint != "" {
 			keys = append(keys, peer.PublicKey)
