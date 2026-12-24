@@ -3,6 +3,7 @@ import { NodeName } from "../astribot/components/NodeName";
 import { useClusters } from "../astribot/components/useClusters";
 import {
   drainQuestion,
+  pauseSchedulingQuestion,
   resumeSchedulingQuestion,
 } from "../astribot/lib/schedulingQuestions";
 import { useEffect, useMemo, useState } from "react";
@@ -1213,9 +1214,7 @@ export function AdminPage({
     if (
       !confirm(
         willCordon
-          ? zh
-            ? `确认对节点“${node.metadata.name}”执行暂停调度吗？执行后将停止把新的 RLark 任务调度到该节点，节点上的其他工作负载不受影响，已运行任务也不会被终止。`
-            : `Pause scheduling on node "${node.metadata.name}"? New RLark tasks will stop being scheduled to it. Other workloads on the node are unaffected and running tasks remain active.`
+          ? pauseSchedulingQuestion(node.metadata.name, zh)
           : resumeSchedulingQuestion(node.metadata.name, zh),
       )
     )

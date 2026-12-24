@@ -491,15 +491,7 @@ export function CreateJobModal({
         image: res.image,
         prepareScript: res.prepareScript ?? "",
         envs: res.env.map((e) => ({ ...e })),
-        mounts: res.mounts.map((m) => ({
-          type: m.type ?? "host",
-          objectStorage: m.objectStorage ?? "",
-          mountPath: m.mountPath ?? "",
-          hostPath: m.hostPath ?? m.objectStorage ?? "",
-          profile: m.profile ?? "",
-          readOnly: m.readOnly ?? false,
-          ...(m.rawVolume ? { rawVolume: m.rawVolume } : {}),
-        })),
+        mounts: res.mounts.map((m) => ({ ...m })),
         ...(res.advanced?.sharedMemorySize
           ? { advanced: { sharedMemorySize: res.advanced.sharedMemorySize } }
           : {}),

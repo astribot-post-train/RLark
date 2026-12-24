@@ -36,7 +36,6 @@
     "src/astribot/mockBackend.ts",
     "src/astribot/lib",
     "src/astribot/pages/network-observability/model.ts",
-    "src/astribot/pages/network-observability/denseTopology.ts",
     "src/astribot/pages/network-observability/stationMap.ts",
     "src/astribot/pages/network-observability/linkHistory.ts",
     "src/astribot/pages/network-observability/siteFlows.ts",
