@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import { withWebBase } from "../lib/webBase";
 import { iamText as text } from "./i18n";
 import { iamPortalEnabled } from "./portal";
-import type { LoginForm } from "./useStandaloneSignIn";
+import type { PageSignIn } from "./useLoginForm";
 
 const IAMStandaloneLogin = lazy(() => import("./IAMStandaloneLogin"));
 
@@ -16,12 +16,12 @@ function IAMPortalSession({ zh, onRetry }: { zh: boolean; onRetry: () => void })
   );
 }
 
-export function IAMLogin({ zh, login, onRetry }: { zh: boolean; login: LoginForm; onRetry: () => void }) {
+export function IAMLogin({ zh, signIn, onRetry }: { zh: boolean; signIn: PageSignIn; onRetry: () => void }) {
   // The published console signs in at /login; the form belongs to standalone/dev builds and is loaded there alone.
   if (iamPortalEnabled()) return <IAMPortalSession zh={zh} onRetry={onRetry} />;
   return (
     <Suspense fallback={<div className="iam-state" role="status">{text(zh, "loading")}</div>}>
-      <IAMStandaloneLogin zh={zh} login={login} />
+      <IAMStandaloneLogin zh={zh} signIn={signIn} />
     </Suspense>
   );
 }

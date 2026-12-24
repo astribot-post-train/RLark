@@ -456,20 +456,23 @@ test("the IAM page asks again on a retry, and signs in and out of a console with
   };
   const sessionStorage = { getItem: (key) => stored.get(key) ?? null };
   const browser = { addEventListener() {}, removeEventListener() {} };
-  const mounted = mountHook("iam/useIamSession.ts", (react) => {
-    const shared = {
-      react,
-      "../../api": { ApiError, AUTH_TOKEN_KEY: "token", clearAuthSession: () => stored.clear() },
-      "./api": { standardRoles: ["admin"] },
-      "./client": { iamClient },
-      "./i18n": { iamText: (_, key) => key },
-      "./portal": { iamPortalEnabled: () => false, persistNativeSession: (token) => stored.set("token", token) },
-    };
-    return { ...shared, "./useStandaloneSignIn": loadModule("iam/useStandaloneSignIn.ts", shared, { document: browser, window: browser }) };
-  }, (module) => module.useIamSession(false, {
+  const shared = {
+    "../../api": { ApiError, AUTH_TOKEN_KEY: "token", clearAuthSession: () => stored.clear() },
+    "./api": { standardRoles: ["admin"] },
+    "./client": { iamClient },
+    "./i18n": { iamText: (_, key) => key },
+    "./portal": { iamPortalEnabled: () => false, persistNativeSession: (token) => stored.set("token", token) },
+  };
+  const mounted = mountHook("iam/useIamSession.ts", (react) => ({
+    ...shared,
+    "./useStandaloneSignIn": loadModule("iam/useStandaloneSignIn.ts", { react, ...shared }, { document: browser, window: browser, sessionStorage }),
+  }), (module) => module.useIamSession(false, {
     onSignedIn: (user) => told.push(`in ${user.id}`), onSignedOut: () => told.push("out"),
-  }), { sessionStorage, window: browser });
+    onPasswordChanged: () => told.push("password"),
+  }), { window: browser });
   const session = () => mounted.current;
+  // The sign-in form as the page shows it now.
+  const openForm = () => mountHook("iam/useLoginForm.ts", shared, (module) => module.useLoginForm(false, session().signIn));
 
   await settled();
   assert.deepEqual([session().sessionChecked, session().apiLoading, session().apiError, session().currentUser], [true, false, "unreachable", null]);
@@ -478,21 +481,28 @@ test("the IAM page asks again on a retry, and signs in and out of a console with
   stored.set("token", "old");
   session().retrySession();
   await settled();
-  assert.deepEqual([session().apiError, session().login.error, stored.size], ["", "loginExpired", 0]);
+  assert.deepEqual([session().apiError, openForm().current.error, stored.size], ["", "loginExpired", 0]);
 
-  session().login.setName("ann");
-  session().login.setPassword("secret");
+  const form = openForm();
+  form.current.setName("ann");
+  form.current.setPassword("secret");
   await settled();
-  await session().login.signIn({ preventDefault() {} });
+  await form.current.signIn({ preventDefault() {} });
   await settled();
   assert.equal(session().currentUser.username, "ann");
   assert.deepEqual([session().users.length, session().events.length, session().currentSessionId], [2, 1, "s1"]);
-  assert.deepEqual([session().stationOperatorEnabled, session().login.password, stored.get("token")], [true, "", "t"]);
+  assert.deepEqual([session().stationOperatorEnabled, form.current.password, stored.get("token")], [true, "", "t"]);
+
+  assert.deepEqual([openForm().current.name, openForm().current.error], ["ann", ""]);
+
+  session().passwordChanged("bob");
+  await settled();
+  assert.deepEqual([session().currentUser, openForm().current.name, stored.size], [null, "bob", 0]);
 
   await session().signOut();
   await settled();
-  assert.deepEqual([session().currentUser, session().login.name, session().apiError, stored.size], [null, "", "", 0]);
-  assert.deepEqual(told, ["in u1", "out"]);
+  assert.deepEqual([session().currentUser, openForm().current.name, session().apiError, stored.size], [null, "", "", 0]);
+  assert.deepEqual(told, ["in u1", "password", "out"]);
 });
 
 test("the node page reads the Machines for an administrator alone", () => {
@@ -519,11 +529,11 @@ test("the node page reads the Machines for an administrator alone", () => {
 test("the account menu signs out through the IAM page while that is open, and by itself otherwise", () => {
   let signedOut = 0;
   let cleanup;
-  const { useAccountMenuSignOut, signOutOfOpenIamPage } = loadModule("iam/useStandaloneSignIn.ts", {
-    react: { useEffect: (effect) => { cleanup = effect(); } },
+  const { useStandaloneSession, signOutOfOpenIamPage } = loadModule("iam/useStandaloneSignIn.ts", {
+    react: { useEffect: (effect) => { cleanup = effect(); }, useState: (initial) => [initial, () => {}] },
   });
   assert.equal(signOutOfOpenIamPage(), false);
-  useAccountMenuSignOut(async () => { signedOut++; });
+  useStandaloneSession({ run: async () => { signedOut++; } });
   assert.equal(signOutOfOpenIamPage(), true);
   assert.equal(signedOut, 1);
   cleanup();

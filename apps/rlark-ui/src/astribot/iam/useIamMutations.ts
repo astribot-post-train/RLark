@@ -2,7 +2,6 @@ import type { FormEvent } from "react";
 import { iamText as text, type IAMMessage } from "./i18n";
 import type { IAMSessionView, IAMUser } from "./api";
 import { iamClient } from "./client";
-import { iamPortalEnabled, signOutOfConsole } from "./portal";
 import type { PasswordChange } from "./IAMProfile";
 import type { DialogState, IamOverlays, UserForm } from "./useIamOverlays";
 import type { IamSession } from "./useIamSession";
@@ -36,13 +35,7 @@ function useSelfServiceMutations(zh: boolean, session: IamSession, notify: (mess
     const showInFormAlone = () => undefined;
     return session.run(async () => {
       await iamClient.changePassword({ currentPassword: change.current, newPassword: change.next });
-      if (iamPortalEnabled()) {
-        void signOutOfConsole("/admin/iam");
-        return;
-      }
-      notify(text(zh, "passwordUpdated"));
-      session.login.setName(currentUser.username);
-      session.forgetSession();
+      session.passwordChanged(currentUser.username);
     }, showInFormAlone);
   };
 

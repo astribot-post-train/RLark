@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Eye, EyeOff, LockKeyhole, UserRound } from "lucide-react";
 import { iamText as text } from "./i18n";
 import { loadDemoAccounts, type DemoAccount } from "./client";
-import type { LoginForm } from "./useStandaloneSignIn";
+import { useLoginForm, type LoginForm, type PageSignIn } from "./useLoginForm";
 import astribotDark from "./assets/astribot-logo-dark.png";
 import astribotLight from "./assets/astribot-logo-light.png";
 
@@ -94,7 +94,8 @@ function IAMLoginForm({ zh, login }: { zh: boolean; login: LoginForm }) {
 }
 
 // The sign-in form of a console without the portal: the dev server's and the mock console's.
-export default function IAMStandaloneLogin({ zh, login }: { zh: boolean; login: LoginForm }) {
+export default function IAMStandaloneLogin({ zh, signIn }: { zh: boolean; signIn: PageSignIn }) {
+  const login = useLoginForm(zh, signIn);
   const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
   useEffect(() => {
     void loadDemoAccounts().then(setDemoAccounts);

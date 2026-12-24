@@ -359,7 +359,8 @@ test("the console renders only after the portal lets it", async () => {
   assert.doesNotMatch(dockerfile, /VITE_IAM_PORTAL/);
 
   const page = await readIAMPage();
-  assert.match(page, /if \(iamPortalEnabled\(\)\) \{\s+await signOutOfConsole\(addressPath\(window\.location\)\);/);
+  assert.match(page, /const usePageSession = iamPortalEnabled\(\) \? \(\) => portalSession : useStandaloneSession;/);
+  assert.match(page, /signOut: \(\) => signOutOfConsole\(addressPath\(window\.location\)\)/);
   assert.match(page, /void returnToPortal\(addressPath\(window\.location\)\)/);
   assert.match(page, /if \(!session\.sessionChecked\) return <div className="iam-state" role="status"/);
 });
@@ -376,7 +377,7 @@ test("the IAM page keeps its credentials form out of the portal build", async ()
   assert.match(login, /<button type="button" onClick=\{onRetry\}>\{text\(zh, "retry"\)\}<\/button>/);
   assert.match(login, /<a href=\{withWebBase\("\/login"\)\}>\{text\(zh, "openUnifiedSignIn"\)\}<\/a>/);
   // A signed-out visit is rendered by IAMLogin alone, which the page cannot go around.
-  assert.match(page, /return <IAMLogin zh=\{zh\} login=\{session\.login\} onRetry=\{session\.retrySession\} \/>;/);
+  assert.match(page, /return <IAMLogin zh=\{zh\} signIn=\{session\.signIn\} onRetry=\{session\.retrySession\} \/>;/);
   assert.doesNotMatch(page, /IAMStandaloneLogin|iam-login-screen/);
   // Retrying re-reads the IAM identity behind the page.
   assert.match(page, /const retrySession = \(\) => \{\s+setApiError\(""\);\s+setSessionChecked\(false\);\s+setSessionAttempt\(\(attempt\) => attempt \+ 1\);/);

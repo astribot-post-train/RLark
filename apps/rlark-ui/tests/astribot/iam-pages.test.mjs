@@ -51,7 +51,6 @@ test("a wrong current password shows in the form alone; an ended session goes to
       "./i18n": { iamText },
       "./client": { iamClient: { me: () => new Promise(() => {}) } },
       "./portal": { iamPortalEnabled: () => true, addressPath: () => "/admin/iam", returnToPortal: () => { left = true; } },
-      "./useStandaloneSignIn": { useLoginForm: () => ({}), useAccountMenuSignOut() {} },
     }, (module) => module.useIamSession(false, {}), { window: {} });
     const { useIamMutations } = loadModule("iam/useIamMutations.ts", {
       "./i18n": { iamText },
@@ -66,4 +65,14 @@ test("a wrong current password shows in the form alone; an ended session goes to
     { message: "current password is incorrect", pageError: "", loading: false, left: false });
   assert.deepEqual(await change(new ApiError(401, "session ended")),
     { message: "session ended", pageError: "", loading: false, left: true });
+});
+
+test("behind the portal a changed password signs out of the console", () => {
+  const left = [];
+  const page = mountHook("iam/useIamSession.ts", {
+    "./client": { iamClient: { me: () => new Promise(() => {}) } },
+    "./portal": { iamPortalEnabled: () => true, signOutOfConsole: async (path) => { left.push(path); } },
+  }, (module) => module.useIamSession(false, {}));
+  page.current.passwordChanged("ann");
+  assert.deepEqual(left, ["/admin/iam"]);
 });

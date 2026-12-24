@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ApiError, AUTH_TOKEN_KEY, clearAuthSession } from "../../api";
+import { ApiError, clearAuthSession } from "../../api";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
 import { iamClient } from "./client";
-import { iamText as text } from "./i18n";
 import { addressPath, iamPortalEnabled, returnToPortal, signOutOfConsole } from "./portal";
-import { endServerSession, useLoginForm, useAccountMenuSignOut } from "./useStandaloneSignIn";
+import type { PageSignIn } from "./useLoginForm";
+import { useStandaloneSession, type PageSession } from "./useStandaloneSignIn";
 
 async function fetchAccount(user: IAMUser) {
   const admin = user.role === "admin";
@@ -129,60 +129,55 @@ function useRequests(onSessionEnded: () => void) {
   return { apiLoading, setApiLoading, apiError, setApiError, handleApiError, run };
 }
 
+// A published console leaves for the portal when its session ends, so it never shows a sign-in form of its own.
+const portalSession: ReturnType<typeof useStandaloneSession> = {
+  name: "",
+  error: "",
+  signedIn: () => undefined,
+  expired: () => void returnToPortal(addressPath(window.location)),
+  passwordChanged: () => void signOutOfConsole("/admin/iam"),
+  signOut: () => signOutOfConsole(addressPath(window.location)),
+};
+const usePageSession = iamPortalEnabled() ? () => portalSession : useStandaloneSession;
+
 export type IamSession = ReturnType<typeof useIamSession>;
 
 // Who is signed in, how the page learns it and how it ends.
 export function useIamSession(
   zh: boolean,
-  { onSignedIn, onSignedOut }: { onSignedIn: (user: IAMUser) => void; onSignedOut: () => void },
+  { onSignedIn, ...events }: Pick<PageSession, "onSignedOut" | "onPasswordChanged"> & { onSignedIn: (user: IAMUser) => void },
 ) {
   const { enter, ...account } = useAccountData();
+  const requests = useRequests(() => pageSession.expired());
+  const { handleApiError, setApiLoading, setApiError, run } = requests;
 
   const forgetSession = () => {
     clearAuthSession();
     account.setCurrentUserId(null);
     account.setCurrentSessionId(null);
   };
-  const { apiLoading, setApiLoading, apiError, setApiError, handleApiError, run } = useRequests(() => {
-    if (iamPortalEnabled()) {
-      void returnToPortal(addressPath(window.location));
-      return;
-    }
-    const hadSession = Boolean(sessionStorage.getItem(AUTH_TOKEN_KEY));
-    forgetSession();
-    if (hadSession) login.setError(text(zh, "loginExpired"));
-  });
-
-  const login = useLoginForm(zh, async (user) => {
-    onSignedIn(user);
-    await enter(user).catch(handleApiError);
-  });
+  const pageSession = usePageSession({ zh, forgetSession, run, setApiError, ...events });
   const { sessionChecked, retrySession } = useSessionCheck({ enter, handleApiError, setApiLoading, setApiError });
 
-  const signOut = async () => {
-    if (iamPortalEnabled()) {
-      await signOutOfConsole(addressPath(window.location));
-      return;
-    }
-    await run(async () => {
-      const error = await endServerSession();
-      if (error) setApiError(error);
-      forgetSession();
-      login.clearCredentials();
-      onSignedOut();
-    });
+  const signIn: PageSignIn = {
+    name: pageSession.name,
+    error: pageSession.error,
+    onSignedIn: async (user) => {
+      pageSession.signedIn(user);
+      onSignedIn(user);
+      await enter(user).catch(handleApiError);
+    },
   };
-  useAccountMenuSignOut(signOut);
 
   return {
     ...account,
-    login,
-    apiLoading,
+    signIn,
+    apiLoading: requests.apiLoading,
     sessionChecked,
-    apiError,
+    apiError: requests.apiError,
     run,
-    forgetSession,
     retrySession,
-    signOut,
+    passwordChanged: pageSession.passwordChanged,
+    signOut: pageSession.signOut,
   };
 }

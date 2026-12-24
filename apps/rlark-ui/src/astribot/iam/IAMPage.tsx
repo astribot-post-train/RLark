@@ -38,7 +38,7 @@ function IAMTabsBar({
 // What stands in for the page while nobody is known to be signed in.
 function IAMGate({ zh, session }: { zh: boolean; session: ReturnType<typeof useIamSession> }) {
   if (!session.sessionChecked) return <div className="iam-state" role="status">{text(zh, "checkingSession")}</div>;
-  return <IAMLogin zh={zh} login={session.login} onRetry={session.retrySession} />;
+  return <IAMLogin zh={zh} signIn={session.signIn} onRetry={session.retrySession} />;
 }
 
 function IAMAdminsOnly({ zh, onProfile }: { zh: boolean; onProfile: () => void }) {
@@ -124,6 +124,7 @@ export function IAMPage({ zh }: { zh: boolean }) {
       tabs.setTab("users");
       overlays.resetSelection();
     },
+    onPasswordChanged: () => setToast(text(zh, "passwordUpdated")),
   });
   const { currentUser, stationOperatorEnabled } = session;
   const roleOrder = stationOperatorEnabled ? [...standardRoles, "robot-operator" as const] : standardRoles;
