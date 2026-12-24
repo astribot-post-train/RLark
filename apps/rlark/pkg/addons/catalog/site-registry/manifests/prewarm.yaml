@@ -32,12 +32,8 @@ spec:
       labels:
         app: {{ .AddonName }}-prewarm
     spec:
-      hostNetwork: true
-      dnsPolicy: ClusterFirstWithHostNet
-      automountServiceAccountToken: false
       @shared node-selector.yaml
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared on-node-network.yaml
       initContainers:
         - name: prewarm
           image: {{ .Values.image }}

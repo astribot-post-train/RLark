@@ -1,0 +1,10 @@
+# A volume of its own: content filling the node's root disk would put the node under disk pressure, have its Pods
+# evicted and their images collected.
+- name: data
+  hostPath:
+    path: {{ $directory }}
+    type: DirectoryOrCreate
+- name: cache-parent
+  hostPath:
+    path: /var/lib
+    type: Directory

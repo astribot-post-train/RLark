@@ -1,0 +1,8 @@
+# What the registry fetches goes through this relay, which ends a connection that stays open but silent: the client
+# reads a body without a deadline.
+- name: relay
+  image: {{ .Values.relayImage }}
+  imagePullPolicy: IfNotPresent
+  command: [rlark-tools, idle-relay, --listen, "127.0.0.1:{{ .Values.relayPort }}", --idle, "{{ .Values.relayIdle }}"]
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
