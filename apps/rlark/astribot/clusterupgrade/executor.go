@@ -38,17 +38,11 @@ type NodeAgentImages interface {
 	WaitReady(context.Context, NodeAgentTarget, string) error
 }
 
-// Checkpoints persists the current attempt by ClusterUpgradeJob UID.
-type Checkpoints interface {
-	Load(context.Context) (Checkpoint, bool, error)
-	Save(context.Context, Checkpoint) error
-}
-
 type Executor struct {
 	Deployments        apps.DeploymentInterface
 	ExpectedDeployment string
 	NodeAgents         NodeAgentImages
-	Checkpoints        Checkpoints
+	Checkpoints        ConfigMapCheckpoint
 	CheckLease         func(context.Context) error
 	HealthTimeout      time.Duration
 }
@@ -82,11 +76,8 @@ func (e Executor) Run(ctx context.Context, plan ImagePlan, autoRollback bool) er
 	if err = e.upgrade(ctx, checkpoint); err == nil {
 		return e.recordCompletion(ctx, checkpoint)
 	}
-	if cause := context.Cause(ctx); cause != nil {
-		return errors.Join(err, cause)
-	}
-	if !autoRollback || errors.Is(err, ErrExecutorInterrupted) || errors.Is(err, ErrLeaseLost) {
-		return err
+	if Interrupted(ctx, err) || !autoRollback {
+		return errors.Join(err, context.Cause(ctx))
 	}
 	if leaseErr := retryMemberAPI(ctx, e.CheckLease); leaseErr != nil {
 		return errors.Join(err, ErrRollbackFailed, leaseErr)

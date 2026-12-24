@@ -62,7 +62,6 @@ func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
 		return fmt.Errorf("no clusters match the upgrade targets")
 	}
 	var rejected []error
-	eligible := 0
 	for _, name := range targets {
 		cluster, ok := candidates[name]
 		if !ok {
@@ -71,11 +70,9 @@ func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
 		}
 		if _, err := plan.ForCluster(cluster); err != nil {
 			rejected = append(rejected, fmt.Errorf("upgrade target %s: %w", name, err))
-			continue
 		}
-		eligible++
 	}
-	if eligible == 0 {
+	if len(rejected) == len(targets) {
 		return errors.Join(rejected...)
 	}
 	return nil

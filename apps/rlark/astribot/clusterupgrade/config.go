@@ -45,9 +45,6 @@ func ParseImagePlan(input, mode string) (ImagePlan, error) {
 	if decoder.Decode(new(yaml.Node)) != io.EOF {
 		return ImagePlan{}, errors.New("upgrade DeployConfig must contain one YAML document")
 	}
-	if len(document.Content) != 1 {
-		return ImagePlan{}, errors.New("upgrade DeployConfig is required")
-	}
 	root, err := fields(document.Content[0], "", "apiVersion", "kind", "plane", "kubernetes")
 	if err != nil {
 		return ImagePlan{}, err
