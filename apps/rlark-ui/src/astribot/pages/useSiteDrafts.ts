@@ -4,14 +4,12 @@ import { useAutoRefresh } from "../../hooks";
 import { siteNetworkApi, type SiteNetworkDiscovery, type SiteNetworkSite, type SiteNetworkView } from "../api";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
-import { validateDiscovery } from "../lib/siteNetwork";
 import type { SiteNotice } from "./SiteDiscoveryEditor";
 import type { ScanEvent } from "./useSiteInsights";
 
 const blankDiscovery: SiteNetworkDiscovery = {
   enabled: false,
   ranges: [""],
-  intervalSeconds: 30,
   from: { clusterID: "", nodeName: "" },
   includeUnclassified: false,
   sshPorts: [],
@@ -91,33 +89,15 @@ function useUnsavedDrafts(data: SiteNetworkView | undefined) {
   };
 }
 
-// The site network with what has been typed over each site's discovery and not saved yet.
-export function useSiteDrafts(zh: boolean) {
+// What the last save of each site came to, said beside it, and the saves of this visit for the activity panel.
+function useSaveReports(zh: boolean) {
   const t = bilingual(zh);
-  const { setData, setReadOnly, ...network } = useSiteNetwork(zh);
-  const { data, readOnly, load } = network;
-  const { draftOf, isDirty, typeOver, dropDraft } = useUnsavedDrafts(data);
   const [notices, setNotices] = useState<Record<string, SiteNotice | undefined>>({});
   const [savedEvents, setSavedEvents] = useState<ScanEvent[]>([]);
-  const { pending, error: actionError, setError, run } = useAction();
-
   const setNotice = (site: string, notice?: SiteNotice) =>
     setNotices((current) => ({ ...current, [site]: notice }));
 
-  const updateDraft = (site: SiteNetworkSite, update: (current: SiteNetworkDiscovery) => SiteNetworkDiscovery) => {
-    typeOver(site, update);
-    setNotice(site.name);
-  };
-
-  const discard = (site: SiteNetworkSite) => {
-    dropDraft(site.name);
-    setNotice(site.name);
-    setError("");
-  };
-
-  const showSaved = (site: string, saved: SiteNetworkView) => {
-    setData(saved);
-    dropDraft(site);
+  const reportSaved = (site: string) => {
     setNotice(site, { text: t("设置已保存。", "Settings saved."), tone: "success" });
     const event: ScanEvent = {
       at: new Date().toLocaleTimeString(zh ? "zh-CN" : "en-GB", { hour12: false }),
@@ -126,8 +106,7 @@ export function useSiteDrafts(zh: boolean) {
     };
     setSavedEvents((current) => [event, ...current].slice(0, 4));
   };
-
-  const showConflict = async (site: string) => {
+  const reportConflict = (site: string) =>
     setNotice(site, {
       text: t(
         "设置刚被其他管理员修改，已重新加载最新配置。请核对后再保存。",
@@ -135,25 +114,44 @@ export function useSiteDrafts(zh: boolean) {
       ),
       tone: "warning",
     });
-    await load(true);
-    dropDraft(site);
+  return { notices, savedEvents, clearNotice: (site: string) => setNotice(site), reportSaved, reportConflict };
+}
+
+// The site network with what has been typed over each site's discovery and not saved yet.
+export function useSiteDrafts(zh: boolean) {
+  const { setData, setReadOnly, ...network } = useSiteNetwork(zh);
+  const { data, load } = network;
+  const { draftOf, isDirty, typeOver, dropDraft } = useUnsavedDrafts(data);
+  const { notices, savedEvents, clearNotice, reportSaved, reportConflict } = useSaveReports(zh);
+  const { pending, error: actionError, setError, run } = useAction();
+
+  const updateDraft = (site: SiteNetworkSite, update: (current: SiteNetworkDiscovery) => SiteNetworkDiscovery) => {
+    typeOver(site, update);
+    clearNotice(site.name);
+  };
+
+  const discard = (site: SiteNetworkSite) => {
+    dropDraft(site.name);
+    clearNotice(site.name);
+    setError("");
   };
 
   const save = (site: SiteNetworkSite) => {
-    if (readOnly) return;
-    const draft = draftOf(site);
-    const problem = validateDiscovery(draft.typed, zh);
-    if (problem) {
-      setError(problem);
-      return;
-    }
+    const { name } = site;
     void run(async () => {
-      setNotice(site.name);
+      clearNotice(name);
       try {
-        showSaved(site.name, await sendDraft(site.name, draft));
+        setData(await sendDraft(name, draftOf(site)));
+        dropDraft(name);
+        reportSaved(name);
         await load(true);
       } catch (reason) {
-        if (reason instanceof ApiError && reason.status === 409) return showConflict(site.name);
+        if (reason instanceof ApiError && reason.status === 409) {
+          reportConflict(name);
+          await load(true);
+          dropDraft(name);
+          return;
+        }
         if (reason instanceof ApiError && reason.status === 403) setReadOnly(true);
         throw reason;
       }

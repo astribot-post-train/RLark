@@ -26,7 +26,7 @@ export function SiteTabs({ sites, selectedSite, clusterDisplayNames, hubCounts, 
     <div className="site-network-sites" role="tablist" aria-label={t("站点", "Sites")}>
       {sites.map((site) => {
         const display = siteDisplay(site, clusterDisplayNames);
-        const count = hubCounts.get(site.name) ?? 0;
+        const count = hubCounts.get(site.name)!;
         const state = siteState(Boolean(site.discovery?.enabled), count, zh);
         const active = site.name === selectedSite;
         return (
