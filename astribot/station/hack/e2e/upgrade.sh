@@ -109,7 +109,7 @@ moved() {
   k wait --for=condition=Ready node --all --timeout=120s >/dev/null
   k -n kube-system wait --for=condition=Ready pod etcd-$cp kube-apiserver-$cp --timeout=120s >/dev/null
   k -n kube-system delete pod -l k8s-app=kube-proxy >/dev/null
-  etcd() { node_etcdctl k "$cp" --endpoints https://127.0.0.1:2379 "$@"; }
+  etcd() { etcdctl_by k "$cp" --endpoints https://127.0.0.1:2379 "$@"; }
   etcd member update "$(etcd member list | cut -d, -f1)" --peer-urls=https://127.0.0.1:2380 >/dev/null
   etcd member list
   k get nodes -o wide

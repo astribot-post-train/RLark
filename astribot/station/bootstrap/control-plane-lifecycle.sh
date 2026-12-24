@@ -32,10 +32,7 @@ stop_control_plane() {
   retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet. \"control-plane resume\" starts the control plane again" ports_closed 2379
   # The node's other pods end too: the cluster starts them where it goes on.
   systemctl disable --now kubelet >/dev/null 2>&1
-  CTR=$(ctr_of "$SOCKET")
-  for task in $("$CTR" -a "$SOCKET" -n k8s.io tasks ls -q); do
-    "$CTR" -a "$SOCKET" -n k8s.io tasks kill -s SIGKILL "$task" >/dev/null 2>&1 || true
-  done
+  every_task kill -s SIGKILL
   date '+%F %T' > "$S/handed-over"
   stamp "handed over. The last snapshot: $(cat "$S/last-snapshot")"
 }

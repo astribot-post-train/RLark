@@ -117,7 +117,7 @@ renew_certificates() {
     job "$node" certs
     wait_seconds 300 api_ready k || fail "the API is not ready 5 min after certs phase on $node"
     url=$(k -n kube-system get pod "etcd-$node" -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}')
-    node_etcdctl k "$node" --endpoints "$url" endpoint health >/dev/null 2>&1 ||
+    etcdctl_by k "$node" --endpoints "$url" endpoint health >/dev/null 2>&1 ||
       fail "etcd on $node does not answer at $url, the address it advertises, with a certificate valid for it: kubeadm would fail after replacing etcd"
   done
 }
@@ -191,7 +191,7 @@ upgrade_node() {
   [[ $(kubelet_version "$node") == "$VERSION" ]] || drain=yes
   note_scheduling "$node"
   if control_planes | grep -qx "node/$node"; then
-    node_etcdctl k "$node" --endpoints https://127.0.0.1:2379 snapshot save "/var/lib/etcd/rlark-snapshot-before-$VERSION.db" >/dev/null
+    etcdctl_by k "$node" --endpoints https://127.0.0.1:2379 snapshot save "/var/lib/etcd/rlark-snapshot-before-$VERSION.db" >/dev/null
     stamp "$node: etcd snapshot saved"
   fi
   t0=$(date +%s)

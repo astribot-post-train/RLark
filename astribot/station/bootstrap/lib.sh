@@ -1,7 +1,7 @@
 # What the scripts of the bundle do the same way: what they say and wait for, what a
 # machine is as a node, and what is kept of it. The parts of making one are beside this
-# file: lib-tunnel.sh, lib-runtime.sh, lib-volumes.sh (volumes, volume_make, volume_mount)
-# and lib-kubelet.sh. Sourced, not run.
+# file: lib-tunnel.sh, lib-runtime.sh, lib-volumes.sh (volumes, volume_make, volume_mount),
+# lib-kubelet.sh and lib-etcd.sh. Sourced, not run.
 B=/var/lib/rlark/bootstrap
 started=$(date +%s)
 stamp() { echo "$(date +%T) +$(( $(date +%s) - started ))s $*"; }
@@ -34,6 +34,8 @@ restore_kubelet_binaries() {
   replace_binary "$1/bin/kubelet" "$2/kubelet"
   [ ! -e "$1/bin/kubectl" ] || replace_binary "$1/bin/kubectl" "$2/kubectl"
 }
+# kubelet_binary: the program kubelet.service runs, or nothing.
+kubelet_binary() { systemctl show kubelet -p ExecStart --value 2>/dev/null | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p'; }
 # kubelet_healthy: the node's kubelet answers its local health probe.
 kubelet_healthy() { curl -fsS -m 2 http://127.0.0.1:10248/healthz >/dev/null 2>&1; }
 
@@ -61,6 +63,13 @@ port_pid() { ss -Hltnp "sport = :$1" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head
 # ctr_of SOCKET: the ctr beside the containerd that serves the socket. A
 # machine's containerd need not be in the PATH, nor be the only one.
 ctr_of() { echo "$(dirname "$(readlink "/proc/$(socket_pid "$1")/exe")")/ctr"; }
+# every_task COMMAND [FLAG...]: ctr tasks COMMAND for each container that runs in the runtime at SOCKET.
+every_task() {
+  ctr=$(ctr_of "$SOCKET")
+  for task in $("$ctr" -a "$SOCKET" -n k8s.io tasks ls -q); do
+    "$ctr" -a "$SOCKET" -n k8s.io tasks "$@" "$task" >/dev/null 2>&1 || true
+  done
+}
 
 # runtime_endpoint: the runtime socket this node's kubelet is configured with,
 # or nothing: its flag, or where kubeadm 1.34 on keeps it (NodeLocalCRISocket:
@@ -89,26 +98,6 @@ kube_reset() {
 node_name() {
   cat /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet 2>/dev/null |
     sed -n 's/.*--hostname-override=\([^ "]*\).*/\1/p' | head -1 | grep . || hostname | tr '[:upper:]' '[:lower:]'
-}
-
-# etcdctl NODE ARGS...: etcdctl in the etcd pod of the control-plane node NODE, as the cluster's administrator.
-etcdctl() {
-  etcd_pod=etcd-$1; shift
-  kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system exec "$etcd_pod" -- etcdctl --endpoints https://127.0.0.1:2379 \
-    --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key "$@"
-}
-
-# etcd_restore IMAGE SNAPSHOT NAME CLUSTER PEER_URLS: /var/lib/etcd made from the
-# file SNAPSHOT by the etcdutl of IMAGE, with the runtime at SOCKET. The revision
-# is raised past anything a client has seen: a kubelet that holds a later resource
-# version than the snapshot's would otherwise wait for it for ever.
-etcd_restore() {
-  "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io run --rm \
-    --mount "type=bind,src=/var/lib,dst=/var/lib,options=rbind:rw" \
-    --mount "type=bind,src=$(dirname "$2"),dst=/from,options=rbind:ro" \
-    "$1" rlark-etcd-restore etcdutl snapshot restore "/from/$(basename "$2")" --data-dir /var/lib/etcd \
-    --bump-revision 1000000000 --mark-compacted \
-    --name "$3" --initial-cluster "$4" --initial-advertise-peer-urls "$5"
 }
 
 # keep_old_cluster: what makes this machine a node of the cluster it is in,

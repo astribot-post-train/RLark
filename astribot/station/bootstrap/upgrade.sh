@@ -14,6 +14,7 @@ set -eu
 . "$B/lib-tunnel.sh"
 . "$B/lib-runtime.sh"
 . "$B/lib-kubelet.sh"
+. "$B/lib-etcd.sh"
 admin() { kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system "$@"; }
 as_node() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf "$@"; }
 WATCHDOG=rlark-kube-upgrade-watchdog
@@ -28,7 +29,7 @@ disarm() {
 # runtime (SOCKET), its version ($from), where what an upgrade replaces is kept ($keep)
 # and its name ($node), which upgrade-cluster.sh gives.
 find_node() {
-  BIN=$(dirname "$(systemctl show kubelet -p ExecStart --value | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p')")
+  BIN=$(dirname "$(kubelet_binary)")
   [ -x "$BIN/kubelet" ] || fail "cannot find the kubelet binary of kubelet.service"
   SOCKET=$(kubelet_socket)
   [ -x "$(ctr_of "$SOCKET")" ] || fail "cannot find ctr beside the containerd of $SOCKET"

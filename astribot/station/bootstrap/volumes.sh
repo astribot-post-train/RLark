@@ -16,7 +16,6 @@ set -eu
 export PATH=/opt/rlark/bin:$PATH
 NODE=${NODE_NAME:-$(node_name)}
 SOCKET=$(kubelet_socket)
-CTR=$(ctr_of "$SOCKET")
 RUNTIME=$(ps -o unit= -p "$(socket_pid "$SOCKET")")
 # Where a new volume is mounted while its data is copied in.
 COPY=/var/lib/rlark/volumes/.copy
@@ -28,9 +27,7 @@ trap '[ $? = 0 ] || annotate failed' EXIT
 # leaves its containers running), what pods had mounted, then the runtime.
 stop() {
   systemctl stop kubelet
-  for task in $("$CTR" -a "$SOCKET" -n k8s.io tasks ls -q); do
-    "$CTR" -a "$SOCKET" -n k8s.io tasks delete --force "$task" >/dev/null 2>&1 || true
-  done
+  every_task delete --force
   for volume in $(declared_volumes); do
     path=$(volume_path "$volume")
     findmnt -rn -o TARGET | grep "^$path/" | sort -r | xargs -r -n 1 umount -l

@@ -111,14 +111,7 @@ move() {
   on "$node" sh -c 'rm -f /var/lib/rlark/bootstrap/install.log'
   t0=$(now)
   from_cluster() { k "$from" "$@"; }
-  IMAGE=$INSTALLER node_job from_cluster "node-migrate-$node" "$node" rlark-node-migrate migrate <<ENV
-- {name: RLARK_SERVER, value: "https://$P-station-api:18443"}
-- {name: RLARK_CODE, value: "$code"}
-- {name: RLARK_MIGRATE, value: "node"}
-- name: RLARK_CA
-  value: |
-$(sed 's/^/    /' "$D/pki/ca.crt")
-ENV
+  IMAGE=$INSTALLER migrate_job from_cluster "node-migrate-$node" "$node" "$P-station-api:18443" "$code" "$D/pki/ca.crt"
   stamp "$node: the move is running on the node"
   until on "$node" sh -c '! systemctl is-active -q rlark-node-migrate && grep -q -E "^Done|old kubelet is started" /var/lib/rlark/bootstrap/install.log' 2>/dev/null; do sleep 2; done
   on "$node" cat /var/lib/rlark/bootstrap/install.log | sed 's/^/    /'
@@ -168,7 +161,7 @@ addresses() {
     for c in /etc/kubernetes/pki/*.crt /etc/kubernetes/pki/etcd/*.crt; do echo "$(openssl x509 -in $c -noout -fingerprint -sha256 | cut -d= -f2 | cut -c1-23) $c"; done
     grep -h "server:" /etc/kubernetes/*.conf | sort | uniq -c
     grep -h -E "advertise|listen-(client|peer)|initial-cluster=" /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/manifests/kube-apiserver.yaml'
-  on "$node" sh -c '. /var/lib/rlark/bootstrap/lib.sh; PATH=/opt/rlark/bin:$PATH etcdctl "$1" member list' - "$node"
+  on "$node" sh -c '. /var/lib/rlark/bootstrap/lib-etcd.sh; PATH=/opt/rlark/bin:$PATH etcdctl "$1" member list' - "$node"
   k "$node" get endpoints kubernetes -o jsonpath='{"kubernetes endpoints: "}{.subsets[*].addresses[*].ip}{"\n"}'
   k "$node" -n kube-system get configmap kubernetes-services-endpoint -o jsonpath='{"calico reaches the API at: "}{.data.KUBERNETES_SERVICE_HOST}:{.data.KUBERNETES_SERVICE_PORT}{"\n"}'
   k "$node" get nodes -o wide

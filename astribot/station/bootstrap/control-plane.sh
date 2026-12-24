@@ -75,6 +75,7 @@ set -eu
 . "$B/lib-runtime.sh"
 . "$B/lib-volumes.sh"
 . "$B/lib-kubelet.sh"
+. "$B/lib-etcd.sh"
 . "$B/control-plane-preflight.sh"
 . "$B/control-plane-leave.sh"
 . "$B/control-plane-init.sh"

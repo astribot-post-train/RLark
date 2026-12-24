@@ -50,14 +50,7 @@ for n in json.load(sys.stdin)["spec"]["nodes"]:
 # start_move CODE: the Job in the old cluster that runs the installer on the node.
 start_move() {
   old -n "$NS" delete job "$job" --ignore-not-found >/dev/null
-  node_job old "$job" "$NODE" rlark-node-migrate migrate <<ENV
-- {name: RLARK_SERVER, value: "https://$STATION_API"}
-- {name: RLARK_CODE, value: "$1"}
-- {name: RLARK_MIGRATE, value: "node"}
-- name: RLARK_CA
-  value: |
-$(sed 's/^/    /' "$CA")
-ENV
+  migrate_job old "$job" "$NODE" "$STATION_API" "$1" "$CA"
 }
 
 # Ready in the new cluster, said by its kubelet after the move began: a
