@@ -3,13 +3,12 @@ package agent
 import (
 	"context"
 	"net"
-	"net/http"
-	"net/http/httputil"
 	"path"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 // nodeServices is the host's /run/rlark/services as the node Agent sees it.
@@ -24,17 +23,9 @@ func (a *Agent) astribotLocalRoutes(r gin.IRouter) {
 
 func handleNodeService(ctx *gin.Context) {
 	socket := path.Join(nodeServices, ctx.Param("service")+".sock")
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.URL.Path, r.Out.URL.RawPath = "http", "localhost", ctx.Param("path"), ""
-			r.Out.Host = "localhost"
-		},
-		Transport: &http.Transport{
-			DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(c, "unix", socket)
-			},
-			DisableKeepAlives: true,
-		},
-	}
+	proxy := utils.ProxyThrough("localhost", ctx.Param("path"), func(c context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(c, "unix", socket)
+	})
+	ctx.Request.Host = "localhost"
 	proxy.ServeHTTP(ctx.Writer, ctx.Request)
 }
