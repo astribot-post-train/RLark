@@ -81,7 +81,8 @@ class Attempt(NamedTuple):
 def lease(**held):
     """The tuner's word to the robot's power service, on the host: the lease of a maintenance (kind, of, power: what
     the robot is lowered to, why, held: whether it has been taken, since), or that there is none."""
-    kube.replace(f"{node_host.HOST}/maintenance", json.dumps(dict(dict(kind=""), **held, until=time.time() + LEASE_SECONDS)) + "\n")
+    told = dict(dict(kind=""), **held, until=time.time() + LEASE_SECONDS)
+    kube.replace(f"{node_host.HOST}/maintenance", json.dumps(told) + "\n")
 
 
 def lowered(kind, sleep=time.sleep):
@@ -190,7 +191,8 @@ def advance(work, seen):
     if step.where == "waiting" and work.kind == "host" and not is_up:
         # A restart of the robot is due and the robot is not up: it is not brought up meanwhile, only to be lowered
         # again for the restart. The lease is asked for and not held: nothing is lowered, nothing raised.
-        lease(kind=work.kind, of=work.of, power=CEILING[work.kind], why="%s: %s" % (work.why, step.why), since=seen.now, held=False)
+        lease(kind=work.kind, of=work.of, power=CEILING[work.kind], why="%s: %s" % (work.why, step.why), since=seen.now,
+              held=False)
     elif step.where in ("none", "waiting", "failed"):
         lease()  # no maintenance holds the robot: its power service keeps it at its desired state
     told = "waiting: the node tuner's maintenance\n"  # to the Orin's container: may it switch a payload's version
@@ -224,17 +226,20 @@ def take_or_renew(work, seen):
 
 def under_lease(work, held, now):
     """The lease ``held`` for ``work`` taken or renewed, and how far the robot is under it."""
+    def failed(why):
+        return Step("failed", why, retry=now + FAILED_SECONDS)
+
     lease(**{key: held[key] for key in ("kind", "of", "power", "why", "since")}, held=True)
     elapsed = now - held["since"]
     if work.kind == "payload":
         if elapsed > PAYLOAD_SECONDS:
-            return Step("failed", "the Orin did not switch within %d s" % PAYLOAD_SECONDS, retry=now + FAILED_SECONDS)
+            return failed("the Orin did not switch within %d s" % PAYLOAD_SECONDS)
         return Step("acting", work.why)
     up = lowered(work.kind)
     if up and elapsed > LOWER_SECONDS:
-        return Step("failed", "the robot did not come down within %d s: %s" % (LOWER_SECONDS, up), retry=now + FAILED_SECONDS)
+        return failed("the robot did not come down within %d s: %s" % (LOWER_SECONDS, up))
     if up:
         return Step("lowering", up)
     if work.kind == "clock" and elapsed > CLOCK_SECONDS:
-        return Step("failed", "%s: not within %d s of the driver's stop" % (work.why, CLOCK_SECONDS), retry=now + FAILED_SECONDS)
+        return failed("%s: not within %d s of the driver's stop" % (work.why, CLOCK_SECONDS))
     return Step("acting", work.why)
