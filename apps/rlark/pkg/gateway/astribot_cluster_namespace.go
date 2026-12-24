@@ -5,8 +5,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -21,11 +19,6 @@ import (
 // siteNetworks holds the one SiteNetwork, "default".
 func (g *Gateway) siteNetworks() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
-}
-
-// siteNetwork is the SiteNetwork; a missing one is a NotFound error.
-func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
-	return g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
 }
 
 func (g *Gateway) clusters() dynamic.ResourceInterface {

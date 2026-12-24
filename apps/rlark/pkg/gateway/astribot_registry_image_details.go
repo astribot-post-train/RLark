@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
@@ -22,30 +22,21 @@ func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
 	if !ok {
 		return
 	}
-	browser, repository := g.registryBrowser(), c.Query("repository")
-	tags, next, ok := listRegistryTags(c, browser, credential)
+	tags, next, ok := g.listRegistryTags(c, credential)
 	if !ok {
 		return
 	}
 	details := make([]registry.TagDetail, len(tags))
-	work := make(chan int)
-	var wg sync.WaitGroup
-	for range min(registryDetailsConcurrency, len(tags)) {
-		wg.Go(func() {
-			for i := range work {
-				details[i] = g.describeRegistryTag(c.Request.Context(), browser, credential, repository, tags[i])
-			}
+	var group errgroup.Group
+	group.SetLimit(registryDetailsConcurrency)
+	for i, tag := range tags {
+		group.Go(func() error {
+			details[i] = g.describeRegistryTag(c.Request.Context(), credential, c.Query("repository"), tag)
+			return nil
 		})
 	}
-	for i := range tags {
-		if c.Request.Context().Err() != nil {
-			break
-		}
-		work <- i
-	}
-	close(work)
-	wg.Wait()
-	if err := c.Request.Context().Err(); err != nil {
+	_ = group.Wait()
+	if c.Request.Context().Err() != nil {
 		respondUnavailable(c, "registry request canceled")
 		return
 	}
@@ -53,11 +44,11 @@ func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
 }
 
 func (g *Gateway) describeRegistryTag(
-	ctx context.Context, browser *registryBrowser, credential storedImageRegistryCredential, repository, tag string,
+	ctx context.Context, credential storedImageRegistryCredential, repository, tag string,
 ) registry.TagDetail {
 	detail := registry.TagDetail{Tag: tag}
 	read := func(ctx context.Context, path string) (*http.Response, error) {
-		response, err := browser.request(ctx, credential, http.MethodGet, path, nil)
+		response, err := g.requestRegistry(ctx, credential, http.MethodGet, path, nil)
 		if err != nil {
 			return nil, err
 		}

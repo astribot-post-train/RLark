@@ -109,12 +109,11 @@ func TestRegistryBrowserRejectsUntrustedTLSAndCancellation(t *testing.T) {
 	credential := storedImageRegistryCredential{Registry: address, Username: "robot", Password: "secret"}
 	g := &Gateway{config: Config{AstribotConfig: AstribotConfig{RegistryBrowseAllowedHosts: []string{address}}}}
 	g.setupAstribot()
-	browser := g.registryBrowser()
-	_, err := browser.request(context.Background(), credential, http.MethodGet, "/v2/_catalog", nil)
+	_, err := g.requestRegistry(context.Background(), credential, http.MethodGet, "/v2/_catalog", nil)
 	require.Error(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = browser.request(ctx, credential, http.MethodGet, "/v2/_catalog", nil)
+	_, err = g.requestRegistry(ctx, credential, http.MethodGet, "/v2/_catalog", nil)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -132,11 +131,10 @@ func TestRegistryBrowserDoesNotFollowRedirect(t *testing.T) {
 	address := strings.TrimPrefix(server.URL, "https://")
 	g := &Gateway{config: Config{AstribotConfig: AstribotConfig{RegistryBrowseAllowedHosts: []string{address}}}}
 	g.setupAstribot()
-	browser := g.registryBrowser()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
-	browser.client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
-	response, err := browser.request(context.Background(), storedImageRegistryCredential{Registry: address, Username: "robot", Password: "secret"}, http.MethodGet, "/v2/_catalog", nil)
+	g.registryHTTPClient.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
+	response, err := g.requestRegistry(context.Background(), storedImageRegistryCredential{Registry: address, Username: "robot", Password: "secret"}, http.MethodGet, "/v2/_catalog", nil)
 	require.NoError(t, err)
 	defer response.Body.Close()
 	require.Equal(t, http.StatusFound, response.StatusCode)

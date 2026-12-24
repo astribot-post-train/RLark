@@ -57,7 +57,7 @@ func (lists siteNetworkLists) replaceIn(network *unstructured.Unstructured) (cha
 
 // handleGetSiteNetworkSpec answers GET /api/v1/station/site-network/spec.
 func (g *Gateway) handleGetSiteNetworkSpec(c *gin.Context) {
-	network, err := g.siteNetwork(c.Request.Context())
+	network, err := g.siteNetworks().Get(c.Request.Context(), "default", metav1.GetOptions{})
 	if err != nil {
 		respondKubeError(c, siteNetworkRequestFailed, err)
 		return
@@ -77,7 +77,7 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	network, err := g.siteNetwork(ctx)
+	network, err := g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
 	if err != nil {
 		respondKubeError(c, siteNetworkRequestFailed, err)
 		return
