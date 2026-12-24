@@ -119,7 +119,11 @@ func (h *Healer) perform(step repair, device, keepUplink string, now time.Time) 
 		}
 		h.record(now, string(step), result)
 	case stepWireguard:
-		h.record(now, string(step), h.tunnel.Remove(device))
+		result := device + " removed, made anew by this pass"
+		if err := h.tunnel.Remove(device); err != nil {
+			result = err.Error()
+		}
+		h.record(now, string(step), result)
 	case stepRestart:
 		if h.RestartOwner == "" {
 			h.record(now, unowned, "nothing on this machine owns its restart (restart-owner); a person restarts it if it needs one")

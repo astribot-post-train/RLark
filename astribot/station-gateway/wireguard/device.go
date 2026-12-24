@@ -53,7 +53,7 @@ func deviceConfig(d *config.Desired, key wgtypes.Key, current *wgtypes.Device) (
 	}
 	for _, want := range d.Peers {
 		got, ok := existing[want.PublicKey]
-		endpointMoved := want.Endpoint != nil && (got.Endpoint == nil || want.Endpoint.String() != got.Endpoint.String())
+		endpointMoved := want.Endpoint != nil && want.Endpoint.String() != got.Endpoint.String()
 		keepaliveChanged := *want.PersistentKeepaliveInterval != got.PersistentKeepaliveInterval
 		prefixesChanged := prefixesOf(want.AllowedIPs) != prefixesOf(got.AllowedIPs)
 		if !ok || endpointMoved || keepaliveChanged || prefixesChanged {
