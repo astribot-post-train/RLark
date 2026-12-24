@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, Server, X } from "lucide-react";
 import type { NodeOperation } from "../api";
+import { useEscape } from "../components/dialogKeyboard";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { bilingual } from "../i18n";
 import { operationStatusClass, pollNodeOperation, readNodeOperations } from "../lib/nodeOperation";
@@ -26,6 +27,7 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
 }) {
   const t = bilingual(zh);
   const close = t("关闭", "Close");
+  useEscape(onClose, false);
   return (
     <>
       <div className="addon-drawer-overlay stations-operation-overlay" onClick={onClose} />

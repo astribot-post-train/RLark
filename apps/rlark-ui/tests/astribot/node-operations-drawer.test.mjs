@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as i18n from "../../dist/test/astribot/i18n.js";
+import * as nodeOperation from "../../dist/test/astribot/lib/nodeOperation.js";
+import { findAll, hookRuntime, jsxRuntime, loadPage, settle } from "./hooks.mjs";
+
+const running = { metadata: { name: "op", namespace: "ns" }, spec: { action: "Join", nodeName: "n1" }, status: { phase: "Running" } };
+
+// The panel with the drawer of its one operation open. escapes holds what an Escape press calls.
+async function openDrawer(poll) {
+  const { react, render } = hookRuntime();
+  const escapes = [];
+  const { NodeOperations } = loadPage("NodeOperations.tsx", {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
+    "../components/dialogKeyboard": { useEscape: (onClose, pending) => escapes.push({ onClose, pending }) },
+    "../lib/nodeOperation": { ...nodeOperation, readNodeOperations: async () => [running], pollNodeOperation: poll },
+  });
+  const panel = () => render(() => NodeOperations({ clusterID: "c1", zh: false, nodeAt: () => ({ metadata: { name: "n1" } }) }));
+  const drawer = () => findAll(panel(), ({ type }) => type.name === "NodeOperationDrawer")[0];
+  panel();
+  await settle();
+  findAll(panel(), ({ props }) => props.className === "station-operation-history-row")[0].props.onClick();
+  return { drawer, escapes };
+}
+
+test("Escape closes the operation drawer", async () => {
+  const { drawer, escapes } = await openDrawer(async () => running);
+  const { type, props } = drawer();
+  type(props);
+  assert.equal(escapes.at(-1)?.pending, false);
+  escapes.at(-1).onClose();
+  assert.equal(drawer(), undefined);
+});
