@@ -72,7 +72,7 @@ func TestImageOnlyJobUseIsolatedIdentityAndImmutableConfiguration(t *testing.T) 
 	if _, err := driver.PrepareConfig(t.Context(), child, conf+"  image-pull-policy: Always\n"); err == nil {
 		t.Fatal("forbidden field was accepted")
 	}
-	if !driver.SnapshotsLiveState() {
+	if driver.Mode() != UpgradeModeImages {
 		t.Fatal("first upgrade would erroneously disable rollback")
 	}
 	configRef, err := driver.PrepareConfig(t.Context(), child, conf)
@@ -191,7 +191,7 @@ func TestAgentRequiresStockOptInForDirectUpgradeJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver, err := reconciler.newDriver(t.Context(), job)
-	if err != nil || driver == nil || driver.SnapshotsLiveState() {
+	if err != nil || driver == nil || driver.Mode() != UpgradeModeUpstream {
 		t.Fatalf("explicit stock opt-in did not select stock driver: %v", err)
 	}
 }
@@ -271,8 +271,10 @@ func TestStockBatchJobSelectsStockTopology(t *testing.T) {
 func TestImageJobWaitsForReplacementAfterFailedPod(t *testing.T) {
 	ctx := t.Context()
 	scheme := runtime.NewScheme()
-	if err := batchv1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
+	for _, register := range []func(*runtime.Scheme) error{batchv1.AddToScheme, corev1.AddToScheme} {
+		if err := register(scheme); err != nil {
+			t.Fatal(err)
+		}
 	}
 	child := &rlarkv1alpha1.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{Name: "upgrade", UID: "child"}}
 	child.Status.JobName = clusterupgrade.JobName(string(child.UID))
@@ -317,7 +319,7 @@ func TestLockedStockKeepsUpstreamPolicyAndBindsJobIdentity(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "replaceable-name", UID: "original-uid"},
 		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: image, AutoRollback: true, TimeoutSeconds: 120},
 	}
-	if driver.SnapshotsLiveState() || !driver.OwnsStockState() {
+	if driver.Mode() != UpgradeModeLockedStock {
 		t.Fatal("locked stock must retain the upstream state model")
 	}
 	configRef, err := driver.PrepareConfig(t.Context(), child, config)

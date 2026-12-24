@@ -18,12 +18,15 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 )
 
-func (d *K8sDriver) SnapshotsLiveState() bool {
-	return d.policy != nil && !d.OwnsStockState()
-}
-
-func (d *K8sDriver) OwnsStockState() bool {
-	return d.policy != nil && d.policy.Mode == clusterupgrade.DriverStock
+func (d *K8sDriver) Mode() UpgradeMode {
+	switch {
+	case d.policy == nil:
+		return UpgradeModeUpstream
+	case d.policy.Mode == clusterupgrade.DriverStock:
+		return UpgradeModeLockedStock
+	default:
+		return UpgradeModeImages
+	}
 }
 
 func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (bool, error) {
@@ -35,14 +38,8 @@ func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alp
 	if err != nil {
 		return false, fmt.Errorf("read upgrade checkpoint: %w", err)
 	}
-	if !found || !checkpoint.Completed || checkpoint.RollingBack || checkpoint.Deployment.UID == "" {
+	if !found || !recordsCompletion(checkpoint, job) {
 		return false, nil
-	}
-	if checkpoint.NodeAgent.ClusterUID == "" {
-		images, err := clusterupgrade.ParseImages(job.Spec.ConfigPatch)
-		if err != nil || checkpoint.Target != images || checkpoint.NodeImage != "" {
-			return false, nil
-		}
 	}
 	var deployment appsv1.Deployment
 	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: checkpoint.Deployment.Name}, &deployment); err != nil {
@@ -52,9 +49,31 @@ func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alp
 	if errors.Is(err, clusterupgrade.ErrTargetChanged) {
 		return false, nil
 	}
-	if !ready || err != nil || checkpoint.NodeAgent.ClusterUID == "" {
+	if !ready || err != nil || !changedNodeAgents(checkpoint) {
 		return ready, err
 	}
+	return d.nodeAgentsCompleted(ctx, job, checkpoint)
+}
+
+// changedNodeAgents reports whether the attempt also changed the managed node Agents' image.
+func changedNodeAgents(checkpoint clusterupgrade.Checkpoint) bool {
+	return checkpoint.NodeAgent.ClusterUID != ""
+}
+
+// recordsCompletion reports whether the attempt's checkpoint says that it finished without rolling back and, when it
+// changed the cluster Agent alone, that it installed the requested images.
+func recordsCompletion(checkpoint clusterupgrade.Checkpoint, job *rlarkv1alpha1.ClusterUpgradeJob) bool {
+	if !checkpoint.Completed || checkpoint.RollingBack || checkpoint.Deployment.UID == "" {
+		return false
+	}
+	if changedNodeAgents(checkpoint) {
+		return true
+	}
+	images, err := clusterupgrade.ParseImages(job.Spec.ConfigPatch)
+	return err == nil && checkpoint.Target == images && checkpoint.NodeImage == ""
+}
+
+func (d *K8sDriver) nodeAgentsCompleted(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, checkpoint clusterupgrade.Checkpoint) (bool, error) {
 	var cluster rlarkv1alpha1.Cluster
 	if err := d.management.Get(ctx, client.ObjectKey{Name: d.managementCluster}, &cluster); err != nil {
 		return false, client.IgnoreNotFound(err)
@@ -67,32 +86,30 @@ func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alp
 }
 
 func (d *K8sDriver) ownsAttempt(child *rlarkv1alpha1.ClusterUpgradeJob, job *batchv1.Job) bool {
-	sa := clusterupgrade.JobServiceAccount
-	if d.OwnsStockState() {
-		sa = clusterupgrade.StockJobServiceAccount
+	serviceAccount := clusterupgrade.JobServiceAccount
+	if d.Mode() == UpgradeModeLockedStock {
+		serviceAccount = clusterupgrade.StockJobServiceAccount
 	}
-	return child.UID != "" && job.Name == d.attemptName(child) &&
+	return job.Name == d.attemptName(child) &&
 		job.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID) &&
-		job.Spec.Template.Spec.ServiceAccountName == sa
+		job.Spec.Template.Spec.ServiceAccountName == serviceAccount
 }
 
 func (d *K8sDriver) attemptName(job *rlarkv1alpha1.ClusterUpgradeJob) string {
-	if d.OwnsStockState() {
+	switch d.Mode() {
+	case UpgradeModeLockedStock:
 		return clusterupgrade.LockedStockJobName(string(job.UID))
-	}
-	if d.policy != nil {
+	case UpgradeModeImages:
 		return clusterupgrade.JobName(string(job.UID))
+	default:
+		return "upgrade-" + job.Name
 	}
-	return "upgrade-" + job.Name
 }
 
 // validateAttempt checks an attempt under a member policy before anything of it is written.
 func (d *K8sDriver) validateAttempt(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, config string) error {
 	if d.policy == nil {
 		return nil
-	}
-	if job.UID == "" {
-		return fmt.Errorf("cluster upgrade job UID is required")
 	}
 	return d.policy.Validate(ctx, d.client, job.Spec.Image, config)
 }
@@ -136,7 +153,7 @@ func (d *K8sDriver) configureJob(k8sJob *batchv1.Job, job *rlarkv1alpha1.Cluster
 	// These executors read their rollback baseline themselves, under the member Lease.
 	pod.Volumes = slices.DeleteFunc(pod.Volumes, func(volume corev1.Volume) bool { return volume.Name == "rollback-config" })
 	executor.VolumeMounts = slices.DeleteFunc(executor.VolumeMounts, func(mount corev1.VolumeMount) bool { return mount.Name == "rollback-config" })
-	if d.policy.Mode == clusterupgrade.DriverStock {
+	if d.Mode() == UpgradeModeLockedStock {
 		clusterupgrade.ConfigureLockedStock(k8sJob, string(job.UID), job.Spec.ConfigPatch == "")
 	} else {
 		clusterupgrade.ConfigureExecutor(k8sJob, *d.policy, string(job.UID), job.Name, d.managementCluster)
@@ -176,10 +193,6 @@ func (d *K8sDriver) retriedJobResult(ctx context.Context, job *batchv1.Job) (*Jo
 
 // failedJobResult reads only the upgrade container of a Pod owned by this Job.
 func (d *K8sDriver) failedJobResult(ctx context.Context, job *batchv1.Job) (*JobResult, error) {
-	result := &JobResult{Status: JobStatusFailed, ExitCode: -1}
-	if job.Spec.Selector == nil {
-		return result, nil
-	}
 	selector, err := metav1.LabelSelectorAsSelector(job.Spec.Selector)
 	if err != nil {
 		return nil, fmt.Errorf("build upgrade job selector: %w", err)
@@ -190,8 +203,7 @@ func (d *K8sDriver) failedJobResult(ctx context.Context, job *batchv1.Job) (*Job
 	}
 	var last *corev1.ContainerStateTerminated
 	for _, pod := range pods.Items {
-		owner := metav1.GetControllerOf(&pod)
-		if owner == nil || owner.UID != job.UID || owner.Kind != "Job" || owner.APIVersion != batchv1.SchemeGroupVersion.String() {
+		if !metav1.IsControlledBy(&pod, job) {
 			continue
 		}
 		for _, status := range pod.Status.ContainerStatuses {
@@ -201,9 +213,8 @@ func (d *K8sDriver) failedJobResult(ctx context.Context, job *batchv1.Job) (*Job
 			}
 		}
 	}
-	if last != nil {
-		result.ExitCode = last.ExitCode
-		result.Message = clusterupgrade.PublicMessage(last.Message)
+	if last == nil {
+		return &JobResult{Status: JobStatusFailed, ExitCode: -1}, nil
 	}
-	return result, nil
+	return &JobResult{Status: JobStatusFailed, ExitCode: last.ExitCode, Message: clusterupgrade.PublicMessage(last.Message)}, nil
 }

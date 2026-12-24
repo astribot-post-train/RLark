@@ -18,12 +18,10 @@ type UpgradeDriver interface {
 	// (current image + deploy config) across upgrades.
 	StateStore() StateStore
 
-	// SnapshotsLiveState reports whether the Job captures its own rollback baseline.
-	SnapshotsLiveState() bool
-	// OwnsStockState reports whether the stock executor writes rlark-state under the member lock.
-	OwnsStockState() bool
+	// Mode is what the Job of this attempt runs, and so who keeps the cluster's state.
+	Mode() UpgradeMode
 
-	// VerifyMissingJobSuccess checks durable evidence for an attempt that captured live state.
+	// VerifyMissingJobSuccess checks the checkpoint an UpgradeModeImages Job left for its attempt.
 	VerifyMissingJobSuccess(context.Context, *rlarkv1alpha1.ClusterUpgradeJob) (bool, error)
 
 	// PrepareConfig persists the deploy config for an upgrade attempt.

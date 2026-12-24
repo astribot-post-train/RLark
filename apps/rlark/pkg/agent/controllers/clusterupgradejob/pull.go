@@ -105,8 +105,8 @@ func (r *pullRun) startUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUp
 
 	var currentImage string
 	newConfig := job.Spec.ConfigPatch
-	stock := !r.driver.SnapshotsLiveState()
-	if stock {
+	mode := r.driver.Mode()
+	if mode != UpgradeModeImages {
 		state, err := r.driver.StateStore().Get(ctx)
 		switch {
 		case apierrors.IsNotFound(err):
@@ -127,7 +127,7 @@ func (r *pullRun) startUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUp
 	}
 
 	effectiveJob := job
-	if stock && !r.driver.OwnsStockState() && currentImage == "" && job.Spec.AutoRollback {
+	if mode == UpgradeModeUpstream && currentImage == "" && job.Spec.AutoRollback {
 		r.log.Info("first upgrade, disabling auto rollback")
 		jobCopy := job.DeepCopy()
 		jobCopy.Spec.AutoRollback = false
@@ -173,18 +173,8 @@ func (r *pullRun) monitorUpgrade(ctx context.Context, job *rlarkv1alpha1.Cluster
 // handleJobNotFound determines the outcome when the upgrade job disappears
 // before we can read its status (e.g. TTL-cleared or manually deleted).
 func (r *pullRun) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
-	if r.driver.SnapshotsLiveState() {
-		verified, err := r.driver.VerifyMissingJobSuccess(ctx, job)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if verified {
-			return r.handleUpgradeSuccess(ctx, job)
-		}
-		return r.handleUpgradeFailure(ctx, job, JobResult{
-			ExitCode: -1,
-			Message:  "the upgrade Job disappeared and its outcome could not be verified for this attempt",
-		})
+	if r.driver.Mode() == UpgradeModeImages {
+		return r.handleImagesJobNotFound(ctx, job)
 	}
 	r.log.Info("upgrade job not found, determining result from spec image", "name", job.Name)
 
@@ -200,8 +190,7 @@ func (r *pullRun) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.Clus
 		stateImage = state.Image
 	}
 
-	lockedStock := r.driver.OwnsStockState()
-	if stateImage == observed && observed != "" && (!lockedStock || state.AttemptUID == string(job.UID)) {
+	if stateImage == observed && observed != "" && (r.driver.Mode() == UpgradeModeUpstream || state.AttemptUID == string(job.UID)) {
 		r.log.Info("state image matches spec target, upgrade succeeded", "image", stateImage)
 		return r.handleUpgradeSuccess(ctx, job)
 	}
@@ -210,12 +199,11 @@ func (r *pullRun) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.Clus
 	return r.handleUpgradeFailure(ctx, job, JobResult{ExitCode: -1})
 }
 
-// The stock installer consumes rlark-state for its next run. Image-only Jobs
-// write their own completion checkpoint before releasing the member lease.
+// Only the upstream installer leaves rlark-state to this agent; the other modes' Jobs record their own outcome.
 func (r *pullRun) handleUpgradeSuccess(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
 	r.log.Info("upgrade succeeded", "name", job.Name)
 
-	if !r.driver.SnapshotsLiveState() && !r.driver.OwnsStockState() {
+	if r.driver.Mode() == UpgradeModeUpstream {
 		if err := r.driver.StateStore().Save(ctx, &ClusterState{
 			Image:        job.Spec.Image,
 			DeployConfig: job.Spec.ConfigPatch,
