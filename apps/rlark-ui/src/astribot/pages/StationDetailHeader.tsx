@@ -1,5 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import type { ClusterSummary } from "../../types";
+import { StatusPill } from "../components/StatusPill";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
@@ -154,10 +155,7 @@ export function StationDetailHeader({
           <h3 id={`${stationDetailsID(station)}-title`} data-detail-title tabIndex={-1}>
             {station.metadata.name}
           </h3>
-          <span className={`status ${stationStatusClass(phase)}`}>
-            <i />
-            {stationPhaseLabel(phase, zh)}
-          </span>
+          <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
         </div>
         <small className="station-detail-sub">
           {isControlPlaneLabels(labels) && (

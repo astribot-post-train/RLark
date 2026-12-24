@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Activity, Clock, Radar, RefreshCw, Server } from "lucide-react";
 import type { SiteNetworkSite } from "../api";
 import { DisclosureSummary } from "../components/DisclosureSummary";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { seenTime } from "../lib/machine.js";
 import type { useSiteInsights } from "./useSiteInsights";
@@ -211,12 +212,7 @@ function RobotsCard({
       icon={<Server size={15} />}
       title={t("Astribot 机器人", "Astribot robots")}
       note={t("在线、电源、相机与站点", "Online, power, cameras and sites")}
-      aside={
-        <span className={`status ${status.className}`}>
-          <i />
-          {status.text}
-        </span>
-      }
+      aside={<StatusPill tone={status.className}>{status.text}</StatusPill>}
     >
       <div className="site-network-robot-hero">
         <strong>{nodesRead ? robotsOnline : "—"}</strong>

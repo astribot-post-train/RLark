@@ -1,5 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { KeyRound, ShieldCheck } from "lucide-react";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import type { JoinCredentialGroup, JoinCredentialInput } from "../lib/machineJoin";
 import { nodeClassLabel } from "../lib/nodeClass";
@@ -22,10 +23,7 @@ function CredentialState({
         {icon}
         {label}
       </span>
-      <span className={`status ${tone}`}>
-        <i />
-        {state}
-      </span>
+      <StatusPill tone={tone}>{state}</StatusPill>
     </div>
   );
 }

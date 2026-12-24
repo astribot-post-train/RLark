@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, KeyRound } from "lucide-react";
 import { machinesApi } from "../api";
+import { StatusPill } from "../components/StatusPill";
 import { useAction } from "../components/useAction";
 import { bilingual, type ZhEn } from "../i18n";
 import { classPasswordLabel, type NodeClassAccess, type NodeClassPassword } from "../lib/machine.js";
@@ -196,10 +197,7 @@ export function ClassCredentialsPanel({
             t("没有声明登录方式的机型", "No NodeClass declares access")}
         </span>
         <span className="join-class-access-state">
-          <span className={`status ${status}`}>
-            <i />
-            {t(...label)}
-          </span>
+          <StatusPill tone={status}>{t(...label)}</StatusPill>
           <ChevronDown className="astribot-disclosure-chevron" size={14} aria-hidden="true" />
         </span>
       </summary>

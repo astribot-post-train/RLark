@@ -1,5 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { Camera } from "lucide-react";
+import { StatusPill } from "../components/StatusPill";
 import { useCardMedia, type CardMediaOptions } from "../components/useCardMedia";
 import type { useCameraTransport } from "../components/useCameraTransport";
 import { bilingual } from "../i18n";
@@ -34,12 +35,7 @@ function MainFallback({
   zh: boolean;
 }) {
   if (whepPhase === "unauthorized") {
-    return (
-      <span className="status status-stopped">
-        <i />
-        {bilingual(zh)("无权查看", "Not authorized")}
-      </span>
-    );
+    return <StatusPill tone="status-stopped">{bilingual(zh)("无权查看", "Not authorized")}</StatusPill>;
   }
   if (placeholder) return <span className="station-tile-placeholder">{placeholder}</span>;
   if (shot) return <img src={shot.url} alt="" />;

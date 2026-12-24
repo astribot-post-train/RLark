@@ -1,3 +1,4 @@
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { admissionStateClass, admissionStateLabel, type NodeAdmission } from "../lib/siteNodeDisplay";
 
@@ -7,10 +8,9 @@ function JoinCodeRecord({ admission, zh }: { admission: NodeAdmission; zh: boole
     <div className="join-code-record">
       <strong>{admission.node_name}</strong>
       <span title={admission.reason}>
-        <span className={`status ${stuck ? "status-failed" : admissionStateClass(state)}`}>
-          <i />
+        <StatusPill tone={stuck ? "status-failed" : admissionStateClass(state)}>
           {stuck ? bilingual(zh)("入网停住", "Join stopped") : admissionStateLabel(state, zh)}
-        </span>
+        </StatusPill>
       </span>
       <small>{new Date(admission.expires_at).toLocaleString()}</small>
     </div>

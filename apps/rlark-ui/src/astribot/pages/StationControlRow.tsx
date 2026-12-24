@@ -2,6 +2,7 @@ import type { KeyboardEvent } from "react";
 import { ChevronDown } from "lucide-react";
 import type { StationItem } from "../api";
 import { NodeName, type NodeRef } from "../components/NodeName";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { shortUID, stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
 import { stationCardNameID, stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
@@ -32,7 +33,7 @@ export function StationControlRow({
         <h3 id={nameID}><NodeName node={node} /></h3>
         <small>{t("控制面", "Control plane")} · UID {shortUID(station.spec.nodeUID)}</small>
       </div>
-      <span className={`status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
+      <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
       <button
         id={expanderID} type="button" className="secondary-button station-expand"
         aria-expanded={expanded} aria-controls={detailsID} onClick={onToggle}

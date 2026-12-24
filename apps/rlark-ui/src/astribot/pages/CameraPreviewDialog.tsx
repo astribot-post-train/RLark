@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { Camera } from "lucide-react";
 import { request } from "../../api";
+import { StatusPill } from "../components/StatusPill";
 import { useCameraDialogMedia, type PreviewShot } from "../components/useCameraDialogMedia";
 import { useCameraTransport } from "../components/useCameraTransport";
 import { usePageForeground } from "../components/usePageForeground";
@@ -74,7 +75,7 @@ function PreviewFrame({
     if (whepPhase === "unauthorized") {
       return (
         <div className="station-camera-dialog-blank">
-          <span className="status status-stopped"><i />{t("无权查看", "Not authorized")}</span>
+          <StatusPill tone="status-stopped">{t("无权查看", "Not authorized")}</StatusPill>
         </div>
       );
     }
@@ -114,7 +115,7 @@ function PreviewFooter({
   const t = bilingual(zh);
   return (
     <footer className="station-camera-dialog-foot">
-      {cell && present && <span className={`status status-${cell.tone}`}><i />{cell.badge}</span>}
+      {cell && present && <StatusPill tone={`status-${cell.tone}`}>{cell.badge}</StatusPill>}
       {present && (
         <small className="station-preview-actual-fps">
           {t("实测", "Measured")} {actualFps === null ? "—" : `${actualFps.toFixed(1)} FPS`}

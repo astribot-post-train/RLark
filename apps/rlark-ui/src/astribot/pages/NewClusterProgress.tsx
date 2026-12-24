@@ -4,6 +4,7 @@ import type { Lang } from "../../i18n";
 import { clusterProvisionsApi, selfHealApi } from "../api";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { provisionView, type ClusterProvision, type StageView } from "../lib/clusterProvision";
 import { provisionProgress } from "../lib/newClusterForm";
@@ -21,12 +22,7 @@ function phaseStatus(phase: string | undefined, zh: boolean) {
 
 function ProvisionPhase({ phase, zh }: { phase: string | undefined; zh: boolean }) {
   const { tone, label } = phaseStatus(phase, zh);
-  return (
-    <span className={`status ${tone}`}>
-      <i />
-      {label}
-    </span>
-  );
+  return <StatusPill tone={tone}>{label}</StatusPill>;
 }
 
 function StageProgress({

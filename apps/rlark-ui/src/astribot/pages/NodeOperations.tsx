@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw, Server, X } from "lucide-react";
 import type { NodeOperation } from "../api";
 import { NodeName, type NodeRef } from "../components/NodeName";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { operationStatusClass, pollNodeOperation, readNodeOperations } from "../lib/nodeOperation";
 
@@ -9,12 +10,7 @@ type NodeLookup = (namespace: string, name: string) => NodeRef;
 
 function OperationPhase({ operation }: { operation: NodeOperation }) {
   const phase = operation.status?.phase;
-  return (
-    <span className={`status ${operationStatusClass(phase)}`}>
-      <i />
-      {phase ?? "Pending"}
-    </span>
-  );
+  return <StatusPill tone={operationStatusClass(phase)}>{phase ?? "Pending"}</StatusPill>;
 }
 
 function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {

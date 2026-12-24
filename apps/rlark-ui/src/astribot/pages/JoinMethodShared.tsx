@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Check, ChevronDown, SlidersHorizontal, TerminalSquare } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import "./IssuedJoinCode.css";
@@ -87,10 +88,9 @@ export function IssuedJoinCode({ issued, zh }: { issued: IssuedNodeAdmission; zh
         )}
       </div>
       <p className="join-code-wait">
-        <span className="status status-pending">
-          <i />
+        <StatusPill tone="status-pending">
           {t("等待机器使用入网码", "Waiting for the machine to use the code")}
-        </span>
+        </StatusPill>
         <small>
           {t(
             "机器执行命令后，入网操作会出现在下面的列表。",

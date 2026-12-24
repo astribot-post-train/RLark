@@ -7,6 +7,7 @@ import {
 import { Camera } from "lucide-react";
 import { NodeName } from "../components/NodeName";
 import type { CRDNode } from "../../types";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import {
   fleetAlertLabel,
@@ -210,10 +211,7 @@ function StationRow({
         <small>{meta.zone || "—"}</small>
       </span>
       <span role="cell">
-        <span className={`status ${stationStatusClass(phase)}`}>
-          <i />
-          {stationPhaseLabel(phase, zh)}
-        </span>
+        <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
         {alertLabel && (
           <small className="stations-table-alert" title={alertLabel}>
             {alertLabel}

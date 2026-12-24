@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";
@@ -58,10 +59,7 @@ function WallTile({
       />
       <footer>
         <strong title={item.metadata.name}>{item.metadata.name}</strong>
-        <span className={`status ${stationStatusClass(phase)}`}>
-          <i />
-          {stationPhaseLabel(phase, zh)}
-        </span>
+        <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
         {alert && <span className="stations-table-alert">{alert}</span>}
       </footer>
     </article>

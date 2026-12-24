@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import type { newClusterSummary } from "../lib/newClusterForm";
 
@@ -73,10 +74,9 @@ export function NewClusterSummaryCard({
           <small>{t("创建摘要", "Creation summary")}</small>
           <h3>{t("集群信息", "Cluster details")}</h3>
         </div>
-        <span className={`status ${incomplete ? "status-pending" : "status-online"}`}>
-          <i />
+        <StatusPill tone={incomplete ? "status-pending" : "status-online"}>
           {incomplete ? t("待完善", "Incomplete") : t("已就绪", "Ready")}
-        </span>
+        </StatusPill>
       </div>
       {submitted && incomplete && (
         <p className="new-cluster-summary-alert" role="status">

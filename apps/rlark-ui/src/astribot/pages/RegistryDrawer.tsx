@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import type { ImageRegistryItem } from "../../backend";
 import { formatChinaDateTime } from "../../utils/time.js";
+import { StatusPill } from "../components/StatusPill";
 import type { RegistryTagDetailPage } from "../registryApi";
 import { CopyButton } from "../components/CopyButton";
 import { useEscape } from "../components/dialogKeyboard";
@@ -62,12 +63,7 @@ function RegistryVersionCard({
     <article className={`registry-version${isLatest ? " is-latest" : ""}`}>
       <div className="registry-version-top">
         <TagChips tags={version.tags} max={4} />
-        {isLatest && (
-          <span className="status status-online">
-            <i />
-            {t("最新", "Latest")}
-          </span>
-        )}
+        {isLatest && <StatusPill tone="status-online">{t("最新", "Latest")}</StatusPill>}
       </div>
       {version.unavailable ? (
         <small className="muted">

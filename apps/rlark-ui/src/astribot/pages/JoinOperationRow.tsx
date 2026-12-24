@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { nodeAdmissionsApi } from "../api";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual, type ZhEn } from "../i18n";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import {
@@ -135,10 +136,7 @@ export function JoinOperationRow({
     <article className={`join-operation is-${item.status}`}>
       <div className="join-operation-title">
         <strong title={item.name}>{item.name}</strong>
-        <span className={`status ${statusTones[item.status]}`}>
-          <i />
-          {t(...operationStatusLabels[item.status])}
-        </span>
+        <StatusPill tone={statusTones[item.status]}>{t(...operationStatusLabels[item.status])}</StatusPill>
       </div>
       <div className="join-operation-meta">
         <span className="join-source">{t(...sourceLabels[item.source])}</span>
