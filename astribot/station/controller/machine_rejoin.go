@@ -31,7 +31,7 @@ func (r *MachineReconciler) rejoin(
 		return refuse("machine is not an existing joined node")
 	case node.admission == nil:
 		return refuse("the existing NodeAdmission is missing")
-	case !admitsRobot(node.admission.Spec, status.ClusterID, class.Name) || node.admission.Spec.Serial != status.Serial:
+	case !admitsRobot(node.admission.Spec, status, class.Name):
 		return refuse("the existing NodeAdmission identity does not match this Robot Machine")
 	}
 	// The rejoin is of the Node instance the robot's record names: the install
@@ -66,12 +66,12 @@ func (r *MachineReconciler) rejoinStopped(ctx context.Context, status *stationv1
 	if err != nil {
 		return false, err
 	}
-	phase := previous.Status.Phase
-	return phase == stationv1alpha1.NodeOperationFailed || phase == stationv1alpha1.NodeOperationBlocked, nil
+	return previous.Status.Phase == stationv1alpha1.NodeOperationBlocked, nil
 }
 
-// admitsRobot says whether an admission is of one known robot (it has its serial), of this cluster and class.
-func admitsRobot(spec stationv1alpha1.NodeAdmissionSpec, clusterID, class string) bool {
+// admitsRobot says whether an admission is of this one robot (it has its serial), in its cluster and with its class.
+func admitsRobot(spec stationv1alpha1.NodeAdmissionSpec, status *stationv1alpha1.MachineStatus, class string) bool {
 	robot := spec.Machine != nil && spec.Machine.Category == stationv1alpha1.MachineCategoryRobot
-	return robot && spec.Serial != "" && spec.ClusterID == clusterID && spec.NodeClass == class
+	sameMachine := spec.Serial != "" && spec.Serial == status.Serial
+	return robot && sameMachine && spec.ClusterID == status.ClusterID && spec.NodeClass == class
 }

@@ -62,28 +62,27 @@ func (s machineStage) rejoin(ctx context.Context) (done bool, nodeUID string, er
 	return true, s.op.Spec.NodeUID, nil
 }
 
-// joinedRobot is the enrollment of the robot the operation's admission let in,
-// with the tunnel document it was given: all three are of one identity.
+// joinedRobot is the enrollment of the operation's robot, with the tunnel document it was given. MachineReconciler.rejoin
+// matched the robot, its admission and its class; what may have changed since is looked at here.
 func (s machineStage) joinedRobot(ctx context.Context) (*stationv1alpha1.NetworkEnrollment, error) {
 	admission, err := s.admission(ctx)
 	if err != nil {
 		return nil, err
 	}
-	spec := admission.Spec
-	joined := admission.Status.Phase == stationv1alpha1.NodeAdmissionJoined && spec.PublicKey != ""
-	if !joined || !admitsRobot(spec, s.op.Spec.ClusterID, s.class.Name) {
+	if admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined || admission.Spec.PublicKey == "" {
 		return nil, errors.New("existing NodeAdmission is not a joined Robot identity")
 	}
 	enrollment, err := readEnrollment(ctx, s.Reader, s.op.Namespace, s.op.Spec.NodeName)
 	if err != nil {
 		return nil, err
 	}
+	node, status := enrollment.Spec, enrollment.Status
+	sameNode := node.ClusterID == s.op.Spec.ClusterID && node.NodeUID == s.op.Spec.NodeUID
+	sameKey := node.PublicKey == admission.Spec.PublicKey
 	// The controller computed the document and station-gateway validates it: its hash is what proves it is unchanged.
-	status, digest := enrollment.Status, sha256.Sum256([]byte(enrollment.Status.Config))
-	recorded := enrollment.Spec
-	sameNode := recorded.ClusterID == s.op.Spec.ClusterID && recorded.NodeUID == s.op.Spec.NodeUID && recorded.PublicKey == spec.PublicKey
-	configured := status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled && status.Config != "" && status.ConfigHash == hex.EncodeToString(digest[:])
-	if !sameNode || !configured {
+	digest := sha256.Sum256([]byte(status.Config))
+	unchanged := status.Config != "" && status.ConfigHash == hex.EncodeToString(digest[:])
+	if !sameNode || !sameKey || !unchanged || status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled {
 		return nil, errors.New("original NetworkEnrollment identity or configuration does not match")
 	}
 	return enrollment, nil
