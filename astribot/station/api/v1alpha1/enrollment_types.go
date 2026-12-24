@@ -51,6 +51,11 @@ type NetworkEnrollmentSpec struct {
 	ObservedSource string `json:"observedSource,omitempty"`
 }
 
+// IsOfNode says the record is of the Node instance of this UID, and not of a removed one.
+func (s NetworkEnrollmentSpec) IsOfNode(nodeUID string) bool {
+	return !s.Retired && s.NodeUID == nodeUID
+}
+
 // +kubebuilder:validation:Enum=Pending;Enrolled;Rejected
 type NetworkEnrollmentPhase string
 

@@ -75,7 +75,7 @@ func (s *KubernetesNetworkEnroller) Enroll(
 		return answer, fmt.Errorf("read NetworkEnrollment: %w", err)
 	}
 	spec, status := &enrollment.Spec, enrollment.Status
-	if spec.Retired || spec.NodeUID != evidence.NodeUID {
+	if !spec.IsOfNode(evidence.NodeUID) {
 		return answer, ErrNodeNotRecorded
 	}
 	recorded := spec.PublicKey == request.PublicKey && spec.ObservedSource == observedSource &&

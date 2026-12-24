@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
@@ -24,20 +26,13 @@ func (s *Server) networkRegistrations(ctx context.Context) (map[string]networkCl
 	if err != nil {
 		return nil, fmt.Errorf("list network telemetry clusters: %w", err)
 	}
-	registrations := make(map[string]networkClusterRegistration, len(clusters.Items))
-	claims := make(map[string]int, len(clusters.Items))
-	for _, cluster := range clusters.Items {
-		if !cluster.DeletionTimestamp.IsZero() {
-			continue
-		}
-		claims[cluster.Spec.AgentNamespace]++
-		if !cluster.Spec.Delisted && cluster.Spec.AgentNamespace != "" {
-			registrations[cluster.Name] = networkClusterRegistration{cluster.Spec.AgentNamespace, string(cluster.UID)}
-		}
-	}
-	for id, registration := range registrations {
-		if claims[registration.namespace] != 1 {
-			delete(registrations, id)
+	current := slices.DeleteFunc(clusters.Items, func(cluster rlarkv1alpha1.Cluster) bool { return !cluster.DeletionTimestamp.IsZero() })
+	registrations := make(map[string]networkClusterRegistration, len(current))
+	for _, cluster := range current {
+		namespace := cluster.Spec.AgentNamespace
+		_, contested := rlarkv1alpha1.ClusterOfNamespace(current, namespace)
+		if !cluster.Spec.Delisted && namespace != "" && contested == nil {
+			registrations[cluster.Name] = networkClusterRegistration{namespace, string(cluster.UID)}
 		}
 	}
 	return registrations, nil

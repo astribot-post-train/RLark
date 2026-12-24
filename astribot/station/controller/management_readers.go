@@ -67,20 +67,11 @@ func (r ManagementClusterResolver) ClusterOfNamespace(ctx context.Context, names
 	if err := r.Reader.List(ctx, list); err != nil {
 		return "", fmt.Errorf("list RLark Clusters: %w", err)
 	}
-	clusterID := ""
-	for i := range list.Items {
-		if list.Items[i].Spec.AgentNamespace != namespace {
-			continue
-		}
-		if clusterID != "" {
-			return "", fmt.Errorf("multiple RLark Clusters claim agent namespace %q", namespace)
-		}
-		clusterID = list.Items[i].Name
-	}
-	if clusterID == "" {
+	clusterID, err := rlarkv1alpha1.ClusterOfNamespace(list.Items, namespace)
+	if err == nil && clusterID == "" {
 		return "", ErrInvalidRegistration
 	}
-	return clusterID, nil
+	return clusterID, err
 }
 
 // Namespace returns the management namespace of a registered cluster.
@@ -128,7 +119,7 @@ func (r StationJoinedReadiness) Ready(ctx context.Context, namespace, nodeName, 
 		return false, fmt.Errorf("%w: the record of %s is of Node UID %s; delete the record and the node registers again",
 			ErrNodeIdentityChanged, nodeName, enrollment.Spec.NodeUID)
 	}
-	if enrollment.Spec.Retired || enrollment.Spec.NodeUID != nodeUID || nodeState(enrollment) != stationv1alpha1.NodeStateBound {
+	if !enrollment.Spec.IsOfNode(nodeUID) || nodeState(enrollment) != stationv1alpha1.NodeStateBound {
 		return false, nil
 	}
 	return r.Nodes.Ready(ctx, namespace, nodeName)

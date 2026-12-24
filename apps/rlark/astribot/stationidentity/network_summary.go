@@ -42,7 +42,7 @@ func ReadNodeNetwork(
 		return NodeNetworkSummary{}, err
 	}
 	obs := enrollment.Status.Observation
-	if enrollment.Spec.Retired || enrollment.Spec.NodeUID != nodeUID || obs == nil || obs.NodeUID != nodeUID {
+	if !enrollment.Spec.IsOfNode(nodeUID) || obs == nil || obs.NodeUID != nodeUID {
 		return NodeNetworkSummary{State: "unreported"}, nil
 	}
 	summary := NodeNetworkSummary{State: "unreported", ReportedAt: &obs.ReportedAt.Time}
