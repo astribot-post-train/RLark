@@ -72,7 +72,7 @@ func (svc AdmissionService) Issue(ctx context.Context, actor, namespace string, 
 			ObjectMeta: metav1.ObjectMeta{Name: request.NodeName, Namespace: namespace, Annotations: marks}, Spec: spec,
 		}), metav1.CreateOptions{})
 	case err == nil:
-		if existing.GetAnnotations()[AdmissionCleanupAnnotation] != "" || existing.GetDeletionTimestamp() != nil {
+		if retiring(existing) {
 			return IssuedAdmission{}, 0, refuseAdmission(http.StatusConflict, "the admission is being retired")
 		}
 		admission := typed[v1alpha1.NodeAdmission](existing.Object)
@@ -110,7 +110,7 @@ func issuedSpec(request *IssueAdmissionRequest, actor, codeHash string, ttl time
 
 // Reissue replaces the code on a fetched admission, preserving its declared machine.
 func (svc AdmissionService) Reissue(ctx context.Context, actor string, object *unstructured.Unstructured, resource dynamic.ResourceInterface, ttl time.Duration) (IssuedAdmission, *AdmissionError) {
-	if object.GetAnnotations()[AdmissionCleanupAnnotation] != "" || object.GetDeletionTimestamp() != nil {
+	if retiring(object) {
 		return IssuedAdmission{}, refuseAdmission(http.StatusConflict, "the admission is being retired")
 	}
 	join, refused := svc.newJoinCode(ctx)
@@ -186,16 +186,18 @@ func newJoinKey(spec *v1alpha1.NodeAdmissionSpec) string {
 	return base64.StdEncoding.EncodeToString(key.Bytes())
 }
 
-// SSHJoinUIDAnnotation associates the code or removal with an SSH join attempt.
-const SSHJoinUIDAnnotation = "station.rlark.io/ssh-join-uid"
-
 // AdmissionCleanupAnnotation binds a retired, unused admission to its SSH join.
 const AdmissionCleanupAnnotation = "station.rlark.io/ssh-admission-cleanup"
+
+// retiring says the admission is on its way out: no machine may redeem it and no new code is given for it.
+func retiring(admission metav1.Object) bool {
+	return admission.GetAnnotations()[AdmissionCleanupAnnotation] != "" || admission.GetDeletionTimestamp() != nil
+}
 
 // dropJoinMarks drops the marks of how the admission's machine was joined (a new code drops them) and sets marks.
 func dropJoinMarks(admission metav1.Object, marks map[string]string) {
 	annotations := admission.GetAnnotations()
-	for _, key := range []string{AdmissionSSHLoginAnnotation, AdmissionSSHHostKeyAnnotation, AdmissionInstallFailureAnnotation, JoinTokenIssuedAnnotation, SelfHealedAnnotation, SSHJoinUIDAnnotation} {
+	for _, key := range []string{AdmissionSSHLoginAnnotation, AdmissionSSHHostKeyAnnotation, AdmissionInstallFailureAnnotation, v1alpha1.JoinTokenIssuedAnnotation, v1alpha1.SelfHealedAnnotation, v1alpha1.SSHJoinUIDAnnotation} {
 		delete(annotations, key)
 	}
 	if len(marks) > 0 && annotations == nil {

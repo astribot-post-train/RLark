@@ -51,7 +51,7 @@ type API struct {
 	Documents *NetworkDocuments
 	// GatewayCredentialFile holds what the Gateway reads NetworkSummary with.
 	GatewayCredentialFile string
-	NetworkSummary    *NodeNetworkSummaryReader
+	NetworkSummary        *NodeNetworkSummaryReader
 }
 
 type observationRequest struct {

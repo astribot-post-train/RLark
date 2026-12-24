@@ -18,9 +18,9 @@ import (
 func effectiveNodeClassIdentity(class *stationv1alpha1.NodeClass) (kind, model string) {
 	kind, model = string(class.Spec.Kind), class.Spec.Model
 	if model == "" {
-		model = class.Spec.Labels[robotModelKey]
+		model = class.Spec.Labels[stationv1alpha1.RobotModelLabel]
 	}
-	if kind == "" && (model != "" || class.Spec.Labels[nodeCategoryKey] == "robot") {
+	if kind == "" && (model != "" || class.Spec.Labels[stationv1alpha1.NodeCategoryLabel] == "robot") {
 		kind = string(stationv1alpha1.MachineCategoryRobot)
 	}
 	return kind, model
@@ -88,8 +88,9 @@ func desiredMachineIdentity(ctx context.Context, reader client.Reader, admission
 			return checkedIdentity(ctx, reader, kind, model, class.Spec.Model)
 		}
 	}
-	kind, model = labelledIdentity(admission.Spec.Labels)
-	return kind, model, "", nil
+	// An admission with neither spec.machine nor a class that names a model: a server joined by hand.
+	category, model := stationv1alpha1.LabelledIdentity(admission.Spec.Labels)
+	return string(category), model, "", nil
 }
 
 // checkedIdentity is an identity whose RobotModel, where one is named, has to be registered.
@@ -102,18 +103,6 @@ func checkedIdentity(ctx context.Context, reader client.Reader, kind, model, nam
 		return kind, model, "UnknownModel", nil
 	}
 	return kind, model, "", nil
-}
-
-// labelledIdentity identifies an admission with neither spec.machine nor a class that names a model (a server joined by hand).
-func labelledIdentity(labels map[string]string) (kind, model string) {
-	model, category := labels[robotModelKey], labels[nodeCategoryKey]
-	switch {
-	case model != "" || category == "robot":
-		return string(stationv1alpha1.MachineCategoryRobot), model
-	case labels["station.rlark.io/machine-type"] == "server" || category != "":
-		return string(stationv1alpha1.MachineCategoryServer), labels["station.rlark.io/machine-model"]
-	}
-	return "", ""
 }
 
 // observeMachineIdentity copies onto the Machine what its node reported of its type and how that compared.

@@ -31,7 +31,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	_ = coordinationv1.AddToScheme(scheme)
 	_ = rlarkv1alpha1.AddToScheme(scheme)
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-314"},
-		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", nodeCategoryKey: "robot", RobotHolderLabel: RobotHeldVendor}, PublicKey: "a2V5",
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", stationv1alpha1.NodeCategoryLabel: "robot", RobotHolderLabel: RobotHeldVendor}, PublicKey: "a2V5",
 			Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"}},
 		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed, Config: `{"interface":"st-wg0"}`, Address: "10.254.240.12"}}
 	pending := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-114"},
@@ -53,7 +53,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "robots", Name: "s1u-314"}, node); err != nil {
 		t.Fatal(err)
 	}
-	if !node.Spec.Unschedulable || node.Labels["rlark.io/robot-model"] != "s1u" || node.Annotations[nodeCategoryKey] != "robot" || len(node.Status.Addresses) != 1 {
+	if !node.Spec.Unschedulable || node.Labels["rlark.io/robot-model"] != "s1u" || node.Annotations[stationv1alpha1.NodeCategoryLabel] != "robot" || len(node.Status.Addresses) != 1 {
 		t.Fatalf("the Node of a held robot: %+v", node)
 	}
 	lease := &coordinationv1.Lease{}

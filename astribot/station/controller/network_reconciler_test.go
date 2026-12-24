@@ -1007,7 +1007,7 @@ func TestARedeemedAdmissionSaysWhereItsJoinStands(t *testing.T) {
 	if step := joinStep(admission, nil); !strings.Contains(step, "JoinTokenNotFetched") {
 		t.Fatalf("before the token: %q", step)
 	}
-	admission.Annotations = map[string]string{JoinTokenIssuedAnnotation: now.Add(-4 * time.Minute).Format(time.RFC3339)}
+	admission.Annotations = map[string]string{stationv1alpha1.JoinTokenIssuedAnnotation: now.Add(-4 * time.Minute).Format(time.RFC3339)}
 	enrollment := &stationv1alpha1.NetworkEnrollment{Spec: stationv1alpha1.NetworkEnrollmentSpec{NodeUID: "old-uid"}, Status: stationv1alpha1.NetworkEnrollmentStatus{
 		Observation: &stationv1alpha1.NodeObservation{NodeUID: "old-uid", ReportedAt: metav1.NewTime(now.Add(-time.Hour))},
 		Node:        &stationv1alpha1.NetworkEnrollmentNode{Conditions: []metav1.Condition{{Type: "IdentityMatched", Status: metav1.ConditionFalse, Message: "delete this node record"}}}}}

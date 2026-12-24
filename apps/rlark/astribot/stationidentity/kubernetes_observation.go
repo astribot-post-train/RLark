@@ -1,11 +1,9 @@
 package stationidentity
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -121,8 +119,7 @@ func observationStatus(evidence Evidence, observation Observation, wireguard *wi
 		"probes":     append([]Probe{}, observation.Probes...),
 		"gateway":    observation.Gateway,
 		"agent":      observation.Agent,
-		// Written as a list even when empty: that is what tells a Node under no
-		// pressure from a report stored before pressures were.
+		// Written as a list even when empty, or the merge patch would keep the pressures of the last report.
 		"pressures": append([]string{}, evidence.NodePressures...),
 		"identity":  observedNodeIdentity(evidence, receivedAt),
 		"hardware":  map[string]interface{}{"architecture": info.Architecture, "osImage": info.OSImage, "kernelVersion": info.KernelVersion},
@@ -150,24 +147,10 @@ func observationStatus(evidence Evidence, observation Observation, wireguard *wi
 	return status
 }
 
-// observedNodeIdentity is the machine type and model the Node's labels declare: rlark.io/robot-model and
-// rlark.io/node-category on a robot, station.rlark.io/machine-type where an admission or an administrator names the
-// type. Labels that name no type are no identity.
+// observedNodeIdentity is the machine type and model the Node's labels declare; nil when they name no type.
 func observedNodeIdentity(evidence Evidence, receivedAt time.Time) map[string]interface{} {
-	labels := evidence.NodeLabels
-	declared, robotModel, nodeCategory := strings.ToLower(labels["station.rlark.io/machine-type"]), labels["rlark.io/robot-model"], labels["rlark.io/node-category"]
-	model := labels["station.rlark.io/machine-model"]
-	var category v1alpha1.MachineCategory
-	switch {
-	case declared == "robot":
-		category = v1alpha1.MachineCategoryRobot
-	case declared == "server":
-		category = v1alpha1.MachineCategoryServer
-	case robotModel != "" || nodeCategory == "robot":
-		category, model = v1alpha1.MachineCategoryRobot, cmp.Or(model, robotModel)
-	case nodeCategory != "":
-		category = v1alpha1.MachineCategoryServer
-	default:
+	category, model := v1alpha1.LabelledIdentity(evidence.NodeLabels)
+	if category == "" {
 		return nil
 	}
 	return map[string]interface{}{

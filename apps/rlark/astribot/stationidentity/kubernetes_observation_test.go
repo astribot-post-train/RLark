@@ -46,7 +46,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	evidence.ClusterID = "cluster-a"
 	evidence.NodeName = "node-a"
 	evidence.SystemUUID = "system-a"
-	evidence.NodeLabels = map[string]string{"station.rlark.io/machine-type": "robot", "station.rlark.io/machine-model": "s1u"}
+	evidence.NodeLabels = map[string]string{"rlark.io/node-category": "robot", "rlark.io/robot-model": "s1u"}
 	evidence.NodeInfo.Architecture, evidence.NodeInfo.OSImage, evidence.NodeInfo.KernelVersion = "amd64", "Ubuntu", "6.8"
 	evidence.NodePressures = []string{"DiskPressure"}
 	responseTime := int64(240)
@@ -126,6 +126,7 @@ func TestObservedNodeIdentityIsOfLabelsThatNameAMachineType(t *testing.T) {
 		{"a robot by its model", map[string]string{"rlark.io/robot-model": "s1u"}, "Robot", "s1u"},
 		{"a robot by its category", map[string]string{"rlark.io/node-category": "robot"}, "Robot", ""},
 		{"a server by its type", map[string]string{"station.rlark.io/machine-type": "server", "station.rlark.io/machine-model": "r740"}, "Server", "r740"},
+		{"a server in a robot's category", map[string]string{"station.rlark.io/machine-type": "server", "rlark.io/node-category": "robot"}, "Server", ""},
 		{"a server by its category", map[string]string{"rlark.io/node-category": "cloud"}, "Server", ""},
 		{"a model without a type", map[string]string{"station.rlark.io/machine-model": "r740"}, "", ""},
 		{"no labels", nil, "", ""},

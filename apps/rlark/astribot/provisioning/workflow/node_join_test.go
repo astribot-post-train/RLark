@@ -22,6 +22,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -901,7 +902,7 @@ func TestAbandonUnverifiedJoinOnlyDeletesOwnedUnusedAdmission(t *testing.T) {
 			admission.SetNamespace("agent-a")
 			admission.SetUID("admission-uid")
 			admission.SetResourceVersion("1")
-			admission.SetAnnotations(map[string]string{stationidentity.SSHJoinUIDAnnotation: scenario.owner})
+			admission.SetAnnotations(map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: scenario.owner})
 			if _, err := admissions.Create(ctx, admission, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
@@ -987,7 +988,7 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 			admission.SetNamespace("agent-a")
 			admission.SetUID("admission-uid")
 			admission.SetResourceVersion("4")
-			admission.SetAnnotations(map[string]string{stationidentity.SSHJoinUIDAnnotation: "join-1"})
+			admission.SetAnnotations(map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: "join-1"})
 			if _, err := admissions.Create(ctx, admission, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}

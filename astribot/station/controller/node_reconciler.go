@@ -28,11 +28,6 @@ const (
 	rebootMargin = 30 * time.Second
 )
 
-// SelfHealedAnnotation is, on a NodeAdmission, what RLark found of the
-// machine's earlier attempt or earlier node and put right by itself, as the
-// console shows it. Station API writes it too.
-const SelfHealedAnnotation = "station.rlark.io/self-healed"
-
 // NodeReconciler writes status.node of a NetworkEnrollment from the report
 // station-api stored in status.observation, and passes the record to another
 // Node of the name when an admission let that Node in.
@@ -262,11 +257,11 @@ func (r *NodeReconciler) noteHealed(ctx context.Context, enrollment *stationv1al
 	if reporting != enrollment.Spec.NodeUID {
 		healed = fmt.Sprintf("RecordPassedOn: the station node record of %s was of Node UID %s, which is no longer in the cluster; it passed to the Node that joined, UID %s", name, enrollment.Spec.NodeUID, reporting)
 	}
-	if admission.Annotations[SelfHealedAnnotation] == healed {
+	if admission.Annotations[stationv1alpha1.SelfHealedAnnotation] == healed {
 		return nil
 	}
 	noted := admission.DeepCopy()
-	metav1.SetMetaDataAnnotation(&noted.ObjectMeta, SelfHealedAnnotation, healed)
+	metav1.SetMetaDataAnnotation(&noted.ObjectMeta, stationv1alpha1.SelfHealedAnnotation, healed)
 	if err := r.client.Patch(ctx, noted, client.MergeFrom(admission)); err != nil {
 		return fmt.Errorf("note on NodeAdmission %s what was put right: %w", name, err)
 	}

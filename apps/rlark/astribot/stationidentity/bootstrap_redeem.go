@@ -27,15 +27,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// SelfHealedAnnotation is, on a NodeAdmission, what RLark found of an earlier
-// attempt of the machine and cleared away by itself, said as the console
-// shows it. station-controller writes it too.
-const SelfHealedAnnotation = "station.rlark.io/self-healed"
-
-// JoinTokenIssuedAnnotation is, on a NodeAdmission, when Station API last gave
-// the machine that redeemed it a token to join its cluster with.
-const JoinTokenIssuedAnnotation = "station.rlark.io/join-token-issued-at"
-
 // Redeem binds the code to the machine's key, and once station-controller has
 // computed the machine's tunnel returns it with a fresh join token.
 func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (BootstrapAnswer, int, error) {
@@ -46,7 +37,7 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (Bootstr
 	if admission == nil {
 		return BootstrapAnswer{State: "rejected", Reason: "unknown code"}, http.StatusNotFound, nil
 	}
-	if admission.Annotations[AdmissionCleanupAnnotation] != "" || admission.DeletionTimestamp != nil {
+	if retiring(admission) {
 		return BootstrapAnswer{State: "rejected", Reason: "the code is being retired"}, http.StatusGone, nil
 	}
 	spec, status := admission.Spec, admission.Status
@@ -116,10 +107,10 @@ func (b *Bootstrap) withJoinToken(ctx context.Context, admission *v1alpha1.NodeA
 // markJoinTokenIssued records where the join stands, for the admission to say where it stopped: the machine has
 // what it joins its cluster with from now on.
 func (b *Bootstrap) markJoinTokenIssued(ctx context.Context, admission *v1alpha1.NodeAdmission) error {
-	if admission.Annotations[JoinTokenIssuedAnnotation] >= timestamp(admission.Spec.RedeemedAt) {
+	if admission.Annotations[v1alpha1.JoinTokenIssuedAnnotation] >= timestamp(admission.Spec.RedeemedAt) {
 		return nil
 	}
-	setAnnotation(admission, JoinTokenIssuedAnnotation, clock(b.Now).UTC().Format(time.RFC3339))
+	setAnnotation(admission, v1alpha1.JoinTokenIssuedAnnotation, clock(b.Now).UTC().Format(time.RFC3339))
 	admissions := b.Management.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
 	if _, err := admissions.Update(ctx, untyped(admission), metav1.UpdateOptions{}); err != nil && !apierrors.IsConflict(err) {
 		return fmt.Errorf("record that the machine has its join token: %w", err)
@@ -145,7 +136,7 @@ func (b *Bootstrap) bind(ctx context.Context, admission *v1alpha1.NodeAdmission,
 		return BootstrapAnswer{}, 0, err
 	}
 	if len(cleared) > 0 {
-		setAnnotation(admission, SelfHealedAnnotation, fmt.Sprintf(msgSelfHealed, strings.Join(cleared, "、")))
+		setAnnotation(admission, v1alpha1.SelfHealedAnnotation, fmt.Sprintf(msgSelfHealed, strings.Join(cleared, "、")))
 	}
 	admission.Spec.PublicKey, admission.Spec.RedeemedAt = publicKey, &now
 	admissions := b.Management.Resource(NodeAdmissionGVR).Namespace(admission.Namespace)
@@ -214,7 +205,7 @@ func (b *Bootstrap) declareLabels(ctx context.Context, admission *v1alpha1.NodeA
 	maps.Copy(labels, admission.Spec.Labels)
 	labels["rlark.io/enabled"], labels["rlark.io/cluster-id"] = "true", clusterID
 	if admission.Spec.Machine != nil && admission.Spec.Machine.Category == v1alpha1.MachineCategoryServer {
-		labels["station.rlark.io/machine-type"] = "server"
+		labels[v1alpha1.MachineTypeLabel] = "server"
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": labels}})
 	// The admission stands in the cluster's agent namespace, where its management Nodes are.
