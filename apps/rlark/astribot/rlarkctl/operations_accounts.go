@@ -9,8 +9,8 @@ var accountGroups = []group{
 			answer: listOf([]column{{"USER", "user"}, {"INDEX", "index"}, {"KEY", "public_key"}, {"ADDED", "added_at"}, {"NOTES", "notes"}})},
 		{verb: "add", arguments: takes("user"), method: http.MethodPost, path: sshKeys, short: "Add a public key",
 			body: bodyForm{
-				template: `{"user":"{user}"}`,
-				fields:   []parameter{{path: "public_key", required: true}, {path: "notes"}},
+				own:    func(args []string) object { return object{"user": args[0]} },
+				fields: []parameter{{path: "public_key", required: true}, {path: "notes"}},
 			},
 			unasked: "it is new: the user's other keys stay"},
 	}},

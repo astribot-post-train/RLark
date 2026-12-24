@@ -27,7 +27,7 @@ func (o *options) jobWait(list operation) *cobra.Command {
 				return err
 			}
 			return inTurn(targets, func(target picked) error {
-				return c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), nil, timeout)
+				return c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), record{}, timeout)
 			})
 		}),
 	}
@@ -58,7 +58,7 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 
 func (c *client) cleanStart(cmd *cobra.Command, name string, timeout time.Duration) error {
 	ctx := cmd.Context()
-	answer, err := c.call(ctx, http.MethodPatch, jobPath(name), map[string]any{"spec": map[string]any{"suspended": true}})
+	answer, err := c.call(ctx, http.MethodPatch, jobPath(name), suspended(true))
 	if err != nil {
 		return err
 	}

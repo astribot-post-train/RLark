@@ -1,6 +1,15 @@
 package rlarkctl
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
+)
+
+// rollCallRobot is the one robot of a roll call, by its name, namespace and node_uid.
+func rollCallRobot(args []string) []robotbatch.Ref {
+	return []robotbatch.Ref{{Name: args[0], Namespace: args[1], NodeUID: args[2]}}
+}
 
 var robotGroups = []group{
 	{name: "robot", short: "Robots: their Nodes' power, holder, claim, cameras", operations: []operation{
@@ -27,8 +36,8 @@ var robotGroups = []group{
 		{verb: "restart-driver", arguments: takes("name"), method: http.MethodPost, path: nodes + "/{name}/robot-restart",
 			short: "Restart the driver (or motors and driver) for the Run that holds the robot", query: inNodeNamespace,
 			body: bodyForm{
-				template: `{"request_id":"ctl-{id}"}`,
-				fields:   []parameter{{path: "level", value: "driver"}, {path: "holder", required: true}},
+				id:     idField{name: "request_id", prefix: "ctl-"},
+				fields: []parameter{{path: "level", value: "driver"}, {path: "holder", required: true}},
 			},
 			note: "The robot's driver stops; the arms come down."},
 		{verb: "machine-restart", arguments: takes("name"), method: http.MethodPost, path: nodes + "/{name}/machine-restart",
@@ -60,19 +69,19 @@ var robotGroups = []group{
 			together: true},
 		{verb: "roll-call-status", arguments: takes("name", "namespace", "node_uid"), method: http.MethodPost,
 			path: crds + "robots/pose", short: "Read a robot's latest roll call",
-			body: bodyForm{
-				template: `{"action":"roll_call_status","request_id":"","robots":[{"name":"{name}","namespace":"{namespace}","node_uid":"{node_uid}"}]}`,
-			},
+			body: bodyForm{own: func(args []string) object {
+				return object{"action": "roll_call_status", "robots": rollCallRobot(args)}
+			}},
 			unasked: "only reads status"},
 		{verb: "stop-roll-call", arguments: takes("name", "namespace", "node_uid", "request_id"), method: http.MethodPost,
 			path: crds + "robots/pose", short: "End a specific robot roll call",
-			body: bodyForm{
-				template: `{"action":"roll_call_stop","request_id":"{request_id}","robots":[{"name":"{name}","namespace":"{namespace}","node_uid":"{node_uid}"}]}`,
-			},
+			body: bodyForm{own: func(args []string) object {
+				return object{"action": "roll_call_stop", "request_id": args[3], "robots": rollCallRobot(args)}
+			}},
 			unasked: "only ends the identified operation"},
 		{verb: "station", arguments: takes("name", "station"), method: http.MethodPut, path: nodes + "/{name}/station",
 			short: "Set the station number a robot stands at", query: inNodeNamespace,
-			body: bodyForm{template: `{"station":"{station}"}`}},
+			body: bodyForm{own: func(args []string) object { return object{"station": args[1]} }}},
 		{verb: "hardware-history", arguments: takes("name"), method: http.MethodGet, path: nodes + "/{name}/hardware-history",
 			short: "Hardware trend for one robot (admin)",
 			query: []parameter{nodeNamespace, {path: "metric", required: true}, {path: "hours", required: true}}},

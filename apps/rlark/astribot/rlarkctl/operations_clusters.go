@@ -1,6 +1,9 @@
 package rlarkctl
 
-import "net/http"
+import (
+	"net/http"
+	"net/url"
+)
 
 var clusterGroups = []group{
 	{name: "cluster", short: "Clusters", operations: []operation{
@@ -28,10 +31,10 @@ var clusterGroups = []group{
 		{verb: "delete", arguments: takes("id"), method: http.MethodPost, path: clusters + "/{id}/delete",
 			short: "Delete a cluster", note: "RLark forgets the cluster and everything it keeps of it."},
 		{verb: "type", arguments: takes("id", "clusterType"), method: http.MethodPut, path: clusters + "/{id}/cluster-type",
-			short: "Set a cluster's type, gpu or robot", body: bodyForm{template: `{"clusterType":"{clusterType}"}`}},
+			short: "Set a cluster's type, gpu or robot", body: bodyForm{own: func(args []string) object { return object{"clusterType": args[1]} }}},
 		{verb: "display-name", arguments: takes("id", "displayName"), method: http.MethodPut,
 			path: clusters + "/{id}/display-name", short: `Set a cluster's display name ("" clears it)`,
-			body: bodyForm{template: `{"displayName":"{displayName}"}`}},
+			body: bodyForm{own: func(args []string) object { return object{"displayName": args[1]} }}},
 		{verb: "node-agents", arguments: takes("id"), method: http.MethodPut, path: clusters + "/{id}/node-agents",
 			short: "Declare a cluster's node agents (--data)",
 			body: bodyForm{
@@ -44,20 +47,20 @@ var clusterGroups = []group{
 				"node)."},
 	}},
 	{name: "network", short: "The site network: discovery, scans, public hubs", operations: []operation{
-		{verb: "get", method: http.MethodGet, path: "/api/v1/station/site-network",
+		{verb: "get", method: http.MethodGet, path: siteNetwork,
 			short: "The site network: sites, members, what cannot be reached"},
-		{verb: "spec", method: http.MethodGet, path: "/api/v1/station/site-network/spec",
+		{verb: "spec", method: http.MethodGet, path: siteNetwork + "/spec",
 			short: "What is declared of the site network"},
-		{verb: "set-spec", method: http.MethodPut, path: "/api/v1/station/site-network/spec",
+		{verb: "set-spec", method: http.MethodPut, path: siteNetwork + "/spec",
 			short: "Replace declared nodes, names or sites (--file, of network spec -o json)", body: bodyForm{whole: true},
 			note: "Each list in the file replaces the declared one whole."},
-		{verb: "scan", arguments: takes("site"), method: http.MethodPost, path: "/api/v1/station/site-network/sites/{site}/scan",
-			short: "Scan a site for machines now", body: bodyForm{template: `{"id":"{id}"}`, fields: optional("id")},
+		{verb: "scan", arguments: takes("site"), method: http.MethodPost, path: siteNetwork + "/sites/{site}/scan",
+			short: "Scan a site for machines now", body: bodyForm{id: idField{name: "id"}, fields: optional("id")},
 			unasked: "it only looks",
-			wait: &waitFor{path: "/api/v1/station/site-network/sites/{site}/scan",
+			wait: &waitFor{path: func(s started) string { return siteNetwork + "/sites/" + url.PathEscape(s.args[0]) + "/scan" },
 				field: "phase", done: succeeded, failed: []string{"Failed", "TimedOut"}}},
 		{verb: "scan-status", arguments: takes("site"), method: http.MethodGet,
-			path: "/api/v1/station/site-network/sites/{site}/scan", short: "A site's latest scan"},
+			path: siteNetwork + "/sites/{site}/scan", short: "A site's latest scan"},
 		{verb: "overview", method: http.MethodGet, path: "/api/v1/network/overview",
 			short: "The nodes' network as observability measured it (the Gateway's --network-observability)",
 			query: optional("cluster", "node")},
@@ -65,7 +68,8 @@ var clusterGroups = []group{
 			query:  optional("snapshotId", "cluster", "node", "cursor", "limit", "transport", "state", "source", "destination", "sort", "order"),
 			answer: listOf(nil)},
 		{verb: "path-samples", arguments: takes("id"), method: http.MethodGet, path: "/api/v1/network/paths/{id}/samples",
-			short: "A path's samples over time", query: optional("snapshotId", "rangeSeconds"), answer: listOf(nil)},
+			short: "A path's samples over time", query: optional("snapshotId", "rangeSeconds"),
+			answer: answerForm{kind: listAnswer, rows: rowsAt("points")}},
 	}},
 	{name: "addon", short: "Add-ons", operations: []operation{
 		{verb: "catalog", method: http.MethodGet, path: "/api/v1/addons", short: "The add-ons there are",
@@ -117,7 +121,7 @@ var clusterGroups = []group{
 				everyCluster: "spec.clusterNames",
 			},
 			note: "The agents of these clusters are replaced by the image's.",
-			wait: &waitFor{path: "/api/v1/upgrade-jobs/{.metadata.name}", field: "status.phase", done: succeeded, failed: []string{"Failed"}}},
+			wait: &waitFor{path: answeredIn("/api/v1/upgrade-jobs"), field: "status.phase", done: succeeded, failed: []string{"Failed"}}},
 		{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: "/api/v1/upgrade-jobs/{name}",
 			short: "Delete an upgrade's record"},
 	}},
@@ -127,7 +131,7 @@ var clusterGroups = []group{
 		{verb: "get", arguments: takes("cluster"), method: http.MethodGet, path: "/api/v1/certificates/agent/{cluster}",
 			short: "Read an agent's certificate and key to --out", answer: answerForm{kind: sealedAnswer}},
 		{verb: "sign", arguments: takes("cluster"), method: http.MethodPost, path: "/api/v1/certificates/agent",
-			short: "Sign an agent's certificate and key to --out", body: bodyForm{template: `{"cluster_id":"{cluster}"}`},
+			short: "Sign an agent's certificate and key to --out", body: bodyForm{own: func(args []string) object { return object{"cluster_id": args[0]} }},
 			answer: answerForm{kind: sealedAnswer}, note: "It takes the place of the cluster's stored certificate."},
 		{verb: "revoke", method: http.MethodPost, path: "/api/v1/certificates/revoke", short: "Revoke a certificate",
 			body: bodyForm{

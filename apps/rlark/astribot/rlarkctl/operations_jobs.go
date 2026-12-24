@@ -1,18 +1,30 @@
 package rlarkctl
 
-import "net/http"
+import (
+	"net/http"
+	"time"
+)
 
 // jobSettled ends a wait at a Job that runs; the other waits of Jobs are its variants.
 var (
-	jobSettled = &waitFor{path: crds + "jobs/{name}", field: "status.phase",
+	jobSettled = &waitFor{path: namedJob, field: "status.phase",
 		done: []string{"Running", "Succeeded"}, failed: []string{"Failed", "Stopped"}, fresh: ofGeneration}
-	jobCreated = &waitFor{path: crds + "jobs/{.metadata.name}", field: jobSettled.field,
+	jobCreated = &waitFor{path: answeredIn(crds + "jobs"), field: jobSettled.field,
 		done: jobSettled.done, failed: jobSettled.failed, fresh: ofGeneration}
 	jobRestarted = &waitFor{path: jobSettled.path, field: jobSettled.field,
 		done: jobSettled.done, failed: jobSettled.failed, fresh: ofRestart}
 	jobStopped = &waitFor{path: jobSettled.path, field: jobSettled.field,
 		done: []string{"Stopped", "Succeeded", "Failed"}, fresh: ofGeneration}
 )
+
+func namedJob(s started) string { return jobPath(s.args[0]) }
+
+func suspended(yes bool) object { return object{"spec": object{"suspended": yes}} }
+
+// restartedNow starts a stopped Job too.
+func restartedNow([]string) object {
+	return merge(suspended(false), object{"metadata": object{"annotations": object{restartedAt: time.Now().UTC().Format(time.RFC3339)}}})
+}
 
 var (
 	jobResource = resource{name: "job", note: "The Job and its record go.",
@@ -46,13 +58,15 @@ var jobGroups = []group{
 		{verb: "start", arguments: takesEach("name"), method: http.MethodPost, path: crds + "jobs/{name}/start",
 			short: "Start a Job, an archived one too", unasked: "it starts a Job; a running one stays as it is", wait: jobSettled},
 		{verb: "stop", arguments: takesEach("name"), method: http.MethodPatch, path: crds + "jobs/{name}", short: "Stop a Job",
-			body: bodyForm{template: `{"spec":{"suspended":true}}`}, note: "Its workers end.", wait: jobStopped},
+			body: bodyForm{own: always(suspended(true))}, note: "Its workers end.", wait: jobStopped},
 		{verb: "restart", arguments: takesEach("name"), method: http.MethodPatch, path: crds + "jobs/{name}", short: "Restart a Job",
-			body: bodyForm{template: `{"metadata":{"annotations":{"rlark.io/restarted-at":"{now}"}},"spec":{"suspended":false}}`},
+			body: bodyForm{own: restartedNow},
 			note: "Its workers end and start again.", wait: jobRestarted},
 		{verb: "display-name", arguments: takes("name", "displayName"), method: http.MethodPatch, path: crds + "jobs/{name}",
 			short: "Set a Job's display name",
-			body:  bodyForm{template: `{"metadata":{"annotations":{"rlark.io/display-name":"{displayName}"}}}`}},
+			body: bodyForm{own: func(args []string) object {
+				return object{"metadata": object{"annotations": object{"rlark.io/display-name": args[1]}}}
+			}}},
 		{verb: "set-tags", arguments: takes("name"), method: http.MethodPatch, path: crds + "jobs/{name}",
 			short: "Replace a Job's tags", body: bodyForm{filling: tagsFilling}, note: "The tags it had go."},
 		{verb: "log-values", arguments: takes("name"), method: http.MethodGet, path: crds + "jobs/{name}/logs/label-values",
@@ -63,9 +77,9 @@ var jobGroups = []group{
 	{name: "task", short: "Tasks of Jobs", operations: taskResource.operations()},
 	{name: "workflow", short: "Workflows", operations: append(workflowResource.operations(), []operation{
 		{verb: "stop", arguments: takesEach("name"), method: http.MethodPatch, path: crds + "workflows/{name}",
-			short: "Stop a Workflow", body: bodyForm{template: `{"spec":{"suspended":true}}`}, note: "Its Jobs end."},
+			short: "Stop a Workflow", body: bodyForm{own: always(suspended(true))}, note: "Its Jobs end."},
 		{verb: "start", arguments: takesEach("name"), method: http.MethodPatch, path: crds + "workflows/{name}",
-			short: "Start a Workflow", body: bodyForm{template: `{"spec":{"suspended":false}}`},
+			short: "Start a Workflow", body: bodyForm{own: always(suspended(false))},
 			unasked: "it starts a Workflow; a running one stays as it is"},
 	}...)},
 	{name: "pod", short: "Workers (Pods) of Jobs", operations: []operation{
@@ -86,8 +100,10 @@ var jobGroups = []group{
 		{verb: "create", arguments: takes("name"), method: http.MethodPost, path: crds + "domains",
 			short: "Create a network domain",
 			body: bodyForm{
-				template: `{"apiVersion":"rlinf.io/v1alpha1","kind":"Domain","metadata":{"name":"{name}"}}`,
-				fields:   []parameter{{path: "spec.cidr", value: "10.244.0.0/16"}},
+				own: func(args []string) object {
+					return object{"apiVersion": "rlinf.io/v1alpha1", "kind": "Domain", "metadata": object{"name": args[0]}}
+				},
+				fields: []parameter{{path: "spec.cidr", value: "10.244.0.0/16"}},
 			},
 			unasked: "it is new: a name that exists is refused"},
 	}...)},

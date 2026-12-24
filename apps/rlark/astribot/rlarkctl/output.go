@@ -79,12 +79,12 @@ func printValue(w io.Writer, value any, format string) error {
 	return err
 }
 
-func (o *options) printList(cmd *cobra.Command, c *client, list operation, query url.Values) error {
+func (o *options) printList(cmd *cobra.Command, c *client, address string, form answerForm, query url.Values) error {
 	selectors, err := parseSelectors(o.selects)
 	if err != nil {
 		return err
 	}
-	listed, err := c.listed(cmd.Context(), list, query)
+	listed, err := c.listed(cmd.Context(), address, form, query)
 	if err != nil {
 		return err
 	}
@@ -95,7 +95,7 @@ func (o *options) printList(cmd *cobra.Command, c *client, list operation, query
 		}
 		return printValue(cmd.OutOrStdout(), rows, o.output)
 	}
-	table(cmd.OutOrStdout(), rows, list.answer.columns)
+	table(cmd.OutOrStdout(), rows, form.columns)
 	return nil
 }
 
@@ -104,10 +104,7 @@ func (o *options) printAnswer(cmd *cobra.Command, op operation, answer any) erro
 	if op.method == http.MethodGet || o.output != "table" {
 		return printValue(cmd.OutOrStdout(), answer, o.output)
 	}
-	object, _ := answer.(map[string]any)
-	if inner, ok := object["data"].(map[string]any); ok {
-		answer = inner
-	}
+	answer = objectOf(answer)
 	if name := text(answer, "metadata.name"); name != "" {
 		fmt.Fprintln(cmd.OutOrStdout(), strings.TrimSpace(op.short+": "+name+" "+text(answer, "status.phase")))
 		return nil

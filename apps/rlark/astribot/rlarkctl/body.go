@@ -6,113 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 )
-
-var wordStart = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-
-func (p parameter) flag() string {
-	parts := segments(p.path)
-	name := wordStart.ReplaceAllString(parts[len(parts)-1], "$1-$2")
-	return strings.ToLower(strings.ReplaceAll(name, "_", "-"))
-}
-
-// fileFlag is a secret's flag: it names a file with the value.
-func (p parameter) fileFlag() string { return p.flag() + "-file" }
-
-// commandFlags are the flags of an operation's command: values are those of its query, body fields and secrets by flag.
-type commandFlags struct {
-	values          map[string]*string
-	data, file, out string
-	all, follow     bool
-	timeout         time.Duration
-}
-
-// value is a flag's; "" of a flag the operation does not have.
-func (f *commandFlags) value(flag string) string {
-	if value, ok := f.values[flag]; ok {
-		return *value
-	}
-	return ""
-}
-
-func defineFlags(cmd *cobra.Command, op operation) *commandFlags {
-	f := &commandFlags{values: map[string]*string{}}
-	define := func(p parameter, usage string) {
-		if p.ofNode != nil {
-			usage += " (default: the Node's)"
-		}
-		f.values[p.flag()] = cmd.Flags().String(p.flag(), p.value, usage)
-	}
-	for _, p := range op.query {
-		define(p, "Query parameter "+p.path)
-		if p.required {
-			_ = cmd.MarkFlagRequired(p.flag())
-		}
-	}
-	for _, p := range op.body.fields {
-		define(p, fieldUsage(p))
-	}
-	for _, p := range op.body.secrets {
-		usage := "A file with " + p.path
-		if p.required {
-			usage += " (else it is asked for at the terminal)"
-		}
-		f.values[p.fileFlag()] = cmd.Flags().String(p.fileFlag(), "", usage)
-	}
-	f.defineShared(cmd, op)
-	return f
-}
-
-func fieldUsage(p parameter) string {
-	usage := "Body field " + p.path
-	switch p.kind {
-	case listField:
-		usage += " (a,b,…)"
-	case mapField:
-		usage += " (key=value,…)"
-	case numberField, boolField:
-		usage += " (" + string(p.kind) + ")"
-	}
-	if p.required {
-		usage += ", required here or in the body"
-	}
-	return usage
-}
-
-// defineShared defines the flags that operations of one kind share: the whole body, where the answer goes, every
-// cluster, and the waiting.
-func (f *commandFlags) defineShared(cmd *cobra.Command, op operation) {
-	flags := cmd.Flags()
-	if op.body.fields != nil || op.body.whole {
-		flags.StringVarP(&f.data, "data", "d", "", "The body, JSON or YAML; the flags' fields are put into it")
-		flags.StringVarP(&f.file, "file", "f", "", "A file with the body, JSON or YAML (-: standard input)")
-		cmd.MarkFlagsMutuallyExclusive("data", "file")
-	}
-	if op.body.whole {
-		cmd.MarkFlagsOneRequired("data", "file")
-	}
-	if op.answer.kind == sealedAnswer || op.answer.kind == rawAnswer {
-		flags.StringVar(&f.out, "out", "", "The file the answer goes to (-: the terminal)")
-	}
-	if op.answer.kind == sealedAnswer {
-		_ = cmd.MarkFlagRequired("out")
-	}
-	if op.body.everyCluster != "" {
-		flags.BoolVar(&f.all, "all", false, "Every cluster there is, instead of naming them")
-	}
-	if op.wait != nil {
-		flags.BoolVar(&f.follow, "wait", false, "Wait until it is done")
-		flags.DurationVar(&f.timeout, "timeout", 30*time.Minute, "How long to wait")
-	}
-}
 
 // givenBody is what the command line gives of the body: --data or --file, with what form's filling makes of the
 // arguments, the fields' flags and the secrets put into it.
@@ -176,26 +75,26 @@ func (f *commandFlags) putSecrets(cmd *cobra.Command, secrets []parameter, body 
 	return body, nil
 }
 
-// disagreement is a field of what the command itself sends (an id it makes up excepted) that body has otherwise: the
-// object asked about would not be the one acted on.
-func disagreement(own, body map[string]any, arguments map[string]string) string {
+// disagreement is a field of what the command itself sends that body has otherwise: the object asked about would not be
+// the one acted on.
+func disagreement(own, body object) string {
 	for key, value := range own {
 		given, isGiven := body[key]
-		if text, _ := value.(string); !isGiven || strings.Contains(text, "{id}") {
+		if !isGiven {
 			continue
 		}
-		inner, isObject := value.(map[string]any)
+		inner, isObject := value.(object)
 		if !isObject {
-			if given != fillTexts(value, arguments) {
+			if given != value {
 				return key
 			}
 			continue
 		}
-		object, ok := given.(map[string]any)
+		givenInner, ok := given.(object)
 		if !ok {
 			return key
 		}
-		if field := disagreement(inner, object, arguments); field != "" {
+		if field := disagreement(inner, givenInner); field != "" {
 			return key + "." + field
 		}
 	}
@@ -223,40 +122,6 @@ func (c *client) everyCluster(ctx context.Context, body map[string]any, path str
 		named = append(named, one.ID)
 	}
 	return put(body, path, named), nil
-}
-
-var placeholder = regexp.MustCompile(`\{([^}]+)\}`)
-
-// fillPath puts values into a path's {name}; a {name...} keeps its slashes, which the console's proxy wants as they are.
-func fillPath(path string, value func(string) string) string {
-	return placeholder.ReplaceAllStringFunc(path, func(hole string) string {
-		name, whole := strings.CutSuffix(strings.Trim(hole, "{}"), "...")
-		parts := []string{value(name)}
-		if whole {
-			parts = strings.Split(parts[0], "/")
-		}
-		for i, part := range parts {
-			parts[i] = url.PathEscape(part)
-		}
-		return strings.Join(parts, "/")
-	})
-}
-
-// fillTexts puts arguments into the texts of a body.
-func fillTexts(value any, arguments map[string]string) any {
-	switch value := value.(type) {
-	case string:
-		return placeholder.ReplaceAllStringFunc(value, func(hole string) string { return arguments[strings.Trim(hole, "{}")] })
-	case map[string]any:
-		for key := range value {
-			value[key] = fillTexts(value[key], arguments)
-		}
-	case []any:
-		for i := range value {
-			value[i] = fillTexts(value[i], arguments)
-		}
-	}
-	return value
 }
 
 // merge puts over's members into base, object by object.

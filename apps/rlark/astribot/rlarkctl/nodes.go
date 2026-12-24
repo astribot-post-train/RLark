@@ -15,43 +15,53 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// nodeRemove removes nodes from their clusters like the console's dialog does. It first lists the pods that will stop,
-// and targets the node UID that the Station record verified.
+// nodeRemoval is what the flags of node remove say.
+type nodeRemoval struct {
+	cluster string
+	noWait  bool
+	timeout time.Duration
+}
+
+// nodeRemove removes nodes from their clusters like the console's dialog does.
 func (o *options) nodeRemove(list operation) *cobra.Command {
-	var clusterID string
-	var noWait bool
-	var timeout time.Duration
+	var flags nodeRemoval
 	cmd := &cobra.Command{
 		Use: "remove <name...>", Short: "Remove nodes from their clusters and wait: power off (a robot), drain, leave the tunnel, reset, delete",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			ctx := cmd.Context()
-			listed := url.Values{}
-			if clusterID != "" {
-				namespace, err := c.clusterNamespace(ctx, clusterID)
-				if err != nil {
-					return err
-				}
-				listed.Set("namespace", namespace)
-			}
-			targets, err := o.pick(ctx, c, list, listed, args)
-			if err != nil {
-				return err
-			}
-			removals, described, err := c.removalsOf(ctx, targets, clusterID, listed.Get("namespace"))
-			if err != nil {
-				return err
-			}
-			if err := o.confirm(cmd, "Remove:"+described+"\nA robot is powered off first (the arms come down); the machines are reset."); err != nil {
-				return err
-			}
-			return inTurn(removals, func(r removal) error { return c.remove(cmd, r, noWait, timeout) })
+			return o.removeNodes(cmd, c, list, flags, args)
 		}),
 	}
 	o.selectFlag(cmd)
-	cmd.Flags().StringVar(&clusterID, "cluster-id", "", "The nodes' cluster (default: the Node's; needed for a name RLark has no Node of)")
-	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Ask for it only")
-	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long each may take")
+	cmd.Flags().StringVar(&flags.cluster, "cluster-id", "", "The nodes' cluster (default: the Node's; needed for a name RLark has no Node of)")
+	cmd.Flags().BoolVar(&flags.noWait, "no-wait", false, "Ask for it only")
+	cmd.Flags().DurationVar(&flags.timeout, "timeout", 30*time.Minute, "How long each may take")
 	return cmd
+}
+
+// removeNodes first says which pods will stop, and then removes the nodes by the UIDs that their Station records
+// verified.
+func (o *options) removeNodes(cmd *cobra.Command, c *client, list operation, flags nodeRemoval, args []string) error {
+	ctx, namespace := cmd.Context(), ""
+	listed := url.Values{}
+	if flags.cluster != "" {
+		var err error
+		if namespace, err = c.clusterNamespace(ctx, flags.cluster); err != nil {
+			return err
+		}
+		listed.Set("namespace", namespace)
+	}
+	targets, err := o.pick(ctx, c, list, listed, args)
+	if err != nil {
+		return err
+	}
+	removals, described, err := c.removalsOf(ctx, targets, flags.cluster, namespace)
+	if err != nil {
+		return err
+	}
+	if err := o.confirm(cmd, "Remove:"+described+"\nA robot is powered off first (the arms come down); the machines are reset."); err != nil {
+		return err
+	}
+	return inTurn(removals, func(r removal) error { return c.remove(cmd, r, flags) })
 }
 
 // removal is a node to remove, with its cluster and the UID its Station record verified ("" when none did).
@@ -116,20 +126,26 @@ func (r removal) describe(pods []rlark.Pod, namespace string) string {
 }
 
 // remove asks the station-controller for the removal and, unless noWait, waits until it is done.
-func (c *client) remove(cmd *cobra.Command, r removal, noWait bool, timeout time.Duration) error {
+func (c *client) remove(cmd *cobra.Command, r removal, flags nodeRemoval) error {
 	body := map[string]string{"cluster_id": r.cluster, "request_id": "remove-" + uuid.NewString(), "action": "Remove", "node_name": r.name}
 	if r.uid != "" {
 		body["node_uid"] = r.uid
 	}
-	operation, err := c.call(cmd.Context(), http.MethodPost, "/api/v1/station/node-operations", body)
+	answer, err := c.call(cmd.Context(), http.MethodPost, nodeOperations, body)
 	if err != nil {
 		return err
 	}
-	name := text(operation, "metadata.name")
-	fmt.Fprintln(cmd.OutOrStdout(), r.name, name)
-	if noWait {
+	operation, err := recordOf(answer)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), r.name, operation.Name)
+	if flags.noWait {
 		return nil
 	}
-	path := withQuery("/api/v1/station/node-operations/"+url.PathEscape(name), url.Values{"cluster_id": {r.cluster}})
-	return c.follow(cmd, waitFor{field: "status.phase", done: succeeded, failed: nodeOpFailed}, path, nil, timeout)
+	return c.follow(cmd, *nodeOperated, nodeOperationAddress(operation.Name, r.cluster), operation, flags.timeout)
+}
+
+func nodeOperationAddress(name, cluster string) string {
+	return withQuery(nodeOperations+"/"+url.PathEscape(name), url.Values{"cluster_id": {cluster}})
 }

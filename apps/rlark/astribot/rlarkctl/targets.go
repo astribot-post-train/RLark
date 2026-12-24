@@ -37,7 +37,7 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	if err != nil {
 		return nil, err
 	}
-	listed, err := c.listed(ctx, list, query)
+	listed, err := c.listed(ctx, list.path, list.answer, query)
 	if err != nil {
 		return nil, err
 	}
@@ -56,11 +56,11 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	return targets, nil
 }
 
-// listed are the rows of an operation's list, and of those with only the ones that have a value there.
-func (c *client) listed(ctx context.Context, list operation, query url.Values) ([]any, error) {
-	rows, err := c.pages(ctx, list.path, query, list.answer.rows)
-	if only := list.answer.only; only != "" {
-		rows = slices.DeleteFunc(rows, func(row any) bool { return text(row, only) == "" })
+// listed are the rows of the list at an address, and where the form has only, those that have a value there.
+func (c *client) listed(ctx context.Context, address string, form answerForm, query url.Values) ([]any, error) {
+	rows, err := c.pages(ctx, address, query, form.rows)
+	if form.only != "" {
+		rows = slices.DeleteFunc(rows, func(row any) bool { return text(row, form.only) == "" })
 	}
 	return rows, err
 }

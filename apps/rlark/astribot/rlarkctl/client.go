@@ -159,16 +159,3 @@ func decode(data []byte) any {
 	}
 	return value
 }
-
-// withQuery keeps the slashes of the values: the console's sign-in service refuses an address with %2F anywhere in it,
-// and one that ends with a slash.
-func withQuery(address string, values url.Values) string {
-	encoded := strings.ReplaceAll(values.Encode(), "%2F", "/")
-	if encoded == "" {
-		return address
-	}
-	if strings.HasSuffix(encoded, "/") {
-		encoded += "&"
-	}
-	return address + "?" + encoded
-}

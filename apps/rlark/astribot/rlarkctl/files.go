@@ -78,7 +78,7 @@ func (o *options) storageDownload() *cobra.Command {
 	return &cobra.Command{
 		Use: "download <class> <key> [file]", Short: "Get a file out of a storage", Args: cobra.RangeArgs(2, 3),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			address := storagePath(args[0]) + fillPath("/object/{key...}?expire=3600", func(string) string { return args[1] })
+			address := storagePath(args[0]) + "/object/" + escapeSegments(args[1]) + "?expire=3600"
 			signed, err := read[struct{ URL string }](cmd.Context(), c, address)
 			if err != nil {
 				return err

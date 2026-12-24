@@ -13,6 +13,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/spf13/cobra"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // pollInterval is how often an object waited for is read; the console reads most of them this often.
@@ -54,8 +55,8 @@ func unlessRetryable(err error) error {
 	return err
 }
 
-// follow reads path until w's field is one of done, or of failed; answer is the answer of what started it, or nil.
-func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answer any, timeout time.Duration) error {
+// follow reads path until w's field is one of done, or of failed; answered is of what started it, for w's fresh.
+func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered record, timeout time.Duration) error {
 	last, failures := "", 0
 	return poll(cmd.Context(), timeout, func() (bool, error) {
 		object, err := c.call(cmd.Context(), http.MethodGet, path, nil)
@@ -67,7 +68,7 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answer any, 
 		}
 		failures = 0
 		if w.fresh != nil {
-			if fresh, err := w.fresh(cmd.Context(), c, answer, object); err != nil || !fresh {
+			if fresh, err := w.fresh(cmd.Context(), c, answered, object); err != nil || !fresh {
 				return false, unlessRetryable(err)
 			}
 		}
@@ -88,35 +89,45 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answer any, 
 // statusOf is what an object says of itself: its status, also of one that its answer has under data, or all of it when
 // it is a record without a status.
 func statusOf(object any) any {
-	for _, path := range []string{"data.status", "status"} {
-		if status := lookup(object, path); status != nil {
-			return status
-		}
+	if status := lookup(objectOf(object), "status"); status != nil {
+		return status
 	}
 	return object
 }
 
-// ofGeneration: the Job read is the answer's, and its status of the answer's generation.
-func ofGeneration(_ context.Context, _ *client, answer, object any) (bool, error) {
-	asked, err := typed[rlark.Job](answer)
-	if err != nil {
-		return false, err
+// objectOf is the object in an answer, which some routes put under data.
+func objectOf(answer any) any {
+	if inner, ok := lookup(answer, "data").(object); ok {
+		return inner
 	}
-	job, err := typed[rlark.Job](object)
-	return job.UID == asked.UID && job.Status.ObservedGeneration >= asked.Generation, err
+	return answer
+}
+
+// record is what tells an object of the API, and what became of it, from another.
+type record struct {
+	metav1.ObjectMeta `json:"metadata"`
+}
+
+func recordOf(answer any) (record, error) { return typed[record](objectOf(answer)) }
+
+// ofGeneration: the Job read is the answer's, and its status of the answer's generation.
+func ofGeneration(_ context.Context, _ *client, answered record, read any) (bool, error) {
+	job, err := typed[rlark.Job](read)
+	return job.UID == answered.UID && job.Status.ObservedGeneration >= answered.Generation, err
 }
 
 // writtenSince: a retry answers with the record as it stopped, and writes to it when it has begun.
-func writtenSince(_ context.Context, _ *client, answer, object any) (bool, error) {
-	return text(object, "data.metadata.resourceVersion") != text(answer, "data.metadata.resourceVersion"), nil
+func writtenSince(_ context.Context, _ *client, answered record, read any) (bool, error) {
+	now, err := recordOf(read)
+	return now.ResourceVersion != answered.ResourceVersion, err
 }
 
 const restartedAt = "rlark.io/restarted-at"
 
 // ofRestart: every Task of the Job is of its last restart, and the Job's status has the Tasks' phases. A restart of a
 // running Job raises no generation, and the status keeps the ended Tasks' phases until the new ones report.
-func ofRestart(ctx context.Context, c *client, _, object any) (bool, error) {
-	job, err := typed[rlark.Job](object)
+func ofRestart(ctx context.Context, c *client, _ record, read any) (bool, error) {
+	job, err := typed[rlark.Job](read)
 	if err != nil {
 		return false, err
 	}
@@ -148,7 +159,7 @@ func (o *options) waitCommand() *cobra.Command {
 		Use: "wait <path>", Short: "Wait until a field of an object of the API has a value", Args: cobra.ExactArgs(1),
 		Example: "  rlarkctl wait /api/v1/upgrade-jobs/<name> --until Succeeded --fail Failed",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			return c.follow(cmd, waitFor{field: field, done: done, failed: failed}, args[0], nil, timeout)
+			return c.follow(cmd, waitFor{field: field, done: done, failed: failed}, args[0], record{}, timeout)
 		}),
 	}
 	o.target.flags(cmd.Flags())

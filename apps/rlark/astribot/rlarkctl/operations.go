@@ -3,6 +3,7 @@ package rlarkctl
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"slices"
 )
 
@@ -47,7 +48,7 @@ type operation struct {
 	together bool
 }
 
-// arguments are the names a command line fills into {name} of the path and the body. With each, the last one takes
+// arguments are the names a command line fills into {name} of the path, and the body's own function gets. With each, the last one takes
 // several values, and the request is repeated for each of them.
 type arguments struct {
 	names []string
@@ -59,8 +60,10 @@ func takesEach(names ...string) arguments { return arguments{names: names, each:
 
 // bodyForm is how a request's body is made.
 type bodyForm struct {
-	// template is what the command itself sends, with {argument}, {now} and {id} (a new id) in its texts.
-	template string
+	// own is what the command itself sends, by its arguments.
+	own func(args []string) object
+	// id is a field that gets a new id for every request, unless the body has it.
+	id idField
 	// fields are the body's fields as flags. An operation with fields takes a whole body with --data or --file too.
 	fields []parameter
 	// whole: the body is what --data or --file gives.
@@ -75,6 +78,17 @@ type bodyForm struct {
 	// private are the paths of the fields, besides the secrets, whose values the question does not show.
 	private []string
 }
+
+// object is a JSON object.
+type object = map[string]any
+
+// always is a body that no argument changes.
+func always(body object) func([]string) object {
+	return func([]string) object { return body }
+}
+
+// idField is a field of a body and what its new ids begin with.
+type idField struct{ name, prefix string }
 
 // answerForm is what an operation answers with.
 type answerForm struct {
@@ -149,24 +163,36 @@ func required(paths ...string) []parameter {
 	return list
 }
 
-// waitFor reads a path ({argument}, {flag} and {.field} of the answer filled in) until field has one of done, or of
+// waitFor is how the object that a request started is waited for: it is read at path until field has one of done, or of
 // failed.
 type waitFor struct {
-	path, field  string
+	path         func(started) string
+	field        string
 	done, failed []string
 	// fresh says that the object read is of what the request started: what was there before does not end the wait.
-	fresh func(ctx context.Context, c *client, answer, object any) (bool, error)
+	fresh func(ctx context.Context, c *client, answered record, read any) (bool, error)
 }
 
-var (
-	succeeded    = []string{"Succeeded"}
-	nodeOpFailed = []string{"Failed", "Blocked"}
-)
+// started is a request that was answered: its arguments, what the command line gave of its body, and the object answered.
+type started struct {
+	args     []string
+	given    object
+	answered record
+}
+
+// answeredIn is the wait path of the object answered, in its collection.
+func answeredIn(collection string) func(started) string {
+	return func(s started) string { return collection + "/" + url.PathEscape(s.answered.Name) }
+}
+
+var succeeded = []string{"Succeeded"}
 
 const (
 	crds     = "/api/v1/rlinf.io/v1alpha1/"
 	nodes    = crds + "nodes"
 	clusters = "/api/v1/clusters"
+	// nodeOperations are the joins and removals of nodes.
+	nodeOperations = "/api/v1/station/node-operations"
 
 	// patched is of what is written as given, which can do what other commands do.
 	patched = "It is written as given: it can stop work, or restart a machine."

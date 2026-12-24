@@ -3,14 +3,18 @@ package rlarkctl
 import "net/http"
 
 var (
-	provisioned = &waitFor{path: "/api/v1/cluster-provisions/{.data.metadata.name}", field: "data.status.phase",
+	provisioned = &waitFor{path: answeredIn("/api/v1/cluster-provisions"), field: "data.status.phase",
 		done: succeeded, failed: []string{"Failed"}}
 	reprovisioned = &waitFor{path: provisioned.path, field: provisioned.field,
 		done: succeeded, failed: provisioned.failed, fresh: writtenSince}
-	joined = &waitFor{path: "/api/v1/station/node-joins/{.data.metadata.name}", field: "data.status.phase",
+	joined = &waitFor{path: answeredIn("/api/v1/station/node-joins"), field: "data.status.phase",
 		done: succeeded, failed: []string{"Failed"}}
 	rejoined = &waitFor{path: joined.path, field: joined.field,
 		done: succeeded, failed: joined.failed, fresh: writtenSince}
+	nodeOperated = &waitFor{path: func(s started) string {
+		cluster, _ := s.given["cluster_id"].(string)
+		return nodeOperationAddress(s.answered.Name, cluster)
+	}, field: "status.phase", done: succeeded, failed: []string{"Failed", "Blocked"}}
 )
 
 var machineGroups = []group{
@@ -106,12 +110,11 @@ var machineGroups = []group{
 		{verb: "rejoin", arguments: takes("machine"), method: http.MethodPost, path: "/api/v1/station/machines/{machine}/rejoin",
 			short: "Join a robot again that joined before, by one retry",
 			body: bodyForm{
-				template: `{"request_id":"rejoin-{id}"}`,
-				fields:   []parameter{{path: "cluster_id", required: true}, {path: "robot_model"}, {path: "request_id"}},
+				id:     idField{name: "request_id", prefix: "rejoin-"},
+				fields: []parameter{{path: "cluster_id", required: true}, {path: "robot_model"}, {path: "request_id"}},
 			},
 			note: "RLark logs in to the robot and joins it again.",
-			wait: &waitFor{path: "/api/v1/station/node-operations/{.data.metadata.name}?cluster_id={cluster_id}",
-				field: "status.phase", done: succeeded, failed: nodeOpFailed}},
+			wait: nodeOperated},
 		{verb: "withdraw", arguments: takesEach("machine"), method: http.MethodPost,
 			path: "/api/v1/station/machines/{machine}/withdraw", short: "Take back a join or change of hands that stopped",
 			note: "A node stays one, held as before; another machine waits to be admitted again."},
@@ -140,19 +143,19 @@ var machineGroups = []group{
 		{verb: "reissue", arguments: takes("node"), method: http.MethodPost,
 			path: "/api/v1/station/node-admissions/{node}/reissue", short: "Give out a new code; the earlier one stops working",
 			query: required("cluster_id"),
-			body:  bodyForm{template: "{}", fields: []parameter{{path: "ttl_seconds", kind: numberField}}}, answer: answerForm{kind: sealedAnswer},
+			body:  bodyForm{own: always(object{}), fields: []parameter{{path: "ttl_seconds", kind: numberField}}}, answer: answerForm{kind: sealedAnswer},
 			note: "The earlier code stops working."},
 		{verb: "revoke", arguments: takesEach("node"), method: http.MethodPost, path: "/api/v1/station/node-admissions/{node}/revoke",
 			short: "Withdraw a code before it is used", query: required("cluster_id")},
-		{verb: "clear", arguments: takes("node"), method: http.MethodPost, path: "/api/v1/station/node-operations",
+		{verb: "clear", arguments: takes("node"), method: http.MethodPost, path: nodeOperations,
 			short: "Clear a join that did not finish, to start over",
 			body: bodyForm{
-				template: `{"request_id":"restart-{id}","action":"Remove","node_name":"{node}"}`,
-				fields:   required("cluster_id"),
+				own:    func(args []string) object { return object{"action": "Remove", "node_name": args[0]} },
+				id:     idField{name: "request_id", prefix: "restart-"},
+				fields: required("cluster_id"),
 			},
 			note: "What RLark keeps of the node is removed.",
-			wait: &waitFor{path: "/api/v1/station/node-operations/{.metadata.name}?cluster_id={cluster_id}",
-				field: "status.phase", done: succeeded, failed: nodeOpFailed}},
+			wait: nodeOperated},
 	}},
 	{name: "join", short: "Joins over SSH", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: "/api/v1/station/node-joins", short: "List a cluster's joins over SSH",

@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -80,8 +79,8 @@ func (o *options) perform(cmd *cobra.Command, c *client, oc operationCommand, ar
 		return err
 	}
 	in := invocation{command: oc, cmd: cmd, client: c, fixed: fixed, given: given}
-	if own, ok := decode([]byte(op.body.template)).(map[string]any); ok {
-		if field := disagreement(own, given, in.argumentsOf(targets[0])); field != "" {
+	if op.body.own != nil {
+		if field := disagreement(op.body.own(in.argsOf(targets[0])), given); field != "" {
 			return fmt.Errorf("the body's %s is not what the command says", field)
 		}
 	}
@@ -126,14 +125,9 @@ type invocation struct {
 	given   map[string]any
 }
 
-// argumentsOf are the names a target fills into the path and body, with a fresh time and id.
-func (in invocation) argumentsOf(target picked) map[string]string {
-	filled := map[string]string{"now": time.Now().UTC().Format(time.RFC3339), "id": uuid.NewString()}
-	values := append(slices.Clone(in.fixed), target.name)
-	for i, name := range in.command.operation.arguments.names {
-		filled[name] = values[i]
-	}
-	return filled
+// argsOf are the arguments for a target: the fixed ones, then its name ("" for the one target of an operation without each).
+func (in invocation) argsOf(target picked) []string {
+	return append(slices.Clone(in.fixed), target.name)
 }
 
 // question is what is asked before the operation is done: what it does, to what, with which body.
@@ -173,19 +167,17 @@ func (in invocation) shownBody() map[string]any {
 
 // request does an operation once.
 func (o *options) request(in invocation, target picked) error {
-	op := in.command.operation
-	arguments := in.argumentsOf(target)
-	address := fillPath(op.path, func(name string) string { return arguments[name] })
-	query, err := in.queryOf(arguments, target.namespace)
+	op, args := in.command.operation, in.argsOf(target)
+	address := op.address(args)
+	query, err := in.queryOf(args[0], target.namespace)
 	if err != nil {
 		return err
 	}
 	if op.answer.kind == listAnswer {
-		op.path = address
-		return o.printList(in.cmd, in.client, op, query)
+		return o.printList(in.cmd, in.client, address, op.answer, query)
 	}
 	address = withQuery(address, query)
-	body := in.bodyOf(arguments)
+	body := in.bodyOf(args)
 	switch op.answer.kind {
 	case rawAnswer:
 		return in.writeRaw(address)
@@ -199,25 +191,24 @@ func (o *options) request(in invocation, target picked) error {
 	if err := o.printAnswer(in.cmd, op, answer); err != nil || !in.command.flags.follow {
 		return err
 	}
-	path := fillPath(op.wait.path, func(name string) string {
-		if field, ok := strings.CutPrefix(name, "."); ok {
-			return text(answer, field)
-		}
-		return cmp.Or(arguments[name], text(body, name))
-	})
-	return in.client.follow(in.cmd, *op.wait, path, answer, in.command.flags.timeout)
+	answered, err := recordOf(answer)
+	if err != nil {
+		return err
+	}
+	path := op.wait.path(started{args: args, given: in.given, answered: answered})
+	return in.client.follow(in.cmd, *op.wait, path, answered, in.command.flags.timeout)
 }
 
-// queryOf is the query by the flags, where one that is not given may default to what the named Node is; namespace is
-// that of the row --select found.
-func (in invocation) queryOf(arguments map[string]string, namespace string) (url.Values, error) {
+// queryOf is the query by the flags, where one that is not given may default to what the Node of the name is;
+// namespace is that of the row --select found.
+func (in invocation) queryOf(name, namespace string) (url.Values, error) {
 	op, flags := in.command.operation, in.command.flags
 	fromNode := func(p parameter) bool { return p.ofNode != nil && flags.value(p.flag()) == "" }
 	var at place
 	if slices.ContainsFunc(op.query, fromNode) {
 		var err error
 		namespace = cmp.Or(flags.value("namespace"), namespace)
-		if at, err = in.client.place(in.cmd.Context(), arguments["name"], namespace, flags.value("cluster-id")); err != nil {
+		if at, err = in.client.place(in.cmd.Context(), name, namespace, flags.value("cluster-id")); err != nil {
 			return nil, err
 		}
 	}
@@ -235,12 +226,18 @@ func (in invocation) queryOf(arguments map[string]string, namespace string) (url
 }
 
 // bodyOf is the operation's own body with what the command line gives put into it; nil when there is neither.
-func (in invocation) bodyOf(arguments map[string]string) any {
-	own, _ := fillTexts(decode([]byte(in.command.operation.body.template)), arguments).(map[string]any)
-	if body := merge(own, in.given); body != nil {
-		return body
+func (in invocation) bodyOf(args []string) any {
+	form, body := in.command.operation.body, in.given
+	if form.own != nil {
+		body = merge(form.own(args), body)
 	}
-	return nil
+	if _, given := body[form.id.name]; form.id.name != "" && !given {
+		body = merge(body, object{form.id.name: form.id.prefix + uuid.NewString()})
+	}
+	if body == nil {
+		return nil
+	}
+	return body
 }
 
 func (in invocation) writeRaw(address string) error {
