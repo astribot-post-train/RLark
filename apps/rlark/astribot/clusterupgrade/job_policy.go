@@ -99,7 +99,7 @@ func ValidateClusterOnly(ctx context.Context, kube client.Reader) error {
 		// "rlark-node-agent" is the former DaemonSet name, kept while a member
 		// may still run it without a --mode node argument.
 		named := ds.Name == nodeagent.Name || ds.Name == "rlark-node-agent"
-		runsNodeMode := func(container corev1.Container) bool { return runsMode(&container, "node") }
+		runsNodeMode := func(container corev1.Container) bool { return runsMode(container, "node") }
 		if named || slices.ContainsFunc(ds.Spec.Template.Spec.Containers, runsNodeMode) {
 			return errors.New("cluster-only upgrade cannot change a member with node Agents")
 		}

@@ -1,4 +1,4 @@
-package release
+package observe
 
 import (
 	"cmp"
@@ -39,14 +39,6 @@ var Checks = map[string]Check{
 // on what the node was before it.
 var LevelChecks = map[string]func(current Snapshot, level int32) Result{
 	"gateways-understand": gatewaysUnderstand,
-}
-
-// Verify runs the check a condition names.
-func (c Condition) Verify(baseline, current Snapshot, written map[string]string) Result {
-	if c.Level > 0 {
-		return LevelChecks[c.Check](current, c.Level)
-	}
-	return Checks[c.Check](baseline, current, written)
 }
 
 func result(faults []string, healthy string) Result {

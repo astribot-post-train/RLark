@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/stationoperator"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -24,7 +25,7 @@ func stationOperatorReleaseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return release.BootstrapStationOperatorManagement(cmd.Context(), definitions, tree)
+			return stationoperator.BootstrapManagement(cmd.Context(), definitions, tree)
 		},
 	}
 	member := &cobra.Command{
@@ -42,7 +43,7 @@ func stationOperatorReleaseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := release.BootstrapStationOperatorMember(cmd.Context(), inventory, management, cluster, admin, tree); err != nil {
+			if err := stationoperator.BootstrapMember(cmd.Context(), inventory, management, cluster, admin, tree); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: station admission and dedicated credentials verified\n", cluster)
@@ -67,7 +68,7 @@ func stationOperatorReleaseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return release.SetStationOperatorScope(cmd.Context(), inventory, core, all, selected)
+			return stationoperator.SetScope(cmd.Context(), inventory, core, all, selected)
 		},
 	}
 	scope.Flags().StringArrayVar(&selected, "member", nil, "Active member cluster ID for a canary (repeatable)")

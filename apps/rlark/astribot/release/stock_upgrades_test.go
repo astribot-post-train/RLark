@@ -3,11 +3,15 @@ package release
 import (
 	"bytes"
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,8 +29,7 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	lab.Agent = oldRLark
 	desired.Clusters["lab"] = lab
 	run := newRun(t, s, environment, desired, nil)
-	run.Tree.stockUpgradeBootstrap = true
-	clusters := s.management.Resource(clusterGVR)
+	clusters := s.management.Resource(objects.ClusterGVR)
 	stock, err := clusters.Get(ctx, "lab", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +37,7 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	stock.SetUID("stock-member")
 	stock.SetAnnotations(map[string]string{clusterupgrade.DriverAnnotation: clusterupgrade.DriverStock})
 	delete(stock.Object["spec"].(map[string]any), "nodeAgents")
-	if err := s.management.Tracker().Update(clusterGVR, stock, ""); err != nil {
+	if err := s.management.Tracker().Update(objects.ClusterGVR, stock, ""); err != nil {
 		t.Fatal(err)
 	}
 	work, releaseMembers, err := run.holdMembers(ctx)
@@ -59,16 +62,16 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	if err := s.members["lab"].BatchV1().Jobs(agentNamespace).Delete(ctx, job.Name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if changes, err := run.changes(ctx, stockUpgradeStage, State{}); err != nil || len(changes) == 0 {
+	if changes, err := run.changes(ctx, stageNamed(t, stockUpgradeStage), State{}); err != nil || len(changes) == 0 {
 		t.Fatalf("missing dry-run changes: %v %v", changes, err)
 	}
 	for range 2 {
-		if err := run.act(work, stockUpgradeStage, State{}); err != nil {
+		if err := run.act(work, stageNamed(t, stockUpgradeStage).kind, State{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	policy, err := cm.Get(ctx, clusterupgrade.PolicyConfigMap, metav1.GetOptions{})
-	if err != nil || policy.Annotations[stockPolicyOwner] != "stock-member" || policy.Data["executorImage"] != desired.StockExecutor {
+	if err != nil || policy.Annotations["rlark.io/stock-policy-cluster-uid"] != "stock-member" || policy.Data["executorImage"] != desired.StockExecutor {
 		t.Fatalf("unexpected stock policy %v %v", policy, err)
 	}
 	state, err := cm.Get(ctx, clusterupgrade.StockStateName, metav1.GetOptions{})
@@ -83,7 +86,7 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	}
 	verifyStockRBACUpgrade(t, run, work)
 	stock.SetUID("replacement")
-	if err := s.management.Tracker().Update(clusterGVR, stock, ""); err != nil {
+	if err := s.management.Tracker().Update(objects.ClusterGVR, stock, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := run.initializeStockMember(work, "lab"); err == nil {
@@ -93,12 +96,16 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 
 func verifyStockRBACUpgrade(t *testing.T, run *Run, ctx context.Context) {
 	t.Helper()
-	defs, err := ParseDefinitions("stock_member_rbac.yaml", stockMemberRBAC)
+	rbac, err := os.ReadFile("stockupgrade/member_rbac.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs, err := declared.Definitions("member_rbac.yaml", rbac)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, definition := range defs {
-		client := definitionClient(run.Site.MemberDefinitions["lab"], definition)
+		client := declared.Client(run.Site.MemberDefinitions["lab"], definition)
 		current, err := client.Get(ctx, definition.GetName(), metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -123,15 +130,15 @@ func verifyStockRBACUpgrade(t *testing.T, run *Run, ctx context.Context) {
 		t.Fatal(err)
 	}
 	for _, definition := range defs {
-		client := definitionClient(run.Site.MemberDefinitions["lab"], definition)
+		client := declared.Client(run.Site.MemberDefinitions["lab"], definition)
 		current, err := client.Get(ctx, definition.GetName(), metav1.GetOptions{})
 		if err != nil || current.GetUID() != types.UID("original-"+definition.GetKind()) || current.GetLabels()["existing"] != "preserved" ||
-			len(differences(jsonValue(current.Object), jsonValue(stated(definition)), false)) != 0 {
+			len(declared.Lacks(current, definition)) != 0 {
 			t.Fatalf("RBAC was not updated in place: %v, %v", current, err)
 		}
 	}
 	role := defs[0]
-	client := definitionClient(run.Site.MemberDefinitions["lab"], role)
+	client := declared.Client(run.Site.MemberDefinitions["lab"], role)
 	current, err := client.Get(ctx, role.GetName(), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -160,21 +167,20 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 		decl := desired.Clusters[name]
 		decl.Agent = oldRLark
 		desired.Clusters[name] = decl
-		cluster, err := s.management.Resource(clusterGVR).Get(ctx, name, metav1.GetOptions{})
+		cluster, err := s.management.Resource(objects.ClusterGVR).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cluster.SetUID("stock-" + types.UID(name))
 		cluster.SetAnnotations(map[string]string{clusterupgrade.DriverAnnotation: clusterupgrade.DriverStock})
 		delete(cluster.Object["spec"].(map[string]any), "nodeAgents")
-		if err := s.management.Tracker().Update(clusterGVR, cluster, ""); err != nil {
+		if err := s.management.Tracker().Update(objects.ClusterGVR, cluster, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var log bytes.Buffer
 	run := newRun(t, s, environment, desired, &log)
 	run.log = logTo{out: &log}
-	run.Tree.stockUpgradeBootstrap = true
 	work, releaseMembers, err := run.holdMembers(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -185,15 +191,15 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 	if _, err := jobs.Create(ctx, pending, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	stage := Stage{Name: stockUpgradeStage}
-	changes, err := run.changes(work, stage.Name, State{})
+	stage := stageNamed(t, stockUpgradeStage)
+	changes, err := run.changes(work, stage, State{})
 	if err != nil || !slices.ContainsFunc(changes, func(change Change) bool {
 		return strings.Contains(change.What, "lab") && strings.Contains(change.DeferredReason, "pending")
 	}) {
 		t.Fatalf("preview did not report deferred member: %v %v", changes, err)
 	}
-	run.stockDeferred = map[string]string{}
-	if err := run.stage(work, stage, Snapshot{}); err != nil {
+	run.progress = newProgress()
+	if err := run.stage(work, stage, observe.Snapshot{}); err != nil {
 		t.Fatalf("busy Job blocked the stage: %v", err)
 	}
 	if !strings.Contains(log.String(), "upgrade Job pending is still active") {
@@ -212,11 +218,11 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 	if err := jobs.Delete(ctx, pending.Name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if reading, err := run.settled(work, stage, Snapshot{}); err != nil || reading != "" {
+	if reading, err := run.settled(work, stage, observe.Snapshot{}); err != nil || reading != "" {
 		t.Fatalf("deferred member restarted the readback: %q %v", reading, err)
 	}
-	run.stockDeferred = map[string]string{}
-	if err := run.stage(work, stage, Snapshot{}); err != nil {
+	run.progress = newProgress()
+	if err := run.stage(work, stage, observe.Snapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := policy("lab"); err != nil {

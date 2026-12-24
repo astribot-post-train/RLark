@@ -10,15 +10,17 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"sigs.k8s.io/yaml"
 )
 
 // Components are the images a release names, one per component even where
 // several are built as one image: each is read back by itself.
 var Components = []string{
-	"rlark-server", "rlark-controller-manager", "rlark-gateway", "rlark-ui",
+	"rlark-server", "rlark-controller-manager", "rlark-gateway", "rlark-ui", "astribot-iam",
 	"station-api", "station-controller", "station-agent", "station-wireguard",
-	"cluster-agent", "node-agent", "tools",
+	"cluster-agent", "node-agent", "tools", "rlark-upgrade",
 }
 
 // Release is what a release is, the same for every environment that runs it: the commits it is built from, the image
@@ -71,30 +73,30 @@ type Environment struct {
 		// station, installer and addonCatalog (Compose) and the services' images.
 		Variables map[string]string `json:"variables"`
 	} `json:"controlPlane"`
-	// Station is the account of the site's registry Station's Pods pull with in every cluster (the Secret RLark
-	// delivers into station-system under the image registry credential's id), the directory of this machine Station
-	// API and its controller read the installer from (and Station API's CA, ca.crt), and Station API as a machine
-	// that joins reaches it.
 	Station struct {
-		PullSecret   string `json:"pullSecret"`
+		// PullSecret is the account of the site's registry Station's Pods pull with in every cluster: the Secret RLark
+		// delivers into station-system under the image registry credential's id.
+		PullSecret string `json:"pullSecret"`
+		// BootstrapDir is the directory of this machine that holds the installer and Station API's CA (ca.crt).
 		BootstrapDir string `json:"bootstrapDir"`
+		// BootstrapURL is Station API as a machine that joins reaches it.
 		BootstrapURL string `json:"bootstrapURL"`
 		// GatewayPrograms are the images of the host's gateway program in the clusters that run another than the
 		// release's station-wireguard (cluster -> image).
 		GatewayPrograms map[string]string `json:"gatewayPrograms,omitempty"`
 	} `json:"station"`
-	// Installer is what the site's installer is built from (astribot/release/run.sh, Dockerfile.installer): an
-	// installer of the same Kubernetes, containerd, CNI and image archives by digest, and the file (beside the
-	// environment file) of the site registry's CA. A release carries it as its image installer-<environment>.
+	// Installer is what the site's installer is built from (astribot/release/run.sh, Dockerfile.installer); a release
+	// carries it as its image installer-<environment>.
 	Installer struct {
-		Base       string `json:"base"`
+		// Base is an installer of the same Kubernetes, containerd, CNI and image archives, by its digest.
+		Base string `json:"base"`
+		// RegistryCA is the file of the site registry's CA, beside the environment file.
 		RegistryCA string `json:"registryCA"`
 	} `json:"installer"`
 	Registry Registry `json:"registry"`
-	// Addons are the Addons of a release this site runs in a cluster with values of its own (cluster -> Addon -> the
-	// site's values: the node it is on, the size of its volume, the site's Secrets): a run installs one the cluster
-	// does not have yet, at the release's version, and keeps these values as the file states them. An Addon the
-	// site installed otherwise (the console) needs no entry here.
+	// Addons is cluster -> Addon -> the site's own values of it (its node, its volume's size, the site's Secrets). A
+	// run installs one the cluster does not have yet, at the release's version, and keeps these values as stated. An
+	// Addon installed otherwise (the console) needs no entry here.
 	Addons map[string]map[string]map[string]string `json:"addons,omitempty"`
 	// State is the directory the records of runs go to.
 	State string `json:"state"`
@@ -104,20 +106,12 @@ type Environment struct {
 type Registry struct {
 	// Name is the registry's name in an image's reference (registry.rlark.internal:5443).
 	Name string `json:"name"`
-	// Source is the registry releases are kept in (the cloud's), which a release's images are copied into by digest
-	// once built (rlarkctl release copy); Site the one the site's own clusters pull from, which a run copies the
-	// release's images into before anything pulls them (stage images).
-	Source RegistryAccess `json:"source"`
-	Site   RegistryAccess `json:"site"`
-}
-
-// RegistryAccess is how this machine reaches a registry: its address, with its scheme; the CA an https:// one is
-// trusted by (a file beside the environment file, or an absolute path); and its account, an image registry
-// credential of the management plane (ir-…), read there by the release's identity.
-type RegistryAccess struct {
-	Address    string `json:"address"`
-	CA         string `json:"ca,omitempty"`
-	Credential string `json:"credential,omitempty"`
+	// Source is the registry releases are kept in, which their images are copied into once built (rlarkctl release
+	// copy). Its CA is a file beside the environment file, or an absolute path.
+	Source registry.Access `json:"source"`
+	// Site is the registry the site's own clusters pull from, which a run copies the release's images into before
+	// anything pulls them (stage images).
+	Site registry.Access `json:"site"`
 }
 
 func readYAML(path string, into any) error {
@@ -189,12 +183,12 @@ func (r Release) render(values map[string]string) (map[string]string, error) {
 // Compose is the control plane's compose file of tree and the site's values of it: the environment's variables,
 // STATION_API_BOOTSTRAP_URL and STATION_BOOTSTRAP_DIR its station's, STATION_INSTALLER the release's installer for it
 // and ADDONS its addonCatalog.
-func (e Environment) Compose(tree Tree, r Release) *ComposeFile {
+func (e Environment) Compose(tree Tree, r Release) *controlplane.ComposeFile {
 	variables := map[string]string{}
 	maps.Copy(variables, e.ControlPlane.Variables)
 	variables["STATION_API_BOOTSTRAP_URL"], variables["STATION_BOOTSTRAP_DIR"] = e.Station.BootstrapURL, e.Station.BootstrapDir
-	variables[installerVariable], variables["ADDONS"] = r.Images["installer-"+e.Name], e.AddonCatalog
-	return &ComposeFile{File: tree.Compose, Variables: variables}
+	variables[controlplane.InstallerVariable], variables["ADDONS"] = r.Images["installer-"+e.Name], e.AddonCatalog
+	return &controlplane.ComposeFile{File: tree.Compose, Variables: variables}
 }
 
 // SiteImages are the images the site's registry is to hold: every image of the release but the environment's
@@ -216,7 +210,7 @@ func (e Environment) Desired(r Release, clusters map[string][]string) State {
 		Clusters:      map[string]ClusterState{},
 		AddonsAfter:   map[string][]string{},
 	}
-	for service := range composeVariables {
+	for service := range controlplane.ImageVariables {
 		// An image as the control plane's machine names it.
 		repository, digest, _ := strings.Cut(images[service], "@")
 		if local, mapped := e.ControlPlane.Images[repository]; mapped {

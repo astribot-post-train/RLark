@@ -15,6 +15,9 @@ import (
 	"k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
 
 // partlyHungMembers answers for "live" only; another cluster's request ends with its context or its client's timeout.
@@ -34,9 +37,9 @@ func (m partlyHungMembers) MemberClient(ctx context.Context, id string) (kuberne
 // readsOf reads robot "robot" of each named cluster, whose agent namespace is agent-<name>.
 func readsOf(t *testing.T, members MemberClients, clusters ...string) ReadRoutes {
 	t.Helper()
-	var objects []runtime.Object
+	var records []runtime.Object
 	for _, name := range clusters {
-		objects = append(objects,
+		records = append(records,
 			&unstructured.Unstructured{Object: map[string]any{"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster",
 				"metadata": map[string]any{"name": name, "uid": name + "-uid"}, "spec": map[string]any{"agentNamespace": "agent-" + name}}},
 			&unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment",
@@ -49,7 +52,7 @@ func readsOf(t *testing.T, members MemberClients, clusters ...string) ReadRoutes
 	}
 	return ReadRoutes{Targets: KubernetesTargets{
 		Management: fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-			map[schema.GroupVersionResource]string{clusterGVR: "ClusterList", enrollmentGVR: "NetworkEnrollmentList"}, objects...),
+			map[schema.GroupVersionResource]string{objects.ClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList"}, records...),
 		Members: members,
 		Scope:   kubefake.NewSimpleClientset(scope).CoreV1().ConfigMaps(ScopeNamespace),
 	}}

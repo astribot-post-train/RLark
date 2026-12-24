@@ -1,7 +1,6 @@
 package release
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -10,15 +9,15 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/yaml"
 )
 
 // The objects of a member cluster the release deploys by itself: what a
@@ -26,36 +25,26 @@ import (
 const (
 	agentNamespace   = "rlark-system"
 	nodeAgentDaemon  = "rlark-agent-node"
-	stationNamespace = "station-system"
-	// rolloutAnnotation hands a DaemonSet's rollout to the cluster agent.
-	rolloutAnnotation = "rlark.io/rollout"
-	// templateGenerationLabel is the label the DaemonSet controller gives each Pod, the template generation it was
-	// made from (the DaemonSet's is its appsv1.DeprecatedTemplateGeneration annotation); the agent's rollout
-	// (astribot/rollout) replaces Pods by the same pair.
-	templateGenerationLabel = "pod-template-generation"
+	stationNamespace = identity.StationNamespace
 )
 
-// Station's services of the control plane.
-const (
-	stationAPI        = "station-api"
-	stationController = "station-controller"
-)
+// StationDaemonSets are Station's DaemonSets in every member cluster.
+var StationDaemonSets = []string{"station-agent-network", "station-agent-host"}
 
-// RetiredNamespaces are what a site ran by hand before Station took it over (station-forwarder, now station-gateway):
-// a release with a tree removes them from every member cluster that still has them, a delisted one when it returns.
-var RetiredNamespaces = []string{"rlark-station-system"}
-
-// StationDaemonSets are Station's DaemonSets in every member cluster;
-// stationContainers which image each container of them runs.
-var (
-	StationDaemonSets = []string{"station-agent-network", "station-agent-host"}
-	stationContainers = map[string]func(ClusterState) string{
-		"station-agent": func(c ClusterState) string { return c.StationAgent },
-		"wireguard":     func(c ClusterState) string { return c.StationWireguard },
+// stationImage is where the state holds the image of a container of Station's DaemonSets; nil for a container whose
+// image is no component of the release.
+func (c *ClusterState) stationImage(container string) *string {
+	switch container {
+	case "station-agent":
+		return &c.StationAgent
+	case "wireguard":
+		return &c.StationWireguard
+	case "gateway-program":
 		// The host's gateway program, which the wireguard image carries (station-agent-host).
-		"gateway-program": func(c ClusterState) string { return c.GatewayProgram },
+		return &c.GatewayProgram
 	}
-)
+	return nil
+}
 
 // ControlPlane is the management machine's containers: RLark's server,
 // controller-manager, gateway and console, Station's API and controller, one
@@ -67,15 +56,28 @@ type ControlPlane interface {
 	// Configs is service -> the hash of the definition its running container was made from.
 	Configs(ctx context.Context) (map[string]string, error)
 	// Compose is the compose file and its env file but the services' images, as the machine has them.
-	Compose(ctx context.Context) (*ComposeFile, error)
+	Compose(ctx context.Context) (*controlplane.ComposeFile, error)
 	// Hashes is service -> the hash of its definition by compose and images, as the machine's compose makes it.
-	Hashes(ctx context.Context, compose ComposeFile, images map[string]string) (map[string]string, error)
+	Hashes(ctx context.Context, compose controlplane.ComposeFile, images map[string]string) (map[string]string, error)
 	// Write writes compose's file and values; the services' images in the env file stay, and nothing is started.
-	Write(ctx context.Context, compose ComposeFile) error
+	Write(ctx context.Context, compose controlplane.ComposeFile) error
 	// Set starts the service anew with image; the others are not touched.
 	Set(ctx context.Context, service, image string) error
 	// Pull brings an image onto the machine.
 	Pull(ctx context.Context, image string) error
+}
+
+// StationHost is Station's API and controller on the management machine, which the command runs on.
+type StationHost interface {
+	// Put lays down the installer the artifact holds, beside the earlier ones, and says its SHA-256.
+	Put(ctx context.Context, artifact string) (sum string, err error)
+	// Served is the SHA-256 of the installer Station API serves now.
+	Served(ctx context.Context) (string, error)
+	// Ready fails unless the service (station-api or station-controller) says it is ready.
+	Ready(ctx context.Context, service string) error
+	// DocumentLevel is the level of the documents the running station-controller writes; one that is not running, or
+	// is of a build that does not say, is an error.
+	DocumentLevel(ctx context.Context) (int32, error)
 }
 
 // Site is an environment as the command reaches it.
@@ -94,38 +96,30 @@ type Site struct {
 	Plane    ControlPlane
 	// Registry is the registry the release is kept in (environment registry.source); SiteRegistry the site's own
 	// (registry.site).
-	Registry, SiteRegistry *RegistryClient
+	Registry, SiteRegistry *registry.Client
 	// Station is Station's API and controller on the management machine, where the installer is laid down.
 	Station StationHost
-}
-
-// readCluster is the management plane's Cluster name.
-func readCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
-	var cluster rlark.Cluster
-	object, err := management.Resource(clusterGVR).Get(ctx, name, metav1.GetOptions{})
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &cluster)
-	}
-	return cluster, err
-}
-
-func (s *Site) addons(ctx context.Context, namespace string) (map[string]rlark.Addon, error) {
-	return list[rlark.Addon](ctx, s.Management.Resource(addonGVR).Namespace(namespace))
+	// VerifyStationOperator fails unless every member of the station operator's scope authorizes it.
+	VerifyStationOperator func(ctx context.Context) error
 }
 
 // Installed is every cluster of the site -> the Addons installed in it.
 func (s *Site) Installed(ctx context.Context) (map[string][]string, error) {
 	installed := map[string][]string{}
 	for name := range s.Members {
-		cluster, err := readCluster(ctx, s.Management, name)
+		cluster, err := observe.ReadCluster(ctx, s.Management, name)
 		if err != nil {
 			return nil, err
 		}
-		addons, err := s.addons(ctx, cluster.Spec.AgentNamespace)
+		addons, err := observe.Addons(ctx, s.Management, cluster.Spec.AgentNamespace)
 		if err != nil {
 			return nil, err
 		}
-		installed[name] = slices.Sorted(maps.Keys(addons))
+		var names []string
+		for _, addon := range addons {
+			names = append(names, addon.Name)
+		}
+		installed[name] = names
 	}
 	return installed, nil
 }
@@ -147,35 +141,44 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 		return State{}, err
 	}
 
-	for name, member := range s.Members {
-		agent, err := clusterAgent(ctx, member)
-		if err != nil {
-			return State{}, fmt.Errorf("cluster %s: %w", name, err)
-		}
-		container := agent.Container
-		tools, _ := clusterupgrade.FindArgument(container.Args, "--image")
-		metrics, _ := clusterupgrade.FindArgument(container.Args, "--metrics-bind-address")
-		current := ClusterState{Agent: container.Image, AgentDeployment: agent.Deployment.Name, Tools: tools.Value, Addons: map[string]AddonState{}}
-		current.agentShape = agentShapeOf(container.Resources.Limits.Memory().String(), metrics.Value)
-
-		if err := readStationDaemonSets(ctx, member, &current); err != nil {
-			return State{}, fmt.Errorf("cluster %s: %w", name, err)
-		}
-		cluster, err := readCluster(ctx, s.Management, name)
-		if err != nil {
+	for name := range s.Members {
+		if state.Clusters[name], err = s.readClusterState(ctx, name); err != nil {
 			return State{}, err
 		}
-		current.NodeAgent, current.clusterUID = ptr.Deref(cluster.Spec.NodeAgents, rlark.ClusterNodeAgents{}).Image, cluster.UID
-		installed, err := s.addons(ctx, cluster.Spec.AgentNamespace)
-		if err != nil {
-			return State{}, err
-		}
-		for addonName, addon := range installed {
-			current.Addons[addonName] = AddonState{Version: addon.Spec.Version, Values: addon.Spec.Values}
-		}
-		state.Clusters[name] = current
 	}
 	return state, nil
+}
+
+// readClusterState is what a member cluster runs: its agent and Station as the cluster has them, its node agents and
+// Addons as the management plane declares them.
+func (s *Site) readClusterState(ctx context.Context, name string) (ClusterState, error) {
+	member := s.Members[name]
+	agent, at, err := clusterupgrade.ClusterAgent(ctx, member.AppsV1().Deployments(agentNamespace))
+	if err != nil {
+		return ClusterState{}, fmt.Errorf("cluster %s: %w", name, err)
+	}
+	container := agent.Spec.Template.Spec.Containers[at]
+	current := ClusterState{
+		Agent: container.Image, AgentDeployment: agent.Name, Tools: clusterupgrade.Argument(container.Args, "--image"),
+		agentShape: agentShapeOf(container.Resources.Limits.Memory().String(), clusterupgrade.Argument(container.Args, metricsFlag)),
+		Addons:     map[string]AddonState{},
+	}
+	if err := readStationDaemonSets(ctx, member, &current); err != nil {
+		return ClusterState{}, fmt.Errorf("cluster %s: %w", name, err)
+	}
+	cluster, err := observe.ReadCluster(ctx, s.Management, name)
+	if err != nil {
+		return ClusterState{}, err
+	}
+	current.NodeAgent, current.clusterUID = ptr.Deref(cluster.Spec.NodeAgents, rlark.ClusterNodeAgents{}).Image, cluster.UID
+	installed, err := observe.Addons(ctx, s.Management, cluster.Spec.AgentNamespace)
+	if err != nil {
+		return ClusterState{}, err
+	}
+	for _, addon := range installed {
+		current.Addons[addon.Name] = AddonState{Version: addon.Spec.Version, Values: addon.Spec.Values}
+	}
+	return current, nil
 }
 
 // readStationDaemonSets reads Station's DaemonSets as the cluster has them, their images and the accounts they pull
@@ -191,13 +194,8 @@ func readStationDaemonSets(ctx context.Context, member kubernetes.Interface, cur
 			return err
 		}
 		for _, container := range daemonSet.Spec.Template.Spec.Containers {
-			switch container.Name {
-			case "station-agent":
-				current.StationAgent = agreeing(current.StationAgent, container.Image)
-			case "wireguard":
-				current.StationWireguard = container.Image
-			case "gateway-program":
-				current.GatewayProgram = container.Image
+			if image := current.stationImage(container.Name); image != nil {
+				*image = agreeing(*image, container.Image)
 			}
 		}
 		var names []string
@@ -210,50 +208,7 @@ func readStationDaemonSets(ctx context.Context, member kubernetes.Interface, cur
 	return nil
 }
 
-// podOwner is what a Pod is of: "<cluster> <namespace>/<owner>", the owner being its Deployment, DaemonSet or
-// StatefulSet. A Deployment may make a new Pod before it takes the old one away (surges); the others do not.
-type podOwner struct {
-	name   string
-	surges bool
-}
-
-// Pods is the owner of every Pod of the member clusters by its uid. A Job's Pods and those being deleted are not
-// among them.
-func (s *Site) Pods(ctx context.Context) (map[string]podOwner, error) {
-	pods := map[string]podOwner{}
-	for name, member := range s.Members {
-		list, err := member.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("cluster %s: %w", name, err)
-		}
-		for _, pod := range list.Items {
-			// A Job's Pod (a CronJob's through its Job) is made on the Job's own time, never by a release.
-			if pod.DeletionTimestamp != nil || len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "Job" {
-				continue
-			}
-			pods[string(pod.UID)] = podOwner{
-				name:   name + " " + pod.Namespace + "/" + ownerOf(pod),
-				surges: len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "ReplicaSet",
-			}
-		}
-	}
-	return pods, nil
-}
-
-func ownerOf(pod corev1.Pod) string {
-	if len(pod.OwnerReferences) == 0 {
-		return pod.Name
-	}
-	owner := pod.OwnerReferences[0]
-	if owner.Kind == "ReplicaSet" {
-		// <deployment>-<pod-template-hash>
-		if at := strings.LastIndex(owner.Name, "-"); at > 0 {
-			return owner.Name[:at]
-		}
-	}
-	return owner.Name
-}
-
+// agreeing is image where read, what the DaemonSets before it have, says the same, and both where it does not.
 func agreeing(read, image string) string {
 	switch read {
 	case "":
@@ -262,33 +217,4 @@ func agreeing(read, image string) string {
 		return read
 	}
 	return read + " | " + image
-}
-
-// clusterAgent is the cluster's one agent: its Deployment in rlark-system and the container that runs it.
-func clusterAgent(ctx context.Context, member kubernetes.Interface) (clusterupgrade.AgentContainer, error) {
-	agents, err := clusterupgrade.ClusterAgents(ctx, member.AppsV1().Deployments(agentNamespace))
-	if err != nil {
-		return clusterupgrade.AgentContainer{}, err
-	}
-	if len(agents) != 1 {
-		return clusterupgrade.AgentContainer{}, fmt.Errorf("%d Deployments of %s run the agent with --mode=cluster; a cluster has one", len(agents), agentNamespace)
-	}
-	return agents[0], nil
-}
-
-// statedStationDaemonSet is the DaemonSet name of the tree's astribot/station/deploy/station-agent.yaml, rendered with the
-// cluster's images and the site's pull account.
-func statedStationDaemonSet(file, name string, want ClusterState) (*appsv1.DaemonSet, error) {
-	rendered := strings.NewReplacer("REPLACE_RLARK_IMAGE", want.StationAgent, "REPLACE_PRIVATE_WIREGUARD_IMAGE", want.StationWireguard,
-		"REPLACE_IMAGE_PULL_SECRET", want.StationPullSecret).Replace(file)
-	for _, document := range bytes.Split([]byte(rendered), []byte("\n---")) {
-		var daemonSet appsv1.DaemonSet
-		if err := yaml.Unmarshal(document, &daemonSet); err != nil {
-			return nil, fmt.Errorf("station-agent.yaml: %w", err)
-		}
-		if daemonSet.Kind == "DaemonSet" && daemonSet.Name == name {
-			return &daemonSet, nil
-		}
-	}
-	return nil, fmt.Errorf("station-agent.yaml has no DaemonSet %s", name)
 }

@@ -142,12 +142,6 @@ addons:
 1. 只换 `s1u-robot`（快速上线 `--image s1u-robot=…`），`station-wireguard` 沿用上一个发布：旧网关照旧向每台机器人请求重启，新 tuner 照旧执行并写上 `restart-owner`。这段时间机器人的链路记录不到 RLark（新 tuner 不再自己写 `rlark.io/link`），只少了可观测性。
 2. 每台机器人主机上都有了 `/var/lib/station/wg/restart-owner`（离线的上线后会写）后，从第一次的发布再生成一个只多 `--image station-wireguard=…` 的发布，照常 `apply`。
 
-## 发布删掉的手装对象
-
-`release.RetiredNamespaces`（`apps/rlark/astribot/release/site.go`）是站点曾在 Station 旁边手装、现在由 Station 自己做的东西所在的命名空间。带树的运行在 `station-agents` 阶段、换 Station DaemonSet 之前从每个成员集群删掉它们（计划里一行 `<集群> namespace <名字>: present -> (none)`；`--back` 不删也不恢复）；发布账号只对这几个名字有 `delete`（`astribot/release/member-rbac.yaml`）。不手工 `kubectl delete`。
-
-- `rlark-station-system`：办公室集群里的 `rlark-station-nas-forwarder`（station-forwarder，`imagePullPolicy: Never` 的手装镜像，只放 `10.254.240.4` 到 NAS 的 445）。删掉 Pod 不动它装的 iptables 规则（它从不删自己的规则），所以在新的转发生效前 196 照常能挂 NAS；声明了 `forward` 之后，cailiang 的网关删掉这些带注释 `rlark-station-forwarder-v1` 的规则。机器上的 `/var/lib/rlark-station-forwarder/` 和容器运行时里的镜像 `docker.io/library/rlark-station-forwarder` 不再有人用，留着无害，节点重装时没了。
-
 ## 发布不删的旧授权
 
 `station-controller` 在管理面原有两个 ClusterRole，现在合并成 `station-controller-management`（权限是原来两者的并集）。`crds-rbac` 阶段只 apply、不删，所以带这次合并的发布上线后，在管理面删一次旧的同名 ClusterRoleBinding 和 ClusterRole：`kubectl --kubeconfig <kcp 管理员 kubeconfig> delete clusterrolebinding,clusterrole station-node-operation-management`。删之前留着无害，只是多出一份重复的授权。

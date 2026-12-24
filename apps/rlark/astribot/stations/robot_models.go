@@ -12,6 +12,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -63,7 +64,7 @@ func (references robotModelReferences) of(model string) *robotModelReferenceCoun
 // allReferences lists each referencing resource once.
 func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferences, error) {
 	references := robotModelReferences{}
-	classes, err := listTyped[stationv1alpha1.NodeClass](ctx, r.Station.Resource(r.NodeClasses))
+	classes, err := objects.List[stationv1alpha1.NodeClass](ctx, r.Station.Resource(r.NodeClasses), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferenc
 	if err := r.countNodes(ctx, references); err != nil {
 		return nil, err
 	}
-	machines, err := listTyped[stationv1alpha1.Machine](ctx, r.Station.Resource(r.Machines).Namespace(r.MachineNamespace))
+	machines, err := objects.List[stationv1alpha1.Machine](ctx, r.Station.Resource(r.Machines).Namespace(r.MachineNamespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +86,7 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferenc
 			references.of(observed).Machines++
 		}
 	}
-	admissions, err := listTyped[stationv1alpha1.NodeAdmission](ctx, r.Station.Resource(r.Admissions))
+	admissions, err := objects.List[stationv1alpha1.NodeAdmission](ctx, r.Station.Resource(r.Admissions), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +109,7 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferenc
 func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelReferences) error {
 	type nodeOfModel struct{ model, namespace, name string }
 	seen := map[nodeOfModel]bool{}
-	nodes, err := listTyped[metav1.PartialObjectMetadata](ctx, r.Station.Resource(r.Nodes))
+	nodes, err := objects.List[metav1.PartialObjectMetadata](ctx, r.Station.Resource(r.Nodes), metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
@@ -116,7 +117,7 @@ func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelR
 		seen[nodeOfModel{node.Labels[RobotModelLabel], node.Namespace, node.Name}] = true
 		seen[nodeOfModel{node.Labels["station.rlark.io/machine-model"], node.Namespace, node.Name}] = true
 	}
-	enrollments, err := listTyped[stationv1alpha1.NetworkEnrollment](ctx, r.Station.Resource(r.Enrollments))
+	enrollments, err := objects.List[stationv1alpha1.NetworkEnrollment](ctx, r.Station.Resource(r.Enrollments), metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
@@ -134,7 +135,7 @@ func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelR
 
 func (r RobotModelRoutes) list(c *gin.Context) {
 	ctx := c.Request.Context()
-	models, err := listTyped[stationv1alpha1.RobotModel](ctx, r.Station.Resource(RobotModelsResource))
+	models, err := objects.List[stationv1alpha1.RobotModel](ctx, r.Station.Resource(RobotModelsResource), metav1.ListOptions{})
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "RobotModel request failed"})
 		return

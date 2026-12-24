@@ -66,28 +66,19 @@ func writeRecord(ctx context.Context, core kubernetes.Interface, record map[stri
 	return createOrUpdate(ctx, core, core.CoreV1().ConfigMaps(RecordNamespace), current)
 }
 
-// writer is a typed client of one kind of object in one namespace.
-type writer[T any] interface {
-	Create(context.Context, T, metav1.CreateOptions) (T, error)
-	Update(context.Context, T, metav1.UpdateOptions) (T, error)
-}
-
-// createOrUpdate writes object through client, its namespace's, which core makes first if it is absent.
-func createOrUpdate[T interface{ GetNamespace() string }](ctx context.Context, core kubernetes.Interface, client writer[T], object T) error {
-	if err := createNamespace(ctx, core, object.GetNamespace()); err != nil {
-		return err
-	}
-	_, err := client.Create(ctx, object, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		_, err = client.Update(ctx, object, metav1.UpdateOptions{})
-	}
-	return err
-}
-
-func createNamespace(ctx context.Context, core kubernetes.Interface, name string) error {
-	_, err := core.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
+// record writes the record of the release the site now runs (CurrentRelease), which a run without a tree does not
+// state: it leaves the one there is.
+func (r *Run) record(ctx context.Context, before State) error {
+	switch {
+	case r.Desired.Record == nil:
+		r.log.printf("the record %s/%s is left as it is: the run has no tree", RecordNamespace, RecordName)
+		return nil
+	case maps.Equal(before.Record, r.Desired.Record):
 		return nil
 	}
-	return err
+	if err := writeRecord(ctx, r.Site.Core, r.Desired.Record); err != nil {
+		return fmt.Errorf("the record %s/%s: %w", RecordNamespace, RecordName, err)
+	}
+	r.log.printf("the record %s/%s is release %s", RecordNamespace, RecordName, r.Desired.Record["release"])
+	return nil
 }

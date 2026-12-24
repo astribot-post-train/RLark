@@ -1,4 +1,4 @@
-package release
+package controlplane
 
 import (
 	"archive/tar"
@@ -10,7 +10,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,37 +22,30 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
-// installerVariable is the compose value that names the installer Station API serves and its controller sends: the
+// Station's services of the control plane.
+const (
+	StationAPI        = "station-api"
+	StationController = "station-controller"
+)
+
+// InstallerVariable is the compose value that names the installer Station API serves and its controller sends: the
 // artifact's reference, which is also where the file lies in the bootstrap directory. The site registry's CA is in an
 // installer, so it is an environment's (installer), not a release's: one artifact (rlark/staging-artifact,
 // <tag>.bundle.tar at its root, astribot/station/bootstrap/Dockerfile.installer) per site.
-const installerVariable = "STATION_INSTALLER"
+const InstallerVariable = "STATION_INSTALLER"
 
-// controllerReady is where the compose file has station-controller answer its probes.
-const controllerReady = "http://127.0.0.1:18081/readyz"
+// controllerReadyURL is where the compose file has station-controller answer its probes.
+const controllerReadyURL = "http://127.0.0.1:18081/readyz"
 
-// controllerDocumentLevel is where station-controller, on its metrics address there, says the level of the documents
+// controllerDocumentLevelURL is where station-controller, on its metrics address there, says the level of the documents
 // it writes.
-const controllerDocumentLevel = "http://127.0.0.1:18080/document-level"
+const controllerDocumentLevelURL = "http://127.0.0.1:18080/document-level"
 
-// StationHost is Station's API and controller on the management machine, which the command runs on.
-type StationHost interface {
-	// Put lays down the installer the artifact holds, beside the earlier ones, and says its SHA-256.
-	Put(ctx context.Context, artifact string) (sum string, err error)
-	// Served is the SHA-256 of the installer Station API serves now.
-	Served(ctx context.Context) (string, error)
-	// Ready fails unless the service (station-api or station-controller) says it is ready.
-	Ready(ctx context.Context, service string) error
-	// DocumentLevel is the level of the documents the running station-controller writes; one that is not running, or
-	// is of a build that does not say, is an error.
-	DocumentLevel(ctx context.Context) (int32, error)
-}
-
-// StationServices is the StationHost of a site: Dir is the directory both services mount, URL Station API as a machine
+// StationServices are Station's API and controller on the management machine: Dir is the directory both services mount, URL Station API as a machine
 // that joins reaches it, the CA it is verified with Dir/ca.crt.
 type StationServices struct {
 	Dir, URL string
-	Registry *RegistryClient
+	Registry *registry.Client
 }
 
 func (b *StationServices) Put(ctx context.Context, artifact string) (string, error) {
@@ -61,19 +53,15 @@ func (b *StationServices) Put(ctx context.Context, artifact string) (string, err
 	if sum, err := fileSum(target); err == nil {
 		return sum, nil
 	}
-	repository, digest, _ := strings.Cut(strings.TrimPrefix(artifact, b.Registry.Registry+"/"), "@")
-	data, _, err := b.Registry.manifest(ctx, repository, digest)
+	repository, digest, _ := strings.Cut(strings.TrimPrefix(artifact, b.Registry.Name+"/"), "@")
+	stored, err := b.Registry.ReadManifest(ctx, repository, digest)
 	if err != nil {
 		return "", err
-	}
-	var manifest registry.Manifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return "", fmt.Errorf("installer %s: %w", artifact, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return "", err
 	}
-	for _, layer := range manifest.Layers {
+	for _, layer := range stored.Manifest.Layers {
 		sum, err := b.unpack(ctx, repository, layer.Digest, target)
 		if err != nil || sum != "" {
 			return sum, err
@@ -85,7 +73,7 @@ func (b *StationServices) Put(ctx context.Context, artifact string) (string, err
 // unpack writes the .bundle.tar a layer (gzip-compressed, or a tar as it is) holds, if it holds one, to target and says
 // its SHA-256.
 func (b *StationServices) unpack(ctx context.Context, repository, digest, target string) (string, error) {
-	body, err := b.Registry.blob(ctx, repository, digest)
+	body, err := b.Registry.Blob(ctx, repository, digest)
 	if err != nil {
 		return "", err
 	}
@@ -134,8 +122,8 @@ func (b *StationServices) Served(ctx context.Context) (string, error) {
 }
 
 func (b *StationServices) Ready(ctx context.Context, service string) error {
-	url := controllerReady
-	if service == stationAPI {
+	url := controllerReadyURL
+	if service == StationAPI {
 		url = b.stationURL("/readyz")
 	}
 	body, err := b.get(ctx, url)
@@ -146,7 +134,7 @@ func (b *StationServices) Ready(ctx context.Context, service string) error {
 }
 
 func (b *StationServices) DocumentLevel(ctx context.Context) (int32, error) {
-	body, err := b.get(ctx, controllerDocumentLevel)
+	body, err := b.get(ctx, controllerDocumentLevelURL)
 	if err != nil {
 		return 0, err
 	}

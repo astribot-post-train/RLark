@@ -58,7 +58,7 @@ func instance(node, generation string, ready bool) *corev1.Pod {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "station-" + node, Namespace: "runtime", UID: types.UID("pod-" + node),
-			Labels:          map[string]string{"app": "station", templateGenerationLabel: generation},
+			Labels:          map[string]string{"app": "station", TemplateGenerationLabel: generation},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "station", UID: "daemonset-uid", Controller: &controller}},
 		},
 		Spec: corev1.PodSpec{NodeName: node},

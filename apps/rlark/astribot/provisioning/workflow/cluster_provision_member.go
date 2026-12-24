@@ -170,10 +170,11 @@ func (g *Service) bringNodeAgentsOnline(
 func (g *Service) issueReleaseCredential(
 	ctx context.Context, member *stationmember.Member, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision,
 ) (string, error) {
-	if err := release.IssueMemberCredential(
-		ctx, member.Client, member.Dynamic, g.rawClient, p.Name, member.Config.Host, p.Status.Facts.ControlPlaneName,
-		[]byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID,
-	); err != nil {
+	reached := release.ReachedMember{
+		Cluster: p.Name, Client: member.Client, Definitions: member.Dynamic,
+		Server: member.Config.Host, ServerName: p.Status.Facts.ControlPlaneName,
+	}
+	if err := release.IssueProvisionedCredential(ctx, g.rawClient, reached, []byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID); err != nil {
 		return "", fmt.Errorf("the release's credential: %w", err)
 	}
 	return "; the release's credential stored (" + release.CredentialNamespace + "/" + release.CredentialName(p.Name) + ")", nil

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -241,7 +242,7 @@ func (a machineAdmission) class(ctx context.Context, name string) (*stationv1alp
 	if class := a.classCache[name]; class != nil {
 		return class, nil
 	}
-	class, err := getTyped[stationv1alpha1.NodeClass](ctx, a.classes, name)
+	class, err := objects.Get[stationv1alpha1.NodeClass](ctx, a.classes, name)
 	if apierrors.IsNotFound(err) {
 		return nil, fmt.Errorf("no such NodeClass %s", name)
 	}

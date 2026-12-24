@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -48,9 +49,9 @@ func deploymentSettled(ctx context.Context, member kubernetes.Interface, namespa
 }
 
 // daemonSetSettled: every node the DaemonSet is for has a Pod, and on every node in service the Pod is of its current
-// template, runs the images (container name -> image; "" is every container) and is ready. A node out of service
-// (cordoned, not Ready, or gone) holds nobody up, nor does a Pod left on one: such a Pod is never confirmed gone.
-func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespace, name string, images map[string]string) (string, error) {
+// template, runs containers that are asStated and is ready. A node out of service (cordoned, not Ready, or gone) holds
+// nobody up, nor does a Pod left on one: such a Pod is never confirmed gone.
+func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespace, name string, asStated func(corev1.Container) bool) (string, error) {
 	daemonSet, err := member.AppsV1().DaemonSets(namespace).Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err) && name == nodeAgentDaemon:
@@ -58,8 +59,7 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	case apierrors.IsNotFound(err):
 		// One of Station's the cluster does not run.
 		return "", nil
-	}
-	if err != nil {
+	case err != nil:
 		return "", err
 	}
 	if daemonSet.Status.ObservedGeneration < daemonSet.Generation {
@@ -77,44 +77,69 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 	if err != nil {
 		return "", err
 	}
-	inService := map[string]bool{}
-	for _, node := range nodes.Items {
-		inService[node.Name] = outOfService(node) == ""
-	}
-	var behind []string
-	withPod := map[string]bool{}
-	for _, pod := range pods.Items {
-		node, placed := pod.Spec.NodeName, ""
-		if node == "" {
-			// The scheduler found no room for it: the node is the one the DaemonSet controller made it for.
-			node = pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchFields[0].Values[0]
-			placed = " (not placed)"
-		}
-		withPod[node] = true
-		if !inService[node] {
-			continue
-		}
-		// The DaemonSet controller's own marks, which the cluster agent's rollout replaces Pods by.
-		current := rollout.PodReady(&pod) && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
-		for _, container := range pod.Spec.Containers {
-			if image, named := images[container.Name]; named || images[""] != "" {
-				if !named {
-					image = images[""]
-				}
-				current = current && container.Image == image
-			}
-		}
-		if !current {
-			behind = append(behind, node+placed)
-		}
-	}
+	behind, withPod := podsBehind(pods.Items, nodes.Items, daemonSet, asStated)
 	if len(behind) > 0 {
-		slices.Sort(behind)
 		return fmt.Sprintf("%s/%s not yet replaced and ready on %s", namespace, name, strings.Join(behind, ", ")), nil
 	}
 	// A Pod deleted and not made again yet is in no list. The DaemonSet controller makes one for a node that is off too.
-	if missing := int(daemonSet.Status.DesiredNumberScheduled+daemonSet.Status.NumberMisscheduled) - len(withPod); missing > 0 {
+	if missing := int(daemonSet.Status.DesiredNumberScheduled+daemonSet.Status.NumberMisscheduled) - withPod; missing > 0 {
 		return fmt.Sprintf("%s/%s: %d nodes have no Pod yet", namespace, name, missing), nil
 	}
 	return "", nil
+}
+
+// podsBehind are the nodes in service whose Pod is not current, sorted, and how many nodes have a Pod at all.
+func podsBehind(pods []corev1.Pod, nodes []corev1.Node, daemonSet *appsv1.DaemonSet, asStated func(corev1.Container) bool) (behind []string, withPod int) {
+	inService := map[string]bool{}
+	for _, node := range nodes {
+		inService[node.Name] = outOfService(node) == ""
+	}
+	have := map[string]bool{}
+	for _, pod := range pods {
+		node, placed := podNode(pod)
+		have[node] = true
+		if !inService[node] || podCurrent(pod, daemonSet, asStated) {
+			continue
+		}
+		if !placed {
+			node += " (not placed)"
+		}
+		behind = append(behind, node)
+	}
+	slices.Sort(behind)
+	return behind, len(have)
+}
+
+// podNode is the node a DaemonSet's Pod is on, or, when the scheduler found no room for it (placed is false), the one
+// the DaemonSet controller made it for.
+func podNode(pod corev1.Pod) (name string, placed bool) {
+	if pod.Spec.NodeName != "" {
+		return pod.Spec.NodeName, true
+	}
+	required := pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+	return required.NodeSelectorTerms[0].MatchFields[0].Values[0], false
+}
+
+// podCurrent: the Pod is ready, runs what is stated, and is of the DaemonSet's current template by the DaemonSet
+// controller's own marks, which the cluster agent's rollout replaces Pods by.
+func podCurrent(pod corev1.Pod, daemonSet *appsv1.DaemonSet, asStated func(corev1.Container) bool) bool {
+	return rollout.PodReady(&pod) &&
+		pod.Labels[rollout.TemplateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration] &&
+		!slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool { return !asStated(container) })
+}
+
+// printOutOfService prints the nodes the run leaves out of its reading back (outOfService).
+func (r *Run) printOutOfService(ctx context.Context) error {
+	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
+		nodes, err := r.Site.Members[cluster].CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return err
+		}
+		for _, node := range nodes.Items {
+			if why := outOfService(node); why != "" {
+				r.log.printf("  %s/%s is %s: left out of the read-back", cluster, node.Name, why)
+			}
+		}
+	}
+	return nil
 }

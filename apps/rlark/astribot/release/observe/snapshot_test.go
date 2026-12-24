@@ -1,4 +1,4 @@
-package release
+package observe
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -24,8 +26,8 @@ func TestReadSnapshot(t *testing.T) {
 	node := object("rlinf.io/v1alpha1", "Node", "rlark-office", "s1u-01", map[string]any{"phase": "Online"})
 	cluster.Object["spec"] = map[string]any{"agentNamespace": "rlark-office"}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		clusterGVR: "ClusterList", nodeGVR: "NodeList", addonGVR: "AddonList",
-		siteNetworkGVR: "SiteNetworkList", enrollmentGVR: "NetworkEnrollmentList",
+		objects.ClusterGVR: "ClusterList", objects.NodeGVR: "NodeList", objects.AddonGVR: "AddonList",
+		stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList",
 	},
 		cluster,
 		node,

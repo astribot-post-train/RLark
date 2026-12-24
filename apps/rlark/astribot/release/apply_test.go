@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,8 +16,15 @@ import (
 	"testing"
 	"time"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
+	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -49,6 +57,7 @@ const (
 	newRobot = "registry.rlark.internal:5443/rlark/s1u-robot@sha256:88888888888800000000000000000000000000000000000000000000000000d2"
 	device   = "registry.rlark.internal:5443/fleet/robot@sha256:99999999999900000000000000000000000000000000000000000000000000e1"
 	cache    = "registry.rlark.internal:5443/rlark/registry@sha256:aaaaaaaaaaaa00000000000000000000000000000000000000000000000000f1"
+	upgrade  = "registry.rlark.internal:5443/rlark/rlark-upgrade@sha256:bbbbbbbbbbbb00000000000000000000000000000000000000000000000000a3"
 )
 
 // fakeSite is a site of two clusters that does
@@ -66,7 +75,7 @@ type fakeSite struct {
 	plane map[string]string
 	// compose is the control plane's compose file and values as its machine has them; configs the hash of the
 	// definition each running container was made from.
-	compose ComposeFile
+	compose controlplane.ComposeFile
 	configs map[string]string
 	writes  []string
 	uid     int
@@ -95,8 +104,8 @@ type fakeSite struct {
 }
 
 var listKinds = map[schema.GroupVersionResource]string{
-	clusterGVR: "ClusterList", nodeGVR: "NodeList", addonGVR: "AddonList", siteNetworkGVR: "SiteNetworkList",
-	enrollmentGVR: "NetworkEnrollmentList",
+	objects.ClusterGVR: "ClusterList", objects.NodeGVR: "NodeList", objects.AddonGVR: "AddonList", stationidentity.SiteNetworkGVR: "SiteNetworkList",
+	stationidentity.NetworkEnrollmentGVR:                                                  "NetworkEnrollmentList",
 	{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}: "CustomResourceDefinitionList",
 }
 
@@ -109,8 +118,8 @@ func object(apiVersion, kind, namespace, name string, fields map[string]any) *un
 func newFakeSite(t *testing.T) *fakeSite {
 	s := &fakeSite{t: t, members: map[string]*fake.Clientset{}, memberDefinitions: map[string]*dynamicfake.FakeDynamicClient{}, mcore: fake.NewClientset(),
 		plane: map[string]string{"rlark-server": oldRLark, "rlark-controller-manager": oldRLark, "rlark-gateway": oldRLark, "rlark-ui": oldUI,
-			stationAPI: oldRLark, stationController: oldRLark},
-		compose: ComposeFile{File: "services: {}\n", Variables: map[string]string{"R": "/var/lib/rlark"}}, configs: map[string]string{}}
+			controlplane.StationAPI: oldRLark, controlplane.StationController: oldRLark},
+		compose: controlplane.ComposeFile{File: "services: {}\n", Variables: map[string]string{"R": "/var/lib/rlark"}}, configs: map[string]string{}}
 	for service, image := range s.plane {
 		s.configs[service] = fakeHash(s.compose, service, image)
 	}
@@ -175,7 +184,7 @@ func newFakeSite(t *testing.T) *fakeSite {
 			if name == "station-agent-network" {
 				containers = append(containers, corev1.Container{Name: "wireguard", Image: wg})
 			}
-			daemonSet := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: stationNamespace, Name: name}, Spec: appsv1.DaemonSetSpec{
+			daemonSet := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: stationNamespace, Name: name, Annotations: map[string]string{rlark.RolloutAnnotation: "{}"}}, Spec: appsv1.DaemonSetSpec{
 				Selector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}},
 				UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: appsv1.RollingUpdateDaemonSetStrategyType},
 				Template:       corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: containers}},
@@ -195,8 +204,7 @@ func newFakeSite(t *testing.T) *fakeSite {
 			s.writes = append(s.writes, fmt.Sprintf("%s deployment %s %s", cluster, deployment.Name, deployment.Spec.Template.Spec.Containers[0].Image))
 			_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, deployment, deployment.Namespace)
 			s.rollDeployment(cluster, deployment)
-			mode, _ := clusterupgrade.FindArgument(deployment.Spec.Template.Spec.Containers[0].Args, "--mode")
-			if mode.Value == "cluster" && s.alsoRecreate != "" {
+			if clusterupgrade.Argument(deployment.Spec.Template.Spec.Containers[0].Args, "--mode") == "cluster" && s.alsoRecreate != "" {
 				s.pod(cluster, "rlark-system", s.alsoRecreate, "DaemonSet", "", corev1.Container{Name: "robot", Image: oldRobot})
 			}
 			if s.cronJob != "" {
@@ -262,7 +270,7 @@ func (s *fakeSite) pod(cluster, namespace, owner, kind, ownerObject string, cont
 	// The tracker, not the client: this runs inside the client's reactors.
 	listed, _ := member.Tracker().List(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, schema.GroupVersionKind{Version: "v1", Kind: "Pod"}, namespace)
 	for _, pod := range listed.(*corev1.PodList).Items {
-		if ownerOf(pod) == owner {
+		if _, name := ownerOf(pod); name == owner {
 			_ = member.Tracker().Delete(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, namespace, pod.Name)
 		}
 	}
@@ -301,7 +309,7 @@ func (s *fakeSite) rollDeployment(cluster string, deployment *appsv1.Deployment)
 
 func (s *fakeSite) rollDaemonSet(cluster string, daemonSet *appsv1.DaemonSet) {
 	pod := s.pod(cluster, daemonSet.Namespace, daemonSet.Name, "DaemonSet", "", daemonSet.Spec.Template.Spec.Containers...)
-	pod.Labels[templateGenerationLabel] = daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
+	pod.Labels[rollout.TemplateGenerationLabel] = daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
 	_ = s.members[cluster].Tracker().Update(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, pod, pod.Namespace)
 }
 
@@ -310,7 +318,7 @@ func (s *fakeSite) Images(context.Context) (map[string]string, error) {
 }
 
 // fakeHash is a service's definition by compose and its image (every value counts for every service).
-func fakeHash(compose ComposeFile, service, image string) string {
+func fakeHash(compose controlplane.ComposeFile, service, image string) string {
 	return registry.Digest([]byte(fmt.Sprint(compose.File, compose.Variables, service, image)))[7:23]
 }
 
@@ -318,11 +326,11 @@ func (s *fakeSite) Configs(context.Context) (map[string]string, error) {
 	return maps.Clone(s.configs), nil
 }
 
-func (s *fakeSite) Compose(context.Context) (*ComposeFile, error) {
-	return &ComposeFile{File: s.compose.File, Variables: maps.Clone(s.compose.Variables)}, nil
+func (s *fakeSite) Compose(context.Context) (*controlplane.ComposeFile, error) {
+	return &controlplane.ComposeFile{File: s.compose.File, Variables: maps.Clone(s.compose.Variables)}, nil
 }
 
-func (s *fakeSite) Hashes(_ context.Context, compose ComposeFile, images map[string]string) (map[string]string, error) {
+func (s *fakeSite) Hashes(_ context.Context, compose controlplane.ComposeFile, images map[string]string) (map[string]string, error) {
 	hashes := map[string]string{}
 	for service, image := range images {
 		hashes[service] = fakeHash(compose, service, image)
@@ -330,9 +338,9 @@ func (s *fakeSite) Hashes(_ context.Context, compose ComposeFile, images map[str
 	return hashes, nil
 }
 
-func (s *fakeSite) Write(_ context.Context, compose ComposeFile) error {
+func (s *fakeSite) Write(_ context.Context, compose controlplane.ComposeFile) error {
 	s.writes = append(s.writes, "compose files")
-	s.compose = ComposeFile{File: compose.File, Variables: maps.Clone(compose.Variables)}
+	s.compose = controlplane.ComposeFile{File: compose.File, Variables: maps.Clone(compose.Variables)}
 	return nil
 }
 
@@ -360,7 +368,7 @@ func (s *fakeSite) Put(_ context.Context, artifact string) (string, error) {
 
 // Served: Station API serves the installer the compose values name.
 func (s *fakeSite) Served(context.Context) (string, error) {
-	return installerSum(s.compose.Variables[installerVariable]), nil
+	return installerSum(s.compose.Variables[controlplane.InstallerVariable]), nil
 }
 
 func (s *fakeSite) Ready(_ context.Context, service string) error {
@@ -411,9 +419,9 @@ func (s *fakeSite) reactors() {
 			s.pod(addon.GetNamespace(), "rlark-system", "s1u-robot", "DaemonSet", "", corev1.Container{Name: "robot", Image: image})
 		}
 		if action.GetVerb() == "create" {
-			return true, addon, tracker.Create(addonGVR, addon, addon.GetNamespace())
+			return true, addon, tracker.Create(objects.AddonGVR, addon, addon.GetNamespace())
 		}
-		return true, addon, tracker.Update(addonGVR, addon, addon.GetNamespace())
+		return true, addon, tracker.Update(objects.AddonGVR, addon, addon.GetNamespace())
 	})
 	s.management.PrependReactor("update", "clusters", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		cluster := action.(k8stesting.UpdateAction).GetObject().(*unstructured.Unstructured)
@@ -431,7 +439,7 @@ func (s *fakeSite) reactors() {
 		daemonSet.Spec.Template.Spec.Containers[0].Image = image
 		_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, daemonSet, agentNamespace)
 		s.rollDaemonSet(cluster.GetName(), daemonSet)
-		return true, cluster, tracker.Update(clusterGVR, cluster, "")
+		return true, cluster, tracker.Update(objects.ClusterGVR, cluster, "")
 	})
 }
 
@@ -454,6 +462,7 @@ images:
   rlark-controller-manager: *rlark
   rlark-gateway: *rlark
   rlark-ui: ` + newUI + `
+  astribot-iam: *rlark
   station-api: *rlark
   station-controller: *rlark
   station-agent: ` + station + `
@@ -461,6 +470,7 @@ images:
   cluster-agent: *rlark
   node-agent: *rlark
   tools: ` + oldRLark + `
+  rlark-upgrade: ` + upgrade + `
   s1u-robot: ` + newRobot + `
   fleet-robot: ` + device + `
   site-registry: ` + cache + `
@@ -528,7 +538,8 @@ func newRun(t *testing.T, s *fakeSite, environment Environment, desired State, o
 	}
 	return &Run{
 		Site: s.site(environment), Desired: desired, Tree: &Tree{Commit: "1111111111111111111111111111111111111111", Files: map[string]string{"station-agent.yaml": string(stationAgents)}},
-		Name: "candidate", Timeout: 50 * time.Millisecond, Poll: time.Millisecond, Out: out,
+		progress: newProgress(),
+		Name:     "candidate", Timeout: 50 * time.Millisecond, Poll: time.Millisecond, Out: out,
 		RollbackCommand: func(before string) string { return "rlarkctl release apply -e live.yaml --to " + before + " --back" },
 	}
 }
@@ -560,8 +571,9 @@ func TestDesired(t *testing.T) {
 			t.Errorf("an Addon the environment states (installed %v): %+v", installed, stated)
 		}
 	}
-	changes := Changes("addons", State{Clusters: map[string]ClusterState{"office": {}}}, environment.Desired(release, map[string][]string{"office": nil}))
-	if len(changes) != 1 || changes[0].What != "office/site-registry" || changes[0].To != "install v0.2.9" {
+	run := Run{Desired: environment.Desired(release, map[string][]string{"office": nil})}
+	changes, err := run.changes(t.Context(), stageNamed(t, "addons"), State{Clusters: map[string]ClusterState{"office": {}}})
+	if err != nil || len(changes) != 1 || changes[0].What != "office/site-registry" || changes[0].To != "install v0.2.9" {
 		t.Errorf("the plan of an Addon to install: %+v", changes)
 	}
 }
@@ -692,7 +704,7 @@ func TestApplyWaitsForAGatewayThatIsStarting(t *testing.T) {
 	}
 }
 
-// A Station container that runs the release's image by a registry's address (live 11-17: the cloud's wireguard by
+// A Station container that runs the release's image by a registry's address (the cloud's wireguard by
 // 10.254.240.1:5443, the tunnel's entry to be removed) is given the release's name, and the run settles on it.
 func TestApplyGivesStationContainersTheReleasesName(t *testing.T) {
 	s := newFakeSite(t)
@@ -747,7 +759,7 @@ func TestAGatewayWithoutALevelStopsOnlyARaise(t *testing.T) {
 		s := newFakeSite(t)
 		s.documentLevel = running
 		off := object("station.rlark.io/v1alpha1", "NetworkEnrollment", "lab", "s1u-off", map[string]any{"status": map[string]any{"phase": "Enrolled", "configHash": "aaaa"}})
-		if err := s.management.Tracker().Create(enrollmentGVR, off, "lab"); err != nil {
+		if err := s.management.Tracker().Create(stationidentity.NetworkEnrollmentGVR, off, "lab"); err != nil {
 			t.Fatal(err)
 		}
 		_, environment, release := writeFiles(t)
@@ -786,7 +798,7 @@ func TestApplyStopsAtAStageThatDoesNotSettle(t *testing.T) {
 
 func TestApplyGoesOnWhereARunStopped(t *testing.T) {
 	s := newFakeSite(t)
-	s.stuck = stationAPI
+	s.stuck = controlplane.StationAPI
 	_, environment, release := writeFiles(t)
 	desired := environment.Desired(release, testClusters)
 	var out bytes.Buffer
@@ -805,13 +817,13 @@ func TestApplyGoesOnWhereARunStopped(t *testing.T) {
 }
 
 func (s *fakeSite) setAddon(cluster, name, value string, field ...string) {
-	object, err := s.management.Tracker().Get(addonGVR, cluster, name)
+	object, err := s.management.Tracker().Get(objects.AddonGVR, cluster, name)
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	addon := object.(*unstructured.Unstructured).DeepCopy()
 	_ = unstructured.SetNestedField(addon.Object, value, field...)
-	if err := s.management.Tracker().Update(addonGVR, addon, cluster); err != nil {
+	if err := s.management.Tracker().Update(objects.AddonGVR, addon, cluster); err != nil {
 		s.t.Fatal(err)
 	}
 }
@@ -920,6 +932,48 @@ func TestAnAddonNotReadyBeforeTheRunHoldsNothingUp(t *testing.T) {
 	}
 }
 
+// Which Addons a run waits for, by what was not Ready before it, before the run it goes on from, and what it writes.
+func TestTheAddonsARunWaitsFor(t *testing.T) {
+	baseline := observe.Snapshot{Addons: map[string]observe.Addon{"lab/old": {Phase: "Failed"}, "lab/new": {Phase: "Upgrading"}, "lab/ready": {Phase: "Ready"}}}
+	for name, test := range map[string]struct {
+		kept             string
+		back             bool
+		before, written  []string
+		keptAfterReading string
+	}{
+		"a first run":            {before: []string{"lab/ready"}, written: []string{"lab/ready"}, keptAfterReading: `["lab/new","lab/old"]`},
+		"a run that goes on":     {kept: `["lab/old"]`, before: []string{"lab/new", "lab/ready"}, written: []string{"lab/new", "lab/ready"}, keptAfterReading: `["lab/old"]`},
+		"a run back":             {kept: `["lab/old"]`, back: true, before: []string{"lab/ready"}, written: []string{"lab/new", "lab/ready"}, keptAfterReading: `["lab/old"]`},
+		"a run back of one done": {back: true, before: []string{"lab/ready"}, written: []string{"lab/new", "lab/old", "lab/ready"}, keptAfterReading: `["lab/new","lab/old"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "not-ready-addons.json")
+			if test.kept != "" {
+				if err := os.WriteFile(path, []byte(test.kept), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := &Run{Back: test.back, log: logTo{out: io.Discard}, progress: newProgress()}
+			if err := run.keepNotReadyAddons(path, baseline); err != nil {
+				t.Fatal(err)
+			}
+			awaited := func() []string {
+				return slices.DeleteFunc([]string{"lab/new", "lab/old", "lab/ready"}, func(id string) bool { return !run.progress.awaits(id) })
+			}
+			if got := awaited(); !slices.Equal(got, test.before) {
+				t.Errorf("before its writes it waits for %v", got)
+			}
+			clear(run.progress.notAwaitedUntilWritten)
+			if got := awaited(); !slices.Equal(got, test.written) {
+				t.Errorf("after its writes it waits for %v", got)
+			}
+			if kept, err := os.ReadFile(path); err != nil || string(kept) != test.keptAfterReading {
+				t.Errorf("kept for the next run: %s", kept)
+			}
+		})
+	}
+}
+
 // A value the release does not state, set while an earlier Addon settles, stays.
 func TestAnAddonKeepsAValueSetDuringTheRun(t *testing.T) {
 	s := newFakeSite(t)
@@ -959,7 +1013,7 @@ func TestARunThatLostItsLeaseSaysSo(t *testing.T) {
 	}
 }
 
-// A Pod a Job makes meanwhile (a CronJob's, live 11-16: datatools-postgres-backup-hourly) is not one a stage made.
+// A Pod a Job makes meanwhile (a CronJob's: datatools-postgres-backup-hourly) is not one a stage made.
 func TestAJobsPodIsNoneOfAStages(t *testing.T) {
 	s := newFakeSite(t)
 	s.cronJob = "datatools-postgres-backup-hourly"
@@ -1148,17 +1202,17 @@ func TestAnAddonIsRefusedAsTheGatewayRefusesIt(t *testing.T) {
 }
 
 // The cluster agent is the Deployment of rlark-system that runs the agent with --mode=cluster, whatever its name,
-// labels and container: live 11-16 has rlark-cluster-agent (container agent), rlark-agent (container rlark-agent).
+// labels and container: rlark-cluster-agent (container agent) in one, rlark-agent (container rlark-agent) in another.
 func TestTheClusterAgentIsFoundByWhatItRuns(t *testing.T) {
 	member := fake.NewClientset(
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: "something-else"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "x", Args: []string{"--mode=node"}}}}}}},
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespace, Name: "rlark-cluster-agent"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sidecar"}, {Name: "agent", Args: []string{"--mode=cluster"}}}}}}},
 	)
-	agent, err := clusterAgent(context.Background(), member)
-	if err != nil || agent.Deployment.Name != "rlark-cluster-agent" || agent.Container.Name != "agent" {
-		t.Errorf("%+v %v", agent, err)
+	agent, at, err := clusterupgrade.ClusterAgent(context.Background(), member.AppsV1().Deployments(agentNamespace))
+	if err != nil || agent.Name != "rlark-cluster-agent" || at != 1 {
+		t.Errorf("%v %d %v", agent, at, err)
 	}
-	if _, err := clusterAgent(context.Background(), fake.NewClientset()); err == nil || !strings.Contains(err.Error(), "0 Deployments") {
+	if _, _, err := clusterupgrade.ClusterAgent(context.Background(), fake.NewClientset().AppsV1().Deployments(agentNamespace)); err == nil || !strings.Contains(err.Error(), "0 Deployments") {
 		t.Errorf("no agent: %v", err)
 	}
 }
@@ -1174,18 +1228,18 @@ func TestAGatewayProgramOfTheClustersOwn(t *testing.T) {
 	host.Spec.Template.Spec.Containers = append(host.Spec.Template.Spec.Containers, corev1.Container{Name: "gateway-program"})
 	_, environment, release := writeFiles(t)
 	gatewayChanged := func(change Change) bool { return change.What == "lab gateway-program" }
-	// The same digest by a registry's address (live 11-17: station-agent-host by 10.11.14.128:5443) is a change too: a
+	// The same digest by a registry's address is a change too: a
 	// node pulls the name, and the address is no registry of the site's.
 	for _, image := range []string{wg + "-older", strings.Replace(wg, "registry.rlark.internal:5443", "10.11.14.128:5443", 1)} {
 		host.Spec.Template.Spec.Containers[len(host.Spec.Template.Spec.Containers)-1].Image = image
 		_ = member.Tracker().Update(daemonSets, host, stationNamespace)
 		environment.Station.GatewayPrograms = nil
-		if changes := Changes("station-agents", mustRead(t, s.site(environment)), environment.Desired(release, testClusters)); !slices.ContainsFunc(changes, gatewayChanged) {
+		if changes := stationImageChanges(mustRead(t, s.site(environment)), environment.Desired(release, testClusters)); !slices.ContainsFunc(changes, gatewayChanged) {
 			t.Errorf("%s in place of the release's: %v", image, changes)
 		}
 		environment.Station.GatewayPrograms = map[string]string{"lab": image}
 		run := newRun(t, s, environment, environment.Desired(release, testClusters), &bytes.Buffer{})
-		if changes := Changes("station-agents", mustRead(t, s.site(environment)), run.Desired); slices.ContainsFunc(changes, gatewayChanged) {
+		if changes := stationImageChanges(mustRead(t, s.site(environment)), run.Desired); slices.ContainsFunc(changes, gatewayChanged) {
 			t.Errorf("%s as the environment states: %v", image, changes)
 		}
 		_, made, err := run.stationDaemonSet(context.Background(), "lab", "station-agent-host")
@@ -1210,7 +1264,8 @@ func TestImagesAreTheirDigests(t *testing.T) {
 	}
 	current := mustRead(t, s.site(environment))
 	current.ControlPlane["rlark-gateway"] = "10.254.240.1:5443/rlark/agent@" + digest
-	if changes := Changes("gateway", current, desired); len(changes) != 0 {
+	var changes []Change
+	if changedService("rlark-gateway", current, desired, &changes); len(changes) != 0 {
 		t.Errorf("the same digest by another name: %v", changes)
 	}
 	var out bytes.Buffer
@@ -1245,7 +1300,8 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 	pod("serving", newRLark, corev1.ConditionTrue)
 	pod("cordoned", newRLark, corev1.ConditionFalse) // ContainerCreating on a node whose network is broken
 	pod("down", oldRLark, corev1.ConditionTrue)
-	reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark})
+	ofTheRelease := func(container corev1.Container) bool { return container.Image == newRLark }
+	reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, ofTheRelease)
 	if err != nil || reading != "" {
 		t.Fatalf("%q %v", reading, err)
 	}
@@ -1257,7 +1313,7 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 		if _, err := daemonSets.UpdateStatus(context.Background(), daemonSet, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark}); err != nil || reading != want {
+		if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, ofTheRelease); err != nil || reading != want {
 			t.Fatalf("%d nodes desired: %q %v", desired, reading, err)
 		}
 	}
@@ -1271,7 +1327,7 @@ func TestNodesOutOfServiceHoldNoRolloutUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, map[string]string{"": newRLark}); err != nil || !strings.HasSuffix(reading, "ready on serving (not placed)") {
+	if reading, err := daemonSetSettled(context.Background(), member, agentNamespace, nodeAgentDaemon, ofTheRelease); err != nil || !strings.HasSuffix(reading, "ready on serving (not placed)") {
 		t.Fatalf("a Pod not placed: %q %v", reading, err)
 	}
 
@@ -1306,7 +1362,7 @@ func TestEveryMemberClusterGetsTheTreesMemberDefinitions(t *testing.T) {
 	// The office cluster holds the ClusterRole as it was put there before: without delete.
 	old := role.DeepCopy()
 	_ = unstructured.SetNestedSlice(old.Object, []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"list"}}}, "rules")
-	if _, err := s.memberDefinitions["office"].Resource(definitionKinds["ClusterRole"].resource).Create(context.Background(), old, metav1.CreateOptions{}); err != nil {
+	if _, err := declared.Client(s.memberDefinitions["office"], old).Create(context.Background(), old, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1341,7 +1397,7 @@ func TestEveryMemberClusterGetsTheTreesMemberDefinitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changes, err := run.changes(context.Background(), "crds-rbac", current); err != nil || len(changes) != 0 {
+	if changes, err := run.changes(context.Background(), stageNamed(t, "crds-rbac"), current); err != nil || len(changes) != 0 {
 		t.Errorf("after the run: %v %v", changes, err)
 	}
 
@@ -1382,7 +1438,8 @@ func TestAWidenedRuleIsAChange(t *testing.T) {
 		return object("rbac.authorization.k8s.io/v1", "Role", "rlark-system", "station-node-reset", map[string]any{"rules": []any{fields}})
 	}
 	plane := s.memberDefinitions["office"]
-	if _, err := plane.Resource(definitionKinds["Role"].resource).Namespace("rlark-system").Create(t.Context(), rule(map[string]any{"resourceNames": []any{"one"}}), metav1.CreateOptions{}); err != nil {
+	narrower := rule(map[string]any{"resourceNames": []any{"one"}})
+	if _, err := declared.Client(plane, narrower).Create(t.Context(), narrower, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	changes, err := definitionChanges(t.Context(), plane, []*unstructured.Unstructured{rule(map[string]any{})}, "office", "1111111")
@@ -1445,9 +1502,9 @@ func TestTheReleaseASiteRunsIsRecorded(t *testing.T) {
 // reaches it, where they give none); the release reaches every cluster of the management plane by it.
 func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	s := newFakeSite(t)
-	network, _ := s.management.Resource(siteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
+	network, _ := s.management.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Get(context.Background(), "default", metav1.GetOptions{})
 	_ = unstructured.SetNestedSlice(network.Object, []any{map[string]any{"name": "cp.lab.rlark.internal", "address": "10.254.240.5"}}, "spec", "names")
-	if _, err := s.management.Resource(siteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
+	if _, err := s.management.Resource(stationidentity.SiteNetworkGVR).Namespace("station-system").Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	server, serverName, err := ReachedAs(context.Background(), s.management, &rest.Config{Host: "https://cp.lab.rlark.internal:6443"})
@@ -1466,14 +1523,15 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	// The token the cluster fills in for the ServiceAccount.
 	s.create(s.members["lab"], &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-system", Name: "rlark-release-token"},
 		Data: map[string][]byte{"token": []byte("the-token"), "ca.crt": []byte("the-ca")}})
-	if err := IssueMemberCredential(context.Background(), s.members["lab"], s.memberDefinitions["lab"], s.mcore, "lab", server, serverName, rbac, ""); err != nil {
+	lab := ReachedMember{Cluster: "lab", Client: s.members["lab"], Definitions: s.memberDefinitions["lab"], Server: server, ServerName: serverName}
+	if err := IssueMemberCredential(context.Background(), s.mcore, lab, rbac); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(s.writes, "lab definition clusterroles rlark-release") || !slices.Contains(s.writes, "lab definition secrets rlark-release-token") {
 		t.Errorf("the permissions are not written: %v", s.writes)
 	}
 	secret, err := s.mcore.CoreV1().Secrets(CredentialNamespace).Get(context.Background(), "release-lab", metav1.GetOptions{})
-	if err != nil || secret.Labels[ClusterLabel] != "lab" {
+	if err != nil || secret.Labels[clusterLabel] != "lab" {
 		t.Fatalf("%v %v", secret, err)
 	}
 	config, err := clientcmd.Load(secret.Data["kubeconfig"])
@@ -1484,14 +1542,15 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 		t.Errorf("the credential: %+v %+v", api, config.AuthInfos)
 	}
 	// Issued again (a token replaced): the same Secret, updated.
-	if err := IssueMemberCredential(context.Background(), s.members["lab"], s.memberDefinitions["lab"], s.mcore, "lab", server, serverName, rbac, ""); err != nil {
+	if err := IssueMemberCredential(context.Background(), s.mcore, lab, rbac); err != nil {
 		t.Fatal(err)
 	}
 
 	if _, _, err := MemberConfigs(context.Background(), s.management, s.mcore); err == nil || !strings.Contains(err.Error(), "cluster office has no credential of the release") {
 		t.Errorf("a cluster without its credential: %v", err)
 	}
-	if err := IssueMemberCredential(context.Background(), s.members["lab"], s.memberDefinitions["lab"], s.mcore, "office", "https://10.11.14.128:6443", "", rbac, ""); err != nil {
+	reachedOffice := ReachedMember{Cluster: "office", Client: s.members["lab"], Definitions: s.memberDefinitions["lab"], Server: "https://10.11.14.128:6443"}
+	if err := IssueMemberCredential(context.Background(), s.mcore, reachedOffice, rbac); err != nil {
 		t.Fatal(err)
 	}
 	configs, _, err := MemberConfigs(context.Background(), s.management, s.mcore)
@@ -1500,16 +1559,16 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	}
 
 	// Offline (its heartbeat lost) is reached like any other; only a delisted cluster is left out, and named.
-	office, _ := s.management.Resource(clusterGVR).Get(context.Background(), "office", metav1.GetOptions{})
+	office, _ := s.management.Resource(objects.ClusterGVR).Get(context.Background(), "office", metav1.GetOptions{})
 	_ = unstructured.SetNestedField(office.Object, "Offline", "status", "phase")
-	if office, err = s.management.Resource(clusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
+	if office, err = s.management.Resource(objects.ClusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if configs, delisted, err := MemberConfigs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 2 || delisted != nil {
 		t.Errorf("with office Offline: %+v %v %v", configs, delisted, err)
 	}
 	_ = unstructured.SetNestedField(office.Object, true, "spec", "delisted")
-	if _, err := s.management.Resource(clusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
+	if _, err := s.management.Resource(objects.ClusterGVR).Update(context.Background(), office, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if configs, delisted, err := MemberConfigs(context.Background(), s.management, s.mcore); err != nil || len(configs) != 1 || configs["lab"] == nil || !slices.Equal(delisted, []string{"office"}) {
@@ -1517,8 +1576,8 @@ func TestTheReleaseReachesAMemberByItsCredential(t *testing.T) {
 	}
 }
 
-// Every Station DaemonSet pulls with the cluster's account of the site's registry and no other (live 11-16: the
-// office's station-agent had none, and a node that joined could not pull its image; 11-17: station-agent-network
+// Every Station DaemonSet pulls with the cluster's account of the site's registry and no other (the
+// office's station-agent had none, and a node that joined could not pull its image; station-agent-network
 // named the temporary station-registry besides); a cluster that states its own takes it.
 func TestStationDaemonSetsPullWithTheClustersAccount(t *testing.T) {
 	s := newFakeSite(t)
@@ -1575,7 +1634,7 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 	desired.Compose = environment.Compose(Tree{Compose: "services: {gateway: {}}\n"}, release)
 	if want := map[string]string{"R": "/var/lib/rlark", "STATION_API_ADDRESS": "https://10.254.240.1:18443", "GATEWAY_TOKEN_TTL": "168h",
 		"STATION_API_BOOTSTRAP_URL": "https://192.168.60.173:18443", "STATION_BOOTSTRAP_DIR": "/var/lib/rlark/station-bootstrap",
-		installerVariable: newInstaller, "ADDONS": "/var/lib/rlark/addons"}; !maps.Equal(desired.Compose.Variables, want) {
+		controlplane.InstallerVariable: newInstaller, "ADDONS": "/var/lib/rlark/addons"}; !maps.Equal(desired.Compose.Variables, want) {
 		t.Fatalf("the compose values: %v", desired.Compose.Variables)
 	}
 	machine := s.compose
@@ -1607,7 +1666,7 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 			plane = append(plane, strings.Fields(write)[1])
 		}
 	}
-	if want := []string{"files", "rlark-gateway", stationAPI, stationController, "rlark-server", "rlark-controller-manager", "astribot-iam", "rlark-ui"}; !slices.Equal(plane, want) {
+	if want := []string{"files", "rlark-gateway", controlplane.StationAPI, controlplane.StationController, "rlark-server", "rlark-controller-manager", "astribot-iam", "rlark-ui"}; !slices.Equal(plane, want) {
 		t.Errorf("the control plane's writes: %v", plane)
 	}
 	if s.compose.File != desired.Compose.File || !maps.Equal(s.compose.Variables, desired.Compose.Variables) {
@@ -1635,103 +1694,8 @@ func TestTheControlPlaneRunsTheTreesComposeFile(t *testing.T) {
 	}
 }
 
-func TestDockersOwnErrorIsReported(t *testing.T) {
-	directory := t.TempDir()
-	if err := os.WriteFile(filepath.Join(directory, "docker"), []byte("#!/bin/sh\necho 'permission denied on the daemon socket' >&2\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if _, err := (Compose{}).Configs(t.Context()); err == nil || !strings.Contains(err.Error(), "permission denied on the daemon socket") {
-		t.Errorf("%v", err)
-	}
-}
-
-// A service that is stopped or has no container still has an image, which the state before a run records, and no
-// running definition, so that a run starts it.
-func TestComposeReadsTheImageOfAServiceThatDoesNotRun(t *testing.T) {
-	directory := t.TempDir()
-	script := `#!/bin/sh
-case "$3 $4" in
-  *State.Running*rlark-gateway) echo 'false hash' ;;
-  *State.Running*rlark-ui) echo 'true hash' ;;
-  *rlark-gateway) echo stopped-image ;;
-  *rlark-ui) echo running-image ;;
-  *) echo 'Error: No such object' >&2; exit 1 ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(directory, "docker"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
-	compose := Compose{Env: filepath.Join(directory, "env")}
-	if err := os.WriteFile(compose.Env, []byte("RLARK_GATEWAY_IMAGE=next-image\nRLARK_SERVER_IMAGE=env-image\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	images, err := compose.Images(t.Context())
-	if want := map[string]string{"rlark-gateway": "stopped-image", "rlark-ui": "running-image", "rlark-server": "env-image"}; err != nil || !maps.Equal(images, want) {
-		t.Errorf("images %v, %v", images, err)
-	}
-	configs, err := compose.Configs(t.Context())
-	if want := map[string]string{"rlark-ui": "hash"}; err != nil || !maps.Equal(configs, want) {
-		t.Errorf("configs %v, %v", configs, err)
-	}
-}
-
-func TestComposeSetRemovesOnlyOwnedOrphans(t *testing.T) {
-	directory := t.TempDir()
-	composeFile := filepath.Join(directory, "compose.yaml")
-	envFile := filepath.Join(directory, "env")
-	if err := os.WriteFile(composeFile, []byte("services:\n  rlark-ui: {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(envFile, []byte("ASTRIBOT_IAM_IMAGE=iam\nR=/tmp/rlark\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	docker := filepath.Join(directory, "docker")
-	logFile := filepath.Join(directory, "docker.log")
-	script := `#!/bin/sh
-printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
-case "$1" in
-  compose) printf 'rlark-ui\n' ;;
-  inspect) printf '%s astribot-iam\n' "$FAKE_DOCKER_PROJECT" ;;
-  rm) exit 0 ;;
-  *) exit 1 ;;
-esac
-`
-	if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKE_DOCKER_LOG", logFile)
-	compose := Compose{Project: "rlark", File: composeFile, Env: envFile}
-
-	t.Setenv("FAKE_DOCKER_PROJECT", "rlark")
-	if err := compose.Set(context.Background(), "astribot-iam", "unused-image"); err != nil {
-		t.Fatalf("remove owned orphan: %v", err)
-	}
-	log, err := os.ReadFile(logFile)
-	if err != nil || !strings.Contains(string(log), "rm -f astribot-iam") {
-		t.Fatalf("owned orphan was not removed, docker log %q, err %v", log, err)
-	}
-	if env, err := os.ReadFile(envFile); err != nil || string(env) != "R=/tmp/rlark\n" {
-		t.Fatalf("the removed service's image is still in the env file: %q, %v", env, err)
-	}
-
-	if err := os.WriteFile(logFile, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("FAKE_DOCKER_PROJECT", "another-project")
-	if err := compose.Set(context.Background(), "astribot-iam", "unused-image"); err == nil || !strings.Contains(err.Error(), "refuse to remove container") {
-		t.Fatalf("foreign container removal error = %v", err)
-	}
-	log, err = os.ReadFile(logFile)
-	if err != nil || strings.Contains(string(log), "rm -f astribot-iam") {
-		t.Fatalf("foreign container removal was attempted, docker log %q, err %v", log, err)
-	}
-}
-
 // A Station DaemonSet a cluster has is made what the tree states (station-agent.yaml) by the stage that sets its
-// images: one that kept what the tree dropped (live 11-20, the wireguard-config ConfigMap's volume, its mount and
+// images: one that kept what the tree dropped (the wireguard-config ConfigMap's volume, its mount and
 // STATION_GATEWAY_CONFIG) loses it, the plan names each field, one that is as stated (what the API server fills in
 // aside) is no change, and the stage waits for the Pods of the template before.
 func TestStationDaemonSetsAreMadeWhatTheTreeStates(t *testing.T) {
@@ -1745,7 +1709,7 @@ func TestStationDaemonSetsAreMadeWhatTheTreeStates(t *testing.T) {
 	}
 	daemonSets := s.members["lab"].AppsV1().DaemonSets(stationNamespace)
 	stated, _ := daemonSets.Get(ctx, "station-agent-network", metav1.GetOptions{})
-	if stated.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType || stated.Annotations[rolloutAnnotation] != "{}" || stated.Spec.Template.Spec.Affinity == nil ||
+	if stated.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType || stated.Annotations[rlark.RolloutAnnotation] != "{}" || stated.Spec.Template.Spec.Affinity == nil ||
 		stated.Spec.Template.Spec.Containers[1].Image != wg || len(stated.Spec.Template.Spec.Volumes) != 7 {
 		t.Fatalf("station-agent-network is not as the tree states it: %+v", stated)
 	}
@@ -1804,48 +1768,10 @@ func TestStationDaemonSetsAreMadeWhatTheTreeStates(t *testing.T) {
 	}
 }
 
-// What a site ran by hand beside Station (station-forwarder's namespace) goes with the stage that rolls the gateways
-// that do it now, and a run without a tree leaves it.
-func TestARetiredNamespaceGoesWithTheStationAgents(t *testing.T) {
-	s := newFakeSite(t)
-	_, environment, release := writeFiles(t)
-	desired := environment.Desired(release, testClusters)
-	ctx := context.Background()
-	var out bytes.Buffer
-	s.create(s.members["office"], &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "rlark-station-system"}})
-	run := newRun(t, s, environment, desired, &out)
-	run.Tree = nil
-	if err := run.Apply(ctx); err != nil {
-		t.Fatalf("%v\n%s", err, out.String())
-	}
-	if _, err := s.members["office"].CoreV1().Namespaces().Get(ctx, "rlark-station-system", metav1.GetOptions{}); err != nil {
-		t.Fatalf("a run without a tree removed it: %v", err)
-	}
-	run = newRun(t, s, environment, desired, &out)
-	current, _ := run.Site.Read(ctx)
-	changes, err := run.Plan(ctx, current)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lines []string
-	for _, change := range changes {
-		lines = append(lines, strings.Join(strings.Fields(change.String()), " "))
-	}
-	if want := "station-agents office namespace rlark-station-system: present -> (none)"; !slices.Contains(lines, want) {
-		t.Fatalf("the plan is\n%s", strings.Join(lines, "\n"))
-	}
-	if err := run.Apply(ctx); err != nil {
-		t.Fatalf("%v\n%s", err, out.String())
-	}
-	if _, err := s.members["office"].CoreV1().Namespaces().Get(ctx, "rlark-station-system", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("still there: %v", err)
-	}
-}
-
 func TestSiteLeaseRenewalRetriesUntilOwnershipChanges(t *testing.T) {
 	var attempts int
 	transient := errors.New("API temporarily unavailable")
-	err := renewSiteLease(t.Context(), time.Now(), time.Second, time.Millisecond, func(context.Context) error {
+	renew := func(context.Context) error {
 		attempts++
 		switch attempts {
 		case 1:
@@ -1855,7 +1781,9 @@ func TestSiteLeaseRenewalRetriesUntilOwnershipChanges(t *testing.T) {
 		default:
 			return errSiteLeaseReplaced
 		}
-	})
+	}
+	renewal := clusterupgrade.LeaseRenewal{Duration: time.Second, RetryDelay: time.Millisecond, Renew: renew, Lost: siteLeaseLost}
+	err := renewal.Keep(t.Context(), time.Now())
 	if attempts != 3 || !errors.Is(err, errSiteLeaseReplaced) {
 		t.Fatalf("renewal attempts: %d, error: %v", attempts, err)
 	}

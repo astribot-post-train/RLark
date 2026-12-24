@@ -11,6 +11,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -156,7 +157,7 @@ type MachineClassPassword struct {
 // MachineView is a Machine as the list shows it, with the join of its
 // present request among joins (each Machine's join records, by its name).
 func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJoin, classes map[string]MachineClass) Machine {
-	machine, err := Typed[stationv1alpha1.Machine](object)
+	machine, err := objects.Typed[stationv1alpha1.Machine](object)
 	if err != nil {
 		log.GetLogger().Error(err, "decode Machine", "name", object.GetName())
 	}

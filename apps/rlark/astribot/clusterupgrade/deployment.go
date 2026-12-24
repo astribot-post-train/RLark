@@ -26,22 +26,19 @@ type DeploymentTarget struct {
 var ErrTargetChanged = errors.New("cluster Agent target changed during the upgrade")
 
 func ReadDeploymentTarget(ctx context.Context, deployments apps.DeploymentInterface) (DeploymentTarget, error) {
-	agents, err := ClusterAgents(ctx, deployments)
+	deployment, at, err := ClusterAgent(ctx, deployments)
 	if err != nil {
 		return DeploymentTarget{}, err
 	}
-	if len(agents) == 0 {
-		return DeploymentTarget{}, errors.New("cluster Agent Deployment not found")
+	if deployment.DeletionTimestamp != nil {
+		return DeploymentTarget{}, errors.New("the cluster Agent Deployment is being deleted")
 	}
-	deployment, container := agents[0].Deployment, agents[0].Container
-	if len(agents) > 1 || deployment.DeletionTimestamp != nil {
-		return DeploymentTarget{}, errors.New("cannot identify exactly one current cluster Agent Deployment")
-	}
-	tools, found := FindArgument(container.Args, "--image")
-	if !found || tools.Repeated || tools.Value == "" {
+	container := deployment.Spec.Template.Spec.Containers[at]
+	images := Images{Agent: container.Image, Tools: Argument(container.Args, "--image")}
+	if images.Agent == "" || images.Tools == "" {
 		return DeploymentTarget{}, errors.New("cannot identify the current cluster Agent and tools images")
 	}
-	return DeploymentTarget{deployment.Name, deployment.UID, container.Name, Images{Agent: container.Image, Tools: tools.Value}}, nil
+	return DeploymentTarget{deployment.Name, deployment.UID, container.Name, images}, nil
 }
 
 // replaceImages updates only the Agent container image and its tools
@@ -51,22 +48,21 @@ func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, fr
 	if err != nil {
 		return err
 	}
-	container, tools, err := targetContainer(deployment, target)
+	selected, live, err := liveImages(deployment, target)
 	if err != nil {
 		return err
 	}
-	if !runsMode(container, "cluster") {
+	if !runsMode(*selected, "cluster") {
 		return ErrTargetChanged
 	}
-	live := Images{Agent: container.Image, Tools: tools.Value}
 	if live == to {
 		return nil
 	}
 	if live != from {
 		return ErrTargetChanged
 	}
-	container.Image = to.Agent
-	tools.Set(container.Args, to.Tools)
+	selected.Image = to.Agent
+	SetArgument(selected.Args, "--image", to.Tools)
 	if err := e.CheckLease(ctx); err != nil {
 		return fmt.Errorf("check cluster upgrade lease before writing Agent: %w", err)
 	}
@@ -74,28 +70,25 @@ func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, fr
 	return err
 }
 
-// targetContainer finds the original workload's target container and its tools
-// image argument.
-func targetContainer(deployment *appsv1.Deployment, target DeploymentTarget) (*corev1.Container, Argument, error) {
+// liveImages finds the original workload's target container and the image
+// pair it currently declares.
+func liveImages(deployment *appsv1.Deployment, target DeploymentTarget) (*corev1.Container, Images, error) {
 	containers := deployment.Spec.Template.Spec.Containers
 	at := slices.IndexFunc(containers, func(container corev1.Container) bool { return container.Name == target.Container })
 	if deployment.UID != target.UID || deployment.DeletionTimestamp != nil || at < 0 {
-		return nil, Argument{}, ErrTargetChanged
+		return nil, Images{}, ErrTargetChanged
 	}
-	tools, found := FindArgument(containers[at].Args, "--image")
-	if !found || tools.Repeated {
-		return nil, Argument{}, ErrTargetChanged
+	index, tools := argument(containers[at].Args, "--image")
+	if index < 0 {
+		return nil, Images{}, ErrTargetChanged
 	}
-	return &containers[at], tools, nil
+	return &containers[at], Images{Agent: containers[at].Image, Tools: tools}, nil
 }
 
 // DeploymentAtTarget checks the original workload identity, image pair, and rollout status.
 func DeploymentAtTarget(deployment *appsv1.Deployment, target DeploymentTarget, images Images) (bool, error) {
-	container, tools, err := targetContainer(deployment, target)
-	if err != nil {
-		return false, err
-	}
-	if (Images{Agent: container.Image, Tools: tools.Value}) != images {
+	_, live, err := liveImages(deployment, target)
+	if err != nil || live != images {
 		return false, ErrTargetChanged
 	}
 	replicas := ptr.Deref(deployment.Spec.Replicas, 1)

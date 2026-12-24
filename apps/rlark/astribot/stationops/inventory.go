@@ -10,6 +10,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -101,7 +103,7 @@ func (h ReadRoutes) memberNodes(ctx context.Context, clusterID string) map[strin
 }
 
 func (h ReadRoutes) enrollmentViews(ctx context.Context, cluster member, nodes map[string]*corev1.Node) ([]stationView, error) {
-	resource := h.Targets.Management.Resource(enrollmentGVR).Namespace(cluster.Namespace)
+	resource := h.Targets.Management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(cluster.Namespace)
 	options := metav1.ListOptions{Limit: 250}
 	var views []stationView
 	for {
@@ -110,7 +112,7 @@ func (h ReadRoutes) enrollmentViews(ctx context.Context, cluster member, nodes m
 			return nil, err
 		}
 		for i := range records.Items {
-			record, err := stations.Typed[stationv1alpha1.NetworkEnrollment](&records.Items[i])
+			record, err := objects.Typed[stationv1alpha1.NetworkEnrollment](&records.Items[i])
 			if err == nil && !record.Spec.Retired && record.DeletionTimestamp == nil && record.Spec.ClusterID == cluster.ID {
 				views = append(views, stationViewOf(cluster, &record, nodes[record.Name]))
 			}

@@ -195,7 +195,7 @@ func nodeLifecycleExecutor(reader client.Reader, writer client.Client, readiness
 }
 
 // addChecks answers the health and readiness probes, and says the level of the documents this build writes, which a
-// release compares with its own (apps/rlark/astribot/release/installer.go).
+// release compares with its own (apps/rlark/astribot/release/controlplane/station.go).
 func addChecks(manager ctrl.Manager) {
 	must(manager.AddHealthzCheck("healthz", healthz.Ping), "register health check")
 	must(manager.AddReadyzCheck("readyz", healthz.Ping), "register readiness check")
