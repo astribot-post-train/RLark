@@ -74,6 +74,21 @@ withdraw() {
   new delete node "$NODE" --ignore-not-found >/dev/null
 }
 
+# wait_until_moved: until the node is Ready in the new cluster; the run ends where it is not, its admission withdrawn.
+wait_until_moved() {
+  if ! wait_seconds $(( TIMEOUT - $(elapsed) )) over; then
+    withdraw
+    fail "$NODE is not Ready in $CLUSTER after $TIMEOUT s. The node returns to its old control plane by itself when its" \
+      "join fails: old get node $NODE"
+  fi
+  if stayed && ! ready_since; then
+    echo "$NODE did not move: the installer on it failed and the node is Ready under its old control plane. The end of its log:" >&2
+    job_log_end old "$job"
+    withdraw
+    exit 1
+  fi
+}
+
 # What the node has now is what it keeps.
 read -r old_namespace address < <(enrollment) || true
 [[ -n ${old_namespace:-} ]] ||
@@ -96,17 +111,7 @@ code=$(echo "$command" | tail -1 | sed -n 's#.*/b/\([a-z0-9]*\) .*#\1#p')
 job=$(job_name "node-migrate-$NODE")
 start_move "$code"
 stamp "$NODE: the move is running on the node"
-if ! wait_seconds $(( TIMEOUT - $(elapsed) )) over; then
-  withdraw
-  fail "$NODE is not Ready in $CLUSTER after $TIMEOUT s. The node returns to its old control plane by itself when its" \
-    "join fails: old get node $NODE"
-fi
-if stayed && ! ready_since; then
-  echo "$NODE did not move: the installer on it failed and the node is Ready under its old control plane. The end of its log:" >&2
-  job_log_end old "$job"
-  withdraw
-  exit 1
-fi
+wait_until_moved
 stamp "$NODE: Ready in $CLUSTER after $(elapsed) s"
 wait_seconds 300 joined ||
   fail "$NODE is Ready in $CLUSTER, and its admission is not Joined after 5 min: it has not enrolled from there (its" \

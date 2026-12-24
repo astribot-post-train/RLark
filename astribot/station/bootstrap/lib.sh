@@ -1,6 +1,5 @@
 # What the scripts of the bundle do the same way: what they say and wait for, and what a
-# machine is as a node. The parts of making one are beside this file: lib-tunnel.sh,
-# lib-runtime.sh, lib-volumes.sh, lib-kubelet.sh, lib-etcd.sh and lib-old-cluster.sh.
+# machine is as a node. The parts of making one are beside this file (lib-*.sh).
 # Sourced, not run. The variable changed names what a function here wrote on the machine.
 B=/var/lib/rlark/bootstrap
 started=$(date +%s)
@@ -22,17 +21,14 @@ logged() {
   log=$1 failure=$2; shift 2
   "$@" > "$log" 2>&1 || { tail -25 "$log" >&2; fail "$failure"; }
 }
-# update_file SOURCE TARGET: TARGET holds what SOURCE does; true if it had to be written.
-update_file() {
-  ! cmp -s "$1" "$2" || return 1
-  cp "$1" "$2" || fail "write $2"
-}
 # update_units UNIT...: systemd has each UNIT (a file under /etc/systemd/system) as it is
 # written in the bundle's directory; true if one had to be written.
 update_units() {
   updated=1
   for file in "$@"; do
-    if update_file "$B/${file##*/}" "/etc/systemd/system/$file"; then updated=0; fi
+    if cmp -s "$B/${file##*/}" "/etc/systemd/system/$file"; then continue; fi
+    cp "$B/${file##*/}" "/etc/systemd/system/$file" || fail "write /etc/systemd/system/$file"
+    updated=0
   done
   return $updated
 }
@@ -89,8 +85,6 @@ kubelet_socket() {
 
 # as_node: kubectl with the credentials of this node's kubelet.
 as_node() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf "$@"; }
-# READY: where a Node says whether it is Ready (jsonpath).
-READY='{.status.conditions[?(@.type=="Ready")].status}'
 # kubelet_flag NAME: the value this machine's flag files give the kubelet's --NAME, or nothing.
 kubelet_flag() {
   cat /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet 2>/dev/null |

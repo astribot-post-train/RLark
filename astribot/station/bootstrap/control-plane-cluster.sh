@@ -72,8 +72,8 @@ manifests() {
     fi
     rm -f "$rendered"
   done
-  node_ready() { [ "$(node_field "$READY")" = True ]; }
-  retry 150 2 "the node is not Ready after 5 min: kubectl --kubeconfig $K/admin.conf describe node $NODE_NAME" node_ready
+  retry 150 2 "the node is not Ready after 5 min: kubectl --kubeconfig $K/admin.conf describe node $NODE_NAME" \
+    node_ready adm "$NODE_NAME"
 }
 
 # write_snapshot_service: the program (etcd-snapshot.sh, given this control plane's
@@ -178,7 +178,7 @@ rlark_label() {
 # workloads_taint: kubeadm taints a control plane; a machine that runs its cluster's
 # work has it taken off, and one that does not keeps it.
 workloads_taint() {
-  tainted=$(node_field '{.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}')
+  tainted=$(control_plane_taint adm "$NODE_NAME")
   if [ "$WORKLOADS" = yes ] && [ -n "$tainted" ]; then
     adm taint node "$NODE_NAME" node-role.kubernetes.io/control-plane- >/dev/null
     changed=taint

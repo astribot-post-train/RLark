@@ -163,7 +163,6 @@ plane_base() {
 plane() {
   plane_base
   for cluster in "${!CLUSTERS[@]}"; do register "$cluster"; done
-
   services
   echo "plane: management plane at $D/kcp.kubeconfig, members at $D/<cluster>.kubeconfig"
 }

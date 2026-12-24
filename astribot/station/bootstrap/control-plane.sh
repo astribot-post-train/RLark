@@ -22,6 +22,7 @@
 # outside Kubernetes are not touched or restarted.
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-node.sh"
 . "$B/lib-old-cluster.sh"
 . "$B/lib-tunnel.sh"
 . "$B/lib-runtime.sh"
