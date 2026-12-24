@@ -32,6 +32,7 @@ esac`)
 func TestAMachineJoins(t *testing.T) {
 	for taints, want := range map[string]string{
 		"":                                   "  taints: []\n",
+		"dedicated:NoSchedule":               "  taints:\n  - {key: \"dedicated\", value: \"\", effect: \"NoSchedule\"}\n",
 		"gpu=yes:NoSchedule,held=:NoExecute": "  taints:\n  - {key: \"gpu\", value: \"yes\", effect: \"NoSchedule\"}\n  - {key: \"held\", value: \"\", effect: \"NoExecute\"}\n",
 	} {
 		h := newHost(t)

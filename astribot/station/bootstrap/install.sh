@@ -163,7 +163,9 @@ JOIN
   echo "  taints:"
   for taint in $(echo "$NODE_TAINTS" | tr ',' ' '); do
     pair=${taint%:*}
-    echo "  - {key: \"${pair%%=*}\", value: \"${pair#*=}\", effect: \"${taint##*:}\"}"
+    key=${pair%%=*}
+    value=${pair#"$key"}
+    echo "  - {key: \"$key\", value: \"${value#=}\", effect: \"${taint##*:}\"}"
   done
 }
 
