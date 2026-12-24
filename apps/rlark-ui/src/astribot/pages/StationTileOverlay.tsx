@@ -23,7 +23,6 @@ import { NetworkBadge } from "./StationFields";
 
 interface OverlayRobot {
   station: StationItem;
-  node: NodeRef;
   siteNode?: SiteNode;
   labels?: Record<string, string>;
   admin: boolean;
@@ -32,9 +31,10 @@ interface OverlayRobot {
 
 // The identity line and the tags over the top of a robot's main picture.
 export function StationTileOverlay({
-  tile, admission, versions, holderMachine, cameraMetrics, cameraVersion, measuredFps,
+  node, tile, admission, versions, holderMachine, cameraMetrics, cameraVersion, measuredFps,
   chosen, chooseDisabled, expanded, onChoose, onToggle, ...robot
 }: OverlayRobot & {
+  node: NodeRef;
   tile: StationTileState;
   admission?: NodeAdmission;
   versions: RobotVersions;
@@ -49,13 +49,10 @@ export function StationTileOverlay({
   onChoose: (checked: boolean) => void;
   onToggle: () => void;
 }) {
-  const { station, node, labels, admin, zh } = robot;
+  const { station, labels, admin, zh } = robot;
   const t = bilingual(zh);
   const { name, namespace } = station.metadata;
-  const detailsID = stationDetailsID(station);
-  const nameID = stationCardNameID(station);
-  const expanderID = stationExpanderID(station);
-  const expandTitle = expanded ? t("收起详情", "Collapse details") : t("展开详情", "Expand details");
+  const robotNode = { ...node, metadata: { ...node.metadata, namespace, labels } } as CRDNode;
   return (
     <div className="station-tile-overlay is-top">
       <div className="station-tile-top">
@@ -66,7 +63,7 @@ export function StationTileOverlay({
         />
         <div className="station-tile-name">
           <div className="station-tile-title">
-            <h3 id={nameID}><NodeName node={node} /></h3>
+            <h3 id={stationCardNameID(station)}><NodeName node={node} /></h3>
             <small
               ref={cameraMetrics} className="station-tile-camera-metrics"
               title={t(
@@ -77,28 +74,41 @@ export function StationTileOverlay({
             {cameraVersion && <small className="station-tile-camera-metrics">{cameraVersion}</small>}
           </div>
           <TileModelLine {...robot} />
-          {admin && (
-            <RobotHolderSwitch
-              node={{ ...node, metadata: { ...node.metadata, namespace, labels } } as CRDNode}
-              machine={holderMachine} zh={zh}
-            />
-          )}
+          {admin && <RobotHolderSwitch node={robotNode} machine={holderMachine} zh={zh} />}
         </div>
         <small ref={measuredFps} className="station-tile-measured-fps" />
         <span className={`station-tile-phase status ${stationStatusClass(tile.phase)}`}>
           <i />{stationPhaseLabel(tile.phase, zh)}
         </span>
-        <button
-          id={expanderID} type="button" className="station-tile-expand"
-          aria-expanded={expanded} aria-haspopup="dialog" aria-controls={detailsID}
-          aria-label={expandTitle} title={expandTitle} onClick={onToggle}
-        >
-          <span className="station-tile-expand-label">{expanded ? t("收起", "Hide") : t("详情", "Details")}</span>
-          <ChevronDown size={13} className={expanded ? "is-open" : ""} aria-hidden="true" />
-        </button>
+        <DetailsButton station={station} expanded={expanded} zh={zh} onToggle={onToggle} />
       </div>
-      <TileTags {...robot} offline={tile.offline} admission={admission} versions={versions} />
+      <TileTags
+        {...robot} annotations={node.metadata.annotations} vendorPage={admin ? vendorPageURL(robotNode) : undefined}
+        offline={tile.offline} admission={admission} versions={versions}
+      />
     </div>
+  );
+}
+
+function DetailsButton({ station, expanded, zh, onToggle }: {
+  station: StationItem;
+  expanded: boolean;
+  zh: boolean;
+  onToggle: () => void;
+}) {
+  const t = bilingual(zh);
+  const detailsID = stationDetailsID(station);
+  const expanderID = stationExpanderID(station);
+  const title = expanded ? t("收起详情", "Collapse details") : t("展开详情", "Expand details");
+  return (
+    <button
+      id={expanderID} type="button" className="station-tile-expand"
+      aria-expanded={expanded} aria-haspopup="dialog" aria-controls={detailsID}
+      aria-label={title} title={title} onClick={onToggle}
+    >
+      <span className="station-tile-expand-label">{expanded ? t("收起", "Hide") : t("详情", "Details")}</span>
+      <ChevronDown size={13} className={expanded ? "is-open" : ""} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -135,22 +145,56 @@ function Tag({ tone, title, children }: { tone?: string; title?: string; childre
 
 const selfCheckTones: Record<string, string> = { failed: "alert", pending: "warning" };
 
-function TileTags({
-  station, node, siteNode, labels, admin, zh, offline, admission, versions,
-}: OverlayRobot & { offline: boolean; admission?: NodeAdmission; versions: RobotVersions }) {
+function VersionTags({ versions, tone, zh }: { versions: RobotVersions; tone?: string; zh: boolean }) {
   const t = bilingual(zh);
-  const annotations = node.metadata.annotations;
+  const driverVersions = [
+    versions.driver && `${t("整机驱动", "Driver")} ${versions.driver}`,
+    versions.cameraDriver && `${t("相机驱动", "Camera driver")} ${versions.cameraDriver}`,
+  ].filter(Boolean).join(" · ");
+  return (
+    <>
+      {driverVersions && (
+        <Tag
+          tone={tone}
+          title={t(
+            "厂商在机器人上的记录：x86 的整机驱动（发布标签和提交）、Orin 的相机驱动（提交）",
+            "The vendor's records on the robot: the robot's driver on the x86 (release tag and commit), the cameras' driver on the Orin (commit)",
+          )}
+        >
+          {driverVersions}
+        </Tag>
+      )}
+      {versions.images && (
+        <Tag
+          tone={tone}
+          title={t(
+            "这台机器人的 Pod 在跑的镜像（摘要前 8 位）：RLark 的 s1u-robot 和应用的设备层",
+            "The images this robot's Pod runs (first 8 digest digits): RLark's s1u-robot and the application's device layer",
+          )}
+        >
+          {versions.images}
+        </Tag>
+      )}
+    </>
+  );
+}
+
+function TileTags({
+  station, siteNode, labels, annotations, vendorPage, zh, offline, admission, versions,
+}: OverlayRobot & {
+  annotations?: Record<string, string>;
+  vendorPage?: string;
+  offline: boolean;
+  admission?: NodeAdmission;
+  versions: RobotVersions;
+}) {
+  const t = bilingual(zh);
   const selfCheck = robotSelfCheckState(labels);
   const failures = selfCheck === "failed"
     ? robotSelfCheckFailures(annotations?.["rlark.io/self-check"]).join(t("、", ", "))
     : "";
   const maintenance = robotMaintenanceState(labels);
   const repairTag = robotRepairTag(robotRepair(annotations?.["rlark.io/repair"]), zh);
-  const driverVersions = [
-    versions.driver && `${t("整机驱动", "Driver")} ${versions.driver}`,
-    versions.cameraDriver && `${t("相机驱动", "Camera driver")} ${versions.cameraDriver}`,
-  ].filter(Boolean).join(" · ");
-  const vendorPage = vendorPageURL({ ...node, metadata: { ...node.metadata, labels } } as CRDNode);
   const lastReport = offline ? "muted" : undefined;
   return (
     <div className="station-tile-tags">
@@ -173,29 +217,8 @@ function TileTags({
         <Tag tone="alert" title={siteNode.identity_reason}>{t("身份不匹配", "identity mismatch")}</Tag>
       )}
       <NetworkBadge state={stationNetworkState(station)} zh={zh} />
-      {driverVersions && (
-        <Tag
-          tone={lastReport}
-          title={t(
-            "厂商在机器人上的记录：x86 的整机驱动（发布标签和提交）、Orin 的相机驱动（提交）",
-            "The vendor's records on the robot: the robot's driver on the x86 (release tag and commit), the cameras' driver on the Orin (commit)",
-          )}
-        >
-          {driverVersions}
-        </Tag>
-      )}
-      {versions.images && (
-        <Tag
-          tone={lastReport}
-          title={t(
-            "这台机器人的 Pod 在跑的镜像（摘要前 8 位）：RLark 的 s1u-robot 和应用的设备层",
-            "The images this robot's Pod runs (first 8 digest digits): RLark's s1u-robot and the application's device layer",
-          )}
-        >
-          {versions.images}
-        </Tag>
-      )}
-      {admin && vendorPage && (
+      <VersionTags versions={versions} tone={lastReport} zh={zh} />
+      {vendorPage && (
         <a className="station-tile-tag station-tile-vendor" href={vendorPage} target="_blank" rel="noreferrer">
           {t("厂商页面", "Vendor page")}<ExternalLink size={11} aria-hidden="true" />
         </a>
