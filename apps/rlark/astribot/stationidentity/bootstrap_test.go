@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -53,6 +54,16 @@ func joinableCluster(tokens bool) *kubefake.Clientset {
 	return member
 }
 
+// redeem shows the code over the API, as a machine does.
+func redeem(t *testing.T, b *Bootstrap, code, key string) (answer BootstrapAnswer, status int) {
+	t.Helper()
+	response := apiRequest(b, http.MethodPost, "/v1/bootstrap/redeem", `{"code":"`+code+`","public_key":"`+key+`"}`, "")
+	if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil {
+		t.Fatal(err)
+	}
+	return answer, response.Code
+}
+
 // A cluster that refuses Station API what a machine joins with refuses the
 // redemption before the code is bound: the code stays open, the refusal says
 // which permission the cluster lacks, and once it has it the code is redeemed.
@@ -91,8 +102,8 @@ func TestARefusedClusterLeavesTheCodeOpenAndSaysWhy(t *testing.T) {
 		}
 	}
 	member = joinableCluster(true)
-	if answer, status, err := b.Redeem(context.Background(), code, key); err != nil || status != http.StatusAccepted || answer.State != "pending" || open() {
-		t.Fatalf("once the cluster lets it: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.State != "pending" || open() {
+		t.Fatalf("once the cluster lets it: %+v %d", answer, status)
 	}
 }
 
@@ -123,17 +134,17 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 		Member: func(context.Context, string) (kubernetes.Interface, error) { return member, nil }}
 	ctx := context.Background()
 
-	if answer, status, err := b.Redeem(ctx, "wrongcode", key); err != nil || status != http.StatusNotFound || answer.State != "rejected" {
-		t.Fatalf("unknown code: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, "wrongcode", key); status != http.StatusNotFound || answer.State != "rejected" {
+		t.Fatalf("unknown code: %+v %d", answer, status)
 	}
-	if answer, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusAccepted || answer.State != "pending" {
-		t.Fatalf("first redemption: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.State != "pending" {
+		t.Fatalf("first redemption: %+v %d", answer, status)
 	}
-	if answer, status, err := b.Redeem(ctx, code, other); err != nil || status != http.StatusConflict {
-		t.Fatalf("a second machine must not redeem the code: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, other); status != http.StatusConflict {
+		t.Fatalf("a second machine must not redeem the code: %+v %d", answer, status)
 	}
-	if answer, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusAccepted || answer.Join != nil {
-		t.Fatalf("no join token before the tunnel is computed: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.Join != nil {
+		t.Fatalf("no join token before the tunnel is computed: %+v %d", answer, status)
 	}
 
 	resource := management.Resource(NodeAdmissionGVR).Namespace("rlark-local-dev-gpu")
@@ -159,19 +170,19 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 	addons := management.Resource(addonGVR).Namespace("rlark-local-dev-gpu")
 	_, _ = addons.Create(ctx, addon("origin", "registry", "Failed", "站点缓存不可用: no", 1, 1), metav1.CreateOptions{})
 	_, _ = addons.Create(ctx, addon("cache", "cache", "Installing", "站点缓存预热中: pass 1", 1, 1), metav1.CreateOptions{})
-	if answer, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusAccepted || answer.Reason != "站点缓存预热中: pass 1" || answer.Join != nil {
-		t.Fatalf("while the cache is filled: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.Reason != "站点缓存预热中: pass 1" || answer.Join != nil {
+		t.Fatalf("while the cache is filled: %+v %d", answer, status)
 	}
 	_, _ = addons.Update(ctx, addon("cache", "cache", "Ready", "", 2, 1), metav1.UpdateOptions{})
-	if answer, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusAccepted || !strings.Contains(answer.Reason, "has not reported on its last change") {
-		t.Fatalf("a Ready that is older than the cache's last change: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || !strings.Contains(answer.Reason, "has not reported on its last change") {
+		t.Fatalf("a Ready that is older than the cache's last change: %+v %d", answer, status)
 	}
 	_, _ = addons.Update(ctx, addon("cache", "cache", "Ready", "", 2, 2), metav1.UpdateOptions{})
-	answer, status, err := b.Redeem(ctx, code, key)
-	if err != nil || status != http.StatusOK || answer.State != "ready" || answer.NodeName != "s1u-01-x86" || answer.TunnelAddress != "10.254.240.3" ||
+	answer, status := redeem(t, b, code, key)
+	if status != http.StatusOK || answer.State != "ready" || answer.NodeName != "s1u-01-x86" || answer.TunnelAddress != "10.254.240.3" ||
 		answer.Join.APIServer != "10.11.14.128:16443" || len(answer.Join.Token) != 23 || !strings.HasPrefix(answer.Join.CACertHash, "sha256:") ||
 		answer.Labels != "rlark.io/cluster-id=rlark-local-dev-gpu,rlark.io/enabled=true,rlark.io/node-category=robot,rlark.io/robot-id=s1u-01" || answer.Taints != "rlark.io/node-category=robot:NoSchedule" {
-		t.Fatalf("ready answer: %+v %d %v", answer, status, err)
+		t.Fatalf("ready answer: %+v %d", answer, status)
 	}
 	if stored, _ := resource.Get(ctx, "s1u-01-x86", metav1.GetOptions{}); stored.GetAnnotations()[v1alpha1.JoinTokenIssuedAnnotation] != now.UTC().Format(time.RFC3339) {
 		t.Fatalf("the admission does not say the machine has its join token: %v", stored.GetAnnotations())
@@ -194,15 +205,15 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 	if _, err := resource.Update(ctx, stored, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if answer, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusAccepted || answer.State != "pending" {
-		t.Fatalf("a status older than the redemption: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.State != "pending" {
+		t.Fatalf("a status older than the redemption: %+v %d", answer, status)
 	}
 	_ = unstructured.SetNestedField(stored.Object, int64(5), "status", "observedGeneration")
 	if _, err := resource.Update(ctx, stored, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if answer, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusGone {
-		t.Fatalf("joined: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusGone {
+		t.Fatalf("joined: %+v %d", answer, status)
 	}
 
 	// After the time is up an unredeemed code is dead.
@@ -212,8 +223,8 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(2 * time.Hour)
-	if answer, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusGone {
-		t.Fatalf("expired code: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusGone {
+		t.Fatalf("expired code: %+v %d", answer, status)
 	}
 }
 
@@ -353,8 +364,8 @@ func TestRedeemClearsWhatTheSameMachineLeftOfAnUnfinishedJoin(t *testing.T) {
 	b := &Bootstrap{Management: management, Now: func() time.Time { return now },
 		Member: func(context.Context, string) (kubernetes.Interface, error) { return member, nil }}
 	ctx := context.Background()
-	if answer, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusAccepted {
-		t.Fatalf("redemption: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted {
+		t.Fatalf("redemption: %+v %d", answer, status)
 	}
 	resource := management.Resource(NodeAdmissionGVR).Namespace("agent-office")
 	if _, err := resource.Get(ctx, "cailiang-desktop", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
@@ -449,11 +460,11 @@ func TestServerJoinCodeBootstrapsWithoutRobotLabels(t *testing.T) {
 		Member: func(context.Context, string) (kubernetes.Interface, error) { return member, nil }}
 	ctx := context.Background()
 
-	if _, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusAccepted {
-		t.Fatalf("first server redemption: %d %v", status, err)
+	if _, status := redeem(t, b, code, key); status != http.StatusAccepted {
+		t.Fatalf("first server redemption: %d", status)
 	}
-	if _, status, err := b.Redeem(ctx, code, otherKey); err != nil || status != http.StatusConflict {
-		t.Fatalf("a second machine must not redeem the server code: %d %v", status, err)
+	if _, status := redeem(t, b, code, otherKey); status != http.StatusConflict {
+		t.Fatalf("a second machine must not redeem the server code: %d", status)
 	}
 
 	resource := management.Resource(NodeAdmissionGVR).Namespace(clusterID)
@@ -465,10 +476,10 @@ func TestServerJoinCodeBootstrapsWithoutRobotLabels(t *testing.T) {
 	if _, err := resource.Update(ctx, stored, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	answer, status, err := b.Redeem(ctx, code, key)
+	answer, status := redeem(t, b, code, key)
 	wantLabels := "rlark.io/cluster-id=rlark-local-dev-gpu,rlark.io/enabled=true,station.rlark.io/machine-type=server"
-	if err != nil || status != http.StatusOK || answer.Join == nil || answer.Labels != wantLabels || answer.Taints != "" {
-		t.Fatalf("server join: HTTP %d, labels %q, taints %q, error %v", status, answer.Labels, answer.Taints, err)
+	if status != http.StatusOK || answer.Join == nil || answer.Labels != wantLabels || answer.Taints != "" {
+		t.Fatalf("server join: HTTP %d, labels %q, taints %q", status, answer.Labels, answer.Taints)
 	}
 
 	stored, err = resource.Get(ctx, nodeName, metav1.GetOptions{})
@@ -480,13 +491,13 @@ func TestServerJoinCodeBootstrapsWithoutRobotLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(2 * time.Hour)
-	if _, status, err := b.Redeem(ctx, code, key); err != nil || status != http.StatusGone {
-		t.Fatalf("expired server code: %d %v", status, err)
+	if _, status := redeem(t, b, code, key); status != http.StatusGone {
+		t.Fatalf("expired server code: %d", status)
 	}
 }
 
 func TestRetiredAdmissionCannotBeRedeemedOrReissued(t *testing.T) {
-	const code = "retired-code"
+	const code = "retiredcode"
 	digest := sha256.Sum256([]byte(code))
 	now := time.Unix(1_800_000_000, 0)
 	admission := &unstructured.Unstructured{Object: map[string]any{
@@ -497,9 +508,9 @@ func TestRetiredAdmissionCannotBeRedeemedOrReissued(t *testing.T) {
 	admission.SetAnnotations(map[string]string{AdmissionCleanupAnnotation: "original-join"})
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{NodeAdmissionGVR: "NodeAdmissionList"}, admission)
 	b := &Bootstrap{Management: client, Now: func() time.Time { return now }}
-	answer, status, err := b.Redeem(t.Context(), code, strings.Repeat("A", 43)+"=")
-	if err != nil || status != http.StatusGone || answer.State != "rejected" {
-		t.Fatalf("retired redemption: %+v %d %v", answer, status, err)
+	answer, status := redeem(t, b, code, strings.Repeat("A", 43)+"=")
+	if status != http.StatusGone || answer.State != "rejected" {
+		t.Fatalf("retired redemption: %+v %d", answer, status)
 	}
 	resource := client.Resource(NodeAdmissionGVR).Namespace(admission.GetNamespace())
 	if _, err := (AdmissionService{}).Reissue(t.Context(), "admin", admission, resource, time.Hour); err == nil || err.Status != http.StatusConflict {

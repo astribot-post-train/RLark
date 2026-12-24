@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -241,21 +240,24 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "code and a WireGuard public_key are required")
 		return
 	}
-	answer, status, err := b.Redeem(r.Context(), req.Code, req.PublicKey)
-	if err != nil {
-		log.Printf("bootstrap redeem: %v", err)
+	answer, err := b.Redeem(r.Context(), req.Code, req.PublicKey)
+	var rejection *codeRejection
+	var refusal *RedeemRefusal
+	switch {
+	case errors.As(err, &rejection):
+		if rejection == errUnknownCode {
+			b.countWrongCode()
+		}
+		writeJSON(w, rejectionStatus(rejection), BootstrapAnswer{State: "rejected", Reason: rejection.Reason})
+	case errors.As(err, &refusal):
 		// What the machine's cluster refuses is said as it is: an administrator
 		// fixes it and the machine runs its command again.
-		var refusal *RedeemRefusal
-		if errors.As(err, &refusal) {
-			writeError(w, http.StatusServiceUnavailable, refusal.Reason)
-			return
-		}
-		writeError(w, http.StatusServiceUnavailable, "bootstrap storage unavailable")
-		return
+		unavailable(w, "bootstrap redeem", err, refusal.Reason)
+	case err != nil:
+		unavailable(w, "bootstrap redeem", err, "bootstrap storage unavailable")
+	case answer.State == "pending":
+		writeJSON(w, http.StatusAccepted, answer)
+	default:
+		writeJSON(w, http.StatusOK, answer)
 	}
-	if status == http.StatusNotFound {
-		b.countWrongCode()
-	}
-	writeJSON(w, status, answer)
 }

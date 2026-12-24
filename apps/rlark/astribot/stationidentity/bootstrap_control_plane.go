@@ -2,6 +2,7 @@ package stationidentity
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -42,30 +43,31 @@ func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	status, err := b.HandOver(r.Context(), req)
-	if err != nil {
-		unavailable(w, "bootstrap control plane", err, "bootstrap storage unavailable")
-		return
-	}
-	if status != http.StatusOK {
+	err := b.HandOver(r.Context(), req)
+	var rejection *codeRejection
+	switch {
+	case errors.As(err, &rejection):
 		b.countWrongCode()
-		writeError(w, status, "the code is not this machine's for a control plane")
-		return
+		writeError(w, rejectionStatus(rejection), errNotForControlPlane.Reason)
+	case err != nil:
+		unavailable(w, "bootstrap control plane", err, "bootstrap storage unavailable")
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"state": "ready"})
 	}
-	writeJSON(w, status, map[string]string{"state": "ready"})
 }
 
 // HandOver stores what the machine hands over, if the code is one it redeemed for a control plane and is no node yet.
-func (b *Bootstrap) HandOver(ctx context.Context, req controlPlaneRequest) (int, error) {
+func (b *Bootstrap) HandOver(ctx context.Context, req controlPlaneRequest) error {
 	admission, _, err := b.admission(ctx, req.Code)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if admission == nil || req.PublicKey == "" {
-		return http.StatusNotFound, nil
+		return errUnknownCode
 	}
-	if admission.Spec.PublicKey != req.PublicKey || admission.Spec.ControlPlane == nil || admission.Status.Phase == v1alpha1.NodeAdmissionJoined {
-		return http.StatusConflict, nil
+	itsOwn := admission.Spec.PublicKey == req.PublicKey && admission.Spec.ControlPlane != nil
+	if !itsOwn || admission.Status.Phase == v1alpha1.NodeAdmissionJoined {
+		return errNotForControlPlane
 	}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ControlPlaneSecretName(admission.Spec.ClusterID)}, Data: map[string][]byte{
 		ControlPlaneKubeconfig: []byte(req.Kubeconfig), ControlPlaneRegistryCA: []byte(req.RegistryCA), ControlPlaneGPUs: []byte(req.GPUs)}}
@@ -73,5 +75,5 @@ func (b *Bootstrap) HandOver(ctx context.Context, req controlPlaneRequest) (int,
 	if apierrors.IsAlreadyExists(err) {
 		_, err = b.ControlPlanes.Update(ctx, secret, metav1.UpdateOptions{})
 	}
-	return http.StatusOK, err
+	return err
 }

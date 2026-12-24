@@ -50,8 +50,8 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 	if got := handOver(key); got != http.StatusConflict {
 		t.Fatalf("handed over before the code is redeemed: %d", got)
 	}
-	if answer, status, err := b.Redeem(context.Background(), code, key); err != nil || status != http.StatusAccepted {
-		t.Fatalf("redeem: %+v %d %v", answer, status, err)
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted {
+		t.Fatalf("redeem: %+v %d", answer, status)
 	}
 	admissions := management.Resource(NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
 	admission, _ := admissions.Get(context.Background(), "desk", metav1.GetOptions{})
@@ -59,9 +59,9 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 	if _, err := admissions.Update(context.Background(), admission, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	answer, status, err := b.Redeem(context.Background(), code, key)
-	if err != nil || status != http.StatusOK || answer.Join != nil || answer.ControlPlane == nil || answer.ControlPlane.PodSubnet != "10.204.0.0/16" || answer.TunnelAddress != "10.254.240.3" {
-		t.Fatalf("the machine's answer: %+v %d %v", answer, status, err)
+	answer, status := redeem(t, b, code, key)
+	if status != http.StatusOK || answer.Join != nil || answer.ControlPlane == nil || answer.ControlPlane.PodSubnet != "10.204.0.0/16" || answer.TunnelAddress != "10.254.240.3" {
+		t.Fatalf("the machine's answer: %+v %d", answer, status)
 	}
 
 	if got := handOver(other); got != http.StatusConflict {
