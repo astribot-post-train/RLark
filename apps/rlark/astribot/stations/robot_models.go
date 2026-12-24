@@ -67,7 +67,8 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (map[string]robotMo
 	for i := range classes.Items {
 		var class stationv1alpha1.NodeClass
 		_ = runtime.DefaultUnstructuredConverter.FromUnstructured(classes.Items[i].Object, &class)
-		bump(ClassModel(class.Spec.Model, class.Spec.Labels), func(c *robotModelReferenceCounts) { c.NodeClasses++ })
+		_, model := class.Identity()
+		bump(model, func(c *robotModelReferenceCounts) { c.NodeClasses++ })
 	}
 	nodeCounts, err := r.nodeReferences(ctx)
 	if err != nil {

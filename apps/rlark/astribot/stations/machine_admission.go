@@ -157,7 +157,7 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) str
 // checkAgainstClass checks the Machine against its Robot class (kind, the class it declares, its host key) and answers the
 // model it is admitted as, or why it is refused.
 func (a machineAdmission) checkAgainstClass(ctx context.Context, view Machine, class *stationv1alpha1.NodeClass) (string, string) {
-	classModel := ClassModel(class.Spec.Model, class.Spec.Labels)
+	_, classModel := class.Identity()
 	fingerprints := ptr.Deref(class.Spec.Discovery, stationv1alpha1.NodeClassDiscovery{}).HostKeyFingerprints
 	model := cmp.Or(a.request.MachineModel, classModel)
 	switch {

@@ -131,6 +131,8 @@ type MachineClass struct {
 	HasDiscovery        bool                   `json:"hasDiscovery"`
 	HostKeyFingerprints []string               `json:"hostKeyFingerprints,omitempty"`
 	Access              *MachineClassAccess    `json:"access,omitempty"`
+	// RobotModel is the model a Machine of the class is of (NodeClass.Identity); Model is what the class declares.
+	RobotModel string `json:"-"`
 }
 
 type MachineClassAccess struct {
@@ -183,7 +185,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 	}
 	// The live s1u NodeClass declares no spec.kind: a Machine of a class is a robot.
 	class := classes[view.NodeClass]
-	view.MachineModel = cmp.Or(view.MachineModel, ClassModel(class.Model, class.Labels))
+	view.MachineModel = cmp.Or(view.MachineModel, class.RobotModel)
 	if view.MachineType == "" && view.Join != nil {
 		view.MachineType, view.MachineModel = view.Join.MachineType, view.Join.MachineModel
 	}
@@ -205,11 +207,6 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 		view.Address != "" && view.HostKeyFingerprint != "" && view.HostKeyAlgorithm != ""
 	view.Admissible = !view.Joining && (view.Serial != "" && (inspected || joinStopped) || entryCandidate || refused)
 	return view
-}
-
-// ClassModel is the robot model a NodeClass declares: spec.model, or the live s1u class's model label.
-func ClassModel(model string, labels map[string]string) string {
-	return cmp.Or(model, labels["rlark.io/robot-model"])
 }
 
 // TimeText normalises t to UTC RFC3339, or returns "" without one.
