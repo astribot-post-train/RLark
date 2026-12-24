@@ -1,15 +1,8 @@
-import { withWebBase } from "../lib/webBase.js";
-
-export type SignInBase = "" | "/rlark";
-
-// Whether a path is a page or something below it, with or without a query or a fragment.
-function isUnder(path: string, page: string): boolean {
-  return path.startsWith(page) && /^(?:[/?#]|$)/.test(path.slice(page.length));
-}
+import { isUnder, stripWebBase, type WebBase, withWebBase } from "../lib/webBase.js";
 
 // The page is served at / and, behind the public prefix, under /rlark/: every path it reads or sends stays under the
 // prefix it was served at.
-export function servedBase(pathname: string): SignInBase {
+export function servedBase(pathname: string): WebBase {
   return isUnder(pathname, "/rlark") ? "/rlark" : "";
 }
 
@@ -33,7 +26,7 @@ function isOwnPath(value: string): boolean {
 // Where to return to after signing in: the address asked for, if it is a path of this origin.
 export function readNext(
   location: Pick<Location, "search" | "href">,
-  base: SignInBase,
+  base: WebBase,
 ): string {
   const home = withWebBase("/", base);
   const next = nextParameter(location.search);
@@ -60,14 +53,9 @@ function landsAtHome(page: string, role: string): boolean {
   return isUnder(page, "/admin") || (role === "viewer" && isUnder(page, "/terminal"));
 }
 
-function withoutBase(path: string, base: SignInBase): string {
-  const page = isUnder(path, base) ? path.slice(base.length) : path;
-  return page.startsWith("/") ? page : `/${page}`;
-}
-
 // The page an account lands on: the one it asked for if its role has it, otherwise its own home.
-export function landingPath(next: string, role: string, base: SignInBase): string {
+export function landingPath(next: string, role: string, base: WebBase): string {
   if (base && isUnder(next, "/fleet")) return next;
-  const page = withoutBase(next, base);
+  const page = stripWebBase(next, base);
   return withWebBase(landsAtHome(page, role) ? (homes[role] ?? "/") : page, base);
 }

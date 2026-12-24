@@ -1,10 +1,12 @@
 const PUBLIC_PREFIX = "/rlark";
 
+export type WebBase = "" | typeof PUBLIC_PREFIX;
+
 // What the server wrote into the page it served; the request code also runs in tests, which have no page.
 const pageMeta = (name: string) =>
   globalThis.document?.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content;
 
-export function webBase(): "" | "/rlark" {
+export function webBase(): WebBase {
   return pageMeta("rlark-web-base") === PUBLIC_PREFIX ? PUBLIC_PREFIX : "";
 }
 
@@ -14,26 +16,18 @@ export function publicEdition(): boolean {
   return pageMeta("rlark-edition") === "public";
 }
 
-// Prefix one browser path. Query and hash stay attached. A path that already
-// carries the prefix is left alone so a redirect cannot stack it.
-export function withWebBase(
-  path: string,
-  base: "" | "/rlark" = webBase(),
-): string {
-  if (!base || !path.startsWith("/")) return path;
-  const cut = path.search(/[?#]/);
-  const pathname = cut === -1 ? path : path.slice(0, cut);
-  const suffix = cut === -1 ? "" : path.slice(cut);
-  if (pathname === base || pathname.startsWith(`${base}/`)) return path;
-  if (pathname === "/") return `${base}/${suffix}`;
-  return `${base}${pathname}${suffix}`;
+// Whether a path is a page or something below it, with or without a query or a fragment; every path is under "".
+export function isUnder(path: string, page: string): boolean {
+  return path.startsWith(page) && /^(?:[/?#]|$)/.test(path.slice(page.length));
 }
 
-export function stripWebBase(
-  pathname: string,
-  base: "" | "/rlark" = webBase(),
-): string {
-  if (!base) return pathname;
-  if (pathname === base) return "/";
-  return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname;
+// Prefix one browser path. A path that already carries the prefix is left alone so a redirect cannot stack it.
+export function withWebBase(path: string, base: WebBase = webBase()): string {
+  return path.startsWith("/") && !isUnder(path, base) ? base + path : path;
+}
+
+export function stripWebBase(path: string, base: WebBase = webBase()): string {
+  if (!isUnder(path, base)) return path;
+  const page = path.slice(base.length);
+  return page.startsWith("/") ? page : `/${page}`;
 }
