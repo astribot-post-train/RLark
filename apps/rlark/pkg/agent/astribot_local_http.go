@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpdrain"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 )
@@ -40,18 +41,9 @@ func (a *Agent) metricsRouter() http.Handler {
 
 // serve runs an HTTP server on address until ctx ends.
 func serve(ctx context.Context, address string, handler http.Handler) error {
-	srv := &http.Server{Addr: address, Handler: handler}
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
-	}()
+	server := &http.Server{Addr: address, Handler: handler}
 	log.FromContext(ctx).Info("Listening", "address", address)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		return err
-	}
-	return nil
+	return httpdrain.Serve(ctx, server, 3*time.Second, server.ListenAndServe)
 }
 
 // handleReady answers 200 once every part of the agent has said it is ready.
