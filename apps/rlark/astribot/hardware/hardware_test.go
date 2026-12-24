@@ -40,7 +40,7 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 		}
 		return true
 	},
-		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
+		RespondError: func(c *gin.Context, err error) { c.AbortWithStatus(err.(*refuse.Refusal).Status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
 			require.Equal(t, "robot-s1u-01", agent)
 			calls++
@@ -107,7 +107,7 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 	admin := false
 	reads, recreated := 0, ""
 	routes := Routes{IsAdmin: func(*gin.Context) bool { return admin }, MemberNodes: stations.MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
-		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
+		RespondError: func(c *gin.Context, err error) { c.AbortWithStatus(err.(*refuse.Refusal).Status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
 			reads++
 			body := `{"metadata":{"name":"r","uid":"m"}}`
@@ -161,7 +161,7 @@ func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
 	sample("b", "b-uid", "sample", now)
 	unreadable := "b"
 	routes := Routes{MayReadSummary: func(*gin.Context) bool { return true }, MemberNodes: stations.MemberNodes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
-		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
+		RespondError: func(c *gin.Context, err error) { c.AbortWithStatus(err.(*refuse.Refusal).Status) },
 		ReadMember: func(_ context.Context, _, path string) (*http.Response, error) {
 			body := `{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(samples, ",") + `]}}`
 			if name, ok := strings.CutPrefix(path, "/api/v1/nodes/"); ok {

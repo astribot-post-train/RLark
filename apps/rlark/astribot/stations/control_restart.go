@@ -47,17 +47,17 @@ func (request robotRestartRequest) valid() bool {
 func (r ControlRoutes) restart(c *gin.Context) {
 	var request robotRestartRequest
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
-		r.fail(c, refuse.Malformed("level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters"))
+		r.RespondError(c, refuse.Malformed("level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters"))
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
+	r.writeNode(c, "robot restart", func(node *rlarkv1alpha1.Node) (nodeWrite, error) {
 		return request.restart(node, actor, r.IsOperator(c))
 	})
 }
 
 // restart is the request on the robot's Node, or why the actor may not make it.
-func (request robotRestartRequest) restart(node *rlarkv1alpha1.Node, actor string, operator bool) (nodeWrite, *refuse.Refusal) {
+func (request robotRestartRequest) restart(node *rlarkv1alpha1.Node, actor string, operator bool) (nodeWrite, error) {
 	if refused := marked(node); refused != nil {
 		return nodeWrite{}, refused
 	}

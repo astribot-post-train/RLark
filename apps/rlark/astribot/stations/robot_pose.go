@@ -47,7 +47,7 @@ const (
 func (r RobotRoutes) pose(c *gin.Context) {
 	var request robotbatch.Pose
 	if err := c.ShouldBindJSON(&request); err != nil {
-		r.RespondRefusal(c, refuse.Malformed("a supported pose action and a list of robots are required"))
+		r.RespondError(c, refuse.Malformed("a supported pose action and a list of robots are required"))
 		return
 	}
 	caller, ok := r.caller(c)
@@ -83,19 +83,31 @@ func (r RobotRoutes) home(ctx context.Context, caller robotCaller, robot robotRe
 	if refused := r.homeRefused(ctx, caller, robot); refused != nil {
 		return refusedOutcome(refused)
 	}
-	check := r.askPose(ctx, caller, robot, map[string]any{"action": "check"})
-	if check.status == http.StatusConflict {
-		return robotOutcome{check.status, check.Reason}
+	answer, started := startPermitted(ctx, func(permit json.RawMessage) poseAnswer {
+		if permit == nil {
+			return r.askPose(ctx, caller, robot, map[string]any{"action": "check"})
+		}
+		return r.askPose(ctx, caller, robot, map[string]any{"action": "start", "before": permit})
+	})
+	switch {
+	case answer.status == http.StatusConflict, started && answer.status == http.StatusAccepted:
+		return robotOutcome{answer.status, answer.Reason}
+	case started:
+		return robotOutcome{http.StatusGatewayTimeout, "unknown: " + answer.failure}
 	}
-	if check.status != http.StatusOK || ctx.Err() != nil {
-		return robotOutcome{http.StatusBadGateway, "not_started: " + check.failure}
+	return robotOutcome{http.StatusBadGateway, "not_started: " + answer.failure}
+}
+
+// startPermitted asks the robot for a permit (ask without one) and starts the movement on it. Without a permit in time
+// it answers what the robot said to the check. A movement that started is one the robot was told to start: it may have
+// taken that although its answer did not come back.
+func startPermitted(ctx context.Context, ask func(permit json.RawMessage) poseAnswer) (answer poseAnswer, started bool) {
+	check := ask(nil)
+	permitted := check.status == http.StatusOK && check.Phase == "" && len(check.Before) > 0
+	if !permitted || ctx.Err() != nil {
+		return check, false
 	}
-	start := r.askPose(ctx, caller, robot, map[string]any{"action": "start", "before": check.Before})
-	if start.status == http.StatusAccepted || start.status == http.StatusConflict {
-		return robotOutcome{start.status, start.Reason}
-	}
-	// The robot may have taken the start although its answer did not come back.
-	return robotOutcome{http.StatusGatewayTimeout, "unknown: " + start.failure}
+	return ask(check.Before), true
 }
 
 // homeRefused says why the robot may not be sent home, by its Node alone.

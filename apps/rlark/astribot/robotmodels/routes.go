@@ -21,8 +21,8 @@ type Routes struct {
 	Station        dynamic.Interface
 	NodeJoinModels func(context.Context) ([]string, error)
 	// Capabilities is what the console may show of a model's bodies (the station's body-state handler's).
-	Capabilities   func(model string) json.RawMessage
-	RespondRefusal func(*gin.Context, *refuse.Refusal)
+	Capabilities func(model string) json.RawMessage
+	RespondError func(*gin.Context, error)
 }
 
 func (r Routes) Register(admin *gin.RouterGroup) {
@@ -43,12 +43,12 @@ func (r Routes) list(c *gin.Context) {
 	ctx := c.Request.Context()
 	models, err := typedobject.List[stationv1alpha1.RobotModel](ctx, r.Station.Resource(Resource), metav1.ListOptions{})
 	if err != nil {
-		r.RespondRefusal(c, refuse.Unavailable("RobotModel request failed"))
+		r.RespondError(c, refuse.Unavailable("RobotModel request failed"))
 		return
 	}
 	references, err := r.allReferences(ctx)
 	if err != nil {
-		r.RespondRefusal(c, refuse.Unavailable("RobotModel reference request failed"))
+		r.RespondError(c, refuse.Unavailable("RobotModel reference request failed"))
 		return
 	}
 	items := make([]modelView, 0, len(models))
@@ -65,17 +65,17 @@ func (r Routes) remove(c *gin.Context) {
 	ctx, name := c.Request.Context(), c.Param("name")
 	references, err := r.allReferences(ctx)
 	if err != nil {
-		r.RespondRefusal(c, refuse.Unavailable("RobotModel reference request failed"))
+		r.RespondError(c, refuse.Unavailable("RobotModel reference request failed"))
 		return
 	}
 	if counts := *references.of(name); counts.NodeClasses+counts.Nodes+counts.Machines+counts.NodeAdmissions+counts.NodeJoins > 0 {
-		r.RespondRefusal(c, &refuse.Refusal{Status: http.StatusConflict, Message: "RobotModel is referenced and cannot be deleted",
+		r.RespondError(c, &refuse.Refusal{Status: http.StatusConflict, Message: "RobotModel is referenced and cannot be deleted",
 			Details: map[string]any{"references": counts}})
 		return
 	}
 	err = r.Station.Resource(Resource).Delete(ctx, name, metav1.DeleteOptions{})
 	if refused := refuse.Lookup(err, "RobotModel not found", "RobotModel could not be deleted"); refused != nil {
-		r.RespondRefusal(c, refused)
+		r.RespondError(c, refused)
 		return
 	}
 	c.Status(http.StatusNoContent)

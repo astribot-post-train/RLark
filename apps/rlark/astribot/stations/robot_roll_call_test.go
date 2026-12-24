@@ -104,8 +104,8 @@ func TestRollCallRequiresSingleUIDBoundTarget(t *testing.T) {
 	routes := RobotRoutes{
 		TenantScope: func(*gin.Context) (func(metav1.Object) bool, bool) { return nil, true },
 		Actor:       func(*gin.Context) string { return "operator" },
-		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) {
-			c.String(refused.Status, refused.Message)
+		RespondError: func(c *gin.Context, err error) {
+			c.String(err.(*refuse.Refusal).Status, err.Error())
 		},
 	}
 	router := gin.New()

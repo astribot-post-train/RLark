@@ -1,6 +1,7 @@
 package stations
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"net/http"
@@ -39,7 +40,7 @@ func (r RobotRoutes) setPower(c *gin.Context) {
 		Robots  []robotRef `json:"robots" binding:"required,dive"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || !stationv1alpha1.IsRobotPower(request.Desired) {
-		r.RespondRefusal(c, refuse.Malformed("desired must be off, powered or ready, and robots a list of {namespace, name}"))
+		r.RespondError(c, refuse.Malformed("desired must be off, powered or ready, and robots a list of {namespace, name}"))
 		return
 	}
 	caller, ok := r.caller(c)
@@ -63,12 +64,8 @@ func (r RobotRoutes) setPower(c *gin.Context) {
 func (r RobotRoutes) setRobotPower(
 	ctx context.Context, caller robotCaller, robot robotRef, desired string, received time.Time,
 ) (outcome robotOutcome, was string) {
-	_, err := r.writeJudged(ctx, robot.Namespace, robot.Name, math.MaxInt, func(node *rlarkv1alpha1.Node, err error) (map[string]any, error) {
-		refused := caller.refused(node, err)
-		if refused == nil {
-			refused = unpowerable(node)
-		}
-		if refused != nil {
+	_, err := r.writeJudged(ctx, robot.Namespace, robot.Name, math.MaxInt, func(node *rlarkv1alpha1.Node) (map[string]any, error) {
+		if refused := cmp.Or(caller.denied(node), unpowerable(node)); refused != nil {
 			return nil, refused
 		}
 		was = node.Labels[stationv1alpha1.RobotPowerLabel]
@@ -83,7 +80,7 @@ func (r RobotRoutes) setRobotPower(
 		}, nil
 	})
 	if err != nil {
-		return refusedOutcome(kubeFailure(err)), was
+		return refusedOutcome(nodeFailure(err)), was
 	}
 	return robotOutcome{Status: http.StatusOK}, was
 }

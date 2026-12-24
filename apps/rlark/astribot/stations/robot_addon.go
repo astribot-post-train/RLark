@@ -37,7 +37,7 @@ func (r MemberNodes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok bo
 	}
 	pod, refused := r.robotAddonPod(c.Request.Context(), agent, c.Param("name"))
 	if refused != nil {
-		r.RespondRefusal(c, refused)
+		r.RespondError(c, refused)
 	}
 	return agent, pod, refused == nil
 }

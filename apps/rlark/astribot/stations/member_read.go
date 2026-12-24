@@ -59,9 +59,9 @@ func (read MemberReader) NodeMetadata(ctx context.Context, agent, name string) (
 
 // MemberNodes is what the routes about a member cluster's Nodes share: who may ask of a Node, and how its cluster is read.
 type MemberNodes struct {
-	AuthorizeNode  func(*gin.Context, string, string) bool
-	ReadMember     MemberReader
-	RespondRefusal func(*gin.Context, *refuse.Refusal)
+	AuthorizeNode func(*gin.Context, string, string) bool
+	ReadMember    MemberReader
+	RespondError  func(*gin.Context, error)
 }
 
 // RobotCluster authorizes the request's node and names its cluster; it asks nothing of that cluster.
@@ -72,7 +72,7 @@ func (r MemberNodes) RobotCluster(c *gin.Context) (string, bool) {
 	}
 	agent, ok := strings.CutPrefix(namespace, apis.RLarkAgentNamespacePrefix)
 	if !ok {
-		r.RespondRefusal(c, refuse.Invalid("namespace is the robot's cluster ("+apis.RLarkAgentNamespacePrefix+"<cluster>)"))
+		r.RespondError(c, refuse.Invalid("namespace is the robot's cluster ("+apis.RLarkAgentNamespacePrefix+"<cluster>)"))
 	}
 	return agent, ok
 }

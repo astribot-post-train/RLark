@@ -63,13 +63,13 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
 	observation := g.stationObservation()
-	agentID, ok := observation.ResolveStation(c, name, uid, func(error) { respondUnavailable(c, "Could not verify cluster ownership") })
+	agentID, ok := observation.ResolveStation(c, name, uid, "Could not verify cluster ownership")
 	if !ok {
 		return
 	}
 	node, err := observation.ReadMember.StationNode(ctx, agentID, name, uid)
 	if err != nil {
-		observation.Refuse(c, err, func(error) { respondUnavailable(c, "Member node is unavailable") })
+		observation.Fail(c, "Member node is unavailable", err)
 		return
 	}
 	model, body := node.Labels[stationv1alpha1.RobotModelLabel], node.Labels["rlark.io/robot-body"]

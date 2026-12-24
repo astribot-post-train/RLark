@@ -31,8 +31,8 @@ func TestCallSwitchesAreWrittenAndTakenAway(t *testing.T) {
 		},
 		AuthorizeNode: func(*gin.Context, string, string) bool { return true },
 		Actor:         func(*gin.Context) string { return "operator" },
-		RespondFailure: func(c *gin.Context, message string, err error) {
-			c.String(err.(*refuse.Refusal).Status, message)
+		RespondError: func(c *gin.Context, err error) {
+			c.String(err.(*refuse.Refusal).Status, err.Error())
 		},
 	}
 	router := gin.New()

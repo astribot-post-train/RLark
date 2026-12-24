@@ -16,8 +16,8 @@ func (g *Gateway) stationObservation() stations.ObservationRoutes {
 		StationClient:    g.stationClient,
 		ClusterNamespace: g.clusterNamespace,
 		ReadMember:       g.readStationMember,
-		RespondKubeError: respondKubeError,
-		RespondRefusal:   respondRefusal,
+		RespondFailure:   respondFailure,
+		RespondError:     respondErr,
 	}
 }
 

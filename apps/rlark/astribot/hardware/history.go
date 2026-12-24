@@ -46,12 +46,12 @@ type hostTrace struct {
 func (r Routes) history(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	if !r.IsAdmin(c) {
-		r.RespondRefusal(c, refuse.New(http.StatusForbidden, "", "administrator required"))
+		r.RespondError(c, refuse.New(http.StatusForbidden, "", "administrator required"))
 		return
 	}
 	request, ok := parseHistory(c)
 	if !ok {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidQuery, "expected namespace, metric and hours (1, 6 or 24)"))
+		r.RespondError(c, refuse.New(http.StatusBadRequest, refuse.InvalidQuery, "expected namespace, metric and hours (1, 6 or 24)"))
 		return
 	}
 	agent, ok := r.RobotCluster(c)
@@ -62,7 +62,7 @@ func (r Routes) history(c *gin.Context) {
 	defer cancel()
 	trace, err := r.readTrace(ctx, agent, request)
 	if err != nil {
-		r.RespondRefusal(c, refuse.New(http.StatusServiceUnavailable, "", "hardware history unavailable"))
+		r.RespondError(c, refuse.New(http.StatusServiceUnavailable, "", "hardware history unavailable"))
 		return
 	}
 	c.JSON(http.StatusOK, trace)

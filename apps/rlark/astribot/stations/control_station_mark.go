@@ -44,18 +44,18 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 		Holder string  `json:"holder"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Mark == nil {
-		r.fail(c, refuse.Malformed("mark must be repair, disabled or an empty string"))
+		r.RespondError(c, refuse.Malformed("mark must be repair, disabled or an empty string"))
 		return
 	}
 	next := StationMark{Mark: *request.Mark, Reason: strings.TrimSpace(request.Reason), By: r.Actor(c)}
 	if !next.valid() {
-		r.fail(c, refuse.Malformed("repair and disabled require a reason of up to 1000 bytes"))
+		r.RespondError(c, refuse.Malformed("repair and disabled require a reason of up to 1000 bytes"))
 		return
 	}
 	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
-	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
+	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) (nodeWrite, error) {
 		next.At = time.Now().UTC()
 		return next.on(node, request.Holder)
 	})
@@ -63,7 +63,7 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 
 // on is the mark on a robot's Node ("" takes it away), or why it cannot be. A holder, when given, may not mark a robot
 // another one holds.
-func (next StationMark) on(node *rlarkv1alpha1.Node, holder string) (nodeWrite, *refuse.Refusal) {
+func (next StationMark) on(node *rlarkv1alpha1.Node, holder string) (nodeWrite, error) {
 	if refused := notRobot(node); refused != nil {
 		return nodeWrite{}, refused
 	}

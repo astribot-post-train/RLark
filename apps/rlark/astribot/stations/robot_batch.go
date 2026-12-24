@@ -38,7 +38,7 @@ type RobotRoutes struct {
 	// TenantScope says which Nodes the caller may act on (nil: any), or answers the request itself and says not ok.
 	TenantScope         func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
 	Actor               func(*gin.Context) string
-	RespondRefusal      func(*gin.Context, *refuse.Refusal)
+	RespondError        func(*gin.Context, error)
 	ValidateRobot       func(context.Context, *rlarkv1alpha1.Node, string) error
 	ValidateMemberRobot func(context.Context, string, string, string) error
 	ForwardPose         func(context.Context, string, string, string, []byte) (*http.Response, error)
@@ -79,18 +79,28 @@ func batch(robots []robotRef, do func(robotRef) robotOutcome) []robotResult {
 // robotNode reads a robot's Node, or says why the caller may not act on it.
 func (r RobotRoutes) robotNode(ctx context.Context, caller robotCaller, robot robotRef) (*rlarkv1alpha1.Node, *refuse.Refusal) {
 	node, err := r.GetNode(ctx, robot.Namespace, robot.Name)
-	return node, caller.refused(node, err)
+	if err != nil {
+		return nil, nodeFailure(err)
+	}
+	return node, caller.denied(node)
 }
 
-// refused says why the caller may not act on a Node it was to read: a Node that is not the caller's is not found either.
-func (caller robotCaller) refused(node *rlarkv1alpha1.Node, err error) *refuse.Refusal {
-	if apierrors.IsNotFound(err) || err == nil && caller.allows != nil && !caller.allows(node) {
-		return refuse.New(http.StatusNotFound, "", "not_found")
-	}
-	if err != nil {
-		return kubeFailure(err)
+var noSuchRobot = refuse.New(http.StatusNotFound, "", "not_found")
+
+// denied refuses a Node that is not the caller's as one that is not there.
+func (caller robotCaller) denied(node *rlarkv1alpha1.Node) *refuse.Refusal {
+	if caller.allows != nil && !caller.allows(node) {
+		return noSuchRobot
 	}
 	return nil
+}
+
+// nodeFailure is why a robot's Node was not read or written.
+func nodeFailure(err error) *refuse.Refusal {
+	if apierrors.IsNotFound(err) {
+		return noSuchRobot
+	}
+	return kubeFailure(err)
 }
 
 // undriven says why RLark may not move a robot: its vendor holds it, or it has no power service.

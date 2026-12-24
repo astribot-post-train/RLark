@@ -35,12 +35,12 @@ func (r Routes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
 func (r Routes) summary(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	if !r.MayReadSummary(c) {
-		r.RespondRefusal(c, refuse.New(http.StatusForbidden, "", "hardware reader required"))
+		r.RespondError(c, refuse.New(http.StatusForbidden, "", "hardware reader required"))
 		return
 	}
 	names, problem := requestedNodes(c)
 	if problem != "" {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidQuery, problem))
+		r.RespondError(c, refuse.New(http.StatusBadRequest, refuse.InvalidQuery, problem))
 		return
 	}
 	agent, ok := r.RobotCluster(c)
@@ -56,7 +56,7 @@ func (r Routes) summary(c *gin.Context) {
 	defer cancel()
 	nodes, err := r.currentReadings(ctx, agent, names)
 	if err != nil {
-		r.RespondRefusal(c, refuse.New(http.StatusServiceUnavailable, "", "hardware samples unavailable"))
+		r.RespondError(c, refuse.New(http.StatusServiceUnavailable, "", "hardware samples unavailable"))
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"nodes": nodes})

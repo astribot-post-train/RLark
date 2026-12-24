@@ -70,7 +70,7 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 func (r CameraRoutes) passCameraOn(c *gin.Context, agent, path string) {
 	answer, refused := r.openCamera(c, agent, path)
 	if refused != nil {
-		r.RespondRefusal(c, refused)
+		r.RespondError(c, refused)
 		return
 	}
 	defer func() { _ = answer.Body.Close() }()
@@ -130,7 +130,7 @@ func (r CameraRoutes) streamOverWebSocket(c *gin.Context, agent, path string) {
 func (r CameraRoutes) cameraPath(c *gin.Context, stream bool) (string, bool) {
 	path, ok := RobotCameraPath(c.Param("camera"), stream)
 	if !ok {
-		r.RespondRefusal(c, refuse.New(http.StatusNotFound, "", "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, "+
+		r.RespondError(c, refuse.New(http.StatusNotFound, "", "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, "+
 			"/cameras/wall.jpg and /cameras/wall/stream; the views are "+strings.Join(robotCameraViews, ", ")))
 	}
 	return path, ok

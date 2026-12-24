@@ -39,7 +39,7 @@ func (r RobotRoutes) rollCall(c *gin.Context, caller robotCaller, action poseAct
 	onlyReads := action == rollCallStatus
 	identified := isUUIDv4(id) || onlyReads && id == ""
 	if len(robots) != 1 || robots[0].NodeUID == "" || !identified {
-		r.RespondRefusal(c, refuse.Malformed("roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)"))
+		r.RespondError(c, refuse.Malformed("roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)"))
 		return
 	}
 	robot, ctx := robots[0], c.Request.Context()
@@ -87,17 +87,20 @@ func (r RobotRoutes) startRollCall(
 	if request.RobotID = node.Labels[RobotIDLabel]; request.RobotID == "" {
 		return refusedAnswer(refuse.Conflict("missing_robot_id"))
 	}
-	check := request
-	check.Action = rollCallCheck
-	permit := r.askRollCall(ctx, caller, robot, check)
-	if permit.status != http.StatusOK || permit.Phase != "" {
-		return rollCallAnswer(permit, http.StatusBadGateway, "not_started")
-	}
-	if len(permit.Before) == 0 || ctx.Err() != nil {
+	answer, started := startPermitted(ctx, func(permit json.RawMessage) poseAnswer {
+		asked := request
+		if asked.Before = permit; permit == nil {
+			asked.Action = rollCallCheck
+		}
+		return r.askRollCall(ctx, caller, robot, asked)
+	})
+	switch {
+	case started:
+		return rollCallAnswer(answer, http.StatusGatewayTimeout, "unknown")
+	case answer.status == http.StatusOK && answer.Phase == "": // no permit, or one too late
 		return poseAnswer{status: http.StatusBadGateway, Reason: "not_started"}
 	}
-	request.Before = permit.Before
-	return rollCallAnswer(r.askRollCall(ctx, caller, robot, request), http.StatusGatewayTimeout, "unknown")
+	return rollCallAnswer(answer, http.StatusBadGateway, "not_started")
 }
 
 func (r RobotRoutes) askRollCall(ctx context.Context, caller robotCaller, robot robotRef, request rollCallRequest) poseAnswer {

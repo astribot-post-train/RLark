@@ -64,7 +64,7 @@ func (r ControlRoutes) setSwitch(field string, setting robotSetting) gin.Handler
 		_ = c.ShouldBindJSON(&request)
 		on, given := request[field].(bool)
 		if !given {
-			r.fail(c, refuse.Malformed(field+" must be true or false"))
+			r.RespondError(c, refuse.Malformed(field+" must be true or false"))
 			return
 		}
 		want := ""
@@ -81,7 +81,7 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	}
 	valid := c.ShouldBindJSON(&request) == nil && request.Desired != nil && (*request.Desired == "" || *request.Desired == "home")
 	if !valid {
-		r.fail(c, refuse.Malformed("desired must be \"home\" or \"\""))
+		r.RespondError(c, refuse.Malformed("desired must be \"home\" or \"\""))
 		return
 	}
 	if *request.Desired == "" {
@@ -98,7 +98,7 @@ func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want s
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
+	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) (nodeWrite, error) {
 		if refused := notRobot(existing); refused != nil {
 			return nodeWrite{}, refused
 		}

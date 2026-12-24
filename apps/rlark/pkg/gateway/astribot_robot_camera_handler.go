@@ -24,8 +24,8 @@ func cameraStreamOwner(c *gin.Context) string {
 // memberNodes lets the tenant's callers ask of the Nodes that exist.
 func (g *Gateway) memberNodes() stations.MemberNodes {
 	return stations.MemberNodes{
-		ReadMember:     g.readStationMember,
-		RespondRefusal: respondRefusal,
+		ReadMember:   g.readStationMember,
+		RespondError: respondErr,
 		AuthorizeNode: func(c *gin.Context, namespace, name string) bool {
 			if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 				return false

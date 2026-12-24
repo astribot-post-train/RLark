@@ -11,7 +11,7 @@ import (
 
 func (g *Gateway) registerRobotModelRoutes(admin *gin.RouterGroup) {
 	robotmodels.Routes{
-		Station: g.stationClient, Capabilities: stationModelCapabilities, RespondRefusal: respondRefusal,
+		Station: g.stationClient, Capabilities: stationModelCapabilities, RespondError: respondErr,
 		NodeJoinModels: func(ctx context.Context) ([]string, error) {
 			joins, err := g.kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, metav1.ListOptions{})
 			if err != nil {

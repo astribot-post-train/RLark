@@ -81,10 +81,9 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 		AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 			return g.authorizeTenantObjectByName(c, "nodes", ns, name)
 		},
-		Actor:             actorOf,
-		IsOperator:        isOperator,
-		RespondFailure:    respondFailure,
-		RespondWriteError: respondCreateError,
+		Actor:        actorOf,
+		IsOperator:   isOperator,
+		RespondError: respondErr,
 	}
 }
 
@@ -99,7 +98,7 @@ func (g *Gateway) robotsRoutes() stations.RobotRoutes {
 			return func(node metav1.Object) bool { return scope.allows(tenant.IDOf(node)) }, true
 		},
 		Actor:               actorOf,
-		RespondRefusal:      respondRefusal,
+		RespondError:        respondErr,
 		ValidateRobot:       g.validateRollCallRobot,
 		ValidateMemberRobot: g.validateRollCallMember,
 		ForwardPose:         g.forwardRobotPose,

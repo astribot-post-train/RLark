@@ -29,7 +29,7 @@ func (r StationLogRoutes) stationLogs(c *gin.Context) {
 	}
 	logs, refused := r.readStationLogs(c.Request.Context(), agent, pod)
 	if refused != nil {
-		r.RespondRefusal(c, refused)
+		r.RespondError(c, refused)
 		return
 	}
 	c.Header("Cache-Control", "no-store")

@@ -34,13 +34,13 @@ func (r ControlRoutes) setName(c *gin.Context) {
 		Station string `json:"station"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || !stationNamePattern.MatchString(request.Station) {
-		r.fail(c, refuse.Malformed(stationNameDescriptor))
+		r.RespondError(c, refuse.Malformed(stationNameDescriptor))
 		return
 	}
 	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
 	was, err := r.keepStation(ctx, namespace, name, request.Station)
 	if err != nil {
-		r.fail(c, err)
+		r.RespondError(c, err)
 		return
 	}
 	labels := map[string]string{stationv1alpha1.StationLabel: request.Station}

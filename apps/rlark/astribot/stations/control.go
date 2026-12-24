@@ -27,12 +27,11 @@ type NodeStore struct {
 // ControlRoutes binds what is asked of one robot's Node to the Gateway's node store and authorization.
 type ControlRoutes struct {
 	NodeStore
-	Admissions        func(string) dynamic.ResourceInterface
-	AuthorizeNode     func(*gin.Context, string, string) bool
-	Actor             func(*gin.Context) string
-	IsOperator        func(*gin.Context) bool
-	RespondFailure    func(*gin.Context, string, error)
-	RespondWriteError func(*gin.Context, error)
+	Admissions    func(string) dynamic.ResourceInterface
+	AuthorizeNode func(*gin.Context, string, string) bool
+	Actor         func(*gin.Context) string
+	IsOperator    func(*gin.Context) bool
+	RespondError  func(*gin.Context, error)
 }
 
 // Register mounts the station operations with the caller’s shared operator middleware.
@@ -69,7 +68,7 @@ func notRobot(node *rlarkv1alpha1.Node) *refuse.Refusal {
 func (r ControlRoutes) notHeld(c *gin.Context) {
 	node, err := r.GetNode(c.Request.Context(), c.Query("namespace"), c.Param("name"))
 	if err == nil && stationv1alpha1.VendorHolds(node.Labels) {
-		r.fail(c, refuse.New(http.StatusConflict, refuse.InvalidRequest, "the robot is held by its vendor: RLark does not drive it"))
+		r.RespondError(c, refuse.New(http.StatusConflict, refuse.InvalidRequest, "the robot is held by its vendor: RLark does not drive it"))
 		c.Abort()
 	}
 }
@@ -89,19 +88,17 @@ func patchAt(resourceVersion string, metadata map[string]any) []byte {
 	return patch
 }
 
-// fail answers a request that was not done: a refusal as it says, another error as the management API's.
-func (r ControlRoutes) fail(c *gin.Context, err error) {
-	r.RespondFailure(c, err.Error(), err)
-}
-
-// writeJudged writes the metadata judge makes of a Node, or of the failure to read it, at the version it was read at: of
-// two writers of one version the API server refuses the second. On that conflict it reads and judges anew, at most
-// retries times. Nothing is written without metadata.
+// writeJudged writes the metadata judge makes of a Node, at the version it was read at: of two writers of one version the
+// API server refuses the second. On that conflict it reads and judges anew, at most retries times. Nothing is written
+// without metadata.
 func (s NodeStore) writeJudged(ctx context.Context, namespace, name string, retries int,
-	judge func(*rlarkv1alpha1.Node, error) (map[string]any, error)) (*rlarkv1alpha1.Node, error) {
+	judge func(*rlarkv1alpha1.Node) (map[string]any, error)) (*rlarkv1alpha1.Node, error) {
 	for attempt := 0; ; attempt++ {
 		node, err := s.GetNode(ctx, namespace, name)
-		metadata, err := judge(node, err)
+		if err != nil {
+			return nil, err
+		}
+		metadata, err := judge(node)
 		if err != nil || metadata == nil {
 			return nil, err
 		}
@@ -113,25 +110,18 @@ func (s NodeStore) writeJudged(ctx context.Context, namespace, name string, retr
 }
 
 // writeNode answers with the Node as decide has it written (writeJudged). Every write is audited as what.
-func (r ControlRoutes) writeNode(c *gin.Context, what string, decide func(*rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal)) {
+func (r ControlRoutes) writeNode(c *gin.Context, what string, decide func(*rlarkv1alpha1.Node) (nodeWrite, error)) {
 	var write nodeWrite
 	node, err := r.writeJudged(c.Request.Context(), c.Query("namespace"), c.Param("name"), 1,
-		func(existing *rlarkv1alpha1.Node, err error) (map[string]any, error) {
-			write = nodeWrite{}
-			if err != nil {
-				return nil, err
-			}
-			var refused *refuse.Refusal
-			if write, refused = decide(existing); refused != nil {
-				return nil, refused
-			}
-			return write.metadata, nil
+		func(existing *rlarkv1alpha1.Node) (_ map[string]any, err error) {
+			write, err = decide(existing)
+			return write.metadata, err
 		})
 	switch {
 	case write.metadata != nil:
 		r.answerWrite(c, what, write, node, err)
 	case err != nil:
-		r.fail(c, err)
+		r.RespondError(c, err)
 	default:
 		c.JSON(http.StatusOK, write.reply)
 	}
@@ -142,7 +132,7 @@ func (r ControlRoutes) answerWrite(c *gin.Context, what string, write nodeWrite,
 	log.FromContext(c.Request.Context()).WithName("audit").Info(what, slices.Concat(
 		[]any{"actor", r.Actor(c), "namespace", c.Query("namespace"), "node", c.Param("name")}, write.audit, []any{"set", err == nil})...)
 	if err != nil {
-		r.RespondWriteError(c, err)
+		r.RespondError(c, err)
 		return
 	}
 	if write.reply == nil {
