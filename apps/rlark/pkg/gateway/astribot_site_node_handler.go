@@ -19,23 +19,20 @@ import (
 
 const siteNodeWorkstationID = "rlark.io/workstation-id"
 
-// siteNode is the read-only view a scheduler of work (a Fleet Run) needs of
-// one machine: who it is, whether it is there, and the one address the other
-// machines reach it at. It carries nothing about what runs on the machine.
+// siteNode is what a scheduler of work (a Fleet Run) needs of one machine: who it is, whether it is there, and the one
+// address the other machines reach it at. It carries nothing about what runs on the machine.
 type siteNode struct {
 	ClusterID string `json:"cluster_id"`
 	NodeName  string `json:"node_name"`
-	// NodeUID is the UID of the Kubernetes Node the record is of: it changes
-	// when the machine is reinstalled or replaced under the name.
+	// NodeUID is the Kubernetes Node's: it changes when the machine is reinstalled or replaced under the name.
 	NodeUID string `json:"node_uid"`
 	// Phase is Bound, Offline or Conflict; empty until the node's first report.
 	Phase string `json:"phase"`
-	// Online is the heartbeat alone: the node's agent reported within the
-	// last 90 s. The three fields after it are separate facts; a consumer
-	// that needs the node reachable checks Tunnel as well.
+	// Online is the heartbeat alone (the node's agent reported within the last 90 s): a consumer that needs the node
+	// reachable checks Tunnel as well.
 	Online bool `json:"online"`
-	// Tunnel is "verified" when the node reaches every peer that is itself
-	// online, "failed" when it does not, "unknown" when it reports no probes.
+	// Tunnel is "verified" when the node reaches every peer that is itself online, "failed" when it does not, "unknown"
+	// when it reports no probes.
 	Tunnel string `json:"tunnel"`
 	// RLarkNode is "ready" when the RLark Node of the same name is Ready.
 	RLarkNode    string `json:"rlark_node"`
@@ -83,8 +80,7 @@ type siteNodeNetwork struct {
 	// Address is the one address every other member reaches the node at.
 	Address       string `json:"address,omitempty"`
 	TunnelAddress string `json:"tunnel_address,omitempty"`
-	// PublicKey is the WireGuard public key the node enrolled with; its
-	// private key never leaves the machine.
+	// PublicKey is the WireGuard key the node enrolled with.
 	PublicKey string `json:"public_key,omitempty"`
 	// Links is, for a leaf, what each hub it dials sees of it, and
 	// LinkSummary the line to show for them: empty while all are connected.
@@ -247,9 +243,7 @@ func (g *Gateway) handleListSiteNodes(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": results})
 }
 
-// handleGetSiteNode answers GET /api/v1/site-nodes/:name?cluster_id=. It is a
-// lookup by Node name: callers keep the name in their own configuration and
-// read everything else here.
+// handleGetSiteNode answers GET /api/v1/site-nodes/:name?cluster_id=.
 func (g *Gateway) handleGetSiteNode(c *gin.Context) {
 	results, ok := g.siteNodesOfRequest(c)
 	if !ok {

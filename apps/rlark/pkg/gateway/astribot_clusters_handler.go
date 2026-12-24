@@ -67,9 +67,8 @@ func (g *Gateway) setClusterNodeAgents(c *gin.Context) {
 	})
 }
 
-// setClusterDisplayName sets or, with an empty name, clears spec.displayName. The
-// name is unique among the Clusters' display names and IDs, so that a name on
-// screen stands for one cluster; the cluster's ID never changes.
+// setClusterDisplayName sets or, with an empty name, clears spec.displayName. The name is unique among the Clusters'
+// display names and IDs, so that a name on screen stands for one cluster.
 func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 	displayName, ok := validateDisplayName(c)
 	if !ok {

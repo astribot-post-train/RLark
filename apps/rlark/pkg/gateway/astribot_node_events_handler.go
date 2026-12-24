@@ -17,12 +17,10 @@ import (
 // nodeEventsHeartbeat keeps an idle stream's connection known to be alive.
 const nodeEventsHeartbeat = 15 * time.Second
 
-// handleNodeEvents answers GET /api/v1/station/node-events: the Nodes the Node
-// list shows, one JSON document {"type": ADDED | MODIFIED | DELETED, "node"}
-// a line, each the moment it changes: first every Node as it is, then its
-// changes, until the client goes or a cluster's watch ends (the client begins
-// anew). A heartbeat of the node's or a new measure of its storage is no
-// change. An empty line is the stream's own heartbeat.
+// handleNodeEvents answers GET /api/v1/station/node-events, one JSON document {"type": ADDED | MODIFIED | DELETED,
+// "node"} a line: first every Node as it is, then each change, until the client goes or a cluster's watch ends (the
+// client begins anew). A heartbeat of the node's or a new measure of its storage is no change. An empty line is the
+// stream's own heartbeat.
 func (g *Gateway) handleNodeEvents(c *gin.Context) {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()

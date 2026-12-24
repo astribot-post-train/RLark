@@ -12,11 +12,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// handleSetNodeDisplayName answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/display-name:
-// the one way a Node's spec.displayName is set, or cleared with an empty name.
-// The name is unique among all Nodes' display names and names in every
-// namespace; metadata.name, which Jobs, Stations and SiteNetwork key on, never
-// changes. Every call is in the audit log with its actor.
+// handleSetNodeDisplayName answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/display-name: the one way a Node's
+// spec.displayName is set, or cleared with an empty name. The name is unique among all Nodes' display names and names in
+// every namespace; metadata.name, which Jobs, Stations and SiteNetwork key on, never changes.
 func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 	displayName, ok := validateDisplayName(c)
 	if !ok {

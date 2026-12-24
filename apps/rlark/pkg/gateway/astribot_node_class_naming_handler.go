@@ -11,9 +11,8 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-// handleSetNodeClassNaming answers PUT /api/v1/station/node-classes/{name}/naming:
-// how the machines of the class that join from then on are named. The NodeClass
-// schema validates it, and a node that has a name keeps it.
+// handleSetNodeClassNaming answers PUT /api/v1/station/node-classes/{name}/naming: how the machines of the class that
+// join from then on are named. The NodeClass schema validates it, and a node that has a name keeps it.
 func (g *Gateway) handleSetNodeClassNaming(c *gin.Context) {
 	var naming map[string]interface{}
 	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &naming, false) {

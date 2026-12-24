@@ -66,9 +66,8 @@ func indexNodeJoins(joins []rlarkv1alpha1.NodeJoin) map[string]rlarkv1alpha1.Nod
 	return byNode
 }
 
-// handleIssueNodeAdmission answers POST /api/v1/station/node-admissions: it admits a
-// machine as the named node and answers the code once. A node that has an
-// admission keeps it, as what declares its tunnel address; a new code for it
+// handleIssueNodeAdmission answers POST /api/v1/station/node-admissions: it admits a machine as the named node and
+// answers the code once. A node that has an admission keeps it, as what declares its tunnel address; a new code for it
 // replaces what the admission declares and opens it again.
 func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	var request nodeadmission.IssueRequest
@@ -121,10 +120,8 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 	c.JSON(http.StatusOK, issued)
 }
 
-// handleRevokeNodeAdmission answers POST /api/v1/station/node-admissions/:name/revoke:
-// the code stops working now: its expiry is set to now, which Station API and
-// station-controller already treat as the end of the code. A code a machine
-// has redeemed is that machine's; it is not withdrawn here.
+// handleRevokeNodeAdmission answers POST /api/v1/station/node-admissions/:name/revoke: the code expires now. One a
+// machine has redeemed is that machine's and is not withdrawn here.
 func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
 	admission, ok := g.existingNodeAdmission(c)
 	if !ok {
