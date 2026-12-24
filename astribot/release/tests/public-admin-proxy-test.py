@@ -207,8 +207,9 @@ class PublicProxyTest(unittest.TestCase):
                     self.assertEqual(status, 403)
                     self.assertIn(b"no access to the public console", body)
                     self.assertEqual(self.last_headers.get("Content-Type"), "text/html; charset=utf-8")
-            status, _, _ = self.request("GET", path, Cookie="astribot_session=unadmitted-guest")
-            self.assertEqual((status, self.last_headers.get("Location")), (302, "/rlark/login"))
+            for internal in (True, False):
+                status, _, _ = self.request("GET", path, internal=internal, Cookie="astribot_session=unadmitted-guest")
+                self.assertEqual((status, self.last_headers.get("Location")), (302, "/rlark/login"))
 
     def test_only_the_public_listener_marks_the_public_edition(self):
         for path in ("/rlark/admin/stations", "/rlark/admin/jobs"):
