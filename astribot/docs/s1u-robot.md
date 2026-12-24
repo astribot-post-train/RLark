@@ -51,7 +51,7 @@ restores the claim afterward.
 - Steps down only on a lowering of desired state or under a held maintenance lease (`/run/rlark/s1u/maintenance`).
 - Waits for the node tuner's first lease file after boot before powering on a robot.
 
-## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_orin.py`, `camera_reasons.py`, `camera_driver.py`, `camera_switch.py`, `camera_rtsp.py`, `body_observer.py`)
+## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_wiring.py`, `camera_orin.py`, `camera_reasons.py`, `camera_driver.py`, `camera_switch.py`, `camera_rtsp.py`, `body_observer.py`)
 
 Subscribes raw (`rospy.AnyMsg`) to `/astribot_camera/<camera>/color_compress/compressed` for each view of the robot's
 body (`rlark.io/robot-body`, `bodies.json`) and serves read-only HTTP on `S1U_NODE_ADDRESS:18891`:

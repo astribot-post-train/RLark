@@ -9,7 +9,8 @@ import cv2
 import numpy
 
 from camera_orin import VIEWS
-from camera_recovery import MEAN_SECONDS, SLOW_FPS, SLOW_SECONDS
+from camera_recovery import SLOW_FPS, SLOW_SECONDS
+from camera_wiring import MEAN_SECONDS
 
 CELL = (128, 72)
 FPS_SECONDS = 5  # the rate that is reported
