@@ -97,10 +97,9 @@ func (c *config) validate() error {
 	if c.ListenPort < 0 || c.ListenPort > 65535 || c.MTU < 576 || c.MTU > 9000 {
 		return errors.New("invalid listen port or MTU")
 	}
-	if c.Discovery != nil {
-		if err := (*discovery)(c.Discovery).validate(); err != nil {
-			return err
-		}
+	// Station API puts the site's Secret into the document whatever it holds.
+	if c.Discovery != nil && c.Discovery.RelayToken != "" && !tunneldoc.ValidRelayToken(c.Discovery.RelayToken) {
+		return errors.New("invalid discovery relay token")
 	}
 	if strings.ContainsAny(c.NodeUID+c.PublicKey, " \t\r\n\x00") || len(c.NodeUID) > 128 {
 		return errors.New("invalid node ownership metadata")

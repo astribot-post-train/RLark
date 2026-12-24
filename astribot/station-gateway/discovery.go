@@ -1,13 +1,9 @@
 package main
 
 import (
-	"cmp"
-	"encoding/base64"
-	"errors"
 	"fmt"
 	"net"
 	"net/netip"
-	"reflect"
 	"slices"
 	"strconv"
 	"time"
@@ -18,18 +14,6 @@ import (
 // discovery is what a hub looks for on its site's own network, and what it
 // lets the management plane reach there.
 type discovery tunneldoc.Discovery
-
-// validate checks the relay token: Station API puts the site's Secret into the
-// document whatever its length.
-func (d *discovery) validate() error {
-	if d.RelayToken != "" {
-		decoded, err := base64.StdEncoding.DecodeString(d.RelayToken)
-		if err != nil || len(decoded) != 32 || base64.StdEncoding.EncodeToString(decoded) != d.RelayToken {
-			return errors.New("invalid discovery relay token")
-		}
-	}
-	return nil
-}
 
 // networks are where the hub looks and what its relay reaches: the declared
 // ranges and the networks it is attached to. The SiteNetwork takes any text as
@@ -60,8 +44,7 @@ func (d *discovery) sshPorts() []int {
 // discover keeps the management relay available and checks for administrator
 // requests. Network probes run only for an outstanding operation.
 func discover(read func() *desired, api *stationClient) {
-	var serving *discovery
-	var listener net.Listener
+	var relay relayService
 	var attempt discoveryAttempt
 	const waiting = "waiting for a scan request"
 	said := lastSaid(waiting)
@@ -73,25 +56,14 @@ func discover(read func() *desired, api *stationClient) {
 			declared = (*discovery)(d.Discovery)
 			at = net.JoinHostPort(d.address.IP.String(), strconv.Itoa(declared.RelayPort))
 		}
-		if listener != nil && (listener.Addr().String() != at || !reflect.DeepEqual(serving, declared)) {
-			_ = listener.Close()
-			listener = nil
+		err := relay.follow(declared, at)
+		if err == nil && declared != nil {
+			err = attempt.poll(declared, api)
 		}
-		state := ""
-		if declared != nil && listener == nil {
-			var err error
-			if listener, err = net.Listen("tcp", at); err != nil {
-				state = fmt.Sprintf("the relay cannot listen at %s: %v", at, err)
-			} else {
-				serving = declared
-				go declared.serve(listener)
-			}
+		state := waiting
+		if err != nil {
+			state = err.Error()
 		}
-		if listener != nil {
-			if err := attempt.poll(declared, api); err != nil {
-				state = err.Error()
-			}
-		}
-		said.say("discovery: ", cmp.Or(state, waiting))
+		said.say("discovery: ", state)
 	}
 }

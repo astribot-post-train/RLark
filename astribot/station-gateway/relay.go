@@ -4,13 +4,39 @@ import (
 	"bufio"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 )
+
+// relayService is the relay this hub runs, as the document last declared it.
+type relayService struct {
+	serving  *discovery
+	listener net.Listener // nil while none is declared, or it could not listen
+}
+
+// follow makes the relay serve what is declared at the address, none for nil.
+func (r *relayService) follow(declared *discovery, at string) error {
+	if r.listener != nil && (r.listener.Addr().String() != at || !reflect.DeepEqual(r.serving, declared)) {
+		_ = r.listener.Close()
+		r.listener = nil
+	}
+	if declared == nil || r.listener != nil {
+		return nil
+	}
+	listener, err := net.Listen("tcp", at)
+	if err != nil {
+		return fmt.Errorf("the relay cannot listen at %s: %w", at, err)
+	}
+	r.serving, r.listener = declared, listener
+	go declared.serve(listener)
+	return nil
+}
 
 // serve relays every connection the listener takes until it is closed.
 func (d *discovery) serve(listener net.Listener) {

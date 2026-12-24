@@ -2,10 +2,10 @@ package controller
 
 import (
 	"context"
-	"encoding/base64"
 	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,11 +18,6 @@ const (
 )
 
 func relayTokenName(site string) string { return relayTokenPrefix + site }
-
-func validRelayToken(value []byte) bool {
-	decoded, err := base64.StdEncoding.DecodeString(string(value))
-	return err == nil && len(decoded) == 32 && base64.StdEncoding.EncodeToString(decoded) == string(value)
-}
 
 // gatewayRelayCondition reads one high-entropy token per discovery-enabled site.
 // The token is never put in status or error text, and only a document level
@@ -41,7 +36,7 @@ func (r *NetworkReconciler) gatewayRelayCondition(ctx context.Context, spec stat
 			missing = append(missing, name)
 		} else if err != nil {
 			unreadable = append(unreadable, name)
-		} else if !validRelayToken(secret.Data["token"]) {
+		} else if !tunneldoc.ValidRelayToken(string(secret.Data["token"])) {
 			invalid = append(invalid, name)
 		}
 	}
