@@ -35,28 +35,35 @@ func reportsAnotherNode(record *stationv1alpha1.NetworkEnrollment) bool {
 
 // ForgetConflictingEnrollment owns only the original NetworkEnrollment. It
 // has no Node or NodeOperation client, even if another Node uses the name.
-func ForgetConflictingEnrollment(ctx context.Context, resource dynamic.ResourceInterface, name string, expected types.UID) *refuse.Refusal {
-	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, resource, name)
-	if apierrors.IsNotFound(err) {
+func ForgetConflictingEnrollment(ctx context.Context, enrollments dynamic.ResourceInterface, name string, expected types.UID) *refuse.Refusal {
+	_, refused := deleteEnrollment(ctx, enrollments, name, errEnrollmentChanged, func(record *stationv1alpha1.NetworkEnrollment) *refuse.Refusal {
+		if record.UID != expected || !HasNodeUIDConflict(record) || !reportsAnotherNode(record) {
+			return errEnrollmentChanged
+		}
 		return nil
-	}
-	if err != nil {
-		return refuse.Unavailable(refuse.StationRequestFailed)
-	}
-	if record.UID != expected || !HasNodeUIDConflict(&record) || !reportsAnotherNode(&record) {
-		return errEnrollmentChanged
-	}
-	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &expected, ResourceVersion: &record.ResourceVersion}})
-	if apierrors.IsConflict(err) {
-		return errEnrollmentChanged
-	}
-	return refuse.Delete(err, "", refuse.StationRequestFailed)
+	})
+	return refused
 }
 
 // DeleteEnrollment deletes a site node's record when its node was removed (retired), when another Node reports under the
-// name (Conflict), or when the node does not report (is not Bound) and RLark has no Node of the name. It is deleted as it
-// was read. found is false for a record that is gone already.
+// name (Conflict), or when the node does not report (is not Bound) and RLark has no Node of the name. found is false for
+// a record that is gone already.
 func DeleteEnrollment(ctx context.Context, enrollments, nodes dynamic.ResourceInterface, name string) (found bool, refused *refuse.Refusal) {
+	changed := refuse.Conflict("the record changed while it was being deleted: look at it again")
+	return deleteEnrollment(ctx, enrollments, name, changed, func(record *stationv1alpha1.NetworkEnrollment) *refuse.Refusal {
+		if HasNodeUIDConflict(record) {
+			return refuse.Conflict("use the UID-bound action to clear this conflicting enrollment")
+		}
+		return enrollmentInUse(ctx, nodes, record)
+	})
+}
+
+// deleteEnrollment deletes the record as it was read unless the rule refuses it; changed is the answer when it was written
+// meanwhile. found is false for a record that is gone already.
+func deleteEnrollment(
+	ctx context.Context, enrollments dynamic.ResourceInterface, name string, changed *refuse.Refusal,
+	rule func(*stationv1alpha1.NetworkEnrollment) *refuse.Refusal,
+) (found bool, refused *refuse.Refusal) {
 	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
 	if apierrors.IsNotFound(err) {
 		return false, nil
@@ -64,16 +71,13 @@ func DeleteEnrollment(ctx context.Context, enrollments, nodes dynamic.ResourceIn
 	if err != nil {
 		return false, refuse.Unavailable(refuse.StationRequestFailed)
 	}
-	if HasNodeUIDConflict(&record) {
-		return true, refuse.Conflict("use the UID-bound action to clear this conflicting enrollment")
-	}
-	if refused := enrollmentInUse(ctx, nodes, &record); refused != nil {
+	if refused := rule(&record); refused != nil {
 		return true, refused
 	}
 	asRead := &metav1.Preconditions{UID: &record.UID, ResourceVersion: &record.ResourceVersion}
 	err = enrollments.Delete(ctx, name, metav1.DeleteOptions{Preconditions: asRead})
 	if apierrors.IsConflict(err) {
-		return true, refuse.Conflict("the record changed while it was being deleted: look at it again")
+		return true, changed
 	}
 	return true, refuse.Delete(err, "", refuse.StationRequestFailed)
 }
