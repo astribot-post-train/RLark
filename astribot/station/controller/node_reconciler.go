@@ -116,11 +116,7 @@ func (r *NodeReconciler) verifiedConditions(
 	if err != nil {
 		return nil, err
 	}
-	identity, err := machineIdentityCondition(ctx, r.Reader, admission, enrollment.Status.Observation, fresh)
-	if err != nil {
-		return nil, fmt.Errorf("compare observed machine identity: %w", err)
-	}
-	return []metav1.Condition{network, linked, identity}, nil
+	return []metav1.Condition{network, linked, machineIdentityCondition(admission, enrollment.Status.Observation, fresh)}, nil
 }
 
 // linkedCondition says whether RLark has the node, and as Ready.

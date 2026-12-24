@@ -7,21 +7,14 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-func robotModelRegistered(ctx context.Context, reader client.Reader, model string) (bool, error) {
-	registered, err := orNone(readRecord(ctx, reader, "RobotModel", "", model, &stationv1alpha1.RobotModel{}))
-	return registered != nil, err
-}
 
 // machineIdentityCondition compares what a node reported of its type with what its admission declares (spec.machine).
 func machineIdentityCondition(
-	ctx context.Context, reader client.Reader,
 	admission *stationv1alpha1.NodeAdmission, observation *stationv1alpha1.NodeObservation, fresh bool,
-) (metav1.Condition, error) {
-	verified := func(status metav1.ConditionStatus, reason, message string) (metav1.Condition, error) {
-		return nodeCondition("IdentityVerified", status, reason, message), nil
+) metav1.Condition {
+	verified := func(status metav1.ConditionStatus, reason, message string) metav1.Condition {
+		return nodeCondition("IdentityVerified", status, reason, message)
 	}
 	got := observation.Identity
 	switch {
@@ -33,15 +26,6 @@ func machineIdentityCondition(
 		return verified(metav1.ConditionUnknown, "DesiredUnknown", "the node has no admission that declares its machine identity")
 	}
 	want := admission.Spec.Machine
-	if want.Category == stationv1alpha1.MachineCategoryRobot && want.Model != "" {
-		registered, err := robotModelRegistered(ctx, reader, want.Model)
-		if err != nil {
-			return metav1.Condition{}, err
-		}
-		if !registered {
-			return verified(metav1.ConditionFalse, "UnknownModel", "the selected machine identity references an unknown RobotModel")
-		}
-	}
 	otherModel := want.Model != "" && got.Model != want.Model
 	if got.Category != string(want.Category) || otherModel {
 		return verified(metav1.ConditionFalse, "Mismatch", fmt.Sprintf(

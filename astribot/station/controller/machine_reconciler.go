@@ -221,9 +221,11 @@ func (r *MachineReconciler) readClass(ctx context.Context, name string) (*statio
 	if class.Spec.Kind == stationv1alpha1.MachineCategoryServer {
 		return nil, &machineRefusal{stationv1alpha1.MachineClassIncomplete, "Server classes are not joined through Machine admission"}, nil
 	}
-	if registered, err := robotModelRegistered(ctx, r.Reader, class.Spec.Model); err != nil {
+	model, err := orNone(readRecord(ctx, r.Reader, "RobotModel", "", class.Spec.Model, &stationv1alpha1.RobotModel{}))
+	if err != nil {
 		return nil, nil, fmt.Errorf("validate RobotModel for NodeClass %s: %w", name, err)
-	} else if !registered {
+	}
+	if model == nil {
 		return nil, &machineRefusal{stationv1alpha1.MachineUnknownModel, name + " refers to an unregistered RobotModel"}, nil
 	}
 	if class.Spec.Access == nil || class.Spec.Discovery == nil {
