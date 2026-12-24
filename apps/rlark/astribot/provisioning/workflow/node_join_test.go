@@ -789,6 +789,25 @@ func TestAJoinThatStoppedAtItsTunnelIsCleared(t *testing.T) {
 	}
 }
 
+// A join that stopped before its tunnel has only RLark's login key on its machine: clearing it with the password takes
+// the key off and runs nothing else there, and without the password it says that the key may be left.
+func TestClearingAJoinWithoutATunnelTakesTheLoginKeyOff(t *testing.T) {
+	for body, want := range map[string]string{`{"password":"` + joinPassword + `"}`: "removed RLark's login key", `{"machine_gone":true}`: "login key may be in root's authorized_keys"} {
+		status := newJoinStatus("SHA256:box")
+		status.Phase = rlarkv1alpha1.ClusterProvisionFailed
+		setStage(&status.Stages, &status.Stage, stagePrecheck, rlarkv1alpha1.ClusterProvisionStageFailed, "", "too little disk")
+		s := newJoinScene(t, joinNetwork(nil, nil), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
+			Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{Address: "1.2.3.4", Port: 22, User: "root"}}, Status: status})
+		code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", body)
+		if code != http.StatusOK || len(out["steps"].([]any)) != 2 || !strings.Contains(out["steps"].([]any)[0].(string), want) {
+			t.Fatalf("clear %s = %d %v", body, code, out)
+		}
+		if removed := strings.Contains(s.authorized, "sed -i") && len(s.box.ran) == 1; removed != strings.Contains(body, "password") {
+			t.Fatalf("clear %s ran %q", body, s.box.ran)
+		}
+	}
+}
+
 // Clearing a join that succeeded takes its record only: the node stays in the cluster.
 func TestClearingASucceededJoinKeepsItsNode(t *testing.T) {
 	status := newJoinStatus("SHA256:box")

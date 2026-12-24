@@ -563,6 +563,13 @@ func (g *Service) clearUnredeemedJoin(ctx context.Context, j *rlarkv1alpha1.Node
 		steps = append(steps, "machine "+j.Spec.Machine.Address+": removed the tunnel this join built and RLark's login key; the tunnel key and installer stay on the machine")
 	case machineTouched:
 		steps = append(steps, "machine "+j.Spec.Machine.Address+" untouched (no password, or gone): its tunnel service is still there")
+	case len(password) > 0:
+		if err := g.forgetJoinLoginKey(ctx, j, password, sudoPassword); err != nil {
+			return steps, err
+		}
+		steps = append(steps, "machine "+j.Spec.Machine.Address+": removed RLark's login key; the join had built no tunnel on it, and its installer stays")
+	default:
+		steps = append(steps, "machine "+j.Spec.Machine.Address+" untouched (no password, or gone): the join had built no tunnel on it; RLark's login key may be in root's authorized_keys")
 	}
 	if !j.Status.Facts.DeclaredHub {
 		return steps, nil
@@ -581,6 +588,16 @@ func (g *Service) clearUnredeemedJoin(ctx context.Context, j *rlarkv1alpha1.Node
 		return steps, fmt.Errorf("take the machine's hub declaration out of the SiteNetwork: %w", err)
 	}
 	return append(steps, fmt.Sprintf("SiteNetwork: removed the hub declaration of %s (tunnel address %s released)", j.Spec.NodeName, facts.TunnelAddress)), nil
+}
+
+// forgetJoinLoginKey takes RLark's login key off the machine of a join that built nothing else there.
+func (g *Service) forgetJoinLoginKey(ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte) error {
+	machine, _, err := g.dialNodeJoinMachine(ctx, j, password, sudoPassword)
+	if err != nil {
+		return fmt.Errorf("log in to %s@%s: %w", j.Spec.Machine.User, j.Spec.Machine.Address, err)
+	}
+	defer func() { _ = machine.Close() }()
+	return provisioning.ForgetLoginKey(ctx, machine)
 }
 
 // clearJoinTunnel runs clear-join-tunnel on the machine. A worker left there is reset only once the member's API shows
