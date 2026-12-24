@@ -5,7 +5,6 @@ import json
 import re
 import threading
 import time
-import uuid
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
@@ -50,7 +49,7 @@ class CameraHandler(BaseHTTPRequestHandler):
         self.change_source_lease()
 
     def change_source_lease(self):
-        match = re.fullmatch(r"/cameras/([a-z_]+)/h264-lease/([a-f0-9-]{36})", self.path)
+        match = re.fullmatch(r"/cameras/([a-z_]+)/h264-lease/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", self.path)
         if self.source_lease is None or not match or match[1] not in self.cameras.views:
             return self.refuse(404, "Not found")
         supplied = self.headers.get("X-RLark-Camera-Source-Key", "").encode()
@@ -58,11 +57,7 @@ class CameraHandler(BaseHTTPRequestHandler):
             return self.refuse(403, "Forbidden")
         if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
             return self.refuse(400, "Unexpected request body")
-        view, raw_id = match.groups()
-        try:
-            reader = str(uuid.UUID(raw_id))
-        except ValueError:
-            return self.refuse(400, "Invalid reader lease")
+        view, reader = match.groups()
         if self.headers.get("X-RLark-Camera-Source-Path") != self.source_lease.path + "/" + view:
             return self.refuse(409, "Publisher path does not match this robot")
         if self.command == "DELETE":
