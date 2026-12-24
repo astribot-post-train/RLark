@@ -18,8 +18,8 @@ work_dir=$(mktemp -d "$iam_dir/.provision.XXXXXX")
 trap 'rm -rf "$work_dir"' EXIT
 
 namespace=${RLARK_MANAGEMENT_NAMESPACE:-default}
-# Each Gateway role IAM calls with has the service account astribot-iam-<role>, and its token in the upstream token
-# file under the role's name.
+# Each Gateway role IAM calls with has the service account astribot-iam-<role>, kept in the Secret
+# rlark-service-account-astribot-iam-<role>, and its token in the upstream token file under the role's name.
 roles=(admin operator user)
 declare -A old_digest
 
@@ -49,14 +49,13 @@ provision_submission_keys() {
 # absent Secret leaves an empty snapshot and an empty digest. A snapshot has no
 # resourceVersion: the server refuses a rollback that names the replaced one.
 snapshot_secrets() {
-	local role name
+	local role
 	for role in "${roles[@]}"; do
-		name=astribot-iam-$role
-		management_kubectl -n "$namespace" get secret --ignore-not-found "rlark-service-account-$name" -o json |
-			jq 'del(.metadata.resourceVersion)' >"$work_dir/$name.old.json"
-		old_digest[$name]=""
-		if [[ -s $work_dir/$name.old.json ]]; then
-			old_digest[$name]=$(jq -er '.data["token-sha256"]' "$work_dir/$name.old.json" | base64 --decode)
+		management_kubectl -n "$namespace" get secret --ignore-not-found "rlark-service-account-astribot-iam-$role" -o json |
+			jq 'del(.metadata.resourceVersion)' >"$work_dir/$role.old.json"
+		old_digest[$role]=""
+		if [[ -s $work_dir/$role.old.json ]]; then
+			old_digest[$role]=$(jq -er '.data["token-sha256"]' "$work_dir/$role.old.json" | base64 --decode)
 		fi
 	done
 }
@@ -71,11 +70,10 @@ check_tokens_file() {
 
 # Whether every token in the file is the one its Secret holds the digest of.
 tokens_match_secrets() {
-	local role name digest
+	local role digest
 	for role in "${roles[@]}"; do
-		name=astribot-iam-$role
 		digest=$(jq -j --arg key "$role" '.[$key]' "$tokens_file" | sha256sum | cut -d ' ' -f1)
-		[[ ${old_digest[$name]} == "$digest" ]] || return 1
+		[[ ${old_digest[$role]} == "$digest" ]] || return 1
 	done
 }
 
@@ -88,8 +86,8 @@ generate_tokens() {
 		token="rlsa.$name.$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
 		digest=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f1)
 		printf '%s' "$token" >"$work_dir/token-$role"
-		if [[ -s $work_dir/$name.old.json ]]; then
-			jq --arg digest "$digest" '.data["token-sha256"] = ($digest | @base64)' "$work_dir/$name.old.json" >"$work_dir/$name.json"
+		if [[ -s $work_dir/$role.old.json ]]; then
+			jq --arg digest "$digest" '.data["token-sha256"] = ($digest | @base64)' "$work_dir/$role.old.json" >"$work_dir/$role.json"
 			continue
 		fi
 		jq -n --arg name "$name" --arg role "$role" --arg digest "$digest" --arg namespace "$namespace" '{
@@ -108,21 +106,21 @@ generate_tokens() {
 				"tenant-ids": "default",
 				"token-sha256": $digest
 			} | map_values(@base64))
-		}' >"$work_dir/$name.json"
+		}' >"$work_dir/$role.json"
 	done
 }
 
-# Put back the Secrets of the accounts named, removing those that did not exist.
+# Put back the Secrets of the roles named, removing those that did not exist.
 restore_secrets() {
-	local name rollback_failed=false
-	for name in "$@"; do
-		if [[ -s $work_dir/$name.old.json ]]; then
-			if ! management_kubectl apply -f "$work_dir/$name.old.json" >/dev/null; then
-				printf 'Failed to restore prior Secret %s.\n' "$name" >&2
+	local role rollback_failed=false
+	for role in "$@"; do
+		if [[ -s $work_dir/$role.old.json ]]; then
+			if ! management_kubectl apply -f "$work_dir/$role.old.json" >/dev/null; then
+				printf 'Failed to restore prior Secret astribot-iam-%s.\n' "$role" >&2
 				rollback_failed=true
 			fi
-		elif ! management_kubectl -n "$namespace" delete secret "rlark-service-account-$name" --ignore-not-found >/dev/null; then
-			printf 'Failed to remove newly created Secret %s.\n' "$name" >&2
+		elif ! management_kubectl -n "$namespace" delete secret "rlark-service-account-astribot-iam-$role" --ignore-not-found >/dev/null; then
+			printf 'Failed to remove newly created Secret astribot-iam-%s.\n' "$role" >&2
 			rollback_failed=true
 		fi
 	done
@@ -132,12 +130,11 @@ restore_secrets() {
 }
 
 apply_secrets() {
-	local role name attempted=()
+	local role attempted=()
 	for role in "${roles[@]}"; do
-		name=astribot-iam-$role
-		attempted+=("$name")
-		if ! management_kubectl apply -f "$work_dir/$name.json" >/dev/null; then
-			printf 'Could not provision Gateway service account %s in namespace %s; restoring prior Secret state.\n' "$name" "$namespace" >&2
+		attempted+=("$role")
+		if ! management_kubectl apply -f "$work_dir/$role.json" >/dev/null; then
+			printf 'Could not provision Gateway service account astribot-iam-%s in namespace %s; restoring prior Secret state.\n' "$role" "$namespace" >&2
 			restore_secrets "${attempted[@]}"
 			exit 1
 		fi
