@@ -13,9 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// EntryHostKeyAnnotation is, on a NodeAdmission and on the member Node,
-// the SSH host key the machine's entry device got when the machine joined.
-const EntryHostKeyAnnotation = "rlark.io/entry-host-key"
+const EntryHostKeyAnnotation = stationv1alpha1.EntryHostKeyAnnotation
 
 var (
 	//go:embed scripts/entry-host-key.sh

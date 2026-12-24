@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -140,7 +142,7 @@ func TestAHubsDiscoveredHostsBecomeMachinesOfTheClassWhoseKeyTheyShow(t *testing
 	// station-controller to look at the machine by it (one set up anew shows it), and does not drop it.
 	admission := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
-		"metadata": map[string]interface{}{"name": "s1u-01-x86", "namespace": "agents-robots", "annotations": map[string]interface{}{entryHostKeyAnnotation: rotated}},
+		"metadata": map[string]interface{}{"name": "s1u-01-x86", "namespace": "agents-robots", "annotations": map[string]interface{}{stationv1alpha1.EntryHostKeyAnnotation: rotated}},
 		"spec":     map[string]interface{}{"clusterID": "robots"},
 	}}
 	if _, err := client.Resource(NodeAdmissionGVR).Namespace("agents-robots").Create(context.Background(), admission, metav1.CreateOptions{}); err != nil {
@@ -308,5 +310,30 @@ func TestRoutedHostsAreKnownBySSHHostKeyOrSharedFactoryClass(t *testing.T) {
 	}
 	if _, err := machines.Get(context.Background(), "lab-ipc0a83d1e-2", metav1.GetOptions{}); err != nil {
 		t.Fatalf("new robot at reused IP did not get distinct Machine: %v", err)
+	}
+}
+
+func TestDiscoveryKeepsNoMoreUnclassifiedMachinesThanTheLimit(t *testing.T) {
+	index := &discoveryIndex{site: "lab", via: "10.254.240.5:18022", scanID: "scan", includeUnclassified: true, unclassified: maxUnclassified - 1,
+		addressOfName: map[string]string{}, byHostKey: map[string]string{}, reported: map[string]bool{}}
+	machines := testDynamicClient().Resource(MachineGVR).Namespace("station-system")
+	host := func(address, key string) nodeapi.Host {
+		return nodeapi.Host{Address: address, Port: 22, HostKey: "SHA256:" + strings.Repeat(key, 43), HostKeyAlgorithm: "ssh-ed25519", Banner: "SSH-2.0-test", Unclassified: true}
+	}
+	for _, seen := range []struct {
+		host nodeapi.Host
+		full bool
+	}{{host("192.168.31.7", "a"), false}, {host("192.168.31.8", "b"), true}, {host("203.0.113.9", "c"), false}} {
+		if full, err := index.keep(t.Context(), machines, seen.host, time.Now()); err != nil || full != seen.full {
+			t.Fatalf("%s: full %v, %v", seen.host.Address, full, err)
+		}
+	}
+	// A Machine kept before the limit was reached is still updated.
+	index.reported = map[string]bool{}
+	if full, err := index.keep(t.Context(), machines, host("192.168.31.70", "a"), time.Now()); err != nil || full {
+		t.Fatalf("a known host at the limit: full %v, %v", full, err)
+	}
+	if kept, err := machines.Get(t.Context(), hostKeyMachineName("lab", host("", "a").HostKey), metav1.GetOptions{}); err != nil || nestedString(kept, "status", "entry", "address") != "192.168.31.70" {
+		t.Fatalf("the known host: %v, %v", kept, err)
 	}
 }

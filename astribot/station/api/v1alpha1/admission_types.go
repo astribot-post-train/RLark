@@ -4,6 +4,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// EntryHostKeyAnnotation is, on a NodeAdmission and on the member Node,
+// the SSH host key the machine's entry device got when the machine joined.
+const EntryHostKeyAnnotation = "rlark.io/entry-host-key"
+
 // NodeAdmission lets one machine that is not yet a node join: an operator
 // writes it and hands the machine the one-time code whose hash it holds. The
 // machine redeems the code at Station API with its WireGuard public key and
