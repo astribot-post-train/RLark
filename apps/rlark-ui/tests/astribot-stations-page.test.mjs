@@ -51,9 +51,14 @@ const panel = (await Promise.all([
 const dialog = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraDialogMedia.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/cameraPlayback.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useModalDialog.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
 ])).join("\n");
-const dialogShell = await readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8");
+const dialogShell = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useModalDialog.ts", import.meta.url), "utf8"),
+])).join("\n");
 const fields = await readFile(new URL("../src/astribot/pages/StationFields.tsx", import.meta.url), "utf8");
 const nodeLinks = await readFile(new URL("../src/astribot/components/NodeLinks.tsx", import.meta.url), "utf8");
 const cardsIndex = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");

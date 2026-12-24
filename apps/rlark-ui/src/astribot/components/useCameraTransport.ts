@@ -5,6 +5,23 @@ import { cameraTransportPlan, stationWhepEnabled, whepRetryBlocked } from "../li
 import { useCameraClock } from "./useCameraClock";
 import { useStationWhep } from "./useStationWhep";
 
+type CameraTransportOptions = {
+  leaseID: string;
+  priority: "dialog" | "card";
+  node: string;
+  namespace: string;
+  view: CameraView | undefined;
+  fps: CameraFps;
+  nodeUID?: string;
+  mediaClient?: CameraMediaClient;
+  allowWhep: boolean;
+  // Whether the view may take a stream now, over either transport.
+  whepWanted: boolean;
+  mjpegWanted: boolean;
+  // Whether the view shows a picture at all: one that waits for its WHEP slot shows still frames.
+  showing: boolean;
+};
+
 // How one camera reaches the page: WHEP where the build enables it, else MJPEG once the scheduler grants a slot, with
 // still frames while neither plays. With WHEP on, MJPEG starts only after a technical failure.
 export function useCameraTransport(
@@ -22,22 +39,7 @@ export function useCameraTransport(
     whepWanted,
     mjpegWanted,
     showing,
-  }: {
-    leaseID: string;
-    priority: "dialog" | "card";
-    node: string;
-    namespace: string;
-    view: CameraView | undefined;
-    fps: CameraFps;
-    nodeUID?: string;
-    mediaClient?: CameraMediaClient;
-    allowWhep: boolean;
-    // Whether the view may take a stream now, over either transport.
-    whepWanted: boolean;
-    mjpegWanted: boolean;
-    // Whether the view shows a picture at all: one that waits for its WHEP slot shows still frames.
-    showing: boolean;
-  },
+  }: CameraTransportOptions,
 ) {
   const whepOn = allowWhep && stationWhepEnabled(node);
   const [liveGranted, setLiveGranted] = useState(false);

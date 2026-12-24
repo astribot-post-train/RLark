@@ -1,26 +1,14 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import { Camera } from "lucide-react";
 import { request } from "../../api";
 import { StatusPill } from "../components/StatusPill";
 import { useCameraDialogMedia, type PreviewShot } from "../components/useCameraDialogMedia";
 import { useCameraTransport } from "../components/useCameraTransport";
+import { useModalDialog } from "../components/useModalDialog";
 import { usePageForeground } from "../components/usePageForeground";
 import { bilingual } from "../i18n";
 import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";
 import "./CameraPreviewDialog.css";
-
-// Opens the native dialog once, and tells the page when it closes, by its button or by Escape.
-function useModalDialog(dialog: RefObject<HTMLDialogElement | null>, onDismiss: () => void) {
-  const dismiss = useRef(onDismiss);
-  dismiss.current = onDismiss;
-  useEffect(() => {
-    const element = dialog.current!;
-    if (!element.open) element.showModal();
-    const closed = () => dismiss.current();
-    element.addEventListener("close", closed);
-    return () => element.removeEventListener("close", closed);
-  }, [dialog]);
-}
 
 function PreviewHead({
   identity,
@@ -180,36 +168,27 @@ export function CameraPreviewDialog({
   const fetchable = present && (!mediaClient || Boolean(cell?.frames));
   const stillsOnly = Boolean(mediaClient && !allowWhep);
 
+  const camera = { node, namespace, view, nodeUID };
   const transport = useCameraTransport(whepVideo, {
+    ...camera,
     leaseID: `dialog:${namespace}/${node}/${view}`,
     priority: "dialog",
-    node,
-    namespace,
-    view,
     fps,
-    nodeUID,
     mediaClient,
     allowWhep,
     whepWanted: foreground && present,
     mjpegWanted: fetchable && !stillsOnly,
     showing: true,
   });
-  const media = useCameraDialogMedia({
-    node,
-    namespace,
-    view,
+  const media = useCameraDialogMedia(camera, {
     fps,
-    nodeUID,
-    fetchable,
-    requestMjpeg: transport.requestMjpeg,
-    liveGranted: transport.liveGranted,
+    streaming: transport.streaming,
     // Technical and 429 fallbacks use the still-frame endpoint, as does the guest's snapshot-only preview. 401/403
     // never reach it.
     wantsStills: foreground && fetchable && (stillsOnly || transport.whepNeedsStill),
     load: mediaClient?.request ?? request,
     cameraClock: transport.cameraClock,
   });
-
   useModalDialog(dialog, onDismiss);
 
   const identity = stillsOnly ? [namespace, node, nodeUID].filter(Boolean).join(" · ") : node;

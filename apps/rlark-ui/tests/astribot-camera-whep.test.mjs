@@ -882,6 +882,8 @@ test("the card and dialog gate WHEP on the flag and keep the JPEG stream path", 
     readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraDialogMedia.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/lib/cameraPlayback.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useModalDialog.ts", import.meta.url), "utf8"),
   ])).join("\n");
   const hook = await readFile(new URL("../src/astribot/components/useStationWhep.ts", import.meta.url), "utf8");
   for (const surface of [card, dialog]) assert.match(surface, /= useCameraTransport\(whepVideo/);
