@@ -274,18 +274,22 @@ func (a *attempt) write(ctx context.Context, reached phase) error {
 		updated, err := a.Member.CoreV1().ConfigMaps(clusterupgrade.Namespace).Update(call, next, metav1.UpdateOptions{})
 		if err != nil {
 			// A timed-out update may have succeeded before its response was lost.
-			current, readErr := a.readState(call)
-			if readErr != nil {
+			var readErr error
+			if updated, readErr = a.readState(call); readErr != nil {
 				return errors.Join(err, readErr)
 			}
-			written := []string{checkpointKey, "image", "deploy-config", clusterupgrade.StockAttemptKey}
-			differs := func(key string) bool { return current.Data[key] != next.Data[key] }
-			if current.UID != next.UID || slices.ContainsFunc(written, differs) {
+			if !sameRecord(updated, next) {
 				return err
 			}
-			updated = current
 		}
 		a.current = updated
 		return nil
 	})
+}
+
+// sameRecord reports whether live holds everything that an attempt writes into the state.
+func sameRecord(live, next *corev1.ConfigMap) bool {
+	written := []string{checkpointKey, "image", "deploy-config", clusterupgrade.StockAttemptKey}
+	differs := func(key string) bool { return live.Data[key] != next.Data[key] }
+	return live.UID == next.UID && !slices.ContainsFunc(written, differs)
 }

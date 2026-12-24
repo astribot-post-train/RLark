@@ -92,7 +92,7 @@ func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, app
 	status := review.Status
 	podNames := status.User.Extra["authentication.kubernetes.io/pod-name"]
 	podUIDs := status.User.Extra["authentication.kubernetes.io/pod-uid"]
-	authenticated := status.Authenticated && status.Error == "" && slices.Contains(status.Audiences, BrokerAudience)
+	authenticated := status.Authenticated && slices.Contains(status.Audiences, BrokerAudience)
 	executorAccount := status.User.Username == "system:serviceaccount:"+Namespace+":"+JobServiceAccount
 	boundToPod := slices.Equal(podNames, authv1.ExtraValue{identity.PodName}) &&
 		slices.Equal(podUIDs, authv1.ExtraValue{identity.PodUID})
