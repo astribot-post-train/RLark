@@ -44,10 +44,11 @@ for (const name of officialTests) {
   await import(copy.href);
 }
 
-test("our Clusters page delegates to the official page rather than forking it", async () => {
-  const source = await readFile(new URL("../src/astribot/pages/Clusters.tsx", import.meta.url), "utf8");
-  assert.match(source, /from "\.\.\/\.\.\/pages\/Clusters"/);
-  assert.doesNotMatch(source, /navigator\.clipboard/);
+test("the official node page shows our title, robot and link parts", async () => {
+  const source = await readFile(new URL("../src/pages/Clusters.tsx", import.meta.url), "utf8");
+  assert.match(source, /from "\.\.\/astribot\/components\/NodeDetailParts"/);
+  for (const part of ["NodeDetailTitle", "RobotDetail", "NodeDetailLinks"]) assert.match(source, new RegExp(`<${part} node=\\{node\\} zh=\\{zh\\}`));
+  assert.match(source, /from "\.\.\/astribot\/components\/NodeResourceBrowser"/);
 });
 
 test("our Storage page masks its table on refresh and re-exports the official files browser", async () => {
@@ -60,9 +61,8 @@ test("our Storage page masks its table on refresh and re-exports the official fi
 test("the consoles mount our pages in place of the official ones", async () => {
   const read = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
   const [app, adminApp, adminPage] = await Promise.all([read("App.tsx"), read("admin/AdminApp.tsx"), read("admin/AdminPage.tsx")]);
-  for (const page of ["Clusters", "ClusterManagement", "Storage"]) assert.match(app, new RegExp(`from "\\./astribot/pages/${page}"`));
+  for (const page of ["ClusterManagement", "Storage"]) assert.match(app, new RegExp(`from "\\./astribot/pages/${page}"`));
   for (const page of ["ClusterManagement", "Storage"]) assert.match(adminApp, new RegExp(`from "\\.\\./astribot/pages/${page}"`));
-  assert.match(adminPage, /from "\.\.\/astribot\/pages\/Clusters"/);
   assert.match(adminPage, /from "\.\.\/astribot\/components\/NodeResourceBrowser"/);
-  for (const source of [app, adminApp, adminPage]) assert.doesNotMatch(source, /from "\.\.?\/(pages\/(Clusters|ClusterManagement|Storage)|components\/NodeResourceBrowser)"/);
+  for (const source of [app, adminApp, adminPage]) assert.doesNotMatch(source, /from "\.\.?\/(pages\/(ClusterManagement|Storage)|components\/NodeResourceBrowser)"/);
 });

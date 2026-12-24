@@ -64,6 +64,11 @@ import { NodeResourceBrowser } from "../astribot/components/NodeResourceBrowser"
 import { ClusterName } from "../astribot/components/ClusterName";
 import { NodeName } from "../astribot/components/NodeName";
 import { useClusters } from "../astribot/components/useClusters";
+import {
+  NodeDetailLinks,
+  NodeDetailTitle,
+  RobotDetail,
+} from "../astribot/components/NodeDetailParts";
 import { nodeLabel } from "../astribot/lib/displayName";
 import { formatChinaDateTime } from "../utils/time";
 import {
@@ -113,16 +118,13 @@ export function ClustersPage({
   initialView,
   selectedNodeName,
   onNavigate,
-  renderNodeDetail,
+  onTaskNavigate,
 }: {
   copy: Copy;
   initialView?: "clusters" | "nodes";
   selectedNodeName?: string;
   onNavigate?: (name?: string) => void;
-  renderNodeDetail: (
-    node: CRDNode,
-    onNodeUpdated: (saved: CRDNode) => void,
-  ) => ReactNode;
+  onTaskNavigate?: (name: string) => void;
 }) {
   const zh = c.nav.overview === "总览";
   const clusters = useClusters();
@@ -283,16 +285,21 @@ export function ClustersPage({
             </span>
           </div>
         </div>
-        {renderNodeDetail(selectedNodeObj, (saved) =>
-          setRealNodes((current) =>
-            current.map((n) =>
-              n.metadata.namespace === saved.metadata.namespace &&
-              n.metadata.name === saved.metadata.name
-                ? saved
-                : n,
-            ),
-          ),
-        )}
+        <NodeDetailReal
+          node={selectedNodeObj}
+          copy={c}
+          onTaskNavigate={onTaskNavigate}
+          onNodeSaved={(saved) =>
+            setRealNodes((current) =>
+              current.map((n) =>
+                n.metadata.namespace === saved.metadata.namespace &&
+                n.metadata.name === saved.metadata.name
+                  ? saved
+                  : n,
+              ),
+            )
+          }
+        />
       </div>
     );
   }
@@ -604,17 +611,13 @@ export function NodeDetailReal({
   copy: c,
   onTaskNavigate,
   showConditions = false,
-  title,
-  afterHeader,
-  beforeSideInfo,
+  onNodeSaved,
 }: {
   node: CRDNode;
   copy: Copy;
   onTaskNavigate?: (name: string) => void;
   showConditions?: boolean;
-  title: ReactNode;
-  afterHeader: ReactNode;
-  beforeSideInfo: ReactNode;
+  onNodeSaved?: (node: CRDNode) => void;
 }) {
   const zh = c.nav.overview === "总览";
   const clusters = useClusters();
@@ -868,7 +871,7 @@ export function NodeDetailReal({
               <span className="eyebrow">
                 {zh ? "节点运行概况" : "Node overview"}
               </span>
-              {title}
+              <NodeDetailTitle node={node} zh={zh} onSaved={onNodeSaved} />
               <p>
                 <Network size={13} />{" "}
                 <ClusterName clusters={clusters} namespace={node.metadata.namespace ?? "default"} />
@@ -892,7 +895,7 @@ export function NodeDetailReal({
             </span>
           </div>
         </header>
-        {afterHeader}
+        <RobotDetail node={node} zh={zh} />
 
         <div className="node-insight-facts">
           <div>
@@ -1129,7 +1132,7 @@ export function NodeDetailReal({
           </div>
 
           <aside className="node-insight-side">
-            {beforeSideInfo}
+            <NodeDetailLinks node={node} zh={zh} />
             <section className="node-insight-section">
               <div className="node-insight-section-head">
                 <div>

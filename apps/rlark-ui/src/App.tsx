@@ -9,7 +9,7 @@ import { withWebBase } from "./astribot/lib/webBase";
 import { Logo, Header, PlatformFooter } from "./components/shared";
 import { TerminalPage } from "./components/terminal";
 import { Overview } from "./pages/Overview";
-import { ClustersPage } from "./astribot/pages/Clusters";
+import { ClustersPage } from "./pages/Clusters";
 import { ClusterManagementPage } from "./astribot/pages/ClusterManagement";
 import { JobsPage } from "./pages/Jobs";
 import { WorkflowsPage } from "./pages/Workflows";
