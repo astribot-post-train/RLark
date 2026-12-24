@@ -63,7 +63,8 @@ var stagesOfKind = map[operationKind][]string{
 	kindVendorJoin: {stagePreflight, stageUplink, stagePush, stageInstall},
 	// The entry device keeps its keys in both: what the vendor's software trusts of it stays.
 	kindTakeover: {
-		stageIdle, stagePreflight, stageUplink, stagePush, stageInstall, stageVerifyNode, stageVerifyRLark, stageSettle, stageVerifyAddons, stageSchedulable,
+		stageIdle, stagePreflight, stageUplink, stagePush, stageInstall,
+		stageVerifyNode, stageVerifyRLark, stageSettle, stageVerifyAddons, stageSchedulable,
 	},
 	kindResume:        {stageResume, stageVerifyNode, stageDeclare, stageVerifyRLark, stageSchedulable},
 	kindReturn:        {stagePreflight, stagePark, stageDrain, stageDeleteNode, stageHold},

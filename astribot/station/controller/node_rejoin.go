@@ -22,8 +22,12 @@ func isRejoin(op *stationv1alpha1.NodeOperation) bool {
 	return op.Spec.Action == "Join" && strings.HasPrefix(op.Spec.RequestID, rejoinRequestPrefix)
 }
 
-//go:embed scripts/restore-tunnel.sh
-var restoreTunnelScript string
+var (
+	//go:embed scripts/read-public-key.sh
+	readPublicKeyScript string
+	//go:embed scripts/restore-tunnel.sh
+	restoreTunnelScript string
+)
 
 // rejoin is the only stage (Preflight) of a rejoin that runs on the machine:
 // the machine keeps its node and its WireGuard key, gets back the tunnel
@@ -42,7 +46,7 @@ func (s machineStage) rejoin(ctx context.Context) (done bool, nodeUID string, er
 		return false, "", err
 	}
 	defer node.Close()
-	localKey, err := RunNodeSudoScript(ctx, node, "test -s /var/lib/station/wg/private.key && /opt/rlark/bin/station-gateway --key /var/lib/station/wg/private.key --public-key", sudo)
+	localKey, err := RunNodeSudoScript(ctx, node, readPublicKeyScript, sudo)
 	if err != nil {
 		return false, "", fmt.Errorf("%w: existing WireGuard key is unavailable: %v", ErrRejoinStateUnavailable, err)
 	}
@@ -77,7 +81,8 @@ func (s machineStage) joinedRobot(ctx context.Context) (*stationv1alpha1.Network
 	}
 	// The controller computed the document and station-gateway validates it: its hash is what proves it is unchanged.
 	status, digest := enrollment.Status, sha256.Sum256([]byte(enrollment.Status.Config))
-	sameNode := enrollment.Spec.ClusterID == s.op.Spec.ClusterID && enrollment.Spec.NodeUID == s.op.Spec.NodeUID && enrollment.Spec.PublicKey == spec.PublicKey
+	recorded := enrollment.Spec
+	sameNode := recorded.ClusterID == s.op.Spec.ClusterID && recorded.NodeUID == s.op.Spec.NodeUID && recorded.PublicKey == spec.PublicKey
 	configured := status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled && status.Config != "" && status.ConfigHash == hex.EncodeToString(digest[:])
 	if !sameNode || !configured {
 		return nil, errors.New("original NetworkEnrollment identity or configuration does not match")

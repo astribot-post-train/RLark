@@ -53,16 +53,23 @@ func (d *InstallerJoinDriver) addonsReady(ctx context.Context, op *stationv1alph
 
 // readyOn says whether the DaemonSet has a ready pod on the node.
 func readyOn(ctx context.Context, member kubernetes.Interface, set appsv1.DaemonSet, nodeName string) (bool, error) {
-	pods, err := member.CoreV1().Pods(set.Namespace).List(ctx, metav1.ListOptions{LabelSelector: metav1.FormatLabelSelector(set.Spec.Selector), FieldSelector: "spec.nodeName=" + nodeName})
+	pods, err := member.CoreV1().Pods(set.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: metav1.FormatLabelSelector(set.Spec.Selector),
+		FieldSelector: "spec.nodeName=" + nodeName,
+	})
 	if err != nil {
 		return false, err
 	}
 	return slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool {
 		// The field selector again: not every API in front of a cluster filters by it.
-		return pod.Spec.NodeName == nodeName && pod.DeletionTimestamp == nil && slices.ContainsFunc(pod.Status.Conditions, func(condition corev1.PodCondition) bool {
-			return condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue
-		})
+		return pod.Spec.NodeName == nodeName && pod.DeletionTimestamp == nil && podReady(pod)
 	}), nil
+}
+
+func podReady(pod corev1.Pod) bool {
+	return slices.ContainsFunc(pod.Status.Conditions, func(condition corev1.PodCondition) bool {
+		return condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue
+	})
 }
 
 // published reads a file an addon publishes, in the first of the directories that holds it.

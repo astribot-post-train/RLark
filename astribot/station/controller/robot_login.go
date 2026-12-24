@@ -99,8 +99,7 @@ func (s machineStage) dialThroughTunnel(ctx context.Context, robot classMachine)
 	node, err := DialNodeSSH(ctx, tunnel)
 	if err != nil {
 		// Neither way in answers: the robot is not there (off, unplugged), which a return can go on without.
-		var mismatch *SSHHostKeyMismatchError
-		if !errors.Is(err, ErrSSHCredentialRejected) && !errors.As(err, &mismatch) {
+		if !refusedLogin(err) {
 			err = fmt.Errorf("%w: %v", ErrSSHJumpUnreachable, err)
 		}
 		return robotLogin{err: fmt.Errorf("the entry device does not answer and neither does the tunnel: %w", err)}

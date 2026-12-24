@@ -39,7 +39,8 @@ func nodeOperationFailureCondition(stage string, err error) (string, string) {
 		return problem, "Node operation stage " + stage + " could not log in to the machine: " + err.Error()
 	}
 	if memberClusterUnreachable(stage, err) {
-		return "MemberClusterUnreachable", "Node operation stage " + stage + " could not reach the member cluster API before the timeout. The cluster, its API endpoint, or its credentials may be offline; retry once the cluster is reachable."
+		return "MemberClusterUnreachable", "Node operation stage " + stage + " could not reach the member cluster API before the timeout. " +
+			"The cluster, its API endpoint, or its credentials may be offline; retry once the cluster is reachable."
 	}
 	switch {
 	case errors.Is(err, ErrRejoinStateUnavailable):
@@ -49,7 +50,8 @@ func nodeOperationFailureCondition(stage string, err error) (string, string) {
 	case errors.Is(err, ErrInstallerFailed):
 		return "InstallerFailed", err.Error()
 	case errors.Is(err, ErrNodeIdentityChanged):
-		return "NodeIdentityChanged", "Node UID changed or the target Node is deleting; no different Node was modified. If the node's record shows a conflict, delete the record and the node registers again."
+		return "NodeIdentityChanged", "Node UID changed or the target Node is deleting; no different Node was modified. " +
+			"If the node's record shows a conflict, delete the record and the node registers again."
 	case errors.Is(err, ErrNodeDrainBlocked):
 		return "DrainBlocked", err.Error()
 	case errors.Is(err, ErrNodeStageUnavailable):
