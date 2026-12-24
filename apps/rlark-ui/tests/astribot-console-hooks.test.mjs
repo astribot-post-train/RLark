@@ -460,7 +460,7 @@ test("the IAM page asks again on a retry, and signs in and out of a console with
     const shared = {
       react,
       "../../api": { ApiError, AUTH_TOKEN_KEY: "token", clearAuthSession: () => stored.clear() },
-      "./api": { standardRoles: ["admin"], userFromDto: ({ id, role }) => ({ id, role }) },
+      "./api": { standardRoles: ["admin"] },
       "./client": { iamClient },
       "./i18n": { iamText: (_, key) => key },
       "./portal": { iamPortalEnabled: () => false, persistNativeSession: (token) => stored.set("token", token) },

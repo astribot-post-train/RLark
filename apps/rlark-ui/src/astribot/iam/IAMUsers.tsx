@@ -1,31 +1,24 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronDown, Search, ShieldCheck, UserRoundPlus, UsersRound, X } from "lucide-react";
-import { iamText as text, type IAMMessage } from "./i18n";
+import { iamText as text } from "./i18n";
 import type { IAMRole, IAMUser } from "./api";
-import { dateLabel, FilterSelect, initials, PageHeading, SearchField, Stats } from "./parts";
+import { dateLabel, FilterSelect, initials, PageHeading, SearchField, Stats, userStatus } from "./parts";
 
 export type UserAction = "edit" | "reset" | "disable" | "enable" | "delete";
 export type OnUserAction = (kind: UserAction, user: IAMUser, trigger: HTMLElement) => void;
-export type UserFilters = { query: string; role: "" | IAMRole; status: "" | IAMUser["status"] };
+export type UserFilters = { query: string; role: "" | IAMRole; status: "" | ReturnType<typeof userStatus> };
 export const noUserFilters: UserFilters = { query: "", role: "", status: "" };
 
 const columns = ["userColumn", "role", "status", "lastLogin", "created", "actions"] as const;
 
 // The actions an administrator can take on another account, in menu order.
-export function userActions(user: IAMUser): Array<{ kind: UserAction; label: IAMMessage }> {
-  const toggle = user.status === "active" ? "disable" : "enable";
-  return [
-    { kind: "edit", label: "edit" },
-    { kind: "reset", label: "reset" },
-    { kind: toggle, label: toggle },
-    { kind: "delete", label: "delete" },
-  ];
-}
+export const userActions = ({ disabled }: IAMUser): UserAction[] =>
+  ["edit", "reset", disabled ? "enable" : "disable", "delete"];
 
 function matches(user: IAMUser, filters: UserFilters) {
   const query = filters.query.trim().toLowerCase();
   const named = user.username.toLowerCase().includes(query) || user.displayName.toLowerCase().includes(query);
-  return named && (!filters.role || user.role === filters.role) && (!filters.status || user.status === filters.status);
+  return named && (!filters.role || user.role === filters.role) && (!filters.status || userStatus(user) === filters.status);
 }
 
 function ActionMenu({ zh, user, open, setOpen, onAction }: {
@@ -47,7 +40,7 @@ function ActionMenu({ zh, user, open, setOpen, onAction }: {
       </button>
       {open && (
         <div className="iam-action-popover" role="menu">
-          {userActions(user).map(({ kind, label }) => (
+          {userActions(user).map((kind) => (
             <button
               key={kind}
               type="button"
@@ -55,7 +48,7 @@ function ActionMenu({ zh, user, open, setOpen, onAction }: {
               className={kind === "delete" ? "is-danger" : undefined}
               onClick={(event) => choose(kind, event.currentTarget)}
             >
-              {text(zh, label)}
+              {text(zh, kind)}
             </button>
           ))}
         </div>
@@ -96,7 +89,7 @@ function UserRow({ zh, user, self, menuOpen, setMenuOpen, onAction, onSelect }: 
       </td>
       <td data-label={text(zh, "role")}><span className={`iam-pill ${adminClass}`}>{text(zh, user.role)}</span></td>
       <td data-label={text(zh, "status")}>
-        <span className={`iam-status ${user.status}`}><i />{text(zh, user.status)}</span>
+        <span className={`iam-status ${userStatus(user)}`}><i />{text(zh, userStatus(user))}</span>
       </td>
       <td data-label={text(zh, "lastLogin")}>{dateLabel(user.lastLoginAt, zh)}</td>
       <td data-label={text(zh, "created")}>{dateLabel(user.createdAt, zh)}</td>
@@ -116,9 +109,9 @@ function UserStats({ zh, users }: { zh: boolean; users: IAMUser[] }) {
   return (
     <Stats items={[
       { label: text(zh, "totalUsers"), value: users.length, icon: UsersRound },
-      { label: text(zh, "enabledUsers"), value: count((user) => user.status === "active"), icon: Check, tone: "success" },
+      { label: text(zh, "enabledUsers"), value: count((user) => !user.disabled), icon: Check, tone: "success" },
       { label: text(zh, "adminCount"), value: count((user) => user.role === "admin"), icon: ShieldCheck, tone: "accent" },
-      { label: text(zh, "disabledUsers"), value: count((user) => user.status === "disabled"), icon: X, tone: "muted" },
+      { label: text(zh, "disabledUsers"), value: count((user) => user.disabled), icon: X, tone: "muted" },
     ]} />
   );
 }

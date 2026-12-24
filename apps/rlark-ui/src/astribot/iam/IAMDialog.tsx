@@ -2,7 +2,7 @@ import { useRef, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { iamText as text, type IAMMessage } from "./i18n";
 import type { IAMRole, IAMUser } from "./api";
-import { eventLabels, useModalKeyboard } from "./parts";
+import { useModalKeyboard } from "./parts";
 import { trapFocus } from "../components/dialogKeyboard";
 import { TextField } from "../components/TextField";
 import type { IamOverlays } from "./useIamOverlays";
@@ -114,7 +114,7 @@ function IAMConfirmation({ zh, overlays, busy, kind, user, onConfirm }: DialogBo
       <p>{kind === "delete" ? `${user.username} · ${question}` : question}</p>
       <DialogFooter
         zh={zh} overlays={overlays} busy={busy}
-        label={eventLabels[kind]} danger={kind === "delete"} onConfirm={onConfirm}
+        label={kind} danger={kind === "delete"} onConfirm={onConfirm}
       />
     </div>
   );
@@ -161,7 +161,7 @@ export function IAMDialog({
     >
       <div className="iam-modal" ref={dialogRef} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="iam-dialog-title">
         <div className="iam-modal-heading">
-          <h2 id="iam-dialog-title">{text(zh, eventLabels[dialog.kind])}</h2>
+          <h2 id="iam-dialog-title">{text(zh, dialog.kind === "create" ? "createUser" : dialog.kind)}</h2>
           <button type="button" className="iam-icon-button" aria-label={text(zh, "close")} onClick={closeDialog}>
             <X size={18} />
           </button>

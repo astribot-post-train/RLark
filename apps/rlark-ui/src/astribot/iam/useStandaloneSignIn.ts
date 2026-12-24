@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../../api";
-import { standardRoles, userFromDto, type IAMUser } from "./api";
+import { standardRoles, type IAMUser } from "./api";
 import { iamClient } from "./client";
 import { iamText as text } from "./i18n";
 import { persistNativeSession } from "./portal";
@@ -13,7 +13,7 @@ async function authenticate(name: string, password: string, zh: boolean): Promis
   // A robot operator works on the page of their own, not in this console.
   if (!standardRoles.includes(result.role)) throw new Error(text(zh, "invalidLoginResponse"));
   persistNativeSession(result.token, result.role, result.user.username);
-  return userFromDto(result.user);
+  return result.user;
 }
 
 function loginFailureMessage(error: unknown, zh: boolean): string {

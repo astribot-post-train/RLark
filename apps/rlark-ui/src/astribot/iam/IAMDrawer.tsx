@@ -2,7 +2,7 @@ import { useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { iamText as text } from "./i18n";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabel, initials, useModalKeyboard } from "./parts";
+import { dateLabel, eventLabel, initials, useModalKeyboard, userStatus } from "./parts";
 import { trapFocus } from "../components/dialogKeyboard";
 import { userActions, type OnUserAction } from "./IAMUsers";
 
@@ -42,7 +42,7 @@ function IAMAccountFacts({ zh, user }: { zh: boolean; user: IAMUser }) {
         <Fact label={text(zh, "role")}>
           <span className={`iam-pill ${user.role === "admin" ? "is-admin" : ""}`}>{text(zh, user.role)}</span>
         </Fact>
-        <Fact label={text(zh, "status")}>{text(zh, user.status)}</Fact>
+        <Fact label={text(zh, "status")}>{text(zh, userStatus(user))}</Fact>
         <Fact label={text(zh, "created")}>{dateLabel(user.createdAt, zh)}</Fact>
         <Fact label={text(zh, "lastLogin")}>{dateLabel(user.lastLoginAt, zh)}</Fact>
       </dl>
@@ -63,21 +63,21 @@ function IAMDrawerUser({ zh, user, sessions, currentUserId, onAction }: {
       <div className="iam-drawer-person">
         <span className="iam-avatar is-large">{initials(user.displayName)}</span>
         <div><strong>{user.displayName}</strong><span>@{user.username}</span></div>
-        <span className={`iam-status ${user.status}`}><i />{text(zh, user.status)}</span>
+        <span className={`iam-status ${userStatus(user)}`}><i />{text(zh, userStatus(user))}</span>
       </div>
       <IAMAccountFacts zh={zh} user={user} />
       {/* The server lists the caller's own sessions only. */}
       {self && <IAMSessionList zh={zh} sessions={sessions} />}
       <div className="iam-drawer-actions">
         {self && <span className="iam-self-pill">{text(zh, "you")}</span>}
-        {!self && userActions(user).map(({ kind, label }) => (
+        {!self && userActions(user).map((kind) => (
           <button
             key={kind}
             type="button"
             className={kind === "delete" ? "iam-danger" : undefined}
             onClick={(event) => onAction(kind, user, event.currentTarget)}
           >
-            {text(zh, label)}
+            {text(zh, kind)}
           </button>
         ))}
       </div>

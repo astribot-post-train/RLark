@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, AUTH_TOKEN_KEY, clearAuthSession } from "../../api";
-import { userFromDto, type AuditEvent, type IAMSessionView, type IAMUser } from "./api";
+import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
 import { iamClient } from "./client";
 import { iamText as text } from "./i18n";
 import { addressPath, iamPortalEnabled, returnToPortal, signOutOfConsole } from "./portal";
@@ -84,7 +84,7 @@ function useSessionCheck({ enter, handleApiError, setApiLoading, setApiError }: 
       setApiError("");
       try {
         const { user } = await iamClient.me();
-        if (!cancelled) await enter(userFromDto(user), () => !cancelled);
+        if (!cancelled) await enter(user, () => !cancelled);
       } catch (error) {
         if (!cancelled) handleApiError(error);
       }

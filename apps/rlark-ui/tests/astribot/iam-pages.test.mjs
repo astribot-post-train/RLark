@@ -11,9 +11,9 @@ test("Enter opens an account from its row, not from the actions menu inside it",
   const { IAMUsers, noUserFilters } = loadModule("iam/IAMUsers.tsx", {
     react: { useState: (initial) => [initial, () => {}], useMemo: (make) => make() },
     "./i18n": { iamText },
-    "./parts": { dateLabel: () => "", initials: () => "" },
+    "./parts": { dateLabel: () => "", initials: () => "", userStatus: () => "active" },
   });
-  const user = { id: "u1", username: "someone", displayName: "Someone", role: "viewer", status: "active" };
+  const user = { id: "u1", username: "someone", displayName: "Someone", role: "viewer", disabled: false };
   const page = withParts(IAMUsers({
     zh: false, users: [user], currentUserId: "me", roleOrder: ["viewer"], filters: noUserFilters,
     setFilters() {}, onCreate() {}, onAction() {}, onSelect: (id) => opened.push(id),
