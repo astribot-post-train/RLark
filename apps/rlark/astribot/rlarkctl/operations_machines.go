@@ -13,8 +13,6 @@ const (
 
 var (
 	recordEnds   = ending{"data.status.phase", succeeded, []string{"Failed"}}
-	provisioned  = &waitFor{path: answeredIn(clusterProvisions), ending: recordEnds}
-	joined       = &waitFor{path: answeredIn(nodeJoins), ending: recordEnds}
 	nodeOperated = &waitFor{path: func(s started) string {
 		cluster, _ := s.given["cluster_id"].(string)
 		return nodeOperationAddress(s.answered.Name, cluster)
@@ -85,7 +83,8 @@ var machineGroups = []group{
 				},
 				secrets: required("password"),
 			},
-			note: "RLark installs a control plane on the machine.", wait: provisioned},
+			note: "RLark installs a control plane on the machine.",
+			wait: &waitFor{path: answeredIn(clusterProvisions), ending: recordEnds}},
 		{verb: "create-by-code", method: http.MethodPost, path: clusterProvisions,
 			short: "Make a cluster whose first machine joins by a code (provision code)",
 			body: bodyForm{fields: []parameter{
@@ -183,7 +182,8 @@ var machineGroups = []group{
 				},
 				secrets: []parameter{{path: "password", required: true}, {path: "sudo_password"}},
 			},
-			note: "RLark logs in to the machine and makes it a node.", wait: joined},
+			note: "RLark logs in to the machine and makes it a node.",
+			wait: &waitFor{path: answeredIn(nodeJoins), ending: recordEnds}},
 	}, retryAndClear(nodeJoins, "join", "that is not running", "sudo_password")...)},
 	{name: "nodeclass", short: "Machine classes: passwords and naming", operations: []operation{
 		{verb: "access", arguments: takes("name"), method: http.MethodGet, path: nodeClasses + "/{name}/access",

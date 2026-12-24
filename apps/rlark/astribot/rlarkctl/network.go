@@ -82,7 +82,7 @@ func (o *options) networkDiscovery() *cobra.Command {
 		Short: "Replace a site's discovery settings with JSON from --data or --file (shaped as in network get), or remove them with --off",
 		Example: `  rlarkctl network discovery <site> -d '` +
 			`{"enabled":true,"ranges":["10.0.0.0/24"],"intervalSeconds":60,"from":{"clusterID":"<cluster>","nodeName":"<hub>"}}'`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			settings, err := readBody(cmd, data, file)
 			if err != nil {
 				return err
@@ -90,8 +90,8 @@ func (o *options) networkDiscovery() *cobra.Command {
 			if !off && settings == nil {
 				return errors.New("give the settings, or --off to take them away")
 			}
-			return o.setDiscovery(cmd, args[0], settings)
-		},
+			return o.setDiscovery(cmd, c, args[0], settings)
+		}),
 	}
 	cmd.Flags().StringVarP(&data, "data", "d", "", "The settings, JSON or YAML")
 	cmd.Flags().StringVarP(&file, "file", "f", "", "A file with the settings (-: standard input)")
@@ -103,11 +103,7 @@ func (o *options) networkDiscovery() *cobra.Command {
 
 // setDiscovery replaces a site's discovery settings, or without any takes them away; the write fails if someone changed
 // them since they were read.
-func (o *options) setDiscovery(cmd *cobra.Command, site string, settings object) error {
-	c, err := o.client()
-	if err != nil {
-		return err
-	}
+func (o *options) setDiscovery(cmd *cobra.Command, c *client, site string, settings object) error {
 	network, err := read[struct{ ResourceVersion string }](cmd.Context(), c, siteNetwork)
 	if err != nil {
 		return err

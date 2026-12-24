@@ -29,7 +29,7 @@ type sshKey struct {
 func (o *options) sshKeyDelete() *cobra.Command {
 	return &cobra.Command{
 		Use: "delete <user> <public key or its file>", Short: "Delete a user's public key", Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			key := args[1]
 			if data, err := os.ReadFile(key); err == nil {
 				key = string(data)
@@ -38,17 +38,13 @@ func (o *options) sshKeyDelete() *cobra.Command {
 			if len(words) < 2 {
 				return errors.New("that is not a public key: <type> <key> [comment]")
 			}
-			return o.deleteSSHKey(cmd, args[0], words)
-		},
+			return o.deleteSSHKey(cmd, c, args[0], words)
+		}),
 	}
 }
 
 // deleteSSHKey deletes a key by what it is: the API deletes by a position, which moves when another key goes.
-func (o *options) deleteSSHKey(cmd *cobra.Command, user string, words []string) error {
-	c, err := o.client()
-	if err != nil {
-		return err
-	}
+func (o *options) deleteSSHKey(cmd *cobra.Command, c *client, user string, words []string) error {
 	found, err := c.sshKey(cmd.Context(), user, words)
 	if err != nil {
 		return err
