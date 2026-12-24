@@ -13,7 +13,8 @@ import (
 const InstanceScopeInstance = "instance"
 
 // The other scopes and the reasons of the conditions that carry a per-node instance's state. The runtime-neutral
-// Instance has no fields for it: InstanceStateConditions writes them, ReadInstanceState reads them.
+// Instance has no fields for it: InstanceStateConditions writes them, ReadInstanceState reads them. Which node an
+// instance is on and why its containers wait come from the provider's own conditions (podInstance).
 const (
 	scopeNode      = "node"
 	scopeContainer = "container"
@@ -75,14 +76,9 @@ func ReadInstanceState(instance agentruntime.Instance) InstanceState {
 	for _, condition := range instance.Conditions {
 		switch condition.Scope {
 		case scopeNode:
-			switch condition.Reason {
-			case reasonNodeNotReady:
-				state.NodeReady = false
-			case reasonNodeInUse:
-				state.NodeInUse = true
-			default:
-				state.Node = condition.Subject
-			}
+			state.Node = cmp.Or(state.Node, condition.Subject)
+			state.NodeReady = state.NodeReady && condition.Reason != reasonNodeNotReady
+			state.NodeInUse = state.NodeInUse || condition.Reason == reasonNodeInUse
 		case scopeRevision:
 			state.Revision = condition.Message
 		case scopeImage:

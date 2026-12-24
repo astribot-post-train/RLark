@@ -50,10 +50,9 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 	return nodes, nil
 }
 
-// keepPlatformAdditions keeps platform-added images and pull credentials as the workload has them while the Task is
-// unchanged and all Pods are ready, so they never replace ready Pods; a changed Task or a Pod not ready (maybe
-// waiting for that very image) takes the current ones. Robots are switched off and on all the time, so a per-node
-// Task takes them only for a Pod that cannot pull an image on a Ready node. A Job has no template to update.
+// keepPlatformAdditions leaves an unchanged Task's workload the platform's images and pull credentials it has, so that
+// new ones alone never replace running Pods. The current ones are taken when the Task changes, or when a Pod may be
+// waiting for them (rollout.MayWaitForImage). A Job has no template to update.
 func (p *Provider) keepPlatformAdditions(ctx context.Context, current, desired client.Object, task agentruntime.TaskIdentity) error {
 	currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
 	taskChanged := current.GetAnnotations()[kubernetesobjects.ManagementTaskGenerationAnnotation] != strconv.FormatInt(task.Generation, 10)
