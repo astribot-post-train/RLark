@@ -9,13 +9,9 @@ import { StationOverlays } from "./StationOverlays";
 import { NodeOperations } from "./NodeOperations";
 import { StationsAdmissionsSection, StationsBodyContent } from "./StationsBodyParts";
 import { StationsSelectionBar } from "./StationsSelectionBar";
-import {
-  StationsSharedView,
-  type StationsFilterControl,
-  type StationsPhaseControl,
-  type StationsToolbarControl,
-  type StationsViewControl,
-} from "./StationsSharedView";
+import type { StationsFilterControl } from "./StationsFleetFilters";
+import { StationsSharedView, type StationsToolbarControl } from "./StationsSharedView";
+import type { StationsPhaseControl, StationsViewControl } from "./StationsTabsRow";
 import { buildStationKpis } from "../lib/stationKpis";
 import { useStationsPage, type OpenJoin, type StationsPageModel } from "./useStationsPage";
 import "./Stations.css";
@@ -77,7 +73,7 @@ function ToolbarButtons({
 }: {
   page: StationsPageModel;
   onJoin: OpenJoin;
-  onModels?: () => void;
+  onModels: () => void;
 }) {
   const { data, filters, overlayState } = page;
   const t = bilingual(page.zh);
@@ -190,7 +186,7 @@ export function StationsPage({
 }: {
   copy: Copy;
   onJoin: OpenJoin;
-  onModels?: () => void;
+  onModels: () => void;
 }) {
   const page = useStationsPage(copy, onJoin);
   const { data, filters, overlayState, toggles, view, zh } = page;

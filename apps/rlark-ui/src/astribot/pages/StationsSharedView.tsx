@@ -1,51 +1,16 @@
 import { Fragment, type ReactNode } from "react";
-import { AlertTriangle, ChevronDown, ListFilter } from "lucide-react";
+import { ChevronDown, ListFilter } from "lucide-react";
 import { PageToolbar } from "../../components/shared";
 import type { Copy } from "../../i18n";
 import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
-import { CAMERA_FPS_OPTIONS, type CameraFps } from "../lib/cameras";
-import {
-  CAMERA_STREAMS_PER_VIEWER,
-  LIVE_STREAM_CHOICES,
-  type LiveStreamChoice,
-} from "../lib/cameraLiveSettings";
-import type {
-  FleetOccupancyFilter,
-  FleetPowerFilter,
-  FleetSortKey,
-  FleetViewMode,
-  SummaryFilter,
-} from "../lib/stationFleet";
 import { keyOf } from "../lib/stationKeys";
-import { FleetPagination } from "../components/FleetPagination";
-
-export interface StationsPhaseControl {
-  value: string;
-  tabs: { value: string; label: string }[];
-  count: (value: string) => number;
-  onChange: (value: string) => void;
-}
-
-export interface StationsViewControl {
-  mode: FleetViewMode;
-  onChange: (mode: FleetViewMode) => void;
-  modes: [FleetViewMode, string][];
-  cardPageSize: number;
-  onCardPageSize: (size: number) => void;
-  // The live-stream settings; the guest page shows snapshots only and leaves them out.
-  live?: {
-    cardLive: boolean;
-    onCardLive: (live: boolean) => void;
-    liveStreams: LiveStreamChoice;
-    onLiveStreams: (choice: LiveStreamChoice) => void;
-    fps: CameraFps;
-    onFps: (fps: CameraFps) => void;
-  };
-  cardPage: number;
-  cardPages: number;
-  onCardPage: (page: number) => void;
-}
+import { StationsFleetFilters, type StationsFilterControl } from "./StationsFleetFilters";
+import {
+  StationsTabsRow,
+  type StationsPhaseControl,
+  type StationsViewControl,
+} from "./StationsTabsRow";
 
 export interface StationsToolbarControl {
   search: string;
@@ -58,30 +23,6 @@ export interface StationsToolbarControl {
   onCluster: (id: string) => void;
   extras?: ReactNode;
   below?: ReactNode;
-}
-
-export interface StationsFilterControl {
-  kpis: { id: SummaryFilter; label: string; count: number }[];
-  summary: SummaryFilter;
-  onSummary: (id: SummaryFilter) => void;
-  alertOnly: boolean;
-  onAlertOnly: (on: boolean) => void;
-  // What only a page that reads the Nodes can filter by; without it the sorts by report and reboots are left out too.
-  node?: {
-    models: string[];
-    model: string;
-    onModel: (value: string) => void;
-    zones: string[];
-    zone: string;
-    onZone: (value: string) => void;
-    occupancy: FleetOccupancyFilter;
-    onOccupancy: (value: FleetOccupancyFilter) => void;
-  };
-  power: FleetPowerFilter;
-  onPower: (value: FleetPowerFilter) => void;
-  sort: FleetSortKey;
-  onSort: (value: FleetSortKey) => void;
-  wallControls?: ReactNode;
 }
 
 export function CardGrid<T extends StationItem>({
@@ -153,225 +94,43 @@ export function StationGroup(
   );
 }
 
-function streamChoiceLabel(choice: LiveStreamChoice, zh: boolean): string {
-  const t = bilingual(zh);
-  if (choice === "all") return `${t("全部", "All")} (≤ ${CAMERA_STREAMS_PER_VIEWER})`;
-  return t(`${choice} 路`, `${choice} ${choice === 1 ? "stream" : "streams"}`);
-}
-
-type LiveControl = NonNullable<StationsViewControl["live"]>;
-
-function CardPreviewOptions({ live, zh }: { live: LiveControl; zh: boolean }) {
-  const t = bilingual(zh);
-  return (
-    <>
-      <div className="stations-segments" role="group" aria-label={t("卡片预览模式", "Card preview mode")}>
-        <button type="button" aria-pressed={live.cardLive} onClick={() => live.onCardLive(true)}>
-          {t("实时流", "Live")}
-        </button>
-        <button type="button" aria-pressed={!live.cardLive} onClick={() => live.onCardLive(false)}>
-          {t("省流抽帧", "Snapshots")}
-        </button>
-      </div>
-      <select
-        value={live.liveStreams}
-        aria-label={t("最多几路实时流", "Maximum live streams")}
-        title={t(
-          `最多同时几路实时流；“全部”是本页所有机器人，每人最多 ${CAMERA_STREAMS_PER_VIEWER} 路`,
-          `How many robots stream at once; “All” is every robot on this page, at most ${CAMERA_STREAMS_PER_VIEWER} per viewer`,
-        )}
-        onChange={(event) =>
-          live.onLiveStreams(
-            LIVE_STREAM_CHOICES.find((value) => String(value) === event.target.value)!,
-          )
-        }
-      >
-        {LIVE_STREAM_CHOICES.map((choice) => (
-          <option key={choice} value={choice}>
-            {streamChoiceLabel(choice, zh)}
-          </option>
-        ))}
-      </select>
-    </>
-  );
-}
-
-function CameraRateSelect({ live, zh }: { live: LiveControl; zh: boolean }) {
-  const t = bilingual(zh);
-  return (
-    <select
-      value={live.fps}
-      aria-label={t("相机帧率", "Camera frame rate")}
-      title={t(
-        "所有画面（卡片、监控墙、放大预览）的实时流帧率",
-        "Live frame rate of every picture: cards, camera wall and enlarged preview",
-      )}
-      onChange={(event) => live.onFps(Number(event.target.value) as CameraFps)}
-    >
-      {CAMERA_FPS_OPTIONS.map((rate) => (
-        <option key={rate} value={rate}>
-          {rate} FPS
-        </option>
-      ))}
-    </select>
-  );
-}
-
-function StationsTabsRow({
-  phase,
-  view,
+function StationsToolbar({
+  toolbar,
+  copy,
   zh,
 }: {
-  phase: StationsPhaseControl;
-  view: StationsViewControl;
+  toolbar: StationsToolbarControl;
+  copy: Copy;
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const live = view.live;
   return (
-    <div className="stations-tabs-row">
-      <div className="stations-phase-tabs" role="group" aria-label={t("按状态筛选", "Filter by status")}>
-        {phase.tabs.map((tab) => (
-          <button
-            key={tab.value}
-            type="button"
-            aria-pressed={phase.value === tab.value}
-            onClick={() => phase.onChange(tab.value)}
-          >
-            {tab.label}
-            <span>{phase.count(tab.value)}</span>
-          </button>
-        ))}
-      </div>
-      <div className="stations-view-options">
-        {view.mode === "cards" && (
-          <>
-            <label>
-              {t("每页", "Per page")}{" "}
-              <select
-                value={view.cardPageSize}
-                onChange={(event) => view.onCardPageSize(Number(event.target.value))}
-              >
-                {[12, 24, 48, 96].map((size) => (
-                  <option key={size}>{size}</option>
-                ))}
-              </select>
-            </label>
-            {live && <CardPreviewOptions live={live} zh={zh} />}
-          </>
-        )}
-        {live && view.mode !== "table" && <CameraRateSelect live={live} zh={zh} />}
-        {view.mode === "cards" && (
-          <FleetPagination page={view.cardPage} pageCount={view.cardPages} zh={zh} onPage={view.onCardPage} />
-        )}
-      </div>
-      <div className="stations-segments stations-view-switch" role="group" aria-label={t("视图", "View")}>
-        {view.modes.map(([mode, label]) => (
-          <button
-            key={mode}
-            type="button"
-            aria-pressed={view.mode === mode}
-            onClick={() => view.onChange(mode)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function StationsFleetFilters({
-  filters,
-  zh,
-}: {
-  filters: StationsFilterControl;
-  zh: boolean;
-}) {
-  const t = bilingual(zh);
-  const node = filters.node;
-  return (
-    <div className="stations-fleet-filters">
-      <div className="stations-kpis" role="group" aria-label={t("机群态势", "Fleet summary")}>
-        {filters.kpis.map(({ id, label, count }) => (
-          <button
-            type="button"
-            key={id}
-            data-metric={id}
-            aria-pressed={filters.summary === id}
-            onClick={() => filters.onSummary(id)}
-          >
-            <span>{label}</span>
-            <strong>{count}</strong>
-          </button>
-        ))}
-      </div>
-      <button
-        type="button"
-        className="secondary-button"
-        aria-pressed={filters.alertOnly}
-        onClick={() => filters.onAlertOnly(!filters.alertOnly)}
-      >
-        <AlertTriangle size={14} />
-        {t("仅看异常", "Alerts only")}
-      </button>
-      {node && (
-        <>
-          <select
-            aria-label={t("型号", "Model")}
-            value={node.model}
-            onChange={(event) => node.onModel(event.target.value)}
-          >
-            <option value="">{t("所有型号", "All models")}</option>
-            {node.models.map((value) => (
-              <option key={value}>{value}</option>
-            ))}
-          </select>
-          <select
-            aria-label={t("区域", "Zone")}
-            value={node.zone}
-            onChange={(event) => node.onZone(event.target.value)}
-          >
-            <option value="">{t("所有区域", "All zones")}</option>
-            {node.zones.map((value) => (
-              <option key={value}>{value}</option>
-            ))}
-          </select>
-        </>
-      )}
-      <select
-        aria-label={t("电源与驱动", "Power and driver")}
-        value={filters.power}
-        onChange={(event) => filters.onPower(event.target.value as FleetPowerFilter)}
-      >
-        <option value="all">{t("所有电源与驱动态", "All power and driver states")}</option>
-        <option value="running">{t("驱动就绪", "Driver ready")}</option>
-        <option value="powered">{t("已上电", "Powered")}</option>
-        <option value="off">{t("未上电", "Off")}</option>
-        <option value="alert">{t("电源或驱动异常", "Power or driver alert")}</option>
-      </select>
-      {node && (
+    <div className="stations-toolbar">
+      <PageToolbar
+        placeholder={t("搜索节点名或 UID", "Search Node or UID")}
+        value={toolbar.search}
+        onChange={toolbar.onSearch}
+        count={toolbar.searchCount}
+        copy={copy}
+        onRefresh={toolbar.onRefresh}
+        refreshing={toolbar.refreshing}
+      />
+      <label className="toolbar-filter stations-cluster-filter">
+        <ListFilter size={16} />
         <select
-          aria-label={t("占用态", "Occupancy")}
-          value={node.occupancy}
-          onChange={(event) => node.onOccupancy(event.target.value as FleetOccupancyFilter)}
+          aria-label={t("成员集群", "Member cluster")}
+          value={toolbar.clusterID}
+          onChange={(event) => toolbar.onCluster(event.target.value)}
         >
-          <option value="all">{t("所有占用态", "All occupancy states")}</option>
-          <option value="idle">{t("空闲", "Idle")}</option>
-          <option value="occupied">{t("占用中", "Occupied")}</option>
+          <option value="">{t("所有集群", "All clusters")}</option>
+          {toolbar.clusters.map((cluster) => (
+            <option key={cluster.id} value={cluster.id}>
+              {cluster.name} ({cluster.agentNamespace})
+            </option>
+          ))}
         </select>
-      )}
-      <select
-        aria-label={t("排序", "Sort")}
-        value={filters.sort}
-        onChange={(event) => filters.onSort(event.target.value as FleetSortKey)}
-      >
-        <option value="name">{t("按名称", "By name")}</option>
-        <option value="alert">{t("异常优先", "Alerts first")}</option>
-        {node && <option value="heartbeat">{t("最近上报", "Latest report")}</option>}
-        {node && <option value="restarts">{t("重启次数", "Reboots")}</option>}
-      </select>
-      {filters.wallControls}
+      </label>
+      {toolbar.extras}
     </div>
   );
 }
@@ -404,40 +163,12 @@ export function StationsSharedView({
   footer?: ReactNode;
   overlays?: ReactNode;
 }) {
-  const t = bilingual(zh);
   return (
     <div className="page-content resource-page stations-page">
       <div className="stations-frame">
         <StationsTabsRow phase={phase} view={view} zh={zh} />
 
-        <div className="stations-toolbar">
-          <PageToolbar
-            placeholder={t("搜索节点名或 UID", "Search Node or UID")}
-            value={toolbar.search}
-            onChange={toolbar.onSearch}
-            count={toolbar.searchCount}
-            copy={copy}
-            onRefresh={toolbar.onRefresh}
-            refreshing={toolbar.refreshing}
-          />
-          <label className="toolbar-filter stations-cluster-filter">
-            <ListFilter size={16} />
-            <select
-              aria-label={t("成员集群", "Member cluster")}
-              value={toolbar.clusterID}
-              onChange={(event) => toolbar.onCluster(event.target.value)}
-            >
-              <option value="">{t("所有集群", "All clusters")}</option>
-              {toolbar.clusters.map((cluster) => (
-                <option key={cluster.id} value={cluster.id}>
-                  {cluster.name} ({cluster.agentNamespace})
-                </option>
-              ))}
-            </select>
-          </label>
-          {toolbar.extras}
-        </div>
-
+        <StationsToolbar toolbar={toolbar} copy={copy} zh={zh} />
         {toolbar.below}
 
         {error && (
