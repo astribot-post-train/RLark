@@ -57,32 +57,31 @@ func latestBusiness(rows []db.NetworkWindow, now time.Time) *BusinessSample {
 	return nil
 }
 
-// probeSample sums up the probes whose windows ended in the history before now, with the path's state and its reason.
-func probeSample(rows []db.NetworkWindow, now time.Time, history time.Duration) (*ProbeSample, string, *string) {
+// probeSample sums up the probes whose windows ended in the history before now, and says what they tell of the path's health.
+func probeSample(rows []db.NetworkWindow, now time.Time, history time.Duration) (*ProbeSample, Health) {
 	sample, outcomes := aggregateProbes(rows, now, history)
 	if len(outcomes) == 0 {
-		return nil, "queued", nil
+		return nil, Health{ProbeState: "queued"}
 	}
 	if sample.State == "stale" {
-		return sample, "unknown", nil
+		return sample, Health{ProbeState: "unknown"}
 	}
 	latest := outcomes[len(outcomes)-1]
 	reason := string(latest)
 	switch latest {
 	case observability.ProbeDialFailed, observability.ProbeDisconnected:
-		return sample, "unreachable", &reason
+		return sample, Health{ProbeState: "unreachable", Reason: &reason}
 	case observability.ProbeRouteMismatch:
 		unsupported := &ProbeSample{SampleWindow: sample.SampleWindow}
 		unsupported.State = "unsupported"
-		return unsupported, "unsupported", &reason
+		return unsupported, Health{ProbeState: "unsupported", Reason: &reason}
 	case observability.ProbeBusy, observability.ProbeFailed, observability.ProbeUnconfirmed, observability.ProbeTargetUnavailable:
 		if sample.Settled == 0 {
 			sample.State = "unavailable"
 		}
-		return sample, "unknown", &reason
+		return sample, Health{ProbeState: "unknown", Reason: &reason}
 	}
-	state, reasonOfRate := replyState(sample, outcomes)
-	return sample, state, reasonOfRate
+	return sample, replyHealth(sample, outcomes)
 }
 
 func aggregateProbes(rows []db.NetworkWindow, now time.Time, history time.Duration) (*ProbeSample, []observability.ProbeOutcome) {
@@ -115,28 +114,28 @@ func aggregateProbes(rows []db.NetworkWindow, now time.Time, history time.Durati
 	return sample, outcomes
 }
 
-// replyState judges a path whose latest probe was answered or timed out.
-func replyState(sample *ProbeSample, outcomes []observability.ProbeOutcome) (string, *string) {
+// replyHealth judges a path whose latest probe was answered or timed out.
+func replyHealth(sample *ProbeSample, outcomes []observability.ProbeOutcome) Health {
 	unanswered := func(outcome observability.ProbeOutcome) bool {
 		return outcome == observability.ProbeTimedOut || outcome == observability.ProbeDialFailed || outcome == observability.ProbeDisconnected
 	}
 	notTimedOut := func(outcome observability.ProbeOutcome) bool { return outcome != observability.ProbeTimedOut }
 	n := len(outcomes)
 	if n >= timeoutsInARow && !slices.ContainsFunc(outcomes[n-timeoutsInARow:], notTimedOut) {
-		return "timeout", ptr.To(string(observability.ProbeTimedOut))
+		return Health{ProbeState: "timeout", Reason: ptr.To(string(observability.ProbeTimedOut))}
 	}
 	if sample.Settled < minimumSamples {
-		return "insufficient_samples", nil
+		return Health{ProbeState: "insufficient_samples"}
 	}
 	recentFailure := slices.ContainsFunc(outcomes[max(0, n-2):], unanswered)
 	noReplyRate := float64(sample.Timeout+sample.Disconnected) / float64(sample.Settled)
 	if recentFailure && noReplyRate >= degradedNoReplyRate {
-		return "degraded", ptr.To("no_reply_rate")
+		return Health{ProbeState: "degraded", Reason: ptr.To("no_reply_rate")}
 	}
 	if sample.P95 != nil && *sample.P95 >= degradedP95Ms {
-		return "degraded", ptr.To("high_rtt")
+		return Health{ProbeState: "degraded", Reason: ptr.To("high_rtt")}
 	}
-	return "healthy", nil
+	return Health{ProbeState: "healthy"}
 }
 
 func percentiles(samples []int64) (*float64, *float64) {

@@ -184,7 +184,7 @@ func pathOf(windows []db.NetworkWindow, now time.Time) Path {
 		Health:           Health{ProbeState: "unconfigured"},
 	}
 	if path.ProbeConfigured {
-		path.Probe, path.Health.ProbeState, path.Health.Reason = probeSample(windows, now, probeWindow)
+		path.Probe, path.Health = probeSample(windows, now, probeWindow)
 	}
 	if path.BusinessExpected {
 		path.Business = latestBusiness(windows, now)

@@ -23,9 +23,9 @@ func TestNetworkProbeLatestFailureOverridesHealthyLatencyState(t *testing.T) {
 		rows = append(rows, db.NetworkWindow{SourceUID: source.UID, DestinationUID: destination.UID, ReceivedAt: end, WindowEnd: end,
 			Window: observability.Window{Destination: destination, Transport: observability.DirectTCP, RouteID: "route", Start: end.Add(-time.Second), End: end, Probe: &probe}})
 	}
-	sample, state, reason := probeSample(rows, now, time.Minute)
-	require.Equal(t, "unsupported", state)
-	require.Equal(t, string(observability.ProbeRouteMismatch), *reason)
+	sample, health := probeSample(rows, now, time.Minute)
+	require.Equal(t, "unsupported", health.ProbeState)
+	require.Equal(t, string(observability.ProbeRouteMismatch), *health.Reason)
 	require.Equal(t, 0, sample.Success, "the latest anomalous outcome suppresses latency and success summaries")
 }
 
@@ -44,7 +44,7 @@ func TestNetworkProbeExcludesUnconfirmedSidecarFromSLACount(t *testing.T) {
 	}
 	rows := []db.NetworkWindow{{SourceUID: source.UID, DestinationUID: destination.UID, WindowEnd: end, ReceivedAt: end,
 		Window: observability.Window{Destination: destination, Transport: observability.DirectTCP, RouteID: "route", Start: end.Add(-time.Second), End: end, Probe: &probe}}}
-	sample, _, _ := probeSample(rows, now, time.Minute)
+	sample, _ := probeSample(rows, now, time.Minute)
 	require.Equal(t, 5, sample.Settled)
 	require.Equal(t, 5, sample.Success)
 	require.Zero(t, sample.Timeout)
@@ -64,9 +64,9 @@ func TestNetworkProbeReportsUnavailableEchoWorkloadAsUnknown(t *testing.T) {
 	}
 	rows := []db.NetworkWindow{{SourceUID: "source", DestinationUID: destination.UID, WindowEnd: end, ReceivedAt: end,
 		Window: observability.Window{Destination: destination, Transport: observability.DirectTCP, RouteID: "route", Start: end.Add(-time.Second), End: end, Probe: &probe}}}
-	sample, state, reason := probeSample(rows, now, time.Minute)
-	require.Equal(t, "unknown", state, "a stopped echo workload is not a network outage")
-	require.Equal(t, string(observability.ProbeTargetUnavailable), *reason)
+	sample, health := probeSample(rows, now, time.Minute)
+	require.Equal(t, "unknown", health.ProbeState, "a stopped echo workload is not a network outage")
+	require.Equal(t, string(observability.ProbeTargetUnavailable), *health.Reason)
 	require.Equal(t, 2, sample.Settled)
 	require.Zero(t, sample.Disconnected)
 }
