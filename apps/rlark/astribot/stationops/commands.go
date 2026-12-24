@@ -88,16 +88,22 @@ type receipt struct {
 	Request
 	Status  int    `json:"status"`
 	Reason  string `json:"reason,omitempty"`
+	Code    string `json:"code,omitempty"` // Reason's, for the operator page to say it in its own words
 	Created bool   `json:"created"`
 }
 
 // settle writes the outcome of the request into its receipt. An error that is no conflict leaves it unavailable.
 func (r *receipt) settle(created bool, err error) {
 	switch {
-	case errors.Is(err, ErrTarget), errors.Is(err, ErrConflict):
-		r.Status, r.Reason = http.StatusConflict, err.Error()
 	case err == nil:
-		r.Status, r.Reason, r.Created = http.StatusAccepted, "", created
+		r.Status, r.Reason, r.Code, r.Created = http.StatusAccepted, "", "", created
+	case errors.Is(err, ErrTarget):
+		r.Status, r.Reason, r.Code = http.StatusConflict, err.Error(), "target-changed"
+	case errors.Is(err, ErrConflict):
+		r.Status, r.Reason, r.Code = http.StatusConflict, err.Error(), ""
+		if err == ErrConflict {
+			r.Code = "request-id-reused"
+		}
 	}
 }
 
@@ -224,7 +230,7 @@ func (request Request) valid() bool {
 
 // submit is the receipt of a command that was to be journalled for a robot.
 func (h CommandRoutes) submit(ctx context.Context, journal Journal, command Command, namespace string) receipt {
-	result := receipt{Request: command.Request, Status: http.StatusServiceUnavailable, Reason: "station operations unavailable"}
+	result := receipt{Request: command.Request, Status: http.StatusServiceUnavailable, Reason: "station operations unavailable", Code: "unavailable"}
 	result.settle(h.record(ctx, journal, command, namespace))
 	return result
 }

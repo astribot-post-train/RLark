@@ -118,11 +118,11 @@ export function useOperatorCommands(session: Session | undefined, setMessage: (m
   const settleReceipts = (action: Action, commands: PreparedCommand[], receipts: Receipt[]) => {
     const refused: string[] = [];
     commands.forEach(({ key, data }, index) => {
-      const { status, reason } = receipts[index];
+      const { status, reason, code = "" } = receipts[index];
       // A request refused with 409 will not be taken any more: the next press is a request of its own.
       if (status === 202 || status === 409) requests.current.delete(key);
       if (status === 202) track(data, actionLabels[action]);
-      else refused.push(`${data.name}（${refusalText[reason] ?? reason}）`);
+      else refused.push(`${data.name}（${refusalText[code] ?? reason}）`);
     });
     return refused;
   };

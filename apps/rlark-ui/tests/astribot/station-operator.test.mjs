@@ -65,7 +65,7 @@ test("a power command names its robots in the question and the refused ones in t
   t.after(() => { globalThis.fetch = realFetch; });
   const { operate, messages } = await operatorCommands((robots) => Response.json(robots.map((robot) =>
     robot.name === "s1u-2"
-      ? { ...robot, status: 409, reason: "station target no longer matches the requested robot", created: false }
+      ? { ...robot, status: 409, reason: "station target no longer matches the requested robot", code: "target-changed", created: false }
       : { ...robot, status: 202, created: true })));
   await operate("off", [station("s1u-1"), station("s1u-2")]);
   assert.match(questions.at(-1), /s1u-1、s1u-2/);
@@ -91,7 +91,7 @@ test("a refused restart says why and the next press is a new request", async (t)
   const realFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = realFetch; });
   const { operate, messages, sent } = await operatorCommands(([robot]) => Response.json(
-    { ...robot, status: 409, reason: "station target no longer matches the requested robot", created: false }, { status: 409 }));
+    { ...robot, status: 409, reason: "station target no longer matches the requested robot", code: "target-changed", created: false }, { status: 409 }));
   await operate("restart", [station("s1u-1")]);
   assert.equal(messages.at(-1), "已接收 0 / 1 条指令；未接收：s1u-1（机器人已更换、未登记或归厂商使用）");
   await operate("restart", [station("s1u-1")]);
