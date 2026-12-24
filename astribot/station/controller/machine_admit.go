@@ -98,24 +98,22 @@ func numberOf(machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass
 // the same one, one is told it exists and takes the next, or, numbered by its body's SN, the same number with -2, -3.
 // A number an administrator gave is not exchanged for another.
 func (p machinePass) takeName(
-	ctx context.Context, namespace string, admissions []stationv1alpha1.NodeAdmission, number machineNumber,
+	ctx context.Context, namespace string, admissions []stationv1alpha1.NodeAdmission, first machineNumber,
 ) (string, error) {
-	for attempt := 0; ; attempt++ {
-		value, suffix := number.value, ""
-		if number.source != numberOfBody {
-			value += attempt
-		} else if attempt > 0 {
-			suffix = fmt.Sprintf("-%d", attempt+1)
+	for attempt := 1; ; attempt++ {
+		number := nodeNumber{value: first.value, duplicate: attempt}
+		if first.source != numberOfBody {
+			number = nodeNumber{value: first.value + attempt - 1}
 		}
-		candidate := fmt.Sprintf(p.class.Spec.Naming.NodeName, value) + suffix
+		candidate := number.format(p.class.Spec.Naming.NodeName, "-")
 		if nameTaken(admissions, candidate) {
 			continue
 		}
-		err := p.Client.Create(ctx, p.newAdmission(namespace, candidate, value, suffix))
+		err := p.Client.Create(ctx, p.newAdmission(namespace, candidate, number))
 		if err == nil {
 			return candidate, nil
 		}
-		if !apierrors.IsAlreadyExists(err) || number.source == numberGiven {
+		if !apierrors.IsAlreadyExists(err) || first.source == numberGiven {
 			return "", fmt.Errorf("admit Machine %s as %s: %w", p.machine.Name, candidate, err)
 		}
 	}
@@ -139,10 +137,10 @@ func numberTaken(class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.
 }
 
 // newAdmission is the NodeAdmission that gives a machine the node name candidate.
-func (p machinePass) newAdmission(namespace, candidate string, number int, suffix string) *stationv1alpha1.NodeAdmission {
+func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber) *stationv1alpha1.NodeAdmission {
 	admit := p.machine.Spec.Admit
 	_, model := p.class.Identity()
-	labels, own := admissionLabels(p.class, admit.Labels, number, suffix)
+	labels, own := admissionLabels(p.class, admit.Labels, number)
 	// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
 	digest := sha256.Sum256([]byte(rand.Text()))
 	return &stationv1alpha1.NodeAdmission{

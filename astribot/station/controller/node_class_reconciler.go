@@ -7,7 +7,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -131,33 +130,11 @@ func labelChanges(labels, wanted map[string]string, given []string) map[string]a
 
 // displayName is what the class shows a node of the name as, empty when it says nothing of it.
 func displayName(class *stationv1alpha1.NodeClass, name string) string {
-	number, dup, numbered := namedNumber(class, name)
+	number, numbered := namedNumber(class, name)
 	if !numbered || class.Spec.Naming.DisplayName == "" {
 		return ""
 	}
-	shown := fmt.Sprintf(class.Spec.Naming.DisplayName, number)
-	if dup > 1 {
-		shown = fmt.Sprintf("%s/%d", shown, dup)
-	}
-	return shown
-}
-
-// namedNumber is the number and duplicate index (1 for plain, 2+ for -2/-3) a node's name carries.
-func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, int, bool) {
-	if class.Spec.Naming == nil {
-		return 0, 0, false
-	}
-	// fmt.Sscanf reads no more digits than the verb's width: "%02d" reads 33 of 336.
-	prefix, rest, _ := strings.Cut(class.Spec.Naming.NodeName, "%")
-	_, suffix, _ := strings.Cut(rest, "d")
-	base, dup := name, 1
-	if i := strings.LastIndex(name, "-"); i > len(prefix) {
-		if parsed, err := strconv.Atoi(name[i+1:]); err == nil && parsed > 1 {
-			base, dup = name[:i], parsed
-		}
-	}
-	number, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(base, prefix), suffix))
-	return number, dup, err == nil && fmt.Sprintf(class.Spec.Naming.NodeName, number) == base
+	return number.format(class.Spec.Naming.DisplayName, "/")
 }
 
 // giveStations gives every robot of the class that has none a Station of its
@@ -193,12 +170,8 @@ func (r *NodeClassReconciler) giveStations(
 // freeStation is the Station of the node's number, or else the first that is
 // not taken ("<namespace>/<station>").
 func freeStation(class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission, taken map[string]bool) string {
-	if number, dup, ok := namedNumber(class, admission.Name); ok {
-		station := fmt.Sprintf("%03d", number)
-		if dup > 1 {
-			station = fmt.Sprintf("%03d-%d", number, dup)
-		}
-		if !taken[admission.Namespace+"/"+station] {
+	if number, numbered := namedNumber(class, admission.Name); numbered {
+		if station := number.format("%03d", "-"); !taken[admission.Namespace+"/"+station] {
 			return station
 		}
 	}

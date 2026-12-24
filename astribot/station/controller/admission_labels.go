@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -14,13 +13,13 @@ import (
 // with, and its class's numbered ones; own lists those its machine has values
 // of its own for.
 func admissionLabels(
-	class *stationv1alpha1.NodeClass, admitted map[string]string, number int, suffix string,
+	class *stationv1alpha1.NodeClass, admitted map[string]string, number nodeNumber,
 ) (map[string]string, []string) {
 	labels, own := map[string]string{}, slices.Collect(maps.Keys(admitted))
 	maps.Copy(labels, class.Spec.Labels)
 	maps.Copy(labels, admitted)
 	for key, value := range class.Spec.Naming.Labels {
-		labels[key] = fmt.Sprintf(value, number) + suffix
+		labels[key] = number.format(value, "-")
 		own = append(own, key)
 	}
 	slices.Sort(own)
