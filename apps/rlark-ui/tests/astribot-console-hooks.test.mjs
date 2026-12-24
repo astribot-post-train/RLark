@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as cameraLatency from "../dist/test/astribot/lib/cameraLatency.js";
 import * as cameras from "../dist/test/astribot/lib/cameras.js";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
@@ -298,6 +299,41 @@ test("a restart the Gateway refuses goes from the card after a while, and the pa
   await tick();
   assert.equal(request(), undefined);
   assert.match(message(), /not retried automatically/);
+});
+
+test("a camera opened again shows its latency from the last clock sample, and keeps measuring the clock", async () => {
+  const browser = fakeWindow();
+  const clock = { now: 1000 };
+  const delays = [];
+  const props = { streaming: true };
+  let asked = 0;
+  const document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  const setTimeout = (callback, delay) => { delays.push(delay); return browser.window.setTimeout(callback); };
+  const mounted = mountHook("components/useCameraClock.ts", {
+    "../../api": { requestJson: async () => { asked++; return { clock: { received_ms: 5000, sent_ms: 5000 } }; } },
+    "../lib/cameras": { camerasPath: () => "/cameras" },
+    "../lib/cameraLatency": cameraLatency,
+  }, (module) => module.useCameraClock("s1u-01", "site", props.streaming), {
+    AbortSignal, document, performance: { now: () => clock.now }, window: { ...browser.window, setTimeout },
+  });
+  await settled();
+  assert.equal(asked, 3);
+
+  props.streaming = false;
+  mounted.render();
+  assert.equal(browser.timers.size, 0);
+  clock.now += 10000;
+  props.streaming = true;
+  mounted.render();
+  assert.equal(mounted.current.current.sampledAt, 1000);
+  assert.deepEqual(delays, [15000, 5000]);
+
+  clock.now += 5000;
+  for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); }
+  await settled();
+  assert.equal(asked, 6);
+  assert.equal(mounted.current.current.sampledAt, 16000);
+  assert.equal(browser.timers.size, 1);
 });
 
 test("the IAM page asks again on a retry, and signs in and out of a console without the portal", async () => {
