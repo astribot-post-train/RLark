@@ -85,7 +85,8 @@ func (p ItemParameter) check(value string) error {
 	if len(p.Options) > 0 && !slices.Contains(p.Options, value) {
 		return fmt.Errorf("parameter %s must be one of %v", p.Name, p.Options)
 	}
-	if value != "" && strings.HasSuffix(strings.ToLower(p.Name), "nodeselector") && !isLabelSelector(value) {
+	namesNodes := strings.HasSuffix(strings.ToLower(p.Name), "nodeselector")
+	if namesNodes && value != "" && !isLabelSelector(value) {
 		return fmt.Errorf("parameter %s must be a valid label=value selector", p.Name)
 	}
 	return nil

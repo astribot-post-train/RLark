@@ -25,8 +25,9 @@ const NotReadyMessageAnnotation = "rlark.io/not-ready-message"
 // older template, a rollout stuck on an image pull, say, do not count); otherwise it says what is missing.
 func (r *pullReconciler) deploymentNotReady(ctx context.Context, d *appsv1.Deployment) string {
 	status, wanted := d.Status, *d.Spec.Replicas
-	updated := status.ObservedGeneration >= d.Generation && status.UpdatedReplicas >= wanted && status.Replicas <= status.UpdatedReplicas
-	if updated && status.ReadyReplicas >= wanted {
+	observed := status.ObservedGeneration >= d.Generation
+	allUpdated := status.UpdatedReplicas >= wanted && status.Replicas <= status.UpdatedReplicas
+	if observed && allUpdated && status.ReadyReplicas >= wanted {
 		return ""
 	}
 	msg := fmt.Sprintf("Deployment %s: %d/%d updated, %d ready", d.Name, status.UpdatedReplicas, wanted, status.ReadyReplicas)
@@ -58,8 +59,9 @@ func (r *pullReconciler) daemonSetNotReady(ctx context.Context, ds *appsv1.Daemo
 	}
 	// Under OnDelete the Pods take a new template only when someone replaces them (csi-driver-rclone keeps
 	// a node's mounts that way), so not-yet-updated Pods are what was asked for, not an unfinished rollout.
-	updating := ds.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType && status.UpdatedNumberScheduled < status.DesiredNumberScheduled
-	if !updating && status.NumberReady >= status.DesiredNumberScheduled {
+	keepsPods := ds.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType
+	allUpdated := keepsPods || status.UpdatedNumberScheduled >= status.DesiredNumberScheduled
+	if allUpdated && status.NumberReady >= status.DesiredNumberScheduled {
 		return "", nil
 	}
 	message := fmt.Sprintf("DaemonSet %s: %d/%d ready", ds.Name, status.NumberReady, status.DesiredNumberScheduled)

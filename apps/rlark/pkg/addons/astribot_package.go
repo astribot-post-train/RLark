@@ -76,7 +76,8 @@ func MissingRequired(meta ItemMeta, values map[string]string) []string {
 	value := meta.WithDefaults(values)
 	var missing []string
 	for _, parameter := range meta.Parameters {
-		if value[parameter.Name] == "" && (parameter.Required || parameter.RequiredWith != "" && value[parameter.RequiredWith] != "") {
+		requiredWithOther := parameter.RequiredWith != "" && value[parameter.RequiredWith] != ""
+		if value[parameter.Name] == "" && (parameter.Required || requiredWithOther) {
 			missing = append(missing, parameter.Name)
 		}
 	}
