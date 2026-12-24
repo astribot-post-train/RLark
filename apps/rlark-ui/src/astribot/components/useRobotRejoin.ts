@@ -179,18 +179,7 @@ function useRejoinDiscovery(
   }, [siteDataState, items, clusters]);
 }
 
-export function useRobotRejoin({
-  items,
-  clusters,
-  siteDataState,
-  siteDataStateOf,
-  now,
-  zh,
-  isRobotItem,
-  siteNodeOf,
-  admissionOf,
-  labelsOf,
-}: {
+interface RobotRejoinInputs {
   items: StationItem[];
   clusters: ClusterSummary[];
   siteDataState: SiteDataState;
@@ -201,7 +190,11 @@ export function useRobotRejoin({
   siteNodeOf: (item: StationItem) => SiteNode | undefined;
   admissionOf: (item: StationItem) => NodeAdmission | undefined;
   labelsOf: (item: StationItem) => Record<string, string> | undefined;
-}) {
+}
+
+export function useRobotRejoin({
+  items, clusters, siteDataState, siteDataStateOf, now, zh, isRobotItem, siteNodeOf, admissionOf, labelsOf,
+}: RobotRejoinInputs) {
   const [rejoinNotice, setRejoinNotice] = useState<Record<string, string>>({});
   const store = useRejoinTasks(zh);
   const resetMisses = useRejoinPolling(store);

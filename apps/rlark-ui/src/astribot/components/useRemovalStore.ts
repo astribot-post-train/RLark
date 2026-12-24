@@ -87,13 +87,39 @@ function useRemovalNotifications(zh: boolean) {
   return { completionRevision, notifications, notify, dropNotification, notifyTerminal };
 }
 
+// What is kept of a removal once the server has it: when it was first seen here stays its start.
+function followedEntry(clusterID: string, operation: NodeOperation, existing?: RemovalEntry): RemovalEntry {
+  const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
+  return {
+    clusterID,
+    nodeName: operation.spec.nodeName,
+    nodeUID: operation.spec.nodeUID ?? existing?.nodeUID ?? "",
+    startedAt: existing?.startedAt ?? (createdAt || Date.now()),
+    operation,
+    operationName: operation.metadata.name,
+  };
+}
+
+type ListedNode = { name: string; creationTimestamp?: string };
+
+// The creation time of each listed node, by cluster and name, and a revision that moves when a cluster's nodes change.
+function useNodeCreations() {
+  const nodeCreations = useRef<Record<string, Record<string, string | undefined>>>({});
+  const [nodeRevision, setNodeRevision] = useState(0);
+  const registerNodes = useCallback((clusterID: string, nodes: ListedNode[]) => {
+    const previous = nodeCreations.current[clusterID] ?? {};
+    if (Object.keys(previous).length === nodes.length && nodes.every((node) => previous[node.name] === node.creationTimestamp)) return;
+    nodeCreations.current = { ...nodeCreations.current, [clusterID]: Object.fromEntries(nodes.map((node) => [node.name, node.creationTimestamp])) };
+    setNodeRevision((revision) => revision + 1);
+  }, []);
+  return { nodeCreations, nodeRevision, registerNodes };
+}
+
 // The removals this session follows, one for each node, kept over a reload.
 function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotifications>["notifyTerminal"]) {
   const [entries, setEntries] = useState<RemovalEntry[]>(readStoredRemovals);
   const entriesRef = useRef(entries);
-  // Creation time of each listed node, by cluster and name.
-  const nodeCreations = useRef<Record<string, Record<string, string | undefined>>>({});
-  const [nodeRevision, setNodeRevision] = useState(0);
+  const { nodeCreations, nodeRevision, registerNodes } = useNodeCreations();
 
   const save = useCallback((next: RemovalEntry[]) => {
     entriesRef.current = next;
@@ -113,16 +139,9 @@ function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotificat
         return;
       }
       notifyTerminal(key, nodeName, operation, existing);
-      const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
-      save([...withoutKey(entriesRef.current, key), {
-        clusterID, nodeName,
-        nodeUID: operation.spec.nodeUID ?? existing?.nodeUID ?? "",
-        startedAt: existing?.startedAt ?? (createdAt || Date.now()),
-        operation,
-        operationName: operation.metadata.name,
-      }]);
+      save([...withoutKey(entriesRef.current, key), followedEntry(clusterID, operation, existing)]);
     },
-    [entryAt, notifyTerminal, save],
+    [entryAt, nodeCreations, notifyTerminal, save],
   );
 
   const mergeList = useCallback(
@@ -145,13 +164,6 @@ function useRemovalEntries(notifyTerminal: ReturnType<typeof useRemovalNotificat
     },
     [mergeOperation, save],
   );
-
-  const registerNodes = useCallback((clusterID: string, nodes: Array<{ name: string; creationTimestamp?: string }>) => {
-    const previous = nodeCreations.current[clusterID] ?? {};
-    if (Object.keys(previous).length === nodes.length && nodes.every((node) => previous[node.name] === node.creationTimestamp)) return;
-    nodeCreations.current = { ...nodeCreations.current, [clusterID]: Object.fromEntries(nodes.map((node) => [node.name, node.creationTimestamp])) };
-    setNodeRevision((revision) => revision + 1);
-  }, []);
 
   return { entries, entriesRef, entryAt, save, mergeOperation, mergeList, registerNodes, nodeRevision };
 }

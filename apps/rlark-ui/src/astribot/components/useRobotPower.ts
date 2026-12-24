@@ -183,6 +183,14 @@ function acceptedText({ label }: RobotPowerAsk, count: number, watched: boolean,
       );
 }
 
+const sendingRequests = (targets: RobotPowerTarget[], ask: RobotPowerAsk): Record<string, RobotPowerRequest> => {
+  const startedAt = performance.now();
+  const { label, action, desired } = ask;
+  return Object.fromEntries(
+    targets.map(({ key }) => [key, { key, label, action, desired, phase: "sending", startedAt }]),
+  );
+};
+
 export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: RobotPowerWatch) {
   const tracked = useTrackedRequests<RobotPowerRequest, number>(LINGER_MS);
   const { generations, mounted, report, update } = tracked;
@@ -196,22 +204,10 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     const generation = ++sequence.current;
     tracked.begin(ask.label);
     for (const target of targets) generations.current.set(target.key, generation);
-    const startedAt = performance.now();
-    tracked.setRequests((current) => ({
-      ...current,
-      ...Object.fromEntries(
-        targets.map(({ key }): [string, RobotPowerRequest] => [
-          key,
-          { key, label: ask.label, action: ask.action, desired: ask.desired, phase: "sending", startedAt },
-        ]),
-      ),
-    }));
-    setBatch(
-      batchState(
-        ask,
-        targets.map((target) => ({ ...target, status: "running" })),
-      ),
-    );
+    const sending = sendingRequests(targets, ask);
+    tracked.setRequests((current) => ({ ...current, ...sending }));
+    const running = targets.map((target): RobotPowerBatchItem => ({ ...target, status: "running" }));
+    setBatch(batchState(ask, running));
     return generation;
   };
 
@@ -220,17 +216,15 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     if (!(await confirmInPage(powerQuestion(targets, ask, zh), ask.label, zh))) return;
     const generation = showSending(targets, ask);
     const items = await sendPower(targets, ask.desired, zh);
-    for (const item of items) {
-      update(
-        item.key,
-        generation,
-        item.status === "succeeded" ? { phase: "accepted" } : { phase: "failed", error: item.error },
-      );
-      if (item.status === "failed") tracked.linger(item.key, generation);
+    const succeeded = items.filter((item) => item.status === "succeeded");
+    const failed = items.filter((item) => item.status === "failed");
+    for (const { key } of succeeded) update(key, generation, { phase: "accepted" });
+    for (const { key, error } of failed) {
+      update(key, generation, { phase: "failed", error });
+      tracked.linger(key, generation);
     }
     if (!mounted.current) return;
-    const succeeded = items.filter((item) => item.status === "succeeded");
-    const failures = items.filter((item) => item.status === "failed").map((item) => `${item.node}: ${item.error}`);
+    const failures = failed.map((item) => `${item.node}: ${item.error}`);
     if (watchRef.current && succeeded.length) {
       observePower({ tracked, watch: watchRef.current, generation, ask, targets: succeeded });
     }

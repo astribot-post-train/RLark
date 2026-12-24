@@ -107,6 +107,25 @@ const filterControl = ({ kpis, view, wall, filters, filter }: GuestFleet): Stati
   </div>,
 });
 
+const toolbarControl = ({ visible, clusters, filters, filter }: GuestFleet) => ({
+  search: filters.search,
+  onSearch: (search: string) => filter({ search }),
+  searchCount: visible.length,
+  refreshing: false,
+  clusters,
+  clusterID: filters.clusterID,
+  onCluster: (clusterID: string) => filter({ clusterID }),
+});
+
+function OperationResults({ operations }: Pick<GuestStationsPageProps, "operations">) {
+  return (
+    <section aria-label="设备执行结果">
+      <h2>设备执行结果</h2>
+      <ul>{operations.map((op) => <li key={op.id}>{op.name} · {op.action} · {op.state}</li>)}</ul>
+    </section>
+  );
+}
+
 export function GuestStationsPage({
   stations, userName, onLogout, message, onRefresh, onCloseDetail, detailBody, operations, ...robotControls
 }: GuestStationsPageProps) {
@@ -114,7 +133,7 @@ export function GuestStationsPage({
   const fleet = useGuestFleet(stations);
   const selection = useGuestSelection(stations);
   const [zoom, setZoom] = useState<GuestZoom>();
-  const { visible, filters, filter } = fleet;
+  const { visible } = fleet;
 
   const listing = () => {
     if (fleet.view === "wall") return <CameraWallView items={visible} metaByKey={fleet.metaByKey} zh
@@ -134,14 +153,8 @@ export function GuestStationsPage({
     phase={phaseControl(stations, fleet)}
     view={viewControl(fleet)}
     toolbar={{
-      search: filters.search,
-      onSearch: (search) => filter({ search }),
-      searchCount: visible.length,
+      ...toolbarControl(fleet),
       onRefresh,
-      refreshing: false,
-      clusters: fleet.clusters,
-      clusterID: filters.clusterID,
-      onCluster: (clusterID) => filter({ clusterID }),
       extras: userName && <>
         <span className="stations-guest-user">{userName}</span>
         <button type="button" className="secondary-button" onClick={onLogout}>退出登录</button>
@@ -154,10 +167,7 @@ export function GuestStationsPage({
       onSelectVisible={() => selection.setSelected(visible.filter(guestSelectable).map(guestStationKey))}
       onClear={() => selection.setSelected([])} onOperate={onOperate}
     />}
-    footer={operations.length > 0 && <section aria-label="设备执行结果">
-      <h2>设备执行结果</h2>
-      <ul>{operations.map((op) => <li key={op.id}>{op.name} · {op.action} · {op.state}</li>)}</ul>
-    </section>}
+    footer={operations.length > 0 && <OperationResults operations={operations} />}
     overlays={<>
       {zoom && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
         nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={DEFAULT_CAMERA_FPS} allowWhep={false}
