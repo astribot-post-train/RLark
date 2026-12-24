@@ -92,7 +92,8 @@ take_over_snapshot() {
   tar -xpf "$2/pki.tar" -C $K
   rm -rf /var/lib/etcd
   logged "$S/etcd-restore.log" "etcd restore from $snapshot" \
-    etcd_restore "$1" "$etcd_image" "$snapshot" "$NODE_NAME" "$NODE_NAME=https://$ADDRESS:2380" "https://$ADDRESS:2380"
+    etcd_restore "$1" "$etcd_image" "$snapshot" --name "$NODE_NAME" \
+    --initial-cluster "$NODE_NAME=https://$ADDRESS:2380" --initial-advertise-peer-urls "https://$ADDRESS:2380"
   basename "$snapshot" > "$S/from-snapshot"
   touch "$S/restart-network"
   stamp "etcd holds $(basename "$snapshot") of $2"
@@ -105,7 +106,7 @@ kubeadm_init() {
   if initialized; then return 0; fi
   if [ -e "$S/init-started" ]; then
     stamp "an earlier run stopped inside kubeadm init: starting it over"
-    kube_reset kubeadm "$1" "$S/reset.log"
+    kube_reset "$1" "$S/reset.log"
   fi
   kubeadm_config "$1" "$2"
   touch "$S/init-started"

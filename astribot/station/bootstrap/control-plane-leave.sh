@@ -26,7 +26,6 @@ old_pods() {
 # kept, and its pods go. Done once: a run that finds "leaving" goes on from there.
 prepare_to_leave() {
   echo "$1" > "$S/socket"
-  dirname "$kubelet" > "$S/old-bin"
   if takes_over_own_cluster; then
     # That control plane is handed over and answers nobody, and the node and
     # its pods are in the snapshot. What is this node's own in its kubelet
@@ -53,9 +52,7 @@ leave() {
     if [ ! -e $K/kubelet.conf ] || [ -e "$S/init-started" ]; then return 0; fi
     prepare_to_leave "$1"
   fi
-  local kubeadm; kubeadm=$(cat "$S/old-bin")/kubeadm
-  [ -x "$kubeadm" ] || kubeadm=$B/bin/kubeadm
-  kube_reset "$kubeadm" "$1" "$S/reset.log"
+  kube_reset "$1" "$S/reset.log"
   date > "$S/left"
   rm -f "$S/leaving"
   changed=left

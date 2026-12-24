@@ -110,7 +110,7 @@ undo() {
   stop_serving_snapshot
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/rlark-etcd-snapshot.timer /etc/systemd/system/rlark-etcd-snapshot.service /opt/rlark/bin/rlark-etcd-snapshot
-  kube_reset "$B/bin/kubeadm" "$socket" "$keep/reset.log"
+  kube_reset "$socket" "$keep/reset.log"
   rm -f $K/kubelet.conf.d/20-rlark-control-plane.conf
   hosts_name "" ""
   stamp "the control plane is removed"

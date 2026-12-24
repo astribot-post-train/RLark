@@ -2,12 +2,12 @@
 # A machine that is a node leaves its cluster, and goes back into it: what made it one is kept
 # in a directory. Sourced after lib.sh by install.sh and control-plane.sh.
 
-# kube_reset KUBEADM SOCKET LOG [WHAT]: the kubelet stopped, the node's Kubernetes
+# kube_reset SOCKET LOG [WHAT]: the kubelet stopped, the node's Kubernetes
 # state reset with the runtime at SOCKET, and its CNI configuration gone; a
 # failure is reported as WHAT.
 kube_reset() {
   systemctl stop kubelet 2>/dev/null || true
-  logged "$3" "${4:-kubeadm reset}; its log is $3" "$1" reset --force ${2:+--cri-socket "unix://$2"}
+  logged "$2" "${3:-kubeadm reset}; its log is $2" "$B/bin/kubeadm" reset --force ${1:+--cri-socket "unix://$1"}
   rm -rf /etc/cni/net.d/*
 }
 

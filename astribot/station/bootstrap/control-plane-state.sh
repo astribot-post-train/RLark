@@ -1,7 +1,7 @@
 #!/bin/sh
 # What every part of control-plane.sh knows of the machine and of what it was asked for. Sourced
 # by control-plane.sh after the other parts. Only these are set later than here:
-#   changed            what a step changed on the machine; empty at the end of a run that found everything as it is to be
+#   changed            what a step changed on the machine (lib.sh); empty at the end of a run that found all as it is to be
 #   kubelet_changed    set by a step that wrote a file the kubelet reads when it starts (lib-kubelet.sh)
 #   SYSTEM_RESERVED_*  where they are not given, by the pre-flight (reservation_defaults)
 
@@ -9,7 +9,7 @@
 #   name, snapshot-dir      CONTROL_PLANE_NAME and ETCD_SNAPSHOT_DIR
 #   socket, images          the runtime the kubelet uses, and the bundle whose images it was given
 #   leaving, left           the machine is leaving its old cluster; it has left it
-#   old-cluster, old-bin    what made it a node there (lib-old-cluster.sh), and its kubelet's directory
+#   old-cluster             what made it a node there (lib-old-cluster.sh)
 #   took-over               the cluster it left is the one whose control plane it takes over
 #   kubelet-overrides.yaml  the settings of its own its kubelet had there
 #   init-started            kubeadm init was started: a run that finds this without "initialized" starts it over
@@ -25,7 +25,6 @@ initialized() { [ -e "$S/initialized" ]; }
 # Where the snapshot of the control plane handed over to this node is put.
 HANDOVER=/var/lib/rlark/control-plane-handover
 K=/etc/kubernetes
-changed=
 
 : "${WORKLOADS:=no}" "${TUNNEL_INTERFACE:=st-wg0}" "${POD_MTU:=1360}"
 : "${ETCD_SNAPSHOT_DIR:=/var/backups/rlark-etcd}" "${ETCD_SNAPSHOT_KEEP:=14}"

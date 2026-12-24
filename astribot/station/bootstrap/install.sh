@@ -21,6 +21,7 @@ set -eu
 for part in mount-unit volume-image lib-node lib-own-node lib-old-cluster lib-tunnel lib-runtime lib-volumes lib-kubelet; do
   . "$B/$part.sh"
 done
+# The runtime the node runs on: the bundle's, unless leave_old_cluster finds that the machine has another.
 SOCKET=$OWN_SOCKET
 # The site settings this node is installed from; what is this node's alone
 # (name, tunnel address, labels) is not among them.
@@ -35,6 +36,7 @@ not_a_control_plane() { [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] |
 # (the node was removed, or its cluster is gone) has it cleared; one whose
 # cluster still has its node is left alone: it is removed there first.
 clear_leftover() {
+  local old=
   [ -e $KUBELET_CONF ] || [ -e /etc/kubernetes/bootstrap-kubelet.conf ] || return 0
   not_a_control_plane "this machine is a cluster's control plane; it does not join another cluster"
   if [ -e $KUBELET_CONF ]; then
@@ -46,7 +48,7 @@ clear_leftover() {
         "$(api_server $KUBELET_CONF); remove that node first"
     fi
   fi
-  kube_reset "$B"/bin/kubeadm "$(runtime_endpoint)" "$B"/reset.log \
+  kube_reset "$(runtime_endpoint)" "$B"/reset.log \
     "kubeadm reset of the installation left on this machine"
   stamp "cleared the installation of node ${old:-unknown} left on this machine: its cluster has no such node or cannot" \
     "be reached"
@@ -68,8 +70,7 @@ leave_old_cluster() {
   keep_old_cluster "$B/old-cluster"
   # Before the reset: it stops the kubelet, and one that fails half-way leaves no node.
   trap back_to_old_cluster EXIT
-  kube_reset "$B"/bin/kubeadm "$SOCKET" "$B"/reset.log
-  KEEP_RUNTIME=1
+  kube_reset "$SOCKET" "$B"/reset.log
   stamp "left the old cluster; runtime $SOCKET and its images are kept"
 }
 back_to_old_cluster() {
@@ -78,7 +79,7 @@ back_to_old_cluster() {
   trap - EXIT
   echo "$(date +%T) the move failed; back to the old cluster" >&2
   # In a subshell: a reset that fails is reported, and the old cluster comes back all the same.
-  (kube_reset "$B"/bin/kubeadm "$SOCKET" "$B"/reset-back.log "kubeadm reset of the failed join") || true
+  (kube_reset "$SOCKET" "$B"/reset-back.log "kubeadm reset of the failed join") || true
   restore_old_cluster "$B/old-cluster"
   echo "$(date +%T) the old kubelet is started with its old identity; what failed is in $B/install.log" >&2
   exit $code
@@ -124,10 +125,8 @@ HELD
 # install_runtime: a containerd for the kubelet, with the images a node needs
 # before it can pull anything.
 install_runtime() {
-  if [ -z "${KEEP_RUNTIME:-}" ]; then
-    kernel
-    own_runtime
-  fi
+  kernel
+  if [ "$SOCKET" = $OWN_SOCKET ]; then own_runtime; fi
   registry "$SOCKET"
   import_images "$SOCKET" "$B/images"
   stamp "container runtime ready, $(ls "$B"/images/*.tar | wc -l) image archives imported"
@@ -182,14 +181,15 @@ join() {
   stamp "joined $JOIN_API_SERVER as $NODE_NAME"
 }
 
-# joined_ready BOOT_ID: the node is Ready on this boot of the machine. Sets node_uid, from the same read of the
-# Node: the installer that joined is the only process that can attest what it joined.
+# joined_ready BOOT_ID: the node is Ready on this boot of the machine. Sets confirm_ready's node_uid, from the same
+# read of the Node: the installer that joined is the only process that can attest what it joined.
 joined_ready() {
   local joined; joined=$(as_node get node "$NODE_NAME" -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}'"$READY")
   node_uid=${joined%% *}
   [ "$joined" = "$node_uid $1 True" ]
 }
 confirm_ready() {
+  local node_uid=
   if ! wait_for 90 2 joined_ready "$(cat /proc/sys/kernel/random/boot_id)"; then
     node_install "$SETTINGS" "not Ready 3 min after its join" || true
     fail "the node is registered but not Ready after 3 min: kubectl describe node $NODE_NAME"

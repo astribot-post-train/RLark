@@ -22,6 +22,7 @@ tunnel_is_up() {
 }
 
 preflight_settings() {
+  local have
   [ -n "$name" ] || fail "CONTROL_PLANE_NAME is required: the name every node reaches the control plane at," \
     "cp.<cluster-id>.rlark.internal. It goes into the certificates and into every node's kubeconfig, and is what lets" \
     "the control plane move to another machine later"
