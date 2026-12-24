@@ -15,7 +15,11 @@ import (
 )
 
 // HardwareRoutes reads the host hardware of member Nodes from the Prometheus of their cluster's hardware Addon.
-type HardwareRoutes struct{ MemberNodes }
+type HardwareRoutes struct {
+	MemberNodes
+	// IsAdmin and MayReadSummary say whether the caller may read a node's history and its newest samples.
+	IsAdmin, MayReadSummary func(*gin.Context) bool
+}
 
 // Register mounts the hardware routes behind the operator guard; each checks further who asks.
 func (r HardwareRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
@@ -27,7 +31,7 @@ func (r HardwareRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerF
 // and of the peers that can be read.
 func (r HardwareRoutes) hardwareSummary(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if !mayReadHardwareSummary(c) {
+	if !r.MayReadSummary(c) {
 		r.RespondError(c, http.StatusForbidden, Forbidden, "hardware reader required")
 		return
 	}
@@ -53,17 +57,6 @@ func (r HardwareRoutes) hardwareSummary(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"nodes": nodes})
-}
-
-// mayReadHardwareSummary reads the keys the Gateway's verified JWT and service-account middleware set.
-func mayReadHardwareSummary(c *gin.Context) bool {
-	switch c.GetString("auth.role") {
-	case "admin":
-		return true
-	case "operator":
-		return c.GetString("auth.subject") == "service-account:fleet-dashboard"
-	}
-	return false
 }
 
 // hardwareScope is the asked node and its peers, or what is wrong with the request. No other query is taken.

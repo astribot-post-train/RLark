@@ -44,7 +44,7 @@ type hardwareTrace struct {
 
 func (r HardwareRoutes) hardwareHistory(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if c.GetString("auth.role") != "admin" {
+	if !r.IsAdmin(c) {
 		r.RespondError(c, http.StatusForbidden, Forbidden, "administrator required")
 		return
 	}
