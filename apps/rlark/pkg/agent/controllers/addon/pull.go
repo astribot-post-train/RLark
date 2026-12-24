@@ -11,12 +11,10 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	nodev1 "k8s.io/api/node/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
-	storagev1 "k8s.io/api/storage/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -462,91 +460,10 @@ func isNamespaced(gvk schema.GroupVersionKind) bool {
 }
 
 func extractItems(list client.ObjectList) []client.Object {
-	switch l := list.(type) {
-	case *appsv1.DeploymentList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *appsv1.DaemonSetList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *appsv1.StatefulSetList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *corev1.ConfigMapList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *corev1.ServiceList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *corev1.SecretList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *rbacv1.ClusterRoleBindingList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *rbacv1.ClusterRoleList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *corev1.ServiceAccountList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *rbacv1.RoleList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *rbacv1.RoleBindingList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *storagev1.CSIDriverList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *nodev1.RuntimeClassList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	case *storagev1.StorageClassList:
-		result := make([]client.Object, 0, len(l.Items))
-		for i := range l.Items {
-			result = append(result, &l.Items[i])
-		}
-		return result
-	}
-	return nil
+	var items []client.Object
+	_ = apimeta.EachListItem(list, func(item runtime.Object) error {
+		items = append(items, item.(client.Object))
+		return nil
+	})
+	return items
 }
