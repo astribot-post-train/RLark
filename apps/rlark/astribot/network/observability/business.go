@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -163,7 +162,7 @@ func (c *BusinessCollector) closeWindow(now time.Time) Batch {
 	return batch
 }
 
-// Run rotates windows independently of forwarding and keeps the last six
+// Run rotates windows independently of forwarding and keeps the last
 // unsent batches. Retries send the original epoch, sequence and byte counts.
 func (c *BusinessCollector) Run(
 	ctx context.Context,
@@ -171,17 +170,14 @@ func (c *BusinessCollector) Run(
 	onError func(error),
 	onDrop func(),
 ) {
-	const maxPending = 6
 	ticker := time.NewTimer(businessWindowInterval + rand.N(500*time.Millisecond))
 	defer ticker.Stop()
 	retry := time.NewTicker(2 * time.Second)
 	defer retry.Stop()
-	pending := make([]Batch, 0, maxPending)
+	unsent := outbox{backoff: minSendBackoff}
 	if announcement := c.announceRoutes(time.Now().UTC()); len(announcement.Windows) > 0 {
-		pending = append(pending, announcement)
+		unsent.push(announcement)
 	}
-	var retryAt time.Time
-	backoff := 2 * time.Second
 	for {
 		select {
 		case <-ctx.Done():
@@ -189,33 +185,13 @@ func (c *BusinessCollector) Run(
 		case <-ticker.C:
 			ticker.Reset(businessWindowInterval)
 			batch := c.closeWindow(time.Now())
-			if len(batch.Windows) == 0 {
-				continue
-			}
-			if len(pending) == maxPending {
-				pending[0] = Batch{}
-				pending = pending[1:]
+			if len(batch.Windows) > 0 && unsent.push(batch) {
 				onDrop()
 			}
-			pending = append(pending, batch)
 		case now := <-retry.C:
-			if len(pending) == 0 || now.Before(retryAt) {
-				continue
+			if err := unsent.trySend(ctx, now, send); err != nil && ctx.Err() == nil {
+				onError(err)
 			}
-			retryAfter, err := send(ctx, pending[0])
-			if err != nil {
-				if ctx.Err() == nil {
-					onError(err)
-				}
-				if !errors.Is(err, ErrBatchRejected) {
-					retryAt = time.Now().Add(max(backoff, retryAfter) + rand.N(500*time.Millisecond))
-					backoff = min(backoff*2, 30*time.Second)
-					continue
-				}
-			}
-			backoff = 2 * time.Second
-			pending[0] = Batch{}
-			pending = pending[1:]
 		}
 	}
 }
