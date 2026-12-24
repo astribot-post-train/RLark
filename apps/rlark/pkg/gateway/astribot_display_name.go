@@ -69,5 +69,3 @@ func displayNameIn(body []byte) (value string, named bool) {
 	_ = json.Unmarshal(raw, &value)
 	return value, named
 }
-
-const nodeDisplayNameRefused = "a Node's spec.displayName is set with PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/display-name"
