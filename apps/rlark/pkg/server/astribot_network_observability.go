@@ -2,29 +2,21 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
-	"math/big"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"golang.org/x/time/rate"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
-	"github.com/rlinf/rlark/apps/rlark/pkg/auth"
-	"github.com/rlinf/rlark/apps/rlark/pkg/auth/cert"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
@@ -74,9 +66,14 @@ func (s *Server) admitNetworkTelemetry(ctx *gin.Context, meta map[string]string)
 		ctx.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry intake is busy"})
 		return nil, false
 	}
-	requestCtx, cancel := context.WithTimeout(ctx.Request.Context(), 10*time.Second)
+	deadline := time.Now().Add(10 * time.Second)
+	requestCtx, cancel := context.WithDeadline(ctx.Request.Context(), deadline)
 	ctx.Request = ctx.Request.WithContext(requestCtx)
+	// The context does not end a read of the body: the connection takes the deadline too, for this request only.
+	connection := http.NewResponseController(ctx.Writer)
+	_ = connection.SetReadDeadline(deadline)
 	return func() {
+		_ = connection.SetReadDeadline(time.Time{})
 		cancel()
 		<-s.networkAdmission.active
 	}, true
@@ -167,84 +164,11 @@ func (s *Server) authorizeNetworkNodes(c *gin.Context, refs map[observability.No
 	return nodes
 }
 
-func (s *Server) handleIssueNetworkCertificate(c *gin.Context) {
-	if !auth.PermissionChecker.IsAdmin(GetCertMetaFromContext(c)) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "admin permission required"})
-		return
-	}
-	var request struct {
-		Node observability.NodeRef `json:"node"`
-		CSR  string                `json:"csrPem"`
-	}
-	if !decodeNetworkRequest(c, &request, 16<<10) {
-		return
-	}
-	block, rest := pem.Decode([]byte(request.CSR))
-	if !request.Node.Valid() || block == nil || block.Type != "CERTIFICATE REQUEST" || len(rest) != 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "valid node and PEM certificate request required"})
-		return
-	}
-	csr, err := x509.ParseCertificateRequest(block.Bytes)
-	if err != nil || csr.CheckSignature() != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid certificate request signature"})
-		return
-	}
-	registrations := s.authorizeNetworkNodes(c, map[observability.NodeRef]struct{}{request.Node: {}})
-	if registrations == nil {
-		return
-	}
-	registration, exists := registrations[request.Node]
-	if !exists {
-		c.JSON(http.StatusForbidden, gin.H{"error": "node instance is not registered"})
-		return
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "certificate signing unavailable"})
-		return
-	}
-	now := time.Now().UTC()
-	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: observability.CertificateRole},
-		NotBefore:    now.Add(-time.Minute), NotAfter: now.Add(24 * time.Hour),
-		PublicKey:             csr.PublicKey,
-		KeyUsage:              x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		SubjectKeyId:          []byte(uuid.NewString()),
-		BasicConstraintsValid: true,
-	}
-	cert.SetX509CertMeta(template, map[string]string{
-		apis.MetaCertRole:                observability.CertificateRole,
-		observability.CertMetaCluster:    request.Node.ClusterID,
-		observability.CertMetaClusterUID: registration.uid,
-		observability.CertMetaNode:       request.Node.Name,
-		observability.CertMetaNodeUID:    request.Node.UID,
-	})
-	certificate, err := s.ca[0].SignX509Certificate(template)
-	if err != nil {
-		log.FromContext(c.Request.Context()).Error(err, "Network telemetry certificate signing failed")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "certificate signing unavailable"})
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusCreated, gin.H{
-		"certPem": string(certificate), "expiresAt": template.NotAfter,
-		"serialNumber": serial.String(), "subjectKeyId": fmt.Sprintf("%x", template.SubjectKeyId),
-	})
-}
-
 func (s *Server) handleNetworkBatch(c *gin.Context) {
 	meta := GetCertMetaFromContext(c)
 	if meta[apis.MetaCertRole] != observability.CertificateRole {
 		c.JSON(http.StatusForbidden, gin.H{"error": "node telemetry certificate required"})
 		return
-	}
-	if deadline, ok := c.Request.Context().Deadline(); ok {
-		writer := http.NewResponseController(c.Writer)
-		if writer.SetReadDeadline(deadline) == nil {
-			defer func() { _ = writer.SetReadDeadline(time.Time{}) }()
-		}
 	}
 	var batch observability.Batch
 	if !decodeNetworkRequest(c, &batch, observability.MaxBatchBytes) {
@@ -273,9 +197,22 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 		return
 	}
 
-	accepted := batch
+	accepted, receipt := splitWindows(batch, registrations)
+	if len(accepted.Windows) > 0 && !s.storeNetworkBatch(c, accepted, now) {
+		return
+	}
+	if len(receipt.RejectedWindows) > 0 {
+		c.JSON(http.StatusOK, receipt)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// splitWindows returns batch with only the windows whose destination is registered, in the namespace they name if
+// they name one, and the receipt that rejects the others.
+func splitWindows(batch observability.Batch, registrations map[observability.NodeRef]networkClusterRegistration) (observability.Batch, observability.BatchReceipt) {
+	accepted, receipt := batch, observability.BatchReceipt{}
 	accepted.Windows = make([]observability.Window, 0, len(batch.Windows))
-	receipt := observability.BatchReceipt{}
 	for index, window := range batch.Windows {
 		registration, exists := registrations[window.Destination]
 		if exists && (window.DestinationNamespace == "" || registration.namespace == window.DestinationNamespace) {
@@ -286,23 +223,23 @@ func (s *Server) handleNetworkBatch(c *gin.Context) {
 			})
 		}
 	}
-	if len(accepted.Windows) > 0 {
-		if err := s.dbClient.InsertNetworkBatch(c.Request.Context(), accepted, now); err != nil {
-			if errors.Is(err, db.ErrNetworkWindowQuota) {
-				c.Header("Retry-After", "30")
-				c.JSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry source quota exceeded"})
-				return
-			}
-			log.FromContext(c.Request.Context()).Error(err, "Network telemetry batch write failed")
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "telemetry storage unavailable"})
-			return
-		}
+	return accepted, receipt
+}
+
+// storeNetworkBatch reports whether the batch was stored; if not, the request has been answered.
+func (s *Server) storeNetworkBatch(c *gin.Context, batch observability.Batch, now time.Time) bool {
+	err := s.dbClient.InsertNetworkBatch(c.Request.Context(), batch, now)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, db.ErrNetworkWindowQuota):
+		c.Header("Retry-After", "30")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "network telemetry source quota exceeded"})
+	default:
+		log.FromContext(c.Request.Context()).Error(err, "Network telemetry batch write failed")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "telemetry storage unavailable"})
 	}
-	if len(receipt.RejectedWindows) > 0 {
-		c.JSON(http.StatusOK, receipt)
-		return
-	}
-	c.Status(http.StatusNoContent)
+	return false
 }
 
 // Cleanup continues after an operator switches the preview off.
