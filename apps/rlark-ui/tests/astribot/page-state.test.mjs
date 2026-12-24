@@ -46,6 +46,7 @@ const useActionOf = (react) => (errorText = (reason) => reason.message) => {
 
 const usePolledReadOf = (react, hooks) => loadPage("../components/usePolledRead.ts", { react, "../../hooks": hooks });
 const useAbortableReadOf = (react) => loadPage("../components/useAbortableRead.ts", { react });
+const useKeptReadsOf = (react) => loadPage("../components/useKeptReads.ts", { react });
 const useActionModule = (react) => ({ useAction: useActionOf(react) });
 const errorNotice = loadPage("../components/ErrorNotice.tsx", { "react/jsx-runtime": jsxRuntime });
 
@@ -102,6 +103,23 @@ test("a polled read keeps its failure until a later read succeeds, and reads for
   assert.equal(poll("b").error, "");
   await refresh();
   assert.deepEqual(asked, ["a", "b", "b"]);
+});
+
+test("reads shown together keep the value of one that fails, and drop an answer older than the one shown", async () => {
+  const { react, render } = hookRuntime();
+  const { useKeptReads } = useKeptReadsOf(react);
+  const reads = () => render(() => useKeptReads({ machines: [], joins: [] }));
+  let answerFirst;
+  const first = reads().load({ machines: new Promise((resolve) => { answerFirst = resolve; }), joins: Promise.resolve(["old"]) });
+  await reads().load({ machines: Promise.resolve(["a"]), joins: Promise.resolve(["new"]) });
+  answerFirst(["late"]);
+  await first;
+  assert.deepEqual(plain(reads().values), { machines: ["a"], joins: ["new"] });
+  await reads().load({ machines: refused("502"), joins: Promise.resolve(["newer"]) });
+  assert.deepEqual(plain(reads().values), { machines: ["a"], joins: ["newer"] });
+  assert.deepEqual(plain(reads().failures), [{ name: "machines", message: "502" }]);
+  await reads().load({ machines: Promise.resolve([]), joins: Promise.resolve([]) });
+  assert.deepEqual([plain(reads().values), plain(reads().failures)], [{ machines: [], joins: [] }, []]);
 });
 
 test("a NodeClass select offers the robot classes alone, worded by the form", () => {
@@ -193,6 +211,7 @@ async function openMachines() {
     "../api": { machinesApi: { list: async () => ({ items, classes: { s1u: { labels: { zone: "x" } } } }) }, nodeJoinsApi: { list: async () => [] } },
     "../components/DiscoveryScan": { DiscoveryScanControl: "DiscoveryScanControl", useDiscoveryScan: () => ({ scan: { id: "scan", phase: "Succeeded" } }) },
     "../../hooks": { useAutoRefresh: (fetcher) => { poll = fetcher; } },
+    "../components/useKeptReads": useKeptReadsOf(react),
     "../lib/machineJoin": { machineJoinProgress: () => ({ running: 0 }) },
     "../lib/machine.js": machine,
     "../lib/machineSelection": machineSelection,
@@ -492,7 +511,7 @@ test("the site insights keep what was read and name what cannot be", async () =>
     },
     "../i18n": i18n,
     "../lib/cameras": cameras,
-    "../lib/clusterReads": clusterReads,
+    "../components/useKeptReads": useKeptReadsOf(react),
     "../lib/siteNetwork": siteNetwork,
     "../lib/machine.js": machine,
     "../lib/robotPower.js": { ...robotPower, isRobotNode: () => true },

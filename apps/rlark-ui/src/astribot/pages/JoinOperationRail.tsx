@@ -4,6 +4,7 @@ import { useAutoRefresh } from "../../hooks";
 import { machinesApi, nodeAdmissionsApi, nodeJoinsApi } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
+import { useKeptReads } from "../components/useKeptReads";
 import { bilingual } from "../i18n";
 import { joinOperations, operationStatusLabels, splitJoinOperations, type JoinOperation } from "../lib/joinOperations";
 import type { Machine } from "../lib/machine.js";
@@ -11,30 +12,25 @@ import type { NodeJoin } from "../lib/nodeJoin";
 import type { IssuedNodeAdmission, NodeAdmission } from "../lib/siteNodeDisplay";
 import { JoinOperationRow } from "./JoinOperationRow";
 
+type JoinRecords = { machines: Machine[]; sshJoins: NodeJoin[]; admissions: NodeAdmission[] };
+
+const noRecords: JoinRecords = { machines: [], sshJoins: [], admissions: [] };
+
 // The records the rail is made of, read again every 3 s; one that cannot be read keeps what was read before.
 function useJoinRecords(clusterID: string) {
-  const [machines, setMachines] = useState<Machine[]>([]);
-  const [sshJoins, setSSHJoins] = useState<NodeJoin[]>([]);
-  const [admissions, setAdmissions] = useState<NodeAdmission[]>([]);
-  const [error, setError] = useState("");
+  const { values, failures, load } = useKeptReads(noRecords);
   const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(async () => {
-    const results = await Promise.allSettled([
-      machinesApi.list(),
-      clusterID ? nodeJoinsApi.list(clusterID) : Promise.resolve([]),
-      clusterID ? nodeAdmissionsApi.list(clusterID) : Promise.resolve({ items: [] }),
-    ]);
-    const [machineResult, sshResult, admissionResult] = results;
-    if (machineResult.status === "fulfilled") setMachines(machineResult.value.items);
-    if (sshResult.status === "fulfilled") setSSHJoins(sshResult.value);
-    if (admissionResult.status === "fulfilled") setAdmissions(admissionResult.value.items);
-    const failed = results.find((result) => result.status === "rejected");
-    setError(failed ? (failed.reason as Error).message : "");
+    await load({
+      machines: machinesApi.list().then(({ items }) => items),
+      sshJoins: clusterID ? nodeJoinsApi.list(clusterID) : Promise.resolve([]),
+      admissions: clusterID ? nodeAdmissionsApi.list(clusterID).then(({ items }) => items) : Promise.resolve([]),
+    });
     setLoaded(true);
-  }, [clusterID]);
+  }, [clusterID, load]);
   useAutoRefresh(refresh, 3000, [clusterID]);
-  return { machines, sshJoins, admissions, error, loaded, refresh };
+  return { ...values, error: failures[0]?.message ?? "", loaded, refresh };
 }
 
 function OperationCounts({ active, zh }: { active: JoinOperation[]; zh: boolean }) {
