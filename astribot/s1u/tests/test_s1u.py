@@ -1566,6 +1566,21 @@ host_cpus %s""" % (tmp_path, host, pinned, device, device, device, verb)], captu
         process.wait()
 
 
+def test_the_helper_an_earlier_image_installed_takes_what_a_new_profile_passes(tmp_path):
+    """While the API server is away a new image applies before it installs, so node_profile.sh runs the helper of another
+    version: the command line between them, the profile's own CPU lists, stays as every version has it."""
+    script = (TUNER / "node_profile.sh").read_text()
+    function = script[script.index("host_cpus() {"):script.index("queueing() {")]
+    (tmp_path / "helper.py").write_text("import json, sys; print(json.dumps(sys.argv[1:]))")
+    said = subprocess.run(["bash", "-c", """set -eu; HOST_CPUS=%s
+S1U_HOST_CPUS=0-2,16-19 S1U_VENDOR_REALTIME_CPUS=3-5 S1U_SDK_CPUS=6 S1U_DEVICE_CPUS=7-9 S1U_KUBERNETES_CPUS=10-15
+S1U_VENDOR_DRIVER=astribot_driver; drop_ins() { echo kubelet; }
+%s
+host_cpus move""" % (tmp_path / "helper.py", function)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(said) == ["move", "--host", "0-2,16-19", "--realtime", "3-5", "--device", "6,7-9",
+                                "--kubernetes", "10-15", "--driver", "astribot_driver", "--units", "kubelet"]
+
+
 def test_a_robot_whose_clock_is_off_has_its_driver_stopped_for_the_jump_whoever_holds_it(tmp_path, monkeypatch):
     """C8: a clock more than 100 ms off the site's is jumped, and the clock container jumps only with the driver
     stopped: the tuner lowers the robot to powered for it, whether or not a Run holds or uses it (user 12-10), and
