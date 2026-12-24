@@ -48,8 +48,8 @@ def camera_pass(orin):
                 cameras=dict.fromkeys(request["cameras"], "Orin 没有回答（%s）" % failed))
         done = orin.camera[action] = dict(done, id=request["id"], finished_at=time.time())
         kube.replace(CAMERAS + "/%s-result" % action, json.dumps(done, ensure_ascii=False) + "\n")
-        print("Camera %s on the Orin (%s): %s" % (action, ", ".join(request["cameras"]), done.get("detail") or done["cameras"]),
-              flush=True)
+        print("Camera %s on the Orin (%s): %s" % (
+            action, ", ".join(request["cameras"]), done.get("detail") or done["cameras"]), flush=True)
 
 
 def reset_cameras(orin, names):

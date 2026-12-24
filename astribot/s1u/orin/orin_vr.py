@@ -11,22 +11,27 @@ import kube
 VR_SECONDS, VR_STATE, VR = 10, "rlark.io/vr-state", "rlark.io/vr"
 
 
-def adb_public_key(private_key):
-    """The adb public key (android_pubkey_encode, base64) of the RSA private key file ``private_key``,
-    and its MD5 colon-separated fingerprint as shown in a headset's USB debugging prompt."""
-    blob = base64.b64decode(subprocess.run(["ssh-keygen", "-y", "-f", private_key], capture_output=True, text=True,
-                                           check=True).stdout.split()[1])
+def ssh_fields(blob):
+    """The fields of an ssh public key's ``blob``, each after its length."""
     fields, at = [], 0
     while at < len(blob):
         size = int.from_bytes(blob[at:at + 4], "big")
         fields.append(blob[at + 4:at + 4 + size])
         at += 4 + size
-    exponent, modulus = int.from_bytes(fields[1], "big"), int.from_bytes(fields[2], "big")
+    return fields
+
+
+def adb_public_key(private_key):
+    """The adb public key (android_pubkey_encode, base64) of the RSA private key file ``private_key``,
+    and its MD5 colon-separated fingerprint as shown in a headset's USB debugging prompt."""
+    said = subprocess.run(["ssh-keygen", "-y", "-f", private_key], capture_output=True, text=True, check=True).stdout
+    _, exponent, modulus = (int.from_bytes(field, "big") for field in ssh_fields(base64.b64decode(said.split()[1])))
     words = (modulus.bit_length() + 31) // 32
-    encoded = (words.to_bytes(4, "little") + ((-pow(modulus, -1, 1 << 32)) % (1 << 32)).to_bytes(4, "little")
-               + modulus.to_bytes(words * 4, "little") + pow(2, words * 64, modulus).to_bytes(words * 4, "little")
-               + exponent.to_bytes(4, "little"))
-    public = base64.b64encode(encoded).decode()
+    # struct RSAPublicKey: the modulus's length in words, -1 / modulus mod 2^32, the modulus, its Montgomery RR, the
+    # exponent.
+    fields = ((words, 4), (-pow(modulus, -1, 1 << 32) % (1 << 32), 4), (modulus, words * 4),
+              (pow(2, words * 64, modulus), words * 4), (exponent, 4))
+    public = base64.b64encode(b"".join(number.to_bytes(size, "little") for number, size in fields)).decode()
     return public, adb_fingerprint(public)
 
 
@@ -55,7 +60,8 @@ def vr_view(probe, site_key):
     the site's key (``site_key``, (public, fingerprint) or None) stands for its path."""
     keys = []
     if probe["primary"]:
-        keys.append(dict(role="prompt", public=probe["primary"].split()[0], fingerprint=adb_fingerprint(probe["primary"])))
+        keys.append(dict(role="prompt", public=probe["primary"].split()[0],
+                         fingerprint=adb_fingerprint(probe["primary"])))
     for path in probe["extra"]:
         if path.endswith("adbkey_rlark") and site_key:
             keys.append(dict(role="site", public=site_key[0], fingerprint=site_key[1]))
@@ -85,6 +91,6 @@ def show_headsets(orin, site_key, shown):
         return shown
     kube.patch_node(dict(labels={VR_STATE: view["state"]}, annotations={VR: json.dumps(view)}))
     if shown.get("state") != view["state"]:
-        print("VR: %s %s" % (view["state"], ", ".join("%s %s %s" % (item["name"], item["serial"], item["usb"])
-                                                     for item in view["headsets"])), flush=True)
+        headsets = ["%s %s %s" % (item["name"], item["serial"], item["usb"]) for item in view["headsets"]]
+        print("VR: %s %s" % (view["state"], ", ".join(headsets)), flush=True)
     return view

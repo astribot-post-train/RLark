@@ -98,7 +98,8 @@ class Orin:
             return dict(label="identity_changed", reachable=True, identity="changed", trust=trust,
                         trusted_fingerprint=fingerprint_of("%s %s" % (self.login.address, trusted)),
                         presented_fingerprint=fingerprint,
-                        error="the Orin's ssh host key changed: confirm the new one (annotation %s)" % orin_trust.CONFIRM)
+                        error="the Orin's ssh host key changed: confirm the new one (annotation %s)"
+                              % orin_trust.CONFIRM)
         if removed:
             return self.remove(trusted)
         if trusted is None:
@@ -126,8 +127,9 @@ class Orin:
         if down:
             return dict(result, label="payload_down", error="; ".join(down), waiting=waiting)
         if result.get("time_chain_down"):
-            error = ("%s does not run on the Orin: its clock does not follow the x86 (the vendor's monitor reports 12260000); "
-                     "its start script's log: %s" % (result["time_chain_down"], result["time_chain_log"] or "none"))
+            error = ("%s does not run on the Orin: its clock does not follow the x86 (the vendor's monitor reports "
+                     "12260000); its start script's log: %s" % (
+                         result["time_chain_down"], result["time_chain_log"] or "none"))
             return dict(result, label="time_chain_down", error=error, waiting=waiting)
         return dict(result, label="updating" if waiting else "ok", error=None, waiting=waiting)
 
@@ -142,12 +144,13 @@ class Orin:
         where this Orin was never trusted. The uplink stays: it is the robot's way to the site."""
         if key is None or self.login.ssh(key, "true").returncode:
             return dict(label="removed", error=None, waiting=None)
-        declared = self.login.read(key, dict(declared="cat ~/rl/.rlark-payloads 2>/dev/null | xargs"))["declared"].split()
-        steps = [step for name in declared for step in orin_payloads.drop(self, key, name)]
+        listed = self.login.read(key, dict(declared=orin_payloads.DECLARED))["declared"]
+        steps = [step for name in listed.split() for step in orin_payloads.drop(self, key, name)]
         restored = self.login.run(key, "camera_timestamps.py", "restore")
         steps.append(restored)
         if not restored.returncode:
-            steps.append(self.login.run(key, "remote/start_vendor.sh", "cameras", self.login.address, self.robot_address))
+            steps.append(self.login.run(key, "remote/start_vendor.sh", "cameras",
+                                        self.login.address, self.robot_address))
         steps += [
             self.login.sudo(key, script("take_back_system.sh", orin_host.CAMERA_RULE)),
             self.login.run(key, "remote/take_back.sh", self.launcher, orin_keys.OPERATOR)]
@@ -155,8 +158,8 @@ class Orin:
         if failed:
             return dict(label="failed", error=said(failed))
         self.trust.forget()
-        print("Removed from the Orin: the payloads, the vendor's camera files, the cameras' USB rule, the adb key, people's "
-              "keys and this x86's login", flush=True)
+        print("Removed from the Orin: the payloads, the vendor's camera files, the cameras' USB rule, the adb key, "
+              "people's keys and this x86's login", flush=True)
         return dict(label="removed", error=None, waiting=None)
 
     def follow(self):
@@ -168,7 +171,7 @@ class Orin:
             ssh_keys = result.pop("ssh_keys", None)
             changed = result["label"] != self.state.get("label")
             if changed:  # one line per change, none while an Orin stays off
-                print("Orin: %s%s" % (result["label"], ": %s" % result["error"] if result.get("error") else ""), flush=True)
+                print("Orin: " + ": ".join(filter(None, (result["label"], result.get("error")))), flush=True)
             cameras = {"camera_" + action: done for action, done in self.camera.items()}
             self.state = dict(self.state, **result, **cameras, checked_at=time.time(),
                               since=time.time() if changed else self.state["since"],

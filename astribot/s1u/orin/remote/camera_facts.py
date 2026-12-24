@@ -91,7 +91,8 @@ for device in sorted(os.listdir(USB)):
     elif read(device, "bDeviceClass") == HUB_CLASS:
         hubs.append("%s %s" % (device, identifier(device)))
     else:
-        others.append("%s %s %s" % (device, identifier(device), read(device, "product") if exists(device, "product") else ""))
+        product = read(device, "product") if exists(device, "product") else ""
+        others.append("%s %s %s" % (device, identifier(device), product))
 process = subprocess.run(["pgrep", "-f", "astribot_camera_main"], stdout=subprocess.DEVNULL).returncode == 0
 print(json.dumps(dict(cameras=cameras, process=process, sdk=sdk_streams(), stops=stops(), others=others, hubs=hubs,
                       serials={name: serial for serial, name in names.items()})))

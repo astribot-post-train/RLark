@@ -135,7 +135,8 @@ class Convergence:
         if host.DEVICE_MARK in host.marks():
             return "%s waits for the device layer to release the Run's session" % action
         if action == "power_off" and state["driver_stop_wait_s"] > 0:
-            return "power_off waits: the arms sink for %.0f s after the driver's stop" % self.power.monitor.driver_stop_seconds
+            sinking = self.power.monitor.driver_stop_seconds
+            return "power_off waits: the arms sink for %.0f s after the driver's stop" % sinking
         if action == self.down and now < self.down_again_at:
             return "%s: asked for" % action
         why = "maintenance: %s" % lease["why"] if self.leased else "the desired state is %s" % target

@@ -130,5 +130,8 @@ def all_stuck_for(annotations, reasons):
 
 def camera_parts(annotations):
     """The stuck cameras and why, in words."""
-    return ["%s：%s" % (view, "；".join(dict.fromkeys(filter(None, (camera.get("last_result"), camera.get("usb_advice"))))))
-            for view, camera in stuck_cameras(annotations).items()]
+    parts = []
+    for view, camera in stuck_cameras(annotations).items():
+        said = [camera.get("last_result"), camera.get("usb_advice")]
+        parts.append("%s：%s" % (view, "；".join(dict.fromkeys(filter(None, said)))))
+    return parts

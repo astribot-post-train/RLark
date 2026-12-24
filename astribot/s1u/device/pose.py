@@ -90,8 +90,7 @@ class Pose:
             return "not_powered"
         if not state["driver"]:
             return "driver_not_running"
-        teleoperated = any(code.startswith("15") and code[3] == "1" for code in self.power.monitor.codes)  # the VR driver's
-        if teleoperated:
+        if any(code.startswith("15") and code[3] == "1" for code in self.power.monitor.codes):  # the VR driver's
             return "teleoperation"
         if self.power.restart.running():
             return "restarting"
@@ -247,8 +246,8 @@ class Pose:
     def prepare(self, feed):
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be (a movement
         that takes the robot first waits for the device layer to release the Run's session); why not, or ""."""
-        until = time.monotonic() + host.RELEASE_SECONDS
-        while self.movement.taking and host.DEVICE_MARK in host.marks() and time.monotonic() < until:  # then on all the same
+        until = time.monotonic() + host.RELEASE_SECONDS  # then on all the same
+        while self.movement.taking and host.DEVICE_MARK in host.marks() and time.monotonic() < until:
             refused = self.unwanted()
             if refused:
                 return refused

@@ -1,5 +1,5 @@
-"""The repair pipeline's record (repair.py): the pipeline under way, kept on the host so that this service goes on with it
-after a restart, what the robot showed at each step, and the log of the pipelines that ended."""
+"""The repair pipeline's record (repair.py): the pipeline under way, kept on the host so that this service goes on with
+it after a restart, what the robot showed at each step, and the log of the pipelines that ended."""
 import json
 import threading
 

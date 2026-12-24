@@ -70,7 +70,8 @@ def node_name():
 def checks(node):
     """Each milestone's check: reached when it returns something true. The node profile's values are in the unit's
     environment."""
-    ros, gateway, driver = (os.environ[name] for name in ("S1U_ROS_IP_ADDRESS", "S1U_SITE_GATEWAY", "S1U_VENDOR_DRIVER"))
+    ros, gateway = os.environ["S1U_ROS_IP_ADDRESS"], os.environ["S1U_SITE_GATEWAY"]
+    driver = os.environ["S1U_VENDOR_DRIVER"]
     registry, registry_port = os.environ["S1U_IMAGE_REGISTRY"].split(":")
 
     def node_ready():

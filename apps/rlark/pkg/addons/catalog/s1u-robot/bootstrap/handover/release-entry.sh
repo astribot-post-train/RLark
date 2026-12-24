@@ -47,7 +47,8 @@ KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's files as they were
 # The head camera's stream keeper (uvckeep.c) as orin_payloads.py uploads it, and where the start scripts load it from.
 UPLOADED, UVCKEEP = KEPT.parent / ".uvckeep.so", KEPT / "uvckeep.so"
 WRITTEN = KEPT / "written.json"  # the md5 of each file as apply left it, by its name in KEPT
-HEAD_DEPTH, HEAD_COLOR, HEAD_SDK = "head_depth_camera.yaml", "head_depth_camera_color.yaml", "rlark_head_color_depth.yaml"
+HEAD_DEPTH, HEAD_COLOR = "head_depth_camera.yaml", "head_depth_camera_color.yaml"
+HEAD_SDK = "rlark_head_color_depth.yaml"
 # The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have
 # it.
 HEAD_SDK_CONFIG = """Location: "Head"
@@ -82,12 +83,13 @@ PATCHED = {patched for _, _, patched in BUILDS.values()}
 # noise, no longer averaged by the 640x360 scaling, into grain: no sharpening (0).
 WRIST_FILES = ["per_camera_config/%s_hand_camera_color.yaml" % side for side in ("left", "right")]
 D405 = "vendor_camera_config/realsense_D405.yaml"
-PARAMETERS = [Path.home() / ("astribot_workspace/astribot_scripts/camera_params/astribot_camera_parameter_%s.json" % mode)
+PARAMETERS = [SCRIPTS.parents[1] / ("camera_params/astribot_camera_parameter_%s.json" % mode)
               for mode in ("low", "high")]
 # The driver runs every camera's capture and publish on the same two CPUs, so with the wrists' depth at 1280x720 as
 # well it falls behind and the kernel drops most wrist frames; without their depth the color holds 30 fps. The D405
 # takes any color size while its depth does not stream: the wrists' depth entries leave the camera list.
-WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n    config_file: "(?:left|right)_hand_camera_depth\.yaml"\n')
+WRIST_DEPTH = re.compile(r'  - id: \d+\n    location: "\w+"\n'
+                         r'    config_file: "(?:left|right)_hand_camera_depth\.yaml"\n')
 WRIST_WIDTH, WRIST_HEIGHT = 1280, 720
 WRIST = "%dx%d" % (WRIST_WIDTH, WRIST_HEIGHT)
 STARTS = [SCRIPTS / ("debug_%s_camera.sh" % mode) for mode in ("low", "high")]
@@ -134,10 +136,10 @@ def stop():
     stop_driver()
     for device in Path("/sys/bus/usb/devices").iterdir():
         if (device / "product").exists() and "Femto Bolt" in (device / "product").read_text():
-            node = "/dev/bus/usb/%03d/%03d" % (int((device / "busnum").read_text()), int((device / "devnum").read_text()))
+            place = tuple(int((device / name).read_text()) for name in ("busnum", "devnum"))
             # USBDEVFS_RESET, the device the account's by the cameras' USB rule. One re-enumerating by itself is gone
             # already (ENODEV): it comes back as well.
-            with contextlib.suppress(OSError), open(node, "wb") as usb:
+            with contextlib.suppress(OSError), open("/dev/bus/usb/%03d/%03d" % place, "wb") as usb:
                 fcntl.ioctl(usb, 0x5514)
     for _ in range(30):
         if list(Path("/dev/v4l/by-id").glob("*Femto_Bolt*")):

@@ -46,8 +46,12 @@ kubernetes_units() {  # kubelet and the container runtime it talks to (kubelet's
 }
 
 ranges() {  # "3-5,8-9" as the kernel prints a CPU list
-  cpus "$1" | tr ' ' '\n' | sort -n | awk 'NR == 1 {a = b = $1; next} $1 == b + 1 {b = $1; next}
-    {printf "%s%s", sep, (a == b ? a : a "-" b); sep = ","; a = b = $1} END {printf "%s%s\n", sep, (a == b ? a : a "-" b)}'
+  cpus "$1" | tr ' ' '\n' | sort -n | awk '
+    function range() { return first == last ? first : first "-" last }
+    NR == 1 {first = last = $1; next}
+    $1 == last + 1 {last = $1; next}
+    {printf "%s,", range(); first = last = $1}
+    END {print range()}'
 }
 
 kubelet() {
@@ -101,13 +105,14 @@ before() {  # before NAME VALUE: keeps the first value of NAME this boot
   [[ -e $BEFORE/$1 ]] || echo "$2" > "$BEFORE/$1"
 }
 
-orin_keys() {  # orin_keys check|place: each client account's known_hosts against the Orin's host keys (orin.py reads them)
+orin_keys() {  # orin_keys check|place: each client account's known_hosts against the Orin's host keys (by orin.py)
   local account known wanted have
   wanted=$(sort "$STATE/orin_host_keys")
   for account in $S1U_ORIN_CLIENTS; do
     known=$(getent passwd "$account" | cut -d: -f6)/.ssh/known_hosts
     # Both fail where the account does not know the Orin yet (no known_hosts, or a line with its address and no key).
-    have=$(ssh-keygen -F "$S1U_ORIN_IP_ADDRESS" -f "$known" 2> /dev/null | grep -v '^#' | awk '{print $2, $3}' | sort || true)
+    have=$(ssh-keygen -F "$S1U_ORIN_IP_ADDRESS" -f "$known" 2> /dev/null | grep -v '^#' \
+      | awk '{print $2, $3}' | sort || true)
     [[ $have != "$wanted" ]] || continue
     if [[ $1 == check ]]; then echo "$account"; continue; fi
     install -d -m 700 -o "$account" -g "$account" "${known%/*}"
@@ -121,7 +126,8 @@ orin_keys() {  # orin_keys check|place: each client account's known_hosts agains
   done
 }
 
-operator_keys() {  # operator_keys check|place|remove: people's keys (the node tuner's $STATE/operator_keys) as the account's
+operator_keys() {
+  # operator_keys check|place|remove: people's keys (the node tuner's $STATE/operator_keys) as the account's.
   local keys wanted="" placed
   keys=$(getent passwd "$S1U_OPERATOR_ACCOUNT" | cut -d: -f6)/.ssh/authorized_keys
   [[ $1 == remove ]] || wanted=$(sort "$STATE/operator_keys")

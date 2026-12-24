@@ -63,7 +63,7 @@ except OSError:
     listed = None
 states = dict(line.split()[:2] for line in (listed or "")[4:].splitlines() if line.strip())
 absent = "no_adb" if listed is None else "absent"
-headsets = [look_at(serial, usb.get(serial, ""), states.get(serial, absent)) for serial in sorted(set(usb) | set(states))]
+headsets = [look_at(serial, usb.get(serial, ""), states.get(serial, absent)) for serial in sorted({*usb, *states})]
 environment = server_environment()
 home = environment.get("HOME", os.path.expanduser("~"))
 print(json.dumps(dict(adb=listed is not None, primary=read(home + "/.android/adbkey.pub"),

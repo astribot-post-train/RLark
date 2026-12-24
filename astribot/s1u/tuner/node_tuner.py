@@ -41,8 +41,9 @@ from maintenance import (OPERATOR_RESTART_STATE, REQUESTED, RESTART, Seen, advan
 
 READER = ThreadPoolExecutor(1)
 # What node_profile.sh install takes from beside itself, itself included.
-HOST_FILES = ("node_profile.sh", "node_install.sh", "node_status.sh", "node_facts.sh", "node_profile.env", "bodies.json",
-              "host_cpus.py", "boot_report.py", "rlark-s1u-profile.service", "rlark-s1u-boot-report.service")
+HOST_FILES = ("node_profile.sh", "node_install.sh", "node_status.sh", "node_facts.sh", "node_profile.env",
+              "bodies.json", "host_cpus.py", "boot_report.py", "rlark-s1u-profile.service",
+              "rlark-s1u-boot-report.service")
 CATEGORY = "rlark.io/node-category"
 ROBOT, BODY = "rlark.io/robot-id", "rlark.io/robot-body"
 # People's keys from RLark's SSH key page (the job secret robot-ssh-keys, mounted here; none mounted: none placed).
@@ -82,7 +83,8 @@ def identify(labels, value):
         kube.replace(f"{node_host.HOST}/roll-call.json", roll_call + "\n")
     elif os.path.exists(f"{node_host.HOST}/roll-call.json"):
         os.remove(f"{node_host.HOST}/roll-call.json")
-    kube.replace(f"{node_host.HOST}/robot.json", json.dumps(dict(robot_identifier=labels[ROBOT], body=labels[BODY])) + "\n")
+    robot = dict(robot_identifier=labels[ROBOT], body=labels[BODY])
+    kube.replace(f"{node_host.HOST}/robot.json", json.dumps(robot) + "\n")
 
 
 def follow(profile, source):

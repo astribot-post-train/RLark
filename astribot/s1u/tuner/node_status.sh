@@ -31,7 +31,8 @@ status() {
 }
 
 status_cpus() {
-  rule "CPUs the vendor isolates (kernel command line)" "$(cat /sys/devices/system/cpu/isolated)" "$(ranges "$S1U_VENDOR_REALTIME_CPUS")"
+  rule "CPUs the vendor isolates (kernel command line)" \
+    "$(cat /sys/devices/system/cpu/isolated)" "$(ranges "$S1U_VENDOR_REALTIME_CPUS")"
   rule "systemd's CPUs (what it starts inherits them)" "$(allowed /proc/1)" "$(ranges "$S1U_HOST_CPUS")"
   rule "threads of the host not on their CPUs" "$(host_cpus check)" ""
   rule "governor of every CPU" \
@@ -49,7 +50,8 @@ status_network() {
   rule "addresses on the robot's interface $device" "$addresses" "$S1U_ROS_IP_ADDRESS"
   rule "what the connection of $device keeps for the next boot (addresses, routes)" "$kept" "$S1U_ROS_IP_ADDRESS/24"
   rule "queueing of $device's transmit queues" "$(queueing "$device")" fq_codel
-  rule "default route" "$(ip -4 route show default | grep -o 'via [0-9.]*' | sort -u | xargs)" "via $S1U_ORIN_IP_ADDRESS"
+  rule "default route" \
+    "$(ip -4 route show default | grep -o 'via [0-9.]*' | sort -u | xargs)" "via $S1U_ORIN_IP_ADDRESS"
   # As an image pull reaches it, with the source address the routes pick.
   rule "the site's registry answers this host (${S1U_IMAGE_REGISTRY%:*})" \
     "$(ping -c 1 -W 2 "${S1U_IMAGE_REGISTRY%:*}" > /dev/null 2>&1 && echo yes || echo no)" yes
@@ -73,7 +75,7 @@ status_orin_addresses() {
 
 status_scheduler() {
   local tunables
-  tunables="$(cat $SCHEDULER/latency_ns) $(cat $SCHEDULER/min_granularity_ns) $(cat $SCHEDULER/wakeup_granularity_ns)" || true
+  tunables=$(cat $SCHEDULER/{latency,min_granularity,wakeup_granularity}_ns | xargs) || true
   rule "fair scheduler: period, slice, wakeup lead (ns), precise slices" "$tunables $(precise_slices)" \
     "$S1U_SCHEDULER_PERIOD_NS $S1U_SCHEDULER_SLICE_NS $S1U_SCHEDULER_WAKEUP_NS HRTICK"
 }
@@ -85,7 +87,8 @@ status_keys() {
     echo "note   the Orin's ssh host keys: not read yet (the Orin's container)"
   fi
   if [[ -f $STATE/operator_keys ]]; then
-    rule "people's ssh keys of $S1U_OPERATOR_ACCOUNT as RLark's SSH key page has them" "$(operator_keys check && echo same || echo other)" same
+    rule "people's ssh keys of $S1U_OPERATOR_ACCOUNT as RLark's SSH key page has them" \
+      "$(operator_keys check && echo same || echo other)" same
   fi
 }
 
@@ -111,7 +114,8 @@ status_kubelet() {
   ! started_with_its_configuration || started="started with its configuration"
   rule "kubelet's CPU manager" "$policy, $started" "static, started with its configuration" KUBELET
   rule "Pods' memory limit (MiB)" \
-    "$(($(cat /sys/fs/cgroup/memory/kubepods.slice/memory.limit_in_bytes) / 1048576))" "$S1U_KUBERNETES_MEMORY_MIB" KUBELET
+    "$(($(cat /sys/fs/cgroup/memory/kubepods.slice/memory.limit_in_bytes) / 1048576))" \
+    "$S1U_KUBERNETES_MEMORY_MIB" KUBELET
 }
 
 status_disk() {
@@ -131,9 +135,11 @@ status_disk() {
 status_notes() {  # what no rule can hold
   local pool clock
   # The SDK core is in the Pods' pool, so another Pod's thread is allowed there.
-  echo "note   CPUs $S1U_SDK_CPUS (the SDK's) are in the Pods' pool: kept free by the host's threads' affinity and the device layer's own, not by kubelet"
+  echo "note   CPUs $S1U_SDK_CPUS (the SDK's) are in the Pods' pool: kept free by the host's threads' affinity" \
+    "and the device layer's own, not by kubelet"
   pool=$(grep -o '"defaultCpuSet":"[^"]*"' $CPU_MANAGER_STATE | cut -d'"' -f4) || true
-  echo "note   the shared pool of Pods without exclusive CPUs: $pool (profile: $S1U_KUBERNETES_CPUS, kubelet keeps the reserved CPUs out)"
+  echo "note   the shared pool of Pods without exclusive CPUs: $pool (profile: $S1U_KUBERNETES_CPUS," \
+    "kubelet keeps the reserved CPUs out)"
   # A robot cut off from the site keeps its device layer, whatever its clock's offset.
   clock=$(cat "$STATE/clock.json" 2>/dev/null || echo not measured)
   echo "note   clock against the site's time source ${S1U_SITE_TIME_SOURCE:-(none in the profile)}: $clock"

@@ -8,7 +8,8 @@ from typing import NamedTuple
 import kube
 
 # Each view by the vendor driver's name of its camera, in the wall's order.
-VENDOR = {"head": "head_rgbd", "torso": "torso_rgbd", "wrist_left": "left_wrist_rgbd", "wrist_right": "right_wrist_rgbd"}
+VENDOR = {"head": "head_rgbd", "torso": "torso_rgbd",
+          "wrist_left": "left_wrist_rgbd", "wrist_right": "right_wrist_rgbd"}
 VIEWS = tuple(VENDOR)
 ANSWER_SECONDS = 300.0  # the orin container's answer is waited for this long
 

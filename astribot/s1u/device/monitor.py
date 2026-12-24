@@ -39,8 +39,8 @@ def robot_state(codes, powered_off_s=None, driver_stop_wait_s=0.0):
     ``powered_off_s``: seconds since the motors were powered off (by this service's call, or seen off);
     ``driver_stop_wait_s``: seconds until the motors may be powered off after the driver that was running."""
     if codes is None:
-        return dict(monitor=False, powered=False, driver=False, emergency_stop=False, ready=False, errors=[], warnings=[],
-                    power_level=None, driver_level=None, power_wait_s=0.0, driver_stop_wait_s=0.0)
+        return dict(monitor=False, powered=False, driver=False, emergency_stop=False, ready=False, errors=[],
+                    warnings=[], power_level=None, driver_level=None, power_wait_s=0.0, driver_stop_wait_s=0.0)
 
     def level(module):
         return max((int(code[2]) for code in codes if code.startswith(module)), default=None)

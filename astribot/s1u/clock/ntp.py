@@ -15,7 +15,8 @@ def offset_of(reply, sent, received):
     fields = struct.unpack("!12I", reply[:48])
     server_received = fields[8] - NTP_EPOCH + fields[9] / 2 ** 32
     server_sent = fields[10] - NTP_EPOCH + fields[11] / 2 ** 32
-    return ((sent - server_received) + (received - server_sent)) / 2, (received - sent) - (server_sent - server_received)
+    offset = ((sent - server_received) + (received - server_sent)) / 2
+    return offset, (received - sent) - (server_sent - server_received)
 
 
 def measure(source, exchanges=4):
@@ -45,10 +46,12 @@ def answer(request, received, now):
     and sent at ``now`` (this clock's seconds)."""
     def stamp(seconds):
         seconds += NTP_EPOCH
-        return int(seconds), int(seconds % 1 * 2 ** 32)
+        return struct.pack("!2I", int(seconds), int(seconds % 1 * 2 ** 32))
     version = request[0] >> 3 & 7
-    return struct.pack("!BBbb3I", version << 3 | 4, 3, 6, -20, 0, 0, 0x52 << 24 | 0x4C << 16 | 0x4B << 8) + struct.pack(
-        "!2I", *stamp(now)) + request[40:48] + struct.pack("!4I", *stamp(received), *stamp(now))
+    # Leap, version and mode, stratum, poll, precision, root delay and dispersion, reference; then the reference's time,
+    # the client's own transmit time, when it was received and when this is sent.
+    head = struct.pack("!BBbb2I4s", version << 3 | 4, 3, 6, -20, 0, 0, b"RLK\0")
+    return head + stamp(now) + request[40:48] + stamp(received) + stamp(now)
 
 
 def serve(address):
@@ -65,5 +68,6 @@ def serve(address):
                     if len(request) >= 48:
                         server.sendto(answer(request, received, time.time()), client)
         except OSError as error:
-            print("NTP for the Orin is not served on %s, again in %d s: %s" % (address, RETRY_SERVE_SECONDS, error), flush=True)
+            print("NTP for the Orin is not served on %s, again in %d s: %s" % (
+                address, RETRY_SERVE_SECONDS, error), flush=True)
             time.sleep(RETRY_SERVE_SECONDS)

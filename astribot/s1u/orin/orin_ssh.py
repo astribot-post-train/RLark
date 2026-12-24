@@ -66,7 +66,8 @@ class Login:
     def sudo(self, key, remote):
         """``remote`` as root on the Orin, the password on sudo's standard input and nothing else there (-k: sudo
         asks for it every time, so it never reaches the command)."""
-        return self.ssh(key, "sudo -k -S -p '' " + remote, Path(ACCESS + "/password").read_bytes().rstrip(b"\n") + b"\n")
+        password = Path(ACCESS + "/password").read_bytes().rstrip(b"\n") + b"\n"
+        return self.ssh(key, "sudo -k -S -p '' " + remote, password)
 
     def upload(self, key, path, data):
         """``data`` as the account's file ``path`` on the Orin (what root then takes from there)."""

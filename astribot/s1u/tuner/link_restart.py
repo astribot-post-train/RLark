@@ -7,7 +7,8 @@ import kube
 import node_host
 from maintenance import CEILING, LOWER_SECONDS, lease, lowered
 
-LINK_FILE = "/proc/1/root/var/lib/station/wg/link.json"  # the host's station-gateway's (this Pod is in its PID namespace)
+# The host's station-gateway's (this Pod is in its PID namespace).
+LINK_FILE = "/proc/1/root/var/lib/station/wg/link.json"
 
 
 def asked_restart():
@@ -53,7 +54,8 @@ def relink():
         kube.replace(record(), json.dumps(dict(id=asked["id"], given_up=True)))
         lease()
         return False
-    lease(kind="host", of=of, power=CEILING["host"], why="restarting the robot: %s" % asked["why"], since=since, held=True)
+    lease(kind="host", of=of, power=CEILING["host"], why="restarting the robot: %s" % asked["why"], since=since,
+          held=True)
     if not tried:  # a second restart would cut into the vendor's of the Orin and the x86
         restart_once_down(asked, of, now)
     return True

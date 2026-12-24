@@ -38,7 +38,8 @@ facts_machine() {
   echo "model node profile=$(cat "$PROFILE" "$KUBELET_CONFIG" | digest)"
   echo "record firmware=$(cat /sys/class/dmi/id/bios_version)"
   # What RLark's installer installed this node from (bootstrap/lib.sh node_install), as it left it on the host.
-  echo "record installed from=$(cat /var/lib/rlark/bootstrap/tag 2>/dev/null).$(cat /etc/rlark/node-install 2>/dev/null)"
+  echo "record installed from=$(cat /var/lib/rlark/bootstrap/tag 2>/dev/null).$(
+    cat /etc/rlark/node-install 2>/dev/null)"
 }
 
 facts_runtime() {  # facts_runtime PID CONFIGURATION: of the container runtime

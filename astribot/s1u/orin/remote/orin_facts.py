@@ -37,9 +37,10 @@ def read(path):
 def said(*command):
     """What ``command`` prints; nothing where the Orin does not have it."""
     try:
-        return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode(errors="replace")
+        printed = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
     except OSError:
         return ""
+    return printed.decode(errors="replace")
 
 
 def digest(algorithm, path):
@@ -135,7 +136,8 @@ def camera_library():
     md5 of the stream keeper the driver's start script loads (camera_timestamps.py)."""
     config = CAMERA + "/config/camera_config"
     head = re.findall(r'^ *- id: 9$.*?config_file: *"(.*?)"', read(config + "/camera_config.yaml"), re.M | re.S)
-    size = re.findall(r"^ *color: *\[(\d*), *(\d*)\]", read(config + "/per_camera_config/left_hand_camera_color.yaml"), re.M)
+    wrist = read(config + "/per_camera_config/left_hand_camera_color.yaml")
+    size = re.findall(r"^ *color: *\[(\d*), *(\d*)\]", wrist, re.M)
     keeper = re.findall(r"^export LD_PRELOAD=(.*)", read(CAMERA_START), re.M)
     found = [digest("md5", CAMERA + "/lib/libastribot_camera_lib.so"), *head, *map("x".join, size),
              *(digest("md5", path) for path in keeper)]

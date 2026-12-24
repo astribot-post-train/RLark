@@ -10,6 +10,7 @@ from camera_switch import camera_switching
 from orin_ssh import script
 
 HOST = "/host"  # the host's /run/rlark/s1u, the node tuner's word
+DECLARED = "cat ~/rl/.rlark-payloads 2>/dev/null | xargs"  # prints the payloads last declared there
 LOG_CHARACTERS = 200  # of each line of a payload's journal
 RESTARTED_SECONDS = 300  # a payload's service that restarted itself this recently is down
 
@@ -42,7 +43,7 @@ def place(orin, key, result):
     told = Path(HOST + "/rollout")
     allowed = told.exists() and told.read_text().startswith("allowed")
     questions = {name: "cat ~/rl/%s/VERSION 2>/dev/null" % name for name in orin.payloads}
-    on = orin.login.read(key, dict(declared="cat ~/rl/.rlark-payloads 2>/dev/null | xargs", **questions))
+    on = orin.login.read(key, dict(declared=DECLARED, **questions))
     steps, waiting = [], []
     if result["power_mode"] != "0000":
         if allowed:

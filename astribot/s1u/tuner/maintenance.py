@@ -121,7 +121,8 @@ def restart(kind, record, profile, current, now):
     elif now - record["at"] < RESTART_SECONDS:
         return Attempt()
     elif record["attempts"] >= ATTEMPTS:
-        return Attempt(over="%d attempts did not restart it; the last said: %s" % (record["attempts"], record.get("said")))
+        return Attempt(over="%d attempts did not restart it; the last said: %s" % (
+            record["attempts"], record.get("said")))
     return Attempt(dict(record, was=current, at=now, attempts=record["attempts"] + 1))
 
 
@@ -134,7 +135,8 @@ def kubelet_restart(seen):
     """The restart of kubelet the node profile needs, where the robot may restart it by itself, or None."""
     if seen.value != "kubelet-restart-required" or os.environ["S1U_NODE_REBOOT"] != "idle":
         return None
-    return Work("kubelet", "kubelet %s" % seen.profile, "restarting kubelet for its node profile", RESTART, seen.profile)
+    return Work("kubelet", "kubelet %s" % seen.profile, "restarting kubelet for its node profile",
+                RESTART, seen.profile)
 
 
 def orin_switches(orin):

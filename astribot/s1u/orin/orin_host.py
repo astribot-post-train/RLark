@@ -107,7 +107,8 @@ def start_accessory_monitor(orin, key, read):
     if registered != "unregistered" or not overdue:
         return []
     step = orin.login.run(key, "remote/start_vendor.sh", "accessory_monitor", orin.login.address, orin.robot_address)
-    print("The vendor's accessory monitor started again: unknown to the x86's master (process age %ss)" % age, flush=True)
+    print("The vendor's accessory monitor started again: unknown to the x86's master (process age %ss)" % age,
+          flush=True)
     return [step]
 
 
@@ -136,5 +137,6 @@ def place_camera_rule(orin, key, read):
              for vendor in orin_cameras.CAMERA_VENDORS]
     if read["camera"] == " ".join(rules):  # as read: the file's lines on one
         return []
+    placed = script("place_camera_rule.sh", orin.login.user, CAMERA_RULE, *orin_cameras.CAMERA_VENDORS)
     return [orin.login.upload(key, "~/rl/.s1u-camera.rules", "".join(rule + "\n" for rule in rules).encode()),
-            orin.login.sudo(key, script("place_camera_rule.sh", orin.login.user, CAMERA_RULE, *orin_cameras.CAMERA_VENDORS))]
+            orin.login.sudo(key, placed)]

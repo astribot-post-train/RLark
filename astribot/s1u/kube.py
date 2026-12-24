@@ -25,9 +25,10 @@ def api_server():
 
 def request(method, path, body=None, timeout=10):
     """The API server's open reply to ``method`` ``path``; a PATCH's ``body`` is a merge patch."""
-    kind = "application/merge-patch+json" if method == "PATCH" else "application/json"
-    sent = Request("https://%s%s" % (api_server(), path), data=None if body is None else json.dumps(body).encode(),
-                   method=method, headers={"Authorization": "Bearer " + open(ACCOUNT + "/token").read(), "Content-Type": kind})
+    headers = {"Authorization": "Bearer " + open(ACCOUNT + "/token").read(),
+               "Content-Type": "application/merge-patch+json" if method == "PATCH" else "application/json"}
+    data = None if body is None else json.dumps(body).encode()
+    sent = Request("https://%s%s" % (api_server(), path), data=data, method=method, headers=headers)
     return urlopen(sent, context=ssl.create_default_context(cafile=ACCOUNT + "/ca.crt"), timeout=timeout)
 
 
@@ -87,7 +88,8 @@ def event(component, reason, message, kind="Normal"):
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
         request("POST", "/api/v1/namespaces/default/events", dict(
-            metadata=dict(generateName=component + "-"), type=kind, reason=reason, message="%s: %s" % (node, message[:1000]),
+            metadata=dict(generateName=component + "-"), type=kind, reason=reason,
+            message="%s: %s" % (node, message[:1000]),
             involvedObject=dict(kind="Node", name=node), source=dict(component=component),
             firstTimestamp=at, lastTimestamp=at, count=1)).close()
     except OSError as error:

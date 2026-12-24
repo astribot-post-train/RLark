@@ -69,20 +69,27 @@ def monitored():
     return {target for target in held if target.startswith(("pipe:", "/")) and not target.startswith("/dev/")}
 
 
+def on_interface(group, name, interface):
+    """The copies of ``group`` whose option ``name`` is ``interface``."""
+    return [copy for copy in group if option(copy["command"], name) == interface]
+
+
 def surplus(chain, held):
     """The copies of ``chain`` to end: of the phc2sys that follow one NIC's clock, where there are several, and of that
     NIC's ptp4l, all but one each. The one that stays writes to what is in ``held`` (monitored), if that is so of
     exactly one of each, so that the two belong together; else the newest of each."""
     doubled = []
     for interface in {tuple(option(copy["command"], "-s")) for copy in writers(chain)}:
-        following = [copy for copy in writers(chain) if tuple(option(copy["command"], "-s")) == interface]
-        serving = [copy for copy in servers(chain) if tuple(option(copy["command"], "-i")) == interface]
+        following = on_interface(writers(chain), "-s", list(interface))
+        serving = on_interface(servers(chain), "-i", list(interface))
         if len(following) > 1:
             doubled += [group for group in (following, serving) if len(group) > 1]
     read = [[copy for copy in group if copy["stdout"] in held] for group in doubled]
-    if not all(len(group) == 1 for group in read):
-        read = [[max(group, key=lambda copy: copy["start"])] for group in doubled]
-    return [copy for group, (kept,) in zip(doubled, read) for copy in group if copy is not kept]
+    if all(len(group) == 1 for group in read):
+        kept = [copy for group in read for copy in group]
+    else:
+        kept = [max(group, key=lambda copy: copy["start"]) for group in doubled]
+    return [copy for group in doubled for copy in group if not any(copy is one for one in kept)]
 
 
 def repair(ending):

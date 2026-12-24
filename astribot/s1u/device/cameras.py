@@ -130,7 +130,8 @@ def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     # On the device layer's CPUs, off the SDK command thread's core.
     os.sched_setaffinity(0, kube.cpus(profile["S1U_DEVICE_CPUS"]) - kube.cpus(profile["S1U_SDK_CPUS"]))
-    os.environ.update(ROS_MASTER_URI="http://%s:11311" % profile["S1U_ROS_IP_ADDRESS"], ROS_IP=profile["S1U_ROS_IP_ADDRESS"])
+    robot = profile["S1U_ROS_IP_ADDRESS"]
+    os.environ.update(ROS_MASTER_URI="http://%s:11311" % robot, ROS_IP=robot)
     import rospy
     from std_srvs.srv import SetBool
 
@@ -161,7 +162,8 @@ def main():
     print("Cameras of %s (%s, %s) on %s:%d" % (node, body, ", ".join(cameras.views), address, PORT), flush=True)
     rospy.init_node("s1u_cameras", disable_signals=True)  # waits for the master
     for view in cameras.views:
-        rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg, lambda message, view=view: cameras.receive(view, message._buff),
+        rospy.Subscriber(TOPIC % VENDOR[view], rospy.AnyMsg,
+                         lambda message, view=view: cameras.receive(view, message._buff),
                          queue_size=1, buff_size=16 * 1024 * 1024)
     vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.restarted_at)
     try:

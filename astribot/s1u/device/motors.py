@@ -6,7 +6,8 @@ from pathlib import Path
 import yaml
 
 VENDOR_CONFIG = Path("/vendor-config")  # the host's /etc/astribot_config/controller_config_s1
-MOTOR_MAP = Path("/motor-config/motor_parameter_s1_u_v2.yaml")  # which motor is which on the boards, alike in every version
+# Which motor is which on the boards, alike in every version.
+MOTOR_MAP = Path("/motor-config/motor_parameter_s1_u_v2.yaml")
 # The code of a motor that does not answer its EtherCAT board: the board, and the motor's place among the board's in
 # the vendor's motor map (no CAN port, nor CAN id). It comes and goes by itself, and no step here changes that.
 MOTOR_SILENT = re.compile(r"122([123])0([0-8])00")

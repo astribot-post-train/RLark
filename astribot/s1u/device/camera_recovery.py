@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import Optional
 
 from camera_orin import VENDOR, VIEWS, OrinRequests
-from camera_reasons import (ALL_SILENT, HEAD_CHECKS, MISWIRED, NO_DEVICE, NO_DIAGNOSIS, NO_SERVICE, OFF_BUS, RESET_FAILED,
-                            STOPPED, STUCK, SUSPECT, UNANSWERING, Reason, wiring_advice)
+from camera_reasons import (ALL_SILENT, HEAD_CHECKS, MISWIRED, NO_DEVICE, NO_DIAGNOSIS, NO_SERVICE, OFF_BUS,
+                            RESET_FAILED, STOPPED, STUCK, SUSPECT, UNANSWERING, Reason, wiring_advice)
 
 SLOW_FPS, SLOW_SECONDS, SLOW_RESTART_SECONDS = 10.0, 30.0, 3600.0
 GRACE_SECONDS = 90.0
@@ -131,7 +131,8 @@ class Recovery:
             self.stuck.add(view)
             self.records[view].update(step=3, attempts=self.ladder[view].attempts, next_attempt_at=None,
                                       last_action="stuck", last_result=reason.text, reason=reason.code, diagnosis=None)
-        self.diagnosing = self.orin.ask("diagnose", (self.diagnosing.views if self.diagnosing else []) + list(reasons), now)
+        awaited = self.diagnosing.views if self.diagnosing else []
+        self.diagnosing = self.orin.ask("diagnose", awaited + list(reasons), now)
 
     def restart_drivers(self, views, why):
         """(restarted, what came of it); an Event either way."""
@@ -154,7 +155,8 @@ class Recovery:
             self.diagnosed(now)
         states = self.cameras.states(now)
         self.track(states, now)
-        if self.request and not any(self.since[view][0] for view in self.request.views):  # back before the Orin reset them
+        # Back before the Orin reset them.
+        if self.request and not any(self.since[view][0] for view in self.request.views):
             self.orin.withdraw("reset")
             self.request = None
         if now - self.started >= GRACE_SECONDS:
@@ -202,8 +204,9 @@ class Recovery:
         moved."""
         if now - self.started < MEAN_SECONDS or self.cameras.fps("head", MEAN_SECONDS) < SHORT_FPS:
             return False
-        advice = {view: self.records[view]["usb_advice"] for view in self.cameras.views  # not the head's: it is not short
-                  if self.records[view]["usb_advice"] and self.cameras.fps(view, MEAN_SECONDS) < SHORT_FPS}
+        # Not the head's advice: the head is not short.
+        short = [view for view in self.cameras.views if self.cameras.fps(view, MEAN_SECONDS) < SHORT_FPS]
+        advice = {view: self.records[view]["usb_advice"] for view in short if self.records[view]["usb_advice"]}
         self.miswired = set(advice)
         found = {view: Reason(MISWIRED.code, why) for view, why in advice.items()
                  if view not in self.stuck or self.records[view]["last_result"] != why}

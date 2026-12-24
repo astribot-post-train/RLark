@@ -102,9 +102,12 @@ include_config() {
 }
 
 place_on() {  # place_on HOST PASSWORD: the key in the account's authorized_keys there
-  local line="$KEY rlark-operator:$NAME" place
-  place="umask 077; mkdir -p ~/.ssh; grep -qxF '$line' ~/.ssh/authorized_keys 2> /dev/null || echo '$line' >> ~/.ssh/authorized_keys"
-  ROBOT_PASSWORD=$2 ssh -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 "$1" "$place" < /dev/null > /dev/null 2>&1 ||
+  local place='umask 077
+    mkdir -p ~/.ssh
+    line=$(cat)
+    grep -qxF "$line" ~/.ssh/authorized_keys 2> /dev/null || echo "$line" >> ~/.ssh/authorized_keys'
+  ROBOT_PASSWORD=$2 ssh -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 "$1" "$place" \
+    <<< "$KEY rlark-operator:$NAME" > /dev/null 2>&1 ||
     echo "$1: the key was not placed (a wrong password, or it is not reached)"
 }
 
@@ -135,7 +138,11 @@ place_key() {
 check_logins() {  # every x86 and Orin, with the key alone
   local host
   for host in $(host_names); do
-    (ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" true < /dev/null > /dev/null 2>&1 && echo "ok   $host" || echo "FAIL $host") &
+    if ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" true < /dev/null > /dev/null 2>&1; then
+      echo "ok   $host"
+    else
+      echo "FAIL $host"
+    fi &
   done | sort -k2
 }
 
