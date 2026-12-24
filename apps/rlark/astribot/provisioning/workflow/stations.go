@@ -37,13 +37,11 @@ func (g *Service) siteNetworks() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace)
 }
 
-var errNoSiteNetwork = errors.New("there is no SiteNetwork (station-system/default): a new site is declared in it")
-
 // siteNetwork reads the one SiteNetwork, in which a new site and its hubs are declared.
 func (g *Service) siteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, error) {
 	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
 	if apierrors.IsNotFound(err) {
-		return nil, errNoSiteNetwork
+		return nil, errors.New("there is no SiteNetwork (station-system/default): a new site is declared in it")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the SiteNetwork: %w", err)

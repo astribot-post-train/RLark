@@ -3,7 +3,6 @@ package workflow
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -75,12 +74,12 @@ func clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Clus
 func (r *provisionClear) takeBack(ctx context.Context) error {
 	g, p := r.g, r.p
 	// Declarations that are not the making's own stop the clear before the machine is touched.
-	declared := false
 	network, err := g.siteNetwork(ctx)
-	if err == nil {
-		declared, err = verifyProvisionNetwork(p, network)
+	if err != nil {
+		return err
 	}
-	if err != nil && !errors.Is(err, errNoSiteNetwork) {
+	declared, err := verifyProvisionNetwork(p, network)
+	if err != nil {
 		return err
 	}
 	if err := r.putMachineBack(ctx); err != nil {

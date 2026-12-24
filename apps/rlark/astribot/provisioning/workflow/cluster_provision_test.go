@@ -27,7 +27,6 @@ import (
 	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
@@ -997,31 +996,6 @@ func TestClearKeepsProvisionWhenSiteNetworkReceiptLacksPersistedFacts(t *testing
 	}
 	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(t.Context(), name, metav1.GetOptions{}); err != nil {
 		t.Fatalf("lost provisioning record: %v", err)
-	}
-}
-
-func TestClearSucceedsWhenSiteNetworkIsAbsent(t *testing.T) {
-	const name = "rlark-baidu-gpu"
-	p := &rlarkv1alpha1.ClusterProvision{
-		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "attempt", Annotations: map[string]string{provisionClusterReceipt: "original"}},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu"},
-	}
-	cluster := &rlarkv1alpha1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "original", Annotations: map[string]string{ownership.ProvisionUID: "attempt"}},
-	}
-	g := provisionGateway(t, provisionTestNetwork(), p, cluster)
-	if err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace).Delete(t.Context(), "default", metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)
-	if code != http.StatusOK {
-		t.Fatalf("clear=%d %v", code, out)
-	}
-	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("cluster should be deleted: %v", err)
-	}
-	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("provision should be deleted: %v", err)
 	}
 }
 
