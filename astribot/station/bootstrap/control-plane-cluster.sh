@@ -161,8 +161,7 @@ node_field() { adm get node "$NODE_NAME" -o jsonpath="$1"; }
 
 # annotations SETTINGS SPEC: what this node was installed from and how that went (lib.sh, node_install).
 annotations() {
-  recorded=$(node_field '{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')
-  if [ "$recorded" != "$2 ok" ]; then
+  if [ "$(node_field '{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')" != "$2 ok" ]; then
     node_install "$1" ok
     changed=annotations
   fi

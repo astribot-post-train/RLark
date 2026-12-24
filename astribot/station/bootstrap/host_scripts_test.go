@@ -346,6 +346,15 @@ func TestADeclaredVolumeIsMadeAndMounted(t *testing.T) {
 	}
 }
 
+// A control plane whose Node cannot be read for a moment is annotated all the same, and the run goes on.
+func TestAFailedReadOfTheNodeLeadsToItsAnnotations(t *testing.T) {
+	h := newHost(t)
+	output, err := h.run(`set -eu; . ./control-plane-cluster.sh; node_field() { return 1; }; node_install() { echo "installed $*"; }; annotations settings spec; echo "changed=$changed"`)
+	if err != nil || output != "installed settings ok\nchanged=annotations\n" {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
 // containerd 2 lists two directories by default; the site's registry is trusted in the first, not in one named by both.
 func TestTheRegistryIsTrustedInTheFirstDirectoryOfAList(t *testing.T) {
 	h := newHost(t)
