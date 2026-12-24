@@ -80,7 +80,10 @@ export function NodeRow({ node, clusterID, location, columnsClass, sources, offl
       <NodeNetworkAddresses node={node} network={network} lan={sources.lan[machineLANKey(clusterID, name)]} zh={zh} />
       <NodeResourceLines node={node} zh={zh} />
       <NodeTaskCell workload={sources.workloads[nodeWorkloadKey(node)]} zh={zh} />
-      <NodeRowActions node={node} clusterID={clusterID} removal={removal} controlPlane={controlPlane} admin={admin} onRemove={() => sources.onRemove(node)} zh={zh} />
+      <NodeRowActions
+        node={node} clusterID={clusterID} removal={removal} controlPlane={controlPlane}
+        admin={admin} onRemove={() => sources.onRemove(node)} zh={zh}
+      />
       {removal === "active" && (
         <span className="node-row-removal-progress" aria-label={t("删除进度", "Removal progress")}>
           <i style={{ width: `${removalStageProgress(removalStage)}%` }} />
@@ -97,7 +100,9 @@ function NodeNameCell({ node, controlPlane, onSelect, zh }: { node: CRDNode; con
       <span className={`node-status-ring ${phaseOf(node).toLowerCase()}`} />
       <strong className="node-row-name"><NodeName node={node} /></strong>
       {controlPlane && (
-        <span className="control-plane-badge" title={t("这台是所在集群的控制面", "This node is its cluster's control plane")}>{t("控制面", "Control plane")}</span>
+        <span className="control-plane-badge" title={t("这台是所在集群的控制面", "This node is its cluster's control plane")}>
+          {t("控制面", "Control plane")}
+        </span>
       )}
     </button>
   );

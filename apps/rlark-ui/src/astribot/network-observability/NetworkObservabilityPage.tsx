@@ -78,9 +78,16 @@ export function NetworkObservabilityPage({ lang }: { lang: Lang }) {
       <PageHeader state={state} lang={lang} onPause={() => controller.setPaused(!state.paused)} onRefresh={() => void controller.refreshNow()} />
       <StationTelemetry zh={zh} paused={state.paused || state.hidden} cluster={state.scope.cluster} node={view.selectedNodeLabel} />
       {!view.hasPodMetrics && (
-        <button type="button" className="netobs-panel station-pod-unconfigured" aria-expanded={showPodMetrics} onClick={() => setShowEmptyPodMetrics((open) => !open)}>
+        <button
+          type="button" className="netobs-panel station-pod-unconfigured" aria-expanded={showPodMetrics}
+          onClick={() => setShowEmptyPodMetrics((open) => !open)}
+        >
           <strong>{t("Pod 路径指标", "Pod path metrics")}</strong>
-          <span>{state.overview ? t("尚未配置 Pod 路径探测或业务采集", "Pod probes and business collection are unconfigured") : t("暂无 Pod 路径快照", "No Pod path snapshot")}</span>
+          <span>
+            {state.overview
+              ? t("尚未配置 Pod 路径探测或业务采集", "Pod probes and business collection are unconfigured")
+              : t("暂无 Pod 路径快照", "No Pod path snapshot")}
+          </span>
         </button>
       )}
       {showPodMetrics && (

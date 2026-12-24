@@ -45,7 +45,11 @@ export function NodeAdminActions({ node, zh, clusterID, removal, controlPlane, o
         onToggleScheduling={() => admin.onToggleScheduling(node)} onDrain={() => admin.onDrainNode(node)}
         onUndrain={() => admin.onUndrainNode(node)} onUnmanage={() => admin.onUnmanageNode(node)}
       />
-      {admin.removable && <NodeRemovalActions name={node.metadata.name} clusterID={clusterID} removal={removal} controlPlane={controlPlane} onRemove={onRemove} zh={zh} />}
+      {admin.removable && (
+        <NodeRemovalActions
+          name={node.metadata.name} clusterID={clusterID} removal={removal} controlPlane={controlPlane} onRemove={onRemove} zh={zh}
+        />
+      )}
     </span>
   );
 }
@@ -62,14 +66,21 @@ function NodeRemovalActions({ name, clusterID, removal, controlPlane, onRemove, 
     <>
       {(removal === "active" || removal === "failed") && (
         <span className="node-removal-actions">
-          <button type="button" className={actionButton} onClick={stopping(() => openDrawer(clusterID, name))}>{t("查看进度", "View progress")}</button>
+          <button type="button" className={actionButton} onClick={stopping(() => openDrawer(clusterID, name))}>
+            {t("查看进度", "View progress")}
+          </button>
           {removal === "failed" && (
-            <button type="button" className={`${actionButton} danger`} onClick={stopping(() => void retry(clusterID, name))}>{t("重试", "Retry")}</button>
+            <button type="button" className={`${actionButton} danger`} onClick={stopping(() => void retry(clusterID, name))}>
+              {t("重试", "Retry")}
+            </button>
           )}
         </span>
       )}
       {!removal && (
-        <button type="button" className={`${actionButton} danger`} disabled={controlPlane} title={controlPlane ? refused : undefined} onClick={stopping(onRemove)}>
+        <button
+          type="button" className={`${actionButton} danger`} disabled={controlPlane}
+          title={controlPlane ? refused : undefined} onClick={stopping(onRemove)}
+        >
           <Trash2 size={14} />{t("删除", "Remove")}
         </button>
       )}

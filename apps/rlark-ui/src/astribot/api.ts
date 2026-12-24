@@ -279,7 +279,15 @@ export const displayNameApi = {
 // Every robot's ssh keys as its x86 and Orin publish them (GET /api/v1/robot-ssh), and the same as an ssh_config or
 // known_hosts. The keys on the SSH key page log in to every one of them.
 export interface RobotSSHKeys { account: string; address?: string; host: string[]; clients: string[] }
-export interface RobotSSH { name: string; namespace: string; displayName?: string; address: string; x86: RobotSSHKeys | null; orin: RobotSSHKeys | null; vr: RobotVR | null }
+export interface RobotSSH {
+  name: string;
+  namespace: string;
+  displayName?: string;
+  address: string;
+  x86: RobotSSHKeys | null;
+  orin: RobotSSHKeys | null;
+  vr: RobotVR | null;
+}
 export const robotSSHApi = {
   list(signal?: AbortSignal) {
     return requestJson<{ items: RobotSSH[] }>("/api/v1/robot-ssh", { signal });
