@@ -105,7 +105,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 		status.Problem, status.Message = "", ""
 		return reconcile.Result{RequeueAfter: machineCandidateTTL}, nil
 	}
-	class, refusal, err := r.class(ctx, machine, className)
+	class, refusal, err := r.readClass(ctx, machine, className)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
@@ -117,30 +117,41 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 	if err != nil {
 		return reconcile.Result{}, err
 	}
+	pass := machinePass{MachineReconciler: r, machine: machine, class: class, node: node}
 	if requestID := machine.Spec.RejoinRequestID; requestID != "" && requestID != status.RejoinRequestID {
-		return reconcile.Result{}, r.rejoin(ctx, machine, class, node)
+		return reconcile.Result{}, pass.rejoin(ctx)
 	}
 	// Station API creates a Machine and then says where it saw it.
 	if status.Entry.Address == "" {
 		return reconcile.Result{}, nil
 	}
-	return r.reconcileSeen(ctx, machine, class, node)
+	return pass.reconcileSeen(ctx)
+}
+
+// machinePass is one reconcile of a machine of a class, with the node it is as far as it is one.
+type machinePass struct {
+	*MachineReconciler
+	machine *stationv1alpha1.Machine
+	class   *stationv1alpha1.NodeClass
+	node    machineNode
+}
+
+// showsFactoryKey says whether the machine's entry device shows the key its class left the factory with.
+func (p machinePass) showsFactoryKey() bool {
+	return slices.Contains(p.class.Spec.Discovery.HostKeyFingerprints, p.machine.Status.Entry.HostKeyFingerprint)
 }
 
 // reconcileSeen takes a machine of a class, seen at an address, on from where it is: it follows its join, leaves a
 // joined one alone unless its node was removed or it was set up anew, and inspects and admits the others.
-func (r *MachineReconciler) reconcileSeen(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode,
-) (reconcile.Result, error) {
-	status, factory := &machine.Status, class.Spec.Discovery.HostKeyFingerprints
-	useOwnEntryKey(status, factory, node.ownKey)
-	factoryKey := slices.Contains(factory, status.Entry.HostKeyFingerprint)
-	showsLoginKey := status.Entry.HostKeyFingerprint == entryLoginKey(machine, node.ownKey)
+func (p machinePass) reconcileSeen(ctx context.Context) (reconcile.Result, error) {
+	status, factory := &p.machine.Status, p.class.Spec.Discovery.HostKeyFingerprints
+	useOwnEntryKey(status, factory, p.node.ownKey)
+	showsLoginKey := status.Entry.HostKeyFingerprint == entryLoginKey(p.machine, p.node.ownKey)
 	switch status.Phase {
 	case stationv1alpha1.MachineAdmitted:
-		return r.follow(ctx, machine, class, node)
+		return p.follow(ctx)
 	case stationv1alpha1.MachineJoined:
-		if kept, err := r.keepJoined(ctx, machine, class, node, factoryKey && showsLoginKey); kept {
+		if kept, err := p.keepJoined(ctx, showsLoginKey && p.showsFactoryKey()); kept {
 			return reconcile.Result{}, err
 		}
 	}
@@ -150,24 +161,22 @@ func (r *MachineReconciler) reconcileSeen(
 		status.Message = "the machine no longer shows the key it was admitted with; admit it again if it is the same machine"
 		return reconcile.Result{}, nil
 	}
-	if refusedAsStranger(machine) {
+	if refusedAsStranger(p.machine) {
 		return reconcile.Result{}, nil
 	}
-	if r.needsInspection(machine) {
-		return r.inspect(ctx, machine, class, node.ownKey, factoryKey)
+	if p.needsInspection(p.machine) {
+		return p.inspect(ctx)
 	}
-	return r.admit(ctx, machine, class)
+	return p.admit(ctx)
 }
 
 // keepJoined leaves a joined machine as it is, or starts the change of hands asked of a robot. One whose node was
 // removed, or that was set up anew, does not stay: it is looked at anew.
-func (r *MachineReconciler) keepJoined(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode, setUpAnew bool,
-) (kept bool, err error) {
-	status := &machine.Status
-	hands, err := r.handsOf(ctx, machine, node)
-	if err == nil && hands == handsNotTracked && (node.removed() || setUpAnew) {
-		if node.removed() {
+func (p machinePass) keepJoined(ctx context.Context, setUpAnew bool) (kept bool, err error) {
+	status := &p.machine.Status
+	hands, err := p.handsOf(ctx)
+	if err == nil && hands == handsNotTracked && (p.node.removed() || setUpAnew) {
+		if p.node.removed() {
 			noNode(status) // it can be admitted again
 		}
 		status.InspectedAt = nil
@@ -176,7 +185,7 @@ func (r *MachineReconciler) keepJoined(
 	// Nobody looks at it anew: a problem its class had goes here once the class is repaired.
 	status.Problem, status.Message = "", ""
 	if hands == handsToChange {
-		err = r.startJoin(ctx, machine, class, node.namespace, machine.Spec.Admit.RequestedBy)
+		err = p.startJoin(ctx, p.node.namespace, p.machine.Spec.Admit.RequestedBy)
 	}
 	return true, err
 }
@@ -217,8 +226,8 @@ func noNode(status *stationv1alpha1.MachineStatus) {
 // machineRefusal is why a Machine cannot be admitted, as its status says it.
 type machineRefusal struct{ problem, message string }
 
-// class reads a Machine's class, or why the Machine cannot be admitted with it.
-func (r *MachineReconciler) class(
+// readClass reads a Machine's class, or why the Machine cannot be admitted with it.
+func (r *MachineReconciler) readClass(
 	ctx context.Context, machine *stationv1alpha1.Machine, name string,
 ) (*stationv1alpha1.NodeClass, *machineRefusal, error) {
 	class := &stationv1alpha1.NodeClass{}

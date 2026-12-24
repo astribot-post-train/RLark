@@ -20,23 +20,21 @@ import (
 // admit gives the machine, once an administrator admitted it and nothing is in
 // its way, its node name and starts its join. The name bound
 // to the machine's serial is its name again; a new machine takes one by its number.
-func (r *MachineReconciler) admit(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass,
-) (reconcile.Result, error) {
-	status, admit := &machine.Status, machine.Spec.Admit
+func (p machinePass) admit(ctx context.Context) (reconcile.Result, error) {
+	status, admit := &p.machine.Status, p.machine.Spec.Admit
 	if status.Problem != "" || admit == nil {
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 	}
-	if class.Spec.Naming == nil {
-		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+class.Name+" declares no naming"
+	if p.class.Spec.Naming == nil {
+		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+p.class.Name+" declares no naming"
 		return reconcile.Result{}, nil
 	}
-	namespace, err := r.Clusters.Namespace(ctx, admit.ClusterID)
+	namespace, err := p.Clusters.Namespace(ctx, admit.ClusterID)
 	if err != nil {
 		return reconcile.Result{}, fmt.Errorf("resolve cluster %s: %w", admit.ClusterID, err)
 	}
 	admissions := &stationv1alpha1.NodeAdmissionList{}
-	if err := r.Reader.List(ctx, admissions, client.InNamespace(namespace)); err != nil {
+	if err := p.Reader.List(ctx, admissions, client.InNamespace(namespace)); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
 	name := "" // the one bound to its serial
@@ -45,25 +43,25 @@ func (r *MachineReconciler) admit(
 			name = admissions.Items[i].Name
 		}
 	}
-	number, readable := numberOf(machine, class)
+	number, readable := numberOf(p.machine, p.class)
 	if name == "" && !readable {
 		status.Problem = stationv1alpha1.MachineBodySerialUnreadable
-		status.Message = class.Spec.Naming.BodySerial.File + " holds no SN that ends in three digits; admit the machine again with a number"
+		status.Message = p.class.Spec.Naming.BodySerial.File + " holds no SN that ends in three digits; admit the machine again with a number"
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 	}
 	if number.source == numberGiven {
-		if problem := numberTaken(class, admissions.Items, name, number.value); problem != "" {
+		if problem := numberTaken(p.class, admissions.Items, name, number.value); problem != "" {
 			status.Problem, status.Message = stationv1alpha1.MachineNumberTaken, problem
 			return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 		}
 	}
 	if name == "" {
-		if name, err = r.takeName(ctx, machine, class, namespace, admissions.Items, number); err != nil {
+		if name, err = p.takeName(ctx, namespace, admissions.Items, number); err != nil {
 			return reconcile.Result{}, err
 		}
 	}
 	status.ClusterID, status.NodeName = admit.ClusterID, name
-	return reconcile.Result{}, r.startJoin(ctx, machine, class, namespace, admit.RequestedBy)
+	return reconcile.Result{}, p.startJoin(ctx, namespace, admit.RequestedBy)
 }
 
 // numberSource is where the number of a new machine comes from.
@@ -99,9 +97,8 @@ func numberOf(machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass
 // takeName creates the NodeAdmission of a new machine, which is what takes the number: of two machines that reach for
 // the same one, one is told it exists and takes the next, or, numbered by its body's SN, the same number with -2, -3.
 // A number an administrator gave is not exchanged for another.
-func (r *MachineReconciler) takeName(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace string,
-	admissions []stationv1alpha1.NodeAdmission, number machineNumber,
+func (p machinePass) takeName(
+	ctx context.Context, namespace string, admissions []stationv1alpha1.NodeAdmission, number machineNumber,
 ) (string, error) {
 	for attempt := 0; ; attempt++ {
 		value, suffix := number.value, ""
@@ -110,16 +107,16 @@ func (r *MachineReconciler) takeName(
 		} else if attempt > 0 {
 			suffix = fmt.Sprintf("-%d", attempt+1)
 		}
-		candidate := fmt.Sprintf(class.Spec.Naming.NodeName, value) + suffix
+		candidate := fmt.Sprintf(p.class.Spec.Naming.NodeName, value) + suffix
 		if nameTaken(admissions, candidate) {
 			continue
 		}
-		err := r.Client.Create(ctx, r.newAdmission(machine, class, namespace, candidate, value, suffix))
+		err := p.Client.Create(ctx, p.newAdmission(namespace, candidate, value, suffix))
 		if err == nil {
 			return candidate, nil
 		}
 		if !apierrors.IsAlreadyExists(err) || number.source == numberGiven {
-			return "", fmt.Errorf("admit Machine %s as %s: %w", machine.Name, candidate, err)
+			return "", fmt.Errorf("admit Machine %s as %s: %w", p.machine.Name, candidate, err)
 		}
 	}
 }
@@ -142,12 +139,10 @@ func numberTaken(class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.
 }
 
 // newAdmission is the NodeAdmission that gives a machine the node name candidate.
-func (r *MachineReconciler) newAdmission(
-	machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace, candidate string, number int, suffix string,
-) *stationv1alpha1.NodeAdmission {
-	admit := machine.Spec.Admit
-	_, model := class.Identity()
-	labels, own := admissionLabels(class, admit.Labels, number, suffix)
+func (p machinePass) newAdmission(namespace, candidate string, number int, suffix string) *stationv1alpha1.NodeAdmission {
+	admit := p.machine.Spec.Admit
+	_, model := p.class.Identity()
+	labels, own := admissionLabels(p.class, admit.Labels, number, suffix)
 	// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
 	digest := sha256.Sum256([]byte(rand.Text()))
 	return &stationv1alpha1.NodeAdmission{
@@ -157,13 +152,13 @@ func (r *MachineReconciler) newAdmission(
 		},
 		Spec: stationv1alpha1.NodeAdmissionSpec{
 			ClusterID: admit.ClusterID,
-			Site:      machine.Spec.Site,
+			Site:      p.machine.Spec.Site,
 			CodeHash:  hex.EncodeToString(digest[:]),
-			ExpiresAt: metav1.NewTime(r.Now()),
+			ExpiresAt: metav1.NewTime(p.Now()),
 			Labels:    labels,
-			Taints:    class.Spec.Taints,
-			NodeClass: class.Name,
-			Serial:    machine.Status.Serial,
+			Taints:    p.class.Spec.Taints,
+			NodeClass: p.class.Name,
+			Serial:    p.machine.Status.Serial,
 			IssuedBy:  admit.RequestedBy,
 			Machine: &stationv1alpha1.NodeMachine{
 				Category: stationv1alpha1.MachineCategoryRobot, Model: model, Body: admit.Labels["rlark.io/robot-body"],

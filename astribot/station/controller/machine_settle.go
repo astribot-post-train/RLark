@@ -17,36 +17,34 @@ const machinePresent = 5 * time.Minute
 // settle places a machine that has just been inspected among the others:
 // one machine per serial, a machine that is a node already is that node, and
 // one that is none can be admitted.
-func (r *MachineReconciler) settle(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, seen MachineInspection, factoryKey bool,
-) (reconcile.Result, error) {
-	status := &machine.Status
+func (p machinePass) settle(ctx context.Context, seen MachineInspection) (reconcile.Result, error) {
+	status := &p.machine.Status
 	others := &stationv1alpha1.MachineList{}
-	if err := r.Reader.List(ctx, others, client.InNamespace(machine.Namespace)); err != nil {
+	if err := p.Reader.List(ctx, others, client.InNamespace(p.machine.Namespace)); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list Machines: %w", err)
 	}
 	for i := range others.Items {
 		other := &others.Items[i]
-		if other.Name == machine.Name || other.Status.Serial != status.Serial {
+		if other.Name == p.machine.Name || other.Status.Serial != status.Serial {
 			continue
 		}
-		if r.bothPresent(machine, other) {
-			if listedBefore(other, machine) {
+		if p.bothPresent(p.machine, other) {
+			if listedBefore(other, p.machine) {
 				status.Phase = stationv1alpha1.MachineDiscovered
 				status.Problem, status.Message = stationv1alpha1.MachineDuplicateSerial, "Machine "+other.Name+" reports the same serial"
 				return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 			}
 			continue
 		}
-		if isMovedMachine(other, machine, seen) {
-			return reconcile.Result{}, r.moveMachine(ctx, other, machine, seen)
+		if isMovedMachine(other, p.machine, seen) {
+			return reconcile.Result{}, p.moveMachine(ctx, other, p.machine, seen)
 		}
 		// The same machine, seen before through another device or address.
-		if err := r.Client.Delete(ctx, other); err != nil && !apierrors.IsNotFound(err) {
-			return reconcile.Result{}, fmt.Errorf("remove Machine %s, which %s is now: %w", other.Name, machine.Name, err)
+		if err := p.Client.Delete(ctx, other); err != nil && !apierrors.IsNotFound(err) {
+			return reconcile.Result{}, fmt.Errorf("remove Machine %s, which %s is now: %w", other.Name, p.machine.Name, err)
 		}
 	}
-	return r.settleNode(ctx, machine, class, seen, factoryKey)
+	return p.settleNode(ctx, seen)
 }
 
 // bothPresent: the other machine is on the network beside this one: the scan that saw this one saw it too.
@@ -96,16 +94,14 @@ func (r *MachineReconciler) moveMachine(ctx context.Context, known, sighting *st
 
 // settleNode binds a machine that says it is a node to that node's
 // NodeAdmission, which has to be of its serial or of none yet.
-func (r *MachineReconciler) settleNode(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, seen MachineInspection, factoryKey bool,
-) (reconcile.Result, error) {
-	status := &machine.Status
+func (p machinePass) settleNode(ctx context.Context, seen MachineInspection) (reconcile.Result, error) {
+	status := &p.machine.Status
 	if seen.NodeName == "" {
 		noNode(status)
-		return r.admit(ctx, machine, class)
+		return p.admit(ctx)
 	}
 	admissions := &stationv1alpha1.NodeAdmissionList{}
-	if err := r.Reader.List(ctx, admissions); err != nil {
+	if err := p.Reader.List(ctx, admissions); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
 	for i := range admissions.Items {
@@ -118,22 +114,22 @@ func (r *MachineReconciler) settleNode(
 		// the machine kept of it goes when it is admitted again.
 		if AdmissionNodeRemoved(admission) {
 			noNode(status)
-			return r.admit(ctx, machine, class)
+			return p.admit(ctx)
 		}
 		if admission.Spec.Serial == "" {
 			admission.Spec.Serial = status.Serial
-			if err := r.Client.Update(ctx, admission); err != nil {
+			if err := p.Client.Update(ctx, admission); err != nil {
 				return reconcile.Result{}, fmt.Errorf("bind NodeAdmission %s to serial %s: %w", admission.Name, status.Serial, err)
 			}
 		}
 		status.ClusterID, status.NodeName = admission.Spec.ClusterID, admission.Name
-		if !factoryKey || !class.Spec.Access.Entry.RotateHostKey {
+		if !p.showsFactoryKey() || !p.class.Spec.Access.Entry.RotateHostKey {
 			status.Phase = stationv1alpha1.MachineJoined
 			return reconcile.Result{}, nil
 		}
 		// A node whose entry device still shows the factory's key: the join
 		// finds it joined and gives the device keys of its own.
-		err := r.startJoin(ctx, machine, class, admission.Namespace, "station-controller")
+		err := p.startJoin(ctx, admission.Namespace, "station-controller")
 		return reconcile.Result{}, err
 	}
 	status.Phase, status.Problem = stationv1alpha1.MachineDiscovered, stationv1alpha1.MachineAlreadyNode
