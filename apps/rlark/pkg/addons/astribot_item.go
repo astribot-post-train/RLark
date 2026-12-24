@@ -1,11 +1,11 @@
 package addons
 
 import (
-	"bytes"
 	"fmt"
+	"maps"
+	"path"
 	"slices"
 	"strings"
-	"text/template"
 
 	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -35,18 +35,12 @@ func parseMeta(raw []byte) (ItemMeta, error) {
 }
 
 // Item is a catalog item at one version, built in, of the catalog directory or read back from a published Package.
-// The official embeddedAddon renders only what is compiled in, from the files of the build; an Item carries its own.
 type Item struct {
 	meta ItemMeta
-	// metaRaw is addon.yaml as written, templates the manifest templates in
-	// the order of their names: together, the item's Package.
+	// metaRaw is addon.yaml as written, templates the manifest templates by
+	// file name: together, the item's Package.
 	metaRaw   []byte
-	templates []manifestTemplate
-}
-
-type manifestTemplate struct {
-	name string
-	raw  []byte
+	templates map[string][]byte
 }
 
 // Meta returns the item's addon.yaml.
@@ -54,61 +48,25 @@ func (a *Item) Meta() ItemMeta {
 	return a.meta
 }
 
-// Render renders the item's manifests as the official embeddedAddon.Render does its own, and checks that a value
-// with fixed options is one of them and a node selector is label=value. The official one reads only the files of
-// the build, so the two cannot share code: TestItemsRenderAsTheOfficialRegistryDoes holds this one to it.
+// Render checks the values as our catalog declares them and renders the item's own templates, in the order of their
+// names, with the official Render.
 func (a *Item) Render(values map[string]string, namespace string, addonName string, addonUID string) ([]Manifest, error) {
-	resolved := a.meta.withDefaults(values)
-	renderValues := make(map[string]interface{}, len(resolved))
+	resolved := a.meta.WithDefaults(values)
 	for _, p := range a.meta.Parameters {
 		if err := p.check(resolved[p.Name]); err != nil {
 			return nil, err
 		}
-		renderValues[p.Name] = resolved[p.Name]
 	}
-	data := struct {
-		Values      map[string]interface{}
-		Namespace   string
-		AddonName   string
-		AddonUID    string
-		AddonLabels map[string]string
-	}{
-		Values:      renderValues,
-		Namespace:   namespace,
-		AddonName:   addonName,
-		AddonUID:    addonUID,
-		AddonLabels: map[string]string{LabelAddonName: addonName, LabelAddonUID: addonUID},
+	official := embeddedAddon{
+		meta:          a.meta.AddonMeta,
+		manifestFiles: slices.Sorted(maps.Keys(a.templates)),
+		readFile:      func(name string) ([]byte, error) { return a.templates[path.Base(name)], nil },
 	}
-	var result []Manifest
-	for _, manifest := range a.templates {
-		tmpl, err := template.New(manifest.name).Funcs(templateFunctions).Parse(string(manifest.raw))
-		if err != nil {
-			return nil, fmt.Errorf("parse template %s: %w", manifest.name, err)
-		}
-		var buf bytes.Buffer
-		if err := tmpl.Execute(&buf, data); err != nil {
-			return nil, fmt.Errorf("execute template %s: %w", manifest.name, err)
-		}
-		result = append(result, Manifest{Raw: buf.Bytes()})
-	}
-	return result, nil
+	return official.Render(resolved, namespace, addonName, addonUID)
 }
 
-var templateFunctions = template.FuncMap{
-	"splitList": func(sep, s string) []string {
-		if s == "" {
-			return nil
-		}
-		return strings.Split(s, sep)
-	},
-	"indent": func(n int, s string) string {
-		prefix := strings.Repeat(" ", n)
-		return prefix + strings.ReplaceAll(s, "\n", "\n"+prefix)
-	},
-}
-
-// withDefaults are the item's parameters: each as given, or its default where it is not given.
-func (m ItemMeta) withDefaults(given map[string]string) map[string]string {
+// WithDefaults are the item's parameters: each as given, or its default where it is not given.
+func (m ItemMeta) WithDefaults(given map[string]string) map[string]string {
 	values := make(map[string]string, len(m.Parameters))
 	for _, parameter := range m.Parameters {
 		value, isGiven := given[parameter.Name]

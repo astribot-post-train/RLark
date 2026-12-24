@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -65,12 +64,12 @@ const CatalogDirEnv = "RLARK_ADDON_CATALOG_DIR"
 
 // readTemplates reads an item's manifest templates (the .yaml files of dir in files, other than addon.yaml), with what
 // they share from shared in them.
-func readTemplates(files fs.FS, dir string, shared fs.FS) ([]manifestTemplate, error) {
+func readTemplates(files fs.FS, dir string, shared fs.FS) (map[string][]byte, error) {
 	entries, err := fs.ReadDir(files, dir)
 	if err != nil {
 		return nil, fmt.Errorf("read manifests dir %s: %w", dir, err)
 	}
-	var templates []manifestTemplate
+	templates := map[string][]byte{}
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || name == packageMetaFile || strings.HasPrefix(name, "..") || path.Ext(name) != ".yaml" {
@@ -83,14 +82,9 @@ func readTemplates(files fs.FS, dir string, shared fs.FS) ([]manifestTemplate, e
 		if raw, err = withShared(raw, shared); err != nil {
 			return nil, fmt.Errorf("manifest %s: shared text: %w", path.Join(dir, name), err)
 		}
-		templates = append(templates, manifestTemplate{name: name, raw: raw})
+		templates[name] = raw
 	}
-	sortTemplates(templates)
 	return templates, nil
-}
-
-func sortTemplates(templates []manifestTemplate) {
-	sort.Slice(templates, func(i, j int) bool { return templates[i].name < templates[j].name })
 }
 
 // catalog is what the control plane offers: the items compiled in (the ones the official Registry holds) and
