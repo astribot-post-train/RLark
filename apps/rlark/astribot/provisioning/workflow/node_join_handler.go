@@ -2,11 +2,11 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -14,17 +14,13 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/util/retry"
 )
 
 // nodeJoinClusterLabel holds a NodeJoin's cluster, by which a cluster's joins are listed.
@@ -93,119 +89,131 @@ func (g *Service) HandleCreateNodeJoin(c *gin.Context) {
 	if err != nil {
 		return
 	}
+	ctx := c.Request.Context()
 	var candidate *stationv1alpha1.Machine
 	if request.MachineName != "" {
-		if candidate = g.scannedCandidate(c, &request, portProvided); candidate == nil {
+		if candidate, err = g.scannedCandidate(ctx, &request, portProvided); err != nil {
+			g.respondJoinError(c, err)
 			return
 		}
 	}
-	request.MachineType = "Server"
 	var hostKey string
-	if machine, hostKey = g.loginNodeJoin(c, &request, password, sudoPassword); machine == nil {
+	if machine, hostKey, err = g.loginNodeJoin(ctx, &request, password, sudoPassword); err != nil {
+		g.respondJoinError(c, err)
 		return
 	}
-	j := g.recordNodeJoin(c, request, candidate, hostKey)
-	if j == nil {
+	j, err := g.recordNodeJoin(ctx, g.http.Actor(c), request, candidate, hostKey)
+	if err != nil {
+		g.respondJoinError(c, err)
 		return
 	}
-	started = g.newNodeJoinRun(j.Name, namespace, password, sudoPassword, machine).start(c.Request.Context(), joinStages[0])
+	started = g.newNodeJoinRun(j.Name, namespace, password, sudoPassword, machine).start(ctx, joinStages[0])
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, gin.H{"data": j})
 }
 
-// recordNodeJoin writes the NodeJoin of the request, with every stage pending, and claims its scanned Machine. It
-// answers nil, having responded, when the join cannot be recorded.
-func (g *Service) recordNodeJoin(c *gin.Context, request createNodeJoinRequest, candidate *stationv1alpha1.Machine, hostKey string) *rlarkv1alpha1.NodeJoin {
-	ctx := c.Request.Context()
+// recordNodeJoin writes the NodeJoin of the request, with every stage pending, and claims its scanned Machine.
+func (g *Service) recordNodeJoin(ctx context.Context, actor string, request createNodeJoinRequest, candidate *stationv1alpha1.Machine, hostKey string) (*rlarkv1alpha1.NodeJoin, error) {
 	name := NodeJoinName(request.ClusterID, request.NodeName)
 	if len(validation.IsDNS1123Subdomain(request.NodeName)) > 0 || len(validation.IsDNS1123Subdomain(name)) > 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "node_name must be a DNS subdomain", "reason": "NodeName"})
-		return nil
+		return nil, &refusal{http.StatusBadRequest, "NodeName", "node_name must be a DNS subdomain"}
 	}
-	if !g.replaceEarlierJoin(c, name, request) {
-		return nil
+	if err := g.replaceEarlierJoin(ctx, name, request); err != nil {
+		return nil, err
 	}
 	join := &rlarkv1alpha1.NodeJoin{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{nodeJoinClusterLabel: request.ClusterID}, Annotations: nodeJoinAnnotations(request, hostKey)},
 		Spec: rlarkv1alpha1.NodeJoinSpec{
-			ClusterID: request.ClusterID, NodeName: request.NodeName, RequestedBy: g.http.Actor(c),
+			ClusterID: request.ClusterID, NodeName: request.NodeName, RequestedBy: actor,
 			Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User, TunnelEndpoint: request.TunnelEndpoint},
 		},
 	}
-	if candidate != nil && !g.claimScannedMachine(c, candidate, request, join) {
-		return nil
+	if candidate != nil {
+		if err := g.claimScannedMachine(ctx, candidate, request, join); err != nil {
+			return nil, err
+		}
 	}
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
 	j, err := client.Create(ctx, join, metav1.CreateOptions{})
 	if err != nil {
 		_ = g.clearNodeJoinMachineAdmission(ctx, join)
-		g.http.RespondKubeError(c, "create node join: "+err.Error(), err)
-		return nil
+		return nil, fmt.Errorf("create node join: %w", err)
 	}
 	j.Status = newJoinStatus(hostKey)
 	written, err := client.UpdateStatus(ctx, j, metav1.UpdateOptions{})
 	if err != nil {
 		_ = g.clearNodeJoinMachineAdmission(ctx, join)
 		_ = client.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &j.UID, ResourceVersion: &j.ResourceVersion}})
-		g.http.RespondKubeError(c, "write the node join's status: "+err.Error(), err)
-		return nil
+		return nil, fmt.Errorf("write the node join's status: %w", err)
 	}
-	return written
+	return written, nil
 }
 
 // loginNodeJoin logs in to the request's machine, within a minute, and names its node after its host when the
-// request names none. It answers a nil Machine, having responded, when the login or the name fails.
-func (g *Service) loginNodeJoin(c *gin.Context, request *createNodeJoinRequest, password, sudoPassword []byte) (provisioning.Machine, string) {
-	login, cancel := context.WithTimeout(c.Request.Context(), time.Minute)
+// request names none. It answers the host key the machine showed.
+func (g *Service) loginNodeJoin(ctx context.Context, request *createNodeJoinRequest, password, sudoPassword []byte) (provisioning.Machine, string, error) {
+	login, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	probe := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: nodeJoinAnnotations(*request, request.HostKey)}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User}}}
 	machine, hostKey, err := g.dialNodeJoinMachine(login, probe, password, sudoPassword)
 	var failure *nodessh.Error
 	switch {
 	case errors.As(err, &failure):
-		c.JSON(loginRefusedStatus(failure.Reason), gin.H{"error": failure.Err.Error(), "reason": failure.Reason})
-		return nil, ""
+		return nil, "", &refusal{loginRefusedStatus(failure.Reason), failure.Reason, failure.Err.Error()}
 	case err != nil:
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
-		return nil, ""
+		return nil, "", &refusal{status: http.StatusBadGateway, message: err.Error()}
+	case request.NodeName != "":
+		return machine, hostKey, nil
 	}
-	if request.NodeName == "" {
-		name, err := machine.Run(login, "hostname", nil, nil)
-		if request.NodeName = nodeNameOfHost(name); err != nil || request.NodeName == "" {
-			_ = machine.Close()
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name)), "reason": "NodeName"})
-			return nil, ""
-		}
+	name, err := machine.Run(login, "hostname", nil, nil)
+	if request.NodeName = nodeNameOfHost(name); err != nil || request.NodeName == "" {
+		_ = machine.Close()
+		return nil, "", &refusal{http.StatusBadRequest, "NodeName", fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
 	}
-	return machine, hostKey
+	return machine, hostKey, nil
+}
+
+// loginRefusedStatus is the answer to a refused login or sudo: 422 for a password the machine refuses (not 401,
+// which would end the console's own login).
+func loginRefusedStatus(reason string) int {
+	switch reason {
+	case nodessh.Unreachable, nodeJoinRelayUnavailable, nodessh.RelayRejected:
+		return http.StatusBadGateway
+	case nodessh.LoginRejected:
+		return http.StatusUnprocessableEntity
+	}
+	return http.StatusForbidden
+}
+
+var notInNodeName = regexp.MustCompile(`[^a-z0-9.-]+`)
+
+// nodeNameOfHost is the node name a machine's host name gives: lower case, what a node name cannot hold made a dash.
+func nodeNameOfHost(hostname string) string {
+	return strings.Trim(notInNodeName.ReplaceAllString(strings.ToLower(strings.TrimSpace(hostname)), "-"), "-.")
 }
 
 // replaceEarlierJoin deletes an earlier join of the node that succeeded, and refuses one that is left or another
-// join running on the same machine. It answers false, having responded, when the join cannot start.
-func (g *Service) replaceEarlierJoin(c *gin.Context, name string, request createNodeJoinRequest) bool {
-	ctx := c.Request.Context()
+// join running on the same machine.
+func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request createNodeJoinRequest) error {
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
 	joins, err := client.List(ctx, metav1.ListOptions{})
 	if err != nil {
-		g.http.RespondKubeError(c, "list node joins: "+err.Error(), err)
-		return false
+		return fmt.Errorf("list node joins: %w", err)
 	}
 	for _, other := range joins.Items {
+		sameMachine := other.Spec.Machine.Address == request.Address && other.Spec.Machine.Port == request.Port
 		switch {
 		case other.Name == name && other.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 			if err := client.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &other.UID, ResourceVersion: &other.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
-				g.http.RespondKubeError(c, "delete the earlier join: "+err.Error(), err)
-				return false
+				return fmt.Errorf("delete the earlier join: %w", err)
 			}
 		case other.Name == name:
-			c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over", request.NodeName, other.Status.Phase, other.Status.Stage)})
-			return false
-		case other.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning && other.Spec.Machine.Address == request.Address && other.Spec.Machine.Port == request.Port:
-			c.JSON(http.StatusConflict, gin.H{"error": fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port)})
-			return false
+			return joinConflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over", request.NodeName, other.Status.Phase, other.Status.Stage))
+		case other.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning && sameMachine:
+			return joinConflict(fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port))
 		}
 	}
-	return true
+	return nil
 }
 
 // nodeJoinRequestProblem says what of a join request is invalid, if anything.
@@ -223,7 +231,7 @@ func nodeJoinRequestProblem(request createNodeJoinRequest, password, sudoPasswor
 		return "password is required, and a password is at most 4096 bytes"
 	case request.TunnelEndpoint != "" && !provisioning.ValidTunnelEndpoint(request.TunnelEndpoint):
 		return "tunnel_endpoint must be an IPv4 ip:port"
-	case request.MachineName == "" && request.MachineType != "" && request.MachineType != "Server":
+	case request.MachineName == "" && request.MachineType != "" && request.MachineType != nodeJoinServer:
 		return "NodeJoin only accepts Server machines"
 	}
 	for key, value := range request.Labels {
@@ -232,75 +240,6 @@ func nodeJoinRequestProblem(request createNodeJoinRequest, password, sudoPasswor
 		}
 	}
 	return ""
-}
-
-// scannedEntry is what discovery recorded of a scanned Machine: how it is logged in to, and where it stands.
-type scannedEntry struct {
-	address, hostKey, algorithm, site string
-	port                              int32
-	admitted                          bool
-}
-
-func scannedEntryOf(machine *stationv1alpha1.Machine) scannedEntry {
-	entry := machine.Status.Entry
-	return scannedEntry{address: entry.Address, hostKey: entry.HostKeyFingerprint, algorithm: entry.HostKeyAlgorithm, site: machine.Spec.Site,
-		port: entry.Port, admitted: machine.Spec.Admit != nil}
-}
-
-// scannedCandidate reads the scanned Machine the request names and takes its address, port and host key, which the
-// request may only repeat. It answers nil, having responded, when the Machine cannot be joined.
-func (g *Service) scannedCandidate(c *gin.Context, request *createNodeJoinRequest, portProvided bool) *stationv1alpha1.Machine {
-	candidate, err := g.readMachine(c.Request.Context(), request.MachineName)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "scanned Machine is unavailable"})
-		return nil
-	}
-	entry := scannedEntryOf(candidate)
-	problem := ""
-	switch {
-	case candidate.Status.Phase == "Joined" || candidate.Status.ClusterID != "" || candidate.Status.NodeName != "":
-		problem = "scanned Machine is already a joined node"
-	case request.MachineType != "" && request.MachineType != "Server" || entry.address == "" || entry.hostKey == "" || entry.algorithm == "" ||
-		request.Address != entry.address || portProvided && request.Port != entry.port ||
-		request.HostKey != "" && request.HostKey != entry.hostKey || request.HostKeyAlgorithm != "" && request.HostKeyAlgorithm != entry.algorithm:
-		problem = "scanned candidate identity changed; refresh discovery and review the host key"
-	case entry.admitted:
-		problem = "scanned Machine already has an admission"
-	}
-	if problem != "" {
-		c.JSON(http.StatusConflict, gin.H{"error": problem})
-		return nil
-	}
-	request.Address, request.Port, request.HostKey, request.HostKeyAlgorithm = entry.address, entry.port, entry.hostKey, entry.algorithm
-	return candidate
-}
-
-// claimScannedMachine records the join's admission on the scanned Machine, if it is still the one the login
-// reached, and marks join as its claimant. The patch carries the version read, so a concurrent change refuses it.
-func (g *Service) claimScannedMachine(c *gin.Context, candidate *stationv1alpha1.Machine, request createNodeJoinRequest, join *rlarkv1alpha1.NodeJoin) bool {
-	ctx := c.Request.Context()
-	latest, err := g.readMachine(ctx, candidate.Name)
-	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "scanned Machine changed before its admission was recorded; refresh and retry"})
-		return false
-	}
-	if latest.UID != candidate.UID || scannedEntryOf(latest) != scannedEntryOf(candidate) {
-		c.JSON(http.StatusConflict, gin.H{"error": "scanned candidate identity changed; refresh discovery and review before joining"})
-		return false
-	}
-	claim := uuid.NewString()
-	patch, _ := json.Marshal(map[string]interface{}{
-		"metadata": map[string]interface{}{"resourceVersion": latest.ResourceVersion, "annotations": map[string]string{nodeJoinMachineClaim: claim}},
-		"spec":     map[string]interface{}{"admit": machineAdmissionForServer(request, g.http.Actor(c), time.Now())},
-	})
-	if _, err := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Patch(ctx, latest.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "scanned Machine changed before its admission was recorded; refresh and retry"})
-		return false
-	}
-	join.Labels[nodeJoinMachineAnnotation] = candidate.Name
-	join.Annotations[nodeJoinMachineClaim] = claim
-	join.Annotations[nodeJoinMachineUID] = string(candidate.UID)
-	return true
 }
 
 // HandleListNodeJoins answers GET /api/v1/station/node-joins?cluster_id=: the cluster's joins, running ones first,
@@ -453,220 +392,18 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 	if user := strings.TrimSpace(request.User); user != "" {
 		j.Spec.Machine.User = user
 	}
-	missingNodeUID := j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded && installReached(j) && j.Annotations[nodeJoinNodeUID] == ""
-	if missingNodeUID && !request.MachineGone && len(password) == 0 {
+	if lacksNodeUID(j) && !request.MachineGone && len(password) == 0 {
 		c.JSON(http.StatusConflict, gin.H{"error": "the SSH join has no verified original Node UID; provide the SSH password or select machine_gone to abandon the attempt"})
 		return
 	}
-	if request.MachineGone {
-		password = nil
-	}
-	steps, err := g.clearNodeJoin(ctx, namespace, j, missingNodeUID, request.MachineGone, password, sudoPassword, g.http.Actor(c))
-	if err != nil {
+	run := &joinClear{g: g, j: j, namespace: namespace, actor: g.http.Actor(c), password: password, sudoPassword: sudoPassword, machineGone: request.MachineGone}
+	if err := run.run(ctx); err != nil {
 		status := http.StatusBadGateway
 		if apierrors.IsConflict(err) {
 			status = http.StatusConflict
 		}
-		c.JSON(status, gin.H{"error": err.Error(), "steps": steps})
+		c.JSON(status, gin.H{"error": err.Error(), "steps": run.steps})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"steps": steps})
-}
-
-// installReached is whether the join's code may have been redeemed: its install stage ran, or a later one.
-func installReached(j *rlarkv1alpha1.NodeJoin) bool {
-	return slices.Index(joinStages, j.Status.Stage) >= slices.Index(joinStages, stageInstall) ||
-		slices.ContainsFunc(j.Status.Stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool {
-			return s.Name == stageInstall && s.State != rlarkv1alpha1.ClusterProvisionStagePending && s.State != rlarkv1alpha1.ClusterProvisionStageSkipped
-		})
-}
-
-// clearNodeJoin takes away what the join left, as far as it got, and then its record. A join that succeeded leaves
-// its node in the cluster: only its record goes (a node is removed on its own page). A join whose installer may have
-// run without reporting its Node's UID is cleared without looking a Node up by name.
-func (g *Service) clearNodeJoin(ctx context.Context, namespace string, j *rlarkv1alpha1.NodeJoin, missingNodeUID, machineGone bool, password, sudoPassword []byte, actor string) ([]string, error) {
-	var steps []string
-	var err error
-	preserved := false
-	switch {
-	case j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
-	case missingNodeUID:
-		steps, preserved, err = g.clearJoinWithoutNodeUID(ctx, namespace, j, password, sudoPassword, machineGone)
-	case installReached(j):
-		steps, err = g.removeJoinedNode(ctx, namespace, j, actor)
-	default:
-		steps, err = g.clearUnredeemedJoin(ctx, j, password, sudoPassword)
-	}
-	if err == nil && !preserved {
-		if err = g.clearNodeJoinMachineAdmission(ctx, j); err == nil && j.Annotations[nodeJoinMachineClaim] != "" {
-			steps = append(steps, "cleared the scanned Machine admission")
-		}
-	}
-	if err != nil {
-		return steps, err
-	}
-	options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &j.UID, ResourceVersion: &j.ResourceVersion}}
-	if err := g.kubeClient.RlinfV1alpha1().NodeJoins().Delete(ctx, j.Name, options); err != nil && !apierrors.IsNotFound(err) {
-		return steps, err
-	}
-	return append(steps, "deleted the record of this SSH join"), nil
-}
-
-// Clear an unverified attempt without ever looking up a native Node by name.
-func (g *Service) clearJoinWithoutNodeUID(ctx context.Context, namespace string, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte, machineGone bool) ([]string, bool, error) {
-	receipt, err := readJoinAdmissionCleanup(j, namespace)
-	if err != nil {
-		return nil, false, err
-	}
-	rawAdmission, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace).Get(ctx, j.Spec.NodeName, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err):
-		if receipt.AdmissionUID == "" && machineGone && j.Status.Facts.AdmissionIssuedAt != nil && j.Status.Facts.DeclaredHub {
-			return nil, false, admissionCleanupConflict(j, "issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
-		}
-	case err != nil:
-		return nil, false, err
-	default:
-		admission, err := fromUnstructured[stationv1alpha1.NodeAdmission](rawAdmission)
-		if err != nil {
-			return nil, false, err
-		}
-		if admission.Annotations[stationidentity.SSHJoinUIDAnnotation] != string(j.UID) || !admission.Spec.RedeemedAt.IsZero() || admission.Spec.PublicKey != "" {
-			if receipt.AdmissionUID != "" {
-				return nil, false, admissionCleanupConflict(j, "an Admission that replaced or consumed the retired code is still present")
-			}
-			if !machineGone {
-				return nil, false, fmt.Errorf("the admission may already belong to a Node; use Site Nodes to inspect it or select machine_gone to clear only the SSH attempt")
-			}
-			return []string{"Preserved the admission and tunnel because native Node ownership could not be established"}, true, nil
-		}
-		if err := g.retireJoinAdmission(ctx, j, namespace, admission, receipt); err != nil {
-			return nil, false, err
-		}
-	}
-	steps, err := g.clearUnredeemedJoin(ctx, j, password, sudoPassword)
-	return steps, false, err
-}
-
-// clearUnredeemedJoin takes away what a join left before its code's line ran: the tunnel on the machine, when the
-// password is given, and its declaration of the machine as a hub.
-func (g *Service) clearUnredeemedJoin(ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte) ([]string, error) {
-	var steps []string
-	machineTouched := slices.ContainsFunc(j.Status.Stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool {
-		return s.Name == stageTunnel && (s.State == rlarkv1alpha1.ClusterProvisionStageDone || s.State == rlarkv1alpha1.ClusterProvisionStageFailed || s.State == rlarkv1alpha1.ClusterProvisionStageRunning)
-	})
-	switch {
-	case machineTouched && len(password) > 0:
-		if err := g.clearJoinTunnel(ctx, j, password, sudoPassword); err != nil {
-			return steps, fmt.Errorf("remove the tunnel on the machine: %w", err)
-		}
-		steps = append(steps, "machine "+j.Spec.Machine.Address+": removed the tunnel this join built and RLark's login key; the tunnel key and installer stay on the machine")
-	case machineTouched:
-		steps = append(steps, "machine "+j.Spec.Machine.Address+" untouched (no password, or gone): its tunnel service is still there")
-	case len(password) > 0:
-		if err := g.forgetJoinLoginKey(ctx, j, password, sudoPassword); err != nil {
-			return steps, err
-		}
-		steps = append(steps, "machine "+j.Spec.Machine.Address+": removed RLark's login key; the join had built no tunnel on it, and its installer stays")
-	default:
-		steps = append(steps, "machine "+j.Spec.Machine.Address+" untouched (no password, or gone): the join had built no tunnel on it; RLark's login key may be in root's authorized_keys")
-	}
-	if !j.Status.Facts.DeclaredHub {
-		return steps, nil
-	}
-	facts := j.Status.Facts
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		network, err := g.siteNetwork(ctx)
-		if err != nil {
-			return err
-		}
-		provisioning.RemoveNode(network, j.Spec.ClusterID, j.Spec.NodeName, facts.PublicKey, facts.TunnelAddress)
-		_, err = g.updateSiteNetwork(ctx, network)
-		return err
-	})
-	if err != nil {
-		return steps, fmt.Errorf("take the machine's hub declaration out of the SiteNetwork: %w", err)
-	}
-	return append(steps, fmt.Sprintf("SiteNetwork: removed the hub declaration of %s (tunnel address %s released)", j.Spec.NodeName, facts.TunnelAddress)), nil
-}
-
-// forgetJoinLoginKey takes RLark's login key off the machine of a join that built nothing else there.
-func (g *Service) forgetJoinLoginKey(ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte) error {
-	machine, _, err := g.dialNodeJoinMachine(ctx, j, password, sudoPassword)
-	if err != nil {
-		return fmt.Errorf("log in to %s@%s: %w", j.Spec.Machine.User, j.Spec.Machine.Address, err)
-	}
-	defer func() { _ = machine.Close() }()
-	return provisioning.ForgetLoginKey(ctx, machine)
-}
-
-// clearJoinTunnel takes the join's tunnel off the machine. A worker left there is reset only once the member's API shows
-// its Node absent; a host that no longer names this join is first taken over (authorizeTakeover).
-func (g *Service) clearJoinTunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte) error {
-	machine, _, err := g.dialNodeJoinMachine(ctx, j, password, sudoPassword)
-	if err != nil {
-		return fmt.Errorf("log in to %s@%s: %w", j.Spec.Machine.User, j.Spec.Machine.Address, err)
-	}
-	defer func() { _ = machine.Close() }()
-	host := joinHostOf(j)
-	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
-	script := context.WithoutCancel(ctx)
-	out, err := machine.Run(script, host.script("clear_tunnel"), nil, nil)
-	if err != nil && hasHostReason(out, "worker_credentials") {
-		if j.Status.HostKey == "" {
-			return errors.New("the SSH host fingerprint is required before resetting a worker")
-		}
-		if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
-			return err
-		}
-		host.mayResetWorker = true
-		out, err = machine.Run(script, host.script("clear_tunnel"), nil, nil)
-	}
-	if err != nil && hasHostReason(out, "ownership_missing") {
-		host.mayResetWorker = false
-		if host.inspected, err = g.authorizeTakeover(ctx, machine, j); err != nil {
-			return err
-		}
-		_, err = machine.Run(script, host.script("clear_takeover"), nil, nil)
-	}
-	if err != nil {
-		return err
-	}
-	return provisioning.ForgetLoginKey(ctx, machine)
-}
-
-// removeJoinedNode submits a repeatable removal of the native Node recorded by the installer.
-func (g *Service) removeJoinedNode(ctx context.Context, namespace string, j *rlarkv1alpha1.NodeJoin, actor string) ([]string, error) {
-	uid := j.Annotations[nodeJoinNodeUID]
-	requestID := "clear-" + string(j.UID)
-	name := stationidentity.NodeOperationName(j.Spec.ClusterID, requestID)
-	operation, err := toUnstructured(&stationv1alpha1.NodeOperation{
-		TypeMeta: metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "NodeOperation"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   namespace,
-			Annotations: map[string]string{stationidentity.SSHJoinUIDAnnotation: string(j.UID)},
-		},
-		Spec: stationv1alpha1.NodeOperationSpec{
-			RequestID: requestID, Action: "Remove", ClusterID: j.Spec.ClusterID,
-			NodeName: j.Spec.NodeName, NodeUID: uid, RequestedBy: actor,
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	resource := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
-	// The request ID is the join's own, so an existing removal of it is this one's when it carries the join's UID.
-	if _, err := resource.Create(ctx, operation, metav1.CreateOptions{}); apierrors.IsAlreadyExists(err) {
-		current, err := resource.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return nil, err
-		}
-		if current.GetDeletionTimestamp() != nil || current.GetAnnotations()[stationidentity.SSHJoinUIDAnnotation] != string(j.UID) {
-			return nil, fmt.Errorf("the existing removal does not belong to this SSH join")
-		}
-	} else if err != nil {
-		return nil, fmt.Errorf("submit the removal of node %s: %w", j.Spec.NodeName, err)
-	}
-	return []string{fmt.Sprintf("submitted the removal of node %s (UID %s, operation %s)", j.Spec.NodeName, uid, name)}, nil
+	c.JSON(http.StatusOK, gin.H{"steps": run.steps})
 }

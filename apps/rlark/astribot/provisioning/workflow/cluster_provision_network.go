@@ -19,6 +19,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -127,15 +128,20 @@ func (g *Service) memberGet(ctx context.Context, cluster, path string, into any)
 	return true, json.NewDecoder(resp.Body).Decode(into)
 }
 
-// clusterNetworks are the Pod and Service networks of a cluster, as its API shows them: kubeadm's configuration
-// where there is one, each node's Pod CIDR, and the /16 around the API's own Service address.
+// clusterNetworks are the Pod and Service networks of a cluster, as its API shows them: kubeadm's configuration, each
+// node's Pod CIDR, and the /16 around the API's own Service address.
 func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.Prefix, error) {
-	var cidrs []string
-	var kubeadm struct {
-		Data map[string]string `json:"data"`
-	}
-	if _, err := g.memberGet(ctx, cluster, "api/v1/namespaces/kube-system/configmaps/kubeadm-config", &kubeadm); err != nil {
-		return nil, err
+	var kubeadm corev1.ConfigMap
+	var nodes corev1.NodeList
+	var service corev1.Service
+	for path, into := range map[string]any{
+		"api/v1/namespaces/kube-system/configmaps/kubeadm-config": &kubeadm,
+		"api/v1/nodes": &nodes,
+		"api/v1/namespaces/default/services/kubernetes": &service,
+	} {
+		if _, err := g.memberGet(ctx, cluster, path, into); err != nil {
+			return nil, err
+		}
 	}
 	var config struct {
 		Networking struct {
@@ -143,40 +149,22 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.
 			ServiceSubnet string `json:"serviceSubnet"`
 		} `json:"networking"`
 	}
-	if yaml.Unmarshal([]byte(kubeadm.Data["ClusterConfiguration"]), &config) == nil {
-		cidrs = strings.Split(config.Networking.PodSubnet+","+config.Networking.ServiceSubnet, ",")
-	}
-	var nodes struct {
-		Items []struct {
-			Spec struct {
-				PodCIDRs []string `json:"podCIDRs"`
-			} `json:"spec"`
-		} `json:"items"`
-	}
-	if _, err := g.memberGet(ctx, cluster, "api/v1/nodes", &nodes); err != nil {
-		return nil, err
-	}
+	// A configuration that does not parse adds no network: the nodes and the Service still show theirs.
+	_ = yaml.Unmarshal([]byte(kubeadm.Data["ClusterConfiguration"]), &config)
+	cidrs := strings.Split(config.Networking.PodSubnet+","+config.Networking.ServiceSubnet, ",")
 	for _, node := range nodes.Items {
 		cidrs = append(cidrs, node.Spec.PodCIDRs...)
 	}
-	var service struct {
-		Spec struct {
-			ClusterIP string `json:"clusterIP"`
-		} `json:"spec"`
+	if service.Spec.ClusterIP != "" {
+		cidrs = append(cidrs, service.Spec.ClusterIP+"/16")
 	}
-	if _, err := g.memberGet(ctx, cluster, "api/v1/namespaces/default/services/kubernetes", &service); err != nil {
-		return nil, err
-	}
-	if address, err := netip.ParseAddr(service.Spec.ClusterIP); err == nil && address.Is4() {
-		cidrs = append(cidrs, netip.PrefixFrom(address, 16).String())
-	}
-	var out []netip.Prefix
+	var networks []netip.Prefix
 	for _, cidr := range cidrs {
 		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err == nil && prefix.Addr().Is4() {
-			out = append(out, prefix.Masked())
+			networks = append(networks, prefix.Masked())
 		}
 	}
-	return out, nil
+	return networks, nil
 }
 
 func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
@@ -210,7 +198,8 @@ func (r *provisionRun) declare(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 	if p.Spec.Machine == nil {
 		return readback, nil
 	}
-	if _, err := r.g.declaredDocument(ctx, p.Name, facts.NodeName); err != nil {
+	if _, err := r.g.declaredDocument(ctx, p.Name, facts.NodeName, 0,
+		"station-controller has published no tunnel document for "+facts.NodeName+" in 2 min (SiteNetwork status.declared)"); err != nil {
 		return readback, err
 	}
 	return readback + "; status.declared holds its tunnel document", nil
@@ -352,8 +341,9 @@ func editProvisionSiteNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1al
 	facts := p.Status.Facts
 	receiptKey := siteProvisionAnnotation(p.Name)
 	receipt := siteProvisionReceipt(p.UID, network.UID, facts.ControlPlaneName, facts.NodeName, facts.TunnelAddress, facts.PublicKey, p.Spec.Site)
-	if existing := network.Annotations[receiptKey]; existing != "" && existing != receipt ||
-		existing == "" && (provisioning.SiteOf(network, p.Name) != "" || provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) != "") {
+	existing := network.Annotations[receiptKey]
+	declared := provisioning.SiteOf(network, p.Name) != "" || provisioning.NameAddress(network.Spec.Names, facts.ControlPlaneName) != ""
+	if existing != receipt && (existing != "" || declared) {
 		return fmt.Errorf("the SiteNetwork declaration for %s does not belong to this provision", p.Name)
 	}
 	metav1.SetMetaDataAnnotation(&network.ObjectMeta, receiptKey, receipt)
@@ -372,25 +362,31 @@ func editProvisionSiteNetwork(network *stationv1alpha1.SiteNetwork, p *rlarkv1al
 		return nil
 	}
 	if provisioning.PrivateEndpoint(p.Spec.Machine.TunnelEndpoint) {
-		neighbors := provisioning.NeighborSites(network, provisioning.OwnSubnet(facts.PrivateAddress, facts.Routes))
-		// The Gateway logged in from the management machine to the endpoint's address (a router forwarding to a
-		// machine behind it, on a routed LAN): the management machine's site dials the endpoint too.
-		if host, _, _ := net.SplitHostPort(p.Spec.Machine.TunnelEndpoint); host == p.Spec.Machine.Address {
-			address := provisioning.NameAddress(network.Spec.Names, management)
-			for _, node := range network.Spec.Nodes {
-				if node.Address == address {
-					neighbors = append(neighbors, provisioning.SiteOf(network, node.ClusterID))
-				}
-			}
-		}
-		for _, neighbor := range neighbors {
-			if neighbor != "" && neighbor != p.Spec.Site {
-				provisioning.AddReach(network, p.Spec.Site, neighbor)
-			}
-		}
+		reachNeighbors(network, p, management)
 	}
 	provisioning.WithHub(network, provisioning.HubEntry(p.Name, facts.NodeName, facts.TunnelAddress, facts.PrivateAddress, facts.PublicKey, p.Spec.Machine.TunnelEndpoint))
 	return nil
+}
+
+// reachNeighbors makes the new site and those on the network of its hub's private endpoint reach each other.
+func reachNeighbors(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, management string) {
+	facts := p.Status.Facts
+	neighbors := provisioning.NeighborSites(network, provisioning.OwnSubnet(facts.PrivateAddress, facts.Routes))
+	// The Gateway logged in from the management machine to the endpoint's address (a router forwarding to a
+	// machine behind it, on a routed LAN): the management machine's site dials the endpoint too.
+	if host, _, _ := net.SplitHostPort(p.Spec.Machine.TunnelEndpoint); host == p.Spec.Machine.Address {
+		address := provisioning.NameAddress(network.Spec.Names, management)
+		for _, node := range network.Spec.Nodes {
+			if node.Address == address {
+				neighbors = append(neighbors, provisioning.SiteOf(network, node.ClusterID))
+			}
+		}
+	}
+	for _, neighbor := range neighbors {
+		if neighbor != "" && neighbor != p.Spec.Site {
+			provisioning.AddReach(network, p.Spec.Site, neighbor)
+		}
+	}
 }
 
 // declareHub declares a machine of a cluster's site as a hub by its key, at a tunnel address of its own (the one it
@@ -423,18 +419,17 @@ func (g *Service) declareHub(ctx context.Context, cluster, node, privateAddress,
 	return address, generation, err
 }
 
-// declaredDocument waits for the first tunnel document station-controller publishes for a node declared by its key.
-func (g *Service) declaredDocument(ctx context.Context, cluster, node string) (string, error) {
+// declaredDocument waits for the first tunnel document station-controller publishes for a node declared by its key, from
+// a SiteNetwork of generation or later; late says that it did not in 2 min.
+func (g *Service) declaredDocument(ctx context.Context, cluster, node string, generation int64, late string) (string, error) {
 	document := ""
-	err := await(2*time.Minute, func() string {
-		return "station-controller has published no tunnel document for " + node + " in 2 min (SiteNetwork status.declared)"
-	}, func() (bool, error) {
+	err := await(2*time.Minute, func() string { return late }, func() (bool, error) {
 		network, err := g.siteNetwork(ctx)
 		if err != nil {
 			return false, err
 		}
 		document = provisioning.Declared(network, cluster, node)
-		return document != "", nil
+		return document != "" && network.Status.ObservedGeneration >= generation, nil
 	})
 	return document, err
 }

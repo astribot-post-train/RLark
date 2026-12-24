@@ -16,10 +16,13 @@ import (
 // tunnelAnswerWithin is how long Station API may stay silent through a tunnel whose peers have shaken hands.
 const tunnelAnswerWithin = 2 * time.Minute
 
+// tunnelStatusScript prints the tunnel's own status as one value.
+const tunnelStatusScript = "/opt/rlark/bin/station-gateway --config /etc/rlark/station/bootstrap.json --status 2>/dev/null | sed 's/^/status=/'\n"
+
 // joinClock is the time the tunnel's wait judges by.
 var joinClock = time.Now
 
-// tunnel starts the machine's own tunnel and waits for it on the evidence (awaitTunnel).
+// tunnel starts the machine's own tunnel and waits for it on the evidence (tunnelWait).
 func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
 	if err := routeSkip(j.Status.Facts.Route); err != nil {
 		return "", err
@@ -53,67 +56,96 @@ func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 	}
 	started := provisioning.LastLine(out, "tunnel service started")
 	// The wait counts from here, not from the declaration: a retry after the network was repaired waits as long.
-	readback, err := r.g.awaitTunnel(ctx, machine, j.Spec.ClusterID+"/"+j.Spec.NodeName, document, endpoint, joinClock(), &j.Status.Facts,
-		func(message string) { r.line(ctx, stageTunnel, message) })
+	readback, err := tunnelWait{g: r.g, machine: machine, self: host.identity, document: document, endpoint: endpoint, since: joinClock(), facts: &j.Status.Facts,
+		say: func(message string) { r.line(ctx, stageTunnel, message) }}.await(ctx)
 	return started + "; " + readback, err
 }
 
-// awaitTunnel waits until Station API answers the machine self ("<cluster>/<node>") at its tunnel address, which is
-// what a code's line redeems through and what the machine's control plane is reached by. Each round it reads the
-// machine's handshakes and, for every peer the machine's document dials, whether the peer's latest report names the
-// machine (its tunnel has taken the machine's key); the packets of the probe make the machine's kernel shake hands
-// again, which it stops doing 90 s after an unanswered try. It fails on what stationidentity.JudgePropagation reads
-// from that evidence, and after PropagationLongest and tunnelAnswerWithin from since whatever it reads; it records
-// when each step was seen in facts.Timings and says where the wait stands.
-func (g *Service) awaitTunnel(ctx context.Context, machine provisioning.Machine, self, document, endpoint string, since time.Time,
-	facts *rlarkv1alpha1.NodeJoinFacts, say func(string)) (string, error) {
-	address := g.stationBootstrap.TunnelAddress()
-	state := stationidentity.PropagationState{Since: since}
-	enrolled := stationidentity.EnrolledKeys(g.stationClient)
-	probe := `/opt/rlark/bin/station-gateway --config /etc/rlark/station/bootstrap.json --status 2>/dev/null | sed 's/^/status=/'
-` + reachProbe(address)
+// tunnelWait is a machine's wait for its tunnel.
+type tunnelWait struct {
+	g       *Service
+	machine provisioning.Machine
+	// self is "<cluster>/<node>", document the tunnel document it runs on, endpoint where others dial it.
+	self, document, endpoint string
+	// since is when the wait began.
+	since time.Time
+	// facts get the time each step was seen; say is told where the wait stands.
+	facts *rlarkv1alpha1.NodeJoinFacts
+	say   func(string)
+}
+
+// await waits until Station API answers the machine at its tunnel address, which is what a code's line redeems through
+// and what the machine's control plane is reached by. It fails on what stationidentity.JudgePropagation reads from the
+// evidence of each round, and after PropagationLongest and tunnelAnswerWithin from since whatever it reads.
+func (w tunnelWait) await(ctx context.Context) (string, error) {
+	address := w.g.stationBootstrap.TunnelAddress()
+	state := stationidentity.PropagationState{Since: w.since}
+	enrolled := stationidentity.EnrolledKeys(w.g.stationClient)
 	var shaken time.Time
 	for {
-		out, err := machine.Run(ctx, probe, nil, nil)
+		seen, err := w.look(ctx, address, enrolled)
 		if err != nil {
 			return "", err
 		}
-		values := provisioning.OutputValues(out)
-		handshakes := handshakesOf(values["status"])
-		peers, keepalive, err := stationidentity.Propagation(ctx, g.stationClient, enrolled, self, document)
-		if err != nil {
-			return "", err
+		if seen.shaken && shaken.IsZero() {
+			shaken = seen.at
 		}
-		now := joinClock()
-		for _, peer := range peers {
-			if peer.HasKey {
-				addTiming(facts, peer.Name+" has the key", now)
-			}
-			if at, ok := handshakes[peer.PublicKey]; ok {
-				addTiming(facts, peer.Name+" first handshake", at)
-				if shaken.IsZero() {
-					shaken = now
-				}
-			}
+		message, verdict := stationidentity.JudgePropagation(&state, seen.peers, seen.handshakes, seen.keepalive, w.endpoint, seen.at)
+		waited := seen.at.Sub(w.since)
+		if seen.answered {
+			addTiming(w.facts, "Station API answered through the tunnel", seen.at)
+			return fmt.Sprintf("%s; Station API %s answered through the tunnel; %s; took %s", message, address, describeTimings(w.facts.Timings), waited.Round(time.Second)), nil
 		}
-		message, verdict := stationidentity.JudgePropagation(&state, peers, handshakes, keepalive, endpoint, now)
-		if values["reached"] == "yes" {
-			addTiming(facts, "Station API answered through the tunnel", now)
-			return fmt.Sprintf("%s; Station API %s answered through the tunnel; %s; took %s", message, address, describeTimings(facts.Timings), now.Sub(since).Round(time.Second)), nil
+		switch {
+		case verdict != nil:
+		case !shaken.IsZero() && seen.at.Sub(shaken) > tunnelAnswerWithin:
+			verdict = fmt.Errorf("the tunnel has shaken hands, but Station API %s did not answer through it within %s: %s", address, tunnelAnswerWithin, message)
+		// The longest the evidence allows, whatever it says: the wait does not hold its stage Running.
+		case waited > stationidentity.PropagationLongest+tunnelAnswerWithin:
+			verdict = fmt.Errorf("station API %s did not answer through the tunnel within %s: %s", address, stationidentity.PropagationLongest+tunnelAnswerWithin, message)
 		}
 		if verdict != nil {
-			return describeTimings(facts.Timings), verdict
+			return describeTimings(w.facts.Timings), verdict
 		}
-		if !shaken.IsZero() && now.Sub(shaken) > tunnelAnswerWithin {
-			return describeTimings(facts.Timings), fmt.Errorf("the tunnel has shaken hands, but Station API %s did not answer through it within %s: %s", address, tunnelAnswerWithin, message)
-		}
-		// The longest the evidence allows, whatever it says: the wait does not hold its stage Running.
-		if now.Sub(since) > stationidentity.PropagationLongest+tunnelAnswerWithin {
-			return describeTimings(facts.Timings), fmt.Errorf("station API %s did not answer through the tunnel within %s: %s", address, stationidentity.PropagationLongest+tunnelAnswerWithin, message)
-		}
-		say(message)
+		w.say(message)
 		time.Sleep(joinWaitStep)
 	}
+}
+
+// tunnelEvidence is what one round of the wait saw.
+type tunnelEvidence struct {
+	at         time.Time
+	peers      []stationidentity.PeerPropagation
+	handshakes map[string]time.Time
+	keepalive  time.Duration
+	// shaken: a peer of the document has shaken hands; answered: Station API was reached at its tunnel address.
+	shaken, answered bool
+}
+
+// look reads the machine's handshakes and, for every peer the machine's document dials, whether the peer's latest report
+// names the machine (its tunnel has taken the machine's key). The packets of its probe make the machine's kernel shake
+// hands again, which it stops doing 90 s after an unanswered try.
+func (w tunnelWait) look(ctx context.Context, address string, enrolled *stationidentity.KeyIndex) (tunnelEvidence, error) {
+	out, err := w.machine.Run(ctx, tunnelStatusScript+reachProbe(address), nil, nil)
+	if err != nil {
+		return tunnelEvidence{}, err
+	}
+	values := provisioning.OutputValues(out)
+	seen := tunnelEvidence{handshakes: handshakesOf(values["status"]), answered: values["reached"] == "yes"}
+	if seen.peers, seen.keepalive, err = stationidentity.Propagation(ctx, w.g.stationClient, enrolled, w.self, w.document); err != nil {
+		return seen, err
+	}
+	seen.at = joinClock()
+	for _, peer := range seen.peers {
+		if peer.HasKey {
+			addTiming(w.facts, peer.Name+" has the key", seen.at)
+		}
+		if at, ok := seen.handshakes[peer.PublicKey]; ok {
+			addTiming(w.facts, peer.Name+" first handshake", at)
+			seen.shaken = true
+		}
+	}
+	return seen, nil
 }
 
 // handshakesOf reads station-gateway's status: when each peer, by its key, last shook hands.

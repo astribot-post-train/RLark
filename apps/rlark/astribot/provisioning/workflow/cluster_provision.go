@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -29,12 +28,6 @@ const (
 )
 
 var provisionStages = []string{stagePrecheck, stageBundle, stageDeclare, stageControlPlane, stageAgent, stageStation, stageAddons, stageAccept}
-
-// provisionNeedsMachine is whether a retry from stage needs the machine's password again: every stage up to
-// the Station's logs in to the machine, or reads the cluster's administrator credential from it.
-func provisionNeedsMachine(stage string) bool {
-	return slices.Index(provisionStages, stage) <= slices.Index(provisionStages, stageStation)
-}
 
 // provisionRun is one making of a cluster, recorded in its ClusterProvision.
 type provisionRun struct {
@@ -140,11 +133,11 @@ func (r *provisionRun) runStage(ctx context.Context, stage string) (string, erro
 	return provisionStageFuncs[stage](r, ctx, r.p)
 }
 
-// dial logs in to the machine; the host must show the key it showed the first time, which the first login records.
 func (r *provisionRun) dialKey(ctx context.Context, key ssh.Signer) (provisioning.Machine, error) {
 	return r.g.keyDial(ctx, *r.p.Spec.Machine, r.p.Status.HostKey, key)
 }
 
+// dial logs in to the machine; the host must show the key it showed the first time, which the first login records.
 func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
 	p := r.p
 	machine, hostKey, err := r.g.provisionDial(ctx, *p.Spec.Machine, r.password, r.password, p.Status.HostKey, "")

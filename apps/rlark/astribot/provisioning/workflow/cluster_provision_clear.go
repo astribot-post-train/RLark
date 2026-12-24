@@ -51,24 +51,17 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 		g.http.RespondKubeError(c, err.Error(), err)
 		return
 	}
-	listed := err == nil
+	if err != nil {
+		cluster = nil
+	}
 	reached := slices.ContainsFunc(p.Status.Stages, func(s rlarkv1alpha1.ClusterProvisionStage) bool {
 		return s.Name == stageControlPlane && s.State != rlarkv1alpha1.ClusterProvisionStagePending
 	})
-	switch {
-	case p.UID == "":
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the provision has no UID")
+	if err := g.clearRefusal(p, cluster, reached && req.Password == "" && !req.MachineGone); err != nil {
+		g.respondProvisionError(c, err)
 		return
-	case listed && !clusterBoundToProvision(cluster, p, types.UID(p.Annotations[provisionClusterReceipt])):
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the live Cluster UID is not bound to this provision")
-		return
-	case p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded && listed:
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "cluster "+p.Name+" is made and listed: delete the cluster first; clearing then takes away what its making declared")
-		return
-	case reached && p.Spec.Machine != nil && req.Password == "" && !req.MachineGone:
-		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequest, "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more")
-		return
-	case p.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.provisions.start(p.Name):
+	}
+	if p.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.provisions.start(p.Name) {
 		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceConflict, "the making of "+p.Name+" is running")
 		return
 	}
@@ -78,11 +71,7 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 	if user := strings.TrimSpace(req.User); user != "" && p.Spec.Machine != nil {
 		p.Spec.Machine.User = user
 	}
-	var clusterUID types.UID
-	if listed {
-		clusterUID = cluster.UID
-	}
-	steps, err := g.clearProvision(ctx, p, reached, password, clusterUID)
+	steps, err := g.clearProvision(ctx, p, cluster, reached, password)
 	if err != nil {
 		status := http.StatusBadGateway
 		if apierrors.IsConflict(err) {
@@ -94,9 +83,23 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "steps": steps})
 }
 
+// clearRefusal is why the making cannot be cleared, if it cannot: cluster is the Cluster of its name, if there is one, and
+// machineUnsettled that it reached the machine, of which the request says nothing.
+func (g *Service) clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, machineUnsettled bool) error {
+	switch {
+	case cluster != nil && !clusterBoundToProvision(cluster, p, types.UID(p.Annotations[provisionClusterReceipt])):
+		return &refusal{http.StatusConflict, g.http.CodeResourceConflict, "the live Cluster UID is not bound to this provision"}
+	case cluster != nil && p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
+		return &refusal{http.StatusConflict, g.http.CodeResourceConflict, "cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared"}
+	case machineUnsettled && p.Spec.Machine != nil:
+		return &refusal{http.StatusBadRequest, g.http.CodeInvalidRequest, "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
+	}
+	return nil
+}
+
 // clearProvision releases verified host and management state, then removes
 // the original Cluster and provisioning record with delete preconditions.
-func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, reached bool, password []byte, clusterUID types.UID) ([]string, error) {
+func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, reached bool, password []byte) ([]string, error) {
 	network, _, err := g.getSiteNetwork(ctx)
 	if err != nil {
 		return nil, err
@@ -108,7 +111,33 @@ func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 	if err != nil {
 		return nil, err
 	}
-	steps := []string{step}
+	steps, err := g.clearProvisionCredentials(ctx, p)
+	steps = slices.Insert(steps, 0, step)
+	if err != nil {
+		return steps, err
+	}
+	step, err = g.clearProvisionNetwork(ctx, p)
+	if err != nil {
+		return steps, fmt.Errorf("take the making's declarations out of the SiteNetwork: %w", err)
+	}
+	steps = append(steps, step)
+	if cluster != nil {
+		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &cluster.UID}}
+		if err := g.kubeClient.RlinfV1alpha1().Clusters().Delete(ctx, p.Name, opts); err != nil && !apierrors.IsNotFound(err) {
+			return steps, fmt.Errorf("delete the Cluster the making listed: %w", err)
+		}
+		steps = append(steps, "deleted the cluster "+p.Name+" this making created")
+	}
+	opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}}
+	if err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Delete(ctx, p.Name, opts); err != nil && !apierrors.IsNotFound(err) {
+		return steps, fmt.Errorf("delete the record of the making: %w", err)
+	}
+	return append(steps, "deleted the record of this making"), nil
+}
+
+// clearProvisionCredentials deletes the credentials this making wrote, and keeps those of another writer.
+func (g *Service) clearProvisionCredentials(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) ([]string, error) {
+	var steps []string
 	credentials := g.provisionCredentials(p.Name)
 	for _, kind := range slices.Sorted(maps.Keys(credentials)) {
 		namespace, name := credentials[kind].namespace, credentials[kind].name
@@ -130,28 +159,13 @@ func (g *Service) clearProvision(ctx context.Context, p *rlarkv1alpha1.ClusterPr
 		}
 		steps = append(steps, fmt.Sprintf("deleted the credential %s/%s this making created", namespace, name))
 	}
-	step, err = g.clearProvisionNetwork(ctx, p)
-	if err != nil {
-		return steps, fmt.Errorf("take the making's declarations out of the SiteNetwork: %w", err)
-	}
-	steps = append(steps, step)
-	if clusterUID != "" {
-		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &clusterUID}}
-		if err := g.kubeClient.RlinfV1alpha1().Clusters().Delete(ctx, p.Name, opts); err != nil && !apierrors.IsNotFound(err) {
-			return steps, fmt.Errorf("delete the Cluster the making listed: %w", err)
-		}
-		steps = append(steps, "deleted the cluster "+p.Name+" this making created")
-	}
-	opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}}
-	if err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Delete(ctx, p.Name, opts); err != nil && !apierrors.IsNotFound(err) {
-		return steps, fmt.Errorf("delete the record of the making: %w", err)
-	}
-	return append(steps, "deleted the record of this making"), nil
+	return steps, nil
 }
 
 // clearProvisionMachine undoes what the stages did on the machine, when its password is given. A making that never
 // reached the control-plane stage has only its installer and RLark's login key there.
 func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, reached bool, password []byte) (string, error) {
+	untouched := len(password) == 0 || p.Status.HostKey == ""
 	switch {
 	case p.Spec.Machine == nil:
 		if err := g.withdrawCode(ctx, p); err != nil {
@@ -159,9 +173,9 @@ func (g *Service) clearProvisionMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 		}
 		return "machine " + p.Spec.NodeName + ": its code and what it handed over are deleted; if it already is the control plane, run sudo " +
 			provisioning.BootstrapDir + "/station-bootstrap control-plane undo on it", nil
-	case (len(password) == 0 || p.Status.HostKey == "") && !reached:
+	case untouched && !reached:
 		return "machine " + p.Spec.Machine.Address + " untouched (no password, or gone): the making had begun no control plane on it; RLark's login key may be in root's authorized_keys", nil
-	case len(password) == 0 || p.Status.HostKey == "":
+	case untouched:
 		return "machine " + p.Spec.Machine.Address + " untouched (no password, or gone): undo its old control plane on it before using it again", nil
 	}
 	machine, _, err := g.provisionDial(ctx, *p.Spec.Machine, password, password, p.Status.HostKey, "")
@@ -201,21 +215,7 @@ func (g *Service) clearProvisionNetwork(ctx context.Context, p *rlarkv1alpha1.Cl
 		network.Spec.Names = slices.DeleteFunc(network.Spec.Names, func(n stationv1alpha1.SiteNetworkName) bool {
 			return n.Name == controlPlaneName(p.Name) && n.Address == facts.TunnelAddress
 		})
-		// Site names are unique; a site left without clusters was this making's alone.
-		for i, site := range network.Spec.Sites {
-			if site.Name == p.Spec.Site && slices.Contains(site.Clusters, p.Name) {
-				site.Clusters = slices.DeleteFunc(site.Clusters, func(cluster string) bool { return cluster == p.Name })
-				network.Spec.Sites[i] = site
-				if len(site.Clusters) == 0 {
-					network.Spec.Sites = slices.Delete(network.Spec.Sites, i, i+1)
-					// A reach to a site that is gone makes the whole SiteNetwork invalid.
-					for j := range network.Spec.Sites {
-						network.Spec.Sites[j].Reaches = slices.DeleteFunc(network.Spec.Sites[j].Reaches, func(to string) bool { return to == p.Spec.Site })
-					}
-				}
-				break
-			}
-		}
+		provisioning.RemoveClusterFromSite(network, p.Spec.Site, p.Name)
 		provisioning.RemoveNode(network, p.Name, facts.NodeName, facts.PublicKey, facts.TunnelAddress)
 		delete(network.Annotations, siteProvisionAnnotation(p.Name))
 		_, err = g.updateSiteNetwork(ctx, network)
@@ -236,7 +236,7 @@ func verifyProvisionNetwork(p *rlarkv1alpha1.ClusterProvision, network *stationv
 	if owner == "" && !present {
 		return false, nil
 	}
-	if p.UID == "" || network.UID == "" || owner != receipt || !matches {
+	if owner != receipt || !matches {
 		return false, apierrors.NewConflict(stationidentity.SiteNetworkGVR.GroupResource(), network.Name,
 			fmt.Errorf("cannot verify SiteNetwork declarations for provisioning record %s", p.Name))
 	}

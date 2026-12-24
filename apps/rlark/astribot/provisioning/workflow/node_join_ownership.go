@@ -11,7 +11,6 @@ import (
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -21,19 +20,7 @@ import (
 
 const nodeJoinNodeUID = "rlark.io/ssh-join-node-uid"
 
-const (
-	joinAttemptLogPrefix = "RLARK_SSH_JOIN "
-	joinNodeUIDLogPrefix = "RLARK_JOIN_NODE_UID "
-)
-
-// The log is cleared before launching the unit. The attempt header makes
-// recovery safe when an earlier unit's log survives a Gateway restart.
-func joinInstallCommand(j *rlarkv1alpha1.NodeJoin, command string) string {
-	return "export RLARK_SSH_JOIN_OWNER=" + nodessh.Quote(string(j.UID)) + "; exec >" + sshJoinLog + " 2>&1; printf '%s\\n' " +
-		nodessh.Quote(joinAttemptLogPrefix+string(j.UID)) + "; (" + command + "); " +
-		"echo \"" + sshJoinExit + "$?\""
-}
-
+// recordJoinedNodeUID records on the join the Node UID its installer wrote into output, once the member's API confirms it.
 func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.NodeJoin, output string) error {
 	var uid string
 	var currentAttempt bool

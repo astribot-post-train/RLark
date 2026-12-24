@@ -13,35 +13,24 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 )
 
 const nodeJoinCleanupAnnotation = "station.rlark.io/admission-cleanup"
 
 var retiredAdmissionExpiry = metav1.NewTime(time.Unix(0, 0).UTC())
 
-// The Admission update fences redemption before we copy ownership evidence
-// onto the join. The receipt survives deletion of the Admission.
+// joinAdmissionCleanup is, on a join, the retired Admission of its code: it survives the deletion of the Admission.
 type joinAdmissionCleanup struct {
-	JoinUID                  types.UID
-	Namespace, Cluster, Node string
-	AdmissionUID             types.UID
-	AdmissionVersion         string
-	Hub                      bool
-	PublicKey, TunnelAddress string
-}
-
-func cleanupAdmissionScope(j *rlark.NodeJoin, namespace string) joinAdmissionCleanup {
-	return joinAdmissionCleanup{
-		JoinUID: j.UID, Namespace: namespace, Cluster: j.Spec.ClusterID, Node: j.Spec.NodeName,
-		Hub: j.Status.Facts.DeclaredHub, PublicKey: j.Status.Facts.PublicKey, TunnelAddress: j.Status.Facts.TunnelAddress,
-	}
+	AdmissionUID     types.UID
+	AdmissionVersion string
 }
 
 func admissionCleanupConflict(j *rlark.NodeJoin, message string) error {
 	return apierrors.NewConflict(stationidentity.NodeAdmissionGVR.GroupResource(), j.Spec.NodeName, fmt.Errorf("%s", message))
 }
 
-func readJoinAdmissionCleanup(j *rlark.NodeJoin, namespace string) (joinAdmissionCleanup, error) {
+func readJoinAdmissionCleanup(j *rlark.NodeJoin) (joinAdmissionCleanup, error) {
 	var receipt joinAdmissionCleanup
 	raw := j.Annotations[nodeJoinCleanupAnnotation]
 	if raw == "" {
@@ -50,84 +39,47 @@ func readJoinAdmissionCleanup(j *rlark.NodeJoin, namespace string) (joinAdmissio
 	if err := json.Unmarshal([]byte(raw), &receipt); err != nil || receipt.AdmissionUID == "" || receipt.AdmissionVersion == "" {
 		return receipt, admissionCleanupConflict(j, "the stored Admission cleanup receipt is invalid")
 	}
-	expect := cleanupAdmissionScope(j, namespace)
-	expect.AdmissionUID, expect.AdmissionVersion = receipt.AdmissionUID, receipt.AdmissionVersion
-	if expect != receipt || (receipt.Hub && (receipt.PublicKey == "" || receipt.TunnelAddress == "")) {
-		return receipt, admissionCleanupConflict(j, "the stored Admission cleanup receipt belongs to a different join or declaration")
-	}
 	return receipt, nil
 }
 
+// storeJoinAdmissionCleanup writes the receipt on the join, if it is still as it was read.
 func (g *Service) storeJoinAdmissionCleanup(ctx context.Context, j *rlark.NodeJoin, receipt joinAdmissionCleanup) error {
-	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	current, err := client.Get(ctx, j.Name, metav1.GetOptions{})
+	encoded, _ := json.Marshal(receipt)
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
+		"resourceVersion": j.ResourceVersion, "annotations": map[string]string{nodeJoinCleanupAnnotation: string(encoded)},
+	}})
+	written, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Patch(ctx, j.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
 		return err
 	}
-	if current.UID != j.UID || current.ResourceVersion != j.ResourceVersion || current.DeletionTimestamp != nil ||
-		current.Annotations[nodeJoinNodeUID] != "" || current.Status.Phase == rlark.ClusterProvisionRunning {
-		return admissionCleanupConflict(j, "the join changed before its Admission cleanup receipt could be recorded")
-	}
-	encoded, err := json.Marshal(receipt)
-	if err != nil {
-		return err
-	}
-	metav1.SetMetaDataAnnotation(&current.ObjectMeta, nodeJoinCleanupAnnotation, string(encoded))
-	written, err := client.Update(ctx, current, metav1.UpdateOptions{})
-	if err != nil {
-		return err
-	}
-	j.ResourceVersion = written.ResourceVersion
-	j.Annotations = written.Annotations
+	j.ResourceVersion, j.Annotations = written.ResourceVersion, written.Annotations
 	return nil
 }
 
-// retireJoinAdmission verifies and expires the original code, records the exact
-// retired Admission version, then waits for disappearance before clearing its Hub.
+// retireJoinAdmission deletes the join's unredeemed Admission in steps a clear can go on from: it is marked and expired,
+// so that nothing redeems it any more, its UID and version are recorded on the join, it is deleted at that version, and
+// it is seen gone before its Hub is cleared.
 func (g *Service) retireJoinAdmission(ctx context.Context, j *rlark.NodeJoin, namespace string, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup) error {
-	scope := cleanupAdmissionScope(j, namespace)
-	if scope.Hub && (scope.PublicKey == "" || scope.TunnelAddress == "") {
+	facts := j.Status.Facts
+	if facts.DeclaredHub && (facts.PublicKey == "" || facts.TunnelAddress == "") {
 		return admissionCleanupConflict(j, "the Hub declaration has no verified key or address for cleanup")
 	}
-	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
-	uid := admission.UID
-	if receipt.AdmissionUID != "" && receipt.AdmissionUID != uid {
+	if receipt.AdmissionUID != "" && receipt.AdmissionUID != admission.UID {
 		return admissionCleanupConflict(j, "the Admission identity does not match the original cleanup")
 	}
-	marker := admission.Annotations[stationidentity.AdmissionCleanupAnnotation]
-	if (receipt.AdmissionUID != "" || marker != "") && marker != string(j.UID) {
-		return admissionCleanupConflict(j, "the Admission retirement owner changed")
+	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+	version, err := fenceAdmission(ctx, resource, j, admission, receipt)
+	if err != nil {
+		return err
 	}
-	if admission.DeletionTimestamp != nil {
-		return admissionCleanupConflict(j, "the original Admission is still being deleted; retry cleanup")
-	}
-	if marker == "" {
-		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationidentity.AdmissionCleanupAnnotation, string(j.UID))
-		admission.Spec.ExpiresAt = retiredAdmissionExpiry
-		raw, err := toUnstructured(admission)
-		if err != nil {
-			return err
-		}
-		written, err := resource.Update(ctx, raw, metav1.UpdateOptions{})
-		if err != nil {
-			return fmt.Errorf("retire the unused SSH admission: %w", err)
-		}
-		if admission, err = fromUnstructured[stationv1alpha1.NodeAdmission](written); err != nil {
-			return err
-		}
-	} else if !admission.Spec.ExpiresAt.Equal(&retiredAdmissionExpiry) {
-		return admissionCleanupConflict(j, "the retired Admission expiry changed")
-	}
-	version := admission.ResourceVersion
-	if receipt.AdmissionVersion != version || receipt.AdmissionUID == "" {
-		receipt = scope
-		receipt.AdmissionUID, receipt.AdmissionVersion = uid, version
-		if err := g.storeJoinAdmissionCleanup(ctx, j, receipt); err != nil {
+	retired := joinAdmissionCleanup{AdmissionUID: admission.UID, AdmissionVersion: version}
+	if receipt != retired {
+		if err := g.storeJoinAdmissionCleanup(ctx, j, retired); err != nil {
 			return fmt.Errorf("record the original SSH admission cleanup: %w", err)
 		}
 	}
 	if err := resource.Delete(ctx, admission.Name, metav1.DeleteOptions{
-		Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version},
+		Preconditions: &metav1.Preconditions{UID: &retired.AdmissionUID, ResourceVersion: &retired.AdmissionVersion},
 	}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete the retired SSH admission: %w", err)
 	}
@@ -138,4 +90,32 @@ func (g *Service) retireJoinAdmission(ctx context.Context, j *rlark.NodeJoin, na
 		return admissionCleanupConflict(j, "the original Admission has not cleared or a replacement exists; retry cleanup")
 	}
 	return nil
+}
+
+// fenceAdmission marks the Admission as retired by the join and expires it, unless an earlier clear has; it answers the
+// version that holds both.
+func fenceAdmission(ctx context.Context, resource dynamic.ResourceInterface, j *rlark.NodeJoin, admission *stationv1alpha1.NodeAdmission, receipt joinAdmissionCleanup) (string, error) {
+	marker := admission.Annotations[stationidentity.AdmissionCleanupAnnotation]
+	begun := receipt.AdmissionUID != "" || marker != ""
+	switch {
+	case begun && marker != string(j.UID):
+		return "", admissionCleanupConflict(j, "the Admission retirement owner changed")
+	case admission.DeletionTimestamp != nil:
+		return "", admissionCleanupConflict(j, "the original Admission is still being deleted; retry cleanup")
+	case begun && !admission.Spec.ExpiresAt.Equal(&retiredAdmissionExpiry):
+		return "", admissionCleanupConflict(j, "the retired Admission expiry changed")
+	case begun:
+		return admission.ResourceVersion, nil
+	}
+	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationidentity.AdmissionCleanupAnnotation, string(j.UID))
+	admission.Spec.ExpiresAt = retiredAdmissionExpiry
+	object, err := toUnstructured(admission)
+	if err != nil {
+		return "", err
+	}
+	written, err := resource.Update(ctx, object, metav1.UpdateOptions{})
+	if err != nil {
+		return "", fmt.Errorf("retire the unused SSH admission: %w", err)
+	}
+	return written.GetResourceVersion(), nil
 }

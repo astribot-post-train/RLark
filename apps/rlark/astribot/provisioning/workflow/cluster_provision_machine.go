@@ -35,34 +35,46 @@ func (r *provisionRun) precheck(ctx context.Context, p *rlarkv1alpha1.ClusterPro
 	}
 	if taken, err := r.g.nodeNameTaken(ctx, facts.NodeName); err != nil {
 		return readback, err
-	} else if taken != "" {
+	} else if taken != nil {
 		return readback, fmt.Errorf("a node named %s is already %s: rename the machine (hostnamectl set-hostname) and retry", facts.NodeName, taken)
 	}
 	return readback, nil
 }
 
-// nodeNameTaken says where a node of that name already is, if anywhere: a node of a cluster, or one the
-// SiteNetwork declares.
-func (g *Service) nodeNameTaken(ctx context.Context, name string) (string, error) {
+// nodeNameHolder is what holds a node's name: a node of cluster, or the SiteNetwork's declaration for it.
+type nodeNameHolder struct {
+	cluster  string
+	declared bool
+}
+
+func (h nodeNameHolder) String() string {
+	if h.declared {
+		return "declared in the SiteNetwork for " + h.cluster
+	}
+	return "a node of " + h.cluster
+}
+
+// nodeNameTaken is what holds the node name already, or nil.
+func (g *Service) nodeNameTaken(ctx context.Context, name string) (*nodeNameHolder, error) {
 	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return "", fmt.Errorf("list nodes: %w", err)
+		return nil, fmt.Errorf("list nodes: %w", err)
 	}
 	for _, node := range nodes.Items {
 		if node.Name == name {
-			return "a node of " + node.Namespace, nil
+			return &nodeNameHolder{cluster: node.Namespace}, nil
 		}
 	}
 	network, err := g.siteNetwork(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, node := range network.Spec.Nodes {
 		if node.NodeName == name {
-			return "declared in the SiteNetwork for " + node.ClusterID, nil
+			return &nodeNameHolder{cluster: node.ClusterID, declared: true}, nil
 		}
 	}
-	return "", nil
+	return nil, nil
 }
 
 func (r *provisionRun) bundle(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (string, error) {
@@ -100,28 +112,20 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "claim_host"), nil, nil); err != nil {
 		return "", fmt.Errorf("claim the control-plane host: %w", err)
 	}
-	// The machine's tunnel first, waited for on its peers' reports (awaitTunnel): the installer's own wait for a
+	// The machine's tunnel first, waited for on its peers' reports (tunnelWait): the installer's own wait for a
 	// handshake (station-gateway --await-peers) has no Station API to ask on a declared hub.
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "start_tunnel"), strings.NewReader(document), nil); err != nil {
 		return "", err
 	}
 	var seen rlarkv1alpha1.NodeJoinFacts
-	tunnel, err := r.g.awaitTunnel(ctx, machine, p.Name+"/"+facts.NodeName, document, p.Spec.Machine.TunnelEndpoint, joinClock(), &seen,
-		func(message string) { r.line(ctx, stageControlPlane, message) })
+	tunnel, err := tunnelWait{g: r.g, machine: machine, self: p.Name + "/" + facts.NodeName, document: document, endpoint: p.Spec.Machine.TunnelEndpoint, since: joinClock(), facts: &seen,
+		say: func(message string) { r.line(ctx, stageControlPlane, message) }}.await(ctx)
 	if err != nil {
 		return tunnel, err
 	}
-	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "bind_installer"), nil, nil); err != nil {
-		return tunnel, fmt.Errorf("bind the installer to this making: %w", err)
-	}
-	out, err := machine.Run(ctx, provisioning.ControlPlaneScript(facts), strings.NewReader(document), func(line string) { r.line(ctx, stageControlPlane, line) })
-	// Recorded also when the installer failed: a cluster it had completed is then this making's to undo.
-	_, recordErr := machine.Run(ctx, provisionHostScript(p.UID, "record_host_cluster"), nil, nil)
+	out, err := r.installControlPlane(ctx, machine, p, document)
 	if err != nil {
 		return tunnel, err
-	}
-	if recordErr != nil {
-		return tunnel, fmt.Errorf("record the host's Kubernetes cluster UID: %w", recordErr)
 	}
 	if ready := provisioning.OutputValues(out)["ready"]; ready != "True" {
 		return tunnel + "; node " + facts.NodeName + " Ready=" + ready, fmt.Errorf("the control plane is made, but node %s is not Ready", facts.NodeName)
@@ -132,6 +136,21 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 		return readback, fmt.Errorf("%w (does UDP %s reach the machine?)", err, p.Spec.Machine.TunnelEndpoint)
 	}
 	return readback + "; the API answers at " + facts.TunnelAddress + ":6443 through the tunnel", nil
+}
+
+// installControlPlane runs the installer on the machine, bound to this making before it starts and with the UID of the
+// cluster it made recorded after, so that a clear knows both for its own.
+func (r *provisionRun) installControlPlane(ctx context.Context, machine provisioning.Machine, p *rlarkv1alpha1.ClusterProvision, document string) (string, error) {
+	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "bind_installer"), nil, nil); err != nil {
+		return "", fmt.Errorf("bind the installer to this making: %w", err)
+	}
+	out, err := machine.Run(ctx, provisioning.ControlPlaneScript(p.Status.Facts), strings.NewReader(document), func(line string) { r.line(ctx, stageControlPlane, line) })
+	// Recorded also when the installer failed: a cluster it had completed is then this making's to undo.
+	_, recordErr := machine.Run(ctx, provisionHostScript(p.UID, "record_host_cluster"), nil, nil)
+	if err == nil && recordErr != nil {
+		err = fmt.Errorf("record the host's Kubernetes cluster UID: %w", recordErr)
+	}
+	return out, err
 }
 
 // reachAPI waits until the management plane reaches a new control plane's API at its tunnel address.

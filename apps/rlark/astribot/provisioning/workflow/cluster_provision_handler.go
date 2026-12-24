@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -67,15 +68,15 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
 		return
 	}
-	req.Site, req.Cluster, req.Address, req.User = strings.TrimSpace(req.Site), strings.TrimSpace(req.Cluster), strings.TrimSpace(req.Address), strings.TrimSpace(req.User)
+	for _, field := range []*string{&req.Site, &req.Cluster, &req.Address, &req.User, &req.TunnelEndpoint, &req.NodeName} {
+		*field = strings.TrimSpace(*field)
+	}
 	if req.Cluster == "" {
 		req.Cluster = apis.RLarkAgentNamespacePrefix + req.Site + "-" + req.Type
 	}
 	if req.Port == 0 {
 		req.Port = 22
 	}
-	req.TunnelEndpoint, req.NodeName = strings.TrimSpace(req.TunnelEndpoint), strings.TrimSpace(req.NodeName)
-	byCode := req.NodeName != ""
 	if req.TunnelEndpoint == "" {
 		req.TunnelEndpoint = net.JoinHostPort(req.Address, strconv.Itoa(provisioning.TunnelPort))
 	}
@@ -84,26 +85,14 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	if !g.provisionFree(c, req) {
+	if err := g.provisionFree(ctx, req); err != nil {
+		g.respondProvisionError(c, err)
 		return
 	}
-	spec := rlarkv1alpha1.ClusterProvisionSpec{Site: req.Site, NodeName: req.NodeName, RequestedBy: g.http.Actor(c)}
-	status, first := newProvisionStatus(), provisionStages[0]
-	if byCode {
-		// The machine checks itself and brings its installer (the code's line).
-		first = stageDeclare
-		for _, stage := range []string{stagePrecheck, stageBundle} {
-			setStage(&status.Stages, &status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageSkipped, "done by the line of the code on the machine", "")
-		}
-		status.Facts.NodeName = req.NodeName
-	} else {
-		spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{Address: req.Address, Port: req.Port, User: req.User, TunnelEndpoint: req.TunnelEndpoint}
-	}
+	p, first := newProvision(req, g.http.Actor(c))
+	status := p.Status
 	client := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
-	p, err := client.Create(ctx, &rlarkv1alpha1.ClusterProvision{
-		ObjectMeta: metav1.ObjectMeta{Name: req.Cluster, Labels: map[string]string{provisioning.ClusterTypeLabel: req.Type}},
-		Spec:       spec,
-	}, metav1.CreateOptions{})
+	p, err := client.Create(ctx, p, metav1.CreateOptions{})
 	if err != nil {
 		g.http.RespondKubeError(c, "create cluster provision: "+err.Error(), err)
 		return
@@ -117,50 +106,67 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": p})
 }
 
+// newProvision is the record of the making a request asks for, and the stage it starts at.
+func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alpha1.ClusterProvision, string) {
+	p := &rlarkv1alpha1.ClusterProvision{
+		ObjectMeta: metav1.ObjectMeta{Name: req.Cluster, Labels: map[string]string{provisioning.ClusterTypeLabel: req.Type}},
+		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: req.Site, NodeName: req.NodeName, RequestedBy: actor},
+		Status:     newProvisionStatus(),
+	}
+	if req.NodeName == "" {
+		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{Address: req.Address, Port: req.Port, User: req.User, TunnelEndpoint: req.TunnelEndpoint}
+		return p, provisionStages[0]
+	}
+	// The machine that joins by a code checks itself and brings its installer (the code's line).
+	for _, stage := range []string{stagePrecheck, stageBundle} {
+		setStage(&p.Status.Stages, &p.Status.Stage, stage, rlarkv1alpha1.ClusterProvisionStageSkipped, "done by the line of the code on the machine", "")
+	}
+	p.Status.Facts.NodeName = req.NodeName
+	return p, stageDeclare
+}
+
 // provisionFree refuses a making whose cluster, site or node name is held: by an earlier making, a cluster, a node
-// or the SiteNetwork. It answers false, having responded, when the making cannot start.
-func (g *Service) provisionFree(c *gin.Context, req createClusterProvisionRequest) bool {
-	ctx := c.Request.Context()
+// or the SiteNetwork.
+func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionRequest) error {
+	exists := func(message string) error {
+		return &refusal{http.StatusConflict, g.http.CodeResourceAlreadyExists, message}
+	}
+	unavailable := func(err error) error {
+		return &refusal{http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error()}
+	}
 	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
-	if left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{}); err == nil {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, fmt.Sprintf("an earlier making of %s is left (%s, at stage %s): retry it, or clear it (POST /api/v1/cluster-provisions/%s/clear) and start over", req.Cluster, left.Status.Phase, left.Status.Stage, req.Cluster))
-		return false
+	left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{})
+	if err == nil {
+		return exists(fmt.Sprintf("an earlier making of %s is left (%s, at stage %s): retry it, or clear it (POST /api/v1/cluster-provisions/%s/clear) and start over", req.Cluster, left.Status.Phase, left.Status.Stage, req.Cluster))
 	} else if !apierrors.IsNotFound(err) {
-		g.http.RespondKubeError(c, err.Error(), err)
-		return false
+		return err
 	}
 	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, req.Cluster, metav1.GetOptions{}); err == nil {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "a cluster "+req.Cluster+" already exists")
-		return false
+		return exists("a cluster " + req.Cluster + " already exists")
 	} else if !apierrors.IsNotFound(err) {
-		g.http.RespondKubeError(c, err.Error(), err)
-		return false
+		return err
 	}
 	network, err := g.siteNetwork(ctx)
 	if err != nil {
-		g.http.RespondError(c, http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error())
-		return false
+		return unavailable(err)
 	}
 	if provisioning.HasSite(network, req.Site) || provisioning.SiteOf(network, req.Cluster) != "" {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "the SiteNetwork already has site "+req.Site+" or cluster "+req.Cluster)
-		return false
+		return exists("the SiteNetwork already has site " + req.Site + " or cluster " + req.Cluster)
 	}
 	if _, err := g.currentRelease(ctx); err != nil {
-		g.http.RespondError(c, http.StatusServiceUnavailable, g.http.CodeNotConfigured, err.Error())
-		return false
+		return unavailable(err)
 	}
 	if req.NodeName == "" {
-		return true
+		return nil
 	}
 	taken, err := g.nodeNameTaken(ctx, req.NodeName)
 	if err != nil {
-		g.http.RespondKubeError(c, err.Error(), err)
-		return false
+		return err
 	}
-	if taken != "" {
-		g.http.RespondError(c, http.StatusConflict, g.http.CodeResourceAlreadyExists, "a node named "+req.NodeName+" is already "+taken)
+	if taken != nil {
+		return exists("a node named " + req.NodeName + " is already " + taken.String())
 	}
-	return taken == ""
+	return nil
 }
 
 // clusterProvisionRequestProblem says what of a new cluster's request is invalid, if anything.
@@ -179,7 +185,7 @@ func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
 		return "node_name must be lower-case letters, digits and -"
 	case byCode:
 		return ""
-	case req.Address == "" || strings.ContainsAny(req.Address, " /:@") && net.ParseIP(req.Address) == nil:
+	case net.ParseIP(req.Address) == nil && (req.Address == "" || strings.ContainsAny(req.Address, " /:@")):
 		return "address must be the machine's IP address or host name"
 	case req.User == "" || req.Password == "":
 		return "user and password are required"
