@@ -3,13 +3,12 @@ package controller
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"strconv"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -139,8 +138,6 @@ func numberTaken(class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.
 func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber) *stationv1alpha1.NodeAdmission {
 	admit := p.machine.Spec.Admit
 	labels, own := admissionLabels(p.class, admit.Labels, number)
-	// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
-	digest := sha256.Sum256([]byte(rand.Text()))
 	return &stationv1alpha1.NodeAdmission{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace, Name: candidate,
@@ -149,7 +146,8 @@ func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber
 		Spec: stationv1alpha1.NodeAdmissionSpec{
 			ClusterID: admit.ClusterID,
 			Site:      p.machine.Spec.Site,
-			CodeHash:  hex.EncodeToString(digest[:]),
+			// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
+			CodeHash:  digest.Hex([]byte(rand.Text())),
 			ExpiresAt: metav1.NewTime(p.Now()),
 			Labels:    labels,
 			Taints:    p.class.Spec.Taints,

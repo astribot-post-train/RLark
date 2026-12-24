@@ -16,7 +16,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -48,7 +47,8 @@ func (svc Service) Issue(
 	if request.Site != "" && !slices.ContainsFunc(join.network.Spec.Sites, requested) {
 		return Issued{}, refuse.Invalid("the SiteNetwork has no site " + request.Site)
 	}
-	spec := issuedSpec(request, actor, join.hash, ttl)
+	spec := declaredSpec(request)
+	spec.OpenFor(join.code, actor, time.Now(), ttl)
 	if request.Public {
 		join.privateKey = newJoinKey(&spec)
 	}
@@ -97,14 +97,11 @@ func (svc Service) update(ctx context.Context, admission *v1alpha1.NodeAdmission
 	return written, writeError(ctx, err)
 }
 
-// issuedSpec is the spec of the admission a request declares, with its new code.
-func issuedSpec(request *IssueRequest, actor, codeHash string, ttl time.Duration) v1alpha1.NodeAdmissionSpec {
-	now := time.Now()
-	issuedAt := metav1.NewTime(now)
+// declaredSpec is the spec of the admission a request declares, without its code.
+func declaredSpec(request *IssueRequest) v1alpha1.NodeAdmissionSpec {
 	spec := v1alpha1.NodeAdmissionSpec{
 		ClusterID: request.ClusterID, Site: request.Site, Address: request.Address, NodeClass: request.NodeClass,
 		Labels: request.Labels, Taints: request.Taints, Machine: request.Machine, ControlPlane: request.ControlPlane,
-		CodeHash: codeHash, ExpiresAt: metav1.NewTime(now.Add(ttl)), IssuedBy: actor, IssuedAt: &issuedAt,
 	}
 	if request.Uplink != "" {
 		spec.Uplink = &v1alpha1.SiteNetworkUplink{Gateway: request.Uplink}
@@ -123,11 +120,9 @@ func (svc Service) Reissue(
 	if refused != nil {
 		return Issued{}, refused
 	}
-	spec, now := &admission.Spec, metav1.Now()
-	spec.PublicKey, spec.RedeemedAt = "", nil
-	spec.CodeHash, spec.ExpiresAt, spec.IssuedBy, spec.IssuedAt = join.hash, metav1.NewTime(now.Add(ttl)), actor, &now
-	if spec.JoinKey != "" {
-		join.privateKey = newJoinKey(spec)
+	admission.Spec.OpenFor(join.code, actor, time.Now(), ttl)
+	if admission.Spec.JoinKey != "" {
+		join.privateKey = newJoinKey(&admission.Spec)
 	}
 	dropJoinMarks(admission, nil)
 	written, refused := svc.update(ctx, admission)
@@ -161,9 +156,8 @@ func (svc Service) Revoke(ctx context.Context, actor string, admission *v1alpha1
 
 // joinCode is a new code and what its command is made of besides the admission.
 type joinCode struct {
-	network    *v1alpha1.SiteNetwork
-	caDigest   string
-	code, hash string
+	network        *v1alpha1.SiteNetwork
+	caDigest, code string
 	// privateKey is the key of a public code's tunnel, which only the answer carries; "" for any other code.
 	privateKey string
 }
@@ -181,9 +175,7 @@ func (svc Service) newJoinCode(ctx context.Context) (joinCode, *refuse.Refusal) 
 		return joinCode{}, refuse.Unavailable("Station API does not serve its bootstrap CA")
 	}
 	code := strings.ToLower(rand.Text())[:JoinCodeLength]
-	return joinCode{
-		network: network, caDigest: caDigest, code: code, hash: digest.Hex([]byte(code)),
-	}, nil
+	return joinCode{network: network, caDigest: caDigest, code: code}, nil
 }
 
 // newJoinKey gives the admission's spec the public key of a public code's tunnel and returns the private one.
