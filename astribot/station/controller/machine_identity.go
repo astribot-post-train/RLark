@@ -35,14 +35,9 @@ func machineIdentityCondition(
 }
 
 // observeMachineIdentity copies onto the Machine what its node reported of its type and how that compared.
-func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, machine *stationv1alpha1.Machine) error {
-	status := &machine.Status
+func (r *MachineReconciler) observeMachineIdentity(ctx context.Context, status *stationv1alpha1.MachineStatus, namespace string) error {
 	if status.NodeName == "" {
 		return nil
-	}
-	namespace, err := r.Clusters.Namespace(ctx, status.ClusterID)
-	if err != nil {
-		return fmt.Errorf("resolve cluster %s for identity observation: %w", status.ClusterID, err)
 	}
 	enrollment, err := orNone(readEnrollment(ctx, r.Reader, namespace, status.NodeName))
 	if err != nil {

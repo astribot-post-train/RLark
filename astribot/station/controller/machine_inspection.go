@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -49,7 +48,7 @@ func (p machinePass) inspect(ctx context.Context) (reconcile.Result, error) {
 	now := metav1.NewTime(p.Now())
 	status.InspectedAt = &now
 	status.NodeHostKeyFingerprint, status.BodySerial = seen.NodeHostKey, seen.BodySerial
-	status.Problem, status.Message = "", ""
+	status.ClearProblem()
 	return p.settle(ctx, seen)
 }
 
@@ -63,7 +62,7 @@ func (p machinePass) inspectionFailed(err error) (reconcile.Result, error) {
 	// dial's fault differs at each try.
 	if problem == "" || problem == stationv1alpha1.MachineHubUnreachable {
 		if problem = cmp.Or(problem, stationv1alpha1.MachineInspectFailed); status.Problem != problem {
-			status.Problem, status.Message = problem, message
+			status.SetProblem(problem, message)
 		}
 		return reconcile.Result{}, fmt.Errorf("inspect Machine %s: %w", p.machine.Name, err)
 	}
@@ -72,14 +71,14 @@ func (p machinePass) inspectionFailed(err error) (reconcile.Result, error) {
 	// known by the key it shows and looked at again.
 	var mismatch *sshlogin.HostKeyMismatchError
 	if problem == stationv1alpha1.MachineHostKeyChanged && status.NodeName != "" && errors.As(err, &mismatch) {
-		if shown := mismatch.Received; shown == p.node.ownKey || slices.Contains(p.class.Spec.Discovery.HostKeyFingerprints, shown) {
+		if shown := mismatch.Received; shown == p.node.ownKey || p.isFactoryKey(shown) {
 			status.Entry.HostKeyFingerprint, status.InspectedAt = shown, nil
-			status.Problem, status.Message = "", ""
+			status.ClearProblem()
 			return reconcile.Result{Requeue: true}, nil
 		}
 	}
 	now := metav1.NewTime(p.Now())
 	status.Phase, status.InspectedAt = stationv1alpha1.MachineDiscovered, &now
-	status.Problem, status.Message = problem, message
+	status.SetProblem(problem, message)
 	return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 }

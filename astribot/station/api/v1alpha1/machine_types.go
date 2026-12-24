@@ -210,6 +210,11 @@ type MachineStatus struct {
 	IdentityReason string `json:"identityReason,omitempty"`
 }
 
+// SetProblem says what is wrong with the machine, or with an empty problem only what is to be said of it.
+func (s *MachineStatus) SetProblem(problem, message string) { s.Problem, s.Message = problem, message }
+
+func (s *MachineStatus) ClearProblem() { s.SetProblem("", "") }
+
 type MachineEntry struct {
 	// +kubebuilder:validation:MaxLength=15
 	Address string `json:"address,omitempty"`

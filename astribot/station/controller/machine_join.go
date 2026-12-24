@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -15,18 +14,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
-
-// entryLoginKey is the key RLark logs in to a machine's entry device by: the
-// one it was seen with, unless no class recognises it. Such a machine is
-// logged in to only by the key it was admitted with or was given when it
-// joined, whatever a scan has seen at its hardware address since.
-func entryLoginKey(machine *stationv1alpha1.Machine, ownKey string) string {
-	seen, admit := machine.Status.Entry.HostKeyFingerprint, machine.Spec.Admit
-	if admit == nil || admit.HostKeyFingerprint == "" || seen == admit.HostKeyFingerprint || seen == ownKey {
-		return seen
-	}
-	return cmp.Or(ownKey, admit.HostKeyFingerprint)
-}
 
 // joinRequest is what asks for a NodeOperation: an admission's generation or a rejoin request.
 type joinRequest struct {
@@ -89,11 +76,11 @@ func (p machinePass) startJoinRequest(ctx context.Context, namespace string, req
 	}
 	if spent {
 		noNode(status)
-		status.Problem, status.Message = "", "its node was removed; admit it again to join"
+		status.SetProblem("", "its node was removed; admit it again to join")
 		return nil
 	}
 	status.Phase, status.Operation = stationv1alpha1.MachineAdmitted, operation.Name
-	status.Problem, status.Message = "", ""
+	status.ClearProblem()
 	return nil
 }
 
@@ -218,8 +205,8 @@ func (p machinePass) holderOf(ctx context.Context) (string, error) {
 	return p.node.admission.Spec.Labels[stationv1alpha1.RobotHolderLabel], nil
 }
 
-// follow says on the Machine how its join goes.
-func (p machinePass) follow(ctx context.Context) (reconcile.Result, error) {
+// follow says on the Machine how its join goes, and starts one that stopped and was asked for again, by loginKey.
+func (p machinePass) follow(ctx context.Context, loginKey string) (reconcile.Result, error) {
 	status := &p.machine.Status
 	operation, err := orNone(readOperation(ctx, p.Reader, p.node.namespace, status.Operation))
 	if err != nil {
@@ -240,7 +227,8 @@ func (p machinePass) follow(ctx context.Context) (reconcile.Result, error) {
 		if key := admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation]; key != "" {
 			status.Entry.HostKeyFingerprint = key
 		}
-		status.Phase, status.Problem, status.Message = stationv1alpha1.MachineJoined, "", ""
+		status.Phase = stationv1alpha1.MachineJoined
+		status.ClearProblem()
 	case stationv1alpha1.NodeOperationBlocked:
 		// Asked for again since: the stopped join gives way to a new one. A rejoin's operation is of the
 		// generation it was asked at too, so a change of hands asked after it stopped replaces it.
@@ -249,12 +237,12 @@ func (p machinePass) follow(ctx context.Context) (reconcile.Result, error) {
 			if err := deleteRecord(ctx, p.Client, "remove the stopped NodeOperation "+operation.Name, operation); err != nil {
 				return reconcile.Result{}, err
 			}
-			status.Entry.HostKeyFingerprint = entryLoginKey(p.machine, p.node.ownKey)
+			status.Entry.HostKeyFingerprint = loginKey
 			return reconcile.Result{}, p.startJoin(ctx, p.node.namespace, p.machine.Spec.Admit.RequestedBy)
 		}
-		status.Problem, status.Message = stoppedJoin(operation)
+		status.SetProblem(stoppedJoin(operation))
 	default:
-		status.Problem, status.Message = "", ""
+		status.ClearProblem()
 	}
 	return reconcile.Result{}, nil
 }

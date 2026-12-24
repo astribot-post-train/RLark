@@ -18,7 +18,7 @@ func (p machinePass) rejoin(ctx context.Context) error {
 		return err
 	}
 	refuse := func(why string) error {
-		status.Problem, status.Message = stationv1alpha1.MachineJoinBlocked, why
+		status.SetProblem(stationv1alpha1.MachineJoinBlocked, why)
 		return nil
 	}
 	// Another operation may have been started since the request: two at once would race on the robot.

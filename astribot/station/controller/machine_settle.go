@@ -30,7 +30,7 @@ func (p machinePass) settle(ctx context.Context, seen MachineInspection) (reconc
 		if p.bothPresent(other) {
 			if listedBefore(other, p.machine) {
 				status.Phase = stationv1alpha1.MachineDiscovered
-				status.Problem, status.Message = stationv1alpha1.MachineDuplicateSerial, "Machine "+other.Name+" reports the same serial"
+				status.SetProblem(stationv1alpha1.MachineDuplicateSerial, "Machine "+other.Name+" reports the same serial")
 				return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 			}
 			continue
@@ -82,7 +82,7 @@ func (p machinePass) moveMachine(ctx context.Context, known *stationv1alpha1.Mac
 		known.Status.NodeHostKeyFingerprint = seen.NodeHostKey
 		known.Status.BodySerial = seen.BodySerial
 		if known.Status.Problem == stationv1alpha1.MachineEntryUnreachable {
-			known.Status.Problem, known.Status.Message = "", ""
+			known.Status.ClearProblem()
 		}
 	}, client.MergeFromWithOptimisticLock{}); err != nil {
 		return err
@@ -121,7 +121,7 @@ func (p machinePass) settleNode(ctx context.Context, seen MachineInspection) (re
 			}
 		}
 		status.ClusterID, status.NodeName = admission.Spec.ClusterID, admission.Name
-		if !p.showsFactoryKey() || !p.class.Spec.Access.Entry.RotateHostKey {
+		if !p.isFactoryKey(status.Entry.HostKeyFingerprint) || !p.class.Spec.Access.Entry.RotateHostKey {
 			status.Phase = stationv1alpha1.MachineJoined
 			return reconcile.Result{}, nil
 		}
@@ -129,7 +129,7 @@ func (p machinePass) settleNode(ctx context.Context, seen MachineInspection) (re
 		// finds it joined and gives the device keys of its own.
 		return reconcile.Result{}, p.startJoin(ctx, admission.Namespace, "station-controller")
 	}
-	status.Phase, status.Problem = stationv1alpha1.MachineDiscovered, stationv1alpha1.MachineAlreadyNode
-	status.Message = "the machine is node " + seen.NodeName + ", which has no admission for this serial"
+	status.Phase = stationv1alpha1.MachineDiscovered
+	status.SetProblem(stationv1alpha1.MachineAlreadyNode, "the machine is node "+seen.NodeName+", which has no admission for this serial")
 	return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 }

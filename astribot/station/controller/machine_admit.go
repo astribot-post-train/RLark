@@ -24,7 +24,7 @@ func (p machinePass) admit(ctx context.Context) (reconcile.Result, error) {
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 	}
 	if p.class.Spec.Naming == nil {
-		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+p.class.Name+" declares no naming"
+		status.SetProblem(stationv1alpha1.MachineClassIncomplete, "NodeClass "+p.class.Name+" declares no naming")
 		return reconcile.Result{}, nil
 	}
 	namespace, err := p.Clusters.Namespace(ctx, admit.ClusterID)
@@ -43,13 +43,13 @@ func (p machinePass) admit(ctx context.Context) (reconcile.Result, error) {
 	}
 	number, readable := numberOf(p.machine, p.class)
 	if name == "" && !readable {
-		status.Problem = stationv1alpha1.MachineBodySerialUnreadable
-		status.Message = p.class.Spec.Naming.BodySerial.File + " holds no SN that ends in three digits; admit the machine again with a number"
+		status.SetProblem(stationv1alpha1.MachineBodySerialUnreadable,
+			p.class.Spec.Naming.BodySerial.File+" holds no SN that ends in three digits; admit the machine again with a number")
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 	}
 	if number.source == numberGiven {
 		if problem := numberTaken(p.class, admissions.Items, name, number.value); problem != "" {
-			status.Problem, status.Message = stationv1alpha1.MachineNumberTaken, problem
+			status.SetProblem(stationv1alpha1.MachineNumberTaken, problem)
 			return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
 		}
 	}
