@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 )
 
 // client calls the console's API with a token.
@@ -134,9 +136,9 @@ func poseBody(body io.Reader) (io.Reader, error) {
 		return nil, err
 	}
 	var pose struct {
-		Action    string     `json:"action"`
-		Robots    []robotRef `json:"robots"`
-		RequestID string     `json:"request_id,omitempty"`
+		Action    string           `json:"action"`
+		Robots    []robotbatch.Ref `json:"robots"`
+		RequestID string           `json:"request_id,omitempty"`
 	}
 	if json.Unmarshal(data, &pose) != nil ||
 		pose.Action != "stop" && pose.Action != "roll_call_status" && pose.Action != "roll_call_stop" {

@@ -10,38 +10,26 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 	"github.com/spf13/cobra"
 )
 
-// robotRef and robotResult are the Gateway's types for one robot in a batch request and its result.
-type robotRef struct {
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	NodeUID   string `json:"node_uid,omitempty"`
-}
-
-type robotResult struct {
-	robotRef
-	Status int    `json:"status"`
-	Reason string `json:"reason"`
-}
-
 // batch sends one request for several robots and returns the robots the Gateway accepted.
-func (c *client) batch(ctx context.Context, method, path string, body map[string]any, robots []robotRef) (done map[robotRef]bool, failed error) {
+func (c *client) batch(ctx context.Context, method, path string, body map[string]any, robots []robotbatch.Ref) (done map[robotbatch.Ref]bool, failed error) {
 	body["robots"] = robots
 	answer, err := c.call(ctx, method, crds+"robots/"+path, body)
 	if err != nil {
 		return nil, err
 	}
 	data, _ := json.Marshal(answer)
-	var results []robotResult
+	var results []robotbatch.Result
 	if err := json.Unmarshal(data, &results); err != nil {
 		return nil, fmt.Errorf("the answer is not a list of robots: %w", err)
 	}
-	done = map[robotRef]bool{}
+	done = map[robotbatch.Ref]bool{}
 	for _, result := range results {
 		if result.Status/100 == 2 {
-			done[result.robotRef] = true
+			done[result.Ref] = true
 		} else {
 			failed = errors.Join(failed, fmt.Errorf("%s: HTTP %d: %s", result.Name, result.Status, result.Reason))
 		}
@@ -50,7 +38,7 @@ func (c *client) batch(ctx context.Context, method, path string, body map[string
 }
 
 // robotNode returns the robot's row from a list of Nodes, or nil when it is missing.
-func robotNode(rows []any, robot robotRef) any {
+func robotNode(rows []any, robot robotbatch.Ref) any {
 	rows = where(rows, map[string]string{"metadata.name": robot.Name, "metadata.namespace": robot.Namespace})
 	if len(rows) == 0 {
 		return nil
@@ -96,10 +84,10 @@ func (o *options) robotStopMove(list operation) *cobra.Command {
 }
 
 // robotRefs reads the Nodes only for a robot whose namespace is not known; the ones it does not find are the errors.
-func (c *client) robotRefs(ctx context.Context, targets []picked, namespace string) (robots []robotRef, failed []error) {
+func (c *client) robotRefs(ctx context.Context, targets []picked, namespace string) (robots []robotbatch.Ref, failed []error) {
 	for _, target := range targets {
 		if in := cmp.Or(target.namespace, namespace); in != "" {
-			robots = append(robots, robotRef{Namespace: in, Name: target.name})
+			robots = append(robots, robotbatch.Ref{Namespace: in, Name: target.name})
 			continue
 		}
 		rows, err := c.rows(ctx, nodes)
@@ -112,7 +100,7 @@ func (c *client) robotRefs(ctx context.Context, targets []picked, namespace stri
 			failed = append(failed, err)
 			continue
 		}
-		robots = append(robots, robotRef{Namespace: text(node, "metadata.namespace"), Name: target.name})
+		robots = append(robots, robotbatch.Ref{Namespace: text(node, "metadata.namespace"), Name: target.name})
 	}
 	return robots, failed
 }

@@ -18,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
@@ -46,18 +47,10 @@ const (
 	stopRetryAfter                                = 250 * time.Millisecond
 )
 
-type robotRef struct {
-	Namespace string `json:"namespace" binding:"required"`
-	Name      string `json:"name" binding:"required"`
-	NodeUID   string `json:"node_uid,omitempty"`
-}
-
-// robotResult is what became of one robot: an HTTP status, and why when it was not done.
-type robotResult struct {
-	robotRef
-	Status int    `json:"status"`
-	Reason string `json:"reason"`
-}
+type (
+	robotRef    = robotbatch.Ref
+	robotResult = robotbatch.Result
+)
 
 // RegisterRobots mounts what is asked of several robots at once; one robot is a list of one.
 func (r ControlRoutes) RegisterRobots(robots gin.IRouter, requireOperator gin.HandlerFunc) {
@@ -72,7 +65,7 @@ func batch(robots []robotRef, do func(robotRef) (int, string)) []robotResult {
 	for i, robot := range robots {
 		group.Go(func() {
 			status, reason := do(robot)
-			results[i] = robotResult{robot, status, reason}
+			results[i] = robotResult{Ref: robot, Status: status, Reason: reason}
 		})
 	}
 	group.Wait()

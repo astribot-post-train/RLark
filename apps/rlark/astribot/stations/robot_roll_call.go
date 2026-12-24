@@ -41,7 +41,7 @@ func (r ControlRoutes) rollCall(c *gin.Context, action, id string, robots []robo
 			"status", answer.status, "reason", answer.Reason)
 	}
 	c.JSON(http.StatusOK, []rollCallResult{{
-		robotResult: robotResult{robot, answer.status, answer.Reason},
+		robotResult: robotResult{Ref: robot, Status: answer.status, Reason: answer.Reason},
 		RequestID:   answer.RequestID,
 		Phase:       answer.Phase,
 	}})

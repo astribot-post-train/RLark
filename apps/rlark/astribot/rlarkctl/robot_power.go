@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 	"github.com/spf13/cobra"
 )
 
@@ -33,7 +34,7 @@ func desiredPower(action, desired string) string {
 // poweredRobot tracks one robot during robot power: the state it should reach, whether the Gateway accepted the
 // request (waited), and the state and waiting reason it last reported.
 type poweredRobot struct {
-	robotRef
+	robotbatch.Ref
 	desired, state, waiting string
 	waited                  bool
 }
@@ -47,7 +48,7 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 	}
 	byDesired := map[string][]*poweredRobot{}
 	for _, robot := range robots {
-		node := robotNode(rows, robot.robotRef)
+		node := robotNode(rows, robot.Ref)
 		robot.desired = desiredPower(action, text(node, powerDesiredLabel))
 		say(cmd, robot.Name, "is "+cmp.Or(text(node, powerStateLabel), "unreported")+", wanted "+robot.desired)
 		byDesired[robot.desired] = append(byDesired[robot.desired], robot)
@@ -56,14 +57,14 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 	var collecting sync.Mutex
 	var failed error
 	for desired, same := range byDesired {
-		var refs []robotRef
+		var refs []robotbatch.Ref
 		for _, robot := range same {
-			refs = append(refs, robot.robotRef)
+			refs = append(refs, robot.Ref)
 		}
 		group.Go(func() {
 			done, err := c.batch(cmd.Context(), http.MethodPut, "power", map[string]any{"desired": desired}, refs)
 			for _, robot := range same {
-				robot.waited = done[robot.robotRef]
+				robot.waited = done[robot.Ref]
 			}
 			collecting.Lock()
 			defer collecting.Unlock()
@@ -87,7 +88,7 @@ func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout 
 		}
 		rows, _ := items(answer)
 		robots = slices.DeleteFunc(robots, func(robot *poweredRobot) bool {
-			node := robotNode(rows, robot.robotRef)
+			node := robotNode(rows, robot.Ref)
 			robot.state = text(node, powerStateLabel)
 			var power struct{ Waiting string }
 			_ = json.Unmarshal([]byte(text(node, "metadata.annotations[rlark.io/power]")), &power)
@@ -151,7 +152,7 @@ on an S1U; the robot's power service does both). Nothing moves the robot otherwi
 					failed = append(failed, err)
 					continue
 				}
-				robots = append(robots, &poweredRobot{robotRef: robotRef{Namespace: place["@namespace"], Name: target.name}})
+				robots = append(robots, &poweredRobot{Ref: robotbatch.Ref{Namespace: place["@namespace"], Name: target.name}})
 			}
 			failed = append(failed, c.setPower(cmd, action, robots), c.awaitPower(cmd, robots, timeout))
 			return errors.Join(failed...)
