@@ -4,6 +4,7 @@
 {{- $directory := "" }}
 {{- if $onNode }}{{ $directory = .Values.dataDir }}{{ end }}
 @shared site-registry-configmap.yaml
+data:
   @shared site-registry-registry-files.yaml
 ---
 # The site's registry: one process on the chosen node, its store in a volume of that node (storage filesystem) or in the

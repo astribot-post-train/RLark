@@ -20,6 +20,8 @@ spec:
           securityContext:
             privileged: true
           @shared csi-nodepath-driver.yaml
+          volumeMounts:
+            - {name: socket-dir, mountPath: /csi}
             # The node's file systems as the node mounts them (KPFS's kernel
             # client mounts after the plugin starts too).
             - {name: host-root, mountPath: /host, mountPropagation: HostToContainer}

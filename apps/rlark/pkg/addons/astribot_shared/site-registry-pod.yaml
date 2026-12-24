@@ -1,7 +1,11 @@
 # The Pod of a registry or a cache but for its containers. The manifest's $directory is where the node keeps the content,
 # empty for a registry that keeps it in the object store.
-@shared site-service.yaml
-  # Its tolerations go on.
+@shared node-selector.yaml
+hostNetwork: true
+dnsPolicy: ClusterFirstWithHostNet
+automountServiceAccountToken: false
+tolerations:
+  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
   @shared node-pressure-tolerations.yaml
 priorityClassName: system-node-critical
 {{- if $directory }}
@@ -12,18 +16,13 @@ initContainers:
     @shared make-volume.yaml
 {{- else }}
 initContainers:
-  # Refuses a directory on the disk the node itself runs on, as make-volume does.
   - name: volume
     image: {{ .Values.image }}
     imagePullPolicy: IfNotPresent
     command: [sh, -c]
     args:
       - |
-        device=$(stat -c %d /var/lib/registry)
-        if [ "$device" = "$(stat -c %d /run/parent)" ]; then
-          echo "$1 is not a volume of its own (device $device, same as its parent); declare it as a node volume"
-          exit 1
-        fi
+        @shared site-registry-own-volume.sh
       - volume
       - {{ $directory | printf "%q" }}
     volumeMounts:

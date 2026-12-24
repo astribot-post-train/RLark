@@ -1,6 +1,7 @@
 {{- if eq .Values.role "mirror" }}
 {{- $app := .AddonName }}
 @shared site-registry-configmap.yaml
+data:
   @shared site-registry-mirror-files.yaml
 ---
 # A read-only cache on every node, straight from the object store: no volume, no account, no relay.
@@ -27,8 +28,7 @@ spec:
             @shared site-registry-env.yaml
             @shared site-registry-s3-login.yaml
           volumeMounts:
-            - name: config
-              mountPath: /etc/distribution
+            - {name: config, mountPath: /etc/distribution}
       volumes:
         - name: config
           configMap:

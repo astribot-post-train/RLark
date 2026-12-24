@@ -2,6 +2,7 @@
 {{- $app := .AddonName }}
 {{- $directory := .Values.cacheDir }}
 @shared site-registry-configmap.yaml
+data:
   @shared site-registry-cache-files.yaml
 ---
 # The site's pull-through cache: one process on the chosen node, its layers in a volume of that node.

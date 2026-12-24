@@ -28,24 +28,15 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [sh, /etc/prewarm/prewarm.sh]
           env:
-            - name: URL
-              value: https://registry.rlark.internal:{{ index (splitList ":" .Values.listen) 1 }}
-            - name: PREWARM
-              value: {{ .Values.prewarm | printf "%q" }}
-            - name: STALL
-              value: "60"
-            - name: LOCAL_MBPS
-              value: "100"
-            - name: SSL_CERT_FILE
-              value: /etc/distribution/upstream-ca.crt
+            - {name: URL, value: "https://registry.rlark.internal:{{ index (splitList ":" .Values.listen) 1 }}"}
+            - {name: PREWARM, value: {{ .Values.prewarm | printf "%q" }}}
+            - {name: STALL, value: "60"}
+            - {name: LOCAL_MBPS, value: "100"}
+            - {name: SSL_CERT_FILE, value: /etc/distribution/upstream-ca.crt}
           volumeMounts:
-            - name: script
-              mountPath: /etc/prewarm
-            - name: config
-              mountPath: /etc/distribution
-            - name: credentials
-              mountPath: /run/site-registry
-              readOnly: true
+            - {name: script, mountPath: /etc/prewarm}
+            - {name: config, mountPath: /etc/distribution}
+            - {name: credentials, mountPath: /run/site-registry, readOnly: true}
       containers:
         - name: idle
           image: {{ .Values.image }}

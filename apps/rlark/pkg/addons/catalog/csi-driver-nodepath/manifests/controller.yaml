@@ -17,6 +17,8 @@ spec:
         - name: nodepath
           command: ["/usr/local/bin/csi-nodepath", "--endpoint=unix:///csi/csi.sock"]
           @shared csi-nodepath-driver.yaml
+          volumeMounts:
+            - {name: socket-dir, mountPath: /csi}
         # The claim is bound once its Pod is scheduled (WaitForFirstConsumer):
         # the provisioner names the volume, the node plugin binds the directory.
         - name: csi-provisioner

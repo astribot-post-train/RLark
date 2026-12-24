@@ -1,4 +1,4 @@
-# The driver's container, which the manifest goes on with in its volume mounts; $port is where its health is asked.
+# The driver in either Pod; $port is where its health is asked.
 image: {{ .Values.image }}
 imagePullPolicy: {{ .Values.nodeImagePullPolicy }}
 env:
@@ -10,5 +10,3 @@ livenessProbe:
   initialDelaySeconds: 30
   timeoutSeconds: 10
   periodSeconds: 30
-volumeMounts:
-  - {name: socket-dir, mountPath: /csi}
