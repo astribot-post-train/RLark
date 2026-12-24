@@ -207,28 +207,29 @@
         <p class="hero-title">Post-Training<br />RL Platform</p>
       </div>
     </div>
-    <section class="pane" aria-labelledby="t">
+    <section class="pane" aria-labelledby="title">
       <div class="card">
         <div class="brand">
           <img src="astribot-logo-light.png" alt="Astribot" />
           <span class="brand-divider" aria-hidden="true"></span>
           <img src="rlark-logo-zh-light.png" alt="RLark" id="rlark-logo" />
         </div>
-        <h1 id="t">登陆</h1>
+        <!-- The script writes every label, in the browser's language, from its table. -->
+        <h1 id="title"></h1>
         <form id="form" method="post" autocomplete="on">
           <div class="field">
-            <label id="lu" for="username">用户名</label>
+            <label id="username-label" for="username"></label>
             <div class="input"><input id="username" name="username" autocomplete="username" required /></div>
           </div>
           <div class="field">
-            <label id="lp" for="password">密码</label>
+            <label id="password-label" for="password"></label>
             <div class="input">
               <input id="password" name="password" type="password" autocomplete="current-password" required />
-              <button type="button" class="toggle" id="show" aria-controls="password" aria-label="显示密码">显示</button>
+              <button type="button" class="toggle" id="toggle" aria-controls="password"></button>
             </div>
           </div>
-          <p class="error" id="err" role="alert"></p>
-          <button class="primary" id="go" type="submit"><span id="lg">登录</span></button>
+          <p class="error" id="error" role="alert"></p>
+          <button class="primary" id="submit-button" type="submit"><span id="submit-label"></span></button>
         </form>
         <footer class="foot">
           <a href="https://www.astribot.com/" target="_blank" rel="noreferrer">Astribot</a>
@@ -280,10 +281,11 @@
     document.title = "Astribot Post-Training RL Platform";
     document.getElementById("rlark-logo").src = "rlark-logo-en-light.png";
   }
-  document.getElementById("t").textContent = t.title;
-  document.getElementById("lu").textContent = t.user;
-  document.getElementById("lp").textContent = t.pass;
-  document.getElementById("lg").textContent = t.login;
+  document.getElementById("title").textContent = t.title;
+  document.getElementById("username-label").textContent = t.user;
+  document.getElementById("password-label").textContent = t.pass;
+  var submitLabel = document.getElementById("submit-label");
+  submitLabel.textContent = t.login;
   // The page is served at / and, behind the public prefix, under /rlark/: every path it reads or sends stays under the
   // prefix it was served at.
   var root = isUnder(window.location.pathname, "/rlark") ? "/rlark" : "";
@@ -321,36 +323,32 @@
     var refused = isUnder(page, "/admin") || (role === "viewer" && isUnder(page, "/terminal"));
     return join(refused ? "/" : page);
   }
-  var show = document.getElementById("show"), pwd = document.getElementById("password");
+  var toggle = document.getElementById("toggle"), passwordInput = document.getElementById("password");
   function updatePasswordToggle() {
-    var visible = pwd.type === "text";
-    show.textContent = visible ? t.hide : t.show;
-    show.setAttribute("aria-label", visible ? t.hidePassword : t.showPassword);
+    var visible = passwordInput.type === "text";
+    toggle.textContent = visible ? t.hide : t.show;
+    toggle.setAttribute("aria-label", visible ? t.hidePassword : t.showPassword);
   }
   updatePasswordToggle();
-  show.addEventListener("click", function () {
-    pwd.type = pwd.type === "password" ? "text" : "password";
+  toggle.addEventListener("click", function () {
+    passwordInput.type = passwordInput.type === "password" ? "text" : "password";
     updatePasswordToggle();
   });
-  var err = document.getElementById("err"), go = document.getElementById("go"), form = document.getElementById("form");
-  var submitLabel = document.getElementById("lg");
-  function fail(msg) {
-    err.textContent = msg;
-    go.disabled = false;
+  var error = document.getElementById("error"), submit = document.getElementById("submit-button");
+  function fail(message) {
+    error.textContent = message;
+    submit.disabled = false;
     submitLabel.textContent = t.login;
   }
-  // What an earlier account left in this tab, and the other tabs, which follow the new session.
+  // What the console kept in this tab for an earlier account (api.ts, clearAuthSession): Fleet's pages and the robot
+  // operator's, where this sign-in may lead, do not clear it. The other tabs follow the new session.
   function forgetPreviousAccount() {
-    try {
-      ["rlark-auth-token", "rlark-auth-role", "rlark-admin-auth", "rlark-admin-user-name", "rlark-user-auth", "rlark-user-name"].forEach(function (key) {
-        sessionStorage.removeItem(key);
-      });
-    } catch (e) {}
-    try {
-      var channel = new BroadcastChannel("astribot-iam");
-      channel.postMessage("login");
-      channel.close();
-    } catch (e) {}
+    ["rlark-auth-token", "rlark-auth-role", "rlark-admin-auth", "rlark-admin-user-name", "rlark-user-auth", "rlark-user-name"].forEach(function (key) {
+      sessionStorage.removeItem(key);
+    });
+    var channel = new BroadcastChannel("astribot-iam");
+    channel.postMessage("login");
+    channel.close();
   }
   // Signs in and returns the account's role, or undefined once the failure is shown.
   async function signIn(username, password) {
@@ -370,14 +368,14 @@
     if (!current || current.token !== signedIn.token || current.role !== signedIn.role) return fail(t.sessionChanged);
     return signedIn.role;
   }
-  form.addEventListener("submit", async function (ev) {
-    ev.preventDefault();
-    if (go.disabled) return;
-    err.textContent = "";
-    go.disabled = true;
+  document.getElementById("form").addEventListener("submit", async function (event) {
+    event.preventDefault();
+    if (submit.disabled) return;
+    error.textContent = "";
+    submit.disabled = true;
     submitLabel.textContent = t.busy;
     try {
-      var role = await signIn(document.getElementById("username").value.trim(), pwd.value);
+      var role = await signIn(document.getElementById("username").value.trim(), passwordInput.value);
       if (!role) return;
       forgetPreviousAccount();
       window.location.replace(landingPath(readNext(), role));

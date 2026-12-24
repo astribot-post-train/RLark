@@ -127,7 +127,7 @@ test("one image starts the internal and VPN-facing servers", () => {
 });
 
 test("a prefix login keeps Location targets and next under /rlark, and root login does not", () => {
-  const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var show)/)?.[0];
+  const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var toggle)/)?.[0];
   assert.ok(pathSource);
   const loginPaths = (pathname, search = "") =>
     new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({

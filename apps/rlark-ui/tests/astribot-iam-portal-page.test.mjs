@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { clearAuthSession } from "../dist/test/api.js";
 
 const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
 const nginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
@@ -17,7 +18,7 @@ const userLoginSource = await readFile(new URL("../src/pages/Login.tsx", import.
 const iamPageSource = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
 const iamLoginSource = await readFile(new URL("../src/astribot/iam/IAMLogin.tsx", import.meta.url), "utf8");
 
-function startLoginPage(fetch, language = "zh-CN") {
+function startLoginPage(fetch, language = "zh-CN", globals = {}) {
   const elements = new Map();
   function getElementById(id) {
     if (!elements.has(id)) {
@@ -35,8 +36,9 @@ function startLoginPage(fetch, language = "zh-CN") {
   const document = { documentElement: { lang: "zh-CN" }, getElementById };
   const script = login.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
-  runInNewContext(script, { document, navigator: { language }, fetch, window: { location: { pathname: "/login", search: "" } } });
-  return { document, getElementById };
+  const location = { pathname: "/login", search: "", replace(path) { this.landed = path; } };
+  runInNewContext(script, { document, navigator: { language }, fetch, window: { location }, ...globals });
+  return { document, getElementById, location };
 }
 
 test("failed sign-in restores the submit button and shows localized feedback", async () => {
@@ -47,19 +49,47 @@ test("failed sign-in restores the submit button and shows localized feedback", a
   for (const [fetch, message] of failures) {
     const { getElementById: get } = startLoginPage(fetch);
     const submitted = get("form").submit({ preventDefault() {} });
-    assert.equal(get("go").disabled, true);
-    assert.equal(get("lg").textContent, "登录中…");
+    assert.equal(get("submit-button").disabled, true);
+    assert.equal(get("submit-label").textContent, "登录中…");
     await submitted;
-    assert.equal(get("go").disabled, false);
-    assert.equal(get("lg").textContent, "登录");
-    assert.equal(get("err").textContent, message);
+    assert.equal(get("submit-button").disabled, false);
+    assert.equal(get("submit-label").textContent, "登录");
+    assert.equal(get("error").textContent, message);
   }
+});
+
+test("a sign-in clears every key the console stores for an account and tells the other tabs", async () => {
+  const removals = () => {
+    const keys = new Set();
+    return { keys, removeItem: (key) => keys.add(key) };
+  };
+  const stored = removals();
+  globalThis.sessionStorage = stored;
+  try {
+    clearAuthSession();
+  } finally {
+    delete globalThis.sessionStorage;
+  }
+  const page = removals();
+  const messages = [];
+  class BroadcastChannel {
+    constructor(name) { this.name = name; }
+    postMessage(message) { messages.push([this.name, message]); }
+    close() {}
+  }
+  const session = { token: "fresh", role: "operator" };
+  const { getElementById: get, location } = startLoginPage(
+    async () => ({ ok: true, json: async () => session }), "zh-CN", { sessionStorage: page, BroadcastChannel });
+  await get("form").submit({ preventDefault() {} });
+  assert.deepEqual([...page.keys].sort(), [...stored.keys].sort());
+  assert.deepEqual(messages, [["astribot-iam", "login"]]);
+  assert.equal(location.landed, "/");
 });
 
 test("the password toggle updates its visual and accessible labels", () => {
   const { document, getElementById: get } = startLoginPage(undefined, "en");
   assert.equal(document.documentElement.lang, "en");
-  const toggle = get("show");
+  const toggle = get("toggle");
   assert.equal(toggle.attributes["aria-label"], "Show password");
   toggle.click();
   assert.equal(get("password").type, "text");
@@ -71,12 +101,13 @@ test("the password toggle updates its visual and accessible labels", () => {
 });
 
 test("the sign-in heading uses the short label in both languages", () => {
-  assert.match(login, /<h1 id="t">登陆<\/h1>/);
-  const { getElementById: get } = startLoginPage(undefined, "en");
-  assert.equal(get("t").textContent, "Sign in");
+  for (const [language, label] of [["zh-CN", "登陆"], ["en", "Sign in"]]) {
+    const { getElementById: get } = startLoginPage(undefined, language);
+    assert.equal(get("title").textContent, label);
+  }
 });
 
-const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var show)/)?.[0];
+const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var toggle)/)?.[0];
 assert.ok(pathSource, "login.html defines root, readNext() and landingPath()");
 const loginPaths = (search = "") =>
   new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({
