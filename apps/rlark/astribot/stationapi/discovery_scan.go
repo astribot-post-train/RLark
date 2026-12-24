@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -20,13 +21,13 @@ type discoveryScans struct{ *NodeKeys }
 
 // pendingScan is a scan a Hub has still to report on, for the discovery its site declares.
 type pendingScan struct {
-	stationidentity.DiscoveryScan
+	discoveryscan.Scan
 	hub       *v1alpha1.NetworkEnrollment
 	discovery v1alpha1.SiteNetworkDiscovery
 }
 
 func (s *pendingScan) deadline() time.Time {
-	return s.StartedAt.Add(stationidentity.DiscoveryScanLifetime)
+	return s.StartedAt.Add(discoveryscan.Lifetime)
 }
 
 // pending is the scan outstanding for the Hub enrolled with the key; nil when there is none.
@@ -35,7 +36,7 @@ func (d discoveryScans) pending(ctx context.Context, key string) (*pendingScan, 
 	if hub == nil || err != nil {
 		return nil, err
 	}
-	site := stationidentity.DiscoveryScanHubSite(hub)
+	site := discoveryscan.HubSite(hub)
 	if site == "" {
 		return nil, nil
 	}
@@ -47,12 +48,12 @@ func (d discoveryScans) pending(ctx context.Context, key string) (*pendingScan, 
 	if !discovery.Enabled {
 		return nil, nil
 	}
-	scan, err := stationidentity.DiscoveryScanFor(network, site)
+	scan, err := discoveryscan.Of(network, site)
 	if err != nil || scan.ID == "" || !slices.Contains(scan.Hubs, hub.UID) {
 		return nil, err
 	}
 	pending := &pendingScan{scan, hub, discovery}
-	if done, _ := stationidentity.DiscoveryScanHubResult(hub, scan.ID); done || !d.Now().Before(pending.deadline()) {
+	if done, _ := discoveryscan.HubResult(hub, scan.ID); done || !d.Now().Before(pending.deadline()) {
 		return nil, nil
 	}
 	return pending, nil
@@ -95,14 +96,14 @@ func (d discoveryScans) finish(ctx context.Context, scan *pendingScan, key strin
 		if err != nil {
 			return err
 		}
-		sameHub := current.UID == hub.UID && stationidentity.DiscoveryScanHubSite(&current) == stationidentity.DiscoveryScanHubSite(hub)
+		sameHub := current.UID == hub.UID && discoveryscan.HubSite(&current) == discoveryscan.HubSite(hub)
 		if !sameHub || current.Status.PublicKey != key {
 			return errors.New("the discovery Hub enrollment changed")
 		}
-		if done, _ := stationidentity.DiscoveryScanHubResult(&current, scan.ID); done {
+		if done, _ := discoveryscan.HubResult(&current, scan.ID); done {
 			return nil
 		}
-		stationidentity.SetDiscoveryScanHubResult(&current, scan.ID, failed)
+		discoveryscan.SetHubResult(&current, scan.ID, failed)
 		_, err = typedobject.Update(ctx, enrollments, &current)
 		return err
 	})

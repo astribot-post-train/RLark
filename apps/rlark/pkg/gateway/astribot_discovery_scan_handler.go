@@ -15,7 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/util/retry"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -30,7 +30,7 @@ type discoveryScanView struct {
 	Failed    int       `json:"failed"`
 }
 
-func discoveryScanStatus(scan stationidentity.DiscoveryScan, hubs []unstructured.Unstructured, now time.Time) discoveryScanView {
+func discoveryScanStatus(scan discoveryscan.Scan, hubs []unstructured.Unstructured, now time.Time) discoveryScanView {
 	result := discoveryScanView{ID: scan.ID, StartedAt: scan.StartedAt, Phase: "Running", Total: len(scan.Hubs)}
 	targets := make(map[types.UID]bool, len(scan.Hubs))
 	for _, uid := range scan.Hubs {
@@ -39,7 +39,7 @@ func discoveryScanStatus(scan stationidentity.DiscoveryScan, hubs []unstructured
 	for i := range hubs {
 		hub := &hubs[i]
 		if targets[hub.GetUID()] {
-			done, failed := stationidentity.DiscoveryScanHubResult(hub, scan.ID)
+			done, failed := discoveryscan.HubResult(hub, scan.ID)
 			if done {
 				result.Completed++
 			}
@@ -53,7 +53,7 @@ func discoveryScanStatus(scan stationidentity.DiscoveryScan, hubs []unstructured
 		if result.Failed > 0 {
 			result.Phase = "Failed"
 		}
-	} else if !now.Before(scan.StartedAt.Add(stationidentity.DiscoveryScanLifetime)) {
+	} else if !now.Before(scan.StartedAt.Add(discoveryscan.Lifetime)) {
 		result.Phase = "TimedOut"
 	}
 	return result
@@ -67,7 +67,7 @@ func discoveryScanHubs(hubs []unstructured.Unstructured, site string) []types.UI
 		var document struct {
 			Discovery json.RawMessage `json:"discovery"`
 		}
-		if err == nil && stationidentity.DiscoveryScanHubSite(&record) == site &&
+		if err == nil && discoveryscan.HubSite(&record) == site &&
 			json.Unmarshal([]byte(record.Status.Config), &document) == nil &&
 			len(document.Discovery) > 0 && string(document.Discovery) != "null" {
 			uids = append(uids, record.UID)
@@ -155,7 +155,7 @@ func respondDiscoveryScanError(c *gin.Context, err error) {
 
 // siteScan is a site's last scan, without an ID when it has none, and the SiteNetwork it is stored on.
 type siteScan struct {
-	scan       stationidentity.DiscoveryScan
+	scan       discoveryscan.Scan
 	rawNetwork *unstructured.Unstructured
 	network    stationv1alpha1.SiteNetwork
 	site       stationv1alpha1.SiteNetworkSite
@@ -174,7 +174,7 @@ func (g *Gateway) lastSiteScan(ctx context.Context, name string) (siteScan, erro
 	if index < 0 {
 		return siteScan{}, refuse(http.StatusNotFound, CodeResourceNotFound, "site not found")
 	}
-	scan, err := stationidentity.DiscoveryScanFor(rawNetwork, name)
+	scan, err := discoveryscan.Of(rawNetwork, name)
 	return siteScan{scan: scan, rawNetwork: rawNetwork, network: network, site: network.Spec.Sites[index]}, err
 }
 
@@ -209,7 +209,7 @@ func (g *Gateway) startDiscoveryScan(ctx context.Context, site, id string) (resu
 		if err != nil {
 			return err
 		}
-		stationidentity.StoreDiscoveryScan(last.rawNetwork, site, scan)
+		discoveryscan.Store(last.rawNetwork, site, scan)
 		if _, err := g.siteNetworks().Update(ctx, last.rawNetwork, metav1.UpdateOptions{}); err != nil {
 			return err
 		}
@@ -220,9 +220,9 @@ func (g *Gateway) startDiscoveryScan(ctx context.Context, site, id string) (resu
 }
 
 // newDiscoveryScan is a scan of the site by its enrolled Hubs, refused until the site's saved settings are applied.
-func newDiscoveryScan(last siteScan, hubs []unstructured.Unstructured, id string, now time.Time) (stationidentity.DiscoveryScan, error) {
+func newDiscoveryScan(last siteScan, hubs []unstructured.Unstructured, id string, now time.Time) (discoveryscan.Scan, error) {
 	site, network := last.site, last.network
-	scan := stationidentity.DiscoveryScan{ID: id, StartedAt: now, Hubs: discoveryScanHubs(hubs, site.Name)}
+	scan := discoveryscan.Scan{ID: id, StartedAt: now, Hubs: discoveryScanHubs(hubs, site.Name)}
 	switch {
 	case site.Discovery == nil || !site.Discovery.Enabled:
 		return scan, refuseConflict("save discovery settings for this site before scanning")

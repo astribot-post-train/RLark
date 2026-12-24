@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -26,7 +27,7 @@ func startScan(t *testing.T, client *dynamicfake.FakeDynamicClient, now time.Tim
 	if err != nil {
 		t.Fatal(err)
 	}
-	stationidentity.StoreDiscoveryScan(network, "lab", stationidentity.DiscoveryScan{ID: id, StartedAt: now, Hubs: hubs})
+	discoveryscan.Store(network, "lab", discoveryscan.Scan{ID: id, StartedAt: now, Hubs: hubs})
 	if _, err = networks.Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}

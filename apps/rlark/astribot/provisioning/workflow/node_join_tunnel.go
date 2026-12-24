@@ -8,9 +8,9 @@ import (
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/propagation"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
 
 // tunnelAnswerWithin is how long Station API may stay silent through a tunnel whose peers have shaken hands.
@@ -85,7 +85,7 @@ type tunnelWait struct {
 func (w tunnelWait) await(ctx context.Context) (string, error) {
 	address := w.g.stationBootstrap.TunnelAddress()
 	state := propagation.State{Since: w.since}
-	enrolled := stationidentity.EnrolledKeys(w.g.stationClient)
+	enrolled := keyindex.Enrolled(w.g.stationClient)
 	var shaken time.Time
 	for {
 		seen, err := w.look(ctx, address, enrolled)
@@ -141,7 +141,7 @@ type tunnelEvidence struct {
 // look reads the machine's handshakes and, for every peer the machine's document dials, whether the peer's latest report
 // names the machine (its tunnel has taken the machine's key). The packets of its probe make the machine's kernel shake
 // hands again, which it stops doing 90 s after an unanswered try.
-func (w tunnelWait) look(ctx context.Context, address string, enrolled *stationidentity.KeyIndex) (tunnelEvidence, error) {
+func (w tunnelWait) look(ctx context.Context, address string, enrolled *keyindex.Index) (tunnelEvidence, error) {
 	out, err := w.machine.Run(ctx, stationReachScript(address, "tunnel_status\nprobe_reach"), nil, nil)
 	if err != nil {
 		return tunnelEvidence{}, err

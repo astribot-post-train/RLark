@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"k8s.io/client-go/dynamic"
@@ -21,16 +22,16 @@ import (
 // enrollment or admission is looked up (network_holder.go).
 type NodeKeys struct {
 	Client   dynamic.Interface
-	Enrolled *stationidentity.KeyIndex
-	Admitted *stationidentity.KeyIndex
+	Enrolled *keyindex.Index
+	Admitted *keyindex.Index
 	Now      func() time.Time
 
 	// secret is what the server's key of each challenge is derived from.
 	secret [32]byte
 }
 
-func NewNodeKeys(client dynamic.Interface, enrolled *stationidentity.KeyIndex) *NodeKeys {
-	k := &NodeKeys{Client: client, Enrolled: enrolled, Admitted: stationidentity.AdmittedKeys(client), Now: time.Now}
+func NewNodeKeys(client dynamic.Interface, enrolled *keyindex.Index) *NodeKeys {
+	k := &NodeKeys{Client: client, Enrolled: enrolled, Admitted: keyindex.Admitted(client), Now: time.Now}
 	_, _ = rand.Read(k.secret[:]) // crypto/rand does not fail
 	return k
 }
@@ -41,7 +42,8 @@ const documentChallengeLife = time.Minute
 // stored for a challenge.
 func (k *NodeKeys) serverKey(challenge, publicKey []byte) *ecdh.PrivateKey {
 	// Neither call fails for these lengths.
-	seed, _ := hkdf.Key(sha256.New, k.secret[:], nil, "rlark station network document challenge"+string(challenge)+string(publicKey), 32)
+	info := "rlark station network document challenge" + string(challenge) + string(publicKey)
+	seed, _ := hkdf.Key(sha256.New, k.secret[:], nil, info, 32)
 	key, _ := ecdh.X25519().NewPrivateKey(seed)
 	return key
 }

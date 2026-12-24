@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -38,7 +39,7 @@ type Peer struct {
 // Read reads, for each peer the document of self ("<cluster>/<node>") dials, what the peer's latest
 // observation says of self, and the longest keepalive of those peers.
 func Read(
-	ctx context.Context, client dynamic.Interface, enrolled *stationidentity.KeyIndex, self, document string,
+	ctx context.Context, client dynamic.Interface, enrolled *keyindex.Index, self, document string,
 ) ([]Peer, time.Duration, error) {
 	var config tunneldoc.NodeConfig
 	if err := json.Unmarshal([]byte(document), &config); err != nil {

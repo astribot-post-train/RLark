@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -52,7 +53,7 @@ func (a *API) nodeLink(w http.ResponseWriter, r *http.Request) {
 }
 
 // storeLink puts the record on the RLark Node of the enrolled node.
-func storeLink(ctx context.Context, client dynamic.Interface, node *stationidentity.KeyHolder, record []byte) error {
+func storeLink(ctx context.Context, client dynamic.Interface, node *keyindex.Holder, record []byte) error {
 	annotations := map[string]string{rlarkv1alpha1.NodeLinkAnnotation: string(record)}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
 	nodes := client.Resource(stationidentity.RLarkNodeGVR).Namespace(node.Namespace)

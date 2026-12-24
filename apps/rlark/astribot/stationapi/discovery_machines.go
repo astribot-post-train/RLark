@@ -25,7 +25,9 @@ type siteMachines struct {
 }
 
 func newSiteMachines(site string, machines []v1alpha1.Machine, classOf map[string]string) *siteMachines {
-	known := &siteMachines{site: site, byHostKey: map[string]string{}, byRoutedAddress: map[string]string{}, addressOf: map[string]string{}}
+	known := &siteMachines{
+		site: site, byHostKey: map[string]string{}, byRoutedAddress: map[string]string{}, addressOf: map[string]string{},
+	}
 	for i := range machines {
 		machine := &machines[i]
 		if machine.Spec.Site != site {

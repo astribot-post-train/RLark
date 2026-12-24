@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,8 +30,8 @@ func testCluster(name, namespace string) *unstructured.Unstructured {
 // testObservationSink stores what the nodes of the client's Clusters report.
 func testObservationSink(client dynamic.Interface, now func() time.Time) *KubernetesObservationSink {
 	sink := &KubernetesObservationSink{
-		Client: client, Now: now, Enrolled: stationidentity.EnrolledKeys(client),
-		Admitted: stationidentity.AdmittedKeys(client), Declared: stationidentity.DeclaredNodeKeys(client),
+		Client: client, Now: now, Enrolled: keyindex.Enrolled(client),
+		Admitted: keyindex.Admitted(client), Declared: keyindex.Declared(client),
 	}
 	sink.Enrolled.Now, sink.Admitted.Now, sink.Declared.Now = now, now, now
 	return sink

@@ -163,7 +163,8 @@ func (r *discoveryReport) entryOf(machine *v1alpha1.Machine, host discoveredHost
 	hostKey := host.HostKey
 	// A machine that shows its class's factory key is written with it: station-controller looks at it by that key,
 	// and a machine set up anew is joined again.
-	if key := r.knowledge.entryKeyOf[joinedNode{machine.Status.ClusterID, machine.Status.NodeName}]; key != "" && host.class == "" {
+	key := r.knowledge.entryKeyOf[joinedNode{machine.Status.ClusterID, machine.Status.NodeName}]
+	if key != "" && host.class == "" {
 		hostKey = key
 	}
 	lastSeen := metav1.NewTime(r.now)

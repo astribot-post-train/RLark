@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -91,7 +92,7 @@ func documentHolder(kind, namespace, name, phase, key, config string) *unstructu
 func testNetworkDocuments(t *testing.T, now *time.Time, objects ...runtime.Object) (http.Handler, *dynamicfake.FakeDynamicClient) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.MachineGVR: "MachineList", stationidentity.SiteNetworkGVR: "SiteNetworkList"}, objects...)
-	keys := NewNodeKeys(client, stationidentity.EnrolledKeys(client))
+	keys := NewNodeKeys(client, keyindex.Enrolled(client))
 	clock := func() time.Time { return *now }
 	keys.Now, keys.Enrolled.Now, keys.Admitted.Now = clock, clock, clock
 	// Through the API: the route asks for no token.
@@ -299,7 +300,7 @@ func TestNetworkDocumentProofIsTheGatewaysProof(t *testing.T) {
 	key, _ := ecdh.X25519().NewPrivateKey(raw)
 	node := documentNode{t, key}
 	client := testDynamicClient(documentHolder("NetworkEnrollment", "farm", "s1u-05-x86", "Enrolled", node.public(), `{}`))
-	keys := NewNodeKeys(client, stationidentity.EnrolledKeys(client))
+	keys := NewNodeKeys(client, keyindex.Enrolled(client))
 	keys.Now = func() time.Time { return now }
 	for i := range keys.secret {
 		keys.secret[i] = 0x42

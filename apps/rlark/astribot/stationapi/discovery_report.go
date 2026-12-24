@@ -49,7 +49,9 @@ func (d discoveryScans) serveDiscovered(w http.ResponseWriter, r *http.Request) 
 
 // takeScanResult keeps the hosts of one part of the scan's result, within the time the scan has left, and ends the
 // scan with its final part; full says hosts were left out because the site has as many unclassified Machines as it may.
-func (d discoveryScans) takeScanResult(ctx context.Context, scan *pendingScan, result nodeapi.DiscoveryReport) (full bool, err error) {
+func (d discoveryScans) takeScanResult(
+	ctx context.Context, scan *pendingScan, result nodeapi.DiscoveryReport,
+) (full bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, scan.deadline().Sub(d.Now()))
 	defer cancel()
 	if !result.Failed {

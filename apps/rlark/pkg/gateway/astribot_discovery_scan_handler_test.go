@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
 
@@ -71,12 +72,12 @@ func TestDiscoveryScanRequestsAreSiteScopedAndCoalesced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scan, err := stationidentity.DiscoveryScanFor(stored, "office")
+	scan, err := discoveryscan.Of(stored, "office")
 	if err != nil || len(scan.Hubs) != 1 || scan.Hubs[0] != "office-hub" {
 		t.Fatalf("target snapshot: %+v, %v", scan, err)
 	}
-	scan.StartedAt = time.Now().Add(-stationidentity.DiscoveryScanLifetime)
-	stationidentity.StoreDiscoveryScan(stored, "office", scan)
+	scan.StartedAt = time.Now().Add(-discoveryscan.Lifetime)
+	discoveryscan.Store(stored, "office", scan)
 	if _, err := resource.Update(ctx, stored, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}

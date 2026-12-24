@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -60,56 +61,57 @@ type KubernetesNetworkEnroller struct {
 // Enroll takes the request of the node of evidence, which came from the address observedSource.
 func (s *KubernetesNetworkEnroller) Enroll(
 	ctx context.Context, evidence stationidentity.Evidence, request stationidentity.NetworkEnrollmentRequest, observedSource string,
-) (stationidentity.NetworkEnrollmentAnswer, error) {
+) (answer stationidentity.NetworkEnrollmentAnswer, err error) {
 	namespace, err := agentNamespace(ctx, s.Client, evidence.ClusterID)
 	if err != nil {
-		return stationidentity.NetworkEnrollmentAnswer{}, fmt.Errorf("resolve enrollment namespace: %w", err)
+		return answer, fmt.Errorf("resolve enrollment namespace: %w", err)
 	}
 	resource := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
 	enrollment, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, resource, evidence.NodeName)
 	if apierrors.IsNotFound(err) {
-		return stationidentity.NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
+		return answer, ErrNodeNotRecorded
 	}
 	if err != nil {
-		return stationidentity.NetworkEnrollmentAnswer{}, fmt.Errorf("read NetworkEnrollment: %w", err)
+		return answer, fmt.Errorf("read NetworkEnrollment: %w", err)
 	}
 	spec, status := &enrollment.Spec, enrollment.Status
 	if spec.Retired || spec.NodeUID != evidence.NodeUID {
-		return stationidentity.NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
+		return answer, ErrNodeNotRecorded
 	}
-	pending := stationidentity.NetworkEnrollmentAnswer{State: stationidentity.EnrollmentPending, Reason: "waiting for station-controller"}
 	recorded := spec.PublicKey == request.PublicKey && spec.ObservedSource == observedSource &&
 		slices.Equal(spec.Addresses, request.Addresses)
 	if !recorded {
 		// A concurrent writer loses instead of silently replacing a newer report.
 		spec.PublicKey, spec.ObservedSource, spec.Addresses = request.PublicKey, observedSource, request.Addresses
 		if _, err := typedobject.Update(ctx, resource, &enrollment); err != nil && !apierrors.IsConflict(err) {
-			return stationidentity.NetworkEnrollmentAnswer{}, fmt.Errorf("update NetworkEnrollment: %w", err)
+			return answer, fmt.Errorf("update NetworkEnrollment: %w", err)
 		}
-		return pending, nil
 	}
-	if status.ObservedGeneration != enrollment.Generation || status.PublicKey != request.PublicKey {
-		return pending, nil
+	if !recorded || status.ObservedGeneration != enrollment.Generation || status.PublicKey != request.PublicKey {
+		answer.State, answer.Reason = stationidentity.EnrollmentPending, "waiting for station-controller"
+		return answer, nil
 	}
 	return s.answer(ctx, &enrollment)
 }
 
 // answer is what station-controller's status says of the request the enrollment holds.
-func (s *KubernetesNetworkEnroller) answer(ctx context.Context, enrollment *v1alpha1.NetworkEnrollment) (stationidentity.NetworkEnrollmentAnswer, error) {
+func (s *KubernetesNetworkEnroller) answer(
+	ctx context.Context, enrollment *v1alpha1.NetworkEnrollment,
+) (stationidentity.NetworkEnrollmentAnswer, error) {
 	status := enrollment.Status
-	answer := stationidentity.NetworkEnrollmentAnswer{Reason: status.Reason, Address: status.Address, TunnelAddress: status.TunnelAddress}
+	answer := stationidentity.NetworkEnrollmentAnswer{
+		State: stationidentity.EnrollmentPending, Reason: status.Reason,
+		Address: status.Address, TunnelAddress: status.TunnelAddress,
+	}
 	switch status.Phase {
 	case v1alpha1.NetworkEnrollmentEnrolled:
-		answer.State = stationidentity.EnrollmentEnrolled
-		config, hash, err := documentWithRelayToken(ctx, s.Client, stationidentity.EnrolledHolder(enrollment))
+		config, hash, err := documentWithRelayToken(ctx, s.Client, keyindex.EnrolledHolder(enrollment))
 		if err != nil {
 			return stationidentity.NetworkEnrollmentAnswer{}, err
 		}
-		answer.Config, answer.ConfigHash = json.RawMessage(config), hash
+		answer.State, answer.Config, answer.ConfigHash = stationidentity.EnrollmentEnrolled, json.RawMessage(config), hash
 	case v1alpha1.NetworkEnrollmentRejected:
 		answer.State = stationidentity.EnrollmentRejected
-	default:
-		answer.State = stationidentity.EnrollmentPending
 	}
 	return answer, nil
 }

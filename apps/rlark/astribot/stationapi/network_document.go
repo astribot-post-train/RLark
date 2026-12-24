@@ -7,7 +7,7 @@ import (
 	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
@@ -40,7 +40,9 @@ func (a *API) networkDocument(w http.ResponseWriter, r *http.Request) {
 // documentWithRelayToken is the holder's document and its hash, with the relay token of its site, which is kept outside
 // Kubernetes status, for a Hub whose document has a discovery. A node's gateway and its agent store their answers in one
 // file: both come from here, or two different documents would replace each other there.
-func documentWithRelayToken(ctx context.Context, client dynamic.Interface, holder *stationidentity.KeyHolder) (config, hash string, err error) {
+func documentWithRelayToken(
+	ctx context.Context, client dynamic.Interface, holder *keyindex.Holder,
+) (config, hash string, err error) {
 	// Decoded no further than needed: what this program does not know of the document stays in it.
 	var payload, discovery map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(holder.Config), &payload); err != nil {
@@ -67,8 +69,8 @@ func documentWithRelayToken(ctx context.Context, client dynamic.Interface, holde
 // its tunnel without one, and station-controller, which reads the Secrets by the same Role, names what is missing in
 // the SiteNetwork's condition GatewayRelayReady.
 func relayToken(ctx context.Context, client dynamic.Interface, site string) (string, error) {
-	secrets := corev1.SchemeGroupVersion.WithResource("secrets")
-	secret, err := typedobject.Get[corev1.Secret](ctx, client.Resource(secrets).Namespace(v1alpha1.RelayTokenNamespace), v1alpha1.RelayTokenSecretName(site))
+	secrets := client.Resource(corev1.SchemeGroupVersion.WithResource("secrets")).Namespace(v1alpha1.RelayTokenNamespace)
+	secret, err := typedobject.Get[corev1.Secret](ctx, secrets, v1alpha1.RelayTokenSecretName(site))
 	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
 		return "", nil
 	}
