@@ -18,6 +18,7 @@ type discoveryAttempt struct {
 	scanErr error
 }
 
+// discoveryAPI posts a request to Station API and returns the status and body of the answer.
 type discoveryAPI func(path string, request provable) (int, []byte, error)
 
 func (attempt *discoveryAttempt) poll(declared *discovery, api *stationClient) error {
@@ -63,29 +64,35 @@ func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Co
 		*attempt = discoveryAttempt{id: scan.ID, hosts: hosts, scanErr: err}
 	}
 	if attempt.scanErr != nil {
-		status, _, err := request("/v1/network/discovered", &nodeapi.DiscoveryReport{ScanID: scan.ID, Final: true, Failed: true})
-		if err == nil && status != http.StatusOK && status != http.StatusConflict {
-			err = fmt.Errorf("Station API answered %d to the discovery scan failure", status)
-		}
-		return errors.Join(attempt.scanErr, err)
+		return errors.Join(attempt.scanErr, request.reportFailure(scan.ID))
 	}
-	return reportDiscoveryScan(scan, attempt.hosts, func(report *nodeapi.DiscoveryReport) (int, error) {
-		status, _, err := request("/v1/network/discovered", report)
-		return status, err
-	})
+	return request.reportHosts(scan.ID, attempt.hosts)
 }
 
-func reportDiscoveryScan(scan nodeapi.DiscoveryScan, found []nodeapi.Host, send func(*nodeapi.DiscoveryReport) (int, error)) error {
+func (request discoveryAPI) report(report *nodeapi.DiscoveryReport) (int, error) {
+	status, _, err := request("/v1/network/discovered", report)
+	return status, err
+}
+
+func (request discoveryAPI) reportFailure(scan string) error {
+	status, err := request.report(&nodeapi.DiscoveryReport{ScanID: scan, Final: true, Failed: true})
+	if err == nil && status != http.StatusOK && status != http.StatusConflict {
+		err = fmt.Errorf("Station API answered %d to the discovery scan failure", status)
+	}
+	return err
+}
+
+// reportHosts sends what the scan found in parts of nodeapi.MaxHosts.
+func (request discoveryAPI) reportHosts(scan string, found []nodeapi.Host) error {
 	for start := 0; ; start += nodeapi.MaxHosts {
 		end := min(start+nodeapi.MaxHosts, len(found))
 		final := end == len(found)
-		status, err := send(&nodeapi.DiscoveryReport{ScanID: scan.ID, Hosts: found[start:end], Final: final})
+		status, err := request.report(&nodeapi.DiscoveryReport{ScanID: scan, Hosts: found[start:end], Final: final})
 		if err != nil || status == http.StatusConflict {
 			return err
 		}
 		if status == http.StatusTooManyRequests && !final {
-			_, err := send(&nodeapi.DiscoveryReport{ScanID: scan.ID, Final: true, Failed: true})
-			return errors.Join(fmt.Errorf("Station API reached the discovery candidate limit"), err)
+			return errors.Join(errors.New("Station API reached the discovery candidate limit"), request.reportFailure(scan))
 		}
 		if status != http.StatusOK {
 			return fmt.Errorf("Station API answered %d to the discovery scan result", status)

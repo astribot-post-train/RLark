@@ -300,14 +300,16 @@ func TestGatewayRelayRequiresTokenAndRestrictsTargets(t *testing.T) {
 func TestReportDiscoveryScanSendsFinalBatchIncludingAnEmptyScan(t *testing.T) {
 	for _, size := range []int{0, 257} {
 		batches, total := 0, 0
-		err := reportDiscoveryScan(nodeapi.DiscoveryScan{ID: "requested"}, make([]nodeapi.Host, size), func(report *nodeapi.DiscoveryReport) (int, error) {
+		request := discoveryAPI(func(_ string, sent provable) (int, []byte, error) {
+			report := sent.(*nodeapi.DiscoveryReport)
 			batches++
 			total += len(report.Hosts)
 			if report.ScanID != "requested" || report.Final != (total == size) {
 				t.Fatalf("unexpected batch: %d of %d, final %v", total, size, report.Final)
 			}
-			return http.StatusOK, nil
+			return http.StatusOK, nil, nil
 		})
+		err := request.reportHosts("requested", make([]nodeapi.Host, size))
 		if err != nil || total != size || batches != max(1, (size+255)/256) {
 			t.Fatalf("sent %d hosts in %d batches: %v", total, batches, err)
 		}
