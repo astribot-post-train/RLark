@@ -111,7 +111,7 @@ func provisionTestRecord() *corev1.ConfigMap {
 	images, _ := json.Marshal(map[string]string{
 		"cluster-agent": "registry.rlark.internal:5443/rlark/agent@sha256:aaaa", "tools": "registry.rlark.internal:5443/rlark/agent@sha256:bbbb",
 		"node-agent": "registry.rlark.internal:5443/rlark/agent@sha256:aaaa", "station-agent": "registry.rlark.internal:5443/rlark/station-agent@sha256:cccc",
-		"station-wireguard": "registry.rlark.internal:5443/rlark/station-wireguard@sha256:dddd",
+		"station-wireguard": "registry.rlark.internal:5443/rlark/station-wireguard@sha256:dddd", "cluster-check": "ubuntu",
 	})
 	addons, _ := json.Marshal(map[string]release.RecordedAddon{"registry-trust": {Version: "v0.2.4"}})
 	return &corev1.ConfigMap{

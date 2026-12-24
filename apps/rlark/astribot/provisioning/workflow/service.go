@@ -3,7 +3,6 @@ package workflow
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -23,8 +22,7 @@ import (
 // Bootstrap is the verified Station API used to obtain installer artifacts.
 type Bootstrap interface {
 	nodeadmission.Bootstrap
-	Open(ctx context.Context, path string) (io.ReadCloser, int64, error)
-	BundleDigest(ctx context.Context) (string, error)
+	provisioning.BundleSource
 }
 
 // Hooks are the cross-feature infrastructure needed by the provisioning stages.
@@ -34,7 +32,7 @@ type Hooks struct {
 	StoreProvisionAgentCertSecret func(ctx context.Context, agentID string, caPEM, certPEM, keyPEM []byte, provisionUID types.UID) error
 	ImagePullSecretsOf            func(ctx context.Context, agentID string) ([]registry.ImagePullSecret, error)
 	ProxyKubeRequest              func(ctx context.Context, method, agentID, path string, body []byte) (*http.Response, error)
-	PublishAddonPackage           func(ctx context.Context, cluster, addon, version string) (addons.ItemMeta, int, error)
+	PublishAddonPackage           func(ctx context.Context, cluster, addon, version string) (addons.ItemMeta, error)
 	FetchPodLogs                  func(ctx context.Context, agentID, podNamespace, podName string) (string, error)
 	DistributeJobSecret           func(ctx context.Context, secret, cluster string) error
 }
