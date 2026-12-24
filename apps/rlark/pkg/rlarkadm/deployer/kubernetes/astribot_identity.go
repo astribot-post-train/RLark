@@ -19,13 +19,20 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/component"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
+	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 )
 
-// postDeployKCP takes the place of kcp's PostDeployFn, which would leave kcp's administrator kubeconfig in a ConfigMap.
-func (d *Installer) postDeployKCP(ctx context.Context, clientset *kubernetes.Clientset) error {
-	return component.PostDeployKCPWithIdentity(ctx, clientset, d.kubeconfig, func(pod string, admin []byte) error {
-		return issueKCPIdentities(ctx, d.kubeconfig, clientset, pod, admin)
-	})
+// postDeployFn is the component's own post-deploy step, or none. kcp's is replaced: the official one would leave
+// kcp's administrator kubeconfig in a ConfigMap.
+func (d *Installer) postDeployFn(c types.Component, clientset *kubernetes.Clientset) func(context.Context, *types.DeployConfig) error {
+	if c.Name != constants.ComponentKCP {
+		return c.PostDeployFn
+	}
+	return func(ctx context.Context, _ *types.DeployConfig) error {
+		return component.PostDeployKCPWithIdentity(ctx, clientset, d.kubeconfig, func(pod string, admin []byte) error {
+			return issueKCPIdentities(ctx, d.kubeconfig, clientset, pod, admin)
+		})
+	}
 }
 
 // issueKCPIdentities gives the control plane's components their identities in kcp and writes each
