@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { usePersistentState } from "../../hooks";
 import type { StationItem } from "../api";
-import { DEFAULT_CAMERA_FPS, type CameraFps } from "../lib/cameras";
+import { DEFAULT_CAMERA_FPS, type CameraFps } from "../lib/cameraRequests";
 import {
   LIVE_STREAM_CHOICES,
   liveStreamLimit,

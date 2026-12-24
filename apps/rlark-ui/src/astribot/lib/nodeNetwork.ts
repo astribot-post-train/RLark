@@ -1,5 +1,6 @@
 import type { CRDNode } from "../../types";
 import { bilingual, type ZhEn } from "../i18n.js";
+import { formatMilliseconds } from "./format.js";
 import type { NodeSelfLink } from "./nodeSelfLink.js";
 
 // What the node pages show of a node's network: its WireGuard addresses as
@@ -50,13 +51,6 @@ export interface NodeClock {
   measured_at?: string;
 }
 
-function clockOffset(ms: number): string {
-  const sign = ms < 0 ? "−" : "+";
-  return Math.abs(ms) >= 1000
-    ? `${sign}${(Math.abs(ms) / 1000).toFixed(1)} s`
-    : `${sign}${Math.abs(ms).toFixed(0)} ms`;
-}
-
 export function nodeClockContested(clock: NodeClock): boolean {
   return clock.state === "Unknown" && Boolean(clock.reason?.startsWith("Contested"));
 }
@@ -66,7 +60,7 @@ export function nodeClockLine(clock: NodeClock, zh: boolean): string {
   if (nodeClockContested(clock))
     return t("不准：不止一个 phc2sys 在改系统时钟", "Contested: more than one phc2sys sets it");
   if (clock.state === "Unknown") return t("测不到", "Not measured");
-  const offset = clockOffset(clock.offset_ms);
+  const offset = (clock.offset_ms < 0 ? "−" : "+") + formatMilliseconds(Math.abs(clock.offset_ms));
   if (clock.state === "Aligned") return offset;
   return t(`偏差 ${offset}，超过 ${clock.max_offset_ms} ms`, `${offset}, over ${clock.max_offset_ms} ms`);
 }

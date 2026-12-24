@@ -4,7 +4,7 @@ import { AlertTriangle, Check } from "lucide-react";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { RobotStopButton } from "../components/RobotControls";
 import { bilingual } from "../i18n";
-import type { CameraFps } from "../lib/cameras";
+import type { CameraFps } from "../lib/cameraRequests";
 import type { ControlledRobot } from "../lib/controlledRobot";
 import { stationDetailsID } from "../lib/stationElementIDs";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";

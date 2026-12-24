@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { copy } from "../../i18n";
 import { FleetPagination } from "../components/FleetPagination";
-import { DEFAULT_CAMERA_FPS } from "../lib/cameras";
+import { DEFAULT_CAMERA_FPS } from "../lib/cameraRequests";
 import { stationPhase } from "../lib/stationDisplay";
 import type { FleetViewMode } from "../lib/stationFleetFilters";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";

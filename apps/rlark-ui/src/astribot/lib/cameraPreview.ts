@@ -1,4 +1,4 @@
-import { readCameraAge, type CameraMediaClient } from "./cameras.js";
+import { readCameraAge, type CameraMediaClient } from "./cameraRequests.js";
 import { cameraFrames } from "./cameraStream.js";
 
 const STILL_TIMEOUT_MS = 4000;

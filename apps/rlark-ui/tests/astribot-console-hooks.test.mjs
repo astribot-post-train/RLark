@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as cameraLatency from "../dist/test/astribot/lib/cameraLatency.js";
-import * as cameras from "../dist/test/astribot/lib/cameras.js";
+import * as format from "../dist/test/astribot/lib/format.js";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
 import * as stationDisplay from "../dist/test/astribot/lib/stationDisplay.js";
@@ -190,7 +190,8 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   };
   const mounted = mountHook("components/useCameraMjpegStream.ts", {
     "../i18n": { bilingual },
-    "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
+    "../lib/cameraRequests": { cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
+    "../lib/format": format,
     "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
     "../lib/liveFrames": loadModule("lib/liveFrames.ts", {}, globals),
   }, (module) => module.useCameraMjpegStream({
@@ -242,7 +243,7 @@ test("the dialog's stream gives its measured rate, starts it anew after an inter
   let stream;
   let stopped = 0;
   const mounted = mountHook("components/useCameraDialogMedia.ts", {
-    "../lib/cameras": { cameraStreamPath: () => "/stream" },
+    "../lib/cameraRequests": { cameraStreamPath: () => "/stream" },
     "../lib/cameraPreview": { playCameraStream: (_path, events) => { stream = events; return () => { stopped++; events.onStopped(""); }; } },
     "../lib/liveFrames": loadModule("lib/liveFrames.ts", {}, { performance, URL }),
   }, (module) => module.useCameraDialogMedia({ node: "s1u-01", namespace: "site", view: "head" }, { fps: 15, wantsStills: false, ...props }), { performance, URL, window: { ...browser.window, cancelAnimationFrame() {} } });
@@ -282,7 +283,7 @@ test("a card asks for each view's still in turn, keeps the last one when a fetch
   const document = { hidden: false };
   const mounted = mountHook("components/useCameraSnapshots.ts", {
     "../lib/cameraMediaScheduler": { nextSnapshotDelayMs: () => 5000 },
-    "../lib/cameras": { cameraFramePath: (_node, _namespace, view) => view },
+    "../lib/cameraRequests": { cameraFramePath: (_node, _namespace, view) => view },
     "../lib/cameraPreview": { fetchCameraSnapshot: async (_load, view, signal) => {
       asked.push(view);
       signals.push(signal);
@@ -404,7 +405,7 @@ test("a camera opened again shows its latency from the last clock sample, and ke
   const setTimeout = (callback, delay) => { delays.push(delay); return browser.window.setTimeout(callback); };
   const mounted = mountHook("components/useCameraClock.ts", {
     "../../api": { requestJson: async () => { asked++; return { clock: { received_ms: 5000, sent_ms: 5000 } }; } },
-    "../lib/cameras": { camerasPath: () => "/cameras" },
+    "../lib/cameraRequests": { camerasPath: () => "/cameras" },
     "../lib/cameraLatency": cameraLatency,
   }, (module) => module.useCameraClock("s1u-01", "site", props.streaming), {
     AbortSignal, document, performance: { now: () => clock.now }, window: { ...browser.window, setTimeout },

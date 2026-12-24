@@ -1,4 +1,4 @@
-import type { CameraMediaClient } from "../lib/cameras";
+import type { CameraMediaClient } from "../lib/cameraRequests";
 import { readAllPages } from "../lib/readAllPages";
 import { withWebBase } from "../lib/webBase";
 import type { RobotStation } from "./guestStation";

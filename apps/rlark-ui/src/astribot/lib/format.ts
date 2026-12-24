@@ -1,6 +1,8 @@
 // How every page of ours writes an amount of bytes, a span of time and how long ago something was.
 import { bilingual } from "../i18n.js";
 
+export const DAY_MS = 86_400_000;
+
 // The registry pages write an image's size with their own unit names and a fixed number of digits.
 const byteUnits = [
   { scale: 1024 ** 3, unit: "GiB", imageUnit: "GB", imageDigits: 2 },
@@ -26,6 +28,11 @@ export function formatImageSize(bytes: number | undefined): string {
   if (bytes === undefined) return "—";
   const { scale, imageUnit, imageDigits } = byteUnitOf(bytes);
   return `${(bytes / scale).toFixed(imageDigits)} ${imageUnit}`;
+}
+
+export function formatMilliseconds(ms: number | undefined): string {
+  if (ms === undefined) return "—";
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
 const durationUnits: [seconds: number, zh: string, en: string][] = [

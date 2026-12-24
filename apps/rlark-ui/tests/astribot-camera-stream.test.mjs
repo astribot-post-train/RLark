@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { openCameraPreview } from "../dist/test/astribot/lib/cameraPreview.js";
 import { cameraFrames, parseCameraFrame, sameCameraFrame } from "../dist/test/astribot/lib/cameraStream.js";
-import { cameraStreamPath, formatCameraMilliseconds, readCameraAge } from "../dist/test/astribot/lib/cameras.js";
+import { cameraStreamPath, readCameraAge } from "../dist/test/astribot/lib/cameraRequests.js";
+import { formatMilliseconds } from "../dist/test/astribot/lib/format.js";
 
 import { cameraClockSample, cameraDisplayLatency } from "../dist/test/astribot/lib/cameraLatency.js";
 
@@ -73,8 +74,8 @@ test("camera telemetry keeps missing age distinct from zero, and routes the chos
   assert.equal(readCameraAge("-1"), undefined);
   assert.equal(readCameraAge("0"), 0);
   assert.equal(readCameraAge("0.18"), 0.18);
-  assert.equal(formatCameraMilliseconds(undefined), "—");
-  assert.equal(formatCameraMilliseconds(180), "180 ms");
+  assert.equal(formatMilliseconds(undefined), "—");
+  assert.equal(formatMilliseconds(180), "180 ms");
   assert.equal(cameraStreamPath("s1u-01", "rlark-robot", "head", 15), "/api/v1/rlinf.io/v1alpha1/nodes/s1u-01/cameras/head/stream?namespace=rlark-robot&fps=15");
 });
 

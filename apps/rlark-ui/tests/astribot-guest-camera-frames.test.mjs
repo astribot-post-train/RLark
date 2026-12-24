@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { cameraCells, cameraFramePath, guestSnapshotCells } from "../dist/test/astribot/lib/cameras.js";
+import { cameraFramePath } from "../dist/test/astribot/lib/cameraRequests.js";
+import { cameraCells, guestSnapshotCells } from "../dist/test/astribot/lib/cameras.js";
 import { stationTileState } from "../dist/test/astribot/lib/stationTile.js";
 import { readStationCard } from "./read-station-card.mjs";
 

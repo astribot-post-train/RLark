@@ -1,4 +1,5 @@
-import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraView } from "../lib/cameras";
+import { DEFAULT_CAMERA_FPS } from "../lib/cameraRequests";
+import type { CameraCell, CameraView } from "../lib/cameras";
 import { robotPowerAfter, robotPowerDesired } from "../lib/robotPower.js";
 import type { FleetStation } from "../lib/stationFleet";
 import { StationCard } from "../pages/StationCard";

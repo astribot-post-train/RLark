@@ -1,7 +1,6 @@
 // A robot's cameras as its model Addon reports them (astribot/s1u/device/cameras.py): the Node's annotation
 // rlark.io/cameras (the site-node view's `cameras`), written when a camera's state changes, and the same JSON live
 // (rates and ages) from the Gateway's GET .../nodes/{name}/cameras.
-import { withQuery } from "../../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
 import { parseJSON } from "./parseJSON.js";
 import { formatAgo } from "./format.js";
@@ -176,55 +175,4 @@ function cameraCell(view: CameraView, report: CamerasReport | undefined, zh: boo
     note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join("；") : undefined,
     advice: camera.usb_advice ?? undefined,
   };
-}
-
-// How a page fetches camera frames and reports. The console uses its own session; the guest operator page passes
-// a client that only lets through the requests its role is allowed.
-export type CameraMediaClient = {
-  request: (path: string, init?: RequestInit) => Promise<Response>;
-  requestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
-};
-
-// A node's camera report, and what is under it. nodeUID pins a request to the node the page listed, so a node replaced
-// under the same name is not shown instead.
-const nodeCamerasPath = (node: string) => `/api/v1/rlinf.io/v1alpha1/nodes/${encodeURIComponent(node)}/cameras`;
-
-export function camerasPath(node: string, namespace: string, nodeUID?: string): string {
-  return withQuery(nodeCamerasPath(node), { namespace, node_uid: nodeUID });
-}
-
-// A view's newest JPEG (its age in the header X-Age-Seconds; 404 the body has no such view, 503 no frame yet).
-export function cameraFramePath(
-  node: string,
-  namespace: string,
-  view: CameraView,
-  nodeUID?: string,
-): string {
-  return withQuery(`${nodeCamerasPath(node)}/${view}.jpg`, { namespace, node_uid: nodeUID });
-}
-
-// The preview rates a camera can be streamed at, slowest first. A robot wall with several cards starts every
-// card at the lowest rate so that it does not ask the camera service for high frame rates by default.
-export const CAMERA_FPS_OPTIONS = [5, 10, 15, 30] as const;
-export type CameraFps = (typeof CAMERA_FPS_OPTIONS)[number];
-export const DEFAULT_CAMERA_FPS: CameraFps = CAMERA_FPS_OPTIONS[0];
-
-export function cameraStreamPath(
-  node: string,
-  namespace: string,
-  view: CameraView,
-  fps: number,
-  nodeUID?: string,
-): string {
-  return withQuery(`${nodeCamerasPath(node)}/${view}/stream`, { namespace, fps, node_uid: nodeUID });
-}
-
-export function readCameraAge(header: string | null): number | undefined {
-  const seconds = Number.parseFloat(header ?? "");
-  return seconds >= 0 ? seconds : undefined;
-}
-
-export function formatCameraMilliseconds(ms: number | undefined): string {
-  if (ms === undefined) return "—";
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }

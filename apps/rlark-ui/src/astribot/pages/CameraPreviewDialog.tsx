@@ -7,7 +7,8 @@ import { useCameraTransport } from "../components/useCameraTransport";
 import { useModalDialog } from "../components/useModalDialog";
 import { usePageForeground } from "../components/usePageForeground";
 import { bilingual } from "../i18n";
-import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";
+import type { CameraFps, CameraMediaClient } from "../lib/cameraRequests";
+import type { CameraCell, CameraView } from "../lib/cameras";
 import "./CameraPreviewDialog.css";
 
 function PreviewHead({

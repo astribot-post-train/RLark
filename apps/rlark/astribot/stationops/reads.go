@@ -250,7 +250,7 @@ func (h ReadRoutes) node(w http.ResponseWriter, r *http.Request) {
 
 func (h ReadRoutes) lookup(r *http.Request) (Target, kubernetes.Interface, error) {
 	target := Target{ClusterID: r.URL.Query().Get("cluster_id"), Name: r.PathValue("name"), NodeUID: r.URL.Query().Get("node_uid")}
-	// The console's camera requests (lib/cameras.ts) name the cluster by its agent namespace only.
+	// The console's camera requests (lib/cameraRequests.ts) name the cluster by its agent namespace only.
 	namespace := r.URL.Query().Get("namespace")
 	if target.ClusterID == "" && namespace != "" {
 		members, err := h.Targets.members(r.Context())

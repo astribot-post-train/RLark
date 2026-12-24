@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test, { mock } from "node:test";
 import { ApiError } from "../dist/test/api.js";
 import { CameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
-import { cameraStreamPath } from "../dist/test/astribot/lib/cameras.js";
+import { cameraStreamPath } from "../dist/test/astribot/lib/cameraRequests.js";
 import { cameraWhepPath, resolveWhepSession } from "../dist/test/astribot/lib/cameraWhepAddress.js";
 import { cameraTransportPlan, phaseAfterWhepFailure, stationWhepEnabled } from "../dist/test/astribot/lib/cameraWhepPlan.js";
 import {
