@@ -7,7 +7,7 @@ import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
 import { keyOf } from "../lib/stationKeys";
 import { assessRobotRejoin } from "../lib/robotRejoin";
-import { findRejoins, submitRejoin, type RejoinRobot } from "../lib/robotRejoinRequest";
+import { findRejoins, submitRejoin } from "../lib/robotRejoinRequest";
 import {
   readRejoinTracks,
   rejoinBusy,
@@ -15,6 +15,7 @@ import {
   rejoinObservation,
   removeRejoinTrack,
   writeRejoinTrack,
+  type RejoinRobot,
   type RobotRejoinCardState,
   type RobotRejoinTrack,
 } from "../lib/robotRejoinTask";

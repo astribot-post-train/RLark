@@ -7,16 +7,12 @@ import {
   machinesForRejoin,
   pickRejoinOperation,
   robotModelForRejoin,
+  type RejoinRobot,
   type RobotRejoinCardState,
   type RobotRejoinTrack,
 } from "./robotRejoinTask.js";
 
 // The requests behind a card's rejoin. Each answers with the task the card shows next.
-
-export interface RejoinRobot {
-  clusterID: string;
-  nodeName: string;
-}
 
 // The refusals that mean a rejoin of this robot may be under way already.
 const underWayCodes = new Set(["REJOIN_IN_PROGRESS", "JOIN_IN_PROGRESS", "MACHINE_NOT_JOINED"]);
@@ -62,14 +58,7 @@ export async function findRejoins(
   for (const [key, robot] of robots) {
     const { clusterID, nodeName } = robot;
     const track = tracks.find((entry) => entry.clusterID === clusterID && entry.nodeName === nodeName);
-    const operation = pickRejoinOperation(
-      operations.get(clusterID)!,
-      clusterID,
-      nodeName,
-      track?.operationName,
-      Date.now(),
-      Boolean(track),
-    );
+    const operation = pickRejoinOperation(operations.get(clusterID)!, robot, track, Date.now());
     if (operation) found.set(key, taskOf(robot, operation));
   }
   return found;
@@ -78,7 +67,7 @@ export async function findRejoins(
 // The rejoin of this robot that already runs.
 async function rejoinUnderWay(robot: RejoinRobot, signal: AbortSignal): Promise<RobotRejoinCardState | undefined> {
   const listed = await listNodeOperations(robot.clusterID, signal);
-  const operation = pickRejoinOperation(listed, robot.clusterID, robot.nodeName, undefined, Date.now(), false);
+  const operation = pickRejoinOperation(listed, robot, undefined, Date.now());
   return operation && !isOperationTerminal(operation.status?.phase) ? taskOf(robot, operation) : undefined;
 }
 

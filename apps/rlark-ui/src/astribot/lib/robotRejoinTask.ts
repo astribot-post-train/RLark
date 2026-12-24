@@ -11,9 +11,13 @@ import { isOperationTerminal, newestOperation, operationCreatedAt, operationReas
 const STORAGE_KEY = "rlark.robot-rejoin.v1";
 const SHOWN_FOR_MS = 24 * 60 * 60 * 1000;
 
-export interface RobotRejoinTrack {
+export interface RejoinRobot {
   clusterID: string;
   nodeName: string;
+}
+
+// The rejoin the page waits for on a robot.
+export interface RobotRejoinTrack extends RejoinRobot {
   operationName: string;
 }
 
@@ -131,25 +135,23 @@ export function rejoinObservation(
   return { phase: "submitting", text, title: text, alert: false };
 }
 
-// The task for this cluster and node only. A stored id that still runs wins; otherwise the newest non-terminal rejoin,
-// then the newest terminal one that is still worth showing: one that succeeded says nothing about a robot that is
-// offline again, unless this page waits for it. Another node's operation is never selected.
+// The task for this cluster and node only. The one the page waits for (track) wins while it still runs; otherwise the
+// newest non-terminal rejoin, then the newest terminal one that is still worth showing: one that succeeded says nothing
+// about a robot that is offline again, unless this page waits for one. Another node's operation is never selected.
 export function pickRejoinOperation(
   operations: NodeOperation[],
-  clusterID: string,
-  nodeName: string,
-  operationName: string | undefined,
+  { clusterID, nodeName }: RejoinRobot,
+  track: RobotRejoinTrack | undefined,
   now: number,
-  stored: boolean,
 ): NodeOperation | undefined {
   const running = (operation: NodeOperation) => !isOperationTerminal(operation.status?.phase);
   const mine = operations.filter((operation) => isRobotRejoinOperation(operation, clusterID, nodeName));
   const active = mine.filter(running);
-  const named = active.find((operation) => operation.metadata.name === operationName);
+  const named = active.find((operation) => operation.metadata.name === track?.operationName);
   if (named) return named;
   if (active.length) return newestOperation(active);
-  const ended = newestOperation(mine.filter((operation) => stored || now - operationCreatedAt(operation) < SHOWN_FOR_MS));
-  return ended?.status?.phase === "Succeeded" && !stored ? undefined : ended;
+  const ended = newestOperation(mine.filter((operation) => track || now - operationCreatedAt(operation) < SHOWN_FOR_MS));
+  return ended?.status?.phase === "Succeeded" && !track ? undefined : ended;
 }
 
 // One joined robot Machine for this cluster and node. Zero or several means the card must not guess.

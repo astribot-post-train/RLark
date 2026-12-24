@@ -37,11 +37,11 @@ test("a rejoin task is kept on its own cluster, node and operation id", () => {
     operation("node-op-dddd", "s1u-02-x86", "cluster-a", "Running", { requestID: "remove-1" }),
   ];
   ops[3].spec.action = "Remove";
-  const picked = pickRejoinOperation(ops, "cluster-a", "s1u-02-x86", undefined, now, false);
+  const picked = pickRejoinOperation(ops, { clusterID: "cluster-a", nodeName: "s1u-02-x86" }, undefined, now);
   assert.equal(picked.metadata.name, "join-rejoin-aaaa");
-  assert.equal(pickRejoinOperation(ops, "cluster-a", "s1u-01-x86", "join-rejoin-bbbb", now, true).metadata.name, "join-rejoin-bbbb");
-  assert.equal(pickRejoinOperation(ops, "cluster-b", "s1u-02-x86", undefined, now, false).metadata.name, "join-rejoin-cccc");
-  assert.equal(pickRejoinOperation(ops, "cluster-a", "s1u-09-x86", undefined, now, false), undefined);
+  assert.equal(pickRejoinOperation(ops, { clusterID: "cluster-a", nodeName: "s1u-01-x86" }, { clusterID: "cluster-a", nodeName: "s1u-01-x86", operationName: "join-rejoin-bbbb" }, now).metadata.name, "join-rejoin-bbbb");
+  assert.equal(pickRejoinOperation(ops, { clusterID: "cluster-b", nodeName: "s1u-02-x86" }, undefined, now).metadata.name, "join-rejoin-cccc");
+  assert.equal(pickRejoinOperation(ops, { clusterID: "cluster-a", nodeName: "s1u-09-x86" }, undefined, now), undefined);
   assert.equal(isRobotRejoinOperation(ops[3], "cluster-a", "s1u-02-x86"), false);
 });
 
@@ -103,7 +103,7 @@ test("only one joined machine of this cluster and node is eligible", () => {
 test("an operation that does not name this cluster is not this card's task", () => {
   const unnamed = operation("join-rejoin-eeee", "s1u-02-x86", undefined, "Running", { requestID: "rejoin-card9" });
   assert.equal(isRobotRejoinOperation(unnamed, "cluster-a", "s1u-02-x86"), false);
-  assert.equal(pickRejoinOperation([unnamed], "cluster-a", "s1u-02-x86", "join-rejoin-eeee", Date.parse("2026-11-27T07:00:00Z"), true), undefined);
+  assert.equal(pickRejoinOperation([unnamed], { clusterID: "cluster-a", nodeName: "s1u-02-x86" }, { clusterID: "cluster-a", nodeName: "s1u-02-x86", operationName: "join-rejoin-eeee" }, Date.parse("2026-11-27T07:00:00Z")), undefined);
 });
 
 test("the accept sketch is not a phase, and a stage change does not change the page state key", () => {
