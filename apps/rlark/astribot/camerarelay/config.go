@@ -1,51 +1,37 @@
-package gateway
+package camerarelay
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/mediamtx"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-// cameraWHEP relays WHEP sessions to a dedicated MediaMTX.
-type cameraWHEP struct {
-	media    mediamtx.Client
-	nodes    map[string]struct{}
-	key      string
-	ready    atomic.Bool
-	limiter  cameraStreamLimiter
-	mu       sync.Mutex
-	sessions map[string]*cameraWHEPSession
-}
-
-func newCameraWHEP() (*cameraWHEP, error) {
+// New is the relay the environment configures, nil without one. It reaches the robots through proxy, over transport.
+func New(transport http.RoundTripper, proxy Proxy) (*Relay, error) {
 	if os.Getenv("RLARK_CAMERA_WHEP_ORIGIN") == "" {
 		return nil, nil
 	}
-	target, err := cameraMediaOrigin("RLARK_CAMERA_WHEP_ORIGIN")
+	target, err := originOf("RLARK_CAMERA_WHEP_ORIGIN")
 	if err != nil {
 		return nil, err
 	}
-	controlOrigin, err := cameraMediaOrigin("RLARK_CAMERA_WHEP_CONTROL_ORIGIN")
+	controlOrigin, err := originOf("RLARK_CAMERA_WHEP_CONTROL_ORIGIN")
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := cameraWHEPNodeAllowlist(os.Getenv("RLARK_CAMERA_WHEP_NODES"))
+	nodes, err := nodeAllowlist(os.Getenv("RLARK_CAMERA_WHEP_NODES"))
 	if err != nil {
 		return nil, err
 	}
-	credentials, err := cameraWHEPCredentials()
+	credentials, err := readCredentials()
 	if err != nil {
 		return nil, err
 	}
@@ -55,21 +41,21 @@ func newCameraWHEP() (*cameraWHEP, error) {
 	if credentials.ControlUser == "" || credentials.ControlPassword == "" || credentials.ControlUser == credentials.ReaderUser {
 		return nil, fmt.Errorf("camera WHEP requires separate MediaMTX control credentials")
 	}
-	return &cameraWHEP{
+	return &Relay{
 		media: mediamtx.Client{
 			Reader:  mediamtx.Endpoint{Origin: target, User: credentials.ReaderUser, Password: credentials.ReaderPassword},
 			Control: mediamtx.Endpoint{Origin: controlOrigin, User: credentials.ControlUser, Password: credentials.ControlPassword},
-			HTTP: &http.Client{
-				Timeout:       5 * time.Second,
-				CheckRedirect: noRedirect,
-			},
+			HTTP:    &http.Client{Timeout: 5 * time.Second, CheckRedirect: noRedirect},
 		},
-		nodes: nodes, key: credentials.SourceKey,
-		sessions: make(map[string]*cameraWHEPSession),
+		robots: &http.Client{Transport: transport, CheckRedirect: noRedirect}, proxy: proxy,
+		nodes: nodes, key: credentials.SourceKey, sessions: make(map[string]*Session),
 	}, nil
 }
 
-type cameraWHEPCredentialFile struct {
+// noRedirect answers a redirect as it is: what the relay sends is for one host alone.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+type credentialFile struct {
 	ReaderUser      string `json:"readerUser"`
 	ReaderPassword  string `json:"readerPassword"`
 	ControlUser     string `json:"controlUser"`
@@ -77,10 +63,10 @@ type cameraWHEPCredentialFile struct {
 	SourceKey       string `json:"sourceKey"`
 }
 
-// cameraWHEPCredentials reads the file RLARK_CAMERA_CREDENTIAL_FILE names, which keeps the passwords out of the
+// readCredentials reads the file RLARK_CAMERA_CREDENTIAL_FILE names, which keeps the passwords out of the
 // process environment.
-func cameraWHEPCredentials() (cameraWHEPCredentialFile, error) {
-	var credentials cameraWHEPCredentialFile
+func readCredentials() (credentialFile, error) {
+	var credentials credentialFile
 	data, err := os.ReadFile(os.Getenv("RLARK_CAMERA_CREDENTIAL_FILE"))
 	if err != nil {
 		return credentials, fmt.Errorf("read camera WHEP credential file: %w", err)
@@ -91,7 +77,7 @@ func cameraWHEPCredentials() (cameraWHEPCredentialFile, error) {
 	return credentials, nil
 }
 
-func cameraWHEPNodeAllowlist(value string) (map[string]struct{}, error) {
+func nodeAllowlist(value string) (map[string]struct{}, error) {
 	if value == "" {
 		return nil, fmt.Errorf("camera WHEP requires an explicit Kubernetes node allowlist")
 	}
@@ -109,7 +95,7 @@ func cameraWHEPNodeAllowlist(value string) (map[string]struct{}, error) {
 	return nodes, nil
 }
 
-func cameraMediaOrigin(variable string) (*url.URL, error) {
+func originOf(variable string) (*url.URL, error) {
 	invalid := fmt.Errorf("%s must be a private HTTP(S) origin", variable)
 	target, err := url.Parse(os.Getenv(variable))
 	if err != nil || target.Hostname() == "" || target.Scheme != "https" && target.Scheme != "http" {
@@ -121,25 +107,4 @@ func cameraMediaOrigin(variable string) (*url.URL, error) {
 		return nil, invalid
 	}
 	return target, nil
-}
-
-// A single Gateway owns the dedicated MediaMTX instance.
-// Keep WHEP unavailable until all previous readers have been disconnected.
-func (m *cameraWHEP) reconcileStartup(ctx context.Context) {
-	logger := log.FromContext(ctx)
-	delay := time.NewTicker(5 * time.Second)
-	defer delay.Stop()
-	for ctx.Err() == nil {
-		err := m.media.DrainSessions(ctx)
-		if err == nil {
-			m.ready.Store(true)
-			return
-		}
-		logger.Error(err, "Camera WHEP is waiting for MediaMTX session reconciliation")
-		select {
-		case <-ctx.Done():
-			return
-		case <-delay.C:
-		}
-	}
 }

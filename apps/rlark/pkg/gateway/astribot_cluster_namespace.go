@@ -59,7 +59,7 @@ func (g *Gateway) nodeClasses() dynamic.ResourceInterface {
 
 func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refuse.Refusal) {
 	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, g.clusters(), clusterID)
-	return cluster.Spec.AgentNamespace, refuse.Lookup(err, "Cluster not found", "Cluster API request failed")
+	return cluster.Spec.AgentNamespace, refuse.Lookup(err, "Cluster not found", clusterRequestFailed)
 }
 
 // stationNamespace is agentNamespace for a handler: on failure it has answered.

@@ -67,7 +67,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 	ctx := c.Request.Context()
 	list, err := g.machines().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		respondUnavailable(c, "Machine request failed")
+		respondUnavailable(c, machineRequestFailed)
 		return
 	}
 	typedClasses, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
@@ -87,7 +87,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 	}
 	joins, err := g.machineRequests().Joins(ctx)
 	if err != nil {
-		respondUnavailable(c, "NodeOperation request failed")
+		respondUnavailable(c, operationRequestFailed)
 		return
 	}
 	site, phase := c.Query("site"), c.Query("phase")
@@ -134,7 +134,7 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	}
 	joins, err := g.machineRequests().Joins(ctx)
 	if err != nil {
-		respondUnavailable(c, "NodeOperation request failed")
+		respondUnavailable(c, operationRequestFailed)
 		return
 	}
 	answers := stations.AdmitMachines(ctx, request, joins,

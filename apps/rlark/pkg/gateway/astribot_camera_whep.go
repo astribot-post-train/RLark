@@ -1,232 +1,101 @@
 package gateway
 
 import (
-	"context"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"slices"
-	"sync"
-	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/mediamtx"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
-const cameraWHEPLease = 14 * time.Second
-
-type cameraWHEPSession struct {
-	mu                         sync.Mutex
-	owner, namespace, node     string
-	agent, pod, view, upstream string
-	expires                    time.Time
-	closing                    bool
+func whepCameraOf(c *gin.Context) camerarelay.Camera {
+	return camerarelay.Camera{
+		Owner:     actorOf(c) + "\x00" + cameraStreamOwner(c),
+		Namespace: c.Query("namespace"), Node: c.Param("name"), View: c.Param("camera"),
+	}
 }
 
-func (g *Gateway) cameraWHEPSource(c *gin.Context) (string, string, bool) {
-	namespace := c.Query("namespace")
-	validNode := len(validation.IsDNS1123Subdomain(c.Param("name"))) == 0 && len(validation.IsDNS1123Label(namespace)) == 0
-	if !validNode || !stations.IsRobotCameraView(c.Param("camera")) {
+// cameraWHEPSource finds what serves the request's camera now. On failure it has answered.
+func (g *Gateway) cameraWHEPSource(c *gin.Context) (source camerarelay.Source, ok bool) {
+	namespace, name := c.Query("namespace"), c.Param("name")
+	if !validNodeKey(namespace, name) || !stations.IsRobotCameraView(c.Param("camera")) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid node, namespace or camera view")
-		return "", "", false
+		return source, false
 	}
-	if _, allowed := g.cameraMedia.nodes[c.Param("name")]; !allowed {
+	if !g.cameraRelay.Serves(name) {
 		c.Status(http.StatusNotFound)
-		return "", "", false
+		return source, false
 	}
 	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
-		respondUnavailable(c, "Cluster API request failed")
-		return "", "", false
+		respondUnavailable(c, clusterRequestFailed)
+		return source, false
 	}
 	if !slices.ContainsFunc(clusters, func(cluster rlarkv1alpha1.Cluster) bool { return cluster.Spec.AgentNamespace == namespace }) {
 		respondError(c, http.StatusConflict, CodeInvalidRequest, "camera namespace is not a Cluster's")
-		return "", "", false
+		return source, false
 	}
-	return g.stationCameraRoutes().RunningRobotAddon(c)
+	source.Agent, source.Pod, ok = g.stationCameraRoutes().RunningRobotAddon(c)
+	return source, ok
 }
 
-func (g *Gateway) changeCameraSource(ctx context.Context, method, id string, session *cameraWHEPSession) bool {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	path := stations.RobotCameraAddress(session.pod, "/cameras/"+session.view+"/h264-lease/"+id)
-	client := &http.Client{Transport: g.serverTransport, CheckRedirect: noRedirect}
-	response, err := g.proxyKubeRequestUsing(ctx, client, method, session.agent, path, nil, map[string]string{
-		"X-RLark-Camera-Source-Key":  g.cameraMedia.key,
-		"X-RLark-Camera-Source-Path": session.streamPath(),
-	})
-	if err != nil {
-		return false
-	}
-	_ = response.Body.Close()
-	return response.StatusCode == http.StatusNoContent
-}
-
-func (s *cameraWHEPSession) expired() bool { return !time.Now().Before(s.expires) }
-
-func (s *cameraWHEPSession) streamPath() string {
-	return "/" + s.agent + "/" + s.node + "/" + s.view
-}
-
-// isOf says whether the request names the session's camera and is its viewer's.
-func (s *cameraWHEPSession) isOf(c *gin.Context) bool {
-	return s.owner == cameraWHEPOwner(c) && s.namespace == c.Query("namespace") &&
-		s.node == c.Param("name") && s.view == c.Param("camera")
-}
-
-func cameraWHEPOwner(c *gin.Context) string {
-	return actorOf(c) + "\x00" + cameraStreamOwner(c)
-}
-
-// cameraWHEPRequest reads a WHEP offer for a camera of a robot node and the session it asks for. On failure it has
-// answered.
-func (g *Gateway) cameraWHEPRequest(c *gin.Context) (*cameraWHEPSession, []byte, bool) {
-	if g.cameraMedia == nil {
+// openCameraWHEP answers POST /nodes/:name/cameras/:camera/whep: a WHEP session of the offer on the robot's camera.
+func (g *Gateway) openCameraWHEP(c *gin.Context) {
+	if g.cameraRelay == nil {
 		c.Status(http.StatusNotFound)
-		return nil, nil, false
+		return
 	}
-	if !g.cameraMedia.ready.Load() {
+	if !g.cameraRelay.Ready() {
 		c.Status(http.StatusServiceUnavailable)
-		return nil, nil, false
+		return
 	}
 	contentType, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	offer, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, mediamtx.SDPLimit))
 	if err != nil || contentType != "application/sdp" || len(offer) == 0 {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "a bounded SDP offer is required")
-		return nil, nil, false
+		return
 	}
-	agent, pod, ok := g.cameraWHEPSource(c)
-	session := &cameraWHEPSession{
-		owner:     cameraWHEPOwner(c),
-		namespace: c.Query("namespace"), node: c.Param("name"), view: c.Param("camera"),
-		agent: agent, pod: pod,
-	}
-	return session, offer, ok
-}
-
-func (g *Gateway) openCameraWHEP(c *gin.Context) {
-	session, offer, ok := g.cameraWHEPRequest(c)
+	source, ok := g.cameraWHEPSource(c)
 	if !ok {
 		return
 	}
-	m, ctx := g.cameraMedia, c.Request.Context()
-	if !m.limiter.acquire(session.owner, 20, 4) {
-		c.Status(http.StatusTooManyRequests)
-		return
-	}
-	id := uuid.NewString()
-	created, status := g.connectCameraWHEP(ctx, id, session, offer)
-	if created == nil {
-		// The robot may have been asked for its stream even when its answer did not arrive.
-		g.changeCameraSource(context.WithoutCancel(ctx), http.MethodDelete, id, session)
-		m.limiter.release(session.owner)
+	camera := whepCameraOf(c)
+	id, answer, status := g.cameraRelay.Open(c.Request.Context(), camera, source, offer)
+	if status != http.StatusCreated {
 		c.Status(status)
 		return
 	}
-	// From here on the reaper ends the session: at its lease, or at once without an answer to give.
-	session.upstream, session.closing = created.Location, created.Answer == nil
-	session.expires = time.Now().Add(cameraWHEPLease)
-	m.mu.Lock()
-	m.sessions[id] = session
-	m.mu.Unlock()
-	go g.reapCameraWHEP(id, session)
-	if created.Answer == nil {
-		c.Status(http.StatusBadGateway)
-		return
-	}
 	c.Header("Cache-Control", "no-store")
-	c.Header("Location", c.Request.URL.Path+"/"+id+"?"+url.Values{"namespace": {session.namespace}}.Encode())
-	c.Data(http.StatusCreated, "application/sdp", created.Answer)
+	c.Header("Location", c.Request.URL.Path+"/"+id+"?"+url.Values{"namespace": {camera.Namespace}}.Encode())
+	c.Data(status, "application/sdp", answer)
 }
 
-// connectCameraWHEP has the robot publish its camera and MediaMTX create the session on it; else nil and the status to
-// answer.
-func (g *Gateway) connectCameraWHEP(ctx context.Context, id string, session *cameraWHEPSession, offer []byte) (*mediamtx.Session, int) {
-	if !g.changeCameraSource(ctx, http.MethodPut, id, session) {
-		return nil, http.StatusServiceUnavailable
-	}
-	// The lease starts the publisher asynchronously: a stream still missing may become ready during the initial GOP.
-	connect, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	return g.cameraMedia.media.Offer(connect, session.streamPath(), offer)
-}
-
+// updateCameraWHEP answers PUT and DELETE /nodes/:name/cameras/:camera/whep/:session: the session's lease is renewed, or
+// the session ends.
 func (g *Gateway) updateCameraWHEP(c *gin.Context) {
-	m := g.cameraMedia
-	if m == nil {
+	if g.cameraRelay == nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	m.mu.Lock()
-	session := m.sessions[c.Param("session")]
-	m.mu.Unlock()
-	if session == nil || !session.isOf(c) {
+	session := g.cameraRelay.SessionOf(c.Param("session"), whepCameraOf(c))
+	if session == nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	session.mu.Lock()
-	defer session.mu.Unlock()
 	if c.Request.Method == http.MethodDelete {
-		session.closing = true
+		session.Close()
 		c.Status(http.StatusAccepted)
 		return
 	}
-	if session.closing || session.expired() {
-		c.Status(http.StatusGone)
-		return
-	}
-	session.closing = !g.renewCameraWHEP(c, session)
-}
-
-// renewCameraWHEP extends the lease of a session whose robot still serves the same source, and answers either way.
-func (g *Gateway) renewCameraWHEP(c *gin.Context, session *cameraWHEPSession) bool {
-	agent, pod, ok := g.cameraWHEPSource(c)
-	if !ok {
-		return false
-	}
-	lease, cancel := context.WithDeadline(c.Request.Context(), session.expires)
-	defer cancel()
-	if session.agent != agent || session.pod != pod || !g.changeCameraSource(lease, http.MethodPut, c.Param("session"), session) {
-		c.Status(http.StatusServiceUnavailable)
-		return false
-	}
-	if session.expired() {
-		c.Status(http.StatusGone)
-		return false
-	}
-	session.expires = time.Now().Add(cameraWHEPLease)
-	c.Status(http.StatusNoContent)
-	return true
-}
-
-func (g *Gateway) reapCameraWHEP(id string, session *cameraWHEPSession) {
-	m := g.cameraMedia
-	tick := time.NewTicker(2 * time.Second)
-	defer tick.Stop()
-	sourceReleased := false
-	for range tick.C {
-		session.mu.Lock()
-		session.closing = session.closing || session.expired()
-		closing := session.closing
-		session.mu.Unlock()
-		if !closing {
-			continue
-		}
-		if !sourceReleased {
-			sourceReleased = g.changeCameraSource(context.Background(), http.MethodDelete, id, session)
-		}
-		if m.media.End(context.Background(), session.upstream) {
-			m.mu.Lock()
-			delete(m.sessions, id)
-			m.mu.Unlock()
-			m.limiter.release(session.owner)
-			return
-		}
+	status := session.Renew(c.Request.Context(), func() (camerarelay.Source, bool) { return g.cameraWHEPSource(c) })
+	if status != 0 {
+		c.Status(status)
 	}
 }

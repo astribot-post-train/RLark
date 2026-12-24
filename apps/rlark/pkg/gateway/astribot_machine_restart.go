@@ -22,8 +22,7 @@ type machineRestartRequest struct {
 }
 
 func (r machineRestartRequest) valid(namespace, name string) bool {
-	validNode := len(validation.IsDNS1123Subdomain(name)) == 0 && len(validation.IsDNS1123Label(namespace)) == 0
-	return validNode && len(validation.IsDNS1123Label(r.ID)) == 0 && r.UID != "" && r.Version != ""
+	return validNodeKey(namespace, name) && len(validation.IsDNS1123Label(r.ID)) == 0 && r.UID != "" && r.Version != ""
 }
 
 // handleMachineRestart records a single tuner request against the physical Node

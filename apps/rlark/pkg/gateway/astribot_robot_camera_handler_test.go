@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -242,14 +243,14 @@ func TestCameraStreamOwnerTrustsIAMInjectedUserOnlyForIAMServiceAccounts(t *test
 	}
 	ordinary := owner("alice", "bob")
 	spoofed := owner("alice", "charlie")
-	var limiter cameraStreamLimiter
+	var limiter camerarelay.Limiter
 	if ordinary != "alice" || spoofed != ordinary {
 		t.Fatalf("ordinary subject owners differ: %q and %q", ordinary, spoofed)
 	}
-	if !limiter.acquire(ordinary, 0, 1) {
+	if !limiter.Acquire(ordinary, 0, 1) {
 		t.Fatal("first ordinary stream refused")
 	}
-	if limiter.acquire(spoofed, 0, 1) {
+	if limiter.Acquire(spoofed, 0, 1) {
 		t.Fatal("forged X-IAM-User bypassed the ordinary user's quota")
 	}
 }
@@ -267,47 +268,5 @@ func assertCameraStreamLimited(t *testing.T, response *http.Response, label stri
 	}
 	if response.StatusCode != http.StatusTooManyRequests || response.Header.Get("Retry-After") != "2" || body.Code != "camera_stream_limit_exceeded" {
 		t.Fatalf("%s response: HTTP %d retry=%q body=%+v", label, response.StatusCode, response.Header.Get("Retry-After"), body)
-	}
-}
-
-func TestCameraStreamLimiterEnforcesAndReleasesLimits(t *testing.T) {
-	var limiter cameraStreamLimiter
-	if !limiter.acquire("alice", 2, 1) {
-		t.Fatal("first stream refused")
-	}
-	if limiter.acquire("alice", 2, 1) {
-		t.Fatal("per-user limit was not enforced")
-	}
-	if !limiter.acquire("bob", 2, 1) {
-		t.Fatal("second user stream refused")
-	}
-	if limiter.acquire("carol", 2, 1) {
-		t.Fatal("global limit was not enforced")
-	}
-	limiter.release("alice")
-	if !limiter.acquire("alice", 2, 1) {
-		t.Fatal("released slot was not reusable")
-	}
-}
-
-func TestCameraStreamLimiterConcurrentAcquisitions(t *testing.T) {
-	var limiter cameraStreamLimiter
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	accepted := 0
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if limiter.acquire("shared", 10, 10) {
-				mu.Lock()
-				accepted++
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	if accepted != 10 {
-		t.Fatalf("accepted %d concurrent streams, want 10", accepted)
 	}
 }

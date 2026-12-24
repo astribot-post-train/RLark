@@ -67,7 +67,7 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 	}
 	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
-		respondUnavailable(c, "Cluster API request failed")
+		respondUnavailable(c, clusterRequestFailed)
 		return nil, nil, false
 	}
 	names := map[string]string{}

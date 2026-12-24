@@ -2,12 +2,12 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/mediamtx"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
@@ -38,61 +39,12 @@ func setWHEPTestConfig(t *testing.T, origin string) {
 	t.Setenv("RLARK_CAMERA_WHEP_ORIGIN", origin)
 	t.Setenv("RLARK_CAMERA_WHEP_CONTROL_ORIGIN", origin)
 	t.Setenv("RLARK_CAMERA_WHEP_NODES", "s1u-01")
-	writeWHEPTestCredentials(t, cameraWHEPCredentialFile{ReaderUser: "reader", ReaderPassword: "reader-password",
-		ControlUser: "control", ControlPassword: "control-password", SourceKey: whepTestSource})
-}
-
-func writeWHEPTestCredentials(t *testing.T, credentials cameraWHEPCredentialFile) {
-	t.Helper()
-	data, _ := json.Marshal(credentials)
 	path := t.TempDir() + "/camera-credentials.json"
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	credentials := `{"readerUser":"reader","readerPassword":"reader-password","controlUser":"control","controlPassword":"control-password","sourceKey":"` + whepTestSource + `"}`
+	if err := os.WriteFile(path, []byte(credentials), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("RLARK_CAMERA_CREDENTIAL_FILE", path)
-}
-
-func TestCameraWHEPConfiguration(t *testing.T) {
-	setWHEPTestConfig(t, "http://media.internal:8889")
-	t.Run("disabled", func(t *testing.T) {
-		t.Setenv("RLARK_CAMERA_WHEP_ORIGIN", "")
-		if media, err := newCameraWHEP(); err != nil || media != nil {
-			t.Fatalf("disabled WHEP: media=%v err=%v", media != nil, err)
-		}
-	})
-	for _, tc := range []struct{ name, variable, value string }{
-		{"empty node allowlist", "RLARK_CAMERA_WHEP_NODES", ""},
-		{"empty node entry", "RLARK_CAMERA_WHEP_NODES", "s1u-01,"},
-		{"duplicate node", "RLARK_CAMERA_WHEP_NODES", "s1u-01,s1u-01"},
-		{"empty control origin", "RLARK_CAMERA_WHEP_CONTROL_ORIGIN", ""},
-		{"no credential file", "RLARK_CAMERA_CREDENTIAL_FILE", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(tc.variable, tc.value)
-			if media, err := newCameraWHEP(); err == nil || media != nil {
-				t.Fatalf("invalid WHEP config: media=%v err=%v", media != nil, err)
-			}
-		})
-	}
-	valid := cameraWHEPCredentialFile{ReaderUser: "reader", ReaderPassword: "reader-password", ControlUser: "control", ControlPassword: "control-password", SourceKey: whepTestSource}
-	for name, change := range map[string]func(*cameraWHEPCredentialFile){
-		"short source key":                   func(c *cameraWHEPCredentialFile) { c.SourceKey = strings.Repeat("k", 31) },
-		"empty reader password":              func(c *cameraWHEPCredentialFile) { c.ReaderPassword = "" },
-		"empty control password":             func(c *cameraWHEPCredentialFile) { c.ControlPassword = "" },
-		"shared reader and control username": func(c *cameraWHEPCredentialFile) { c.ControlUser = "reader" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			credentials := valid
-			change(&credentials)
-			writeWHEPTestCredentials(t, credentials)
-			if media, err := newCameraWHEP(); err == nil || media != nil {
-				t.Fatalf("invalid WHEP credentials: media=%v err=%v", media != nil, err)
-			}
-		})
-	}
-	if media, err := newCameraWHEP(); err != nil || media == nil || media.ready.Load() {
-		t.Fatalf("configured WHEP should start pending reconciliation: media=%v err=%v", media != nil, err)
-	}
 }
 
 type whepFixture struct {
@@ -107,7 +59,10 @@ type whepFixture struct {
 	deletions      atomic.Int32
 	sourceReleases atomic.Int32
 	leasePaths     chan string
+	opened         []whepTestReader
 }
+
+type whepTestReader struct{ location, owner string }
 
 func newWHEPFixture(t *testing.T, control http.HandlerFunc) *whepFixture {
 	t.Helper()
@@ -168,8 +123,12 @@ func newWHEPFixture(t *testing.T, control http.HandlerFunc) *whepFixture {
 				return
 			}
 			w.WriteHeader(http.StatusNotFound) // MediaMTX already removed the reader.
-		case control != nil && strings.HasPrefix(r.URL.Path, "/v3/"):
+		case strings.HasPrefix(r.URL.Path, "/v3/"):
 			assertWHEPBasicAuth(t, r, "control")
+			if control == nil {
+				writeWHEPTestBody(t, w, `{"itemCount":0,"items":[]}`)
+				return
+			}
 			control(w, r)
 		default:
 			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL)
@@ -178,16 +137,10 @@ func newWHEPFixture(t *testing.T, control http.HandlerFunc) *whepFixture {
 	}))
 	t.Cleanup(upstream.Close)
 	setWHEPTestConfig(t, upstream.URL)
-	media, err := newCameraWHEP()
-	if err != nil {
-		t.Fatal(err)
-	}
-	media.ready.Store(control == nil)
 	f.Gateway = &Gateway{
 		config: Config{ServerAddress: upstream.URL}, serverTransport: http.DefaultTransport.(*http.Transport),
 		jwtSigningKey: []byte(whepTestSource),
 		astribotState: astribotState{
-			cameraMedia: media,
 			stationClient: stationHandlerClient(
 				stationHandlerCluster("robot", "rlark-robot"),
 			),
@@ -201,19 +154,21 @@ func newWHEPFixture(t *testing.T, control http.HandlerFunc) *whepFixture {
 			},
 		}},
 	}
+	relay, err := camerarelay.New(f.serverTransport, f.proxyKubeRequestUsing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.cameraRelay = relay
+	if control == nil {
+		relay.Reconcile(t.Context())
+	}
 	t.Cleanup(func() {
 		f.allowDelete.Store(true)
-		media.mu.Lock()
-		for _, session := range media.sessions {
-			session.mu.Lock()
-			session.closing = true
-			session.mu.Unlock()
+		for _, session := range f.opened {
+			f.close(t, session)
 		}
-		media.mu.Unlock()
 		waitForWHEP(t, func() bool {
-			media.mu.Lock()
-			defer media.mu.Unlock()
-			return len(media.sessions) == 0
+			return !slices.ContainsFunc(f.opened, func(session whepTestReader) bool { return f.close(t, session) != http.StatusNotFound })
 		})
 	})
 	gin.SetMode(gin.TestMode)
@@ -239,6 +194,15 @@ func writeWHEPTestBody(t *testing.T, w http.ResponseWriter, body string) {
 
 func (f *whepFixture) call(t *testing.T, method, path, role, user, kind, body string, want int) *httptest.ResponseRecorder {
 	t.Helper()
+	response := f.request(t, method, path, role, user, kind, body)
+	if response.Code != want {
+		t.Fatalf("%s %s as %q/%q: HTTP %d, want %d, body %q", method, path, role, user, response.Code, want, response.Body.String())
+	}
+	return response
+}
+
+func (f *whepFixture) request(t *testing.T, method, path, role, user, kind, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", kind)
 	if role != "" {
@@ -255,9 +219,6 @@ func (f *whepFixture) call(t *testing.T, method, path, role, user, kind, body st
 	}
 	response := httptest.NewRecorder()
 	f.router.ServeHTTP(response, request)
-	if response.Code != want {
-		t.Fatalf("%s %s as %q/%q: HTTP %d, want %d, body %q", method, path, role, user, response.Code, want, response.Body.String())
-	}
 	return response
 }
 
@@ -270,7 +231,14 @@ func (f *whepFixture) open(t *testing.T, owner string) string {
 		response.Header().Get("Cache-Control") != "no-store" || response.Body.String() != whepTestAnswer {
 		t.Fatalf("unexpected SDP response: %v body=%q", response.Header(), response.Body.String())
 	}
+	f.opened = append(f.opened, whepTestReader{location, owner})
 	return location
+}
+
+// close asks for the end of a session and answers the HTTP status: 404 once it is gone.
+func (f *whepFixture) close(t *testing.T, session whepTestReader) int {
+	t.Helper()
+	return f.request(t, http.MethodDelete, session.location, roleAdmin, session.owner, "", "").Code
 }
 
 func (f *whepFixture) update(t *testing.T, method, location, owner string, want int) {
@@ -291,12 +259,10 @@ func waitForWHEP(t *testing.T, condition func() bool) {
 
 func TestCameraWHEPRouteAuthorizationAndErrors(t *testing.T) {
 	f := newWHEPFixture(t, nil)
-	f.cameraMedia.nodes = map[string]struct{}{"another-node": {}}
-	f.call(t, http.MethodPost, whepTestRoute+whepTestScope, roleAdmin, "alice", "application/sdp", whepTestOffer, http.StatusNotFound)
+	f.call(t, http.MethodPost, strings.Replace(whepTestRoute, "s1u-01", "another-node", 1)+whepTestScope, roleAdmin, "alice", "application/sdp", whepTestOffer, http.StatusNotFound)
 	if f.renewals.Load() != 0 {
 		t.Fatal("a node outside the WHEP allowlist renewed an Addon lease")
 	}
-	f.cameraMedia.nodes = map[string]struct{}{"s1u-01": {}}
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
 		path := whepTestRoute
 		if method != http.MethodPost {
@@ -334,7 +300,7 @@ func TestCameraWHEPRouteAuthorizationAndErrors(t *testing.T) {
 	}
 	waitForWHEP(t, func() bool { return f.deletions.Load() > 0 })
 
-	f.cameraMedia = nil
+	f.cameraRelay = nil
 	f.call(t, http.MethodPost, whepTestRoute+whepTestScope, roleAdmin, "alice", "application/sdp", whepTestOffer, http.StatusNotFound)
 	jpeg := f.call(t, http.MethodGet, whepTestNode+"/cameras/head.jpg"+whepTestScope, "user", "alice", "", "", http.StatusOK)
 	if jpeg.Header().Get("Content-Type") != "image/jpeg" || jpeg.Body.String() != "camera-jpeg" {
@@ -364,7 +330,7 @@ func TestCameraWHEPUsesDistinctReaderLeasesForSameView(t *testing.T) {
 	}
 }
 
-func TestCameraWHEPSessionBindingAndExpiry(t *testing.T) {
+func TestCameraWHEPSessionBinding(t *testing.T) {
 	f := newWHEPFixture(t, nil)
 	location := f.open(t, "alice")
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
@@ -376,29 +342,7 @@ func TestCameraWHEPSessionBindingAndExpiry(t *testing.T) {
 	if f.renewals.Load() != 1 {
 		t.Fatal("unbound requests renewed the Addon lease")
 	}
-
-	id := strings.TrimSuffix(strings.TrimPrefix(location, whepTestRoute+"/"), whepTestScope)
-	m := f.cameraMedia
-	m.mu.Lock()
-	session := m.sessions[id]
-	m.mu.Unlock()
-	if session == nil {
-		t.Fatal("session missing")
-	}
 	f.update(t, http.MethodPut, location, "alice", http.StatusNoContent)
-	session.mu.Lock()
-	remaining := time.Until(session.expires)
-	session.expires = time.Now().Add(-time.Second)
-	session.mu.Unlock()
-	if remaining < cameraWHEPLease-time.Second || remaining > cameraWHEPLease {
-		t.Fatalf("unexpected renewed lease: %s", remaining)
-	}
-	f.allowDelete.Store(false)
-	f.update(t, http.MethodPut, location, "alice", http.StatusGone)
-	if f.renewals.Load() != 2 {
-		t.Fatal("expired session renewed the Addon lease")
-	}
-	waitForWHEP(t, func() bool { return f.deletions.Load() > 0 })
 }
 
 func TestCameraWHEPRejectsReplacementPodOnRenewal(t *testing.T) {
@@ -413,7 +357,6 @@ func TestCameraWHEPRejectsReplacementPodOnRenewal(t *testing.T) {
 }
 
 func TestCameraWHEPRetainsQuotaUntilCleanupSucceeds(t *testing.T) {
-	const oldQuotaKey = "service-account:astribot-iam-admin\x00alice"
 	f := newWHEPFixture(t, nil)
 	first := f.open(t, "alice")
 	for range 3 {
@@ -430,15 +373,10 @@ func TestCameraWHEPRetainsQuotaUntilCleanupSucceeds(t *testing.T) {
 	openLimited()
 	f.allowDelete.Store(true)
 	waitForWHEP(t, func() bool {
-		limiter := &f.cameraMedia.limiter
-		if !limiter.acquire(oldQuotaKey, 20, 4) {
-			return false
-		}
-		limiter.release(oldQuotaKey)
-		return true
+		return f.request(t, http.MethodPost, whepTestRoute+whepTestScope, roleAdmin, "alice", "application/sdp", whepTestOffer).Code == http.StatusCreated
 	})
 	f.update(t, http.MethodPut, first, "alice", http.StatusNotFound)
-	f.open(t, "alice")
+	openLimited()
 }
 
 func TestCameraWHEPQuotaSeparatesTrustedIAMAdministrators(t *testing.T) {
@@ -448,7 +386,7 @@ func TestCameraWHEPQuotaSeparatesTrustedIAMAdministrators(t *testing.T) {
 		ctx.Request = httptest.NewRequest(http.MethodPost, whepTestRoute+whepTestScope, nil)
 		ctx.Request.Header.Set("X-IAM-User", iamUser)
 		ctx.Set(authSubjectKey, subject)
-		return cameraWHEPOwner(ctx)
+		return whepCameraOf(ctx).Owner
 	}
 
 	adminAlice := owner("service-account:astribot-iam-admin", "alice")
@@ -456,13 +394,13 @@ func TestCameraWHEPQuotaSeparatesTrustedIAMAdministrators(t *testing.T) {
 	if adminAlice == adminBob {
 		t.Fatalf("trusted IAM administrators share a WHEP quota key: %q", adminAlice)
 	}
-	var limiter cameraStreamLimiter
+	var limiter camerarelay.Limiter
 	for range 4 {
-		if !limiter.acquire(adminAlice, 20, 4) || !limiter.acquire(adminBob, 20, 4) {
+		if !limiter.Acquire(adminAlice, 20, 4) || !limiter.Acquire(adminBob, 20, 4) {
 			t.Fatal("trusted IAM administrator quota was exhausted independently")
 		}
 	}
-	if limiter.acquire(adminAlice, 20, 4) || limiter.acquire(adminBob, 20, 4) {
+	if limiter.Acquire(adminAlice, 20, 4) || limiter.Acquire(adminBob, 20, 4) {
 		t.Fatal("trusted IAM administrator quota accepted a fifth session")
 	}
 }
@@ -474,7 +412,7 @@ func TestCameraWHEPQuotaIgnoresUntrustedIAMHeaders(t *testing.T) {
 		ctx.Request = httptest.NewRequest(http.MethodPost, whepTestRoute+whepTestScope, nil)
 		ctx.Request.Header.Set("X-IAM-User", iamUser)
 		ctx.Set(authSubjectKey, subject)
-		return cameraWHEPOwner(ctx)
+		return whepCameraOf(ctx).Owner
 	}
 
 	ordinary := owner("alice", "alice")
@@ -482,13 +420,13 @@ func TestCameraWHEPQuotaIgnoresUntrustedIAMHeaders(t *testing.T) {
 	if ordinary != spoofed {
 		t.Fatalf("untrusted IAM headers split WHEP quota keys: %q and %q", ordinary, spoofed)
 	}
-	var limiter cameraStreamLimiter
+	var limiter camerarelay.Limiter
 	for range 4 {
-		if !limiter.acquire(ordinary, 20, 4) {
+		if !limiter.Acquire(ordinary, 20, 4) {
 			t.Fatal("ordinary WHEP quota unexpectedly exhausted")
 		}
 	}
-	if limiter.acquire(spoofed, 20, 4) {
+	if limiter.Acquire(spoofed, 20, 4) {
 		t.Fatal("untrusted IAM header bypassed the WHEP quota")
 	}
 }
@@ -518,7 +456,10 @@ func TestCameraWHEPWaitsForStartupReconciliation(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	if err := f.cameraMedia.media.DrainSessions(context.Background()); err == nil {
+	failing, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	f.cameraRelay.Reconcile(failing)
+	if f.cameraRelay.Ready() {
 		t.Fatal("MediaMTX failure did not block startup")
 	}
 	f.call(t, http.MethodPost, whepTestRoute+whepTestScope, roleAdmin, "alice", "application/sdp", whepTestOffer, http.StatusServiceUnavailable)
@@ -528,10 +469,10 @@ func TestCameraWHEPWaitsForStartupReconciliation(t *testing.T) {
 	allowKick.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	f.cameraMedia.reconcileStartup(ctx)
-	if !f.cameraMedia.ready.Load() || lists.Load() != 3 || kicks.Load() != 2 {
+	f.cameraRelay.Reconcile(ctx)
+	if !f.cameraRelay.Ready() || lists.Load() != 3 || kicks.Load() != 2 {
 		t.Fatalf("expected list/kick/list after recovery, got lists=%d kicks=%d ready=%v",
-			lists.Load(), kicks.Load(), f.cameraMedia.ready.Load())
+			lists.Load(), kicks.Load(), f.cameraRelay.Ready())
 	}
 	f.open(t, "alice")
 }

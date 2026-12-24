@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/lru"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
@@ -38,8 +39,8 @@ type astribotState struct {
 	registryImages *lru.Cache
 
 	provisioningWorkflow *workflow.Service
-	cameraStreams        cameraStreamLimiter
-	cameraMedia          *cameraWHEP
+	cameraStreams        camerarelay.Limiter
+	cameraRelay          *camerarelay.Relay
 
 	// submissionKey verifies who a workload was submitted by; without it no assertion is accepted.
 	submissionKey ed25519.PublicKey
@@ -111,10 +112,6 @@ func (g *Gateway) initAstribot(ctx context.Context, restConfig *rest.Config) err
 			return fmt.Errorf("load workload submission verification key: %w", err)
 		}
 	}
-	g.cameraMedia, err = newCameraWHEP()
-	if err != nil {
-		log.FromContext(ctx).Error(err, "Camera WHEP disabled because its configuration is invalid")
-	}
 	g.stationClient, err = dynamic.NewForConfig(restConfig)
 	if err != nil {
 		return fmt.Errorf("create dynamic Kubernetes client: %w", err)
@@ -177,8 +174,12 @@ func (g *Gateway) startAstribot(ctx context.Context) error {
 	}
 	go g.provisioningWorkflow.SweepNodeJoins(ctx)
 	go g.robotControlRoutes().SweepClaims(ctx)
-	if g.cameraMedia != nil {
-		go g.cameraMedia.reconcileStartup(ctx)
+	relay, err := camerarelay.New(g.serverTransport, g.proxyKubeRequestUsing)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "Camera WHEP disabled because its configuration is invalid")
+	} else if relay != nil {
+		g.cameraRelay = relay
+		go relay.Reconcile(ctx)
 	}
 	return nil
 }

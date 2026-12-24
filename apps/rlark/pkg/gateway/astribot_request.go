@@ -10,12 +10,17 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Messages more than one handler answers with.
 const (
 	stationRequestFailed   = "Station API request failed"
 	nodeClassRequestFailed = "NodeClass request failed"
+	clusterRequestFailed   = "Cluster API request failed"
+	machineRequestFailed   = "Machine request failed"
+	admissionRequestFailed = "NodeAdmission request failed"
+	operationRequestFailed = "NodeOperation request failed"
 )
 
 // refusalCodes are the codes of the refusals whose status says it all.
@@ -31,6 +36,11 @@ var refusalCodes = map[int]string{
 
 // noRedirect is the CheckRedirect of the clients that answer a redirect as it is: what they send is for one host alone.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// validNodeKey says whether a Node can have the namespace and name.
+func validNodeKey(namespace, name string) bool {
+	return len(validation.IsDNS1123Subdomain(name)) == 0 && len(validation.IsDNS1123Label(namespace)) == 0
+}
 
 func actorOf(c *gin.Context) string { return c.GetString(authSubjectKey) }
 
