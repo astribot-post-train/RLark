@@ -33,8 +33,7 @@ func validateDisplayName(c *gin.Context) (string, bool) {
 	var request struct {
 		DisplayName string `json:"displayName"`
 	}
-	if err := c.ShouldBindJSON(&request); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+	if !bindJSON(c, &request) {
 		return "", false
 	}
 	name := strings.TrimSpace(request.DisplayName)

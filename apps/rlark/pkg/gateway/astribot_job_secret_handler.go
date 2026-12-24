@@ -173,8 +173,7 @@ func (g *Gateway) respondJobSecretError(c *gin.Context, err error) {
 
 func (g *Gateway) createJobSecret(c *gin.Context) {
 	var req jobSecretRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+	if !bindJSON(c, &req) {
 		return
 	}
 	if err := putJobSecret(c.Request.Context(), g.rawClient, g.managementNamespace(), c.GetString(authSubjectKey), req, false); err != nil {
@@ -189,8 +188,7 @@ func (g *Gateway) createJobSecret(c *gin.Context) {
 // values over again.
 func (g *Gateway) updateJobSecret(c *gin.Context) {
 	var req jobSecretRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+	if !bindJSON(c, &req) {
 		return
 	}
 	req.Name = c.Param("name")

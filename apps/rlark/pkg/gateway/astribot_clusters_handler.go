@@ -128,8 +128,7 @@ func (g *Gateway) setClusterLocation(c *gin.Context) {
 	var request struct {
 		Location string `json:"location"`
 	}
-	if err := c.ShouldBindJSON(&request); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+	if !bindJSON(c, &request) {
 		return
 	}
 	location := strings.TrimSpace(request.Location)

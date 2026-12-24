@@ -57,6 +57,15 @@ func refuseKubeError(message string, err error) *refusal {
 	return &refusal{status: status, code: code, message: message, reason: string(apierrors.ReasonForError(err))}
 }
 
+// bindJSON reads a request body whose unknown fields are ignored. On failure it has answered.
+func bindJSON(c *gin.Context, into any) bool {
+	if err := c.ShouldBindJSON(into); err != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+		return false
+	}
+	return true
+}
+
 // readOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes. An empty body is
 // io.EOF.
 func readOneJSON(c *gin.Context, limit int64, into any) error {

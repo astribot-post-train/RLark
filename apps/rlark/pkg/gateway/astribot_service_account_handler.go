@@ -166,8 +166,7 @@ func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, 
 
 func (g *Gateway) createServiceAccount(c *gin.Context) {
 	var req serviceAccountRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+	if !bindJSON(c, &req) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
