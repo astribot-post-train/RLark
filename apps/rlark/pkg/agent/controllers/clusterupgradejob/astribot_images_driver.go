@@ -114,5 +114,3 @@ func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint clust
 type noState struct{}
 
 func (noState) Get(context.Context) (*ClusterState, error) { return &ClusterState{}, nil }
-
-func (noState) Save(context.Context, *ClusterState) error { return nil }

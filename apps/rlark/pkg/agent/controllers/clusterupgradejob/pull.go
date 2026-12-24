@@ -181,19 +181,9 @@ func (r *pullReconciler) handleJobNotFound(ctx context.Context, job *rlarkv1alph
 	return r.handleUpgradeFailure(ctx, job, JobResult{ExitCode: -1})
 }
 
-// handleUpgradeSuccess persists state and marks the job succeeded.
-// A Save failure is returned as an error so the controller retries before
-// declaring success.
+// handleUpgradeSuccess marks the job succeeded.
 func (r *pullReconciler) handleUpgradeSuccess(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
 	r.log.Info("upgrade succeeded", "name", job.Name)
-
-	if err := r.driver.StateStore().Save(ctx, &ClusterState{
-		Image:        job.Spec.Image,
-		DeployConfig: job.Spec.ConfigPatch,
-	}); err != nil {
-		r.log.Error(err, "save state")
-		return ctrl.Result{}, fmt.Errorf("save state after upgrade: %w", err)
-	}
 
 	if err := r.driver.CleanupConfig(ctx, job); err != nil {
 		r.log.Error(err, "cleanup config")

@@ -23,13 +23,17 @@ func (r *pullReconciler) attemptDriver(ctx context.Context, job *rlarkv1alpha1.C
 
 // driverUnder is the driver a member's policy selects.
 func driverUnder(policy *clusterupgrade.JobPolicy, upstream *K8sDriver, management client.Reader, child *rlarkv1alpha1.ClusterUpgradeJob) UpgradeDriver {
-	attempt := &policyDriver{K8sDriver: upstream, policy: *policy, child: child}
+	uid := string(child.UID)
 	if policy.Mode == clusterupgrade.DriverStock {
-		attempt.jobName, attempt.serviceAccount = clusterupgrade.LockedStockJobName(string(child.UID)), clusterupgrade.StockJobServiceAccount
-		return lockedStockDriver{attempt}
+		return lockedStockDriver{&policyDriver{
+			K8sDriver: upstream, policy: *policy, child: child,
+			jobName: clusterupgrade.LockedStockJobName(uid), serviceAccount: clusterupgrade.StockJobServiceAccount,
+		}}
 	}
-	attempt.jobName, attempt.serviceAccount = clusterupgrade.JobName(string(child.UID)), clusterupgrade.JobServiceAccount
-	return &imagesDriver{policyDriver: attempt, management: management}
+	return &imagesDriver{management: management, policyDriver: &policyDriver{
+		K8sDriver: upstream, policy: *policy, child: child,
+		jobName: clusterupgrade.JobName(uid), serviceAccount: clusterupgrade.JobServiceAccount,
+	}}
 }
 
 // jobPolicy is the member policy an attempt runs under.

@@ -29,11 +29,14 @@ func TestCheckJobResultReportsOnlyOwnedUpgradeTerminations(t *testing.T) {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	child := &rlarkv1alpha1.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{Name: "example", UID: "attempt"}}
 	labels := map[string]string{"job-name": "upgrade-example"}
 	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Namespace: StateStoreNamespace, Name: "upgrade-example", UID: "job-uid"},
-		Spec:       batchv1.JobSpec{Selector: &metav1.LabelSelector{MatchLabels: labels}},
-		Status:     batchv1.JobStatus{Failed: 1},
+		ObjectMeta: metav1.ObjectMeta{Namespace: StateStoreNamespace, Name: "upgrade-example", UID: "job-uid",
+			Labels: map[string]string{clusterupgrade.ChildUIDLabel: string(child.UID)}},
+		Spec: batchv1.JobSpec{Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: clusterupgrade.JobServiceAccount}}},
+		Status: batchv1.JobStatus{Failed: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}},
 	}
 	pod := func(name string, ownerUID types.UID, exitCode int32, message string) *corev1.Pod {
 		ref := metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))
@@ -49,7 +52,7 @@ func TestCheckJobResultReportsOnlyOwnedUpgradeTerminations(t *testing.T) {
 	foreign := pod("earlier-job", "different-job-uid", 9, "secret")
 	owned := pod("owned-job", job.UID, 2, `{"kind":"rollout-failed"}`)
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, foreign, owned).Build()
-	result, err := NewK8sDriver(kube, "example").CheckJobResult(t.Context(), job.Name)
+	result, err := driverUnder(&clusterupgrade.JobPolicy{}, NewK8sDriver(kube, "example"), nil, child).CheckJobResult(t.Context(), job.Name)
 	if err != nil || result.Status != JobStatusFailed || result.ExitCode != 2 || result.Message != "the updated Agent failed to become ready" {
 		t.Fatalf("unexpected job result %+v, %v", result, err)
 	}
@@ -359,8 +362,8 @@ func TestLockedStockKeepsUpstreamPolicyAndBindsJobIdentity(t *testing.T) {
 	}
 	policy := &clusterupgrade.JobPolicy{Mode: clusterupgrade.DriverStock, ExecutorImage: image}
 	driver := driverUnder(policy, NewK8sDriver(kube, "stock"), nil, child)
-	if _, ok := driver.StateStore().(readOnlyState); !ok {
-		t.Fatal("locked stock must read the upstream state and leave its writing to the Job")
+	if _, ok := driver.StateStore().(*ConfigMapStateStore); !ok {
+		t.Fatal("locked stock must read the upstream state")
 	}
 	configRef, err := driver.PrepareConfig(t.Context(), child, config)
 	if err != nil {

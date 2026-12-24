@@ -130,15 +130,8 @@ func (d *policyDriver) CheckJobResult(ctx context.Context, jobName string) (*Job
 // lockedStockDriver runs the upstream installer under the member's Lease; the Job itself writes rlark-state.
 type lockedStockDriver struct{ *policyDriver }
 
-func (d lockedStockDriver) StateStore() StateStore { return readOnlyState{d.stateStore} }
-
 func (d lockedStockDriver) StartUpgrade(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (string, error) {
 	job := d.policyJob(child, rollbackImage, configRef)
 	clusterupgrade.ConfigureLockedStock(job, string(child.UID), child.Spec.ConfigPatch == "")
 	return d.startJob(ctx, job)
 }
-
-// readOnlyState leaves the writing of rlark-state to the Job.
-type readOnlyState struct{ StateStore }
-
-func (readOnlyState) Save(context.Context, *ClusterState) error { return nil }

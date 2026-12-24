@@ -14,7 +14,7 @@ import (
 // start → monitor → success/failure → rollback. The driver provides the
 // concrete primitives used at each step.
 type UpgradeDriver interface {
-	// StateStore returns the StateStore used to persist cluster state
+	// StateStore returns the StateStore that holds the cluster state
 	// (current image + deploy config) across upgrades.
 	StateStore() StateStore
 
@@ -76,21 +76,14 @@ type ClusterState struct {
 	DeployConfig string
 }
 
-// StateStore persists and retrieves the ClusterState for the local data plane.
+// StateStore reads the ClusterState of the local data plane. A stock upgrade Job writes it.
 type StateStore interface {
 	// Get returns the current ClusterState.
 	// It returns an error matching apierrors.IsNotFound when no state exists yet.
 	Get(ctx context.Context) (*ClusterState, error)
-
-	// Save persists the ClusterState, creating the underlying resource if needed.
-	Save(ctx context.Context, state *ClusterState) error
 }
 
 const (
 	StateStoreName      = "rlark-state"
 	StateStoreNamespace = "rlark-system"
 )
-
-func upgradeConfigMapName(jobName string) string {
-	return "upgrade-" + jobName + "-config"
-}

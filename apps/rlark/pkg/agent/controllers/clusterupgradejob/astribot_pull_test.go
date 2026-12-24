@@ -28,11 +28,6 @@ func (b blockedStateStore) Get(context.Context) (*ClusterState, error) {
 	return nil, nil
 }
 
-func (b blockedStateStore) Save(context.Context, *ClusterState) error {
-	b.t.Fatal("image-only attempt wrote the stock state")
-	return nil
-}
-
 func TestImageOnlyAttemptDoesNotUseStockState(t *testing.T) {
 	scheme := runtime.NewScheme()
 	for _, register := range []func(*runtime.Scheme) error{corev1.AddToScheme, batchv1.AddToScheme, appsv1.AddToScheme, rlark.AddToScheme} {

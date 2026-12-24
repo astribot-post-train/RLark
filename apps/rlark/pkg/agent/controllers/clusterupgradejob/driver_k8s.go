@@ -6,7 +6,6 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -16,8 +15,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 )
 
-// K8sDriver implements UpgradeDriver for a Kubernetes data plane.
-// It runs upgrade/rollback as batchv1.Job and stores configs in ConfigMaps.
+// K8sDriver is what the drivers of a Kubernetes data plane share (policyDriver).
 type K8sDriver struct {
 	client            client.Client
 	namespace         string
@@ -38,43 +36,6 @@ func NewK8sDriver(c client.Client, managementCluster string) *K8sDriver {
 // StateStore returns the ConfigMap-backed StateStore.
 func (d *K8sDriver) StateStore() StateStore {
 	return d.stateStore
-}
-
-// PrepareConfig stores the merged deploy config as a ConfigMap.
-// The configRef returned is the ConfigMap name.
-func (d *K8sDriver) PrepareConfig(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, config string) (string, error) {
-	cmName := upgradeConfigMapName(job.Name)
-	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      cmName,
-			Namespace: d.namespace,
-		},
-		Data: map[string]string{
-			"deploy-config.yaml": config,
-		},
-	}
-	if err := d.client.Create(ctx, cm); err != nil {
-		// Tolerate AlreadyExists in case the agent restarted after creating
-		// the ConfigMap but before recording the job status.
-		if !apierrors.IsAlreadyExists(err) {
-			return "", fmt.Errorf("create upgrade configmap: %w", err)
-		}
-	}
-	return cmName, nil
-}
-
-// CleanupConfig deletes the per-upgrade ConfigMap. NotFound is success.
-func (d *K8sDriver) CleanupConfig(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) error {
-	err := d.client.Delete(ctx, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      upgradeConfigMapName(job.Name),
-			Namespace: d.namespace,
-		},
-	})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return err
-	}
-	return nil
 }
 
 // upgradeJob is the batchv1.Job that runs the rlark-upgrade image.
@@ -161,48 +122,6 @@ func (d *K8sDriver) upgradeJob(job *rlarkv1alpha1.ClusterUpgradeJob, rollbackIma
 	}
 }
 
-// StartUpgrade creates a batchv1.Job that runs the rlark-upgrade image.
-func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (string, error) {
-	k8sJob := d.upgradeJob(job, rollbackImage, configRef)
-	if err := d.client.Create(ctx, k8sJob); err != nil {
-		// If the job already exists (e.g. agent restarted after creating it),
-		// return the existing job name so the caller can resume monitoring.
-		if apierrors.IsAlreadyExists(err) {
-			return k8sJob.Name, nil
-		}
-		return "", fmt.Errorf("create upgrade job: %w", err)
-	}
-	return k8sJob.Name, nil
-}
-
-// CheckJobResult reads a batchv1.Job and returns its status plus the container
-// exit code, so the caller can distinguish "upgrade failed, rollback succeeded"
-// (exit code 2) from "upgrade failed, rollback also failed" (other non-zero).
-func (d *K8sDriver) CheckJobResult(ctx context.Context, jobName string) (*JobResult, error) {
-	var k8sJob batchv1.Job
-	err := d.client.Get(ctx, types.NamespacedName{
-		Namespace: d.namespace,
-		Name:      jobName,
-	}, &k8sJob)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return &JobResult{Status: JobStatusNotFound}, nil
-		}
-		return nil, err
-	}
-
-	if k8sJob.Status.Active > 0 {
-		return &JobResult{Status: JobStatusRunning}, nil
-	}
-	if k8sJob.Status.Succeeded > 0 {
-		return &JobResult{Status: JobStatusSucceeded, ExitCode: 0}, nil
-	}
-	if k8sJob.Status.Failed > 0 {
-		return d.failedJobResult(ctx, &k8sJob)
-	}
-	return &JobResult{Status: JobStatusRunning}, nil
-}
-
 // ─── ConfigMap-backed StateStore ──────────────────────────────────────────────
 
 // ConfigMapStateStore stores ClusterState as a ConfigMap in the local K8s cluster.
@@ -236,46 +155,4 @@ func (s *ConfigMapStateStore) Get(ctx context.Context) (*ClusterState, error) {
 		Image:        cm.Data["image"],
 		DeployConfig: cm.Data["deploy-config"],
 	}, nil
-}
-
-// Save creates or updates the ConfigMap with the given ClusterState.
-// An empty DeployConfig means the user did not provide a config patch for this
-// upgrade, so the existing deploy-config is left unchanged (it represents the
-// last explicitly provided configuration).
-func (s *ConfigMapStateStore) Save(ctx context.Context, state *ClusterState) error {
-	var cm corev1.ConfigMap
-	err := s.client.Get(ctx, types.NamespacedName{
-		Namespace: s.namespace,
-		Name:      s.name,
-	}, &cm)
-	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("get state configmap: %w", err)
-		}
-		cm = corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      s.name,
-				Namespace: s.namespace,
-			},
-			Data: map[string]string{},
-		}
-		if state.DeployConfig != "" {
-			cm.Data["deploy-config"] = state.DeployConfig
-		}
-		cm.Data["image"] = state.Image
-		if createErr := s.client.Create(ctx, &cm); createErr != nil {
-			return fmt.Errorf("create state configmap: %w", createErr)
-		}
-		return nil
-	}
-
-	if cm.Data == nil {
-		cm.Data = make(map[string]string)
-	}
-	delete(cm.Data, clusterupgrade.StockAttemptKey)
-	cm.Data["image"] = state.Image
-	if state.DeployConfig != "" {
-		cm.Data["deploy-config"] = state.DeployConfig
-	}
-	return s.client.Update(ctx, &cm)
 }
