@@ -2,7 +2,6 @@ package stationapi
 
 import (
 	"context"
-	"slices"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -18,11 +17,11 @@ func agentNamespace(ctx context.Context, management dynamic.Interface, clusterID
 	if err != nil {
 		return "", err
 	}
-	registered := slices.IndexFunc(clusters, func(cluster rlarkv1alpha1.Cluster) bool { return cluster.Name == clusterID })
-	if registered < 0 || clusters[registered].Spec.AgentNamespace == "" {
-		return "", stationidentity.ErrClusterNotRegistered
+	for _, cluster := range clusters {
+		if cluster.Name == clusterID {
+			_, err := rlarkv1alpha1.ClusterOfNamespace(clusters, cluster.Spec.AgentNamespace)
+			return cluster.Spec.AgentNamespace, err
+		}
 	}
-	namespace := clusters[registered].Spec.AgentNamespace
-	_, err = rlarkv1alpha1.ClusterOfNamespace(clusters, namespace)
-	return namespace, err
+	return "", stationidentity.ErrClusterNotRegistered
 }

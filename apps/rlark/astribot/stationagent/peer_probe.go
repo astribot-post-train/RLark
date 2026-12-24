@@ -31,11 +31,15 @@ func (a *Agent) probePeers(ctx context.Context) []v1alpha1.StationProbe {
 	}
 	probes := make([]v1alpha1.StationProbe, 0, len(config.Peers))
 	for _, peer := range config.Peers {
+		if len(peer.AllowedIPs) == 0 {
+			continue
+		}
 		// The first prefix of a peer is its own tunnel address.
-		if len(peer.AllowedIPs) > 0 && strings.HasSuffix(peer.AllowedIPs[0], "/32") && len(probes) < stationidentity.MaxProbes {
-			probes = append(probes, v1alpha1.StationProbe{Target: strings.TrimSuffix(peer.AllowedIPs[0], "/32"), Via: config.Interface})
+		if address, single := strings.CutSuffix(peer.AllowedIPs[0], "/32"); single {
+			probes = append(probes, v1alpha1.StationProbe{Target: address, Via: config.Interface})
 		}
 	}
+	probes = probes[:min(len(probes), stationidentity.MaxProbes)]
 	probeCtx, cancel := context.WithTimeout(ctx, min(a.config.RequestLimit, stationidentity.PeerProbeBudget))
 	defer cancel()
 	var wait sync.WaitGroup

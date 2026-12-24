@@ -51,13 +51,13 @@ func (b *Bootstrap) bundle(w http.ResponseWriter, r *http.Request) {
 func (b *Bootstrap) serveBundleDigest(w http.ResponseWriter, r *http.Request) {
 	// The first answer after the installer changes reads all of it.
 	b.allowBundleRead(w)
-	digest, err := b.BundleDigest()
+	bundleDigest, err := b.BundleDigest()
 	if err != nil {
 		unavailable(w, r, "installer digest", err, "the installer cannot be read")
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain")
-	_, _ = io.WriteString(w, digest+"\n")
+	_, _ = io.WriteString(w, bundleDigest+"\n")
 }
 
 // BundleDigest is the sha256 of the installer, computed again only when its file changes.
@@ -72,10 +72,10 @@ func (b *Bootstrap) BundleDigest() (string, error) {
 	if stamp == b.bundleStamp {
 		return b.bundleDigest, nil
 	}
-	digest, err := digest.File(b.BundleFile)
+	bundleDigest, err := digest.File(b.BundleFile)
 	if err != nil {
 		return "", err
 	}
-	b.bundleDigest, b.bundleStamp = digest, stamp
-	return digest, nil
+	b.bundleDigest, b.bundleStamp = bundleDigest, stamp
+	return bundleDigest, nil
 }

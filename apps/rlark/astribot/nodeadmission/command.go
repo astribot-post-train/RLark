@@ -26,11 +26,8 @@ func leafUplinkOf(network *v1alpha1.SiteNetwork, clusterID, nodeName, site strin
 		}
 	}
 	for _, entry := range network.Spec.Sites {
-		its := entry.Name == site
-		if site == "" {
-			its = slices.Contains(entry.Clusters, clusterID)
-		}
-		if its && entry.LeafUplink != nil {
+		ofCluster := site == "" && slices.Contains(entry.Clusters, clusterID)
+		if (entry.Name == site || ofCluster) && entry.LeafUplink != nil {
 			return entry.LeafUplink.Gateway
 		}
 	}
@@ -51,7 +48,7 @@ func stationAPIFor(network *v1alpha1.SiteNetwork, clusterID, nodeName string, bo
 // digest it carries, and verifies every connection after that with it. A machine behind a device of its own first makes
 // the device let it out, running the device's setup only if it is, byte for byte, the file Station API serves now.
 func (svc Service) siteCommand(ctx context.Context, admission View, join joinCode) (string, error) {
-	device, err := svc.leafDevice(ctx, admission, join)
+	device, err := svc.deviceOf(ctx, admission, join)
 	if err != nil {
 		return "", err
 	}
@@ -66,9 +63,9 @@ func (svc Service) siteCommand(ctx context.Context, admission View, join joinCod
 // digest of that setup.
 type leafDevice struct{ User, Address, SetupDigest string }
 
-// leafDevice is the device of a machine of a class that stands behind one (NodeClass, uplink) on a site that says
+// deviceOf is the device of a machine of a class that stands behind one (NodeClass, uplink) on a site that says
 // where it is (leafUplink); nil for any other machine.
-func (svc Service) leafDevice(ctx context.Context, admission View, join joinCode) (*leafDevice, error) {
+func (svc Service) deviceOf(ctx context.Context, admission View, join joinCode) (*leafDevice, error) {
 	address, class := leafUplinkOf(join.network, admission.ClusterID, admission.NodeName, admission.Site), admission.NodeClass
 	if address == "" || class == "" {
 		return nil, nil
@@ -80,9 +77,9 @@ func (svc Service) leafDevice(ctx context.Context, admission View, join joinCode
 	if declared.Spec.Uplink == nil || declared.Spec.Access == nil {
 		return nil, nil
 	}
-	digest, err := svc.Bootstrap.Digest(ctx, "/b/"+join.code+"/uplink")
+	setupDigest, err := svc.Bootstrap.Digest(ctx, "/b/"+join.code+"/uplink")
 	if err != nil {
 		return nil, fmt.Errorf("read the uplink setup of NodeClass %s: %w", class, err)
 	}
-	return &leafDevice{User: declared.Spec.Access.Entry.User, Address: address, SetupDigest: digest}, nil
+	return &leafDevice{User: declared.Spec.Access.Entry.User, Address: address, SetupDigest: setupDigest}, nil
 }

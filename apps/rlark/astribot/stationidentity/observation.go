@@ -105,7 +105,8 @@ func ValidateWireguard(o *nodeapi.WireguardObservation, now time.Time) error {
 		_, repeated := peers[peer.PublicKey]
 		_, validKey := WireguardKey(peer.PublicKey)
 		ahead := peer.LatestHandshake != nil && peer.LatestHandshake.After(now.Add(time.Minute))
-		if repeated || !validKey || ahead || peer.ReceivedBytes < 0 || peer.SentBytes < 0 {
+		negative := min(peer.ReceivedBytes, peer.SentBytes) < 0
+		if repeated || !validKey || ahead || negative {
 			return errors.New("invalid WireGuard peer observation")
 		}
 		peers[peer.PublicKey] = struct{}{}
