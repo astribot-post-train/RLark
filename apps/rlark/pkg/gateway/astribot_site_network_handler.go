@@ -185,7 +185,7 @@ func checkSiteDiscovery(discovery *stationv1alpha1.SiteNetworkDiscovery) error {
 
 // decodeSiteDiscovery reads a request's discovery: nil (null) takes the site's discovery away. enabled and from are
 // required, intervalSeconds is 30 unless given.
-func decodeSiteDiscovery(raw json.RawMessage) (*stationv1alpha1.SiteNetworkDiscovery, *stationRefusal) {
+func decodeSiteDiscovery(raw json.RawMessage) (*stationv1alpha1.SiteNetworkDiscovery, *refusal) {
 	if strings.TrimSpace(string(raw)) == "null" {
 		return nil, nil
 	}
@@ -200,7 +200,7 @@ func decodeSiteDiscovery(raw json.RawMessage) (*stationv1alpha1.SiteNetworkDisco
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&value); err != nil {
-		return nil, &stationRefusal{status: http.StatusBadRequest, code: CodeInvalidRequestBody, message: "the request must be one JSON object of the documented fields"}
+		return nil, refuse(http.StatusBadRequest, CodeInvalidRequestBody, "the request must be one JSON object of the documented fields")
 	}
 	if value.Enabled == nil {
 		return nil, refuseInvalid("discovery.enabled is required")
@@ -237,13 +237,13 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 	}
 	discovery, refused := decodeSiteDiscovery(request.Discovery)
 	if refused != nil {
-		refused.answer(c)
+		respondRefusal(c, refused)
 		return
 	}
 	ctx := c.Request.Context()
 	network, previous, refused := g.networkWithDiscovery(ctx, request.ResourceVersion, site, discovery)
 	if refused != nil {
-		refused.answer(c)
+		respondRefusal(c, refused)
 		return
 	}
 	classes, err := listTyped[stationv1alpha1.NodeClass](ctx, g.stationClient.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
@@ -253,7 +253,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 	}
 	updated, refused := g.writeSiteNetwork(ctx, network)
 	if refused != nil {
-		refused.answer(c)
+		respondRefusal(c, refused)
 		return
 	}
 	before, after := *cmp.Or(previous, &stationv1alpha1.SiteNetworkDiscovery{}), *cmp.Or(discovery, &stationv1alpha1.SiteNetworkDiscovery{})
@@ -274,7 +274,7 @@ func discoverySourceString(from stationv1alpha1.SiteNetworkDiscoverySource) stri
 
 // networkWithDiscovery is the SiteNetwork of the version the caller read with the site's discovery changed, not yet
 // written, and what the discovery was.
-func (g *Gateway) networkWithDiscovery(ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *stationRefusal) {
+func (g *Gateway) networkWithDiscovery(ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refusal) {
 	network, err := getTyped[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
 	if err != nil {
 		return nil, nil, refuseKubeError("SiteNetwork request failed", err)
@@ -284,7 +284,7 @@ func (g *Gateway) networkWithDiscovery(ctx context.Context, version, site string
 	}
 	index := slices.IndexFunc(network.Spec.Sites, func(entry stationv1alpha1.SiteNetworkSite) bool { return entry.Name == site })
 	if index < 0 {
-		return nil, nil, &stationRefusal{status: http.StatusNotFound, code: CodeResourceNotFound, message: "site not found"}
+		return nil, nil, refuse(http.StatusNotFound, CodeResourceNotFound, "site not found")
 	}
 	if discovery != nil {
 		fromHub := slices.ContainsFunc(network.Spec.Nodes, func(node stationv1alpha1.SiteNetworkNode) bool {
@@ -306,7 +306,7 @@ func (g *Gateway) networkWithDiscovery(ctx context.Context, version, site string
 	return &network, previous, nil
 }
 
-func (g *Gateway) writeSiteNetwork(ctx context.Context, network *stationv1alpha1.SiteNetwork) (*stationv1alpha1.SiteNetwork, *stationRefusal) {
+func (g *Gateway) writeSiteNetwork(ctx context.Context, network *stationv1alpha1.SiteNetwork) (*stationv1alpha1.SiteNetwork, *refusal) {
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(network)
 	if err != nil {
 		return nil, refuseKubeError(siteNetworkUpdateFailed, err)

@@ -127,21 +127,21 @@ func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (o
 	operationClient := g.stationClient.Resource(stationidentity.NodeOperationGVR)
 	operationList, err := operationClient.Namespace("").List(ctx, selector)
 	if err != nil {
-		return 0, 0, &refusal{http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed"}
+		return 0, 0, refuse(http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
 	}
 	for _, operation := range operationList.Items {
 		if err := operationClient.Namespace(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return 0, 0, &refusal{http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed"}
+			return 0, 0, refuse(http.StatusBadGateway, "NODE_OPERATION_DELETE_FAILED", "node operation delete failed")
 		}
 	}
 	joinClient := g.kubeClient.RlinfV1alpha1().NodeJoins()
 	joinList, err := joinClient.List(ctx, selector)
 	if err != nil {
-		return 0, 0, &refusal{http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed"}
+		return 0, 0, refuse(http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
 	}
 	for _, join := range joinList.Items {
 		if err := joinClient.Delete(ctx, join.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return 0, 0, &refusal{http.StatusBadGateway, "NODE_JOIN_DELETE_FAILED", "node join delete failed"}
+			return 0, 0, refuse(http.StatusBadGateway, "NODE_JOIN_DELETE_FAILED", "node join delete failed")
 		}
 	}
 	return len(operationList.Items), len(joinList.Items), nil

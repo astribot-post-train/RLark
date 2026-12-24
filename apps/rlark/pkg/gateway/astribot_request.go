@@ -7,18 +7,42 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// refusal is a request refused for the state of what it is about, as it is answered.
+// refusal is why a request is not carried out, as the handler answers it. The rules return it, so they are read without
+// the HTTP around them.
 type refusal struct {
-	status        int
-	code, message string
+	status                int
+	code, message, reason string
 }
 
 func (r *refusal) Error() string { return r.message }
 
 func respondRefusal(c *gin.Context, refused *refusal) {
-	respondError(c, refused.status, refused.code, refused.message)
+	respondErrorFull(c, refused.status, refused.code, refused.reason, refused.message, nil)
+}
+
+func refuse(status int, code, message string) *refusal {
+	return &refusal{status: status, code: code, message: message}
+}
+
+func refuseInvalid(message string) *refusal {
+	return refuse(http.StatusBadRequest, CodeInvalidRequest, message)
+}
+
+func refuseConflict(message string) *refusal {
+	return refuse(http.StatusConflict, CodeResourceConflict, message)
+}
+
+func refuseUnavailable(message string) *refusal {
+	return refuse(http.StatusBadGateway, CodeUpstreamUnavailable, message)
+}
+
+// refuseKubeError is respondKubeError's answer.
+func refuseKubeError(message string, err error) *refusal {
+	status, code := kubeErrorStatus(err)
+	return &refusal{status: status, code: code, message: message, reason: string(apierrors.ReasonForError(err))}
 }
 
 // readOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes. An empty body is

@@ -53,12 +53,12 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 	}
 	ctx, name := c.Request.Context(), stationidentity.NodeOperationName(request.ClusterID, request.RequestID)
 	if refused := g.removalRefusal(ctx, namespace, name, request); refused != nil {
-		refused.answer(c)
+		respondRefusal(c, refused)
 		return
 	}
 	operation, replayed, refused := g.createRemoval(ctx, namespace, name, request, c.GetString(authSubjectKey))
 	if refused != nil {
-		refused.answer(c)
+		respondRefusal(c, refused)
 		return
 	}
 	if !replayed {
@@ -90,7 +90,7 @@ func validateNodeOperationCreate(r nodeOperationCreateRequest) error {
 }
 
 // removalRefusal is why the node is not removed now, by the operation of this name; nil when it may be.
-func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, request nodeOperationCreateRequest) *stationRefusal {
+func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, request nodeOperationCreateRequest) *refusal {
 	if request.NodeUID == "" {
 		record, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, request.NodeName, metav1.GetOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
@@ -120,8 +120,7 @@ func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, re
 		other := &operations[i]
 		removesNode := other.Spec.Action == "Remove" && other.Spec.NodeName == request.NodeName
 		if other.Name != name && removesNode && !nodeOperationEnded(other.Status.Phase) {
-			return &stationRefusal{status: http.StatusConflict, code: "NODE_OPERATION_IN_PROGRESS",
-				message: fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, other.Name)}
+			return refuse(http.StatusConflict, "NODE_OPERATION_IN_PROGRESS", fmt.Sprintf("node %s already has a removal in progress (%s); wait for it to finish or retry after it stops", request.NodeName, other.Name))
 		}
 	}
 	return nil
@@ -130,7 +129,7 @@ func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, re
 // createRemoval asks station-controller for the removal, which logs in nowhere: the node is reset from inside its
 // cluster. Without a UID it is of whatever is under the name: the Node its cluster has then, or what RLark keeps of a
 // name that has none (a join that never finished). The same request made again is answered with its operation.
-func (g *Gateway) createRemoval(ctx context.Context, namespace, name string, request nodeOperationCreateRequest, actor string) (operation *unstructured.Unstructured, replayed bool, refused *stationRefusal) {
+func (g *Gateway) createRemoval(ctx context.Context, namespace, name string, request nodeOperationCreateRequest, actor string) (operation *unstructured.Unstructured, replayed bool, refused *refusal) {
 	spec, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(&stationv1alpha1.NodeOperationSpec{
 		RequestID: request.RequestID, Action: request.Action, ClusterID: request.ClusterID,
 		NodeName: request.NodeName, NodeUID: request.NodeUID, RequestedBy: actor,

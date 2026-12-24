@@ -54,7 +54,7 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 	for retried := false; ; retried = true {
 		holder, stopped, refused := g.robotHolder(ctx, machine, namespace, name)
 		if refused != nil {
-			refused.answer(c)
+			respondRefusal(c, refused)
 			return
 		}
 		if holder == request.Holder && !stopped {
@@ -111,7 +111,7 @@ func (g *Gateway) joinedMachine(c *gin.Context, name, namespace string) (*unstru
 // robotHolder is who holds the robot, and whether its last change of hands stopped; refused while one is under way or
 // when nobody ever held it. A Machine without an admission (its change of hands was withdrawn, or it joined before
 // robots could change hands) is held as its NodeAdmission says, as station-controller reads it too.
-func (g *Gateway) robotHolder(ctx context.Context, machine *unstructured.Unstructured, namespace, name string) (holder string, stopped bool, refused *stationRefusal) {
+func (g *Gateway) robotHolder(ctx context.Context, machine *unstructured.Unstructured, namespace, name string) (holder string, stopped bool, refused *refusal) {
 	joins, err := g.machineJoins(ctx)
 	if err != nil {
 		return "", false, refuseUnavailable("NodeOperation request failed")

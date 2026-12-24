@@ -47,7 +47,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		return
 	}
 	if refused := g.stationInUse(ctx, &record); refused != nil {
-		refused.answer(c)
+		respondRefusal(c, refused)
 		return
 	}
 	uid, version := record.UID, record.ResourceVersion
@@ -65,7 +65,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 }
 
 // stationInUse refuses to delete the record of a node that is in its cluster; nil when the record may go.
-func (g *Gateway) stationInUse(ctx context.Context, record *stationv1alpha1.NetworkEnrollment) *stationRefusal {
+func (g *Gateway) stationInUse(ctx context.Context, record *stationv1alpha1.NetworkEnrollment) *refusal {
 	phase := stations.EnrollmentPhase(record)
 	if record.Spec.Retired || phase == "Conflict" {
 		return nil

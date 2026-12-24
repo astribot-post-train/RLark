@@ -101,7 +101,7 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	snapshot, refused := g.readBodySnapshot(ctx, observation, agentID, name, uid, body)
 	switch {
 	case refused != nil:
-		refused.answer(c)
+		respondRefusal(c, refused)
 	case snapshot == nil:
 		c.JSON(http.StatusOK, gin.H{"state": "unavailable", "body": body, "capabilities": capabilities})
 	default:
@@ -112,7 +112,7 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 const bodyObserverPods = "/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods"
 
 // readBodySnapshot asks the robot's body observer for its state, nil when no observer runs there or it serves none.
-func (g *Gateway) readBodySnapshot(ctx context.Context, observation stations.ObservationRoutes, agentID, name, uid, body string) (*stationBodySnapshot, *stationRefusal) {
+func (g *Gateway) readBodySnapshot(ctx context.Context, observation stations.ObservationRoutes, agentID, name, uid, body string) (*stationBodySnapshot, *refusal) {
 	pod, err := bodyObserverPod(ctx, observation, agentID, name)
 	if err != nil {
 		return nil, refuseUnavailable("Body observer is unavailable")

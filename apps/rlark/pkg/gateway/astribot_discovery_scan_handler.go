@@ -129,7 +129,7 @@ func (g *Gateway) discoveryScan(ctx context.Context, site, startID string) (resu
 		}
 		index := slices.IndexFunc(network.Spec.Sites, func(entry stationv1alpha1.SiteNetworkSite) bool { return entry.Name == site })
 		if index < 0 {
-			return &refusal{http.StatusNotFound, CodeResourceNotFound, "site not found"}
+			return refuse(http.StatusNotFound, CodeResourceNotFound, "site not found")
 		}
 		scan, err := stationidentity.DiscoveryScanFor(rawNetwork, site)
 		if err != nil || scan.ID == "" && !start {
@@ -170,11 +170,11 @@ func newDiscoveryScan(network *stationv1alpha1.SiteNetwork, site stationv1alpha1
 	scan := stationidentity.DiscoveryScan{ID: id, StartedAt: now, Hubs: discoveryScanHubs(hubs, site.Name)}
 	switch {
 	case site.Discovery == nil || !site.Discovery.Enabled:
-		return scan, &refusal{http.StatusConflict, CodeResourceConflict, "save discovery settings for this site before scanning"}
+		return scan, refuseConflict("save discovery settings for this site before scanning")
 	case network.Status.ObservedGeneration < network.Generation:
-		return scan, &refusal{http.StatusConflict, CodeResourceConflict, "discovery settings are still being applied"}
+		return scan, refuseConflict("discovery settings are still being applied")
 	case len(scan.Hubs) == 0:
-		return scan, &refusal{http.StatusConflict, CodeResourceConflict, "no enrolled Hub has received discovery settings for this site"}
+		return scan, refuseConflict("no enrolled Hub has received discovery settings for this site")
 	}
 	return scan, nil
 }
