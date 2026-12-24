@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	stderrors "errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -12,89 +11,13 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/storage"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
-
-// StorageClassData 定义StorageClass的响应数据结构.
-type StorageClassData struct {
-	Name             string   `json:"name"`
-	StorageClassName string   `json:"storageClassName"`
-	Clusters         []string `json:"clusters"`
-	Description      string   `json:"description"`
-	Bucket           string   `json:"bucket"`
-	Provider         string   `json:"provider"`
-	Endpoint         string   `json:"endpoint"`
-	Region           string   `json:"region"`
-	PathStyle        bool     `json:"pathStyle"`
-	AccessKeyId      string   `json:"accessKeyId"`
-	TenantID         string   `json:"tenantID"`
-	CreatedBy        string   `json:"createdBy,omitempty"`
-	CreatedAt        string   `json:"createdAt"`
-	storageconfig.ClassView
-}
 
 // Provider 定义存储提供商信息.
 type Provider struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
-}
-
-// listStorageClass reads StorageClass declarations from the management plane.
-// The distribution controllers own delivery to the data plane, so listing does
-// not need to contact cluster agents.
-func (g *Gateway) listStorageClass(c *gin.Context) {
-	secrets, err := storageconfig.ListClassSecrets(c.Request.Context(), g.rawClient, g.managementNamespace())
-	if err != nil {
-		respondKubeError(c, fmt.Sprintf("list storage class replications: %v", err), err)
-		return
-	}
-	requestedClusters := parseStorageClassClusters(c.Query("clusters"))
-	data := make(map[string]*StorageClassData, len(secrets))
-	for i := range secrets {
-		class, err := storageconfig.ClassFromSecret(&secrets[i])
-		if err != nil {
-			log.FromContext(c.Request.Context()).Error(err, "invalid storage class replication", "secret", secrets[i].Name)
-			respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid storage class data")
-			return
-		}
-		stored := class.Stored
-		clusters := stored.Clusters
-		if len(requestedClusters) != 0 {
-			clusters = intersectStorageClassClusters(clusters, requestedClusters)
-			if len(clusters) == 0 {
-				continue
-			}
-		}
-		view, err := storageconfig.DescribeClass(class.ID, stored)
-		if err != nil {
-			respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid storage mount policy")
-			return
-		}
-		data[stored.Name] = storageClassData(class, clusters, view)
-	}
-	c.JSON(http.StatusOK, gin.H{"data": data, "success": true})
-}
-
-func parseStorageClassClusters(value string) map[string]struct{} {
-	clusters := map[string]struct{}{}
-	for _, cluster := range strings.Split(value, ",") {
-		cluster = strings.TrimSpace(cluster)
-		if cluster != "" {
-			clusters[cluster] = struct{}{}
-		}
-	}
-	return clusters
-}
-
-func intersectStorageClassClusters(clusters []string, requested map[string]struct{}) []string {
-	filtered := make([]string, 0, len(clusters))
-	for _, cluster := range clusters {
-		if _, ok := requested[cluster]; ok {
-			filtered = append(filtered, cluster)
-		}
-	}
-	return filtered
 }
 
 // listProvider 列出支持的存储提供商. 目录由 storage.Providers 单一维护,
@@ -110,118 +33,6 @@ func (g *Gateway) listProvider(c *gin.Context) {
 		"data":    providers,
 		"success": true,
 	})
-}
-
-const CodeStorageClassRequiredFields = "STORAGE_CLASS_REQUIRED_FIELDS"
-
-// createStorageClass stores a Replication declaration. The Replication and
-// Delivery controllers apply the StorageClass bundle to selected clusters.
-func (g *Gateway) createStorageClass(c *gin.Context) {
-	var req storageconfig.ClassRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
-		return
-	}
-	if !g.borrowStorageCredentials(c, &req) {
-		return
-	}
-	stored, err := storageconfig.NormalizeClass(req)
-	if err != nil {
-		respondStorageClassValidationError(c, err)
-		return
-	}
-	if err := validateStorageClassCredentials(c.Request.Context(), stored); err != nil {
-		respondStorageClassCredentialValidationError(c, err)
-		return
-	}
-	if !g.storageNameFree(c, stored.Name) {
-		return
-	}
-	class, err := storageconfig.CreateClass(c.Request.Context(), g.rawClient, g.managementNamespace(), stored, c.GetString(authSubjectKey))
-	if err != nil {
-		if stderrors.Is(err, storageconfig.ErrClassIDAllocation) {
-			respondError(c, http.StatusInternalServerError, CodeInternalError, err.Error())
-		} else {
-			respondKubeError(c, fmt.Sprintf("create storage class replication: %v", err), err)
-		}
-		return
-	}
-	if !g.storageDeclarationWritten(c, class) {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true})
-}
-
-// updateStorageClass updates the Replication declaration selected by the legacy
-// name route while retaining its stable internal identity.
-func (g *Gateway) updateStorageClass(c *gin.Context) {
-	name := c.Param("name")
-	var req storageconfig.ClassRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
-		return
-	}
-	if req.Name == "" {
-		req.Name = name
-	}
-	class, ok := g.prepareStorageUpdate(c, name, &req)
-	if !ok {
-		return
-	}
-	stored, err := storageconfig.NormalizeClass(req)
-	if err != nil {
-		respondStorageClassValidationError(c, err)
-		return
-	}
-	if err := validateStorageClassCredentials(c.Request.Context(), stored); err != nil {
-		respondStorageClassCredentialValidationError(c, err)
-		return
-	}
-	class.Stored = stored
-	if err := storageconfig.UpdateClass(c.Request.Context(), g.rawClient, class); err != nil {
-		respondStorageDeclarationError(c, "update", err)
-		return
-	}
-	if !g.storageDeclarationWritten(c, class, name, stored.Name) {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true})
-}
-
-// deleteStorageClass deletes the Replication declaration selected by the legacy
-// name route. Distribution finalizers clean up Delivery declarations and local objects.
-func (g *Gateway) deleteStorageClass(c *gin.Context) {
-	name := c.Param("name")
-	class, err := storageconfig.ClassByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
-	if err != nil {
-		respondStorageDeclarationError(c, "get", err)
-		return
-	}
-	if err := storageconfig.DeleteDeclaration(c.Request.Context(), g.rawClient, class.Secret); err != nil {
-		respondStorageDeclarationError(c, "delete", err)
-		return
-	}
-	class.Stored.ClusterMountEndpoints = nil // its endpoint declarations go with it
-	if !g.storageDeclarationWritten(c, class, name) {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true})
-}
-
-func respondStorageClassValidationError(c *gin.Context, err error) {
-	var validationErr *storageconfig.RequiredFieldsError
-	if stderrors.As(err, &validationErr) {
-		respondErrorWithDetails(c, http.StatusBadRequest, CodeStorageClassRequiredFields, validationErr.Error(), map[string]any{"fields": validationErr.Fields})
-		return
-	}
-	respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
-}
-
-var validateStorageClassCredentials = storageconfig.ValidateClassCredentials
-
-func respondStorageClassCredentialValidationError(c *gin.Context, err error) {
-	log.FromContext(c.Request.Context()).Error(err, "storage credential validation failed")
-	respondError(c, http.StatusBadRequest, CodeInvalidRequest, storageconfig.CredentialErrorMessage(err))
 }
 
 // --- Storage class file operation handlers ---
