@@ -64,7 +64,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	responseTime := int64(240)
 	observation := stationidentity.Observation{
 		BootTime:  &receivedAt,
-		Wireguard: &stationidentity.WireguardObservation{Interface: "st-wg0", Addresses: []string{"10.254.240.10/32"}},
+		Wireguard: &nodeapi.WireguardObservation{Interface: "st-wg0", Addresses: []string{"10.254.240.10/32"}},
 		Probes:    []v1alpha1.StationProbe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
 		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     v1alpha1.AgentProgram{Digest: strings.Repeat("cd", 32)},
@@ -326,9 +326,9 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 	}
 }
 
-func reportedWireguard(t *testing.T, report string) *stationidentity.WireguardObservation {
+func reportedWireguard(t *testing.T, report string) *nodeapi.WireguardObservation {
 	t.Helper()
-	var wireguard stationidentity.WireguardObservation
+	var wireguard nodeapi.WireguardObservation
 	if err := json.Unmarshal([]byte(report), &wireguard); err != nil {
 		t.Fatal(err)
 	}

@@ -34,7 +34,7 @@ func (s *KubernetesObservationSink) Store(
 ) error {
 	namespace, err := agentNamespace(ctx, s.Client, evidence.ClusterID)
 	if err != nil {
-		return fmt.Errorf("resolve observation namespace: %w", err)
+		return err
 	}
 	members, err := s.peerMembers(ctx, observation.Wireguard)
 	if err != nil {
@@ -71,7 +71,7 @@ func (s *KubernetesObservationSink) Store(
 // or the node a redeemed admission or the SiteNetwork gives it to before it enrolls (that a peer reports such a key
 // says its tunnel has taken the new node's document); another key is not stored.
 func (s *KubernetesObservationSink) peerMembers(
-	ctx context.Context, wireguard *stationidentity.WireguardObservation,
+	ctx context.Context, wireguard *nodeapi.WireguardObservation,
 ) (map[string]string, error) {
 	members := map[string]string{}
 	if wireguard == nil || len(wireguard.Peers) == 0 {
@@ -127,7 +127,7 @@ type identityPatch struct {
 
 // wireguardPatch is the reported tunnel with its peers by member name.
 type wireguardPatch struct {
-	stationidentity.WireguardObservation
+	nodeapi.WireguardObservation
 	Peers []namedPeer `json:"peers"`
 }
 
@@ -148,7 +148,7 @@ func observationStatus(
 		},
 		Probes:   append([]v1alpha1.StationProbe{}, observation.Probes...),
 		BootTime: observation.BootTime, Gateway: observation.Gateway, Agent: observation.Agent,
-		Pressures: append([]string{}, evidence.NodePressures...),
+		Pressures: evidence.NodePressures,
 	}
 	if wireguard := observation.Wireguard; wireguard != nil {
 		peers := make([]namedPeer, 0, len(wireguard.Peers))

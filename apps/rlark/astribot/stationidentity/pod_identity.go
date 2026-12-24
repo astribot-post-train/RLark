@@ -33,7 +33,7 @@ type Evidence struct {
 	// systemUUID, the kubelet's reading of the machine's firmware, tells a reinstalled machine from another one.
 	NodeLabels map[string]string
 	NodeInfo   corev1.NodeSystemInfo
-	// NodePressures are the pressure conditions that are True on that Node.
+	// NodePressures are the pressure conditions that are True on that Node; an empty list says it is under none.
 	NodePressures []string
 }
 
@@ -99,7 +99,6 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	}, nil
 }
 
-// pressuresOf are the pressure conditions that are True on the Node.
 func pressuresOf(node *corev1.Node) []string {
 	kinds := []corev1.NodeConditionType{corev1.NodeDiskPressure, corev1.NodeMemoryPressure, corev1.NodePIDPressure}
 	pressures := []string{}

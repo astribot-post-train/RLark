@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -19,9 +20,9 @@ type ObservationRequest struct {
 
 // Observation is one report of a node's station-agent.
 type Observation struct {
-	BootTime  *time.Time              `json:"bootTime,omitempty"`
-	Wireguard *WireguardObservation   `json:"wireguard,omitempty"`
-	Probes    []v1alpha1.StationProbe `json:"probes,omitempty"`
+	BootTime  *time.Time                    `json:"bootTime,omitempty"`
+	Wireguard *nodeapi.WireguardObservation `json:"wireguard,omitempty"`
+	Probes    []v1alpha1.StationProbe       `json:"probes,omitempty"`
 	// Gateway is what the node's station-gateway states of itself in its observation file (none while it is not
 	// reconciling), Agent the station-agent that sends the report.
 	Gateway *nodeapi.GatewayProgram `json:"gateway,omitempty"`
@@ -41,7 +42,7 @@ func (o Observation) Validate(now time.Time) error {
 		}
 	}
 	if o.Wireguard != nil {
-		if err := o.Wireguard.Validate(now); err != nil {
+		if err := ValidateWireguard(o.Wireguard, now); err != nil {
 			return err
 		}
 	}
@@ -58,12 +59,10 @@ func (o Observation) Validate(now time.Time) error {
 const PeerProbeBudget = 3 * time.Second
 
 func validateProbe(probe v1alpha1.StationProbe) error {
-	named := probe.Target != "" && len(probe.Target) <= 256 && len(probe.Via) <= 256
-	if !named || !within(probe.RTTMillis, 600000) {
+	if probe.Target == "" || max(len(probe.Target), len(probe.Via)) > 256 || !within(probe.RTTMillis, 600000) {
 		return errors.New("invalid probe")
 	}
-	answeredUnconnected := probe.ResponseMicros != nil && !probe.OK
-	if answeredUnconnected || !within(probe.ResponseMicros, PeerProbeBudget.Microseconds()) {
+	if (probe.ResponseMicros != nil && !probe.OK) || !within(probe.ResponseMicros, PeerProbeBudget.Microseconds()) {
 		return errors.New("invalid Station peer response duration")
 	}
 	return nil
@@ -77,18 +76,9 @@ func within(duration *int64, limit int64) bool {
 // WireguardObservationPeers is ten times what a hub of a hundred leaves reports.
 const WireguardObservationPeers = 1024
 
-// WireguardObservation is what a node reports of its tunnel. It tells its peers by public key and names none: the name a
-// peer is stored under is the member the server finds enrolled with that key.
-type WireguardObservation struct {
-	Interface string                  `json:"interface"`
-	PublicKey string                  `json:"publicKey,omitempty"`
-	Addresses []string                `json:"addresses,omitempty"`
-	Peers     []nodeapi.WireguardPeer `json:"peers,omitempty"`
-}
-
-// Validate checks what a node, or its gateway, says of its tunnel. A handshake carries the node's clock, which may run
-// ahead of the server's; one further ahead than a minute is not a time the node observed.
-func (o *WireguardObservation) Validate(now time.Time) error {
+// ValidateWireguard checks what a node, or its gateway, says of its tunnel. A handshake carries the node's clock, which
+// may run ahead of the server's; one further ahead than a minute is not a time the node observed.
+func ValidateWireguard(o *nodeapi.WireguardObservation, now time.Time) error {
 	named := o.Interface != "" && len(o.Interface) <= 15
 	if !named || len(o.Addresses) > 16 || len(o.Peers) > WireguardObservationPeers {
 		return errors.New("invalid WireGuard observation")
@@ -98,15 +88,14 @@ func (o *WireguardObservation) Validate(now time.Time) error {
 			return errors.New("invalid WireGuard public key")
 		}
 	}
-	addresses := make(map[string]struct{}, len(o.Addresses))
-	for _, address := range o.Addresses {
+	for i, address := range o.Addresses {
 		if _, _, err := net.ParseCIDR(address); err != nil || len(address) > 64 {
 			return errors.New("invalid WireGuard address")
 		}
-		if _, exists := addresses[address]; exists {
+		// The record's list is a set: one address twice would have the whole report refused when it is stored.
+		if slices.Contains(o.Addresses[:i], address) {
 			return errors.New("duplicate WireGuard address")
 		}
-		addresses[address] = struct{}{}
 	}
 	peers := make(map[string]struct{}, len(o.Peers))
 	for _, peer := range o.Peers {

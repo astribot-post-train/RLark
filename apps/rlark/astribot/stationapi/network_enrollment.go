@@ -64,7 +64,7 @@ func (s *KubernetesNetworkEnroller) Enroll(
 ) (answer stationidentity.NetworkEnrollmentAnswer, err error) {
 	namespace, err := agentNamespace(ctx, s.Client, evidence.ClusterID)
 	if err != nil {
-		return answer, fmt.Errorf("resolve enrollment namespace: %w", err)
+		return answer, err
 	}
 	resource := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
 	enrollment, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, resource, evidence.NodeName)

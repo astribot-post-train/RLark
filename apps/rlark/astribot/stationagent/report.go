@@ -58,7 +58,7 @@ func (a *Agent) Report(ctx context.Context) error {
 // readWireguardSnapshot reads what the gateway observed of the tunnel and states of itself. A missing, malformed or
 // stale snapshot is none of either: the heartbeat does not hang on the network container, and a gateway that is not
 // reconciling is not known to understand anything.
-func readWireguardSnapshot(path string, now time.Time) (*stationidentity.WireguardObservation, *nodeapi.GatewayProgram) {
+func readWireguardSnapshot(path string, now time.Time) (*nodeapi.WireguardObservation, *nodeapi.GatewayProgram) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil
@@ -74,13 +74,10 @@ func readWireguardSnapshot(path string, now time.Time) (*stationidentity.Wiregua
 		return nil, nil
 	}
 	// Station API refuses the whole report, and the node's heartbeat with it, for an invalid snapshot.
-	wireguard := &stationidentity.WireguardObservation{
-		Interface: snapshot.Interface, PublicKey: snapshot.PublicKey, Addresses: snapshot.Addresses, Peers: snapshot.Peers,
-	}
-	if wireguard.Validate(now) != nil {
+	if stationidentity.ValidateWireguard(&snapshot.WireguardObservation, now) != nil {
 		return nil, nil
 	}
-	return wireguard, snapshot.Gateway
+	return &snapshot.WireguardObservation, snapshot.Gateway
 }
 
 func collectSystemObservation() (stationidentity.Observation, error) {

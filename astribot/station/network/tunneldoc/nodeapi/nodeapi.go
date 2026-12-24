@@ -117,10 +117,17 @@ type PropagationAnswer[State any] struct {
 type GatewayObservation struct {
 	ObservedAt time.Time       `json:"observedAt"`
 	Gateway    *GatewayProgram `json:"gateway"`
-	Interface  string          `json:"interface"`
-	PublicKey  string          `json:"publicKey"`
-	Addresses  []string        `json:"addresses"`
-	Peers      []WireguardPeer `json:"peers"`
+	WireguardObservation
+}
+
+// WireguardObservation is what a node reports of its tunnel. It tells its peers
+// by public key and names none: the name a peer is stored under is the member
+// the server finds enrolled with that key.
+type WireguardObservation struct {
+	Interface string          `json:"interface"`
+	PublicKey string          `json:"publicKey,omitempty"`
+	Addresses []string        `json:"addresses,omitempty"`
+	Peers     []WireguardPeer `json:"peers,omitempty"`
 }
 
 // GatewayProgram is what a station-gateway states of itself. It is part of the
