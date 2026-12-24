@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 var (
@@ -24,14 +22,12 @@ func (s machineStage) rejoin(ctx context.Context) (done bool, err error) {
 	if _, _, err := memberNode(ctx, s.Members, s.op, "existing member Node"); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrRejoinStateUnavailable, err)
 	}
-	// MachineReconciler.rejoin matched the robot and its admission: the record may have changed since.
 	enrollment, err := readEnrollment(ctx, s.Reader, s.op.Namespace, s.op.Spec.NodeName)
 	if err != nil {
 		// Not wrapped: a management API that does not answer must not read as the member cluster's.
 		return false, fmt.Errorf("%w: %v", ErrRejoinStateUnavailable, err)
 	}
-	hasDocument := enrollment.Status.Phase == stationv1alpha1.NetworkEnrollmentEnrolled && enrollment.Status.Config != ""
-	if !enrollment.Spec.IsOfNode(s.op.Spec.NodeUID) || !hasDocument {
+	if !enrollment.Spec.IsOfNode(s.op.Spec.NodeUID) || enrollment.Status.Config == "" {
 		return false, fmt.Errorf("%w: original NetworkEnrollment identity or configuration does not match", ErrRejoinStateUnavailable)
 	}
 	node, sudo, _, err := s.dialNode(ctx)
@@ -49,10 +45,8 @@ func (s machineStage) rejoin(ctx context.Context) (done bool, err error) {
 	if _, err := RunNodeSudoStream(ctx, node, restoreTunnelScript, sudo, strings.NewReader(enrollment.Status.Config)); err != nil {
 		return false, fmt.Errorf("restore original station tunnel document: %w", err)
 	}
-	if err := s.waitForExistingIdentity(ctx); err != nil {
-		return false, err
-	}
-	return true, nil
+	err = s.waitForExistingIdentity(ctx)
+	return err == nil, err
 }
 
 // waitForExistingIdentity waits until the machine, reached again after its

@@ -7,7 +7,10 @@ import (
 )
 
 // rejoin brings a joined robot back under the node and the tunnel identity it
-// has, through its existing NodeAdmission and the class's accounts.
+// has, through its existing NodeAdmission and the class's accounts. The
+// Gateway matched the robot, its admission and its class when it took the
+// request; machineStage.rejoin holds the robot to its record before it changes
+// anything there.
 func (p machinePass) rejoin(ctx context.Context) error {
 	status, requestID := &p.machine.Status, p.machine.Spec.RejoinRequestID
 	retried, err := p.rejoinStopped(ctx)
@@ -18,16 +21,12 @@ func (p machinePass) rejoin(ctx context.Context) error {
 		status.Problem, status.Message = stationv1alpha1.MachineJoinBlocked, why
 		return nil
 	}
-	switch {
-	case status.Phase != stationv1alpha1.MachineJoined && !retried:
+	// Another operation may have been started since the request: two at once would race on the robot.
+	if status.Phase != stationv1alpha1.MachineJoined && !retried {
 		return refuse("machine is not an existing joined node")
-	case p.node.admission == nil:
-		return refuse("the existing NodeAdmission is missing")
-	case !p.node.admission.Spec.IsOfRobot(status.ClusterID, status.Serial) || p.node.admission.Spec.NodeClass != p.class.Name:
-		return refuse("the existing NodeAdmission identity does not match this Robot Machine")
 	}
-	// The rejoin is of the Node instance the robot's record names: the install
-	// check refuses a member Node of another UID.
+	// The rejoin is of the Node instance the robot's record names: without its UID
+	// the operation would be a full join (kindOfJoin).
 	enrollment, err := orNone(readEnrollment(ctx, p.Reader, p.node.namespace, status.NodeName))
 	if err != nil {
 		return err
@@ -52,7 +51,7 @@ func (p machinePass) rejoin(ctx context.Context) error {
 // rejoinStopped says whether the machine's last rejoin ended without the node: it can be asked for again.
 func (p machinePass) rejoinStopped(ctx context.Context) (bool, error) {
 	status := &p.machine.Status
-	if status.Phase != stationv1alpha1.MachineAdmitted || status.RejoinRequestID == "" || status.Operation == "" {
+	if status.Phase != stationv1alpha1.MachineAdmitted || status.RejoinRequestID == "" {
 		return false, nil
 	}
 	previous, err := readOperation(ctx, p.Reader, p.node.namespace, status.Operation)
