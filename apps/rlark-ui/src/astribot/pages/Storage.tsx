@@ -257,26 +257,22 @@ function matchesStorage(storage: StorageClass, search: string, providers: string
 
 function useStorageClasses(refreshKey: number) {
   const [classes, setClasses] = useState<StorageClass[]>([]);
+  const removal = useAction();
   const { loading, error: readError, reload } = useAbortableRead(
     async (signal) => {
+      removal.setError("");
       const data = await storageClassesApi.list<StorageClass>();
       if (!signal.aborted) setClasses(Object.values(data).map(normalizeStorageClass));
     },
     [refreshKey],
   );
-  const removal = useAction();
-
-  const refresh = () => {
-    removal.setError("");
-    reload();
-  };
   const remove = (storage: StorageClass) =>
     removal.run(async () => {
       await storageClassesApi.remove(storage.id);
       reload();
     });
 
-  return { classes, loading, error: removal.error || readError, refresh, remove };
+  return { classes, loading, error: removal.error || readError, refresh: reload, remove };
 }
 
 type StorageListing = ReturnType<typeof useStorageListing>;

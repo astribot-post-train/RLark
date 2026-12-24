@@ -476,7 +476,8 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
     "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
     "../lib/storageClass": storageClass,
   });
-  const page = () => withParts(render(() => StorageClassesPage({ copy: copy.en })));
+  let refreshKey = 0;
+  const page = () => withParts(render(() => StorageClassesPage({ copy: copy.en, refreshKey })));
   const find = (match) => findAll(page(), match)[0]?.props;
   const rows = () => findAll(page(), ({ props }) => props.className === "storage-name-cell").length;
   page();
@@ -490,6 +491,11 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
   await settle();
   assert.equal(asked.length, 1);
   assert.deepEqual(plain(alerts(page())), ["in use"]);
+  list = async () => ({ ks3: { name: "ks3" }, created: { name: "created" } });
+  refreshKey += 1;
+  page();
+  await settle();
+  assert.deepEqual([rows(), plain(alerts(page()))], [2, []], "a storage created after a refused delete");
 });
 
 const loadStorageForm = (modules) =>
