@@ -86,14 +86,14 @@ func (g *Service) verifyNativeJoinUID(ctx context.Context, j *rlarkv1alpha1.Node
 		status, body, err := g.memberRead(call, j.Spec.ClusterID, "api/v1/nodes/"+j.Spec.NodeName)
 		var network net.Error
 		switch {
+		case slices.Contains(memberBusy, status):
+			transient = fmt.Errorf("member API returned HTTP %d", status)
+			return false, nil
 		case errors.As(err, &network):
 			transient = err
 			return false, nil
 		case err != nil:
 			return false, err
-		case slices.Contains(memberBusy, status):
-			transient = fmt.Errorf("member API returned HTTP %d", status)
-			return false, nil
 		}
 		var node corev1.Node
 		if status != http.StatusOK || json.Unmarshal(body, &node) != nil ||
