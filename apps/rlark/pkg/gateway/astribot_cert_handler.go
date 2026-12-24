@@ -97,9 +97,6 @@ func (g *Gateway) storeProvisionAgentCertSecret(ctx context.Context, clusterID s
 		if existing.Labels[common.AgentCertLabelKey] != common.AgentCertLabelValue || existing.Annotations["rlark.io/cluster-id"] != clusterID {
 			return fmt.Errorf("secret %s ownership conflict", secretName)
 		}
-		if existing.Data == nil {
-			existing.Data = map[string][]byte{}
-		}
 		maps.Copy(existing.Data, secret.Data)
 		ownership.UnbindCredential(existing)
 		_, err = secrets.Update(ctx, existing, metav1.UpdateOptions{})
