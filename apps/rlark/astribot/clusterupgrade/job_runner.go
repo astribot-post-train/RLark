@@ -44,7 +44,7 @@ func inClusterClients() (kubernetes.Interface, client.Reader, error) {
 	return member, reader, err
 }
 
-func runImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) (result error) {
+func runImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) error {
 	if request.HealthTimeout <= 0 {
 		return errors.New("invalid image-only upgrade executor timeout")
 	}
@@ -59,48 +59,79 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	if err != nil {
 		return err
 	}
-	identity := request.ExecutorIdentity
-	pod, _, err := readExecutor(ctx, member, identity)
-	if err != nil {
+	attempt := imageAttempt{member: member, reader: reader, request: request, policy: policy, target: target, nodeImage: nodeImage}
+	if err := attempt.verifyExecutor(ctx); err != nil {
 		return executorInterrupted(ctx, err)
 	}
-	if err := policy.Validate(ctx, reader, executorImage(pod), request.DeployConfig); err != nil {
-		return executorInterrupted(ctx, err)
-	}
-	lease, err := acquireExecutorLease(ctx, member, identity.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
-		return readExecutor(ctx, member, identity)
+	lease, err := acquireExecutorLease(ctx, member, request.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
+		return readExecutor(ctx, member, request.ExecutorIdentity)
 	})
 	if err != nil {
 		return fmt.Errorf("acquire upgrade executor lease: %w", err)
 	}
-	defer func() {
-		if Interrupted(lease.work, result) {
-			result = errors.Join(result, ErrExecutorInterrupted, context.Cause(lease.work))
-			lease.guard.stopRenewing()
-			return
-		}
-		lease.release(ctx, "release member upgrade lease")
-	}()
-	checkpoint := ConfigMapCheckpoint{ConfigMaps: member.CoreV1().ConfigMaps(Namespace), JobUID: identity.ChildUID, CheckLease: lease.Check}
-	broker := &brokerNodeImages{
-		broker: policy.broker, cluster: request.Cluster, identity: identity,
-		target: nodeImage, deployment: target, token: readBrokerToken,
+	err = attempt.run(lease)
+	if Interrupted(lease.work, err) {
+		// The Lease stays held for the Job's next Pod.
+		err = errors.Join(err, ErrExecutorInterrupted, context.Cause(lease.work))
+		lease.guard.stopRenewing()
+		return err
 	}
-	// Under the held Lease, topology and grants are rechecked on every recovery.
+	lease.release(ctx, "release member upgrade lease")
+	return err
+}
+
+// imageAttempt is one Pod's run of an image-only request under the member policy.
+type imageAttempt struct {
+	member    kubernetes.Interface
+	reader    client.Reader
+	request   JobRequest
+	policy    *JobPolicy
+	target    Images
+	nodeImage string
+}
+
+// verifyExecutor refuses, before the member Lease is taken, a Pod that the
+// policy does not trust and a topology that cluster-only mode cannot upgrade.
+func (a imageAttempt) verifyExecutor(ctx context.Context) error {
+	pod, _, err := readExecutor(ctx, a.member, a.request.ExecutorIdentity)
+	if err != nil {
+		return err
+	}
+	if executorImage(pod) != a.policy.ExecutorImage {
+		return errUntrustedImage
+	}
+	if a.policy.Mode == ClusterOnlyMode {
+		return ValidateClusterOnly(ctx, a.reader)
+	}
+	return nil
+}
+
+func (a imageAttempt) run(lease *executorLease) error {
+	checkpoint := ConfigMapCheckpoint{ConfigMaps: a.member.CoreV1().ConfigMaps(Namespace), JobUID: a.request.ChildUID, CheckLease: lease.Check}
 	nodes, err := readMemberAPI(lease.work, func(call context.Context) (NodeAgentImages, error) {
-		if policy.Mode == ManagedNodeMode {
-			return broker, broker.verifyRecovery(call, checkpoint)
-		}
-		return clusterOnlyNodeImages{}, ValidateClusterOnly(call, reader)
+		return a.nodeAgentImages(call, checkpoint)
 	})
 	if err != nil {
 		return executorInterrupted(lease.work, err)
 	}
 	executor := Executor{
-		Deployments: member.AppsV1().Deployments(Namespace), ExpectedDeployment: request.Deployment,
-		HealthTimeout: request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.Check, NodeAgents: nodes,
+		Deployments: a.member.AppsV1().Deployments(Namespace), ExpectedDeployment: a.request.Deployment,
+		HealthTimeout: a.request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.Check, NodeAgents: nodes,
 	}
-	return executor.Run(lease.work, target, nodeImage, request.AutoRollback)
+	return executor.Run(lease.work, a.target, a.nodeImage, a.request.AutoRollback)
+}
+
+// nodeAgentImages is the mode's node Agent adapter. Under the held Lease,
+// topology and grants are rechecked on every recovery.
+func (a imageAttempt) nodeAgentImages(ctx context.Context, checkpoint ConfigMapCheckpoint) (NodeAgentImages, error) {
+	if a.policy.Mode == ClusterOnlyMode {
+		return clusterOnlyNodeImages{}, ValidateClusterOnly(ctx, a.reader)
+	}
+	broker := &brokerNodeImages{
+		broker: a.policy.broker, cluster: a.request.Cluster, identity: a.request.ExecutorIdentity,
+		target: a.nodeImage, deployment: a.target, token: readBrokerToken,
+	}
+	return broker, broker.verifyRecovery(ctx, checkpoint)
 }
 
 var errClusterOnly = errors.New("node Agents are outside cluster-only upgrade mode")

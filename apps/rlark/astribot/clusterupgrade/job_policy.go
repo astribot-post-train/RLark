@@ -25,6 +25,8 @@ const (
 	StockJobServiceAccount = "rlark-agent"
 )
 
+var errUntrustedImage = errors.New("upgrade image does not match the trusted member upgrade executor")
+
 // JobPolicy is provisioned by a member cluster administrator. UpgradeJob
 // callers cannot select the policy or grant an image the executor's identity.
 type JobPolicy struct {
@@ -72,9 +74,10 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 	return policy, nil
 }
 
+// Validate is what the Agent requires of an attempt before it creates the Job.
 func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, config string) error {
 	if image != p.ExecutorImage {
-		return errors.New("upgrade image does not match the trusted member upgrade executor")
+		return errUntrustedImage
 	}
 	if p.Mode == DriverStock {
 		parsed, err := types.ParseDeployConfig([]byte(config))
