@@ -6,18 +6,13 @@ import (
 	"net/http"
 	"net/url"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
 // installedAddon is what a change of an installed add-on starts from.
 type installedAddon struct {
-	Data struct {
-		Spec struct {
-			AddonName string `json:"addonName"`
-			Version   string `json:"version"`
-			Values    object `json:"values"`
-		} `json:"spec"`
-	} `json:"data"`
+	Data rlark.Addon `json:"data"`
 }
 
 func (o *options) addonConfigure() *cobra.Command {
@@ -56,7 +51,11 @@ func (o *options) configureAddon(cmd *cobra.Command, c *client, cluster, name, v
 		return err
 	}
 	spec := installed.Data.Spec
-	body := object{"addonName": spec.AddonName, "version": cmp.Or(version, spec.Version), "values": merge(spec.Values, set)}
+	kept, err := typed[object](spec.Values)
+	if err != nil {
+		return err
+	}
+	body := object{"addonName": spec.AddonName, "version": cmp.Or(version, spec.Version), "values": merge(kept, set)}
 	_, err = c.call(cmd.Context(), http.MethodPut, address, body)
 	return err
 }
