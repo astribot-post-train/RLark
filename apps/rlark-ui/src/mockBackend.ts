@@ -4,6 +4,7 @@ import {
 } from "./data";
 import { astribotMockRoute, mockStorageClasses, mockStorageFields, withMockDisplayName } from "./astribot/mockBackend";
 import { mockStationClusters } from "./astribot/mockStations";
+import { installMockIam } from "./astribot/iam/mockAdapter";
 import type { CRDDomain, NodeEventEntry } from "./types";
 import type { CRDJob, CRDWorkflow } from "./crdModels";
 import { buildMockCRDNodes } from "./utils/nodes";
@@ -359,6 +360,7 @@ const sshUserKeys = [
 ];
 
 export function installMockBackend() {
+  installMockIam();
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
