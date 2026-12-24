@@ -25,7 +25,7 @@ func TestWireguardSnapshotFreshnessAndValidation(t *testing.T) {
 		valid      bool
 	}{
 		{"fresh with public key", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","addresses":["10.254.240.1/32"]}`, now.Format(time.RFC3339)), true},
-		{"legacy fresh", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":["10.254.240.1/32"]}`, now.Format(time.RFC3339)), true},
+		{"fresh without a public key", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":["10.254.240.1/32"]}`, now.Format(time.RFC3339)), true},
 		{"invalid public key", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","publicKey":"bad","addresses":[]}`, now.Format(time.RFC3339)), false},
 		{"stale", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":["10.254.240.1/32"]}`, now.Add(-31*time.Second).Format(time.RFC3339)), false},
 		{"future", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":[]}`, now.Add(6*time.Second).Format(time.RFC3339)), false},
@@ -46,8 +46,8 @@ func TestWireguardSnapshotFreshnessAndValidation(t *testing.T) {
 			if (got != nil) != tc.valid {
 				t.Fatalf("accepted = %v, want %v", got != nil, tc.valid)
 			}
-			if tc.name == "peers" && !strings.Contains(string(got), `"peers":[{"publicKey":"bGVhZi1rZXktbGVhZi1rZXktbGVhZi1rZXktbGVhZi0=","latestHandshake":"2026-11-11T11:59:00Z","receivedBytes":148,"sentBytes":92}]`) {
-				t.Fatalf("peers were not carried: %s", got)
+			if tc.name == "peers" && !strings.Contains(string(mustJSON(t, got)), `"peers":[{"publicKey":"bGVhZi1rZXktbGVhZi1rZXktbGVhZi1rZXktbGVhZi0=","latestHandshake":"2026-11-11T11:59:00Z","receivedBytes":148,"sentBytes":92}]`) {
+				t.Fatalf("peers were not carried: %+v", got)
 			}
 		})
 	}

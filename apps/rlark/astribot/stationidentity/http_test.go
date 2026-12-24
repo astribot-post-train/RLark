@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -75,7 +74,7 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	if w := apiRequest(api, http.MethodPost, "/v1/observations", body, "token"); w.Code != 202 {
 		t.Fatalf("valid status=%d body=%s", w.Code, w.Body.String())
 	}
-	if sink.evidence[0].NodeUID != "n" || string(sink.items[0].Wireguard) != `{"interface":"st-wg0"}` {
+	if sink.evidence[0].NodeUID != "n" || sink.items[0].Wireguard.Interface != "st-wg0" {
 		t.Fatal("stored observation was not attributed to validated subject")
 	}
 	if w := apiRequest(api, http.MethodPost, "/v1/observations", `{"cluster_id":"c","unexpected":true}`, "token"); w.Code != 400 {
@@ -228,14 +227,20 @@ func TestWireguardPeerObservationValidation(t *testing.T) {
 		{"handshake in the future", `{"publicKey":"` + key + `","latestHandshake":"2026-11-14T12:01:01Z"}`, false},
 		{"an endpoint", `{"publicKey":"` + key + `","endpoint":"203.0.113.7:40000"}`, false},
 	}
+	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, Observations: &testObservationSink{},
+		ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: func() time.Time { return now }}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := `{"interface":"st-wg0"}`
 			if tc.peers != "" {
 				raw = `{"interface":"st-wg0","peers":[` + tc.peers + `]}`
 			}
-			if err := validateObservation(Observation{Wireguard: json.RawMessage(raw), Agent: AgentProgram{Digest: strings.Repeat("cd", 32)}}, now); (err == nil) != tc.valid {
-				t.Fatalf("error = %v, want valid = %v", err, tc.valid)
+			want := http.StatusBadRequest
+			if tc.valid {
+				want = http.StatusAccepted
+			}
+			if w := apiRequest(api, http.MethodPost, "/v1/observations", `{"cluster_id":"c","observation":{`+testAgent+`,"wireguard":`+raw+`}}`, "token"); w.Code != want {
+				t.Fatalf("status = %d %s, want %d", w.Code, w.Body.String(), want)
 			}
 		})
 	}

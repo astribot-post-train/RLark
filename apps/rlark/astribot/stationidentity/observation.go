@@ -1,9 +1,7 @@
 package stationidentity
 
 import (
-	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net"
 	"regexp"
@@ -12,9 +10,9 @@ import (
 
 // Observation is one report of a node's station-agent.
 type Observation struct {
-	BootTime  *time.Time      `json:"bootTime,omitempty"`
-	Wireguard json.RawMessage `json:"wireguard,omitempty"`
-	Probes    []Probe         `json:"probes,omitempty"`
+	BootTime  *time.Time            `json:"bootTime,omitempty"`
+	Wireguard *wireguardObservation `json:"wireguard,omitempty"`
+	Probes    []Probe               `json:"probes,omitempty"`
 	// Gateway is what the node's station-gateway states of itself in its
 	// observation file (none while it is not reconciling), Agent the
 	// station-agent that sends the report.
@@ -44,7 +42,7 @@ type Probe struct {
 }
 
 func validateObservation(o Observation, now time.Time) error {
-	if len(o.Probes) > 256 || len(o.Wireguard) > wireguardObservationBytes {
+	if len(o.Probes) > 256 {
 		return errors.New("observation exceeds limits")
 	}
 	for _, probe := range o.Probes {
@@ -55,8 +53,8 @@ func validateObservation(o Observation, now time.Time) error {
 			return errors.New("invalid Station peer response duration")
 		}
 	}
-	if len(o.Wireguard) > 0 {
-		if err := validateWireguardObservation(o.Wireguard, now); err != nil {
+	if o.Wireguard != nil {
+		if err := o.Wireguard.validate(now); err != nil {
 			return err
 		}
 	}
@@ -74,11 +72,8 @@ func within(duration *int64, limit int64) bool {
 	return duration == nil || *duration >= 0 && *duration <= limit
 }
 
-// A hub of a hundred leaves reports a hundred peers, about 140 bytes each.
-const (
-	wireguardObservationBytes = 256 * 1024
-	wireguardObservationPeers = 1024
-)
+// wireguardObservationPeers is ten times what a hub of a hundred leaves reports.
+const wireguardObservationPeers = 1024
 
 // wireguardObservation is what a node reports of its tunnel. It tells its
 // peers by public key and names none: the name a peer is stored under is the
@@ -102,26 +97,22 @@ type wireguardTraffic struct {
 	SentBytes       int64      `json:"sentBytes,omitempty"`
 }
 
-// A handshake carries the node's clock, which may run ahead of the server's;
-// one further ahead than a minute is not a time the node observed.
-func validateWireguardObservation(raw json.RawMessage, now time.Time) error {
-	var observation wireguardObservation
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&observation); err != nil {
+// validate checks what a node, or its gateway, says of its tunnel. A handshake carries
+// the node's clock, which may run ahead of the server's; one further ahead
+// than a minute is not a time the node observed.
+func (o *wireguardObservation) validate(now time.Time) error {
+	named := o.Interface != "" && len(o.Interface) <= 15
+	if !named || len(o.Addresses) > 16 || len(o.Peers) > wireguardObservationPeers {
 		return errors.New("invalid WireGuard observation")
 	}
-	if observation.Interface == "" || len(observation.Interface) > 15 || len(observation.Addresses) > 16 || len(observation.Peers) > wireguardObservationPeers {
-		return errors.New("invalid WireGuard observation")
-	}
-	if observation.PublicKey != "" {
-		key, valid := wireguardKey(observation.PublicKey)
-		if !valid || base64.StdEncoding.EncodeToString(key) != observation.PublicKey {
+	if o.PublicKey != "" {
+		key, valid := wireguardKey(o.PublicKey)
+		if !valid || base64.StdEncoding.EncodeToString(key) != o.PublicKey {
 			return errors.New("invalid WireGuard public key")
 		}
 	}
-	addresses := make(map[string]struct{}, len(observation.Addresses))
-	for _, address := range observation.Addresses {
+	addresses := make(map[string]struct{}, len(o.Addresses))
+	for _, address := range o.Addresses {
 		if _, _, err := net.ParseCIDR(address); err != nil || len(address) > 64 {
 			return errors.New("invalid WireGuard address")
 		}
@@ -130,8 +121,8 @@ func validateWireguardObservation(raw json.RawMessage, now time.Time) error {
 		}
 		addresses[address] = struct{}{}
 	}
-	peers := make(map[string]struct{}, len(observation.Peers))
-	for _, peer := range observation.Peers {
+	peers := make(map[string]struct{}, len(o.Peers))
+	for _, peer := range o.Peers {
 		_, repeated := peers[peer.PublicKey]
 		_, validKey := wireguardKey(peer.PublicKey)
 		ahead := peer.LatestHandshake != nil && peer.LatestHandshake.After(now.Add(time.Minute))

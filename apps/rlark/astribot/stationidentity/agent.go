@@ -175,12 +175,15 @@ func (a *Agent) Report(ctx context.Context) error {
 	return nil
 }
 
+// wireguardObservationBytes bounds the snapshot: a peer takes about 140 bytes.
+const wireguardObservationBytes = 256 * 1024
+
 // A missing, malformed or stale snapshot (one without the gateway's statement
 // of itself among them) clears the previous observation while leaving the
 // identity heartbeat independent of the network container. What the gateway
 // states of itself goes with the snapshot: a gateway that is not reconciling
 // is not known to understand anything.
-func readWireguardSnapshot(path string, now time.Time) (json.RawMessage, *GatewayProgram) {
+func readWireguardSnapshot(path string, now time.Time) (*wireguardObservation, *GatewayProgram) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil
@@ -204,11 +207,11 @@ func readWireguardSnapshot(path string, now time.Time) (json.RawMessage, *Gatewa
 	if snapshot.Gateway == nil || !current {
 		return nil, nil
 	}
-	raw, _ := json.Marshal(snapshot.wireguardObservation)
-	if validateWireguardObservation(raw, now) != nil {
+	// Station API refuses the whole report, and the node's heartbeat with it, for an invalid snapshot.
+	if snapshot.wireguardObservation.validate(now) != nil {
 		return nil, nil
 	}
-	return raw, snapshot.Gateway
+	return &snapshot.wireguardObservation, snapshot.Gateway
 }
 
 func collectSystemObservation() (Observation, error) {

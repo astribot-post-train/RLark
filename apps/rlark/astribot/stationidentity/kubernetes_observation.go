@@ -33,16 +33,11 @@ func (s *KubernetesObservationSink) Store(ctx context.Context, evidence Evidence
 	if err != nil {
 		return fmt.Errorf("resolve observation namespace: %w", err)
 	}
-	// The observation was validated at the entry (validateObservation).
-	var wireguard *wireguardObservation
-	if len(observation.Wireguard) > 0 {
-		_ = json.Unmarshal(observation.Wireguard, &wireguard)
-	}
-	members, err := s.peerMembers(ctx, wireguard)
+	members, err := s.peerMembers(ctx, observation.Wireguard)
 	if err != nil {
 		return err
 	}
-	status := observationStatus(evidence, observation, wireguard, members, clock(s.Now))
+	status := observationStatus(evidence, observation, members, clock(s.Now))
 	patch, _ := json.Marshal(map[string]interface{}{"status": map[string]interface{}{"observation": status}})
 	resource := s.Client.Resource(NetworkEnrollmentGVR).Namespace(namespace)
 	_, err = resource.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
@@ -107,7 +102,7 @@ func nameKeys[V any](ctx context.Context, index *keyCache[V], keys []string, mem
 	return others, nil
 }
 
-func observationStatus(evidence Evidence, observation Observation, wireguard *wireguardObservation, members map[string]string, receivedAt time.Time) map[string]interface{} {
+func observationStatus(evidence Evidence, observation Observation, members map[string]string, receivedAt time.Time) map[string]interface{} {
 	// A merge patch keeps what it does not name: what this report lacks is written as null.
 	info := evidence.NodeInfo
 	status := map[string]interface{}{
@@ -127,7 +122,7 @@ func observationStatus(evidence Evidence, observation Observation, wireguard *wi
 	if observation.BootTime != nil {
 		status["bootTime"] = observation.BootTime.UTC().Format(time.RFC3339Nano)
 	}
-	if wireguard != nil {
+	if wireguard := observation.Wireguard; wireguard != nil {
 		// The peers are stored by member name, and always written: a merge patch keeps what it does not name.
 		type namedPeer struct {
 			Name string `json:"name"`

@@ -52,7 +52,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	responseTime := int64(240)
 	observation := Observation{
 		BootTime:  &receivedAt,
-		Wireguard: json.RawMessage(`{"interface":"st-wg0","addresses":["10.254.240.10/32"]}`),
+		Wireguard: &wireguardObservation{Interface: "st-wg0", Addresses: []string{"10.254.240.10/32"}},
 		Probes:    []Probe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
 		Gateway:   &GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     AgentProgram{Digest: strings.Repeat("cd", 32)},
@@ -212,7 +212,7 @@ func TestObservationPeersAreStoredUnderTheMemberEnrolledWithTheirKey(t *testing.
 	e.NodeName = "hub"
 	store := func(wireguard string) []interface{} {
 		t.Helper()
-		if err := sink.Store(context.Background(), e, Observation{Wireguard: json.RawMessage(wireguard)}); err != nil {
+		if err := sink.Store(context.Background(), e, Observation{Wireguard: reportedWireguard(t, wireguard)}); err != nil {
 			t.Fatal(err)
 		}
 		stored, err := client.Resource(NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
@@ -269,7 +269,7 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 		for i, key := range keys {
 			peers[i] = `{"publicKey":"` + key + `"}`
 		}
-		if err := sink.Store(context.Background(), e, Observation{Wireguard: json.RawMessage(`{"interface":"st-wg0","peers":[` + strings.Join(peers, ",") + `]}`)}); err != nil {
+		if err := sink.Store(context.Background(), e, Observation{Wireguard: reportedWireguard(t, `{"interface":"st-wg0","peers":[`+strings.Join(peers, ",")+`]}`)}); err != nil {
 			t.Fatal(err)
 		}
 		for _, action := range client.Actions() {
@@ -319,6 +319,15 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 	if lists, _ := report(2*time.Second, first, second); lists != 3 {
 		t.Fatalf("after thirty seconds: %d lists", lists)
 	}
+}
+
+func reportedWireguard(t *testing.T, report string) *wireguardObservation {
+	t.Helper()
+	var wireguard wireguardObservation
+	if err := json.Unmarshal([]byte(report), &wireguard); err != nil {
+		t.Fatal(err)
+	}
+	return &wireguard
 }
 
 func mustJSON(t *testing.T, value any) []byte {
