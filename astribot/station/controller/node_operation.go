@@ -60,7 +60,8 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	// administrator retries by asking for a new operation (a new request ID),
 	// which starts at Preflight and cannot race this one. Retrying here would
 	// let a second operation run concurrently.
-	if slices.Contains([]string{stationv1alpha1.NodeOperationSucceeded, stationv1alpha1.NodeOperationFailed, stationv1alpha1.NodeOperationBlocked}, op.Status.Phase) {
+	switch op.Status.Phase {
+	case stationv1alpha1.NodeOperationSucceeded, stationv1alpha1.NodeOperationFailed, stationv1alpha1.NodeOperationBlocked:
 		return reconcile.Result{}, nil
 	}
 	clusterID, err := r.Clusters.ClusterOfNamespace(ctx, op.Namespace)
@@ -116,7 +117,9 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 }
 
 // stageFailed stops the operation, unless the stage only has to look again.
-func (r *NodeOperationReconciler) stageFailed(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string, failure error) (reconcile.Result, error) {
+func (r *NodeOperationReconciler) stageFailed(
+	ctx context.Context, op *stationv1alpha1.NodeOperation, stage string, failure error,
+) (reconcile.Result, error) {
 	if ctx.Err() != nil {
 		return reconcile.Result{}, ctx.Err()
 	}

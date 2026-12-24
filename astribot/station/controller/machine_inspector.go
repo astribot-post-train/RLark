@@ -62,7 +62,8 @@ func (i SSHMachineInspector) Inspect(ctx context.Context, name string, at Machin
 	}
 	seen.NodeHostKey, seen.NodeName = hostKey, parseInstallObservation(output).Node
 	if naming := machine.class.Spec.Naming; naming != nil && naming.BodySerial != nil {
-		line, err := RunNodeSSHStream(ctx, node, "sed -n "+shellQuote("s/^"+naming.BodySerial.Key+": *//p")+" "+shellQuote(naming.BodySerial.File)+" || true", nil)
+		valueOfKey := shellQuote("s/^" + naming.BodySerial.Key + ": *//p")
+		line, err := RunNodeSSHStream(ctx, node, "sed -n "+valueOfKey+" "+shellQuote(naming.BodySerial.File)+" || true", nil)
 		if err != nil {
 			return seen, fmt.Errorf("read the SN of the machine's body: %w", err)
 		}

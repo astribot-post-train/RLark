@@ -106,7 +106,9 @@ func noteReport(node *stationv1alpha1.NetworkEnrollmentNode, observation *statio
 }
 
 // verifiedConditions hold the report against what others know of the node: its peers, RLark and its admission.
-func (r *NodeReconciler) verifiedConditions(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, fresh bool) ([]metav1.Condition, error) {
+func (r *NodeReconciler) verifiedConditions(
+	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, fresh bool,
+) ([]metav1.Condition, error) {
 	network, err := r.networkCondition(ctx, enrollment.Status.Observation)
 	if err != nil {
 		return nil, err
@@ -139,7 +141,9 @@ func (r *NodeReconciler) linkedCondition(ctx context.Context, enrollment *statio
 }
 
 // admissionOf is the NodeAdmission of the enrollment's name, nil when it has none.
-func (r *NodeReconciler) admissionOf(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment) (*stationv1alpha1.NodeAdmission, error) {
+func (r *NodeReconciler) admissionOf(
+	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment,
+) (*stationv1alpha1.NodeAdmission, error) {
 	admission, err := readAdmission(ctx, r.Reader, enrollment.Namespace, enrollment.Name)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
@@ -198,7 +202,9 @@ func noteBoot(node *stationv1alpha1.NetworkEnrollmentNode, observation *stationv
 // the record's own machine (same systemUUID): only join credentials put a Node
 // in the cluster, so it is that machine joined again (reinstalled, or its Node
 // re-created). Another machine no admission let in is left to an administrator.
-func (r *NodeReconciler) otherNode(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, node *stationv1alpha1.NetworkEnrollmentNode, now time.Time) error {
+func (r *NodeReconciler) otherNode(
+	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, node *stationv1alpha1.NetworkEnrollmentNode, now time.Time,
+) error {
 	observation := enrollment.Status.Observation
 	admission, err := r.admissionOf(ctx, enrollment)
 	if err != nil {
@@ -242,7 +248,9 @@ func refuseNode(node *stationv1alpha1.NetworkEnrollmentNode, enrollment *station
 // passRecord makes the record the reporting Node's. Its block starts over
 // before its spec names the new Node: a pass that stops in between finds the
 // same admission and does it again.
-func (r *NodeReconciler) passRecord(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, replaced metav1.Condition, now time.Time) error {
+func (r *NodeReconciler) passRecord(
+	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, replaced metav1.Condition, now time.Time,
+) error {
 	observation, passed := enrollment.Status.Observation, &stationv1alpha1.NetworkEnrollmentNode{}
 	setNodeCondition(passed, now, replaced)
 	if err := r.patchNode(ctx, enrollment, passed); err != nil {
@@ -269,13 +277,16 @@ func redeemedSince(admission *stationv1alpha1.NodeAdmission, lastSeen *metav1.Ti
 // registers with the components it kept, no code redeemed anew: its record was
 // the held robot's, and who holds it now is on its admission.
 func tookOver(enrollment *stationv1alpha1.NetworkEnrollment, admission *stationv1alpha1.NodeAdmission) bool {
-	changedHands := enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor && admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldRLark
-	return changedHands && admission.Spec.PublicKey == enrollment.Spec.PublicKey && admission.Spec.RedeemedAt != nil
+	wasVendors := enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor
+	isRLarks := admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldRLark
+	return wasVendors && isRLarks && admission.Spec.PublicKey == enrollment.Spec.PublicKey && admission.Spec.RedeemedAt != nil
 }
 
 // noteHealed says on the admission that the record passes to the Node that
 // joined. The note starts with a code the console shows in its language.
-func (r *NodeReconciler) noteHealed(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, admission *stationv1alpha1.NodeAdmission) error {
+func (r *NodeReconciler) noteHealed(
+	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, admission *stationv1alpha1.NodeAdmission,
+) error {
 	name, reporting := enrollment.Name, enrollment.Status.Observation.NodeUID
 	healed := fmt.Sprintf("RecordRestored: node %s joined again as the same Node after its removal; its station node record is restored", name)
 	if reporting != enrollment.Spec.NodeUID {
@@ -294,7 +305,9 @@ func (r *NodeReconciler) noteHealed(ctx context.Context, enrollment *stationv1al
 	return nil
 }
 
-func (r *NodeReconciler) patchNode(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, node *stationv1alpha1.NetworkEnrollmentNode) error {
+func (r *NodeReconciler) patchNode(
+	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, node *stationv1alpha1.NetworkEnrollmentNode,
+) error {
 	if reflect.DeepEqual(enrollment.Status.Node, node) {
 		return nil
 	}

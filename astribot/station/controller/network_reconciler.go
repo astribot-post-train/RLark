@@ -55,7 +55,9 @@ const (
 	linkReportAge = 2 * time.Minute
 )
 
-func NewNetworkReconciler(writer client.Client, reader client.Reader, siteNetwork types.NamespacedName, now func() time.Time) *NetworkReconciler {
+func NewNetworkReconciler(
+	writer client.Client, reader client.Reader, siteNetwork types.NamespacedName, now func() time.Time,
+) *NetworkReconciler {
 	return &NetworkReconciler{client: writer, reader: reader, network: siteNetwork, now: now}
 }
 
@@ -156,7 +158,9 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 
 // writeStatus writes the SiteNetwork's status with its conditions, and the
 // Gateway relay's where a site has discovery, if it changed.
-func (r *NetworkReconciler) writeStatus(ctx context.Context, siteNetwork *stationv1alpha1.SiteNetwork, answers networkAnswers, now time.Time) error {
+func (r *NetworkReconciler) writeStatus(
+	ctx context.Context, siteNetwork *stationv1alpha1.SiteNetwork, answers networkAnswers, now time.Time,
+) error {
 	status, conditions := answers.status, answers.conditions
 	if relay, enabled := r.gatewayRelayCondition(ctx, siteNetwork.Spec); enabled {
 		conditions = append(conditions, relay)
@@ -180,7 +184,9 @@ func (r *NetworkReconciler) writeStatus(ctx context.Context, siteNetwork *statio
 }
 
 // answerEnrollments writes every enrollment's answer that changed.
-func (r *NetworkReconciler) answerEnrollments(ctx context.Context, pass *networkPass, enrollments []stationv1alpha1.NetworkEnrollment) error {
+func (r *NetworkReconciler) answerEnrollments(
+	ctx context.Context, pass *networkPass, enrollments []stationv1alpha1.NetworkEnrollment,
+) error {
 	for i := range enrollments {
 		enrollment := &enrollments[i]
 		answer := pass.members.answerOf[memberID(enrollment.Spec.ClusterID, enrollment.Name)]

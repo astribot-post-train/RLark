@@ -128,7 +128,9 @@ func (p *networkPass) enrollmentMembers(enrollments []stationv1alpha1.NetworkEnr
 
 // leftOut says on an enrollment's answer why it cannot take part, if it cannot,
 // and otherwise the site it is a member of.
-func (p *networkPass) leftOut(answer *stationv1alpha1.NetworkEnrollmentStatus, enrollment *stationv1alpha1.NetworkEnrollment, id, movedTo string) bool {
+func (p *networkPass) leftOut(
+	answer *stationv1alpha1.NetworkEnrollmentStatus, enrollment *stationv1alpha1.NetworkEnrollment, id, movedTo string,
+) bool {
 	admission := p.nodes.admissions[id]
 	switch {
 	case enrollment.Spec.Retired:

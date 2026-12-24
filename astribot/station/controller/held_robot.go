@@ -191,12 +191,17 @@ func (r *HeldRobotReconciler) report(ctx context.Context, admission *stationv1al
 }
 
 // keepRecord answers the robot's NetworkEnrollment, made when there is none, with the robot's key, Node and holder.
-func (r *HeldRobotReconciler) keepRecord(ctx context.Context, admission *stationv1alpha1.NodeAdmission, nodeUID string) (*stationv1alpha1.NetworkEnrollment, error) {
+func (r *HeldRobotReconciler) keepRecord(
+	ctx context.Context, admission *stationv1alpha1.NodeAdmission, nodeUID string,
+) (*stationv1alpha1.NetworkEnrollment, error) {
 	enrollment := &stationv1alpha1.NetworkEnrollment{}
 	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(admission), enrollment); apierrors.IsNotFound(err) {
 		enrollment = &stationv1alpha1.NetworkEnrollment{
-			ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: admission.Name, Labels: map[string]string{stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor}},
-			Spec:       stationv1alpha1.NetworkEnrollmentSpec{ClusterID: admission.Spec.ClusterID, NodeUID: nodeUID, PublicKey: admission.Spec.PublicKey},
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: admission.Namespace, Name: admission.Name,
+				Labels: map[string]string{stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor},
+			},
+			Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: admission.Spec.ClusterID, NodeUID: nodeUID, PublicKey: admission.Spec.PublicKey},
 		}
 		if err := r.Client.Create(ctx, enrollment); err != nil {
 			return nil, fmt.Errorf("create the record of held robot %s: %w", admission.Name, err)

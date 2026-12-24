@@ -20,7 +20,9 @@ import (
 
 // admit gives the machine its node name and starts its join. The name bound
 // to the machine's serial is its name again; a new machine takes one by its number.
-func (r *MachineReconciler) admit(ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) (reconcile.Result, error) {
+func (r *MachineReconciler) admit(
+	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass,
+) (reconcile.Result, error) {
 	status, admit := &machine.Status, machine.Spec.Admit
 	if class.Spec.Naming == nil {
 		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+class.Name+" declares no naming"
@@ -146,7 +148,10 @@ func (r *MachineReconciler) newAdmission(
 	// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
 	digest := sha256.Sum256([]byte(rand.Text()))
 	return &stationv1alpha1.NodeAdmission{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: candidate, Annotations: map[string]string{stationv1alpha1.MachineOwnLabelsAnnotation: strings.Join(own, ",")}},
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: candidate,
+			Annotations: map[string]string{stationv1alpha1.MachineOwnLabelsAnnotation: strings.Join(own, ",")},
+		},
 		Spec: stationv1alpha1.NodeAdmissionSpec{
 			ClusterID: admit.ClusterID,
 			Site:      machine.Spec.Site,
@@ -167,7 +172,9 @@ func (r *MachineReconciler) newAdmission(
 // admissionLabels are a new node's labels: its class's, those it was admitted
 // with, and its class's numbered ones; own lists those its machine has values
 // of its own for.
-func admissionLabels(class *stationv1alpha1.NodeClass, admitted map[string]string, number int, suffix string) (map[string]string, []string) {
+func admissionLabels(
+	class *stationv1alpha1.NodeClass, admitted map[string]string, number int, suffix string,
+) (map[string]string, []string) {
 	labels, own := map[string]string{}, slices.Collect(maps.Keys(admitted))
 	maps.Copy(labels, class.Spec.Labels)
 	maps.Copy(labels, admitted)

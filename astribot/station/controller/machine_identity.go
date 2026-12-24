@@ -75,7 +75,9 @@ func machineIdentityCondition(
 type declaredIdentity struct{ kind, model, problem string }
 
 // declaredMachineIdentity reads an admission's own spec.machine, else its class, else its labels.
-func declaredMachineIdentity(ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission) (declaredIdentity, error) {
+func declaredMachineIdentity(
+	ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission,
+) (declaredIdentity, error) {
 	if admission == nil {
 		return declaredIdentity{}, nil
 	}
@@ -112,7 +114,8 @@ func checkedIdentity(ctx context.Context, reader client.Reader, identity declare
 	return identity, nil
 }
 
-// labelledIdentity identifies an admission with neither spec.machine nor a class that names a model (a server joined by hand).
+// labelledIdentity identifies an admission with neither spec.machine nor a class that names a model: a code given out
+// for a machine without either (the Gateway requires neither), whose labels are all it declares.
 func labelledIdentity(labels map[string]string) declaredIdentity {
 	model, category := labels[stationv1alpha1.RobotModelLabel], labels[rlarkv1alpha1.LabelNodeCategory]
 	switch {

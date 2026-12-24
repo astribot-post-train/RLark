@@ -34,7 +34,9 @@ type cachedClient struct {
 }
 
 // Client is the cluster's client for this kubeconfig, made with create when the one kept is of another.
-func (c *Cache) Client(clusterID string, kubeconfig []byte, create func([]byte) (kubernetes.Interface, error)) (kubernetes.Interface, error) {
+func (c *Cache) Client(
+	clusterID string, kubeconfig []byte, create func([]byte) (kubernetes.Interface, error),
+) (kubernetes.Interface, error) {
 	digest := sha256.Sum256(kubeconfig)
 	c.mu.Lock()
 	defer c.mu.Unlock()

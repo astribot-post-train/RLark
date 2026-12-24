@@ -56,7 +56,9 @@ func (r *MachineReconciler) inspect(
 }
 
 // inspectionFailed says on the machine why nobody could log in to it, and when that is tried again.
-func (r *MachineReconciler) inspectionFailed(machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, ownKey string, err error) (reconcile.Result, error) {
+func (r *MachineReconciler) inspectionFailed(
+	machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, ownKey string, err error,
+) (reconcile.Result, error) {
 	status := &machine.Status
 	problem, message := machineProblem(err), fmt.Sprintf("%v; a hub last saw the machine at %s", err, status.Entry.LastSeen.UTC().Format(time.RFC3339))
 	// A fault that is not the machine's is said and tried again; the machine has not been looked at. It is

@@ -246,7 +246,9 @@ func discoveryOf(self *node, nodes []*node, topology Topology, problems map[stri
 
 // peersOf are the members self shares a tunnel with, each with the prefixes it
 // carries, all of those prefixes, and the addresses self dials.
-func peersOf(self *node, nodes []*node, keepaliveSeconds int, pool netip.Prefix, problems map[string][]string) (peers []Peer, routes []string, dialed []netip.Addr) {
+func peersOf(
+	self *node, nodes []*node, keepaliveSeconds int, pool netip.Prefix, problems map[string][]string,
+) (peers []Peer, routes []string, dialed []netip.Addr) {
 	peers, routes = []Peer{}, []string{}
 	var offered [][]netip.Prefix // of each peer
 	for _, other := range nodes {

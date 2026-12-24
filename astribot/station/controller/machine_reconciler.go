@@ -230,7 +230,9 @@ func noNode(status *stationv1alpha1.MachineStatus) {
 type machineRefusal struct{ problem, message string }
 
 // class reads a Machine's class, or why the Machine cannot be admitted with it.
-func (r *MachineReconciler) class(ctx context.Context, machine *stationv1alpha1.Machine, name string) (*stationv1alpha1.NodeClass, *machineRefusal, error) {
+func (r *MachineReconciler) class(
+	ctx context.Context, machine *stationv1alpha1.Machine, name string,
+) (*stationv1alpha1.NodeClass, *machineRefusal, error) {
 	class := &stationv1alpha1.NodeClass{}
 	if err := r.Reader.Get(ctx, types.NamespacedName{Name: name}, class); apierrors.IsNotFound(err) {
 		return nil, &machineRefusal{stationv1alpha1.MachineClassIncomplete, "NodeClass " + name + " does not exist"}, nil

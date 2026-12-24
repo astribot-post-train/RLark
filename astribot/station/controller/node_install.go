@@ -67,7 +67,9 @@ type machineStage struct {
 	op *stationv1alpha1.NodeOperation
 }
 
-func (d *InstallerJoinDriver) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (done bool, nodeUID string, err error) {
+func (d *InstallerJoinDriver) Execute(
+	ctx context.Context, op *stationv1alpha1.NodeOperation, stage string,
+) (done bool, nodeUID string, err error) {
 	// Hold only writes the NodeAdmission: it reads neither the class nor its passwords.
 	if stage == stageHold {
 		return d.hold(ctx, op)
@@ -227,7 +229,9 @@ func (s machineStage) install(ctx context.Context) (done bool, nodeUID string, e
 
 // existingNode answers for a machine that is the operation's node already: done
 // with its UID, or reset when the node was removed while it could not be reached.
-func (s machineStage) existingNode(ctx context.Context, node *ssh.Client, sudo []byte, seen installObservation) (done bool, nodeUID string, err error) {
+func (s machineStage) existingNode(
+	ctx context.Context, node *ssh.Client, sudo []byte, seen installObservation,
+) (done bool, nodeUID string, err error) {
 	_, joined, err := findNode(ctx, s.Members, s.op)
 	switch {
 	case err != nil:

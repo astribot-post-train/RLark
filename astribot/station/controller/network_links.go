@@ -13,7 +13,9 @@ import (
 
 // links says what the Hubs a Leaf dials, the peers its configuration gives an
 // endpoint, see of it: each one's latest report.
-func (p *networkPass) links(leaf string, config network.NodeConfig, memberOfKey map[string]string, now time.Time) []stationv1alpha1.NetworkEnrollmentLink {
+func (p *networkPass) links(
+	leaf string, config network.NodeConfig, memberOfKey map[string]string, now time.Time,
+) []stationv1alpha1.NetworkEnrollmentLink {
 	var links []stationv1alpha1.NetworkEnrollmentLink
 	for _, peer := range config.Peers {
 		if peer.Endpoint == "" {
@@ -74,7 +76,9 @@ func linkState(
 }
 
 // currentReport is what a Hub says of a Leaf in a report recent enough to go by, nil when it says nothing.
-func currentReport(hub *stationv1alpha1.NetworkEnrollment, leaf string, now time.Time) (*stationv1alpha1.WireguardPeerObservation, metav1.Time) {
+func currentReport(
+	hub *stationv1alpha1.NetworkEnrollment, leaf string, now time.Time,
+) (*stationv1alpha1.WireguardPeerObservation, metav1.Time) {
 	if hub == nil || hub.Status.Observation == nil || hub.Status.Observation.Wireguard == nil {
 		return nil, metav1.Time{}
 	}
