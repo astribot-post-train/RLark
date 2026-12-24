@@ -94,7 +94,7 @@ READY='{.status.conditions[?(@.type=="Ready")].status}'
 # kubelet_flag NAME: the value this machine's flag files give the kubelet's --NAME, or nothing.
 kubelet_flag() {
   cat /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet 2>/dev/null |
-    sed -n "s/.*--$1=\([^ \"]*\).*/\1/p" | head -1
+    sed -n "s/.*--$1=\([^ \"']*\).*/\1/p" | head -1
 }
 # node_name: the name this machine has as a node: its kubelet's flag, else the hostname.
 node_name() { kubelet_flag hostname-override | grep . || hostname | tr '[:upper:]' '[:lower:]'; }

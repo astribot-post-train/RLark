@@ -125,9 +125,8 @@ undo() {
   rm -rf "$S" "$HANDOVER"
   echo "Done."
 }
-# refuse_while_nodes_need_it NAME NODE: the control plane NAME on NODE is not taken away from other nodes. The cluster's other nodes have their control plane
-# elsewhere when this one was handed over, or when the site network gives the name
-# to another machine.
+# refuse_while_nodes_need_it NAME NODE: the control plane NAME on NODE is not taken from other nodes. They have
+# theirs elsewhere when this one was handed over, or when the site network gives the name to another machine.
 refuse_while_nodes_need_it() {
   if [ -e "$S/handed-over" ] || [ -n "$(named_elsewhere "$1" "$ADDRESS")" ]; then return 0; fi
   adm get --raw /readyz >/dev/null 2>&1 ||
