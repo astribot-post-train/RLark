@@ -17,7 +17,8 @@ import (
 type Role string
 
 const (
-	// RoleLeaf nodes have no dialable endpoint; they dial out to hubs.
+	// RoleLeaf nodes dial out to hubs, and a relay carries them to the rest. One
+	// with a Site-scoped endpoint is dialled by its own site too.
 	RoleLeaf Role = "Leaf"
 	// RoleHub nodes have at least one endpoint other nodes can dial.
 	RoleHub Role = "Hub"
@@ -240,11 +241,11 @@ func roleProblems(member Member) []string {
 			problems = append(problems, fmt.Sprintf("endpoint %q must be ip:port with scope Public or Site", endpoint.Address))
 		}
 	}
-	if member.Role == RoleLeaf && (len(member.Endpoints) > 0 || member.Relay) {
-		problems = append(problems, "a leaf has no endpoints and does not relay")
+	if member.Role == RoleLeaf && (member.Relay || slices.ContainsFunc(member.Endpoints, func(e v1alpha1.SiteNetworkEndpoint) bool { return e.Scope == ScopePublic })) {
+		problems = append(problems, "a leaf has no Public endpoint and does not relay")
 	}
-	if member.Role == RoleLeaf && member.ListenPort != 0 {
-		problems = append(problems, "a leaf has no listenPort: no one dials it, and it dials from a port of its own choosing")
+	if member.Role == RoleLeaf && member.ListenPort != 0 && len(member.Endpoints) == 0 {
+		problems = append(problems, "a leaf without an endpoint has no listenPort: no one dials it, and it dials from a port of its own choosing")
 	}
 	if member.Role == RoleHub && len(member.Endpoints) == 0 {
 		problems = append(problems, "a hub needs at least one endpoint")
@@ -298,11 +299,11 @@ func relayOf(leaf *node, nodes []*node) *node {
 func nodeConfig(self *node, nodes []*node, topology Topology, pool netip.Prefix, problems map[string][]string) NodeConfig {
 	// A leaf's packets leave through address translators, and the entry
 	// one keeps for a source port can outlive a restart of the leaf and
-	// stop carrying the answers. A leaf therefore has no port of its own
-	// (0): its gateway takes a new one with every boot and whenever a hub
-	// stops answering.
+	// stop carrying the answers. A leaf no one dials therefore has no port
+	// of its own (0): its gateway takes a new one with every boot and
+	// whenever a hub stops answering.
 	port := cmp.Or(self.ListenPort, topology.ListenPort)
-	if self.Role == RoleLeaf {
+	if self.Role == RoleLeaf && len(self.Endpoints) == 0 {
 		port = 0
 	}
 	config := NodeConfig{

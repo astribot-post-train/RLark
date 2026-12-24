@@ -83,7 +83,8 @@
 - `nodes[]`：`role: Hub` 加 `endpoints`（`Public` 谁都能拨，`Site` 本站和 `reaches` 它的场站能拨）、`relay`、`nodeAddress`（别人找它用的地址不是隧道地址时，如云上 VPC 地址）、`advertise`（经它可达的网段：`cidr`、`sites`、`forward`，见下面“转发到场站的网段”）、`uplink`、`publicKey`（还连不上 Station API 的节点先声明公钥；声明了就优先于节点登记的公钥，改它就是换钥）。
 - 有上联（`uplink` 或本站的 `leafUplink`）的节点，文档里的 `uplinkRoutes` 是它拨的每个端点和本站 `dns` 的每台域名服务器各一条经上联网关的 /32 路由；站点不写 `dns` 时网关把机器自己的 resolv.conf 交给 kubelet，机器人上那份没有域名服务器，所以机器人所在的站点要写 `dns`。
 - `names`：全站同一地址的名字，如各集群的 `cp.<集群>.rlark.internal`、`rlark-server`、`gateway.rlark.internal`。网关写进每台节点的 `/etc/hosts`（行尾 `# rlark names`）。
-- 连接规则：两台之间有隧道，当且仅当至少一台是枢纽且至少一方能拨到另一方；能拨的一方写端点和 25 s 保活；AllowedIPs 是对端的隧道地址加它的 `nodeAddress`、`advertise`，转发枢纽对叶子再加整个池。
+- 叶子也可以声明 `Site` 端点（不能有 `Public`，不能 `relay`）：本场站的机器直接拨它，它自己仍经转发枢纽到别处。用在只能上公网、但要和同场站机器人走局域网的机器（如编码机）上；它因此固定监听 51820，不再换端口。
+- 连接规则：两台之间有隧道，当且仅当至少一方能拨到另一方（没有端点的叶子之间拨不到）；能拨的一方写端点和 25 s 保活；AllowedIPs 是对端的隧道地址加它的 `nodeAddress`、`advertise`，转发枢纽对叶子再加整个池。
 - 默认 MTU 1380，接口 `st-wg0`，端口 51820。controller 每次算完检查任意两台之间有没有路，没有的列在 `status.unreachable`，条件 `FullyConnected` 为假。
 - 网关只动自己的东西：只接管别名 `rlark-station-gateway/v1` 的接口；路由用协议号 242、metric 49321；对端逐个增删改，不动没变的会话；iptables 只动自己的两条链 `RLARK-STATION-FORWARD`、`RLARK-STATION-SNAT` 和进入它们的那两条（外加：有转发的网关删掉 station-forwarder 留下的、带注释 `rlark-station-forwarder-v1` 的规则，那个程序从不删自己的规则）。
 - 网关取文档的顺序：agent 或自己从 Station API 取回的 → 私钥旁的 `last-applied.json` → 安装器写的静态文件 `/etc/rlark/station/bootstrap.json`（只有主机上的网关有，给不经隧道连不上 Station API 的节点）。有 `station-api.json` 时网关每 30 s 用自己的私钥向 Station API 证明身份取文档，所以 agent 不在时也能跟上控制面的变化。agent 登记拿到的和网关自己取的是同一份（枢纽的都带站点的转发令牌 `relayToken`），两边写同一个文件不会互相改；主机上的 `/run/station-network` 因此只有 root 和 agent 能读。

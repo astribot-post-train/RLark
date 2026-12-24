@@ -350,6 +350,44 @@ func TestASiteNamesItsRelay(t *testing.T) {
 	}
 }
 
+// A machine that only reaches the Internet, with an address its own site dials: the robot beside it has a tunnel
+// straight to it, everything else still goes through the public relay, and no other site changes.
+func TestALeafWithASiteEndpointIsDialledByItsOwnSiteAlone(t *testing.T) {
+	topology := Topology{Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,
+		Sites: []Site{{Name: "office", Mesh: true}, {Name: "ksyun"}, {Name: "away", Mesh: true}, {Name: "elsewhere"}}}
+	members := []Member{
+		{ID: "office", Site: "office", Role: RoleHub, PublicKey: "office", Address: "10.254.240.1",
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "192.168.60.1:51820", Scope: ScopeSite}}},
+		{ID: "relay", Site: "ksyun", Role: RoleHub, Relay: true, PublicKey: "relay", Address: "10.254.240.2",
+			Endpoints: []v1alpha1.SiteNetworkEndpoint{{Address: "203.0.113.1:51820", Scope: ScopePublic}}},
+		{ID: "desk", Site: "away", Role: RoleLeaf, PublicKey: "desk", Address: "10.254.240.3"},
+		{ID: "robot", Site: "away", Role: RoleLeaf, PublicKey: "robot", Address: "10.254.240.4"},
+		{ID: "other", Site: "elsewhere", Role: RoleLeaf, PublicKey: "other", Address: "10.254.240.5"},
+	}
+	relayed, err := Compute(topology, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members[2].Endpoints = []v1alpha1.SiteNetworkEndpoint{{Address: "192.168.10.20:51820", Scope: ScopeSite}}
+	direct, err := Compute(topology, members)
+	if err != nil || len(direct.Problems) != 0 || len(direct.Unreachable) != 0 {
+		t.Fatalf("problems %v, unreachable %v, %v", direct.Problems, direct.Unreachable, err)
+	}
+	for _, id := range []string{"office", "relay", "other"} {
+		if !reflect.DeepEqual(direct.Configs[id], relayed.Configs[id]) {
+			t.Errorf("%s changed: %+v", id, direct.Configs[id])
+		}
+	}
+	toDesk := Peer{PublicKey: "desk", Endpoint: "192.168.10.20:51820", AllowedIPs: []string{"10.254.240.3/32"}, KeepaliveSeconds: 25}
+	if robot := direct.Configs["robot"]; robot.ListenPort != 0 || !reflect.DeepEqual(robot.Peers, append(relayed.Configs["robot"].Peers, toDesk)) {
+		t.Errorf("the robot keeps its relay and dials the desk: %+v", robot)
+	}
+	fromRobot := Peer{PublicKey: "robot", AllowedIPs: []string{"10.254.240.4/32"}}
+	if desk := direct.Configs["desk"]; desk.ListenPort != 51820 || !reflect.DeepEqual(desk.Peers, append(relayed.Configs["desk"].Peers, fromRobot)) {
+		t.Errorf("the desk keeps its relay and listens for the robot: %+v", desk)
+	}
+}
+
 func TestLeavesLocalOnlyRelaysThroughSiteHub(t *testing.T) {
 	topology := Topology{
 		Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,

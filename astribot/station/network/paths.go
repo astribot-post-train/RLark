@@ -137,12 +137,9 @@ func forwards(self *node, nodes []*node) []Forward {
 	return slices.DeleteFunc(out, func(f Forward) bool { return len(f.Sources) == 0 })
 }
 
-// dialable reports whether two members share a tunnel: at least one is
-// a hub, one side can dial the other, and hubs of one site link only when it meshes.
+// dialable reports whether two members share a tunnel: one side can dial
+// the other, and hubs of one site link only when it meshes.
 func dialable(a, b *node) bool {
-	if a.Role == RoleLeaf && b.Role == RoleLeaf {
-		return false
-	}
 	if a.Site == b.Site && a.Role == RoleHub && b.Role == RoleHub && !a.site.Mesh {
 		return false
 	}

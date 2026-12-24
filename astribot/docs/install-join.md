@@ -35,6 +35,7 @@
 | 入网码 | 人在机器上粘一行命令 | `POST /api/v1/station/node-admissions`（也可 `astribot/station/hack/admit-node.sh CLUSTER NODE [label=value ...]`）；`/reissue` 重发，`/revoke` 作废 |
 
 - 入网码加 `public: true`（控制台“机器在哪：只能上公网”）：机器不在任何场站的网络里、没有公网 IP，只要能向一个公网枢纽发 UDP 就能入网。发码时生成一把只给这个码用的隧道密钥：公钥存进 NodeAdmission（`spec.joinKey`），私钥只在那一行命令里。station-controller 给它一个自己的隧道地址（`status.joinAddress`），让它作为叶子在各枢纽上有效，到码过期，或用它的机器成为节点为止。命令先建立临时接口 `rlark-join`，经隧道获取并校验 Station API 的 CA，再由标准入网脚本从 Station API 断点续传安装包、校验 SHA-256 并兑换入网码；机器的正式密钥在本机生成。命令结束临时接口就删掉。要求 SiteNetwork 里至少一个有公网端点的枢纽 `relay: true`（控制台“扫描设置 → 网络状态与诊断 → 公网枢纽的转发”），场站可以用 `relay` 指定。
+- 同一场站两台都经公网入网的机器，默认也绕公网枢纽互通。要让它们走局域网，给其中一台（如兼作编码机的控制面）声明局域网地址，在它入网之后做：路由器给它固定地址，本机防火墙放行 UDP 51820，再用 `rlarkctl network spec -o json` 取出 `nodes`，加一条后 `rlarkctl network set-spec` 写回：`{"clusterID": "<集群>", "nodeName": "<节点>", "role": "Leaf", "endpoints": [{"address": "<局域网地址>:51820", "scope": "Site"}]}`。地址要写明，不能留空：这种节点上报的是隧道地址。它不在这个地址上时，同场站的机器连不到它（到管理面不受影响），改地址或去掉这一条即可恢复。清除这个集群的创建记录之前先去掉这一条。
 - 经公网枢纽转发的叶子只通枢纽一跳：它和另一个转发枢纽后面的叶子（如机器人）之间没有通路，`FullyConnected` 会列出来。
 - 入网码只回答一次；NodeAdmission 只存它的 SHA-256，记发码人和时间。
 - 命令先下载 Station API 的 CA 并核对摘要，再 `curl https://<Station API>/b/<码> | sudo sh`。机器在自带上联设备后面（NodeClass 的 `uplink.setup`，如机器人的 Orin）时，命令先 SSH 到那台设备放行。
