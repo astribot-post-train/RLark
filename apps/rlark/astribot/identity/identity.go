@@ -68,7 +68,7 @@ func Ensure(ctx context.Context, kcp kubernetes.Interface, c Component) error {
 	if c.Rules != nil {
 		role = c.Name
 		desired := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: role}, Rules: c.Rules}
-		err := upsert(ctx, kcp.RbacV1().ClusterRoles(), desired, func(current *rbacv1.ClusterRole) { current.Rules = c.Rules })
+		err := Upsert(ctx, kcp.RbacV1().ClusterRoles(), desired, func(current *rbacv1.ClusterRole) { current.Rules = c.Rules })
 		if err != nil {
 			return fmt.Errorf("cluster role %s: %w", role, err)
 		}
@@ -97,7 +97,7 @@ func bind(ctx context.Context, kcp kubernetes.Interface, c Component, role strin
 			return err
 		}
 	}
-	return upsert(ctx, bindings, desired, func(current *rbacv1.ClusterRoleBinding) { current.Subjects = desired.Subjects })
+	return Upsert(ctx, bindings, desired, func(current *rbacv1.ClusterRoleBinding) { current.Subjects = desired.Subjects })
 }
 
 // objects is the client of one kind of object.
@@ -107,8 +107,8 @@ type objects[T metav1.Object] interface {
 	Update(ctx context.Context, object T, options metav1.UpdateOptions) (T, error)
 }
 
-// upsert creates the object, or lets change bring the one there already up to date.
-func upsert[T metav1.Object](ctx context.Context, client objects[T], desired T, change func(current T)) error {
+// Upsert creates the object, or lets change bring the one there already up to date.
+func Upsert[T metav1.Object](ctx context.Context, client objects[T], desired T, change func(current T)) error {
 	current, err := client.Get(ctx, desired.GetName(), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		_, err = client.Create(ctx, desired, metav1.CreateOptions{})

@@ -74,7 +74,7 @@ func (s Secrets) Put(ctx context.Context, c Component, cred *Credential) error {
 		Type:       corev1.SecretTypeOpaque,
 		Data:       map[string][]byte{KubeconfigKey: cred.Kubeconfig, TokenKey: cred.Token},
 	}
-	err := upsert(ctx, s.Client.CoreV1().Secrets(s.Namespace), desired, func(current *corev1.Secret) {
+	err := Upsert(ctx, s.Client.CoreV1().Secrets(s.Namespace), desired, func(current *corev1.Secret) {
 		current.Data = desired.Data
 		metav1.SetMetaDataLabel(&current.ObjectMeta, LabelIdentity, c.Name)
 	})

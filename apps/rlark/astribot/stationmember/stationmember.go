@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
@@ -135,16 +136,8 @@ func putCredential(ctx context.Context, management kubernetes.Interface, owner t
 		return ownership.WriteCredential(ctx, secrets, secret, owner)
 	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := secrets.Get(ctx, secret.Name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		current.Data, current.Annotations = secret.Data, secret.Annotations
-		_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
-		return err
+		return identity.Upsert(ctx, secrets, secret, func(current *corev1.Secret) {
+			current.Data, current.Annotations = secret.Data, secret.Annotations
+		})
 	})
 }
