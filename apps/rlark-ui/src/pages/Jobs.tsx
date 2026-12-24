@@ -3,7 +3,7 @@ import { WorkerClusterChip, WorkerNodeChip, type WorkerNames } from "../astribot
 import { clusterIDsLabel, clusterLabel } from "../astribot/lib/displayName";
 import { useClusters } from "../astribot/components/useClusters";
 import { bilingual } from "../astribot/i18n";
-import { JobActionCell, jobListColumns, JobListDescription, JobListName } from "../astribot/components/PublicJobList";
+import { PublicJobName, publicJobListDescription } from "../astribot/components/PublicJobList";
 import { JobQuickFilters } from "../astribot/components/JobQuickFilters";
 import { isActiveGPUJob } from "../astribot/lib/jobQuickFilters";
 import type {
@@ -484,8 +484,10 @@ export function JobsPage({
     return () => window.clearTimeout(timer);
   }, [actionNotice]);
 
+  // The public edition serves summaries only: no Job page and no actions.
+  const summariesOnly = publicEdition();
   const selected =
-    !publicEdition() && selectedName && allJobs.length > 0
+    !summariesOnly && selectedName && allJobs.length > 0
       ? (allJobs.find((j) => j.name === selectedName) ?? null)
       : null;
 
@@ -597,13 +599,13 @@ export function JobsPage({
             {adminMode ? (zh ? "任务管理" : "Job management") : c.jobs.title}
           </h2>
           <p>
-            <JobListDescription zh={zh}>
-              {adminMode
-                ? zh
-                  ? "查看全平台任务状态，并执行停止、重启和删除等管理操作。"
-                  : "Review platform jobs and perform stop, restart, and delete operations."
-                : c.jobs.desc}
-            </JobListDescription>
+            {summariesOnly
+              ? publicJobListDescription(zh)
+              : adminMode
+              ? zh
+                ? "查看全平台任务状态，并执行停止、重启和删除等管理操作。"
+                : "Review platform jobs and perform stop, restart, and delete operations."
+              : c.jobs.desc}
           </p>
         </div>
         {!adminMode && (
@@ -693,13 +695,13 @@ export function JobsPage({
                   onClick={() => toggleSort("stoppedAt")}
                 />
               </th>
-              <JobActionCell as="th">{zh ? "操作" : "Actions"}</JobActionCell>
+              {!summariesOnly && <th>{zh ? "操作" : "Actions"}</th>}
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 && !loading && (
               <tr>
-                <td colSpan={jobListColumns()}>
+                <td colSpan={summariesOnly ? 9 : 10}>
                   <div className="table-empty-state">
                     <span>
                       <Workflow size={22} />
@@ -735,15 +737,13 @@ export function JobsPage({
                 <tr key={job.id}>
                   <td>
                     <div className="job-id-cell-wrap">
-                      <JobListName job={job}>
-                        <button
-                          className={`link-cell job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
-                          title={job.id}
-                          onClick={() => onSelect(job.id)}
-                        >
-                          <strong>{job.displayName}</strong>
-                        </button>
-                      </JobListName>
+                      {summariesOnly ? <PublicJobName job={job} /> : <button
+                        className={`link-cell job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
+                        title={job.id}
+                        onClick={() => onSelect(job.id)}
+                      >
+                        <strong>{job.displayName}</strong>
+                      </button>}
                       <button
                         type="button"
                         className="plain-button job-id-copy"
@@ -819,7 +819,7 @@ export function JobsPage({
                   <td className="job-table-submitter">{job.submittedBy || "—"}</td>
                   <td>{formatTaskTime(job.submittedAt)}</td>
                   <td>{formatTaskTime(job.stoppedAt)}</td>
-                  <JobActionCell>
+                  {!summariesOnly && <td>
                     {adminMode ? (
                       <AdminJobActions
                         job={job}
@@ -852,7 +852,7 @@ export function JobsPage({
                         onRestart={() => setRestartTarget(job)}
                       />
                     )}
-                  </JobActionCell>
+                  </td>}
                 </tr>
               );
             })}

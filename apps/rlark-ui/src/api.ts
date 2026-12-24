@@ -57,10 +57,6 @@ export function currentLanguage(): "zh" | "en" {
   }
 }
 
-function withBase(input: RequestInfo | URL): RequestInfo | URL {
-  return typeof input === "string" ? withWebBase(input) : input;
-}
-
 async function authenticatedFetch(
   input: RequestInfo | URL,
   init: RequestInit = {},
@@ -74,7 +70,8 @@ async function authenticatedFetch(
     headers.set("Accept-Language", currentLanguage());
   }
 
-  const response = await fetch(withBase(input), { ...init, headers });
+  const url = typeof input === "string" ? withWebBase(input) : input;
+  const response = await fetch(url, { ...init, headers });
   // A 401 answers the token this request carried. If the stored token has been
   // replaced while the request was in flight, the console has a newer session
   // than the response knows about, so that verdict is stale and is ignored.

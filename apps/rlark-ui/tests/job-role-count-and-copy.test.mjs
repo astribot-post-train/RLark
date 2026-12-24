@@ -13,10 +13,6 @@ const jobsSource = await readFile(
   new URL("../src/pages/Jobs.tsx", import.meta.url),
   "utf8",
 );
-const publicListSource = await readFile(
-  new URL("../src/astribot/components/PublicJobList.tsx", import.meta.url),
-  "utf8",
-);
 
 function roleResource(role) {
   return {
@@ -86,7 +82,7 @@ test("任务列表显示提交人并兼容无个人身份的历史任务", () =>
   assert.ok(theadStart >= 0 && theadEnd > headerAt, "未找到桌面任务表头");
   const thead = jobsSource.slice(theadStart, theadEnd);
   const actionHeader =
-    '<JobActionCell as="th">{zh ? "操作" : "Actions"}</JobActionCell>';
+    '{!summariesOnly && <th>{zh ? "操作" : "Actions"}</th>}';
   assert.ok(
     thead.includes(actionHeader),
     "内网原始列表必须渲染操作列，公网摘要模式必须跳过它",
@@ -108,8 +104,7 @@ test("任务列表显示提交人并兼容无个人身份的历史任务", () =>
     jobsSource.lastIndexOf("<td", emptyAt),
     emptyAt,
   );
-  assert.match(emptyCell, /colSpan=\{jobListColumns\(\)\}/, "任务列表空态必须声明 colSpan");
-  const spanArms = publicListSource.match(/jobListColumns = \(\) => \(publicEdition\(\) \? (\d+) : (\d+)\)/);
+  const spanArms = emptyCell.match(/colSpan=\{summariesOnly \? (\d+) : (\d+)\}/);
   assert.ok(spanArms, "空态 colSpan 必须按公网摘要和内网列表分别给出");
   assert.equal(Number(spanArms[1]), publicColumns);
   assert.equal(Number(spanArms[2]), intranetColumns);

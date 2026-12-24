@@ -216,15 +216,26 @@ test("the GPU quick filter is shown only where the Jobs say their GPUs", async (
   inPublicEdition(t, () => assert.doesNotMatch(filters(), /GPU jobs/));
 });
 
-test("the public Job list has no action column", async (t) => {
-  const { JobActionCell, jobListColumns } = await vite.ssrLoadModule("/src/astribot/components/PublicJobList.tsx");
-  const cells = () => ["th", "td"].map((as) => renderToStaticMarkup(createElement(JobActionCell, { as }, "Actions")));
-  assert.deepEqual(cells(), ["<th>Actions</th>", "<td>Actions</td>"]);
-  assert.equal(jobListColumns(), 10);
+test("the public Job list names itself a summary and has no action column", async (t) => {
+  const { JobsPage } = await vite.ssrLoadModule("/src/pages/Jobs.tsx");
+  const { copy } = await vite.ssrLoadModule("/src/i18n.ts");
+  const list = () => renderToStaticMarkup(createElement(JobsPage, { copy: copy.en, selectedName: "", onSelect: () => {} }));
+  const columns = (page) => page.match(/<th\b/g).length;
+  const full = list();
+  assert.match(full, /<th>Actions<\/th>/);
+  assert.equal(columns(full), 10);
   inPublicEdition(t, () => {
-    assert.deepEqual(cells(), ["", ""]);
-    assert.equal(jobListColumns(), 9);
+    const summary = list();
+    assert.match(summary, /Review job summaries\. Workload, detail, and actions are not shown\./);
+    assert.doesNotMatch(summary, /<th>Actions<\/th>/);
+    assert.equal(columns(summary), 9);
   });
+});
+
+test("a Job's name in the public list opens nothing", async () => {
+  const { PublicJobName } = await vite.ssrLoadModule("/src/astribot/components/PublicJobList.tsx");
+  const name = renderToStaticMarkup(createElement(PublicJobName, { job: { id: "job-1", displayName: "Demo" } }));
+  assert.equal(name, '<strong class="job-id-cell" title="Demo">Demo</strong>');
 });
 
 test("a sub-page entry of the admin navigation is current on its own address only", async () => {
