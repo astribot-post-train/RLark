@@ -101,7 +101,7 @@ func (c *client) removalOf(ctx context.Context, target picked, clusterID string)
 // verifiedUID is the UID of the one Station record of the node that is neither retired nor in conflict; "" without one.
 func (c *client) verifiedUID(ctx context.Context, r removal) (string, error) {
 	ofCluster := url.Values{"cluster_id": {r.cluster}}
-	records, err := readList[station.NetworkEnrollment](ctx, c, "/api/v1/station/stations", ofCluster, items)
+	records, err := readList[station.NetworkEnrollment](ctx, c, siteRecords, ofCluster, items)
 	if err != nil {
 		return "", err
 	}

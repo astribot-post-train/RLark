@@ -103,7 +103,7 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, name string, at place, stopped string) error {
 	ctx := cmd.Context()
 	last := ""
-	return pollEvery(ctx, h.timeout, handoverPoll, func() (bool, error) {
+	return poll(ctx, h.timeout, handoverPoll, func() (bool, error) {
 		machine, err := machines.machine(ctx, name, at.cluster)
 		if err != nil {
 			return false, unlessRetryable(err)
@@ -156,7 +156,7 @@ func (m *machineCache) machine(ctx context.Context, node, cluster string) (stati
 	m.reading.Lock()
 	defer m.reading.Unlock()
 	if time.Since(m.readAt) >= handoverPoll/2 {
-		machines, err := readList[stations.Machine](ctx, m.c, "/api/v1/station/machines", nil, items)
+		machines, err := readList[stations.Machine](ctx, m.c, siteMachines, nil, items)
 		if err != nil {
 			return stations.Machine{}, err
 		}

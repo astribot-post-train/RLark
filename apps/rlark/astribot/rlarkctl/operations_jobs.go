@@ -7,16 +7,13 @@ import (
 	jobs "github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/job"
 )
 
-// jobSettled ends a wait at a Job that runs; the other waits of Jobs are its variants.
 var (
-	jobSettled = &waitFor{path: namedJob, field: "status.phase",
-		done: []string{"Running", "Succeeded"}, failed: []string{"Failed", "Stopped"}, fresh: ofGeneration}
-	jobCreated = &waitFor{path: answeredIn(crds + "jobs"), field: jobSettled.field,
-		done: jobSettled.done, failed: jobSettled.failed, fresh: ofGeneration}
-	jobRestarted = &waitFor{path: jobSettled.path, field: jobSettled.field,
-		done: jobSettled.done, failed: jobSettled.failed, fresh: ofRestart}
-	jobStopped = &waitFor{path: jobSettled.path, field: jobSettled.field,
-		done: []string{"Stopped", "Succeeded", "Failed"}, fresh: ofGeneration}
+	jobRuns      = ending{"status.phase", []string{"Running", "Succeeded"}, []string{"Failed", "Stopped"}}
+	jobSettled   = &waitFor{path: namedJob, ending: jobRuns, fresh: ofGeneration}
+	jobCreated   = &waitFor{path: answeredIn(crds + "jobs"), ending: jobRuns, fresh: ofGeneration}
+	jobRestarted = &waitFor{path: namedJob, ending: jobRuns, fresh: ofRestart}
+	jobStopped   = &waitFor{path: namedJob, fresh: ofGeneration,
+		ending: ending{field: "status.phase", done: []string{"Stopped", "Succeeded", "Failed"}}}
 )
 
 func namedJob(s started) string { return jobPath(s.args[0]) }

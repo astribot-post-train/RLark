@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -69,25 +70,24 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 		byDesired[robot.desired] = append(byDesired[robot.desired], robot)
 	}
 	var group sync.WaitGroup
-	var collecting sync.Mutex
-	var failed error
-	for desired, same := range byDesired {
-		var refs []robotbatch.Ref
-		for _, robot := range same {
-			refs = append(refs, robot.Ref)
-		}
+	states := slices.Collect(maps.Keys(byDesired))
+	failures := make([]error, len(states))
+	for i, desired := range states {
+		same := byDesired[desired]
 		group.Go(func() {
-			done, err := c.batch(cmd.Context(), http.MethodPut, "power", object{"desired": desired}, refs)
+			var refs []robotbatch.Ref
+			for _, robot := range same {
+				refs = append(refs, robot.Ref)
+			}
+			var done map[robotbatch.Ref]bool
+			done, failures[i] = c.batch(cmd.Context(), http.MethodPut, "power", object{"desired": desired}, refs)
 			for _, robot := range same {
 				robot.waited = done[robot.Ref]
 			}
-			collecting.Lock()
-			defer collecting.Unlock()
-			failed = errors.Join(failed, err)
 		})
 	}
 	group.Wait()
-	return failed
+	return errors.Join(failures...)
 }
 
 // awaitPower polls the Nodes until every accepted robot reports its target power state.
@@ -96,7 +96,7 @@ func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout 
 	if len(robots) == 0 {
 		return nil
 	}
-	ended := pollEvery(cmd.Context(), timeout, handoverPoll, func() (bool, error) {
+	ended := poll(cmd.Context(), timeout, handoverPoll, func() (bool, error) {
 		listed, err := readList[rlark.Node](cmd.Context(), c, nodes, nil, items)
 		if err != nil {
 			return false, unlessRetryable(err)

@@ -163,14 +163,18 @@ func required(paths ...string) []parameter {
 	return list
 }
 
-// waitFor is how the object that a request started is waited for: it is read at path until field has one of done, or of
-// failed.
+// waitFor is how the object that a request started is waited for: it is read at path until it ends.
 type waitFor struct {
-	path         func(started) string
-	field        string
-	done, failed []string
+	path func(started) string
+	ending
 	// fresh says that the object read is of what the request started: what was there before does not end the wait.
 	fresh func(ctx context.Context, c *client, answered record, answer any) (bool, error)
+}
+
+// ending is where a wait ends: the object's field has one of done, or of failed.
+type ending struct {
+	field        string
+	done, failed []string
 }
 
 // started is a request that was answered: its arguments, what the command line gave of its body, and the object answered.

@@ -21,12 +21,8 @@ import (
 // pollInterval is how often an object waited for is read; the console reads most of them this often.
 var pollInterval = 2 * time.Second
 
-// poll calls check every pollInterval until it says done or fails, or timeout passes.
-func poll(ctx context.Context, timeout time.Duration, check func() (done bool, err error)) error {
-	return pollEvery(ctx, timeout, pollInterval, check)
-}
-
-func pollEvery(ctx context.Context, timeout, interval time.Duration, check func() (done bool, err error)) error {
+// poll calls check every interval until it says done or fails, or timeout passes.
+func poll(ctx context.Context, timeout, interval time.Duration, check func() (done bool, err error)) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("not done after %s", timeout))
 	defer cancel()
 	for {
@@ -55,7 +51,7 @@ func unlessRetryable(err error) error {
 // follow reads path until w's field is one of done, or of failed; answered is of what started it, for w's fresh.
 func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered record, timeout time.Duration) error {
 	last, failures := "", 0
-	return poll(cmd.Context(), timeout, func() (bool, error) {
+	return poll(cmd.Context(), timeout, pollInterval, func() (bool, error) {
 		answer, err := c.call(cmd.Context(), http.MethodGet, path, nil)
 		if err != nil {
 			if failures++; failures < 10 {
@@ -119,8 +115,8 @@ func writtenSince(_ context.Context, _ *client, answered record, answer any) (bo
 	return now.ResourceVersion != answered.ResourceVersion, err
 }
 
-// ofRestart: every Task of the Job is of its last restart, and the Job's status has the Tasks' phases. A restart of a
-// running Job raises no generation, and the status keeps the ended Tasks' phases until the new ones report.
+// ofRestart: the Job has a Task of its last restart for every role, in the phase that the Job's status gives the role.
+// A restart does not raise a running Job's generation, and until the new Tasks report the status is of the ended ones.
 func ofRestart(ctx context.Context, c *client, _ record, answer any) (bool, error) {
 	job, err := typed[rlark.Job](answer)
 	if err != nil {
@@ -147,20 +143,19 @@ func ofRestart(ctx context.Context, c *client, _ record, answer any) (bool, erro
 
 // waitCommand waits for any object of the API.
 func (o *options) waitCommand() *cobra.Command {
-	var field string
-	var done, failed []string
+	var until waitFor
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "wait <path>", Short: "Wait until a field of an object of the API has a value", Args: cobra.ExactArgs(1),
 		Example: "  rlarkctl wait /api/v1/upgrade-jobs/<name> --until Succeeded --fail Failed",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			return c.follow(cmd, waitFor{field: field, done: done, failed: failed}, args[0], record{}, timeout)
+			return c.follow(cmd, until, args[0], record{}, timeout)
 		}),
 	}
 	o.target.flags(cmd.Flags())
-	cmd.Flags().StringVar(&field, "field", "status.phase", "The field's path, metadata.labels[rlark.io/power-state] too")
-	cmd.Flags().StringSliceVar(&done, "until", nil, "The values that end the wait")
-	cmd.Flags().StringSliceVar(&failed, "fail", nil, "The values that fail it")
+	cmd.Flags().StringVar(&until.field, "field", "status.phase", "The field's path, metadata.labels[rlark.io/power-state] too")
+	cmd.Flags().StringSliceVar(&until.done, "until", nil, "The values that end the wait")
+	cmd.Flags().StringSliceVar(&until.failed, "fail", nil, "The values that fail it")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long to wait")
 	_ = cmd.MarkFlagRequired("until")
 	return cmd

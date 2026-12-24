@@ -43,8 +43,7 @@ func (o *options) reboot(cmd *cobra.Command, c *client, name, namespace string, 
 		return err
 	}
 	request := "ctl-" + uuid.NewString()[:13]
-	// With the version that was checked: another change of the Node meanwhile makes it 409.
-	body := object{"metadata": object{"labels": object{stations.RestartRequestLabel: request}, "resourceVersion": node.ResourceVersion}}
+	body := stations.RestartRequestPatch(request, node.ResourceVersion)
 	if _, err := c.call(cmd.Context(), http.MethodPatch, nodeAddress(name, node.Namespace), body); err != nil {
 		return err
 	}
@@ -57,7 +56,7 @@ func (c *client) rebootable(ctx context.Context, name, namespace string) (rlark.
 	if err != nil {
 		return rlark.Node{}, err
 	}
-	address := withQuery("/api/v1/station/stations/"+url.PathEscape(name), url.Values{"cluster_id": {at.cluster}})
+	address := withQuery(siteRecords+"/"+url.PathEscape(name), url.Values{"cluster_id": {at.cluster}})
 	record, err := read[station.NetworkEnrollment](ctx, c, address)
 	if err != nil {
 		return rlark.Node{}, err
@@ -79,7 +78,7 @@ func (c *client) rebootable(ctx context.Context, name, namespace string) (rlark.
 // watchRestart says each phase of the requested restart until it is done or failed.
 func (c *client) watchRestart(cmd *cobra.Command, robot rlark.Node, request string, timeout time.Duration) error {
 	last := ""
-	return poll(cmd.Context(), timeout, func() (bool, error) {
+	return poll(cmd.Context(), timeout, pollInterval, func() (bool, error) {
 		node, err := c.node(cmd.Context(), robot.Name, robot.Namespace)
 		if err != nil {
 			return false, unlessRetryable(err)

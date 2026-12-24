@@ -16,7 +16,7 @@ func jobPath(name string) string { return crds + "jobs/" + url.PathEscape(name) 
 
 // jobWait waits for Jobs to reach a phase.
 func (o *options) jobWait(list operation) *cobra.Command {
-	var until, fail []string
+	until := waitFor{ending: ending{field: "status.phase"}}
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "wait <name...>", Short: "Wait until Jobs reach a phase",
@@ -28,13 +28,13 @@ func (o *options) jobWait(list operation) *cobra.Command {
 				return err
 			}
 			return inTurn(targets, func(target picked) error {
-				return c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), record{}, timeout)
+				return c.follow(cmd, until, jobPath(target.name), record{}, timeout)
 			})
 		}),
 	}
 	o.selectFlag(cmd)
-	cmd.Flags().StringSliceVar(&until, "until", []string{"Running", "Succeeded"}, "The phases that end the wait")
-	cmd.Flags().StringSliceVar(&fail, "fail", []string{"Failed"}, "The phases that fail it")
+	cmd.Flags().StringSliceVar(&until.done, "until", []string{"Running", "Succeeded"}, "The phases that end the wait")
+	cmd.Flags().StringSliceVar(&until.failed, "fail", []string{"Failed"}, "The phases that fail it")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long to wait for each")
 	return cmd
 }
@@ -76,7 +76,7 @@ func (c *client) startOnceStopped(ctx context.Context, name string, answer any, 
 	if err != nil {
 		return err
 	}
-	err = poll(ctx, timeout, func() (bool, error) {
+	err = poll(ctx, timeout, pollInterval, func() (bool, error) {
 		job, err := read[rlark.Job](ctx, c, jobPath(name))
 		if err != nil {
 			return false, unlessRetryable(err)

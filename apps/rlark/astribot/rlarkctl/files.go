@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func storagePath(class string) string { return "/api/v1/storage/storageclass/" + url.PathEscape(class) }
+func storagePath(class string) string { return storageClasses + "/" + url.PathEscape(class) }
 
 func (o *options) storageUpload() *cobra.Command {
 	var prefix string

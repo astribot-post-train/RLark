@@ -2,6 +2,11 @@ package rlarkctl
 
 import "net/http"
 
+const (
+	jobSecrets      = "/api/v1/secrets"
+	serviceAccounts = "/api/v1/service-accounts"
+)
+
 var accountGroups = []group{
 	{name: "sshkey", short: "SSH public keys", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: sshKeys, short: "List SSH public keys",
@@ -15,40 +20,37 @@ var accountGroups = []group{
 			unasked: "it is new: the user's other keys stay"},
 	}},
 	{name: "secret", short: "Job secrets", operations: []operation{
-		{verb: "list", method: http.MethodGet, path: "/api/v1/secrets", short: "List Job secrets; never their values",
+		{verb: "list", method: http.MethodGet, path: jobSecrets, short: "List Job secrets; never their values",
 			answer: listOf([]column{
 				{"NAME", "name"}, {"DESCRIPTION", "description"}, {"CLUSTERS", "clusters"}, {"KEYS", "keys"}, {"BY", "createdBy"},
 				{"CREATED", "createdAt"},
 			})},
-		{verb: "create", method: http.MethodPost, path: "/api/v1/secrets",
+		{verb: "create", method: http.MethodPost, path: jobSecrets,
 			short: "Create a Job secret (--file: name, description, clusters, data)", body: bodyForm{whole: true},
 			unasked: "it is new: a name that exists is refused"},
-		{verb: "update", arguments: takes("name"), method: http.MethodPut, path: "/api/v1/secrets/{name}",
+		{verb: "update", arguments: takes("name"), method: http.MethodPut, path: jobSecrets + "/{name}",
 			short: "Replace a Job secret's clusters, and its values if given (--file: clusters, data)",
 			body:  bodyForm{whole: true, private: []string{"data"}}, note: "The clusters named are all the clusters it stays in."},
-		{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: "/api/v1/secrets/{name}",
+		{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: jobSecrets + "/{name}",
 			short: "Delete a Job secret", note: "It goes from the management plane and its clusters."},
 	}},
 	{name: "serviceaccount", short: "Service accounts", operations: []operation{
-		{verb: "list", method: http.MethodGet, path: "/api/v1/service-accounts",
-			short: "List service accounts; never their tokens",
+		{verb: "list", method: http.MethodGet, path: serviceAccounts, short: "List service accounts; never their tokens",
 			answer: listOf([]column{
 				{"NAME", "name"}, {"DESCRIPTION", "description"}, {"ROLE", "role"}, {"TENANTS", "tenantIds"},
 				{"CLUSTERS", "deliverClusters"}, {"BY", "createdBy"}, {"CREATED", "createdAt"},
 			})},
-		{verb: "create", method: http.MethodPost, path: "/api/v1/service-accounts",
+		{verb: "create", method: http.MethodPost, path: serviceAccounts,
 			short: "Create a service account; its token is given once, to --out",
-			body: bodyForm{
-				fields: []parameter{
-					{path: "name", required: true}, {path: "description"}, {path: "role", value: "user"},
-					{path: "tenant_ids", kind: listField}, {path: "deliver", kind: mapField},
-				},
-			},
+			body: bodyForm{fields: []parameter{
+				{path: "name", required: true}, {path: "description"}, {path: "role", value: "user"},
+				{path: "tenant_ids", kind: listField}, {path: "deliver", kind: mapField},
+			}},
 			answer: answerForm{kind: sealedAnswer}, note: "Refused when a Job secret has the name it is to be delivered under."},
-		{verb: "rotate", arguments: takes("name"), method: http.MethodPost, path: "/api/v1/service-accounts/{name}/token",
+		{verb: "rotate", arguments: takes("name"), method: http.MethodPost, path: serviceAccounts + "/{name}/token",
 			short: "Replace a service account's token, to --out", answer: answerForm{kind: sealedAnswer},
 			note: "The earlier token stops working at once."},
-		{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: "/api/v1/service-accounts/{name}",
+		{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: serviceAccounts + "/{name}",
 			short: "Delete a service account", note: "Its token stops working and its delivered secret goes."},
 	}},
 	{name: "user", short: "Console users, sessions and the audit log", operations: []operation{
@@ -69,11 +71,9 @@ var accountGroups = []group{
 			unasked: "it is new: a name that exists is refused"},
 		{verb: "update", arguments: takesEach("id"), method: http.MethodPut, path: consoleUsers + "/{id}",
 			short: "Change a user's display name and role",
-			body: bodyForm{
-				fields: []parameter{
-					{path: "displayName", required: true}, {path: "role", required: true}, {path: "disabled", kind: boolField},
-				},
-			},
+			body: bodyForm{fields: []parameter{
+				{path: "displayName", required: true}, {path: "role", required: true}, {path: "disabled", kind: boolField},
+			}},
 			note: "Its role is what it may do from then on; a disabled user's sessions end."},
 		{verb: "delete", arguments: takesEach("id"), method: http.MethodDelete, path: consoleUsers + "/{id}", short: "Delete a user"},
 		{verb: "reset-password", arguments: takesEach("id"), method: http.MethodPost, path: consoleUsers + "/{id}/reset-password",

@@ -2,6 +2,8 @@ package rlarkctl
 
 import "net/http"
 
+const dataPlaneNodes = "/api/v1/data-plane-nodes"
+
 var nodeGroups = []group{
 	{name: "node", short: "Nodes", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: nodes, short: "List Nodes",
@@ -63,20 +65,19 @@ var nodeGroups = []group{
 			})},
 		{verb: "operation", arguments: takes("name"), method: http.MethodGet, path: nodeOperations + "/{name}",
 			short: "Read a join or a removal", query: required("cluster_id")},
-		{verb: "unmanaged", method: http.MethodGet, path: "/api/v1/data-plane-nodes",
-			short: "The clusters' own Nodes, managed or not",
+		{verb: "unmanaged", method: http.MethodGet, path: dataPlaneNodes, short: "The clusters' own Nodes, managed or not",
 			answer: answerForm{kind: listAnswer, columns: []column{
 				{"CLUSTER", "cluster"}, {"NAMESPACE", "namespace"}, {"ERROR", "error"}, {"NODES", "nodes"},
 			}, rows: rowsAt("clusters")}},
-		{verb: "unmanaged-in", arguments: takes("agent_id"), method: http.MethodGet, path: "/api/v1/data-plane-nodes/{agent_id}",
+		{verb: "unmanaged-in", arguments: takes("agent_id"), method: http.MethodGet, path: dataPlaneNodes + "/{agent_id}",
 			short: "One cluster's own Nodes, managed or not",
 			answer: answerForm{kind: listAnswer, columns: []column{
 				{"NAME", "name"}, {"READY", "ready"}, {"MANAGED", "managed"},
 			}, rows: rowsAt("nodes")}},
 		{verb: "manage", arguments: takes("agent_id", "node"), method: http.MethodPost,
-			path: "/api/v1/data-plane-nodes/{agent_id}/nodes/{node}/manage", short: "Manage a Node of a cluster"},
+			path: dataPlaneNodes + "/{agent_id}/nodes/{node}/manage", short: "Manage a Node of a cluster"},
 		{verb: "unmanage", arguments: takes("agent_id", "node"), method: http.MethodPost,
-			path: "/api/v1/data-plane-nodes/{agent_id}/nodes/{node}/unmanage", short: "Stop managing a Node of a cluster",
+			path: dataPlaneNodes + "/{agent_id}/nodes/{node}/unmanage", short: "Stop managing a Node of a cluster",
 			note: "RLark no longer schedules on it."},
 	}},
 }
