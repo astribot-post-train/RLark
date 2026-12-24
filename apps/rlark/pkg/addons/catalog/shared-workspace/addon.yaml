@@ -1,7 +1,7 @@
 name: shared-workspace
 displayName: 共享工作区
 category: storage
-version: v0.1.0
+version: v0.1.1
 description: |
   团队共用的一个目录：放在一台节点的独立卷上，挂到每个装了本 Addon 的集群的节点（人的电脑）上，处处同一路径，人直接当本地目录用。和存储不同：存储挂进 Job 的 Pod，它挂在节点自己的文件系统里。
   role 为 server 的集群：在 nodeSelector 那台节点的 LVM 卷组里建一个独立逻辑卷（不占根盘，写满了也不影响节点），由 Samba 共享，这台节点自己也挂上；role 为 mount 的集群只挂。

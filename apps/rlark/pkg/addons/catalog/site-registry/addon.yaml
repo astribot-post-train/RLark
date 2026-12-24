@@ -1,7 +1,7 @@
 name: site-registry
 displayName: 站点镜像仓库
 category: other
-version: v0.3.1
+version: v0.3.2
 description: |
   站点的私有镜像仓库。每个站点一个仓库、一份存储：云上放在 S3 兼容的对象存储（KS3），站点放在仓库所在节点的本地卷里；一个镜像两个站点都要用，按摘要在两边各放一份（发布时拷）。
   role=registry：一个仓库进程（Deployment，宿主机网络，钉在带 nodeSelector 标签的节点上），HTTPS + htpasswd 认证，可推可拉，可按摘要删除（之后跑垃圾回收才释放空间）。storage=s3 时内容在对象存储；storage=filesystem 时在节点上 dataDir 这个独立的定长卷里。

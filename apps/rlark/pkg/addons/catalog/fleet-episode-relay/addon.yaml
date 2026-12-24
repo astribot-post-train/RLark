@@ -1,7 +1,7 @@
 name: fleet-episode-relay
 displayName: 场站 episode 中继
 category: other
-version: v0.1.1
+version: v0.1.2
 description: |
   机器人场站的 episode 中继（Fleet 的 fleet.workers.relay_service），场站所有 Run 的第一个数据跳，常驻、不属于任何 Run：机器人的发件箱把 episode 包和标注经 HTTP 发到它（节点地址的 port 端口，场站令牌鉴权），它落到自己的盘上、回执，再按场站上行在推理之外剩下的带宽转给下一跳（Run 的 collector）；被杀掉重启后照着盘上的内容接着转，回执过的不丢。
   一个 Deployment（宿主机网络，钉在带 nodeSelector 标签的节点上；标签换到别的节点，中继随之换机器，那台机器上还没转走的 episode 留在它的卷里，换回去后接着转）。镜像是 Fleet 的机器人镜像（发布里的 fleet-robot，/opt/fleet 的 Python 和 /fleet 的代码），和机器人上的发件箱同一个提交。下一跳、推理门控读的 Dashboard 地址、分片大小、盘的保留量都在镜像里 Fleet 的配置文件（config）里，随代码走；config 里的端口要和 port 一致。
