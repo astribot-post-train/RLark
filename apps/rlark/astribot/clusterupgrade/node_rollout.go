@@ -69,14 +69,15 @@ func onlineNodesRun(ds *appsv1.DaemonSet, image string, pods []corev1.Pod, nodes
 			return false
 		}
 		covered[pod.Spec.NodeName] = true
-		switch nodeReady(nodesByName[pod.Spec.NodeName]) {
-		case corev1.ConditionFalse, corev1.ConditionUnknown:
-			continue
-		case corev1.ConditionTrue:
-		default:
+		node := nodesByName[pod.Spec.NodeName]
+		if node == nil || node.DeletionTimestamp != nil {
 			return false
 		}
-		if !rollout.PodReady(&pod) || !hasNodeAgentImage(pod.Spec.Containers, image) {
+		readiness := rollout.NodeReadiness(node)
+		if readiness == corev1.ConditionFalse || readiness == corev1.ConditionUnknown {
+			continue
+		}
+		if readiness != corev1.ConditionTrue || !rollout.PodReady(&pod) || !hasNodeAgentImage(pod.Spec.Containers, image) {
 			return false
 		}
 		available++
@@ -88,17 +89,4 @@ func onlineNodesRun(ds *appsv1.DaemonSet, image string, pods []corev1.Pod, nodes
 func activeDaemonSetPod(pod *corev1.Pod, ds *appsv1.DaemonSet) bool {
 	return pod.Spec.NodeName != "" && metav1.IsControlledBy(pod, ds) &&
 		pod.DeletionTimestamp == nil && pod.Status.Phase != corev1.PodFailed && pod.Status.Phase != corev1.PodSucceeded
-}
-
-// nodeReady is the Ready status of a live Node, or "" for a missing or deleting one.
-func nodeReady(node *corev1.Node) corev1.ConditionStatus {
-	if node == nil || node.DeletionTimestamp != nil {
-		return ""
-	}
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady {
-			return condition.Status
-		}
-	}
-	return ""
 }

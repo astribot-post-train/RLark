@@ -21,12 +21,10 @@ func outOfService(node corev1.Node) string {
 	if node.Spec.Unschedulable {
 		return "cordoned"
 	}
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
-			return ""
-		}
+	if !rollout.NodeReady(&node) {
+		return "not Ready"
 	}
-	return "not Ready"
+	return ""
 }
 
 // deploymentSettled: every replica is of the current template, runs image
