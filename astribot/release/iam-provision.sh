@@ -148,11 +148,6 @@ write_tokens_file() {
 }
 
 provision_submission_keys
-if [[ ${1:-} == --submission-keys-only ]]; then
-	printf 'IAM submission keys are provisioned.\n'
-	exit 0
-fi
-
 snapshot_secrets
 if [[ -e $tokens_file || -L $tokens_file ]]; then
 	check_tokens_file
