@@ -13,6 +13,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 type (
@@ -89,10 +90,10 @@ func (r RobotRoutes) robotNode(ctx context.Context, caller robotCaller, robot ro
 
 // undriven says why RLark may not move a robot: its vendor holds it, or it has no power service.
 func undriven(node *rlarkv1alpha1.Node) *refuse.Refusal {
-	if node.Labels[RobotHolderLabel] == RobotHeldVendor {
+	if stationv1alpha1.VendorHolds(node.Labels) {
 		return refuse.New(http.StatusConflict, refuse.InvalidRequest, "held_by_vendor")
 	}
-	if _, found := node.Labels[RobotPowerStateLabel]; !found {
+	if _, found := node.Labels[stationv1alpha1.RobotPowerStateLabel]; !found {
 		return refuse.New(http.StatusConflict, refuse.InvalidRequest, "no_power_service")
 	}
 	return nil

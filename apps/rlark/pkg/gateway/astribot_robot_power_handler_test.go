@@ -9,12 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
-
 	"github.com/gin-gonic/gin"
 	"github.com/go-logr/zapr"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -23,7 +22,7 @@ import (
 
 func TestARobotsDesiredPowerIsSetInOnePlaceAndRecordedWithItsActor(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-robot", Name: "s1u-03-x86", Labels: map[string]string{stations.RobotPowerLabel: "ready.1794700000000", stations.RobotPowerStateLabel: "ready"}}}
+	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-robot", Name: "s1u-03-x86", Labels: map[string]string{stationv1alpha1.RobotPowerLabel: "ready.1794700000000", stationv1alpha1.RobotPowerStateLabel: "ready"}}}
 	var patches [][]byte
 	g := &Gateway{accessors: map[string]*resourceAccessor{"nodes": {
 		get: func(context.Context, string, string, metav1.GetOptions) (any, error) { return node, nil },
@@ -62,8 +61,8 @@ func TestARobotsDesiredPowerIsSetInOnePlaceAndRecordedWithItsActor(t *testing.T)
 	}
 	_ = json.Unmarshal(patches[0], &written)
 	var record map[string]string
-	_ = json.Unmarshal([]byte(written.Metadata.Annotations[stations.RobotPowerSetAnnotation]), &record)
-	if value := written.Metadata.Labels[stations.RobotPowerLabel]; !strings.HasPrefix(value, "off.") || value == "off." || record["desired"] != "off" || record["by"] != "alice" || record["at"] == "" {
+	_ = json.Unmarshal([]byte(written.Metadata.Annotations[stationv1alpha1.RobotPowerSetAnnotation]), &record)
+	if value := written.Metadata.Labels[stationv1alpha1.RobotPowerLabel]; !strings.HasPrefix(value, "off.") || value == "off." || record["desired"] != "off" || record["by"] != "alice" || record["at"] == "" {
 		t.Fatalf("the label and who set it: %s", patches[0])
 	}
 	entries := logged.FilterMessage("robot power").All()
@@ -86,7 +85,7 @@ func TestARobotsDesiredPowerIsSetInOnePlaceAndRecordedWithItsActor(t *testing.T)
 	}
 	replaced := node.DeepCopy()
 	for _, value := range []string{"off.2", ""} {
-		replaced.Labels = map[string]string{stations.RobotPowerLabel: value}
+		replaced.Labels = map[string]string{stationv1alpha1.RobotPowerLabel: value}
 		if value == "" {
 			replaced.Labels = nil
 		}

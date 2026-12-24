@@ -7,6 +7,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // nodeRobotLabelPrefix: a robot's identity (rlark.io/robot-model, -body, -id) and what people ask of it (call-mute, pose).
@@ -17,7 +18,7 @@ const nodeRobotLabelPrefix = "rlark.io/robot-"
 // mark of it.
 var managementNodeLabels = map[string]bool{
 	"rlark.io/restart-request": true, "rlark.io/accelerator": true,
-	stations.StationLabel: true, stations.StationMarkLabel: true,
+	stationv1alpha1.StationLabel: true, stations.StationMarkLabel: true,
 }
 
 // managementNodeAnnotations are declared on the management Node besides the category and robot-* ones: a Station's mark

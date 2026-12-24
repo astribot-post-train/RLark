@@ -4,14 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
-)
 
-// desiredPowers are the power states a robot can be asked to have.
-var desiredPowers = []string{"off", "powered", "ready"}
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+)
 
 // intent is one request to the device, written as labels on its Node.
 type intent struct {
@@ -24,7 +22,7 @@ func commandIntent(command Command, issued time.Time) (intent, error) {
 	timed := timedValue(command.Value, issued)
 	switch command.Kind {
 	case kindPower:
-		if slices.Contains(desiredPowers, command.Value) {
+		if stationv1alpha1.IsRobotPower(command.Value) {
 			return intent{"power", timed}, nil
 		}
 	case kindPose:

@@ -55,8 +55,8 @@ func (request *MachineAdmissionRequest) Validate() error {
 	if request.MachineType != "" && request.MachineType != string(stationv1alpha1.MachineCategoryRobot) {
 		return errors.New("machine_type must be Robot; Server uses NodeJoin")
 	}
-	request.Holder = cmp.Or(request.Holder, RobotHeldVendor)
-	if request.Holder != RobotHeldVendor && request.Holder != RobotHeldRLark {
+	request.Holder = cmp.Or(request.Holder, stationv1alpha1.RobotHeldVendor)
+	if request.Holder != stationv1alpha1.RobotHeldVendor && request.Holder != stationv1alpha1.RobotHeldRLark {
 		return errors.New("holder must be vendor or rlark")
 	}
 	numbers := map[int64]bool{}
@@ -82,8 +82,10 @@ func (request *MachineAdmissionRequest) Validate() error {
 
 // AdmitMachines records the administrator's admission decision independently for
 // each selected Machine. The HTTP adapter authorizes the destination cluster.
-func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins map[string][]*MachineJoin,
-	resource, classes dynamic.ResourceInterface, actor string, requestedAt time.Time) []MachineAdmissionResult {
+func AdmitMachines(
+	ctx context.Context, request MachineAdmissionRequest, joins map[string][]*MachineJoin,
+	resource, classes dynamic.ResourceInterface, actor string, requestedAt time.Time,
+) []MachineAdmissionResult {
 	admission := machineAdmission{request: request, joins: joins, resource: resource, classes: classes,
 		actor: actor, requestedAt: metav1.NewTime(requestedAt), classCache: map[string]*stationv1alpha1.NodeClass{}}
 	answers := make([]MachineAdmissionResult, 0, len(request.Machines))
@@ -147,7 +149,9 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 }
 
 // judge is the spec.admit the Machine is to get, or why it cannot be admitted as the request asks.
-func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, machine *stationv1alpha1.Machine) (*stationv1alpha1.MachineAdmit, error) {
+func (a machineAdmission) judge(
+	ctx context.Context, target AdmittedMachine, machine *stationv1alpha1.Machine,
+) (*stationv1alpha1.MachineAdmit, error) {
 	joining, admissible := admissibility(machine, presentJoin(machine, a.joins))
 	switch {
 	case joining:
@@ -198,7 +202,9 @@ func checkClass(machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeCla
 }
 
 // admitSpec is the Machine's spec.admit, or why the request's model or labels are refused.
-func (a machineAdmission) admitSpec(target AdmittedMachine, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass) (*stationv1alpha1.MachineAdmit, error) {
+func (a machineAdmission) admitSpec(
+	target AdmittedMachine, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass,
+) (*stationv1alpha1.MachineAdmit, error) {
 	model, requested := class.Spec.Model, a.request.MachineModel
 	if requested != "" && requested != model {
 		return nil, fmt.Errorf("the selected model does not match NodeClass %s", class.Name)

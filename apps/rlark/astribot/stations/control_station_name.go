@@ -21,20 +21,16 @@ import (
 )
 
 const (
-	StationLabel          = stationv1alpha1.StationLabel
-	AdmissionOwnLabels    = stationv1alpha1.MachineOwnLabelsAnnotation
-	stationLabelRefused   = "a robot's Station (label " + StationLabel + ") is set with PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/station"
+	stationLabelRefused   = "a robot's Station (label " + stationv1alpha1.StationLabel + ") is set with PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/station"
 	stationNameDescriptor = "station must be three digits, as 336, or S followed by two or three digits, as S01"
 )
 
 var stationNamePattern = regexp.MustCompile(`^([0-9]{3}|S[0-9]{2,3})$`)
 
-// setName answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/station:
-// the Station a robot stands at, unique in its cluster. The node's
-// NodeAdmission takes it as the machine's own label, so that its NodeClass
-// keeps it and a machine joined again is at the same Station, and the RLark
-// Node carries it at once. A robot without a NodeAdmission has no Station (409).
-// Every call is in the audit log with its actor.
+// setName answers PUT /api/v1/rlinf.io/v1alpha1/nodes/{name}/station: the Station a robot stands at, unique in its
+// cluster. The node's NodeAdmission takes it as the machine's own label, so that its NodeClass keeps it and a machine
+// joined again is at the same Station, and the RLark Node carries it at once. A robot without a NodeAdmission has no
+// Station (409). Every call is in the audit log with its actor.
 func (r ControlRoutes) setName(c *gin.Context) {
 	var request struct {
 		Station string `json:"station"`
@@ -57,10 +53,11 @@ func (r ControlRoutes) setName(c *gin.Context) {
 		r.fail(c, err)
 		return
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": map[string]string{StationLabel: request.Station}}})
+	labels := map[string]string{stationv1alpha1.StationLabel: request.Station}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": labels}})
 	result, err := r.PatchNode(ctx, namespace, name, patch)
 	log.FromContext(ctx).WithName("audit").Info("robot station", "actor", r.Actor(c), "namespace", namespace, "node", name,
-		"was", existing.Labels[StationLabel], "now", request.Station, "set", err == nil)
+		"was", existing.Labels[stationv1alpha1.StationLabel], "now", request.Station, "set", err == nil)
 	if err != nil {
 		r.RespondWriteError(c, err)
 		return
@@ -70,7 +67,7 @@ func (r ControlRoutes) setName(c *gin.Context) {
 
 // keepStation writes station as the robot's NodeAdmission's own label, unless another Node or NodeAdmission has it.
 func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station string) error {
-	others, err := r.ListNodes(ctx, namespace, metav1.ListOptions{LabelSelector: StationLabel + "=" + station})
+	others, err := r.ListNodes(ctx, namespace, metav1.ListOptions{LabelSelector: stationv1alpha1.StationLabel + "=" + station})
 	if err != nil {
 		return err
 	}
@@ -99,16 +96,17 @@ func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station
 
 // stationAdmissionPatch makes station one of the admission's own labels, at the version that was read.
 func stationAdmissionPatch(admission stationv1alpha1.NodeAdmission, station string) []byte {
-	own := strings.FieldsFunc(admission.Annotations[AdmissionOwnLabels], func(r rune) bool { return r == ',' })
-	if !slices.Contains(own, StationLabel) {
-		own = append(own, StationLabel)
+	const ownLabels = stationv1alpha1.MachineOwnLabelsAnnotation
+	own := strings.FieldsFunc(admission.Annotations[ownLabels], func(r rune) bool { return r == ',' })
+	if !slices.Contains(own, stationv1alpha1.StationLabel) {
+		own = append(own, stationv1alpha1.StationLabel)
 		slices.Sort(own)
 	}
 	patch, _ := json.Marshal(map[string]any{
 		"metadata": map[string]any{
-			"resourceVersion": admission.ResourceVersion, "annotations": map[string]string{AdmissionOwnLabels: strings.Join(own, ",")},
+			"resourceVersion": admission.ResourceVersion, "annotations": map[string]string{ownLabels: strings.Join(own, ",")},
 		},
-		"spec": map[string]any{"labels": map[string]string{StationLabel: station}},
+		"spec": map[string]any{"labels": map[string]string{stationv1alpha1.StationLabel: station}},
 	})
 	return patch
 }
@@ -121,7 +119,7 @@ func stationHolder(name, station string, nodes []rlarkv1alpha1.Node, admissions 
 		}
 	}
 	for _, admission := range admissions {
-		if admission.Name != name && admission.Spec.Labels[StationLabel] == station {
+		if admission.Name != name && admission.Spec.Labels[stationv1alpha1.StationLabel] == station {
 			return admission.Name
 		}
 	}

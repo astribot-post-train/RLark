@@ -40,14 +40,11 @@ func (request robotRestartRequest) valid() bool {
 		request.RequestID != "" && len(validation.IsValidLabelValue(request.RequestID)) == 0
 }
 
-// restart answers POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart:
-// the Run that holds the robot asks it to restart its driver (level driver:
-// the driver stopped, the arms let sink, the driver started) or also its
-// motors (level power: powered off between, as long as the vendor asks).
-// The desired power stays as it is. 409 unless the robot's claim names the
-// holder, was made by the caller (or the caller is an operator) and its
-// station is not marked. The same request_id asked again is
-// answered with the request it already is.
+// restart answers POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart: the Run that holds the robot asks it to
+// restart its driver (level driver: the driver stopped, the arms let sink, the driver started) or also its motors (level
+// power: powered off between, as long as the vendor asks). The desired power stays as it is. 409 unless the robot's claim
+// names the holder, was made by the caller (or the caller is an operator) and its station is not marked. The same
+// request_id asked again is answered with the request it already is.
 func (r ControlRoutes) restart(c *gin.Context) {
 	var request robotRestartRequest
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {

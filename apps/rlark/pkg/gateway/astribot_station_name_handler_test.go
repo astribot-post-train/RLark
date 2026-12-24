@@ -9,10 +9,10 @@ import (
 	"testing"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -26,18 +26,18 @@ func TestTheStationIsTheAdmissionsOwnLabelAndUniqueInTheCluster(t *testing.T) {
 	for name, station := range map[string]string{"s1u-01-x86": "", "s1u-02-x86": "S02", "s1u-04-x86": ""} {
 		labels := map[string]string{"rlark.io/robot-id": name[:6]}
 		if station != "" {
-			labels[stations.StationLabel] = station
+			labels[stationv1alpha1.StationLabel] = station
 		}
 		nodes[name] = &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "agent-a", Labels: labels}}
 	}
 	admission := func(name, station string) *unstructured.Unstructured {
 		labels := map[string]any{"rlark.io/robot-id": name[:6]}
 		if station != "" {
-			labels[stations.StationLabel] = station
+			labels[stationv1alpha1.StationLabel] = station
 		}
 		return &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeAdmission",
-			"metadata": map[string]any{"name": name, "namespace": "agent-a", "annotations": map[string]any{stations.AdmissionOwnLabels: "rlark.io/robot-id"}},
+			"metadata": map[string]any{"name": name, "namespace": "agent-a", "annotations": map[string]any{stationv1alpha1.MachineOwnLabelsAnnotation: "rlark.io/robot-id"}},
 			"spec":     map[string]any{"labels": labels},
 		}}
 	}
@@ -49,7 +49,7 @@ func TestTheStationIsTheAdmissionsOwnLabelAndUniqueInTheCluster(t *testing.T) {
 		list: func(_ context.Context, _ string, options metav1.ListOptions) (any, error) {
 			list := &rlarkv1alpha1.NodeList{}
 			for _, node := range nodes {
-				if stations.StationLabel+"="+node.Labels[stations.StationLabel] == options.LabelSelector {
+				if stationv1alpha1.StationLabel+"="+node.Labels[stationv1alpha1.StationLabel] == options.LabelSelector {
 					list.Items = append(list.Items, *node)
 				}
 			}
@@ -83,13 +83,13 @@ func TestTheStationIsTheAdmissionsOwnLabelAndUniqueInTheCluster(t *testing.T) {
 		t.Fatalf("a second robot was put at S02: %d %s", response.Code, response.Body)
 	}
 	// A robot without an admission is given none: the station-controller would not see it taken.
-	if response := put(`{"station":"S04"}`, "s1u-04-x86"); response.Code != 409 || nodes["s1u-04-x86"].Labels[stations.StationLabel] != "" {
+	if response := put(`{"station":"S04"}`, "s1u-04-x86"); response.Code != 409 || nodes["s1u-04-x86"].Labels[stationv1alpha1.StationLabel] != "" {
 		t.Fatalf("a Station kept outside the admissions: %d %s", response.Code, response.Body)
 	}
-	if response := put(`{"station":"S01"}`); response.Code != 200 || nodes["s1u-01-x86"].Labels[stations.StationLabel] != "S01" {
+	if response := put(`{"station":"S01"}`); response.Code != 200 || nodes["s1u-01-x86"].Labels[stationv1alpha1.StationLabel] != "S01" {
 		t.Fatalf("set S01: %d %s", response.Code, response.Body)
 	}
-	if response := put(`{"station":"336"}`); response.Code != 200 || nodes["s1u-01-x86"].Labels[stations.StationLabel] != "336" {
+	if response := put(`{"station":"336"}`); response.Code != 200 || nodes["s1u-01-x86"].Labels[stationv1alpha1.StationLabel] != "336" {
 		t.Fatalf("set 336: %d %s", response.Code, response.Body)
 	}
 	stored, err := client.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "s1u-01-x86", metav1.GetOptions{})
@@ -97,7 +97,7 @@ func TestTheStationIsTheAdmissionsOwnLabelAndUniqueInTheCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	labels, _, _ := unstructured.NestedStringMap(stored.Object, "spec", "labels")
-	if labels[stations.StationLabel] != "336" || stored.GetAnnotations()[stations.AdmissionOwnLabels] != "rlark.io/robot-id,rlark.io/station" {
+	if labels[stationv1alpha1.StationLabel] != "336" || stored.GetAnnotations()[stationv1alpha1.MachineOwnLabelsAnnotation] != "rlark.io/robot-id,rlark.io/station" {
 		t.Fatalf("the admission keeps the Station as the machine's own label: %v %v", labels, stored.GetAnnotations())
 	}
 }

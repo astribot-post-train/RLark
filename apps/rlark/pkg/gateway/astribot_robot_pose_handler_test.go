@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -20,7 +21,7 @@ func TestAHomePoseIsDeclaredOnlyOnARobotRLarkDrives(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name: "s1u-01-x86", Namespace: "robots", ResourceVersion: "7",
-		Labels:      map[string]string{"rlark.io/robot-id": "s1u_01", stations.RobotHolderLabel: stations.RobotHeldVendor, stations.RobotPowerStateLabel: "ready"},
+		Labels:      map[string]string{"rlark.io/robot-id": "s1u_01", stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor, stationv1alpha1.RobotPowerStateLabel: "ready"},
 		Annotations: map[string]string{},
 	}}
 	g := &Gateway{accessors: map[string]*resourceAccessor{"nodes": {
@@ -62,7 +63,7 @@ func TestAHomePoseIsDeclaredOnlyOnARobotRLarkDrives(t *testing.T) {
 	if code := pose("home"); code != http.StatusConflict || node.Labels[stations.RobotPoseLabel] != "" {
 		t.Fatalf("a vendor-held robot took a home pose: %d %+v", code, node.Labels)
 	}
-	node.Labels[stations.RobotHolderLabel] = stations.RobotHeldRLark
+	node.Labels[stationv1alpha1.RobotHolderLabel] = stationv1alpha1.RobotHeldRLark
 	if code := pose("home"); code != http.StatusOK || !strings.HasPrefix(node.Labels[stations.RobotPoseLabel], "home.") {
 		t.Fatalf("set home: %d %+v", code, node.Labels)
 	}
@@ -70,7 +71,7 @@ func TestAHomePoseIsDeclaredOnlyOnARobotRLarkDrives(t *testing.T) {
 	if err := json.Unmarshal([]byte(node.Annotations[stations.RobotPoseLabel+"-set"]), &record); err != nil || !strings.HasPrefix(record.Desired, "home.") || record.By != "operator" || record.At == "" {
 		t.Fatalf("who set the pose: %q %v", node.Annotations[stations.RobotPoseLabel+"-set"], err)
 	}
-	node.Labels[stations.RobotHolderLabel] = stations.RobotHeldVendor
+	node.Labels[stationv1alpha1.RobotHolderLabel] = stationv1alpha1.RobotHeldVendor
 	if code := pose(""); code != http.StatusOK || node.Labels[stations.RobotPoseLabel] != "" {
 		t.Fatalf("clear on a vendor-held robot: %d %+v", code, node.Labels)
 	}

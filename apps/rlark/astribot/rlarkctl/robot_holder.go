@@ -29,7 +29,7 @@ type handover struct {
 
 func (o *options) robotTakeover(list operation) *cobra.Command {
 	return o.handoverCommand(list, &handover{
-		verb: "takeover", holder: stations.RobotHeldRLark, short: "Take robots over from their vendor's software",
+		verb: "takeover", holder: station.RobotHeldRLark, short: "Take robots over from their vendor's software",
 		consequence: "Any open vendor teleoperation session is ended and restarted when the robots are returned, so make sure " +
 			"nobody is using them. Motors and driver are left as they are.",
 	})
@@ -37,7 +37,7 @@ func (o *options) robotTakeover(list operation) *cobra.Command {
 
 func (o *options) robotReturn(list operation) *cobra.Command {
 	h := &handover{
-		verb: "return", holder: stations.RobotHeldVendor, short: "Return robots to their vendor's software",
+		verb: "return", holder: station.RobotHeldVendor, short: "Return robots to their vendor's software",
 		consequence: "RLark stops its node on each robot, and a robot held by a Run is refused. Motors and driver are left " +
 			"as they are, and the vendor teleoperation that was open is restarted.",
 	}
@@ -123,7 +123,7 @@ func (h *handover) await(
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		if node.Labels[stations.RobotHolderLabel] != h.holder || machine.Holder != h.holder {
+		if node.Labels[station.RobotHolderLabel] != h.holder || machine.Holder != h.holder {
 			return false, nil
 		}
 		say(cmd, name, "held by "+h.holder)

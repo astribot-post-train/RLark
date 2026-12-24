@@ -62,7 +62,7 @@ func inspected(status stationv1alpha1.MachineStatus) bool {
 
 // unrecognised is a scanned machine of no class, which an administrator may admit by the host key it showed.
 func unrecognised(machine *stationv1alpha1.Machine) bool {
-	spec, entry := machine.Spec, machine.Status.Entry
-	return spec.NodeClass == "" && spec.Source == "Discovery" && machine.Status.Problem == "" &&
+	entry := machine.Status.Entry
+	return machine.Spec.NodeClass == "" && machine.Status.Problem == "" &&
 		entry.Address != "" && entry.HostKeyFingerprint != "" && entry.HostKeyAlgorithm != ""
 }

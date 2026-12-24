@@ -3,6 +3,7 @@ package stations
 import (
 	"encoding/json"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 )
@@ -13,13 +14,13 @@ var controlFields = []struct {
 	annotation   bool
 	key, refused string
 }{
-	{false, RobotPowerLabel, robotPowerRefused},
+	{false, stationv1alpha1.RobotPowerLabel, robotPowerRefused},
 	{false, RobotClaimLabel, robotClaimRefused},
 	{true, RobotClaimSetAnnotation, robotClaimRefused},
 	{true, RobotRestartAnnotation, robotRestartRefused},
 	{false, StationMarkLabel, stationMarkRefused},
 	{true, StationMarkAnnotation, stationMarkRefused},
-	{false, StationLabel, stationLabelRefused},
+	{false, stationv1alpha1.StationLabel, stationLabelRefused},
 }
 
 // ControlUpdateConflict reports attempts to change station fields in a Node replacement.

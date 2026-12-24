@@ -80,7 +80,7 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	phase := admission.Status.Phase
 	admitted := phase == stationv1alpha1.NodeAdmissionRedeemed || phase == stationv1alpha1.NodeAdmissionJoined
 	inTunnel := admitted && admission.Spec.PublicKey != "" && address != ""
-	if admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldVendor || !inTunnel {
+	if !stationv1alpha1.VendorHolds(admission.Spec.Labels) || !inTunnel {
 		return reconcile.Result{}, nil
 	}
 	// Returned while it did not answer: once it does, its Machine is no longer offline, and its handover is done.
@@ -211,7 +211,7 @@ func (r *HeldRobotReconciler) keepRecord(
 		return enrollment, nil
 	}
 	sameIdentity := enrollment.Spec.PublicKey == admission.Spec.PublicKey && enrollment.Spec.NodeUID == nodeUID
-	if sameIdentity && enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor {
+	if sameIdentity && stationv1alpha1.VendorHolds(enrollment.Labels) {
 		return enrollment, nil
 	}
 	what := "write the key and holder of held robot " + admission.Name

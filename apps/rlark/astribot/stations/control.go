@@ -50,17 +50,10 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 // number is no robot.
 const RobotIDLabel = "rlark.io/robot-id"
 
-// RobotHolderLabel is who drives a robot: its vendor's software or RLark.
-const (
-	RobotHolderLabel = stationv1alpha1.RobotHolderLabel
-	RobotHeldVendor  = stationv1alpha1.RobotHeldVendor
-	RobotHeldRLark   = stationv1alpha1.RobotHeldRLark
-)
-
 // HeldByVendor says whether a Node is of a robot its vendor holds: no agent runs on it, and station-controller
 // beats for it while its tunnel answers.
 func HeldByVendor(node *rlarkv1alpha1.Node) bool {
-	return node.Labels[RobotHolderLabel] == RobotHeldVendor && node.Status.KubernetesNodeUID == ""
+	return stationv1alpha1.VendorHolds(node.Labels) && node.Status.KubernetesNodeUID == ""
 }
 
 // notRobot refuses what only a robot's Node takes.
@@ -74,7 +67,7 @@ func notRobot(node *rlarkv1alpha1.Node) *refuse.Refusal {
 // notHeld refuses what drives a robot while its vendor holds it.
 func (r ControlRoutes) notHeld(c *gin.Context) {
 	node, err := r.GetNode(c.Request.Context(), c.Query("namespace"), c.Param("name"))
-	if err == nil && node.Labels[RobotHolderLabel] == RobotHeldVendor {
+	if err == nil && stationv1alpha1.VendorHolds(node.Labels) {
 		r.fail(c, refuse.New(http.StatusConflict, refuse.InvalidRequest, "the robot is held by its vendor: RLark does not drive it"))
 		c.Abort()
 	}

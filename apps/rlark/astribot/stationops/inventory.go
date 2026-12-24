@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -141,7 +140,7 @@ func stationNodeOf(record *stationv1alpha1.NetworkEnrollment, node *corev1.Node)
 		HoldReady:     node.Labels[stationHoldReady] == uid,
 		RestartReady:  node.Labels[stationRestartReady] == uid,
 	}
-	switch state := node.Labels[stations.RobotPowerStateLabel]; state {
+	switch state := node.Labels[stationv1alpha1.RobotPowerStateLabel]; state {
 	case "off", "powered", "ready", "estop", "fault":
 		bound.PowerState = state
 	}

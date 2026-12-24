@@ -17,6 +17,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
@@ -24,7 +25,7 @@ func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
 	var events []string
 	node := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{
 		Name: "r1", Namespace: apis.RLarkAgentNamespacePrefix + "a", Labels: map[string]string{
-			RobotHolderLabel: RobotHeldRLark, RobotPowerStateLabel: "ready", "rlark.io/robot-id": "S1U-336",
+			stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldRLark, stationv1alpha1.RobotPowerStateLabel: "ready", "rlark.io/robot-id": "S1U-336",
 		},
 	}}
 	var memberFails bool

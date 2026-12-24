@@ -128,10 +128,9 @@ func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, r
 		audit: []any{"action", "claim", "holder", next.Holder, "job", next.Job, "until", next.Until, "renewed", ours}}, nil
 }
 
-// release answers DELETE /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim:
-// the holder gives the robot back (?holder=), or an administrator or operator
-// takes it from whoever holds it (?force=true&reason=). The answer is the claim
-// it ended, {} when the robot had none.
+// release answers DELETE /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-claim: the holder gives the robot back (?holder=),
+// or an administrator or operator takes it from whoever holds it (?force=true&reason=). The answer is the claim it ended,
+// {} when the robot had none.
 func (r ControlRoutes) release(c *gin.Context) {
 	force, reason, actor := c.Query("force") == "true", c.Query("reason"), r.Actor(c)
 	if force && !r.IsOperator(c) {
@@ -191,7 +190,8 @@ func (r ControlRoutes) ExpireClaims(ctx context.Context, claimed []rlarkv1alpha1
 			continue
 		}
 		_, err := r.PatchNode(ctx, node.Namespace, node.Name, patchAt(node.ResourceVersion, robotClaimMetadata(nil)))
-		log.FromContext(ctx).WithName("audit").Info("robot claim", "action", "expire", "namespace", node.Namespace, "node", node.Name,
-			"holder", claim.Holder, "by", claim.By, "job", claim.Job, "until", claim.Until, "set", err == nil)
+		log.FromContext(ctx).WithName("audit").Info("robot claim", "action", "expire",
+			"namespace", node.Namespace, "node", node.Name, "holder", claim.Holder, "by", claim.By, "job", claim.Job,
+			"until", claim.Until, "set", err == nil)
 	}
 }

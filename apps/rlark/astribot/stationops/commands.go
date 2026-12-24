@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 var (
@@ -113,7 +113,7 @@ func (h CommandRoutes) power(w http.ResponseWriter, r *http.Request) {
 		Desired string    `json:"desired"`
 		Robots  []Request `json:"robots"`
 	}
-	if !decode(w, r, &input) || !slices.Contains(desiredPowers, input.Desired) {
+	if !decode(w, r, &input) || !stationv1alpha1.IsRobotPower(input.Desired) {
 		http.Error(w, "invalid power request", http.StatusBadRequest)
 		return
 	}

@@ -93,8 +93,7 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	r.setRobotNode(c, robotPose, fmt.Sprintf("home.%d", time.Now().Unix()), undriven)
 }
 
-// setRobotNode sets a robot's setting to want. It judges and writes the same version of the Node, once more on a
-// conflict; judge, when set, may refuse the write. The request goes in the audit log with its actor.
+// setRobotNode sets a robot's setting to want (writeNode); judge, when set, may refuse the write.
 func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want string, judge func(*rlarkv1alpha1.Node) *refuse.Refusal) {
 	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return

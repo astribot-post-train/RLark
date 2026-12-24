@@ -50,6 +50,9 @@ const (
 	EntryHostKeyAnnotation = "rlark.io/entry-host-key"
 )
 
+// VendorHolds says whether the labels are of a robot its vendor's software drives.
+func VendorHolds(labels map[string]string) bool { return labels[RobotHolderLabel] == RobotHeldVendor }
+
 // RelayTokenNamespace holds the relay token of each site with discovery, on the management plane.
 const RelayTokenNamespace = "default"
 
