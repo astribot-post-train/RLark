@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"io"
 	"net/http"
 	"time"
 
@@ -50,7 +49,8 @@ type bodyStateSample struct {
 }
 
 type stationBodySnapshot struct {
-	stations.BodySnapshotSource
+	Version   int               `json:"version"`
+	NodeUID   string            `json:"nodeUID"`
 	Body      string            `json:"body"`
 	Joints    []bodyStateSample `json:"joints"`
 	Endpoints []bodyStateSample `json:"endpoints"`
@@ -113,10 +113,9 @@ func (g *Gateway) readBodySnapshot(
 	if response.StatusCode == http.StatusNotFound {
 		return nil, nil
 	}
+	raw, ok := stations.ReadBodySnapshot(response.Body, uid)
 	var snapshot stationBodySnapshot
-	answered := response.StatusCode == http.StatusOK &&
-		json.NewDecoder(io.LimitReader(response.Body, stations.BodySnapshotLimit)).Decode(&snapshot) == nil
-	if !answered || !snapshot.Is(uid) || snapshot.Body != body {
+	if response.StatusCode != http.StatusOK || !ok || json.Unmarshal(raw, &snapshot) != nil || snapshot.Body != body {
 		return nil, refuseUnavailable("Body observer returned an unavailable or mismatched snapshot")
 	}
 	return &snapshot, nil

@@ -2,6 +2,8 @@ package stations
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -95,19 +97,19 @@ func runningPods(pods []corev1.Pod) []corev1.Pod {
 	})
 }
 
-// BodySnapshotLimit bounds, in bytes, what the robot Addon answers at BodySnapshotPath.
 const (
 	BodySnapshotPath  = "/body-state"
-	BodySnapshotLimit = 32 << 10
+	bodySnapshotLimit = 32 << 10
 )
 
-// BodySnapshotSource says which protocol a body snapshot is in and which Node instance it is of.
-type BodySnapshotSource struct {
-	Version int    `json:"version"`
-	NodeUID string `json:"nodeUID"`
-}
-
-// Is says whether the snapshot is a readable one of that Node instance.
-func (source BodySnapshotSource) Is(nodeUID string) bool {
-	return source.Version == 1 && source.NodeUID == nodeUID
+// ReadBodySnapshot reads what the robot Addon answers at BodySnapshotPath; ok when it is a readable snapshot of that
+// Node instance.
+func ReadBodySnapshot(answer io.Reader, nodeUID string) (snapshot json.RawMessage, ok bool) {
+	var source struct {
+		Version int    `json:"version"`
+		NodeUID string `json:"nodeUID"`
+	}
+	snapshot, err := io.ReadAll(io.LimitReader(answer, bodySnapshotLimit))
+	readable := err == nil && json.Unmarshal(snapshot, &source) == nil && source.Version == 1
+	return snapshot, readable && source.NodeUID == nodeUID
 }

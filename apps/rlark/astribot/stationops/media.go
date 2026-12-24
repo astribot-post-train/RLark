@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -34,13 +33,12 @@ func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer stream.Close()
-	var source stations.BodySnapshotSource
-	raw, err := io.ReadAll(io.LimitReader(stream, stations.BodySnapshotLimit))
-	if err != nil || json.Unmarshal(raw, &source) != nil || !source.Is(station.NodeUID) {
+	snapshot, ok := stations.ReadBodySnapshot(stream, station.NodeUID)
+	if !ok {
 		http.Error(w, "body observation does not match this node", http.StatusBadGateway)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, map[string]any{"state": "available", "snapshot": json.RawMessage(raw)})
+	httpjson.Write(w, http.StatusOK, map[string]any{"state": "available", "snapshot": snapshot})
 }
 
 func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
