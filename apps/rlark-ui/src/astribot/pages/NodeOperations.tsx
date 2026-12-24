@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw, Server, X } from "lucide-react";
 import type { NodeOperation } from "../api";
 import { useEscape } from "../components/dialogKeyboard";
+import { useAction } from "../components/useAction";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { bilingual } from "../i18n";
 import { operationStatusClass, pollNodeOperation, readNodeOperations } from "../lib/nodeOperation";
@@ -102,22 +103,11 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
 // The operations of a cluster, and the one shown: read at once and every 3 s until it ends or is closed.
 function useNodeOperations(clusterID: string) {
   const [operations, setOperations] = useState<NodeOperation[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const { pending: loading, error, run } = useAction();
   const [shown, setShown] = useState<NodeOperation>();
   const [shownError, setShownError] = useState("");
 
-  const load = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      setOperations(await readNodeOperations(clusterID));
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const load = () => run(async () => setOperations(await readNodeOperations(clusterID)));
   useEffect(() => {
     void load();
     // The panel is keyed by its cluster.

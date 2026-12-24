@@ -13,6 +13,7 @@ async function openDrawer(poll) {
   const { NodeOperations } = loadPage("NodeOperations.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
     "../components/dialogKeyboard": { useEscape: (onClose, pending) => escapes.push({ onClose, pending }) },
+    "../components/useAction": loadPage("../components/useAction.ts", { react }),
     "../lib/nodeOperation": { ...nodeOperation, readNodeOperations: async () => [running], pollNodeOperation: poll },
   });
   const panel = () => render(() => NodeOperations({ clusterID: "c1", zh: false, nodeAt: () => ({ metadata: { name: "n1" } }) }));

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-// What a form sends: run marks it pending, clears the last failure, waits for work and keeps its failure's message.
+// Work a form or a panel starts: run marks it pending, clears the last failure, waits for work and keeps its failure's message.
 export function useAction() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
