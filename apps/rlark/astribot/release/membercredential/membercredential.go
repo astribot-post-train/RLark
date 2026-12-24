@@ -56,8 +56,8 @@ type Member struct {
 	Server, ServerName string
 }
 
-// Issue gives the release its way into a member cluster (credential) and keeps it in the management
-// plane, over the one there is: rlarkctl release credential, for a cluster the Gateway did not make.
+// Issue makes the release's credential for a member cluster the Gateway did not make (rlarkctl release credential) and
+// stores it, over the one there is.
 func Issue(ctx context.Context, management kubernetes.Interface, member Member, rbac []byte) error {
 	secret, err := member.credential(ctx, rbac)
 	if err != nil {
@@ -72,8 +72,8 @@ func Issue(ctx context.Context, management kubernetes.Interface, member Member, 
 	})
 }
 
-// IssueProvisioned does it for a cluster the Gateway makes: the Secret belongs to that provision, and one of
-// another writer is not taken over.
+// IssueProvisioned makes it for a cluster the Gateway makes: the Secret belongs to that provision, and one of another
+// writer is not taken over.
 func IssueProvisioned(ctx context.Context, management kubernetes.Interface, member Member, rbac []byte, provision types.UID) error {
 	secret, err := member.credential(ctx, rbac)
 	if err != nil {

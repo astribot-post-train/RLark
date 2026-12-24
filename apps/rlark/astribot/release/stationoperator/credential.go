@@ -48,7 +48,7 @@ func publishCredential(ctx context.Context, member, management kubernetes.Interf
 		return err
 	}
 	return writeCredential(ctx, management, cluster, role, map[string][]byte{
-		"kubeconfig": data, "service-account-name": []byte(role), "service-account-namespace": []byte(accountNamespace),
+		memberclient.KubeconfigKey: data, "service-account-name": []byte(role), "service-account-namespace": []byte(accountNamespace),
 		"service-account-uid": []byte(account.UID), "audience": []byte("kubernetes-service-account"),
 	})
 }

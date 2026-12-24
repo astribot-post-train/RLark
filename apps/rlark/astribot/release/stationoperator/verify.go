@@ -91,7 +91,7 @@ func verifyCredential(ctx context.Context, core kubernetes.Interface, cluster, r
 	if !ofTheRole || secret.Annotations[memberclient.ClusterIDAnnotation] != cluster {
 		return fmt.Errorf("cluster %s %s: invalid credential ownership", cluster, role)
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig(secret.Data["kubeconfig"])
+	config, err := clientcmd.RESTConfigFromKubeConfig(secret.Data[memberclient.KubeconfigKey])
 	if err != nil || !verifiesServer(config) {
 		return fmt.Errorf("cluster %s %s: invalid dedicated kubeconfig", cluster, role)
 	}

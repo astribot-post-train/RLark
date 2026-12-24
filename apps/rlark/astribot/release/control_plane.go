@@ -24,8 +24,7 @@ func (r *Run) planeDesired(ctx context.Context, current State) (State, error) {
 	return desired, nil
 }
 
-// composeChanges are the compose file and values, which the gateway's stage writes whichever service of it a run
-// starts first.
+// composeChanges are what differs in the compose file and its values.
 func (r *Run) composeChanges(_ context.Context, current State) ([]Change, error) {
 	if r.Desired.Compose == nil {
 		return nil, nil
@@ -62,9 +61,8 @@ func changedService(service string, current, desired State, out *[]Change) {
 	}
 }
 
-// setPlane writes the stated compose file and values where the machine's differ (whichever of the control plane's
-// stages a run comes to first: the gateway's going forward, the console's going back) and starts each
-// of services anew whose image or definition is not as stated.
+// setPlane writes the stated compose file and values where the machine's differ, which the first control plane stage of
+// a run does, and starts anew each of services whose image or definition is not as stated.
 func (r *Run) setPlane(ctx context.Context, current State, services ...string) error {
 	desired, err := r.planeDesired(ctx, current)
 	if err != nil {
