@@ -28,6 +28,8 @@ specification = importlib.util.spec_from_file_location("node_tuner", TUNER / "no
 node_tuner = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(node_tuner)
 import clock  # noqa: E402
+import ntp  # noqa: E402
+import time_chain as vendor_chain  # noqa: E402
 import node_spec  # noqa: E402
 import orin  # noqa: E402
 
@@ -579,10 +581,10 @@ def test_the_clock_servo_closes_a_second_within_its_rate_limit_and_only_while_th
     assert clock.ctypes.sizeof(clock.Timex) == 208  # struct timex on x86-64
 
     def stamp(seconds):
-        return int(seconds) + clock.NTP_EPOCH, int(seconds % 1 * 2 ** 32)
+        return int(seconds) + ntp.NTP_EPOCH, int(seconds % 1 * 2 ** 32)
     sent = 1000.0
     reply = struct.pack("!12I", *[0] * 8, *stamp(sent + 0.010 + 0.25), *stamp(sent + 0.012 + 0.25))
-    offset, round_trip = clock.offset_of(reply, sent, sent + 0.022)
+    offset, round_trip = ntp.offset_of(reply, sent, sent + 0.022)
     assert abs(offset + 0.25) < 1e-6 and abs(round_trip - 0.020) < 1e-6
     servo, offset, history = clock.Servo(), -1.0, []
     for _ in range(600):
@@ -593,7 +595,7 @@ def test_the_clock_servo_closes_a_second_within_its_rate_limit_and_only_while_th
     within = next(index for index, value in enumerate(history) if abs(value) <= 0.05)
     assert 25 * 60 < within * clock.PERIOD_SECONDS < 40 * 60 and max(history) < 0.05
     assert abs(history[-1]) < 1e-4
-    assert clock.hardware_clock([["bash"], ["sudo", "-S", "phc2sys", "-s", "nonexistent0", "-c", "CLOCK_REALTIME"]]) is None
+    assert vendor_chain.hardware_clock([["bash"], ["sudo", "-S", "phc2sys", "-s", "nonexistent0", "-c", "CLOCK_REALTIME"]]) is None
 
 
 class TimeChain:
@@ -606,16 +608,16 @@ class TimeChain:
         self.host, self.monkeypatch = tmp_path, monkeypatch
         (tmp_path / "profile").write_text("S1U_KUBERNETES_CPUS=0\nS1U_VENDOR_DRIVER=astribot_driver\nS1U_ROS_IP_ADDRESS=192.168.0.10\n")
         self.served = []
-        monkeypatch.setattr(clock, "serve", self.served.append)  # NTP for the Orin, on its own thread
+        monkeypatch.setattr(ntp, "serve", self.served.append)  # NTP for the Orin, on its own thread
         for name, value in dict(S1U_NODE_PROFILE=str(tmp_path / "profile"), S1U_SITE_TIME_SOURCE="10.254.240.1",
                                 NODE_NAME="s1u-01-x86", S1U_NODE_WANTED="installed").items():
             monkeypatch.setenv(name, value)
-        for name, value in dict(PROC=str(self.proc), VENDOR=str(tmp_path / "in-use" / "vendor"),
-                                REPAIRED=str(tmp_path / "clock-repair.json"), ENDED_SECONDS=0,
-                                SERVO=str(tmp_path / "clock-servo.json")).items():
+        for name, value in dict(VENDOR=str(tmp_path / "in-use" / "vendor"), SERVO=str(tmp_path / "clock-servo.json")).items():
             monkeypatch.setattr(clock, name, value)
-        monkeypatch.setattr(clock, "hardware_clock", lambda commands: "/dev/ptp0")
-        monkeypatch.setattr(clock, "measure", lambda source: (self.offset, self.round_trip))
+        for name, value in dict(PROC=str(self.proc), REPAIRED=str(tmp_path / "clock-repair.json"), ENDED_SECONDS=0).items():
+            monkeypatch.setattr(vendor_chain, name, value)
+        monkeypatch.setattr(vendor_chain, "hardware_clock", lambda commands: "/dev/ptp0")
+        monkeypatch.setattr(ntp, "measure", lambda source: (self.offset, self.round_trip))
         monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: self.adjusted.append((device, ppm, step)))
         monkeypatch.setattr(clock, "publish", lambda label, report=None: self.published.append((label, report)))
         monkeypatch.setattr(clock.os, "sched_setaffinity", lambda *_: None)
@@ -714,7 +716,7 @@ def test_an_idle_robots_surplus_copies_end_and_the_newest_pair_stays(time_chain,
     label, report = time_chain.step()
     assert label == "contested" and report["surplus"] == 0 and not time_chain.killed
     assert "contested again after this boot's repair" in capsys.readouterr().out
-    os.remove(clock.REPAIRED)  # the next boot
+    os.remove(vendor_chain.REPAIRED)  # the next boot
     time_chain.step()
     assert time_chain.killed == [201, 200]
 
@@ -735,7 +737,7 @@ def test_the_copies_whose_output_the_vendors_monitor_reads_stay(time_chain, held
 def test_a_pid_that_is_another_process_by_now_is_not_signalled(time_chain, monkeypatch, capsys):
     time_chain.vendor(100, 1000)
     time_chain.vendor(200, 1100)
-    read, last = clock.copies, []
+    read, last = vendor_chain.copies, []
 
     def reused(pid, command):
         time_chain.end(pid)
@@ -748,7 +750,7 @@ def test_a_pid_that_is_another_process_by_now_is_not_signalled(time_chain, monke
             reused(100, ["bash"])
             reused(101, ["/usr/sbin/phc2sys", "-s", "enp2s0", "-c", "CLOCK_REALTIME", "-w", "-m", "-S", "1.0"])
         return found
-    monkeypatch.setattr(clock, "copies", copies)
+    monkeypatch.setattr(vendor_chain, "copies", copies)
     time_chain.step()
     assert time_chain.killed == []
     assert "Pid 100 is not that process any more: not signalled" in capsys.readouterr().out
@@ -786,7 +788,7 @@ def test_a_jump_is_not_repeated_before_the_system_clock_has_followed_it(time_cha
     steps_at = []
     monkeypatch.setattr(clock, "adjust", lambda device, ppm=None, step=None: step is not None and (
         steps.append(step), steps_at.append(now[0])))
-    monkeypatch.setattr(clock, "measure", offset)
+    monkeypatch.setattr(ntp, "measure", offset)
 
     def sleep(seconds):
         passes.append(seconds)
@@ -821,11 +823,11 @@ def test_ntp_for_the_orin_is_served_once_the_robots_network_is_up(monkeypatch):
             raise KeyboardInterrupt
 
     waits = []
-    monkeypatch.setattr(clock.socket, "socket", Server)
+    monkeypatch.setattr(ntp.socket, "socket", Server)
     monkeypatch.setattr(clock.time, "sleep", waits.append)
     with pytest.raises(KeyboardInterrupt):
-        clock.serve("192.168.0.10")
-    assert Server.bound == 2 and waits == [clock.PERIOD_SECONDS]
+        ntp.serve("192.168.0.10")
+    assert Server.bound == 2 and waits == [ntp.RETRY_SERVE_SECONDS]
 
 
 def test_an_exchange_queued_on_a_busy_link_steers_nothing_and_a_silent_site_keeps_the_learned_rate(time_chain, monkeypatch):
@@ -842,7 +844,7 @@ def test_an_exchange_queued_on_a_busy_link_steers_nothing_and_a_silent_site_keep
     label, report = time_chain.step()
     (device, ppm, step), = time_chain.adjusted
     assert label == "imprecise" and step is None and ppm > learned + 100
-    monkeypatch.setattr(clock, "measure", lambda source: (_ for _ in ()).throw(OSError("no answer")))
+    monkeypatch.setattr(ntp, "measure", lambda source: (_ for _ in ()).throw(OSError("no answer")))
     time_chain.published.clear(), time_chain.adjusted.clear()
     waits = []
 
@@ -878,18 +880,18 @@ def test_a_lost_or_late_exchange_is_skipped(monkeypatch):
         def recv(self, _):
             kind = self.replies.pop(0) if self.replies else "own"
             if kind is None:
-                raise clock.socket.timeout
+                raise ntp.socket.timeout
             request = self.sent[-2 if kind == "late" else -1]
             server = struct.unpack("!2I", self.sent[-1][40:48])
             if kind == "late":
                 self.replies.insert(0, "own")
             return bytes(24) + request[40:48] + struct.pack("!4I", *server, *server)
-    monkeypatch.setattr(clock.socket, "socket", Connection)
-    offset, round_trip = clock.measure("hub", exchanges=2)
+    monkeypatch.setattr(ntp.socket, "socket", Connection)
+    offset, round_trip = ntp.measure("hub", exchanges=2)
     assert abs(offset) < 0.01 and round_trip < 0.01
-    monkeypatch.setattr(Connection, "recv", lambda self, _: (_ for _ in ()).throw(clock.socket.timeout))
+    monkeypatch.setattr(Connection, "recv", lambda self, _: (_ for _ in ()).throw(ntp.socket.timeout))
     with pytest.raises(OSError):
-        clock.measure("hub")
+        ntp.measure("hub")
 
 
 def test_two_phc2sys_that_follow_different_nics_are_contested_and_nobodys_surplus(time_chain):
@@ -1855,10 +1857,10 @@ def test_the_orin_sets_its_clock_by_ntp_from_its_x86(tmp_path, monkeypatch):
     keeper = make_orin(tmp_path, monkeypatch, ntp_names="pool.ntp.org time.google.com")
     assert keeper.ntp_hosts == "192.168.0.10 pool.ntp.org # s1u-robot\n192.168.0.10 time.google.com # s1u-robot\n"
     request = bytes([0x23]) + bytes(39) + struct.pack("!2I", 3999999999, 7)
-    reply = clock.answer(request, 1795000000.25, 1795000000.5)
+    reply = ntp.answer(request, 1795000000.25, 1795000000.5)
     assert len(reply) == 48 and reply[0] == 0x24 and reply[1] == 3  # version 4, server, stratum 3
     assert reply[24:32] == request[40:48]  # the client's transmit time as the originate time
-    offset, round_trip = clock.offset_of(reply, 1795000000.25, 1795000000.5)
+    offset, round_trip = ntp.offset_of(reply, 1795000000.25, 1795000000.5)
     assert abs(offset) < 1e-6 and abs(round_trip) < 1e-6
 
 

@@ -131,7 +131,7 @@ vendor's restart takes the x86 down. Robots not desired `ready` skip physical st
 Node state: label `rlark.io/repair-state` (`idle | acting | verifying | waiting | repaired | called | acknowledged`),
 annotation `rlark.io/repair`, per-step Events, and `S1U_REPAIR_LOG` on the host.
 
-## Clock (`clock/clock.py`)
+## Clock (`clock/clock.py`, `ntp.py`, `time_chain.py`)
 
 Keeps the vendor's PTP time chain (`ptp4l` + `phc2sys`) tied to the site's SNTP source (`S1U_SITE_TIME_SOURCE`) by
 trimming the NIC's hardware clock via `clock_adjtime` with a critically damped PI servo (`±500 ppm`, learned integral
