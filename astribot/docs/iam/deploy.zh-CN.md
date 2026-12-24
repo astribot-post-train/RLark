@@ -29,7 +29,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
 
 管理员 API 白名单按方法和路径开放站点网络读取与扫描配置、发起/查询扫描、机器人电源、姿态、归属、定位呼叫、静音定位呼叫和整机重启请求。这些请求经过 `/_iam_admin_api`，且只有 IAM 返回管理员凭据后才转发到配置的 RLark Gateway。UI 提供扫描配置和机器人操作，并显示写接口响应作为回执。整机重启和静音定位呼叫仍是单独白名单 Gateway 操作，场站 UI 不提供这些操作。上述 API 不会选择 `station-operator` 上游。
 
-共享 UI 容器在私有 Compose 网络中设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。IAM 放行的其他场站和相机读取都转发到 RLark Gateway（`RLARK_GATEWAY_URL`）。入站请求头无法选择上游。在公网代理上，IAM 放行但未给出上游令牌的管理员 API 请求不会转发（`$public_admin_gateway` 为空）。
+共享 UI 容器在私有 Compose 网络中设置 `STATION_OPERATOR_URL=http://astribot-station-operator:8094`。内部 IAM 授权响应选中 `station-operator` 时，白名单内的场站和相机读取转发到该服务。IAM 放行的其他场站和相机读取都转发到 RLark Gateway（`RLARK_GATEWAY_URL`）。入站请求头无法选择上游。本应放行但 IAM 没有对应上游令牌的请求，IAM 返回 503，两个代理都不会转发。
 
 公网管理员场站页读取分页场站清单，不请求集群、节点或机器管理列表，也不跟随 Node 事件流。打开机器人详情时，本体状态读取使用场站记录上的注册集群 ID 和 Node UID，不依赖管理面的 Cluster 清单。电源、驱动、姿态、停止、点名和归属操作使用清单元数据，并将写接口响应（含失败）显示为回执。共享 UI 容器的 RLARK_GATEWAY_URL 指向内网 RLark 网关，供清单、相机读取和管理员 API 白名单使用。按名称排序的场站清单附带机器人卡片与统计所用的标签和相机元数据。IAM 必须批准每个请求并提供管理员凭据。
 

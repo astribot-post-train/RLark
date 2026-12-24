@@ -62,8 +62,6 @@ def stub(role, calls, stack):
                 token = token or headers.get("Cookie", "").removeprefix("astribot_session=")
                 if token == "unavailable":
                     status = 503
-                elif token == "missing-token":
-                    pass
                 elif token not in {"admin", "guest", "operator", "viewer", "unadmitted-guest"}:
                     status = 401
                 elif self.path.startswith("/internal/admin/") and token != "admin":
@@ -260,7 +258,7 @@ class PublicProxyTest(unittest.TestCase):
                     status, _, calls = self.request(method, path, **self.credentials(role))
                     self.assertEqual(status, 403)
                     self.assertEqual([call[0] for call in calls], ["iam"])
-        for role, expected in [("anonymous", 401), ("unavailable", 500), ("missing-token", 500)]:
+        for role, expected in [("anonymous", 401), ("unavailable", 500)]:
             status, _, calls = self.request("GET", GET_ROUTES[0], **self.credentials(role))
             self.assertEqual(status, expected)
             self.assertEqual([call[0] for call in calls], ["iam"])
