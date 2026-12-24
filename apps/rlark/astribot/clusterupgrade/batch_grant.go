@@ -42,37 +42,11 @@ func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, m
 	if err := VerifyExecutor(ctx, member, token, pinned, identity); err != nil {
 		return NodeImageGrant{}, err
 	}
-	var child rlark.ClusterUpgradeJob
-	if err := i.Management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
-		return NodeImageGrant{}, err
-	}
-	owner := metav1.GetControllerOf(&child)
-	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) || child.Spec.Image != pinned {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	if err := i.CheckControllerOwnership(ctx, cluster.Name, child.Name, owner.Name); err != nil {
-		return NodeImageGrant{}, err
-	}
-	var parent rlark.UpgradeJob
-	if err := i.Management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
-		return NodeImageGrant{}, err
-	}
-	if parent.UID != owner.UID || parent.DeletionTimestamp != nil || parent.Status.CompletionTime != nil ||
-		!batchSelects(parent.Spec, *cluster) {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	plan, err := ParseBatchPlan(parent.Spec)
+	child, err := i.approvedChild(ctx, cluster, identity, pinned)
 	if err != nil {
-		return NodeImageGrant{}, ErrNodeImageGrant
+		return NodeImageGrant{}, err
 	}
-	target, err := plan.ForCluster(*cluster)
-	strategy := parent.Spec.Strategy
-	childMatchesTarget := target.ExecutorImage == child.Spec.Image && target.DeployConfig == child.Spec.ConfigPatch &&
-		strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
-	if err != nil || !target.Managed || !childMatchesTarget {
-		return NodeImageGrant{}, ErrNodeImageGrant
-	}
-	deployment, nodeImage, err := parseImagePlan(target.DeployConfig, true)
+	deployment, nodeImage, err := parseImagePlan(child.Spec.ConfigPatch, true)
 	if err != nil {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
@@ -89,6 +63,45 @@ func (i BatchGrantIssuer) approve(ctx context.Context, cluster *rlark.Cluster, m
 		Before: cluster.Spec.NodeAgents.Image, Target: nodeImage, ExecutorImage: pinned, Deployment: deployment,
 		Phase: NodeImageApproved, Expires: time.Now().Add(lifetime),
 	}, nil
+}
+
+// approvedChild returns the executor's child once it still equals what its
+// approved parent plans for this Cluster.
+func (i BatchGrantIssuer) approvedChild(ctx context.Context, cluster *rlark.Cluster, identity ExecutorIdentity, pinned string) (*rlark.ClusterUpgradeJob, error) {
+	var child rlark.ClusterUpgradeJob
+	if err := i.Management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
+		return nil, err
+	}
+	owner := metav1.GetControllerOf(&child)
+	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) || child.Spec.Image != pinned {
+		return nil, ErrNodeImageGrant
+	}
+	if err := i.CheckControllerOwnership(ctx, cluster.Name, child.Name, owner.Name); err != nil {
+		return nil, err
+	}
+	var parent rlark.UpgradeJob
+	if err := i.Management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
+		return nil, err
+	}
+	activeParent := parent.UID == owner.UID && parent.DeletionTimestamp == nil && parent.Status.CompletionTime == nil
+	if !activeParent || !batchSelects(parent.Spec, *cluster) {
+		return nil, ErrNodeImageGrant
+	}
+	plan, err := ParseBatchPlan(parent.Spec)
+	if err != nil {
+		return nil, ErrNodeImageGrant
+	}
+	target, err := plan.ForCluster(*cluster)
+	if err != nil || !target.Managed {
+		return nil, ErrNodeImageGrant
+	}
+	strategy := parent.Spec.Strategy
+	matchesPlan := target.ExecutorImage == child.Spec.Image && target.DeployConfig == child.Spec.ConfigPatch &&
+		strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
+	if !matchesPlan {
+		return nil, ErrNodeImageGrant
+	}
+	return &child, nil
 }
 
 // managedBaseline returns the member's node Agent DaemonSet once it runs the

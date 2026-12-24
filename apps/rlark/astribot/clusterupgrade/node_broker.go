@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -206,100 +204,6 @@ func ownsNodeDaemonSet(ds *appsv1.DaemonSet, grant NodeImageGrant) bool {
 	return ds.UID == grant.DaemonSetUID && ds.DeletionTimestamp == nil && ds.Labels[nodeagent.ManagedByLabel] == nodeagent.ManagedBy
 }
 
-// observeNodeImage reports a completed rollout of a spent grant's image.
-func observeNodeImage(ds *appsv1.DaemonSet, grant NodeImageGrant) bool {
-	image, ok := declaredImage(grant)
-	status := ds.Status
-	return ok && grant.Phase != NodeImageApproved && hasNodeAgentImage(ds.Spec.Template.Spec.Containers, image) &&
-		status.ObservedGeneration >= ds.Generation && status.DesiredNumberScheduled > 0 &&
-		status.UpdatedNumberScheduled == status.DesiredNumberScheduled &&
-		status.NumberAvailable == status.DesiredNumberScheduled && status.NumberMisscheduled == 0
-}
-
-func hasNodeAgentImage(containers []corev1.Container, image string) bool {
-	return slices.ContainsFunc(containers, func(c corev1.Container) bool { return c.Name == nodeagent.Name && c.Image == image })
-}
-
-// An unavailable node can only be deferred when a current owned Pod proves
-// this DaemonSet actually targets it. An online node must run the intended
-// image and be Ready; a missing Pod cannot be counted as offline.
-func observeAvailableNodeAgents(ctx context.Context, member kubernetes.Interface, ds *appsv1.DaemonSet, grant NodeImageGrant) (bool, error) {
-	if observeNodeImage(ds, grant) {
-		return true, nil
-	}
-	image, ok := declaredImage(grant)
-	status := ds.Status
-	spent := ok && grant.Phase != NodeImageApproved
-	rolledOut := ds.Spec.Selector != nil && status.ObservedGeneration >= ds.Generation &&
-		status.DesiredNumberScheduled != 0 && status.NumberMisscheduled == 0
-	if !spent || !rolledOut || !hasNodeAgentImage(ds.Spec.Template.Spec.Containers, image) {
-		return false, nil
-	}
-	selector, err := metav1.LabelSelectorAsSelector(ds.Spec.Selector)
-	if err != nil {
-		return false, err
-	}
-	pods, err := member.CoreV1().Pods(ds.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
-	if err != nil {
-		return false, err
-	}
-	nodes, err := member.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return false, err
-	}
-	nodesByName := make(map[string]*corev1.Node, len(nodes.Items))
-	for i := range nodes.Items {
-		nodesByName[nodes.Items[i].Name] = &nodes.Items[i]
-	}
-	var available int32
-	covered := make(map[string]bool)
-	for _, pod := range pods.Items {
-		if !activeDaemonSetPod(&pod, ds) {
-			continue
-		}
-		if covered[pod.Spec.NodeName] {
-			return false, nil
-		}
-		covered[pod.Spec.NodeName] = true
-		switch nodeReady(nodesByName[pod.Spec.NodeName]) {
-		case corev1.ConditionFalse, corev1.ConditionUnknown:
-			continue
-		case corev1.ConditionTrue:
-		default:
-			return false, nil
-		}
-		podReady := slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
-			return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
-		})
-		if !podReady || !hasNodeAgentImage(pod.Spec.Containers, image) {
-			return false, nil
-		}
-		available++
-	}
-	return available > 0 && len(covered) == int(status.DesiredNumberScheduled), nil
-}
-
-// activeDaemonSetPod is a scheduled, non-terminal Pod controlled by exactly this DaemonSet.
-func activeDaemonSetPod(pod *corev1.Pod, ds *appsv1.DaemonSet) bool {
-	owner := metav1.GetControllerOf(pod)
-	return pod.Spec.NodeName != "" && owner != nil && owner.UID == ds.UID && owner.Name == ds.Name &&
-		owner.Kind == "DaemonSet" && owner.APIVersion == appsv1.SchemeGroupVersion.String() &&
-		pod.DeletionTimestamp == nil && pod.Status.Phase != corev1.PodFailed && pod.Status.Phase != corev1.PodSucceeded
-}
-
-// nodeReady is the Ready status of a live Node, or "" for a missing or deleting one.
-func nodeReady(node *corev1.Node) corev1.ConditionStatus {
-	if node == nil || node.DeletionTimestamp != nil {
-		return ""
-	}
-	for _, condition := range node.Status.Conditions {
-		if condition.Type == corev1.NodeReady {
-			return condition.Status
-		}
-	}
-	return ""
-}
-
 // VerifyManagedNodeCompletion checks persisted management and member evidence
 // after the executor is gone. Grant expiry disables writes, but does not
 // invalidate evidence for the same applied attempt.
@@ -318,5 +222,5 @@ func VerifyManagedNodeCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, j
 	if !sameNodeAgent || !sameAttempt {
 		return false
 	}
-	return ownsNodeDaemonSet(ds, grant) && observeNodeImage(ds, grant)
+	return ownsNodeDaemonSet(ds, grant) && fullyAvailable(ds, grant)
 }
