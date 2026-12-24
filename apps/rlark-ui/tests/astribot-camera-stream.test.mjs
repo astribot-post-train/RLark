@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
-import { CameraPreview } from "../dist/test/astribot/lib/cameraPreview.js";
+import { openCameraPreview } from "../dist/test/astribot/lib/cameraPreview.js";
 import { cameraFrames, parseCameraFrame, sameCameraFrame } from "../dist/test/astribot/lib/cameraStream.js";
 import { cameraStreamPath, formatCameraMilliseconds, readCameraAge } from "../dist/test/astribot/lib/cameras.js";
 
@@ -126,7 +126,7 @@ test("a preview the Gateway refuses says why, shows a still and connects again; 
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const opened = FakeSocket.opened.length;
   const connections = () => FakeSocket.opened.length - opened;
-  const preview = new CameraPreview({
+  const close = openCameraPreview({
     streamPath: "/stream",
     framePath: "/head.jpg",
     load: async (path) => { seen.push(path); return new Response("jpeg", { headers: { "X-Age-Seconds": "0.5" } }); },
@@ -153,7 +153,7 @@ test("a preview the Gateway refuses says why, shows a still and connects again; 
     mock.timers.tick(60000);
     assert.equal(connections(), 2);
   } finally {
-    preview.close();
+    close();
     assert.equal(listeners.size, 0);
     Object.assign(globalThis, { window, document });
     mock.timers.reset();

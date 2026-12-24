@@ -1,39 +1,24 @@
 import type { ReactNode } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  Eye,
-  EyeOff,
-  Pause,
-  Play,
-  RefreshCw,
-  RotateCcw,
-  Search,
-} from "lucide-react";
-import type {
-  NetworkNodeRef,
-  NetworkProbeState,
-  NetworkTransport,
-} from "./api";
+import { Eye, EyeOff, Search } from "lucide-react";
+import type { NetworkClusterRef, NetworkNodeRef, NetworkProbeState, NetworkTransport } from "./api";
 import type { Lang } from "../../i18n";
-import { bilingual } from "../i18n";
-import { formatUtcClock, type NetworkTone, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
-import type { NetworkObservabilityError, NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
+import { bilingual, type ZhEn } from "../i18n";
+import { transportLabels, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
+import type { NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
 import type { NetworkObservabilityScope } from "./scope";
-import { transportLabels } from "./transportLabels";
 
-const PROBE_STATE_OPTIONS = [
-  { value: "", zh: "全部探测状态", en: "All probe states" },
-  { value: "unreachable", zh: "不可达", en: "Unreachable" },
-  { value: "timeout", zh: "超时", en: "Timeout" },
-  { value: "degraded", zh: "降级", en: "Degraded" },
-  { value: "healthy", zh: "正常", en: "Healthy" },
-  { value: "queued", zh: "排队中", en: "Queued" },
-  { value: "insufficient_samples", zh: "样本不足", en: "Low samples" },
-  { value: "unconfigured", zh: "未配置", en: "Unconfigured" },
-  { value: "unsupported", zh: "不支持", en: "Unsupported" },
-  { value: "unknown", zh: "未知", en: "Unknown" },
-] satisfies Array<{ value: NetworkProbeState | ""; zh: string; en: string }>;
+const PROBE_STATE_OPTIONS: [NetworkProbeState | "", ZhEn][] = [
+  ["", ["全部探测状态", "All probe states"]],
+  ["unreachable", ["不可达", "Unreachable"]],
+  ["timeout", ["超时", "Timeout"]],
+  ["degraded", ["降级", "Degraded"]],
+  ["healthy", ["正常", "Healthy"]],
+  ["queued", ["排队中", "Queued"]],
+  ["insufficient_samples", ["样本不足", "Low samples"]],
+  ["unconfigured", ["未配置", "Unconfigured"]],
+  ["unsupported", ["不支持", "Unsupported"]],
+  ["unknown", ["未知", "Unknown"]],
+];
 
 type Translate = ReturnType<typeof bilingual>;
 
@@ -43,96 +28,6 @@ function NodeOptions({ nodes }: { nodes: NetworkNodeRef[] }) {
       {node.name} ({node.clusterId})
     </option>
   ));
-}
-
-function pollingStatus(
-  { error, paused, hidden, refreshing }: NetworkObservabilityState,
-  t: Translate,
-): { tone: NetworkTone; text: string } {
-  const tone = error ? "bad" : paused || hidden ? "muted" : "good";
-  if (hidden) return { tone, text: t("页面隐藏 · 轮询已暂停", "Tab hidden · Polling paused") };
-  if (paused) return { tone, text: t("已暂停自动刷新", "Auto-refresh paused") };
-  if (refreshing) return { tone, text: t("正在刷新快照…", "Refreshing snapshot…") };
-  return { tone, text: t("实时数据 · 每 5 秒串行刷新", "Live · 5s serial refresh") };
-}
-
-function ErrorBanner({ error, keepsSnapshot, t, onRetry }: {
-  error: NetworkObservabilityError;
-  keepsSnapshot: boolean;
-  t: Translate;
-  onRetry: () => void;
-}) {
-  const titles = {
-    unavailable: t("观测依赖暂时不可用 (HTTP 503)", "Telemetry dependency unavailable (HTTP 503)"),
-    stale_snapshot: t("快照已过期 (HTTP 409)", "Snapshot expired (HTTP 409)"),
-    error: t("网络观测数据拉取失败", "Failed to load network observability data"),
-  };
-  return (
-    <div className="netobs-error-banner" role="alert">
-      <div className="netobs-error-main">
-        <AlertTriangle size={16} />
-        <div>
-          <strong>{titles[error.kind]}</strong>
-          <p>
-            {error.message}
-            {keepsSnapshot && t(" · 当前保留最后一次有效快照。", " · Retaining last good snapshot.")}
-          </p>
-        </div>
-      </div>
-      <button type="button" className="netobs-btn netobs-btn-primary" onClick={onRetry}>
-        <RotateCcw size={14} />
-        <span>{t("重试", "Retry")}</span>
-      </button>
-    </div>
-  );
-}
-
-// The title, whether polling is live, paused or failing, the snapshot it shows, and the error banner.
-export function PageHeader({ state, lang, onPause, onRefresh }: {
-  state: NetworkObservabilityState;
-  lang: Lang;
-  onPause: () => void;
-  onRefresh: () => void;
-}) {
-  const t = bilingual(lang === "zh");
-  const { overview, error, paused, staleRefresh } = state;
-  const status = pollingStatus(state, t);
-  return (
-    <>
-      <header className="netobs-head">
-        <div className="netobs-title-group">
-          <div className="netobs-eyebrow">
-            <Activity size={14} />
-            <span>{t("集群管理 · 实时观测", "Clusters · Live Telemetry")}</span>
-          </div>
-          <h1>{t("网络观测", "Network Observability")}</h1>
-        </div>
-        <div className="netobs-status-bar">
-          <span className={`netobs-dot netobs-dot-${status.tone}`} />
-          <span className="netobs-status-text">{status.text}</span>
-          {overview?.snapshotId && (
-            <span className="netobs-pill netobs-mono" title={overview.snapshotId}>
-              {t("快照", "Snapshot")} {formatUtcClock(overview.serverTime)}
-            </span>
-          )}
-          {staleRefresh.count > 0 && (
-            <span className="netobs-pill netobs-pill-warn">
-              {`${t("已自动刷新过期快照", "Stale snapshot refreshed")} (${staleRefresh.count})`}
-            </span>
-          )}
-          <button type="button" className="netobs-btn" onClick={onPause}>
-            {paused ? <Play size={14} /> : <Pause size={14} />}
-            <span>{paused ? t("恢复", "Resume") : t("暂停", "Pause")}</span>
-          </button>
-          <button type="button" className="netobs-btn" onClick={onRefresh} disabled={state.loading}>
-            <RefreshCw size={14} className={state.refreshing ? "netobs-spin" : ""} />
-            <span>{t("立即刷新", "Refresh")}</span>
-          </button>
-        </div>
-      </header>
-      {error && <ErrorBanner error={error} keepsSnapshot={Boolean(overview)} t={t} onRetry={onRefresh} />}
-    </>
-  );
 }
 
 function OverlayToggles({ shown, t, onOverlay }: {
@@ -166,7 +61,7 @@ function OverlayToggles({ shown, t, onOverlay }: {
 export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, backToGlobal, onScope, onOverlay }: {
   state: NetworkObservabilityState;
   lang: Lang;
-  clusters: { id: string; name?: string }[];
+  clusters: NetworkClusterRef[];
   nodes: NetworkNodeRef[];
   clusterName: string;
   nodeName: string;
@@ -175,6 +70,7 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
   onOverlay: (layer: OverlayLayerName) => void;
 }) {
   const t = bilingual(lang === "zh");
+  const { cluster } = state.scope;
   const scopeParts = [clusterName && `${t("集群", "Cluster")} ${clusterName}`, nodeName && `${t("节点", "Node")} ${nodeName}`]
     .filter(Boolean);
   return (
@@ -185,11 +81,11 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
             <span>{t("集群范围", "Cluster")}</span>
             <select
               aria-label={t("集群范围", "Cluster scope")}
-              value={state.scope.cluster}
+              value={cluster}
               onChange={(event) => onScope({ cluster: event.target.value, node: "" })}
             >
               <option value="">{t("全部集群", "All clusters")}</option>
-              {clusters.map((cluster) => <option key={cluster.id} value={cluster.id}>{cluster.name || cluster.id}</option>)}
+              {clusters.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
           <label className="netobs-field">
@@ -198,7 +94,7 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
               aria-label={t("节点范围", "Node scope")}
               value={state.scope.node}
               disabled={nodes.length === 0}
-              onChange={(event) => onScope({ cluster: state.scope.cluster, node: event.target.value })}
+              onChange={(event) => onScope({ cluster, node: event.target.value })}
             >
               <option value="">{t("全部节点", "All nodes")}</option>
               <NodeOptions nodes={nodes} />
@@ -255,7 +151,7 @@ export function PathFilters({ tableQuery, nodes, lang, searchText, onSearch, onQ
         value={tableQuery.state}
         onChange={(event) => onQuery({ state: event.target.value as NetworkProbeState | "" })}
       >
-        {PROBE_STATE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{t(option.zh, option.en)}</option>)}
+        {PROBE_STATE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{t(...label)}</option>)}
       </select>
       <select aria-label={t("源节点", "Source node")} value={tableQuery.source} onChange={(event) => onQuery({ source: event.target.value })}>
         <option value="">{t("全部源节点", "All sources")}</option>

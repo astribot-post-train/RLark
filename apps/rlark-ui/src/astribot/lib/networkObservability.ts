@@ -3,6 +3,7 @@ import type {
   NetworkPathSummary,
   NetworkProbeSample,
   NetworkSourceState,
+  NetworkTransport,
 } from "../network-observability/api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
 import { formatAgo } from "./format.js";
@@ -177,3 +178,8 @@ export function formatAge(
 }
 
 export const formatPercent = (ratio: number) => `${(ratio * 100).toFixed(ratio === 0 || ratio === 1 ? 0 : 1)}%`;
+
+export const transportLabels: Record<NetworkTransport, ZhEn> = {
+  ssh_relay: ["SSH 中继", "SSH Relay"],
+  direct_tcp: ["TCP 直连", "Direct TCP"],
+};

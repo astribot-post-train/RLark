@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { cameraDisplayLatency, type CameraClock } from "../lib/cameraLatency";
-import { playCameraStream, pollCameraStills } from "../lib/cameraPlayback";
+import { nextSnapshotDelayMs } from "../lib/cameraMediaScheduler";
+import { fetchCameraSnapshot, playCameraStream } from "../lib/cameraPreview";
 import {
   cameraFramePath,
   cameraStreamPath,
@@ -8,6 +9,8 @@ import {
   type CameraMediaClient,
   type CameraView,
 } from "../lib/cameras";
+import { frameRate, frameURLs } from "../lib/liveFrames";
+import { pollSnapshots } from "./useCameraSnapshots";
 
 export type PreviewShot = { url: string; capturedAtMs?: number };
 
@@ -18,19 +21,6 @@ type Picture = {
   setFrame: (frame?: PreviewShot) => void;
   setReconnecting: (reconnecting: boolean) => void;
 };
-
-// The object URLs of one picture after another: the last stays alive while the browser decodes its replacement.
-function pictureURLs() {
-  const alive: string[] = [];
-  return {
-    show: (url: string) => {
-      alive.push(url);
-      if (alive.length > 2) URL.revokeObjectURL(alive.shift()!);
-      return url;
-    },
-    release: () => alive.forEach((url) => URL.revokeObjectURL(url)),
-  };
-}
 
 // The stream's measured rate, and the latency of the frame last painted.
 function useStreamMeasures(cameraClock: RefObject<CameraClock | undefined>) {
@@ -71,24 +61,32 @@ function useDialogStream(
     clear();
     setReconnecting(false);
     if (!streaming) return;
-    const urls = pictureURLs();
+    const urls = frameURLs();
+    const rate = frameRate();
     const stop = playCameraStream(cameraStreamPath(node, namespace, view, fps, nodeUID), {
-      onFrame: ({ jpeg, capturedAtMs }) => {
+      onFrame: (url, { capturedAtMs, receivedAt }) => {
+        rate.count(receivedAt);
         setReconnecting(false);
-        const picture = new Blob([jpeg], { type: "image/jpeg" });
-        setFrame({ url: urls.show(URL.createObjectURL(picture)), capturedAtMs });
+        urls.show(url);
+        setFrame({ url, capturedAtMs });
       },
-      onRate: measureRate,
-      onLost: (reason) => {
+      onDisconnected: (reason) => {
+        rate.reset();
         clear();
         setReconnecting(true);
         setRefusal(reason);
       },
+      onStopped: rate.reset,
       onHidden: clear,
     });
+    const tick = window.setInterval(() => {
+      const measured = rate.take();
+      if (measured !== null) measureRate(measured);
+    }, 1000);
     return () => {
       stop();
-      urls.release();
+      window.clearInterval(tick);
+      URL.revokeObjectURL(urls.release());
     };
   }, [node, namespace, view, nodeUID, fps, streaming, setFrame, setReconnecting, clear, measureRate]);
   return refusal;
@@ -103,14 +101,20 @@ function useDialogStills(
 ) {
   useEffect(() => {
     if (!wanted) return;
-    const urls = pictureURLs();
-    const stop = pollCameraStills(load, cameraFramePath(node, namespace, view, nodeUID), (still) => {
-      setFrame({ url: urls.show(still) });
-      setReconnecting(false);
-    });
+    const urls = frameURLs();
+    const stop = pollSnapshots(
+      [view],
+      nextSnapshotDelayMs(1800, 300),
+      (_view, signal) => fetchCameraSnapshot(load, cameraFramePath(node, namespace, view, nodeUID), signal),
+      (_view, { url }) => {
+        urls.show(url);
+        setFrame({ url });
+        setReconnecting(false);
+      },
+    );
     return () => {
       stop();
-      urls.release();
+      URL.revokeObjectURL(urls.release());
     };
   }, [node, namespace, view, nodeUID, wanted, load, setFrame, setReconnecting]);
 }

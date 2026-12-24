@@ -7,10 +7,8 @@ export function isOperationTerminal(phase: string | undefined): boolean {
   return terminalPhases.has(phase ?? "");
 }
 
-// When an operation was asked for; 0 of an object that does not say.
-export function operationCreatedAt(operation: NodeOperation): number {
-  return Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
-}
+// When an operation was asked for.
+export const operationCreatedAt = (operation: NodeOperation) => Date.parse(operation.metadata.creationTimestamp);
 
 export const newestOperationFirst = (a: NodeOperation, b: NodeOperation) =>
   operationCreatedAt(b) - operationCreatedAt(a);

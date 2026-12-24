@@ -1,5 +1,5 @@
 import type { Lang } from "../../i18n.js";
-import { clusterTypes } from "../api.js";
+import { clusterTypes } from "../clustersApi.js";
 import { bilingual } from "../i18n.js";
 import {
   defaultClusterName,

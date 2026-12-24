@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Server } from "lucide-react";
 import type { Lang } from "../../i18n";
 import { formatChinaDateTime } from "../../utils/time.js";
-import { clusterProvisionsApi, selfHealApi } from "../api";
+import { clusterProvisionsApi } from "../clustersApi";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
 import { StatusPill } from "../components/StatusPill";
@@ -169,7 +169,7 @@ function CreationRetryClear({
         await onRefresh();
       }}
       clear={async (user, password, machineGone) => {
-        onCleared(await selfHealApi.clearClusterProvision(name, password, user, machineGone));
+        onCleared(await clusterProvisionsApi.clear(name, password, user, machineGone));
         await onRefresh();
       }}
       {...clearTexts(view.phase === "Succeeded", zh)}

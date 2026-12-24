@@ -1,5 +1,5 @@
 import { Layers3 } from "lucide-react";
-import type { SiteNetworkDiscovery, SiteNetworkMember } from "../api";
+import type { SiteNetworkDiscovery, SiteNetworkMember } from "../siteNetworkApi";
 import { OptionSelect, type Option } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import type { UpdateDraft } from "./SiteScanScope";

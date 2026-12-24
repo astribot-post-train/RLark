@@ -4,9 +4,7 @@ export interface NetworkObservabilityScope {
   node: string;
 }
 
-export function parseNetworkObservabilityScope(
-  search = typeof window !== "undefined" ? window.location.search : "",
-): NetworkObservabilityScope {
+export function parseNetworkObservabilityScope(search: string): NetworkObservabilityScope {
   const params = new URLSearchParams(search);
   return {
     cluster: (params.get("cluster") ?? "").trim(),

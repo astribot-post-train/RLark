@@ -102,48 +102,43 @@ function observePower({
   ask: RobotPowerAsk;
   targets: RobotPowerTarget[];
 }) {
-  const { generations, mounted, schedule, linger, update: updateRequest } = tracked;
+  const { current, mounted, schedule, linger, update } = tracked;
   const deadline = performance.now() + ACTION_WINDOW_MS[ask.action];
-  const unresolved = new Set(targets.map((target) => target.key));
   const waiting = new Map<string, string>();
   const pace = (robots: number) => (robots > OBSERVE_BY_NAME ? OBSERVE_LIST_INTERVAL_MS : OBSERVE_INTERVAL_MS);
-  const owns = (target: RobotPowerTarget) => generations.current.get(target.key) === generation;
+
+  // Whether the robot's Node shows what was asked; its card says so, or what the robot waits for.
+  const observe = ({ key }: RobotPowerTarget, node: CRDNode | undefined) => {
+    if (!node) return false;
+    const reason = robotPowerNote(node.metadata.annotations?.["rlark.io/power"]).waiting;
+    if (reason) waiting.set(key, reason);
+    if (robotPowerState(node.metadata.labels) !== ask.desired) {
+      update(key, generation, { phase: "accepted", waiting: reason || undefined });
+      return false;
+    }
+    update(key, generation, { phase: "observed", waiting: undefined, error: undefined });
+    linger(key, generation);
+    return true;
+  };
+
+  let unresolved = targets;
   const step = async () => {
-    if (!mounted.current) return;
-    const live = targets.filter((target) => unresolved.has(target.key) && owns(target));
-    if (!live.length) return;
+    unresolved = unresolved.filter(({ key }) => current(key, generation));
+    if (!unresolved.length) return;
     let nodes: RobotPowerNodes = {};
     try {
-      nodes = live.length > OBSERVE_BY_NAME ? await watch.refreshAll() : await watch.observe(live);
+      nodes = unresolved.length > OBSERVE_BY_NAME ? await watch.refreshAll() : await watch.observe(unresolved);
     } catch {
       // An unreadable sample is not a failed device action; the bounded series tries again.
     }
     if (!mounted.current) return;
-    for (const target of live) {
-      if (!owns(target)) {
-        unresolved.delete(target.key);
-        continue;
-      }
-      const node = nodes[target.key];
-      if (!node) continue;
-      const waitingReason = robotPowerNote(node.metadata.annotations?.["rlark.io/power"]).waiting;
-      if (waitingReason) waiting.set(target.key, waitingReason);
-      if (robotPowerState(node.metadata.labels) === ask.desired) {
-        unresolved.delete(target.key);
-        updateRequest(target.key, generation, { phase: "observed", waiting: undefined, error: undefined });
-        linger(target.key, generation);
-      } else {
-        updateRequest(target.key, generation, { phase: "accepted", waiting: waitingReason || undefined });
-      }
-    }
-    if (!unresolved.size) return;
-    if (performance.now() >= deadline) {
-      for (const target of live.filter((target) => unresolved.has(target.key) && owns(target))) {
-        updateRequest(target.key, generation, { phase: "unconfirmed", waiting: waiting.get(target.key) || undefined });
-      }
+    unresolved = unresolved.filter((target) => !observe(target, nodes[target.key]));
+    if (!unresolved.length) return;
+    if (performance.now() < deadline) {
+      schedule(step, pace(unresolved.length));
       return;
     }
-    schedule(step, pace(unresolved.size));
+    for (const { key } of unresolved) update(key, generation, { phase: "unconfirmed", waiting: waiting.get(key) });
   };
   schedule(step, pace(targets.length));
 }
@@ -167,6 +162,15 @@ async function sendPower(
   );
 }
 
+function powerQuestion(targets: RobotPowerTarget[], { label }: RobotPowerAsk, zh: boolean): string {
+  const t = bilingual(zh);
+  const names = targets.map((target) => target.node).join(t("、", ", "));
+  return t(
+    `${label}：${names}\n\n请确认这些机器人周围安全、现场有人守着急停。`,
+    `${label}: ${names}\n\nMake sure the robots' surroundings are safe and someone is at their emergency stops.`,
+  );
+}
+
 function acceptedText({ label }: RobotPowerAsk, count: number, watched: boolean, zh: boolean): string {
   const t = bilingual(zh);
   return watched
@@ -180,60 +184,53 @@ function acceptedText({ label }: RobotPowerAsk, count: number, watched: boolean,
       );
 }
 
+const sendingRequests = (targets: RobotPowerTarget[], ask: RobotPowerAsk): Record<string, RobotPowerRequest> => {
+  const startedAt = performance.now();
+  const { label, action, desired } = ask;
+  return Object.fromEntries(
+    targets.map(({ key }) => [key, { key, label, action, desired, phase: "sending", startedAt }]),
+  );
+};
+
 export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: RobotPowerWatch) {
-  const t = bilingual(zh);
   const tracked = useTrackedRequests<RobotPowerRequest, number>(LINGER_MS);
-  const { generations, mounted, report, update: updateRequest } = tracked;
+  const { generations, mounted, report, update } = tracked;
   const [batch, setBatch] = useState<RobotPowerBatchState | null>(null);
   const watchRef = useRef(watch);
   watchRef.current = watch;
   const sequence = useRef(0);
 
+  // Shows the request on the robots' cards as being sent; from now on it is the one that owns them.
+  const showSending = (targets: RobotPowerTarget[], ask: RobotPowerAsk) => {
+    const generation = ++sequence.current;
+    tracked.begin(ask.label);
+    for (const target of targets) generations.current.set(target.key, generation);
+    const sending = sendingRequests(targets, ask);
+    tracked.setRequests((current) => ({ ...current, ...sending }));
+    const running = targets.map((target): RobotPowerBatchItem => ({ ...target, status: "running" }));
+    setBatch(batchState(ask, running));
+    return generation;
+  };
+
   const set = async (targets: RobotPowerTarget[], ask: RobotPowerAsk) => {
     if (!targets.length) return;
-    const { desired, action, label } = ask;
-    const names = targets.map((entry) => entry.node).join(t("、", ", "));
-    const question = t(
-      `${label}：${names}\n\n请确认这些机器人周围安全、现场有人守着急停。`,
-      `${label}: ${names}\n\nMake sure the robots' surroundings are safe and someone is at their emergency stops.`,
-    );
-    if (!(await confirmInPage(question, label, zh))) return;
-    const generation = ++sequence.current;
-    tracked.begin(label);
-    for (const target of targets) generations.current.set(target.key, generation);
-    const startedAt = performance.now();
-    tracked.setRequests((current) => ({
-      ...current,
-      ...Object.fromEntries(
-        targets.map(({ key }): [string, RobotPowerRequest] => [
-          key,
-          { key, label, action, desired, phase: "sending", startedAt },
-        ]),
-      ),
-    }));
-    setBatch(
-      batchState(
-        ask,
-        targets.map((target) => ({ ...target, status: "running" })),
-      ),
-    );
-    const items = await sendPower(targets, desired, zh);
-    for (const item of items) {
-      updateRequest(
-        item.key,
-        generation,
-        item.status === "succeeded" ? { phase: "accepted" } : { phase: "failed", error: item.error },
-      );
-      if (item.status === "failed") tracked.linger(item.key, generation);
+    if (!(await confirmInPage(powerQuestion(targets, ask, zh), ask.label, zh))) return;
+    const generation = showSending(targets, ask);
+    const items = await sendPower(targets, ask.desired, zh);
+    const succeeded = items.filter((item) => item.status === "succeeded");
+    const failed = items.filter((item) => item.status === "failed");
+    for (const { key } of succeeded) update(key, generation, { phase: "accepted" });
+    for (const { key, error } of failed) {
+      update(key, generation, { phase: "failed", error });
+      tracked.linger(key, generation);
     }
     if (!mounted.current) return;
-    const succeeded = items.filter((item) => item.status === "succeeded");
+    const failures = failed.map((item) => `${item.node}: ${item.error}`);
     if (watchRef.current && succeeded.length) {
       observePower({ tracked, watch: watchRef.current, generation, ask, targets: succeeded });
     }
     // The page's own message and progress are the latest request's; each robot's is its card's.
     if (generation === sequence.current) {
-      const failures = items.filter((item) => item.status === "failed").map((item) => `${item.node}: ${item.error}`);
       setBatch(batchState(ask, items));
       report(
         failures.length > 0 ? failures.join("; ") : acceptedText(ask, targets.length, Boolean(watchRef.current), zh),
@@ -243,6 +240,7 @@ export function useRobotPower(zh: boolean, onChanged?: () => unknown, watch?: Ro
     }
     await onChanged?.();
   };
+
   const retryFailed = async () => {
     if (!batch) return;
     const failed = batch.items.filter((item) => item.status === "failed");

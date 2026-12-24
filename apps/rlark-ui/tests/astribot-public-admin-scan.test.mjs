@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { ApiError } from "../dist/test/api.js";
-import { siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
+import { stationsApi } from "../dist/test/astribot/api.js";
+import { siteNetworkApi } from "../dist/test/astribot/siteNetworkApi.js";
 import { parseAdminRoute } from "../dist/test/utils/route.js";
 import { readStationCard } from "./read-station-card.mjs";
 
@@ -42,6 +43,10 @@ const guest = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/useOperatorCommands.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/GuestStationCards.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/guestStation.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/operatorActions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/useHoldHome.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const scan = await readFile(new URL("../src/astribot/components/DiscoveryScan.tsx", import.meta.url), "utf8");
@@ -167,7 +172,7 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /useNodeEvents\([\s\S]*?\),\s*!publicInventory,?\s*\)/);
   assert.match(stations, /fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
   assert.match(stations, /metadata\.labels \?\? robot\.labels/);
-  assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
+  assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion: string, nodeUID: string\)/);
   const restartAPI = apiSource.slice(apiSource.indexOf("requestRestart(node:"), apiSource.indexOf("// Home (初始姿势)"));
   assert.match(restartAPI, /if \(webBase\(\) === "\/rlark"\)/);
   assert.match(restartAPI, /nodePath\(node\)\}\/machine-restart`, \{ namespace \}[\s\S]*?method: "POST"/);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { siteNetworkApi, type SiteNetworkSpec } from "../api";
+import { siteNetworkApi, type SiteNetworkSpec } from "../siteNetworkApi";
 import { bilingual } from "../i18n";
 import { useAction } from "./useAction";
 

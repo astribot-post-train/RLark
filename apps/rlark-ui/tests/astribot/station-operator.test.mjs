@@ -147,6 +147,50 @@ test("the guest page offers only the controls its station list can back", async 
     assert.ok(!page.includes(absent), absent);
 });
 
+test("a cluster's header counts all of its robots, not those of the page", async (t) => {
+  const { GuestStationsPage } = await vite.ssrLoadModule("/src/astribot/station-operator/GuestStationsPage.tsx");
+  const nothing = () => {};
+  globalThis.document = { hidden: true };
+  t.after(() => { delete globalThis.document; });
+  const page = renderToStaticMarkup(createElement(GuestStationsPage, {
+    stations: Array.from({ length: 14 }, (_, index) => station(`s1u-${index}`)), onLogout: nothing, message: "",
+    onRefresh: nothing, busy: false, holdKey: "", onHoldStart: nothing, onHoldEnd: nothing, onOperate: nothing,
+    onOpenDetail: nothing, onCloseDetail: nothing, detailBody: null, operations: [],
+  }));
+  assert.match(page, /<strong>site-a<\/strong><small>在线 14\/14<\/small>/);
+});
+
+// The guest fleet of two clusters, 14 robots in site-a and 2 in site-b, after the given change to it.
+async function guestFleet(change) {
+  const { useGuestFleet } = await vite.ssrLoadModule("/src/astribot/station-operator/useGuestFleet.ts");
+  const inCluster = (clusterID, count) => Array.from({ length: count }, (_, index) => {
+    const robot = station(`${clusterID}-${String(index).padStart(2, "0")}`);
+    return { ...robot, spec: { ...robot.spec, clusterID } };
+  });
+  const stations = [...inCluster("site-a", 14), ...inCluster("site-b", 2)];
+  let fleet;
+  let changed = false;
+  renderToStaticMarkup(createElement(() => {
+    fleet = useGuestFleet(stations);
+    if (!changed) {
+      changed = true;
+      change(fleet);
+    }
+    return null;
+  }));
+  return { pages: fleet.cards.pages, groups: fleet.groups.map(({ id, online, total, cards }) => [id, online, total, cards.length]) };
+}
+
+test("a cluster spread over two card pages keeps its totals on both", async () => {
+  assert.deepEqual(await guestFleet(() => {}), { pages: 2, groups: [["site-a", 14, 14, 12]] });
+  assert.deepEqual(await guestFleet((fleet) => fleet.cards.setPage(2)), { pages: 2, groups: [["site-a", 14, 14, 2], ["site-b", 2, 2, 2]] });
+});
+
+test("a folded cluster takes no room on the card pages", async () => {
+  const folded = await guestFleet((fleet) => fleet.toggleGroup("site-a"));
+  assert.deepEqual(folded, { pages: 1, groups: [["site-a", 14, 14, 0], ["site-b", 2, 2, 2]] });
+});
+
 test("a group row of the roles matrix spans every role column", async () => {
   const { IAMRoles } = await vite.ssrLoadModule("/src/astribot/iam/IAMRoles.tsx");
   const roleOrder = ["admin", "operator", "viewer", "robot-operator"];

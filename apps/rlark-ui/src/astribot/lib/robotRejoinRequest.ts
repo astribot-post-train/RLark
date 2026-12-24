@@ -1,6 +1,7 @@
 import { ApiError } from "../../api.js";
-import { machinesApi, stationsApi, type NodeOperation } from "../api.js";
+import { stationsApi, type NodeOperation } from "../api.js";
 import type { bilingual, ZhEn } from "../i18n.js";
+import { machinesApi } from "../joiningApi.js";
 import type { Machine } from "./machine.js";
 import { isOperationTerminal, listNodeOperations } from "./nodeOperation.js";
 import { newRequestID } from "./requestID.js";

@@ -1,5 +1,5 @@
 import { Layers3 } from "lucide-react";
-import type { SiteNetworkSite } from "../api";
+import type { SiteNetworkSite } from "../siteNetworkApi";
 import { tabProps } from "../components/tabKeyboard";
 import { bilingual } from "../i18n";
 import { siteDisplay } from "../lib/siteNetwork";

@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { useAutoRefresh } from "../../hooks";
-import { machinesApi, nodeAdmissionsApi, nodeJoinsApi } from "../api";
+import { machinesApi, nodeAdmissionsApi, nodeJoinsApi } from "../joiningApi";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
 import { useKeptReads } from "../components/useKeptReads";

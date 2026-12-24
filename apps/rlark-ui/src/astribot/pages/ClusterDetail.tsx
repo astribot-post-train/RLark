@@ -4,7 +4,7 @@ import type { Copy } from "../../i18n";
 import type { CRDNode } from "../../types";
 import { hasNodeCategory } from "../../utils/nodes";
 import { MetricCard } from "../../components/shared";
-import { clusterTypes, putClusterField, type ClusterType } from "../api";
+import { clusterTypes, putClusterField, type ClusterType } from "../clustersApi";
 import { ClusterStatus } from "../components/ClusterStatus";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
@@ -203,6 +203,7 @@ function ClusterNodes({
         nodes={nodes}
         clusters={clusters}
         copy={copy}
+        zh={zh}
         onRefresh={onRefresh}
         refreshing={refreshing}
         onSelectNode={onSelectNode}

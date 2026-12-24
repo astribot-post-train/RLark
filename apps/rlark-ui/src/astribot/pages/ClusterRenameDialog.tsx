@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { putClusterField } from "../api";
+import { putClusterField } from "../clustersApi";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { Modal, ModalHead } from "../components/Modal";
 import { useAction } from "../components/useAction";

@@ -1,6 +1,7 @@
-import { machinesApi, selfHealApi } from "../api.js";
+import { stationsApi } from "../api.js";
 import type { Lang } from "../../i18n.js";
 import type { ZhEn } from "../i18n.js";
+import { machinesApi } from "../joiningApi.js";
 import { seenTime, type Machine } from "./machine.js";
 import { machineJoinProgress, machineJoinSteps, type MachineJoinRow } from "./machineJoin.js";
 import { isJoinOf } from "./machineSelection.js";
@@ -158,7 +159,7 @@ function codeOperation(admission: NodeAdmission, clusterID: string, now: number,
     detail: stageStates(codeSteps.map((codeStep) => codeStep[lang]), number - 1, status),
     // An expired code may be a reissued one of a node that runs: only a record without a node is cleared.
     clear: expired
-      ? () => selfHealApi.clearNodeRecord(clusterID, admission.node_name, `clear-${randomUUID()}`)
+      ? () => stationsApi.clearNodeRecord(clusterID, admission.node_name, `clear-${randomUUID()}`)
       : undefined,
   };
 }

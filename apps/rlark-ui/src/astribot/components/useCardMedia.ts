@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { request } from "../../api";
 import { bilingual } from "../i18n";
 import type { CameraCell, CameraFps, CameraMediaClient } from "../lib/cameras";
+import { useCameraMjpegStream, type RateLabel } from "./useCameraMjpegStream";
+import { useCameraSnapshots } from "./useCameraSnapshots";
 import { useCameraTransport } from "./useCameraTransport";
-import { useCameraMjpegStream, useCameraSnapshots, type RateLabel } from "./useCameraWallMedia";
 import { usePageForeground } from "./usePageForeground";
 
 function useOnScreen(element: RefObject<HTMLElement | null>) {

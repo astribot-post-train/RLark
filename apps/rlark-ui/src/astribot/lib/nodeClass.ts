@@ -1,4 +1,4 @@
-import type { RobotModelItem } from "../api.js";
+import type { RobotModelItem } from "../joiningApi.js";
 import { bilingual } from "../i18n.js";
 import type { MachineList } from "./machine.js";
 

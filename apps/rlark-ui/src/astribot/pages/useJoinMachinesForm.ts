@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { robotModelsApi, type RobotModelItem } from "../api";
+import { robotModelsApi, type RobotModelItem } from "../joiningApi";
 import { useAbortableRead } from "../components/useAbortableRead";
 import type { Machine } from "../lib/machine";
 import { joinCredentialGroups, type JoinCredentialInput } from "../lib/joinMachinesInput";

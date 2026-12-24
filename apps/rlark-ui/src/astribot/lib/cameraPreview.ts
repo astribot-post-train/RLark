@@ -44,103 +44,150 @@ export async function fetchCameraSnapshot(
   };
 }
 
-export interface CameraPreviewOptions {
-  streamPath: string;
-  framePath: string;
-  load: CameraMediaClient["request"];
-  onStill: (url: string, times: FrameTimes) => void;
-  onFrame: (url: string, times: FrameTimes) => void;
-  // refusal is why the Gateway refused the stream, "" when it did not.
-  onDisconnected: (refusal: string) => void;
-  onHidden: () => void;
-}
+// A streamed frame: its object URL, the receiver's to revoke, and its times, where fetchMs is what the connection took to
+// give its first frame.
+type OnFrame = (url: string, times: FrameTimes) => void;
 
-// A camera's live picture: its MJPEG stream, connected again whenever it ends. While it has given no frame a still
-// stands in, and while the tab is hidden nothing is asked for.
-export class CameraPreview {
-  private connection: AbortController | undefined;
-  private still: AbortController | undefined;
-  private retryTimer = 0;
-  private hasFrame = false;
-  private refusal = "";
-
-  constructor(private readonly options: CameraPreviewOptions) {
-    document.addEventListener("visibilitychange", this.handleVisibilityChange);
-    this.connectAfter(HANDOVER_MS);
-  }
-
-  close() {
-    document.removeEventListener("visibilitychange", this.handleVisibilityChange);
-    this.disconnect();
-  }
-
-  private readonly handleVisibilityChange = () => {
-    if (!document.hidden) {
-      void this.connect();
-      return;
-    }
-    this.disconnect();
-    this.options.onHidden();
-  };
-
-  private connectAfter(delayMs: number) {
-    this.retryTimer = window.setTimeout(() => void this.connect(), delayMs);
-  }
-
-  private async connect() {
-    if (document.hidden || this.connection) return;
-    const controller = new AbortController();
-    this.connection = controller;
-    this.refusal = "";
-    try {
-      await this.readFrames(controller.signal);
-    } catch (error) {
-      this.refusal = (error as Error).message;
-    }
-    controller.abort();
-    // disconnect ended this one, and may have been followed by another.
-    if (this.connection !== controller) return;
-    this.connection = undefined;
-    this.options.onDisconnected(this.refusal);
-    if (document.hidden) return;
-    if (!this.hasFrame) void this.fetchStill();
-    this.connectAfter(this.hasFrame ? RECONNECT_MS : RECONNECT_WITHOUT_FRAME_MS);
-  }
-
-  private async readFrames(signal: AbortSignal) {
-    const started = performance.now();
-    let fetchMs: number | undefined;
-    for await (const { jpeg, capturedAtMs, ageSeconds } of cameraFrames(this.options.streamPath, signal)) {
-      if (signal.aborted) return;
+// Plays one connection until it ends. Gives why the Gateway refused it, "" when it did not.
+async function playFrames(path: string, signal: AbortSignal, onFrame: OnFrame): Promise<string> {
+  const started = performance.now();
+  let fetchMs: number | undefined;
+  try {
+    for await (const { jpeg, capturedAtMs, ageSeconds } of cameraFrames(path, signal)) {
+      if (signal.aborted) break;
       const receivedAt = performance.now();
       fetchMs ??= receivedAt - started;
-      this.hasFrame = true;
-      const url = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
-      this.options.onFrame(url, { capturedAtMs, ageSeconds, fetchMs, receivedAt });
+      onFrame(URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" })), { capturedAtMs, ageSeconds, fetchMs, receivedAt });
     }
+    return "";
+  } catch (error) {
+    return (error as Error).message;
   }
+}
 
-  private async fetchStill() {
-    if (this.still) return;
+// Plays a camera's stream until stopped: connected again retryMs() after it ends, and closed while the tab is hidden.
+// Returns what stops it.
+export function playCameraStream(
+  path: string,
+  {
+    onFrame,
+    onDisconnected,
+    onStopped,
+    onHidden,
+    retryMs = () => RECONNECT_MS,
+  }: {
+    onFrame: OnFrame;
+    // The stream ended by itself.
+    onDisconnected: (refusal: string) => void;
+    // It was stopped or hidden, perhaps between two connections: refusal is then that of the last one.
+    onStopped: (refusal: string) => void;
+    onHidden: () => void;
+    retryMs?: () => number;
+  },
+): () => void {
+  let connection: AbortController | undefined;
+  let retry = 0;
+  let refusal = "";
+
+  const connect = async () => {
+    if (document.hidden || connection) return;
     const controller = new AbortController();
-    this.still = controller;
-    const { load, framePath, onStill } = this.options;
+    connection = controller;
+    refusal = "";
+    const reason = await playFrames(path, controller.signal, onFrame);
+    controller.abort();
+    if (connection !== controller) return;
+    refusal = reason;
+    connection = undefined;
+    onDisconnected(refusal);
+    if (!document.hidden) retry = window.setTimeout(() => void connect(), retryMs());
+  };
+  const disconnect = () => {
+    window.clearTimeout(retry);
+    connection?.abort();
+    connection = undefined;
+    onStopped(refusal);
+  };
+  const visibility = () => {
+    if (!document.hidden) {
+      void connect();
+      return;
+    }
+    disconnect();
+    onHidden();
+  };
+
+  document.addEventListener("visibilitychange", visibility);
+  retry = window.setTimeout(() => void connect(), HANDOVER_MS);
+  return () => {
+    document.removeEventListener("visibilitychange", visibility);
+    disconnect();
+  };
+}
+
+// The still that stands in for the stream, fetched one at a time.
+function standInStill(
+  load: CameraMediaClient["request"],
+  framePath: string,
+  onStill: (url: string, times: FrameTimes) => void,
+) {
+  let fetching: AbortController | undefined;
+  const fetchOne = async () => {
+    if (fetching) return;
+    const controller = new AbortController();
+    fetching = controller;
     try {
       const shot = await fetchCameraSnapshot(load, framePath, controller.signal);
       if (shot) onStill(shot.url, { ageSeconds: shot.age, fetchMs: shot.fetchMs, receivedAt: shot.receivedAt });
     } catch {
       // The stream keeps retrying; a still frame is only the fallback when it cannot.
     } finally {
-      if (this.still === controller) this.still = undefined;
+      if (fetching === controller) fetching = undefined;
     }
-  }
+  };
+  const abort = () => {
+    fetching?.abort();
+    fetching = undefined;
+  };
+  return { fetch: fetchOne, abort };
+}
 
-  private disconnect() {
-    window.clearTimeout(this.retryTimer);
-    this.connection?.abort();
-    this.connection = undefined;
-    this.still?.abort();
-    this.still = undefined;
-    this.options.onDisconnected(this.refusal);
-  }
+// A camera's live picture: its frame stream, connected again whenever it ends. While it has given no frame a still
+// stands in, and while the tab is hidden nothing is asked for. Returns what ends it.
+export function openCameraPreview({
+  streamPath,
+  framePath,
+  load,
+  onStill,
+  onFrame,
+  onDisconnected,
+  onHidden,
+}: {
+  streamPath: string;
+  framePath: string;
+  load: CameraMediaClient["request"];
+  onStill: OnFrame;
+  onFrame: OnFrame;
+  // refusal is why the Gateway refused the stream, "" when it did not.
+  onDisconnected: (refusal: string) => void;
+  onHidden: () => void;
+}): () => void {
+  const still = standInStill(load, framePath, onStill);
+  let hasFrame = false;
+  return playCameraStream(streamPath, {
+    onFrame: (url, times) => {
+      hasFrame = true;
+      onFrame(url, times);
+    },
+    onDisconnected: (refusal) => {
+      onDisconnected(refusal);
+      if (!hasFrame && !document.hidden) void still.fetch();
+    },
+    onStopped: (refusal) => {
+      still.abort();
+      onDisconnected(refusal);
+    },
+    onHidden,
+    retryMs: () => (hasFrame ? RECONNECT_MS : RECONNECT_WITHOUT_FRAME_MS),
+  });
 }

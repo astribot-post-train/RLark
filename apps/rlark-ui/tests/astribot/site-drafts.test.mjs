@@ -19,7 +19,7 @@ async function edited(update) {
   const hook = mountHook("pages/useSiteDrafts.ts", {
     "../../api": { ApiError },
     "../../hooks": { useAutoRefresh: (fetcher) => { load = fetcher; } },
-    "../api": { siteNetworkApi: { get: async () => current, updateDiscovery: async (site, input) => { server.sent.push(input); return update(server); } } },
+    "../siteNetworkApi": { siteNetworkApi: { get: async () => current, updateDiscovery: async (site, input) => { server.sent.push(input); return update(server); } } },
     "../components/useAction": { useAction: () => ({ pending: false, error: "", setError: (text) => errors.push(text), run: (work) => work().catch((reason) => errors.push(reason.message)) }) },
     "../i18n": i18n,
     "../lib/siteNetwork": siteNetwork,

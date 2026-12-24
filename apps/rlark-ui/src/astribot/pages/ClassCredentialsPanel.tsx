@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, KeyRound } from "lucide-react";
-import { machinesApi } from "../api";
+import { machinesApi } from "../joiningApi";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { StatusPill } from "../components/StatusPill";
 import { TextField } from "../components/TextField";

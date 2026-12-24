@@ -1,5 +1,5 @@
 import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-import { nodeJoinsApi } from "../api";
+import { nodeJoinsApi } from "../joiningApi";
 import { TextField } from "../components/TextField";
 import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";

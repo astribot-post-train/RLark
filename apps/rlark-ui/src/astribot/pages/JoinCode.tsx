@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { KeyRound, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
 import { useAutoRefresh } from "../../hooks";
-import { machinesApi, nodeAdmissionsApi, robotModelsApi, type RobotModelItem } from "../api";
+import { machinesApi, nodeAdmissionsApi, robotModelsApi, type RobotModelItem } from "../joiningApi";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
 import { usePolledRead } from "../components/usePolledRead";

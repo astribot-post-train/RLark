@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, KeyRound, ListChecks, Terminal } from "lucide-react";
 import { clustersApi } from "../../backend";
-import { siteNetworkApi, type SiteNetworkView } from "../api";
+import { siteNetworkApi, type SiteNetworkView } from "../siteNetworkApi";
 import type { ClusterSummary } from "../../types";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { OptionSelect } from "../components/OptionSelect";

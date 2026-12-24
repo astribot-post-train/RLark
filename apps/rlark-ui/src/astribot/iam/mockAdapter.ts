@@ -1,5 +1,5 @@
 import { ApiError } from "../../api.js";
-import type { DemoAccount } from "./client.js";
+import { setIamClient, type DemoAccount } from "./client.js";
 import {
   initialAuditEvents,
   initialSessions,
@@ -7,25 +7,14 @@ import {
   type MockIAMSession,
   type MockIAMUser,
 } from "./mockData.js";
-import type { AuditEvent, iamApi, IAMLoginResponse, IAMUser, IAMUserDto } from "./api.js";
+import type { AuditEvent, iamApi, IAMLoginResponse, IAMUser } from "./api.js";
 
 const mockIP = "192.0.2.20";
 
 const createId = (prefix: string) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-function toDto(user: IAMUser): IAMUserDto {
-  return {
-    id: user.id,
-    username: user.username,
-    displayName: user.displayName,
-    role: user.role,
-    disabled: user.status === "disabled",
-    createdAt: user.createdAt,
-    updatedAt: user.createdAt,
-    lastLoginAt: user.lastLoginAt,
-  };
-}
+const withoutPassword = ({ password: _, ...user }: MockIAMUser): IAMUser => user;
 
 const store = {
   users: initialUsers,
@@ -64,41 +53,42 @@ const revokeSessionsOf = (userId: string) => revokeSessions((session) => session
 
 const accounts: Pick<typeof iamApi, "userDirectory" | "createUser" | "updateUser" | "removeUser" | "resetPassword"> = {
   async userDirectory() {
-    return { users: store.users.map(({ password: _, ...user }) => user), stationOperatorEnabled: false };
+    return { users: store.users.map(withoutPassword), stationOperatorEnabled: false };
   },
   async createUser(input) {
-    const user: MockIAMUser = { ...input, id: createId("u"), status: "active", createdAt: now(), lastLoginAt: null };
+    const createdAt = now();
+    const user = { ...input, id: createId("u"), disabled: false, createdAt, updatedAt: createdAt, lastLoginAt: null };
     store.users = [user, ...store.users];
-    record("create", input.username);
+    record("user-create", input.username);
   },
   async updateUser(id, { displayName, role, disabled }) {
     const { username } = findUser(id)!;
     if (disabled === undefined) {
       patchUser(id, { displayName, role });
-      record("edit", username);
+      record("user-update", username);
       return;
     }
-    patchUser(id, { displayName, role, status: disabled ? "disabled" : "active" });
+    patchUser(id, { displayName, role, disabled });
     if (disabled) revokeSessionsOf(id);
-    record(disabled ? "disable" : "enable", username);
+    record(disabled ? "user-disable" : "user-enable", username);
   },
   async removeUser(id) {
     const { username } = findUser(id)!;
     store.users = store.users.filter((user) => user.id !== id);
     revokeSessionsOf(id);
-    record("delete", username);
+    record("user-delete", username);
   },
   async resetPassword(id, password) {
     patchUser(id, { password });
     revokeSessionsOf(id);
-    record("reset", findUser(id)!.username, "success", "Administrator reset password and revoked sessions.");
+    record("password-reset", findUser(id)!.username, "success", "Administrator reset password and revoked sessions.");
   },
 };
 
 const ownSession: Omit<typeof iamApi, keyof typeof accounts> = {
   async login(username, password): Promise<IAMLoginResponse> {
     const user = store.users.find(
-      (entry) => entry.username === username && entry.password === password && entry.status === "active",
+      (entry) => entry.username === username && entry.password === password && !entry.disabled,
     );
     if (!user) {
       record("login", username, "failure", "Invalid credentials or disabled account.");
@@ -122,13 +112,13 @@ const ownSession: Omit<typeof iamApi, keyof typeof accounts> = {
       token: `mock-token-${session.id}`,
       role: user.role,
       expiresAt: lastLoginAt,
-      user: toDto({ ...user, lastLoginAt }),
+      user: withoutPassword({ ...user, lastLoginAt }),
     };
   },
   async me() {
     const user = findUser(store.currentUserId);
     if (!user) throw new ApiError(401, "not signed in");
-    return { user: toDto(user) };
+    return { user: withoutPassword(user) };
   },
   async logout() {
     if (store.currentUserId) record("logout", currentUsername());
@@ -156,12 +146,12 @@ const ownSession: Omit<typeof iamApi, keyof typeof accounts> = {
     const user = findUser(store.currentUserId);
     if (user?.password !== currentPassword) throw new ApiError(400, "wrong current password");
     patchUser(user.id, { password: newPassword });
-    record("password", user.username);
+    record("password-change", user.username);
   },
 };
 
-export function createMockIamApi(): typeof iamApi {
-  return { ...ownSession, ...accounts };
+export function installMockIam() {
+  setIamClient({ ...ownSession, ...accounts });
 }
 
 export const iamDemoAccounts: DemoAccount[] = [

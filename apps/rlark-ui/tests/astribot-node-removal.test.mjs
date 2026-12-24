@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { durationLabel, podsToStop, removalStagesDone, verifiedNodeUID } from "../dist/test/astribot/lib/nodeRemoval.js";
+import { podsToStop, removalStagesDone, verifiedNodeUID } from "../dist/test/astribot/lib/nodeRemoval.js";
 import { stationDeletable, stationsOfPhase } from "../dist/test/astribot/lib/stationRecord.js";
 
 const station = (namespace, name, nodeUID, retired, state) => ({ metadata: { name, namespace }, spec: { nodeUID, retired }, status: { node: { state } } });
@@ -25,12 +25,6 @@ test("the pods that stop are the running ones on this node of this cluster", () 
 test("a removal counts the stages up to the one its operation completed", () => {
   assert.equal(removalStagesDone(undefined), 0);
   assert.equal(removalStagesDone("RemovePeer"), 4);
-});
-
-test("how long a removal stands still is in hours and minutes", () => {
-  const minutes = (count) => count * 60_000;
-  assert.deepEqual([durationLabel(minutes(12), true), durationLabel(minutes(12), false)], ["12 分钟", "12m"]);
-  assert.deepEqual([durationLabel(minutes(1560), true), durationLabel(minutes(1560), false)], ["26 小时 0 分钟", "26h 0m"]);
 });
 
 test("removed nodes are left out of the list unless asked for, and a record no node stands on can be deleted", () => {

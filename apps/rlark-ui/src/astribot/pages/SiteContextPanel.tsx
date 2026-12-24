@@ -1,5 +1,5 @@
 import { CircleCheck, Layers3, Radar } from "lucide-react";
-import type { SiteNetworkMember, SiteNetworkNodeClass, SiteNetworkSite } from "../api";
+import type { SiteNetworkMember, SiteNetworkNodeClass, SiteNetworkSite } from "../siteNetworkApi";
 import { DisclosureSummary } from "../components/DisclosureSummary";
 import { bilingual } from "../i18n";
 import { nodeClassLabel } from "../lib/nodeClass";

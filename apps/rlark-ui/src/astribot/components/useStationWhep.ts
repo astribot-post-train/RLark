@@ -5,27 +5,20 @@ import { cameraWhepScheduler } from "../lib/cameraMediaScheduler";
 import { phaseAfterWhepFailure, whepRetryBlocked, type WhepUiPhase } from "../lib/cameraWhepPlan";
 import { startScheduledStationWhepPreview } from "../lib/cameraWhepSession";
 
+export interface StationWhepInputs {
+  leaseID: string;
+  priority: "dialog" | "card";
+  node: string;
+  namespace: string;
+  view: CameraView | undefined;
+  fps: CameraFps;
+  nodeUID?: string;
+  enabled: boolean;
+}
+
 export function useStationWhep(
   videoRef: RefObject<HTMLVideoElement | null>,
-  {
-    leaseID,
-    priority,
-    node,
-    namespace,
-    view,
-    fps,
-    nodeUID,
-    enabled,
-  }: {
-    leaseID: string;
-    priority: "dialog" | "card";
-    node: string;
-    namespace: string;
-    view: CameraView | undefined;
-    fps: CameraFps;
-    nodeUID?: string;
-    enabled: boolean;
-  },
+  { leaseID, priority, node, namespace, view, fps, nodeUID, enabled }: StationWhepInputs,
 ) {
   const [granted, setGranted] = useState(false);
   const [phase, setPhase] = useState<WhepUiPhase>("off");

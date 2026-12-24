@@ -1,5 +1,5 @@
 import type { ClusterSummary as RLarkClusterSummary } from "../../types";
-import { clusterTypes, type ClusterType, type WithClusterType } from "../api.js";
+import { clusterTypes, type ClusterType, type WithClusterType } from "../clustersApi.js";
 import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import type { ControlPlaneNode } from "./controlPlanes.js";
 import type { KubernetesVersions } from "./kubernetesVersion.js";

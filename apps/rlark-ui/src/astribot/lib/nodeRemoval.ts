@@ -1,5 +1,5 @@
 import type { NodeOperation, StationItem } from "../api.js";
-import { bilingual, labelOf, type ZhEn } from "../i18n.js";
+import { labelOf, type ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
 import {
   isOperationTerminal, newestOperation, operationCreatedAt, operationProgress, operationReason,
@@ -155,20 +155,11 @@ export function parseStoredRemovals(value: string | null, now = Date.now()): Sto
   }
 }
 
-export function durationLabel(milliseconds: number, zh: boolean): string {
-  const totalMinutes = Math.floor(milliseconds / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  const t = bilingual(zh);
-  return hours ? t(`${hours} 小时 ${minutes} 分钟`, `${hours}h ${minutes}m`) : t(`${minutes} 分钟`, `${minutes}m`);
-}
-
 const stuckAfterMs = 10 * 60 * 1000;
 
-// Since the last completed stage, or since it was asked for while none is; 0 for one that ended or that does not
-// say when it was asked for.
+// Since the last completed stage, or since it was asked for while none is; 0 for one that ended.
 function timeWithoutProgress(operation: NodeOperation, now: number): number {
-  const since = Date.parse(operationProgress(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp ?? "");
+  const since = Date.parse(operationProgress(operation)?.lastTransitionTime ?? operation.metadata.creationTimestamp);
   return removalIsActive(operation) && since < now ? now - since : 0;
 }
 

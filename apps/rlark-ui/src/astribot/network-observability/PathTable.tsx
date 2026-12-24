@@ -11,8 +11,8 @@ import {
   formatNoReplyRate,
   formatRttMs,
   formatUtcClock,
+  transportLabels,
 } from "../lib/networkObservability";
-import { transportLabels } from "./transportLabels";
 
 interface PathTableProps {
   items: NetworkPathSummary[];

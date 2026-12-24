@@ -1,6 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
 import { Eye, EyeOff, Server } from "lucide-react";
-import { clusterTypes, type ClusterType } from "../api";
+import { clusterTypes, type ClusterType } from "../clustersApi";
 import { ClearedSteps } from "../components/ClearedSteps";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { OptionSelect } from "../components/OptionSelect";

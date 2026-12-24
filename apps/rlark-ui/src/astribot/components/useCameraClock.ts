@@ -3,7 +3,10 @@ import { requestJson } from "../../api";
 import { camerasPath, type CameraMediaClient, type CamerasReport } from "../lib/cameras";
 import { cameraClockSample, type CameraClock } from "../lib/cameraLatency";
 
-const clockCache = new Map<string, { sample: CameraClock; expiresAt: number }>();
+const RECALIBRATE_MS = 15000;
+const CACHE_MS = 60000;
+// Each robot's last sample, so that a card or dialog opened anew shows its latency at once.
+const clockCache = new Map<string, CameraClock>();
 
 async function sampleBestClock(
   path: string,
@@ -38,23 +41,22 @@ export function useCameraClock(
   const loadJson = options.requestJson ?? requestJson;
   useEffect(() => {
     if (!enabled) return;
-    const cached = clockCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      sample.current = cached.sample;
-      return;
-    }
     let active: AbortController | undefined;
     let retry = 0;
+    const schedule = (delay: number) => {
+      retry = window.setTimeout(() => void calibrate(), delay);
+    };
     const calibrate = async () => {
+      window.clearTimeout(retry);
       if (document.hidden || active) return;
       const controller = new AbortController();
       active = controller;
       const best = await sampleBestClock(path, loadJson, controller.signal);
       if (active !== controller) return;
       sample.current = best;
-      if (best) clockCache.set(cacheKey, { sample: best, expiresAt: Date.now() + 60000 });
+      if (best) clockCache.set(cacheKey, best);
       active = undefined;
-      if (!document.hidden) retry = window.setTimeout(() => void calibrate(), 15000);
+      if (!document.hidden) schedule(RECALIBRATE_MS);
     };
     const stop = () => {
       active?.abort();
@@ -67,7 +69,11 @@ export function useCameraClock(
       else void calibrate();
     };
     document.addEventListener("visibilitychange", visibility);
-    void calibrate();
+    const cached = clockCache.get(cacheKey);
+    const age = cached ? performance.now() - cached.sampledAt : Infinity;
+    if (age < CACHE_MS) sample.current = cached;
+    if (age < RECALIBRATE_MS) schedule(RECALIBRATE_MS - age);
+    else void calibrate();
     return () => {
       document.removeEventListener("visibilitychange", visibility);
       stop();

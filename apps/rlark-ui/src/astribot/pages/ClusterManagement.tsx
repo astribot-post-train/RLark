@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Copy } from "../../i18n";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { PageToolbar, Pagination, useColumnFilter } from "../../components/shared";
-import { clusterTypes } from "../api";
+import { clusterTypes } from "../clustersApi";
 import { useRobotPower } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
 import { clusterPhaseLabels } from "../lib/clusterDisplay";

@@ -1,6 +1,6 @@
 import type { IClusterProvision } from "../../generated/rlark/rlinf.io/v1alpha1/ClusterProvision.js";
 import type { Lang } from "../../i18n.js";
-import type { ClusterType } from "../api.js";
+import type { ClusterType } from "../clustersApi.js";
 import { bilingual } from "../i18n.js";
 import { ipv4Octets, isPort } from "./networkInput.js";
 import { stageState, stagesView, stageUpTo, type Stage } from "./stages.js";

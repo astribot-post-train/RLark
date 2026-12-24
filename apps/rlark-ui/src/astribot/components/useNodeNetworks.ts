@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { requestJson, withQuery } from "../../api";
 import { clustersApi } from "../../backend";
-import { siteNodesApi } from "../api";
+import { siteNodesApi } from "../siteNetworkApi";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { forEachLimited } from "../lib/forEachLimited";
 import type { NodeNetworkDisplay, SiteNodeLinks } from "../lib/nodeNetwork";
 import { nodeSelfLink } from "../lib/nodeSelfLink";
+import { pollSerially } from "../lib/pollSerially";
 import { clusterForStation } from "../lib/stationDisplay";
 import { keyOf } from "../lib/stationKeys";
 
@@ -73,25 +74,17 @@ export function useNodeNetworks(nodes: CRDNode[]) {
   const [networks, setNetworks] = useState<Record<string, NodeNetworkDisplay>>({});
   // The same nodes in another order or with other states keep what was read.
   const targetsKey = useMemo(
-    () => JSON.stringify(nodes.map(({ metadata }) => [metadata.namespace ?? "", metadata.name]).sort()),
+    () => JSON.stringify(nodes.map(({ metadata }) => [metadata.namespace, metadata.name]).sort()),
     [nodes],
   );
   useEffect(() => {
     const targets: [string, string][] = JSON.parse(targetsKey);
-    const controller = new AbortController();
-    let timer = 0;
-    const refresh = async () => {
-      const next = await readNetworks(targets, controller.signal);
-      if (controller.signal.aborted) return;
-      setNetworks(next);
-      timer = window.setTimeout(refresh, 30000);
-    };
     setNetworks({});
-    void refresh();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
+    return pollSerially(async (signal) => {
+      const next = await readNetworks(targets, signal);
+      if (!signal.aborted) setNetworks(next);
+      return 30_000;
+    });
   }, [targetsKey]);
   return networks;
 }

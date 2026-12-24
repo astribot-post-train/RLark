@@ -4,7 +4,6 @@ import { withWebBase } from "../lib/webBase.js";
 export type IAMRole = "admin" | "operator" | "viewer" | "robot-operator";
 // The roles every console has; robot-operator is there only where the server runs its page.
 export const standardRoles: IAMRole[] = ["admin", "operator", "viewer"];
-export type IAMStatus = "active" | "disabled";
 export type AuditResult = "success" | "failure";
 
 export interface IAMUser {
@@ -12,8 +11,9 @@ export interface IAMUser {
   username: string;
   displayName: string;
   role: IAMRole;
-  status: IAMStatus;
+  disabled: boolean;
   createdAt: string;
+  updatedAt: string;
   lastLoginAt: string | null;
 }
 
@@ -26,17 +26,6 @@ export interface AuditEvent {
   result: AuditResult;
   ip: string;
   detail: string;
-}
-
-export interface IAMUserDto {
-  id: string;
-  username: string;
-  displayName: string;
-  role: IAMRole;
-  disabled: boolean;
-  createdAt: string;
-  updatedAt: string;
-  lastLoginAt: string | null;
 }
 
 export interface IAMSessionDto {
@@ -69,15 +58,15 @@ export interface IAMLoginResponse {
   token: string;
   role: IAMRole;
   expiresAt: string;
-  user: IAMUserDto;
+  user: IAMUser;
 }
 
 export interface IAMMeResponse {
-  user: IAMUserDto;
+  user: IAMUser;
 }
 
 export interface IAMUsersResponse {
-  users: IAMUserDto[];
+  users: IAMUser[];
   stationOperatorEnabled: boolean;
 }
 
@@ -110,35 +99,12 @@ async function request<T>(path: string, init: { method?: string; body?: object }
   return response.json() as Promise<T>;
 }
 
-export function userFromDto(dto: IAMUserDto): IAMUser {
-  return {
-    id: dto.id,
-    username: dto.username,
-    displayName: dto.displayName,
-    role: dto.role,
-    status: dto.disabled ? "disabled" : "active",
-    createdAt: dto.createdAt,
-    lastLoginAt: dto.lastLoginAt,
-  };
-}
-
-const auditActionMap: Record<string, string> = {
-  "user-create": "create",
-  "user-update": "edit",
-  "user-disable": "disable",
-  "user-enable": "enable",
-  "user-delete": "delete",
-  "password-reset": "reset",
-  "password-change": "password",
-  "revoke-sessions": "revokeSessions",
-};
-
 function eventFromDto(dto: IAMAuditEventDto): AuditEvent {
   return {
     id: String(dto.id),
     time: dto.time,
     actor: dto.actor,
-    action: auditActionMap[dto.action] ?? dto.action,
+    action: dto.action,
     target: dto.target,
     result: dto.result === "success" ? "success" : "failure",
     ip: dto.ip,
@@ -166,12 +132,8 @@ export const iamApi = {
   revokeOtherSessions() {
     return request<void>("/api/iam/sessions/revoke-others", { method: "POST" });
   },
-  async userDirectory() {
-    const response = await request<IAMUsersResponse>("/api/iam/users");
-    return {
-      users: response.users.map(userFromDto),
-      stationOperatorEnabled: response.stationOperatorEnabled,
-    };
+  userDirectory() {
+    return request<IAMUsersResponse>("/api/iam/users");
   },
   createUser(input: { username: string; displayName: string; role: IAMRole; password: string }) {
     return request<void>("/api/iam/users", { method: "POST", body: input });

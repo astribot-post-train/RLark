@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Shield } from "lucide-react";
 import type { Lang } from "../../i18n";
-import { clusterProvisionsApi, type ClusterType } from "../api";
+import { clusterProvisionsApi, type ClusterType } from "../clustersApi";
 import { useAction } from "../components/useAction";
 import { usePolledRead } from "../components/usePolledRead";
 import { bilingual } from "../i18n";

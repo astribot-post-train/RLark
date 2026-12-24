@@ -22,7 +22,7 @@ const rejoinHook = (await Promise.all([
   readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const card = await readStationCard();
-const api = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
+const api = await readFile(new URL("../src/astribot/joiningApi.ts", import.meta.url), "utf8");
 const joinNode = await readFile(new URL("../src/astribot/pages/JoinNode.tsx", import.meta.url), "utf8");
 
 const assess = (admission, extra = {}) => assessRobotRejoin({

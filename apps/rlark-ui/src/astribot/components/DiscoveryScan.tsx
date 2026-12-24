@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Radar } from "lucide-react";
 import { ApiError } from "../../api";
 import { useAutoRefresh } from "../../hooks";
-import { siteNetworkApi, type SiteDiscoveryScan } from "../api";
+import { siteNetworkApi, type SiteDiscoveryScan } from "../siteNetworkApi";
 import { bilingual } from "../i18n";
 import { randomUUID } from "../lib/randomUUID";
 import "./DiscoveryScan.css";
@@ -21,38 +21,30 @@ function startFailure(reason: Error, zh: boolean): string {
   return t(`发起扫描失败：${detail}`, `Could not start the scan: ${detail}`);
 }
 
-// A site's latest discovery scan, read every 3 s while it runs and every 10 s otherwise, and the press that starts one.
-// A start whose answer was lost is asked again under the same ID.
-export function useDiscoveryScan(site: string, zh: boolean) {
-  const t = bilingual(zh);
+// A site's latest discovery scan, read every 3 s while it runs and every 10 s otherwise.
+function useScanReader(site: string, zh: boolean) {
   const [scan, setScan] = useState<SiteDiscoveryScan | null>();
-  const [starting, setStarting] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const [startError, setStartError] = useState("");
+  const [error, setError] = useState("");
   const read = useRef<AbortController | null>(null);
-  const writing = useRef(false);
-  const requestID = useRef<string | undefined>(undefined);
-
-  useEffect(() => () => {
+  const starting = useRef(false);
+  const abortRead = () => {
     read.current?.abort();
     read.current = null;
-  }, []);
+  };
+
+  useEffect(() => abortRead, []);
   useAutoRefresh(
     async () => {
-      if (!site || writing.current || read.current) return;
+      if (!site || starting.current || read.current) return;
       const controller = new AbortController();
       read.current = controller;
       try {
         const current = await siteNetworkApi.getScan(site, controller.signal);
         if (controller.signal.aborted) return;
         setScan(current);
-        setLoadError("");
-        if (current?.id === requestID.current) {
-          requestID.current = undefined;
-          setStartError("");
-        }
+        setError("");
       } catch {
-        if (!controller.signal.aborted) setLoadError(t("读取扫描状态失败。", "Could not load scan status."));
+        if (!controller.signal.aborted) setError(bilingual(zh)("读取扫描状态失败。", "Could not load scan status."));
       } finally {
         if (read.current === controller) read.current = null;
       }
@@ -61,23 +53,46 @@ export function useDiscoveryScan(site: string, zh: boolean) {
     [site],
   );
 
+  // Shows the scan a start answers with. Nothing is read meanwhile: an older answer would hide it.
+  const showStarted = async (start: () => Promise<SiteDiscoveryScan>) => {
+    starting.current = true;
+    abortRead();
+    try {
+      setScan(await start());
+      setError("");
+    } finally {
+      starting.current = false;
+    }
+  };
+  return { scan, error, showStarted };
+}
+
+// A site's latest scan and the press that starts one. A start whose answer was lost is asked again under the same ID,
+// unless a read shows that scan.
+export function useDiscoveryScan(site: string, zh: boolean) {
+  const { scan, error: loadError, showStarted } = useScanReader(site, zh);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState("");
+  const unanswered = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!scan || scan.id !== unanswered.current) return;
+    unanswered.current = undefined;
+    setStartError("");
+  }, [scan]);
+
   const start = async () => {
-    if (!site || writing.current || scan?.phase === "Running") return;
-    writing.current = true;
-    read.current?.abort();
-    read.current = null;
+    if (!site || starting || scan?.phase === "Running") return;
+    const id = unanswered.current ?? randomUUID();
+    unanswered.current = id;
     setStarting(true);
     setStartError("");
-    const id = requestID.current ?? randomUUID();
-    requestID.current = id;
     try {
-      setScan(await siteNetworkApi.startScan(site, id));
-      requestID.current = undefined;
-      setLoadError("");
+      await showStarted(() => siteNetworkApi.startScan(site, id));
+      unanswered.current = undefined;
     } catch (reason) {
       setStartError(startFailure(reason as Error, zh));
     } finally {
-      writing.current = false;
       setStarting(false);
     }
   };

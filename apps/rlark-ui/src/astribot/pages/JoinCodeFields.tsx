@@ -1,4 +1,4 @@
-import type { RobotModelItem } from "../api";
+import type { RobotModelItem } from "../joiningApi";
 import { OptionSelect } from "../components/OptionSelect";
 import { TextField } from "../components/TextField";
 import { bilingual } from "../i18n";

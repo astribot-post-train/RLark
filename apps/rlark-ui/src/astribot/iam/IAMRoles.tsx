@@ -143,7 +143,7 @@ export function IAMRoles({ zh, roleOrder, role, setRole }: {
           </p>
         </section>
         <section className="iam-panel iam-iam-permissions">
-          <div className="iam-iam-card-icon"><KeyRound size={18} /></div>
+          <div className="iam-card-icon"><KeyRound size={18} /></div>
           <div>
             <h2>{text(zh, "iamPermissions")}</h2>
             <p>{text(zh, "iamAdminOnly")}</p>

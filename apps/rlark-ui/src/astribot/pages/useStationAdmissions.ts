@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ClusterSummary } from "../../types";
-import { nodeAdmissionsApi } from "../api";
+import { nodeAdmissionsApi } from "../joiningApi";
 import { readByCluster } from "../lib/clusterReads";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterNodeKey } from "../lib/stationKeys";

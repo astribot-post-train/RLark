@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { nodeAdmissionsApi, selfHealApi, type NodeOperation } from "../api";
+import { nodeAdmissionsApi } from "../joiningApi";
+import { stationsApi, type NodeOperation } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
@@ -55,7 +56,7 @@ export function useAdmissionActions({ zh, onReissued, onChanged }: {
     if (!(await confirmInPage(question, t("清掉", "Clear"), zh))) return;
     await act(node_name, async () => {
       const requestID = `restart-${node_name}-${Date.now().toString(36)}`;
-      const started = await selfHealApi.removeNode(cluster_id, node_name, requestID);
+      const started = await stationsApi.removeNode(cluster_id, node_name, requestID);
       const followed = await pollNodeOperation(started.metadata.name, cluster_id, {
         intervalMs: 2000,
         maxAttempts: 90,

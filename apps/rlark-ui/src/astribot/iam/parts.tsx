@@ -1,34 +1,46 @@
 import { useEffect, type ReactNode, type RefObject } from "react";
 import { Search, type UsersRound } from "lucide-react";
 import { useEscape } from "../components/dialogKeyboard";
+import type { IAMUser } from "./api";
 import { iamText, type IAMMessage } from "./i18n";
 
 // Pieces the IAM views share: dates, avatars, audit action names, a page's
 // heading, its filters, the stat strip and the keyboard of the dialog and the drawer.
 
 export const dateLabel = (value: string | null, zh: boolean) =>
-  value && !Number.isNaN(Date.parse(value))
+  value
     ? new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
     : "—";
 
 export const initials = (name: string) =>
   name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
 
+// Names the status both in the texts and in the style sheets.
+export const userStatus = ({ disabled }: IAMUser) => (disabled ? "disabled" : "active");
+
+// The IAM server's audit actions, in the order of the filter.
 export const eventLabels: Record<string, IAMMessage> = {
   login: "login",
-  logout: "logout",
-  create: "createUser",
-  edit: "edit",
-  reset: "reset",
-  disable: "disable",
-  enable: "enable",
-  delete: "delete",
-  password: "changePassword",
-  revokeSessions: "revokeSessions",
+  logout: "signOut",
+  "user-create": "createUser",
+  "user-update": "edit",
+  "password-reset": "reset",
+  "user-disable": "disable",
+  "user-enable": "enable",
+  "user-delete": "delete",
+  "password-change": "changePassword",
+  "revoke-sessions": "revokeSessions",
   authorization: "authorization",
 };
 
 export const eventLabel = (zh: boolean, action: string) => (eventLabels[action] ? iamText(zh, eventLabels[action]) : action);
+
+// An account's status: a dot and its name, or, as the profile page shows it, a pill, which may say more than the name.
+export function AccountStatus({ zh, user, pill, label = userStatus(user) }: {
+  zh: boolean; user: IAMUser; pill?: boolean; label?: IAMMessage;
+}) {
+  return <span className={`${pill ? "iam-profile-status" : "iam-status"} ${userStatus(user)}`}><i />{iamText(zh, label)}</span>;
+}
 
 export function PageHeading({ eyebrow, title, description, children }: {
   eyebrow: string; title: string; description: ReactNode; children?: ReactNode;

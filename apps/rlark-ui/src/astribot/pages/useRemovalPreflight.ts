@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { clustersApi, podsApi } from "../../backend";
 import type { ClusterSummary, CRDNode } from "../../types";
-import { machinesApi, stationsApi } from "../api";
+import { stationsApi } from "../api";
+import { machinesApi } from "../joiningApi";
 import { useAbortableRead } from "../components/useAbortableRead";
 import { bilingual } from "../i18n";
 import { unseenMachineOf } from "../lib/machine";

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Activity, Clock, Radar, RefreshCw, Server } from "lucide-react";
-import type { SiteNetworkSite } from "../api";
+import type { SiteNetworkSite } from "../siteNetworkApi";
 import { DisclosureSummary } from "../components/DisclosureSummary";
 import { Fact } from "../components/Fact";
 import { StatusPill } from "../components/StatusPill";
