@@ -37,9 +37,6 @@ var (
 	robotPose     = robotSetting{key: RobotPoseLabel, isLabel: true, audit: "robot pose"}
 )
 
-// trueOrNone is an on/off setting on the Node: "true", or none when off.
-var trueOrNone = map[bool]string{true: "true"}
-
 func (setting robotSetting) of(node *rlarkv1alpha1.Node) string {
 	if setting.isLabel {
 		return node.Labels[setting.key]
@@ -61,26 +58,22 @@ func (setting robotSetting) metadata(want, record string) map[string]any {
 	return map[string]any{"annotations": annotations}
 }
 
-func (r ControlRoutes) setCall(c *gin.Context) {
-	var request struct {
-		Active *bool `json:"active"`
+// setSwitch answers a PUT of an on/off setting, whose body has the field true or false. On is "true" on the Node.
+func (r ControlRoutes) setSwitch(field string, setting robotSetting) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request map[string]any
+		_ = c.ShouldBindJSON(&request)
+		on, given := request[field].(bool)
+		if !given {
+			r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, field+" must be true or false"))
+			return
+		}
+		want := ""
+		if on {
+			want = "true"
+		}
+		r.setRobotNode(c, setting, want, nil)
 	}
-	if c.ShouldBindJSON(&request) != nil || request.Active == nil {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "active must be true or false"))
-		return
-	}
-	r.setRobotNode(c, robotCall, trueOrNone[*request.Active], nil)
-}
-
-func (r ControlRoutes) setCallMute(c *gin.Context) {
-	var request struct {
-		Muted *bool `json:"muted"`
-	}
-	if c.ShouldBindJSON(&request) != nil || request.Muted == nil {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "muted must be true or false"))
-		return
-	}
-	r.setRobotNode(c, robotCallMute, trueOrNone[*request.Muted], nil)
 }
 
 func (r ControlRoutes) setPose(c *gin.Context) {
