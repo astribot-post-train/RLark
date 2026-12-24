@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -17,26 +18,26 @@ type discoveryAttempt struct {
 	scanErr error
 }
 
-// discoveryAPI posts a request to Station API and returns the status and body of the answer.
-type discoveryAPI func(path string, request provable) (int, []byte, error)
+// discoveryAPI posts a request to Station API.
+type discoveryAPI func(path string, request stationapi.Request) (stationapi.Answer, error)
 
 // run asks whether a scan is requested, and reports what the probe found for
 // it. The result stays until none is requested: a report that failed is sent
 // again without another probe.
 func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Context) ([]nodeapi.Host, error)) error {
-	status, body, err := request("/v1/network/discovery-scan", &nodeapi.KeyProof{})
+	answer, err := request("/v1/network/discovery-scan", &nodeapi.KeyProof{})
 	if err != nil {
 		return err
 	}
-	if status == http.StatusNoContent {
+	if answer.Status == http.StatusNoContent {
 		*attempt = discoveryAttempt{}
 		return nil
 	}
-	if status != http.StatusOK {
-		return fmt.Errorf("Station API answered %d to the discovery scan check", status)
+	if answer.Status != http.StatusOK {
+		return fmt.Errorf("Station API answered %d to the discovery scan check", answer.Status)
 	}
 	var scan nodeapi.DiscoveryScan
-	if err := json.Unmarshal(body, &scan); err != nil {
+	if err := json.Unmarshal(answer.Body, &scan); err != nil {
 		return fmt.Errorf("read discovery scan request: %w", err)
 	}
 	if !time.Now().Before(scan.Deadline) {
@@ -55,8 +56,8 @@ func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Co
 }
 
 func (request discoveryAPI) report(report *nodeapi.DiscoveryReport) (int, error) {
-	status, _, err := request("/v1/network/discovered", report)
-	return status, err
+	answer, err := request("/v1/network/discovered", report)
+	return answer.Status, err
 }
 
 func (request discoveryAPI) reportFailure(scan string) error {

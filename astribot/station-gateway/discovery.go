@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
@@ -46,11 +48,11 @@ func (d *discovery) sshPorts() []int {
 
 // discover keeps the management relay available and checks for administrator
 // requests. Network probes run only for an outstanding operation.
-func discover(read func() *desired, api *stationClient) {
+func discover(read func() *desired, api *stationapi.Client) {
 	var relay relayService
 	var attempt discoveryAttempt
 	const waiting = "waiting for a scan request"
-	said := lastSaid(waiting)
+	said := statelog.Last(waiting)
 	for ; ; time.Sleep(10 * time.Second) {
 		d := read()
 		var declared *discovery
@@ -61,7 +63,7 @@ func discover(read func() *desired, api *stationClient) {
 		}
 		err := relay.follow(declared, at)
 		if err == nil && declared != nil {
-			err = attempt.run(api.askAsHub, func(ctx context.Context) ([]nodeapi.Host, error) {
+			err = attempt.run(api.AskAsHub, func(ctx context.Context) ([]nodeapi.Host, error) {
 				return declared.scan(ctx, attached(), neighbour, ownAddresses()...)
 			})
 		}
@@ -69,6 +71,6 @@ func discover(read func() *desired, api *stationClient) {
 		if err != nil {
 			state = err.Error()
 		}
-		said.say("discovery: ", state)
+		said.Say("discovery: ", state)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/vishvananda/netlink"
@@ -44,14 +45,14 @@ const (
 // healer keeps link.json and takes its steps.
 type healer struct {
 	path    string
-	api     *stationClient
+	api     *stationapi.Client
 	started time.Time
 	// dialling is of the device the node has now: one made anew starts afresh.
 	dialling redial
 	link
 }
 
-func newHealer(path string, api *stationClient, now time.Time) *healer {
+func newHealer(path string, api *stationapi.Client, now time.Time) *healer {
 	h := &healer{path: path, api: api, started: now, link: link{Link: nodeapi.Link{State: "up", Since: now.Unix()}}}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &h.link); err != nil {
@@ -69,7 +70,7 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 		return // a hub, or too soon after this program started to tell
 	}
 	hub := dialled[0].Endpoint.IP
-	url, reached := h.api.lastAsked()
+	url, reached := h.api.LastAsked()
 	h.heard(url != "", reached, now, h.started)
 	answered := current != nil && tunnelAnswers(d, current, url, now)
 	whole := wholeUplink(hub)

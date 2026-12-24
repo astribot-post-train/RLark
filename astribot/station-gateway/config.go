@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
@@ -192,7 +193,7 @@ type sources struct {
 	// bootstraps a node that cannot reach Station API without the tunnel.
 	static string
 	// passedOver is what read last said of an unusable document.
-	passedOver lastSaid
+	passedOver statelog.Last
 }
 
 // read returns the first document that exists and parses, and its origin.
@@ -214,7 +215,7 @@ func (s *sources) read() ([]byte, *desired, string, error) {
 			// A document this program cannot read is passed over for the
 			// next source, and said once: the node then runs on an older
 			// document than the one it was given.
-			s.passedOver.say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
+			s.passedOver.Say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
 		}
 		if firstErr == nil && !errors.Is(err, os.ErrNotExist) {
 			firstErr = err

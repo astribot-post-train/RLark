@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -34,12 +36,12 @@ func remove(path, what string, report func(string, ...any)) {
 }
 
 // runTunnel is the service: api is without the key, which is read here.
-func runTunnel(from sources, files nodeFiles, api *stationClient) {
+func runTunnel(from sources, files nodeFiles, api *stationapi.Client) {
 	remove(files.observation, "interface observation", log.Fatalf)
 	defer os.Remove(files.observation)
 	remove(readinessPath, "readiness", log.Fatalf)
 	key := loadKey(files.key)
-	api.key = key
+	api.Key = key
 	directory := filepath.Dir(files.key)
 	// The directory may have been created by the kubelet with a wider mode.
 	if err := os.Chmod(directory, 0700); err != nil {
@@ -90,7 +92,7 @@ type tunnel struct {
 	key     wgtypes.Key
 	links   *healer
 	program string
-	origin  lastSaid
+	origin  statelog.Last
 }
 
 // pass reconciles the kernel with the first usable document and publishes
@@ -99,7 +101,7 @@ func (t *tunnel) pass() {
 	data, d, source, err := t.from.read()
 	t.latest.Store(d)
 	if err == nil {
-		t.origin.say("", "using the "+source+" configuration")
+		t.origin.Say("", "using the "+source+" configuration")
 		// Before apply: a pass whose apply fails (the uplink lost its
 		// address) is the one that most needs it.
 		current, _ := readDevice(d.Interface)

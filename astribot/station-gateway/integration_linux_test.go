@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/vishvananda/netlink"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -135,7 +136,7 @@ func TestKernelPassPublishesThoughAForwardFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	observation := filepath.Join(directory, "wireguard.json")
-	tunnel := tunnel{from: sources{static: document}, files: nodeFiles{observation: observation}, key: key, links: newHealer(filepath.Join(directory, "link.json"), &stationClient{}, time.Now())}
+	tunnel := tunnel{from: sources{static: document}, files: nodeFiles{observation: observation}, key: key, links: newHealer(filepath.Join(directory, "link.json"), &stationapi.Client{}, time.Now())}
 	tunnel.pass()
 	if _, err := os.Stat(observation); err != nil {
 		t.Fatalf("the tunnel is up and not observed: %v", err)

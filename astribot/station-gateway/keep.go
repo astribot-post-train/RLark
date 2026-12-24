@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
@@ -29,7 +31,7 @@ type keeper struct {
 	name        string // the same file as the machine's unit names it
 	observation string // the file the service rewrites with every good pass
 	dropIn      string // the directory of the unit's drop-ins
-	api         stationAPISource
+	api         stationapi.Source
 	proc        string
 	wait, stay  time.Duration
 	signal      func(pid int) error
@@ -222,23 +224,23 @@ func (k *keeper) markFailure(failure error) {
 }
 
 func (k *keeper) run(stop <-chan os.Signal) {
-	var state, laid lastSaid
+	var state, laid statelog.Last
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
 		// Not part of the pass: the program is replaced whether or not the
 		// machine can be told where Station API is, and the other way round.
-		if k.api.directory != "" {
-			said := "keeping " + stationAPIFile + " for " + k.api.url
-			if err := k.api.lay(); err != nil {
-				said = "keep " + stationAPIFile + ": " + err.Error()
+		if k.api.Directory != "" {
+			said := "keeping " + stationapi.FileName + " for " + k.api.URL
+			if err := k.api.Store(); err != nil {
+				said = "keep " + stationapi.FileName + ": " + err.Error()
 			}
-			laid.say("", said)
+			laid.Say("", said)
 		}
 		next, err := k.pass()
 		k.markFailure(err)
 		if next != "" {
-			state.say(k.name+": ", next)
+			state.Say(k.name+": ", next)
 		}
 		select {
 		case <-stop:

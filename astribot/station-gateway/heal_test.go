@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -144,7 +145,7 @@ func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		h := newHealer(filepath.Join(directory, "link.json"), &stationClient{}, start)
+		h := newHealer(filepath.Join(directory, "link.json"), &stationapi.Client{}, start)
 		for _, after := range []time.Duration{handshakeAge, handshakeAge + healTunnelAfter, handshakeAge + healRestartAfter} {
 			h.pass(d, nil, start.Add(after))
 		}

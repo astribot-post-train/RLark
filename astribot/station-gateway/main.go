@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -94,7 +95,7 @@ func main() {
 	default:
 		runTunnel(from, nodeFiles{key: *keyPath, identity: *identityPath, observation: *observationPath,
 			hosts: *hostsPath, resolv: *resolvPath, machineResolv: strings.Split(machineResolv, ",")},
-			&stationClient{directory: filepath.Dir(*configPath), hubURL: *apiURL, hubCAFile: *apiCA})
+			&stationapi.Client{Directory: filepath.Dir(*configPath), HubURL: *apiURL, HubCAFile: *apiCA})
 	}
 }
 
@@ -111,7 +112,7 @@ func keepHostProgram() {
 	if err != nil {
 		log.Fatalf("keep host program: %v", err)
 	}
-	k.api = stationAPISource{directory: *apiDirectory, url: *apiURL, caFile: *apiCA}
+	k.api = stationapi.Source{Directory: *apiDirectory, URL: *apiURL, CAFile: *apiCA}
 	if *settled {
 		if err := k.readiness(); err != nil {
 			log.Print(err)

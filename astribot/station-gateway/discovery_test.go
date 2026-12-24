@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.org/x/crypto/ssh"
 )
@@ -300,14 +301,14 @@ func TestGatewayRelayRequiresTokenAndRestrictsTargets(t *testing.T) {
 func TestReportDiscoveryScanSendsFinalBatchIncludingAnEmptyScan(t *testing.T) {
 	for _, size := range []int{0, 257} {
 		batches, total := 0, 0
-		request := discoveryAPI(func(_ string, sent provable) (int, []byte, error) {
+		request := discoveryAPI(func(_ string, sent stationapi.Request) (stationapi.Answer, error) {
 			report := sent.(*nodeapi.DiscoveryReport)
 			batches++
 			total += len(report.Hosts)
 			if report.ScanID != "requested" || report.Final != (total == size) {
 				t.Fatalf("unexpected batch: %d of %d, final %v", total, size, report.Final)
 			}
-			return http.StatusOK, nil, nil
+			return stationapi.Answer{Status: http.StatusOK}, nil
 		})
 		err := request.reportHosts("requested", make([]nodeapi.Host, size))
 		if err != nil || total != size || batches != max(1, (size+255)/256) {
@@ -334,24 +335,24 @@ func TestDiscoveryAttemptWaitsForARequestAndRetriesTheReportWithoutProbingAgain(
 		return []nodeapi.Host{}, nil
 	}
 	unavailable := errors.New("Station API unavailable")
-	request := func(path string, _ provable) (int, []byte, error) {
+	request := func(path string, _ stationapi.Request) (stationapi.Answer, error) {
 		switch path {
 		case "/v1/network/discovery-scan":
 			if !pending {
-				return http.StatusNoContent, nil, nil
+				return stationapi.Answer{Status: http.StatusNoContent}, nil
 			}
 			body, err := json.Marshal(nodeapi.DiscoveryScan{ID: "one-shot", Deadline: time.Now().Add(time.Minute)})
-			return http.StatusOK, body, err
+			return stationapi.Answer{Status: http.StatusOK, Body: body}, err
 		case "/v1/network/discovered":
 			reports++
 			if reports == 1 {
-				return 0, nil, unavailable
+				return stationapi.Answer{}, unavailable
 			}
 			pending = false
-			return http.StatusOK, nil, nil
+			return stationapi.Answer{Status: http.StatusOK}, nil
 		default:
 			t.Fatalf("unexpected request to %s", path)
-			return 0, nil, nil
+			return stationapi.Answer{}, nil
 		}
 	}
 	if err := attempt.run(request, probe); err != nil || probes != 0 || reports != 0 {

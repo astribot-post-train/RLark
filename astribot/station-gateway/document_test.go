@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -52,8 +53,8 @@ func newDocumentServer(t *testing.T, directory, document string) *documentServer
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
-	pointer, _ := json.Marshal(stationAPI{URL: s.URL + "/", CA: "ca.crt"})
-	for name, content := range map[string][]byte{"ca.crt": ca, stationAPIFile: pointer} {
+	pointer, _ := json.Marshal(map[string]string{"url": s.URL + "/", "ca": "ca.crt"})
+	for name, content := range map[string][]byte{"ca.crt": ca, stationapi.FileName: pointer} {
 		if err := os.WriteFile(filepath.Join(directory, name), content, 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -111,10 +112,10 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := &stationClient{directory: directory, key: key}
+	api := &stationapi.Client{Directory: directory, Key: key}
 	// Without the file the program asks no one, as before there was one.
 	if state := ownDocument(api, computed); state != "" {
-		t.Fatalf("without %s: %q", stationAPIFile, state)
+		t.Fatalf("without %s: %q", stationapi.FileName, state)
 	}
 	server := newDocumentServer(t, directory, `{"interface":"st-wg0","names":[{"name":"cp.farm.rlark.internal","address":"10.254.240.12"}]}`)
 	if state := ownDocument(api, computed); !strings.HasPrefix(state, "took another document") || server.requests != 2 {
@@ -161,8 +162,8 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	if state := ownDocument(api, computed); !strings.HasPrefix(state, "Station API is not reached") {
 		t.Fatalf("server away: %q", state)
 	}
-	os.WriteFile(filepath.Join(directory, stationAPIFile), []byte(`{"url":"https://127.0.0.1:1","ca":"missing.crt"}`), 0644)
-	if state := ownDocument(api, computed); !strings.HasPrefix(state, stationAPIFile+" is not usable") {
+	os.WriteFile(filepath.Join(directory, stationapi.FileName), []byte(`{"url":"https://127.0.0.1:1","ca":"missing.crt"}`), 0644)
+	if state := ownDocument(api, computed); !strings.HasPrefix(state, stationapi.FileName+" is not usable") {
 		t.Fatalf("no CA: %q", state)
 	}
 	if stored, _ := os.ReadFile(computed); !bytes.Contains(stored, []byte("10.254.240.13")) {
@@ -176,9 +177,9 @@ func TestAHubWithoutTheFileAsksWhereItsPodIsTold(t *testing.T) {
 	mounted := t.TempDir()
 	server := newDocumentServer(t, mounted, `{"interface":"st-wg0"}`)
 	key, _ := wgtypes.GeneratePrivateKey()
-	api := &stationClient{directory: t.TempDir(), key: key, hubURL: server.URL, hubCAFile: filepath.Join(mounted, "ca.crt")}
-	if status, _, err := api.askAsHub("/v1/network/document", &nodeapi.KeyProof{}); status != http.StatusOK || err != nil {
-		t.Fatalf("as a hub: %d %v", status, err)
+	api := &stationapi.Client{Directory: t.TempDir(), Key: key, HubURL: server.URL, HubCAFile: filepath.Join(mounted, "ca.crt")}
+	if answer, err := api.AskAsHub("/v1/network/document", &nodeapi.KeyProof{}); answer.Status != http.StatusOK || err != nil {
+		t.Fatalf("as a hub: %s %v", answer, err)
 	}
 	if state := ownDocument(api, filepath.Join(mounted, "computed.json")); state != "" {
 		t.Fatalf("its own document was asked for: %q", state)
@@ -199,7 +200,7 @@ func TestOwnDocumentProof(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]string{"challenge": vectorChallenge, "server_key": vectorServerKey})
 	})
 	key, _ := wgtypes.ParseKey(vectorNodeKey)
-	api := &stationClient{directory: directory, key: key}
+	api := &stationapi.Client{Directory: directory, Key: key}
 	if state := ownDocument(api, filepath.Join(directory, "computed.json")); !strings.HasSuffix(state, "did not take the proof of this node's key") {
 		t.Fatal(state)
 	}
@@ -214,7 +215,7 @@ func TestReportLinkSendsTheRecordWhenItChanged(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "link.json")
 	key, _ := wgtypes.GeneratePrivateKey()
-	api := &stationClient{directory: directory, key: key}
+	api := &stationapi.Client{Directory: directory, Key: key}
 	server := newDocumentServer(t, directory, "")
 	if sent, state := reportLink(api, path, nil); sent != nil || state != "" || server.requests != 0 {
 		t.Fatalf("without link.json: %q %q after %d requests", sent, state, server.requests)

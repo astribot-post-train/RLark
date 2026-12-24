@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -78,34 +79,42 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 		dialled[p.PublicKey.String()] = true
 		keepalive = max(keepalive, *p.PersistentKeepaliveInterval)
 	}
-	api := &stationClient{directory: filepath.Dir(configPath), key: key}
+	api := &stationapi.Client{Directory: filepath.Dir(configPath), Key: key}
 	a := awaiter{
-		handshakes: func() (map[string]time.Time, error) {
-			device, err := readDevice(d.Interface)
-			if err != nil {
-				return nil, err
-			}
-			out := map[string]time.Time{}
-			for _, p := range device.Peers {
-				out[p.PublicKey.String()] = p.LastHandshakeTime
-			}
-			return out, nil
-		},
+		handshakes: func() (map[string]time.Time, error) { return lastHandshakes(d.Interface) },
 		ask: func(state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
-			request := &nodeapi.PropagationRequest[json.RawMessage]{State: state, Handshakes: handshakes}
-			url, status, data, err := api.ask("/v1/network/propagation", request)
-			if err != nil {
-				return propagation{}, err
-			}
-			if status != http.StatusOK {
-				return propagation{}, fmt.Errorf("Station API at %s answered %d", url, status)
-			}
-			var answer propagation
-			return answer, json.Unmarshal(data, &answer)
+			return askPropagation(api, state, handshakes)
 		},
 		say:   func(text string) { fmt.Println(time.Now().Format("15:04:05") + " " + text) },
 		now:   time.Now,
 		sleep: time.Sleep,
 	}
 	return a.run(dialled, keepalive)
+}
+
+// lastHandshakes are the interface's, by the peer's key.
+func lastHandshakes(name string) (map[string]time.Time, error) {
+	device, err := readDevice(name)
+	if err != nil {
+		return nil, err
+	}
+	handshakes := map[string]time.Time{}
+	for _, p := range device.Peers {
+		handshakes[p.PublicKey.String()] = p.LastHandshakeTime
+	}
+	return handshakes, nil
+}
+
+func askPropagation(api *stationapi.Client, state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
+	request := &nodeapi.PropagationRequest[json.RawMessage]{State: state, Handshakes: handshakes}
+	answer, err := api.Ask("/v1/network/propagation", request)
+	if err != nil {
+		return propagation{}, err
+	}
+	if answer.Status != http.StatusOK {
+		return propagation{}, errors.New(answer.String())
+	}
+	var verdict propagation
+	err = json.Unmarshal(answer.Body, &verdict)
+	return verdict, err
 }

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 )
 
@@ -64,7 +65,7 @@ func serveTime(conn *net.UDPConn, contested *atomic.Bool) {
 // configuration names it, every 30 s.
 func timeService(read func() *desired, contested *atomic.Bool) {
 	var conn *net.UDPConn
-	var said lastSaid
+	var said statelog.Last
 	for ; ; time.Sleep(30 * time.Second) {
 		at := ""
 		if d := read(); d != nil {
@@ -88,6 +89,6 @@ func timeService(read func() *desired, contested *atomic.Bool) {
 				go serveTime(opened, contested)
 			}
 		}
-		said.say("", state)
+		said.Say("", state)
 	}
 }

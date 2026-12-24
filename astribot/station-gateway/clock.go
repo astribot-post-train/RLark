@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 )
@@ -87,7 +88,7 @@ type clockKeeper struct {
 	trimmed   string      // the device servo steers
 	misses    int         // measurements in a row without an answer
 	near      int         // measurements in a row with a round trip within nearRoundTrip
-	said      lastSaid
+	said      statelog.Last
 }
 
 // keepClock holds the node's clock to the time service, every clockPeriod. The learned rate of a hardware clock is
@@ -136,7 +137,7 @@ func (k *clockKeeper) round(server netip.Addr, device string, writers int) {
 	}
 }
 
-func (k *clockKeeper) say(state string) { k.said.say("clock: ", state) }
+func (k *clockKeeper) say(state string) { k.said.Say("clock: ", state) }
 
 // measure asks the server and counts the measurements it did not answer.
 func (k *clockKeeper) measure(server netip.Addr) (sntp.Sample, error) {
