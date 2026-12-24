@@ -1,4 +1,4 @@
-export type StreamPriority = "dialog" | "pinned" | "card";
+export type StreamPriority = "pinned" | "card";
 
 type Entry = {
   id: string;
@@ -11,7 +11,6 @@ type Entry = {
 const priorityRank: Record<StreamPriority, number> = {
   card: 0,
   pinned: 1,
-  dialog: 2,
 };
 
 export function createCameraMediaScheduler(options: { maxLiveStreams: number }) {
@@ -85,19 +84,8 @@ export function createCameraMediaScheduler(options: { maxLiveStreams: number }) 
         activeIds: active.map((entry) => entry.id),
       };
     },
-    nextSnapshotDelayMs(
-      baseMs = 5000,
-      jitterMs = 1500,
-      randomFn = Math.random,
-    ) {
-      return Math.max(
-        1500,
-        Math.round(baseMs + (randomFn() * 2 - 1) * jitterMs),
-      );
-    },
   };
 }
 
-// Three live streams each: WHEP leaves one of the Gateway's four per-viewer slots free during peer handover.
+// Which robots play live on the page; the page sets how many may at once.
 export const cameraMediaScheduler = createCameraMediaScheduler({ maxLiveStreams: 3 });
-export const cameraWhepScheduler = createCameraMediaScheduler({ maxLiveStreams: 3 });

@@ -1,31 +1,56 @@
+import { useEffect, useRef, type RefObject } from "react";
 import { Camera } from "lucide-react";
+import { CameraStill } from "../components/CameraStill";
+import { useCameraStill, type CameraStillSource } from "../components/useCameraStill";
+import { useCameraVideo, videoEndReason } from "../components/useCameraVideo";
 import { bilingual } from "../i18n";
-import type { CameraSnapshot } from "../lib/cameraPreview";
-import { formatCameraMilliseconds, type CameraCell, type CameraView } from "../lib/cameras";
+import { CAMERA_VIEWS, type CameraCell, type CameraView } from "../lib/cameras";
 
-function snapshotMetrics(shot: CameraSnapshot | undefined, zh: boolean) {
-  const t = bilingual(zh);
-  const stale = shot && ((shot.age ?? 0) >= 5 || performance.now() - shot.receivedAt >= 10000);
-  const age = formatCameraMilliseconds(shot?.age === undefined ? undefined : shot.age * 1000);
-  return [
-    `${t("帧龄", "Frame age")} ${age}`,
-    `${t("取图", "Fetch")} ${formatCameraMilliseconds(shot?.fetchMs)}`,
-    stale && t("画面已过期", "Stale frame"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+type Canvases = Partial<Record<CameraView, HTMLCanvasElement | null>>;
+
+// Draws each view's quarter of the robot's 2 x 2 video onto that view's canvas, frame by frame.
+function useQuarters(wall: RefObject<HTMLVideoElement | null>, canvases: RefObject<Canvases>) {
+  useEffect(() => {
+    const video = wall.current!;
+    let request = 0;
+    const draw = () => {
+      const width = video.videoWidth / 2;
+      const height = video.videoHeight / 2;
+      CAMERA_VIEWS.forEach((view, index) => {
+        const canvas = canvases.current[view];
+        if (!canvas) return;
+        canvas.width = width;
+        canvas.height = height;
+        const [x, y] = [(index % 2) * width, Math.floor(index / 2) * height];
+        canvas.getContext("2d")!.drawImage(video, x, y, width, height, 0, 0, width, height);
+      });
+      request = video.requestVideoFrameCallback(draw);
+    };
+    request = video.requestVideoFrameCallback(draw);
+    return () => video.cancelVideoFrameCallback(request);
+  }, [wall, canvases]);
 }
 
 function StripCamera({
   cell,
-  shot,
+  source,
+  live,
+  stills,
+  reason,
+  canvases,
   version,
   covered,
   zh,
   onZoom,
 }: {
   cell: CameraCell;
-  shot?: CameraSnapshot;
+  source: Omit<CameraStillSource, "view">;
+  // The robot's video has a picture, which this view's canvas shows its quarter of.
+  live: boolean;
+  // Stills stand in: the card does not stream, or its video ended.
+  stills: boolean;
+  reason: string;
+  canvases: RefObject<Canvases>;
   version?: string;
   // The tile says why it has no picture, so none is shown here either.
   covered: boolean;
@@ -33,11 +58,9 @@ function StripCamera({
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
 }) {
   const present = cell.present !== false;
-  const metrics = present ? snapshotMetrics(shot, zh) : "";
-  const picture = () => {
-    if (!covered && shot) return <img src={shot.url} alt="" />;
-    return present ? <Camera size={16} aria-hidden="true" /> : <span aria-hidden="true">—</span>;
-  };
+  const pictured = present && cell.frames && !covered;
+  const still = useCameraStill({ ...source, view: cell.view }, pictured && stills);
+  const blank = present ? <Camera size={16} aria-hidden="true" /> : <span aria-hidden="true">—</span>;
   return (
     <button
       type="button"
@@ -45,15 +68,16 @@ function StripCamera({
       onClick={(event) => onZoom(cell.view, event.currentTarget)}
       aria-haspopup="dialog"
       aria-label={`${cell.name} · ${cell.badge}`}
-      title={[cell.badge, metrics, version, cell.note, cell.advice].filter(Boolean).join(" · ")}
+      title={[cell.badge, reason, version, cell.note, cell.advice].filter(Boolean).join(" · ")}
     >
-      <span className={`station-camera-frame is-${cell.tone}`}>{picture()}</span>
-      {present && !covered && (
-        <small className="station-camera-metrics">
-          <span>{metrics}</span>
-          {version && <span>{version}</span>}
-        </small>
-      )}
+      <span className={`station-camera-frame is-${cell.tone}`}>
+        <canvas
+          ref={(canvas) => { canvases.current[cell.view] = canvas; }}
+          hidden={!pictured || !live}
+        />
+        {!(pictured && live) && <CameraStill still={still} zh={zh}>{blank}</CameraStill>}
+      </span>
+      {pictured && version && <small className="station-camera-metrics">{version}</small>}
       <span className="station-camera-caption">
         <strong>{cell.name}</strong>
         <span className={`station-camera-state is-${cell.tone}`}>
@@ -65,29 +89,45 @@ function StripCamera({
   );
 }
 
-// The smaller views under a card's main camera, each a still frame refreshed every few seconds.
+// The smaller views under a card's main camera. They share one video, the robot's four cameras in one picture, so a
+// card takes two streams and not four.
 export function CameraStrip({
   cells,
-  frames,
+  source,
+  showing,
+  streaming,
   versions,
   covered,
   zh,
   onZoom,
 }: {
   cells: CameraCell[];
-  frames: Partial<Record<CameraView, CameraSnapshot>>;
+  source: Omit<CameraStillSource, "view">;
+  // The card is on screen and may show pictures; streaming, that they are video.
+  showing: boolean;
+  streaming: boolean;
   versions: Partial<Record<CameraView, string>>;
   covered: boolean;
   zh: boolean;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
 }) {
+  const wall = useRef<HTMLVideoElement>(null);
+  const canvases = useRef<Canvases>({});
+  const { node, namespace } = source;
+  const state = useCameraVideo(wall, { node, namespace, view: "wall", quality: "small", paused: !streaming });
+  useQuarters(wall, canvases);
   return (
     <div className="station-tile-strip" role="group" aria-label={bilingual(zh)("其余相机", "Other cameras")}>
+      <video ref={wall} className="station-strip-source" muted playsInline aria-hidden="true" />
       {cells.map((cell) => (
         <StripCamera
           key={cell.view}
           cell={cell}
-          shot={frames[cell.view]}
+          source={source}
+          live={state.phase === "playing" || state.phase === "waiting"}
+          stills={showing && (!streaming || state.phase === "ended")}
+          reason={videoEndReason(state, zh)}
+          canvases={canvases}
           version={versions[cell.view]}
           covered={covered}
           zh={zh}

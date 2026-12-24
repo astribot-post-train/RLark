@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { usePersistentState } from "../../hooks";
 import type { StationItem } from "../api";
-import { DEFAULT_CAMERA_FPS, type CameraFps } from "../lib/cameras";
 import {
   LIVE_STREAM_CHOICES,
   liveStreamLimit,
@@ -51,11 +50,7 @@ function useCameraSettings() {
   );
   const known = (LIVE_STREAM_CHOICES as readonly LiveStreamChoice[]).includes(storedLiveStreams);
   const liveStreams = known ? storedLiveStreams : "all";
-  const [fps, setFps] = usePersistentState<CameraFps>(
-    "rlark.stations.cameraFps",
-    DEFAULT_CAMERA_FPS,
-  );
-  return { cardLive, setCardLive, liveStreams, setLiveStreams, fps, setFps };
+  return { cardLive, setCardLive, liveStreams, setLiveStreams };
 }
 
 function useFleetLayout(filterValues: StationFilterValues) {

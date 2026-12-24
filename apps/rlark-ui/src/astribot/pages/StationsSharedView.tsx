@@ -4,9 +4,8 @@ import { PageToolbar } from "../../components/shared";
 import type { Copy } from "../../i18n";
 import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
-import { CAMERA_FPS_OPTIONS, type CameraFps } from "../lib/cameras";
 import {
-  CAMERA_STREAMS_PER_VIEWER,
+  LIVE_ROBOTS_PER_PAGE,
   LIVE_STREAM_CHOICES,
   type LiveStreamChoice,
 } from "../lib/cameraLiveSettings";
@@ -33,14 +32,12 @@ export interface StationsViewControl {
   modes: [FleetViewMode, string][];
   cardPageSize: number;
   onCardPageSize: (size: number) => void;
-  // The live-stream settings; the guest page shows snapshots only and leaves them out.
+  // The live-stream settings; the guest page shows stills only and leaves them out.
   live?: {
     cardLive: boolean;
     onCardLive: (live: boolean) => void;
     liveStreams: LiveStreamChoice;
     onLiveStreams: (choice: LiveStreamChoice) => void;
-    fps: CameraFps;
-    onFps: (fps: CameraFps) => void;
   };
   cardPage: number;
   cardPages: number;
@@ -155,8 +152,8 @@ export function StationGroup(
 
 function streamChoiceLabel(choice: LiveStreamChoice, zh: boolean): string {
   const t = bilingual(zh);
-  if (choice === "all") return `${t("全部", "All")} (≤ ${CAMERA_STREAMS_PER_VIEWER})`;
-  return t(`${choice} 路`, `${choice} ${choice === 1 ? "stream" : "streams"}`);
+  if (choice === "all") return `${t("全部", "All")} (≤ ${LIVE_ROBOTS_PER_PAGE})`;
+  return t(`${choice} 台`, `${choice} ${choice === 1 ? "robot" : "robots"}`);
 }
 
 type LiveControl = NonNullable<StationsViewControl["live"]>;
@@ -167,18 +164,18 @@ function CardPreviewOptions({ live, zh }: { live: LiveControl; zh: boolean }) {
     <>
       <div className="stations-segments" role="group" aria-label={t("卡片预览模式", "Card preview mode")}>
         <button type="button" aria-pressed={live.cardLive} onClick={() => live.onCardLive(true)}>
-          {t("实时流", "Live")}
+          {t("实时视频", "Live")}
         </button>
         <button type="button" aria-pressed={!live.cardLive} onClick={() => live.onCardLive(false)}>
-          {t("省流抽帧", "Snapshots")}
+          {t("静态图", "Stills")}
         </button>
       </div>
       <select
         value={live.liveStreams}
-        aria-label={t("最多几路实时流", "Maximum live streams")}
+        aria-label={t("最多几台播实时视频", "Maximum live robots")}
         title={t(
-          `最多同时几路实时流；“全部”是本页所有机器人，每人最多 ${CAMERA_STREAMS_PER_VIEWER} 路`,
-          `How many robots stream at once; “All” is every robot on this page, at most ${CAMERA_STREAMS_PER_VIEWER} per viewer`,
+          `最多同时几台机器人播实时视频；“全部”是本页所有机器人，最多 ${LIVE_ROBOTS_PER_PAGE} 台`,
+          `How many robots play live at once; “All” is every robot on this page, at most ${LIVE_ROBOTS_PER_PAGE}`,
         )}
         onChange={(event) =>
           live.onLiveStreams(
@@ -193,27 +190,6 @@ function CardPreviewOptions({ live, zh }: { live: LiveControl; zh: boolean }) {
         ))}
       </select>
     </>
-  );
-}
-
-function CameraRateSelect({ live, zh }: { live: LiveControl; zh: boolean }) {
-  const t = bilingual(zh);
-  return (
-    <select
-      value={live.fps}
-      aria-label={t("相机帧率", "Camera frame rate")}
-      title={t(
-        "所有画面（卡片、监控墙、放大预览）的实时流帧率",
-        "Live frame rate of every picture: cards, camera wall and enlarged preview",
-      )}
-      onChange={(event) => live.onFps(Number(event.target.value) as CameraFps)}
-    >
-      {CAMERA_FPS_OPTIONS.map((rate) => (
-        <option key={rate} value={rate}>
-          {rate} FPS
-        </option>
-      ))}
-    </select>
   );
 }
 
@@ -260,7 +236,6 @@ function StationsTabsRow({
             {live && <CardPreviewOptions live={live} zh={zh} />}
           </>
         )}
-        {live && view.mode !== "table" && <CameraRateSelect live={live} zh={zh} />}
         {view.mode === "cards" && (
           <FleetPagination page={view.cardPage} pageCount={view.cardPages} zh={zh} onPage={view.onCardPage} />
         )}

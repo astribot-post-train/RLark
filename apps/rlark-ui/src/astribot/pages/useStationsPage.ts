@@ -101,6 +101,8 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
     toggles,
     actions,
     detailItem,
+    // A dialog over the page: its cameras stop playing meanwhile.
+    covered: Boolean(detailItem || overlayState.zoom),
     clusterOf,
     admissionOf,
     cameraReportOf,

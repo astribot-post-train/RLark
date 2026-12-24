@@ -24,8 +24,7 @@
 # at once (2): the machine also runs the control plane and a cluster's node, and a
 # build step starts only once BUILD_MEMORY GB and BUILD_RESERVE GB (3) more for them are available, waited for
 # up to BUILD_WAIT minutes (120). Fleet's own BuildKit on this machine is not bounded by these: the two are not run at
-# once. VITE_STATION_WHEP and VITE_STATION_WHEP_NODES, the console's camera options, come from build.sh. The build's log
-# is WORK/build.log.
+# once. The build's log is WORK/build.log.
 set -euo pipefail
 what=$1 WORK=$2 RLARK_COMMIT=$3 FLEET_COMMIT=${4:-}
 MEMORY=${BUILD_MEMORY:-6} RESERVE=${BUILD_RESERVE:-3} CPUS=${BUILD_CPUS:-4} PARALLELISM=${BUILD_PARALLELISM:-2} WAIT=${BUILD_WAIT:-120}
@@ -36,19 +35,6 @@ RLARKCTL=$WORK/rlarkctl
 PACKAGE_MIRRORS=(--opt build-arg:GOPROXY=https://goproxy.cn --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/)
 # What the build has made so far: the release's components (--image component=reference …), and every reference pushed.
 images=() built=()
-
-check_camera_options() {
-  local label='[a-z0-9]([-a-z0-9]*[a-z0-9])?'
-  local node="$label(\.$label)*"
-  case $VITE_STATION_WHEP in
-    0) VITE_STATION_WHEP_NODES= ;;
-    1) [[ $VITE_STATION_WHEP_NODES =~ ^$node(,$node)*$ ]] || {
-      echo "VITE_STATION_WHEP=1 requires comma-separated Kubernetes node names in VITE_STATION_WHEP_NODES" >&2
-      exit 1
-    } ;;
-    *) echo "VITE_STATION_WHEP must be 0 or 1" >&2; exit 1 ;;
-  esac
-}
 
 failed() { tail -50 "$WORK/$1"; echo "FAILED: $2 ($WORK/$1)"; exit 1; }
 
@@ -152,9 +138,6 @@ build_images() {
     [[ -n $repository && $repository != \#* ]] || continue
     options=("${PACKAGE_MIRRORS[@]}")
     for base in $bases; do options+=("$(base_image "${base%%=*}" "${base#*=}")"); done
-    if [[ $repository == rlark/rlark-ui ]]; then
-      options+=(--opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP" --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
-    fi
     log=build-${repository#*/}.log
     build "$dockerfile" "${options[@]}" --output "$(push "$repository:$TAG")" > "$WORK/$log" 2>&1 || failed "$log" "the image $repository"
     reference=$REGISTRY/$repository@$(digest "$repository:$TAG")
@@ -215,7 +198,6 @@ copy_fleet_image() {
   echo "Fleet's robot of $fleet: $reference"
 }
 
-check_camera_options
 exec > >(tee -a "$WORK/build.log") 2>&1
 mirror_base_images
 start_buildkit

@@ -146,11 +146,10 @@ function StationDetail({ page, item }: { page: StationsPageModel; item: StationI
 // The dialogs, the toasts and the page's stop. An open dialog covers the page, so what must stay in reach moves
 // into the dialog's own hosts.
 export function StationOverlays({ page }: { page: StationsPageModel }) {
-  const { detailItem, overlayState, viewState, zh } = page;
+  const { detailItem, overlayState, zh } = page;
   const { zoom, toastHost, stopHost } = overlayState;
   const { heldRobots } = page.fleet;
   const { power, restart } = page.actions;
-  const { fps } = viewState;
   const inToastHost = (toast: ReactNode) => (toastHost ? createPortal(toast, toastHost) : toast);
   // The batch panel tells a batch's progress on the bare page; under a dialog the toast does.
   const batchPanelHidden = !power.batch || detailItem || zoom;
@@ -168,7 +167,6 @@ export function StationOverlays({ page }: { page: StationsPageModel }) {
           view={zoom.view}
           cell={zoom.cell}
           zh={zh}
-          fps={fps}
           onDismiss={overlayState.closeZoom}
         />
       )}

@@ -1,8 +1,9 @@
 import { Camera } from "lucide-react";
 import { bilingual } from "../i18n";
-import { cameraAge, cameraCells, publishedCameras, type CameraCell, type CameraView } from "../lib/cameras";
+import { cameraCells, publishedCameras, type CameraCell, type CameraView } from "../lib/cameras";
 import { isRobotNode } from "../lib/robotPower";
-import { useNodeCameras, type CameraFrame } from "./useNodeCameras";
+import { CameraVideo } from "./CameraVideo";
+import { useNodeCameras } from "./useNodeCameras";
 import "./NodeCameras.css";
 
 type OpenCamera = (view: CameraView, trigger: HTMLElement) => void;
@@ -20,7 +21,7 @@ export function NodeCameras({ node, namespace, labels, published, zh, heading, o
 }) {
   const t = bilingual(zh);
   const robot = isRobotNode(labels);
-  const { report, failure, frames, missed } = useNodeCameras(robot, node, namespace, active);
+  const { report, failure } = useNodeCameras(robot, node, namespace, active);
   if (!robot) return null;
   const cells = failure ? cameraCells(publishedCameras(published), zh, false) : cameraCells(report, zh);
   return (
@@ -32,7 +33,7 @@ export function NodeCameras({ node, namespace, labels, published, zh, heading, o
       <div className="node-cameras-grid">
         {cells.map((cell) => (
           <NodeCamera
-            key={cell.view} cell={cell} frame={cell.frames ? frames[cell.view] : undefined} missed={missed[cell.view]}
+            key={cell.view} cell={cell} node={node} namespace={namespace} paused={!active}
             reported={report !== undefined} zh={zh} onOpen={onOpen}
           />
         ))}
@@ -47,21 +48,18 @@ export function NodeCameras({ node, namespace, labels, published, zh, heading, o
   );
 }
 
-function NodeCamera({ cell, frame, missed, reported, zh, onOpen }: {
+function NodeCamera({ cell, node, namespace, paused, reported, zh, onOpen }: {
   cell: CameraCell;
-  frame?: CameraFrame;
-  // Why the last read of its frame failed.
-  missed?: string;
+  node: string;
+  namespace: string;
+  paused: boolean;
   reported: boolean;
   zh: boolean;
   onOpen?: OpenCamera;
 }) {
-  const t = bilingual(zh);
-  // A camera the robot calls fine whose frame the console has not got says so, not the camera's state.
-  const waiting = missed ? `${t("读不到画面：", "No frame: ")}${missed}` : t("等待画面", "Waiting for a frame");
-  const media = frame
-    ? <img src={frame.url} alt={cell.name} />
-    : <div className="node-camera-blank">{cell.frames ? waiting : cell.badge}</div>;
+  const media = cell.frames
+    ? <CameraVideo node={node} namespace={namespace} view={cell.view} quality="hd" paused={paused} zh={zh} />
+    : <span className="node-camera-blank">{cell.badge}</span>;
   return (
     <figure className={`node-camera${cell.present === false ? " is-missing" : ""}`}>
       {onOpen ? (
@@ -75,8 +73,7 @@ function NodeCamera({ cell, frame, missed, reported, zh, onOpen }: {
       <figcaption>
         <strong>{cell.name}</strong>
         {cell.present && <span className={`status status-${cell.tone}`}><i />{cell.badge}</span>}
-        {frame && <small className="muted">{cameraAge(frame.age + (performance.now() - frame.at) / 1000, zh)}</small>}
-        {!frame && cell.present && reported && <small className="muted">{cell.age}</small>}
+        {cell.present && reported && <small className="muted">{cell.age}</small>}
       </figcaption>
       {cell.note && <small className="node-camera-note">{cell.note}</small>}
       {cell.advice && <small className="node-camera-note muted">{cell.advice}</small>}

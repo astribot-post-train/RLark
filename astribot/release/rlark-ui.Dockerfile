@@ -5,9 +5,6 @@ ARG BASE_IMAGE=nginx:1.29.1
 # -- Build stage: the console is built from the commit, not from a host's node_modules --
 FROM ${NODE_IMAGE} AS build
 ARG NPM_REGISTRY=https://registry.npmjs.org/
-ARG VITE_STATION_WHEP=0
-ARG VITE_STATION_WHEP_NODES=
-ENV VITE_STATION_WHEP=$VITE_STATION_WHEP VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES
 WORKDIR /src/apps/rlark-ui
 COPY apps/rlark-ui/ ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --registry=${NPM_REGISTRY} && npm run build -- --config src/astribot/station-operator/vite.config.mjs && node scripts/verify-build-assets.mjs dist

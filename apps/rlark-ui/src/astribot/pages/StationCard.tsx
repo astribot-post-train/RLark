@@ -6,7 +6,7 @@ import { useRobotCommands } from "../components/useRobotCommands";
 import { bilingual } from "../i18n";
 import {
   cameraCells, guestSnapshotCells, publishedCameras,
-  type CameraFps, type CameraMediaClient, type CameraView,
+  type CameraMediaClient, type CameraView,
 } from "../lib/cameras";
 import type { Machine } from "../lib/machine.js";
 import { readRejoinObservation, subscribeRejoinObservation } from "../lib/rejoinObservations";
@@ -48,7 +48,8 @@ interface StationCardProps {
   rejoin?: StationRejoinControl;
   variant: StationCardVariant;
   liveEnabled: boolean;
-  fps: CameraFps;
+  // A dialog is open over the card.
+  covered: boolean;
   onToggle: () => void;
   onChoose: (checked: boolean) => void;
   holderMachine?: Machine;
@@ -61,7 +62,6 @@ interface StationCardProps {
   chooseDisabled?: boolean;
   mediaClient?: CameraMediaClient;
   nodeUID?: string;
-  mediaActive?: boolean;
 }
 
 export const StationCard = memo(function StationCard(props: StationCardProps) {
@@ -99,9 +99,9 @@ function placeholderText({ held, offline }: StationTileState, zh: boolean): stri
 // A robot: its cameras with the identity line over them, the dock of states and buttons, and the recovery line.
 function StationTile({
   station, cluster, node, siteNode, admission, labels, powerNote, siteDataState, now, zh, expanded,
-  chosen, power, restart, recheck, rejoin, liveEnabled, fps, onToggle, onChoose, onKeyDown,
+  chosen, power, restart, recheck, rejoin, liveEnabled, covered, onToggle, onChoose, onKeyDown,
   holderMachine, onZoom, cameraReport, surface = "admin", guestActions, chooseDisabled = false,
-  mediaClient, nodeUID, mediaActive: guestMediaActive,
+  mediaClient, nodeUID,
 }: StationCardProps & { onKeyDown: (event: KeyboardEvent<HTMLElement>) => void }) {
   const admin = surface === "admin";
   const { name, namespace } = station.metadata;
@@ -116,10 +116,9 @@ function StationTile({
 
   const published = publishedCameras(cameraReport ?? siteNode?.cameras);
   const versions = robotVersions(annotations, published, zh);
-  const fetchPictures = admin || guestMediaActive === true;
   const reportedCells = admin
     ? cameraCells(published, zh, siteDataState !== "unavailable")
-    : guestSnapshotCells(published, zh, fetchPictures && phase === "Bound" && !held);
+    : guestSnapshotCells(published, zh, phase === "Bound" && !held);
   const cameraList = admin && offline ? reportedCells.map((cell) => offlineCell(cell, zh)) : reportedCells;
 
   const desiredPose = desiredPoseView(labels, annotations?.["rlark.io/power"], zh);
@@ -140,14 +139,14 @@ function StationTile({
       <CameraWall
         cells={cameraList} node={name} namespace={namespace}
         zh={zh} online={online || cameraList.some((cell) => cell.frames || cell.present !== false)}
-        expanded={expanded} liveEnabled={liveEnabled} fps={fps} measuredFps={measuredFps}
-        onZoom={onZoom} versions={versions.cameras} allowWhep={admin} mediaClient={mediaClient}
-        nodeUID={nodeUID} mediaActive={fetchPictures} placeholder={placeholder}
-        overlayTop={(cameraMetrics, cameraVersion) => (
+        covered={covered} liveEnabled={liveEnabled} rate={measuredFps}
+        onZoom={onZoom} versions={versions.cameras} mediaClient={mediaClient}
+        nodeUID={nodeUID} placeholder={placeholder}
+        overlayTop={(camera) => (
           <StationTileOverlay
             station={station} node={node} siteNode={siteNode} labels={labels} admin={admin} zh={zh}
             tile={tile} admission={admission} versions={versions} holderMachine={holderMachine}
-            cameraMetrics={cameraMetrics} cameraVersion={cameraVersion} measuredFps={measuredFps}
+            camera={camera} measuredFps={measuredFps}
             chosen={chosen} chooseDisabled={chooseDisabled} expanded={expanded}
             onChoose={onChoose} onToggle={onToggle}
           />

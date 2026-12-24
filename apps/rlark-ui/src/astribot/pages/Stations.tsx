@@ -61,8 +61,6 @@ function viewControl({ fleet, view, viewState, zh }: StationsPageModel): Station
       onCardLive: viewState.setCardLive,
       liveStreams: viewState.liveStreams,
       onLiveStreams: viewState.setLiveStreams,
-      fps: viewState.fps,
-      onFps: viewState.setFps,
     },
     cardPage: fleet.currentCardPage,
     cardPages: fleet.cardPages,

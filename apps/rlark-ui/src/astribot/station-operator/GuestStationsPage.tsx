@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { copy } from "../../i18n";
 import { FleetPagination } from "../components/FleetPagination";
-import { DEFAULT_CAMERA_FPS, type CameraCell, type CameraView } from "../lib/cameras";
+import { type CameraCell, type CameraView } from "../lib/cameras";
 import { robotPowerAfter, robotPowerDesired } from "../lib/robotPower.js";
 import { stationPhase } from "../lib/stationDisplay";
 import type { FleetStation, FleetViewMode } from "../lib/stationFleet";
@@ -105,7 +105,7 @@ function GuestStationCard({ station, controls }: { station: GuestStation; contro
   const key = guestStationKey(station);
   return <StationCard surface="guest" variant="robot" zh station={station} node={{ metadata: { name: station.metadata.name } }}
     nodeUID={station.spec.nodeUID} labels={station.labels} siteDataState="unavailable"
-    mediaClient={guestCameraMedia} mediaActive liveEnabled={false} fps={DEFAULT_CAMERA_FPS}
+    mediaClient={guestCameraMedia} liveEnabled={false} covered={detail !== undefined}
     expanded={detail !== undefined && guestStationKey(detail) === key}
     chosen={selected.includes(key)} chooseDisabled={!guestSelectable(station)}
     power={{ pending: busy, press: (action) => onOperate(robotPowerAfter(action, robotPowerDesired(station.labels)), [station]) }}
@@ -226,7 +226,7 @@ export function GuestStationsPage({
   };
   const listing = () => {
     if (fleet.view === "wall") return <CameraWallView items={visible} metaByKey={fleet.metaByKey} zh
-      fps={DEFAULT_CAMERA_FPS} page={fleet.wall.page} allowWhep={false} liveEnabled={false}
+      page={fleet.wall.page} liveEnabled={false} covered={zoom !== undefined}
       mediaClient={guestCameraMedia} cellsFor={guestHeadWallCells}
       onPreview={(station, view) =>
         setZoom({ station, view, cell: guestHeadWallCells(station).find((cell) => cell.view === view) })} />;
@@ -268,7 +268,7 @@ export function GuestStationsPage({
     </section>}
     overlays={<>
       {zoom && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
-        nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={DEFAULT_CAMERA_FPS} allowWhep={false}
+        nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh
         mediaClient={guestCameraMedia} onDismiss={() => setZoom(undefined)} />}
       {detail && <StationDetailDialog labelledBy="guest-station-detail-title" onClose={onCloseDetail}>
         <h2 id="guest-station-detail-title" data-detail-title tabIndex={-1}>{detail.metadata.name}</h2>

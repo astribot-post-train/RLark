@@ -166,7 +166,7 @@ export function StationCardItem({
       zh={zh}
       expanded={overlayState.openKey === key}
       liveEnabled={viewState.cardLive}
-      fps={viewState.fps}
+      covered={page.covered}
       chosen={selection.chosen.has(selectionKey(item))}
       power={{
         pending: actions.power.pending,

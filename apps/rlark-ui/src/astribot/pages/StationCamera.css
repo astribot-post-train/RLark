@@ -23,16 +23,15 @@
   color: var(--muted);
 }
 
-.stations-page .station-camera-frame img {
+.stations-page .station-camera-frame :is(img, video, canvas) {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-/* The big view's <img> waits in the DOM for its first streamed frame; the explicit rule beats the frame's
-   display:block so no empty image box shows before then. */
-.stations-page .station-camera-frame img[hidden] { display: none; }
+/* A canvas waits in the DOM for the video's first frame; the explicit rule beats the frame's display:block. */
+.stations-page .station-camera-frame canvas[hidden] { display: none; }
 
 .stations-page .station-camera-frame svg { color: var(--muted); }
 
@@ -111,7 +110,7 @@
 
 .stations-page button.station-camera-pin { cursor: pointer; }
 
-/* A small camera's frame age and fetch time, and its version on a line of its own, over the top of its picture. */
+/* A small camera's version, over the top of its picture. */
 .stations-page .station-camera-metrics {
   position: absolute;
   inset: 0 0 auto;
@@ -122,11 +121,21 @@
   font-size: 10.5px;
   line-height: 1.3;
   text-align: left;
-}
-
-.stations-page .station-camera-metrics > span {
-  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* The four-camera video the canvases are drawn from. It stays on screen, behind the first small camera, because a
+   browser hands out no frames of a video it does not show. */
+.stations-page .station-strip-source {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc((100% - 16px) / 3);
+  height: 100%;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+/* The caption covers a small picture's lower edge, so its still's time stands above it. */
+.stations-page .station-tile-strip .camera-video-note { bottom: 30px; }

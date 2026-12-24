@@ -53,8 +53,7 @@
 .stations-page .station-tile .station-card-check { margin-top: 4px; }
 .stations-page .station-tile-name { display: grid; flex: 1 1 170px; gap: 2px; min-width: 0; }
 
-/* The camera line always has its own line under the name, one line high whether or not it has text: values that
-   change every frame never re-wrap the name or move the lines below. */
+/* The camera line always has its own line under the name, one line high whether or not it has text. */
 .stations-page .station-tile-title { display: grid; gap: 2px; min-width: 0; }
 
 .stations-page .station-tile-name h3,
@@ -71,7 +70,7 @@
 
 .stations-page .station-tile-name small { display: flex; flex-wrap: wrap; gap: 2px 6px; color: rgb(255 255 255 / .72); font-size: 11px; }
 
-.stations-page .station-tile-name .station-tile-camera-metrics {
+.stations-page .station-tile-name .station-tile-camera {
   display: block;
   min-width: 0;
   min-height: 1.4em;
@@ -79,7 +78,6 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: rgb(255 255 255 / .9);
-  font-variant-numeric: tabular-nums;
 }
 
 .stations-page .station-tile-name small .inline-code {
@@ -90,7 +88,7 @@
   font-size: 11px;
 }
 
-/* The rate the browser actually received, or that the picture is snapshots: one short mono value to the left of the
+/* The rate the browser actually showed, or that the picture is a still: one short mono value to the left of the
    online label. */
 .stations-page .station-tile-measured-fps {
   flex: none;
@@ -156,7 +154,7 @@
 .stations-page .station-tile.is-alert .station-tile-dock { border-color: color-mix(in srgb, var(--orange) 52%, var(--line)); }
 
 .stations-page .station-tile.is-expanded .station-tile-dock { border-color: color-mix(in srgb, var(--blue) 44%, var(--line)); }
-.stations-page .station-tile-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stations-page .station-tile-strip { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 
 /* The tile's fact row is one three-column grid so neighboring tiles line up too. */
 .stations-page .station-tile-facts {

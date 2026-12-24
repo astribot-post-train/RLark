@@ -77,7 +77,7 @@
   background: #101418;
 }
 
-.stations-page .stations-wall-tile .station-camera-frame img {
+.stations-page .stations-wall-tile .station-camera-frame :is(img, video) {
   position: absolute;
   inset: 0;
   width: 100%;

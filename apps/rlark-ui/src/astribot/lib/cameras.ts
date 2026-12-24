@@ -55,8 +55,6 @@ export interface CamerasReport {
   // The views of the robot's body only.
   cameras: Partial<Record<CameraView, CameraReport>>;
   updated_at: number;
-  // Only the live report includes the camera service's clock exchange.
-  clock?: { received_ms: number; sent_ms: number };
 }
 
 // The robot's last published report, from its Node's annotation; undefined when there is none to read.
@@ -179,11 +177,9 @@ function cameraCell(view: CameraView, report: CamerasReport | undefined, zh: boo
   };
 }
 
-// How a page fetches camera frames and reports. The console uses its own session; the guest operator page passes
-// a client that only lets through the requests its role is allowed.
+// How the guest operator page fetches camera frames: a client that only lets through the requests its role is allowed.
 export type CameraMediaClient = {
   request: (path: string, init?: RequestInit) => Promise<Response>;
-  requestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
 };
 
 // A node's camera report, and what is under it. nodeUID pins a request to the node the page listed, so a node replaced
@@ -204,29 +200,12 @@ export function cameraFramePath(
   return withQuery(`${nodeCamerasPath(node)}/${view}.jpg`, { namespace, node_uid: nodeUID });
 }
 
-// The preview rates a camera can be streamed at, slowest first. A robot wall with several cards starts every
-// card at the lowest rate so that it does not ask the camera service for high frame rates by default.
-export const CAMERA_FPS_OPTIONS = [5, 10, 15, 30] as const;
-export type CameraFps = (typeof CAMERA_FPS_OPTIONS)[number];
-export const DEFAULT_CAMERA_FPS: CameraFps = CAMERA_FPS_OPTIONS[0];
+// What a video shows: one camera, or the robot's four in one 2 x 2 picture in the order of CAMERA_VIEWS (small only).
+export type VideoView = CameraView | "wall";
+// small 640x360 at 10 frames a second, hd 1280x720 at 15. Outside the office the relay gives small whatever is asked.
+export type CameraQuality = "small" | "hd";
 
-export function cameraStreamPath(
-  node: string,
-  namespace: string,
-  view: CameraView,
-  fps: number,
-  nodeUID?: string,
-): string {
-  return withQuery(`${nodeCamerasPath(node)}/${view}/stream`, { namespace, fps, node_uid: nodeUID });
-}
-
-export function readCameraAge(header: string | null): number | undefined {
-  if (!header?.trim()) return undefined;
-  const seconds = Number(header);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
-}
-
-export function formatCameraMilliseconds(ms: number | undefined): string {
-  if (ms === undefined) return "—";
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+// A view's video. The relay tells RLark's cameras from Fleet's by the prefix, so it is there inside the office too.
+export function cameraVideoPath(node: string, namespace: string, view: VideoView, quality: CameraQuality): string {
+  return withQuery(`/rlark${nodeCamerasPath(node)}/${view}/video`, { namespace, quality });
 }

@@ -7,13 +7,11 @@
 # how it goes live). One build at a time: the machine's lock (/var/lib/rlark/release/builds/lock) is taken before the
 # build's directory is laid down and held until run.sh ends, so a build started again while one runs leaves that one
 # alone. FLEET_COMMIT is Fleet's commit in full, whose images Fleet's build Jobs made; a release of RLark alone names
-# the live release's (its source.fleet). BUILD_MEMORY, BUILD_RESERVE, BUILD_CPUS, BUILD_PARALLELISM, BUILD_WAIT and
-# VITE_STATION_WHEP(_NODES) set here are run.sh's on the machine, which checks them. A build takes long: run it where
-# the ssh session is not lost (tmux); its log stays in the build's directory either way.
+# the live release's (its source.fleet). BUILD_MEMORY, BUILD_RESERVE, BUILD_CPUS, BUILD_PARALLELISM and BUILD_WAIT
+# set here are run.sh's on the machine. A build takes long: run it where the ssh session is not lost (tmux); its log
+# stays in the build's directory either way.
 set -euo pipefail
 entry=${ENTRY:-5090}
-VITE_STATION_WHEP=${VITE_STATION_WHEP:-0}
-VITE_STATION_WHEP_NODES=${VITE_STATION_WHEP_NODES:-}
 cd "$(dirname "$0")/../.."
 if [[ $1 == base ]]; then
   rlark=$(git rev-parse --verify "${2:?the RLark commit}^{commit}")
@@ -27,7 +25,6 @@ builds=/var/lib/rlark/release/builds
 work=$builds/$name
 run+=("$work" "$rlark" ${fleet:+"$fleet"})
 mapfile -t limits < <(env | grep -E '^BUILD_(MEMORY|RESERVE|CPUS|PARALLELISM|WAIT)=[0-9]+$')
-limits+=("VITE_STATION_WHEP=$VITE_STATION_WHEP" "VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
 # What the machine runs with the tree's archive on its standard input: BUILDS WORK [VARIABLE=VALUE ...] run.sh [ARGUMENT ...].
 # Without a single quote: it is sent inside a pair.
 unpack_and_run=$(cat <<'EOF'
