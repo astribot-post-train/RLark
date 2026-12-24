@@ -337,9 +337,9 @@ func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Management: asStationController(t, c), PeerCleaner: checkedPeerCleaner{release, &checked}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, UID: "op-uid"},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "cailiang-desktop"}}
-	for _, stage := range []operationStage{stageRemovable, stagePowerOff, stageDrain, stageRemovePeer, stageReset, stageDeleteNode} {
+	for _, stage := range []OperationStage{stageRemovable, stagePowerOff, stageDrain, stageRemovePeer, stageReset, stageDeleteNode} {
 		if done, uid, err := executor.Execute(ctx, op, stage); !done || uid != "" || err != nil {
-			t.Fatalf("%s of a name without a Node: %v %q %v", stage.name, done, uid, err)
+			t.Fatalf("%s of a name without a Node: %v %q %v", stage.Name, done, uid, err)
 		}
 	}
 	stored := &stationv1alpha1.NetworkEnrollment{}

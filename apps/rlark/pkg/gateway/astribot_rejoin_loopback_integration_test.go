@@ -73,7 +73,7 @@ type loopbackRejoinExecutor struct {
 	delay time.Duration
 }
 
-func (e loopbackRejoinExecutor) Execute(ctx context.Context, _ *stationv1alpha1.NodeOperation, stage string) (bool, string, error) {
+func (e loopbackRejoinExecutor) Execute(ctx context.Context, _ *stationv1alpha1.NodeOperation, stage controller.OperationStage) (bool, string, error) {
 	if e.delay > 0 {
 		timer := time.NewTimer(e.delay)
 		defer timer.Stop()
@@ -83,7 +83,7 @@ func (e loopbackRejoinExecutor) Execute(ctx context.Context, _ *stationv1alpha1.
 			return false, "", ctx.Err()
 		}
 	}
-	if e.mode == "unreachable" && stage == "Preflight" {
+	if e.mode == "unreachable" && stage.Name == "Preflight" {
 		return false, "", fmt.Errorf("fixture robot: %w", controller.ErrSSHTargetUnreachable)
 	}
 	return true, rejoinFixtureNodeUID, nil

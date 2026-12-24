@@ -27,8 +27,8 @@ type nodeExecutorStub struct {
 	err   error
 }
 
-func (s *nodeExecutorStub) Execute(_ context.Context, _ *stationv1alpha1.NodeOperation, stage operationStage) (bool, string, error) {
-	s.calls = append(s.calls, stage.name)
+func (s *nodeExecutorStub) Execute(_ context.Context, _ *stationv1alpha1.NodeOperation, stage OperationStage) (bool, string, error) {
+	s.calls = append(s.calls, stage.Name)
 	return s.done, s.uid, s.err
 }
 
@@ -136,7 +136,7 @@ func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
 	}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1},
 		Spec:   stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin", Holder: stationv1alpha1.RobotHeldRLark},
-		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageInstall.name}}
+		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageInstall.Name}}
 	timedOut := fmt.Errorf("read member node: %w", &net.DNSError{IsTimeout: true, Name: "member.example"})
 	reconcileWith := func(t *testing.T, stub *nodeExecutorStub) (*NodeOperationReconciler, func() (reconcile.Result, error), func() stationv1alpha1.NodeOperationStatus) {
 		c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op.DeepCopy()).Build()
@@ -161,7 +161,7 @@ func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
 			t.Fatalf("%v: %+v %v, phase %s", lost, result, err, status().Phase)
 		}
 		stub.err, stub.done, stub.uid = nil, true, "node-uid"
-		if _, err := pass(); err != nil || status().Stage != stageVerifyNode.name {
+		if _, err := pass(); err != nil || status().Stage != stageVerifyNode.Name {
 			t.Fatalf("the API answers again after %v: %v, stage %s", lost, err, status().Stage)
 		}
 	}
@@ -238,8 +238,8 @@ func TestNodeOperationFailureConditionsAreStableAndDoNotExposeInternalErrors(t *
 // operationWritingExecutor writes to the operation during a stage, as Resume does.
 type operationWritingExecutor struct{ client client.Client }
 
-func (e operationWritingExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage operationStage) (bool, string, error) {
-	return true, "", e.client.Patch(ctx, op, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"said":"`+stage.name+`"}}}`)))
+func (e operationWritingExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage OperationStage) (bool, string, error) {
+	return true, "", e.client.Patch(ctx, op, client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"said":"`+stage.Name+`"}}}`)))
 }
 
 func TestEachStageMovesTheTimeOfTheOperationsProgress(t *testing.T) {

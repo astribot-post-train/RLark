@@ -23,7 +23,7 @@ import (
 // NodeOperationExecutor must observe the requested effect before taking action.
 // It returns done only after the effect has been independently verified.
 type NodeOperationExecutor interface {
-	Execute(context.Context, *stationv1alpha1.NodeOperation, operationStage) (done bool, nodeUID string, err error)
+	Execute(context.Context, *stationv1alpha1.NodeOperation, OperationStage) (done bool, nodeUID string, err error)
 }
 
 type NodeOperationReconciler struct {
@@ -83,7 +83,7 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 }
 
 // runStage takes the operation's next stage one pass further.
-func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alpha1.NodeOperation, stage operationStage) (reconcile.Result, error) {
+func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alpha1.NodeOperation, stage OperationStage) (reconcile.Result, error) {
 	// A removal named by the node's name alone is of the Node its Preflight
 	// found, or, when it found none, of what RLark keeps of the name.
 	target := op.DeepCopy()
@@ -92,7 +92,7 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 	}
 	done, uid, err := r.Executor.Execute(ctx, target, stage)
 	if err != nil {
-		return r.stageFailed(ctx, op, stage.name, err)
+		return r.stageFailed(ctx, op, stage.Name, err)
 	}
 	r.unanswered.Delete(op.UID)
 	if !done {
@@ -103,9 +103,9 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 			return reconcile.Result{}, ErrNodeIdentityChanged
 		}
 	}
-	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stage.name,
+	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stage.Name,
 		"seconds", time.Since(op.CreationTimestamp.Time).Round(100*time.Millisecond).Seconds())
-	if err := r.recordStage(ctx, target, stage.name, uid); err != nil {
+	if err := r.recordStage(ctx, target, stage.Name, uid); err != nil {
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{Requeue: true}, nil

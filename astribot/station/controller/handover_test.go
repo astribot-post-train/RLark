@@ -85,7 +85,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 		}
 		return stored.Spec.Labels[stationv1alpha1.RobotHolderLabel]
 	}
-	run := func(stage operationStage) (bool, error) {
+	run := func(stage OperationStage) (bool, error) {
 		done, _, err := stage.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op)
 		return done, err
 	}

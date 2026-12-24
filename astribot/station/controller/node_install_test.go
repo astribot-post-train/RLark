@@ -232,7 +232,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	member := memberSelectingPods(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid"}})
 	driver := &InstallerJoinDriver{Reader: c, Writer: asStationController(t, c), Access: NodeClassAccess{Reader: c, Namespace: "default"}, Members: installMembers{member},
 		BundleFile: filepath.Join(directory, "installer.tar"), AddonsDirs: []string{filepath.Join(directory, "no-such-directory"), filepath.Join(directory, "addons")}, StationAPI: "https://10.11.14.128:18443", CAFile: filepath.Join(directory, "ca.crt"), Now: time.Now}
-	stage := func(stage operationStage) (bool, string, error) {
+	stage := func(stage OperationStage) (bool, string, error) {
 		return stage.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op)
 	}
 

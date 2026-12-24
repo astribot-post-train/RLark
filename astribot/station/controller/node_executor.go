@@ -92,7 +92,7 @@ var ErrNodeStageUnavailable = errors.New("node operation stage is not implemente
 
 // Execute only completes stages whose effects are verified by current state.
 func (e *NodeLifecycleExecutor) Execute(
-	ctx context.Context, op *stationv1alpha1.NodeOperation, stage operationStage,
+	ctx context.Context, op *stationv1alpha1.NodeOperation, stage OperationStage,
 ) (done bool, nodeUID string, err error) {
 	return stage.run(e, ctx, op)
 }

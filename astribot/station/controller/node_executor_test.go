@@ -142,17 +142,17 @@ func TestNodeLifecycleExecutorDeleteWaitsAndRejectsReplacement(t *testing.T) {
 	if err := management.Update(ctx, kept); err != nil {
 		t.Fatal(err)
 	}
-	for _, stage := range []operationStage{stageDeleteNode, stageVerifyRemoval} {
+	for _, stage := range []OperationStage{stageDeleteNode, stageVerifyRemoval} {
 		if done, _, err := executor.Execute(ctx, op, stage); err != nil || !done {
-			t.Fatalf("%s of a deleted node: done=%v err=%v", stage.name, done, err)
+			t.Fatalf("%s of a deleted node: done=%v err=%v", stage.Name, done, err)
 		}
 	}
 	if _, err := member.client.CoreV1().Nodes().Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "new"}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, stage := range []operationStage{stageRemovable, stageDeleteNode, stageVerifyRemoval} {
+	for _, stage := range []OperationStage{stageRemovable, stageDeleteNode, stageVerifyRemoval} {
 		if _, _, err := executor.Execute(ctx, op, stage); !errors.Is(err, ErrNodeIdentityChanged) {
-			t.Fatalf("replacement at %s: %v", stage.name, err)
+			t.Fatalf("replacement at %s: %v", stage.Name, err)
 		}
 	}
 }
@@ -263,7 +263,7 @@ func TestUIDBoundRemovalKeepsReplacementManagementRecords(t *testing.T) {
 			op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace},
 				Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "original-native"}}
 			if _, _, err := executor.Execute(ctx, op, stage); !errors.Is(err, ErrNodeIdentityChanged) {
-				t.Fatalf("replacement should block %s: %v", stage.name, err)
+				t.Fatalf("replacement should block %s: %v", stage.Name, err)
 			}
 			if err := management.Get(ctx, key, replacement); err != nil || replacement.GetUID() != "replacement-record" {
 				t.Fatalf("replacement was modified: %s %v", replacement.GetUID(), err)
