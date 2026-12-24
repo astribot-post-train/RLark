@@ -74,14 +74,7 @@ func FromPackage(files map[string]string) (*Item, error) {
 // required with another that has a value, and that values and the defaults
 // leave empty.
 func MissingRequired(meta ItemMeta, values map[string]string) []string {
-	value := map[string]string{}
-	for _, parameter := range meta.Parameters {
-		given, ok := values[parameter.Name]
-		if !ok {
-			given = parameter.Default
-		}
-		value[parameter.Name] = given
-	}
+	value := meta.withDefaults(values)
 	var missing []string
 	for _, parameter := range meta.Parameters {
 		if value[parameter.Name] == "" && (parameter.Required || parameter.RequiredWith != "" && value[parameter.RequiredWith] != "") {

@@ -1,7 +1,6 @@
 package addons
 
 import (
-	"bytes"
 	"embed"
 	"fmt"
 	"io/fs"
@@ -9,15 +8,11 @@ import (
 	"os"
 	"path"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
-	"text/template"
 	"time"
 
-	"go.yaml.in/yaml/v3"
-	"k8s.io/apimachinery/pkg/util/validation"
 	utilversion "k8s.io/apimachinery/pkg/util/version"
 )
 
@@ -68,115 +63,6 @@ func withShared(manifest []byte, shared fs.FS) ([]byte, error) {
 // a built-in item, but not other content for a built-in name and version.
 const CatalogDirEnv = "RLARK_ADDON_CATALOG_DIR"
 
-// ItemParameter is a parameter of a catalog item: the official description and what our catalog adds to it.
-type ItemParameter struct {
-	AddonParameter `yaml:",inline"`
-	// RequiredWith names the parameter whose value makes this one required.
-	RequiredWith string `yaml:"requiredWith,omitempty" json:"requiredWith,omitempty"`
-}
-
-// ItemMeta is an item's addon.yaml: the official AddonMeta, and its parameters again as ours (the ones the JSON
-// shows and Render reads).
-type ItemMeta struct {
-	AddonMeta
-	Parameters []ItemParameter `json:"parameters,omitempty"`
-}
-
-func parseMeta(raw []byte) (ItemMeta, error) {
-	var meta ItemMeta
-	if err := yaml.Unmarshal(raw, &meta.AddonMeta); err != nil {
-		return meta, err
-	}
-	err := yaml.Unmarshal(raw, &struct{ Parameters *[]ItemParameter }{&meta.Parameters})
-	return meta, err
-}
-
-// Item is a catalog item at one version, built in, of the catalog directory or read back from a published Package.
-// The official embeddedAddon renders only what is compiled in, from the files of the build; an Item carries its own.
-type Item struct {
-	meta ItemMeta
-	// metaRaw is addon.yaml as written, templates the manifest templates in
-	// the order of their names: together, the item's Package.
-	metaRaw   []byte
-	templates []manifestTemplate
-}
-
-type manifestTemplate struct {
-	name string
-	raw  []byte
-}
-
-// Meta returns the item's addon.yaml.
-func (a *Item) Meta() ItemMeta {
-	return a.meta
-}
-
-// Render renders the item's manifests as the official embeddedAddon.Render does its own, and checks that a value
-// with fixed options is one of them and a node selector is label=value. The official one reads only the files of
-// the build, so the two cannot share code: TestItemsRenderAsTheOfficialRegistryDoes holds this one to it.
-func (a *Item) Render(values map[string]string, namespace string, addonName string, addonUID string) ([]Manifest, error) {
-	renderValues := make(map[string]interface{})
-	for _, p := range a.meta.Parameters {
-		v, ok := values[p.Name]
-		if !ok {
-			v = p.Default
-		}
-		if v == "" && p.Required {
-			return nil, fmt.Errorf("parameter %s is required", p.Name)
-		}
-		if len(p.Options) > 0 && !slices.Contains(p.Options, v) {
-			return nil, fmt.Errorf("parameter %s must be one of %v", p.Name, p.Options)
-		}
-		selectorParameter := strings.HasSuffix(strings.ToLower(p.Name), "nodeselector")
-		if v != "" && selectorParameter {
-			key, label, _ := strings.Cut(v, "=")
-			if strings.Count(v, "=") != 1 || len(validation.IsQualifiedName(key)) != 0 || len(validation.IsValidLabelValue(label)) != 0 {
-				return nil, fmt.Errorf("parameter %s must be a valid label=value selector", p.Name)
-			}
-		}
-		renderValues[p.Name] = v
-	}
-
-	data := struct {
-		Values      map[string]interface{}
-		Namespace   string
-		AddonName   string
-		AddonUID    string
-		AddonLabels map[string]string
-	}{
-		Values:      renderValues,
-		Namespace:   namespace,
-		AddonName:   addonName,
-		AddonUID:    addonUID,
-		AddonLabels: map[string]string{LabelAddonName: addonName, LabelAddonUID: addonUID},
-	}
-
-	var result []Manifest
-	for _, manifest := range a.templates {
-		tmpl, err := template.New(manifest.name).Funcs(template.FuncMap{
-			"splitList": func(sep, s string) []string {
-				if s == "" {
-					return nil
-				}
-				return strings.Split(s, sep)
-			},
-			"indent": func(n int, s string) string {
-				prefix := strings.Repeat(" ", n)
-				return prefix + strings.ReplaceAll(s, "\n", "\n"+prefix)
-			},
-		}).Parse(string(manifest.raw))
-		if err != nil {
-			return nil, fmt.Errorf("parse template %s: %w", manifest.name, err)
-		}
-		var buf bytes.Buffer
-		if err := tmpl.Execute(&buf, data); err != nil {
-			return nil, fmt.Errorf("execute template %s: %w", manifest.name, err)
-		}
-		result = append(result, Manifest{Raw: buf.Bytes()})
-	}
-	return result, nil
-}
-
 // readTemplates reads an item's manifest templates (the .yaml files of dir in files, other than addon.yaml), with what
 // they share from shared in them.
 func readTemplates(files fs.FS, dir string, shared fs.FS) ([]manifestTemplate, error) {
@@ -223,15 +109,23 @@ type catalog struct {
 var Catalog = newCatalog(os.Getenv(CatalogDirEnv))
 
 func newCatalog(dir string) *catalog {
-	c := &catalog{builtIn: map[string]*Item{}, dir: dir}
-	entries, err := addonYAMLs.ReadDir("catalog")
+	builtIn, err := readBuiltIn()
 	if err != nil {
 		panic(fmt.Sprintf("failed to load addon catalog: %v", err))
+	}
+	return &catalog{builtIn: builtIn, dir: dir}
+}
+
+func readBuiltIn() (map[string]*Item, error) {
+	entries, err := addonYAMLs.ReadDir("catalog")
+	if err != nil {
+		return nil, err
 	}
 	shared, err := fs.Sub(sharedFS, "astribot_shared")
 	if err != nil {
-		panic(fmt.Sprintf("failed to load addon catalog: %v", err))
+		return nil, err
 	}
+	items := map[string]*Item{}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -239,19 +133,19 @@ func newCatalog(dir string) *catalog {
 		yamlPath := path.Join("catalog", entry.Name(), packageMetaFile)
 		data, err := addonYAMLs.ReadFile(yamlPath)
 		if err != nil {
-			panic(fmt.Sprintf("failed to load addon catalog: read %s: %v", yamlPath, err))
+			return nil, fmt.Errorf("read %s: %w", yamlPath, err)
 		}
 		meta, err := parseMeta(data)
 		if err != nil {
-			panic(fmt.Sprintf("failed to load addon catalog: unmarshal %s: %v", yamlPath, err))
+			return nil, fmt.Errorf("unmarshal %s: %w", yamlPath, err)
 		}
 		templates, err := readTemplates(manifestsFS, path.Join("catalog", entry.Name(), "manifests"), shared)
 		if err != nil {
-			panic(fmt.Sprintf("failed to load addon catalog: %v", err))
+			return nil, err
 		}
-		c.builtIn[meta.Name] = &Item{meta: meta, metaRaw: data, templates: templates}
+		items[meta.Name] = &Item{meta: meta, metaRaw: data, templates: templates}
 	}
-	return c
+	return items, nil
 }
 
 // List returns every item of the catalog, each version of a name on its own.
@@ -311,30 +205,17 @@ func (r *catalog) fromDir() []*Item {
 		if strings.HasPrefix(entry.Name(), "..") {
 			continue
 		}
-		item := os.DirFS(path.Join(r.dir, entry.Name()))
-		data, err := fs.ReadFile(item, packageMetaFile)
+		files := os.DirFS(path.Join(r.dir, entry.Name()))
+		metaRaw, err := fs.ReadFile(files, packageMetaFile)
 		if err != nil {
 			continue
 		}
-		meta, err := parseMeta(data)
-		if err != nil || meta.Name == "" {
-			problems = append(problems, fmt.Sprintf("%s/addon.yaml is not a catalog item: %v", entry.Name(), err))
-			continue
-		}
-		if builtIn, is := r.builtIn[meta.Name]; is && builtIn.meta.Version == meta.Version {
-			problems = append(problems, fmt.Sprintf("%s: %s %s is built in and is not replaced", entry.Name(), meta.Name, meta.Version))
-			continue
-		}
-		manifestsDir := "manifests"
-		if _, err := fs.ReadDir(item, manifestsDir); err != nil {
-			manifestsDir = "."
-		}
-		templates, err := readTemplates(item, manifestsDir, item)
+		item, err := r.readItem(entry.Name(), metaRaw, files)
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", entry.Name(), err))
+			problems = append(problems, err.Error())
 			continue
 		}
-		found = append(found, &Item{meta: meta, metaRaw: data, templates: templates})
+		found = append(found, item)
 	}
 	if problem := strings.Join(problems, "; "); problem != r.problem {
 		r.problem = problem
@@ -344,6 +225,26 @@ func (r *catalog) fromDir() []*Item {
 	}
 	r.external = found
 	return found
+}
+
+// readItem reads the item of the catalog directory's entry name: its addon.yaml (metaRaw) and its files.
+func (r *catalog) readItem(name string, metaRaw []byte, files fs.FS) (*Item, error) {
+	meta, err := parseMeta(metaRaw)
+	if err != nil || meta.Name == "" {
+		return nil, fmt.Errorf("%s/addon.yaml is not a catalog item: %v", name, err)
+	}
+	if builtIn, is := r.builtIn[meta.Name]; is && builtIn.meta.Version == meta.Version {
+		return nil, fmt.Errorf("%s: %s %s is built in and is not replaced", name, meta.Name, meta.Version)
+	}
+	manifestsDir := "manifests"
+	if _, err := fs.ReadDir(files, manifestsDir); err != nil {
+		manifestsDir = "."
+	}
+	templates, err := readTemplates(files, manifestsDir, files)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return &Item{meta: meta, metaRaw: metaRaw, templates: templates}, nil
 }
 
 // GetVersion returns name at version; an empty version is the current one.

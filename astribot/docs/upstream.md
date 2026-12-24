@@ -111,7 +111,7 @@ git merge --no-ff --no-commit "$NEW"
 2. 官方的 Dockerfile 变了就照样改我们的：`git diff $OLD $NEW -- apps/rlark/Dockerfile apps/rlark-ui/Dockerfile apps/rlark-ui/nginx.conf`，改到 `astribot/release/rlark.Dockerfile`、`rlark-ui.Dockerfile`、`rlark-ui.nginx.conf`。发布只用这三份，官方新加的程序不照搬就进不了镜像。
 3. 跑 [README](../README.md) 的全部测试。`apps/rlark/pkg/gateway/swagger_test.go` 会指出官方新加而没写进文档的路由；我们的路由写进 `astribot/docs/swagger.yaml`。
 4. 官方改了上表中我们也改的行为，就在本文件和 [architecture.md](architecture.md) 里跟着改。
-5. 官方改了 `pkg/addons/catalog.go` 的 `embeddedAddon.Render`（参数默认值、模板数据、模板函数），就照样改 `pkg/addons/astribot_catalog.go` 的 `Item.Render`：现网渲染的每个 Addon 走后者。官方的 `Render` 只按目录读编进程序的文件，两者共用不了代码；`TestItemsRenderAsTheOfficialRegistryDoes` 逐个内置项比对两边的输出，不一致就失败。
+5. 官方改了 `pkg/addons/catalog.go` 的 `embeddedAddon.Render`（参数默认值、模板数据、模板函数），就照样改 `pkg/addons/astribot_item.go` 的 `Item.Render`（模板函数在 `templateFunctions`）：现网渲染的每个 Addon 走后者。官方的 `Render` 只按目录读编进程序的文件，两者共用不了代码；`TestItemsRenderAsTheOfficialRegistryDoes` 逐个内置项比对两边的输出，不一致就失败。
 6. 官方改了 `apps/rlark-ui/src/pages/` 的 `Storage.tsx`、`ClusterManagement.tsx`、`Clusters.tsx` 或 `src/components/NodeResourceBrowser.tsx`（`git diff $OLD $NEW -- <这四个文件>`），这些改动合进去不会冲突，但现网不用这四个文件：把同样的改动做到 `src/astribot/` 下的同名文件里。官方为它们改的测试由 `tests/astribot-pages.test.mjs` 对着我们的文件再跑，漏改会失败。官方改了 `pages/CreateJob.tsx` 里旧的选镜像框或 `i18n.ts` 的 `storageClass`，同样看要不要改到 `RegistryImagePicker`、`astribot/i18n.ts`。官方改了被我们的样式盖过的规则（`.cert-form label`、`.modal-body label`、`.image-picker`，以及上面四页的样式），对照上面“控制台（整页换成我们的）”一行列的 `.css` 看我们的规则还对不对。
 7. 更新本文件和 [README](../README.md) 里的官方基线。
 8. 在隔离环境验证整套构建。发布按 [release.md](release.md) 单独执行。
