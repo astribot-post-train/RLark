@@ -104,6 +104,33 @@ kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_m
 	}
 }
 
+// The snapshot of another cluster, left by an earlier takeover, is refused in the pre-flight: before the old control
+// plane is stopped, and before this machine leaves its cluster. One of its own cluster is gone on with, also by a
+// machine that has left and holds no CA.
+func TestASnapshotLeftByAnotherClustersTakeoverIsRefused(t *testing.T) {
+	for _, test := range []struct {
+		trusted string
+		refused bool
+	}{{"other", true}, {"own", false}, {"", false}} {
+		h := newHost(t)
+		h.command("ss", "")
+		h.command("df", "echo 99999999")
+		h.write("snapshot/pki/ca.crt", "own")
+		h.write("var/lib/rlark/control-plane-handover/etcd-20260101-000000.db", "")
+		if output, err := h.run("tar -cf " + h.path("var/lib/rlark/control-plane-handover/pki.tar") + " -C " + h.path("snapshot") + " pki/ca.crt"); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		if test.trusted != "" {
+			h.write("etc/kubernetes/pki/ca.crt", test.trusted)
+		}
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; preflight_machine`,
+			"POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
+		if refused := err != nil && strings.Contains(output, "holds the snapshot of another cluster"); refused != test.refused || (err != nil) != test.refused {
+			t.Errorf("the machine trusts %q: refused %v, want %v: %v\n%s", test.trusted, refused, test.refused, err, output)
+		}
+	}
+}
+
 // A machine leaves the cluster it is a node of without a drain only for that cluster's own control plane: the one that
 // hands over to it, or a snapshot with the CA it trusts.
 func TestAMachineKnowsItsOwnClustersControlPlane(t *testing.T) {

@@ -112,6 +112,7 @@ preflight_machine() {
     [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] || fail "/var/lib has less than 10 GiB free: etcd and the images need them"
     [ -e "$S/init-started" ] || preflight_nothing_in_the_way
     [ -z "${FROM_SNAPSHOT:-}" ] || preflight_snapshot
+    [ -z "${FROM_CONTROL_PLANE:-}" ] || preflight_handed_over
   fi
   at=$ETCD_SNAPSHOT_DIR
   until [ -e "$at" ]; do at=$(dirname "$at"); done
@@ -142,6 +143,14 @@ preflight_nothing_in_the_way() {
 preflight_snapshot() {
   [ -n "$(newest_snapshot "$FROM_SNAPSHOT")" ] && [ -e "$FROM_SNAPSHOT/pki.tar" ] ||
     fail "FROM_SNAPSHOT=$FROM_SNAPSHOT holds no etcd-*.db with a pki.tar: it is the directory another control plane's snapshot service writes"
+}
+# preflight_handed_over: a snapshot that is on the machine already is of the cluster it is a node of. One an
+# earlier takeover left may be another's, and would not be fetched again. A machine that has left has no CA to
+# compare with until the snapshot gives it one.
+preflight_handed_over() {
+  { [ -e $HANDOVER/pki.tar ] && [ -s $K/pki/ca.crt ]; } || return 0
+  trusts_ca_of $HANDOVER ||
+    fail "$HANDOVER holds the snapshot of another cluster than the one this machine is a node of, left by an earlier takeover: remove that directory and run this again. Nothing was changed"
 }
 
 # preflight_runtime: the runtime at SOCKET is the one the machine's kubelet has, or

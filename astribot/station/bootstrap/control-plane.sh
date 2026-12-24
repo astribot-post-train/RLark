@@ -113,7 +113,8 @@ newest_snapshot() { ls -1t "$1"/etcd-*.db 2>/dev/null | head -1; }
 trusts_ca_of() { [ -e $K/pki/ca.crt ] && tar -xOf "$1/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt; }
 # snapshots_from: the directory of the snapshot this control plane is made from, if it takes another's place;
 # own_cluster: yes when that is the control plane of the very cluster this machine is a node of. One that hands
-# over gives its snapshot to a node of its own only: both ends show a certificate of the cluster's CA.
+# over gives its snapshot to a node of its own only: both ends show a certificate of the cluster's CA (one that is
+# on the machine already is compared with it by preflight_handed_over).
 snapshots_from=${FROM_SNAPSHOT:-} own_cluster=
 if [ -n "${FROM_CONTROL_PLANE:-}" ]; then
   own_cluster=yes
