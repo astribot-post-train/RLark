@@ -47,7 +47,7 @@ func (r MemberNodes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok bo
 // robotAddonPod is the s1u-robot Pod that runs on the node, by its labels alone: reading the DaemonSet as well would
 // delay every picture.
 func (r MemberNodes) robotAddonPod(ctx context.Context, agent, node string) (string, *refuse.Refusal) {
-	pods, status, err := r.ReadMember.robotAddonPodsOn(ctx, agent, node)
+	pods, status, err := robotAddonPodsOn(ctx, r.ReadMember.Of(agent), node)
 	if status == 0 {
 		return "", refuse.Unavailable(fmt.Sprintf("the cluster's Pods: %v", err))
 	}
@@ -64,16 +64,16 @@ func (r MemberNodes) robotAddonPod(ctx context.Context, agent, node string) (str
 // InstalledRobotAddonPod is the running Pod on the node that the robot Addon's DaemonSet made, and no other with its
 // labels: the only source of body state. "" while the Addon or such a Pod is absent. The DaemonSet replaces its Pod only
 // once it is deleted, so a node has at most one.
-func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node string) (string, error) {
+func InstalledRobotAddonPod(ctx context.Context, read ObjectReader, node string) (string, error) {
 	var addon appsv1.DaemonSet
-	status, err := read.readObject(ctx, agent, robotAddonDaemonSet, noReadLimit, &addon)
+	status, err := read(ctx, robotAddonDaemonSet, &addon)
 	if status == http.StatusNotFound {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	pods, _, err := read.robotAddonPodsOn(ctx, agent, node)
+	pods, _, err := robotAddonPodsOn(ctx, read, node)
 	if err != nil {
 		return "", err
 	}
@@ -86,10 +86,10 @@ func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node
 }
 
 // robotAddonPodsOn lists the robot Addon's Pods on a node; the status is 0 when no answer came.
-func (read MemberReader) robotAddonPodsOn(ctx context.Context, agent, node string) ([]corev1.Pod, int, error) {
+func robotAddonPodsOn(ctx context.Context, read ObjectReader, node string) ([]corev1.Pod, int, error) {
 	query := url.Values{"labelSelector": {RobotAddonSelector}, "fieldSelector": {"spec.nodeName=" + node}}
 	var pods corev1.PodList
-	status, err := read.readObject(ctx, agent, robotAddonPods+"?"+query.Encode(), noReadLimit, &pods)
+	status, err := read(ctx, robotAddonPods+"?"+query.Encode(), &pods)
 	return pods.Items, status, err
 }
 

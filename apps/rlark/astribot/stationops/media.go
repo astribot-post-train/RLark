@@ -2,8 +2,8 @@ package stationops
 
 import (
 	"bufio"
-	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -16,14 +16,13 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
-// readMember reads the station's cluster with the client the station was verified by.
-func (s Station) readMember(ctx context.Context, _, path string) (*http.Response, error) {
-	var status int
-	body, err := s.Client.CoreV1().RESTClient().Get().RequestURI(path).Do(ctx).StatusCode(&status).Raw()
-	if status == 0 {
-		return nil, err
+// readObject reads the station's cluster with the client the station was verified by (a stations.ObjectReader).
+func (s Station) readObject(ctx context.Context, path string, object any) (status int, err error) {
+	raw, err := s.Client.CoreV1().RESTClient().Get().RequestURI(path).Do(ctx).StatusCode(&status).Raw()
+	if err != nil {
+		return status, err
 	}
-	return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	return status, json.Unmarshal(raw, object)
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +125,7 @@ func (h ReadRoutes) openMedia(r *http.Request, path string, streaming bool) (Sta
 	if err != nil {
 		return Station{}, nil, err
 	}
-	pod, err := stations.MemberReader(station.readMember).InstalledRobotAddonPod(ctx, station.ClusterID, station.Name)
+	pod, err := stations.InstalledRobotAddonPod(ctx, station.readObject, station.Name)
 	if err != nil {
 		return Station{}, nil, err
 	}

@@ -39,6 +39,17 @@ func (read MemberReader) readObject(ctx context.Context, agent, path string, lim
 	return response.StatusCode, json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(object)
 }
 
+// ObjectReader decodes the JSON answer of a path of one cluster's API server into object. The status is 0 when no
+// answer came.
+type ObjectReader func(ctx context.Context, path string, object any) (status int, err error)
+
+// Of reads the cluster of the agent.
+func (read MemberReader) Of(agent string) ObjectReader {
+	return func(ctx context.Context, path string, object any) (int, error) {
+		return read.readObject(ctx, agent, path, noReadLimit, object)
+	}
+}
+
 // NodeMetadata reads the metadata of the member's Node name; the status is 0 when no answer came.
 func (read MemberReader) NodeMetadata(ctx context.Context, agent, name string) (metav1.ObjectMeta, int, error) {
 	var node metav1.PartialObjectMetadata

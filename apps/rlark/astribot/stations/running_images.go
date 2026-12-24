@@ -78,7 +78,7 @@ func (r ObservationRoutes) nodeImages(ctx context.Context, agentID, name string)
 	images := []stationRunningImage{}
 	for {
 		var page corev1.PodList
-		if _, err := r.ReadMember.readObject(ctx, agentID, "/api/v1/pods?"+query.Encode(), noReadLimit, &page); err != nil {
+		if _, err := r.ReadMember.Of(agentID)(ctx, "/api/v1/pods?"+query.Encode(), &page); err != nil {
 			return nil, err
 		}
 		for _, pod := range page.Items {
