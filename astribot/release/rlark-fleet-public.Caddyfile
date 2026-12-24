@@ -78,7 +78,7 @@ https://36.103.180.169:51821 {
 	}
 	@rlark_entry {
 		method GET HEAD
-		path /rlark /rlark/ /rlark/overview /rlark/admin /rlark/admin/
+		path /rlark /rlark/ /rlark/overview
 	}
 	@fleet_login {
 		method GET HEAD
