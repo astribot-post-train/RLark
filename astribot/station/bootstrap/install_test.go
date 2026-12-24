@@ -48,11 +48,17 @@ func TestAMachineJoins(t *testing.T) {
 	}
 }
 
-// A tunnel service that does not write the pods' name servers ends the join there, before the kubelet that reads them.
+// A tunnel service that does not write the pods' name servers ends the join there, before the kubelet that reads them,
+// and so does the next run, which finds the service enabled and running; once they are written, the machine joins.
 func TestAMachineWithoutNameServersDoesNotJoin(t *testing.T) {
 	h := newHost(t)
-	output, err := install(t, h, "NO_RESOLV=1")
-	if err == nil || !strings.Contains(output, "has not written "+h.path("etc/rlark/station/resolv.conf")) || h.exists("joined.yaml") {
+	for run := 1; run <= 2; run++ {
+		output, err := install(t, h, "NO_RESOLV=1")
+		if err == nil || !strings.Contains(output, "has not written "+h.path("etc/rlark/station/resolv.conf")) || h.exists("joined.yaml") {
+			t.Fatalf("run %d: %v\n%s", run, err, output)
+		}
+	}
+	if output, err := install(t, h); err != nil || !h.exists("joined.yaml") {
 		t.Fatalf("%v\n%s", err, output)
 	}
 }

@@ -69,7 +69,7 @@ tunnel_of_before() {
 # tunnel_service: the site tunnel as a host service, started before the kubelet
 # on every boot, on the agent's configuration once the node has enrolled and the
 # administrator's document until then. It keeps the site's names in /etc/hosts and
-# its name servers in RESOLV_CONF. One running as written is left alone.
+# its name servers in RESOLV_CONF. One running as written, with that file there, is left alone.
 tunnel_service() {
   install -d /etc/rlark/station
   # The shell joins the lines of ExecStart: in the unit it is one, as the container node, which reads units line by
@@ -94,7 +94,7 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 UNIT
-  if ! update_units rlark-station-gateway.service &&
+  if ! update_units rlark-station-gateway.service && [ -e $RESOLV_CONF ] &&
     systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 &&
     systemctl is-active rlark-station-gateway >/dev/null 2>&1; then
     return 0
