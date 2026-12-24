@@ -1,19 +1,12 @@
-import { useRef, type FormEvent, type InputHTMLAttributes } from "react";
+import { useRef, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { iamText as text, type IAMMessage } from "./i18n";
 import type { IAMRole, IAMUser } from "./api";
-import { useModalKeyboard } from "./parts";
+import { eventLabels, useModalKeyboard } from "./parts";
 import { trapFocus } from "../components/dialogKeyboard";
-import type { DialogKind, IamOverlays } from "./useIamOverlays";
+import { TextField } from "../components/TextField";
+import type { IamOverlays } from "./useIamOverlays";
 
-const dialogLabels: Record<DialogKind, IAMMessage> = {
-  create: "createUser",
-  edit: "edit",
-  reset: "reset",
-  disable: "disable",
-  enable: "enable",
-  delete: "delete",
-};
 const confirmationCopy: Record<"disable" | "enable" | "delete", IAMMessage> = {
   disable: "disablePrompt",
   enable: "enablePrompt",
@@ -25,20 +18,6 @@ type DialogBodyProps = {
   overlays: IamOverlays;
   busy: boolean;
 };
-
-type DialogFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "onChange"> & {
-  label: string;
-  onChange: (value: string) => void;
-};
-
-function DialogField({ label, onChange, ...input }: DialogFieldProps) {
-  return (
-    <label className="iam-field">
-      <span>{label}</span>
-      <input {...input} onChange={(event) => onChange(event.target.value)} />
-    </label>
-  );
-}
 
 // What went wrong, what the dialog does and the way out. Without onConfirm its button submits the form it is in.
 function DialogFooter({ zh, overlays, busy, label, danger = false, onConfirm }: DialogBodyProps & {
@@ -73,12 +52,12 @@ function IAMUserForm({ zh, overlays, busy, editing, roleOrder, stationOperatorEn
   const { form, setForm } = overlays;
   return (
     <form className="iam-form" onSubmit={onSubmit}>
-      <DialogField
-        label={text(zh, "username")} autoComplete="username" readOnly={editing}
+      <TextField
+        className="iam-field" label={text(zh, "username")} autoComplete="username" readOnly={editing}
         value={form.username} onChange={(username) => setForm({ ...form, username })}
       />
-      <DialogField
-        label={text(zh, "displayName")}
+      <TextField
+        className="iam-field" label={text(zh, "displayName")}
         value={form.displayName} onChange={(displayName) => setForm({ ...form, displayName })}
       />
       <label className="iam-field">
@@ -91,8 +70,8 @@ function IAMUserForm({ zh, overlays, busy, editing, roleOrder, stationOperatorEn
         </select>
       </label>
       {!editing && (
-        <DialogField
-          label={text(zh, "initialPassword")} type="password" autoComplete="new-password"
+        <TextField
+          className="iam-field" label={text(zh, "initialPassword")} type="password" autoComplete="new-password"
           value={form.password} onChange={(password) => setForm({ ...form, password })}
         />
       )}
@@ -111,12 +90,12 @@ function IAMResetForm({ zh, overlays, busy, onConfirm }: DialogBodyProps & { onC
       }}
     >
       <p>{text(zh, "resetPrompt")}</p>
-      <DialogField
-        label={text(zh, "newPassword")} type="password" autoComplete="new-password"
+      <TextField
+        className="iam-field" label={text(zh, "newPassword")} type="password" autoComplete="new-password"
         value={overlays.newPassword} onChange={overlays.setNewPassword}
       />
-      <DialogField
-        label={text(zh, "confirmPassword")} type="password" autoComplete="new-password"
+      <TextField
+        className="iam-field" label={text(zh, "confirmPassword")} type="password" autoComplete="new-password"
         value={overlays.confirmPassword} onChange={overlays.setConfirmPassword}
       />
       <DialogFooter zh={zh} overlays={overlays} busy={busy} label="reset" />
@@ -135,7 +114,7 @@ function IAMConfirmation({ zh, overlays, busy, kind, user, onConfirm }: DialogBo
       <p>{kind === "delete" ? `${user.username} · ${question}` : question}</p>
       <DialogFooter
         zh={zh} overlays={overlays} busy={busy}
-        label={dialogLabels[kind]} danger={kind === "delete"} onConfirm={onConfirm}
+        label={eventLabels[kind]} danger={kind === "delete"} onConfirm={onConfirm}
       />
     </div>
   );
@@ -182,7 +161,7 @@ export function IAMDialog({
     >
       <div className="iam-modal" ref={dialogRef} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="iam-dialog-title">
         <div className="iam-modal-heading">
-          <h2 id="iam-dialog-title">{text(zh, dialogLabels[dialog.kind])}</h2>
+          <h2 id="iam-dialog-title">{text(zh, eventLabels[dialog.kind])}</h2>
           <button type="button" className="iam-icon-button" aria-label={text(zh, "close")} onClick={closeDialog}>
             <X size={18} />
           </button>

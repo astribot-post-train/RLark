@@ -1,7 +1,7 @@
 import type { Copy } from "../../i18n";
 import { bilingual, storageCopy } from "../i18n";
 import type { StorageClassFormState } from "../lib/storageClass";
-import { StorageTextField } from "./StorageTextField";
+import { TextField } from "./TextField";
 
 interface S3StorageFieldsProps {
   copy: Copy;
@@ -21,11 +21,11 @@ export function S3StorageFields({ copy: c, zh, isEdit, value: form, onChange }: 
     <div className="form-section">
       <strong>{s.connection}</strong>
       <div className="form-grid">
-        <StorageTextField
+        <TextField
           label={`${s.endpoint} *`} required placeholder="https://s3.amazonaws.com"
           value={form.endpoint} onChange={(endpoint) => onChange({ endpoint })}
         />
-        <StorageTextField
+        <TextField
           label={s.mountEndpoint} hint={s.mountEndpointHint} placeholder={endpointFallback}
           value={form.mount_endpoint} onChange={(mount_endpoint) => onChange({ mount_endpoint })}
         />
@@ -33,7 +33,7 @@ export function S3StorageFields({ copy: c, zh, isEdit, value: form, onChange }: 
           <fieldset className="field">
             <legend>{s.clusterEndpoints}</legend>
             {form.clusters.map((cluster) => (
-              <StorageTextField
+              <TextField
                 key={cluster} label={cluster} aria-label={`${s.clusterEndpoints} ${cluster}`}
                 placeholder={form.mount_endpoint || endpointFallback}
                 value={form.cluster_mount_endpoints[cluster] ?? ""}
@@ -43,15 +43,15 @@ export function S3StorageFields({ copy: c, zh, isEdit, value: form, onChange }: 
             <span className="muted">{s.clusterEndpointsHint}</span>
           </fieldset>
         )}
-        <StorageTextField
+        <TextField
           label={`${s.region} *`} required placeholder="us-east-1"
           value={form.region} onChange={(region) => onChange({ region })}
         />
-        <StorageTextField
+        <TextField
           label={`${s.bucket} *`} required placeholder="my-bucket"
           value={form.bucket} onChange={(bucket) => onChange({ bucket })}
         />
-        <StorageTextField
+        <TextField
           label={s.prefix} hint={s.prefixHint} placeholder="ks3-regular"
           value={form.prefix} onChange={(prefix) => onChange({ prefix })}
         />
@@ -60,12 +60,12 @@ export function S3StorageFields({ copy: c, zh, isEdit, value: form, onChange }: 
           {s.pathStyle}
           <input type="checkbox" checked={form.path_style} onChange={(e) => onChange({ path_style: e.target.checked })} />
         </label>
-        <StorageTextField
+        <TextField
           label={`${s.accessKeyId} *`} required={!isEdit} autoComplete="off"
           placeholder={isEdit ? t("留空则保持原 Access Key ID", "Leave blank to keep the existing Access Key ID") : "AKIAIOSFODNN7EXAMPLE"}
           value={form.access_key_id} onChange={(access_key_id) => onChange({ access_key_id })}
         />
-        <StorageTextField
+        <TextField
           label={`${s.accessKeySecret} *`} required={!isEdit} type="password" autoComplete="new-password"
           placeholder={isEdit ? t("留空则保持原密钥", "Leave blank to keep the existing secret") : "••••••••••••"}
           value={form.access_key_secret} onChange={(access_key_secret) => onChange({ access_key_secret })}

@@ -3,6 +3,7 @@ import { Check, KeyRound, ShieldCheck } from "lucide-react";
 import { iamText as text } from "./i18n";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
 import { dateLabel, eventLabel, initials, PageHeading } from "./parts";
+import { TextField } from "../components/TextField";
 
 export type PasswordChange = { current: string; next: string; confirm: string };
 
@@ -54,15 +55,11 @@ function PasswordCard({
   };
 
   const passwordField = (key: keyof PasswordChange, label: "currentPassword" | "newPassword" | "confirmPassword") => (
-    <label className="iam-field">
-      <span>{text(zh, label)}</span>
-      <input
-        type={showPasswords ? "text" : "password"}
-        autoComplete={key === "current" ? "current-password" : "new-password"}
-        value={change[key]}
-        onChange={(event) => setChange({ ...change, [key]: event.target.value })}
-      />
-    </label>
+    <TextField
+      className="iam-field" label={text(zh, label)} type={showPasswords ? "text" : "password"}
+      autoComplete={key === "current" ? "current-password" : "new-password"}
+      value={change[key]} onChange={(value) => setChange({ ...change, [key]: value })}
+    />
   );
 
   return (
