@@ -77,6 +77,17 @@ function stepsDone(machine: Machine): number {
   );
 }
 
+// Where a join stands: the step under way of its steps, and its place among them.
+interface JoinPosition {
+  step: Stage;
+  place: string;
+}
+
+const positionAt = (steps: Stage[], current: number): JoinPosition => ({
+  step: steps[current],
+  place: `${current + 1}/${steps.length}`,
+});
+
 // Who cannot reach a stopped machine, by its problem, with when it was last seen.
 const unreachable: Record<string, (seen: string) => ZhEn> = {
   EntryUnreachable: (seen) => [`Hub 连不到这台机器，上次看到是 ${seen}`, `The hub cannot reach the machine, last seen ${seen}`],
@@ -93,34 +104,31 @@ function cause(machine: Machine, now: number, zh: boolean): string {
   return machine.message ? label + t("：", ": ") + machine.message : label;
 }
 
+const stoppedAt = ({ step, place }: JoinPosition, why: string, zh: boolean) =>
+  bilingual(zh)(`停在第 ${place} 步「${step.zh}」：${why}`, `Stopped at step ${place}, ${step.en}: ${why}`);
+
 // What a stopped machine's row says: the cause, and what starts it again.
-function stoppedText(machine: Machine, problem: string, position: string, step: Stage, now: number, zh: boolean): string {
+function stoppedText(machine: Machine, at: JoinPosition, now: number, zh: boolean): string {
   const t = bilingual(zh);
   const why = cause(machine, now, zh);
   if (machine.phase === "Admitted")
-    return t(
-      `停在第 ${position} 步「${step.zh}」：${why}。勾选它再点加入，重新入网`,
-      `Stopped at step ${position}, ${step.en}: ${why}. Tick it and add it again to join it anew`,
-    );
-  const again = passing[problem];
+    return stoppedAt(at, why, zh) + t("。勾选它再点加入，重新入网", ". Tick it and add it again to join it anew");
+  const again = passing[machine.problem ?? ""];
   return again ? why + t("；", "; ") + t(...again) : why;
 }
 
-function runningText(machine: Machine, position: string, step: Stage, now: number, zh: boolean): string {
+function runningText(machine: Machine, { step, place }: JoinPosition, now: number, zh: boolean): string {
   const t = bilingual(zh);
   const unseen = machineUnseen(machine, now) ? unseenFor(machine.last_seen, now, zh) : "";
-  return t(`第 ${position} 步：${step.zh}`, `Step ${position}: ${step.en}`) + (unseen && t(`（${unseen}）`, ` (${unseen})`));
+  return t(`第 ${place} 步：${step.zh}`, `Step ${place}: ${step.en}`) + (unseen && t(`（${unseen}）`, ` (${unseen})`));
 }
 
 // A server joins over SSH: its join is a NodeJoin, which names the stage under way, and is retried from its SSH record.
 function serverRow(machine: Machine, now: number, zh: boolean): MachineJoinRow {
   const current = Math.max(0, joinStages.findIndex((stage) => stage.name === machine.join?.stage));
-  const stage = joinStages[current];
-  const position = `${current + 1}/${joinStages.length}`;
-  if (!machine.problem) return { machine, state: "running", text: runningText(machine, position, stage, now, zh) };
-  const why = cause(machine, now, zh);
-  const text = bilingual(zh)(`停在第 ${position} 步「${stage.zh}」：${why}`, `Stopped at step ${position}, ${stage.en}: ${why}`);
-  return { machine, state: "failed", text };
+  const at = positionAt(joinStages, current);
+  if (machine.problem) return { machine, state: "failed", text: stoppedAt(at, cause(machine, now, zh), zh) };
+  return { machine, state: "running", text: runningText(machine, at, now, zh) };
 }
 
 const returned = (machine: Machine) => machine.join?.action === "Return";
@@ -138,12 +146,9 @@ function row(machine: Machine, now: number, zh: boolean): MachineJoinRow {
     return { machine, state: change.phase === "stopped" ? "failed" : "running", text: change.text };
   }
   const done = stepsDone(machine);
-  const current = Math.min(done, machineJoinSteps.length - 1);
-  const step = machineJoinSteps[current];
-  const position = `${current + 1}/${machineJoinSteps.length}`;
-  if (machine.problem)
-    return { machine, state: "failed", done, text: stoppedText(machine, machine.problem, position, step, now, zh) };
-  return { machine, state: "running", done, text: runningText(machine, position, step, now, zh) };
+  const at = positionAt(machineJoinSteps, Math.min(done, machineJoinSteps.length - 1));
+  if (machine.problem) return { machine, state: "failed", done, text: stoppedText(machine, at, now, zh) };
+  return { machine, state: "running", done, text: runningText(machine, at, now, zh) };
 }
 
 const order: Record<MachineJoinState, number> = {
