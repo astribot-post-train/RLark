@@ -38,24 +38,19 @@ type ImagePlan struct {
 // every other field from the live Kubernetes objects. Require immutable image
 // references to make readiness checks and rollback deterministic.
 func ParseImagePlan(input, mode string) (ImagePlan, error) {
-	var config struct {
-		APIVersion string `yaml:"apiVersion"`
-		Kind       string
-		Plane      string
-		Kubernetes map[string]any
-		Others     map[string]any `yaml:",inline"`
-	}
+	var document yaml.Node
 	decoder := yaml.NewDecoder(strings.NewReader(input))
-	if err := decoder.Decode(&config); err != nil {
+	if err := decoder.Decode(&document); err != nil {
 		return ImagePlan{}, errors.New("invalid upgrade DeployConfig YAML")
 	}
 	if decoder.Decode(new(yaml.Node)) != io.EOF {
 		return ImagePlan{}, errors.New("upgrade DeployConfig must contain one YAML document")
 	}
-	if err := allowFields("", config.Others); err != nil {
+	root, err := allowedFields(*document.Content[0], "", "apiVersion", "kind", "plane", "kubernetes")
+	if err != nil {
 		return ImagePlan{}, err
 	}
-	if config.APIVersion != "rlark.io/v1alpha1" || config.Kind != "DeployConfig" || config.Plane != "data" {
+	if stringValue(root["apiVersion"]) != "rlark.io/v1alpha1" || stringValue(root["kind"]) != "DeployConfig" || stringValue(root["plane"]) != "data" {
 		return ImagePlan{}, errors.New("expected a data-plane rlark.io/v1alpha1 DeployConfig")
 	}
 	var plan ImagePlan
@@ -64,30 +59,49 @@ func ParseImagePlan(input, mode string) (ImagePlan, error) {
 		images["node-agent-image"] = &plan.NodeImage
 	}
 	fields := slices.Sorted(maps.Keys(images))
-	if err := allowFields("kubernetes.", config.Kubernetes, fields...); err != nil {
+	kubernetes, err := allowedFields(root["kubernetes"], "kubernetes.", fields...)
+	if err != nil {
 		return ImagePlan{}, err
 	}
 	for _, field := range fields {
-		image, _ := config.Kubernetes[field].(string)
-		if ValidatePinnedImage(image) != nil {
+		*images[field] = stringValue(kubernetes[field])
+		if ValidatePinnedImage(*images[field]) != nil {
 			return ImagePlan{}, fmt.Errorf("DeployConfig kubernetes.%s must be an image pinned by sha256 digest", field)
 		}
-		*images[field] = image
 	}
 	return plan, nil
 }
 
-// allowFields names a refused field only when it looks like one: the error is shown to users.
-func allowFields(prefix string, fields map[string]any, allowed ...string) error {
-	for _, field := range slices.Sorted(maps.Keys(fields)) {
+// allowedFields reads the YAML nodes because decoding into Go values drops null
+// keys and resolves merge keys and aliases before they can be refused. It names
+// a refused field only when it looks like one: the error is shown to users.
+func allowedFields(mapping yaml.Node, prefix string, allowed ...string) (map[string]yaml.Node, error) {
+	if mapping.Kind != yaml.MappingNode {
+		return nil, errors.New("invalid upgrade DeployConfig mapping")
+	}
+	fields := map[string]yaml.Node{}
+	for i := 0; i < len(mapping.Content); i += 2 {
+		field := stringValue(*mapping.Content[i])
 		if !fieldName.MatchString(strings.ToLower(field)) {
-			return errors.New("invalid upgrade DeployConfig field")
+			return nil, errors.New("invalid upgrade DeployConfig field")
+		}
+		if _, duplicate := fields[field]; duplicate {
+			return nil, errors.New("duplicate upgrade DeployConfig field")
 		}
 		if !slices.Contains(allowed, field) {
-			return &FieldError{Field: prefix + field}
+			return nil, &FieldError{Field: prefix + field}
 		}
+		fields[field] = *mapping.Content[i+1]
 	}
-	return nil
+	return fields, nil
+}
+
+// stringValue is empty for a node that is not a plain string.
+func stringValue(node yaml.Node) string {
+	if node.Tag != "!!str" {
+		return ""
+	}
+	return node.Value
 }
 
 // ValidatePinnedImage requires an image reference with a sha256 digest.
