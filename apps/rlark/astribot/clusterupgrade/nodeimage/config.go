@@ -23,16 +23,15 @@ const BrokerConfigEnv = "RLARK_NODE_IMAGE_BROKER_CONFIG"
 type brokerMemberConfig struct {
 	ClusterUID    types.UID `json:"clusterUID"`
 	Kubeconfig    string    `json:"kubeconfig"`
-	ExecutorImage string    `json:"executorImage,omitempty"`
+	ExecutorImage string    `json:"executorImage"`
 }
 
 type brokerServerConfig struct {
-	AutoIssueBatchGrants bool                          `json:"autoIssueBatchGrants,omitempty"`
-	Listen               string                        `json:"listen"`
-	TLSCert              string                        `json:"tlsCert"`
-	TLSKey               string                        `json:"tlsKey"`
-	Management           string                        `json:"managementKubeconfig"`
-	Members              map[string]brokerMemberConfig `json:"members"`
+	Listen     string                        `json:"listen"`
+	TLSCert    string                        `json:"tlsCert"`
+	TLSKey     string                        `json:"tlsKey"`
+	Management string                        `json:"managementKubeconfig"`
+	Members    map[string]brokerMemberConfig `json:"members"`
 }
 
 // loadBrokerConfig validates the operator-provided broker configuration once.
@@ -59,7 +58,7 @@ func loadBrokerConfig(path string) (brokerServerConfig, error) {
 		if member.ClusterUID == "" || member.Kubeconfig == "" {
 			return config, fmt.Errorf("member %s requires an identity and verification kubeconfig", name)
 		}
-		if config.AutoIssueBatchGrants && clusterupgrade.ValidatePinnedImage(member.ExecutorImage) != nil {
+		if clusterupgrade.ValidatePinnedImage(member.ExecutorImage) != nil {
 			return config, fmt.Errorf("member %s requires a digest-pinned approved executor for batch grants", name)
 		}
 	}

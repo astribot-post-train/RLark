@@ -76,8 +76,7 @@ func (c *brokerClient) Read(ctx context.Context) (clusterupgrade.NodeAgentTarget
 	if err != nil {
 		return clusterupgrade.NodeAgentTarget{}, err
 	}
-	// Without a baseline there would be nothing to restore.
-	if state.Phase != grantApproved || state.Before == "" {
+	if state.Phase != grantApproved {
 		return clusterupgrade.NodeAgentTarget{}, errNoGrant
 	}
 	return clusterupgrade.NodeAgentTarget{ClusterUID: string(state.ClusterUID), Before: state.Before}, nil

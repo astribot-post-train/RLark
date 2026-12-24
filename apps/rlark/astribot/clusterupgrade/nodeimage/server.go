@@ -68,11 +68,6 @@ func newBroker(config brokerServerConfig, mgmtConfig *rest.Config) (broker, erro
 		}
 		members[name] = brokerMember{brokerMemberConfig: member, client: memberClient}
 	}
-	served := broker{management: management, members: members}
-	if config.AutoIssueBatchGrants {
-		if served.authorizer, err = kubernetes.NewForConfig(mgmtConfig); err != nil {
-			return broker{}, err
-		}
-	}
-	return served, nil
+	authorizer, err := kubernetes.NewForConfig(mgmtConfig)
+	return broker{management: management, members: members, authorizer: authorizer}, err
 }

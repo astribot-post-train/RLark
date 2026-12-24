@@ -57,7 +57,7 @@ var errNoGrant = errors.New("no matching active node Agent image grant")
 type broker struct {
 	management client.Client
 	members    map[string]brokerMember
-	// authorizer is set only where the operator lets a read issue batch grants.
+	// authorizer tells what a member may write before a read issues its grant.
 	authorizer kubernetes.Interface
 }
 
@@ -92,7 +92,7 @@ func (b broker) execute(ctx context.Context, request imageRequest, token string)
 		return imageResult{}, err
 	}
 	grant, err := authorize(ctx, cluster, member, request.Executor, token)
-	mayIssue := request.Action == readImage && b.authorizer != nil && mayIssueGrant(cluster, types.UID(request.Executor.ChildUID))
+	mayIssue := request.Action == readImage && mayIssueGrant(cluster, types.UID(request.Executor.ChildUID))
 	if mayIssue && errors.Is(err, errNoGrant) {
 		if grant, err = b.approve(ctx, cluster, member, request.Executor, token); err == nil {
 			err = b.storeGrant(ctx, cluster, grant)
