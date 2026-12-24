@@ -81,6 +81,7 @@ const reasons: Record<string, ZhEn> = {
   joints_lost: ["读不到关节", "the joints are not read"],
   service_restarted: ["电源服务重启", "the power service restarted"],
   stop: ["按了停止", "stop pressed"],
+  operator_hold_expired: ["按住移动已结束", "the operator's hold-to-move ended"],
   driver_off: ["关驱动", "driver stopped"],
   power_off: ["下电", "powered off"],
   shut_down: ["关机", "shut down"],

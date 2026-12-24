@@ -222,6 +222,18 @@ test("a robot wanted home says where it is and why not home; any press value is 
   assert.equal(desiredPoseView(labels(""), undefined, true).short, "等待上报");
 });
 
+test("a hold-to-move that ended is said in words", () => {
+  const report = { phase: "stopped", reason: "operator_hold_expired", at: 100 };
+  assert.equal(poseView(undefined, report, 101_000, true).text, "已停止（按住移动已结束）");
+  assert.equal(poseView(undefined, report, 101_000, false).text, "Stopped (the operator's hold-to-move ended)");
+});
+
+test("a joint limit is said whole in Chinese, with nothing of the vendor's English after it", () => {
+  assert.equal(robotReasonLabel("fault: 13231013,13240004", true), "硬件报错（13231013 左臂 1 号关节超限、13240004 右臂 0 号关节超限）");
+  assert.equal(robotReasonLabel("fault: 13220001,13210004", true), "硬件报错（13220001 躯干 0 号关节超限、13210004 头部 0 号关节超限）");
+  assert.equal(robotReasonLabel("fault: 13231013", false), "hardware error (13231013 Left arm joint 1 torque exceeds limit)");
+});
+
 test("a hardware fault's vendor codes are said in words", () => {
   assert.equal(robotReasonLabel("fault: 12244050,12230800", true), "硬件报错（12244050 5 号电机欠压、12230800 EtherCAT 3 号板 CAN8 故障）");
   assert.equal(robotPower.robotPowerCodes(JSON.stringify({ errors: [], waiting: "driver_on asked for; again 80 s after it if it does not take; last error codes 12244180" })), "12244180");

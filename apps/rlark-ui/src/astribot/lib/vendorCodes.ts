@@ -182,10 +182,10 @@ const zhKinds: [RegExp, string][] = [
     "EtherCAT $1 号板编码器 $2 故障",
   ],
   [/^EtherCAT board (\d+) overcurrent$/, "EtherCAT $1 号板过流"],
-  [/^Left [Aa]rm (?:joint )?(\d+) .*exceed/, "左臂 $1 号关节超限"],
-  [/^Right [Aa]rm (?:joint )?(\d+) .*exceed/, "右臂 $1 号关节超限"],
-  [/^Torso (?:joint )?(\d+) .*exceed/, "躯干 $1 号关节超限"],
-  [/^Head (?:joint )?(\d+) .*exceed/, "头部 $1 号关节超限"],
+  [/^Left [Aa]rm (?:joint )?(\d+) .*exceed.*$/, "左臂 $1 号关节超限"],
+  [/^Right [Aa]rm (?:joint )?(\d+) .*exceed.*$/, "右臂 $1 号关节超限"],
+  [/^Torso (?:joint )?(\d+) .*exceed.*$/, "躯干 $1 号关节超限"],
+  [/^Head (?:joint )?(\d+) .*exceed.*$/, "头部 $1 号关节超限"],
 ];
 
 // What a vendor code means, "12244050 5 号电机欠压"; the code alone when the vendor's file does not name it.
