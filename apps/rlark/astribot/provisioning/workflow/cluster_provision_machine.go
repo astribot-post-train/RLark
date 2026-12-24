@@ -8,7 +8,6 @@ import (
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -112,12 +111,17 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if err != nil {
 		return tunnel, err
 	}
-	out, err := machine.Run(ctx, "export RLARK_PROVISION_UID="+nodessh.Quote(string(p.UID))+"\n"+provisioning.ControlPlaneScript(facts), strings.NewReader(document), func(line string) { r.line(ctx, stageControlPlane, line) })
+	if _, err := machine.Run(ctx, hostScript("bind-provision-installer", hostScriptParams{Owner: string(p.UID)}), nil, nil); err != nil {
+		return tunnel, fmt.Errorf("bind the installer to this making: %w", err)
+	}
+	out, err := machine.Run(ctx, provisioning.ControlPlaneScript(facts), strings.NewReader(document), func(line string) { r.line(ctx, stageControlPlane, line) })
+	// Recorded also when the installer failed: a cluster it had completed is then this making's to undo.
+	_, recordErr := machine.Run(ctx, hostScript("record-provision-host-cluster", hostScriptParams{Owner: string(p.UID)}), nil, nil)
 	if err != nil {
 		return tunnel, err
 	}
-	if _, err := machine.Run(ctx, hostScript("record-provision-host-cluster", hostScriptParams{Owner: string(p.UID)}), nil, nil); err != nil {
-		return tunnel, fmt.Errorf("record the host's Kubernetes cluster UID: %w", err)
+	if recordErr != nil {
+		return tunnel, fmt.Errorf("record the host's Kubernetes cluster UID: %w", recordErr)
 	}
 	if ready := provisioning.OutputValues(out)["ready"]; ready != "True" {
 		return tunnel + "; node " + facts.NodeName + " Ready=" + ready, fmt.Errorf("the control plane is made, but node %s is not Ready", facts.NodeName)

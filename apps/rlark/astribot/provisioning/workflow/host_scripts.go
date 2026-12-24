@@ -134,10 +134,21 @@ fi
 {{- define "claim-provision-host"}}marker=` + provisionHostMarker + `
 {{template "claim" .}}{{end}}
 
+{{- /* bind-provision-installer names the making in the installer's own directory before the installer starts: one that
+stops half way is this making's to undo. */}}
+{{- define "bind-provision-installer"}}set -eu
+owner={{quote .Owner}}
+marker=` + provisionHostMarker + `
+{{- template "lock"}}{{template "verify-owner"}}
+install -d /var/lib/rlark/control-plane
+printf '%s\n' "$owner" > /var/lib/rlark/control-plane/provision-uid
+{{end}}
+
 {{- define "record-provision-host-cluster"}}set -eu
 owner={{quote .Owner}}
 marker=` + provisionHostMarker + `
 {{- template "lock"}}{{template "verify-owner"}}{{template "read-host-cluster"}}
+[ -e /var/lib/rlark/control-plane/initialized ] || { echo 'the installer has made no complete cluster' >&2; exit 1; }
 native=$(native_cluster_uid)
 test -n "$native"
 if [ -e "$marker.cluster" ]; then
@@ -160,7 +171,12 @@ for p in $(pgrep -f 'control-plane\.sh|station-bootstrap control-plane' || true)
   case "$mine" in *" $p "*) ;; *) kill "$p" 2>/dev/null || true ;; esac
 done
 pkill -x kubeadm || true
-if [ -x $B/station-bootstrap ] && [ -d /var/lib/rlark/control-plane ]; then (cd $B && ./station-bootstrap control-plane undo); fi
+if [ -x $B/station-bootstrap ] && [ -d /var/lib/rlark/control-plane ]; then
+  (cd $B && ./station-bootstrap control-plane undo)
+  # An installer that stopped before it changed Kubernetes has nothing to undo and leaves its directory, which would
+  # keep the host from being claimed again.
+  [ -d /var/lib/rlark/control-plane/old-cluster ] || rm -rf /var/lib/rlark/control-plane
+fi
 systemctl disable --now rlark-station-gateway >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/rlark-station-gateway.service /etc/rlark/station/bootstrap.json /var/lib/station/wg/last-applied.json
 ip link del st-wg0 2>/dev/null || true
