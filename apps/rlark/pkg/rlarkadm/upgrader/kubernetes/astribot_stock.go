@@ -15,7 +15,7 @@ import (
 // NewStockDataPlane upgrades a data plane of the upstream components. With check, the upgrade runs inside the member
 // cluster and every write asks check first.
 func NewStockDataPlane(cfg *types.DeployConfig, check func(context.Context) error) (*Upgrader, error) {
-	if cfg.Plane != types.PlaneData || cfg.Kubernetes == nil {
+	if !cfg.IsKubernetesDataPlane() {
 		return nil, fmt.Errorf("stock upgrade requires a Kubernetes data-plane DeployConfig")
 	}
 	if check == nil {

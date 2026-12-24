@@ -153,7 +153,7 @@ func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHo
 		return former.jobUID != "", nil
 	}
 	sameJobResumes := previousHolder == holder && string(job.UID) == jobUID && job.DeletionTimestamp == nil
-	return sameJobResumes || upgradeJobTerminal(job), nil
+	return sameJobResumes || JobTerminal(job), nil
 }
 
 // findFormerJob finds the one Job of child that ran the former executor. unique
@@ -178,11 +178,9 @@ func findFormerJob(ctx context.Context, member kubernetes.Interface, names []str
 	return found, true, nil
 }
 
-func upgradeJobTerminal(job *batchv1.Job) bool {
-	for _, condition := range job.Status.Conditions {
-		if condition.Status == corev1.ConditionTrue && (condition.Type == batchv1.JobComplete || condition.Type == batchv1.JobFailed) {
-			return true
-		}
-	}
-	return false
+// JobTerminal reports a Job that can start no further Pod.
+func JobTerminal(job *batchv1.Job) bool {
+	return slices.ContainsFunc(job.Status.Conditions, func(c batchv1.JobCondition) bool {
+		return c.Status == corev1.ConditionTrue && (c.Type == batchv1.JobComplete || c.Type == batchv1.JobFailed)
+	})
 }

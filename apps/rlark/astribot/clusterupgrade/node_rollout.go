@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -75,7 +76,7 @@ func onlineNodesRun(ds *appsv1.DaemonSet, image string, pods []corev1.Pod, nodes
 		default:
 			return false
 		}
-		if !podReady(&pod) || !hasNodeAgentImage(pod.Spec.Containers, image) {
+		if !rollout.PodReady(&pod) || !hasNodeAgentImage(pod.Spec.Containers, image) {
 			return false
 		}
 		available++
@@ -87,12 +88,6 @@ func onlineNodesRun(ds *appsv1.DaemonSet, image string, pods []corev1.Pod, nodes
 func activeDaemonSetPod(pod *corev1.Pod, ds *appsv1.DaemonSet) bool {
 	return pod.Spec.NodeName != "" && metav1.IsControlledBy(pod, ds) &&
 		pod.DeletionTimestamp == nil && pod.Status.Phase != corev1.PodFailed && pod.Status.Phase != corev1.PodSucceeded
-}
-
-func podReady(pod *corev1.Pod) bool {
-	return slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
-		return c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue
-	})
 }
 
 // nodeReady is the Ready status of a live Node, or "" for a missing or deleting one.

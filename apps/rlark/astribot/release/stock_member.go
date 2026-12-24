@@ -10,7 +10,6 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
-	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -274,9 +273,7 @@ func checkNoActiveStockJob(ctx context.Context, member kubernetes.Interface) err
 		return err
 	}
 	for _, job := range jobs.Items {
-		if !slices.ContainsFunc(job.Status.Conditions, func(c batch.JobCondition) bool {
-			return c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed)
-		}) {
+		if !clusterupgrade.JobTerminal(&job) {
 			return &stockDeferredError{reason: fmt.Sprintf("upgrade Job %s is still active", job.Name)}
 		}
 	}

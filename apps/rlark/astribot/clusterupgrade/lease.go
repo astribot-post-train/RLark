@@ -22,6 +22,8 @@ const (
 	renewPeriod            = time.Minute
 	executorHandoffSeconds = leaseDurationSeconds + 60
 	upgradeJobHolder       = "upgrade-job/"
+	// ReleaseHolder and the run ID of an rlarkctl release name its Lease holder.
+	ReleaseHolder = "rlarkctl-release/"
 )
 
 // ErrLeaseLost stops this executor before another holder can write.
@@ -66,7 +68,7 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 		if !leaseLapsed(current, now) {
 			return nil, ctx, &LeaseConflict{Holder: previous}
 		}
-		releaseCLI := previousExecutor != "" && previous == "rlarkctl-release/"+previousExecutor
+		releaseCLI := previousExecutor != "" && previous == ReleaseHolder+previousExecutor
 		if !releaseCLI {
 			exited, err := confirmExited(ctx, previous, previousExecutor)
 			if err != nil {

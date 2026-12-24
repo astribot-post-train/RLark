@@ -1,5 +1,10 @@
 package types
 
+// IsKubernetesDataPlane is what the stock installer can upgrade.
+func (c *DeployConfig) IsKubernetesDataPlane() bool {
+	return c.Plane == PlaneData && c.Kubernetes != nil
+}
+
 // InstallCredentialName is the pull Secret rlarkadm makes of a credential: the agent delivers the credential itself
 // under its own name.
 func InstallCredentialName(name string) string { return name + "-install" }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -95,7 +96,7 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 			continue
 		}
 		// The DaemonSet controller's own marks, which the cluster agent's rollout replaces Pods by.
-		current := podReady(pod) && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
+		current := rollout.PodReady(&pod) && pod.Labels[templateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
 		for _, container := range pod.Spec.Containers {
 			if image, named := images[container.Name]; named || images[""] != "" {
 				if !named {
@@ -117,13 +118,4 @@ func daemonSetSettled(ctx context.Context, member kubernetes.Interface, namespac
 		return fmt.Sprintf("%s/%s: %d nodes have no Pod yet", namespace, name, missing), nil
 	}
 	return "", nil
-}
-
-func podReady(pod corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }

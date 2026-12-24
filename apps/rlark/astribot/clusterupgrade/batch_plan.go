@@ -93,7 +93,7 @@ func validateStockConfig(config string) error {
 	if err != nil {
 		return errors.New("invalid stock DeployConfig in batch")
 	}
-	if stock.Plane != types.PlaneData || stock.Kubernetes == nil {
+	if !stock.IsKubernetesDataPlane() {
 		return errors.New("stock batches require a Kubernetes data-plane DeployConfig")
 	}
 	if err := stock.ValidateForUpgrade(); err != nil {

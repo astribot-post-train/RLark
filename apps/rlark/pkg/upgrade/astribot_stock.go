@@ -47,7 +47,7 @@ func loadRollbackConfig(config *Config, deployConfig *types.DeployConfig) (*type
 }
 
 func validateUpgradeConfig(cfg *types.DeployConfig, requireStock bool, label string) error {
-	if requireStock && (cfg.Plane != types.PlaneData || cfg.Kubernetes == nil) {
+	if requireStock && !cfg.IsKubernetesDataPlane() {
 		return fmt.Errorf("%s requires a Kubernetes data-plane DeployConfig", label)
 	}
 	if err := cfg.ValidateForUpgrade(); err != nil {

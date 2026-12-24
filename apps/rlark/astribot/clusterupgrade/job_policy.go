@@ -78,7 +78,7 @@ func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, conf
 	}
 	if p.Mode == DriverStock {
 		parsed, err := types.ParseDeployConfig([]byte(config))
-		if err != nil || parsed.Plane != types.PlaneData || parsed.Kubernetes == nil {
+		if err != nil || !parsed.IsKubernetesDataPlane() {
 			return errors.New("locked stock upgrade requires a Kubernetes data-plane DeployConfig")
 		}
 		return parsed.ValidateForUpgrade()
