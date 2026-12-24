@@ -13,7 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // vendorCameraURL is where an S1U's Orin, at its address on the site's own network, takes a WebRTC offer.
@@ -37,19 +36,16 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 	if !g.authorizeTenantObjectByName(c, "nodes", robot.Namespace, robot.Name) {
 		return
 	}
-	joined, ok := g.joinedMachine(c, robot.Name, robot.Namespace)
-	if !ok {
+	machine, refused := g.joinedMachine(ctx, robot.Name, robot.Namespace)
+	if refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
-	entry := ""
-	if joined != nil {
-		machine, _ := fromUnstructured[stationv1alpha1.Machine](joined)
-		entry = machine.Status.Entry.Address
-	}
-	if entry == "" {
+	if machine == nil || machine.Status.Entry.Address == "" {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "RLark does not know this robot's Orin")
 		return
 	}
+	entry := machine.Status.Entry.Address
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, vendorCameraURL(entry), http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10))
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, err.Error())

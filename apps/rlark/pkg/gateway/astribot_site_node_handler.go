@@ -120,7 +120,7 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 	if err != nil {
 		return nil, err
 	}
-	machines, err := listTyped[stationv1alpha1.Machine](ctx, g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace), metav1.ListOptions{})
+	machines, err := listTyped[stationv1alpha1.Machine](ctx, g.machines(), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}

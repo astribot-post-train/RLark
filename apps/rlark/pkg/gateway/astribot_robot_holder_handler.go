@@ -7,10 +7,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -42,41 +40,25 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 	if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 		return
 	}
-	machine, ok := g.joinedMachine(c, name, namespace)
-	if !ok {
+	machine, refused := g.joinedMachine(ctx, name, namespace)
+	if refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
 	if machine == nil {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "no robot joined from the list of machines is this node")
 		return
 	}
-	actor := c.GetString(authSubjectKey)
-	for retried := false; ; retried = true {
-		holder, stopped, refused := g.robotHolder(ctx, machine, namespace, name)
-		if refused != nil {
-			respondRefusal(c, refused)
-			return
-		}
-		if holder == request.Holder && !stopped {
-			c.JSON(http.StatusOK, gin.H{"holder": holder})
-			return
-		}
-		latest, err := g.askRobotHolder(ctx, machine, request, actor)
-		if latest != nil && !retried {
-			machine = latest
-			continue
-		}
-		log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace, "node", name, "was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
-		switch {
-		case apierrors.IsConflict(err):
-			respondError(c, http.StatusConflict, CodeResourceConflict, "the robot changed meanwhile; try again")
-		case err != nil:
-			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
-		default:
-			c.JSON(http.StatusAccepted, gin.H{"holder": request.Holder})
-		}
+	asked, refused := g.askRobotHolder(ctx, machine, namespace, request, c.GetString(authSubjectKey))
+	if refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
+	status := http.StatusOK
+	if asked {
+		status = http.StatusAccepted
+	}
+	c.JSON(status, gin.H{"holder": request.Holder})
 }
 
 type robotHolderRequest struct {
@@ -84,52 +66,44 @@ type robotHolderRequest struct {
 	Offline bool   `json:"offline"`
 }
 
-// joinedMachine is the Machine joined as the node name of the namespace's cluster, nil when there is none. On failure
-// it has answered.
-func (g *Gateway) joinedMachine(c *gin.Context, name, namespace string) (*unstructured.Unstructured, bool) {
-	machines, err := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).List(c.Request.Context(), metav1.ListOptions{})
+// joinedMachine is the Machine joined as the node name of the namespace's cluster, nil when there is none.
+func (g *Gateway) joinedMachine(ctx context.Context, name, namespace string) (*stationv1alpha1.Machine, *refusal) {
+	machines, err := g.machines().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
-		return nil, false
+		return nil, refuseUnavailable("Machine request failed")
 	}
 	for i := range machines.Items {
 		machine, err := fromUnstructured[stationv1alpha1.Machine](&machines.Items[i])
 		if err != nil || machine.Status.NodeName != name || machine.Status.ClusterID == "" {
 			continue
 		}
-		agent, err := g.stationNamespace(c, machine.Status.ClusterID)
-		if err != nil {
-			return nil, false
+		agent, refused := g.agentNamespace(ctx, machine.Status.ClusterID)
+		if refused != nil {
+			return nil, refused
 		}
 		if agent == namespace {
-			return &machines.Items[i], true
+			return &machine, nil
 		}
 	}
-	return nil, true
+	return nil, nil
 }
 
 // robotHolder is who holds the robot, and whether its last change of hands stopped; refused while one is under way or
 // when nobody ever held it. A Machine without an admission (its change of hands was withdrawn, or it joined before
 // robots could change hands) is held as its NodeAdmission says, as station-controller reads it too.
-func (g *Gateway) robotHolder(ctx context.Context, machine *unstructured.Unstructured, namespace, name string) (holder string, stopped bool, refused *refusal) {
-	joins, err := g.machineJoins(ctx)
-	if err != nil {
-		return "", false, refuseUnavailable("NodeOperation request failed")
-	}
-	view := stations.MachineView(machine, joins, nil)
-	stopped = view.Problem != ""
-	typed, _ := fromUnstructured[stationv1alpha1.Machine](machine)
-	holder = ptr.Deref(typed.Spec.Admit, stationv1alpha1.MachineAdmit{}).Holder
-	discovered := view.Phase == "Discovered"
+func (g *Gateway) robotHolder(ctx context.Context, machine *stationv1alpha1.Machine, namespace string) (holder string, stopped bool, refused *refusal) {
+	stopped = machine.Status.Problem != ""
+	holder = ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Holder
+	discovered := machine.Status.Phase == stationv1alpha1.MachineDiscovered
 	if holder == "" && !discovered {
-		admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), name)
+		admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), machine.Status.NodeName)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return "", false, refuseUnavailable("NodeAdmission request failed")
 		}
 		holder = admission.Spec.Labels[stations.RobotHolderLabel]
 	}
 	switch {
-	case view.Phase == "Admitted" && !stopped:
+	case machine.Status.Phase == stationv1alpha1.MachineAdmitted && !stopped:
 		return "", false, refuseConflict("the robot is changing hands already")
 	case holder == "" || discovered:
 		return "", false, refuseConflict("the robot did not join held by its vendor or by RLark")
@@ -137,30 +111,37 @@ func (g *Gateway) robotHolder(ctx context.Context, machine *unstructured.Unstruc
 	return holder, stopped, nil
 }
 
-// askRobotHolder writes on the Machine who is to hold the robot. Discovery sightings and the Machine's reconciler
-// write its status all the time, which moves its resourceVersion without touching who asked for what: after such a
-// conflict it is also given as it is now, to be judged and asked once more. A spec that changed meanwhile is another
-// asker's, and stays a conflict.
-func (g *Gateway) askRobotHolder(ctx context.Context, machine *unstructured.Unstructured, request robotHolderRequest, actor string) (latest *unstructured.Unstructured, err error) {
-	typed, _ := fromUnstructured[stationv1alpha1.Machine](machine)
-	admit := ptr.Deref(typed.Spec.Admit, stationv1alpha1.MachineAdmit{})
-	asked := machine.DeepCopy()
-	for field, value := range map[string]any{
-		// Without an admission, the cluster the robot is to change hands in is the one it joined.
-		"clusterID": cmp.Or(admit.ClusterID, typed.Status.ClusterID),
-		"holder":    request.Holder, "offline": request.Offline,
-		"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
-	} {
-		_ = unstructured.SetNestedField(asked.Object, value, "spec", "admit", field)
+// askRobotHolder writes on the Machine who is to hold the robot; asked is false when that is who holds it already.
+// After a conflict with a write of the Machine's status alone it is judged and asked once more.
+func (g *Gateway) askRobotHolder(ctx context.Context, machine *stationv1alpha1.Machine, namespace string, request robotHolderRequest, actor string) (asked bool, refused *refusal) {
+	for retried := false; ; retried = true {
+		holder, stopped, refused := g.robotHolder(ctx, machine, namespace)
+		if refused != nil {
+			return false, refused
+		}
+		if holder == request.Holder && !stopped {
+			return false, nil
+		}
+		err := patchMachineSpec(ctx, g.machines(), machine, map[string]any{"admit": map[string]any{
+			// Without an admission, the cluster the robot is to change hands in is the one it joined.
+			"clusterID": cmp.Or(ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).ClusterID, machine.Status.ClusterID),
+			"holder":    request.Holder, "offline": request.Offline,
+			"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
+		}})
+		if apierrors.IsConflict(err) && !retried {
+			latest, readErr := getTyped[stationv1alpha1.Machine](ctx, g.machines(), machine.Name)
+			if readErr == nil && onlyStatusMoved(err, machine, &latest) {
+				machine = &latest
+				continue
+			}
+		}
+		log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace, "node", machine.Status.NodeName, "was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
+		if apierrors.IsConflict(err) {
+			return false, refuseConflict("the robot changed meanwhile; try again")
+		}
+		if err != nil {
+			return false, refuseUnavailable("Machine request failed")
+		}
+		return true, nil
 	}
-	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
-	_, err = machines.Update(ctx, asked, metav1.UpdateOptions{})
-	if !apierrors.IsConflict(err) {
-		return nil, err
-	}
-	latest, readErr := machines.Get(ctx, machine.GetName(), metav1.GetOptions{})
-	if readErr != nil || !apiequality.Semantic.DeepEqual(latest.Object["spec"], machine.Object["spec"]) {
-		return nil, err
-	}
-	return latest, err
 }

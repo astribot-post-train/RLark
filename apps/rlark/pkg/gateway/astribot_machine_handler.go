@@ -91,7 +91,7 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.Mach
 // as its own, already spent.
 func (g *Gateway) handleForgetMachine(c *gin.Context) {
 	ctx := c.Request.Context()
-	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	machines := g.machines()
 	machine, err := machines.Get(ctx, c.Param("name"), metav1.GetOptions{})
 	if err != nil {
 		respondMachineLookupError(c, err)
@@ -99,7 +99,7 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 	}
 	joinOf, err := g.machineJoins(ctx)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
+		respondRefusal(c, errNodeOperationLookup)
 		return
 	}
 	view := stations.MachineView(machine, joinOf, nil)
@@ -127,7 +127,7 @@ func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (o
 	operationClient := g.stationClient.Resource(stationidentity.NodeOperationGVR)
 	operationList, err := operationClient.Namespace("").List(ctx, selector)
 	if err != nil {
-		return 0, 0, refuse(http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
+		return 0, 0, errNodeOperationLookup
 	}
 	for _, operation := range operationList.Items {
 		if err := operationClient.Namespace(operation.GetNamespace()).Delete(ctx, operation.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
@@ -152,15 +152,16 @@ func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (o
 // A machine that is a node stays one, held as its NodeAdmission says; another is a found machine to admit again.
 func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 	ctx := c.Request.Context()
-	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	machines := g.machines()
 	machine, err := getTyped[stationv1alpha1.Machine](ctx, machines, c.Param("name"))
 	if err != nil {
 		respondMachineLookupError(c, err)
 		return
 	}
 	for retried := false; ; retried = true {
-		operation, ok := g.stoppedMachineJoin(c, &machine)
-		if !ok {
+		operation, refused := g.stoppedMachineJoin(ctx, &machine)
+		if refused != nil {
+			respondRefusal(c, refused)
 			return
 		}
 		patchErr := patchMachineSpec(ctx, machines, &machine, map[string]any{"admit": nil})
@@ -177,44 +178,38 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 	}
 }
 
-// stoppedMachineJoin is the stopped NodeOperation the Machine's status names, nil once that is gone. On a join that
-// did not stop, or that is not withdrawn here, it has answered.
-func (g *Gateway) stoppedMachineJoin(c *gin.Context, machine *stationv1alpha1.Machine) (*stationv1alpha1.NodeOperation, bool) {
-	ctx := c.Request.Context()
+// stoppedMachineJoin is the stopped NodeOperation the Machine's status names, nil once that is gone. A join that did
+// not stop, or that is not withdrawn here, is refused.
+func (g *Gateway) stoppedMachineJoin(ctx context.Context, machine *stationv1alpha1.Machine) (*stationv1alpha1.NodeOperation, *refusal) {
 	if machine.Status.Phase != stationv1alpha1.MachineAdmitted || machine.Status.Operation == "" {
-		respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the machine has no stopped join to withdraw")
-		return nil, false
+		return nil, refuse(http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the machine has no stopped join to withdraw")
 	}
 	// Then status.operation names a NodeJoin, whose own clear also takes the admission back. Once that NodeJoin is gone
 	// (its node was removed), only a withdrawal still can.
 	if machine.Status.NodeJoin != nil {
 		_, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, machine.Status.Operation, metav1.GetOptions{})
 		if err == nil {
-			respondError(c, http.StatusConflict, "MACHINE_JOINS_OVER_SSH", "the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
-			return nil, false
+			return nil, refuse(http.StatusConflict, "MACHINE_JOINS_OVER_SSH", "the machine joins over SSH: clear its join "+machine.Status.Operation+" instead")
 		}
 		if !apierrors.IsNotFound(err) {
-			respondError(c, http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
-			return nil, false
+			return nil, refuse(http.StatusBadGateway, "NODE_JOIN_LOOKUP_FAILED", "node join lookup failed")
 		}
 	}
-	namespace, err := g.stationNamespace(c, machine.Status.ClusterID)
-	if err != nil {
-		return nil, false
+	namespace, refused := g.agentNamespace(ctx, machine.Status.ClusterID)
+	if refused != nil {
+		return nil, refused
 	}
 	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace), machine.Status.Operation)
 	if apierrors.IsNotFound(err) {
-		return nil, true
+		return nil, nil
 	}
 	if err != nil {
-		respondError(c, http.StatusBadGateway, "NODE_OPERATION_LOOKUP_FAILED", "node operation lookup failed")
-		return nil, false
+		return nil, errNodeOperationLookup
 	}
 	if operation.Status.Phase != "Blocked" && operation.Status.Phase != "Failed" {
-		respondError(c, http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the join is under way: let it stop first")
-		return nil, false
+		return nil, refuse(http.StatusConflict, "MACHINE_JOIN_NOT_STOPPED", "the join is under way: let it stop first")
 	}
-	return &operation, true
+	return &operation, nil
 }
 
 // finishWithdrawal deletes the stopped operation of a Machine whose request is taken back.
@@ -235,7 +230,7 @@ func (g *Gateway) finishWithdrawal(c *gin.Context, machine *stationv1alpha1.Mach
 // machines RLark knows of, newest sighting first, and their classes.
 func (g *Gateway) handleListMachines(c *gin.Context) {
 	ctx := c.Request.Context()
-	list, err := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).List(ctx, metav1.ListOptions{})
+	list, err := g.machines().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
 		return
@@ -314,7 +309,7 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 		return
 	}
 	answers := stations.AdmitMachines(ctx, request, joins,
-		g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace),
+		g.machines(),
 		g.stationClient.Resource(stationidentity.NodeClassGVR),
 		g.stationClient.Resource(stations.RobotModelsResource),
 		c.GetString(authSubjectKey), time.Now())

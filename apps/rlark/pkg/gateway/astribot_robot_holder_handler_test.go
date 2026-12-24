@@ -140,7 +140,7 @@ func TestARobotChangesHandsThroughAStatusWriteButNotThroughAnotherAsker(t *testi
 			_ = unstructured.SetNestedField(machine.Object, map[string]interface{}{"clusterID": "cluster", "holder": "vendor", "requestedBy": "bob", "requestedAt": "2026-12-01T00:00:00Z"}, "spec", "admit")
 			client := stationHandlerClient(stationHandlerCluster("cluster", "agent"), machine)
 			conflicted := false
-			client.PrependReactor("update", "machines", func(ktesting.Action) (bool, runtime.Object, error) {
+			client.PrependReactor("patch", "machines", func(ktesting.Action) (bool, runtime.Object, error) {
 				if conflicted {
 					return false, nil, nil
 				}

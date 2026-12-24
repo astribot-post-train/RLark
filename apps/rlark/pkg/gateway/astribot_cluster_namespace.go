@@ -73,18 +73,30 @@ func (g *Gateway) registeredClusters(ctx context.Context) ([]rlarkv1alpha1.Clust
 	return listFromUnstructured[rlarkv1alpha1.Cluster](list)
 }
 
-// stationNamespace is the agent namespace of the Cluster clusterID. On failure it has answered.
-func (g *Gateway) stationNamespace(c *gin.Context, clusterID string) (string, error) {
-	cluster, err := getTyped[rlarkv1alpha1.Cluster](c.Request.Context(), g.stationClient.Resource(stationClusterGVR), clusterID)
+// machines holds every Machine, in the namespace of the SiteNetwork.
+func (g *Gateway) machines() dynamic.ResourceInterface {
+	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+}
+
+func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refusal) {
+	cluster, err := getTyped[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), clusterID)
 	if apierrors.IsNotFound(err) {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "Cluster not found")
-		return "", err
+		return "", refuse(http.StatusNotFound, CodeResourceNotFound, "Cluster not found")
 	}
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Cluster API request failed")
-		return "", err
+		return "", refuseUnavailable("Cluster API request failed")
 	}
 	return cluster.Spec.AgentNamespace, nil
+}
+
+// stationNamespace is agentNamespace for a handler: on failure it has answered.
+func (g *Gateway) stationNamespace(c *gin.Context, clusterID string) (string, error) {
+	namespace, refused := g.agentNamespace(c.Request.Context(), clusterID)
+	if refused != nil {
+		respondRefusal(c, refused)
+		return "", refused
+	}
+	return namespace, nil
 }
 
 // clusterNamespace reads the required cluster_id of the request and its Cluster's namespace. On failure it has

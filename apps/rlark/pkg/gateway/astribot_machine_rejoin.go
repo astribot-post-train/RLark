@@ -64,7 +64,7 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	machine, err := getTyped[stationv1alpha1.Machine](ctx, g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace), c.Param("name"))
+	machine, err := getTyped[stationv1alpha1.Machine](ctx, g.machines(), c.Param("name"))
 	if err != nil {
 		respondMachineLookupError(c, err)
 		return
@@ -80,7 +80,7 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 // requestRejoin writes the request on the robot's Machine once it may rejoin. A request that is there already is left
 // as it is.
 func (g *Gateway) requestRejoin(ctx context.Context, rejoin machineRejoin, actor string) (machineRejoin, *refusal) {
-	machines := g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	machines := g.machines()
 	for retried := false; ; retried = true {
 		machine := &rejoin.machine
 		if machine.Status.ClusterID != rejoin.ClusterID || rejoin.nodeName == "" || rejoin.serial == "" {
