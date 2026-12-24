@@ -2,12 +2,12 @@
 # kubectl, containerd, the CNI plugins, the image archives and the manifests. That release's installer is BASE, the
 # artifact that holds its bundle (rlark/staging-artifact, one .bundle.tar at its root); this tree gives
 # station-bootstrap, station-gateway and the scripts, and REGISTRY_CA (base64 of a PEM file, a public certificate)
-# the site registry's CA a machine trusts first, written as build.sh writes it; the build context installer-images
+# the site registry's CA a machine trusts first; the build context installer-images
 # holds <os>-<arch>/installer.tar, the tree's pinned installer images of each platform by their names (rlarkctl
 # release archive), which go into the bundle's images/ as they are: a node imports its platform's. The files are
-# exactly what build.sh lays down from the same contents, so the installer of a commit for a site is built where the
+# exactly what build.sh lays down from the same contents (lay-out-bundle.sh for both), so the installer of a commit for a site is built where the
 # commit's other images are (astribot/release/run.sh, on the office's management machine, for the live environment;
-# Kubernetes' own version changes by Dockerfile.base, which builds a new BASE). Its tag is BASE's Kubernetes part and SUFFIX: install-v1.33.13-<SUFFIX>.
+# Kubernetes' own version changes by Dockerfile.base, which builds a new BASE). Its tag is BASE's Kubernetes part and SUFFIX: install-<VERSION>-<SUFFIX>.
 #
 #   --target image     rlark/node-bootstrap, the image an operator's typed command runs and the environment's upgrade
 #                      bundle of BASE's Kubernetes version (hack/upgrade-cluster.sh IMAGE)
@@ -39,13 +39,9 @@ RUN set -e; test -n "$SUFFIX"; test -n "$(ls /installer-images/*/installer.tar)"
     mkdir /bundle && tar -C /bundle -xf /base/*.bundle.tar && rm -f /bundle/station-bootstrap; \
     cp -r /installer-images/. /bundle/images/; \
     install -m 755 /out/station-gateway /bundle/bin/station-gateway; \
-    for script in astribot/station/bootstrap/*.sh; do [ "${script##*/}" = build.sh ] || install -m 755 "$script" /bundle/; done; \
-    if [ -n "$REGISTRY_CA" ]; then \
-      certs=/bundle/certs.d/registry.rlark.internal:5443; mkdir -p "$certs"; \
-      printf '%s\n' "$(echo "$REGISTRY_CA" | base64 -d)" > "$certs/ca.crt"; \
-      install -m 644 astribot/station/bootstrap/hosts.toml "$certs/"; \
-    fi; \
-    TAG="$(cut -d- -f1-2 /bundle/tag)-${SUFFIX}"; echo "${TAG}" > /bundle/tag; \
+    CA=; if [ -n "$REGISTRY_CA" ]; then CA=/out/registry-ca.crt; echo "$REGISTRY_CA" | base64 -d > "$CA"; fi; \
+    TAG="$(cut -d- -f1-2 /bundle/tag)-${SUFFIX}"; \
+    sh astribot/station/bootstrap/lay-out-bundle.sh /bundle "$TAG" "$CA"; \
     install -m 755 /out/station-bootstrap /station-bootstrap; \
     mkdir /artifact && cp -a /bundle /artifact/files && install -m 755 /out/station-bootstrap /artifact/files/station-bootstrap; \
     tar -C /artifact/files --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "/artifact/${TAG}.bundle.tar" . && \
