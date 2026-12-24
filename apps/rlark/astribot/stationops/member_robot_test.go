@@ -23,7 +23,7 @@ func TestMemberRobotPatchRejectsReplacedNodeAndDeduplicatesRestart(t *testing.T)
 	client := fake.NewSimpleClientset(node)
 	nodes := client.CoreV1().Nodes()
 	robot := MemberRobot{Nodes: nodes, Name: node.Name, IssuedAt: time.Now()}
-	write := func(kind, value, id string) error {
+	write := func(kind commandKind, value, id string) error {
 		t.Helper()
 		target := Target{ClusterID: "cluster-a", Name: node.Name, NodeUID: "original"}
 		next, err := commandIntent(Command{Request: Request{Target: target, ID: id}, Kind: kind, Value: value}, robot.IssuedAt)

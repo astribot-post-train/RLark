@@ -70,7 +70,7 @@ func TestObservedOperationDoesNotUseUnrelatedDeviceResult(t *testing.T) {
 func TestCommandNeverDeliveredReportsExpired(t *testing.T) {
 	issued := time.Now().Add(-2 * time.Minute)
 	for _, one := range []struct {
-		kind     string
+		kind     commandKind
 		delivery ExecutionState
 		want     string
 	}{

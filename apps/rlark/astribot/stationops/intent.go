@@ -23,15 +23,15 @@ type intent struct {
 func commandIntent(command Command, issued time.Time) (intent, error) {
 	timed := timedValue(command.Value, issued)
 	switch command.Kind {
-	case "power":
+	case kindPower:
 		if slices.Contains(desiredPowers, command.Value) {
 			return intent{"power", timed}, nil
 		}
-	case "pose":
+	case kindPose:
 		if command.Value == "stop" {
 			return intent{"pose", timed}, nil
 		}
-	case "machine-restart":
+	case kindRestart:
 		if command.Value == "" {
 			return intent{"restart", restartToken(command.NodeUID, command.ID)}, nil
 		}

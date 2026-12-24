@@ -100,7 +100,7 @@ func deliverable(record *corev1.ConfigMap) (command Command, issued time.Time, o
 	command, issued, ok = readCommand(record)
 	timely := issued.Sub(created).Abs() <= 5*time.Second
 	addressed := command.Request.valid() && record.Name == commandName(command.Request)
-	return command, issued, ok && timely && addressed && command.Actor != "" && command.Kind != "pose-hold"
+	return command, issued, ok && timely && addressed && command.Actor != "" && command.Kind != kindHold
 }
 
 func (d Dispatcher) deliver(ctx context.Context, command Command, issued time.Time) error {

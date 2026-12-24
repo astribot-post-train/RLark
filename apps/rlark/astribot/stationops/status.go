@@ -78,14 +78,14 @@ func (h OperationStatus) state(ctx context.Context, node *corev1.Node, command C
 // deliveredOperation is the state of a command the device has not reported on yet.
 func deliveredOperation(command Command, issued time.Time, delivery ExecutionState) string {
 	window := time.Minute
-	if command.Kind == "machine-restart" {
+	if command.Kind == kindRestart {
 		window = 5 * time.Minute
 	}
 	switch {
 	case delivery == ExecutionRefused:
 		return "refused"
 	// The dispatcher no longer sends it. A hold is not the dispatcher's to claim: it never has a result.
-	case delivery == ExecutionPending && command.Kind != "pose-hold" && time.Since(issued) > time.Minute:
+	case delivery == ExecutionPending && command.Kind != kindHold && time.Since(issued) > time.Minute:
 		return "expired"
 	case time.Since(issued) > window:
 		return "observation-timeout"
@@ -98,11 +98,11 @@ func deliveredOperation(command Command, issued time.Time, delivery ExecutionSta
 // observedOperation is the state the device reports of a command, or "" while it has not.
 func observedOperation(command Command, issued time.Time, node *corev1.Node) string {
 	switch command.Kind {
-	case "power":
+	case kindPower:
 		if node.Annotations["station.rlark.io/operator-power-applied"] == timedValue(command.Value, issued) {
 			return "completed"
 		}
-	case "machine-restart":
+	case kindRestart:
 		token := restartToken(command.NodeUID, command.ID)
 		if node.Labels[restartCompletedLabel] == token {
 			return "completed"
@@ -110,9 +110,9 @@ func observedOperation(command Command, issued time.Time, node *corev1.Node) str
 		if node.Labels[restartExpiredLabel] == token {
 			return "expired"
 		}
-	case "pose-hold":
+	case kindHold:
 		return observedHold(command, node.Annotations["station.rlark.io/operator-hold-report"])
-	case "pose":
+	case kindPose:
 		if node.Annotations["station.rlark.io/operator-stop-applied"] == timedValue(command.Value, issued) {
 			return "completed"
 		}
