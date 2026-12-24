@@ -31,12 +31,12 @@ func Find(ctx context.Context, deployments apps.DeploymentInterface) (*appsv1.De
 		}
 	}
 	if len(found) != 1 {
-		return nil, 0, fmt.Errorf("%d Deployments of %s run the agent with --mode=cluster; a cluster has one", len(found), apis.Namespace)
+		return nil, 0, fmt.Errorf("%d Deployments of %s run the agent with --mode=cluster; a cluster has one",
+			len(found), apis.Namespace)
 	}
 	return found[0], at, nil
 }
 
-// RunsMode reports that the container runs the Agent in mode.
 func RunsMode(container corev1.Container, mode string) bool {
 	return Argument(slices.Concat(container.Command, container.Args), "--mode") == mode
 }

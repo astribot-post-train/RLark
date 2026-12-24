@@ -46,7 +46,8 @@ func loadBrokerConfig(path string) (brokerServerConfig, error) {
 	if err := decoder.Decode(&config); err != nil || decoder.Decode(new(any)) != io.EOF {
 		return config, errors.New("invalid node image broker configuration")
 	}
-	if slices.Contains([]string{config.Management, config.Listen, config.TLSCert, config.TLSKey}, "") || len(config.Members) == 0 {
+	required := []string{config.Management, config.Listen, config.TLSCert, config.TLSKey}
+	if slices.Contains(required, "") || len(config.Members) == 0 {
 		return config, errors.New("node image broker requires TLS, management identity and an explicit member inventory")
 	}
 	host, _, err := net.SplitHostPort(config.Listen)

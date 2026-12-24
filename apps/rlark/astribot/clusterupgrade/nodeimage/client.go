@@ -41,7 +41,8 @@ func NewClient(broker clusterupgrade.BrokerTrust, cluster string, executor clust
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Timeout:       15 * time.Second,
 		},
-		request: imageRequest{Cluster: cluster, Executor: executor, Plan: plan}, checkLease: checkLease, token: readBrokerToken,
+		request:    imageRequest{Cluster: cluster, Executor: executor, Plan: plan},
+		checkLease: checkLease, token: readBrokerToken,
 	}
 }
 
@@ -49,13 +50,10 @@ func NewClient(broker clusterupgrade.BrokerTrust, cluster string, executor clust
 // exists before it can perform any further Deployment writes.
 func (c *Client) VerifyRecovery(ctx context.Context, recorded NodeAgentTarget, rollingBack bool) error {
 	grant, err := c.call(ctx, readImage, &recorded)
-	if err != nil {
-		return err
-	}
-	if grant.Phase == grantRolledBack && !rollingBack {
+	if err == nil && grant.Phase == grantRolledBack && !rollingBack {
 		return errNoGrant
 	}
-	return nil
+	return err
 }
 
 func (c *Client) Read(ctx context.Context) (NodeAgentTarget, error) {

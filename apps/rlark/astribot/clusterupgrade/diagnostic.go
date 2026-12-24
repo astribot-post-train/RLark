@@ -23,7 +23,8 @@ var (
 	ErrRollbackFailed = errors.New("upgrade failed and rollback did not complete")
 	ErrTargetChanged  = errors.New("cluster Agent target changed during the upgrade")
 
-	ErrStockRecoveryUnverified = errors.New("stock upgrade recovery cannot verify the original attempt or rollback baseline")
+	ErrStockRecoveryUnverified = errors.New(
+		"stock upgrade recovery cannot verify the original attempt or rollback baseline")
 
 	ErrBatchAuthority  = errors.New("member can write upgrade approval resources or its permissions could not be verified")
 	ErrManagedBaseline = errors.New("node Agent baseline has not converged")

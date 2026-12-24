@@ -65,7 +65,8 @@ func (b broker) approvedTarget(ctx context.Context, cluster *rlark.Cluster,
 	}
 	strategy := parent.Spec.Strategy
 	approvedImage := target.ExecutorImage == pinned && child.Spec.Image == pinned
-	sameStrategy := strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
+	sameStrategy := strategy.AutoRollback == child.Spec.AutoRollback &&
+		strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
 	if !approvedImage || !sameStrategy || target.DeployConfig != child.Spec.ConfigPatch {
 		return batchplan.Target{}, errNoGrant
 	}
@@ -76,7 +77,8 @@ func (b broker) approvedTarget(ctx context.Context, cluster *rlark.Cluster,
 // not be able to write either.
 func (b broker) activeAttempt(ctx context.Context, cluster *rlark.Cluster,
 	identity clusterupgrade.ExecutorIdentity) (child rlark.ClusterUpgradeJob, parent rlark.UpgradeJob, err error) {
-	if err = b.management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
+	childKey := client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}
+	if err = b.management.Get(ctx, childKey, &child); err != nil {
 		return child, parent, err
 	}
 	owner := metav1.GetControllerOf(&child)
@@ -132,6 +134,7 @@ func activeChild(child *rlark.ClusterUpgradeJob, cluster *rlark.Cluster, owner *
 	phase := child.Status.Phase
 	running := phase == "" || phase == rlark.ClusterUpgradeJobPending || phase == rlark.ClusterUpgradeJobUpgrading
 	ownedByUpgradeJob := owner != nil && owner.Kind == "UpgradeJob" && owner.APIVersion == rlark.GroupVersion.String()
-	return running && child.DeletionTimestamp == nil && ownedByUpgradeJob &&
-		child.Annotations[batchplan.ChildClusterUIDAnnotation] == string(cluster.UID) && child.Name == owner.Name+"-"+cluster.Name
+	forCluster := child.Annotations[batchplan.ChildClusterUIDAnnotation] == string(cluster.UID)
+	return running && child.DeletionTimestamp == nil && ownedByUpgradeJob && forCluster &&
+		child.Name == owner.Name+"-"+cluster.Name
 }

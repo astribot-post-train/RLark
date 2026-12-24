@@ -16,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// brokerMember is one inventory entry and the client that verifies its executors.
 type brokerMember struct {
 	brokerMemberConfig
 	client kubernetes.Interface
@@ -44,7 +43,9 @@ func Serve(ctx context.Context, configFile string) error {
 		TLSConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
-	return httpdrain.Serve(ctx, server, 5*time.Second, func() error { return server.ListenAndServeTLS(config.TLSCert, config.TLSKey) })
+	return httpdrain.Serve(ctx, server, 5*time.Second, func() error {
+		return server.ListenAndServeTLS(config.TLSCert, config.TLSKey)
+	})
 }
 
 func newBroker(config brokerServerConfig, mgmtConfig *rest.Config) (broker, error) {

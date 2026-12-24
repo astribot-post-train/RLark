@@ -39,7 +39,6 @@ type JobPolicy struct {
 	Broker BrokerTrust
 }
 
-// BrokerTrust is the node image broker that a member policy trusts.
 type BrokerTrust struct {
 	Origin *url.URL
 	Roots  *x509.CertPool

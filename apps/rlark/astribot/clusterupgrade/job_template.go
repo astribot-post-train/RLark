@@ -72,7 +72,8 @@ func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool
 // bindExecutor gives the Job what its executor needs to verify its own Pod and Job, and lets another Pod resume it.
 func bindExecutor(job *batchv1.Job, mode, childUID string) {
 	podField := func(name, path string) corev1.EnvVar {
-		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: path}}}
+		field := &corev1.ObjectFieldSelector{FieldPath: path}
+		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{FieldRef: field}}
 	}
 	metav1.SetMetaDataLabel(&job.ObjectMeta, ChildUIDLabel, childUID)
 	executor := &job.Spec.Template.Spec.Containers[0]

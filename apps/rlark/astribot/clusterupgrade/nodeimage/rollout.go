@@ -15,23 +15,25 @@ import (
 
 // rollingOut reports that the DaemonSet's controller works on image.
 func rollingOut(ds *appsv1.DaemonSet, image string) bool {
-	status := ds.Status
-	observed := status.ObservedGeneration >= ds.Generation && status.DesiredNumberScheduled > 0 && status.NumberMisscheduled == 0
-	return observed && hasNodeAgentImage(ds.Spec.Template.Spec.Containers, image)
+	observed := ds.Status.ObservedGeneration >= ds.Generation
+	scheduled := ds.Status.DesiredNumberScheduled > 0 && ds.Status.NumberMisscheduled == 0
+	return observed && scheduled && hasNodeAgentImage(ds.Spec.Template.Spec.Containers, image)
 }
 
 func fullyAvailable(ds *appsv1.DaemonSet, image string) bool {
-	status := ds.Status
-	return rollingOut(ds, image) &&
-		status.UpdatedNumberScheduled == status.DesiredNumberScheduled && status.NumberAvailable == status.DesiredNumberScheduled
+	status, desired := ds.Status, ds.Status.DesiredNumberScheduled
+	return rollingOut(ds, image) && status.UpdatedNumberScheduled == desired && status.NumberAvailable == desired
 }
 
 func hasNodeAgentImage(containers []corev1.Container, image string) bool {
-	return slices.ContainsFunc(containers, func(c corev1.Container) bool { return c.Name == nodeagent.Name && c.Image == image })
+	return slices.ContainsFunc(containers, func(c corev1.Container) bool {
+		return c.Name == nodeagent.Name && c.Image == image
+	})
 }
 
 // observeAvailableNodeAgents accepts a rollout of image that only offline nodes still miss.
-func observeAvailableNodeAgents(ctx context.Context, member kubernetes.Interface, ds *appsv1.DaemonSet, image string) (bool, error) {
+func observeAvailableNodeAgents(ctx context.Context, member kubernetes.Interface, ds *appsv1.DaemonSet,
+	image string) (bool, error) {
 	if fullyAvailable(ds, image) {
 		return true, nil
 	}

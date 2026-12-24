@@ -132,7 +132,6 @@ func ValidateStockConfig(config, label string) error {
 	return stock.ValidateStockUpgrade(label)
 }
 
-// ValidatePinnedImage requires an image reference with a sha256 digest.
 func ValidatePinnedImage(value string) error {
 	if named, err := reference.ParseNormalizedNamed(value); err == nil {
 		if digested, ok := named.(reference.Digested); ok && digested.Digest().Algorithm().String() == "sha256" {
