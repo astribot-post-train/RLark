@@ -25,36 +25,56 @@ import (
 // the container's certificate.
 var probeClient = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}}
 
-// probe runs the startup probe, then liveness and readiness, until the run
-// ends. Without a startup probe the container counts as started at once, and
-// without a readiness probe as ready.
-func (w *podWorker) probe(ctx context.Context, pod *corev1.Pod, c *corev1.Container, st *container, spec containerSpec) {
-	if c.StartupProbe != nil && !w.check(ctx, pod, c, st, spec, "Startup", c.StartupProbe) {
-		return
+// probedRun is a run of a container whose probes run beside it.
+type probedRun struct {
+	w    *podWorker
+	pod  *corev1.Pod
+	c    *corev1.Container
+	st   *container
+	spec containerSpec
+}
+
+// probe runs the startup probe, then liveness and readiness, until ctx, and
+// with it the run, ends. A failed startup or liveness probe restarts the
+// container; readiness follows its result. Without a startup probe the
+// container counts as started at once, and without a readiness probe as ready.
+func (r probedRun) probe(ctx context.Context) {
+	if startup := r.c.StartupProbe; startup != nil {
+		started := false
+		r.repeat(ctx, "Startup", startup, func(err error) (done bool) {
+			started = err == nil
+			if err != nil {
+				r.restart("startup", startup)
+			}
+			return true
+		})
+		if !started {
+			return
+		}
 	}
-	// The run may have ended since the probe passed: its exit cleared these.
-	w.mu.Lock()
-	if ctx.Err() == nil {
-		st.started, st.ready = true, c.ReadinessProbe == nil
+	r.update(ctx, func() { r.st.started, r.st.ready = true, r.c.ReadinessProbe == nil })
+	if liveness := r.c.LivenessProbe; liveness != nil {
+		go r.repeat(ctx, "Liveness", liveness, func(err error) (done bool) {
+			if err != nil {
+				r.restart("liveness", liveness)
+			}
+			return err != nil
+		})
 	}
-	w.mu.Unlock()
-	w.notify()
-	if c.LivenessProbe != nil {
-		go w.check(ctx, pod, c, st, spec, "Liveness", c.LivenessProbe)
-	}
-	if c.ReadinessProbe != nil {
-		w.check(ctx, pod, c, st, spec, "Readiness", c.ReadinessProbe)
+	if readiness := r.c.ReadinessProbe; readiness != nil {
+		r.repeat(ctx, "Readiness", readiness, func(err error) (done bool) {
+			r.update(ctx, func() { r.st.ready = err == nil })
+			return false
+		})
 	}
 }
 
-// check runs one probe every period with the kubelet's thresholds. A startup
-// probe returns true on success; a failed startup or liveness probe restarts
-// the container; readiness follows its result until the run ends.
-func (w *podWorker) check(ctx context.Context, pod *corev1.Pod, c *corev1.Container, st *container, spec containerSpec, kind string, probe *corev1.Probe) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(time.Duration(probe.InitialDelaySeconds) * time.Second):
+// repeat runs one probe every period until ctx ends or settled reports done.
+// settled gets each result that the kubelet's thresholds let count: a success
+// or failure that ends a long enough row of the same.
+func (r probedRun) repeat(ctx context.Context, name string, probe *corev1.Probe, settled func(err error) (done bool)) {
+	if sleep(ctx, time.Duration(probe.InitialDelaySeconds)*time.Second) != nil {
+		return
 	}
 	tick := time.NewTicker(time.Duration(probe.PeriodSeconds) * time.Second)
 	defer tick.Stop()
@@ -62,38 +82,44 @@ func (w *podWorker) check(ctx context.Context, pod *corev1.Pod, c *corev1.Contai
 	for {
 		attempt, cancel := context.WithTimeout(ctx, time.Duration(probe.TimeoutSeconds)*time.Second)
 		// gRPC probes have no handler here and always pass.
-		err := w.action(attempt, c, spec, corev1.LifecycleHandler{Exec: probe.Exec, HTTPGet: probe.HTTPGet, TCPSocket: probe.TCPSocket})
+		err := r.w.action(attempt, r.c, r.spec, corev1.LifecycleHandler{Exec: probe.Exec, HTTPGet: probe.HTTPGet, TCPSocket: probe.TCPSocket})
 		cancel()
 		if ctx.Err() != nil {
-			return false
+			return
 		}
 		if err == nil {
 			successes, failures = successes+1, 0
 		} else {
 			successes, failures = 0, failures+1
-			w.p.c.recorder.Eventf(pod, corev1.EventTypeWarning, "Unhealthy", "%s probe failed: %v", kind, err)
+			r.w.p.c.recorder.Eventf(r.pod, corev1.EventTypeWarning, "Unhealthy", "%s probe failed: %v", name, err)
 		}
-		switch {
-		case kind == "Startup" && successes >= probe.SuccessThreshold:
-			return true
-		case kind != "Readiness" && failures >= probe.FailureThreshold:
-			grace := ptr.Deref(probe.TerminationGracePeriodSeconds, *pod.Spec.TerminationGracePeriodSeconds)
-			w.kill(pod, c, st, time.Duration(grace)*time.Second, fmt.Sprintf("Container %s failed %s probe, will be restarted", c.Name, strings.ToLower(kind)))
-			return false
-		case kind == "Readiness" && (successes >= probe.SuccessThreshold || failures >= probe.FailureThreshold):
-			w.mu.Lock()
-			if ctx.Err() == nil {
-				st.ready = err == nil
-			}
-			w.mu.Unlock()
-			w.notify()
+		counts := successes >= probe.SuccessThreshold || failures >= probe.FailureThreshold
+		if counts && settled(err) {
+			return
 		}
 		select {
 		case <-ctx.Done():
-			return false
+			return
 		case <-tick.C:
 		}
 	}
+}
+
+// update changes the container's state and wakes the worker. The run may have
+// ended since the probe passed: its exit cleared the state, which then stays.
+func (r probedRun) update(ctx context.Context, change func()) {
+	r.w.mu.Lock()
+	if ctx.Err() == nil {
+		change()
+	}
+	r.w.mu.Unlock()
+	r.w.notify()
+}
+
+// restart ends the container for the probe that failed; its restart policy starts it again.
+func (r probedRun) restart(name string, probe *corev1.Probe) {
+	grace := ptr.Deref(probe.TerminationGracePeriodSeconds, *r.pod.Spec.TerminationGracePeriodSeconds)
+	r.w.kill(r.pod, r.c, r.st, time.Duration(grace)*time.Second, fmt.Sprintf("Container %s failed %s probe, will be restarted", r.c.Name, name))
 }
 
 // action runs a probe or lifecycle handler against the container: exec in

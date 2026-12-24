@@ -56,7 +56,7 @@ func (w *podWorker) startContainer(pod *corev1.Pod, c *corev1.Container, st *con
 	st.spec, st.proot, st.exited = spec, cmd.Process.Pid, exited
 	w.mu.Unlock()
 	go w.await(cmd, st, startedAt, id, exited, stopProbes)
-	go w.probe(probes, pod, c, st, spec)
+	go probedRun{w, pod, c, st, spec}.probe(probes)
 }
 
 func (w *podWorker) startFailed(pod *corev1.Pod, st *container, reason string, err error) {
@@ -134,7 +134,7 @@ func (w *podWorker) await(cmd *exec.Cmd, st *container, startedAt metav1.Time, i
 // process is what c runs and how: its command, environment, user and the
 // binds of the pod's files and volumes.
 func (w *podWorker) process(pod *corev1.Pod, c *corev1.Container, img image) (containerSpec, error) {
-	env, vars, err := w.p.volumes.environment(w.start, pod, c, img, w.p.address)
+	env, vars, err := environment(w.start, w.p.c, pod, c, img, w.p.address)
 	if err != nil {
 		return containerSpec{}, err
 	}
@@ -254,39 +254,35 @@ func (w *podWorker) prepareRoot(img image, spec containerSpec, gpus bool) error 
 // them up; a named user without a group runs in its passwd group.
 func imageUser(root, spec string) (uid, gid int64, err error) {
 	user, group, _ := strings.Cut(spec, ":")
-	lookup := func(file, name string) ([]string, error) {
-		path, err := inRoot(root, "/etc/"+file)
-		if err != nil {
-			return nil, err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		for line := range strings.SplitSeq(string(data), "\n") {
-			if fields := strings.Split(line, ":"); len(fields) > 3 && fields[0] == name {
-				return fields, nil
-			}
-		}
-		return nil, fmt.Errorf("%s is not in the image's /etc/%s", name, file)
-	}
-	if uid, err = strconv.ParseInt(cmp.Or(user, "0"), 10, 32); err != nil {
-		fields, lookupErr := lookup("passwd", user)
-		if lookupErr != nil {
-			return 0, 0, lookupErr
-		}
-		uid, err = strconv.ParseInt(fields[2], 10, 32)
-		group = cmp.Or(group, fields[3])
-	}
+	uid, entry, err := lookUpID(root, "passwd", cmp.Or(user, "0"))
 	if err != nil {
 		return 0, 0, err
 	}
-	if gid, err = strconv.ParseInt(cmp.Or(group, "0"), 10, 32); err != nil {
-		fields, lookupErr := lookup("group", group)
-		if lookupErr != nil {
-			return 0, 0, lookupErr
-		}
-		gid, err = strconv.ParseInt(fields[2], 10, 32)
+	if entry != nil {
+		group = cmp.Or(group, entry[3])
 	}
+	gid, _, err = lookUpID(root, "group", cmp.Or(group, "0"))
 	return uid, gid, err
+}
+
+// lookUpID is the id name is, or the one its entry in the image's /etc/<file> gives, with that entry's fields.
+func lookUpID(root, file, name string) (id int64, entry []string, err error) {
+	if id, err = strconv.ParseInt(name, 10, 32); err == nil {
+		return id, nil, nil
+	}
+	path, err := inRoot(root, "/etc/"+file)
+	if err != nil {
+		return 0, nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, nil, err
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if fields := strings.Split(line, ":"); len(fields) > 3 && fields[0] == name {
+			id, err = strconv.ParseInt(fields[2], 10, 32)
+			return id, fields, err
+		}
+	}
+	return 0, nil, fmt.Errorf("%s is not in the image's /etc/%s", name, file)
 }

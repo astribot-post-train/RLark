@@ -87,3 +87,58 @@ func TestExecHandlerEndsWithItsCommand(t *testing.T) {
 		cancel()
 	}
 }
+
+// Each probe acts on the results its thresholds let count: startup holds the others back, readiness follows, and a
+// failed liveness probe ends the run.
+func TestProbesStartReadyAndRestart(t *testing.T) {
+	pod := testPod("main")
+	p, _ := testPods(t, fakeProot(t), pod)
+	w := newWorker(context.Background(), p, pod)
+	flags := t.TempDir()
+	probe := func(file string) *corev1.Probe {
+		return &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"test", "-e", filepath.Join(flags, file)}}},
+			PeriodSeconds: 1, TimeoutSeconds: 1, SuccessThreshold: 1, FailureThreshold: 3}
+	}
+	c := &pod.Spec.Containers[0]
+	c.StartupProbe, c.LivenessProbe, c.ReadinessProbe = probe("started"), probe("alive"), probe("ready")
+	c.ReadinessProbe.FailureThreshold, c.LivenessProbe.FailureThreshold = 1, 1
+	touch := func(file string) {
+		if err := os.WriteFile(filepath.Join(flags, file), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := &container{state: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	state := func() (started, ready, ended bool) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return st.started, st.ready, st.state.Terminated != nil
+	}
+	reach := func(what string, reached func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !reached(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("not %s", what)
+			}
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	touch("alive")
+	spec := containerSpec{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Env: []string{"PATH=" + os.Getenv("PATH")}, Log: filepath.Join(t.TempDir(), "0.log")}
+	go probedRun{w, pod, c, st, spec}.probe(ctx)
+	time.Sleep(200 * time.Millisecond)
+	if started, _, _ := state(); started {
+		t.Fatal("started before its startup probe passed")
+	}
+	touch("started")
+	reach("started", func() bool { started, _, _ := state(); return started })
+	if _, ready, _ := state(); ready {
+		t.Fatal("ready before its readiness probe passed")
+	}
+	touch("ready")
+	reach("ready", func() bool { _, ready, _ := state(); return ready })
+	os.Remove(filepath.Join(flags, "ready"))
+	reach("unready", func() bool { _, ready, _ := state(); return !ready })
+	os.Remove(filepath.Join(flags, "alive"))
+	reach("ended", func() bool { _, _, ended := state(); return ended })
+}

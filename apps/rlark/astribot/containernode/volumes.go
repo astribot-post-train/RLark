@@ -2,21 +2,17 @@ package containernode
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -28,11 +24,10 @@ import (
 // ones (secret, configMap, projected, downwardAPI) are written here, the
 // others are directories that already hold the data.
 type volumes struct {
-	cfg       Config
-	client    kubernetes.Interface
-	apiServer string
-	mu        sync.Mutex
-	tokens    map[string]token // "<pod uid>/<volume>/<path>"
+	cfg    Config
+	client kubernetes.Interface
+	mu     sync.Mutex
+	tokens map[string]token // "<pod uid>/<volume>/<path>"
 }
 
 type token struct {
@@ -40,13 +35,8 @@ type token struct {
 	refreshAt time.Time
 }
 
-type file struct {
-	data []byte
-	mode os.FileMode
-}
-
 func newVolumes(cfg Config, c *cluster) *volumes {
-	return &volumes{cfg: cfg, client: c.client, apiServer: c.apiServer, tokens: map[string]token{}}
+	return &volumes{cfg: cfg, client: c.client, tokens: map[string]token{}}
 }
 
 // mount prepares every volume of pod and returns volume name -> host path (a
@@ -231,17 +221,9 @@ func projections(vol corev1.Volume) ([]corev1.VolumeProjection, int32) {
 func (v *volumes) project(ctx context.Context, pod *corev1.Pod, volume string, source corev1.VolumeProjection, mode int32) (map[string]file, error) {
 	switch {
 	case source.Secret != nil:
-		data, err := v.secretData(ctx, pod.Namespace, source.Secret.Name, source.Secret.Optional)
-		if err != nil {
-			return nil, err
-		}
-		return keyFiles(data, source.Secret.Items, source.Secret.Optional, mode)
+		return v.keyFiles(ctx, pod, keySource{readSecret, source.Secret.Name, source.Secret.Optional}, source.Secret.Items, mode)
 	case source.ConfigMap != nil:
-		data, err := v.configMapData(ctx, pod.Namespace, source.ConfigMap.Name, source.ConfigMap.Optional)
-		if err != nil {
-			return nil, err
-		}
-		return keyFiles(data, source.ConfigMap.Items, source.ConfigMap.Optional, mode)
+		return v.keyFiles(ctx, pod, keySource{readConfigMap, source.ConfigMap.Name, source.ConfigMap.Optional}, source.ConfigMap.Items, mode)
 	case source.DownwardAPI != nil:
 		files := map[string]file{}
 		for _, item := range source.DownwardAPI.Items {
@@ -263,7 +245,11 @@ func (v *volumes) project(ctx context.Context, pod *corev1.Pod, volume string, s
 }
 
 // keyFiles is a file per key of a Secret or ConfigMap, or per item when items are named.
-func keyFiles(data map[string][]byte, items []corev1.KeyToPath, optional *bool, mode int32) (map[string]file, error) {
+func (v *volumes) keyFiles(ctx context.Context, pod *corev1.Pod, source keySource, items []corev1.KeyToPath, mode int32) (map[string]file, error) {
+	data, err := source.keys(ctx, v.client, pod)
+	if err != nil {
+		return nil, err
+	}
 	files := map[string]file{}
 	if len(items) == 0 {
 		for key, value := range data {
@@ -274,7 +260,7 @@ func keyFiles(data map[string][]byte, items []corev1.KeyToPath, optional *bool, 
 		value, ok := data[item.Key]
 		if ok {
 			files[item.Path] = file{value, os.FileMode(ptr.Deref(item.Mode, mode))}
-		} else if !ptr.Deref(optional, false) {
+		} else if !ptr.Deref(source.optional, false) {
 			return nil, fmt.Errorf("key %q not found", item.Key)
 		}
 	}
@@ -308,96 +294,4 @@ func (v *volumes) token(ctx context.Context, pod *corev1.Pod, volume string, sou
 	v.tokens[key] = token{answer.Status.Token, now.Add(lifetime * 8 / 10)}
 	v.mu.Unlock()
 	return answer.Status.Token, nil
-}
-
-// secretData reads a Secret's keys; a missing optional one is empty.
-func (v *volumes) secretData(ctx context.Context, namespace, name string, optional *bool) (map[string][]byte, error) {
-	secret, err := v.client.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) && ptr.Deref(optional, false) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return secret.Data, nil
-}
-
-// configMapData reads a ConfigMap's keys; a missing optional one is empty.
-func (v *volumes) configMapData(ctx context.Context, namespace, name string, optional *bool) (map[string][]byte, error) {
-	configMap, err := v.client.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) && ptr.Deref(optional, false) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	data := map[string][]byte{}
-	for key, value := range configMap.Data {
-		data[key] = []byte(value)
-	}
-	maps.Copy(data, configMap.BinaryData)
-	return data, nil
-}
-
-// writeAtomic is the kubelet's atomic writer: files go to a new version
-// directory, "..data" is switched to it by one rename, and every top-level
-// name is a symlink through "..data", so a reader never sees a mix of versions.
-// The version is named after the content, so an unchanged volume is not rewritten.
-func writeAtomic(dir string, files map[string]file) error {
-	paths := slices.Sorted(maps.Keys(files))
-	sum := sha256.New()
-	for _, path := range paths {
-		fmt.Fprintf(sum, "%s\x00%o\x00%d\x00", path, files[path].mode, len(files[path].data))
-		sum.Write(files[path].data)
-	}
-	version := "..v" + hex.EncodeToString(sum.Sum(nil))[:16]
-	if target, _ := os.Readlink(filepath.Join(dir, "..data")); target == version {
-		return nil
-	}
-	if err := os.RemoveAll(filepath.Join(dir, version)); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Join(dir, version), 0o755); err != nil {
-		return err
-	}
-	top := map[string]bool{}
-	for _, path := range paths {
-		full := filepath.Join(dir, version, path)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(full, files[path].data, files[path].mode); err != nil {
-			return err
-		}
-		if err := os.Chmod(full, files[path].mode); err != nil { // WriteFile's mode is cut by the umask
-			return err
-		}
-		top[strings.Split(path, "/")[0]] = true
-	}
-	os.Remove(filepath.Join(dir, "..data_tmp"))
-	if err := os.Symlink(version, filepath.Join(dir, "..data_tmp")); err != nil {
-		return err
-	}
-	if err := os.Rename(filepath.Join(dir, "..data_tmp"), filepath.Join(dir, "..data")); err != nil {
-		return err
-	}
-	for name := range top {
-		if _, err := os.Lstat(filepath.Join(dir, name)); os.IsNotExist(err) {
-			if err := os.Symlink(filepath.Join("..data", name), filepath.Join(dir, name)); err != nil {
-				return err
-			}
-		}
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if name := entry.Name(); name != "..data" && name != version && !top[name] {
-			if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

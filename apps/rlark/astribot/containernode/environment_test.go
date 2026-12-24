@@ -9,13 +9,14 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 )
 
 func TestEnvironment(t *testing.T) {
-	v, _, _ := testVolumes(t,
+	member := &cluster{apiServer: "10.254.240.1:6443", client: fake.NewClientset(
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "jobs"}, Data: map[string][]byte{"password": []byte("pw")}},
-		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: "jobs"}, Data: map[string]string{"MODE": "fast", "PATH": "/opt/bin"}})
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: "jobs"}, Data: map[string]string{"MODE": "fast", "PATH": "/opt/bin"}})}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "jobs", UID: testUID,
 		Annotations: map[string]string{"rlark.io/management-task-name": "task-1"}}}
 	c := &corev1.Container{
@@ -32,7 +33,7 @@ func TestEnvironment(t *testing.T) {
 		},
 	}
 	img := image{Config: ocispec.ImageConfig{Env: []string{"PATH=/usr/bin", "LANG=C.UTF-8"}}}
-	env, scope, err := v.environment(context.Background(), pod, c, img, "10.254.240.7")
+	env, scope, err := environment(context.Background(), member, pod, c, img, "10.254.240.7")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestEnvironment(t *testing.T) {
 	}
 
 	c.Env = []corev1.EnvVar{{Name: "P", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "db"}, Key: "nope"}}}}
-	if _, _, err := v.environment(context.Background(), pod, c, img, ""); err == nil {
+	if _, _, err := environment(context.Background(), member, pod, c, img, ""); err == nil {
 		t.Fatal("a missing required key did not fail")
 	}
 }

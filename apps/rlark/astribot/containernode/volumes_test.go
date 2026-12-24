@@ -33,7 +33,7 @@ func testVolumes(t *testing.T, objects ...runtime.Object) (*volumes, *fake.Clien
 	})
 	cfg := Config{WorkDirectory: t.TempDir(), MemoryDirectory: t.TempDir(),
 		StorageClasses: map[string]string{"kpfs": "/kpfs-regular"}}
-	return newVolumes(cfg, &cluster{client: client, apiServer: "10.254.240.1:6443"}), client, tokens
+	return newVolumes(cfg, &cluster{client: client}), client, tokens
 }
 
 func read(t *testing.T, path string) string {
