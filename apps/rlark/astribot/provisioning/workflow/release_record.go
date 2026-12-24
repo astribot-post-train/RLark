@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
@@ -22,11 +23,12 @@ const (
 )
 
 type provisionRelease struct {
-	Name     string
-	Registry string
-	Images   map[string]string
-	Addons   map[string]release.AddonState
-	Files    map[string]string
+	Name string
+	// Registry is RegistryHost:RegistryPort.
+	Registry, RegistryHost, RegistryPort string
+	Images                               map[string]string
+	Addons                               map[string]release.AddonState
+	Files                                map[string]string
 }
 
 // currentRelease reads the record, and refuses one that lacks what a new cluster is made with.
@@ -57,11 +59,11 @@ func (g *Service) currentRelease(ctx context.Context) (provisionRelease, error) 
 			missing = append(missing, file)
 		}
 	}
-	if current.Registry == "" {
-		missing = append(missing, "registry")
-	}
 	if len(missing) > 0 {
 		return provisionRelease{}, fmt.Errorf("the release record %s has no %s", current.Name, strings.Join(missing, ", "))
+	}
+	if current.RegistryHost, current.RegistryPort, err = net.SplitHostPort(current.Registry); err != nil {
+		return provisionRelease{}, fmt.Errorf("the release's registry %q is not host:port", current.Registry)
 	}
 	return current, nil
 }

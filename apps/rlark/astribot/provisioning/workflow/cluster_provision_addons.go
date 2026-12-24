@@ -187,10 +187,7 @@ func (r *provisionRun) siteCache(ctx context.Context, release provisionRelease) 
 	if err := r.g.hooks.DistributeJobSecret(ctx, siteRegistrySecret, p.Name); err != nil {
 		return "", err
 	}
-	host, port, err := net.SplitHostPort(release.Registry)
-	if err != nil {
-		return "", err
-	}
+	host, port := release.RegistryHost, release.RegistryPort
 	done, err := r.g.installProvisionAddon(ctx, p.Name, release, provisionAddon{name: "site-registry", sited: map[string]string{
 		"role": "cache", "listen": net.JoinHostPort(facts.PrivateAddress, port),
 		"nodeSelector": "kubernetes.io/hostname=" + facts.NodeName,

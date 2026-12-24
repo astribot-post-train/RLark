@@ -58,15 +58,11 @@ func (r *provisionRun) declare(ctx context.Context) (string, error) {
 		return "", err
 	}
 	facts.Release = release.Name
-	registryHost, _, err := net.SplitHostPort(release.Registry)
-	if err != nil {
-		return "", fmt.Errorf("the release's registry %q is not host:port", release.Registry)
-	}
 	server, err := url.Parse(r.g.serverAddress)
 	if err != nil || server.Hostname() == "" {
 		return "", fmt.Errorf("the Gateway's --server-address %q names no host", r.g.serverAddress)
 	}
-	origin, unread, err := r.declareNetworks(ctx, registryHost, server.Hostname())
+	origin, unread, err := r.declareNetworks(ctx, release.RegistryHost, server.Hostname())
 	if err != nil {
 		return "", err
 	}
@@ -76,7 +72,7 @@ func (r *provisionRun) declare(ctx context.Context) (string, error) {
 	}
 	readback := fmt.Sprintf("site %s; %s → %s; node %s at %s, %s; %s → %s; Pod %s, Service %s",
 		p.Spec.Site, facts.ControlPlaneName, facts.TunnelAddress, facts.NodeName, facts.TunnelAddress, as,
-		registryHost, origin, facts.PodSubnet, facts.ServiceSubnet)
+		release.RegistryHost, origin, facts.PodSubnet, facts.ServiceSubnet)
 	if len(unread) > 0 {
 		readback += "; not read (offline): " + strings.Join(unread, ", ")
 	}
