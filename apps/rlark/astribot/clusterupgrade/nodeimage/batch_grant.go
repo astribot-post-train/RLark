@@ -8,7 +8,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
-	appsv1 "k8s.io/api/apps/v1"
 	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -17,10 +16,14 @@ import (
 )
 
 // approve derives an immutable grant from the approved parent, its owned child
-// and the live member baseline. The executor is verified and holds the member Lease.
-func (b broker) approve(ctx context.Context, cluster *rlark.Cluster, member brokerMember,
-	identity clusterupgrade.ExecutorIdentity, ds *appsv1.DaemonSet) (imageGrant, error) {
-	target, err := b.approvedTarget(ctx, cluster, identity, member.ExecutorImage)
+// and the live member baseline. The caller stores it.
+func (b broker) approve(ctx context.Context, cluster *rlark.Cluster, member brokerMember, request imageRequest,
+	token string) (imageGrant, error) {
+	ds, err := member.nodeAgentsFor(ctx, request.Executor, member.ExecutorImage, token)
+	if err != nil {
+		return imageGrant{}, err
+	}
+	target, err := b.approvedTarget(ctx, cluster, request.Executor, member.ExecutorImage)
 	if err != nil {
 		return imageGrant{}, err
 	}
@@ -32,12 +35,16 @@ func (b broker) approve(ctx context.Context, cluster *rlark.Cluster, member brok
 	if !managedNodeDaemonSet(ds) || !converged {
 		return imageGrant{}, clusterupgrade.ErrManagedBaseline
 	}
-	return imageGrant{
-		ClusterUID: cluster.UID, DaemonSetUID: ds.UID, ChildUID: types.UID(identity.ChildUID),
+	grant := imageGrant{
+		ClusterUID: cluster.UID, DaemonSetUID: ds.UID, ChildUID: types.UID(request.Executor.ChildUID),
 		Before: cluster.Spec.NodeAgents.Image, Target: target.Images.NodeImage,
 		ExecutorImage: member.ExecutorImage, Deployment: target.Images.Target,
 		Phase: grantApproved, Expires: time.Now().Add(target.GrantLifetime),
-	}, nil
+	}
+	if !request.agreesWith(grant) {
+		return imageGrant{}, errNoGrant
+	}
+	return grant, nil
 }
 
 // approvedTarget returns what the approved parent plans for this Cluster, once

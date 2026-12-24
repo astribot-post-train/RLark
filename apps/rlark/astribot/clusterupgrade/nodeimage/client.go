@@ -103,8 +103,7 @@ func (c *Client) WaitReady(ctx context.Context, snap NodeAgentTarget, image stri
 }
 
 // call has recorded nil until the attempt has recorded a baseline.
-func (c *Client) call(ctx context.Context, action imageAction,
-	recorded *NodeAgentTarget) (imageResult, error) {
+func (c *Client) call(ctx context.Context, action imageAction, recorded *NodeAgentTarget) (imageResult, error) {
 	token, err := c.token()
 	if err != nil {
 		return imageResult{}, err

@@ -20,7 +20,6 @@ func rollingOut(ds *appsv1.DaemonSet, image string) bool {
 	return observed && hasNodeAgentImage(ds.Spec.Template.Spec.Containers, image)
 }
 
-// fullyAvailable reports a completed rollout of image.
 func fullyAvailable(ds *appsv1.DaemonSet, image string) bool {
 	status := ds.Status
 	return rollingOut(ds, image) &&
@@ -85,7 +84,6 @@ func onlineNodesRun(ds *appsv1.DaemonSet, image string, pods []corev1.Pod, nodes
 	return available > 0 && len(covered) == int(ds.Status.DesiredNumberScheduled)
 }
 
-// activeDaemonSetPod is a scheduled, non-terminal Pod controlled by exactly this DaemonSet.
 func activeDaemonSetPod(pod *corev1.Pod, ds *appsv1.DaemonSet) bool {
 	return pod.Spec.NodeName != "" && metav1.IsControlledBy(pod, ds) &&
 		pod.DeletionTimestamp == nil && pod.Status.Phase != corev1.PodFailed && pod.Status.Phase != corev1.PodSucceeded

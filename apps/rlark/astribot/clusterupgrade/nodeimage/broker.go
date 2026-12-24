@@ -47,6 +47,7 @@ type imageResult struct {
 // Execute re-reads and authorizes every operation. The worker supplies identity
 // and direction. The images it names are only compared with the approved ones.
 // A grant write that loses the Cluster resourceVersion race re-reads and re-authorizes.
+// Any action but observing also issues a missing grant, even one that an operator removed.
 func (b broker) Execute(ctx context.Context, request imageRequest, token string) (imageResult, error) {
 	var result imageResult
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() (err error) {
@@ -65,14 +66,24 @@ func (b broker) execute(ctx context.Context, request imageRequest, token string)
 	if err != nil {
 		return imageResult{}, err
 	}
-	grant, daemonSet, issued, err := b.verifiedGrant(ctx, cluster, member, request, token)
+	grant, err := readGrant(cluster, types.UID(request.Executor.ChildUID))
+	issue := errors.Is(err, errGrantMissing) && request.Action != observeRollout
+	if err != nil && !issue {
+		return imageResult{}, err
+	}
+	var daemonSet *appsv1.DaemonSet
+	if issue {
+		grant, err = b.approve(ctx, cluster, member, request, token)
+	} else {
+		daemonSet, err = grant.verify(ctx, member, request, token)
+	}
 	if err != nil {
 		return imageResult{}, err
 	}
 	result := imageResult{Baseline: grant.baseline(), Phase: grant.Phase}
 	switch request.Action {
 	case readImage:
-		if issued {
+		if issue {
 			err = b.storeGrant(ctx, cluster, grant)
 		}
 		return result, err
@@ -89,42 +100,32 @@ func (b broker) execute(ctx context.Context, request imageRequest, token string)
 	}
 }
 
-// verifiedGrant returns the authenticated executor's grant, which agrees with
-// its request, and the live DaemonSet it is for. Any action but observing also
-// issues a missing grant, even one that an operator removed; the caller stores it.
-func (b broker) verifiedGrant(ctx context.Context, cluster *rlark.Cluster, member brokerMember, request imageRequest,
-	token string) (grant imageGrant, daemonSet *appsv1.DaemonSet, issued bool, err error) {
-	childUID := types.UID(request.Executor.ChildUID)
-	grant, err = readGrant(cluster, childUID)
-	issued = errors.Is(err, errNoGrant) && request.Action != observeRollout && mayIssueGrant(cluster, childUID)
-	if issued {
-		grant, err = imageGrant{ExecutorImage: member.ExecutorImage}, nil
-	} else if err == nil && !time.Now().Before(grant.Expires) {
-		err = errNoGrant
+// verify authenticates the executor of a stored grant and returns the live DaemonSet that the grant is for.
+func (g imageGrant) verify(ctx context.Context, member brokerMember, request imageRequest,
+	token string) (*appsv1.DaemonSet, error) {
+	if !time.Now().Before(g.Expires) {
+		return nil, errNoGrant
 	}
+	daemonSet, err := member.nodeAgentsFor(ctx, request.Executor, g.ExecutorImage, token)
 	if err != nil {
-		return imageGrant{}, nil, false, err
+		return nil, err
 	}
-	// Authenticate before resolving the parent or disclosing the member's baseline.
-	if err := clusterupgrade.VerifyExecutor(ctx, member.client, token, grant.ExecutorImage, request.Executor); err != nil {
-		return imageGrant{}, nil, false, err
+	if !request.agreesWith(g) {
+		return nil, errNoGrant
 	}
-	daemonSet, err = member.client.AppsV1().DaemonSets(clusterupgrade.Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
-	if err != nil {
-		return imageGrant{}, nil, false, err
+	if daemonSet.UID != g.DaemonSetUID || !managedNodeDaemonSet(daemonSet) {
+		return nil, nodeagent.ErrImageDeclarationChanged
 	}
-	if issued {
-		if grant, err = b.approve(ctx, cluster, member, request.Executor, daemonSet); err != nil {
-			return imageGrant{}, nil, false, err
-		}
+	return daemonSet, nil
+}
+
+// nodeAgentsFor authenticates the executor before anything of its attempt or its member's baseline is read.
+func (m brokerMember) nodeAgentsFor(ctx context.Context, executor clusterupgrade.ExecutorIdentity,
+	image, token string) (*appsv1.DaemonSet, error) {
+	if err := clusterupgrade.VerifyExecutor(ctx, m.client, token, image, executor); err != nil {
+		return nil, err
 	}
-	if !request.agreesWith(grant) {
-		return imageGrant{}, nil, false, errNoGrant
-	}
-	if daemonSet.UID != grant.DaemonSetUID || !managedNodeDaemonSet(daemonSet) {
-		return imageGrant{}, nil, false, nodeagent.ErrImageDeclarationChanged
-	}
-	return grant, daemonSet, issued, nil
+	return m.client.AppsV1().DaemonSets(clusterupgrade.Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
 }
 
 // member refuses a Cluster that was replaced under the name in the inventory.
@@ -153,7 +154,6 @@ func (b broker) change(ctx context.Context, cluster *rlark.Cluster, grant imageG
 	return b.storeGrant(ctx, cluster, grant)
 }
 
-// storeGrant writes the grant together with the image that it declares.
 func (b broker) storeGrant(ctx context.Context, cluster *rlark.Cluster, grant imageGrant) error {
 	payload, _ := json.Marshal(grant)
 	updated := cluster.DeepCopy()

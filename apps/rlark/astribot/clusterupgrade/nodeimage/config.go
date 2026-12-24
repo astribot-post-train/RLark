@@ -34,7 +34,6 @@ type brokerServerConfig struct {
 	Members    map[string]brokerMemberConfig `json:"members"`
 }
 
-// loadBrokerConfig validates the operator-provided broker configuration once.
 func loadBrokerConfig(path string) (brokerServerConfig, error) {
 	var config brokerServerConfig
 	file, err := os.Open(path)

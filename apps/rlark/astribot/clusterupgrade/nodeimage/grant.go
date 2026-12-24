@@ -3,6 +3,7 @@ package nodeimage
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -48,29 +49,29 @@ const (
 	grantRolledBack grantPhase = "RolledBack"
 )
 
-var errNoGrant = errors.New("no matching active node Agent image grant")
+var (
+	errNoGrant = errors.New("no matching active node Agent image grant")
+	// errGrantMissing is the refusal of an attempt that may still be issued one.
+	errGrantMissing = fmt.Errorf("%w: none for this attempt", errNoGrant)
+)
 
 func readGrant(cluster *rlark.Cluster, childUID types.UID) (imageGrant, error) {
+	stored := cluster.Annotations[grantAnnotation]
 	var grant imageGrant
+	readable := json.Unmarshal([]byte(stored), &grant) == nil
+	if stored == "" || (readable && grant.ChildUID != childUID) {
+		return imageGrant{}, errGrantMissing
+	}
 	imageOnly := cluster.DeletionTimestamp == nil &&
 		cluster.Annotations[clusterupgrade.DriverAnnotation] == clusterupgrade.DriverImageOnly
-	parsed := json.Unmarshal([]byte(cluster.Annotations[grantAnnotation]), &grant) == nil
-	forChild := grant.ClusterUID == cluster.UID && grant.ChildUID == childUID
-	if !imageOnly || !parsed || !forChild {
+	// A damaged grant proves nothing about its attempt and blocks until an operator removes it.
+	if !readable || !imageOnly || grant.ClusterUID != cluster.UID {
 		return imageGrant{}, errNoGrant
 	}
 	if nodes := cluster.Spec.NodeAgents; nodes == nil || !nodes.Enabled || nodes.Image != declaredImage(grant) {
 		return imageGrant{}, nodeagent.ErrImageDeclarationChanged
 	}
 	return grant, nil
-}
-
-// mayIssueGrant admits a first grant or one for another child. A damaged grant
-// proves nothing about its attempt and blocks until an operator removes it.
-func mayIssueGrant(cluster *rlark.Cluster, childUID types.UID) bool {
-	existing := cluster.Annotations[grantAnnotation]
-	var previous imageGrant
-	return existing == "" || (json.Unmarshal([]byte(existing), &previous) == nil && previous.ChildUID != childUID)
 }
 
 // declaredImage is the node Agent image that a grant in this phase declares.

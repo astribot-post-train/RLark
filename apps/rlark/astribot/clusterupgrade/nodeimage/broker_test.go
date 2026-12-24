@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -351,7 +352,9 @@ func TestDamagedGrantBlocksIssuing(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cluster := &rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{grantAnnotation: test.grant}}}
-			require.Equal(t, test.want, mayIssueGrant(cluster, types.UID(test.child)))
+			_, err := readGrant(cluster, types.UID(test.child))
+			require.ErrorIs(t, err, errNoGrant)
+			require.Equal(t, test.want, errors.Is(err, errGrantMissing))
 		})
 	}
 }
