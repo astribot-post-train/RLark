@@ -32,10 +32,10 @@ data:
     log:
       level: warn
     storage:
-{{- if eq .Values.role "registry" }}
-{{- template "registry-store" . }}
-{{- else if eq .Values.role "mirror" }}
-{{- template "s3-store" . }}
+    {{- if eq .Values.role "registry" }}
+    {{- template "registry-store" . }}
+    {{- else if eq .Values.role "mirror" }}
+    {{- template "s3-store" . }}
       maintenance:
         readonly:
           enabled: true
@@ -43,7 +43,7 @@ data:
           enabled: false
       redirect:
         disable: false
-{{- else }}
+    {{- else }}
       filesystem:
         rootdirectory: /var/lib/registry
     proxy:
@@ -54,10 +54,10 @@ data:
       # site cut off from the origin could not serve even what it holds.
       exec:
         command: /etc/distribution/credential-helper
-{{- end }}
+    {{- end }}
     http:
       addr: {{ .Values.listen }}
-{{- if ne .Values.role "mirror" }}
+    {{- if ne .Values.role "mirror" }}
       tls:
         certificate: /run/site-registry/tls.crt
         key: /run/site-registry/tls.key
@@ -65,8 +65,8 @@ data:
       htpasswd:
         realm: RLark registry
         path: /run/site-registry/htpasswd
-{{- end }}
-{{- if eq .Values.role "cache" }}
+    {{- end }}
+  {{- if eq .Values.role "cache" }}
   upstream-ca.crt: |
 {{ indent 4 .Values.caCert }}
   credential-helper: |
@@ -75,19 +75,19 @@ data:
     [ "$1" = get ] || exit 1
     cat > /dev/null
     printf '{"Username":"%s","Secret":"%s"}' "$(cat /run/site-registry/proxy-username)" "$(cat /run/site-registry/proxy-password)"
-{{- end }}
-{{- if and (eq .Values.role "registry") .Values.localListen }}
+  {{- end }}
+  {{- if and (eq .Values.role "registry") .Values.localListen }}
   # The same store at an entry on the node's loopback, for what runs on the node itself: plain HTTP, no account.
   config-local.yml: |
     version: 0.1
     log:
       level: warn
     storage:
-{{- template "registry-store" . }}
+    {{- template "registry-store" . }}
     http:
       addr: {{ .Values.localListen }}
-{{- end }}
-{{- if .Values.volumeSize }}
+  {{- end }}
+  {{- if .Values.volumeSize }}
   volume.sh: |
     @shared node-volume.sh
-{{- end }}
+  {{- end }}
