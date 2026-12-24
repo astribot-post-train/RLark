@@ -139,23 +139,14 @@ func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
 	if ValidatePinnedImage(cluster.Spec.NodeAgents.Image) != nil {
 		return BatchTarget{}, errors.New("the current node Agent image must be pinned by sha256 digest")
 	}
-	lifetime, err := managedGrantTTL(p.timeout)
-	if err != nil {
-		return BatchTarget{}, err
+	// The Gateway plans a request before the API server applies the schema's minimum and default.
+	if p.timeout != 0 && (p.timeout < 60 || p.timeout > 3600) {
+		return BatchTarget{}, errors.New("managed upgrade timeout must be between 60 and 3600 seconds")
 	}
 	return BatchTarget{
 		ExecutorImage: p.batch.Managed.ExecutorImage, DeployConfig: p.batch.Managed.DeployConfig,
-		Managed: true, Images: p.managedImages, GrantLifetime: lifetime,
+		Managed: true, Images: p.managedImages,
+		// The Job, its rollback and one Lease handoff.
+		GrantLifetime: time.Duration(2*p.timeout+executorHandoffSeconds) * time.Second,
 	}, nil
-}
-
-// managedGrantTTL covers the Job and its rollback buffer.
-func managedGrantTTL(timeout int64) (time.Duration, error) {
-	if timeout == 0 {
-		timeout = 600
-	}
-	if timeout < 60 || timeout > 3600 {
-		return 0, errors.New("managed upgrade timeout must be between 60 and 3600 seconds")
-	}
-	return time.Duration(2*timeout+leaseDurationSeconds+60) * time.Second, nil
 }

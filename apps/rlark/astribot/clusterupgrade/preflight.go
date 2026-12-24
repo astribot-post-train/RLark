@@ -21,8 +21,8 @@ func RejectedTargetCondition(cluster, target string, err error) rlark.UpgradeJob
 	}
 }
 
-// ValidateStockTarget requires an explicit opt-in because older Astribot
-// installations may have no driver annotation or local upgrade policy.
+// ValidateStockTarget requires an explicit opt-in: the installer would rebuild
+// the workloads of an Astribot member that nobody annotated.
 func ValidateStockTarget(cluster rlark.Cluster) error {
 	if cluster.Spec.NodeAgents != nil {
 		return fmt.Errorf("upgrade target %s has managed node Agents and cannot use the stock installer", cluster.Name)
@@ -33,42 +33,23 @@ func ValidateStockTarget(cluster rlark.Cluster) error {
 	return nil
 }
 
-// Preflight validates the same named/selector precedence as the upstream
-// controller and stops an Astribot target before the stock installer can run.
+// Preflight stops an Astribot target before the stock installer can run. A
+// batch passes while one of its targets can be upgraded.
 func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
 	plan, err := ParseBatchPlan(spec)
 	if err != nil {
 		return err
 	}
-	candidates := make(map[string]rlark.Cluster, len(clusters))
-	for _, cluster := range clusters {
-		candidates[cluster.Name] = cluster
-	}
-	if len(spec.ClusterNames) == 0 && spec.ClusterSelector != nil {
-		if _, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector); err != nil {
-			return fmt.Errorf("invalid upgrade cluster selector: %w", err)
-		}
-	}
-	targets := slices.Clone(spec.ClusterNames)
-	if len(targets) == 0 {
-		for _, cluster := range clusters {
-			if batchSelects(spec, cluster) {
-				targets = append(targets, cluster.Name)
-			}
-		}
-		slices.Sort(targets)
-	}
-	if len(targets) == 0 {
-		return fmt.Errorf("no clusters match the upgrade targets")
+	targets, err := selectTargets(spec, clusters)
+	if err != nil {
+		return err
 	}
 	var rejected []error
 	for _, name := range targets {
-		cluster, ok := candidates[name]
-		if !ok {
+		at := slices.IndexFunc(clusters, func(cluster rlark.Cluster) bool { return cluster.Name == name })
+		if at < 0 {
 			rejected = append(rejected, fmt.Errorf("upgrade target cluster %s does not exist", name))
-			continue
-		}
-		if _, err := plan.ForCluster(cluster); err != nil {
+		} else if _, err := plan.ForCluster(clusters[at]); err != nil {
 			rejected = append(rejected, fmt.Errorf("upgrade target %s: %w", name, err))
 		}
 	}
@@ -76,4 +57,25 @@ func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
 		return errors.Join(rejected...)
 	}
 	return nil
+}
+
+// selectTargets has the upstream controller's precedence: names win over the selector.
+func selectTargets(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) ([]string, error) {
+	if len(spec.ClusterNames) > 0 {
+		return spec.ClusterNames, nil
+	}
+	if _, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector); err != nil {
+		return nil, fmt.Errorf("invalid upgrade cluster selector: %w", err)
+	}
+	var targets []string
+	for _, cluster := range clusters {
+		if batchSelects(spec, cluster) {
+			targets = append(targets, cluster.Name)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, errors.New("no clusters match the upgrade targets")
+	}
+	slices.Sort(targets)
+	return targets, nil
 }
