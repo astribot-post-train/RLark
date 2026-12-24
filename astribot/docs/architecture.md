@@ -161,7 +161,7 @@
 | `shared-workspace` | 团队共用目录 `/mnt/shared_workspace`：`role=server` 的集群在一台节点上建独立逻辑卷并用 Samba 共享，`role=mount` 的集群把它挂到每个节点（人的电脑）自己的文件系统里。只应答 `allowFrom` 里的站点隧道地址，不设账号；文件在每台电脑上都显示为本机那个人所有。节点用内核的 cifs 挂，不装软件，掉了 30 秒内重挂 |
 | `nvidia-gpu` | GPU 节点：NVIDIA Container Toolkit 装进运行时并设为默认，加设备插件；节点只需自带驱动 |
 | `node-ingress-shaping` | 云上推理节点的入向整形：IFB 加 CAKE 把所选网卡（默认路由那块）的入向限到略低于云给的带宽，队列从厂商的深缓冲移到本机，机器人的推理请求不再排在 KS3 大下载后面；`exempt` 网段（云内网）不限；没有 `sch_cake` 时用 htb 加 fq_codel。用节点自己的 `tc`（经 `nsenter`），镜像是发布的 busybox；被删掉就重新挂上，Pod 终止时全部撤掉 |
-| `node-kernel` | 已入网节点的内核模块和 sysctl（安装器的 `kernel()` 只在入网时跑）：在所选节点上 `modprobe`、设 sysctl，并写进节点的 `/etc/modules-load.d`、`/etc/sysctl.d` 保证重启后还在；每 60 s 核对，被改了就重设，Pod 就绪 = 全部读回是声明的值。relay 主机用它开 `tcp_bbr` 并设为默认拥塞控制。用节点自己的 `modprobe`、`sysctl`（经 `nsenter`），镜像是发布的 busybox |
+| `node-kernel` | 已入网节点的内核模块和 sysctl（安装器的 `kernel()` 只在入网时跑）：在所选节点上 `modprobe`、设 sysctl，并写进节点的 `/etc/modules-load.d`、`/etc/sysctl.d` 保证重启后还在；每 60 s 核对，被改了就重设，Pod 就绪 = 全部读回是声明的值。机器人、relay 主机和云端 hub 用它开 `tcp_bbr` 并设为默认拥塞控制。用节点自己的 `modprobe`、`sysctl`（经 `nsenter`），镜像是发布的 busybox |
 | `node-ssh-keys` | 「SSH 公钥」页上的公钥放到机器人和容器节点（`rlark.io/container-node`）以外每个节点的账户（取值 `accounts`，节点上没有的跳过）：网关把公钥写成 Job Secret `robot-ssh-keys` 发到每个集群，Addon 只读挂载，每 30 s 只换 `authorized_keys` 里注释以 `rlark-operator:` 开头的行，页上删掉的下一轮撤掉；Pod 启动时把节点的主机公钥和账户写到 Node 注解 `rlark.io/ssh-keys`，`GET /api/v1/robot-ssh` 的 ssh_config 和 known_hosts 连机器人一起列出。机器人的由 `s1u-robot` 放 |
 | `rdma-device-plugin` | 有 RoCE 网卡的节点（金山云 8×400G）：向 kubelet 报 `rdma/hca`，按 PCI 设备号选网卡，存储网卡不给。Job 有两个及以上带 GPU 的实例时，controller-manager 下发 Task 自动加一个 `rdma/hca`、`IPC_LOCK` 和 Addon 的 `environment`（NCCL 变量），并用节点网络（RoCE 网卡的地址是节点的），Job 不用写，也不用 privileged；走不了 RDMA 就报错，不退回 TCP。节点间网络会忘掉空闲会话的集群（百度云）写 `peers`，每个节点一直给对方的 UDP 4791 发小包保活。入网不自动装，给有 RoCE 的集群单独装 |
 
