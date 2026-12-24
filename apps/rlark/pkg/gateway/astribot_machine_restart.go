@@ -42,7 +42,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 	if !found {
 		return
 	}
-	if err := g.validateRollCallRobot(ctx, node, request.UID); err != nil {
+	if err := g.robotInstances().Validate(ctx, node, request.UID); err != nil {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
@@ -53,7 +53,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 	if answerRefusal(c, restartRefusal(node, request.Version)) {
 		return
 	}
-	if err := g.validateRollCallMember(ctx, namespace, name, request.UID); err != nil {
+	if err := g.robotInstances().ValidateMember(ctx, namespace, name, request.UID); err != nil {
 		respondKubeError(c, err.Error(), err)
 		return
 	}

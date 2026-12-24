@@ -73,8 +73,8 @@ func (g *Gateway) getNetworkOverview(c *gin.Context) {
 		networkUnavailable(c, err)
 		return
 	}
-	snapshot := db.NetworkSnapshot{ID: uuid.NewString(), CapturedAt: time.Now().UTC(), ClusterID: cluster, NodeUID: node}
-	if err := g.storeNetworkSnapshot(c.Request.Context(), &snapshot, &inventory); err != nil {
+	snapshot, err := pathhealth.TakeSnapshot(c.Request.Context(), g.dbClient, &inventory, cluster, node)
+	if err != nil {
 		networkUnavailable(c, err)
 		return
 	}
@@ -86,23 +86,6 @@ func (g *Gateway) getNetworkOverview(c *gin.Context) {
 		Clusters: inventory.Clusters, Nodes: inventory.Nodes, Coverage: coverage,
 		Paths: paths[:min(maxTopologyEdges, len(paths))], TopologyTruncated: len(paths) > maxTopologyEdges,
 	})
-}
-
-// storeNetworkSnapshot stores the snapshot, whose windows are then read as of its time, and gives the inventory the paths
-// they show.
-func (g *Gateway) storeNetworkSnapshot(ctx context.Context, snapshot *db.NetworkSnapshot, inventory *pathhealth.Inventory) error {
-	snapshot.Inventory, _ = json.Marshal(inventory)
-	if err := g.dbClient.CreateNetworkSnapshot(ctx, snapshot); err != nil {
-		return err
-	}
-	rows, err := g.dbClient.ReadNetworkWindows(ctx, *snapshot, nil, observability.Retention)
-	if err != nil {
-		return err
-	}
-	inventory.Paths = pathhealth.Paths(rows, *inventory, snapshot.CapturedAt)
-	pathhealth.Sort(inventory.Paths, "state", false)
-	snapshot.Inventory, _ = json.Marshal(inventory)
-	return g.dbClient.SetNetworkSnapshotInventory(ctx, *snapshot)
 }
 
 func (g *Gateway) readNetworkSnapshot(c *gin.Context) (db.NetworkSnapshot, pathhealth.Inventory, bool) {

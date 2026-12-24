@@ -3,23 +3,17 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 const roleOperator = "operator"
@@ -88,6 +82,10 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 	}
 }
 
+func (g *Gateway) robotInstances() stations.RobotInstances {
+	return stations.RobotInstances{Station: g.stationClient, ReadMember: g.readStationMember}
+}
+
 func (g *Gateway) robotsRoutes() stations.RobotRoutes {
 	return stations.RobotRoutes{
 		NodeStore: g.nodeStore(),
@@ -100,54 +98,10 @@ func (g *Gateway) robotsRoutes() stations.RobotRoutes {
 		},
 		Actor:               actorOf,
 		RespondRefusal:      respondRefusal,
-		ValidateRobot:       g.validateRollCallRobot,
-		ValidateMemberRobot: g.validateRollCallMember,
+		ValidateRobot:       g.robotInstances().Validate,
+		ValidateMemberRobot: g.robotInstances().ValidateMember,
 		ForwardPose:         g.forwardRobotPose,
 	}
-}
-
-func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1.Node, uid string) error {
-	resource := rlarkv1alpha1.GroupVersion.WithResource("nodes").GroupResource()
-	changed := apierrors.NewConflict(resource, node.Name, errors.New("site node no longer matches this robot instance"))
-	isInstance := uid != "" && string(node.Status.KubernetesNodeUID) == uid && node.DeletionTimestamp == nil
-	if !isInstance || node.Labels[stationv1alpha1.RobotModelLabel] == "" {
-		return changed
-	}
-	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(node.Namespace), node.Name)
-	if err != nil {
-		return err
-	}
-	phase := stations.EnrollmentPhase(&record)
-	recordsInstance := record.Spec.NodeUID == uid && record.DeletionTimestamp == nil
-	if !recordsInstance || phase == "Retired" || phase == "Conflict" {
-		return changed
-	}
-	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](ctx, g.clusters(), record.Spec.ClusterID)
-	if err != nil {
-		return err
-	}
-	if cluster.DeletionTimestamp != nil || cluster.Spec.AgentNamespace != node.Namespace {
-		return changed
-	}
-	return nil
-}
-
-func (g *Gateway) validateRollCallMember(ctx context.Context, namespace, name, uid string) error {
-	agent, ok := strings.CutPrefix(namespace, apis.RLarkAgentNamespacePrefix)
-	if !ok {
-		return apierrors.NewBadRequest("invalid member node identity")
-	}
-	node, status, err := stations.MemberReader(g.readStationMember).NodeMetadata(ctx, agent, name)
-	if status == http.StatusNotFound {
-		return apierrors.NewNotFound(corev1.Resource("nodes"), name)
-	}
-	if err != nil {
-		return fmt.Errorf("member node is unavailable: %w", err)
-	}
-	if string(node.UID) != uid || node.DeletionTimestamp != nil {
-		return apierrors.NewConflict(corev1.Resource("nodes"), name, errors.New("member node identity does not match the site node record"))
-	}
-	return nil
 }
 
 func (g *Gateway) forwardRobotPose(ctx context.Context, agent, node, actor string, body []byte) (*http.Response, error) {
