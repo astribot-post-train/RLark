@@ -70,13 +70,10 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		return fmt.Errorf("acquire upgrade executor lease: %w", err)
 	}
 	err = attempt.run(lease)
-	if Interrupted(lease.work, err) {
-		// The Lease stays held for the Job's next Pod.
-		err = errors.Join(err, ErrExecutorInterrupted, context.Cause(lease.work))
-		lease.guard.stopRenewing()
-		return err
+	cause := context.Cause(lease.work)
+	if lease.finish(lease.work, err, "release member upgrade lease") {
+		return errors.Join(err, ErrExecutorInterrupted, cause)
 	}
-	lease.release(ctx, "release member upgrade lease")
 	return err
 }
 

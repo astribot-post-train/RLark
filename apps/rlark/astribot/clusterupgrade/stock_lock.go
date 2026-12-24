@@ -26,10 +26,10 @@ func (s *LockedStock) readState(ctx context.Context) (*corev1.ConfigMap, error) 
 	return s.member.CoreV1().ConfigMaps(Namespace).Get(ctx, StockStateName, metav1.GetOptions{})
 }
 
-func (s *LockedStock) Release() { s.release(s.work, "release stock member upgrade lease") }
-
-// RetainForRecovery stops renewing without dropping a recovering Job's slot.
-func (s *LockedStock) RetainForRecovery() { s.guard.stopRenewing() }
+// Finish releases the Lease, or keeps it for the Job's next Pod when the attempt was interrupted.
+func (s *LockedStock) Finish(ctx context.Context, err error) (interrupted bool) {
+	return s.finish(ctx, err, "release stock member upgrade lease")
+}
 
 // HoldStockInCluster acquires the same member Lease as rlarkctl release.
 // The old upstream image cannot opt itself in: the member policy pins the

@@ -115,12 +115,9 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		config.CheckStockWrite = stock.Check
 		return upgrade.NewUpgrader(config)
 	})
-	// Keep the Lease of an interrupted attempt so its replacement Pod resumes it.
-	if clusterupgrade.Interrupted(ctx, err) {
-		stock.RetainForRecovery()
+	if stock.Finish(ctx, err) {
 		return ExitExecutorInterrupted
 	}
-	stock.Release()
 	if err == nil {
 		logger.Info("stock upgrade completed successfully")
 	} else {
