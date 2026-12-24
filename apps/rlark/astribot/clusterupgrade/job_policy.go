@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
-	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -80,11 +79,7 @@ func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, conf
 		return errUntrustedImage
 	}
 	if p.Mode == DriverStock {
-		parsed, err := types.ParseDeployConfig([]byte(config))
-		if err != nil || !parsed.IsKubernetesDataPlane() {
-			return errors.New("locked stock upgrade requires a Kubernetes data-plane DeployConfig")
-		}
-		return parsed.ValidateForUpgrade()
+		return validateStockConfig(config, "locked stock upgrade")
 	}
 	if _, _, err := parseImagePlan(config, p.Mode == ManagedNodeMode); err != nil {
 		return err

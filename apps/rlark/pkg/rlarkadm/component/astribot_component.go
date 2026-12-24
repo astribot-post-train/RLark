@@ -17,9 +17,6 @@ var stockComponents = slices.Clone(components)
 // StockDataPlaneComponents retains the separate cluster and node Agent
 // workloads for the explicitly opted-in stock installer.
 func StockDataPlaneComponents(cfg *types.DeployConfig) []types.Component {
-	if !cfg.IsKubernetesDataPlane() {
-		return nil
-	}
 	return componentsForPlane(cfg, stockComponents)
 }
 

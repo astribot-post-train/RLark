@@ -72,7 +72,7 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 		return BatchPlan{}, errors.New("invalid Astribot BatchDeployConfig")
 	}
 	if batch.Stock != nil && *batch.Stock != "" {
-		if err := validateStockConfig(*batch.Stock); err != nil {
+		if err := validateStockConfig(*batch.Stock, "stock batch"); err != nil {
 			return BatchPlan{}, err
 		}
 	}
@@ -88,18 +88,13 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 	return plan, nil
 }
 
-func validateStockConfig(config string) error {
+// validateStockConfig keeps the parser's details, which may quote the configuration, out of the error.
+func validateStockConfig(config, label string) error {
 	stock, err := types.ParseDeployConfig([]byte(config))
 	if err != nil {
-		return errors.New("invalid stock DeployConfig in batch")
+		return fmt.Errorf("invalid DeployConfig for %s", label)
 	}
-	if !stock.IsKubernetesDataPlane() {
-		return errors.New("stock batches require a Kubernetes data-plane DeployConfig")
-	}
-	if err := stock.ValidateForUpgrade(); err != nil {
-		return fmt.Errorf("stock DeployConfig: %w", err)
-	}
-	return nil
+	return stock.ValidateStockUpgrade(label)
 }
 
 func (p BatchPlan) ForCluster(cluster rlark.Cluster) (BatchTarget, error) {

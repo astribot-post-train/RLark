@@ -20,7 +20,13 @@ func loadDeployConfig(config *Config) (*types.DeployConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load deploy config: %w", err)
 	}
-	return deployConfig, validateUpgradeConfig(deployConfig, config.StockDataPlane, "stock upgrade")
+	if config.StockDataPlane {
+		return deployConfig, deployConfig.ValidateStockUpgrade("stock upgrade")
+	}
+	if err := deployConfig.ValidateForUpgrade(); err != nil {
+		return nil, fmt.Errorf("validate stock upgrade: %w", err)
+	}
+	return deployConfig, nil
 }
 
 // loadRollbackConfig reads what a failed upgrade returns to. The snapshot read under the member Lease is the only
@@ -43,15 +49,5 @@ func loadRollbackConfig(config *Config, deployConfig *types.DeployConfig) (*type
 	if err != nil {
 		return nil, fmt.Errorf("parse locked stock rollback config: %w", err)
 	}
-	return rollbackConfig, validateUpgradeConfig(rollbackConfig, true, "locked stock rollback")
-}
-
-func validateUpgradeConfig(cfg *types.DeployConfig, requireStock bool, label string) error {
-	if requireStock && !cfg.IsKubernetesDataPlane() {
-		return fmt.Errorf("%s requires a Kubernetes data-plane DeployConfig", label)
-	}
-	if err := cfg.ValidateForUpgrade(); err != nil {
-		return fmt.Errorf("validate %s: %w", label, err)
-	}
-	return nil
+	return rollbackConfig, rollbackConfig.ValidateStockUpgrade("locked stock rollback")
 }
