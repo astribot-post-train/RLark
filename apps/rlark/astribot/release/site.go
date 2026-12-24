@@ -9,6 +9,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
@@ -24,7 +25,7 @@ import (
 const (
 	agentNamespace   = "rlark-system"
 	nodeAgentDaemon  = "rlark-agent-node"
-	stationNamespace = "station-system"
+	stationNamespace = identity.StationNamespace
 )
 
 // StationDaemonSets are Station's DaemonSets in every member cluster.

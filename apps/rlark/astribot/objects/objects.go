@@ -28,6 +28,18 @@ func Typed[T any](object *unstructured.Unstructured) (T, error) {
 	return typed, nil
 }
 
+// TypedList is each of items as its API type.
+func TypedList[T any](items []unstructured.Unstructured) ([]T, error) {
+	typed := make([]T, len(items))
+	for i := range items {
+		var err error
+		if typed[i], err = Typed[T](&items[i]); err != nil {
+			return nil, err
+		}
+	}
+	return typed, nil
+}
+
 // Get reads the object name of resource.
 func Get[T any](ctx context.Context, resource dynamic.ResourceInterface, name string) (T, error) {
 	object, err := resource.Get(ctx, name, metav1.GetOptions{})
@@ -44,11 +56,5 @@ func List[T any](ctx context.Context, resource dynamic.ResourceInterface, option
 	if err != nil {
 		return nil, err
 	}
-	typed := make([]T, len(list.Items))
-	for i := range list.Items {
-		if typed[i], err = Typed[T](&list.Items[i]); err != nil {
-			return nil, err
-		}
-	}
-	return typed, nil
+	return TypedList[T](list.Items)
 }
