@@ -57,9 +57,6 @@ func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionR
 	exists := func(message string) error {
 		return &refusal{kind: AlreadyExists, message: message}
 	}
-	unavailable := func(err error) error {
-		return &refusal{kind: NotConfigured, message: err.Error()}
-	}
 	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
 	left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{})
 	if err == nil {
@@ -76,13 +73,13 @@ func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionR
 	}
 	network, err := g.siteNetwork(ctx)
 	if err != nil {
-		return unavailable(err)
+		return &refusal{kind: NotConfigured, message: err.Error()}
 	}
 	if provisioning.HasSite(network, req.Site) || provisioning.SiteOf(network, req.Cluster) != "" {
 		return exists("the SiteNetwork already has site " + req.Site + " or cluster " + req.Cluster)
 	}
 	if _, err := g.currentRelease(ctx); err != nil {
-		return unavailable(err)
+		return &refusal{kind: NotConfigured, message: err.Error()}
 	}
 	if req.NodeName == "" {
 		return nil

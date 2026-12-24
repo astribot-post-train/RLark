@@ -74,9 +74,8 @@ func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rla
 		if err != nil {
 			return false, err
 		}
-		if quantity, found := node.Status.Capacity["nvidia.com/gpu"]; found {
-			got = quantity.Value()
-		}
+		offered := node.Status.Capacity["nvidia.com/gpu"]
+		got = offered.Value()
 		return got == want, nil
 	})
 	return got, err

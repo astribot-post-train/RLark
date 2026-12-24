@@ -155,8 +155,8 @@ func (r *provisionClear) network(ctx context.Context) error {
 	return nil
 }
 
-// An incomplete ownership receipt must keep the provisioning record available
-// for recovery. An absent declaration, including one already cleared, is safe.
+// verifyProvisionNetwork says whether there are declarations of the making's to remove. An incomplete ownership receipt must
+// keep the record available for recovery; an absent declaration, including one already cleared, is safe.
 func verifyProvisionNetwork(p *rlarkv1alpha1.ClusterProvision, network *stationv1alpha1.SiteNetwork) (bool, error) {
 	owner, receipt := provisionNetworkReceipt(p, network)
 	present, matches := provisionNetworkDeclared(p, network)

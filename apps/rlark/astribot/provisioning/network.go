@@ -84,9 +84,8 @@ func RemoveClusterFromSite(network *stationv1alpha1.SiteNetwork, site, cluster s
 	if i < 0 {
 		return
 	}
-	left := slices.DeleteFunc(network.Spec.Sites[i].Clusters, func(c string) bool { return c == cluster })
-	network.Spec.Sites[i].Clusters = left
-	if len(left) > 0 {
+	clusters := &network.Spec.Sites[i].Clusters
+	if *clusters = slices.DeleteFunc(*clusters, func(c string) bool { return c == cluster }); len(*clusters) > 0 {
 		return
 	}
 	network.Spec.Sites = slices.Delete(network.Spec.Sites, i, i+1)
