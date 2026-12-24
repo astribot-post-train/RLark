@@ -140,8 +140,8 @@ func refuseControlPlane(node *corev1.Node) error {
 	return nil
 }
 
-// cordon begins a drain. Preflight refused a control-plane node some passes ago; the label looked at here is of the
-// Node that is drained now.
+// cordon begins a drain. Preflight refused a control-plane node some passes ago, and a worker that takes over its
+// cluster's control plane since (hack/move-control-plane.sh) is the same Node: the label is looked at again.
 func cordon(ctx context.Context, client kubernetes.Interface, node *corev1.Node) error {
 	if err := refuseControlPlane(node); err != nil {
 		return err
