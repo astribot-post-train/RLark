@@ -62,7 +62,7 @@ func (r ControlRoutes) setCall(c *gin.Context) {
 		Active *bool `json:"active"`
 	}
 	if c.ShouldBindJSON(&request) != nil || request.Active == nil {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "active must be true or false"))
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "active must be true or false"))
 		return
 	}
 	r.setRobotNode(c, robotCall, onOff(*request.Active), nil)
@@ -73,7 +73,7 @@ func (r ControlRoutes) setCallMute(c *gin.Context) {
 		Muted *bool `json:"muted"`
 	}
 	if c.ShouldBindJSON(&request) != nil || request.Muted == nil {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "muted must be true or false"))
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "muted must be true or false"))
 		return
 	}
 	r.setRobotNode(c, robotCallMute, onOff(*request.Muted), nil)
@@ -93,7 +93,7 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	}
 	valid := c.ShouldBindJSON(&request) == nil && request.Desired != nil && (*request.Desired == "" || *request.Desired == "home")
 	if !valid {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "desired must be \"home\" or \"\""))
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "desired must be \"home\" or \"\""))
 		return
 	}
 	if *request.Desired == "" {

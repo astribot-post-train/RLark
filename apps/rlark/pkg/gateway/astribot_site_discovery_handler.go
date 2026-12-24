@@ -32,11 +32,9 @@ func checkSiteDiscovery(discovery *stationv1alpha1.SiteNetworkDiscovery) *refuse
 	}
 	for i, raw := range discovery.Ranges {
 		prefix, err := netip.ParsePrefix(raw)
-		if err != nil || !prefix.Addr().Is4() || prefix.Bits() < 22 {
-			return refuse.Invalid(discoveryRangesRule)
-		}
 		network := prefix.Masked().String()
-		if slices.Contains(discovery.Ranges[:i], network) {
+		tooWide := err != nil || !prefix.Addr().Is4() || prefix.Bits() < 22
+		if tooWide || slices.Contains(discovery.Ranges[:i], network) {
 			return refuse.Invalid(discoveryRangesRule)
 		}
 		discovery.Ranges[i] = network

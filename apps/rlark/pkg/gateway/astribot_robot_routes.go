@@ -76,8 +76,7 @@ func (g *Gateway) robotControlRoutes() stations.ControlRoutes {
 		},
 		Actor:             actorOf,
 		IsOperator:        isOperator,
-		RespondRefusal:    respondRefusal,
-		RespondKubeError:  respondKubeError,
+		RespondFailure:    respondFailure,
 		RespondWriteError: respondCreateError,
 	}
 }

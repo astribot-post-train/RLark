@@ -38,8 +38,7 @@ const (
 	TokenPrefix = "rlsa."
 )
 
-// SecretName is the Secret the account is stored in.
-func SecretName(name string) string { return "rlark-service-account-" + name }
+func secretName(name string) string { return "rlark-service-account-" + name }
 
 // Request asks for a new account.
 type Request struct {
@@ -74,7 +73,7 @@ func (req *Request) complete() *refuse.Refusal {
 func (req *Request) secret(namespace string) *v1.Secret {
 	secret := &v1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: SecretName(req.Name), Namespace: namespace, Labels: map[string]string{Label: "true"},
+			Name: secretName(req.Name), Namespace: namespace, Labels: map[string]string{Label: "true"},
 		},
 		Type: v1.SecretTypeOpaque,
 		Data: map[string][]byte{
@@ -138,7 +137,7 @@ func noAccount(name string) error {
 }
 
 func (s Store) read(ctx context.Context, name string) (*v1.Secret, error) {
-	secret, err := s.Secrets.Get(ctx, SecretName(name), metav1.GetOptions{})
+	secret, err := s.Secrets.Get(ctx, secretName(name), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) || err == nil && secret.Labels[Label] != "true" {
 		return nil, noAccount(name)
 	}
@@ -167,29 +166,30 @@ func hashOf(token string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// issue stores the account with the hash of a new token and, when the account is delivered, replaces the job secret
-// that carries the token.
-func (s Store) issue(ctx context.Context, subject string, secret *v1.Secret, store func(*v1.Secret) error) (Issued, error) {
-	account := accountOf(secret)
+// newToken makes a token for the account, of which the secret takes the hash.
+func newToken(secret *v1.Secret) string {
 	random := make([]byte, 32)
 	_, _ = rand.Read(random) // it never fails: the process ends instead
-	token := TokenPrefix + account.Name + "." + base64.RawURLEncoding.EncodeToString(random)
+	token := TokenPrefix + string(secret.Data["name"]) + "." + base64.RawURLEncoding.EncodeToString(random)
 	secret.Data["token-sha256"] = []byte(hashOf(token))
-	if err := store(secret); err != nil {
-		return Issued{}, err
-	}
+	return token
+}
+
+// issued hands out the token whose hash is stored: when the account is delivered, in the job secret that carries it.
+func (s Store) issued(ctx context.Context, subject string, account Account, token string) Issued {
 	issued := Issued{Success: true, Name: account.Name, Token: token}
-	if account.DeliverSecret != "" {
-		err := s.JobSecrets.Put(ctx, subject, jobsecret.Secret{
-			Name: account.DeliverSecret, Description: "token of service account " + account.Name, Clusters: account.DeliverClusters,
-			Data: map[string]string{"token": token, "service-account": account.Name},
-		})
-		if err != nil {
-			log.FromContext(ctx).Error(err, "deliver the token of a service account", "name", account.Name, "secret", account.DeliverSecret)
-			issued.DeliveryError = err.Error()
-		}
+	if account.DeliverSecret == "" {
+		return issued
 	}
-	return issued, nil
+	err := s.JobSecrets.Put(ctx, subject, jobsecret.Secret{
+		Name: account.DeliverSecret, Description: "token of service account " + account.Name, Clusters: account.DeliverClusters,
+		Data: map[string]string{"token": token, "service-account": account.Name},
+	})
+	if err != nil {
+		log.FromContext(ctx).Error(err, "deliver the token of a service account", "name", account.Name, "secret", account.DeliverSecret)
+		issued.DeliveryError = err.Error()
+	}
+	return issued
 }
 
 func (s Store) Create(ctx context.Context, subject string, request Request) (Issued, error) {
@@ -204,16 +204,15 @@ func (s Store) Create(ctx context.Context, subject string, request Request) (Iss
 	}
 	secret := request.secret(s.Namespace)
 	tenant.SetIdentity(secret, tenant.DefaultID, subject)
-	return s.issue(ctx, subject, secret, func(secret *v1.Secret) error {
-		_, err := s.Secrets.Create(ctx, secret, metav1.CreateOptions{})
-		switch {
-		case apierrors.IsAlreadyExists(err):
-			return refuse.New(http.StatusConflict, refuse.InvalidRequest, "a service account of this name exists")
-		case err != nil:
-			return fmt.Errorf("create service account: %w", err)
-		}
-		return nil
-	})
+	token := newToken(secret)
+	_, err := s.Secrets.Create(ctx, secret, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return Issued{}, refuse.New(http.StatusConflict, refuse.InvalidRequest, "a service account of this name exists")
+	}
+	if err != nil {
+		return Issued{}, fmt.Errorf("create service account: %w", err)
+	}
+	return s.issued(ctx, subject, accountOf(secret), token), nil
 }
 
 // deliverable is why a new account's token cannot be delivered as asked; nil when it can.
@@ -241,12 +240,11 @@ func (s Store) Rotate(ctx context.Context, subject, name string) (Issued, error)
 	if err != nil {
 		return Issued{}, err
 	}
-	return s.issue(ctx, subject, secret, func(secret *v1.Secret) error {
-		if _, err := s.Secrets.Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("rotate service account token: %w", err)
-		}
-		return nil
-	})
+	token := newToken(secret)
+	if _, err := s.Secrets.Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
+		return Issued{}, fmt.Errorf("rotate service account token: %w", err)
+	}
+	return s.issued(ctx, subject, accountOf(secret), token), nil
 }
 
 // List is every account, by name.

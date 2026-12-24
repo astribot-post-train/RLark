@@ -3,7 +3,6 @@ package stations
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
@@ -32,8 +31,7 @@ type ControlRoutes struct {
 	AuthorizeNode     func(*gin.Context, string, string) bool
 	Actor             func(*gin.Context) string
 	IsOperator        func(*gin.Context) bool
-	RespondRefusal    func(*gin.Context, *refuse.Refusal)
-	RespondKubeError  func(*gin.Context, string, error)
+	RespondFailure    func(*gin.Context, string, error)
 	RespondWriteError func(*gin.Context, error)
 }
 
@@ -74,7 +72,7 @@ func notRobot(node *rlarkv1alpha1.Node) *refuse.Refusal {
 func (r ControlRoutes) notHeld(c *gin.Context) {
 	node, err := r.GetNode(c.Request.Context(), c.Query("namespace"), c.Param("name"))
 	if err == nil && node.Labels[RobotHolderLabel] == RobotHeldVendor {
-		r.RespondRefusal(c, refuse.New(http.StatusConflict, refuse.InvalidRequest, "the robot is held by its vendor: RLark does not drive it"))
+		r.fail(c, refuse.New(http.StatusConflict, refuse.InvalidRequest, "the robot is held by its vendor: RLark does not drive it"))
 		c.Abort()
 	}
 }
@@ -102,11 +100,7 @@ func desiredRecord(desired, by string, at time.Time) string {
 
 // fail answers a request that was not done: a refusal as it says, another error as the management API's.
 func (r ControlRoutes) fail(c *gin.Context, err error) {
-	if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
-		r.RespondRefusal(c, refused)
-		return
-	}
-	r.RespondKubeError(c, err.Error(), err)
+	r.RespondFailure(c, err.Error(), err)
 }
 
 // writeNode judges the Node with decide and writes its metadata at the version decide saw, so of two writers

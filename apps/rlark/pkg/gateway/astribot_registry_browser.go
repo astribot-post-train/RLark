@@ -38,27 +38,25 @@ type registryBrowser struct {
 	client  *http.Client
 }
 
-func (g *Gateway) registryCredential(c *gin.Context) (storedImageRegistryCredential, bool) {
+// registryCredential is the stored account of the registry the request names. On failure it has answered.
+func (g *Gateway) registryCredential(c *gin.Context) (credential storedImageRegistryCredential, ok bool) {
 	id := c.Param("id")
-	if err := validateImageRegistryID(id); err != nil {
+	if validateImageRegistryID(id) != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid registry ID")
-		return storedImageRegistryCredential{}, false
+		return credential, false
 	}
 	secret, err := getImageRegistrySecret(c.Request.Context(), g.rawClient, g.managementNamespace(), id)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			respondError(c, http.StatusNotFound, CodeResourceNotFound, "image registry not found")
-		} else {
-			respondError(c, http.StatusInternalServerError, CodeInternalError, "cannot read image registry")
-		}
-		return storedImageRegistryCredential{}, false
-	}
-	var credential storedImageRegistryCredential
-	if err := json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &credential); err != nil {
+	switch {
+	case apierrors.IsNotFound(err):
+		respondError(c, http.StatusNotFound, CodeResourceNotFound, "image registry not found")
+	case err != nil:
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "cannot read image registry")
+	case json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &credential) != nil:
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid image registry data")
-		return storedImageRegistryCredential{}, false
+	default:
+		return credential, true
 	}
-	return credential, true
+	return credential, false
 }
 
 func (g *Gateway) registryBrowser() *registryBrowser {

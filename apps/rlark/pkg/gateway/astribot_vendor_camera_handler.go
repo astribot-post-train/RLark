@@ -67,11 +67,10 @@ func (g *Gateway) robotAtAddress(ctx context.Context, address string) (*rlarkv1a
 	if err != nil {
 		return nil, err
 	}
-	var robot *rlarkv1alpha1.Node
-	for i := range nodes.Items {
+	for i := range slices.Backward(nodes.Items) {
 		if slices.Contains(nodes.Items[i].Status.Addresses, corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: address}) {
-			robot = &nodes.Items[i]
+			return &nodes.Items[i], nil
 		}
 	}
-	return robot, nil
+	return nil, nil
 }

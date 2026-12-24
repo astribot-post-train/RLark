@@ -40,7 +40,7 @@ func (r ControlRoutes) setName(c *gin.Context) {
 		Station string `json:"station"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || !stationNamePattern.MatchString(request.Station) {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, stationNameDescriptor))
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, stationNameDescriptor))
 		return
 	}
 	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")

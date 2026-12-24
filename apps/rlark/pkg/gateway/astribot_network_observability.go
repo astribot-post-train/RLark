@@ -164,13 +164,9 @@ func (g *Gateway) readNetworkSnapshot(c *gin.Context) (db.NetworkSnapshot, pathh
 }
 
 type networkPathQuery struct {
-	Transport   string
-	State       string
-	Source      string
-	Destination string
-	Sort        string
-	Order       string
-	Limit       int
+	Transport, State, Source, Destination string
+	Sort, Order                           string
+	Limit                                 int
 }
 
 func (q networkPathQuery) matches(path pathhealth.Path) bool {

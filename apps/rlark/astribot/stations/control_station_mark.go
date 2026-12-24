@@ -39,13 +39,13 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 		Holder string  `json:"holder"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Mark == nil {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "mark must be repair, disabled or an empty string"))
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "mark must be repair, disabled or an empty string"))
 		return
 	}
 	mark, reason := *request.Mark, strings.TrimSpace(request.Reason)
 	known := mark == "" || (mark == "repair" || mark == "disabled") && reason != ""
 	if !known || len(reason) > 1000 {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
 			"repair and disabled require a reason of up to 1000 bytes"))
 		return
 	}

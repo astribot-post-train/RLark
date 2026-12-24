@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -180,9 +181,6 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if secret == nil {
-		secret = &corev1.Secret{}
-	}
 	clusters, err := g.registeredClusters(ctx)
 	if err != nil || len(clusters) == 0 {
 		return err
@@ -190,7 +188,7 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 	want := jobsecret.Secret{
 		Name:        robotSSHKeysSecret,
 		Description: robotSSHKeysDescription,
-		Data:        map[string]string{robotSSHKeysKey: operatorAuthorizedKeys(secret)},
+		Data:        map[string]string{robotSSHKeysKey: operatorAuthorizedKeys(cmp.Or(secret, &corev1.Secret{}))},
 	}
 	for _, cluster := range clusters {
 		want.Clusters = append(want.Clusters, cluster.Name)

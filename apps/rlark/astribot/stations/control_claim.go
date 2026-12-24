@@ -93,13 +93,13 @@ func robotClaimMetadata(claim *RobotClaim) map[string]any {
 func (r ControlRoutes) claim(c *gin.Context) {
 	request := claimRobotRequest{LeaseSeconds: 60}
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
+		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
 			"holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600"))
 		return
 	}
 	renew, err := strconv.ParseBool(c.DefaultQuery("renew", "false"))
 	if err != nil {
-		r.RespondRefusal(c, refuse.Invalid("renew must be a boolean"))
+		r.fail(c, refuse.Invalid("renew must be a boolean"))
 		return
 	}
 	actor := r.Actor(c)
@@ -139,11 +139,11 @@ func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, r
 func (r ControlRoutes) release(c *gin.Context) {
 	force, reason, actor := c.Query("force") == "true", c.Query("reason"), r.Actor(c)
 	if force && !r.IsOperator(c) {
-		r.RespondRefusal(c, refuse.New(http.StatusForbidden, "", "administrator or operator access required"))
+		r.fail(c, refuse.New(http.StatusForbidden, "", "administrator or operator access required"))
 		return
 	}
 	if force && reason == "" {
-		r.RespondRefusal(c, refuse.Invalid("a forced release needs a reason"))
+		r.fail(c, refuse.Invalid("a forced release needs a reason"))
 		return
 	}
 	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
