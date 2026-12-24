@@ -59,50 +59,61 @@ type observationRequest struct {
 	Observation Observation `json:"observation"`
 }
 
-func (a *API) ServeHTTP(response http.ResponseWriter, r *http.Request) {
-	w := refusal{ResponseWriter: response, request: r}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	switch route := r.Method + " " + r.URL.Path; {
-	case route == "GET /healthz":
+// Handler answers the machine-facing API: a machine's code, a node's WireGuard key or a bearer token opens a route.
+func (a *API) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	case route == "GET /readyz":
-		if a.Ready(r.Context()) != nil {
-			writeError(w, http.StatusServiceUnavailable, "station API dependencies are unavailable")
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
-	case strings.HasPrefix(r.URL.Path, "/b/") || strings.HasPrefix(r.URL.Path, "/v1/bootstrap/"):
-		a.Bootstrap.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /readyz", a.readiness)
+	bootstrap := a.Bootstrap.Handler()
+	mux.Handle("/b/", bootstrap)
+	mux.Handle("/v1/bootstrap/", bootstrap)
 	// For the node's WireGuard key, with no token: its own document, its link record, how far a new node's key has
 	// reached its peers, and what a hub found on its site's network.
-	case route == "POST /v1/network/document":
-		a.Documents.ServeHTTP(w, r)
-	case route == "POST /v1/network/link":
-		a.Documents.ServeLink(w, r)
-	case route == "POST /v1/network/propagation":
-		a.Documents.ServePropagation(w, r)
-	case route == "POST /v1/network/discovery-scan":
-		a.Documents.ServeDiscoveryScan(w, r)
-	case route == "POST /v1/network/discovered":
-		a.Documents.ServeDiscovered(w, r)
-	case r.Method != http.MethodPost:
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-	default:
-		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		switch {
-		case token == "":
-			writeError(w, http.StatusUnauthorized, "bearer token required")
-		case r.URL.Path == "/v1/internal/node-network":
-			a.nodeNetwork(w, r, token)
-		case r.URL.Path == "/v1/observations":
-			a.observe(w, r, token)
-		case r.URL.Path == "/v1/network/enrollments":
-			a.enroll(w, r, token)
-		default:
-			writeError(w, http.StatusNotFound, "not found")
+	mux.HandleFunc("POST /v1/network/document", a.Documents.ServeDocument)
+	mux.HandleFunc("POST /v1/network/link", a.Documents.ServeLink)
+	mux.HandleFunc("POST /v1/network/propagation", a.Documents.ServePropagation)
+	mux.HandleFunc("POST /v1/network/discovery-scan", a.Documents.ServeDiscoveryScan)
+	mux.HandleFunc("POST /v1/network/discovered", a.Documents.ServeDiscovered)
+	mux.HandleFunc("POST /v1/internal/node-network", withToken(a.nodeNetwork))
+	mux.HandleFunc("POST /v1/observations", withToken(a.observe))
+	mux.HandleFunc("POST /v1/network/enrollments", withToken(a.enroll))
+	noRoute := withToken(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		writeError(w, http.StatusNotFound, "not found")
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
 		}
+		noRoute(w, r)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(refusal{ResponseWriter: w, request: r}, r)
+	})
+}
+
+// withToken gives answer the bearer token of the request, and refuses a request without one.
+func withToken(answer func(w http.ResponseWriter, r *http.Request, token string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "" {
+			writeError(w, http.StatusUnauthorized, "bearer token required")
+			return
+		}
+		answer(w, r, token)
 	}
+}
+
+func (a *API) readiness(w http.ResponseWriter, r *http.Request) {
+	if a.Ready(r.Context()) != nil {
+		writeError(w, http.StatusServiceUnavailable, "station API dependencies are unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
 func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) {

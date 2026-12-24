@@ -87,14 +87,14 @@ func documentHolder(kind, namespace, name, phase, key, config string) *unstructu
 	}}
 }
 
-func testNetworkDocuments(t *testing.T, now *time.Time, objects ...runtime.Object) (*API, *dynamicfake.FakeDynamicClient) {
+func testNetworkDocuments(t *testing.T, now *time.Time, objects ...runtime.Object) (http.Handler, *dynamicfake.FakeDynamicClient) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{NetworkEnrollmentGVR: "NetworkEnrollmentList", NodeAdmissionGVR: "NodeAdmissionList", NodeClassGVR: "NodeClassList", MachineGVR: "MachineList", SiteNetworkGVR: "SiteNetworkList"}, objects...)
 	documents := NewNetworkDocuments(client, EnrolledKeys(client))
 	clock := func() time.Time { return *now }
 	documents.Now, documents.Enrolled.Now, documents.Admitted.Now = clock, clock, clock
 	// Through the API: the route asks for no token.
-	return &API{Documents: documents}, client
+	return (&API{Documents: documents}).Handler(), client
 }
 
 func TestNetworkDocumentIsGivenForAProofOfTheNodesKey(t *testing.T) {
@@ -297,18 +297,20 @@ func TestNetworkDocumentProofIsTheGatewaysProof(t *testing.T) {
 	raw, _ := base64.StdEncoding.DecodeString(vectorNodeKey)
 	key, _ := ecdh.X25519().NewPrivateKey(raw)
 	node := documentNode{t, key}
-	api, _ := testNetworkDocuments(t, &now, documentHolder("NetworkEnrollment", "farm", "s1u-05-x86", "Enrolled", node.public(), `{}`))
-	for i := range api.Documents.secret {
-		api.Documents.secret[i] = 0x42
+	client := testDynamicClient(documentHolder("NetworkEnrollment", "farm", "s1u-05-x86", "Enrolled", node.public(), `{}`))
+	documents := NewNetworkDocuments(client, EnrolledKeys(client))
+	documents.Now = func() time.Time { return now }
+	for i := range documents.secret {
+		documents.secret[i] = 0x42
 	}
 	challenge, _ := base64.StdEncoding.DecodeString(vectorChallenge)
-	if got := base64.StdEncoding.EncodeToString(api.Documents.serverKey(challenge, key.PublicKey().Bytes()).PublicKey().Bytes()); got != vectorServerKey {
+	if got := base64.StdEncoding.EncodeToString(documents.serverKey(challenge, key.PublicKey().Bytes()).PublicKey().Bytes()); got != vectorServerKey {
 		t.Fatalf("server key %s", got)
 	}
 	if got := node.prove(documentAnswer{Challenge: vectorChallenge, ServerKey: vectorServerKey}); got != vectorProof {
 		t.Fatalf("proof %s", got)
 	}
-	if status, _ := node.ask(api, vectorChallenge, vectorProof); status != http.StatusOK {
+	if status, _ := node.ask((&API{Documents: documents}).Handler(), vectorChallenge, vectorProof); status != http.StatusOK {
 		t.Fatalf("the gateway's proof: %d", status)
 	}
 }

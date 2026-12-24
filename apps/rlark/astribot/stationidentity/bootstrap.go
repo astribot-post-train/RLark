@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -82,34 +81,20 @@ type BootstrapAnswer struct {
 	Taints        string                 `json:"taints,omitempty"`
 }
 
-func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Path
-	switch route := r.Method + " " + path; {
-	case r.Method == http.MethodGet && strings.HasPrefix(path, "/b/"):
-		if script, uplink := strings.CutSuffix(path, "/uplink"); uplink {
-			b.uplink(w, r, strings.TrimPrefix(script, "/b/"))
-		} else {
-			b.script(w, r, strings.TrimPrefix(path, "/b/"))
-		}
-	case route == "GET /v1/bootstrap/ca":
-		// Public: an operator's command fetches it without verifying the
-		// connection, compares it with the digest the command holds, and
-		// verifies every connection after that with it. The CA outlives the
-		// certificates it signs, so a command stays good when this API's
-		// certificate is renewed.
-		w.Header().Set("Content-Type", "application/x-pem-file")
-		_, _ = w.Write(b.CA)
-	case route == "GET /v1/bootstrap/bundle":
-		b.bundle(w, r)
-	case route == "GET /v1/bootstrap/bundle.sha256":
-		b.serveBundleDigest(w)
-	case route == "POST /v1/bootstrap/redeem":
-		b.redeem(w, r)
-	case route == "POST /v1/bootstrap/control-plane":
-		b.controlPlane(w, r)
-	default:
+// Handler answers the routes a machine that is not a node yet uses: /b/<code> and /v1/bootstrap/.
+func (b *Bootstrap) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /b/{code}", b.script)
+	mux.HandleFunc("GET /b/{code}/uplink", b.uplink)
+	mux.HandleFunc("GET /v1/bootstrap/ca", b.serveCA)
+	mux.HandleFunc("GET /v1/bootstrap/bundle", b.bundle)
+	mux.HandleFunc("GET /v1/bootstrap/bundle.sha256", b.serveBundleDigest)
+	mux.HandleFunc("POST /v1/bootstrap/redeem", b.redeem)
+	mux.HandleFunc("POST /v1/bootstrap/control-plane", b.controlPlane)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
-	}
+	})
+	return mux
 }
 
 // refusesCodes answers a request with a code while too many wrong ones come in, which keeps guessing one slow: ten
@@ -140,11 +125,11 @@ func (b *Bootstrap) countWrongCode() {
 // is the one the machine's NodeClass declares (uplink.setup), published by an addon;
 // this API does not know what is in it. The operator's command holds its
 // digest and runs it only if it is that file.
-func (b *Bootstrap) uplink(w http.ResponseWriter, r *http.Request, code string) {
+func (b *Bootstrap) uplink(w http.ResponseWriter, r *http.Request) {
 	if b.refusesCodes(w) {
 		return
 	}
-	setup, known, err := b.UplinkSetup(r.Context(), code)
+	setup, known, err := b.UplinkSetup(r.Context(), r.PathValue("code"))
 	if err != nil {
 		// The reason stays here: the caller is a machine nobody knows yet.
 		unavailable(w, "bootstrap uplink", err, "bootstrap storage unavailable")

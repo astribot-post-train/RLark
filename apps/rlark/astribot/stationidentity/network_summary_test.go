@@ -57,7 +57,7 @@ func TestNetworkSummaryEndpointRequiresDedicatedCredential(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+tc.token)
 			req.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
-			api.ServeHTTP(response, req)
+			api.Handler().ServeHTTP(response, req)
 			if response.Code != tc.status {
 				t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 			}

@@ -69,16 +69,16 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	now := time.Unix(2000, 0)
 	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": reader}}, Observations: sink, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: func() time.Time { return now }}
 	body := `{"cluster_id":"c","observation":{` + testAgent + `,"wireguard":{"interface":"st-wg0"},"probes":[{"target":"nas:445","ok":true}]}}`
-	if w := apiRequest(api, http.MethodPost, "/v1/observations", body, ""); w.Code != 401 {
+	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, ""); w.Code != 401 {
 		t.Fatalf("missing auth status=%d", w.Code)
 	}
-	if w := apiRequest(api, http.MethodPost, "/v1/observations", body, "token"); w.Code != 202 {
+	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); w.Code != 202 {
 		t.Fatalf("valid status=%d body=%s", w.Code, w.Body.String())
 	}
 	if sink.evidence[0].NodeUID != "n" || sink.items[0].Wireguard.Interface != "st-wg0" {
 		t.Fatal("stored observation was not attributed to validated subject")
 	}
-	if w := apiRequest(api, http.MethodPost, "/v1/observations", `{"cluster_id":"c","unexpected":true}`, "token"); w.Code != 400 {
+	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", `{"cluster_id":"c","unexpected":true}`, "token"); w.Code != 400 {
 		t.Fatalf("unknown field status=%d", w.Code)
 	}
 	for _, invalid := range []string{
@@ -88,12 +88,12 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 		`{"cluster_id":"c","observation":{` + testAgent + `,"wireguard":{"interface":"st-wg0","peers":[{"name":"peer","receivedBytes":-1}]}}}`,
 		`{"cluster_id":"c","observation":{` + testAgent + `,"wireguard":{"interface":"st-wg0","addresses":["10.0.0.1/32","10.0.0.1/32"]}}}`,
 	} {
-		if w := apiRequest(api, http.MethodPost, "/v1/observations", invalid, "token"); w.Code != http.StatusBadRequest {
+		if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", invalid, "token"); w.Code != http.StatusBadRequest {
 			t.Fatalf("invalid observation accepted: status=%d body=%s", w.Code, w.Body.String())
 		}
 	}
 	for _, malformed := range []string{body + ` {}`, strings.Repeat(" ", 1<<20) + body} {
-		if w := apiRequest(api, http.MethodPost, "/v1/observations", malformed, "token"); w.Code != http.StatusBadRequest {
+		if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", malformed, "token"); w.Code != http.StatusBadRequest {
 			t.Fatalf("malformed or oversized request status=%d", w.Code)
 		}
 	}
@@ -101,22 +101,22 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	badType.Header.Set("Content-Type", "text/plain")
 	badType.Header.Set("Authorization", "Bearer token")
 	badTypeResponse := httptest.NewRecorder()
-	api.ServeHTTP(badTypeResponse, badType)
+	api.Handler().ServeHTTP(badTypeResponse, badType)
 	if badTypeResponse.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("content type status=%d", badTypeResponse.Code)
 	}
 	api.Registry = testRegistry{err: errors.New("secret cluster configuration")}
-	w := apiRequest(api, http.MethodPost, "/v1/observations", body, "token")
+	w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token")
 	if w.Code != 503 || strings.Contains(w.Body.String(), "secret") {
 		t.Fatalf("registry failure leaked or wrong status: %d %s", w.Code, w.Body.String())
 	}
 	api.Registry = testRegistry{readers: map[string]IdentityReader{"c": reader}}
 	reader.err = ErrIdentityUnavailable
-	if w := apiRequest(api, http.MethodPost, "/v1/observations", body, "token"); w.Code != http.StatusServiceUnavailable {
+	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("identity dependency failure status=%d body=%s", w.Code, w.Body.String())
 	}
 	reader.err = errors.New("invalid bearer token")
-	if w := apiRequest(api, http.MethodPost, "/v1/observations", body, "token"); w.Code != http.StatusUnauthorized {
+	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); w.Code != http.StatusUnauthorized {
 		t.Fatalf("invalid identity status=%d body=%s", w.Code, w.Body.String())
 	}
 }
@@ -127,7 +127,7 @@ func logged(t *testing.T, api *API, method, path, body, token string) string {
 	var out bytes.Buffer
 	log.SetOutput(&out)
 	defer log.SetOutput(os.Stderr)
-	apiRequest(api, method, path, body, token)
+	apiRequest(api.Handler(), method, path, body, token)
 	return out.String()
 }
 
@@ -166,14 +166,14 @@ func TestTheCauseOfAGenericRefusalIsLogged(t *testing.T) {
 
 func TestHTTPReadinessIsSeparateFromLiveness(t *testing.T) {
 	api := &API{Ready: func(context.Context) error { return errors.New("private dependency detail") }}
-	if got := apiRequest(api, http.MethodGet, "/healthz", "", ""); got.Code != http.StatusOK {
+	if got := apiRequest(api.Handler(), http.MethodGet, "/healthz", "", ""); got.Code != http.StatusOK {
 		t.Fatalf("health status=%d", got.Code)
 	}
-	if got := apiRequest(api, http.MethodGet, "/readyz", "", ""); got.Code != http.StatusServiceUnavailable || strings.Contains(got.Body.String(), "private dependency detail") {
+	if got := apiRequest(api.Handler(), http.MethodGet, "/readyz", "", ""); got.Code != http.StatusServiceUnavailable || strings.Contains(got.Body.String(), "private dependency detail") {
 		t.Fatalf("dependency failure leaked or wrong readiness status: %d %s", got.Code, got.Body.String())
 	}
 	api.Ready = func(context.Context) error { return nil }
-	if got := apiRequest(api, http.MethodGet, "/readyz", "", ""); got.Code != http.StatusOK {
+	if got := apiRequest(api.Handler(), http.MethodGet, "/readyz", "", ""); got.Code != http.StatusOK {
 		t.Fatalf("ready status=%d", got.Code)
 	}
 }
@@ -188,10 +188,10 @@ func TestHTTPObservationRateLimitRunsAfterIdentityAndBeforePersistence(t *testin
 		Observations: sink, ObservationLimiter: limiter, Now: func() time.Time { return now },
 	}
 	body := `{"cluster_id":"c","observation":{` + testAgent + `}}`
-	if got := apiRequest(api, http.MethodPost, "/v1/observations", body, "token"); got.Code != http.StatusAccepted {
+	if got := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); got.Code != http.StatusAccepted {
 		t.Fatalf("initial observation status=%d %s", got.Code, got.Body.String())
 	}
-	limited := apiRequest(api, http.MethodPost, "/v1/observations", body, "token")
+	limited := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token")
 	if limited.Code != http.StatusTooManyRequests || limited.Header().Get("Retry-After") != "1" {
 		t.Fatalf("limited response=%d retry-after=%q", limited.Code, limited.Header().Get("Retry-After"))
 	}
@@ -199,7 +199,7 @@ func TestHTTPObservationRateLimitRunsAfterIdentityAndBeforePersistence(t *testin
 		t.Fatalf("rate-limited observation persisted; count=%d", len(sink.items))
 	}
 	now = now.Add(time.Second)
-	if got := apiRequest(api, http.MethodPost, "/v1/observations", body, "token"); got.Code != http.StatusAccepted {
+	if got := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); got.Code != http.StatusAccepted {
 		t.Fatalf("observation was not allowed after refill: %d %s", got.Code, got.Body.String())
 	}
 }
@@ -240,7 +240,7 @@ func TestWireguardPeerObservationValidation(t *testing.T) {
 			if tc.valid {
 				want = http.StatusAccepted
 			}
-			if w := apiRequest(api, http.MethodPost, "/v1/observations", `{"cluster_id":"c","observation":{`+testAgent+`,"wireguard":`+raw+`}}`, "token"); w.Code != want {
+			if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", `{"cluster_id":"c","observation":{`+testAgent+`,"wireguard":`+raw+`}}`, "token"); w.Code != want {
 				t.Fatalf("status = %d %s, want %d", w.Code, w.Body.String(), want)
 			}
 		})
@@ -267,7 +267,7 @@ func TestProgramObservationValidation(t *testing.T) {
 		}
 	}
 	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, Observations: &testObservationSink{}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: time.Now}
-	if w := apiRequest(api, http.MethodPost, "/v1/observations", `{"cluster_id":"c","observation":{"gateway":{"documentLevel":1,"digest":"`+digest+`","image":"x"}}}`, "token"); w.Code != http.StatusBadRequest {
+	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", `{"cluster_id":"c","observation":{"gateway":{"documentLevel":1,"digest":"`+digest+`","image":"x"}}}`, "token"); w.Code != http.StatusBadRequest {
 		t.Fatalf("a field the gateway does not state was accepted: %d", w.Code)
 	}
 }
@@ -287,4 +287,24 @@ func (f *fakeReader) CurrentNodeUID(context.Context, string) (string, error) {
 
 func validEvidence() Evidence {
 	return Evidence{ClusterID: "c", NodeName: "node", NodeUID: "n"}
+}
+
+func TestHTTPRefusesWhatNoRouteAnswers(t *testing.T) {
+	handler := (&API{}).Handler()
+	for _, test := range []struct {
+		method, path, token string
+		status              int
+	}{
+		{http.MethodGet, "/v1/observations", "token", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/unknown", "token", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/unknown", "", http.StatusUnauthorized},
+		{http.MethodPost, "/unknown", "token", http.StatusNotFound},
+		{http.MethodPost, "/b/abcdefgh2345", "", http.StatusNotFound},
+		{http.MethodGet, "/v1/bootstrap/redeem", "", http.StatusNotFound},
+	} {
+		w := apiRequest(handler, test.method, test.path, "", test.token)
+		if w.Code != test.status || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s %s: status %d, headers %v, want %d", test.method, test.path, w.Code, w.Header(), test.status)
+		}
+	}
 }

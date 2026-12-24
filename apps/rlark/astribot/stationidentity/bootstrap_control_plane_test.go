@@ -43,7 +43,7 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 		recorder, request := httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/bootstrap/control-plane",
 			strings.NewReader(`{"code":"`+code+`","public_key":"`+publicKey+`","kubeconfig":"the kubeconfig","registry_ca":"the CA","gpus":""}`))
 		request.Header.Set("Content-Type", "application/json")
-		b.ServeHTTP(recorder, request)
+		b.Handler().ServeHTTP(recorder, request)
 		return recorder.Code
 	}
 

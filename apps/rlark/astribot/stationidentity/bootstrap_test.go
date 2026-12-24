@@ -57,7 +57,7 @@ func joinableCluster(tokens bool) *kubefake.Clientset {
 // redeem shows the code over the API, as a machine does.
 func redeem(t *testing.T, b *Bootstrap, code, key string) (answer BootstrapAnswer, status int) {
 	t.Helper()
-	response := apiRequest(b, http.MethodPost, "/v1/bootstrap/redeem", `{"code":"`+code+`","public_key":"`+key+`"}`, "")
+	response := apiRequest(b.Handler(), http.MethodPost, "/v1/bootstrap/redeem", `{"code":"`+code+`","public_key":"`+key+`"}`, "")
 	if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestARefusedClusterLeavesTheCodeOpenAndSaysWhy(t *testing.T) {
 		member = cluster
 		recorder, request := httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/bootstrap/redeem", strings.NewReader(`{"code":"`+code+`","public_key":"`+key+`"}`))
 		request.Header.Set("Content-Type", "application/json")
-		b.ServeHTTP(recorder, request)
+		b.Handler().ServeHTTP(recorder, request)
 		if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), want) || !open() {
 			t.Fatalf("want %q, the code open: %d %s, open %v", want, recorder.Code, recorder.Body.String(), open())
 		}
@@ -266,7 +266,7 @@ func TestBootstrapServesTheClassUplinkSetupForAnUnredeemedCode(t *testing.T) {
 	b := &Bootstrap{Management: management, AddonsDir: addons + "/addons", CA: []byte("the CA\n"), Now: func() time.Time { return now }}
 	get := func(path string) (int, string) {
 		recorder := httptest.NewRecorder()
-		b.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		b.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 		return recorder.Code, recorder.Body.String()
 	}
 
@@ -390,7 +390,7 @@ func TestBootstrapServesTheInstallersSHA256AndReadsTheFileAgainOnlyWhenItChanges
 	b := &Bootstrap{BundleFile: bundle, Now: time.Now}
 	get := func() (int, string) {
 		recorder := httptest.NewRecorder()
-		b.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/bootstrap/bundle.sha256", nil))
+		b.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/bootstrap/bundle.sha256", nil))
 		return recorder.Code, recorder.Body.String()
 	}
 	one := sha256.Sum256([]byte("installer one"))
@@ -420,7 +420,7 @@ func TestBootstrapDigestOutlastsTheServersWriteTimeout(t *testing.T) {
 	if err := syscall.Mkfifo(bundle, 0600); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewUnstartedServer(&Bootstrap{BundleFile: bundle, Now: time.Now})
+	server := httptest.NewUnstartedServer((&Bootstrap{BundleFile: bundle, Now: time.Now}).Handler())
 	server.Config.WriteTimeout = 50 * time.Millisecond
 	server.Start()
 	defer server.Close()

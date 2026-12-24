@@ -57,13 +57,13 @@ func TestHTTPObservationMakesTheNodesRecord(t *testing.T) {
 		Now: time.Now,
 	}
 	enrollmentBody := `{"cluster_id":"cluster-a","public_key":"` + testPublicKey + `"}`
-	if response := apiRequest(api, http.MethodPost, "/v1/network/enrollments", enrollmentBody, "pod-token"); response.Code != http.StatusConflict {
+	if response := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", enrollmentBody, "pod-token"); response.Code != http.StatusConflict {
 		t.Fatalf("enrollment before the first report: status=%d body=%s", response.Code, response.Body.String())
 	}
 	observationBody := `{"cluster_id":"cluster-a","observation":{` + testAgent + `}}`
 	record := func() map[string]interface{} {
 		t.Helper()
-		if response := apiRequest(api, http.MethodPost, "/v1/observations", observationBody, "pod-token"); response.Code != http.StatusAccepted {
+		if response := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", observationBody, "pod-token"); response.Code != http.StatusAccepted {
 			t.Fatalf("report status=%d body=%s", response.Code, response.Body.String())
 		}
 		stored, err := management.Resource(NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "node-a", metav1.GetOptions{})
@@ -78,7 +78,7 @@ func TestHTTPObservationMakesTheNodesRecord(t *testing.T) {
 		first["status"].(map[string]interface{})["observation"].(map[string]interface{})["nodeUID"] != "node-uid" {
 		t.Fatalf("the record of a first report: %v", first)
 	}
-	if response := apiRequest(api, http.MethodPost, "/v1/network/enrollments", enrollmentBody, "pod-token"); response.Code != http.StatusOK {
+	if response := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", enrollmentBody, "pod-token"); response.Code != http.StatusOK {
 		t.Fatalf("enrollment of the recorded Node: status=%d body=%s", response.Code, response.Body.String())
 	}
 
@@ -92,7 +92,7 @@ func TestHTTPObservationMakesTheNodesRecord(t *testing.T) {
 		again["status"].(map[string]interface{})["observation"].(map[string]interface{})["nodeUID"] != "node-uid-again" {
 		t.Fatalf("a report of another Node of the name: %v", again)
 	}
-	if response := apiRequest(api, http.MethodPost, "/v1/network/enrollments", enrollmentBody, "pod-token"); response.Code != http.StatusConflict {
+	if response := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", enrollmentBody, "pod-token"); response.Code != http.StatusConflict {
 		t.Fatalf("enrollment of a Node the record is not of: status=%d body=%s", response.Code, response.Body.String())
 	}
 }

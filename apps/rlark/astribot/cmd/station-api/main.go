@@ -43,7 +43,7 @@ func main() {
 			if err != nil {
 				return err
 			}
-			return serve(ctx, o, api)
+			return serve(ctx, o, api.Handler())
 		},
 	}
 	o.kubeConfig.SetupFlags(cmd.Flags())

@@ -35,7 +35,7 @@ func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T
 	api := &API{Registry: testRegistry{readers: map[string]IdentityReader{"c": reader}}, Enrollments: enroller, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}, Now: time.Now}
 	body := `{"cluster_id":"c","public_key":"` + testPublicKey + `","addresses":["10.11.13.192"]}`
 
-	w := apiRequest(api, http.MethodPost, "/v1/network/enrollments", body, "token")
+	w := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", body, "token")
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
@@ -57,12 +57,12 @@ func TestHTTPEnrollmentRequiresVerifiedIdentityAndTheNodesOwnRecord(t *testing.T
 		"unknown field":  {`{"cluster_id":"c","public_key":"` + testPublicKey + `","role":"Hub"}`, http.StatusBadRequest},
 	} {
 		before := len(enroller.requests)
-		if w := apiRequest(api, http.MethodPost, "/v1/network/enrollments", test.body, "token"); w.Code != test.status || len(enroller.requests) != before {
+		if w := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", test.body, "token"); w.Code != test.status || len(enroller.requests) != before {
 			t.Errorf("%s: status %d, stored %d new requests", name, w.Code, len(enroller.requests)-before)
 		}
 	}
 	enroller.err = ErrNodeNotRecorded
-	if w := apiRequest(api, http.MethodPost, "/v1/network/enrollments", body, "token"); w.Code != http.StatusConflict {
+	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/network/enrollments", body, "token"); w.Code != http.StatusConflict {
 		t.Fatalf("a record that is not the Node's: status %d", w.Code)
 	}
 }

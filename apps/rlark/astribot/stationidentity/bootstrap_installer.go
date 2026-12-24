@@ -11,13 +11,22 @@ import (
 // script is what the operator's one command pipes into a shell: it fetches
 // the installer over a connection verified with the CA it carries and runs
 // it, the same files RLark sends a machine it joins over SSH.
-func (b *Bootstrap) script(w http.ResponseWriter, r *http.Request, code string) {
+func (b *Bootstrap) script(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
 	if !validCode(code) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	w.Header().Set("Content-Type", "text/x-shellscript")
 	_ = scripts.ExecuteTemplate(w, "install.sh.tmpl", struct{ CA, StationAPI, Code string }{string(b.CA), r.Host, code})
+}
+
+// serveCA is public: an operator's command fetches the CA without verifying the connection, compares it with the
+// digest the command holds, and verifies every connection after that with it. The CA outlives the certificates it
+// signs, so a command stays good when this API's certificate is renewed.
+func (b *Bootstrap) serveCA(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/x-pem-file")
+	_, _ = w.Write(b.CA)
 }
 
 // allowBundleRead gives an answer that takes all of the installer, about 2 GB, longer than the server gives API calls.
@@ -31,7 +40,7 @@ func (b *Bootstrap) bundle(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, b.BundleFile)
 }
 
-func (b *Bootstrap) serveBundleDigest(w http.ResponseWriter) {
+func (b *Bootstrap) serveBundleDigest(w http.ResponseWriter, _ *http.Request) {
 	// The first answer after the installer changes reads all of it.
 	b.allowBundleRead(w)
 	digest, err := b.BundleDigest()

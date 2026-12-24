@@ -111,7 +111,7 @@ func (d *NetworkDocuments) proves(publicKey, challenge, proof []byte, now time.T
 	return hmac.Equal(mac.Sum(nil), proof)
 }
 
-func (d *NetworkDocuments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (d *NetworkDocuments) ServeDocument(w http.ResponseWriter, r *http.Request) {
 	var request documentRequest
 	if !decodeBody(w, r, &request) || !d.proven(w, request) {
 		return
