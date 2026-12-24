@@ -2,7 +2,6 @@ package component
 
 import (
 	"fmt"
-	"path/filepath"
 	"strconv"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -683,11 +682,6 @@ var components = []types.Component{
 
 			if cfg.Kubernetes != nil {
 				args = append(args, "--in-cluster")
-				// Override the containerd socket path for non-standard runtimes
-				// such as k3s (/run/k3s/containerd/containerd.sock).
-				if cfg.Kubernetes.ContainerdSocket != "" {
-					args = append(args, "--containerd-socket="+cfg.Kubernetes.ContainerdSocket)
-				}
 			}
 
 			if cfg.InsecureSkipTLSVerify {
@@ -713,13 +707,7 @@ var components = []types.Component{
 			})
 			// Mount the host containerd socket so the node-agent can invoke
 			// `ctr` to pre-pull images for Kubernetes/containerd nodes.
-			// When a custom socket path is configured (e.g. k3s uses
-			// /run/k3s/containerd/containerd.sock), mount its parent
-			// directory instead of the default /run/containerd.
-			socketHostDir := "/run/containerd"
-			if cfg.Kubernetes != nil && cfg.Kubernetes.ContainerdSocket != "" {
-				socketHostDir = filepath.Dir(cfg.Kubernetes.ContainerdSocket)
-			}
+			const socketHostDir = "/run/containerd"
 			vols = append(vols, corev1.Volume{
 				Name: "containerd-socket",
 				VolumeSource: corev1.VolumeSource{
