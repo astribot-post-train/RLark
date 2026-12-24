@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { ArrowDown, ArrowRight, X } from "lucide-react";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
-import { StationLinkHealth } from "./StationLinkCharts";
 import {
   pathRttMs,
   stationLinkNeedsAttention,
@@ -11,6 +10,7 @@ import {
   stationNodeName,
 } from "./linkMetrics";
 import { linkFormatters, linkWords, probeFailedLabel, stationLinkStatuses } from "./linkText";
+import { StationLinkHealth } from "./StationLinkHealth";
 import type { StationLinkRow, StationNodeSelection } from "./stationMap";
 import type { StationMapIDs } from "./stationMapIDs";
 import type { StationMapVertex } from "./stationMapLayout";

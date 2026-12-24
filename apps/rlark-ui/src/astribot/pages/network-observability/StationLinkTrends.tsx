@@ -1,10 +1,12 @@
 import { useId, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { bilingual } from "../../i18n";
+import { sampleClock } from "../../lib/stationFormat";
 import type { StationLinkHistory, StationLinkPoint } from "./linkHistory";
 import { stationDisplayDirection } from "./linkMetrics";
 import { MetricTrack } from "./LinkMetricBar";
 import { linkFormatters, linkWords, stationLinkStatuses } from "./linkText";
+import { SampleTimeSelect } from "./SampleTimeSelect";
 import { StationLinkTracks } from "./StationLinkTracks";
 import type { StationLinkRow } from "./stationMap";
 
@@ -70,11 +72,11 @@ function LinkReadout({
   );
 }
 
-function LinkControls({ links, linkID, samples, pickedTime, clock, zh, onSelect, onPickTime }: {
+function LinkControls({ links, linkID, samples, picked, clock, zh, onSelect, onPickTime }: {
   links: StationLinkRow[];
   linkID: string;
   samples: StationLinkPoint[];
-  pickedTime: string;
+  picked?: StationLinkPoint;
   clock: Intl.DateTimeFormat;
   zh: boolean;
   onSelect: (linkID: string) => void;
@@ -95,20 +97,14 @@ function LinkControls({ links, linkID, samples, pickedTime, clock, zh, onSelect,
         ))}
       </select>
       {samples.length > 1 && (
-        <select
-          aria-label={t("选择链路采样时间", "Select link sample time")}
-          value={pickedTime}
-          onChange={(event) => onPickTime(event.target.value)}
-        >
-          <option value="">
-            {t("最新", "Latest")} {clock.format(samples.at(-1)!.time)}
-          </option>
-          {samples.map(({ time }) => (
-            <option key={time} value={time}>
-              {clock.format(time)}
-            </option>
-          ))}
-        </select>
+        <SampleTimeSelect
+          label={t("选择链路采样时间", "Select link sample time")}
+          samples={samples}
+          picked={picked}
+          clock={clock}
+          zh={zh}
+          onPick={onPickTime}
+        />
       )}
     </div>
   );
@@ -138,11 +134,7 @@ export function StationLinkTrends({ links, selected, onSelect, history, now, zh,
       ? samples.find((point) => String(point.time) === selection.time)
       : undefined;
   const reading = picked ?? samples.at(-1);
-  const clock = new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  const clock = sampleClock(zh ? "zh-CN" : "en-GB");
   return (
     <section className="station-link-diagnosis" aria-labelledby={id}>
       <header className="station-link-chart-head">
@@ -156,7 +148,7 @@ export function StationLinkTrends({ links, selected, onSelect, history, now, zh,
           links={links}
           linkID={edge.id}
           samples={samples}
-          pickedTime={picked ? selection.time : ""}
+          picked={picked}
           clock={clock}
           zh={zh}
           onSelect={onSelect}
@@ -166,55 +158,6 @@ export function StationLinkTrends({ links, selected, onSelect, history, now, zh,
       <LinkReadout sites={sites} reading={reading} zh={zh} />
       {children}
       <StationLinkTracks samples={samples} now={now} reading={reading} zh={zh} clock={clock} />
-    </section>
-  );
-}
-
-export function StationLinkHealth({
-  links,
-  zh,
-}: {
-  links: StationLinkRow[];
-  zh: boolean;
-}) {
-  const t = bilingual(zh);
-  const id = useId();
-  if (!links.length) return null;
-  const counts = Object.entries(stationLinkStatuses).map(([tone, status]) => ({
-    tone,
-    label: t(...status),
-    count: links.filter(({ edge }) => edge.tone === tone).length,
-  }));
-  let start = 0;
-  const slices = counts.flatMap(({ tone, count }) => {
-    if (!count) return [];
-    const end = start + (count / links.length) * 100;
-    const slice = `var(--station-${tone}) ${start}% ${end}%`;
-    start = end;
-    return [slice];
-  });
-  return (
-    <section className="station-link-health" aria-labelledby={id}>
-      <h3 id={id}>{t("链路状态分布", "Link status breakdown")}</h3>
-      <div className="station-link-health-body">
-        <div
-          className="station-link-donut"
-          style={{ background: `conic-gradient(${slices.join(",")})` }}
-        >
-          <div>
-            <strong>{links.length}</strong>
-            <small>{t("链路组", "Link groups")}</small>
-          </div>
-        </div>
-        <ul>
-          {counts.map(({ tone, label, count }) => (
-            <li key={tone} data-tone={tone}>
-              <span>{label}</span>
-              <strong>{count}</strong>
-            </li>
-          ))}
-        </ul>
-      </div>
     </section>
   );
 }

@@ -1,8 +1,8 @@
 import type { StationMember } from "../../lib/stationOverview";
 import type { StationLinkHistory } from "./linkHistory";
-import { StationLinkTrends } from "./StationLinkCharts";
 import { StationLinkDistribution } from "./StationLinkDistribution";
 import { StationLinkStatsTable } from "./StationLinkStatsTable";
+import { StationLinkTrends } from "./StationLinkTrends";
 import type { StationLinkRow } from "./stationMap";
 import type { StationMapIDs } from "./stationMapIDs";
 import type { StationMapSelection } from "./useStationMapSelection";

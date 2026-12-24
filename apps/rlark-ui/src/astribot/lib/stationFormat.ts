@@ -15,3 +15,7 @@ export function stationFormatters(zh: boolean, rateDigits = 2) {
       value === undefined ? missing : formatByteCount(value, zh, "/s", rateDigits),
   };
 }
+
+// The time of day a sample was taken at, to the second.
+export const sampleClock = (locale: string) =>
+  new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });

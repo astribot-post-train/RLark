@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { bilingual } from "../../i18n";
-import { stationFormatters } from "../../lib/stationFormat";
+import { sampleClock, stationFormatters } from "../../lib/stationFormat";
 import {
   stationTrendPlot,
   stationTrendWindowMs,
   type stationSegmentTrend,
   type StationTrendMetric,
 } from "../../lib/stationTrends";
+import { SampleTimeSelect } from "./SampleTimeSelect";
 import "./station-trend.css";
 
 type Samples = ReturnType<typeof stationSegmentTrend>;
@@ -18,7 +19,7 @@ function TrendChannel({
   reading,
   now,
   format,
-  formatTime,
+  clock,
 }: {
   metric: StationTrendMetric;
   label: string;
@@ -26,7 +27,7 @@ function TrendChannel({
   reading: Samples[number] | undefined;
   now: number;
   format: (value: number) => string;
-  formatTime: (time: number) => string;
+  clock: Intl.DateTimeFormat;
 }) {
   const { path, points } = stationTrendPlot(samples, metric, now);
   const value = reading?.[metric];
@@ -40,7 +41,7 @@ function TrendChannel({
         {points.map(({ x, y, value: pointValue, time }) => (
           <circle key={time} cx={x} cy={y} r={time === reading?.time ? 2.5 : 1.25}>
             <title>
-              {formatTime(time)} · {format(pointValue)}
+              {clock.format(time)} · {format(pointValue)}
             </title>
           </circle>
         ))}
@@ -53,39 +54,28 @@ export function StationTrend({ samples, now, zh }: { samples: Samples; now: numb
   const t = bilingual(zh);
   const [selectedTime, setSelectedTime] = useState("");
   const { rtt, rate } = stationFormatters(zh);
-  const clock = new Intl.DateTimeFormat(zh ? "zh-CN" : "en", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-  const formatTime = (time: number) => clock.format(time);
+  const clock = sampleClock(zh ? "zh-CN" : "en");
   const recent = samples.filter(
     (sample) => sample.time >= now - stationTrendWindowMs && sample.time <= now,
   );
   const selected = recent.find((sample) => String(sample.time) === selectedTime);
   const latest = recent.at(-1);
-  const channel = { samples: recent, reading: selected ?? latest, now, formatTime };
+  const channel = { samples: recent, reading: selected ?? latest, now, clock };
   return (
     <div className="station-trend">
       <div className="station-trend-head">
         <strong>{t("近 5 分钟趋势", "Last 5 minutes")}</strong>
         {latest && recent.length > 1 ? (
-          <select
-            aria-label={t("选择采样时间", "Select sample time")}
-            value={selected ? selectedTime : ""}
-            onChange={(event) => setSelectedTime(event.target.value)}
-          >
-            <option value="">
-              {t("最新", "Latest")} {formatTime(latest.time)}
-            </option>
-            {recent.map((sample) => (
-              <option key={sample.time} value={sample.time}>
-                {formatTime(sample.time)}
-              </option>
-            ))}
-          </select>
+          <SampleTimeSelect
+            label={t("选择采样时间", "Select sample time")}
+            samples={recent}
+            picked={selected}
+            clock={clock}
+            zh={zh}
+            onPick={setSelectedTime}
+          />
         ) : (
-          <small>{latest ? formatTime(latest.time) : t("暂无样本", "No samples")}</small>
+          <small>{latest ? clock.format(latest.time) : t("暂无样本", "No samples")}</small>
         )}
       </div>
       <TrendChannel metric="rtt" label="HTTP RTT" format={rtt} {...channel} />
