@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { newRequestID } from "../dist/test/astribot/lib/requestID.js";
+import { newRequestID } from "../dist/test/astribot/lib/randomUUID.js";
 import {
   clearRejoinObservations,
   publishRejoinObservation,
@@ -82,7 +82,7 @@ test("the remembered task is per cluster and node, and a request id is a DNS lab
   assert.equal(tracks.length, 2);
   assert.equal(tracks.find((track) => track.clusterID === "cluster-a").operationName, "join-rejoin-bbbb");
   assert.equal(tracks.find((track) => track.clusterID === "cluster-b").operationName, "join-rejoin-cccc");
-  const id = newRequestID("card", 1_700_000_000_000, () => 0.5);
+  const id = newRequestID("card");
   assert.match(id, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
   assert.ok(id.length <= 63);
 });

@@ -12,7 +12,7 @@ import {
 import {
   changedSinceRead, identityMismatch, nodeUnreadable, overtakenBy, replacedMeanwhile, restartOutstanding, restartSubmitted,
 } from "../lib/nodeRestartText";
-import { newRequestID } from "../lib/requestID";
+import { newRequestID } from "../lib/randomUUID";
 
 // The request is a one-shot Node label, not a command: the Gateway writes it, the robot's agent syncs it down and the
 // tuner acts on it once under its own guards. The console follows the Node's own records (rlark.io/restart-request-state

@@ -5,7 +5,7 @@ import { errorBody } from "./errorBody.js";
 import { DAY_MS } from "./format.js";
 import type { Machine } from "./machine.js";
 import { isOperationTerminal, listNodeOperations, newestOperation, operationCreatedAt } from "./nodeOperation.js";
-import { newRequestID } from "./requestID.js";
+import { newRequestID } from "./randomUUID.js";
 import type { RejoinRobot, RobotRejoinCardState, RobotRejoinTrack } from "./robotRejoinTask.js";
 
 // The requests behind a card's rejoin, each answering with the task the card shows next, and which operation and

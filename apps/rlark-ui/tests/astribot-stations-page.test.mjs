@@ -578,7 +578,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
 
 test("restart records tell submitted, waiting, restarting, done and failed apart", async () => {
   const { readNodeRestart, restartPhaseOf, outstandingRestart, restartUIDMatches, restartWhy } = await import("../dist/test/astribot/lib/nodeRestart.js");
-  const { newRequestID } = await import("../dist/test/astribot/lib/requestID.js");
+  const { newRequestID } = await import("../dist/test/astribot/lib/randomUUID.js");
   const label = { "rlark.io/restart-request": "ui-abc" };
   // Written, not picked up yet: outstanding, and a second request must not overwrite it.
   let observation = readNodeRestart(label, {});
@@ -606,10 +606,10 @@ test("restart records tell submitted, waiting, restarting, done and failed apart
   // Records of another request do not answer for this one.
   assert.equal(restartPhaseOf(readNodeRestart({ "rlark.io/restart-request": "ui-abc" }, { "rlark.io/restart-request-state": JSON.stringify({ profile: "other", done: "2026-11-27T10:00:00Z" }) }), "ui-abc"), "");
   // A fresh id every time, valid as a Kubernetes label value.
-  const id = newRequestID("ui", 1_700_000_000_000, () => 0.5);
+  const id = newRequestID("ui");
   assert.match(id, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
   assert.ok(id.length <= 63);
-  assert.notEqual(newRequestID("ui", 1_700_000_000_000, () => 0.25), newRequestID("ui", 1_700_000_000_000, () => 0.75));
+  assert.notEqual(newRequestID("ui"), newRequestID("ui"));
   // Identity: a missing or different UID is never the bound machine.
   assert.equal(restartUIDMatches("uid-a", "uid-a"), true);
   assert.equal(restartUIDMatches("uid-a", "uid-b"), false);
