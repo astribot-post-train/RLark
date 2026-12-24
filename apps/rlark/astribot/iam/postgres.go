@@ -97,19 +97,28 @@ func (s *PostgresStore) CreateUser(ctx context.Context, u User) error {
 	return err
 }
 
-func (s *PostgresStore) UpdateUser(ctx context.Context, u User) (result error) {
+func (s *PostgresStore) UpdateUser(ctx context.Context, u User) error {
+	return s.changeUser(ctx, u.ID, u.Disabled, `UPDATE astribot_iam_users
+		SET display_name=?,role=?,disabled=?,updated_at=now() WHERE id=?`, u.DisplayName, u.Role, u.Disabled, u.ID)
+}
+
+func (s *PostgresStore) SetPassword(ctx context.Context, id, hash string) error {
+	return s.changeUser(ctx, id, true, `UPDATE astribot_iam_users
+		SET password_hash=?,updated_at=now() WHERE id=?`, hash, id)
+}
+
+// changeUser runs the update of one user and, with endSessions, signs the user out everywhere: both or neither.
+func (s *PostgresStore) changeUser(ctx context.Context, id string, endSessions bool, update string, args ...any) (result error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer rollbackIAMTransaction(tx, &result)
-	if err := updatedOne(tx.ExecContext(ctx, `UPDATE astribot_iam_users
-		SET display_name=?,role=?,disabled=?,updated_at=now() WHERE id=?`,
-		u.DisplayName, u.Role, u.Disabled, u.ID)); err != nil {
+	if err := updatedOne(tx.ExecContext(ctx, update, args...)); err != nil {
 		return err
 	}
-	if u.Disabled {
-		if _, err = tx.ExecContext(ctx, `DELETE FROM astribot_iam_sessions WHERE user_id=?`, u.ID); err != nil {
+	if endSessions {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM astribot_iam_sessions WHERE user_id=?`, id); err != nil {
 			return err
 		}
 	}
@@ -118,22 +127,6 @@ func (s *PostgresStore) UpdateUser(ctx context.Context, u User) (result error) {
 
 func (s *PostgresStore) DeleteUser(ctx context.Context, id string) error {
 	return updatedOne(s.db.ExecContext(ctx, `DELETE FROM astribot_iam_users WHERE id=?`, id))
-}
-
-func (s *PostgresStore) SetPassword(ctx context.Context, id, hash string) (result error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer rollbackIAMTransaction(tx, &result)
-	if err := updatedOne(tx.ExecContext(ctx, `UPDATE astribot_iam_users
-		SET password_hash=?,updated_at=now() WHERE id=?`, hash, id)); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM astribot_iam_sessions WHERE user_id=?`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (s *PostgresStore) TouchLogin(ctx context.Context, id string, at time.Time) error {

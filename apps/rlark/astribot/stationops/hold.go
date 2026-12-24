@@ -17,7 +17,8 @@ import (
 )
 
 const holdTTL = 3 * time.Second
-const holdSelector = "station.rlark.io/robot-hold=true"
+const holdLabel = "station.rlark.io/robot-hold"
+const holdSelector = holdLabel + "=true"
 
 // holdAction is what an operator does with a hold: the pose route's actions but stop.
 type holdAction string
@@ -49,35 +50,40 @@ func holdName(target Target) string {
 func (h Holds) Update(ctx context.Context, request Request, actor string, action holdAction, now time.Time) error {
 	name := holdName(request.Target)
 	return retry.OnError(retry.DefaultBackoff, writtenMeanwhile, func() error {
-		record, err := h.Records.Get(ctx, name, metav1.GetOptions{})
-		create := apierrors.IsNotFound(err)
-		if err != nil && !create {
-			return err
-		}
 		var current Hold
-		if create {
-			record = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
-				Name: name, Labels: map[string]string{"station.rlark.io/robot-hold": "true"},
-			}}
-		} else if json.Unmarshal([]byte(record.Data["hold"]), &current) != nil {
-			return ErrConflict
+		record, err := h.Records.Get(ctx, name, metav1.GetOptions{})
+		if err == nil {
+			current, err = readHold(record)
+		}
+		first := apierrors.IsNotFound(err)
+		if err != nil && !first {
+			return err
 		}
 		next, err := current.after(request, actor, action, now)
 		if err != nil || next == current {
 			return err
 		}
-		payload, err := json.Marshal(next)
-		if err != nil {
+		payload, _ := json.Marshal(next)
+		data := map[string]string{"hold": string(payload)}
+		if first {
+			labelled := metav1.ObjectMeta{Name: name, Labels: map[string]string{holdLabel: "true"}}
+			_, err = h.Records.Create(ctx, &corev1.ConfigMap{ObjectMeta: labelled, Data: data}, metav1.CreateOptions{})
 			return err
 		}
-		record.Data = map[string]string{"hold": string(payload)}
-		if create {
-			_, err = h.Records.Create(ctx, record, metav1.CreateOptions{})
-		} else {
-			_, err = h.Records.Update(ctx, record, metav1.UpdateOptions{})
-		}
+		record.Data = data
+		_, err = h.Records.Update(ctx, record, metav1.UpdateOptions{})
 		return err
 	})
+}
+
+// readHold is the hold a record holds: ErrConflict when the record is not one Update made.
+func readHold(record *corev1.ConfigMap) (hold Hold, err error) {
+	err = json.Unmarshal([]byte(record.Data["hold"]), &hold)
+	complete := hold.Actor != "" && hold.Request.valid() && record.Name == holdName(hold.Target)
+	if err != nil || !complete {
+		return Hold{}, ErrConflict
+	}
+	return hold, nil
 }
 
 // after is the robot's hold once the action is taken: the current one when there is nothing to change. The current
@@ -128,9 +134,8 @@ func (d Dispatcher) DeliverHolds(ctx context.Context, records coreclient.ConfigM
 	group.SetLimit(deliveryConcurrency)
 	defer func() { _ = group.Wait() }()
 	return eachRecord(ctx, records, holdSelector, func(record *corev1.ConfigMap) error {
-		var hold Hold
-		if json.Unmarshal([]byte(record.Data["hold"]), &hold) != nil || record.Name != holdName(hold.Target) ||
-			!hold.Request.valid() || hold.Actor == "" || !hold.deliverable(time.Now()) {
+		hold, err := readHold(record)
+		if err != nil || !hold.deliverable(time.Now()) {
 			return nil
 		}
 		group.Go(func() error {

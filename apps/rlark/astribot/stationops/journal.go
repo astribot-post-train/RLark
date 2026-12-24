@@ -21,6 +21,7 @@ type KubernetesJournal struct {
 	Commands coreclient.ConfigMapInterface
 }
 
+const commandLabel = "station.rlark.io/robot-operation"
 const commandDataKey = "command.json"
 const issuedDataKey = "issued-at"
 
@@ -38,20 +39,16 @@ func writtenMeanwhile(err error) bool {
 }
 
 func (j KubernetesJournal) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {
-	content, err := json.Marshal(command)
-	if err != nil {
-		return false, err
-	}
-	immutable := true
+	content, _ := json.Marshal(command)
 	entry := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   commandName(command.Request),
-			Labels: map[string]string{"station.rlark.io/robot-operation": "true"},
+			Labels: map[string]string{commandLabel: "true"},
 		},
-		Immutable: &immutable,
+		Immutable: ptr.To(true),
 		Data:      map[string]string{commandDataKey: string(content), issuedDataKey: at.Format(time.RFC3339Nano)},
 	}
-	_, err = j.Commands.Create(ctx, entry, metav1.CreateOptions{})
+	_, err := j.Commands.Create(ctx, entry, metav1.CreateOptions{})
 	if err == nil {
 		return true, nil
 	}

@@ -34,11 +34,8 @@ func (j KubernetesExecutionJournal) Lookup(ctx context.Context, request Request)
 }
 
 func (j KubernetesExecutionJournal) Claim(ctx context.Context, request Request) (bool, error) {
-	data, err := json.Marshal(request)
-	if err != nil {
-		return false, err
-	}
-	_, err = j.Results.Create(ctx, &corev1.ConfigMap{
+	data, _ := json.Marshal(request)
+	_, err := j.Results.Create(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   executionName(request),
 			Labels: map[string]string{"station.rlark.io/robot-execution": "true"},

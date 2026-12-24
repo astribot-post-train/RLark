@@ -2,9 +2,9 @@ package stations
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +15,11 @@ import (
 )
 
 // HardwareRoutes reads the host hardware of member Nodes from the Prometheus of their cluster's hardware Addon.
-type HardwareRoutes struct{ MemberNodes }
+type HardwareRoutes struct {
+	MemberNodes
+	// IsAdmin and MayReadSummary say whether the caller may read a node's history and its newest samples.
+	IsAdmin, MayReadSummary func(*gin.Context) bool
+}
 
 // Register mounts the hardware routes behind the operator guard; each checks further who asks.
 func (r HardwareRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
@@ -27,7 +31,7 @@ func (r HardwareRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerF
 // and of the peers that can be read.
 func (r HardwareRoutes) hardwareSummary(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if !mayReadHardwareSummary(c) {
+	if !r.MayReadSummary(c) {
 		r.RespondError(c, http.StatusForbidden, Forbidden, "hardware reader required")
 		return
 	}
@@ -55,17 +59,6 @@ func (r HardwareRoutes) hardwareSummary(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"nodes": nodes})
 }
 
-// mayReadHardwareSummary reads the keys the Gateway's verified JWT and service-account middleware set.
-func mayReadHardwareSummary(c *gin.Context) bool {
-	switch c.GetString("auth.role") {
-	case "admin":
-		return true
-	case "operator":
-		return c.GetString("auth.subject") == "service-account:fleet-dashboard"
-	}
-	return false
-}
-
 // hardwareScope is the asked node and its peers, or what is wrong with the request. No other query is taken.
 func hardwareScope(c *gin.Context) (names []string, problem string) {
 	query := c.Request.URL.Query()
@@ -73,9 +66,7 @@ func hardwareScope(c *gin.Context) (names []string, problem string) {
 	if peers := query.Get("peers"); peers != "" {
 		names = append(names, strings.Split(peers, ",")...)
 	}
-	namespaces, peerLists := len(query["namespace"]), len(query["peers"])
-	onceEach := namespaces == 1 && peerLists <= 1 && len(query) <= namespaces+peerLists
-	if !onceEach || len(names) > 100 || len(validation.IsDNS1123Label(query.Get("namespace"))) != 0 {
+	if !onceEach(query, "namespace", "peers") || len(names) > 100 || len(validation.IsDNS1123Label(query.Get("namespace"))) != 0 {
 		return nil, "invalid hardware scope"
 	}
 	seen := map[string]bool{}
@@ -88,20 +79,31 @@ func hardwareScope(c *gin.Context) (names []string, problem string) {
 	return names, ""
 }
 
+// onceEach says whether the query has no key but these, and none of them twice.
+func onceEach(query url.Values, keys ...string) bool {
+	for key, values := range query {
+		if len(values) != 1 || !slices.Contains(keys, key) {
+			return false
+		}
+	}
+	return true
+}
+
 // currentHardware reads the named nodes' samples and keeps those of the Node that has the name now: never a previous
 // machine's after a same-name replacement. Fleet compares the management and member UIDs to its own directory as well.
 // A peer whose Node cannot be read is left out; it does not take the samples of the asked node, names[0], with it.
 func (r HardwareRoutes) currentHardware(ctx context.Context, agent string, names []string) (map[string]*hardwareReading, error) {
-	var vector json.RawMessage
 	// Per-CPU labels push even 41 twenty-thread hosts past 256 KiB.
-	if err := r.ReadMember.queryHardware(ctx, agent, "query", url.Values{"query": {hardwareQuery}}, 2<<20, &vector); err != nil {
+	params := url.Values{"query": {hardwareQuery}}
+	samples, err := queryHardware[hardwareSample](ctx, r.ReadMember, agent, "query", params, 2<<20)
+	if err != nil {
 		return nil, err
 	}
 	allowed := make(map[string]bool, len(names))
 	for _, name := range names {
 		allowed[name] = true
 	}
-	readings, err := hardwareReadings(vector, allowed, time.Now())
+	readings, err := hardwareReadings(samples, allowed, time.Now())
 	if err != nil {
 		return nil, err
 	}

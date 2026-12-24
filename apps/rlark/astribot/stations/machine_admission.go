@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/utils/ptr"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -50,16 +51,11 @@ func (request *MachineAdmissionRequest) Validate() error {
 	if request.ClusterID == "" || len(request.Machines) == 0 || len(request.Machines) > 500 {
 		return errors.New("cluster_id and 1 to 500 machines are required")
 	}
-	if request.MachineType == "Server" {
-		return errors.New("machines of type Server must use the SSH NodeJoin path")
-	}
-	if request.MachineType != "" && request.MachineType != "Robot" {
+	if request.MachineType != "" && request.MachineType != string(stationv1alpha1.MachineCategoryRobot) {
 		return errors.New("machine_type must be Robot; Server uses NodeJoin")
 	}
-	if request.Holder == "" {
-		request.Holder = "vendor"
-	}
-	if request.Holder != "vendor" && request.Holder != "rlark" {
+	request.Holder = cmp.Or(request.Holder, RobotHeldVendor)
+	if request.Holder != RobotHeldVendor && request.Holder != RobotHeldRLark {
 		return errors.New("holder must be vendor or rlark")
 	}
 	numbers := map[int64]bool{}
@@ -86,9 +82,9 @@ func (request *MachineAdmissionRequest) Validate() error {
 // AdmitMachines records the administrator's admission decision independently for
 // each selected Machine. The HTTP adapter authorizes the destination cluster.
 func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins map[string][]*MachineJoin,
-	resource, classes, models dynamic.ResourceInterface, actor string, requestedAt time.Time) []MachineAdmissionResult {
-	admission := machineAdmission{request: request, joins: joins, resource: resource, classes: classes, models: models,
-		actor: actor, requestedAt: requestedAt.UTC().Format(time.RFC3339), classCache: map[string]*stationv1alpha1.NodeClass{}}
+	resource, classes dynamic.ResourceInterface, actor string, requestedAt time.Time) []MachineAdmissionResult {
+	admission := machineAdmission{request: request, joins: joins, resource: resource, classes: classes,
+		actor: actor, requestedAt: metav1.NewTime(requestedAt), classCache: map[string]*stationv1alpha1.NodeClass{}}
 	answers := make([]MachineAdmissionResult, 0, len(request.Machines))
 	for _, target := range request.Machines {
 		answer := MachineAdmissionResult{Name: target.Name, Admitted: true}
@@ -106,11 +102,12 @@ func AdmitMachines(ctx context.Context, request MachineAdmissionRequest, joins m
 var errMachineRequest = errors.New("Machine request failed")
 
 type machineAdmission struct {
-	request                   MachineAdmissionRequest
-	joins                     map[string][]*MachineJoin
-	resource, classes, models dynamic.ResourceInterface
-	actor, requestedAt        string
-	classCache                map[string]*stationv1alpha1.NodeClass
+	request           MachineAdmissionRequest
+	joins             map[string][]*MachineJoin
+	resource, classes dynamic.ResourceInterface
+	actor             string
+	requestedAt       metav1.Time
+	classCache        map[string]*stationv1alpha1.NodeClass
 }
 
 // admit writes one Machine's admission, or returns why it is refused.
@@ -126,10 +123,13 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 	if err != nil {
 		return err
 	}
-	if err := unstructured.SetNestedMap(object.Object, admit, "spec", "admit"); err != nil {
-		return errMachineRequest
+	written, err := typedobject.Encode(admit)
+	if err == nil {
+		err = unstructured.SetNestedMap(object.Object, written.Object, "spec", "admit")
 	}
-	_, err = a.resource.Update(ctx, object, metav1.UpdateOptions{})
+	if err == nil {
+		_, err = a.resource.Update(ctx, object, metav1.UpdateOptions{})
+	}
 	if apierrors.IsConflict(err) {
 		return errors.New("the machine changed meanwhile; try again")
 	}
@@ -141,7 +141,7 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 }
 
 // judge is the spec.admit the Machine is to get, or why it cannot be admitted as the request asks.
-func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, view Machine) (map[string]any, error) {
+func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, view Machine) (*stationv1alpha1.MachineAdmit, error) {
 	switch {
 	case view.Joining:
 		return nil, fmt.Errorf("the machine is being joined to cluster %s already, as %s asked at %s", view.AdmitClusterID, view.RequestedBy, view.RequestedAt)
@@ -161,17 +161,13 @@ func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, vie
 	if err := checkClass(view, class); err != nil {
 		return nil, err
 	}
-	model, err := a.model(ctx, class)
-	if err != nil {
-		return nil, err
-	}
-	return a.admitSpec(target, view, class, model)
+	return a.admitSpec(target, view, class)
 }
 
 // checkClass refuses a Machine that is not of the Robot class: by its kind, the class it declares or its host key.
 func checkClass(view Machine, class *stationv1alpha1.NodeClass) error {
 	switch {
-	case class.Spec.Kind != "" && class.Spec.Kind != stationv1alpha1.MachineCategoryRobot:
+	case class.Spec.Kind != stationv1alpha1.MachineCategoryRobot:
 		return fmt.Errorf("NodeClass %s is not a Robot profile", class.Name)
 	case view.NodeClass != "" && view.NodeClass != class.Name:
 		return errors.New("the selected NodeClass does not match this candidate")
@@ -192,47 +188,29 @@ func checkClass(view Machine, class *stationv1alpha1.NodeClass) error {
 	return nil
 }
 
-// model is the RobotModel the Machine is admitted as, its class's or the request's, or why it is refused.
-func (a machineAdmission) model(ctx context.Context, class *stationv1alpha1.NodeClass) (string, error) {
-	requested := a.request.MachineModel
-	if declared := class.Spec.Model; declared != "" {
-		if requested != "" && requested != declared {
-			return "", fmt.Errorf("the selected model does not match NodeClass %s", class.Name)
+// admitSpec is the Machine's spec.admit, or why the request's model or labels are refused.
+func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass) (*stationv1alpha1.MachineAdmit, error) {
+	model, requested := class.Spec.Model, a.request.MachineModel
+	if model == "" {
+		return nil, fmt.Errorf("NodeClass %s declares no model", class.Name)
+	}
+	if requested != "" && requested != model {
+		return nil, fmt.Errorf("the selected model does not match NodeClass %s", class.Name)
+	}
+	for key := range a.request.Labels {
+		if _, declared := class.Spec.Labels[key]; !declared {
+			return nil, fmt.Errorf("label %s is not one NodeClass %s declares", key, class.Name)
 		}
-		return declared, nil
 	}
-	if requested == "" {
-		return "", errors.New("machine_model is required for a Robot admission")
+	admit := &stationv1alpha1.MachineAdmit{
+		ClusterID: a.request.ClusterID, Type: stationv1alpha1.MachineCategoryRobot, NodeClass: class.Name, Model: model,
+		Labels: a.request.Labels, Holder: a.request.Holder, RequestedBy: a.actor, RequestedAt: a.requestedAt,
 	}
-	_, err := a.models.Get(ctx, requested, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return "", fmt.Errorf("unknown RobotModel %s", requested)
-	}
-	if err != nil {
-		return "", errors.New("RobotModel request failed")
-	}
-	return requested, nil
-}
-
-// admitSpec is the Machine's spec.admit, or why the request's labels are refused.
-func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass, model string) (map[string]any, error) {
-	admit := map[string]any{"clusterID": a.request.ClusterID, "type": "Robot", "nodeClass": class.Name, "model": model,
-		"holder": a.request.Holder, "requestedBy": a.actor, "requestedAt": a.requestedAt}
 	if view.NodeClass == "" {
-		admit["hostKeyFingerprint"] = view.HostKeyFingerprint
+		admit.HostKeyFingerprint = view.HostKeyFingerprint
 	}
 	if target.Number != nil {
-		admit["number"] = *target.Number
-	}
-	if len(a.request.Labels) > 0 {
-		labels := map[string]any{}
-		for key, value := range a.request.Labels {
-			if _, declared := class.Spec.Labels[key]; !declared {
-				return nil, fmt.Errorf("label %s is not one NodeClass %s declares", key, class.Name)
-			}
-			labels[key] = value
-		}
-		admit["labels"] = labels
+		admit.Number = ptr.To(int32(*target.Number))
 	}
 	return admit, nil
 }

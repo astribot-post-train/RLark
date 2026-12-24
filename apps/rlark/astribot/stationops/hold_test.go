@@ -3,6 +3,7 @@ package stationops
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,5 +81,24 @@ func TestHoldIsDeliverableOnlyWhileItsRobotMayAct(t *testing.T) {
 		if got := test.hold.deliverable(now); got != test.want {
 			t.Errorf("%s: deliverable = %v", name, got)
 		}
+	}
+}
+
+func TestHoldRecordOfAnotherRobotIsNeitherReadNorReplaced(t *testing.T) {
+	store := Holds{Records: fake.NewSimpleClientset().CoreV1().ConfigMaps("holds")}
+	request := Request{Target: Target{ClusterID: "cluster", Name: "robot", NodeUID: "current"}, ID: "gesture"}
+	if err := store.Update(t.Context(), request, "owner", holdBegin, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.Records.Get(t.Context(), holdName(request.Target), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Data["hold"] = strings.Replace(record.Data["hold"], `"current"`, `"replaced"`, 1)
+	if _, err := store.Records.Update(t.Context(), record, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(t.Context(), request, "owner", holdRenew, time.Now()); err != ErrConflict {
+		t.Fatalf("renewal of another robot's record returned %v", err)
 	}
 }

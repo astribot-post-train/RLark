@@ -89,9 +89,7 @@ func (q RestartQueue) reserveFirst(ctx context.Context, name string, next *resta
 	if err != nil {
 		return err
 	}
-	labels := node.Labels
-	marker, markedUID := labels[stationLabelPrefix+"restart"], labels[stationLabelPrefix+"restart-uid"]
-	if marker != "" && markedUID == next.Command.NodeUID && !restartReported(labels, marker) {
+	if before := intentOn(node.Labels, next.Command.NodeUID, "restart"); before.value != "" && !restartOver("", before) {
 		return errRestartPending
 	}
 	_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{

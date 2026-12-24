@@ -311,3 +311,22 @@ func TestCameraStreamLimiterConcurrentAcquisitions(t *testing.T) {
 		t.Fatalf("accepted %d concurrent streams, want 10", accepted)
 	}
 }
+
+func TestHardwareSummaryIsForAdministratorsAndTheFleetDashboard(t *testing.T) {
+	for _, caller := range []struct {
+		role, subject string
+		reads         bool
+	}{
+		{roleAdmin, "someone", true},
+		{roleOperator, "service-account:fleet-dashboard", true},
+		{roleOperator, "service-account:other", false},
+		{"viewer", "service-account:fleet-dashboard", false},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set(authRoleKey, caller.role)
+		c.Set(authSubjectKey, caller.subject)
+		if reads := mayReadHardwareSummary(c); reads != caller.reads {
+			t.Errorf("%+v: may read %v", caller, reads)
+		}
+	}
+}

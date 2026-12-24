@@ -99,10 +99,15 @@ func (m *Member) Token(ctx context.Context, namespace, serviceAccount, secret st
 	return string(filled.Data[corev1.ServiceAccountTokenKey]), nil
 }
 
-// Kubeconfig is how the management plane reaches the member's API with a token: at the address the member is
-// reached at here (m.Config.Host: the address the SiteNetwork's names give the control plane's name), verified as
-// name, the name the API's certificate holds. station-controller keeps the address at what the names say.
-func (m *Member) Kubeconfig(name, token string) ([]byte, error) {
+// kubeconfig is how the management plane reaches the member's API as one of Station's ServiceAccounts there: at the
+// address the member is reached at here (m.Config.Host: the address the SiteNetwork's names give the control plane's
+// name), verified as name, the name the API's certificate holds. station-controller keeps the address at what the
+// names say.
+func (m *Member) kubeconfig(ctx context.Context, serviceAccount, name string) ([]byte, error) {
+	token, err := m.Token(ctx, Namespace, serviceAccount, serviceAccount+"-token")
+	if err != nil {
+		return nil, err
+	}
 	return clientcmd.Write(*identity.TokenKubeconfig("member", m.Config.Host, name, m.Config.CAData, "member", token))
 }
 

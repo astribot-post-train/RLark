@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -13,34 +12,18 @@ import (
 	"strconv"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
-// robotPod is the running s1u-robot Addon pod on node, through which a robot's body state and cameras are read.
-func robotPod(ctx context.Context, client kubernetes.Interface, node string) (string, error) {
-	s := stations.RobotAddonNamespace
-	addon, err := client.AppsV1().DaemonSets(s).Get(ctx, stations.RobotAddonName, metav1.GetOptions{})
-	if err != nil || addon.DeletionTimestamp != nil {
-		return "", errors.New("robot add-on identity unavailable")
+// readMember reads the station's cluster with the client the station was verified by.
+func (s Station) readMember(ctx context.Context, _, path string) (*http.Response, error) {
+	var status int
+	body, err := s.Client.CoreV1().RESTClient().Get().RequestURI(path).Do(ctx).StatusCode(&status).Raw()
+	if status == 0 {
+		return nil, err
 	}
-	pods, err := client.CoreV1().Pods(s).List(ctx, metav1.ListOptions{
-		LabelSelector: stations.RobotAddonSelector, FieldSelector: "spec.nodeName=" + node,
-	})
-	if err != nil {
-		return "", errors.New("robot add-on pods unavailable")
-	}
-	owned := stations.RunningPodsOf(addon, pods.Items)
-	switch len(owned) {
-	case 0:
-		return "", errors.New("robot add-on is unavailable")
-	case 1:
-		return owned[0].Name, nil
-	}
-	return "", errors.New("robot add-on ownership is ambiguous")
+	return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body))}, nil
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
@@ -50,13 +33,12 @@ func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer stream.Close()
-	var source stations.BodySnapshotSource
-	raw, err := io.ReadAll(io.LimitReader(stream, stations.BodySnapshotLimit))
-	if err != nil || json.Unmarshal(raw, &source) != nil || !source.Is(station.NodeUID) {
+	snapshot, ok := stations.ReadBodySnapshot(stream, station.NodeUID)
+	if !ok {
 		http.Error(w, "body observation does not match this node", http.StatusBadGateway)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, map[string]any{"state": "available", "snapshot": json.RawMessage(raw)})
+	httpjson.Write(w, http.StatusOK, map[string]any{"state": "available", "snapshot": snapshot})
 }
 
 func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
@@ -76,13 +58,9 @@ func (h ReadRoutes) camera(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "camera reply unavailable", http.StatusBadGateway)
 		return
 	}
-	contentType, valid := "image/jpeg", bytes.HasPrefix(raw, jpegMagic)
+	contentType := "image/jpeg"
 	if r.PathValue("view") == "" {
-		contentType, valid = "application/json", json.Valid(raw)
-	}
-	if !valid {
-		http.Error(w, "unexpected camera response", http.StatusBadGateway)
-		return
+		contentType = "application/json"
 	}
 	w.Header().Set("Content-Type", contentType)
 	_, _ = w.Write(raw)
@@ -105,15 +83,13 @@ func (h ReadRoutes) cameraStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var jpegMagic = []byte{0xff, 0xd8, 0xff}
-
-// relayCameraFrames relays only validated JPEG parts of the S1U camera protocol. It returns
-// an error only when not one frame was sent; after that a broken source or viewer just ends the stream.
+// relayCameraFrames relays the JPEG parts of the S1U camera protocol. It returns an error only when not one frame was
+// sent; after that a broken source or viewer just ends the stream.
 func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 	parts := textproto.NewReader(bufio.NewReader(io.LimitReader(stream, 64<<20)))
 	writer := multipart.NewWriter(w)
 	for sent := false; ; sent = true {
-		frame, err := nextJPEG(parts)
+		_, frame, err := stations.NextCameraFrame(parts, 2<<20)
 		if err != nil {
 			if sent {
 				_ = writer.Close()
@@ -138,17 +114,6 @@ func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 	}
 }
 
-func nextJPEG(parts *textproto.Reader) ([]byte, error) {
-	header, frame, err := stations.NextCameraFrame(parts, 2<<20)
-	if err != nil {
-		return nil, err
-	}
-	if header.Get("Content-Type") != "image/jpeg" || !bytes.HasPrefix(frame, jpegMagic) {
-		return nil, errors.New("invalid camera JPEG frame")
-	}
-	return frame, nil
-}
-
 // media opens what the robot's camera service answers at path. A connection is bounded, a stream's
 // too: opening the next one checks the session and the Node's identity again.
 func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (station Station, stream io.ReadCloser, err error) {
@@ -166,9 +131,12 @@ func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (station
 	if err != nil {
 		return Station{}, nil, err
 	}
-	pod, err := robotPod(ctx, station.Client, station.Name)
+	pod, err := stations.MemberReader(station.readMember).InstalledRobotAddonPod(ctx, station.ClusterID, station.Name)
 	if err != nil {
 		return Station{}, nil, err
+	}
+	if pod == "" {
+		return Station{}, nil, errors.New("robot add-on is unavailable")
 	}
 	// The member credential only needs get on pods/proxy in the designated
 	// Addon namespace. The caller cannot supply any part of this proxy path.

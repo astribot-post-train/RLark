@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -40,8 +39,8 @@ type ControlRoutes struct {
 // Register mounts the station operations with the caller’s shared operator middleware.
 func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
 	nodes.PUT("/:name/station-mark", requireOperator, r.setMark)
-	nodes.PUT("/:name/robot-call", requireOperator, r.setCall)
-	nodes.PUT("/:name/robot-call-mute", requireOperator, r.setCallMute)
+	nodes.PUT("/:name/robot-call", requireOperator, r.setSwitch(robotCall, "active"))
+	nodes.PUT("/:name/robot-call-mute", requireOperator, r.setSwitch(robotCallMute, "muted"))
 	nodes.PUT("/:name/robot-pose", requireOperator, r.setPose)
 	nodes.POST("/:name/robot-restart", r.notHeld, r.restart)
 	nodes.PUT("/:name/station", requireOperator, r.setName)
@@ -92,12 +91,6 @@ func patchAt(resourceVersion string, metadata map[string]any) []byte {
 	metadata["resourceVersion"] = resourceVersion
 	patch, _ := json.Marshal(map[string]any{"metadata": metadata})
 	return patch
-}
-
-// desiredRecord is the annotation beside a robot's desired state: what it is, who set it and when.
-func desiredRecord(desired, by string, at time.Time) string {
-	record, _ := json.Marshal(map[string]string{"desired": desired, "by": by, "at": at.UTC().Format(time.RFC3339)})
-	return string(record)
 }
 
 // fail answers a request that was not done: a refusal as it says, another error as the management API's.

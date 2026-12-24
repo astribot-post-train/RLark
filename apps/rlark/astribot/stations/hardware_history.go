@@ -2,22 +2,16 @@ package stations
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
-
-// hardwareMetrics are the expressions, by the series selector, of the metrics that have a history.
-var hardwareMetrics = map[string]func(selector string) string{
-	"cpu": hostCPU, "memory": hostMemory, "systemDisk": hostSystemDisk, "temperature": hostTemperature,
-}
 
 // hardwareSteps are the seconds between two values, by the hours looked back.
 var hardwareSteps = map[string]struct{ hours, step int64 }{"1": {1, 15}, "6": {6, 60}, "24": {24, 300}}
@@ -30,13 +24,12 @@ type hardwareHistoryRequest struct {
 // parseHardwareHistory reads a request that has namespace, metric and hours once each, and nothing else.
 func parseHardwareHistory(c *gin.Context) (hardwareHistoryRequest, bool) {
 	query, err := url.ParseQuery(c.Request.URL.RawQuery)
-	onceEach := len(query) == 3 && len(query["namespace"]) == 1 && len(query["metric"]) == 1 && len(query["hours"]) == 1
-	if err != nil || !onceEach {
+	if err != nil || !onceEach(query, "namespace", "metric", "hours") {
 		return hardwareHistoryRequest{}, false
 	}
 	span, known := hardwareSteps[query.Get("hours")]
 	request := hardwareHistoryRequest{node: c.Param("name"), metric: query.Get("metric"), hours: span.hours, step: span.step}
-	return request, known && hardwareMetrics[request.metric] != nil &&
+	return request, known && hostMetrics[request.metric] != "" &&
 		len(validation.IsDNS1123Label(query.Get("namespace"))) == 0 && len(validation.IsDNS1123Subdomain(request.node)) == 0
 }
 
@@ -51,7 +44,7 @@ type hardwareTrace struct {
 
 func (r HardwareRoutes) hardwareHistory(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if c.GetString("auth.role") != "admin" {
+	if !r.IsAdmin(c) {
 		r.RespondError(c, http.StatusForbidden, Forbidden, "administrator required")
 		return
 	}
@@ -76,7 +69,7 @@ func (r HardwareRoutes) hardwareHistory(c *gin.Context) {
 
 type hardwareSeries struct {
 	Metric map[string]string
-	Values [][]json.RawMessage
+	Values []hardwarePoint
 }
 
 // readHardwareTrace reads the trace of the member Node that has the name now.
@@ -90,55 +83,33 @@ func (r HardwareRoutes) readHardwareTrace(ctx context.Context, agent string, req
 	start := end - request.hours*3600
 	params := url.Values{"query": {hardwareTraceQuery(request.metric, request.node, uid)},
 		"start": {fmt.Sprint(start)}, "end": {fmt.Sprint(end)}, "step": {fmt.Sprint(request.step)}}
-	var matrix struct {
-		Status string
-		Data   struct {
-			ResultType string
-			Result     []hardwareSeries
-		}
-	}
-	if err := r.ReadMember.queryHardware(ctx, agent, "query_range", params, 128<<10, &matrix); err != nil {
+	matrix, err := queryHardware[hardwareSeries](ctx, r.ReadMember, agent, "query_range", params, 128<<10)
+	if err != nil {
 		return nil, err
-	}
-	if matrix.Status != "success" || matrix.Data.ResultType != "matrix" {
-		return nil, errors.New("invalid hardware matrix")
 	}
 	trace := &hardwareTrace{MemberUID: uid, Start: start, Step: request.step, Values: make([]*float64, (end-start)/request.step+1)}
 	// A management Node made again gives the same member a second series: together they are its trace.
-	for _, series := range matrix.Data.Result {
-		if series.Metric["node"] != request.node || series.Metric["member_uid"] != uid || series.Metric["management_uid"] == "" {
+	for _, series := range matrix {
+		if series.Metric["node"] != request.node || series.Metric["member_uid"] != uid {
 			return nil, errors.New("hardware series of another node")
 		}
-		if err := trace.fill(request.metric, series.Values); err != nil {
-			return nil, err
-		}
+		trace.fill(request.metric, series.Values)
 	}
 	return trace, nil
 }
 
 // hardwareTraceQuery is the metric of one member Node, only where its exporter had just been scraped.
 func hardwareTraceQuery(metric, node, uid string) string {
-	selector := fmt.Sprintf(`job="hardware",node=%q,member_uid=%q`, node, uid)
-	return hardwareMetrics[metric](selector) +
-		" and on(instance,node,member_uid,management_uid) (up{" + selector + "} == 1)" +
-		" and on(instance,node,member_uid,management_uid) (time()-timestamp(up{" + selector + "}) <= 45)"
+	scraped := hostMetrics[metric] + " and on(instance,node,member_uid,management_uid) (up{$host} == 1)" +
+		" and on(instance,node,member_uid,management_uid) (time()-timestamp(up{$host}) <= 45)"
+	return strings.ReplaceAll(scraped, "$host", fmt.Sprintf(`job="hardware",node=%q,member_uid=%q`, node, uid))
 }
 
-// fill puts a series' points, each [time, "value"], at their steps; a value the metric cannot have stays a gap.
-func (trace *hardwareTrace) fill(metric string, points [][]json.RawMessage) error {
+// fill puts a series' points at their steps; a value the metric cannot have stays a gap.
+func (trace *hardwareTrace) fill(metric string, points []hardwarePoint) {
 	for _, point := range points {
-		var at int64
-		var text string
-		if len(point) != 2 || json.Unmarshal(point[0], &at) != nil || json.Unmarshal(point[1], &text) != nil {
-			return errors.New("invalid hardware point")
-		}
-		index := (at - trace.Start) / trace.Step
-		if at < trace.Start || (at-trace.Start)%trace.Step != 0 || index >= int64(len(trace.Values)) {
-			return errors.New("hardware point outside the steps asked for")
-		}
-		if value, err := strconv.ParseFloat(text, 64); err == nil && validHardwareValue(metric, value) {
-			trace.Values[index] = &value
+		if value, valid := point.value(metric); valid {
+			trace.Values[(int64(point.at)-trace.Start)/trace.Step] = &value
 		}
 	}
-	return nil
 }

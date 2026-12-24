@@ -2,6 +2,8 @@ package stations
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,11 +18,10 @@ import (
 // the node's address, read-only; the Gateway reaches them through the member cluster's API server, as a proxy of that
 // Pod, and decides who may look.
 const (
-	RobotAddonNamespace = "rlark-system"
-	RobotAddonName      = "s1u-robot"
-	RobotAddonSelector  = "app.kubernetes.io/name=" + RobotAddonName
+	RobotAddonSelector = "app.kubernetes.io/name=s1u-robot"
 
-	robotAddonPods = "/api/v1/namespaces/" + RobotAddonNamespace + "/pods"
+	robotAddonDaemonSet = "/apis/apps/v1/namespaces/rlark-system/daemonsets/s1u-robot"
+	robotAddonPods      = "/api/v1/namespaces/rlark-system/pods"
 )
 
 // RobotCameraAddress is the API server's path to what the camera service of a robot Addon Pod answers at path.
@@ -40,7 +41,8 @@ func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok b
 	return agent, pod, refused == nil
 }
 
-// robotAddonPod is the s1u-robot Pod that runs on the node.
+// robotAddonPod is the s1u-robot Pod that runs on the node, by its labels alone: reading the DaemonSet as well would
+// delay every picture.
 func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (string, *refusal) {
 	pods, status, err := r.ReadMember.robotAddonPodsOn(ctx, agent, node)
 	if status == 0 {
@@ -56,11 +58,12 @@ func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (st
 	return running[0].Name, nil
 }
 
-// InstalledRobotAddonPod is the running Pod on the node that the robot Addon's DaemonSet made, the only source of body
-// state; "" while the Addon or such a Pod is absent.
+// InstalledRobotAddonPod is the running Pod on the node that the robot Addon's DaemonSet made, and no other with its
+// labels: the only source of body state. "" while the Addon or such a Pod is absent. The DaemonSet replaces its Pod only
+// once it is deleted, so a node has at most one.
 func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node string) (string, error) {
 	var addon appsv1.DaemonSet
-	status, err := read.readObject(ctx, agent, "/apis/apps/v1/namespaces/"+RobotAddonNamespace+"/daemonsets/"+RobotAddonName, noReadLimit, &addon)
+	status, err := read.readObject(ctx, agent, robotAddonDaemonSet, noReadLimit, &addon)
 	if status == http.StatusNotFound {
 		return "", nil
 	}
@@ -71,8 +74,10 @@ func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node
 	if err != nil {
 		return "", err
 	}
-	if running := RunningPodsOf(&addon, pods); len(running) > 0 {
-		return running[0].Name, nil
+	for _, pod := range runningPods(pods) {
+		if metav1.IsControlledBy(&pod, &addon) {
+			return pod.Name, nil
+		}
 	}
 	return "", nil
 }
@@ -92,24 +97,19 @@ func runningPods(pods []corev1.Pod) []corev1.Pod {
 	})
 }
 
-// RunningPodsOf are the runningPods that the robot Addon's DaemonSet made, and no other Pod with its labels.
-func RunningPodsOf(addon *appsv1.DaemonSet, pods []corev1.Pod) []corev1.Pod {
-	return slices.DeleteFunc(runningPods(pods), func(pod corev1.Pod) bool { return !metav1.IsControlledBy(&pod, addon) })
-}
-
-// BodySnapshotLimit bounds, in bytes, what the robot Addon answers at BodySnapshotPath.
 const (
 	BodySnapshotPath  = "/body-state"
-	BodySnapshotLimit = 32 << 10
+	bodySnapshotLimit = 32 << 10
 )
 
-// BodySnapshotSource says which protocol a body snapshot is in and which Node instance it is of.
-type BodySnapshotSource struct {
-	Version int    `json:"version"`
-	NodeUID string `json:"nodeUID"`
-}
-
-// Is says whether the snapshot is a readable one of that Node instance.
-func (source BodySnapshotSource) Is(nodeUID string) bool {
-	return source.Version == 1 && source.NodeUID == nodeUID
+// ReadBodySnapshot reads what the robot Addon answers at BodySnapshotPath; ok when it is a readable snapshot of that
+// Node instance.
+func ReadBodySnapshot(answer io.Reader, nodeUID string) (snapshot json.RawMessage, ok bool) {
+	var source struct {
+		Version int    `json:"version"`
+		NodeUID string `json:"nodeUID"`
+	}
+	snapshot, err := io.ReadAll(io.LimitReader(answer, bodySnapshotLimit))
+	readable := err == nil && json.Unmarshal(snapshot, &source) == nil && source.Version == 1
+	return snapshot, readable && source.NodeUID == nodeUID
 }

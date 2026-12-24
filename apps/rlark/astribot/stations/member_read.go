@@ -64,10 +64,3 @@ func (r MemberNodes) robotCluster(c *gin.Context) (string, bool) {
 	}
 	return agent, ok
 }
-
-// queryHardware asks the member's Prometheus of the hardware Addon and decodes its answer of at most limit bytes.
-func (read MemberReader) queryHardware(ctx context.Context, agent, endpoint string, params url.Values, limit int64, answer any) error {
-	const api = "/api/v1/namespaces/rlark-system/services/http:hardware-prometheus:http/proxy/api/v1/"
-	_, err := read.readObject(ctx, agent, api+endpoint+"?"+params.Encode(), limit, answer)
-	return err
-}

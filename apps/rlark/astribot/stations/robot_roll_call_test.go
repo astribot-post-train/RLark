@@ -78,19 +78,20 @@ func TestRollCallUsesManagedIdentityAndVerifiedMember(t *testing.T) {
 		},
 	}
 	robot := robotRef{Namespace: node.Namespace, Name: "r1", NodeUID: "actual-uid"}
-	got := routes.runRollCall(t.Context(), "roll_call", id, robot, nil, "operator")
+	start := rollCallRequest{Action: rollCallStart, RequestID: id, NodeUID: robot.NodeUID}
+	got := routes.runRollCall(t.Context(), robotCaller{actor: "operator"}, robot, start)
 	want := []string{"node", "validate", "member", "roll_call_check", "member", "roll_call"}
 	if got.status != 202 || got.Phase != "homing" || got.RequestID != id || !reflect.DeepEqual(events, want) {
 		t.Fatalf("answer %+v events %v", got, events)
 	}
 	events = nil
-	got = routes.runRollCall(t.Context(), "roll_call", id, robot, func(metav1.Object) bool { return false }, "operator")
+	got = routes.runRollCall(t.Context(), robotCaller{"operator", func(metav1.Object) bool { return false }}, robot, start)
 	if got.status != 404 || !reflect.DeepEqual(events, []string{"node"}) {
 		t.Fatalf("tenant denial %+v events %v", got, events)
 	}
 	events = nil
 	memberFails = true
-	got = routes.runRollCall(t.Context(), "roll_call", id, robot, nil, "operator")
+	got = routes.runRollCall(t.Context(), robotCaller{actor: "operator"}, robot, start)
 	if got.status != 404 || !reflect.DeepEqual(events, []string{"node", "validate", "member"}) {
 		t.Fatalf("stale member %+v events %v", got, events)
 	}
@@ -100,6 +101,7 @@ func TestRollCallRequiresSingleUIDBoundTarget(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	routes := RobotRoutes{
 		TenantScope: func(*gin.Context) (func(metav1.Object) bool, bool) { return nil, true },
+		Actor:       func(*gin.Context) string { return "operator" },
 		RespondError: func(c *gin.Context, status int, _ ErrorKind, reason string) {
 			c.String(status, reason)
 		},

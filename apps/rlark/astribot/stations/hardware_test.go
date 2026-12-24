@@ -2,6 +2,7 @@ package stations
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -26,11 +27,10 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 	stamp := sample("sample", fmt.Sprint(now))
 	cpu := sample("cpu", "42")
 	body := vector(cpu, stamp)
-	role := "operator"
-	subject := "service-account:fleet-dashboard"
+	reader := false
 	member := "m"
 	calls := 0
-	routes := HardwareRoutes{MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool {
+	routes := HardwareRoutes{MayReadSummary: func(*gin.Context) bool { return reader }, MemberNodes: MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 		if name != "s1u-047" {
 			c.AbortWithStatus(403)
 			return false
@@ -50,7 +50,6 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response))}, nil
 		}}}
 	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set("auth.role", role); c.Set("auth.subject", subject) })
 	routes.Register(router.Group("/nodes"), func(c *gin.Context) { c.Next() })
 	read := func(extra string, status int) string {
 		rec := httptest.NewRecorder()
@@ -58,9 +57,8 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 		require.Equal(t, status, rec.Code)
 		return rec.Body.String()
 	}
-	subject = "service-account:other"
 	read("", 403)
-	subject = "service-account:fleet-dashboard"
+	reader = true
 	read("&peers=other", 403)
 	read("&query=up", 400)
 	require.Zero(t, calls)
@@ -88,22 +86,24 @@ func TestHardwareScrapeTimestamp(t *testing.T) {
 
 func TestHostThermalAndLogicalCPUs(t *testing.T) {
 	now := time.Now()
-	rows, err := hardwareReadings([]byte(fmt.Sprintf(`{"status":"success","data":{"resultType":"vector","result":[
+	var samples []hardwareSample
+	require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(`[
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"sample"},"value":[1,"%d"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"temperature"},"value":[1,"104.1"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"2"},"value":[1,"0"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"10"},"value":[1,"75.5"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"bad"},"value":[1,"45"]}
- ]}}`, now.Unix())), map[string]bool{"r": true}, now)
+ ]`, now.Unix())), &samples))
+	rows, err := hardwareReadings(samples, map[string]bool{"r": true}, now)
 	require.NoError(t, err)
 	require.Equal(t, 104.1, *rows["r"].Temperature)
 	require.Equal(t, map[int]float64{2: 0, 10: 75.5}, rows["r"].Cores)
 }
 
 func TestHostHistoryScopeAndGaps(t *testing.T) {
-	role, member := "operator", "m"
+	admin, member := false, "m"
 	reads, recreated := 0, ""
-	routes := HardwareRoutes{MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
+	routes := HardwareRoutes{IsAdmin: func(*gin.Context) bool { return admin }, MemberNodes: MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
 		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
 			reads++
@@ -123,7 +123,6 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 		}}}
 	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set("auth.role", role) })
 	routes.Register(router.Group("/nodes"), func(c *gin.Context) { c.Next() })
 	read := func(query string, status int) string {
 		rec := httptest.NewRecorder()
@@ -133,7 +132,7 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 	}
 	valid := "metric=temperature&hours=24"
 	read(valid, 403)
-	role = "admin"
+	admin = true
 	for _, q := range []string{valid + "&query=up", valid + "&hours=1", "metric=up&hours=1", "metric=cpu&hours=72"} {
 		read(q, 400)
 	}
@@ -161,7 +160,7 @@ func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
 	sample("a", "new", "cpu", 42)
 	sample("b", "b-uid", "sample", now)
 	unreadable := "b"
-	routes := HardwareRoutes{MemberNodes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
+	routes := HardwareRoutes{MayReadSummary: func(*gin.Context) bool { return true }, MemberNodes: MemberNodes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
 		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
 		ReadMember: func(_ context.Context, _, path string) (*http.Response, error) {
 			body := `{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(samples, ",") + `]}}`
@@ -174,7 +173,6 @@ func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 		}}}
 	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set("auth.role", "admin") })
 	routes.Register(router.Group("/nodes"), func(c *gin.Context) { c.Next() })
 	read := func() *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()

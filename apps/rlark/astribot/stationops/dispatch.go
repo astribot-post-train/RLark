@@ -26,7 +26,7 @@ type Dispatcher struct {
 	Writers  MemberClients
 }
 
-const commandSelector = "station.rlark.io/robot-operation=true"
+const commandSelector = commandLabel + "=true"
 const deliveryConcurrency = 16
 
 // retention is how long commands and their results are kept.
@@ -98,9 +98,9 @@ func deliverable(record *corev1.ConfigMap) (command Command, issued time.Time, o
 		return command, issued, false
 	}
 	command, issued, ok = readCommand(record)
+	complete := command.Actor != "" && command.Request.valid() && record.Name == commandName(command.Request)
 	timely := issued.Sub(created).Abs() <= 5*time.Second
-	addressed := command.Request.valid() && record.Name == commandName(command.Request)
-	return command, issued, ok && timely && addressed && command.Actor != "" && command.Kind != kindHold
+	return command, issued, ok && complete && timely && command.Kind != kindHold
 }
 
 func (d Dispatcher) deliver(ctx context.Context, command Command, issued time.Time) error {

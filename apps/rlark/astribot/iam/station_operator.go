@@ -22,10 +22,6 @@ func (s *Server) ConfigureStationOperator(key ed25519.PrivateKey) error {
 	return nil
 }
 
-func (s *Server) isStationOperator(role Role) bool {
-	return role == roleRobotOperator && s.stationKey != nil
-}
-
 // RestrictStationOperator limits an enabled deployment to one IAM user ID.
 // Configure it before the server accepts HTTP requests.
 func (s *Server) RestrictStationOperator(userID string) {
@@ -33,11 +29,16 @@ func (s *Server) RestrictStationOperator(userID string) {
 }
 
 func (s *Server) admitsStationOperator(user User) bool {
-	return s.isStationOperator(user.Role) && (s.stationCanary == "" || user.ID == s.stationCanary)
+	return user.Role == roleRobotOperator && s.stationKey != nil && (s.stationCanary == "" || user.ID == s.stationCanary)
 }
 
+// assignableRole says whether an account may be given the role: the station operator's only where it is enabled.
 func (s *Server) assignableRole(role Role) bool {
-	return validRole(role) || s.isStationOperator(role)
+	switch role {
+	case RoleAdmin, RoleOperator, RoleViewer:
+		return true
+	}
+	return role == roleRobotOperator && s.stationKey != nil
 }
 
 // authorizeStationCall judges a station operator's call and has nginx send it to the station gateway.

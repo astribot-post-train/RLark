@@ -89,7 +89,9 @@ func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
 
 func (g *Gateway) registerStationCameraRoutes(nodes gin.IRouter) {
 	g.stationCameraRoutes().Register(nodes, requireOperator())
-	stations.HardwareRoutes{MemberNodes: g.memberNodes()}.Register(nodes, requireOperator())
+	stations.HardwareRoutes{
+		MemberNodes: g.memberNodes(), IsAdmin: isAdmin, MayReadSummary: mayReadHardwareSummary,
+	}.Register(nodes, requireOperator())
 	nodes.POST("/:name/cameras/:camera/whep", requireAdmin(), g.openCameraWHEP)
 	nodes.PUT("/:name/cameras/:camera/whep/:session", requireAdmin(), g.updateCameraWHEP)
 	nodes.DELETE("/:name/cameras/:camera/whep/:session", requireAdmin(), g.updateCameraWHEP)

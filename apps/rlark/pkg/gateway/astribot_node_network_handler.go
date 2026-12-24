@@ -42,7 +42,7 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		return
 	}
 	var summary stationidentity.NodeNetworkSummary
-	if node.Labels[stations.RobotHolderLabel] == stations.RobotHeldVendor && node.Status.KubernetesNodeUID == "" {
+	if stations.HeldByVendor(node) {
 		// Its cluster has no Node of it to ask Station API about: its record is of the management Node.
 		summary, err = stationidentity.ReadNodeNetwork(c.Request.Context(), g.enrollments(namespace), nodeName, string(node.UID), time.Now())
 	} else {

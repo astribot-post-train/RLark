@@ -1,44 +1,35 @@
 package stations
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"math"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// No PromQL, upstream path or target address is supplied by a caller. The host expressions take the label selector of
-// the series they read.
-func hostTemperature(selector string) string {
-	return "max without(zone,type)(node_thermal_zone_temp{" + selector + `,type="x86_pkg_temp"})`
+// hostMetrics are the metrics of one host each, as PromQL over the series $host selects. No PromQL, upstream path or
+// target address is supplied by a caller.
+var hostMetrics = map[string]string{
+	"temperature": `max without(zone,type)(node_thermal_zone_temp{$host,type="x86_pkg_temp"})`,
+	"cpu":         `100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{$host,mode="idle"}[1m])))`,
+	"memory":      `100*(1-node_memory_MemAvailable_bytes{$host}/node_memory_MemTotal_bytes{$host})`,
+	"systemDisk":  `100*(1-node_filesystem_free_bytes{$host,mountpoint="/"}/node_filesystem_size_bytes{$host,mountpoint="/"})`,
 }
-
-func hostCPU(selector string) string {
-	return "100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{" + selector + `,mode="idle"}[1m])))`
-}
-
-func hostMemory(selector string) string {
-	return "100*(1-node_memory_MemAvailable_bytes{" + selector + "}/node_memory_MemTotal_bytes{" + selector + "})"
-}
-
-func hostSystemDisk(selector string) string {
-	const root = `,mountpoint="/"}`
-	return "100*(1-node_filesystem_free_bytes{" + selector + root + "/node_filesystem_size_bytes{" + selector + root + ")"
-}
-
-const everyHost = `job="hardware"`
 
 // hardwareQuery is every field of every host's reading. Its sample is the last actual scrape timestamp, not the
 // instant query's evaluation time.
-var hardwareQuery = `
-label_replace(timestamp(up{job="hardware"}) and (up{job="hardware"} == 1),"field","sample","","")
-or label_replace(clamp(100*(1-rate(node_cpu_seconds_total{job="hardware",mode="idle"}[1m])),0,100),"field","core","","")
-or label_replace(` + hostTemperature(everyHost) + `,"field","temperature","","")
-or label_replace(` + hostCPU(everyHost) + `,"field","cpu","","")
-or label_replace(` + hostMemory(everyHost) + `,"field","memory","","")
-or label_replace(` + hostSystemDisk(everyHost) + `,"field","systemDisk","","")
-`
+var hardwareQuery = strings.ReplaceAll(`
+label_replace(timestamp(up{$host}) and (up{$host} == 1),"field","sample","","")
+or label_replace(clamp(100*(1-rate(node_cpu_seconds_total{$host,mode="idle"}[1m])),0,100),"field","core","","")
+or label_replace(`+hostMetrics["temperature"]+`,"field","temperature","","")
+or label_replace(`+hostMetrics["cpu"]+`,"field","cpu","","")
+or label_replace(`+hostMetrics["memory"]+`,"field","memory","","")
+or label_replace(`+hostMetrics["systemDisk"]+`,"field","systemDisk","","")
+`, "$host", `job="hardware"`)
 
 type hardwareReading struct {
 	Member      string          `json:"member_uid"`
@@ -51,15 +42,46 @@ type hardwareReading struct {
 	Disk        *float64        `json:"systemDisk"`
 }
 
-type instantVector struct {
-	Status string
-	Data   struct {
-		ResultType string
-		Result     []struct {
-			Metric map[string]string
-			Value  []json.RawMessage
-		}
+// hardwareSample is one series of an instant query's answer, with its value.
+type hardwareSample struct {
+	Metric map[string]string
+	Value  hardwarePoint
+}
+
+// hardwarePoint is a value of a series, in Prometheus's form: [time, "value"].
+type hardwarePoint struct {
+	at   float64
+	text string
+}
+
+func (point *hardwarePoint) UnmarshalJSON(data []byte) error {
+	return json.Unmarshal(data, &[]any{&point.at, &point.text})
+}
+
+// value is the point's when it is one the field can have; NaN never is.
+func (point hardwarePoint) value(field string) (float64, bool) {
+	v, err := strconv.ParseFloat(point.text, 64)
+	upper := 100.
+	switch field {
+	case "sample": // a time, in Unix seconds
+		upper = math.MaxFloat64
+	case "temperature":
+		upper = 150
 	}
+	return v, err == nil && v >= 0 && v <= upper
+}
+
+// queryHardware asks an endpoint of the member's Prometheus, the hardware Addon's: "query" answers with samples,
+// "query_range" with series, in at most limit bytes.
+func queryHardware[T any](
+	ctx context.Context, read MemberReader, agent, endpoint string, params url.Values, limit int64,
+) ([]T, error) {
+	const api = "/api/v1/namespaces/rlark-system/services/http:hardware-prometheus:http/proxy/api/v1/"
+	var answer struct {
+		Data struct{ Result []T }
+	}
+	_, err := read.readObject(ctx, agent, api+endpoint+"?"+params.Encode(), limit, &answer)
+	return answer.Data.Result, err
 }
 
 // hardwareIdentity is one instance of a node: joined again, the node has another UID, and the old identity's series
@@ -73,69 +95,46 @@ type hardwareSeriesKey struct {
 	core  int
 }
 
-// cpuNumber reads the CPU a "core" series is of.
-func cpuNumber(label string) (core int, ok bool) {
-	core, err := strconv.Atoi(label)
-	return core, err == nil && core >= 0 && core <= 4095 && strconv.Itoa(core) == label
+// key is the value of a reading the sample gives; not ok is a core whose CPU has no number.
+func (sample hardwareSample) key() (key hardwareSeriesKey, ok bool) {
+	labels := sample.Metric
+	key.hardwareIdentity = hardwareIdentity{labels["node"], labels["member_uid"], labels["management_uid"]}
+	key.field = labels["field"]
+	if key.field != "core" {
+		return key, true
+	}
+	core, err := strconv.Atoi(labels["cpu"])
+	key.core = core
+	return key, err == nil
 }
 
 // hardwareReadings is the newest fresh reading of each allowed node.
-func hardwareReadings(data []byte, allowed map[string]bool, now time.Time) (map[string]*hardwareReading, error) {
-	var result instantVector
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, fmt.Errorf("decode hardware vector: %w", err)
-	}
-	if result.Status != "success" || result.Data.ResultType != "vector" {
-		return nil, fmt.Errorf("invalid hardware vector")
-	}
+func hardwareReadings(samples []hardwareSample, allowed map[string]bool, now time.Time) (map[string]*hardwareReading, error) {
 	readings := map[hardwareIdentity]*hardwareReading{}
 	seen := map[hardwareSeriesKey]bool{}
-	for _, sample := range result.Data.Result {
-		labels := sample.Metric
-		if !allowed[labels["node"]] {
+	for _, sample := range samples {
+		if !allowed[sample.Metric["node"]] {
 			continue
 		}
-		of := hardwareIdentity{labels["node"], labels["member_uid"], labels["management_uid"]}
-		if len(sample.Value) != 2 || of.member == "" || of.management == "" {
-			return nil, fmt.Errorf("incomplete sample")
-		}
-		key := hardwareSeriesKey{hardwareIdentity: of, field: labels["field"]}
-		if key.field == "core" {
-			core, ok := cpuNumber(labels["cpu"])
-			if !ok {
-				continue
-			}
-			key.core = core
+		key, ok := sample.key()
+		if !ok {
+			continue
 		}
 		if seen[key] {
-			return nil, fmt.Errorf("ambiguous sample")
+			return nil, errors.New("ambiguous sample")
 		}
 		seen[key] = true
-		var text string
-		if err := json.Unmarshal(sample.Value[1], &text); err != nil {
-			return nil, fmt.Errorf("decode hardware value: %w", err)
-		}
-		value, err := strconv.ParseFloat(text, 64)
-		if err != nil || !validHardwareValue(key.field, value) {
+		value, valid := sample.Value.value(key.field)
+		if !valid {
 			continue
 		}
+		of := key.hardwareIdentity
 		if readings[of] == nil {
 			readings[of] = &hardwareReading{Member: of.member, Management: of.management, Cores: map[int]float64{}}
 		}
 		readings[of].set(key, value)
 	}
 	return newestFreshReadings(readings, now), nil
-}
-
-// validHardwareValue says whether v is one the field can have; NaN never is.
-func validHardwareValue(field string, v float64) bool {
-	switch field {
-	case "sample": // a time, in Unix seconds
-		return v >= 0 && !math.IsInf(v, 1)
-	case "temperature":
-		return v >= 0 && v <= 150
-	}
-	return v >= 0 && v <= 100
 }
 
 func (reading *hardwareReading) set(key hardwareSeriesKey, value float64) {

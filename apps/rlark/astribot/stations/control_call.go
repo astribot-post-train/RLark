@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // RobotCallAnnotation marks a robot as manually called ("true").
@@ -56,34 +57,22 @@ func (setting robotSetting) metadata(want, record string) map[string]any {
 	return map[string]any{"annotations": annotations}
 }
 
-func (r ControlRoutes) setCall(c *gin.Context) {
-	var request struct {
-		Active *bool `json:"active"`
+// setSwitch handles an on/off setting, which the request's field asks for: "true" on the Node, or none when off.
+func (r ControlRoutes) setSwitch(setting robotSetting, field string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request map[string]any
+		err := c.ShouldBindJSON(&request)
+		on, given := request[field].(bool)
+		if err != nil || !given {
+			r.RespondError(c, http.StatusBadRequest, InvalidBody, field+" must be true or false")
+			return
+		}
+		want := ""
+		if on {
+			want = "true"
+		}
+		r.setRobotNode(c, setting, want, nil)
 	}
-	if c.ShouldBindJSON(&request) != nil || request.Active == nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "active must be true or false")
-		return
-	}
-	r.setRobotNode(c, robotCall, onOff(*request.Active), nil)
-}
-
-func (r ControlRoutes) setCallMute(c *gin.Context) {
-	var request struct {
-		Muted *bool `json:"muted"`
-	}
-	if c.ShouldBindJSON(&request) != nil || request.Muted == nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "muted must be true or false")
-		return
-	}
-	r.setRobotNode(c, robotCallMute, onOff(*request.Muted), nil)
-}
-
-// onOff is the value of an on/off setting: "true", or "" to take it away.
-func onOff(on bool) string {
-	if on {
-		return "true"
-	}
-	return ""
 }
 
 func (r ControlRoutes) setPose(c *gin.Context) {
@@ -122,6 +111,7 @@ func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want s
 				return nodeWrite{}, refused
 			}
 		}
-		return nodeWrite{metadata: setting.metadata(want, desiredRecord(want, actor, time.Now())), audit: []any{"desired", want}}, nil
+		record := stationv1alpha1.NewRobotDesiredRecord(want, actor, time.Now())
+		return nodeWrite{metadata: setting.metadata(want, record), audit: []any{"desired", want}}, nil
 	})
 }
