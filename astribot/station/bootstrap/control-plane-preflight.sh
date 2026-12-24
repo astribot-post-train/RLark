@@ -74,7 +74,7 @@ preflight_tunnel() {
 
 # preflight_disk: room for the images and etcd, which a small disk may lack with a fifth of it free (disk).
 preflight_disk() {
-  initialized && return 0
+  if initialized; then return 0; fi
   disk
   [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] ||
     fail "/var/lib has less than 10 GiB free: etcd and the images need them"
@@ -125,8 +125,8 @@ preflight_machine() {
         "node name are not changed by running this again"
   else
     [ -e "$S/init-started" ] || preflight_nothing_in_the_way
-    [ -z "${FROM_SNAPSHOT:-}" ] || preflight_snapshot
-    [ -z "${FROM_CONTROL_PLANE:-}" ] || preflight_handed_over
+    if [ -n "${FROM_SNAPSHOT:-}" ]; then preflight_snapshot; fi
+    if [ -n "${FROM_CONTROL_PLANE:-}" ]; then preflight_handed_over; fi
   fi
   at=$ETCD_SNAPSHOT_DIR
   until [ -e "$at" ]; do at=$(dirname "$at"); done
@@ -171,7 +171,7 @@ preflight_snapshot() {
 # earlier takeover left may be another's, and would not be fetched again. A machine that has left has no CA to
 # compare with until the snapshot gives it one.
 preflight_handed_over() {
-  { [ -e $HANDOVER/pki.tar ] && [ -s $K/pki/ca.crt ]; } || return 0
+  if [ ! -e $HANDOVER/pki.tar ] || [ ! -s $K/pki/ca.crt ]; then return 0; fi
   trusts_ca_of $HANDOVER ||
     fail "$HANDOVER holds the snapshot of another cluster than the one this machine is a node of, left by an earlier" \
       "takeover: remove that directory and run this again. Nothing was changed"
@@ -189,7 +189,8 @@ runtime_socket() {
 # preflight_runtime: after a reboot the control plane comes back only if the runtime
 # of the machine's kubelet does.
 preflight_runtime() {
-  { [ -e $K/kubelet.conf ] && [ ! -e "$S/socket" ]; } || return 0
+  # A machine that is no node, or whose runtime an earlier run found.
+  if [ ! -e $K/kubelet.conf ] || [ -e "$S/socket" ]; then return 0; fi
   unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$SOCKET")/cgroup" | head -1)
   systemctl is-enabled "$unit" >/dev/null 2>&1 ||
     fail "the container runtime of this node ($SOCKET, ${unit:-not a service}) is not started at boot: after a reboot" \

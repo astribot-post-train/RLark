@@ -126,7 +126,10 @@ HELD
 # install_runtime: a containerd for the kubelet, with the images a node needs
 # before it can pull anything.
 install_runtime() {
-  [ -n "${KEEP_RUNTIME:-}" ] || { kernel; own_runtime; }
+  if [ -z "${KEEP_RUNTIME:-}" ]; then
+    kernel
+    own_runtime
+  fi
   registry
   import_images "$B"/images
   stamp "container runtime ready, $(ls "$B"/images/*.tar | wc -l) image archives imported"
@@ -153,7 +156,10 @@ nodeRegistration:
   - {name: node-ip, value: "$1"}
   - {name: node-labels, value: "${NODE_LABELS:+$NODE_LABELS,}station.rlark.io/network=host"}
 JOIN
-  [ -n "$NODE_TAINTS" ] || { echo "  taints: []"; return 0; }
+  if [ -z "$NODE_TAINTS" ]; then
+    echo "  taints: []"
+    return 0
+  fi
   echo "  taints:"
   for taint in $(echo "$NODE_TAINTS" | tr ',' ' '); do
     pair=${taint%:*}

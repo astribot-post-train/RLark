@@ -5,14 +5,17 @@
 phase_rollback() {
   disarm
   keep=/var/backups/rlark-kube-upgrade/$KUBE_VERSION
-  [ -d "$keep/etc-kubernetes" ] || { stamp "nothing of $KUBE_VERSION is kept under $keep: this node was not upgraded from it"; return 0; }
+  if [ ! -d "$keep/etc-kubernetes" ]; then
+    stamp "nothing of $KUBE_VERSION is kept under $keep: this node was not upgraded from it"
+    return 0
+  fi
   if [ -e "$keep/etc-kubernetes/manifests/kube-apiserver.yaml" ]; then
     roll_back_control_plane
   else
     systemctl stop kubelet
   fi
   cp -a "$keep/kubelet/config.yaml" "$keep/kubelet/kubeadm-flags.env" /var/lib/kubelet/
-  [ ! -e "$keep/bin/kubelet" ] || restore_kubelet_binaries "$keep" "$BIN"
+  if [ -e "$keep/bin/kubelet" ]; then restore_kubelet_binaries "$keep" "$BIN"; fi
   systemctl start kubelet
   retry 90 2 "the kubelet is not healthy 3 min after the rollback: journalctl -u kubelet" kubelet_healthy
   rm -f "$keep/upgrading"
@@ -31,7 +34,7 @@ roll_back_control_plane() {
   install -d /etc/kubernetes/manifests
   retry 60 2 "etcd is still running 2 min after its manifest was removed" ports_closed 2379 2380
   systemctl stop kubelet
-  [ ! -d /var/lib/etcd ] || mv /var/lib/etcd "$aside/etcd"
+  if [ -d /var/lib/etcd ]; then mv /var/lib/etcd "$aside/etcd"; fi
   manifest=$keep/etc-kubernetes/manifests/etcd.yaml
   flag() { sed -n "s/^ *- --$1=//p" "$manifest"; }
   logged "$aside/etcd-restore.log" "etcd restore; the data directory of $from is $aside/etcd" \

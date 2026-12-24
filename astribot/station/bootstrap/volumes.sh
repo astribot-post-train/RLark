@@ -59,7 +59,7 @@ back() {
     rmdir "$path" && mv "$path.before-volume" "$path"
     stamp "$path: the data as it was, on the machine's disk"
   done
-  ! mountpoint -q "$COPY" || umount "$COPY"
+  if mountpoint -q "$COPY"; then umount "$COPY"; fi
   systemctl daemon-reload
 }
 
@@ -74,7 +74,10 @@ confirm() {
   for volume in $(declared_volumes); do
     path=$(volume_path "$volume")
     mountpoint -q "$path" || fail "$path is not the volume ${volume%%=*}: nothing removed"
-    [ ! -d "$path.before-volume" ] || { rm -rf "$path.before-volume"; stamp "$path.before-volume removed"; }
+    if [ -d "$path.before-volume" ]; then
+      rm -rf "$path.before-volume"
+      stamp "$path.before-volume removed"
+    fi
   done
 }
 
@@ -106,7 +109,7 @@ recover() {
   trap - EXIT
   echo "$(date +%T) the move failed; the node goes back to its data as it was" >&2
   back
-  [ -z "$copying" ] || rm -f "$copying" "$copying.new"
+  if [ -n "$copying" ]; then rm -f "$copying" "$copying.new"; fi
   (start) || { annotate "failed; the node did not come back"; exit $code; }
   annotate "failed; back to the data as it was"
   exit $code
@@ -121,9 +124,9 @@ fill() {
   install -d "$COPY"
   mount -o loop "$(volume_image "$1")" "$COPY"
   t0=$(date +%s)
-  [ ! -d "$path" ] || cp -a "$path/." "$COPY/" || fail "copy $path into the volume ${1%%=*}"
+  if [ -d "$path" ]; then cp -a "$path/." "$COPY/" || fail "copy $path into the volume ${1%%=*}"; fi
   umount "$COPY"
-  [ ! -d "$path" ] || mv "$path" "$path.before-volume"
+  if [ -d "$path" ]; then mv "$path" "$path.before-volume"; fi
   copying=
   volume_mount "$1"
   stamp "$path: $(du -sh "$path" | cut -f1) in the volume ${1%%=*}, copied in $(( $(date +%s) - t0 )) s"
@@ -131,7 +134,11 @@ fill() {
 
 move() {
   room
-  [ -n "$moving" ] || { annotate "$NODE_VOLUMES"; echo "every path is its volume already: nothing to do"; return 0; }
+  if [ -z "$moving" ]; then
+    annotate "$NODE_VOLUMES"
+    echo "every path is its volume already: nothing to do"
+    return 0
+  fi
   annotate moving
   copying=
   trap recover EXIT

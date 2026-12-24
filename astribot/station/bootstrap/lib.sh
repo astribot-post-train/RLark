@@ -32,7 +32,7 @@ update_file() {
 update_units() {
   updated=1
   for file in "$@"; do
-    ! update_file "$B/${file##*/}" "/etc/systemd/system/$file" || updated=0
+    if update_file "$B/${file##*/}" "/etc/systemd/system/$file"; then updated=0; fi
   done
   return $updated
 }
@@ -41,7 +41,7 @@ replace_binary() { install -m 755 "$1" "$2.new" && mv "$2.new" "$2"; }
 # restore_kubelet_binaries KEEP BIN: put back kubelet (and kubectl, if kept) from KEEP/bin into BIN.
 restore_kubelet_binaries() {
   replace_binary "$1/bin/kubelet" "$2/kubelet"
-  [ ! -e "$1/bin/kubectl" ] || replace_binary "$1/bin/kubectl" "$2/kubectl"
+  if [ -e "$1/bin/kubectl" ]; then replace_binary "$1/bin/kubectl" "$2/kubectl"; fi
 }
 # install_programs: the bundle's programs and the CNI plugins, on the machine.
 install_programs() {
@@ -70,7 +70,7 @@ hosts_name() {
   [ "$(grep ' # rlark control-plane$' /etc/hosts)" != "$line" ] || return 0
   {
     grep -v ' # rlark control-plane$' /etc/hosts || true
-    [ -z "$line" ] || echo "$line"
+    if [ -n "$line" ]; then echo "$line"; fi
   } > "$B/hosts"
   dd if="$B/hosts" of=/etc/hosts conv=notrunc 2>/dev/null && truncate -s "$(wc -c < "$B/hosts")" /etc/hosts
   changed=hosts
@@ -135,14 +135,14 @@ keep_old_cluster() {
   rm -rf "$OLD" && install -d "$OLD/kubelet" "$OLD/units"
   cp -a /etc/kubernetes "$OLD/etc-kubernetes"
   cp -a /var/lib/kubelet/config.yaml /var/lib/kubelet/kubeadm-flags.env /var/lib/kubelet/pki "$OLD/kubelet/"
-  [ ! -e /etc/systemd/system/kubelet.service ] || cp -a /etc/systemd/system/kubelet.service "$OLD/units/"
-  [ ! -d /etc/systemd/system/kubelet.service.d ] || cp -a /etc/systemd/system/kubelet.service.d "$OLD/units/"
-  [ ! -d /etc/cni/net.d ] || cp -a /etc/cni/net.d "$OLD/cni-net.d"
-  ! systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || touch "$OLD/had-host-gateway"
+  if [ -e /etc/systemd/system/kubelet.service ]; then cp -a /etc/systemd/system/kubelet.service "$OLD/units/"; fi
+  if [ -d /etc/systemd/system/kubelet.service.d ]; then cp -a /etc/systemd/system/kubelet.service.d "$OLD/units/"; fi
+  if [ -d /etc/cni/net.d ]; then cp -a /etc/cni/net.d "$OLD/cni-net.d"; fi
+  if systemctl is-enabled rlark-station-gateway >/dev/null 2>&1; then touch "$OLD/had-host-gateway"; fi
 }
 restore_old_cluster() {
   rm -f /etc/systemd/system/kubelet.service /etc/systemd/system/kubelet.service.d/zz-rlark.conf
-  [ ! -e "$OLD/units/kubelet.service" ] || cp -a "$OLD/units/kubelet.service" /etc/systemd/system/
+  if [ -e "$OLD/units/kubelet.service" ]; then cp -a "$OLD/units/kubelet.service" /etc/systemd/system/; fi
   if [ -d "$OLD/units/kubelet.service.d" ]; then
     rm -rf /etc/systemd/system/kubelet.service.d
     cp -a "$OLD/units/kubelet.service.d" /etc/systemd/system/

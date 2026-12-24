@@ -32,7 +32,7 @@ OWN_SOCKET=/run/containerd-fleet/containerd.sock
 # node runs the runtime its installer has, whatever the machine came with. The
 # machine's docker and its containerd are not touched, nor restarted.
 own_runtime() {
-  [ ! -S $OWN_SOCKET ] || ! systemctl is-enabled containerd-fleet >/dev/null 2>&1 || return 0
+  if [ -S $OWN_SOCKET ] && systemctl is-enabled containerd-fleet >/dev/null 2>&1; then return 0; fi
   install -d /etc/containerd-fleet
   /opt/rlark/bin/containerd config default | sed \
     -e 's#/var/lib/containerd#/var/lib/containerd-fleet#g' \

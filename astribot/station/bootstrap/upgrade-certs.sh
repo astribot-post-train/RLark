@@ -6,7 +6,10 @@
 M=/etc/kubernetes/manifests P=/etc/kubernetes/pki
 
 phase_certs() {
-  [ -e $M/kube-apiserver.yaml ] || { stamp "not a control-plane node: no certificates to look at"; return 0; }
+  if [ ! -e $M/kube-apiserver.yaml ]; then
+    stamp "not a control-plane node: no certificates to look at"
+    return 0
+  fi
   # What the node is reached at: where its API server and its etcd say they
   # are (the manifests are what an address change is made in), and its
   # address in the station's tunnel, which no kubeadm configuration names.
@@ -20,9 +23,9 @@ phase_certs() {
   etcd_addresses=$(echo "$client,$peer" | tr , '\n' | sed 's#^https://##; s#:[0-9]*$##')
   lacking=$("$B/station-bootstrap" cert-sans "$WATCH/ClusterConfiguration.before.yaml" $P "$WATCH/ClusterConfiguration" \
     "${endpoint%:*}" $etcd_addresses $tunnel) || fail "the certificates in $P cannot be compared with this node's addresses"
-  [ -z "$lacking" ] || reissue_certs "$lacking" "$endpoint" "$client"
+  if [ -n "$lacking" ]; then reissue_certs "$lacking" "$endpoint" "$client"; fi
   corrected=$(correct_peer_address "$peer")
-  [ -z "$corrected" ] || echo "$corrected"
+  if [ -n "$corrected" ]; then echo "$corrected"; fi
   [ -n "$lacking$corrected" ] || stamp "the certificates name every address of this node: nothing to do"
 }
 

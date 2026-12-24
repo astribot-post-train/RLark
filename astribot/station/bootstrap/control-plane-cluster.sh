@@ -145,8 +145,10 @@ addresses() {
   held=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
   records=$(cluster_records 2>&1)
   for address in $(machine_addresses); do
-    ! echo "$records" | grep -q -w -F "$address" || held="$held
+    if echo "$records" | grep -q -w -F "$address"; then
+      held="$held
 a kubeconfig, a static pod, etcd's members or an object of the cluster holds $address"
+    fi
   done
   [ -z "$held" ] ||
     fail "this control plane holds an address of the network the machine stands in, and would not survive the machine's" \

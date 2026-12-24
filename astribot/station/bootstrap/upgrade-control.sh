@@ -16,7 +16,7 @@ phase_control() {
   fi
   install -m 755 "$B/bin/kubeadm" "$BIN/kubeadm"
   preflight=$(cgroup_v1)
-  [ -z "$preflight" ] || options="$options --ignore-preflight-errors=$preflight"
+  if [ -n "$preflight" ]; then options="$options --ignore-preflight-errors=$preflight"; fi
   if [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
     upgrade_node_configuration $options
   elif [ "$(control_plane_versions)" = "$KUBE_VERSION" ]; then
@@ -37,7 +37,9 @@ control_plane_versions() {
 # of an upgrade, which marks them. Unmarked ones are older than it: of a run at the
 # cluster's own version, or of an upgrade that was rolled back.
 keep_before_upgrade() {
-  [ -e "$keep/upgrading" ] || (cd "$keep" && rm -rf kubeadm etc-kubernetes kubelet etcd-snapshot.db kubelet-overrides.yaml bin)
+  if [ ! -e "$keep/upgrading" ]; then
+    (cd "$keep" && rm -rf kubeadm etc-kubernetes kubelet etcd-snapshot.db kubelet-overrides.yaml bin)
+  fi
   [ "$from" = "$KUBE_VERSION" ] || touch "$keep/upgrading"
   [ -e "$keep/kubeadm" ] || cp -a "$BIN/kubeadm" "$keep/kubeadm"
   [ -d "$keep/etc-kubernetes" ] || cp -a /etc/kubernetes "$keep/etc-kubernetes"

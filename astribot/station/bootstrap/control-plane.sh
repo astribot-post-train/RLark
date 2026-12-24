@@ -129,7 +129,7 @@ kube-scheduler 50m 500m 96 512'
 # admitted by a code, the tunnel of before goes here and not earlier: until the machine has
 # left its old cluster, it reaches it over that tunnel.
 install_tunnel() {
-  [ -z "${TUNNEL_ADDRESS:-}" ] || tunnel_of_before "$TUNNEL_ADDRESS"
+  if [ -n "${TUNNEL_ADDRESS:-}" ]; then tunnel_of_before "$TUNNEL_ADDRESS"; fi
   tunnel_service
   "$B/bin/station-gateway" --config "$(tunnel_document)" --await-peers ||
     fail "no peer of the site tunnel that this machine dials has answered it: no node would reach a control plane" \

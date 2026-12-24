@@ -44,7 +44,7 @@ stop_control_plane() {
   stamp "handed over. The last snapshot: $(cat "$S/last-snapshot")"
 }
 # hold_pod COMPONENT: its static pod is taken from the kubelet.
-hold_pod() { [ ! -e "$K/manifests/$1.yaml" ] || mv "$K/manifests/$1.yaml" "$S/held/"; }
+hold_pod() { if [ -e "$K/manifests/$1.yaml" ]; then mv "$K/manifests/$1.yaml" "$S/held/"; fi; }
 # serve_snapshot: the last snapshot and the cluster's keys, for SUCCESSOR's kubelet
 # alone, from a service that a reboot starts again.
 serve_snapshot() {
@@ -101,7 +101,7 @@ undo() {
     refuse_while_nodes_need_it
   fi
   install -d -m 700 "$keep"
-  ! initialized || keep_what_is_removed
+  if initialized; then keep_what_is_removed; fi
   stop_serving_snapshot
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/rlark-etcd-snapshot.timer /etc/systemd/system/rlark-etcd-snapshot.service /opt/rlark/bin/rlark-etcd-snapshot
@@ -127,7 +127,7 @@ undo() {
 # elsewhere when this one was handed over, or when the site network gives the name
 # to another machine.
 refuse_while_nodes_need_it() {
-  [ ! -e "$S/handed-over" ] && [ -z "$(named_elsewhere "$name" "$ADDRESS")" ] || return 0
+  if [ -e "$S/handed-over" ] || [ -n "$(named_elsewhere "$name" "$ADDRESS")" ]; then return 0; fi
   adm get --raw /readyz >/dev/null 2>&1 ||
     fail "the API of this control plane does not answer, so it cannot be seen whether other nodes are in its cluster:" \
       "start it first (systemctl start kubelet)"

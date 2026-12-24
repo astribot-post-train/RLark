@@ -20,7 +20,10 @@ tunnel_ip() { ip -4 -o addr show dev "$TUNNEL_INTERFACE" 2>/dev/null | awk '{pri
 # tunnel_address: this machine's address in the site tunnel: the one a code admitted
 # it with, else the interface's, or the one its document gives it.
 tunnel_address() {
-  [ -z "${TUNNEL_ADDRESS:-}" ] || { echo "$TUNNEL_ADDRESS"; return; }
+  if [ -n "${TUNNEL_ADDRESS:-}" ]; then
+    echo "$TUNNEL_ADDRESS"
+    return
+  fi
   tunnel_ip | grep . && return 0
   for document in /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
     [ -s "$document" ] || continue
@@ -30,9 +33,15 @@ tunnel_address() {
 # tunnel_document: the document the machine's tunnel runs on: the one of the code that
 # admitted it, else the first there is (station-gateway's order).
 tunnel_document() {
-  [ -z "${TUNNEL_ADDRESS:-}" ] || { echo /etc/rlark/station/bootstrap.json; return; }
+  if [ -n "${TUNNEL_ADDRESS:-}" ]; then
+    echo /etc/rlark/station/bootstrap.json
+    return
+  fi
   for document in /run/station-network/config.json /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
-    [ ! -s "$document" ] || { echo "$document"; return; }
+    if [ -s "$document" ]; then
+      echo "$document"
+      return
+    fi
   done
 }
 # named_elsewhere NAME ADDRESS: the address the site network gives the control plane's NAME,

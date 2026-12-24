@@ -12,7 +12,7 @@ trusts_ca_of() { [ -e $K/pki/ca.crt ] && tar -xOf "$1/pki.tar" pki/ca.crt 2>/dev
 # may be asked before it is handed over: this waits (move-control-plane.sh hands
 # it over once the pre-flight has passed here).
 handed_over_snapshot() {
-  { [ -n "${FROM_CONTROL_PLANE:-}" ] && ! initialized; } || return 0
+  if [ -z "${FROM_CONTROL_PLANE:-}" ] || initialized; then return 0; fi
   fetched() {
     [ -e $HANDOVER/pki.tar ] ||
       "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"
@@ -44,7 +44,9 @@ PATCH
 kubeadm_config() {
   rm -rf "$S/patches" && install -d "$S/patches"
   component_patches
-  [ ! -s "$S/kubelet-overrides.yaml" ] || cp "$S/kubelet-overrides.yaml" "$S/patches/kubeletconfiguration+merge.yaml"
+  if [ -s "$S/kubelet-overrides.yaml" ]; then
+    cp "$S/kubelet-overrides.yaml" "$S/patches/kubeletconfiguration+merge.yaml"
+  fi
   cat > "$S/kubeadm.yaml" <<KUBEADM
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
@@ -96,14 +98,14 @@ take_over_snapshot() {
 # kubeadm_init SKIP: a control plane at the bundle's version, once (kubeadm_config, SKIP).
 # A run that stopped inside it is started over.
 kubeadm_init() {
-  initialized && return 0
+  if initialized; then return 0; fi
   if [ -e "$S/init-started" ]; then
     stamp "an earlier run stopped inside kubeadm init: starting it over"
     kube_reset kubeadm "$SOCKET" "$S/reset.log"
   fi
   kubeadm_config "$1"
   touch "$S/init-started"
-  [ -z "$snapshots_from" ] || take_over_snapshot
+  if [ -n "$snapshots_from" ]; then take_over_snapshot; fi
   again="Run the same command again to start it over, or with undo to go back"
   logged "$S/init.log" "kubeadm init; its log is $S/init.log. $again" \
     kubeadm init --config "$S/kubeadm.yaml"

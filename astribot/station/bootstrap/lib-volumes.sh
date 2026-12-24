@@ -20,7 +20,7 @@ disk() {
   floor=${1:-20}
   volume_at() { echo ",${NODE_VOLUMES:-}," | grep -q ":$1,"; }
   if volume_at /var/lib/kubelet && volume_at /var/lib/containerd-fleet; then floor=0; fi
-  [ -z "${NODE_VOLUMES:-}" ] || made=" once the node's volumes are made ($NODE_VOLUMES)"
+  if [ -n "${NODE_VOLUMES:-}" ]; then made=" once the node's volumes are made ($NODE_VOLUMES)"; fi
   [ "$free" -ge $floor ] ||
     fail "the filesystem of /var/lib ($at) has $free % free${made:-}: the installer requires at least $floor % free." \
       "Free space on it, or give the kubelet's data and its runtime their own volumes (NODE_VOLUMES)"

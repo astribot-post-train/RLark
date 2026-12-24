@@ -66,8 +66,8 @@ phase_images() {
 phase_runtime() {
   bundled=$("$B/bin/containerd" --version | awk '{print $3}' | sed 's/^v//')
   running=$("/proc/$(socket_pid "$SOCKET")/exe" --version | awk '{print $3}' | sed 's/^v//')
-  # A runtime as new as the bundle's or newer is not replaced by it.
-  if [ "$bundled" = "$running" ] || [ "$(printf '%s\n%s\n' "$bundled" "$running" | sort -V | tail -1)" != "$bundled" ]; then
+  newest=$(printf '%s\n%s\n' "$bundled" "$running" | sort -V | tail -1)
+  if [ "$running" = "$newest" ]; then
     stamp "the kubelet runs on containerd $running ($SOCKET), not older than the bundle's $bundled: kept"
     return 0
   fi
