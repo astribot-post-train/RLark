@@ -30,5 +30,5 @@ spec:
             - {name: MOUNT_PATH, value: {{ .Values.path | printf "%q" }}}
             - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
           readinessProbe:
-            exec: {command: [test, -f, /tmp/answers]}
+            exec: {command: [test, -f, /tmp/ready]}
             periodSeconds: 5

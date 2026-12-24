@@ -19,20 +19,14 @@ ended() {
   fi
   exit 0
 }
-trap ended TERM INT
-first=1
-while :; do
-  if [ -n "$first" ] || ! held; then
-    # Always once at the start: the files are written whatever the running kernel already has.
-    [ -f /tmp/held ] && log "a value was changed on the node, setting it again"
-    if apply && held; then
-      touch /tmp/held
-      log "modules: ${MODULES:-none}; sysctls: ${SYSCTLS:-none}"
-    else
-      rm -f /tmp/held
-      log "not set, tried again in 60 s"
-    fi
-    first=""
+hold() {
+  # Not ready yet at the start: the files are written whatever the running kernel already has.
+  if [ -f /tmp/ready ]; then
+    held && return
+    log "a value was changed on the node, setting it again"
   fi
-  sleep 60 & wait $!
-done
+  apply && held || { log "not set, tried again in 60 s"; return 1; }
+  log "modules: ${MODULES:-none}; sysctls: ${SYSCTLS:-none}"
+}
+trap ended TERM INT
+keep 60 hold

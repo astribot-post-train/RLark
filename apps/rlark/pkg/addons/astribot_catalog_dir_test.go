@@ -517,7 +517,7 @@ func TestNodeIngressShapingRenders(t *testing.T) {
 	}
 	if !pod.HostNetwork || !pod.HostPID || pod.NodeSelector["kubernetes.io/hostname"] != "gpu-1" || !*shape.SecurityContext.Privileged ||
 		!maps.Equal(env, map[string]string{"INGRESS_RATE": "184mbit", "EGRESS_RATE": "", "INTERFACE": "", "ISOLATION": "triple-isolate", "EXEMPT": "192.168.0.0/16"}) ||
-		!slices.Equal(shape.ReadinessProbe.Exec.Command, []string{"test", "-f", "/tmp/shaped"}) {
+		!slices.Equal(shape.ReadinessProbe.Exec.Command, []string{"test", "-f", "/tmp/ready"}) {
 		t.Fatalf("shaping %+v", pod)
 	}
 	if out, err := exec.Command("sh", "-n", "-c", shape.Args[0]).CombinedOutput(); err != nil {
@@ -548,7 +548,7 @@ func TestNodeKernelRenders(t *testing.T) {
 	dir := t.TempDir()
 	asked := filepath.Join(dir, "asked")
 	os.WriteFile(filepath.Join(dir, "nsenter"), []byte("#!/bin/sh\necho \"$*\" >> "+asked+"\ncase \"$*\" in *systemctl*) echo \"$NODE_STATE\";; esac\n"), 0o755)
-	script := strings.Replace(kernel.Args[0], "first=1\n", "kill -TERM $$\n", 1)
+	script := strings.Replace(kernel.Args[0], "keep 60 hold", "kill -TERM $$", 1)
 	for state, removed := range map[string]bool{"running": true, "degraded": true, "stopping": false, "offline": false, "": false} {
 		os.Remove(asked)
 		command := exec.Command("sh", "-c", script)
@@ -558,6 +558,49 @@ func TestNodeKernelRenders(t *testing.T) {
 		}
 		if calls, _ := os.ReadFile(asked); strings.Contains(string(calls), "rm -f /etc/modules-load.d/rlark-node-kernel.conf /etc/sysctl.d/91-rlark-node-kernel.conf") != removed {
 			t.Fatalf("%q: %s", state, calls)
+		}
+	}
+}
+
+// One round of what node-kernel and node-ingress-shaping keep on a stubbed node: a Pod that is not ready yet, at its start
+// or after a round that failed, always sets it; a ready one only where it was changed.
+func TestNodeScriptsSetWhatDoesNotHold(t *testing.T) {
+	addons := map[string]struct{ round, set, changed, failed string }{
+		"node-kernel":          {"hold", "modules: m; sysctls: a=1", "a value was changed on the node", "not set, tried again in 60 s"},
+		"node-ingress-shaping": {"dev='' told=false; keep_shaped", "eth0: ingress at 1mbit", "the shaping was removed or changed", "eth0: shaping failed, tried again in 10 s"},
+	}
+	for name, addon := range addons {
+		values := map[string]string{"image": "busybox", "ingressRate": "1mbit", "interface": "eth0", "modules": "m", "sysctls": "a=1"}
+		script := render(t, name, values)[0].(*appsv1.DaemonSet).Spec.Template.Spec.Containers[0].Args[0]
+		for _, test := range []struct {
+			ready, held, settable bool
+			said                  []string
+		}{
+			{false, true, true, []string{addon.set}},
+			{false, false, false, []string{addon.failed}},
+			{true, true, true, nil},
+			{true, false, false, []string{addon.changed, addon.failed}},
+		} {
+			dir := t.TempDir()
+			if test.ready {
+				os.WriteFile(filepath.Join(dir, "ready"), nil, 0o644)
+			}
+			// What the node answers when it is asked for its state, and whether it takes a change.
+			os.WriteFile(filepath.Join(dir, "nsenter"), []byte(`#!/bin/sh
+case "$*" in
+*"sysctl -n"*) $HELD && echo 1; exit 0 ;;
+*show*) $HELD && echo "<A,UP> qdisc cake 1: Redirect to device ifb-ingress"; exit 0 ;;
+esac
+$SETTABLE`), 0o755)
+			round := strings.ReplaceAll(script[:strings.Index(script, "\ntrap ")], "/tmp/", dir+"/") + "\n" + addon.round
+			command := exec.Command("sh", "-c", round)
+			command.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "MODULES=m", "SYSCTLS=a=1", "INTERFACE=eth0", "INGRESS_RATE=1mbit",
+				"EXEMPT=", "EGRESS_RATE=", "ISOLATION=flows", "HELD="+strconv.FormatBool(test.held), "SETTABLE="+strconv.FormatBool(test.settable))
+			out, err := command.CombinedOutput()
+			missing := slices.ContainsFunc(test.said, func(line string) bool { return !strings.Contains(string(out), line) })
+			if (err == nil) != test.settable || missing || strings.Count(string(out), "\n") != len(test.said) {
+				t.Fatalf("%s %+v: %v %s", name, test, err, out)
+			}
 		}
 	}
 }
@@ -613,7 +656,7 @@ func TestNodeSSHKeysPlaces(t *testing.T) {
 	for name, body := range stubs {
 		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755)
 	}
-	script = strings.ReplaceAll(script[:strings.Index(script, "while :")], "/ssh-keys/authorized_keys", page) + "place\n"
+	script = strings.ReplaceAll(script[:strings.Index(script, "\nkeep ")], "/ssh-keys/authorized_keys", page) + "\nplace\n"
 	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
 	file := filepath.Join(home, ".ssh", "authorized_keys")
 	os.WriteFile(file, []byte("ssh-ed25519 OWN me@laptop\nssh-ed25519 OLD rlark-operator:gone\n"), 0o644)

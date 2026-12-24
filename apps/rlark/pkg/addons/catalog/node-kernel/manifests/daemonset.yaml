@@ -29,5 +29,5 @@ spec:
             - {name: MODULES, value: {{ .Values.modules | printf "%q" }}}
             - {name: SYSCTLS, value: {{ .Values.sysctls | printf "%q" }}}
           readinessProbe:
-            exec: {command: [test, -f, /tmp/held]}
+            exec: {command: [test, -f, /tmp/ready]}
             periodSeconds: 10

@@ -63,7 +63,7 @@ spec:
             - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
             - {name: SSHD, value: {{ .Values.sshd | printf "%q" }}}
           readinessProbe:
-            exec: {command: [test, -f, /tmp/placed]}
+            exec: {command: [test, -f, /tmp/ready]}
             periodSeconds: 10
           volumeMounts:
             # A change of the page reaches the Pod without its restart; without the secret no key is placed.

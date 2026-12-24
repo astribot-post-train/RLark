@@ -33,7 +33,6 @@ spec:
             - {name: INTERFACE, value: {{ .Values.interface | printf "%q" }}}
             - {name: ISOLATION, value: {{ .Values.isolation | printf "%q" }}}
             - {name: EXEMPT, value: {{ .Values.exempt | printf "%q" }}}
-          # Ready while the shaping is in place: the script keeps this file only then.
           readinessProbe:
-            exec: {command: [test, -f, /tmp/shaped]}
+            exec: {command: [test, -f, /tmp/ready]}
             periodSeconds: 10

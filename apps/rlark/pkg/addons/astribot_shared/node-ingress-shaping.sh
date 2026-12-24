@@ -57,36 +57,31 @@ unshape() {
   remove_ingress_qdisc "$1"
   h ip link del "$IFB" 2>/dev/null
   if [ -n "$EGRESS_RATE" ] && limited "$1" "$EGRESS"; then h tc qdisc del dev "$1" root; fi
-  rm -f /tmp/shaped
+  rm -f /tmp/ready
   log "$1: shaping removed"
-}
-put_shaping_on() {
-  [ -f /tmp/shaped ] && log "$1: the shaping was removed or changed, putting it back"
-  if shape "$1"; then
-    touch /tmp/shaped
-    log "$1: ingress at $INGRESS_RATE through $IFB${EGRESS_RATE:+, egress at $EGRESS_RATE} ($ISOLATION)${EXEMPT:+, $EXEMPT exempt}"
-  else
-    rm -f /tmp/shaped
-    log "$1: shaping failed, tried again in 10 s"
-  fi
 }
 # The interface to shape, $dev: when it changes, the one before is let go.
 follow_interface() {
   now=$(device)
   [ "$now" != "$dev" ] || return 0
   [ -z "$dev" ] || unshape "$dev"
-  dev=$now handled=false
+  dev=$now told=false
 }
-trap '[ -n "$dev" ] && unshape "$dev"; exit 0' TERM INT
-dev="" handled=false
-while :; do
+keep_shaped() {
   follow_interface
   if [ -z "$dev" ]; then
-    $handled || log "no interface: no default route and none given"
-  # Always once at the start: a Pod killed without its cleanup may have left another rate in place.
-  elif ! $handled || ! shaped "$dev"; then
-    put_shaping_on "$dev"
+    $told || log "no interface: no default route and none given"
+    told=true
+    return 1
   fi
-  handled=true
-  sleep 10 & wait $!
-done
+  # Not ready yet at the start: a Pod killed without its cleanup may have left another rate in place.
+  if [ -f /tmp/ready ]; then
+    shaped "$dev" && return
+    log "$dev: the shaping was removed or changed, putting it back"
+  fi
+  shape "$dev" || { log "$dev: shaping failed, tried again in 10 s"; return 1; }
+  log "$dev: ingress at $INGRESS_RATE through $IFB${EGRESS_RATE:+, egress at $EGRESS_RATE} ($ISOLATION)${EXEMPT:+, $EXEMPT exempt}"
+}
+trap '[ -n "$dev" ] && unshape "$dev"; exit 0' TERM INT
+dev="" told=false
+keep 10 keep_shaped
