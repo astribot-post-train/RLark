@@ -2,6 +2,8 @@ package stationapi
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -71,10 +73,15 @@ func siteMembers(site string, enrollments []v1alpha1.NetworkEnrollment) map[stri
 	return members
 }
 
+// plainHostKeys are the host key algorithms of a plain SSH server.
+var plainHostKeys = []string{"ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa"}
+
 // mayBeCandidate says a host no class claims may become a Machine: the hub saw a plain SSH server, and it is on a private
 // network and neither a member nor a joined machine.
 func (k siteKnowledge) mayBeCandidate(host discoveredHost) bool {
 	privateNetwork := host.ip.IsPrivate() || host.ip.IsLinkLocalUnicast()
 	known := k.joinedKeys[host.HostKey] || k.members[host.Address]
-	return host.Unclassified && privateNetwork && !known && validDiscoverySSH(host.Host)
+	plainSSH := slices.Contains(plainHostKeys, host.HostKeyAlgorithm) &&
+		strings.HasPrefix(host.Banner, "SSH-") && !strings.ContainsAny(host.Banner, "\r\n")
+	return host.Unclassified && privateNetwork && !known && plainSSH
 }

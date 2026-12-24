@@ -3,7 +3,6 @@ package stationapi
 import (
 	"net"
 	"regexp"
-	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -28,13 +27,4 @@ func validHost(host nodeapi.Host) bool {
 	reachable := stationidentity.IsIPv4(host.Address) && host.Port >= 1 && host.Port <= 65535
 	ssh := hostKeyPattern.MatchString(host.HostKey) && len(host.HostKeyAlgorithm) <= 64 && len(host.Banner) <= 200
 	return reachable && ssh && (host.MAC == "" || unicastMAC.MatchString(host.MAC))
-}
-
-func validDiscoverySSH(host nodeapi.Host) bool {
-	switch host.HostKeyAlgorithm {
-	case "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa":
-		return strings.HasPrefix(host.Banner, "SSH-") && !strings.ContainsAny(host.Banner, "\r\n")
-	default:
-		return false
-	}
 }

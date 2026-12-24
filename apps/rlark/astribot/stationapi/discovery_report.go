@@ -21,8 +21,8 @@ func (d discoveryScans) serveDiscovered(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// A scan that failed is said so once, at its end, with no hosts.
-	failure := request.Final && len(request.Hosts) == 0
-	if request.ScanID == "" || (request.Failed && !failure) {
+	misplacedFailure := request.Failed && (!request.Final || len(request.Hosts) > 0)
+	if request.ScanID == "" || misplacedFailure {
 		writeError(w, r, http.StatusBadRequest, "invalid discovery scan result")
 		return
 	}
