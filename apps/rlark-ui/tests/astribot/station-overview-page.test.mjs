@@ -14,6 +14,7 @@ function openOverview(entry) {
   const { react, render } = hookRuntime();
   const { StationOverview } = loadPage("network-observability/StationOverview.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../../i18n": i18n, "../../lib/paging": paging, "../../lib/stationOverview": stationOverview,
+    "../../components/FleetPagination": loadPage("../components/FleetPagination.tsx", { "react/jsx-runtime": jsxRuntime, "../i18n": i18n }),
     "../../components/OptionSelect": loadPage("../components/OptionSelect.tsx", { "react/jsx-runtime": jsxRuntime }),
   });
   const page = () => render(() => withParts(StationOverview({ data, labels, entry, zh: false })));

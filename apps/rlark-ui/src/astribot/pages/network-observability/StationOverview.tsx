@@ -1,5 +1,6 @@
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { FleetPagination } from "../../components/FleetPagination";
 import { OptionSelect, type Option } from "../../components/OptionSelect";
 import { bilingual } from "../../i18n";
 import { pageOf } from "../../lib/paging";
@@ -99,43 +100,6 @@ function RouteFiltersBar({
   );
 }
 
-function DestinationPager({
-  page,
-  pages,
-  zh,
-  onPage,
-}: {
-  page: number;
-  pages: number;
-  zh: boolean;
-  onPage: (page: number) => void;
-}) {
-  const t = bilingual(zh);
-  return (
-    <div className="netobs-pagination">
-      <button
-        type="button"
-        className="netobs-btn"
-        disabled={page <= 1}
-        onClick={() => onPage(page - 1)}
-      >
-        {t("上一页", "Previous")}
-      </button>
-      <span>
-        {page} / {pages}
-      </span>
-      <button
-        type="button"
-        className="netobs-btn"
-        disabled={page >= pages}
-        onClick={() => onPage(page + 1)}
-      >
-        {t("下一页", "Next")}
-      </button>
-    </div>
-  );
-}
-
 function DestinationList({
   shown,
   selected,
@@ -183,7 +147,7 @@ function DestinationList({
         </p>
       )}
       {shown.pages > 1 && (
-        <DestinationPager page={shown.page} pages={shown.pages} zh={zh} onPage={onPage} />
+        <FleetPagination page={shown.page} pageCount={shown.pages} look="words" zh={zh} onPage={onPage} />
       )}
     </section>
   );
