@@ -96,31 +96,22 @@ func stageNames(kind operationKind) []string {
 	return names
 }
 
-// kindOf is empty for an action this program does not know.
 func kindOf(op *stationv1alpha1.NodeOperation) operationKind {
-	switch op.Spec.Action {
-	case stationv1alpha1.NodeOperationJoin:
-		return kindOfJoin(op)
-	case stationv1alpha1.NodeOperationReturn:
-		if op.Spec.Offline {
-			return kindOfflineReturn
-		}
-		return kindReturn
-	case stationv1alpha1.NodeOperationRemove:
-		return kindRemove
-	}
-	return ""
-}
-
-func kindOfJoin(op *stationv1alpha1.NodeOperation) operationKind {
+	spec := &op.Spec
 	switch {
-	case op.Spec.NodeUID != "":
+	case spec.Action == stationv1alpha1.NodeOperationRemove:
+		return kindRemove
+	case spec.Action == stationv1alpha1.NodeOperationReturn && spec.Offline:
+		return kindOfflineReturn
+	case spec.Action == stationv1alpha1.NodeOperationReturn:
+		return kindReturn
+	case spec.NodeUID != "":
 		return kindRejoin
-	case op.Spec.Holder == stationv1alpha1.RobotHeldVendor:
+	case spec.Holder == stationv1alpha1.RobotHeldVendor:
 		return kindVendorJoin
-	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark && op.Spec.Kept:
+	case spec.Holder == stationv1alpha1.RobotHeldRLark && spec.Kept:
 		return kindResume
-	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark:
+	case spec.Holder == stationv1alpha1.RobotHeldRLark:
 		return kindTakeover
 	}
 	return kindJoin
