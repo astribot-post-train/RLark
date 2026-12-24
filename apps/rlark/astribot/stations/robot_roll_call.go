@@ -53,13 +53,12 @@ func (r ControlRoutes) rollCall(c *gin.Context, action, id string, robots []robo
 }
 
 func (r ControlRoutes) runRollCall(ctx context.Context, action, id string, robot robotRef, allows func(metav1.Object) bool, actor string) poseAnswer {
-	node, status, reason := r.robotNode(ctx, robot, allows)
-	if reason != "" {
-		return poseAnswer{status: status, Reason: reason}
+	node, refused := r.robotNode(ctx, robot, allows)
+	if refused != nil {
+		return refused.answer()
 	}
 	if err := r.ValidateRobot(ctx, node, robot.NodeUID); err != nil {
-		status, reason := kubeFailure(err)
-		return poseAnswer{status: status, Reason: reason}
+		return kubeFailure(err).answer()
 	}
 	request := map[string]any{"action": action, "request_id": id, "node_uid": robot.NodeUID}
 	if action == "roll_call" {
@@ -70,8 +69,8 @@ func (r ControlRoutes) runRollCall(ctx context.Context, action, id string, robot
 
 // startRollCall has the robot permit the roll call and then starts it on the permit.
 func (r ControlRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.Node, robot robotRef, actor string, request map[string]any) poseAnswer {
-	if status, reason := undriven(node); reason != "" {
-		return poseAnswer{status: status, Reason: reason}
+	if refused := undriven(node); refused != nil {
+		return refused.answer()
 	}
 	// Use the registered robot number. A caller cannot choose text for the speaker.
 	number := node.Labels[RobotIDLabel]
@@ -92,10 +91,14 @@ func (r ControlRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.No
 
 func (r ControlRoutes) askRollCall(ctx context.Context, robot robotRef, actor string, request map[string]any) poseAnswer {
 	if err := r.ValidateMemberRobot(ctx, robot.Namespace, robot.Name, robot.NodeUID); err != nil {
-		status, reason := kubeFailure(err)
-		return poseAnswer{status: status, Reason: reason}
+		return kubeFailure(err).answer()
 	}
 	return r.askPose(ctx, robot, actor, request)
+}
+
+// answer is the refusal in the form of the robot's own.
+func (outcome robotOutcome) answer() poseAnswer {
+	return poseAnswer{status: outcome.status, Reason: outcome.reason}
 }
 
 func rollCallAnswer(answer poseAnswer, upstreamStatus int, upstreamReason string) poseAnswer {

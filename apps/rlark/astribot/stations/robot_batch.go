@@ -26,6 +26,13 @@ type robotResult struct {
 	Reason string `json:"reason"`
 }
 
+// robotOutcome is the HTTP status of what was asked of one robot, and why when it was not done. As a pointer it is a
+// refusal; nil lets the request go on.
+type robotOutcome struct {
+	status int
+	reason string
+}
+
 // RegisterRobots mounts what is asked of several robots at once; one robot is a list of one.
 func (r ControlRoutes) RegisterRobots(robots gin.IRouter, requireOperator gin.HandlerFunc) {
 	robots.PUT("/power", requireOperator, r.setPower)
@@ -33,47 +40,46 @@ func (r ControlRoutes) RegisterRobots(robots gin.IRouter, requireOperator gin.Ha
 }
 
 // batch does one thing to every robot, all started together: one that fails or hangs delays no other.
-func batch(robots []robotRef, do func(robotRef) (int, string)) []robotResult {
+func batch(robots []robotRef, do func(robotRef) robotOutcome) []robotResult {
 	results := make([]robotResult, len(robots))
 	var group sync.WaitGroup
 	for i, robot := range robots {
 		group.Go(func() {
-			status, reason := do(robot)
-			results[i] = robotResult{robot, status, reason}
+			outcome := do(robot)
+			results[i] = robotResult{robot, outcome.status, outcome.reason}
 		})
 	}
 	group.Wait()
 	return results
 }
 
-// robotNode reads a robot's Node; the reason is empty when the caller may act on it (allows nil: on any).
-func (r ControlRoutes) robotNode(ctx context.Context, robot robotRef, allows func(metav1.Object) bool) (*rlarkv1alpha1.Node, int, string) {
+// robotNode reads a robot's Node, or says why the caller may not act on it (allows nil: on any).
+func (r ControlRoutes) robotNode(ctx context.Context, robot robotRef, allows func(metav1.Object) bool) (*rlarkv1alpha1.Node, *robotOutcome) {
 	node, err := r.GetNode(ctx, robot.Namespace, robot.Name)
 	if apierrors.IsNotFound(err) || err == nil && allows != nil && !allows(node) {
-		return nil, http.StatusNotFound, "not_found"
+		return nil, &robotOutcome{http.StatusNotFound, "not_found"}
 	}
 	if err != nil {
-		status, reason := kubeFailure(err)
-		return nil, status, reason
+		return nil, kubeFailure(err)
 	}
-	return node, http.StatusOK, ""
+	return node, nil
 }
 
 // undriven says why RLark may not move a robot: its vendor holds it, or it has no power service.
-func undriven(node *rlarkv1alpha1.Node) (int, string) {
+func undriven(node *rlarkv1alpha1.Node) *robotOutcome {
 	if node.Labels[RobotHolderLabel] == RobotHeldVendor {
-		return http.StatusConflict, "held_by_vendor"
+		return &robotOutcome{http.StatusConflict, "held_by_vendor"}
 	}
 	if _, found := node.Labels[RobotPowerStateLabel]; !found {
-		return http.StatusConflict, "no_power_service"
+		return &robotOutcome{http.StatusConflict, "no_power_service"}
 	}
-	return http.StatusOK, ""
+	return nil
 }
 
-func kubeFailure(err error) (int, string) {
+func kubeFailure(err error) *robotOutcome {
 	var refused apierrors.APIStatus
 	if errors.As(err, &refused) {
-		return int(refused.Status().Code), err.Error()
+		return &robotOutcome{int(refused.Status().Code), err.Error()}
 	}
-	return http.StatusBadGateway, err.Error()
+	return &robotOutcome{http.StatusBadGateway, err.Error()}
 }

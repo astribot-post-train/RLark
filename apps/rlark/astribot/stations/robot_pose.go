@@ -50,52 +50,53 @@ func (r ControlRoutes) pose(c *gin.Context) {
 		do = r.stop
 	}
 	ctx, actor := c.Request.Context(), r.Actor(c)
-	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) (int, string) {
-		status, reason := do(ctx, robot, allows, actor)
+	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) robotOutcome {
+		outcome := do(ctx, robot, allows, actor)
 		log.FromContext(ctx).WithName("audit").Info("robot pose", "action", request.Action, "actor", actor,
-			"namespace", robot.Namespace, "node", robot.Name, "status", status, "reason", reason)
-		return status, reason
+			"namespace", robot.Namespace, "node", robot.Name, "status", outcome.status, "reason", outcome.reason)
+		return outcome
 	}))
 }
 
 // home has the robot permit a movement and then starts it on the permit. It ends with the caller's request: what was
 // not sent to the robot yet when the caller went away is not sent any more.
-func (r ControlRoutes) home(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) (int, string) {
+func (r ControlRoutes) home(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) robotOutcome {
 	ctx, cancel := context.WithTimeout(ctx, homeTimeout)
 	defer cancel()
-	node, status, reason := r.robotNode(ctx, robot, allows)
-	if reason == "" {
-		status, reason = undriven(node)
+	node, refused := r.robotNode(ctx, robot, allows)
+	if refused == nil {
+		refused = undriven(node)
 	}
-	if status == http.StatusNotFound || status == http.StatusConflict {
-		return status, reason
-	}
-	if reason != "" { // not the management API's own status: its 504 would say that the robot may move
-		return http.StatusBadGateway, "not_started: " + reason
+	if refused != nil {
+		if refused.status == http.StatusNotFound || refused.status == http.StatusConflict {
+			return *refused
+		}
+		// Not the management API's own status: its 504 would say that the robot may move.
+		return robotOutcome{http.StatusBadGateway, "not_started: " + refused.reason}
 	}
 	check := r.askPose(ctx, robot, actor, map[string]any{"action": "check"})
 	if check.status == http.StatusConflict {
-		return check.status, check.Reason
+		return robotOutcome{check.status, check.Reason}
 	}
 	if check.status != http.StatusOK || ctx.Err() != nil {
-		return http.StatusBadGateway, "not_started: " + check.failure
+		return robotOutcome{http.StatusBadGateway, "not_started: " + check.failure}
 	}
 	start := r.askPose(ctx, robot, actor, map[string]any{"action": "start", "before": check.Before})
 	if start.status == http.StatusAccepted || start.status == http.StatusConflict {
-		return start.status, start.Reason
+		return robotOutcome{start.status, start.Reason}
 	}
 	// The robot may have taken the start although its answer did not come back.
-	return http.StatusGatewayTimeout, "unknown: " + start.failure
+	return robotOutcome{http.StatusGatewayTimeout, "unknown: " + start.failure}
 }
 
 // stop tells the robot until it says it took it. It reads no Node for a caller whom every robot is open to, so that it
 // goes out while the management plane is slow, and asks nothing about who holds the robot.
-func (r ControlRoutes) stop(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) (int, string) {
+func (r ControlRoutes) stop(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, actor string) robotOutcome {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 	defer cancel()
 	if allows != nil {
-		if _, status, reason := r.robotNode(ctx, robot, allows); reason != "" {
-			return status, reason
+		if _, refused := r.robotNode(ctx, robot, allows); refused != nil {
+			return *refused
 		}
 	}
 	var stopped poseAnswer
@@ -107,10 +108,10 @@ func (r ControlRoutes) stop(ctx context.Context, robot robotRef, allows func(met
 		stopped = r.askPose(attemptCtx, robot, actor, map[string]any{"action": "stop"})
 		done()
 		if stopped.status == http.StatusOK {
-			return http.StatusOK, ""
+			return robotOutcome{status: http.StatusOK}
 		}
 	}
-	return http.StatusBadGateway, "unconfirmed: " + stopped.failure
+	return robotOutcome{http.StatusBadGateway, "unconfirmed: " + stopped.failure}
 }
 
 // poseAnswer is the power service's answer: its HTTP status (0: none came), a check's permit and a refusal's reason;

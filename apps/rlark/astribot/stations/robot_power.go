@@ -34,9 +34,9 @@ const robotPowerRefused = "a robot's desired power (label " + RobotPowerLabel + 
 
 // unpowerable says why a robot's desired power may not be set. It is a label its power service applies once it runs,
 // so a robot just taken over, whose service has not reported on its new Node yet, takes one as well.
-func unpowerable(node *rlarkv1alpha1.Node) (int, string) {
+func unpowerable(node *rlarkv1alpha1.Node) *robotOutcome {
 	if node.Labels[RobotModelLabel] != "" && node.Labels[RobotHolderLabel] != RobotHeldVendor {
-		return http.StatusOK, ""
+		return nil
 	}
 	return undriven(node)
 }
@@ -63,40 +63,39 @@ func (r ControlRoutes) setPower(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), powerTimeout)
 	defer cancel()
 	actor := r.Actor(c)
-	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) (int, string) {
-		status, reason, was := r.setRobotPower(ctx, robot, allows, request.Desired, actor, received)
+	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) robotOutcome {
+		outcome, was := r.setRobotPower(ctx, robot, allows, request.Desired, actor, received)
 		log.FromContext(ctx).WithName("audit").Info("robot power", "action", "set", "actor", actor,
-			"namespace", robot.Namespace, "node", robot.Name, "desired", request.Desired, "was", was, "status", status, "reason", reason)
-		return status, reason
+			"namespace", robot.Namespace, "node", robot.Name, "desired", request.Desired, "was", was, "status", outcome.status, "reason", outcome.reason)
+		return outcome
 	}))
 }
 
 // setRobotPower writes the label on the version of the Node it judged, so that a request that came earlier but is
-// written late is refused and does not undo a later one.
-func (r ControlRoutes) setRobotPower(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, desired, actor string, received time.Time) (status int, reason, was string) {
+// written late is refused and does not undo a later one. was is the label it found.
+func (r ControlRoutes) setRobotPower(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, desired, actor string, received time.Time) (outcome robotOutcome, was string) {
 	for { // the robot's own reports are written to the same Node: a conflict is judged anew until ctx ends
-		var node *rlarkv1alpha1.Node
-		if node, status, reason = r.robotNode(ctx, robot, allows); reason != "" {
-			return status, reason, was
+		node, refused := r.robotNode(ctx, robot, allows)
+		if refused == nil {
+			refused = unpowerable(node)
 		}
-		if status, reason = unpowerable(node); reason != "" {
-			return status, reason, was
+		if refused != nil {
+			return *refused, was
 		}
 		was = node.Labels[RobotPowerLabel]
 		_, at, _ := strings.Cut(was, ".")
 		if set, _ := strconv.ParseInt(at, 10, 64); set > received.UnixMilli() {
-			return http.StatusConflict, "superseded", was
+			return robotOutcome{http.StatusConflict, "superseded"}, was
 		}
 		_, err := r.PatchNode(ctx, robot.Namespace, robot.Name, patchAt(node.ResourceVersion, map[string]any{
 			"labels":      map[string]string{RobotPowerLabel: fmt.Sprintf("%s.%d", desired, received.UnixMilli())},
 			"annotations": map[string]string{RobotPowerSetAnnotation: desiredRecord(desired, actor, received)},
 		}))
 		if err == nil {
-			return http.StatusOK, "", was
+			return robotOutcome{status: http.StatusOK}, was
 		}
-		status, reason = kubeFailure(err)
 		if !apierrors.IsConflict(err) {
-			return status, reason, was
+			return *kubeFailure(err), was
 		}
 	}
 }
