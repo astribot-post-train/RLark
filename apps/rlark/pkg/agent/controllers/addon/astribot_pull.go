@@ -435,6 +435,15 @@ func (r *pullReconciler) deploymentNotReady(ctx context.Context, d *appsv1.Deplo
 	return msg
 }
 
+// statefulSetNotReady is empty for a StatefulSet whose Pods are all of its current template and ready.
+func statefulSetNotReady(ss *appsv1.StatefulSet) string {
+	observed := ss.Status.ObservedGeneration >= ss.Generation
+	if observed && min(ss.Status.UpdatedReplicas, ss.Status.ReadyReplicas) >= *ss.Spec.Replicas {
+		return ""
+	}
+	return fmt.Sprintf("StatefulSet %s: %d/%d ready", ss.Name, ss.Status.ReadyReplicas, *ss.Spec.Replicas)
+}
+
 // daemonSetNotReady is empty for a DaemonSet that is as far as it was asked to be; otherwise it says what it
 // waits for.
 func (r *pullReconciler) daemonSetNotReady(ctx context.Context, ds *appsv1.DaemonSet) (string, error) {

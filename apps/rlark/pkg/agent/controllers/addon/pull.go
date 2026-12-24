@@ -309,8 +309,8 @@ func (r *pullReconciler) checkReady(ctx context.Context, mgmtAddon *rlarkv1alpha
 	logger.Info("checkReady: statefulsets found", "count", len(ssList.Items))
 	for _, ss := range ssList.Items {
 		foundWorkloads = true
-		if ss.Status.ObservedGeneration < ss.Generation || ss.Status.UpdatedReplicas < *ss.Spec.Replicas || ss.Status.ReadyReplicas < *ss.Spec.Replicas {
-			return false, fmt.Sprintf("StatefulSet %s: %d/%d ready", ss.Name, ss.Status.ReadyReplicas, *ss.Spec.Replicas), nil
+		if msg := statefulSetNotReady(&ss); msg != "" {
+			return false, msg, nil
 		}
 	}
 
