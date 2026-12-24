@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, Server, X } from "lucide-react";
+import { RefreshCw, Server } from "lucide-react";
 import type { NodeOperation } from "../api";
+import { Drawer } from "../components/Drawer";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { StatusPill } from "../components/StatusPill";
@@ -44,51 +45,46 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
   onClose: () => void;
 }) {
   const t = bilingual(zh);
-  const close = t("关闭", "Close");
   return (
-    <>
-      <div className="addon-drawer-overlay stations-operation-overlay" onClick={onClose} />
-      <aside
-        className="addon-drawer station-drawer station-operation-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="station-operation-title"
-      >
-        <div className="addon-drawer-header station-drawer-header">
-          <div>
-            <span className="eyebrow">
-              <Server size={13} />
-              Station
-            </span>
-            <h3 id="station-operation-title">{t("节点操作状态", "Node operation status")}</h3>
-            <small className="muted">
-              {operation.spec.action} ·{" "}
-              <NodeName node={nodeAt(operation.metadata.namespace, operation.spec.nodeName)} />
-            </small>
-          </div>
-          <button type="button" className="icon-button" aria-label={close} title={close} onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
-        <div className="addon-drawer-body station-drawer-body">
-          <section className="station-drawer-section station-join-progress" aria-live="polite">
-            <OperationPhase operation={operation} />
-            <strong>{operation.status?.stage ?? t("等待控制器", "Waiting for controller")}</strong>
-            <small className="muted">{operation.metadata.name}</small>
-            {operation.status?.conditions?.map((condition) => (
-              <div key={condition.type} className="station-join-condition">
-                <strong>{condition.reason ?? condition.type}</strong>
-                <small className="muted">{condition.message}</small>
-              </div>
-            ))}
-            <ErrorNotice message={error} />
-          </section>
-        </div>
-        <div className="addon-drawer-footer">
-          <button type="button" className="secondary-button" onClick={onClose}>{close}</button>
-        </div>
-      </aside>
-    </>
+    <Drawer
+      titleID="station-operation-title"
+      overlayClass="stations-operation-overlay"
+      className="station-drawer station-operation-drawer"
+      headClass="station-drawer-header"
+      head={
+        <>
+          <span className="eyebrow">
+            <Server size={13} />
+            Station
+          </span>
+          <h3 id="station-operation-title">{t("节点操作状态", "Node operation status")}</h3>
+          <small className="muted">
+            {operation.spec.action} ·{" "}
+            <NodeName node={nodeAt(operation.metadata.namespace, operation.spec.nodeName)} />
+          </small>
+        </>
+      }
+      zh={zh}
+      onClose={onClose}
+    >
+      <div className="addon-drawer-body station-drawer-body">
+        <section className="station-drawer-section station-join-progress" aria-live="polite">
+          <OperationPhase operation={operation} />
+          <strong>{operation.status?.stage ?? t("等待控制器", "Waiting for controller")}</strong>
+          <small className="muted">{operation.metadata.name}</small>
+          {operation.status?.conditions?.map((condition) => (
+            <div key={condition.type} className="station-join-condition">
+              <strong>{condition.reason ?? condition.type}</strong>
+              <small className="muted">{condition.message}</small>
+            </div>
+          ))}
+          <ErrorNotice message={error} />
+        </section>
+      </div>
+      <div className="addon-drawer-footer">
+        <button type="button" className="secondary-button" onClick={onClose}>{t("关闭", "Close")}</button>
+      </div>
+    </Drawer>
   );
 }
 

@@ -1,9 +1,9 @@
-import { X } from "lucide-react";
 import type { ImageRegistryItem } from "../../backend";
 import { formatChinaDateTime } from "../../utils/time.js";
 import { StatusPill } from "../components/StatusPill";
 import type { RegistryTagDetailPage } from "../registryApi";
 import { CopyButton } from "../components/CopyButton";
+import { Drawer } from "../components/Drawer";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useEscape } from "../components/dialogKeyboard";
 import { bilingual } from "../i18n";
@@ -105,45 +105,30 @@ function RegistryVersionCard({
   );
 }
 
-function RepositoryHeader({
+function RepositoryHeading({
   repository,
   reference,
   zh,
-  onClose,
 }: {
   repository: string;
   reference: string;
   zh: boolean;
-  onClose: () => void;
 }) {
-  const t = bilingual(zh);
   const { namespace } = splitRepository(repository);
-  const closeLabel = t("关闭", "Close");
   return (
-    <div className="addon-drawer-header registry-drawer-header">
-      <div>
-        {namespace && <span className="eyebrow">{namespace}</span>}
-        <h3 id="registry-drawer-title">{repository}</h3>
-        <div className="registry-drawer-ref">
-          <code>{reference}</code>
-          <CopyButton
-            value={reference}
-            label={t("复制仓库地址", "Copy repository")}
-            zh={zh}
-            iconOnly
-          />
-        </div>
+    <>
+      {namespace && <span className="eyebrow">{namespace}</span>}
+      <h3 id="registry-drawer-title">{repository}</h3>
+      <div className="registry-drawer-ref">
+        <code>{reference}</code>
+        <CopyButton
+          value={reference}
+          label={bilingual(zh)("复制仓库地址", "Copy repository")}
+          zh={zh}
+          iconOnly
+        />
       </div>
-      <button
-        type="button"
-        className="icon-button"
-        onClick={onClose}
-        aria-label={closeLabel}
-        title={closeLabel}
-      >
-        <X size={16} />
-      </button>
-    </div>
+    </>
   );
 }
 
@@ -289,39 +274,37 @@ export function RegistryDrawer({
   const base = `${item.registry}/${repository}`;
 
   return (
-    <>
-      <div className="addon-drawer-overlay" onClick={onClose} />
-      <aside
-        className="addon-drawer registry-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="registry-drawer-title"
-      >
-        <RepositoryHeader repository={repository} reference={base} zh={zh} onClose={onClose} />
-        <div className="addon-drawer-body registry-drawer-body">
-          <RepositoryFacts page={page} versions={versions} latest={latest} now={now} zh={zh} />
-          <VersionList
-            versions={versions}
-            latest={latest}
-            base={base}
-            loading={loading}
-            error={error}
-            now={now}
-            zh={zh}
-            onRetry={reload}
-          />
-          <RegistryPager
-            cursor={cursor}
-            next={error ? undefined : page?.next}
-            loading={loading}
-            nextLabel={bilingual(zh)("下一页标签", "Next tags")}
-            zh={zh}
-            onFirst={openFirstPage}
-            onNext={setCursor}
-          />
-          <SourceNote zh={zh} />
-        </div>
-      </aside>
-    </>
+    <Drawer
+      titleID="registry-drawer-title"
+      className="registry-drawer"
+      headClass="registry-drawer-header"
+      head={<RepositoryHeading repository={repository} reference={base} zh={zh} />}
+      zh={zh}
+      onClose={onClose}
+    >
+      <div className="addon-drawer-body registry-drawer-body">
+        <RepositoryFacts page={page} versions={versions} latest={latest} now={now} zh={zh} />
+        <VersionList
+          versions={versions}
+          latest={latest}
+          base={base}
+          loading={loading}
+          error={error}
+          now={now}
+          zh={zh}
+          onRetry={reload}
+        />
+        <RegistryPager
+          cursor={cursor}
+          next={error ? undefined : page?.next}
+          loading={loading}
+          nextLabel={bilingual(zh)("下一页标签", "Next tags")}
+          zh={zh}
+          onFirst={openFirstPage}
+          onNext={setCursor}
+        />
+        <SourceNote zh={zh} />
+      </div>
+    </Drawer>
   );
 }
