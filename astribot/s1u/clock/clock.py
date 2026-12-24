@@ -199,8 +199,7 @@ def learned_servo():
 
 def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
-    # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too.
-    os.sched_setaffinity(0, kube.cpus(profile["S1U_KUBERNETES_CPUS"]))
+    kube.leave_the_robots_cpus(profile)
     source = os.environ.get("S1U_SITE_TIME_SOURCE", "")
     print("Clock of %s against %s" % (os.environ["NODE_NAME"], source or "no site time source"), flush=True)
     if os.environ["S1U_NODE_WANTED"] == "removed":

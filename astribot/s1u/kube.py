@@ -93,6 +93,12 @@ def profile(path):
     return {key: value.strip('"') for key, value in lines}
 
 
+def leave_the_robots_cpus(profile):
+    """This container off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too: the device
+    layer's VR and recording threads keep them to themselves."""
+    os.sched_setaffinity(0, cpus(profile["S1U_KUBERNETES_CPUS"]))
+
+
 def replace(path, text):
     """``path`` holds ``text`` from now on, written whole (readers never see half of it) and only when it differs."""
     if not os.path.exists(path) or open(path).read() != text:

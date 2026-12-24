@@ -164,9 +164,9 @@ def install():
 
 
 def leave_the_robots_cpus():
-    """Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too: what this container runs
-    on the host every minute stays with it. Only on a robot: another node need not have these CPUs."""
-    os.sched_setaffinity(0, kube.cpus(kube.profile(f"{SOURCE}/node_profile.env")["S1U_KUBERNETES_CPUS"]))
+    """What this container runs on the host every minute stays with it. Only on a robot: another node need not have these
+    CPUs."""
+    kube.leave_the_robots_cpus(kube.profile(f"{SOURCE}/node_profile.env"))
 
 
 def keep_host():
