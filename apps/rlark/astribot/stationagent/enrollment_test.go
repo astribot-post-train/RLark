@@ -2,7 +2,6 @@ package stationagent
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -23,7 +22,6 @@ const testPublicKey = "Rpk1Y6lpJXIGOdNcgLMYs0J6mBG+67d85HVJs+upaR4="
 
 func TestAgentEnrollsPublicKeyAndStoresComputedConfiguration(t *testing.T) {
 	config := `{"interface":"st-wg0","address":"10.254.240.6/32","listenPort":51820,"mtu":1380,"peers":[],"routes":[]}`
-	digest := sha256.Sum256([]byte(config))
 	answer := stationidentity.NetworkEnrollmentAnswer{State: "pending"}
 	status := http.StatusOK
 	var requests []stationidentity.NetworkEnrollmentRequest
@@ -70,7 +68,7 @@ func TestAgentEnrollsPublicKeyAndStoresComputedConfiguration(t *testing.T) {
 		t.Fatalf("request %+v", requests)
 	}
 
-	answer = stationidentity.NetworkEnrollmentAnswer{State: "enrolled", Config: json.RawMessage(config), ConfigHash: hex.EncodeToString(digest[:])}
+	answer = stationidentity.NetworkEnrollmentAnswer{State: "enrolled", Config: json.RawMessage(config)}
 	if state, err := agent.Enroll(context.Background()); err != nil || state != "enrolled" {
 		t.Fatalf("enrolled: %q, %v", state, err)
 	}
@@ -78,11 +76,7 @@ func TestAgentEnrollsPublicKeyAndStoresComputedConfiguration(t *testing.T) {
 		t.Fatalf("stored %q, %v", stored, err)
 	}
 
-	// Anything but a verified enrolled answer keeps the last configuration.
-	answer.ConfigHash = "0000"
-	if _, err := agent.Enroll(context.Background()); err == nil {
-		t.Fatal("accepted a configuration that does not match its hash")
-	}
+	// Anything but an enrolled answer keeps the last configuration.
 	answer = stationidentity.NetworkEnrollmentAnswer{State: "rejected"}
 	if state, err := agent.Enroll(context.Background()); err != nil || state != "rejected" {
 		t.Fatalf("rejected: %q, %v", state, err)

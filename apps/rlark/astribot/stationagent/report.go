@@ -59,15 +59,12 @@ func (a *Agent) Report(ctx context.Context) error {
 // stale snapshot is none of either: the heartbeat does not hang on the network container, and a gateway that is not
 // reconciling is not known to understand anything.
 func readWireguardSnapshot(path string, now time.Time) (*nodeapi.WireguardObservation, *nodeapi.GatewayProgram) {
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil
 	}
-	defer f.Close()
 	var snapshot nodeapi.GatewayObservation
-	dec := json.NewDecoder(f)
-	dec.DisallowUnknownFields()
-	if dec.Decode(&snapshot) != nil {
+	if json.Unmarshal(data, &snapshot) != nil {
 		return nil, nil
 	}
 	if snapshot.ObservedAt.After(now.Add(5*time.Second)) || now.Sub(snapshot.ObservedAt) > 30*time.Second {
