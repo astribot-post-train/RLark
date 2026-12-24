@@ -17,6 +17,7 @@ import (
 type robotRef struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
+	NodeUID   string `json:"node_uid,omitempty"`
 }
 
 type robotResult struct {
@@ -68,33 +69,12 @@ func (o *options) robotStopMove(list operation) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "stop-move <name...>", Short: "Stop home movements under way",
 		Long: "Stop home movements under way.\n\nPOST " + crds + "robots/pose\nIt does not ask first: it only ends a movement, and at once.",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {namespace}}, args)
 			if err != nil {
 				return err
 			}
-			var robots []robotRef
-			var failed []error
-			for _, target := range targets {
-				in := cmp.Or(target.namespace, namespace)
-				if in == "" {
-					rows, err := c.rows(cmd.Context(), nodes)
-					if err == nil {
-						var node any
-						node, err = nodeNamed(rows, target.name, "")
-						in = text(node, "metadata.namespace")
-					}
-					if err != nil {
-						failed = append(failed, err)
-						continue
-					}
-				}
-				robots = append(robots, robotRef{in, target.name})
-			}
+			robots, failed := c.robotRefs(cmd.Context(), targets, namespace)
 			if len(robots) == 0 {
 				return errors.Join(failed...)
 			}
@@ -108,11 +88,33 @@ func (o *options) robotStopMove(list operation) *cobra.Command {
 				failed = append(failed, fmt.Errorf("not confirmed, press the emergency stop: %w", err))
 			}
 			return errors.Join(failed...)
-		},
+		}),
 	}
 	o.selectFlag(cmd)
 	namespaceFlag(cmd, &namespace)
 	return cmd
+}
+
+// robotRefs reads the Nodes only for a robot whose namespace is not known; the ones it does not find are the errors.
+func (c *client) robotRefs(ctx context.Context, targets []picked, namespace string) (robots []robotRef, failed []error) {
+	for _, target := range targets {
+		if in := cmp.Or(target.namespace, namespace); in != "" {
+			robots = append(robots, robotRef{Namespace: in, Name: target.name})
+			continue
+		}
+		rows, err := c.rows(ctx, nodes)
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		node, err := nodeNamed(rows, target.name, "")
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		robots = append(robots, robotRef{Namespace: text(node, "metadata.namespace"), Name: target.name})
+	}
+	return robots, failed
 }
 
 func namespaceFlag(cmd *cobra.Command, namespace *string) {

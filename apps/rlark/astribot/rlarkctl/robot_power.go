@@ -56,11 +56,11 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 	var collecting sync.Mutex
 	var failed error
 	for desired, same := range byDesired {
+		var refs []robotRef
+		for _, robot := range same {
+			refs = append(refs, robot.robotRef)
+		}
 		group.Go(func() {
-			var refs []robotRef
-			for _, robot := range same {
-				refs = append(refs, robot.robotRef)
-			}
 			done, err := c.batch(cmd.Context(), http.MethodPut, "power", map[string]any{"desired": desired}, refs)
 			for _, robot := range same {
 				robot.waited = done[robot.robotRef]
@@ -109,6 +109,21 @@ func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout 
 	return failed
 }
 
+// powerActions are what robot power does, as its question says it.
+var powerActions = map[string]string{
+	"on":         "Power on",
+	"driver-on":  "Power on and start the driver of",
+	"driver-off": "Stop the driver of (the arms come down)",
+	"off":        "Stop the driver of (the arms come down), then power off",
+}
+
+func beginsWithPowerAction(_ *cobra.Command, args []string) error {
+	if _, ok := powerActions[args[0]]; !ok {
+		return fmt.Errorf("%q is not on, driver-on, driver-off or off", args[0])
+	}
+	return nil
+}
+
 // robotPower sets the power robots are wanted to have and waits until they report it, as the console's button does.
 func (o *options) robotPower(list operation) *cobra.Command {
 	var namespace string
@@ -118,22 +133,14 @@ func (o *options) robotPower(list operation) *cobra.Command {
 		Long: `Power robots on or off, start or stop their driver, and wait until they report it. off stops the driver first, under
 which the arms sink slowly, and takes the power once they have sunk (the node profile's S1U_DRIVER_STOP_SECONDS, 15 s
 on an S1U; the robot's power service does both). Nothing moves the robot otherwise.`,
-		Args: cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Args: cobra.MatchAll(cobra.MinimumNArgs(1), beginsWithPowerAction),
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			action := args[0]
-			what, ok := map[string]string{"on": "Power on", "driver-on": "Power on and start the driver of", "driver-off": "Stop the driver of (the arms come down)", "off": "Stop the driver of (the arms come down), then power off"}[action]
-			if !ok {
-				return fmt.Errorf("%q is not on, driver-on, driver-off or off", action)
-			}
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
 			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {namespace}}, args[1:])
 			if err != nil {
 				return err
 			}
-			if err := o.confirm(cmd, what+":"+shown(targets)); err != nil {
+			if err := o.confirm(cmd, powerActions[action]+":"+shown(targets)); err != nil {
 				return err
 			}
 			var robots []*poweredRobot
@@ -144,11 +151,11 @@ on an S1U; the robot's power service does both). Nothing moves the robot otherwi
 					failed = append(failed, err)
 					continue
 				}
-				robots = append(robots, &poweredRobot{robotRef: robotRef{place["@namespace"], target.name}})
+				robots = append(robots, &poweredRobot{robotRef: robotRef{Namespace: place["@namespace"], Name: target.name}})
 			}
 			failed = append(failed, c.setPower(cmd, action, robots), c.awaitPower(cmd, robots, timeout))
 			return errors.Join(failed...)
-		},
+		}),
 	}
 	o.selectFlag(cmd)
 	namespaceFlag(cmd, &namespace)

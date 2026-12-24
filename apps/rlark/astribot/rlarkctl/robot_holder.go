@@ -31,11 +31,7 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 	}
 	cmd := &cobra.Command{
 		Use: verb + " <name...>", Short: short + " and wait until they have changed hands", Long: short + " and wait until they have changed hands.\n" + what,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {h.namespace}}, args)
 			if err != nil {
 				return err
@@ -45,7 +41,7 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 			}
 			machines := &machineCache{c: c}
 			return atOnce(cmd, targets, func(target picked) error { return h.hold(cmd, c, machines, target) })
-		},
+		}),
 	}
 	o.selectFlag(cmd)
 	namespaceFlag(cmd, &h.namespace)
@@ -64,8 +60,6 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 	if err != nil {
 		return err
 	}
-	path := nodes + "/" + url.PathEscape(target.name)
-	query := url.Values{"namespace": {place["@namespace"]}}
 	// A problem of the operation that stopped stays until the station-controller starts the new one.
 	before, err := machines.machine(ctx, target.name, place["@cluster"])
 	if err != nil {
@@ -79,16 +73,25 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 	if h.offline {
 		body["offline"] = true
 	}
-	if _, err := c.call(ctx, http.MethodPut, withQuery(path+"/robot-holder", query), body); err != nil {
+	address := withQuery(nodes+"/"+url.PathEscape(target.name)+"/robot-holder", url.Values{"namespace": {place["@namespace"]}})
+	if _, err := c.call(ctx, http.MethodPut, address, body); err != nil {
 		return err
 	}
 	say(cmd, target.name, "asked for")
 	if h.noWait {
 		return nil
 	}
+	return h.await(cmd, c, machines, target.name, place, stopped)
+}
+
+// await waits until the machine and the Node at place have the holder; stopped is an earlier operation, whose problem
+// is not of this one.
+func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, name string, place map[string]string, stopped string) error {
+	ctx := cmd.Context()
+	path := withQuery(nodes+"/"+url.PathEscape(name), url.Values{"namespace": {place["@namespace"]}})
 	last := ""
 	return pollEvery(ctx, h.timeout, handoverPoll, func() (bool, error) {
-		machine, err := machines.machine(ctx, target.name, place["@cluster"])
+		machine, err := machines.machine(ctx, name, place["@cluster"])
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
@@ -101,18 +104,18 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 			}
 			if stage := cmp.Or(text(machine, "join.stage"), "started"); stage != last {
 				last = stage
-				say(cmd, target.name, stage)
+				say(cmd, name, stage)
 			}
 			return false, nil
 		}
-		node, err := c.call(ctx, http.MethodGet, withQuery(path, query), nil)
+		node, err := c.call(ctx, http.MethodGet, path, nil)
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
 		if text(node, "metadata.labels[rlark.io/robot-holder]") != h.holder || text(machine, "holder") != h.holder {
 			return false, nil
 		}
-		say(cmd, target.name, "held by "+h.holder)
+		say(cmd, name, "held by "+h.holder)
 		return true, nil
 	})
 }

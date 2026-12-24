@@ -134,13 +134,9 @@ func poseBody(body io.Reader) (io.Reader, error) {
 		return nil, err
 	}
 	var pose struct {
-		Action string `json:"action"`
-		Robots []struct {
-			Namespace string `json:"namespace"`
-			Name      string `json:"name"`
-			NodeUID   string `json:"node_uid,omitempty"`
-		} `json:"robots"`
-		RequestID string `json:"request_id,omitempty"`
+		Action    string     `json:"action"`
+		Robots    []robotRef `json:"robots"`
+		RequestID string     `json:"request_id,omitempty"`
 	}
 	if json.Unmarshal(data, &pose) != nil ||
 		pose.Action != "stop" && pose.Action != "roll_call_status" && pose.Action != "roll_call_stop" {

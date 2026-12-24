@@ -16,15 +16,8 @@ const siteNetwork = "/api/v1/station/site-network"
 // if someone else changed the list after it was read.
 func (o *options) networkRelay() *cobra.Command {
 	return &cobra.Command{
-		Use: "relay <cluster> <node> <on|off>", Short: "Turn a public hub's relaying on or off", Args: cobra.ExactArgs(3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if args[2] != "on" && args[2] != "off" {
-				return fmt.Errorf("%q is not on or off", args[2])
-			}
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		Use: "relay <cluster> <node> <on|off>", Short: "Turn a public hub's relaying on or off", Args: cobra.MatchAll(cobra.ExactArgs(3), endsOnOrOff),
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			spec, err := c.call(cmd.Context(), http.MethodGet, siteNetwork+"/spec", nil)
 			if err != nil {
 				return err
@@ -44,8 +37,15 @@ func (o *options) networkRelay() *cobra.Command {
 			found[0].(map[string]any)["relay"] = args[2] == "on"
 			_, err = c.call(cmd.Context(), http.MethodPut, siteNetwork+"/spec", map[string]any{"resourceVersion": lookup(spec, "resourceVersion"), "nodes": declared})
 			return err
-		},
+		}),
 	}
+}
+
+func endsOnOrOff(_ *cobra.Command, args []string) error {
+	if last := args[len(args)-1]; last != "on" && last != "off" {
+		return fmt.Errorf("%q is not on or off", last)
+	}
+	return nil
 }
 
 // networkDiscovery replaces a site's discovery settings; the write fails if someone changed them since they were read.
