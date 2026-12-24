@@ -68,8 +68,7 @@ func (k *NodeKeys) proven(w http.ResponseWriter, r *http.Request, request nodeap
 	challenge = append(challenge, make([]byte, 16)...)
 	_, _ = rand.Read(challenge[8:])
 	httpjson.Write(w, http.StatusUnauthorized, nodeapi.Challenge{
-		Challenge: base64.StdEncoding.EncodeToString(challenge),
-		ServerKey: base64.StdEncoding.EncodeToString(k.serverKey(challenge, publicKey).PublicKey().Bytes()),
+		Challenge: challenge, ServerKey: k.serverKey(challenge, publicKey).PublicKey().Bytes(),
 	})
 	return false
 }

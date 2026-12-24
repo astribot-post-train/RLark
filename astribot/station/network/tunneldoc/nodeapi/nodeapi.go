@@ -36,8 +36,8 @@ func (p *KeyProof) SetKeyProof(proof KeyProof) { *p = proof }
 
 // Challenge is the answer to a request that does not prove its key.
 type Challenge struct {
-	Challenge string `json:"challenge"`
-	ServerKey string `json:"server_key"`
+	Challenge []byte `json:"challenge"`
+	ServerKey []byte `json:"server_key"`
 }
 
 // Document is the node's tunnel document (tunneldoc.NodeConfig) and the sha256 of it.

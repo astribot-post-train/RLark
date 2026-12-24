@@ -105,10 +105,10 @@ func (c *Client) post(url string, ca []byte, path string, request Request) (Answ
 // proveKey answers a challenge: an HMAC of it under the secret the node's key shares with the server's.
 func proveKey(key wgtypes.Key, challenge []byte) (nodeapi.KeyProof, error) {
 	var asked nodeapi.Challenge
-	_ = json.Unmarshal(challenge, &asked)
-	nonce, _ := base64.StdEncoding.DecodeString(asked.Challenge)
-	serverKey, _ := base64.StdEncoding.DecodeString(asked.ServerKey)
-	public, err := ecdh.X25519().NewPublicKey(serverKey)
+	if err := json.Unmarshal(challenge, &asked); err != nil {
+		return nodeapi.KeyProof{}, err
+	}
+	public, err := ecdh.X25519().NewPublicKey(asked.ServerKey)
 	if err != nil {
 		return nodeapi.KeyProof{}, err
 	}
@@ -117,8 +117,9 @@ func proveKey(key wgtypes.Key, challenge []byte) (nodeapi.KeyProof, error) {
 	if err != nil {
 		return nodeapi.KeyProof{}, err
 	}
-	return nodeapi.KeyProof{PublicKey: key.PublicKey().String(), Challenge: asked.Challenge,
-		Proof: base64.StdEncoding.EncodeToString(nodeapi.Prove(shared, nonce))}, nil
+	encode := base64.StdEncoding.EncodeToString
+	return nodeapi.KeyProof{PublicKey: key.PublicKey().String(), Challenge: encode(asked.Challenge),
+		Proof: encode(nodeapi.Prove(shared, asked.Challenge))}, nil
 }
 
 func (c *Client) noteAsked(url string, answered bool) {
