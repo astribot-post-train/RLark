@@ -30,9 +30,18 @@ test("a scanned server joining over SSH is one operation, its NodeJoin's", () =>
   assert.deepEqual(keys, ["batch:s1u", "ssh:c1.gpu-1"]);
 });
 
-test("the machine list calls only the SSH joins of unlisted machines manual", () => {
+test("the machine list leaves out the SSH join a scanned machine shows as under way", () => {
   const joins = [join("gpu-1"), join("typed")];
   const records = (listed) => machineSelection.manualJoinRows(joins, listed, false).map(({ record }) => record);
   assert.deepEqual(records([scanned, robot]), ["c1.typed"]);
   assert.deepEqual(records([]), ["c1.gpu-1", "c1.typed"]);
+});
+
+test("a scanned server's stopped SSH join keeps its row, with its stage and record", () => {
+  const stopped = {
+    ...scanned, joining: false, admissible: false, problem: "JoinBlocked", join: { phase: "Failed", stage: "install" },
+  };
+  const failed = { ...join("gpu-1"), status: { phase: "Failed", stage: "install" } };
+  const [row] = machineSelection.manualJoinRows([failed], [stopped], false);
+  assert.deepEqual([row.record, row.phase, row.stage], ["c1.gpu-1", "Failed", nodeJoin.joinStageLabel("install", "en")]);
 });
