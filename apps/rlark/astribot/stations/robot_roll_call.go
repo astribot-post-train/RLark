@@ -62,7 +62,7 @@ func (r ControlRoutes) runRollCall(ctx context.Context, action, id string, robot
 			return poseAnswer{status: status, Reason: reason}
 		}
 		// Use the registered robot number. A caller cannot choose text for the speaker.
-		number := node.Labels["rlark.io/robot-id"]
+		number := node.Labels[RobotIDLabel]
 		if number == "" {
 			return poseAnswer{status: http.StatusConflict, Reason: "missing_robot_id"}
 		}

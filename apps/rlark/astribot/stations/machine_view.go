@@ -209,7 +209,7 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 
 // ClassModel is the robot model a NodeClass declares: spec.model, or the live s1u class's model label.
 func ClassModel(model string, labels map[string]string) string {
-	return cmp.Or(model, labels["rlark.io/robot-model"])
+	return cmp.Or(model, labels[RobotModelLabel])
 }
 
 // timeText normalises t to UTC RFC3339, or returns "" without one.

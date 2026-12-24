@@ -43,8 +43,7 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 	}
 	actor := r.Actor(c)
 	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) *nodeWrite {
-		if node.Labels["rlark.io/robot-id"] == "" {
-			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
+		if !r.requireRobot(c, node) {
 			return nil
 		}
 		if claim, held := robotClaimOf(node); mark != "" && held && request.Holder != "" && claim.Holder != request.Holder {

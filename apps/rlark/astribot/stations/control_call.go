@@ -79,8 +79,7 @@ func (r ControlRoutes) setRobotNode(c *gin.Context, what, key string, label bool
 	}
 	actor := r.Actor(c)
 	r.writeNode(c, what, func(existing *rlarkv1alpha1.Node) *nodeWrite {
-		if existing.Labels["rlark.io/robot-id"] == "" {
-			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
+		if !r.requireRobot(c, existing) {
 			return nil
 		}
 		current := existing.Annotations[key]

@@ -26,7 +26,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 	}
 	ctx, name := c.Request.Context(), c.Param("name")
 	resource := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
-	raw, err := resource.Get(ctx, name, metav1.GetOptions{})
+	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, resource, name)
 	if apierrors.IsNotFound(err) {
 		c.Status(http.StatusOK)
 		return
@@ -35,13 +35,8 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 		return
 	}
-	if stations.HasNodeUIDConflict(raw) {
+	if stations.HasNodeUIDConflict(&record) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "use the UID-bound action to clear this conflicting enrollment")
-		return
-	}
-	record, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 		return
 	}
 	var state stationv1alpha1.NodeState

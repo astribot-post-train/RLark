@@ -106,7 +106,7 @@ func undriven(node *rlarkv1alpha1.Node) (int, string) {
 // unpowerable says why a robot's desired power may not be set. It is a label its power service applies once it runs,
 // so a robot just taken over, whose service has not reported on its new Node yet, takes one as well.
 func unpowerable(node *rlarkv1alpha1.Node) (int, string) {
-	if node.Labels["rlark.io/robot-model"] != "" && node.Labels[RobotHolderLabel] != RobotHeldVendor {
+	if node.Labels[RobotModelLabel] != "" && node.Labels[RobotHolderLabel] != RobotHeldVendor {
 		return http.StatusOK, ""
 	}
 	return undriven(node)

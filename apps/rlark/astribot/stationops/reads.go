@@ -244,7 +244,7 @@ func (h ReadRoutes) node(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
 		"name": node.Name, "node_uid": string(node.UID), "cluster_id": target.ClusterID,
-		"model": node.Labels["rlark.io/robot-model"], "power_state": node.Labels[stations.RobotPowerStateLabel],
+		"model": node.Labels[stations.RobotModelLabel], "power_state": node.Labels[stations.RobotPowerStateLabel],
 	})
 }
 
