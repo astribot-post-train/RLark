@@ -1,10 +1,6 @@
 image: {{ .Values.image }}
 imagePullPolicy: IfNotPresent
 args: [/etc/distribution/config.yml]
-readinessProbe:
-  tcpSocket:
-    host: {{ index (splitList ":" .Values.listen) 0 | printf "%q" }}
-    port: {{ index (splitList ":" .Values.listen) 1 }}
-  periodSeconds: 10
+readinessProbe: {{ template "answers-at" .Values.listen }}
 resources:
   requests: {cpu: 100m, memory: 128Mi}

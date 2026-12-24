@@ -33,10 +33,7 @@ kind: DaemonSet
 metadata:
   @shared app-metadata.yaml
 spec:
-  selector: {matchLabels: {app: {{ $app }}}}
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
+  @shared app-pods.yaml
       annotations:
         # The plugin reads its config only when it starts: a changed one replaces the Pods.
         rlark.io/config: |

@@ -7,10 +7,7 @@ metadata:
   annotations:
     rlark.io/not-ready-message: 节点内核参数没有设上
 spec:
-  selector: {matchLabels: {app: {{ $app }}}}
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
+  @shared app-pods.yaml
     spec:
       hostNetwork: true
       # The node's own modprobe and sysctl, in its mount namespace (nsenter -t 1).

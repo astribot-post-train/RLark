@@ -5,10 +5,7 @@ metadata:
   @shared app-metadata.yaml
 spec:
   replicas: 1
-  selector: {matchLabels: {app: {{ $app }}}}
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
+  @shared app-pods.yaml
     spec:
       serviceAccountName: csi-driver-nodepath
       priorityClassName: system-cluster-critical

@@ -9,9 +9,6 @@ metadata:
     rlark.io/not-ready-message: 存储中继不可用
 spec:
   @shared one-pod.yaml
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
     spec:
       @shared site-service.yaml
       @shared image-pull-secret.yaml
@@ -31,10 +28,7 @@ spec:
               cat > /etc/samba/smb.conf <<CONF
               @shared samba-global.conf
                 map to guest = never
-                load printers = no
-                disable spoolss = yes
                 use sendfile = yes
-                log level = 1
               [{{ .Values.share }}]
                 path = /share
                 read only = {{ if eq .Values.readOnly "true" }}yes{{ else }}no{{ end }}

@@ -4,10 +4,7 @@ kind: DaemonSet
 metadata:
   @shared app-metadata.yaml
 spec:
-  selector: {matchLabels: {app: {{ $app }}}}
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
+  @shared app-pods.yaml
     spec:
       # The sandbox's runtime is chosen when the Pod is made: nvidia, which exists once nvidia-runtime has run.
       runtimeClassName: nvidia

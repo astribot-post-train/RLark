@@ -7,9 +7,6 @@ metadata:
     rlark.io/not-ready-message: 包源出口不可用
 spec:
   @shared one-pod.yaml
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
     spec:
       @shared site-service.yaml
       containers:

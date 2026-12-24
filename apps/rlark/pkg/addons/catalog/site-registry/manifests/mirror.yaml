@@ -1,10 +1,7 @@
 @shared site-registry-config.yaml
 {{- define "config" }}
             config.yml: |
-              version: 0.1
-              log:
-                level: warn
-              storage:
+              {{- template "warnings-and-storage" }}
               {{- template "s3-store" . }}
                 maintenance:
                   readonly:
@@ -25,10 +22,7 @@ kind: DaemonSet
 metadata:
   @shared app-metadata.yaml
 spec:
-  selector: {matchLabels: {app: {{ $app }}}}
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
+  @shared app-pods.yaml
       annotations:
         rlark.io/config: |
           {{- template "config" . }}

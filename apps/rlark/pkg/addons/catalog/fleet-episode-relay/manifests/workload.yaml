@@ -10,9 +10,6 @@ metadata:
     rlark.io/not-ready-message: 场站 episode 中继不可用
 spec:
   @shared one-pod.yaml
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
     spec:
       @shared site-service.yaml
       # The node volume is made in the node's own namespaces (the init container).

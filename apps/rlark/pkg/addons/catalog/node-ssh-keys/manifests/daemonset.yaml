@@ -8,10 +8,7 @@ metadata:
   annotations:
     rlark.io/not-ready-message: 节点 SSH 公钥没有放上
 spec:
-  selector: {matchLabels: {app: {{ $app }}}}
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
+  @shared app-pods.yaml
     spec:
       serviceAccountName: node-ssh-keys
       # The node's own accounts and files, in its mount and network namespaces (nsenter -t 1).

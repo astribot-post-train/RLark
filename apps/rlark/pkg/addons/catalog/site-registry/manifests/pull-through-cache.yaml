@@ -1,10 +1,7 @@
 @shared site-registry-config.yaml
 {{- define "config" }}
             config.yml: |
-              version: 0.1
-              log:
-                level: warn
-              storage:
+              {{- template "warnings-and-storage" }}
                 filesystem:
                   rootdirectory: /var/lib/registry
               proxy:
@@ -38,9 +35,6 @@ metadata:
     rlark.io/not-ready-message: 站点缓存不可用
 spec:
   @shared one-pod.yaml
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
       annotations:
         rlark.io/config: |
           {{- template "config" . }}

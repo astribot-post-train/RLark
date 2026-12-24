@@ -1,9 +1,6 @@
 @shared site-registry-config.yaml
 {{- define "store" }}
-              version: 0.1
-              log:
-                level: warn
-              storage:
+{{- template "warnings-and-storage" }}
 {{- if eq .Values.storage "filesystem" }}
                 filesystem:
                   rootdirectory: /var/lib/registry
@@ -44,9 +41,6 @@ metadata:
     rlark.io/not-ready-message: 站点仓库不可用
 spec:
   @shared one-pod.yaml
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
       annotations:
         rlark.io/config: |
           {{- template "config" . }}
@@ -76,11 +70,7 @@ spec:
           imagePullPolicy: IfNotPresent
           args: [/etc/distribution/config-local.yml]
           env: *registry-env
-          readinessProbe:
-            tcpSocket:
-              host: {{ index (splitList ":" .Values.localListen) 0 | printf "%q" }}
-              port: {{ index (splitList ":" .Values.localListen) 1 }}
-            periodSeconds: 10
+          readinessProbe: {{ template "answers-at" .Values.localListen }}
           resources:
             requests: {cpu: 50m, memory: 64Mi}
           volumeMounts:

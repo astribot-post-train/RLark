@@ -20,9 +20,6 @@ metadata:
     rlark.io/not-ready-message: 站点缓存预热中
 spec:
   @shared one-pod.yaml
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
     spec:
       @shared site-service.yaml
       initContainers:

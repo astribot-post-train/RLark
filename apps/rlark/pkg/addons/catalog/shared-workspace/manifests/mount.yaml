@@ -7,10 +7,7 @@ metadata:
   annotations:
     rlark.io/not-ready-message: 共享工作区没有挂上
 spec:
-  selector: {matchLabels: {app: {{ $app }}}}
-  template:
-    metadata:
-      labels: {app: {{ $app }}}
+  @shared app-pods.yaml
     spec:
       # Mounted in the node's own mount and network namespaces (nsenter -t 1): the connection outlives the Pod.
       hostPID: true
