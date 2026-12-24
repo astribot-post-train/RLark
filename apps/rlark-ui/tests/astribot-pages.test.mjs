@@ -8,7 +8,7 @@ import test from "node:test";
 const ours = {
   "pages/ClusterManagement.tsx": "astribot/pages/ClusterManagement.tsx",
   "pages/Storage.tsx": "astribot/pages/Storage.tsx",
-  "components/NodeResourceBrowser.tsx": "astribot/components/NodeResourceBrowser.tsx",
+  "components/NodeResourceBrowser.tsx": "../dist/astribot-pages/NodeResourceBrowser.tsx",
 };
 
 const officialTests = [
@@ -23,6 +23,10 @@ const officialTests = [
 // path in them still resolves.
 const copies = new URL("../dist/astribot-pages/", import.meta.url);
 await mkdir(copies, { recursive: true });
+// Our node table is split into its browser, table, row and row actions: the official tests read them as one.
+const nodeTable = await Promise.all(["NodeResourceBrowser", "NodeResourceTable", "NodeResourceRow", "NodeAdminActions"].map((name) =>
+  readFile(new URL(`../src/astribot/components/${name}.tsx`, import.meta.url), "utf8")));
+await writeFile(new URL("NodeResourceBrowser.tsx", copies), nodeTable.join("\n"));
 for (const name of officialTests) {
   let source = await readFile(new URL(`${name}.test.mjs`, import.meta.url), "utf8");
   for (const [official, own] of Object.entries(ours)) {

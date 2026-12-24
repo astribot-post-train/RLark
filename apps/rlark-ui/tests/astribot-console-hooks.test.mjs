@@ -353,7 +353,7 @@ test("the node page reads the Machines for an administrator alone", () => {
       "../../components/shared": { useColumnFilter: () => ({}) },
       "../i18n": { bilingual },
       "../lib/nodeNetwork": nodeNetwork,
-      "./removalProgressContext": { useRemovalProgress: () => ({ entries: [], registerClusters() {}, registerNodes() {} }) },
+      "./useRemovalSync": { useRemovalSync: () => ({ activeRemovals: [] }) },
       "./useNodeBrowserFilters": { useNodeBrowserFilters: () => ({ pagedNodes: [], filteredNodes: [], filters: [], tabs: [] }) },
       "./useNodeNetworks": { useNodeNetworks: () => ({}) },
       "./useRobotMachines": { useRobotMachines: (on) => { enabled = on; return { machines: {}, lan: {} }; } },

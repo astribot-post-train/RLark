@@ -3,8 +3,9 @@ import test from "node:test";
 import { buildNodeWorkloads, nodeWorkloadKey } from "../../dist/test/utils/nodeWorkloads.js";
 import * as displayName from "../../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../../dist/test/astribot/lib/nodeNetwork.js";
+import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import { findAll, withParts } from "./hooks.mjs";
-import { mountHook } from "../react-hooks.mjs";
+import { loadModule, mountHook } from "../react-hooks.mjs";
 
 const bilingual = (zh) => (chinese, english) => (zh ? chinese : english);
 // Two clusters may both have a node of one name: only the first one's runs the job.
@@ -15,6 +16,11 @@ const nodeWorkloads = buildNodeWorkloads(
 );
 const shared = {
   "../../utils/nodeWorkloads": { nodeWorkloadKey },
+  "../../utils/nodes": {
+    categoryLabels: { cloud: {}, edge: {}, robot: {}, dev: {}, unknown: {} },
+    getNodeCategories: () => ["cloud"], getNodeLocation: () => "", hasNodeCategory: () => true,
+    getNodeResourceSummary: () => ({ lines: [] }),
+  },
   "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}) },
   "../i18n": { bilingual },
   "../lib/displayName": displayName,
@@ -23,34 +29,34 @@ const shared = {
 };
 
 test("the node table names the jobs of each node in its own cluster", () => {
-  const mounted = mountHook("components/NodeResourceBrowser.tsx", {
+  const modules = {
     ...shared,
-    "../../api": { hasAuthSession: () => false },
-    "../../components/shared": { useColumnFilter: () => ({ openFor: () => undefined }) },
     "../lib/machineLAN": { machineLANKey: () => "" },
+    "../lib/nodeRemoval": nodeRemoval,
     "../lib/robotPower": { heldByVendor: () => false },
-    "./removalProgressContext": { useRemovalProgress: () => ({ entries: [], entryFor: () => undefined, registerClusters() {}, registerNodes() {} }) },
+    "./removalProgressContext": { useRemovalProgress: () => ({ entryFor: () => undefined }) },
     "./useNodeBrowserFilters": {
       namespaceOf: (node) => node.metadata.namespace, phaseOf: (node) => node.status.phase,
-      useNodeBrowserFilters: () => ({
-        pagedNodes: nodes, filteredNodes: nodes, filters: [], tabs: [], clusterOf: () => undefined, locationOf: () => "",
-      }),
     },
+  };
+  const browser = { pagedNodes: nodes, filteredNodes: nodes, filters: [], tabs: [], clusterOf: () => undefined, locationOf: () => "" };
+  const row = loadModule("components/NodeResourceRow.tsx", modules);
+  const mounted = mountHook("components/NodeResourceBrowser.tsx", (react) => ({
+    ...shared, react,
+    "../../api": { hasAuthSession: () => false },
+    "../../components/shared": { useColumnFilter: () => ({ openFor: () => undefined }) },
+    "./NodeResourceTable": loadModule("components/NodeResourceTable.tsx", { ...shared, react, "./NodeResourceRow": row }),
+    "./useNodeBrowserFilters": { useNodeBrowserFilters: () => browser },
     "./useNodeNetworks": { useNodeNetworks: () => ({}) },
+    "./useRemovalSync": { useRemovalSync: () => ({ activeRemovals: [] }) },
     "./useRobotMachines": { useRobotMachines: () => ({ machines: {}, lan: {} }) },
-  }, (module) => withParts(module.NodeResourceBrowser({ nodes, clusters: [], nodeWorkloads, copy: { nav: {} } })));
+  }), (module) => withParts(module.NodeResourceBrowser({ nodes, clusters: [], nodeWorkloads, copy: { nav: {} } })));
   const cells = findAll(mounted.current, (element) => element.props.className === "node-row-task");
   assert.deepEqual(cells.map((cell) => [cell.props.title, cell.props.children[1]]), [["train", "1 jobs · 1 workers"], ["", "None"]]);
 });
 
 test("searching a job's name finds the node that runs it", () => {
-  const mounted = mountHook("components/useNodeBrowserFilters.ts", {
-    ...shared,
-    "../../utils/nodes": {
-      categoryLabels: { cloud: {}, edge: {}, robot: {}, dev: {}, unknown: {} },
-      getNodeCategories: () => ["cloud"], getNodeLocation: () => "", hasNodeCategory: () => true,
-    },
-  }, (module) => module.useNodeBrowserFilters({
+  const mounted = mountHook("components/useNodeBrowserFilters.ts", shared, (module) => module.useNodeBrowserFilters({
     nodes, clusters: [], nodeWorkloads, nodeNetworks: {}, c: { status: {} }, zh: false, initialCategory: "all", initialQuery: "train",
   }));
   assert.deepEqual(mounted.current.filteredNodes.map((node) => node.metadata.namespace), ["busy"]);
