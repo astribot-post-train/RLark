@@ -46,15 +46,28 @@ export function readNext(
     : home;
 }
 
+// The role's own page, where the page asked for is the console's entrance or not open to it.
+const homes: Record<string, string> = {
+  admin: "/admin",
+  "robot-operator": "/admin/stations",
+};
+
+// page is without the prefix. IAM judges every page again (authorization/policy.csv): this only spares an account the
+// refusal right after it signed in.
+function landsAtHome(page: string, role: string): boolean {
+  if (role === "robot-operator") return true;
+  if (role === "admin") return /^\/(?:overview\/?)?(?:[?#]|$)/.test(page);
+  return isUnder(page, "/admin") || (role === "viewer" && isUnder(page, "/terminal"));
+}
+
+function withoutBase(path: string, base: SignInBase): string {
+  const page = isUnder(path, base) ? path.slice(base.length) : path;
+  return page.startsWith("/") ? page : `/${page}`;
+}
+
 // The page an account lands on: the one it asked for if its role has it, otherwise its own home.
 export function landingPath(next: string, role: string, base: SignInBase): string {
   if (base && isUnder(next, "/fleet")) return next;
-  if (role === "robot-operator") return withWebBase("/admin/stations", base);
-  const path = isUnder(next, base) ? next.slice(base.length) : next;
-  const page = path.startsWith("/") ? path : `/${path}`;
-  const isEntrance = /^\/(?:overview\/?)?(?:[?#]|$)/.test(page);
-  if (role === "admin") return withWebBase(isEntrance ? "/admin" : page, base);
-  const isRefused =
-    isUnder(page, "/admin") || (role === "viewer" && isUnder(page, "/terminal"));
-  return withWebBase(isRefused ? "/" : page, base);
+  const page = withoutBase(next, base);
+  return withWebBase(landsAtHome(page, role) ? (homes[role] ?? "/") : page, base);
 }

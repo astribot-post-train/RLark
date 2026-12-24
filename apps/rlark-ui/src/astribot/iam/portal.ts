@@ -7,11 +7,11 @@ import {
 } from "../../api.js";
 import { stripWebBase, withWebBase } from "../lib/webBase.js";
 import { bilingual } from "../i18n.js";
+import { openAccountChannel, type AccountMessage } from "./accountChannel.js";
 
 const sessionPath = "/api/iam/session";
 const logoutPath = "/api/iam/logout";
 const requestTimeoutMs = 5000;
-const broadcastName = "astribot-iam";
 
 interface PortalSession {
   token?: string;
@@ -33,7 +33,7 @@ export interface PortalHost {
   ): void;
   cover(message: string): void;
   onPageShow(callback: (persisted: boolean) => void): void;
-  onBroadcast(callback: (message: "login" | "logout") => void): void;
+  onBroadcast(callback: (message: AccountMessage) => void): void;
   broadcastLogout(): void;
 }
 
@@ -240,7 +240,7 @@ function coverPage(message: string): void {
 }
 
 function browserHost(): PortalHost {
-  const channel = new BroadcastChannel(broadcastName);
+  const channel = openAccountChannel();
   return {
     location: window.location,
     fetch: (input, init) => fetch(input, init),
