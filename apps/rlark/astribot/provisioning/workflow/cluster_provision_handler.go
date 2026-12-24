@@ -120,17 +120,9 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 	if !found {
 		return
 	}
-	ctx, what := c.Request.Context(), "the making of "+p.Name
-	err := retryRefusal(what, p.Status.Phase, p.Status.Stage, provisionStages)
-	if err == nil && p.Spec.Machine != nil {
-		p, err = changeAccount(ctx, p, &p.Spec.Machine.User, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
-	}
+	p, err := g.retryProvision(c.Request.Context(), p, req)
 	if err != nil {
 		g.respondProvisionError(c, err)
-		return
-	}
-	if !g.newProvisionRun(p.Name, req.Password).start(ctx, p.Status.Stage) {
-		g.respondProvisionError(c, conflict(what+" is running"))
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": p})

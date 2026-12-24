@@ -81,6 +81,21 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 	return nil
 }
 
+// retryProvision lets a making that stopped go on from its stage, or says why it does not.
+func (g *Service) retryProvision(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, request stoppedRunRequest,
+) (*rlarkv1alpha1.ClusterProvision, error) {
+	what := "the making of " + p.Name
+	err := retryRefusal(what, p.Status.Phase, p.Status.Stage, provisionStages)
+	if err == nil && p.Spec.Machine != nil {
+		p, err = changeAccount(ctx, p, &p.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
+	}
+	if err == nil && !g.newProvisionRun(p.Name, request.Password).start(ctx, p.Status.Stage) {
+		err = conflict(what + " is running")
+	}
+	return p, err
+}
+
 // firstMachine is what a making does another way when RLark logs in to its machine (sshMachine) than when the machine joins
 // by a code (codeMachine).
 type firstMachine interface {

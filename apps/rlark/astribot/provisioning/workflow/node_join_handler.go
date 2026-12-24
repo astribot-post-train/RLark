@@ -120,35 +120,24 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 	if !found {
 		return
 	}
-	what := "the join of " + j.Spec.NodeName
-	refused := retryRefusal(what, j.Status.Phase, j.Status.Stage, joinStages)
-	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
-		refused = conflict("the SSH join is being cleared; retry cleanup")
-	}
-	if refused != nil {
-		g.respondJoinError(c, refused)
+	if err := joinRetryRefusal(j); err != nil {
+		g.respondJoinError(c, err)
 		return
 	}
 	namespace, err := g.http.StationNamespace(c, j.Spec.ClusterID)
 	if err != nil {
 		return
 	}
-	ctx := c.Request.Context()
-	j, err = changeAccount(ctx, j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	j, err = g.retryNodeJoin(c.Request.Context(), j, namespace, request)
 	if err != nil {
 		g.respondJoinError(c, err)
-		return
-	}
-	if !g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword).start(ctx, j.Status.Stage) {
-		g.respondJoinError(c, conflict(what+" is running"))
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"data": j})
 }
 
-// HandleClearNodeJoin clears owned tunnel state before installation, or
-// submits a UID-bound removal for an interrupted installation. Successful
-// joins can be removed from history without removing their nodes.
+// HandleClearNodeJoin clears owned tunnel state before installation, or submits a UID-bound removal for an interrupted
+// installation. Successful joins can be removed from history without removing their nodes.
 func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 	var request stoppedRunRequest
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, true) {

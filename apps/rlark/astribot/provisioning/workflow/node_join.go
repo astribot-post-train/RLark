@@ -78,6 +78,25 @@ func (g *Service) InterruptNodeJoins(ctx context.Context) error {
 	return nil
 }
 
+// joinRetryRefusal is why the join does not go on from its stage, if it does not.
+func joinRetryRefusal(j *rlarkv1alpha1.NodeJoin) error {
+	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
+		return conflict("the SSH join is being cleared; retry cleanup")
+	}
+	return retryRefusal("the join of "+j.Spec.NodeName, j.Status.Phase, j.Status.Stage, joinStages)
+}
+
+// retryNodeJoin lets a join that joinRetryRefusal does not refuse go on from its stage.
+func (g *Service) retryNodeJoin(
+	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace string, request stoppedRunRequest,
+) (*rlarkv1alpha1.NodeJoin, error) {
+	j, err := changeAccount(ctx, j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	if err == nil && !g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword).start(ctx, j.Status.Stage) {
+		err = conflict("the join of " + j.Spec.NodeName + " is running")
+	}
+	return j, err
+}
+
 func (r *nodeJoinRun) writeStatus(ctx context.Context, withFacts bool, change func(*rlarkv1alpha1.StagedRunStatus)) error {
 	client := r.g.kubeClient.RlinfV1alpha1().NodeJoins()
 	return changeObject(ctx, r.name, client.Get, client.UpdateStatus, func(j *rlarkv1alpha1.NodeJoin) error {
