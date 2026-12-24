@@ -48,13 +48,9 @@ func (s selector) matches(row any) bool {
 
 // selected are the rows that every selector matches.
 func selected(rows []any, selectors []selector) []any {
-	kept := []any{}
-	for _, row := range rows {
-		if !slices.ContainsFunc(selectors, func(s selector) bool { return !s.matches(row) }) {
-			kept = append(kept, row)
-		}
-	}
-	return kept
+	return matching(rows, func(row any) bool {
+		return !slices.ContainsFunc(selectors, func(s selector) bool { return !s.matches(row) })
+	})
 }
 
 // knownPaths refuses a mistyped path, which is in no row: != would act on all of them. A column of the list may be empty

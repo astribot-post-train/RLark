@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -83,18 +82,18 @@ type removal struct {
 
 // removalOf is the removal of a node of the cluster given or, without one, of the cluster its Node is in.
 func (c *client) removalOf(ctx context.Context, target picked, clusterID string) (removal, error) {
-	r := removal{picked: target, cluster: clusterID}
 	var err error
+	at := place{cluster: clusterID}
 	if clusterID != "" {
-		r.namespace, err = c.clusterNamespace(ctx, clusterID)
+		at.namespace, err = c.clusterNamespace(ctx, clusterID)
 	} else {
-		var at place
 		at, err = c.place(ctx, target.name, target.namespace, "")
-		r.namespace, r.cluster = at.namespace, at.cluster
 	}
 	if err != nil {
 		return removal{}, err
 	}
+	target.namespace = at.namespace
+	r := removal{picked: target, cluster: at.cluster}
 	r.uid, err = c.verifiedUID(ctx, r)
 	return r, err
 }
@@ -106,14 +105,14 @@ func (c *client) verifiedUID(ctx context.Context, r removal) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	records = slices.DeleteFunc(records, func(record station.NetworkEnrollment) bool {
+	verified := matching(records, func(record station.NetworkEnrollment) bool {
 		inConflict := record.Status.Node != nil && record.Status.Node.State == station.NodeStateConflict
-		return record.Name != r.name || record.Namespace != r.namespace || record.Spec.Retired || inConflict
+		return record.Name == r.name && record.Namespace == r.namespace && !record.Spec.Retired && !inConflict
 	})
-	if len(records) != 1 {
+	if len(verified) != 1 {
 		return "", nil
 	}
-	return records[0].Spec.NodeUID, nil
+	return verified[0].Spec.NodeUID, nil
 }
 
 // describe names the node and the pods that its removal stops.

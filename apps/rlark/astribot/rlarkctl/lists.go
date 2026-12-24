@@ -20,6 +20,17 @@ func items(answer any) []any {
 	return rowsAt("data")(answer)
 }
 
+// matching are the rows that match.
+func matching[T any](rows []T, matches func(T) bool) []T {
+	found := []T{}
+	for _, row := range rows {
+		if matches(row) {
+			found = append(found, row)
+		}
+	}
+	return found
+}
+
 // rowsAt finds the rows of a list whose answer has them in a field of its own.
 func rowsAt(field string) func(any) []any {
 	return func(answer any) []any {

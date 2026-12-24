@@ -165,12 +165,9 @@ func (m *machineCache) machine(ctx context.Context, node, cluster string) (stati
 		}
 		m.machines, m.readAt = machines, time.Now()
 	}
-	var found []stations.Machine
-	for _, machine := range m.machines {
-		if machine.NodeName == node && machine.ClusterID == cluster {
-			found = append(found, machine)
-		}
-	}
+	found := matching(m.machines, func(machine stations.Machine) bool {
+		return machine.NodeName == node && machine.ClusterID == cluster
+	})
 	if len(found) != 1 {
 		return stations.Machine{}, fmt.Errorf("%d machines are this node", len(found))
 	}
