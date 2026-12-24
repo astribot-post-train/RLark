@@ -58,12 +58,12 @@ var nameLists = []struct {
 
 // certSANs serves the certificates phase of upgrade.sh (upgrade-certs.sh): a
 // control plane made by hand with kubeadm init, whose node's address is no
-// longer the one its cluster was made with. For each of nameLists it prints, on
-// stderr, a line "<file> lacks <names>" when the certificate does not name every
-// entry of its list or one of the addresses the node is reached at now; on
-// stdout the ClusterConfiguration whose lists hold what they held, what the
+// longer the one its cluster was made with. For each of nameLists it prints a
+// line "<file> lacks <names>" when the certificate does not name every entry of
+// its list or one of the addresses the node is reached at now. Into newConfigFile
+// goes the ClusterConfiguration whose lists hold what they held, what the
 // certificates name and those addresses, for kubeadm to issue the certificates from.
-func certSANs(configFile, pki string, addresses []string) {
+func certSANs(configFile, pki, newConfigFile string, addresses []string) {
 	config := readYAML(configFile)
 	for _, names := range nameLists {
 		section := config
@@ -77,11 +77,13 @@ func certSANs(configFile, pki string, addresses []string) {
 		}
 		all, lacks := withNames(certifiedNames(readCertificate(filepath.Join(pki, names.certificate))), append(wanted, addresses...))
 		if len(lacks) > 0 {
-			fmt.Fprintf(os.Stderr, "%s lacks %s\n", names.certificate, strings.Join(lacks, " "))
+			fmt.Printf("%s lacks %s\n", names.certificate, strings.Join(lacks, " "))
 		}
 		section[names.list] = all
 	}
-	printYAML(config)
+	if err := os.WriteFile(newConfigFile, toYAML(config), 0o644); err != nil {
+		log.Fatal(err)
+	}
 }
 
 // subsection is the map config holds under key, made when there is none.

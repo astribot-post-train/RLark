@@ -47,8 +47,8 @@ func main() {
 	switch {
 	case command == "kubelet-overrides" && len(os.Args) == 4:
 		kubeletOverrides(os.Args[2], os.Args[3])
-	case command == "cert-sans" && len(os.Args) > 3:
-		certSANs(os.Args[2], os.Args[3], os.Args[4:])
+	case command == "cert-sans" && len(os.Args) > 4:
+		certSANs(os.Args[2], os.Args[3], os.Args[4], os.Args[5:])
 	case command == "cert-addresses" && len(os.Args) > 2:
 		certAddresses(os.Args[2], os.Args[3:])
 	case command == "document-address" && len(os.Args) == 3:
