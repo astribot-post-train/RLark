@@ -64,8 +64,7 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(publicNginx, /location \^~ \/rlark\/assets\//);
   assert.ok(publicNginx.includes("location ~ ^/rlark/api/iam/(?<iam_sign>login|logout)$ {"));
   assert.match(publicNginx, /location = \/rlark\/api\/iam\/session/);
-  assert.match(publicNginx, /location = \/rlark\/api\/v1\/station\/stations/);
-  assert.match(publicNginx, /body-state\|operations/);
+  assert.ok(publicNginx.includes("location ~ ^/rlark/api/v1/station/stations(/[^/]+/(body-state|operations/[^/]+))?$ {"));
   assert.ok(publicNginx.includes(String.raw`cameras(/(head|torso|wrist_left|wrist_right)(\.jpg|/stream))?$`));
   assert.match(publicNginx, /\/cameras\(.*\$ \{[\s\S]*?include snippets\/streaming\.conf;/);
   assert.match(streaming, /proxy_set_header Upgrade \$http_upgrade;/);
