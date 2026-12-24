@@ -136,7 +136,8 @@ func onHost(script string, arguments ...string) {
 	if os.Getenv("RLARK_DETACH") != "" {
 		name := strings.TrimSuffix(script, ".sh")
 		asUnit("rlark-"+name, stage+"/"+name+".log", settings, append([]string{stage + "/" + script}, arguments...),
-			"CONTROL_PLANE_", "POD_", "SERVICE_", "FROM_", "SUCCESSOR", "ETCD_", "SYSTEM_RESERVED_", "NODE_NAME", "NODE_VOLUMES", "WORKLOADS", "TUNNEL_INTERFACE", "PATH")
+			"CONTROL_PLANE_", "POD_", "SERVICE_", "FROM_", "SUCCESSOR", "ETCD_", "SYSTEM_RESERVED_",
+			"NODE_NAME", "NODE_VOLUMES", "WORKLOADS", "TUNNEL_INTERFACE", "PATH")
 		return
 	}
 	runOnHost(script, settings, arguments...)
@@ -180,7 +181,8 @@ func onMachine() bool {
 // and RHEL alike; a host without it fails here instead of running kubeadm in
 // the container's namespaces.
 func runOnHost(script string, settings []string, arguments ...string) {
-	run := exec.Command("/usr/bin/nsenter", append([]string{"-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh", stage + "/" + script}, arguments...)...)
+	command := []string{"-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh", stage + "/" + script}
+	run := exec.Command("/usr/bin/nsenter", append(command, arguments...)...)
 	run.Stdout, run.Stderr, run.Env = os.Stdout, os.Stderr, settings
 	if err := run.Run(); err != nil {
 		log.Fatalf("%s: %v", strings.TrimSuffix(script, ".sh"), err)

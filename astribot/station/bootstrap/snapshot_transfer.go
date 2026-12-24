@@ -76,7 +76,8 @@ func addFile(archive *tar.Writer, file string) error {
 	if err != nil {
 		return err
 	}
-	if err := archive.WriteHeader(&tar.Header{Name: filepath.Base(file), Mode: 0600, Size: info.Size(), ModTime: info.ModTime()}); err != nil {
+	header := &tar.Header{Name: filepath.Base(file), Mode: 0600, Size: info.Size(), ModTime: info.ModTime()}
+	if err := archive.WriteHeader(header); err != nil {
 		return err
 	}
 	_, err = io.Copy(archive, from)
@@ -98,8 +99,8 @@ func snapshotFetch(address, name, dir string) error {
 	if err != nil {
 		return fmt.Errorf("this node's kubelet certificate: %w", err)
 	}
-	client := &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: cluster, ServerName: name, Certificates: []tls.Certificate{own}, MinVersion: tls.VersionTLS12}}}
+	trust := &tls.Config{RootCAs: cluster, ServerName: name, Certificates: []tls.Certificate{own}, MinVersion: tls.VersionTLS12}
+	client := &http.Client{Timeout: 10 * time.Minute, Transport: &http.Transport{TLSClientConfig: trust}}
 	response, err := client.Get("https://" + address + "/")
 	if err != nil {
 		return err

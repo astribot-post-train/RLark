@@ -29,7 +29,13 @@ func controlPlaneHandover(code, publicKey string) ([]byte, error) {
 	}
 	// A machine with no NVIDIA driver has no GPUs to name.
 	gpus, _ := exec.Command("nvidia-smi", "--query-gpu=name", "--format=csv,noheader").Output()
-	return json.Marshal(map[string]string{"code": code, "public_key": publicKey, "kubeconfig": string(kubeconfig), "registry_ca": string(registryCA), "gpus": string(gpus)})
+	return json.Marshal(map[string]string{
+		"code":        code,
+		"public_key":  publicKey,
+		"kubeconfig":  string(kubeconfig),
+		"registry_ca": string(registryCA),
+		"gpus":        string(gpus),
+	})
 }
 
 // registerControlPlane hands the new cluster over to RLark. The tunnel has just changed to the machine's own key, so

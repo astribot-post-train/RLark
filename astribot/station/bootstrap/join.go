@@ -63,25 +63,49 @@ func join() {
 
 	tunnel := tunnelInterface(granted.Config)
 	storeDocument(server, ca, granted.Config)
-	settings := append(os.Environ(), "PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "NODE_NAME="+granted.NodeName)
-	if c := granted.ControlPlane; c != nil {
-		// WORKLOADS: the cluster's first machine runs its work too.
-		runOnHost("control-plane.sh", append(settings, "CONTROL_PLANE_NAME="+c.Name, "TUNNEL_ADDRESS="+granted.TunnelAddress, "POD_SUBNET="+c.PodSubnet, "SERVICE_SUBNET="+c.ServiceSubnet, "WORKLOADS=yes"))
+	settings := append(os.Environ(),
+		"PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"NODE_NAME="+granted.NodeName,
+		"TUNNEL_ADDRESS="+granted.TunnelAddress,
+	)
+	if granted.ControlPlane != nil {
+		runOnHost("control-plane.sh", append(settings, controlPlaneSettings(granted)...))
 		if err := registerControlPlane(client, server, code, publicKey); err != nil {
 			log.Fatal(err)
 		}
 		log.Printf("handed over to RLark, which installs its part now: the console shows cluster %s when it is online", granted.ClusterID)
 		return
 	}
-	settings = append(settings, "TUNNEL_ADDRESS="+granted.TunnelAddress, "TUNNEL_INTERFACE="+tunnel,
-		"JOIN_API_SERVER="+granted.Join.APIServer, "JOIN_TOKEN="+granted.Join.Token, "JOIN_CA_HASH="+granted.Join.CACertHash,
-		"NODE_LABELS="+granted.Labels, "NODE_TAINTS="+granted.Taints)
+	settings = append(settings, workerSettings(granted, tunnel)...)
 	// RLARK_MIGRATE: the Job of hack/migrate-node.sh moves a node of one cluster into another.
 	if os.Getenv("RLARK_MIGRATE") != "" {
-		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"}, "RLARK_MIGRATE", "NODE_", "TUNNEL_", "JOIN_", "PATH")
+		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"},
+			"RLARK_MIGRATE", "NODE_", "TUNNEL_", "JOIN_", "PATH")
 		return
 	}
 	runOnHost("install.sh", settings)
+}
+
+// controlPlaneSettings are the parameters of control-plane.sh for the first machine of a new cluster, which runs its work too.
+func controlPlaneSettings(granted answer) []string {
+	return []string{
+		"CONTROL_PLANE_NAME=" + granted.ControlPlane.Name,
+		"POD_SUBNET=" + granted.ControlPlane.PodSubnet,
+		"SERVICE_SUBNET=" + granted.ControlPlane.ServiceSubnet,
+		"WORKLOADS=yes",
+	}
+}
+
+// workerSettings are the parameters of install.sh.
+func workerSettings(granted answer, tunnel string) []string {
+	return []string{
+		"TUNNEL_INTERFACE=" + tunnel,
+		"JOIN_API_SERVER=" + granted.Join.APIServer,
+		"JOIN_TOKEN=" + granted.Join.Token,
+		"JOIN_CA_HASH=" + granted.Join.CACertHash,
+		"NODE_LABELS=" + granted.Labels,
+		"NODE_TAINTS=" + granted.Taints,
+	}
 }
 
 // tunnelInterface is the interface a tunnel configuration names; one that names
@@ -129,7 +153,10 @@ func stationAPI(server, code string) (*http.Client, []byte) {
 	if !pool.AppendCertsFromPEM(ca) {
 		log.Fatal("/ca.crt holds no certificate")
 	}
-	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+	client := &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
+	}
 	checkClock(client, server)
 	return client, ca
 }
