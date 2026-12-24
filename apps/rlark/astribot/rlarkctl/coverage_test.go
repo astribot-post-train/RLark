@@ -277,7 +277,7 @@ func patchBodies(source string) []string {
 
 // What has no command, and why.
 var withoutCommand = map[string]string{
-	"POST /api/v1/auth/login":                    "the Gateway's own sign-in, which the console's nginx answers 403",
+	"POST /api/v1/auth/login":                    "the Gateway's own sign-in, which the release turns off (--disable-native-login)",
 	"GET /api/iam/session":                       "gives the browser its token back; user me says who it is",
 	"POST /api/v1/vendor-pages/{}/offer":         "a browser's WebRTC; robot camera and camera-stream show the same",
 	"POST " + nodes + "/{}/cameras/{}/whep":      "a browser's WebRTC; robot camera-stream shows the same",

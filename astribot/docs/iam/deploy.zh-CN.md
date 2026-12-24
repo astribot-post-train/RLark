@@ -16,7 +16,7 @@ Astribot IAM（`astribot-iam`）是 RLark 控制台的身份层：人类账号�
   - 从不显示 RLark 原生登录页。
 - 以其他方式构建的控制台（原生的 `apps/rlark-ui` 镜像）不设置该变量，保留原生登录。
 - 业务调用到达网关时带的是该角色的 service account token，由 nginx 注入；浏览器持有的 token 本身不授权任何操作。
-- `/api/iam/*` 直接转给 IAM。发布版 Nginx 对 `POST /api/v1/auth/login` 返回 HTTP 403 JSON，Gateway 也会在启用 `--disable-native-login` 时独立拒绝该请求。
+- `/api/iam/*` 直接转给 IAM。`POST /api/v1/auth/login` 和其他业务调用一样：没有会话时 IAM 返回 401；发布版的 Gateway 带 `--disable-native-login`，对管理员的请求返回 403 `native_login_disabled`。
 - 业务页和管理后台的账号菜单均显示 IAM 会话返回的用户名。门户确认当前 IAM 会话后，将打开 `/` 或 `/overview` 的管理员送到 `/admin`，左侧显示「身份与访问」和「场站节点」等管理入口。其他页面的直达链接沿用原有路由。
 
 ## 内网与公网路径
@@ -116,7 +116,7 @@ Gateway 只在管理命名空间的 `rlark-service-account-<name>` Secret 的 `d
 
    ```bash
    curl -s -o /dev/null -D - http://127.0.0.1/ | grep -iE '^(HTTP|location)'   # 302，Location: /login?next=/
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1/api/v1/auth/login   # 403 native_login_disabled
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1/api/v1/auth/login   # 401，来自 IAM
    ```
 
    服务自己的 `/healthz` 只在容器网络内可达（`docker exec rlark-ui wget -qO- http://astribot-iam:8081/healthz`）。然后浏览器打开 `http://<控制面>/`：登录页；「身份与访问」（`/admin/iam`）属于管理员，用 `admin / astribot` 登录。

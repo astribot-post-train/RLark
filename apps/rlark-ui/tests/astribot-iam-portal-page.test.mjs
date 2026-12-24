@@ -15,6 +15,7 @@ await promisify(execFile)(process.execPath, [
 ]);
 const login = await readFile(new URL("../dist/test/login.html", import.meta.url), "utf8");
 const nginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
+const compose = await readFile(new URL("../../../astribot/release/control-plane/rlark.compose.yaml", import.meta.url), "utf8");
 const snippet = (name) => readFile(new URL(`../../../astribot/release/snippets/${name}.conf`, import.meta.url), "utf8");
 const iamSubrequest = await snippet("iam-subrequest");
 const iamLocations = await snippet("iam-locations");
@@ -284,9 +285,6 @@ test("the IAM page never mounts its own credentials form behind the portal", () 
   assert.equal(iamStandaloneLoginSource.match(/<section className="iam-login-screen"/g)?.length, 1);
 });
 
-test("the release proxy refuses the native credentials endpoint", () => {
-  assert.match(
-    nginx,
-    /location = \/api\/v1\/auth\/login \{[\s\S]{0,160}?return 403 '\{"(?:code|error)":"native_login_disabled"/,
-  );
+test("the release's Gateway refuses the native credentials endpoint", () => {
+  assert.match(compose, /^      - --disable-native-login$/m);
 });

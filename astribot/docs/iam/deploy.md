@@ -16,7 +16,7 @@ Host `192.168.60.173` is the office console. On that host only, `/fleet` redirec
   - never shows the native RLark sign-in page.
 - A console built another way (the stock `apps/rlark-ui` image) does not set the variable and keeps the native sign-in.
 - A business call reaches the gateway with the role's service-account token, which nginx injects; the token the browser holds authorizes nothing by itself.
-- `/api/iam/*` goes to IAM directly. The release Nginx returns HTTP 403 JSON for `POST /api/v1/auth/login`, and the Gateway independently rejects it when `--disable-native-login` is set.
+- `/api/iam/*` goes to IAM directly. `POST /api/v1/auth/login` is a business call like any other: IAM answers 401 without a session, and the Gateway, which the release runs with `--disable-native-login`, answers an administrator's 403 `native_login_disabled`.
 - The account menu displays the username returned by IAM on both the workspace and the admin pages. After confirming the current IAM session, the portal sends administrators who open `/` or `/overview` to `/admin`, where the sidebar includes Identity & Access and Site Nodes. Direct links to other pages keep their existing routing.
 
 ## Internal and public paths
@@ -116,7 +116,7 @@ For Job and Workflow creation, IAM signs a short-lived assertion with the user I
 
    ```bash
    curl -s -o /dev/null -D - http://127.0.0.1/ | grep -iE '^(HTTP|location)'   # 302, Location: /login?next=/
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1/api/v1/auth/login   # 403 native_login_disabled
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1/api/v1/auth/login   # 401 from IAM
    ```
 
    The service's own `/healthz` is on the container network (`docker exec rlark-ui wget -qO- http://astribot-iam:8081/healthz`). Then open `http://<console>/`: the sign-in page; **Identity & Access** (`/admin/iam`) is the administrator's, signed in with `admin / astribot`.

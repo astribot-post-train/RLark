@@ -205,13 +205,6 @@ class InternalFleetProxyTest(unittest.TestCase):
         self.assertEqual((status, location, body), (401, None, b"denied"))
         self.assertEqual([call[0] for call in calls], ["iam", "dashboard"])
 
-    def test_native_login_stays_disabled(self):
-        status, location, body, calls = self.request("POST", "/api/v1/auth/login", body=b"{}")
-        self.assertEqual(status, 403)
-        self.assertIsNone(location)
-        self.assertIn(b"native_login_disabled", body)
-        self.assertEqual(calls, [])
-
 
 if __name__ == "__main__":
     unittest.main()

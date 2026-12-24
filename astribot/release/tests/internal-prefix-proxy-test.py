@@ -157,10 +157,11 @@ class InternalPrefixProxyTest(unittest.TestCase):
         self.assertIn(b'src="/rlark/assets/operator.js"', body)
         self.assertEqual(calls[0][2], "/admin/stations")
 
-    def test_native_login_remains_disabled_and_vendor_listener_is_unchanged(self):
-        status, _, _, body, _ = self.request("/rlark/api/v1/auth/login")
-        self.assertEqual(status, 403)
-        self.assertIn(b"native_login_disabled", body)
+    def test_native_login_needs_a_session_and_vendor_listener_is_unchanged(self):
+        for path in ("/api/v1/auth/login", "/rlark/api/v1/auth/login"):
+            status, _, _, _, calls = self.request(path, method="POST")
+            self.assertEqual(status, 401)
+            self.assertEqual([call[1:3] for call in calls], [("/internal/authorize", "/api/v1/auth/login")])
 
         status, location, _, _, _ = self.request(
             "/10.254.1.8", port=self.vendor_port, cookie="astribot_session=fixture-admin"
