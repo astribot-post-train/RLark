@@ -43,7 +43,7 @@ func TestJoinsAndProvisionsAnswerTheWorkflowsRefusals(t *testing.T) {
 	}{
 		{"join without a cluster", g.handleCreateNodeJoin, "", `{}`, http.StatusBadRequest, `{"code":"INVALID_REQUEST","message":"cluster_id is required"`},
 		{"join with an unknown field", g.handleCreateNodeJoin, "", `{"x":1}`, http.StatusBadRequest, `"code":"INVALID_REQUEST"`},
-		{"joins of no cluster", g.handleListNodeJoins, "", ``, http.StatusBadRequest, `{"code":"INVALID_REQUEST","message":"cluster_id is required"`},
+		{"joins of no cluster", g.handleListNodeJoins, "", ``, http.StatusBadRequest, `{"code":"INVALID_QUERY_PARAMETER","message":"cluster_id is required"`},
 		{"join that is not there", g.handleGetNodeJoin, "gone", ``, http.StatusNotFound, `"code":"RESOURCE_NOT_FOUND"`},
 		{"retry of a running join", g.handleRetryNodeJoin, "cluster-a.box", `{}`, http.StatusConflict, `{"code":"RESOURCE_CONFLICT","message":"the join of box is Running: only a stopped one is retried"`},
 		{"clear of a running join", g.handleClearNodeJoin, "cluster-a.box", ``, http.StatusConflict, `{"code":"RESOURCE_CONFLICT","message":"the join of box is running"`},

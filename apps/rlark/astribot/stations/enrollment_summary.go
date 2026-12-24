@@ -5,7 +5,6 @@ import (
 	"slices"
 	"time"
 
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -39,7 +38,7 @@ type enrollmentCounts struct {
 func (counts *enrollmentCounts) add(record *stationv1alpha1.NetworkEnrollment) {
 	labels := record.Labels
 	counts.Total++
-	if labels[stationv1alpha1.RobotModelLabel] != "" || labels[rlarkv1alpha1.LabelNodeCategory] == "robot" {
+	if labels[stationv1alpha1.RobotModelLabel] != "" {
 		counts.Robots++
 	}
 	if AlertSeverity(record) > 0 {

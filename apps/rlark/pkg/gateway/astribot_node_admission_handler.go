@@ -66,8 +66,8 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
 		return
 	}
-	namespace, err := g.stationNamespace(c, request.ClusterID)
-	if err != nil {
+	namespace, ok := g.stationNamespace(c, request.ClusterID)
+	if !ok {
 		return
 	}
 	issued, refused := g.admissionService().Issue(c.Request.Context(), actorOf(c), namespace, &request, nil)

@@ -6,15 +6,13 @@ import (
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
-	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // handleListNodeJoins answers GET /api/v1/station/node-joins?cluster_id=: the cluster's joins, running ones first,
 // then the newest.
 func (g *Gateway) handleListNodeJoins(c *gin.Context) {
-	clusterID := c.Query("cluster_id")
-	if clusterID == "" {
-		respondRefusal(c, refuse.Invalid("cluster_id is required"))
+	clusterID, ok := requiredClusterID(c)
+	if !ok {
 		return
 	}
 	items, err := workflow.NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)
@@ -48,8 +46,8 @@ func (g *Gateway) handleCreateNodeJoin(c *gin.Context) {
 	if answerRefusal(c, request.Validate()) {
 		return
 	}
-	namespace, err := g.stationNamespace(c, request.ClusterID)
-	if err != nil {
+	namespace, ok := g.stationNamespace(c, request.ClusterID)
+	if !ok {
 		return
 	}
 	j, err := g.provisioningWorkflow.CreateNodeJoin(c.Request.Context(), request, actorOf(c), namespace)
@@ -72,8 +70,8 @@ func (g *Gateway) joinToChange(c *gin.Context, emptyAllowed bool) (
 	if j, ok = g.nodeJoinOf(c); !ok {
 		return request, nil, "", false
 	}
-	namespace, err := g.stationNamespace(c, j.Spec.ClusterID)
-	return request, j, namespace, err == nil
+	namespace, ok = g.stationNamespace(c, j.Spec.ClusterID)
+	return request, j, namespace, ok
 }
 
 // handleRetryNodeJoin answers POST /api/v1/station/node-joins/:name/retry.

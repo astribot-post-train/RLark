@@ -63,22 +63,25 @@ func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string,
 }
 
 // stationNamespace is agentNamespace for a handler: on failure it has answered.
-func (g *Gateway) stationNamespace(c *gin.Context, clusterID string) (string, error) {
+func (g *Gateway) stationNamespace(c *gin.Context, clusterID string) (string, bool) {
 	namespace, refused := g.agentNamespace(c.Request.Context(), clusterID)
-	if answerRefusal(c, refused) {
-		return "", refused
+	return namespace, !answerRefusal(c, refused)
+}
+
+// requiredClusterID is the request's cluster_id. Without one it has answered.
+func requiredClusterID(c *gin.Context) (string, bool) {
+	clusterID := c.Query("cluster_id")
+	if clusterID == "" {
+		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "cluster_id is required")
 	}
-	return namespace, nil
+	return clusterID, clusterID != ""
 }
 
 // clusterNamespace reads the required cluster_id of the request and its Cluster's namespace. On failure it has
 // answered.
 func (g *Gateway) clusterNamespace(c *gin.Context) (clusterID, namespace string, ok bool) {
-	clusterID = c.Query("cluster_id")
-	if clusterID == "" {
-		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "cluster_id is required")
-		return "", "", false
+	if clusterID, ok = requiredClusterID(c); ok {
+		namespace, ok = g.stationNamespace(c, clusterID)
 	}
-	namespace, err := g.stationNamespace(c, clusterID)
-	return clusterID, namespace, err == nil
+	return clusterID, namespace, ok
 }

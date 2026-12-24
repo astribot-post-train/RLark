@@ -1,13 +1,11 @@
 package gateway
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
@@ -39,21 +37,15 @@ func (g *Gateway) handleForgetConflictingStation(c *gin.Context) {
 		return
 	}
 	uid := c.Query("record_uid")
-	if uid == "" || len(uid) > 128 {
+	if uid == "" {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "record_uid is required")
 		return
 	}
 	ctx, name := c.Request.Context(), c.Param("name")
-	resource := g.enrollments(namespace)
-	err := stations.ForgetConflictingEnrollment(ctx, resource, name, types.UID(uid))
-	switch {
-	case errors.Is(err, stations.ErrEnrollmentChanged):
-		respondError(c, http.StatusConflict, CodeResourceConflict, err.Error())
-	case err != nil:
-		respondUnavailable(c, refuse.StationRequestFailed)
-	default:
-		log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict",
-			"actor", actorOf(c), "cluster", clusterID, "node", name, "recordUID", uid)
-		c.Status(http.StatusOK)
+	if answerRefusal(c, stations.ForgetConflictingEnrollment(ctx, g.enrollments(namespace), name, types.UID(uid))) {
+		return
 	}
+	log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict",
+		"actor", actorOf(c), "cluster", clusterID, "node", name, "recordUID", uid)
+	c.Status(http.StatusOK)
 }

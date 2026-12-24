@@ -20,11 +20,11 @@ type nodeNetworkSummaryClient interface {
 }
 
 func (g *Gateway) handleNodeNetwork(c *gin.Context) {
-	clusterID, nodeName := c.Query("cluster_id"), c.Param("name")
-	if clusterID == "" {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "cluster_id is required")
+	clusterID, ok := requiredClusterID(c)
+	if !ok {
 		return
 	}
+	nodeName := c.Param("name")
 	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](c.Request.Context(), g.clusters(), clusterID)
 	hidden := cluster.Spec.Delisted && !isAdmin(c)
 	if apierrors.IsNotFound(err) || hidden {

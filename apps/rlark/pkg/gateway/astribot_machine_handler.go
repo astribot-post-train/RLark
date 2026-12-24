@@ -73,7 +73,7 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	// The cluster is a registered one; where its machines reach its API, Station API answers them.
-	if _, err := g.stationNamespace(c, request.ClusterID); err != nil {
+	if _, ok := g.stationNamespace(c, request.ClusterID); !ok {
 		return
 	}
 	joins, err := g.machineRequests().Joins(ctx)

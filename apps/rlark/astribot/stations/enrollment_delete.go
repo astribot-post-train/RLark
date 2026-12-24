@@ -2,7 +2,6 @@ package stations
 
 import (
 	"context"
-	"errors"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -15,7 +14,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-var ErrEnrollmentChanged = errors.New("the enrollment changed or no longer has a Node UID conflict; refresh the record")
+var errEnrollmentChanged = refuse.Conflict("the enrollment changed or no longer has a Node UID conflict; refresh the record")
 
 // HasNodeUIDConflict distinguishes stale enrollment identity from other kinds
 // of conflict the Station controller may report.
@@ -36,25 +35,22 @@ func reportsAnotherNode(record *stationv1alpha1.NetworkEnrollment) bool {
 
 // ForgetConflictingEnrollment owns only the original NetworkEnrollment. It
 // has no Node or NodeOperation client, even if another Node uses the name.
-func ForgetConflictingEnrollment(ctx context.Context, resource dynamic.ResourceInterface, name string, expected types.UID) error {
+func ForgetConflictingEnrollment(ctx context.Context, resource dynamic.ResourceInterface, name string, expected types.UID) *refuse.Refusal {
 	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, resource, name)
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
-		return err
+		return refuse.Unavailable(refuse.StationRequestFailed)
 	}
 	if record.UID != expected || !HasNodeUIDConflict(&record) || !reportsAnotherNode(&record) {
-		return ErrEnrollmentChanged
+		return errEnrollmentChanged
 	}
 	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &expected, ResourceVersion: &record.ResourceVersion}})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
 	if apierrors.IsConflict(err) {
-		return ErrEnrollmentChanged
+		return errEnrollmentChanged
 	}
-	return err
+	return refuse.Delete(err, "", refuse.StationRequestFailed)
 }
 
 // DeleteEnrollment deletes a site node's record when its node was removed (retired), when another Node reports under the
