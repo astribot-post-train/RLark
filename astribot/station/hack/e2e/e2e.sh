@@ -51,13 +51,7 @@ down() {
 
 create_cluster() { # cluster nodes
   local cluster=$1 nodes=$2 config="$D/$1.kind.yaml"
-  # /boot: kubeadm's system verification reads the kernel configuration, which a node container lacks.
-  local boot='  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]'
-  {
-    printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n%s\n' "$boot"
-    for _ in $(seq 2 "$nodes"); do printf -- '- role: worker\n%s\n' "$boot"; done
-    echo "${KIND_NETWORKING:-}"
-  } > "$config"
+  { kind_config "$nodes"; echo "${KIND_NETWORKING:-}"; } > "$config"
   kind create cluster --name "$cluster" --image "$NODE_IMAGE" --config "$config" \
     --kubeconfig "$D/$cluster.kubeconfig" --wait "${KIND_WAIT:-120s}" 2>&1 | tail -2
   load "$cluster"

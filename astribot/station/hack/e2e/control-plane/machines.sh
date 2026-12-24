@@ -59,7 +59,7 @@ import_images() {
 # container name, the machine being a container without a docker of its own.
 # DOCKER_ARGS are further flags of that docker run.
 run_cp() {
-  local node=$1 action= env=(); shift
+  local node=$1 action= pair env=(); shift
   if [[ ${1:-} =~ ^(undo|check|handover|resume)$ ]]; then
     action=$1
     shift

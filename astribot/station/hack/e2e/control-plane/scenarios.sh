@@ -30,10 +30,7 @@ workstation() {
   on ws systemd-run --unit desktop-process --quiet sleep infinity
   on ws sh -c "ctr -n desktop images import - >/dev/null" < <(docker save --platform linux/amd64 busybox:1.36)
   on ws ctr -n desktop run -d --net-host docker.io/library/busybox:1.36 desktop sleep 1000000
-  # A setting of this node only, as a workstation's swap handling is.
-  on ws sh -c "sed -i '/^maxPods:/d' /var/lib/kubelet/config.yaml &&
-    echo 'maxPods: 77' >> /var/lib/kubelet/config.yaml && systemctl restart kubelet"
-  until [[ $(k office get node ws -o jsonpath='{.status.capacity.pods}') == 77 ]]; do sleep 1; done
+  own_kubelet_setting "$P-ws" "k office" ws
   # Something of the office cluster that runs on ws and has to go elsewhere when ws leaves.
   k office create deployment guest --image="$(cat "$D/images/pause.ref")" --replicas=2
   k office patch deployment guest --type=merge -p '{"spec":{"template":{"spec":{"tolerations":[{"operator":"Exists"}]}}}}'

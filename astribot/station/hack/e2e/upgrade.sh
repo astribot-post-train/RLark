@@ -23,6 +23,7 @@ CONTAINERD_BIN=${CONTAINERD_BIN:-$REPO/../containerd}
 NAME=e2e-up
 K=$D/kubeconfig
 . "$HERE/../lib.sh"
+. "$HERE/lib.sh"
 k() { kubectl --kubeconfig "$K" "$@"; }
 image() { echo "rlark/node-bootstrap:upgrade-$1"; }
 
@@ -38,16 +39,7 @@ bundle() {
 
 up() {
   mkdir -p "$D"
-  # /boot: kubeadm's system verification reads the kernel configuration, which a node container lacks.
-  cat > "$D/kind.yaml" <<'KIND'
-kind: Cluster
-apiVersion: kind.x-k8s.io/v1alpha4
-nodes:
-- role: control-plane
-  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]
-- role: worker
-  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]
-KIND
+  kind_config 2 > "$D/kind.yaml"
   kind create cluster --name $NAME --image "${NODE_IMAGE:-kindest/node:v1.35.0}" --config "$D/kind.yaml" \
     --kubeconfig "$K" --wait 120s 2>&1 | tail -1
   pause=$(docker exec $NAME-control-plane ctr -n k8s.io images ls -q | grep '/pause:' | grep -v sha256 | head -1)
@@ -61,11 +53,9 @@ spec:
   containers: [{name: witness, image: $pause, imagePullPolicy: Never}]
 POD
   done
-  # A setting of one node only, as a workstation's swap handling is: it must survive the upgrades.
-  docker exec $NAME-worker sh -c "sed -i '/^maxPods:/d' /var/lib/kubelet/config.yaml &&
-    echo 'maxPods: 77' >> /var/lib/kubelet/config.yaml && systemctl restart kubelet"
+  # It must survive the upgrades.
+  own_kubelet_setting $NAME-worker k $NAME-worker
   until [[ $(k get pods -o name 2>/dev/null | grep -c witness) == 2 ]]; do sleep 1; done
-  until [[ $(k get node $NAME-worker -o jsonpath='{.status.capacity.pods}') == 77 ]]; do sleep 1; done
   k wait --for=condition=Ready node --all --timeout=90s >/dev/null
   k wait --for=condition=Ready pod --all --timeout=60s >/dev/null
   witness
