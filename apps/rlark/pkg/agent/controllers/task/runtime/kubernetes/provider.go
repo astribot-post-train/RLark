@@ -1406,7 +1406,7 @@ func (p *Provider) podEvents(ctx context.Context, namespace string, pods []corev
 	return result, nil
 }
 
-func podInstance(runtimeID agentruntime.ID, task agentruntime.TaskIdentity, parent agentruntime.ObjectRef, pod *corev1.Pod, events []corev1.Event, node instanceNode) agentruntime.Instance {
+func podInstance(runtimeID agentruntime.ID, task agentruntime.TaskIdentity, parent agentruntime.ObjectRef, pod *corev1.Pod, events []corev1.Event, node kubernetesobjects.InstanceNode) agentruntime.Instance {
 	conditions := make([]agentruntime.InstanceCondition, 0)
 	if pod.Spec.NodeName != "" {
 		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "node", Subject: pod.Spec.NodeName})
@@ -1422,7 +1422,7 @@ func podInstance(runtimeID agentruntime.ID, task agentruntime.TaskIdentity, pare
 	for _, event := range events {
 		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "instance", Subject: pod.Name, Reason: event.Reason, Message: event.Message})
 	}
-	conditions = append(conditions, perNodeConditions(pod, node)...)
+	conditions = append(conditions, kubernetesobjects.InstanceStateConditions(pod, node)...)
 	sort.SliceStable(conditions, func(i, j int) bool {
 		left, right := conditions[i], conditions[j]
 		return left.Scope+"/"+left.Subject+"/"+left.Reason+"/"+left.Message < right.Scope+"/"+right.Subject+"/"+right.Reason+"/"+right.Message

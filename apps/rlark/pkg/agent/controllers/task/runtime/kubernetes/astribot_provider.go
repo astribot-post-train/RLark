@@ -19,21 +19,11 @@ import (
 	agentruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/runtime"
 )
 
-// instanceNode is what a per-node Task's instance reports of its node.
-type instanceNode struct {
-	// notReady: the node is down, or no longer exists. It tells an instance that is down from one whose node is: a
-	// per-node Task does not wait for nodes that are switched off.
-	notReady bool
-	// inUse is the node's in-use annotation ("not reported" when the node has none): an instance that updates only
-	// when idle waits for it without holding the Task back.
-	inUse string
-}
-
 // instanceNodes reads the nodes of a DaemonSet's Pods, adding each node it finds to the objects the snapshot's
 // revision is derived from. Other carriers' Pods are rescheduled off nodes that are down, so their nodes are not
 // read.
-func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods []corev1.Pod, objectsForRevision *[]client.Object) (map[string]instanceNode, error) {
-	nodes := map[string]instanceNode{}
+func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods []corev1.Pod, objectsForRevision *[]client.Object) (map[string]kubernetesobjects.InstanceNode, error) {
+	nodes := map[string]kubernetesobjects.InstanceNode{}
 	if _, perNode := object.(*appsv1.DaemonSet); !perNode {
 		return nodes, nil
 	}
@@ -47,7 +37,7 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 			if !apierrors.IsNotFound(err) {
 				return nil, fault.Wrap(fault.Internal, "get instance node", err)
 			}
-			nodes[name] = instanceNode{notReady: true}
+			nodes[name] = kubernetesobjects.InstanceNode{NotReady: true}
 			continue
 		}
 		*objectsForRevision = append(*objectsForRevision, &node)
@@ -55,34 +45,9 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 		if !reported {
 			inUse = "not reported"
 		}
-		nodes[name] = instanceNode{notReady: !rollout.NodeReady(&node), inUse: inUse}
+		nodes[name] = kubernetesobjects.InstanceNode{NotReady: !rollout.NodeReady(&node), InUse: inUse}
 	}
 	return nodes, nil
-}
-
-// perNodeConditions add a per-node instance's node state, template generation (tells updated from old), readiness
-// and images, which kubernetesobjects.ReadInstanceState reads back.
-func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.InstanceCondition {
-	var conditions []agentruntime.InstanceCondition
-	add := func(scope, subject, reason, message string) {
-		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: scope, Subject: subject, Reason: reason, Message: message})
-	}
-	if node.notReady {
-		add(kubernetesobjects.InstanceScopeNode, pod.Spec.NodeName, kubernetesobjects.InstanceNodeNotReady, "")
-	}
-	if node.inUse != "" {
-		add(kubernetesobjects.InstanceScopeNode, pod.Spec.NodeName, kubernetesobjects.InstanceNodeInUse, node.inUse)
-	}
-	if generation, found := pod.Labels[rollout.TemplateGenerationLabel]; found {
-		add(kubernetesobjects.InstanceScopeRevision, pod.Name, "", generation)
-	}
-	if rollout.PodReady(pod) {
-		add(kubernetesobjects.InstanceScopeInstance, pod.Name, kubernetesobjects.InstanceReady, "")
-	}
-	for _, container := range pod.Spec.Containers {
-		add(kubernetesobjects.InstanceScopeImage, container.Name, "", container.Image)
-	}
-	return conditions
 }
 
 // keepPlatformAdditions keeps platform-added images and pull credentials as the workload has them while the Task is
