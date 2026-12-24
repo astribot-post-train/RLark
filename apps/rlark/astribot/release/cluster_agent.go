@@ -102,7 +102,7 @@ func clusterAgent(ctx context.Context, member kubernetes.Interface) (*appsv1.Dep
 	at := 0
 	for i := range deployments.Items {
 		for c, container := range deployments.Items[i].Spec.Template.Spec.Containers {
-			if runsInClusterMode(slices.Concat(container.Command, container.Args)) {
+			if argument(slices.Concat(container.Command, container.Args), "--mode") == "cluster" {
 				found, at = append(found, &deployments.Items[i]), c
 			}
 		}
@@ -141,13 +141,4 @@ func setArgument(args []string, name, value string, appendMissing bool) []string
 		return append(args, name+"="+value)
 	}
 	return args
-}
-
-func runsInClusterMode(args []string) bool {
-	for i, arg := range args {
-		if arg == "--mode=cluster" || arg == "--mode" && i+1 < len(args) && args[i+1] == "cluster" {
-			return true
-		}
-	}
-	return false
 }

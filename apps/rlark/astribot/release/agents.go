@@ -1,7 +1,6 @@
 package release
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -13,7 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/yaml"
 )
 
 const stationAgentStage = "station-agents"
@@ -175,13 +173,14 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 func statedStationDaemonSet(file, name string, want ClusterState) (*appsv1.DaemonSet, error) {
 	rendered := strings.NewReplacer("REPLACE_RLARK_IMAGE", want.StationAgent, "REPLACE_PRIVATE_WIREGUARD_IMAGE", want.StationWireguard,
 		"REPLACE_IMAGE_PULL_SECRET", want.StationPullSecret).Replace(file)
-	for _, document := range bytes.Split([]byte(rendered), []byte("\n---")) {
-		var daemonSet appsv1.DaemonSet
-		if err := yaml.Unmarshal(document, &daemonSet); err != nil {
-			return nil, fmt.Errorf("station-agent.yaml: %w", err)
-		}
-		if daemonSet.Kind == "DaemonSet" && daemonSet.Name == name {
-			return &daemonSet, nil
+	objects, err := parseObjects("station-agent.yaml", []byte(rendered))
+	if err != nil {
+		return nil, err
+	}
+	for _, object := range objects {
+		if object.GetKind() == "DaemonSet" && object.GetName() == name {
+			daemonSet, err := typed[appsv1.DaemonSet](object)
+			return &daemonSet, err
 		}
 	}
 	return nil, fmt.Errorf("station-agent.yaml has no DaemonSet %s", name)

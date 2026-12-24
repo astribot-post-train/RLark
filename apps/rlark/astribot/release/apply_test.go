@@ -198,7 +198,7 @@ func newFakeSite(t *testing.T) *fakeSite {
 			s.writes = append(s.writes, fmt.Sprintf("%s deployment %s %s", cluster, deployment.Name, deployment.Spec.Template.Spec.Containers[0].Image))
 			_ = member.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, deployment, deployment.Namespace)
 			s.rollDeployment(cluster, deployment)
-			if runsInClusterMode(deployment.Spec.Template.Spec.Containers[0].Args) && s.alsoRecreate != "" {
+			if argument(deployment.Spec.Template.Spec.Containers[0].Args, "--mode") == "cluster" && s.alsoRecreate != "" {
 				s.pod(cluster, "rlark-system", s.alsoRecreate, "DaemonSet", "", corev1.Container{Name: "robot", Image: oldRobot})
 			}
 			if s.cronJob != "" {
@@ -1165,8 +1165,10 @@ func TestTheClusterAgentIsFoundByWhatItRuns(t *testing.T) {
 	if _, _, err := clusterAgent(context.Background(), fake.NewClientset()); err == nil || !strings.Contains(err.Error(), "0 Deployments") {
 		t.Errorf("no agent: %v", err)
 	}
-	if !runsInClusterMode([]string{"/agent", "--mode", "cluster"}) || runsInClusterMode([]string{"--mode"}) || runsInClusterMode([]string{"--mode", "node"}) {
-		t.Error("the mode is not read as it is given")
+	for want, args := range map[string][]string{"cluster": {"/agent", "--mode", "cluster"}, "": {"--mode"}, "node": {"--mode", "node"}} {
+		if mode := argument(args, "--mode"); mode != want {
+			t.Errorf("the mode of %v is read as %q", args, mode)
+		}
 	}
 }
 

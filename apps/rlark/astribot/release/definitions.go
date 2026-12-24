@@ -42,22 +42,31 @@ var definitionKinds = map[string]struct {
 
 // ParseDefinitions reads the objects of a file of definitions (YAML documents), each of a kind the release writes.
 func ParseDefinitions(name string, data []byte) ([]*unstructured.Unstructured, error) {
-	var definitions []*unstructured.Unstructured
+	definitions, err := parseObjects(name, data)
+	if err != nil {
+		return nil, err
+	}
+	for _, definition := range definitions {
+		if _, known := definitionKinds[definition.GetKind()]; !known {
+			return nil, fmt.Errorf("%s: a %s is not a definition the release writes", name, definition.GetKind())
+		}
+	}
+	return definitions, nil
+}
+
+// parseObjects reads the objects of a file of YAML documents; an empty document is none.
+func parseObjects(name string, data []byte) ([]*unstructured.Unstructured, error) {
+	var objects []*unstructured.Unstructured
 	for _, document := range bytes.Split(data, []byte("\n---")) {
 		var object map[string]any
 		if err := yaml.Unmarshal(document, &object); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if object == nil {
-			continue
+		if object != nil {
+			objects = append(objects, &unstructured.Unstructured{Object: object})
 		}
-		definition := &unstructured.Unstructured{Object: object}
-		if _, known := definitionKinds[definition.GetKind()]; !known {
-			return nil, fmt.Errorf("%s: a %s is not a definition the release writes", name, definition.GetKind())
-		}
-		definitions = append(definitions, definition)
 	}
-	return definitions, nil
+	return objects, nil
 }
 
 // identityDefinitions are what each of RLark's own clients of the management plane may do there, as this release's
