@@ -55,24 +55,16 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 // waiting for that very image) takes the current ones. Robots are switched off and on all the time, so a per-node
 // Task takes them only for a Pod that cannot pull an image on a Ready node. A Job has no template to update.
 func (p *Provider) keepPlatformAdditions(ctx context.Context, current, desired client.Object, task agentruntime.TaskIdentity) error {
-	if current.GetAnnotations()[kubernetesobjects.ManagementTaskGenerationAnnotation] != strconv.FormatInt(task.Generation, 10) {
+	currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
+	taskChanged := current.GetAnnotations()[kubernetesobjects.ManagementTaskGenerationAnnotation] != strconv.FormatInt(task.Generation, 10)
+	if currentTemplate == nil || taskChanged {
 		return nil
 	}
-	keep := false
-	switch existing := current.(type) {
-	case *appsv1.Deployment:
-		keep = existing.Status.ReadyReplicas == existing.Status.Replicas
-	case *appsv1.DaemonSet:
-		waits, err := rollout.WaitsForImage(ctx, p.client, existing)
-		if err != nil {
-			return fault.Wrap(fault.Internal, "read the DaemonSet's Pods", err)
-		}
-		keep = !waits
-	case *appsv1.StatefulSet:
-		keep = existing.Status.ReadyReplicas == existing.Status.Replicas
+	waits, err := rollout.MayWaitForImage(ctx, p.client, current)
+	if err != nil {
+		return fault.Wrap(fault.Internal, "read the DaemonSet's Pods", err)
 	}
-	if keep {
-		currentTemplate, desiredTemplate := workloadTemplatePointer(current), workloadTemplatePointer(desired)
+	if !waits {
 		keepPlatformImages(currentTemplate, desiredTemplate)
 		desiredTemplate.Spec.ImagePullSecrets = currentTemplate.Spec.ImagePullSecrets
 	}

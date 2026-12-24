@@ -95,9 +95,9 @@ func NodeReady(node *corev1.Node) bool {
 	return false
 }
 
-// WaitsForImage reports whether a Pod of daemonSet on a Ready node cannot pull an image. A Pod that is only starting
+// daemonSetWaitsForImage reports whether a Pod of daemonSet on a Ready node cannot pull an image. A Pod that is only starting
 // (its robot was just switched on) or not ready for another reason does not count.
-func WaitsForImage(ctx context.Context, reader client.Reader, daemonSet *appsv1.DaemonSet) (bool, error) {
+func daemonSetWaitsForImage(ctx context.Context, reader client.Reader, daemonSet *appsv1.DaemonSet) (bool, error) {
 	var pods corev1.PodList
 	if err := reader.List(ctx, &pods, client.InNamespace(daemonSet.Namespace), client.MatchingLabels(daemonSet.Spec.Selector.MatchLabels)); err != nil {
 		return false, fmt.Errorf("list the DaemonSet's Pods: %w", err)

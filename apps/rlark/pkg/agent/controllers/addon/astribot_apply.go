@@ -124,19 +124,23 @@ func (r *pullReconciler) alreadyApplied(ctx context.Context, obj, existing *unst
 	return desiredFieldsMatch(obj, existing), nil
 }
 
-// mayWaitForImage reports whether a Pod of the workload may be waiting for an image: one of a DaemonSet that fails
-// to pull it on a Ready node, any that is not ready of the others. An object without Pods waits for none.
-func (r *pullReconciler) mayWaitForImage(ctx context.Context, workload *unstructured.Unstructured) (bool, error) {
-	if workload.GetKind() != "DaemonSet" {
-		ready, _, _ := unstructured.NestedInt64(workload.Object, "status", "readyReplicas")
-		pods, _, _ := unstructured.NestedInt64(workload.Object, "status", "replicas")
-		return ready != pods, nil
+// mayWaitForImage is rollout.MayWaitForImage for an object as the cluster has it.
+func (r *pullReconciler) mayWaitForImage(ctx context.Context, object *unstructured.Unstructured) (bool, error) {
+	var workload client.Object
+	switch object.GetKind() {
+	case "DaemonSet":
+		workload = &appsv1.DaemonSet{}
+	case "Deployment":
+		workload = &appsv1.Deployment{}
+	case "StatefulSet":
+		workload = &appsv1.StatefulSet{}
+	default:
+		return false, nil
 	}
-	var daemonSet appsv1.DaemonSet
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(workload.Object, &daemonSet); err != nil {
-		return false, fmt.Errorf("read DaemonSet %s: %w", workload.GetName(), err)
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, workload); err != nil {
+		return false, fmt.Errorf("read %s %s: %w", object.GetKind(), object.GetName(), err)
 	}
-	return rollout.WaitsForImage(ctx, r.c.LocalKubeClient, &daemonSet)
+	return rollout.MayWaitForImage(ctx, r.c.LocalKubeClient, workload)
 }
 
 // keepLivePullSecrets gives obj's Pod template the image pull credentials it has in existing.
