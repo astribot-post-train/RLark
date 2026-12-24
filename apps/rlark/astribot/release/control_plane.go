@@ -28,14 +28,16 @@ func (r *Run) setPlane(ctx context.Context, current State, services ...string) e
 	if err != nil {
 		return err
 	}
-	if want := desired.Compose; want != nil && (want.File != current.Compose.File || !maps.Equal(want.Variables, current.Compose.Variables)) {
+	want, has := desired.Compose, current.Compose
+	if want != nil && (want.File != has.File || !maps.Equal(want.Variables, has.Variables)) {
 		if err := r.Site.Plane.Write(ctx, *want); err != nil {
 			return err
 		}
 		r.log.printf("control plane: compose file and values written")
 	}
 	for _, service := range services {
-		if samePlaneImage(current.ControlPlane[service], desired.ControlPlane[service]) && current.ControlPlaneConfig[service] == desired.ControlPlaneConfig[service] {
+		sameDefinition := current.ControlPlaneConfig[service] == desired.ControlPlaneConfig[service]
+		if sameDefinition && samePlaneImage(current.ControlPlane[service], desired.ControlPlane[service]) {
 			continue
 		}
 		if err := r.Site.Plane.Set(ctx, service, desired.ControlPlane[service]); err != nil {

@@ -127,33 +127,44 @@ func (s *Site) Read(ctx context.Context) (State, error) {
 		return State{}, err
 	}
 
-	for name, member := range s.Members {
-		agent, at, err := clusterAgent(ctx, member)
-		if err != nil {
-			return State{}, fmt.Errorf("cluster %s: %w", name, err)
-		}
-		container := agent.Spec.Template.Spec.Containers[at]
-		current := ClusterState{Agent: container.Image, AgentDeployment: agent.Name, Tools: argument(container.Args, "--image"), Addons: map[string]AddonState{}}
-		current.agentShape = agentShapeOf(container.Resources.Limits.Memory().String(), argument(container.Args, "--metrics-bind-address"))
-
-		if err := readStationDaemonSets(ctx, member, &current); err != nil {
-			return State{}, fmt.Errorf("cluster %s: %w", name, err)
-		}
-		cluster, err := readCluster(ctx, s.Management, name)
-		if err != nil {
+	for name := range s.Members {
+		if state.Clusters[name], err = s.readClusterState(ctx, name); err != nil {
 			return State{}, err
 		}
-		current.NodeAgent, current.clusterUID = ptr.Deref(cluster.Spec.NodeAgents, rlark.ClusterNodeAgents{}).Image, cluster.UID
-		installed, err := s.addons(ctx, cluster.Spec.AgentNamespace)
-		if err != nil {
-			return State{}, err
-		}
-		for addonName, addon := range installed {
-			current.Addons[addonName] = AddonState{Version: addon.Spec.Version, Values: addon.Spec.Values}
-		}
-		state.Clusters[name] = current
 	}
 	return state, nil
+}
+
+// readClusterState is what a member cluster runs: its agent and Station as the cluster has them, its node agents and
+// Addons as the management plane declares them.
+func (s *Site) readClusterState(ctx context.Context, name string) (ClusterState, error) {
+	member := s.Members[name]
+	agent, at, err := clusterAgent(ctx, member)
+	if err != nil {
+		return ClusterState{}, fmt.Errorf("cluster %s: %w", name, err)
+	}
+	container := agent.Spec.Template.Spec.Containers[at]
+	current := ClusterState{
+		Agent: container.Image, AgentDeployment: agent.Name, Tools: argument(container.Args, "--image"),
+		agentShape: agentShapeOf(container.Resources.Limits.Memory().String(), argument(container.Args, "--metrics-bind-address")),
+		Addons:     map[string]AddonState{},
+	}
+	if err := readStationDaemonSets(ctx, member, &current); err != nil {
+		return ClusterState{}, fmt.Errorf("cluster %s: %w", name, err)
+	}
+	cluster, err := readCluster(ctx, s.Management, name)
+	if err != nil {
+		return ClusterState{}, err
+	}
+	current.NodeAgent, current.clusterUID = ptr.Deref(cluster.Spec.NodeAgents, rlark.ClusterNodeAgents{}).Image, cluster.UID
+	installed, err := s.addons(ctx, cluster.Spec.AgentNamespace)
+	if err != nil {
+		return ClusterState{}, err
+	}
+	for addon, has := range installed {
+		current.Addons[addon] = AddonState{Version: has.Spec.Version, Values: has.Spec.Values}
+	}
+	return current, nil
 }
 
 // readStationDaemonSets reads Station's DaemonSets as the cluster has them, their images and the accounts they pull
