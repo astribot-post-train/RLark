@@ -15,7 +15,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -240,8 +239,7 @@ func (e *Engine) apply(ctx context.Context, declaration *corev1.Secret, desired 
 	}
 	force := desired.config.Apply.ConflictPolicy == "Force"
 	options := metav1.PatchOptions{FieldManager: e.Mode.FieldManagerPrefix + shortHash(string(declaration.UID)), Force: &force}
-	applied, err := targetResource.Patch(ctx, object.GetName(), types.ApplyPatchType, data, options)
-	applied, err = replaceStorageClass(ctx, targetResource, existing, object, data, options, applied, err)
+	applied, err := applyObject(ctx, targetResource, existing, object, data, options)
 	if err != nil {
 		return InventoryItem{}, err
 	}
