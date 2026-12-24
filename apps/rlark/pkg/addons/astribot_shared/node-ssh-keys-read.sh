@@ -23,7 +23,7 @@ client_keys() {
   done
 }
 # The lines on stdin as the elements of a JSON list.
-elements() { sort -u | sed 's/.*/"&"/' | tr '\n' , | sed 's/,$//'; }
+elements() { sort -u | sed 's/.*/"&"/' | paste -sd , -; }
 
 # Before the host keys are read: the installation makes them.
 if [ "$SSHD" = install ]; then install_sshd; fi
@@ -31,5 +31,8 @@ accounts=$(present_accounts)
 host=$(public_keys '/etc/ssh/ssh_host_*_key.pub' | elements)
 clients=$(client_keys | elements)
 keys=$(printf '{"account": "%s", "host": [%s], "clients": [%s]}' "$(echo "$accounts" | head -n 1)" "$host" "$clients")
-# The annotation's value is a string, so the quotes of its JSON are escaped in the patch.
-printf '{"metadata": {"annotations": {"rlark.io/ssh-keys": "%s"}}}\n' "$(echo "$keys" | sed 's/"/\\"/g')" > /shared/node.json
+cat > /shared/node.yaml <<PATCH
+metadata:
+  annotations:
+    rlark.io/ssh-keys: '$keys'
+PATCH
