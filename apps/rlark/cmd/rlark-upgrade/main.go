@@ -34,7 +34,8 @@ func main() {
 	os.Exit(runStock(ctx, mode))
 }
 
-// runStock runs the upstream installer without a member Lease and returns the exit code.
+// runStock runs the upstream installer without a member Lease and returns the exit code: the agent's Job in stock mode,
+// or, without a mode, the standalone tool that pkg/upgrade/README.md describes.
 func runStock(ctx context.Context, mode string) int {
 	logger := log.GetLogger()
 	// Load configuration

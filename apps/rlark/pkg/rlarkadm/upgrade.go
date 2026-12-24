@@ -14,47 +14,81 @@ import (
 // Note: This function does not provide rollback capability. If upgrade fails,
 // the caller should handle recovery (e.g., by re-running with the old config).
 func Upgrade(cfg *types.DeployConfig) error {
-	u, err := upgrader.New(cfg)
-	if err != nil {
-		return err
-	}
-	return runUpgrade(context.Background(), u, cfg, false)
-}
-
-// Rollback restores the supplied configuration even when current workloads
-// are not healthy enough to pass the normal upgrade pre-check.
-func Rollback(cfg *types.DeployConfig) error {
-	u, err := upgrader.New(cfg)
-	if err != nil {
-		return err
-	}
-	return runUpgrade(context.Background(), u, cfg, true)
-}
-
-func runUpgrade(ctx context.Context, u upgrader.Upgrader, cfg *types.DeployConfig, rollback bool) error {
 	logger := log.GetLogger()
-	logger.Info("applying upgrade configuration", "plane", cfg.Plane, "mode", cfg.EnvMode(), "rollback", rollback)
+	logger.Info("upgrading plane", "plane", cfg.Plane, "mode", cfg.EnvMode())
 
-	var err error
-	if rollback {
-		err = u.PreCheckForRollback(ctx, cfg)
-	} else {
-		err = u.PreCheck(ctx, cfg)
-	}
+	ctx := context.Background()
+
+	upgrader, err := upgrader.New(cfg)
 	if err != nil {
+		return err
+	}
+
+	// Phase 1: Pre-check
+	if err := upgrader.PreCheck(ctx, cfg); err != nil {
 		return fmt.Errorf("pre-check: %w", err)
 	}
-	if err := u.PreUpgrade(ctx, cfg); err != nil {
+
+	// Phase 2: Pre-upgrade
+	if err := upgrader.PreUpgrade(ctx, cfg); err != nil {
 		return fmt.Errorf("pre-upgrade: %w", err)
 	}
-	if err := u.Upgrade(ctx, cfg); err != nil {
+
+	// Phase 3: Upgrade
+	if err := upgrader.Upgrade(ctx, cfg); err != nil {
 		return fmt.Errorf("upgrade: %w", err)
 	}
-	if err := u.PostUpgrade(ctx, cfg); err != nil {
+
+	// Phase 4: Post-upgrade
+	if err := upgrader.PostUpgrade(ctx, cfg); err != nil {
 		return fmt.Errorf("post-upgrade: %w", err)
 	}
-	logger.Info("plane upgrade completed", "plane", cfg.Plane, "rollback", rollback)
-	if summary := u.Summary(); summary != nil {
+
+	logger.Info("plane upgraded successfully", "plane", cfg.Plane)
+
+	if summary := upgrader.Summary(); summary != nil {
+		summary.Print()
+	}
+	return nil
+}
+
+// Rollback rolls the components back to the provided deploy config.
+// It is identical to Upgrade but skips the component health check in pre-check,
+// because the component may be unhealthy (that is why the rollback is being performed).
+func Rollback(cfg *types.DeployConfig) error {
+	logger := log.GetLogger()
+	logger.Info("rolling back plane", "plane", cfg.Plane, "mode", cfg.EnvMode())
+
+	ctx := context.Background()
+
+	upgrader, err := upgrader.New(cfg)
+	if err != nil {
+		return err
+	}
+
+	// Phase 1: Pre-check (skip health check for rollback)
+	if err := upgrader.PreCheckForRollback(ctx, cfg); err != nil {
+		return fmt.Errorf("pre-check: %w", err)
+	}
+
+	// Phase 2: Pre-upgrade
+	if err := upgrader.PreUpgrade(ctx, cfg); err != nil {
+		return fmt.Errorf("pre-upgrade: %w", err)
+	}
+
+	// Phase 3: Upgrade
+	if err := upgrader.Upgrade(ctx, cfg); err != nil {
+		return fmt.Errorf("upgrade: %w", err)
+	}
+
+	// Phase 4: Post-upgrade
+	if err := upgrader.PostUpgrade(ctx, cfg); err != nil {
+		return fmt.Errorf("post-upgrade: %w", err)
+	}
+
+	logger.Info("plane rolled back successfully", "plane", cfg.Plane)
+
+	if summary := upgrader.Summary(); summary != nil {
 		summary.Print()
 	}
 	return nil

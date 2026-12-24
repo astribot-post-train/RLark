@@ -75,6 +75,7 @@ type KubernetesEnv struct {
 	KCP              *ComponentConfig `json:"kcp,omitempty" yaml:"kcp,omitempty"`
 	Etcd             *EtcdConfig      `json:"etcd,omitempty" yaml:"etcd,omitempty"`
 	Postgresql       *ComponentConfig `json:"postgresql,omitempty" yaml:"postgresql,omitempty"`
+
 	AstribotKubernetesEnv `json:",inline" yaml:",inline"`
 }
 
