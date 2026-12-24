@@ -60,5 +60,6 @@ func siteMembers(site string, enrollments []v1alpha1.NetworkEnrollment) map[stri
 // network and neither a member nor a joined machine.
 func (k siteKnowledge) mayBeCandidate(host discoveredHost) bool {
 	privateNetwork := host.ip.IsPrivate() || host.ip.IsLinkLocalUnicast()
-	return host.Unclassified && !k.joinedKeys[host.HostKey] && !k.members[host.Address] && privateNetwork && validDiscoverySSH(host.Host)
+	known := k.joinedKeys[host.HostKey] || k.members[host.Address]
+	return host.Unclassified && privateNetwork && !known && validDiscoverySSH(host.Host)
 }

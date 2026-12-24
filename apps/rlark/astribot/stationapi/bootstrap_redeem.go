@@ -1,6 +1,7 @@
 package stationapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+var awaitingController = nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: "waiting for station-controller"}
+
 // Redeem binds the code to the machine's key, and once station-controller has computed the machine's tunnel returns it
 // with a fresh join token.
 func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (nodeapi.RedeemAnswer, error) {
@@ -33,27 +36,29 @@ func (b *Bootstrap) Redeem(ctx context.Context, code, publicKey string) (nodeapi
 	if nodeadmission.Retiring(admission) {
 		return nodeapi.RedeemAnswer{}, errCodeRetired
 	}
-	spec, status := admission.Spec, admission.Status
-	switch {
-	case spec.PublicKey == "":
+	switch admission.Spec.PublicKey {
+	case "":
 		return b.bind(ctx, admission, all, publicKey)
-	case spec.PublicKey != publicKey:
+	case publicKey:
+		return b.answerRedeemed(ctx, admission)
+	default:
 		return nodeapi.RedeemAnswer{}, errCodeOfAnother
 	}
+}
+
+// answerRedeemed is what station-controller's status says of a code its machine has redeemed.
+func (b *Bootstrap) answerRedeemed(ctx context.Context, admission *v1alpha1.NodeAdmission) (nodeapi.RedeemAnswer, error) {
+	spec, status := admission.Spec, admission.Status
 	// A status that has not seen this redemption yet is not an answer to it: a code given to a node for joining again
 	// leaves the old "Joined" there until station-controller has answered.
-	pending := nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: "waiting for station-controller"}
 	if status.ObservedGeneration != admission.Generation {
-		return pending, nil
+		return awaitingController, nil
 	}
 	if status.Phase == v1alpha1.NodeAdmissionJoined {
 		return nodeapi.RedeemAnswer{}, errCodeJoined
 	}
-	if status.Config == "" || status.PublicKey != publicKey {
-		if status.Reason != "" {
-			pending.Reason = status.Reason
-		}
-		return pending, nil
+	if status.Config == "" || status.PublicKey != spec.PublicKey {
+		return nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: cmp.Or(status.Reason, awaitingController.Reason)}, nil
 	}
 	ready := nodeapi.RedeemAnswer{State: nodeapi.RedeemReady, Config: json.RawMessage(status.Config), AdmittedNode: nodeapi.AdmittedNode{
 		ClusterID: spec.ClusterID, NodeName: admission.Name, TunnelAddress: status.Address,
@@ -143,7 +148,7 @@ func (b *Bootstrap) bind(
 	if err := b.updateAdmission(ctx, admission); err != nil {
 		return nodeapi.RedeemAnswer{}, fmt.Errorf("record the redeemed code: %w", err)
 	}
-	return nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: "waiting for station-controller"}, nil
+	return awaitingController, nil
 }
 
 // reclaim deletes the admissions the machine of this key redeemed under other names and that never led to a node, and
