@@ -1,16 +1,7 @@
 """The S1U's power and driver (the vendor control centre's 电源 / 启动 / 重启 without its page), for the power service
-(power_service.py); the whole description is astribot/docs/s1u-robot.md.
-
-The vendor's buttons are std_srvs/SetBool calls to its system monitor (robot.SERVICES), whose services check nothing:
-the page's refusals are RLark's (monitor.refusal), and every way to off is the model's: the driver stopped first, the
-motors off S1U_DRIVER_STOP_SECONDS after it, so that the arms sink. monitor.py reads what the robot is, convergence.py
-brings it to its desired state, the Node's label rlark.io/robot-power (off | powered | ready[.<when>]; none: ready).
-
-A Run that uses the robot wants it ready until a person sets it again. RLark waits for no Run: a lowering, a
-maintenance (the node tuner's lease /run/rlark/s1u/maintenance), a repair or a person's home press takes the robot from
-the Run that holds it (its claim withheld from the device layer, Robot.mirror) and gives it back after. A restart the
-holding Run asks for (rlark.io/robot-restart) runs once per id and holder (restart.py).
-"""
+(power_service.py); the whole description is astribot/docs/s1u-robot.md. The vendor's services check nothing: the page's
+refusals are RLark's (monitor.refusal), and every way to off is Robot.lower's, the arms let sink before the motors go
+off."""
 import time
 
 import host
@@ -126,8 +117,7 @@ class Power:
         return 200, answer
 
     def shut_down(self, sleep):
-        """The driver stopped and the motors off (lower), once the session of the Run the robot is taken from is
-        released."""
+        """The robot lowered once the session of the Run it is taken from is released."""
         self.robot.release(sleep)
         self.robot.lower(True, sleep)
         return dict(sent="shut_down", value=False, success=True, message="off", state=self.robot.monitor.state())

@@ -22,7 +22,8 @@ class FakePose:
         node = Node(labels=labels, metadata={"uid": "node-a"})
         self.robot, self.roll_call = SimpleNamespace(node=node, changed=threading.Event()), UnderWay()
         self.station_refusal = lambda: ""
-        self.moving, self.report, self.starts, self.stops = False, None, 0, 0
+        self.mover = SimpleNamespace(moving=False, report=None, stop=self.stop_moving)
+        self.starts, self.stops = 0, 0
         self.blocked = ""
 
     def refusal(self, take):
@@ -36,12 +37,12 @@ class FakePose:
     def begin(self, before, take):
         assert take and before > time.monotonic()
         self.starts += 1
-        self.moving, self.report = True, {"phase": "moving"}
+        self.mover.moving, self.mover.report = True, {"phase": "moving"}
         return 202, {}
 
     def arrive(self, phase="arrived"):
-        self.report = {"phase": phase}
-        self.moving = False
+        self.mover.report = {"phase": phase}
+        self.mover.moving = False
 
     def stop_moving(self, reason):
         self.stops += 1

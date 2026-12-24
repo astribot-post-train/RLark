@@ -59,7 +59,7 @@ def power_report(power):
 
 def stop_pose(pose):
     """(HTTP status, body) of the stop button."""
-    moving = pose.moving
+    moving = pose.mover.moving
     if not pose.stop():
         return 503, dict(detail="the vendor did not take pose_stop")
     if pose.roll_call.active():
@@ -158,8 +158,7 @@ def driver_process(master, caller="/s1u_power"):
 
 
 def watch_driver(monitor, process):
-    """Tells the ``monitor`` the end of the driver's process the moment it ends: ``process()`` is its process now or
-    None."""
+    """Tells the ``monitor`` the moment the driver's process (``process()``, None without one) ends."""
     system_call = ctypes.CDLL(None, use_errno=True).syscall
     while True:
         try:

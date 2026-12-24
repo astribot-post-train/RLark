@@ -53,7 +53,6 @@ def publish(said, published, patch):
 
 
 def follow(cameras, recovery):
-    """Every second the rates and one step of the ladder; the state on the Node the moment it changed."""
     published, ticked = None, -float("inf")
     while True:
         now = cameras.clock()

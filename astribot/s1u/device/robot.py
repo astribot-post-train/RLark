@@ -112,9 +112,8 @@ class Robot:
             sleep(0.1)
 
     def lower(self, power_off, sleep):
-        """The driver stopped and the arms let sink, then, when ``power_off``, the motors off; each step waited for up
-        to SHUT_DOWN_SECONDS. NotReached when one did not take (the vendor's service failing raises too). A step is left
-        out only when the monitor reports that it is not needed."""
+        """The driver stopped and the arms let sink, then, when ``power_off``, the motors off; NotReached when a step
+        did not take. One is left out only when the monitor reports that it is not needed."""
         def reach(check, seconds, late):
             if not self.wait(check, seconds, sleep):
                 raise NotReached(504, late, self.monitor.state())
@@ -130,8 +129,8 @@ class Robot:
                   "the motors are not reported off %d s after power_off" % SHUT_DOWN_SECONDS)
 
     def bring_up(self, sleep):
-        """Powered and the driver ready: power on unless powered (once the POWER_OFF_SECONDS since the motors went off
-        are over), the driver once the motors are on, each step waited for up to BRING_UP_SECONDS; else NotReached."""
+        """Powered (once the POWER_OFF_SECONDS since the motors went off are over), then the driver ready; NotReached
+        when a step did not take."""
         self.wait(lambda s: s["power_wait_s"] == 0, POWER_OFF_SECONDS + 1.0, sleep)
         state = self.monitor.state()
         if not state["powered"]:

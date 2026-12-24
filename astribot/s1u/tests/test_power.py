@@ -24,6 +24,8 @@ import desired_home  # noqa: E402
 import host  # noqa: E402
 import monitor  # noqa: E402
 import power  # noqa: E402
+import home_movement  # noqa: E402
+import operator_commands  # noqa: E402
 import pose as home_pose  # noqa: E402
 import kube  # noqa: E402
 import node_link  # noqa: E402
@@ -285,14 +287,14 @@ def home(tmp_path, monkeypatch):
     (tmp_path / "in-use").mkdir()
     for name, value in dict(CODES_SECONDS=60.0, QUIET_SECONDS=0.0, PERMIT_SECONDS=0.6, MOVE_SECONDS=2.5,
                             UNMOVED_SECONDS=1.8).items():
-        monkeypatch.setattr(monitor if hasattr(monitor, name) else home_pose, name, value)
+        monkeypatch.setattr(next(module for module in (monitor, home_movement, home_pose) if hasattr(module, name)), name, value)
     vendor, service = Vendor(), power_of(lambda name, value: (True, ""), tmp_path)
     service.robot.monitor.receive("12000000,13000000")
     pose = service.pose = pose_of(service, vendor.server.server_address)
     threading.Thread(target=pose.serve, daemon=True).start()
-    until(lambda: not pose.moving)  # nothing to stop at its start
+    until(lambda: not pose.mover.moving)  # nothing to stop at its start
     vendor.sent.clear()
-    monkeypatch.setattr(home_pose, "QUIET_SECONDS", 1.6)
+    monkeypatch.setattr(home_movement, "QUIET_SECONDS", 1.6)
     yield service, pose, vendor
     vendor.server.shutdown()
 
@@ -311,14 +313,14 @@ def press(pose):
 
 
 def ended(pose):
-    until(lambda: not pose.moving)
-    return pose.report["phase"], pose.report["reason"]
+    until(lambda: not pose.mover.moving)
+    return pose.mover.report["phase"], pose.mover.report["reason"]
 
 
 def test_one_press_moves_the_robot_home_and_says_nothing_more_to_the_vendor(home):
     service, pose, vendor = home
     press(pose)
-    assert pose.report["phase"] == "moving" and pose.start(time.monotonic() + 1)[1]["reason"] == "moving"
+    assert pose.mover.report["phase"] == "moving" and pose.start(time.monotonic() + 1)[1]["reason"] == "moving"
     assert ended(pose) == ("arrived", "") and vendor.sent == ["pose_running"]
     press(pose)  # at home already
     assert ended(pose) == ("arrived", "") and vendor.sent == ["pose_running"] * 2
@@ -336,7 +338,7 @@ def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_t
     assert service.robot.changed.is_set()  # published at once
     service.robot.monitor.receive("12000000,13000000")
     until(lambda: pose.home.state == "home", 3.0)  # looked at again within a second, not POSE_CHECK_SECONDS
-    assert pose.report["phase"] == "arrived" and pose.home.waiting == ""
+    assert pose.mover.report["phase"] == "arrived" and pose.home.waiting == ""
     # Taken over by external control (the user 12-03: so is a Run or a batch test): left until a later press.
     vendor.source = "VR"
     until(lambda: pose.home.state == "released")
@@ -344,7 +346,7 @@ def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_t
     vendor.source, vendor.parts = "WEB", AWAY
     pose.want("home.1796300000")
     time.sleep(1.0)
-    assert pose.home.state == "released" and not pose.moving and vendor.parts == AWAY
+    assert pose.home.state == "released" and not pose.mover.moving and vendor.parts == AWAY
     pose.want("home.1796300100")  # pressed again
     until(lambda: pose.home.state == "home")
     (tmp_path / "claim").write_text("{}")
@@ -367,14 +369,14 @@ def test_a_new_press_is_looked_at_at_once_and_not_held_behind_a_failed_movement(
     monkeypatch.setattr(desired_home, "POSE_CHECK_SECONDS", 1000.0)
     monkeypatch.setattr(desired_home, "POSE_AWAY_SECONDS", 1000.0)
     pose.want("home.1796300000")
-    until(lambda: pose.moving, 1.0)
+    until(lambda: pose.mover.moving, 1.0)
     vendor.step = 0.0  # it does not get there
     assert ended(pose) == ("failed", "not_arrived")
     assert (pose.home.state, pose.home.waiting) == ("away", "not_arrived") and pose.home.retry_after > time.monotonic() + 20
     vendor.step = 0.1
-    until(lambda: time.monotonic() > pose.quiet_until)
+    until(lambda: time.monotonic() > pose.mover.quiet_until)
     pose.want("home.1796300100")
-    until(lambda: pose.moving, 1.0)
+    until(lambda: pose.mover.moving, 1.0)
     assert ended(pose) == ("arrived", "") and pose.home.state == "home"
 
 
@@ -385,7 +387,7 @@ def test_only_a_movement_that_was_sent_or_a_program_that_keeps_the_control_holds
     vendor.source = "PC"
     vendor.answers = dict(set_control_source=dict(suc=False))  # refused before anything moved
     pose.want("home.1796300000")
-    until(lambda: pose.report["reason"] == "vendor_failed")
+    until(lambda: pose.mover.report["reason"] == "vendor_failed")
     assert ended(pose) == ("stopped", "vendor_failed") and "pose_running" not in vendor.sent
     assert (pose.home.state, pose.home.waiting) == ("waiting", "vendor_failed")
     assert time.monotonic() < pose.home.retry_after <= time.monotonic() + desired_home.POSE_CHECK_SECONDS  # not every look
@@ -396,18 +398,18 @@ def test_only_a_movement_that_was_sent_or_a_program_that_keeps_the_control_holds
     assert ended(pose) == ("stopped", "control_not_taken") and pose.home.state == "waiting"
     assert pose.home.retry_after > time.monotonic() + 20
     pose.seek_home()
-    assert not pose.moving and vendor.count("set_control_source") == 2
+    assert not pose.mover.moving and vendor.count("set_control_source") == 2
 
 
 def test_a_press_made_while_a_movement_ran_is_not_held_behind_its_failure(home):
     service, pose, vendor = home
-    pose.home.desired, pose.home.label, pose.movement = True, "home.2", home_pose.Movement(press="home.1")
-    pose.movement.commanded = True
-    pose.end(types.SimpleNamespace(closed=False), "failed", "not_arrived")
+    pose.home.desired, pose.home.label, pose.mover.movement = True, "home.2", home_movement.Movement(press="home.1")
+    pose.mover.movement.commanded = True
+    pose.mover.end(types.SimpleNamespace(closed=False), "failed", "not_arrived")
     assert (pose.home.state, pose.home.retry_after) == ("away", 0.0)
-    pose.movement = home_pose.Movement(press="home.2")
-    pose.movement.commanded = True
-    pose.end(types.SimpleNamespace(closed=False), "failed", "not_arrived")
+    pose.mover.movement = home_movement.Movement(press="home.2")
+    pose.mover.movement.commanded = True
+    pose.mover.end(types.SimpleNamespace(closed=False), "failed", "not_arrived")
     assert pose.home.retry_after > time.monotonic() + desired_home.POSE_CHECK_SECONDS
 
 
@@ -471,7 +473,7 @@ def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
 
 def test_a_start_the_vendor_did_not_confirm_is_stopped_and_failed(home, monkeypatch):
     service, pose, vendor = home
-    monkeypatch.setattr(home_pose, "QUIET_SECONDS", 0.6)
+    monkeypatch.setattr(home_movement, "QUIET_SECONDS", 0.6)
     for answer in (dict(suc=False), dict(suc=None), lambda: time.sleep(1.2) or dict(suc=True)):
         vendor.answers = dict(pose_running=answer)
         vendor.sent.clear()
@@ -492,7 +494,7 @@ def test_a_movement_a_blocked_vendor_runs_late_is_stopped_however_long_its_check
     vendor.answers = dict(pose_running=answer, pose_stop=answer)
     press(pose)
     assert ended(pose) == ("failed", "vendor_failed")
-    assert time.monotonic() > blocked_until + home_pose.QUIET_SECONDS
+    assert time.monotonic() > blocked_until + home_movement.QUIET_SECONDS
     time.sleep(0.3)
     assert vendor.parts == AWAY
 
@@ -501,8 +503,8 @@ def test_a_movement_whose_stops_the_vendor_does_not_take_is_not_stopped_until_it
     service, pose, vendor = home
     vendor.answers = dict(pose_running=dict(suc=False), pose_stop=dict(suc=None))
     press(pose)
-    until(lambda: pose.report["reason"] == "not_stopped")  # it lies still, for now
-    assert pose.moving and pose.check()[1]["reason"] == "moving"
+    until(lambda: pose.mover.report["reason"] == "not_stopped")  # it lies still, for now
+    assert pose.mover.moving and pose.check()[1]["reason"] == "moving"
     vendor.answers = {}
     assert ended(pose) == ("failed", "vendor_failed")
 
@@ -524,7 +526,7 @@ def test_control_is_taken_from_a_finished_program_and_lost_control_stops(home, m
         time.sleep(0.2)
         vendor.source, vendor.parts = source, parts
         if not parts:  # with the driver running it is not known to have stopped
-            until(lambda: pose.report["reason"] == "not_stopped")
+            until(lambda: pose.mover.report["reason"] == "not_stopped")
             vendor.parts = AWAY
         assert ended(pose) == ("stopped", reason)
         assert vendor.sent[-1] == "pose_stop"
@@ -536,7 +538,7 @@ def test_a_torso_that_is_still_to_move_is_not_home_and_what_does_not_arrive_is_f
     vendor.check_seconds = 1.2  # at rest with the arms home for more than a second before it moves
     press(pose)
     time.sleep(1.15)
-    assert pose.moving
+    assert pose.mover.moving
     assert ended(pose) == ("arrived", "") and vendor.parts == AT_HOME
     # The head comes to rest a little off HOME (its pitch 0.09 rad at home, 12-02): still arrived; an arm as far off is not.
     assert max(abs(a - b) / t for a, b, t in zip(vendor_control.HOME[:15] + [0.09], vendor_control.HOME, vendor_control.TOLERANCE)) < 1
@@ -554,27 +556,27 @@ def test_a_movement_that_starts_after_the_stop_is_stopped_again_and_one_that_is_
     assert pose.stop()
     assert ended(pose) == ("stopped", "stop")
     assert vendor.parts == AWAY and vendor.count("pose_running") == 1  # its late movement was stopped too
-    until(lambda: time.monotonic() > pose.quiet_until)
+    until(lambda: time.monotonic() > pose.mover.quiet_until)
     vendor.check_seconds, vendor.obeys = 0.0, False
     vendor.step, vendor.target = 0.004, [[a + 5.0 for a in part] for part in AWAY]
     press(pose)
     until(lambda: vendor.parts != AWAY)
     pose.stop()
-    until(lambda: pose.report["reason"] == "not_stopped")
-    until(lambda: time.monotonic() > pose.quiet_until + 0.5)
+    until(lambda: pose.mover.report["reason"] == "not_stopped")
+    until(lambda: time.monotonic() > pose.mover.quiet_until + 0.5)
     # It is moving for all this service knows: nothing starts, and the stop button does what it says.
     assert pose.check()[1]["reason"] == "moving"
     stops = vendor.count("pose_stop")
-    assert pose.stop() and vendor.count("pose_stop") > stops and pose.report["reason"] == "not_stopped"
+    assert pose.stop() and vendor.count("pose_stop") > stops and pose.mover.report["reason"] == "not_stopped"
     until(lambda: vendor.count("pose_stop") >= stops + 3)
     service.robot.monitor.receive("12000000")  # a publication without its driver's codes: its joints are seen moving all the same
     time.sleep(1.5)
-    assert pose.moving and pose.report["reason"] == "not_stopped"
+    assert pose.mover.moving and pose.mover.report["reason"] == "not_stopped"
     service.robot.monitor.receive("12000000,13000000")
     vendor.obeys = True
     assert pose.stop()
     assert ended(pose) == ("stopped", "stop")  # seen to lie still
-    until(lambda: time.monotonic() > pose.quiet_until)
+    until(lambda: time.monotonic() > pose.mover.quiet_until)
     assert pose.check()[0] == 200
 
 
@@ -584,7 +586,7 @@ def test_a_roll_call_accepted_while_the_robot_is_being_halted_is_interrupted_too
 
     def overtaken(why):
         interrupt(why)
-        if not pose.moving:
+        if not pose.mover.moving:
             pose.roll_call.current = dict(phase="homing")
             assert pose.begin(time.monotonic() + 1)[0] == 202
 
@@ -602,11 +604,11 @@ def test_a_robot_whose_joints_are_not_read_is_not_stopped_until_they_are_or_its_
         press(pose)
         until(lambda: vendor.parts != AWAY)
         vendor.parts = None
-        until(lambda: pose.report["reason"] == "not_stopped")
-        assert pose.moving
+        until(lambda: pose.mover.report["reason"] == "not_stopped")
+        assert pose.mover.moving
         clear()
         assert ended(pose) == ("stopped", "joints_lost")
-        until(lambda: time.monotonic() > pose.quiet_until)
+        until(lambda: time.monotonic() > pose.mover.quiet_until)
 
 
 def test_a_run_that_takes_the_robot_stops_it_and_nothing_starts_after_its_bring_up(home, tmp_path):
@@ -622,7 +624,7 @@ def test_a_run_that_takes_the_robot_stops_it_and_nothing_starts_after_its_bring_
         ended(pose)
         assert [message for message in vendor.sent if message != "pose_stop"] == started
         (tmp_path / "in-use" / "fleet").unlink()
-        until(lambda: time.monotonic() > pose.quiet_until)
+        until(lambda: time.monotonic() > pose.mover.quiet_until)
 
 
 def test_a_press_takes_the_robot_from_its_run_once_and_gives_it_back(home, tmp_path, monkeypatch):
@@ -640,7 +642,7 @@ def test_a_press_takes_the_robot_from_its_run_once_and_gives_it_back(home, tmp_p
     assert status == 200 and pose.start(permit["before"], take=True) == (202, dict(moving=True))
     assert not (tmp_path / "claim").exists() and service.act("bring_up")[1]["reason"] == "taken"
     time.sleep(0.3)
-    assert vendor.sent == [] and pose.moving  # the Run's session is released first
+    assert vendor.sent == [] and pose.mover.moving  # the Run's session is released first
     device.unlink()
     assert ended(pose) == ("arrived", "") and "pose_running" in vendor.sent
     assert json.loads((tmp_path / "claim").read_text()) == dict(holder="run-a")
@@ -762,19 +764,19 @@ def test_the_service_stops_what_moved_before_it_started_and_as_it_ends(home, mon
     began = time.monotonic()
     pose.terminate()  # nothing moves
     assert time.monotonic() - began < 0.1 and vendor.sent == []
-    until(lambda: time.monotonic() > pose.quiet_until)
+    until(lambda: time.monotonic() > pose.mover.quiet_until)
     vendor.parts, vendor.check_seconds = AWAY, 1.3  # its collision check outlasts the press by far
     press(pose)
     until(lambda: vendor.sent)
     pose.terminate()
-    assert not pose.moving and vendor.parts == AWAY
-    until(lambda: time.monotonic() > pose.quiet_until)
+    assert not pose.mover.moving and vendor.parts == AWAY
+    until(lambda: time.monotonic() > pose.mover.quiet_until)
     press(pose)
     until(lambda: vendor.count("pose_running") == 2)
     vendor.answers = dict(pose_stop=lambda: time.sleep(2) or dict(suc=True))
     began = time.monotonic()
     pose.terminate()  # a vendor that does not answer holds the end up for no longer than that
-    assert time.monotonic() - began < home_pose.QUIET_SECONDS + 3.2
+    assert time.monotonic() - began < home_movement.QUIET_SECONDS + 3.2
     vendor.answers = {}
     ended(pose)
 
@@ -803,7 +805,7 @@ def test_nothing_starts_after_a_stop_however_they_interleave(tmp_path, monkeypat
 
     def serve():
         serving[0] = True
-        pose.run()
+        pose.mover.run()
         serving[0] = False
 
     here = threading.current_thread()
@@ -843,16 +845,18 @@ def test_nothing_starts_after_a_stop_however_they_interleave(tmp_path, monkeypat
     feeds = []
     service = power_of(lambda name, value: (True, ""), tmp_path)
     service.robot.monitor.receive("12000000,13000000")
-    monkeypatch.setattr(home_pose, "Feed", lambda address: feeds.append(Feed(address)) or feeds[-1])
-    monkeypatch.setattr(home_pose, "tell_vendor", tell)
+    monkeypatch.setattr(home_movement, "Feed", lambda address: feeds.append(Feed(address)) or feeds[-1])
+    monkeypatch.setattr(home_movement, "tell_vendor", tell)
     fake_time = types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time, sleep=sleep, strftime=time.strftime)
     monkeypatch.setattr("robot.time", fake_time)
     monkeypatch.setattr(monitor, "time", fake_time)
     monkeypatch.setattr(home_pose, "time", fake_time)
+    monkeypatch.setattr(home_movement, "time", fake_time)
     monkeypatch.setattr(kube, "say", lambda message: None)
     pose = service.pose = pose_of(service, None)
     monkeypatch.setattr(pose, "refusal", lambda take=False: "")
-    pose.moving = False
+    monkeypatch.setattr(pose.mover, "refusal", lambda: "")
+    pose.mover.moving = False
     while len(stops) < 2000:
         clock[0] += dice.random() * 3
         between()
@@ -1572,10 +1576,10 @@ def test_operator_power_only_changes_current_node_and_respects_newer_legacy_inte
         kube.OPERATOR_PREFIX + "power": "off.19000",
         kube.OPERATOR_PREFIX + "power-uid": "original",
     }
-    assert node_link.operator_power(dict(uid="original", labels=labels), "ready.18000") == "off.19000"
-    assert node_link.operator_power(dict(uid="replacement", labels=labels), "ready.18000") == "ready.18000"
-    assert node_link.operator_power(dict(uid="original", labels=labels), "ready.20000") == "ready.20000"
-    assert node_link.operator_power(dict(uid="original", labels={}), None) is None  # a fresh robot before its Node was read
+    assert operator_commands.newer_power(dict(uid="original", labels=labels), "ready.18000") == "off.19000"
+    assert operator_commands.newer_power(dict(uid="replacement", labels=labels), "ready.18000") == "ready.18000"
+    assert operator_commands.newer_power(dict(uid="original", labels=labels), "ready.20000") == "ready.20000"
+    assert operator_commands.newer_power(dict(uid="original", labels={}), None) is None  # a fresh robot before its Node was read
 
 
 def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
@@ -1590,22 +1594,22 @@ def test_operator_power_rechecks_uid_before_convergence(monkeypatch):
     watched = {"uid": "original", "labels": dict(labels)}
     live = {"uid": "replacement", "labels": dict(labels)}
     monkeypatch.setattr(node_link.kube, "node_metadata", lambda timeout=10: live)
-    assert node_link.check_operator_power(watched, "ready.18000", None) is None
+    assert operator_commands.verified_power(watched, "ready.18000", None) is None
     live["uid"] = "original"
-    assert node_link.check_operator_power(watched, "ready.18000", None) == "off.19000"
+    assert operator_commands.verified_power(watched, "ready.18000", None) == "off.19000"
     live["labels"]["rlark.io/robot-holder"] = "vendor"
-    assert node_link.check_operator_power(watched, "ready.18000", ("original", "ready.18000")) is None
+    assert operator_commands.verified_power(watched, "ready.18000", ("original", "ready.18000")) is None
     # Verified once: followed without another read, the API server away or not, until the vendor holds the robot.
     monkeypatch.setattr(node_link.kube, "node_metadata", lambda timeout=10: pytest.fail("read again"))
     verified = ("original", "off.19000")
-    assert node_link.check_operator_power(watched, "ready.18000", verified) == "off.19000"
+    assert operator_commands.verified_power(watched, "ready.18000", verified) == "off.19000"
     watched["labels"]["rlark.io/robot-holder"] = "vendor"
-    assert node_link.check_operator_power(watched, "ready.18000", verified) is None
+    assert operator_commands.verified_power(watched, "ready.18000", verified) is None
 
 
 def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypatch):
     monkeypatch.setenv("NODE_NAME", "fixture")
-    monkeypatch.setattr(node_link.time, "time", lambda: 20.0)
+    monkeypatch.setattr(operator_commands.time, "time", lambda: 20.0)
     labels = {
         "rlark.io/robot-model": "s1u",
         kube.OPERATOR_PREFIX + "pose": "stop.19000",
@@ -1625,20 +1629,20 @@ def test_operator_pose_checks_uid_and_claims_once_even_with_stale_watch(monkeypa
         live["annotations"].update(patch["annotations"])
 
     monkeypatch.setattr(node_link.kube, "patch_node", patch_node)
-    node_link.operator_pose(Pose(), live)
+    operator_commands.stop_pose(Pose(), live)
     assert not calls
     live["uid"] = "original"
-    node_link.operator_pose(Pose(), live)
-    node_link.operator_pose(Pose(), live)
+    operator_commands.stop_pose(Pose(), live)
+    operator_commands.stop_pose(Pose(), live)
     assert calls == ["stop"]
-    assert live["annotations"][node_link.OPERATOR_POSE_HANDLED] == "stop.19000"
+    assert live["annotations"][operator_commands.OPERATOR_POSE_HANDLED] == "stop.19000"
 
 
 def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
     monkeypatch.setenv("NODE_NAME", "fixture")
     wall = [1800000000.0]
     tick = [60.0]
-    monkeypatch.setattr(node_link.time, "time", lambda: wall[0])
+    monkeypatch.setattr(operator_commands.time, "time", lambda: wall[0])
     monkeypatch.setattr(home_pose.time, "time", lambda: wall[0])
     monkeypatch.setattr(home_pose.time, "monotonic", lambda: tick[0])
     labels = {"rlark.io/robot-model": "s1u", kube.OPERATOR_PREFIX + "hold-uid": "current"}
@@ -1651,40 +1655,37 @@ def test_operator_hold_starts_once_and_requires_fresh_renewal(monkeypatch):
         md["annotations"].update(patch["annotations"])
 
     class Pose:
-        movement = home_pose.Movement()
-        quiet_until = 0
+        mover = home_movement.Mover(None, None, None, lambda: "")
         hold = home_pose.Pose.hold
-
-        def refusal(self):
-            return ""
 
         def check(self, take=False):
             return 200, {"before": 90}
 
         def start(self, before, held, take=False):
             calls.append(held.request)
-            self.movement = home_pose.Movement(held)
+            self.mover.movement = home_movement.Movement(held)
             return 202, {}
 
     monkeypatch.setattr(node_link.kube, "patch_node", patch_node)
     pose = Pose()
+    pose.mover.quiet_until = 0
     labels[kube.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000003000"
-    node_link.operator_hold(pose, md)
-    assert calls == ["gesture"] and home_pose.Pose.unwanted(pose) == ""
+    operator_commands.hold(pose, md)
+    assert calls == ["gesture"] and pose.mover.unwanted() == ""
     tick[0] += 1
-    node_link.operator_hold(pose, md)
-    assert pose.movement.hold.deadline == 63
+    operator_commands.hold(pose, md)
+    assert pose.mover.movement.hold.deadline == 63
     wall[0] += 1
     labels[kube.OPERATOR_PREFIX + "hold"] = "gesture.1800000001000.1800000004000"
-    node_link.operator_hold(pose, md)
-    assert pose.movement.hold.deadline == 64
+    operator_commands.hold(pose, md)
+    assert pose.mover.movement.hold.deadline == 64
     labels[kube.OPERATOR_PREFIX + "hold"] = "gesture.1800000000000.1800000004000"
-    node_link.operator_hold(pose, md)
-    assert pose.movement.hold.deadline == 64
+    operator_commands.hold(pose, md)
+    assert pose.mover.movement.hold.deadline == 64
     tick[0] = 64.1
-    assert home_pose.Pose.unwanted(pose) == "operator_hold_expired"
-    node_link.operator_hold(pose, md)
-    assert pose.movement.hold.deadline == 0
-    pose.movement = home_pose.Movement()
-    node_link.operator_hold(pose, md)
+    assert pose.mover.unwanted() == "operator_hold_expired"
+    operator_commands.hold(pose, md)
+    assert pose.mover.movement.hold.deadline == 0
+    pose.mover.movement = home_movement.Movement()
+    operator_commands.hold(pose, md)
     assert calls == ["gesture"]

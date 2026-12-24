@@ -105,8 +105,7 @@ class CameraHandler(BaseHTTPRequestHandler):
     def answer_report(self):
         received_ms = self.wall() * 1000
         said = report(self.cameras, self.recovery, self.cameras.clock(), self.wall)
-        # Only the HTTP report carries clock samples. The Node annotation is
-        # still the state report, without per-request timestamps.
+        # Not in the Node's annotation, which would change with every request's times.
         said["clock"] = dict(received_ms=received_ms, sent_ms=self.wall() * 1000)
         self.answer(200, "application/json", json.dumps(said, ensure_ascii=False).encode())
 

@@ -64,7 +64,7 @@ def move_home(pose, sleep):
         status, answer = pose.start(answer["before"], take=True)
     if status != 202 and answer["reason"] != "moving":  # one under way moves it home too, and reports for itself
         raise RuntimeError("home: %s" % answer["reason"])
-    while pose.moving and time.monotonic() < until:
+    while pose.mover.moving and time.monotonic() < until:
         sleep(0.1)
-    if pose.report["phase"] != "arrived":
-        raise RuntimeError("home: %s %s" % (pose.report["phase"], pose.report["reason"]))
+    if pose.mover.report["phase"] != "arrived":
+        raise RuntimeError("home: %s %s" % (pose.mover.report["phase"], pose.mover.report["reason"]))

@@ -1,8 +1,7 @@
 """The power service's side of its Node (power_service.py): the watch of this one Node into ``Robot.node`` and the
-claim file, the desired state followed (follow), the report written when it changes (tell), and a station operator's
-one-shot commands (power, hold, pose stop), each checked against the Node instance it was issued for."""
+claim file, the desired state and a station operator's commands (operator_commands.py) followed (follow), the report
+written when it changes (tell)."""
 import json
-import re
 import threading
 import time
 from http.client import HTTPException
@@ -10,92 +9,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import kube
+import operator_commands
 import repair
 from convergence import LOOK_SECONDS
-from desired_state import DESIRED
+from desired_state import WANTED
 from host import maintenance
-from pose import HOLD_SECONDS
 from power import CALL
 from threads import vital
 
-OPERATOR_READY = "station.rlark.io/operator-power-pose"
-OPERATOR_HOLD_READY = "station.rlark.io/operator-hold"
-OPERATOR_HOLD_HANDLED = "station.rlark.io/operator-hold-handled"
-OPERATOR_HOLD_REPORT = "station.rlark.io/operator-hold-report"
-OPERATOR_POSE_HANDLED = "station.rlark.io/operator-pose-handled"
-OPERATOR_POWER_APPLIED = "station.rlark.io/operator-power-applied"
-OPERATOR_STOP_APPLIED = "station.rlark.io/operator-stop-applied"
 ANNOTATION, STATE = "rlark.io/power", "rlark.io/power-state"
-WANTED, IN_FORCE = "rlark.io/robot-power", "rlark.io/power-desired"
+IN_FORCE = "rlark.io/power-desired"
 STATE_FILE = Path("/host/power-state")  # STATE for the node tuner's restart of a robot cut off from the API server
 WANTED_POSE, POSE_STATE = "rlark.io/robot-pose", "rlark.io/pose-state"
 WRITE_RETRY_SECONDS = 0.5  # the first wait after a write of the Node failed
 RESTART, RESTARTED = "rlark.io/robot-restart", "rlark.io/power.restart"
-OPERATOR_POSE_SECONDS = 45
 SERVICE_SECONDS = 5.0  # after a failure of the vendor's service
-
-
-def operator_command(metadata, kind, allowed):
-    """(the operator's ``kind`` command "<action>.<ms>", its time in ms) issued for this Node instance, else ("", 0)."""
-    command = re.fullmatch(r"([a-z]+)\.([0-9]{1,14})", kube.issued(metadata, kind))
-    if not command or command[1] not in allowed or int(command[2]) > (time.time() + 5) * 1000:
-        return "", 0
-    return command[0], int(command[2])
-
-
-def operator_power(metadata, wanted):
-    """The operator's power command when it is newer than ``wanted`` (the label WANTED; None before the Node was
-    read)."""
-    command, at = operator_command(metadata, "power", DESIRED)
-    set_at = re.fullmatch(r"[^.]*\.([0-9]{1,14})", wanted or "")
-    return command if at > (int(set_at[1]) if set_at else 0) else wanted
-
-
-def check_operator_power(metadata, wanted, verified):
-    """The desired state: the operator's power command where it is newer than ``wanted``; None (no step) while the
-    Node it was issued for may not be commanded or changed before the live re-read. ``verified``: the (uid, desired
-    state) the last pass followed, not read again: it stays in force while the API server is away."""
-    uid = metadata.get("uid")
-    desired = operator_power(metadata, wanted)
-    if desired == wanted:
-        return wanted
-    if (uid, desired) == verified:
-        return desired if kube.operator_target(metadata) else None
-    live = kube.node_metadata(timeout=3)
-    if not kube.operator_target(live) or live.get("uid") != uid:
-        return None
-    return desired if operator_power(live, live.get("labels", {}).get(WANTED, "")) == desired else None
-
-
-def operator_hold(pose, metadata):
-    """An operator's hold-to-move ("<request>.<revision>.<deadline in ms>"): started once per request, its marker
-    written first on the Node instance as watched (a conditional write), then kept only while renewed."""
-    asked = re.fullmatch(r"([^.]{1,32})\.([0-9]{13})\.([0-9]|[0-9]{13})", kube.issued(metadata, "hold"))
-    request, revision, until = (asked[1], int(asked[2]), int(asked[3])) if asked else ("", 0, 0)
-    remaining, commandable, held = until / 1000 - time.time(), kube.operator_target(metadata), pose.movement.hold
-    if held.request:
-        return held.renew(request, revision, remaining, commandable)
-    handled = metadata.get("annotations", {}).get(OPERATOR_HOLD_HANDLED) == "hold-" + request
-    in_time = 0 < remaining <= HOLD_SECONDS + 0.1
-    if not asked or not in_time or not commandable or handled:
-        return
-    kube.patch_node(dict(uid=metadata["uid"], resourceVersion=metadata["resourceVersion"],
-                         annotations={OPERATOR_HOLD_HANDLED: "hold-" + request}), timeout=1)
-    pose.hold(request, revision, until)
-
-
-def operator_pose(pose, metadata):
-    """An operator's pose stop, once: issued for this Node instance within OPERATOR_POSE_SECONDS."""
-    command, at = operator_command(metadata, "pose", ("stop",))
-    handled = metadata.get("annotations", {}).get(OPERATOR_POSE_HANDLED) == command
-    late = time.time() * 1000 - at > OPERATOR_POSE_SECONDS * 1000
-    if not command or late or handled or not kube.operator_target(metadata):
-        return
-    # A conditional marker is recorded before the one-shot begins. A lost
-    # reply must not start an untracked movement or replay a previous one.
-    kube.patch_node(dict(resourceVersion=metadata["resourceVersion"], uid=metadata["uid"],
-                         annotations={OPERATOR_POSE_HANDLED: command}), timeout=3)
-    pose.stop()
 
 
 def watch(robot):
@@ -128,28 +56,13 @@ def report(power, label, operator):
             desired=robot.desired.state, used_by_a_run=robot.desired.used is not None, state=summary,
             waiting=power.convergence.waiting, recovered=power.convergence.recovered,
             errors=state["errors"] if summary == "fault" else [],
-            warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.home.waiting,
-            roll_call=power.roll_call.snapshot())),
+            warnings=state["warnings"], restart=power.restart.now, pose=pose.mover.report,
+            pose_waiting=pose.home.waiting, roll_call=power.roll_call.snapshot())),
         repair.ANNOTATION: json.dumps(repaired, ensure_ascii=False)}
     if power.restart.now:  # never written empty: a restart is not forgotten at the Node either
         annotations[RESTARTED] = json.dumps(power.restart.now)
-    if operator.get("uid"):
-        labels[OPERATOR_READY] = labels[OPERATOR_HOLD_READY] = operator["uid"]
-    return labels, dict(annotations, **operator_acknowledgements(pose, label, summary, operator))
-
-
-def operator_acknowledgements(pose, label, summary, operator):
-    """The annotations that say which of the operator's commands took effect."""
-    acknowledged = {}
-    if pose.hold_report:
-        acknowledged[OPERATOR_HOLD_REPORT] = json.dumps(pose.hold_report)
-    command, _ = operator_command(operator, "power", DESIRED)
-    if command and label == command and summary == command.partition(".")[0]:
-        acknowledged[OPERATOR_POWER_APPLIED] = command
-    stopped = operator.get("annotations", {}).get(OPERATOR_POSE_HANDLED, "")
-    if stopped.startswith("stop.") and not pose.moving:
-        acknowledged[OPERATOR_STOP_APPLIED] = stopped
-    return acknowledged
+    ready, acknowledged = operator_commands.report(pose, label, summary, operator)
+    return dict(labels, **ready), dict(annotations, **acknowledged)
 
 
 def follow(power):
@@ -164,7 +77,7 @@ def follow(power):
         operator, read = node.metadata, node.read
         wanted = node.labels.get(WANTED, "") if read else robot.desired.label
         try:
-            label = check_operator_power(operator, wanted, verified)
+            label = operator_commands.verified_power(operator, wanted, verified)
             if label is not None:
                 verified = (operator.get("uid"), label)
         except (OSError, ValueError, KeyError, HTTPException) as error:
@@ -216,11 +129,10 @@ def follow_repair(pipeline, node, was_called):
 
 
 def follow_pose(pose, node, operator):
-    """The desired pose, and an operator's stop and hold-to-move."""
     pose.want(node.labels.get(WANTED_POSE, ""))
     try:
-        operator_pose(pose, operator)
-        operator_hold(pose, operator)
+        operator_commands.stop_pose(pose, operator)
+        operator_commands.hold(pose, operator)
     except (OSError, ValueError, KeyError, HTTPException) as error:
         print("cannot verify operator pose: %s" % error, flush=True)
 

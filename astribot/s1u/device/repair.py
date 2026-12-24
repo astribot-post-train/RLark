@@ -31,9 +31,8 @@ PAST_LIMIT_PART = "%s停在限位以外，驱动起不来：用手移回限位�
 
 class Repair:
     """The pipeline of one ``robot`` (robot.Robot), its ``pose`` (pose.Pose) and its ``convergence``.
-    ``record``: repair_record.Record, whose clock is this one's; ``restart_cameras()`` restarts the vendor's camera
-    driver; ``event(reason, message, kind)`` tells the Node; ``refusal()``: why the robot may not be touched now, or
-    ""."""
+    ``record``: repair_record.Record, whose clock is this one's; ``event(reason, message, kind)`` tells the Node;
+    ``refusal()``: why the robot may not be touched now, or ""."""
 
     def __init__(self, robot, pose, convergence, record, restart_cameras, event, refusal, sleep=time.sleep):
         self.robot, self.pose, self.convergence = robot, pose, convergence
@@ -221,7 +220,6 @@ class Repair:
         return ""
 
     def act(self, step):
-        """One step of the driver and motors; the convergence and the socket's buttons wait meanwhile (repairing)."""
         robot = self.robot
         robot.take(REPAIR, step.step)
         with robot.lock:  # a press or a convergence step under way ends first
@@ -239,7 +237,6 @@ class Repair:
         self.record.save()
 
     def perform(self, step):
-        """What ``step`` does to the driver and motors, and its result."""
         robot = self.robot
         if step.step == "limit":
             limit_step.bring_back(robot, self.pose, self.sleep)
@@ -259,7 +256,6 @@ class Repair:
         return "done"
 
     def end(self):
-        """The fault is gone."""
         if self.now.steps:
             repaired_by = self.now.steps[-1].step
             # A fault gone while the site was called (one that comes and goes) is no repair: the same one is called

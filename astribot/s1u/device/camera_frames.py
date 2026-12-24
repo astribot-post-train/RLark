@@ -74,8 +74,6 @@ def mosaic(jpegs):
 
 
 class Cameras:
-    """The body's cameras' newest frames, and what each camera is."""
-
     def __init__(self, views, clock=time.monotonic, wall=time.time):
         self.views = tuple(view for view in VIEWS if view in views)
         self.clock = clock

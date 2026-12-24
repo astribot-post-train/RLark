@@ -77,8 +77,7 @@ class Restart:
             kube.say("restart %s failed: %s" % (self.now["id"], error))
 
     def run(self, lease, sleep):
-        """The driver stopped and the arms let sink, for level power the motors off for POWER_OFF_SECONDS (lower),
-        then up to ready (bring_up)."""
+        """The robot lowered, for level power with the motors off, then up to ready."""
         refused = restart_refusal(self.now["holder"], lease) or self.refusal()
         if refused:
             return self.phase("failed", refused)

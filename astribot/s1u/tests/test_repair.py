@@ -189,7 +189,7 @@ def test_a_joint_past_its_limit_is_widened_for_moved_home_and_put_back(tmp_path,
     seen = []
 
     class Pose:
-        moving, report, home = False, None, types.SimpleNamespace(waiting="")
+        mover, home = types.SimpleNamespace(moving=False, report=None), types.SimpleNamespace(waiting="")
 
         def check(self, take):
             seen.extend((tmp_path / ("astribot_arm_%s.yaml" % side)).read_text() for side in ("right", "left"))
@@ -197,7 +197,7 @@ def test_a_joint_past_its_limit_is_widened_for_moved_home_and_put_back(tmp_path,
 
         def start(self, before, take):
             assert take
-            self.report = dict(phase="arrived", reason="")
+            self.mover.report = dict(phase="arrived", reason="")
             return 202, dict(moving=True)
 
     pipeline.pose = Pose()
@@ -270,14 +270,14 @@ def test_a_home_movement_that_started_first_is_waited_for_and_judged_by_its_own_
 
     def start(before, take):
         starts.append(before)
-        pose.moving, pose.report = True, dict(phase="moving", reason="")
+        pose.mover.moving, pose.mover.report = True, dict(phase="moving", reason="")
         return 409, dict(reason="moving")
 
     def ends(_):
-        pose.moving, pose.report = False, dict(phase=phase, reason=reason)
+        pose.mover.moving, pose.mover.report = False, dict(phase=phase, reason=reason)
 
-    pose = types.SimpleNamespace(moving=False, report=dict(phase="arrived", reason=""), start=start,
-                                 check=lambda take: (200, dict(before=0.0)))
+    pose = types.SimpleNamespace(mover=types.SimpleNamespace(moving=False, report=dict(phase="arrived", reason="")),
+                                 start=start, check=lambda take: (200, dict(before=0.0)))
     if phase == "arrived":
         limit_step.move_home(pose, ends)
     else:

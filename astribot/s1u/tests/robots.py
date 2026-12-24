@@ -12,7 +12,7 @@ def power_of(call, directory, driver_stop_seconds=0.0):
                           roll_call=lambda pose, refusal: NoRollCall(), restart_cameras=lambda: None,
                           event=lambda *event: None)
     service.repair.refusal = lambda: ""
-    service.pose.moving = False
+    service.pose.mover.moving = False
     return service
 
 

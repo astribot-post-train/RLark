@@ -45,10 +45,8 @@ class RollCall:
             self.under_way.current = updated
         self.robot.changed.set()
 
-    def refusal(self, operation, robot_id):
+    def refusal(self, robot_id):
         labels = self.robot.node.labels
-        if self.robot.node.metadata.get("uid") != operation["node_uid"]:
-            return "robot_identity_changed"
         if labels.get("rlark.io/robot-holder") != "rlark":
             return "held_by_vendor"
         if labels.get("rlark.io/robot-id") != robot_id:
@@ -92,7 +90,7 @@ class RollCall:
                 return 200, previous
             if self.under_way.active():
                 return 409, dict(reason="roll_call_busy")
-        refused = self.refusal(operation, robot_id)
+        refused = self.refusal(robot_id)
         if refused:
             return 409, dict(reason=refused)
         try:
@@ -115,7 +113,7 @@ class RollCall:
             if self.permit != (operation, robot_id, before) or time.monotonic() >= before:
                 return 409, dict(reason="expired")
             self.permit = None
-            refused = "roll_call_busy" if self.under_way.active() else self.refusal(operation, robot_id)
+            refused = "roll_call_busy" if self.under_way.active() else self.refusal(robot_id)
             if refused:
                 return 409, dict(reason=refused)
             if not self.adapter.available():
@@ -148,7 +146,8 @@ class RollCall:
     def watch(self, operation):
         if self.under_way.cancel.is_set():
             raise Interrupted(self.under_way.reason)
-        refused = self.refusal(operation, operation["robot_id"])
+        same_node = self.robot.node.metadata.get("uid") == operation["node_uid"]
+        refused = self.refusal(operation["robot_id"]) if same_node else "robot_identity_changed"
         if refused:
             raise Interrupted(refused)
 
@@ -166,9 +165,9 @@ class RollCall:
 
     def run(self, operation):
         until = time.monotonic() + HOME_TIMEOUT
-        while self.pose.moving:
+        while self.pose.mover.moving:
             self.wait(operation, until, "roll_call_home_timeout")
-        if self.pose.report["phase"] != "arrived":
+        if self.pose.mover.report["phase"] != "arrived":
             raise Interrupted("roll_call_home_failed")
         # Home, the robot nods without end (down to the lowest its head goes and back) until it is closed; the lamp
         # flashes and the robot's number is said meanwhile. Each poll renews the adapter's lease on all of it.
@@ -199,17 +198,17 @@ class RollCall:
 
     def stop(self, operation, reason):
         self.update(operation, "stopping", reason)
-        if self.pose.moving:
-            self.pose.stop_moving(reason)
+        if self.pose.mover.moving:
+            self.pose.mover.stop(reason)
         while True:
             try:
                 stopped = self.adapter("stop", operation)["stopped"]
             except ADAPTER_ERRORS:
                 stopped = False
-            if stopped and not self.pose.moving:
+            if stopped and not self.pose.mover.moving:
                 self.update(operation, "closed" if reason == "stop" else "failed", reason)
                 return
-            if not stopped or self.pose.report["reason"] == "not_stopped":
+            if not stopped or self.pose.mover.report["reason"] == "not_stopped":
                 if self.under_way.current["phase"] != "stop_unconfirmed":
                     self.update(operation, "stop_unconfirmed", reason)
             time.sleep(1.0)
