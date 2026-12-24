@@ -4,7 +4,10 @@
 // takes none of the controller's dependencies.
 package tunneldoc
 
-import "encoding/base64"
+import (
+	"encoding/base64"
+	"net/netip"
+)
 
 // DocumentLevel is the level of NodeConfig as it is written here, which a
 // gateway built with it understands together with every level before. A
@@ -92,6 +95,12 @@ type Discovery struct {
 	RelayPort  int    `json:"relayPort"`
 	RelayToken string `json:"relayToken,omitempty"`
 	SSHPorts   []int  `json:"sshPorts,omitempty"`
+}
+
+// ParseRange reads one of a Discovery's Ranges as its network: an IPv4 prefix of /22 or smaller.
+func ParseRange(text string) (network netip.Prefix, ok bool) {
+	prefix, err := netip.ParsePrefix(text)
+	return prefix.Masked(), err == nil && prefix.Addr().Is4() && prefix.Bits() >= 22
 }
 
 // ValidRelayToken is whether a RelayToken is 32 bytes in canonical base64.

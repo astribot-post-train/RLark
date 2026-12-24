@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 )
 
 // The marks beside the machine's program are what its keeper and the unit's
-// guard (trial-guard.conf, which spells them out too) know of a trial, each the
+// guard (trial-guard.sh, which spells them out too) know of a trial, each the
 // program's path with one of these after it:
 //
 //	begin     the program before is kept (.previous), this one is on .trial
@@ -61,13 +62,16 @@ func (k *Keeper) readMarks() trialMarks {
 // cuts short is tried again (interrupted), the second is the version's last
 // (rejected). This boot's trials are the keeper's.
 //
-//go:embed trial-guard.conf
+//go:embed trial-guard.sh
 var trialGuard string
 
-// guard writes the drop-in with its continued lines joined: a container node
-// reads it line by line.
+// guard writes the drop-in with the script on one line, as a container node
+// reads it: each of its lines is a command of its own, with no single quote
+// and no comment. systemd's "$$" is a "$".
 func (k *Keeper) guard() error {
-	content := strings.NewReplacer("PROGRAM", k.name, "\\\n", "").Replace(trialGuard)
+	script := strings.NewReplacer("PROGRAM", k.name, "\n", "; ", "$", "$$").Replace(strings.TrimSpace(trialGuard))
+	content := "# Written by station-gateway --keep-host-program (station-agent-host).\n" +
+		"[Service]\nExecStartPre=/bin/sh -c '" + script + "'\n"
 	_, err := nodefile.Store(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
 	return err
 }
@@ -114,14 +118,10 @@ func (k *Keeper) begin(own string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	judged := len(processes) > 0 && k.reconciling()
-	program, err := os.Open(k.target)
-	if err != nil {
-		return false, err
-	}
-	err = nodefile.Replace(k.target+previousProgram, program, 0755)
-	program.Close()
-	if err != nil {
+	observed, err := os.Stat(k.observation)
+	reconciling := err == nil && k.now().Sub(observed.ModTime()) < time.Minute
+	judged := len(processes) > 0 && reconciling
+	if err := copyProgram(k.target, k.target+previousProgram); err != nil {
 		return false, err
 	}
 	if judged {
@@ -139,22 +139,14 @@ func (k *Keeper) begin(own string) (bool, error) {
 // awaitTrial waits for one process of the new file that stays up and reconciles,
 // and returns why there is none.
 func (k *Keeper) awaitTrial() string {
-	started, serving, seen := k.now(), 0, time.Time{}
+	started, seen := k.now(), time.Time{}
+	var serving map[int]bool // the processes of the new file, unchanged since seen
 	for k.now().Sub(started) < k.wait {
 		k.sleep(time.Second)
 		processes, _ := k.running()
-		alive := false
-		for pid, current := range processes {
-			if !current {
-				continue
-			}
-			if pid != serving {
-				serving, seen = pid, k.now()
-			}
-			alive = true
-		}
-		if !alive {
-			serving = 0
+		maps.DeleteFunc(processes, func(_ int, current bool) bool { return !current })
+		if len(processes) != 1 || !maps.Equal(processes, serving) {
+			serving, seen = processes, k.now()
 			continue
 		}
 		observed, err := os.Stat(k.observation)
@@ -162,7 +154,7 @@ func (k *Keeper) awaitTrial() string {
 			return ""
 		}
 	}
-	if serving == 0 {
+	if len(serving) == 0 {
 		return "the new program was not running after " + k.wait.String()
 	}
 	return "the new program did not stay up and reconcile within " + k.wait.String()

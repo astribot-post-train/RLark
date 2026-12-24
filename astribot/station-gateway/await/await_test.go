@@ -1,4 +1,4 @@
-package main
+package await
 
 import (
 	"encoding/json"

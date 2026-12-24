@@ -1,35 +1,35 @@
-package main
+package report
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
-const readinessPath = "/tmp/rlark-station-gateway-ready.json"
+const ReadinessPath = "/tmp/rlark-station-gateway-ready.json"
 const readinessTTL = 30 * time.Second
 
 type readiness struct {
-	ConfigHash [32]byte  `json:"configHash"`
+	ConfigHash string    `json:"configHash"`
 	CheckedAt  time.Time `json:"checkedAt"`
 }
 
-// writeReady publishes only a completed successful reconciliation. The file is
+// WriteReady publishes only a completed successful reconciliation. The file is
 // container-local and is replaced atomically so a concurrent probe cannot see
 // a partial update.
-func writeReady(path string, data []byte, now time.Time) error {
-	content, _ := json.Marshal(readiness{ConfigHash: sha256.Sum256(data), CheckedAt: now.UTC()})
+func WriteReady(path string, data []byte, now time.Time) error {
+	content, _ := json.Marshal(readiness{ConfigHash: digest.Hex(data), CheckedAt: now.UTC()})
 	return nodefile.Replace(path, bytes.NewReader(content), 0600)
 }
 
-// checkReady checks reconciliation freshness, not peer connectivity.
-func checkReady(data []byte, path string, now time.Time) error {
+// CheckReady checks reconciliation freshness, not peer connectivity.
+func CheckReady(data []byte, path string, now time.Time) error {
 	state, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read readiness: %w", err)
@@ -42,7 +42,7 @@ func checkReady(data []byte, path string, now time.Time) error {
 	if age < 0 || age > readinessTTL {
 		return errors.New("reconciliation is stale")
 	}
-	if r.ConfigHash != sha256.Sum256(data) {
+	if r.ConfigHash != digest.Hex(data) {
 		return errors.New("configuration has changed since reconciliation")
 	}
 	return nil

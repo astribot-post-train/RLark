@@ -1,4 +1,5 @@
-package main
+// Package report tells of the tunnel: the observation station-agent sends on, --status and --check.
+package report
 
 import (
 	"bytes"
@@ -7,6 +8,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
+	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
@@ -28,14 +31,14 @@ func observedPeers(device *wgtypes.Device) []nodeapi.WireguardPeer {
 	return peers
 }
 
-// publishObservation writes the observation of the interface. It never
+// PublishObservation writes the observation of the interface. It never
 // includes a private or preshared key, an endpoint or allowed addresses.
-func publishObservation(path string, d *desired, now time.Time, program string) error {
+func PublishObservation(path string, d *config.Desired, now time.Time, program string) error {
 	link, err := netlink.LinkByName(d.Interface)
 	if err != nil {
 		return err
 	}
-	device, err := readDevice(d.Interface)
+	device, err := wireguard.Read(d.Interface)
 	if err != nil {
 		return err
 	}
@@ -65,8 +68,8 @@ type peerStatus struct {
 	TransmitBytes int64      `json:"transmitBytes"`
 }
 
-// writeStatus deliberately projects only non-secret operational fields.
-func writeStatus(w io.Writer, device *wgtypes.Device) error {
+// WriteStatus deliberately projects only non-secret operational fields.
+func WriteStatus(w io.Writer, device *wgtypes.Device) error {
 	peers := make([]peerStatus, 0, len(device.Peers))
 	for _, p := range observedPeers(device) {
 		peers = append(peers, peerStatus{p.PublicKey, p.LatestHandshake, p.ReceivedBytes, p.SentBytes})

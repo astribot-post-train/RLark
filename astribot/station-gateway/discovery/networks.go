@@ -7,25 +7,32 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/vishvananda/netlink"
 )
 
-// networks are where the hub looks and what its relay reaches: the declared
-// ranges and the networks it is attached to. The SiteNetwork takes any text as
-// a range; a bad one fails the scan and the relay here, not the document: the
+// siteOf reads what the document declares. The SiteNetwork takes any text as a
+// range; a bad one fails the scan and the relay here, not the document: the
 // site's tunnels go through this hub.
-func (s *site) networks(attached []netip.Prefix) ([]netip.Prefix, error) {
-	all := slices.Clone(attached)
-	for _, text := range s.Ranges {
-		prefix, err := netip.ParsePrefix(text)
-		address := prefix.Addr()
+func siteOf(declared *tunneldoc.Discovery) *site {
+	s := &site{Discovery: declared}
+	for _, text := range declared.Ranges {
+		network, ok := tunneldoc.ParseRange(text)
+		address := network.Addr()
 		local := address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast()
-		if err != nil || !address.Is4() || !local || prefix.Bits() < 22 {
-			return nil, fmt.Errorf("discovery range %q is not an IPv4 prefix of /22 or smaller", text)
+		if !ok || !local {
+			s.badRange = fmt.Errorf("discovery range %q is not an IPv4 prefix of /22 or smaller", text)
+			break
 		}
-		all = append(all, prefix.Masked())
+		s.ranges = append(s.ranges, network)
 	}
-	return all, nil
+	return s
+}
+
+// networks are where the hub looks and what its relay reaches: the declared
+// ranges and the networks it is attached to.
+func (s *site) networks(attached []netip.Prefix) ([]netip.Prefix, error) {
+	return slices.Concat(attached, s.ranges), s.badRange
 }
 
 // virtualLinks are the beginnings of the names of the interfaces whose
@@ -53,7 +60,6 @@ func attachedOf(interfaces map[string][]netip.Prefix) []netip.Prefix {
 	return slices.Compact(networks)
 }
 
-// attached returns the IPv4 networks of the interfaces that are up.
 func attached() []netip.Prefix {
 	links, _ := net.Interfaces()
 	interfaces := map[string][]netip.Prefix{}

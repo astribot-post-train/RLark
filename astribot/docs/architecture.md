@@ -86,7 +86,7 @@
 - 叶子也可以声明 `Site` 端点（不能有 `Public`，不能 `relay`）：本场站的机器直接拨它，它自己仍经转发枢纽到别处。用在只能上公网、但要和同场站机器人走局域网的机器（如编码机）上；它因此固定监听 51820，不再换端口。
 - 连接规则：两台之间有隧道，当且仅当至少一方能拨到另一方（没有端点的叶子之间拨不到）；能拨的一方写端点和 25 s 保活；AllowedIPs 是对端的隧道地址加它的 `nodeAddress`、`advertise`，转发枢纽对叶子再加整个池。
 - 默认 MTU 1380，接口 `st-wg0`，端口 51820。controller 每次算完检查任意两台之间有没有路，没有的列在 `status.unreachable`，条件 `FullyConnected` 为假。
-- 网关只动自己的东西：只接管别名 `rlark-station-gateway/v1` 的接口；路由用协议号 242、metric 49321；对端逐个增删改，不动没变的会话；iptables 只动自己的两条链 `RLARK-STATION-FORWARD`、`RLARK-STATION-SNAT` 和进入它们的那两条（外加：有转发的网关删掉 station-forwarder 留下的、带注释 `rlark-station-forwarder-v1` 的规则，那个程序从不删自己的规则）。
+- 网关只动自己的东西：只接管别名 `rlark-station-gateway/v1` 的接口；路由用协议号 242、metric 49321；对端逐个增删改，不动没变的会话；iptables 只动自己的两条链 `RLARK-STATION-FORWARD`、`RLARK-STATION-SNAT` 和进入它们的那两条。
 - 网关取文档的顺序：agent 或自己从 Station API 取回的 → 私钥旁的 `last-applied.json` → 安装器写的静态文件 `/etc/rlark/station/bootstrap.json`（只有主机上的网关有，给不经隧道连不上 Station API 的节点）。有 `station-api.json` 时网关每 30 s 用自己的私钥向 Station API 证明身份取文档，所以 agent 不在时也能跟上控制面的变化。agent 登记拿到的和网关自己取的是同一份（枢纽的都带站点的转发令牌 `relayToken`），两边写同一个文件不会互相改；主机上的 `/run/station-network` 因此只有 root 和 agent 能读。
 - 文档版本 `DocumentLevel`（`astribot/station/network/tunneldoc`，controller 和网关共用）：给文档加字段时加一（3 加了 `forwards`）；发布要等所有网关报到新级别才换 controller（阶段 `controller` 的 `gateways-understand`），所以提级别的改动分两次上线，见 [release.md](release.md)。
 
@@ -126,7 +126,7 @@
 
 ### 断网自愈
 
-节点自己主动找 RLark，不等 RLark 发现它掉线（断了集群也够不着它）。`station-gateway`（`heal.go`）每 30 s 向 Station API 要一次自己的文档（心跳），每轮看通往 Station API 的那个对端的握手（没有 `station-api.json` 的节点看它拨的全部对端）：3 分钟没有握手就算断网（不在去 RLark 路上的 hub 断了不算）。隧道通着而 Station API 3 分钟没应答，是控制面的事：记一条、不动手，否则控制面一重启全站机器人都会跟着重启。断网时每次断网按级别各做一次：
+节点自己主动找 RLark，不等 RLark 发现它掉线（断了集群也够不着它）。`station-gateway`（`heal/heal.go`）每 30 s 向 Station API 要一次自己的文档（心跳），每轮看通往 Station API 的那个对端的握手（没有 `station-api.json` 的节点看它拨的全部对端）：3 分钟没有握手就算断网（不在去 RLark 路上的 hub 断了不算）。隧道通着而 Station API 3 分钟没应答，是控制面的事：记一条、不动手，否则控制面一重启全站机器人都会跟着重启。断网时每次断网按级别各做一次：
 
 1. 上联：本机到 hub 的路由所在网卡没了 IPv4 地址或根本没有路由时，经管它的网络管理器重新拉起（`nmcli device up`，否则 `networkctl reconfigure`，否则网卡 down/up），租约和静态地址、路由随之回来。网卡地址和路由都在时不动（GPU 节点的训练网卡就在这种情况里）；机器归厂商（`/run/rlark/in-use/vendor`）时也不动，有 Run 在用不算理由。
 2. 1 分钟后仍断：删掉自己建的 WireGuard 设备，同一轮按文档重建（新套接字、新端口、所有会话重来）。

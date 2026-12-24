@@ -18,7 +18,6 @@ type scanAttempt struct {
 	scanErr error
 }
 
-// stationAPI posts a request to Station API.
 type stationAPI func(path string, request stationapi.Request) (stationapi.Answer, error)
 
 // run asks whether a scan is requested, and reports what the probe found for
@@ -34,7 +33,7 @@ func (attempt *scanAttempt) run(request stationAPI, probe func(context.Context) 
 		return nil
 	}
 	if answer.Status != http.StatusOK {
-		return fmt.Errorf("Station API answered %d to the discovery scan check", answer.Status)
+		return errors.New(answer.String() + " to the discovery scan check")
 	}
 	var scan nodeapi.DiscoveryScan
 	if err := json.Unmarshal(answer.Body, &scan); err != nil {
@@ -55,15 +54,12 @@ func (attempt *scanAttempt) run(request stationAPI, probe func(context.Context) 
 	return request.reportHosts(scan.ID, attempt.hosts)
 }
 
-func (request stationAPI) report(report *nodeapi.DiscoveryReport) (int, error) {
-	answer, err := request("/v1/network/discovered", report)
-	return answer.Status, err
-}
+const reportPath = "/v1/network/discovered"
 
 func (request stationAPI) reportFailure(scan string) error {
-	status, err := request.report(&nodeapi.DiscoveryReport{ScanID: scan, Final: true, Failed: true})
-	if err == nil && status != http.StatusOK && status != http.StatusConflict {
-		err = fmt.Errorf("Station API answered %d to the discovery scan failure", status)
+	answer, err := request(reportPath, &nodeapi.DiscoveryReport{ScanID: scan, Final: true, Failed: true})
+	if err == nil && answer.Status != http.StatusOK && answer.Status != http.StatusConflict {
+		err = errors.New(answer.String() + " to the discovery scan failure")
 	}
 	return err
 }
@@ -73,15 +69,15 @@ func (request stationAPI) reportHosts(scan string, found []nodeapi.Host) error {
 	for start := 0; ; start += nodeapi.MaxHosts {
 		end := min(start+nodeapi.MaxHosts, len(found))
 		final := end == len(found)
-		status, err := request.report(&nodeapi.DiscoveryReport{ScanID: scan, Hosts: found[start:end], Final: final})
-		if err != nil || status == http.StatusConflict {
+		answer, err := request(reportPath, &nodeapi.DiscoveryReport{ScanID: scan, Hosts: found[start:end], Final: final})
+		if err != nil || answer.Status == http.StatusConflict {
 			return err
 		}
-		if status == http.StatusTooManyRequests && !final {
+		if answer.Status == http.StatusTooManyRequests && !final {
 			return errors.Join(errors.New("Station API reached the discovery candidate limit"), request.reportFailure(scan))
 		}
-		if status != http.StatusOK {
-			return fmt.Errorf("Station API answered %d to the discovery scan result", status)
+		if answer.Status != http.StatusOK {
+			return errors.New(answer.String() + " to the discovery scan result")
 		}
 		if final {
 			return nil

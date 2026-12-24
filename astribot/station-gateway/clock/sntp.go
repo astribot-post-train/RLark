@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
 )
@@ -47,7 +48,6 @@ func ntpReply(request []byte, received, sent time.Time, synced, contested bool) 
 	return reply
 }
 
-// answer answers clients until the connection is closed.
 func answer(conn *net.UDPConn, contested *atomic.Bool) {
 	buffer := make([]byte, 512)
 	for {
@@ -64,13 +64,13 @@ func answer(conn *net.UDPConn, contested *atomic.Bool) {
 
 // serve keeps the time served on the node's tunnel address as the document has
 // it, every 30 s.
-func serve(document Document, contested *atomic.Bool) {
+func serve(latest func() *config.Desired, contested *atomic.Bool) {
 	var conn *net.UDPConn
 	var said statelog.Last
 	for ; ; time.Sleep(30 * time.Second) {
 		at := ""
-		if address, _ := document(); address != "" {
-			at = net.JoinHostPort(address, strconv.Itoa(ntpPort))
+		if d := latest(); d != nil {
+			at = net.JoinHostPort(d.Address.IP.String(), strconv.Itoa(ntpPort))
 		}
 		if conn != nil && conn.LocalAddr().String() == at {
 			continue

@@ -24,7 +24,7 @@ nsenter -t "$server" -n ip addr add 10.11.5.12/16 dev server-veth
 nsenter -t "$server" -n ip link set server-veth up
 sysctl -w net.ipv4.ip_forward=1 >/dev/null
 iptables -P FORWARD DROP
-STATION_FORWARD_TOPOLOGY=1 GOWORK=off go test -count=1 -run TestKernelForwardsTheNAS ./...
+STATION_FORWARD_TOPOLOGY=1 GOWORK=off go test -count=1 -run TestKernelForwardsTheNAS ./forward
 nsenter -t "$server" -n python3 -u -c 'import socket;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("10.11.5.12",445));s.listen();
 while True:
  c,a=s.accept();c.sendall(a[0].encode());c.close()' & responder=$!

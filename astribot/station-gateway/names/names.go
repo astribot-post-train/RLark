@@ -1,36 +1,34 @@
-package main
+// Package names keeps the names and name servers of the configuration in the node's files.
+package names
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
-// namesMarker ends every line of the node's hosts file that this program
+// marker ends every line of the node's hosts file that this program
 // owns. Nothing else writes lines with it.
-const namesMarker = " # rlark names"
+const marker = " # rlark names"
 
-// writeNames makes the marked lines of the hosts file the given names and
+// WriteHosts makes the marked lines of the hosts file the given names and
 // leaves every other line alone. The file is written in place (over from its
 // start, then cut), so a file bind-mounted at the path is followed and no
 // failure in between leaves it empty.
-func writeNames(path string, names []tunneldoc.HostName) error {
+func WriteHosts(path string, names []tunneldoc.HostName) error {
 	current, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	var lines []string
-	for _, line := range strings.Split(strings.TrimRight(string(current), "\n"), "\n") {
-		if !strings.HasSuffix(line, namesMarker) {
-			lines = append(lines, line)
-		}
-	}
+	lines := slices.DeleteFunc(strings.Split(strings.TrimRight(string(current), "\n"), "\n"),
+		func(line string) bool { return strings.HasSuffix(line, marker) })
 	for _, name := range names {
-		lines = append(lines, fmt.Sprintf("%s %s%s", name.Address, name.Name, namesMarker))
+		lines = append(lines, fmt.Sprintf("%s %s%s", name.Address, name.Name, marker))
 	}
 	wanted := strings.Join(lines, "\n") + "\n"
 	if wanted == string(current) {
@@ -47,11 +45,11 @@ func writeNames(path string, names []tunneldoc.HostName) error {
 	return file.Truncate(int64(len(wanted)))
 }
 
-// writeResolv keeps the resolv.conf the node's kubelet gives to pods: the
+// WriteResolv keeps the resolv.conf the node's kubelet gives to pods: the
 // site's name servers where its network declares them, else what the machine
 // itself uses, the first of its files that exists. Declaring name servers,
 // or taking the declaration back, so reaches a node without anyone going to it.
-func writeResolv(path string, servers []string, machine []string) error {
+func WriteResolv(path string, servers []string, machine []string) error {
 	wanted := ""
 	for _, server := range servers {
 		wanted += "nameserver " + server + "\n"

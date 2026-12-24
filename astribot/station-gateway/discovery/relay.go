@@ -8,44 +8,47 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
-// relayService is the relay this hub runs, as the document last declared it.
+// relayService is the relay this hub runs.
 type relayService struct {
-	serving  *site
-	listener net.Listener // nil while none is declared, or it could not listen
+	declared atomic.Pointer[site] // what the document last declared
+	listener net.Listener         // nil while none is declared, or it could not listen
 }
 
 // follow makes the relay serve what is declared at the address, none for nil.
 func (r *relayService) follow(declared *site, at string) error {
-	if r.listener != nil && (r.listener.Addr().String() != at || !reflect.DeepEqual(r.serving, declared)) {
+	if r.listener != nil && r.listener.Addr().String() != at {
 		_ = r.listener.Close()
 		r.listener = nil
 	}
-	if declared == nil || r.listener != nil {
+	if declared == nil {
+		return nil
+	}
+	r.declared.Store(declared)
+	if r.listener != nil {
 		return nil
 	}
 	listener, err := net.Listen("tcp", at)
 	if err != nil {
 		return fmt.Errorf("the relay cannot listen at %s: %w", at, err)
 	}
-	r.serving, r.listener = declared, listener
-	go declared.serve(listener)
+	r.listener = listener
+	go r.serve(listener)
 	return nil
 }
 
-// serve relays every connection the listener takes until it is closed.
-func (s *site) serve(listener net.Listener) {
+func (r *relayService) serve(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}
-		go s.relay(conn, attached())
+		go r.declared.Load().relay(conn, attached())
 	}
 }
 
@@ -100,7 +103,6 @@ func (s *site) relayForController(conn net.Conn, reader *bufio.Reader, target st
 
 var errOutsideDiscovery = errors.New("target is outside the discovery ports or networks")
 
-// dial connects to the target when it is at one of the ports and in the discovery networks.
 func (s *site) dial(raw string, ports []int, attached []netip.Prefix) (net.Conn, error) {
 	target, err := netip.ParseAddrPort(raw)
 	if err != nil || !target.Addr().Is4() || !slices.Contains(ports, int(target.Port())) {

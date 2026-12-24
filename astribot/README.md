@@ -42,7 +42,7 @@ python -m pytest astribot/s1u/tests -q
 真实内核的网络测试只在一次性网络命名空间里跑：
 
 ```bash
-(cd astribot/station-gateway && unshare -Urn env GOWORK=off STATION_NETNS_TEST=1 go test -run TestKernel ./... && unshare -Urnm sh tests/forward-namespace.sh)
+(cd astribot/station-gateway && unshare -Urn env GOWORK=off STATION_NETNS_TEST=1 go test -p 1 -run TestKernel ./... && unshare -Urnm sh tests/forward-namespace.sh)
 ```
 
 `s1u-robot` 的镜像：`docker build -f astribot/s1u/Dockerfile .`；它的渲染测试 `cd apps/rlark && go test ./pkg/addons -run S1U`。

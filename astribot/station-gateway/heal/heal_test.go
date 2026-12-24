@@ -1,4 +1,4 @@
-package main
+package heal
 
 import (
 	"encoding/json"
@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station-gateway/config"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
+	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -18,7 +20,7 @@ import (
 // once; restarts that do not hold the tunnel wait twice as long each time.
 func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	h := healer{link: link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}}
+	h := Healer{tunnel: &wireguard.Interface{}, link: link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}}
 	l := &h.link
 	at := func(d time.Duration) time.Time { return start.Add(d) }
 	steps := func(d time.Duration, answered bool, keepUplink string) string {
@@ -27,7 +29,7 @@ func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 		if step != "" {
 			h.perform(step, "st-test-none", keepUplink, at(d))
 		}
-		return step
+		return string(step)
 	}
 	for _, want := range []struct {
 		at       time.Duration
@@ -74,7 +76,7 @@ func TestTheWaitForAnotherRestartNeverShrinks(t *testing.T) {
 	last := time.Duration(0)
 	for restarts := range 100 {
 		wait := (&link{Link: nodeapi.Link{Restarts: restarts}}).restartWait()
-		if wait < last || restarts >= 5 && wait != healRestartLast {
+		if wait < last || restarts >= 5 && wait != 4*time.Hour {
 			t.Fatalf("after %d restarts: wait %s, before it %s", restarts, wait, last)
 		}
 		last = wait
@@ -85,7 +87,7 @@ func TestTheWaitForAnotherRestartNeverShrinks(t *testing.T) {
 // asked of: the record says once per outage that a person restarts it.
 func TestLinkAsksNoRestartOfAMachineWithoutAnOwner(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	h := healer{link: link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}}
+	h := Healer{tunnel: &wireguard.Interface{}, link: link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}}
 	l := &h.link
 	for _, d := range []time.Duration{0, 4 * time.Minute, 19 * time.Minute, 49 * time.Minute} {
 		l.observe(false, start.Add(d))
@@ -135,7 +137,7 @@ func TestLinkHearsStationAPI(t *testing.T) {
 // pass reads the owner from restart-owner beside link.json and keeps it in
 // the file: asked of the owner, or recorded for a person without one.
 func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
-	d := &desired{peers: []wgtypes.PeerConfig{{Endpoint: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 51820}}}}
+	d := &config.Desired{Peers: []wgtypes.PeerConfig{{Endpoint: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 51820}}}}
 	d.Interface = "st-test-none"
 	start := time.Unix(1_800_000_000, 0)
 	for _, owner := range []string{"s1u-robot\n", ""} {
@@ -145,11 +147,11 @@ func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		h := newHealer(filepath.Join(directory, "link.json"), &stationapi.Client{}, start)
-		for _, after := range []time.Duration{handshakeAge, handshakeAge + healTunnelAfter, handshakeAge + healRestartAfter} {
-			h.pass(d, nil, start.Add(after))
+		h := New(filepath.Join(directory, "link.json"), &stationapi.Client{}, &wireguard.Interface{}, start)
+		for _, after := range []time.Duration{wireguard.HandshakeAge, wireguard.HandshakeAge + tunnelAfter, wireguard.HandshakeAge + restartAfter} {
+			h.Pass(d, nil, start.Add(after))
 		}
-		data, err := os.ReadFile(h.path)
+		data, err := os.ReadFile(h.Path)
 		var kept link
 		if err == nil {
 			err = json.Unmarshal(data, &kept)
@@ -176,7 +178,7 @@ func TestTheTunnelAnswersThroughTheWayToStationAPI(t *testing.T) {
 	allowed := func(last byte) []net.IPNet {
 		return []net.IPNet{{IP: net.IPv4(10, 254, 240, last).To4(), Mask: net.CIDRMask(32, 32)}}
 	}
-	d := &desired{peers: []wgtypes.PeerConfig{{PublicKey: hub, Endpoint: endpoint, AllowedIPs: allowed(1)},
+	d := &config.Desired{Peers: []wgtypes.PeerConfig{{PublicKey: hub, Endpoint: endpoint, AllowedIPs: allowed(1)},
 		{PublicKey: other, Endpoint: endpoint, AllowedIPs: allowed(2)}, {PublicKey: leaf, AllowedIPs: allowed(3)}}}
 	for _, test := range []struct {
 		url      string

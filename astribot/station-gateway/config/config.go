@@ -1,7 +1,9 @@
-package main
+// Package config reads the document of a node's tunnel into what the kernel takes.
+package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,10 +21,10 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// config is the document as a machine may hold it. parse refuses unknown
+// document is the file as a machine may hold it. Parse refuses unknown
 // fields: the ownership fields, which station-controller does not write, are
 // those of documents laid down by hand. Nothing reads a node UID.
-type config struct {
+type document struct {
 	tunneldoc.NodeConfig
 	Peers     []peer `json:"peers"` // in place of NodeConfig's
 	NodeUID   string `json:"nodeUID,omitempty"`
@@ -32,75 +34,74 @@ type peer struct {
 	tunneldoc.Peer
 	NodeUID string `json:"nodeUID,omitempty"`
 }
-type desired struct {
-	config
-	address *netlink.Addr
-	peers   []wgtypes.PeerConfig
-	routes  []*net.IPNet
-	// uplinks and forwards are the document's, in the types they are applied in.
-	uplinks  []uplinkRoute
-	forwards []forward
+
+// Desired is the document in the types it is applied in.
+type Desired struct {
+	Interface  string
+	PublicKey  wgtypes.Key // the interface's, zero when the document does not say
+	ListenPort int
+	MTU        int
+	Address    *netlink.Addr
+	Peers      []wgtypes.PeerConfig
+	Routes     []*net.IPNet
+	Uplinks    []Uplink
+	Forwards   []Forward
+	Names      []tunneldoc.HostName
+	DNS        []string
+	Discovery  *tunneldoc.Discovery
 }
 
-// dialled are the peers this node dials: those the document gives an endpoint.
-func (d *desired) dialled() []wgtypes.PeerConfig {
-	var peers []wgtypes.PeerConfig
-	for _, p := range d.peers {
-		if p.Endpoint != nil {
-			peers = append(peers, p)
-		}
-	}
-	return peers
+// Dialled are the peers this node dials: those the document gives an endpoint.
+func (d *Desired) Dialled() []wgtypes.PeerConfig {
+	return slices.DeleteFunc(slices.Clone(d.Peers), func(p wgtypes.PeerConfig) bool { return p.Endpoint == nil })
 }
 
-func (d *desired) dials(key wgtypes.Key) bool {
-	return slices.ContainsFunc(d.dialled(), func(p wgtypes.PeerConfig) bool { return p.PublicKey == key })
+func (d *Desired) Dials(key wgtypes.Key) bool {
+	return slices.ContainsFunc(d.Dialled(), func(p wgtypes.PeerConfig) bool { return p.PublicKey == key })
 }
 
-func parse(data []byte) (*desired, error) {
-	var c config
+func Parse(data []byte) (*Desired, error) {
+	var c document
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return nil, err
 	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, errors.New("configuration must contain exactly one JSON object")
 	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	addr, err := netlink.ParseAddr(c.Address)
-	if err != nil {
+	d := &Desired{Interface: c.Interface, ListenPort: c.ListenPort, MTU: c.MTU,
+		Names: c.Names, DNS: c.DNS, Discovery: c.Discovery}
+	var err error
+	if c.PublicKey != "" {
+		if d.PublicKey, err = wgtypes.ParseKey(c.PublicKey); err != nil {
+			return nil, errors.New("invalid interface public key")
+		}
+	}
+	if d.Address, err = netlink.ParseAddr(c.Address); err != nil {
 		return nil, fmt.Errorf("address: %w", err)
 	}
-	d := &desired{config: c, address: addr}
-	if d.peers, err = peerConfigs(c.Peers); err != nil {
+	if d.Peers, err = peerConfigs(c.Peers); err != nil {
 		return nil, err
 	}
-	for _, s := range c.Routes {
-		_, n, e := net.ParseCIDR(s)
-		if e != nil {
-			return nil, fmt.Errorf("route: %w", e)
-		}
-		if n.String() == "0.0.0.0/0" || n.String() == "::/0" {
-			return nil, errors.New("default routes are forbidden")
-		}
-		d.routes = append(d.routes, n)
-	}
-	if d.uplinks, err = parseUplinks(c.UplinkRoutes); err != nil {
+	if d.Routes, err = parseRoutes(c.Routes); err != nil {
 		return nil, err
 	}
-	if d.forwards, err = parseForwards(c.Forwards); err != nil {
+	if d.Uplinks, err = parseUplinks(c.UplinkRoutes); err != nil {
+		return nil, err
+	}
+	if d.Forwards, err = parseForwards(c.Forwards); err != nil {
 		return nil, err
 	}
 	return d, nil
 }
 
-// validate checks the fields of the document that parse does not turn into
+// validate checks the fields of the document that Parse does not turn into
 // kernel values.
-func (c *config) validate() error {
+func (c *document) validate() error {
 	const longestName = unix.IFNAMSIZ - 1
 	if c.Interface == "" || len(c.Interface) > longestName || strings.ContainsAny(c.Interface, "/ \t\n") {
 		return errors.New("invalid interface name")
@@ -113,12 +114,6 @@ func (c *config) validate() error {
 	// Station API puts the site's Secret into the document whatever it holds.
 	if c.Discovery != nil && c.Discovery.RelayToken != "" && !tunneldoc.ValidRelayToken(c.Discovery.RelayToken) {
 		return errors.New("invalid discovery relay token")
-	}
-	if c.PublicKey != "" {
-		// Base64 decoding passes over line ends, which apply's comparison does not.
-		if _, err := wgtypes.ParseKey(c.PublicKey); err != nil || strings.ContainsAny(c.PublicKey, "\r\n") {
-			return errors.New("invalid interface public key")
-		}
 	}
 	for _, name := range c.Names {
 		if net.ParseIP(name.Address) == nil || name.Name == "" || strings.ContainsAny(name.Name, " \t\n#") {
@@ -159,7 +154,6 @@ func peerConfigs(peers []peer) ([]wgtypes.PeerConfig, error) {
 	return configs, nil
 }
 
-// config is the peer as the kernel takes it.
 func (p peer) config() (wgtypes.PeerConfig, error) {
 	key, err := wgtypes.ParseKey(p.PublicKey)
 	if err != nil {
@@ -188,53 +182,55 @@ func (p peer) config() (wgtypes.PeerConfig, error) {
 	return config, nil
 }
 
-// sources are the places a node's configuration can come from, in order of
+// Sources are the places a node's configuration can come from, in order of
 // preference. A pod's gateway has no static file.
-type sources struct {
-	// computed is written by the station-agent container from Station API's
+type Sources struct {
+	// Computed is written by the station-agent container from Station API's
 	// answer to this node's enrollment.
-	computed string
-	// lastApplied is this node's copy of the last computed document it
+	Computed string
+	// LastApplied is this node's copy of the last computed document it
 	// reconciled, kept beside the private key so that a restart with Station
 	// API unreachable brings the same tunnel back.
-	lastApplied string
-	// static is the installer's file on a machine whose service this is. It
+	LastApplied string
+	// Static is the installer's file on a machine whose service this is. It
 	// bootstraps a node that cannot reach Station API without the tunnel.
-	static string
-	// passedOver is what read last said of an unusable document.
+	Static string
+	// passedOver is what Read last said of an unusable document.
 	passedOver statelog.Last
 }
 
-// read returns the first document that exists and parses, and its origin.
-func (s *sources) read() ([]byte, *desired, string, error) {
+// Configuration is a source's document as Read found it.
+type Configuration struct {
+	Data    []byte
+	Desired *Desired
+	Origin  string
+}
+
+// Read returns the first document that exists and parses. A source without a
+// path does not exist.
+func (s *Sources) Read() (Configuration, error) {
 	var firstErr error
 	candidates := []struct{ origin, path string }{
-		{"computed", s.computed}, {"last-applied", s.lastApplied}, {"static", s.static},
+		{"computed", s.Computed}, {"last-applied", s.LastApplied}, {"static", s.Static},
 	}
 	for _, candidate := range candidates {
-		if candidate.path == "" {
-			continue
-		}
 		data, err := os.ReadFile(candidate.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
+		if err != nil {
+			firstErr = cmp.Or(firstErr, err)
+			continue
+		}
+		d, err := Parse(data)
 		if err == nil {
-			var d *desired
-			if d, err = parse(data); err == nil {
-				return data, d, candidate.origin, nil
-			}
-			// A document this program cannot read is passed over for the
-			// next source, and said once: the node then runs on an older
-			// document than the one it was given.
-			s.passedOver.Say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
+			return Configuration{data, d, candidate.origin}, nil
 		}
-		if firstErr == nil {
-			firstErr = err
-		}
+		// A document this program cannot read is passed over for the
+		// next source, and said once: the node then runs on an older
+		// document than the one it was given.
+		s.passedOver.Say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
+		firstErr = cmp.Or(firstErr, err)
 	}
-	if firstErr == nil {
-		firstErr = errors.New("no configuration is available yet")
-	}
-	return nil, nil, "", firstErr
+	return Configuration{}, cmp.Or(firstErr, errors.New("no configuration is available yet"))
 }

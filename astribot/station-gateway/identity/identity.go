@@ -1,4 +1,5 @@
-package main
+// Package identity keeps the node's WireGuard key.
+package identity
 
 import (
 	"bytes"
@@ -12,8 +13,8 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// keyFile reads the node's private key, creating it if there is none.
-func keyFile(path string) (wgtypes.Key, error) {
+// Key reads the node's private key, creating it if there is none.
+func Key(path string) (wgtypes.Key, error) {
 	data, err := os.ReadFile(path)
 	if err == nil {
 		return wgtypes.ParseKey(strings.TrimSpace(string(data)))
@@ -30,7 +31,7 @@ func keyFile(path string) (wgtypes.Key, error) {
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, os.ErrExist) {
-		return keyFile(path)
+		return Key(path)
 	}
 	if err != nil {
 		return key, err
@@ -46,9 +47,9 @@ func keyFile(path string) (wgtypes.Key, error) {
 	return key, f.Close()
 }
 
-// publishIdentity lets the agent container enroll the public key. The file
+// Publish lets the agent container enroll the public key. The file
 // holds nothing secret.
-func publishIdentity(path string, key wgtypes.Key) error {
+func Publish(path string, key wgtypes.Key) error {
 	content, _ := json.Marshal(struct {
 		PublicKey string `json:"publicKey"`
 	}{key.PublicKey().String()})

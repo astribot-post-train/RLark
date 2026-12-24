@@ -163,7 +163,7 @@ test("a prefix login keeps Location targets and next under /rlark, and root logi
 
 test("51821 and the internal station registration are not rewritten", async () => {
   const files = [
-    ["../../../astribot/station-gateway/main_test.go", /d\.ListenPort = 51821/],
+    ["../../../astribot/station-gateway/wireguard/device_test.go", /d\.ListenPort = 51821/],
     ["../../../astribot/station/hack/e2e/e2e.sh", /listenPort: 51821/],
     ["../../../astribot/station/controller/testdata/site-network.three-sites.yaml", /listenPort: 51821/],
     ["../../../astribot/station-gateway/testdata/computed-s1u-01-x86.json", /36\.103\.180\.169:51821/],
@@ -171,7 +171,8 @@ test("51821 and the internal station registration are not rewritten", async () =
   for (const [path, marker] of files) {
     const text = await readFile(new URL(path, import.meta.url), "utf8");
     assert.match(text, marker, path);
-    assert.equal(text.includes("/rlark/"), false, path);
+    // A Go import names the module, not a path of the console.
+    assert.equal(text.replaceAll("github.com/rlinf/rlark/", "").includes("/rlark/"), false, path);
   }
   const live = await readFile(
     new URL("../../../astribot/station/controller/testdata/site-network.three-sites.yaml", import.meta.url),
