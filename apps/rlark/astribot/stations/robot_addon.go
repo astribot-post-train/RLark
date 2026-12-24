@@ -19,10 +19,20 @@ import (
 const (
 	RobotAddonNamespace = "rlark-system"
 	RobotAddonSelector  = "app.kubernetes.io/name=s1u-robot"
-	RobotCameraPort     = "18891"
 
 	robotAddonPods = "/api/v1/namespaces/" + RobotAddonNamespace + "/pods"
 )
+
+// RobotAddonPodsOn is the API server's path that lists the robot Addon's Pods on a node.
+func RobotAddonPodsOn(node string) string {
+	query := url.Values{"labelSelector": {RobotAddonSelector}, "fieldSelector": {"spec.nodeName=" + node}}
+	return robotAddonPods + "?" + query.Encode()
+}
+
+// RobotCameraAddress is the API server's path to what the camera service of a robot Addon Pod answers at path.
+func RobotCameraAddress(pod, path string) string {
+	return robotAddonPods + "/" + pod + ":18891/proxy" + path
+}
 
 // RunningRobotAddon looks up the authorized node and the standing robot Addon Pod on it.
 func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok bool) {
@@ -38,9 +48,8 @@ func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok b
 
 // robotAddonPod is the s1u-robot Pod that runs on the node.
 func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (string, *refusal) {
-	query := url.Values{"labelSelector": {RobotAddonSelector}, "fieldSelector": {"spec.nodeName=" + node}}
 	var pods corev1.PodList
-	status, err := r.ReadMember.readObject(ctx, agent, robotAddonPods+"?"+query.Encode(), noReadLimit, &pods)
+	status, err := r.ReadMember.readObject(ctx, agent, RobotAddonPodsOn(node), noReadLimit, &pods)
 	if status == 0 {
 		return "", badGateway("the cluster's Pods: %v", err)
 	}
@@ -49,7 +58,7 @@ func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (st
 	}
 	running := RunningPods(pods.Items)
 	if len(running) == 0 {
-		return "", &refusal{http.StatusNotFound, NotFound, "no s1u-robot Pod runs on " + node}
+		return "", refuse(http.StatusNotFound, NotFound, "no s1u-robot Pod runs on "+node)
 	}
 	return running[0].Name, nil
 }

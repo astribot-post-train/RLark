@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -47,34 +46,25 @@ func (h OperationStatus) status(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, client, err := h.Reads.lookup(r)
-	if err != nil && !errors.Is(err, ErrTarget) {
+	station, err := h.Reads.lookup(r)
+	if errors.Is(err, ErrTarget) { // the Node is another robot's by now, or gone
+		httpjson.Write(w, http.StatusOK, map[string]string{"state": "target-changed"})
+		return
+	}
+	if err != nil {
 		respondLookup(w, err)
 		return
 	}
-	state := targetChanged
-	if err == nil {
-		state, err = h.state(ctx, client.CoreV1().Nodes(), command, issued)
-		if err != nil {
-			http.Error(w, "operation status unavailable", http.StatusServiceUnavailable)
-			return
-		}
+	state, err := h.state(ctx, station.Node, command, issued)
+	if err != nil {
+		http.Error(w, "operation status unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	httpjson.Write(w, http.StatusOK, map[string]string{"state": state})
 }
 
-// targetChanged is the state of a command whose Node is another robot's by now, or gone.
-const targetChanged = "target-changed"
-
 // state is what became of a command: what the device reports, or else how far its delivery is.
-func (h OperationStatus) state(ctx context.Context, nodes coreclient.NodeInterface, command Command, issued time.Time) (string, error) {
-	node, err := nodes.Get(ctx, command.Name, metav1.GetOptions{})
-	if err != nil {
-		return "", err
-	}
-	if string(node.UID) != command.NodeUID || node.DeletionTimestamp != nil {
-		return targetChanged, nil
-	}
+func (h OperationStatus) state(ctx context.Context, node *corev1.Node, command Command, issued time.Time) (string, error) {
 	if observed := observedOperation(command, issued, node); observed != "" {
 		return observed, nil
 	}
@@ -109,7 +99,7 @@ func deliveredOperation(command Command, issued time.Time, delivery ExecutionSta
 func observedOperation(command Command, issued time.Time, node *corev1.Node) string {
 	switch command.Kind {
 	case "power":
-		if node.Annotations["station.rlark.io/operator-power-applied"] == command.Value+"."+strconv.FormatInt(issued.UnixMilli(), 10) {
+		if node.Annotations["station.rlark.io/operator-power-applied"] == timedValue(command.Value, issued) {
 			return "completed"
 		}
 	case "machine-restart":
@@ -123,7 +113,7 @@ func observedOperation(command Command, issued time.Time, node *corev1.Node) str
 	case "pose-hold":
 		return observedHold(command, node.Annotations["station.rlark.io/operator-hold-report"])
 	case "pose":
-		if node.Annotations["station.rlark.io/operator-stop-applied"] == "stop."+strconv.FormatInt(issued.UnixMilli(), 10) {
+		if node.Annotations["station.rlark.io/operator-stop-applied"] == timedValue(command.Value, issued) {
 			return "completed"
 		}
 	}

@@ -117,7 +117,7 @@ func latestCameraFrames(stream io.Reader) <-chan []byte {
 		defer close(latest)
 		parts := textproto.NewReader(bufio.NewReaderSize(stream, 64<<10))
 		for {
-			frame, err := nextCameraFrame(parts)
+			header, jpeg, err := NextCameraFrame(parts, cameraFrameMaxBytes)
 			if err != nil {
 				return
 			}
@@ -125,35 +125,40 @@ func latestCameraFrames(stream io.Reader) <-chan []byte {
 			case <-latest:
 			default:
 			}
-			latest <- frame
+			latest <- cameraMessage(header, jpeg)
 		}
 	}()
 	return latest
 }
 
-// nextCameraFrame reads one part of the camera service's multipart stream by its Content-Length, without waiting for
-// the boundary after it, which comes only with the next frame.
-func nextCameraFrame(parts *textproto.Reader) ([]byte, error) {
+// NextCameraFrame reads one part, of at most limit bytes, of the camera service's multipart stream by its
+// Content-Length, without waiting for the boundary after it, which comes only with the next frame.
+func NextCameraFrame(parts *textproto.Reader, limit int) (header textproto.MIMEHeader, jpeg []byte, err error) {
 	for boundary := ""; boundary == ""; {
 		line, err := parts.ReadLine()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		boundary = line
 	}
-	header, err := parts.ReadMIMEHeader()
+	header, err = parts.ReadMIMEHeader()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	size, err := strconv.Atoi(header.Get("Content-Length"))
-	if err != nil || size <= 0 || size > cameraFrameMaxBytes {
-		return nil, fmt.Errorf("camera frame of Content-Length %q", header.Get("Content-Length"))
+	if err != nil || size <= 0 || size > limit {
+		return nil, nil, fmt.Errorf("camera frame of Content-Length %q", header.Get("Content-Length"))
 	}
-	var frame bytes.Buffer
-	_ = http.Header(header).Write(&frame)
-	frame.WriteString("\r\n")
-	if _, err := io.CopyN(&frame, parts.R, int64(size)); err != nil {
-		return nil, err
-	}
-	return frame.Bytes(), nil
+	jpeg = make([]byte, size)
+	_, err = io.ReadFull(parts.R, jpeg)
+	return header, jpeg, err
+}
+
+// cameraMessage is a frame as a WebSocket viewer gets it: the part's headers, an empty line and the JPEG.
+func cameraMessage(header textproto.MIMEHeader, jpeg []byte) []byte {
+	var message bytes.Buffer
+	_ = http.Header(header).Write(&message)
+	message.WriteString("\r\n")
+	message.Write(jpeg)
+	return message.Bytes()
 }

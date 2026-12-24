@@ -95,13 +95,13 @@ func (r ObservationRoutes) verifyInstance(ctx context.Context, agentID, name, ui
 	var node corev1.Node
 	status, err := r.ReadMemberObject(ctx, agentID, "/api/v1/nodes/"+url.PathEscape(name), &node)
 	if status == http.StatusNotFound {
-		return &refusal{status, NotFound, "Node is absent from the member cluster"}
+		return refuse(status, NotFound, "Node is absent from the member cluster")
 	}
 	if err != nil {
 		return err
 	}
 	if node.Name != name || string(node.UID) != uid {
-		return &refusal{http.StatusConflict, Conflict, "Member node identity does not match the site node record"}
+		return refuse(http.StatusConflict, Conflict, "Member node identity does not match the site node record")
 	}
 	return nil
 }

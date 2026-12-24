@@ -107,7 +107,7 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	}
 	var response *http.Response
 	if err == nil {
-		response, err = g.proxyKubeRequest(ctx, http.MethodGet, agentID, bodyObserverPods+"/"+url.PathEscape(pod)+":"+stations.RobotCameraPort+"/proxy/body-state", nil)
+		response, err = g.proxyKubeRequest(ctx, http.MethodGet, agentID, stations.RobotCameraAddress(pod, "/body-state"), nil)
 	}
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Body observer is unavailable")
@@ -127,8 +127,6 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"state": "available", "body": body, "capabilities": capabilities, "snapshot": snapshot})
 }
 
-const bodyObserverPods = "/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods"
-
 // bodyObserverPod is the running pod on the node of the installed model Addon, the only source of body state; ""
 // while the Addon or such a pod is absent.
 func bodyObserverPod(ctx context.Context, observation stations.ObservationRoutes, agentID, name string) (string, error) {
@@ -140,9 +138,8 @@ func bodyObserverPod(ctx context.Context, observation stations.ObservationRoutes
 	if err != nil {
 		return "", err
 	}
-	query := url.Values{"labelSelector": {stations.RobotAddonSelector}, "fieldSelector": {"spec.nodeName=" + name}}
 	var pods corev1.PodList
-	if _, err := observation.ReadMemberObject(ctx, agentID, bodyObserverPods+"?"+query.Encode(), &pods); err != nil {
+	if _, err := observation.ReadMemberObject(ctx, agentID, stations.RobotAddonPodsOn(name), &pods); err != nil {
 		return "", err
 	}
 	if running := stations.RunningPodsOf(&addon, pods.Items); len(running) > 0 {

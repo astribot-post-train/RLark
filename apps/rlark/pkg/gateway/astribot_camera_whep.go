@@ -266,8 +266,7 @@ func (g *Gateway) cameraWHEPSource(c *gin.Context) (string, string, bool) {
 func (g *Gateway) changeCameraSource(ctx context.Context, method, id string, session *cameraWHEPSession) bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%s/proxy/cameras/%s/h264-lease/%s",
-		stations.RobotAddonNamespace, session.pod, stations.RobotCameraPort, session.view, id)
+	path := stations.RobotCameraAddress(session.pod, "/cameras/"+session.view+"/h264-lease/"+id)
 	client := &http.Client{
 		Transport:     g.serverTransport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

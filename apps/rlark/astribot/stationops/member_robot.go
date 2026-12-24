@@ -72,7 +72,7 @@ type intent struct {
 
 // commandIntent is what a journalled command, issued at that time, writes on its robot's Node.
 func commandIntent(command Command, issued time.Time) (intent, error) {
-	timed := command.Value + "." + strconv.FormatInt(issued.UnixMilli(), 10)
+	timed := timedValue(command.Value, issued)
 	switch command.Kind {
 	case "power":
 		if slices.Contains(desiredPowers, command.Value) {
@@ -88,6 +88,11 @@ func commandIntent(command Command, issued time.Time) (intent, error) {
 		}
 	}
 	return intent{}, errors.New("unsupported station command")
+}
+
+// timedValue is a power or pose intent as it is written on the Node, and as the device repeats it once it is applied.
+func timedValue(value string, issued time.Time) string {
+	return value + "." + strconv.FormatInt(issued.UnixMilli(), 10)
 }
 
 func restartToken(uid, requestID string) string {

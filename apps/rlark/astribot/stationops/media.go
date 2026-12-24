@@ -1,6 +1,7 @@
 package stationops
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -43,7 +44,7 @@ func robotPod(ctx context.Context, client kubernetes.Interface, node string) (st
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
-	target, stream, err := h.media(r, "/body-state", false)
+	station, stream, err := h.media(r, "/body-state", false)
 	if err != nil {
 		respondLookup(w, err)
 		return
@@ -54,7 +55,7 @@ func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
 		NodeUID string `json:"nodeUID"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(stream, 32<<10))
-	if err != nil || json.Unmarshal(raw, &snapshot) != nil || snapshot.Version != 1 || snapshot.NodeUID != target.NodeUID {
+	if err != nil || json.Unmarshal(raw, &snapshot) != nil || snapshot.Version != 1 || snapshot.NodeUID != station.NodeUID {
 		http.Error(w, "body observation does not match this node", http.StatusBadGateway)
 		return
 	}
@@ -112,11 +113,10 @@ var jpegMagic = []byte{0xff, 0xd8, 0xff}
 // relayCameraFrames relays only validated JPEG parts of the S1U camera protocol. It returns
 // an error only when not one frame was sent; after that a broken source or viewer just ends the stream.
 func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
-	const frameLimit = 2 << 20
-	reader := multipart.NewReader(io.LimitReader(stream, 64<<20), "s1ucamera")
+	parts := textproto.NewReader(bufio.NewReader(io.LimitReader(stream, 64<<20)))
 	writer := multipart.NewWriter(w)
 	for sent := false; ; sent = true {
-		frame, err := nextJPEG(reader, frameLimit)
+		frame, err := nextJPEG(parts)
 		if err != nil {
 			if sent {
 				_ = writer.Close()
@@ -141,17 +141,12 @@ func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 	}
 }
 
-func nextJPEG(reader *multipart.Reader, limit int) ([]byte, error) {
-	part, err := reader.NextPart()
+func nextJPEG(parts *textproto.Reader) ([]byte, error) {
+	header, frame, err := stations.NextCameraFrame(parts, 2<<20)
 	if err != nil {
 		return nil, err
 	}
-	frame, err := io.ReadAll(io.LimitReader(part, int64(limit)+1))
-	if err != nil {
-		return nil, err
-	}
-	isJPEG := part.Header.Get("Content-Type") == "image/jpeg" && bytes.HasPrefix(frame, jpegMagic)
-	if !isJPEG || len(frame) > limit {
+	if header.Get("Content-Type") != "image/jpeg" || !bytes.HasPrefix(frame, jpegMagic) {
 		return nil, errors.New("invalid camera JPEG frame")
 	}
 	return frame, nil
@@ -159,7 +154,7 @@ func nextJPEG(reader *multipart.Reader, limit int) ([]byte, error) {
 
 // media opens what the robot's camera service answers at path. A connection is bounded, a stream's
 // too: opening the next one checks the session and the Node's identity again.
-func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (target Target, stream io.ReadCloser, err error) {
+func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (station Station, stream io.ReadCloser, err error) {
 	timeout := 5 * time.Second
 	if streaming {
 		timeout = 12 * time.Second
@@ -170,26 +165,25 @@ func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (target 
 			cancel()
 		}
 	}()
-	target, client, err := h.lookup(r.WithContext(ctx))
+	station, err = h.lookup(r.WithContext(ctx))
 	if err != nil {
-		return Target{}, nil, err
+		return Station{}, nil, err
 	}
-	pod, err := robotPod(ctx, client, target.Name)
+	pod, err := robotPod(ctx, station.Client, station.Name)
 	if err != nil {
-		return Target{}, nil, err
+		return Station{}, nil, err
 	}
 	// The member credential only needs get on pods/proxy in the designated
 	// Addon namespace. The caller cannot supply any part of this proxy path.
-	request := client.CoreV1().RESTClient().Get().AbsPath("/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods/" + pod + ":" +
-		stations.RobotCameraPort + "/proxy" + path)
+	request := station.Client.CoreV1().RESTClient().Get().AbsPath(stations.RobotCameraAddress(pod, path))
 	if streaming {
 		request.Param("fps", "3")
 	}
 	body, err := request.Stream(ctx)
 	if err != nil {
-		return Target{}, nil, err
+		return Station{}, nil, err
 	}
-	return target, cancelStream{ReadCloser: body, cancel: cancel}, nil
+	return station, cancelStream{ReadCloser: body, cancel: cancel}, nil
 }
 
 type cancelStream struct {

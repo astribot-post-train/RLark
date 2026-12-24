@@ -3,7 +3,6 @@ package stations
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -143,7 +142,7 @@ func (r CameraRoutes) openCamera(c *gin.Context, agent, path string) (*http.Resp
 	if refused != nil {
 		return nil, refused
 	}
-	answer, err := r.ReadMember(ctx, agent, fmt.Sprintf("%s/%s:%s/proxy%s", robotAddonPods, pod, RobotCameraPort, path))
+	answer, err := r.ReadMember(ctx, agent, RobotCameraAddress(pod, path))
 	if err != nil {
 		return nil, badGateway("the robot's cameras: %v", err)
 	}
@@ -163,11 +162,11 @@ func cameraRefusal(answer *http.Response) *refusal {
 	message := cmp.Or(refused.Detail, refused.Message, strings.TrimSpace(string(body)))
 	switch answer.StatusCode {
 	case http.StatusBadRequest:
-		return &refusal{answer.StatusCode, InvalidRequest, message}
+		return refuse(answer.StatusCode, InvalidRequest, message)
 	case http.StatusNotFound:
-		return &refusal{answer.StatusCode, NotFound, message}
+		return refuse(answer.StatusCode, NotFound, message)
 	case http.StatusServiceUnavailable:
-		return &refusal{answer.StatusCode, UpstreamUnavailable, message}
+		return refuse(answer.StatusCode, UpstreamUnavailable, message)
 	}
 	return badGateway("the robot's cameras: HTTP %d: %s", answer.StatusCode, message)
 }

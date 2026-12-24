@@ -21,7 +21,7 @@ func TestCameraStreamRelaysValidatedFrames(t *testing.T) {
 	}
 	jpeg := []byte{0xff, 0xd8, 0xff, 0xd9}
 	for range 2 {
-		part, err := upstream.CreatePart(textproto.MIMEHeader{"Content-Type": {"image/jpeg"}})
+		part, err := upstream.CreatePart(textproto.MIMEHeader{"Content-Type": {"image/jpeg"}, "Content-Length": {"4"}})
 		if err != nil {
 			t.Fatal(err)
 		}

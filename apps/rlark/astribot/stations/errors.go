@@ -24,10 +24,15 @@ type refusal struct {
 	status  int
 	kind    ErrorKind
 	message string
+	details map[string]any
 }
 
 func (refused *refusal) Error() string { return refused.message }
 
+func refuse(status int, kind ErrorKind, message string) *refusal {
+	return &refusal{status: status, kind: kind, message: message}
+}
+
 func badGateway(format string, args ...any) *refusal {
-	return &refusal{http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf(format, args...)}
+	return refuse(http.StatusBadGateway, UpstreamUnavailable, fmt.Sprintf(format, args...))
 }

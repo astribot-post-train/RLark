@@ -1,15 +1,13 @@
 package stationops
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/kubernetes"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
@@ -100,19 +98,15 @@ func (h ReadRoutes) summary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h ReadRoutes) node(w http.ResponseWriter, r *http.Request) {
-	target, client, err := h.lookup(r)
+	station, err := h.lookup(r)
 	if err != nil {
 		respondLookup(w, err)
 		return
 	}
-	node, err := client.CoreV1().Nodes().Get(r.Context(), target.Name, metav1.GetOptions{})
-	if err != nil || string(node.UID) != target.NodeUID || node.DeletionTimestamp != nil {
-		respondLookup(w, ErrTarget)
-		return
-	}
+	labels := station.Node.Labels
 	httpjson.Write(w, http.StatusOK, map[string]string{
-		"name": node.Name, "node_uid": string(node.UID), "cluster_id": target.ClusterID,
-		"model": node.Labels[stations.RobotModelLabel], "power_state": node.Labels[stations.RobotPowerStateLabel],
+		"name": station.Name, "node_uid": station.NodeUID, "cluster_id": station.ClusterID,
+		"model": labels[stations.RobotModelLabel], "power_state": labels[stations.RobotPowerStateLabel],
 	})
 }
 
@@ -121,33 +115,16 @@ func requestedTarget(r *http.Request) Target {
 	return Target{ClusterID: query.Get("cluster_id"), Name: r.PathValue("name"), NodeUID: query.Get("node_uid")}
 }
 
-// lookup resolves the station a request names and opens its cluster.
-func (h ReadRoutes) lookup(r *http.Request) (Target, kubernetes.Interface, error) {
-	target := requestedTarget(r)
-	// The console's camera requests (lib/cameras.ts) name the cluster by its agent namespace only.
-	namespace := r.URL.Query().Get("namespace")
-	if target.ClusterID == "" && namespace != "" {
-		members, err := h.Targets.members(r.Context())
-		if err != nil {
-			return Target{}, nil, err
-		}
-		if i := slices.IndexFunc(members, func(cluster member) bool { return cluster.Namespace == namespace }); i >= 0 {
-			target.ClusterID = members[i].ID
+// lookup verifies the station a request names. The camera requests of the console and rlarkctl name its cluster by the
+// agent namespace, which is that cluster's alone.
+func (h ReadRoutes) lookup(r *http.Request) (Station, error) {
+	target, namespace := requestedTarget(r), r.URL.Query().Get("namespace")
+	for _, name := range []string{cmp.Or(target.ClusterID, namespace), target.Name, target.NodeUID} {
+		if len(validation.IsDNS1123Subdomain(name)) != 0 {
+			return Station{}, ErrTarget
 		}
 	}
-	if len(validation.IsDNS1123Subdomain(target.ClusterID)) != 0 ||
-		len(validation.IsDNS1123Subdomain(target.NodeUID)) != 0 || len(validation.IsDNS1123Subdomain(target.Name)) != 0 {
-		return Target{}, nil, ErrTarget
-	}
-	owner, err := h.Targets.Resolve(r.Context(), target)
-	if err != nil {
-		return Target{}, nil, err
-	}
-	if namespace != "" && owner != namespace {
-		return Target{}, nil, ErrTarget
-	}
-	client, err := h.Targets.Members.MemberClient(r.Context(), target.ClusterID)
-	return target, client, err
+	return h.Targets.station(r.Context(), target, namespace)
 }
 
 func respondLookup(w http.ResponseWriter, err error) {
