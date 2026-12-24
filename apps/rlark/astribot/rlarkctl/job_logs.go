@@ -20,11 +20,7 @@ func (o *options) jobLogs() *cobra.Command {
 	var follow, asCSV bool
 	cmd := &cobra.Command{
 		Use: "logs <name>", Short: "A Job's logs, oldest first", Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			parameters := url.Values{"order": {"asc"}, "limit": {"1000"}}
 			for key, value := range map[string]string{"task": task, "pod": pod, "query": query, "to": to} {
 				if value != "" {
@@ -49,7 +45,7 @@ func (o *options) jobLogs() *cobra.Command {
 				case <-time.After(pollInterval):
 				}
 			}
-		},
+		}),
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&task, "task", "", "Only this Task's (<job>-<role>)")
@@ -124,8 +120,8 @@ func (p *logPrinter) line(timestamp, worker, role, message string) {
 func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 	defer p.csv.Flush()
 	defer parameters.Del("cursor")
-	var last time.Time
 	found := map[string]int{}
+	var last time.Time
 	for {
 		answer, err := c.call(p.cmd.Context(), http.MethodGet, withQuery(path, parameters), nil)
 		if err != nil {
@@ -137,23 +133,30 @@ func (p *logPrinter) read(c *client, path string, parameters url.Values) error {
 		}
 		entries, _ := lookup(answer, "entries").([]any)
 		for _, entry := range entries {
-			timestamp, worker := text(entry, "timestamp"), text(entry, "labels.pod")
-			key := timestamp + "\x00" + worker + "\x00" + text(entry, "line")
-			if found[key]++; found[key] > p.told[key] {
-				p.told[key] = found[key]
-				p.line(timestamp, worker, text(entry, "labels.task"), text(entry, "line"))
-			}
-			if at, err := time.Parse(time.RFC3339, timestamp); err == nil && at.After(last) {
+			if at := p.entry(entry, found); at.After(last) {
 				last = at
 			}
 		}
 		if text(answer, "hasMore") != "true" || text(answer, "nextCursor") == "" {
-			from, _ := time.Parse(time.RFC3339, parameters.Get("from"))
-			if next := last.Add(-30 * time.Second); next.After(from) {
-				parameters.Set("from", next.UTC().Format(time.RFC3339))
-			}
-			return nil
+			break
 		}
 		parameters.Set("cursor", text(answer, "nextCursor"))
 	}
+	from, _ := time.Parse(time.RFC3339, parameters.Get("from"))
+	if next := last.Add(-30 * time.Second); next.After(from) {
+		parameters.Set("from", next.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// entry prints a stored entry unless an earlier read did, and returns its time; found counts those of this read.
+func (p *logPrinter) entry(entry any, found map[string]int) time.Time {
+	timestamp, worker, message := text(entry, "timestamp"), text(entry, "labels.pod"), text(entry, "line")
+	key := timestamp + "\x00" + worker + "\x00" + message
+	if found[key]++; found[key] > p.told[key] {
+		p.told[key] = found[key]
+		p.line(timestamp, worker, text(entry, "labels.task"), message)
+	}
+	at, _ := time.Parse(time.RFC3339, timestamp)
+	return at
 }

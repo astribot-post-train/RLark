@@ -18,11 +18,7 @@ func (o *options) jobWait(list operation) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "wait <name...>", Short: "Wait until Jobs reach a phase",
 		Long: "Wait until Jobs reach a phase; one they are in already ends it at once. What was just asked of a Job is waited for with\n--wait of job create, start, stop and restart.",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			targets, err := o.pick(cmd.Context(), c, list, nil, args)
 			if err != nil {
 				return err
@@ -30,7 +26,7 @@ func (o *options) jobWait(list operation) *cobra.Command {
 			return inTurn(targets, func(target picked) error {
 				return c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), nil, timeout)
 			})
-		},
+		}),
 	}
 	o.selectFlag(cmd)
 	cmd.Flags().StringSliceVar(&until, "until", []string{"Running", "Succeeded"}, "The phases that end the wait")
@@ -44,12 +40,8 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "clean-start <name...>", Short: "Stop Jobs, wait until no worker is left, and start them (a failed Job's start)",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			ctx := cmd.Context()
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
 			targets, err := o.pick(ctx, c, list, nil, args)
 			if err != nil {
 				return err
@@ -57,34 +49,36 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 			if err := o.confirm(cmd, "Stop and start:"+shown(targets)+"\nTheir workers end."); err != nil {
 				return err
 			}
-			return inTurn(targets, func(target picked) error {
-				name := target.name
-				stopped, err := c.call(ctx, http.MethodPatch, jobPath(name), decode([]byte(`{"spec":{"suspended":true}}`)))
-				if err != nil {
-					return err
-				}
-				err = poll(ctx, timeout, func() (bool, error) {
-					job, err := c.call(ctx, http.MethodGet, jobPath(name), nil)
-					if err != nil {
-						return false, unlessRetryable(err)
-					}
-					tasks, _ := lookup(job, "status.tasks").([]any)
-					running := where(tasks, map[string]string{"phase": "Running"})
-					return text(job, "status.phase") == "Stopped" && len(running) == 0 &&
-						number(job, "status.observedGeneration") >= number(stopped, "metadata.generation"), nil
-				})
-				if err != nil {
-					return fmt.Errorf("stopped and not started: %w", err)
-				}
-				if _, err := c.call(ctx, http.MethodPost, jobPath(name)+"/start", nil); err != nil {
-					return fmt.Errorf("stopped and not started: %w", err)
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), "started", name)
-				return nil
-			})
-		},
+			return inTurn(targets, func(target picked) error { return c.cleanStart(cmd, target.name, timeout) })
+		}),
 	}
 	o.selectFlag(cmd)
 	cmd.Flags().DurationVar(&timeout, "timeout", 2*time.Minute, "How long to wait for a Job's workers to end")
 	return cmd
+}
+
+func (c *client) cleanStart(cmd *cobra.Command, name string, timeout time.Duration) error {
+	ctx := cmd.Context()
+	stopped, err := c.call(ctx, http.MethodPatch, jobPath(name), decode([]byte(`{"spec":{"suspended":true}}`)))
+	if err != nil {
+		return err
+	}
+	err = poll(ctx, timeout, func() (bool, error) {
+		job, err := c.call(ctx, http.MethodGet, jobPath(name), nil)
+		if err != nil {
+			return false, unlessRetryable(err)
+		}
+		tasks, _ := lookup(job, "status.tasks").([]any)
+		running := where(tasks, map[string]string{"phase": "Running"})
+		return text(job, "status.phase") == "Stopped" && len(running) == 0 &&
+			number(job, "status.observedGeneration") >= number(stopped, "metadata.generation"), nil
+	})
+	if err != nil {
+		return fmt.Errorf("stopped and not started: %w", err)
+	}
+	if _, err := c.call(ctx, http.MethodPost, jobPath(name)+"/start", nil); err != nil {
+		return fmt.Errorf("stopped and not started: %w", err)
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), "started", name)
+	return nil
 }

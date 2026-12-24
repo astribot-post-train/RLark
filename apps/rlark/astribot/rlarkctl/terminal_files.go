@@ -68,82 +68,92 @@ func (o *options) podUpload() *cobra.Command {
 				return err
 			}
 			defer connection.Close()
-			if err := connection.WriteJSON(terminalMessage{Type: "file-upload", Path: into, Size: info.Size(), Mode: 0o644}); err != nil {
+			if err := sendFile(connection, file, info.Size(), into); err != nil {
 				return err
 			}
-			chunk := make([]byte, 32<<10)
-			for {
-				n, err := file.Read(chunk)
-				if err == io.EOF {
-					break
-				}
-				if err != nil {
-					return err
-				}
-				if err := connection.WriteMessage(websocket.BinaryMessage, chunk[:n]); err != nil {
-					return err
-				}
-			}
-			if err := connection.WriteJSON(terminalMessage{Type: "file-upload-end"}); err != nil {
-				return err
-			}
-			message, err := nextTransferMessage(connection, io.Discard)
-			if err == nil && !message.Success {
-				err = fmt.Errorf("the worker did not take the file (%s)", message.Type)
-			}
-			if err == nil {
-				fmt.Fprintln(cmd.OutOrStdout(), "uploaded", into)
-			}
-			return err
+			fmt.Fprintln(cmd.OutOrStdout(), "uploaded", into)
+			return nil
 		},
 	}
+}
+
+// sendFile sends the file in chunks and waits until the worker says that it has it.
+func sendFile(connection *websocket.Conn, file io.Reader, size int64, into string) error {
+	if err := connection.WriteJSON(terminalMessage{Type: "file-upload", Path: into, Size: size, Mode: 0o644}); err != nil {
+		return err
+	}
+	chunk := make([]byte, 32<<10)
+	for {
+		n, err := file.Read(chunk)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if err := connection.WriteMessage(websocket.BinaryMessage, chunk[:n]); err != nil {
+			return err
+		}
+	}
+	if err := connection.WriteJSON(terminalMessage{Type: "file-upload-end"}); err != nil {
+		return err
+	}
+	message, err := nextTransferMessage(connection, io.Discard)
+	if err == nil && !message.Success {
+		err = fmt.Errorf("the worker did not take the file (%s)", message.Type)
+	}
+	return err
 }
 
 func (o *options) podDownload() *cobra.Command {
 	return &cobra.Command{
 		Use: "download <pod> <path> [file]", Short: "Get a file out of a worker", Args: cobra.RangeArgs(2, 3),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			out := path.Base(args[1])
 			if len(args) == 3 {
 				out = args[2]
-			}
-			c, err := o.client()
-			if err != nil {
-				return err
 			}
 			connection, err := c.terminal(cmd, args[0], nil)
 			if err != nil {
 				return err
 			}
 			defer connection.Close()
-			if err := connection.WriteJSON(terminalMessage{Type: "file-download", Path: args[1]}); err != nil {
+			if err := receiveFile(cmd.Context(), connection, args[1], out); err != nil {
 				return err
-			}
-			started, err := nextTransferMessage(connection, io.Discard)
-			if err != nil {
-				return err
-			}
-			if started.Type != "file-download-start" {
-				return fmt.Errorf("the worker answered %s", started.Type)
-			}
-			// An interrupt ends the transfer, and with it goes the part of the file that came.
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			defer context.AfterFunc(ctx, func() { _ = connection.Close() })()
-			file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-			if err != nil {
-				return err
-			}
-			_, err = nextTransferMessage(connection, file)
-			written, _ := file.Seek(0, io.SeekCurrent)
-			if err = errors.Join(err, file.Close()); err == nil && written != started.Size {
-				err = fmt.Errorf("%d of %d bytes came", written, started.Size)
-			}
-			if err != nil {
-				return errors.Join(err, os.Remove(out))
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "downloaded", out)
 			return nil
-		},
+		}),
 	}
+}
+
+// receiveFile gets the worker's file at from into the new file out; the part of a file that did not come whole is removed.
+func receiveFile(ctx context.Context, connection *websocket.Conn, from, out string) error {
+	if err := connection.WriteJSON(terminalMessage{Type: "file-download", Path: from}); err != nil {
+		return err
+	}
+	started, err := nextTransferMessage(connection, io.Discard)
+	if err != nil {
+		return err
+	}
+	if started.Type != "file-download-start" {
+		return fmt.Errorf("the worker answered %s", started.Type)
+	}
+	// An interrupt ends the transfer, and with it goes the part of the file that came.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	defer context.AfterFunc(ctx, func() { _ = connection.Close() })()
+	file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = nextTransferMessage(connection, file)
+	written, _ := file.Seek(0, io.SeekCurrent)
+	if err = errors.Join(err, file.Close()); err == nil && written != started.Size {
+		err = fmt.Errorf("%d of %d bytes came", written, started.Size)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(out))
+	}
+	return nil
 }

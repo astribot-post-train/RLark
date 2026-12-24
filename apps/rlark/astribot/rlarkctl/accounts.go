@@ -1,12 +1,12 @@
 package rlarkctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -29,23 +29,7 @@ func (o *options) sshKeyDelete() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			find := func() (any, error) {
-				answer, err := c.list(cmd.Context(), "/api/v1/ssh-user-keys", nil)
-				if err != nil {
-					return nil, err
-				}
-				rows, _ := items(answer)
-				rows = where(rows, map[string]string{"user": args[0]})
-				i := slices.IndexFunc(rows, func(row any) bool {
-					stored := strings.Fields(text(row, "public_key"))
-					return len(stored) > 1 && stored[0] == words[0] && stored[1] == words[1]
-				})
-				if i < 0 {
-					return nil, fmt.Errorf("%s has no such key", args[0])
-				}
-				return rows[i], nil
-			}
-			found, err := find()
+			found, err := c.sshKey(cmd.Context(), args[0], words)
 			if err != nil {
 				return err
 			}
@@ -53,7 +37,7 @@ func (o *options) sshKeyDelete() *cobra.Command {
 				return err
 			}
 			// Another key may have gone while the question waited.
-			if found, err = find(); err != nil {
+			if found, err = c.sshKey(cmd.Context(), args[0], words); err != nil {
 				return err
 			}
 			_, err = c.call(cmd.Context(), http.MethodDelete, withQuery("/api/v1/ssh-user-keys/"+text(found, "index"), url.Values{"user": {args[0]}}), nil)
@@ -62,15 +46,27 @@ func (o *options) sshKeyDelete() *cobra.Command {
 	}
 }
 
+// sshKey is the user's stored key of the same type and content, whatever its comment.
+func (c *client) sshKey(ctx context.Context, user string, words []string) (any, error) {
+	answer, err := c.list(ctx, "/api/v1/ssh-user-keys", nil)
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := items(answer)
+	for _, row := range where(rows, map[string]string{"user": user}) {
+		stored := strings.Fields(text(row, "public_key"))
+		if len(stored) > 1 && stored[0] == words[0] && stored[1] == words[1] {
+			return row, nil
+		}
+	}
+	return nil, fmt.Errorf("%s has no such key", user)
+}
+
 // userDisabled keeps the user's name and role, which the API wants with it.
 func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
 	return &cobra.Command{
 		Use: verb + " <username>", Short: strings.ToUpper(verb[:1]) + verb[1:] + " a console user", Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			answer, err := c.list(cmd.Context(), "/api/iam/users", nil)
 			if err != nil {
 				return err
@@ -90,6 +86,6 @@ func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
 			_, err = c.call(cmd.Context(), http.MethodPut, "/api/iam/users/"+url.PathEscape(text(rows[0], "id")),
 				map[string]any{"displayName": lookup(rows[0], "displayName"), "role": lookup(rows[0], "role"), "disabled": disabled})
 			return err
-		},
+		}),
 	}
 }

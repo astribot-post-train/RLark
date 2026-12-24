@@ -127,13 +127,9 @@ func (o *options) waitCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "wait <path>", Short: "Wait until a field of an object of the API has a value", Args: cobra.ExactArgs(1),
 		Example: "  rlarkctl wait /api/v1/upgrade-jobs/<name> --until Succeeded --fail Failed",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			return c.follow(cmd, waitFor{field: field, done: done, failed: failed}, args[0], nil, timeout)
-		},
+		}),
 	}
 	o.target.flags(cmd.Flags())
 	cmd.Flags().StringVar(&field, "field", "status.phase", "The field's path, metadata.labels[rlark.io/power-state] too")

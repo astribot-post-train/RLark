@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -22,11 +23,7 @@ func (o *options) storageUpload() *cobra.Command {
 	var prefix string
 	cmd := &cobra.Command{
 		Use: "upload <class> <file>...", Short: "Put files into a storage under --prefix (the console takes 500 MB a file)", Args: cobra.MinimumNArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			var files []picked
 			keys := map[string]string{}
 			for _, name := range args[1:] {
@@ -41,35 +38,38 @@ func (o *options) storageUpload() *cobra.Command {
 				return err
 			}
 			return inTurn(files, func(target picked) error {
-				file, err := os.Open(target.name)
-				if err != nil {
-					return err
-				}
-				key := prefix + filepath.Base(target.name)
-				// The file is written into the request as it is sent.
-				body, parts := io.Pipe()
-				form := multipart.NewWriter(parts)
-				go func() {
-					part, err := form.CreateFormFile("file", key)
-					if err == nil {
-						_, err = io.Copy(part, file)
-					}
-					parts.CloseWithError(errors.Join(err, form.Close()))
-				}()
-				response, err := c.send(cmd.Context(), http.MethodPost, storagePath(args[0])+"/upload", form.FormDataContentType(), body)
-				_ = body.Close()
-				_ = file.Close()
-				if err != nil {
-					return err
-				}
-				_ = response.Body.Close()
-				fmt.Fprintln(cmd.OutOrStdout(), "uploaded", key)
-				return nil
+				return c.uploadFile(cmd, args[0], target.name, prefix+filepath.Base(target.name))
 			})
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&prefix, "prefix", "", "What goes before the files' names, such as models/")
 	return cmd
+}
+
+func (c *client) uploadFile(cmd *cobra.Command, class, name, key string) error {
+	file, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	// The file is written into the request as it is sent.
+	body, parts := io.Pipe()
+	form := multipart.NewWriter(parts)
+	go func() {
+		part, err := form.CreateFormFile("file", key)
+		if err == nil {
+			_, err = io.Copy(part, file)
+		}
+		parts.CloseWithError(errors.Join(err, form.Close()))
+	}()
+	response, err := c.send(cmd.Context(), http.MethodPost, storagePath(class)+"/upload", form.FormDataContentType(), body)
+	_ = body.Close()
+	_ = file.Close()
+	if err != nil {
+		return err
+	}
+	_ = response.Body.Close()
+	fmt.Fprintln(cmd.OutOrStdout(), "uploaded", key)
+	return nil
 }
 
 // storageDownload gets a file by the signed address the Gateway gives for it, to which no token is sent. What came of a
@@ -77,11 +77,7 @@ func (o *options) storageUpload() *cobra.Command {
 func (o *options) storageDownload() *cobra.Command {
 	return &cobra.Command{
 		Use: "download <class> <key> [file]", Short: "Get a file out of a storage", Args: cobra.RangeArgs(2, 3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			answer, err := c.call(cmd.Context(), http.MethodGet, storagePath(args[0])+fillPath("/object/{key...}?expire=3600", func(string) string { return args[1] }), nil)
 			if err != nil {
 				return err
@@ -92,31 +88,39 @@ func (o *options) storageDownload() *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			var response *http.Response
+			answered := false
 			err = writeOut(cmd, out, false, func() (io.ReadCloser, error) {
-				request, err := http.NewRequestWithContext(ctx, http.MethodGet, text(answer, "url"), nil)
-				if err == nil {
-					response, err = http.DefaultClient.Do(request)
-				}
-				// The errors name the address, whose signature lets anyone get the file.
-				var named *url.Error
-				if errors.As(err, &named) {
-					return nil, fmt.Errorf("get the file from the storage: %w", named.Err)
-				}
+				response, err := getSigned(ctx, text(answer, "url"))
 				if err != nil {
 					return nil, err
 				}
+				answered = true
 				if response.StatusCode != http.StatusOK {
 					_ = response.Body.Close()
 					return nil, fmt.Errorf("the storage answered %s", response.Status)
 				}
 				return response.Body, nil
 			})
-			// With no response, out may be a file that was there before.
-			if err != nil && response != nil && out != "-" {
+			// With no answer, out may be a file that was there before.
+			if err != nil && answered && out != "-" {
 				_ = os.Remove(out)
 			}
 			return err
-		},
+		}),
 	}
+}
+
+// getSigned gets a signed address. The errors name the address, whose signature lets anyone get the file: they are told
+// without it.
+func getSigned(ctx context.Context, address string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	var response *http.Response
+	if err == nil {
+		response, err = http.DefaultClient.Do(request)
+	}
+	var named *url.Error
+	if errors.As(err, &named) {
+		return nil, fmt.Errorf("get the file from the storage: %w", named.Err)
+	}
+	return response, err
 }

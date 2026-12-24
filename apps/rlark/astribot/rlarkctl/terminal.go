@@ -67,11 +67,7 @@ func (o *options) podTerminal() *cobra.Command {
 		Use: "terminal <pod>", Short: "A shell in a worker", Args: cobra.ExactArgs(1),
 		Example: `  rlarkctl pod terminal <pod>
   echo 'nvidia-smi' | rlarkctl pod terminal <pod>`,
-		RunE: func(cmd *cobra.Command, args []string) (result error) {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) (result error) {
 			connection, err := c.terminal(cmd, args[0], url.Values{"container": {container}, "command": {command}})
 			if err != nil {
 				return err
@@ -92,7 +88,7 @@ func (o *options) podTerminal() *cobra.Command {
 			}
 			go pumpInput(cmd.InOrStdin(), send)
 			return readTerminal(cmd.OutOrStdout(), connection)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&container, "container", "main", "The container")
 	cmd.Flags().StringVar(&command, "command", "/bin/bash", "The shell")

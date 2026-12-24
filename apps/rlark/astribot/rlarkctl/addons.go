@@ -14,11 +14,7 @@ func (o *options) addonConfigure() *cobra.Command {
 	var version, values string
 	cmd := &cobra.Command{
 		Use: "configure <cluster> <name>", Short: "Change an installed add-on's version or some of its values", Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			address := "/api/v1/clusters/" + url.PathEscape(args[0]) + "/addons/" + url.PathEscape(args[1])
 			installed, err := c.call(cmd.Context(), http.MethodGet, address, nil)
 			if err != nil {
@@ -44,7 +40,7 @@ func (o *options) addonConfigure() *cobra.Command {
 			body := map[string]any{"addonName": text(installed, "data.spec.addonName"), "version": cmp.Or(version, text(installed, "data.spec.version")), "values": merge(kept, set)}
 			_, err = c.call(cmd.Context(), http.MethodPut, address, body)
 			return err
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&version, "version", "", "The version to bring it to (default: the one it has)")
 	cmd.Flags().StringVar(&values, "values", "", "The values to change (key=value,… or a JSON object); the others stay")
