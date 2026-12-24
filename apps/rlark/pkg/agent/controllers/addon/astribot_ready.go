@@ -132,37 +132,43 @@ func (r *pullReconciler) lastLogLine(ctx context.Context, pod *corev1.Pod, conta
 	return strings.TrimSpace(string(raw))
 }
 
-// notReadyPods names, sorted, the nodes on which a DaemonSet's Pod is not ready and why. A Pod the scheduler placed
-// on no node is named itself.
+// notReadyPods names, sorted, the nodes on which a DaemonSet's Pod is not ready and why.
 func (r *pullReconciler) notReadyPods(ctx context.Context, ds *appsv1.DaemonSet) ([]string, error) {
-	pods, err := r.podsOf(ctx, ds.Namespace, ds.Spec.Selector)
-	if err != nil {
-		return nil, err
-	}
-	var waiting []string
-	for i := range pods {
-		pod := &pods[i]
-		if rollout.PodReady(pod) {
-			continue
+	notReady := func(pod *corev1.Pod) bool { return !rollout.PodReady(pod) }
+	return r.waitingPods(ctx, ds, notReady, func(pod *corev1.Pod) (string, error) {
+		node := &corev1.Node{}
+		if err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node); err != nil {
+			return onNode(pod, "node not found"), nil
 		}
-		if pod.Spec.NodeName == "" {
-			waiting = append(waiting, unplacedPod(pod))
-			continue
-		}
-		reason, node := "node not found", &corev1.Node{}
-		if err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node); err == nil {
-			reason = podWaitReason(pod, node)
-		}
-		waiting = append(waiting, fmt.Sprintf("%s (%s)", pod.Spec.NodeName, reason))
-	}
-	sort.Strings(waiting)
-	return waiting, nil
+		return onNode(pod, podWaitReason(pod, node)), nil
+	})
 }
 
 // rolloutWaitsOn names, sorted, what a DaemonSet RLark rolls waits for: only Ready nodes, for a Pod that is not
-// ready, or for one of the old template once its node is idle if the policy asks for that. A Pod the scheduler
-// placed on no node is named itself.
+// ready, or for one of the old template once its node is idle if the policy asks for that.
 func (r *pullReconciler) rolloutWaitsOn(ctx context.Context, ds *appsv1.DaemonSet, policy rlarkv1alpha1.RolloutPolicy) ([]string, error) {
+	unfinished := func(pod *corev1.Pod) bool { return !rollout.PodReady(pod) || rollout.Outdated(pod, ds) }
+	return r.waitingPods(ctx, ds, unfinished, func(pod *corev1.Pod) (string, error) {
+		node := &corev1.Node{}
+		if err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node); client.IgnoreNotFound(err) != nil {
+			return "", err
+		}
+		switch {
+		case !rollout.NodeReady(node):
+			// A node that is off is not waited on, nor one that is gone, which has no Ready condition.
+			return "", nil
+		case !rollout.PodReady(pod):
+			return onNode(pod, podWaitReason(pod, node)), nil
+		case policy.WhenIdle && !rollout.Idle(node):
+			return "", nil
+		}
+		return onNode(pod, "to be updated"), nil
+	})
+}
+
+// waitingPods names, sorted, a DaemonSet's unfinished Pods as describe does; one it returns nothing for is left out.
+// A Pod the scheduler placed on no node is named itself.
+func (r *pullReconciler) waitingPods(ctx context.Context, ds *appsv1.DaemonSet, unfinished func(*corev1.Pod) bool, describe func(*corev1.Pod) (string, error)) ([]string, error) {
 	pods, err := r.podsOf(ctx, ds.Namespace, ds.Spec.Selector)
 	if err != nil {
 		return nil, err
@@ -170,34 +176,27 @@ func (r *pullReconciler) rolloutWaitsOn(ctx context.Context, ds *appsv1.DaemonSe
 	var waiting []string
 	for i := range pods {
 		pod := &pods[i]
-		ready := rollout.PodReady(pod)
-		if ready && !rollout.Outdated(pod, ds) {
+		if !unfinished(pod) {
 			continue
 		}
 		if pod.Spec.NodeName == "" {
-			waiting = append(waiting, unplacedPod(pod))
+			waiting = append(waiting, fmt.Sprintf("Pod %s (%s)", pod.Name, notScheduled(pod)))
 			continue
 		}
-		node := &corev1.Node{}
-		if err := r.c.LocalKubeClient.Get(ctx, client.ObjectKey{Name: pod.Spec.NodeName}, node); client.IgnoreNotFound(err) != nil {
+		description, err := describe(pod)
+		if err != nil {
 			return nil, err
 		}
-		// A node that is off is not waited on, nor one that is gone, which has no Ready condition.
-		if !rollout.NodeReady(node) {
-			continue
-		}
-		if !ready {
-			waiting = append(waiting, fmt.Sprintf("%s (%s)", pod.Spec.NodeName, podWaitReason(pod, node)))
-		} else if !policy.WhenIdle || rollout.Idle(node) {
-			waiting = append(waiting, pod.Spec.NodeName+" (to be updated)")
+		if description != "" {
+			waiting = append(waiting, description)
 		}
 	}
 	sort.Strings(waiting)
 	return waiting, nil
 }
 
-func unplacedPod(pod *corev1.Pod) string {
-	return fmt.Sprintf("Pod %s (%s)", pod.Name, notScheduled(pod))
+func onNode(pod *corev1.Pod, reason string) string {
+	return fmt.Sprintf("%s (%s)", pod.Spec.NodeName, reason)
 }
 
 // notScheduled is the scheduler's reason for a Pod it placed on no node.

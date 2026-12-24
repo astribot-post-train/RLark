@@ -45,22 +45,32 @@ func rollDaemonSet(obj *unstructured.Unstructured) error {
 	}
 	annotation, annotated := obj.GetAnnotations()[rlarkv1alpha1.RolloutAnnotation]
 	strategy, _, _ := unstructured.NestedString(obj.Object, "spec", "updateStrategy", "type")
-	if strategy == string(appsv1.OnDeleteDaemonSetStrategyType) && !annotated {
+	keepsPods := strategy == string(appsv1.OnDeleteDaemonSetStrategyType) && !annotated
+	if keepsPods {
 		return nil
 	}
-	var policy rlarkv1alpha1.RolloutPolicy
+	policy := rlarkv1alpha1.RolloutPolicy{}
 	if annotated {
 		var err error
 		if policy, err = rlarkv1alpha1.ParseRolloutPolicy(annotation); err != nil {
 			return err
 		}
 	}
-	if written, found, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "updateStrategy", "rollingUpdate", "maxUnavailable"); found && policy.MaxUnavailable == nil {
-		bound := intstr.Parse(fmt.Sprint(written))
-		policy.MaxUnavailable = &bound
+	if policy.MaxUnavailable == nil {
+		policy.MaxUnavailable = templateMaxUnavailable(obj)
 	}
 	obj.SetAnnotations(mergeMaps(obj.GetAnnotations(), map[string]string{rlarkv1alpha1.RolloutAnnotation: policy.Annotation()}))
 	return unstructured.SetNestedMap(obj.Object, map[string]interface{}{"type": string(appsv1.OnDeleteDaemonSetStrategyType)}, "spec", "updateStrategy")
+}
+
+// templateMaxUnavailable is the bound an Addon's DaemonSet template writes for its rolling update, nil when it writes none.
+func templateMaxUnavailable(obj *unstructured.Unstructured) *intstr.IntOrString {
+	written, found, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "updateStrategy", "rollingUpdate", "maxUnavailable")
+	if !found {
+		return nil
+	}
+	bound := intstr.Parse(fmt.Sprint(written))
+	return &bound
 }
 
 // injectImagePullSecrets gives the Pods of an Addon workload the image registry
