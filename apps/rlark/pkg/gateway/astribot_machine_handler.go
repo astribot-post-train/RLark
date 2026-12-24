@@ -13,7 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/dynamic"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
@@ -40,17 +39,32 @@ func respondMachineLookupError(c *gin.Context, err error) {
 	respondError(c, http.StatusBadGateway, "MACHINE_LOOKUP_FAILED", "machine lookup failed")
 }
 
-// patchMachineSpec patches the Machine's spec as long as nothing of the Machine changed since it was read.
-func patchMachineSpec(ctx context.Context, machines dynamic.ResourceInterface, machine *stationv1alpha1.Machine, spec map[string]any) error {
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": spec})
-	_, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{})
-	return err
-}
-
-// onlyStatusMoved says that a patch of the Machine failed for a write of its status alone. Discovery and the Machine's
-// reconciler write that all the time, so the latest one is judged once more; a changed spec is another asker's.
-func onlyStatusMoved(patchErr error, judged, latest *stationv1alpha1.Machine) bool {
-	return apierrors.IsConflict(patchErr) && apiequality.Semantic.DeepEqual(latest.Spec, judged.Spec)
+// changeMachineSpec writes the change of the Machine's spec that judge asks for, as long as nothing of the Machine
+// changed since it was judged; a nil change writes nothing. Discovery and the Machine's reconciler write its status all
+// the time, so a write that met only that is judged once more; a changed spec is another asker's. It answers the
+// Machine as last read, and why it was not written.
+func (g *Gateway) changeMachineSpec(ctx context.Context, machine *stationv1alpha1.Machine, judge func(*stationv1alpha1.Machine) (map[string]any, *refusal)) (*stationv1alpha1.Machine, *refusal, error) {
+	machines := g.machines()
+	for retried := false; ; retried = true {
+		change, refused := judge(machine)
+		if refused != nil || change == nil {
+			return machine, refused, nil
+		}
+		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": change})
+		_, patchErr := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+		if patchErr == nil {
+			return machine, nil, nil
+		}
+		latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name)
+		if readErr != nil {
+			return machine, nil, patchErr
+		}
+		onlyStatusMoved := apierrors.IsConflict(patchErr) && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec)
+		machine = &latest
+		if retried || !onlyStatusMoved {
+			return machine, nil, patchErr
+		}
+	}
 }
 
 // machineJoins are the NodeOperations and NodeJoins that join Machines, by the
@@ -117,7 +131,8 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, "MACHINE_DELETE_FAILED", "machine delete failed")
 		return
 	}
-	log.FromContext(ctx).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey), "machine", machine.GetName(), "phase", view.Phase, "problem", view.Problem, "operations", operations, "nodeJoins", nodeJoins)
+	log.FromContext(ctx).WithName("audit").Info("machine", "action", "forget", "actor", c.GetString(authSubjectKey), "machine", machine.GetName(),
+		"phase", view.Phase, "problem", view.Problem, "operations", operations, "nodeJoins", nodeJoins)
 	c.JSON(http.StatusOK, gin.H{"name": machine.GetName()})
 }
 
@@ -152,30 +167,25 @@ func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (o
 // A machine that is a node stays one, held as its NodeAdmission says; another is a found machine to admit again.
 func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 	ctx := c.Request.Context()
-	machines := g.machines()
-	machine, err := getTyped[stationv1alpha1.Machine](ctx, machines, c.Param("name"))
+	found, err := getTyped[stationv1alpha1.Machine](ctx, g.machines(), c.Param("name"))
 	if err != nil {
 		respondMachineLookupError(c, err)
 		return
 	}
-	for retried := false; ; retried = true {
-		operation, refused := g.stoppedMachineJoin(ctx, &machine)
-		if refused != nil {
-			respondRefusal(c, refused)
-			return
-		}
-		patchErr := patchMachineSpec(ctx, machines, &machine, map[string]any{"admit": nil})
-		if patchErr == nil {
-			g.finishWithdrawal(c, &machine, operation)
-			return
-		}
-		latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name)
-		if retried || readErr != nil || !onlyStatusMoved(patchErr, &machine, &latest) {
-			respondError(c, http.StatusConflict, "MACHINE_CHANGED", "machine changed while its join was being withdrawn; try again")
-			return
-		}
-		machine = latest
+	var operation *stationv1alpha1.NodeOperation
+	machine, refused, err := g.changeMachineSpec(ctx, &found, func(machine *stationv1alpha1.Machine) (change map[string]any, refused *refusal) {
+		operation, refused = g.stoppedMachineJoin(ctx, machine)
+		return map[string]any{"admit": nil}, refused
+	})
+	if refused != nil {
+		respondRefusal(c, refused)
+		return
 	}
+	if err != nil {
+		respondError(c, http.StatusConflict, "MACHINE_CHANGED", "machine changed while its join was being withdrawn; try again")
+		return
+	}
+	g.finishWithdrawal(c, machine, operation)
 }
 
 // stoppedMachineJoin is the stopped NodeOperation the Machine's status names, nil once that is gone. A join that did
@@ -222,7 +232,8 @@ func (g *Gateway) finishWithdrawal(c *gin.Context, machine *stationv1alpha1.Mach
 			return
 		}
 	}
-	log.FromContext(ctx).WithName("audit").Info("machine", "action", "withdraw-join", "actor", c.GetString(authSubjectKey), "machine", machine.Name, "operation", machine.Status.Operation)
+	log.FromContext(ctx).WithName("audit").Info("machine", "action", "withdraw-join", "actor", c.GetString(authSubjectKey),
+		"machine", machine.Name, "operation", machine.Status.Operation)
 	c.JSON(http.StatusOK, gin.H{"name": machine.Name})
 }
 

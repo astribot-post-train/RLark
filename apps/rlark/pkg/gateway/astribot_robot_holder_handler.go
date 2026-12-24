@@ -112,36 +112,31 @@ func (g *Gateway) robotHolder(ctx context.Context, machine *stationv1alpha1.Mach
 }
 
 // askRobotHolder writes on the Machine who is to hold the robot; asked is false when that is who holds it already.
-// After a conflict with a write of the Machine's status alone it is judged and asked once more.
 func (g *Gateway) askRobotHolder(ctx context.Context, machine *stationv1alpha1.Machine, namespace string, request robotHolderRequest, actor string) (asked bool, refused *refusal) {
-	for retried := false; ; retried = true {
-		holder, stopped, refused := g.robotHolder(ctx, machine, namespace)
-		if refused != nil {
-			return false, refused
+	var holder string
+	machine, refused, err := g.changeMachineSpec(ctx, machine, func(machine *stationv1alpha1.Machine) (map[string]any, *refusal) {
+		held, stopped, refused := g.robotHolder(ctx, machine, namespace)
+		holder, asked = held, held != request.Holder || stopped
+		if refused != nil || !asked {
+			return nil, refused
 		}
-		if holder == request.Holder && !stopped {
-			return false, nil
-		}
-		err := patchMachineSpec(ctx, g.machines(), machine, map[string]any{"admit": map[string]any{
+		return map[string]any{"admit": map[string]any{
 			// Without an admission, the cluster the robot is to change hands in is the one it joined.
 			"clusterID": cmp.Or(ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).ClusterID, machine.Status.ClusterID),
 			"holder":    request.Holder, "offline": request.Offline,
 			"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
-		}})
-		if apierrors.IsConflict(err) && !retried {
-			latest, readErr := getTyped[stationv1alpha1.Machine](ctx, g.machines(), machine.Name)
-			if readErr == nil && onlyStatusMoved(err, machine, &latest) {
-				machine = &latest
-				continue
-			}
-		}
-		log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace, "node", machine.Status.NodeName, "was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
-		if apierrors.IsConflict(err) {
-			return false, refuseConflict("the robot changed meanwhile; try again")
-		}
-		if err != nil {
-			return false, refuseUnavailable("Machine request failed")
-		}
-		return true, nil
+		}}, nil
+	})
+	if refused != nil || !asked {
+		return false, refused
 	}
+	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace, "node", machine.Status.NodeName,
+		"was", holder, "now", request.Holder, "offline", request.Offline, "set", err == nil)
+	if apierrors.IsConflict(err) {
+		return false, refuseConflict("the robot changed meanwhile; try again")
+	}
+	if err != nil {
+		return false, refuseUnavailable("Machine request failed")
+	}
+	return true, nil
 }

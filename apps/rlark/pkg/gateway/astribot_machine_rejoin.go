@@ -69,7 +69,7 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 		respondMachineLookupError(c, err)
 		return
 	}
-	rejoin, refused := g.requestRejoin(ctx, newMachineRejoin(request, namespace, machine), c.GetString(authSubjectKey))
+	rejoin, refused := g.requestRejoin(ctx, request, namespace, &machine, c.GetString(authSubjectKey))
 	if refused != nil {
 		respondRefusal(c, refused)
 		return
@@ -79,38 +79,31 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 
 // requestRejoin writes the request on the robot's Machine once it may rejoin. A request that is there already is left
 // as it is.
-func (g *Gateway) requestRejoin(ctx context.Context, rejoin machineRejoin, actor string) (machineRejoin, *refusal) {
-	machines := g.machines()
-	for retried := false; ; retried = true {
-		machine := &rejoin.machine
+func (g *Gateway) requestRejoin(ctx context.Context, request machineRejoinRequest, namespace string, machine *stationv1alpha1.Machine, actor string) (machineRejoin, *refusal) {
+	var rejoin machineRejoin
+	latest, refused, err := g.changeMachineSpec(ctx, machine, func(machine *stationv1alpha1.Machine) (map[string]any, *refusal) {
+		rejoin = newMachineRejoin(request, namespace, *machine)
 		if machine.Status.ClusterID != rejoin.ClusterID || rejoin.nodeName == "" || rejoin.serial == "" {
-			return rejoin, errMachineNotJoined
+			return nil, errMachineNotJoined
 		}
 		if machine.Spec.RejoinRequestID == rejoin.RequestID {
-			return rejoin, nil
+			return nil, nil
 		}
 		if refused := g.rejoinRetryable(ctx, rejoin); refused != nil {
-			return rejoin, refused
+			return nil, refused
 		}
-		if refused := g.rejoinIdentityMatches(ctx, rejoin); refused != nil {
-			return rejoin, refused
-		}
-		patchErr := patchMachineSpec(ctx, machines, machine, map[string]any{"rejoinRequestID": rejoin.RequestID, "rejoinRequestedBy": actor})
-		if patchErr == nil {
-			machine.Spec.RejoinRequestID, machine.Spec.RejoinRequestedBy = rejoin.RequestID, actor
-			return rejoin, nil
-		}
-		latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name)
-		// A retry of the same request that raced this one has set it already.
-		if readErr == nil && latest.Spec.RejoinRequestID == rejoin.RequestID {
-			rejoin.machine = latest
-			return rejoin, nil
-		}
-		if retried || readErr != nil || !onlyStatusMoved(patchErr, machine, &latest) {
-			return rejoin, refuse(http.StatusConflict, "REJOIN_REQUEST_CONFLICT", "machine changed while the rejoin was being requested")
-		}
-		rejoin = newMachineRejoin(rejoin.machineRejoinRequest, rejoin.namespace, latest)
+		rejoin.machine.Spec.RejoinRequestedBy = actor
+		return map[string]any{"rejoinRequestID": rejoin.RequestID, "rejoinRequestedBy": actor}, g.rejoinIdentityMatches(ctx, rejoin)
+	})
+	if refused != nil || err == nil {
+		return rejoin, refused
 	}
+	// A retry of the same request that raced this one has set it already.
+	if latest.Spec.RejoinRequestID == rejoin.RequestID {
+		rejoin.machine = *latest
+		return rejoin, nil
+	}
+	return rejoin, refuse(http.StatusConflict, "REJOIN_REQUEST_CONFLICT", "machine changed while the rejoin was being requested")
 }
 
 var (
@@ -129,25 +122,46 @@ func (g *Gateway) rejoinRetryable(ctx context.Context, rejoin machineRejoin) *re
 		}
 		return nil
 	}
-	// A rejoin that was withdrawn leaves no operation, or the name of one that is gone.
-	withdrawn, previousPhase := status.Operation == "", ""
-	if !withdrawn {
-		previous, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoin.namespace), status.Operation)
-		withdrawn = apierrors.IsNotFound(err)
-		if err != nil && !withdrawn {
-			return errNodeOperationLookup
-		}
-		previousPhase = previous.Status.Phase
-	}
-	previousOver := withdrawn || nodeOperationEnded(previousPhase)
-	if status.RejoinRequestID != rejoinID || !previousOver {
+	previous, refused := g.previousRejoin(ctx, rejoin)
+	switch {
+	case refused != nil:
+		return refused
+	case status.RejoinRequestID != rejoinID || previous == rejoinRunning:
 		return refuse(http.StatusConflict, "REJOIN_IN_PROGRESS", "another rejoin request is active")
+	case joined || status.Phase == stationv1alpha1.MachineAdmitted && previous == rejoinStopped:
+		return nil
 	}
-	admittedAfterFailure := status.Phase == stationv1alpha1.MachineAdmitted && !withdrawn && previousPhase != "Succeeded"
-	if !joined && !admittedAfterFailure {
-		return refuse(http.StatusConflict, "MACHINE_NOT_JOINED", "machine is not in a retryable joined state")
+	return refuse(http.StatusConflict, "MACHINE_NOT_JOINED", "machine is not in a retryable joined state")
+}
+
+type rejoinState int
+
+const (
+	rejoinWithdrawn rejoinState = iota
+	rejoinRunning
+	rejoinSucceeded
+	rejoinStopped
+)
+
+// previousRejoin is how the operation the Machine names went. A rejoin that was withdrawn leaves no operation, or the
+// name of one that is gone.
+func (g *Gateway) previousRejoin(ctx context.Context, rejoin machineRejoin) (rejoinState, *refusal) {
+	name := rejoin.machine.Status.Operation
+	if name == "" {
+		return rejoinWithdrawn, nil
 	}
-	return nil
+	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoin.namespace), name)
+	switch {
+	case apierrors.IsNotFound(err):
+		return rejoinWithdrawn, nil
+	case err != nil:
+		return rejoinRunning, errNodeOperationLookup
+	case !nodeOperationEnded(operation.Status.Phase):
+		return rejoinRunning, nil
+	case operation.Status.Phase == "Succeeded":
+		return rejoinSucceeded, nil
+	}
+	return rejoinStopped, nil
 }
 
 func nodeOperationEnded(phase string) bool {
@@ -227,19 +241,23 @@ func (g *Gateway) noActiveJoin(ctx context.Context, rejoin machineRejoin) *refus
 	return nil
 }
 
-// rejoinModelRefusal is why the robot does not rejoin as its class's model, the only one it may be; nil when it does. A
-// request settles a conflict between the model it was admitted with and the class's only by naming the class's.
+// rejoinModelRefusal is why the robot does not rejoin as its class's model, the only one it may be; nil when it does.
 func rejoinModelRefusal(admitted, requested, classModel string) *refusal {
-	otherRequested := requested != "" && requested != classModel
-	switch {
-	case admitted != "" && classModel != "" && admitted != classModel && requested != classModel:
-		return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model must resolve the existing model conflict by matching the NodeClass")
-	case admitted != "" && otherRequested && requested != admitted:
-		return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
-	case classModel == "" || otherRequested:
-		return refuse(http.StatusBadRequest, "ROBOT_MODEL_REQUIRED", "a registered RobotModel matching the NodeClass is required")
+	if classModel != "" {
+		switch {
+		// Naming the class's model also settles a conflict with the one the robot was admitted with.
+		case requested == classModel:
+			return nil
+		case admitted != "" && admitted != classModel:
+			return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model must resolve the existing model conflict by matching the NodeClass")
+		case requested == "":
+			return nil
+		}
 	}
-	return nil
+	if requested != "" && admitted != "" && requested != admitted {
+		return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
+	}
+	return refuse(http.StatusBadRequest, "ROBOT_MODEL_REQUIRED", "a registered RobotModel matching the NodeClass is required")
 }
 
 func rejoinOperationName(nodeName, requestID string) string {
