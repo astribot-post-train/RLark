@@ -116,8 +116,8 @@ func (d *Installer) InstallTo(ctx context.Context, restConfig *rest.Config, cfg 
 		}
 
 		// Post-deploy hook
-		if postDeploy := d.postDeployFn(c, clientset); postDeploy != nil {
-			if err := postDeploy(ctx, cfg); err != nil {
+		if c.PostDeployFn != nil {
+			if err := c.PostDeployFn(ctx, cfg); err != nil {
 				return err
 			}
 		}
