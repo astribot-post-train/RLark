@@ -23,7 +23,7 @@ spec:
         app.kubernetes.io/name: s1u-robot
     spec:
       nodeSelector:
-        {{ index (splitList "=" .Values.nodeSelector) 0 }}: "{{ index (splitList "=" .Values.nodeSelector) 1 }}"
+        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
       # The robot's own layer stays through what keeps other Pods off a node: its category's taints, a cordon, the
       # node's pressure, a node not ready or cut off from the API server. Not out-of-service: a robot declared gone is
       # gone.
@@ -97,16 +97,17 @@ spec:
           workingDir: /s1u/tuner
           command: [/usr/bin/python3, /s1u/tuner/node_tuner.py]
           env:
-            - name: NODE_NAME
+            - &node-name
+              name: NODE_NAME
               valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
-            - {name: S1U_IMAGE, value: "{{ .Values.image }}"}
-            - {name: S1U_DEVICE_IMAGE, value: "{{ .Values.deviceImage }}"}
-            - {name: S1U_NODE_WANTED, value: "{{ .Values.profile }}"}
-            - {name: S1U_NODE_REBOOT, value: "{{ .Values.reboot }}"}
-            - {name: S1U_SITE_TIME_SOURCE, value: "{{ .Values.timeSource }}"}
-            - {name: S1U_NODE_ROLLOUT, value: "{{ .Values.rollout }}"}
-            - {name: S1U_NODE_POWER_OFF, value: "{{ .Values.powerOff }}"}
-            - {name: S1U_ROLL_CALL, value: {{ printf "%q" .Values.rollCall }}}
+            - {name: S1U_IMAGE, value: {{ .Values.image | printf "%q" }}}
+            - {name: S1U_DEVICE_IMAGE, value: {{ .Values.deviceImage | printf "%q" }}}
+            - {name: S1U_NODE_WANTED, value: {{ .Values.profile | printf "%q" }}}
+            - {name: S1U_NODE_REBOOT, value: {{ .Values.reboot | printf "%q" }}}
+            - {name: S1U_SITE_TIME_SOURCE, value: {{ .Values.timeSource | printf "%q" }}}
+            - {name: S1U_NODE_ROLLOUT, value: {{ .Values.rollout | printf "%q" }}}
+            - {name: S1U_NODE_POWER_OFF, value: {{ .Values.powerOff | printf "%q" }}}
+            - {name: S1U_ROLL_CALL, value: {{ .Values.rollCall | printf "%q" }}}
           securityContext:
             privileged: true
           resources:
@@ -122,13 +123,12 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/usr/bin/python3, /s1u/orin/orin.py]
           env:
-            - name: NODE_NAME
-              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - *node-name
             - {name: S1U_NODE_PROFILE, value: /s1u/tuner/node_profile.env}
-            - {name: S1U_NODE_WANTED, value: "{{ .Values.profile }}"}
-            - {name: S1U_HEAD_DEPTH, value: "{{ .Values.headDepth }}"}
-            - {name: S1U_HEAD_STREAM_KEEPER, value: "{{ .Values.headStreamKeeper }}"}
-          securityContext:
+            - {name: S1U_NODE_WANTED, value: {{ .Values.profile | printf "%q" }}}
+            - {name: S1U_HEAD_DEPTH, value: {{ .Values.headDepth | printf "%q" }}}
+            - {name: S1U_HEAD_STREAM_KEEPER, value: {{ .Values.headStreamKeeper | printf "%q" }}}
+          securityContext: &unprivileged
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
@@ -152,16 +152,12 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/bin/bash, -c, "source /opt/ros/noetic/setup.bash && exec python3 /s1u/device/power_service.py"]
           env:
-            - name: NODE_NAME
-              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - *node-name
             - {name: S1U_NODE_PROFILE, value: /s1u/tuner/node_profile.env}
             - {name: S1U_SERVICE_SOCKET, value: /services/s1u-power.sock}
             # The robot's desired state as last read from its Node, for while the API server is away.
             - {name: S1U_POWER_STATE, value: /state/power.json}
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
+          securityContext: *unprivileged
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 128Mi}
@@ -189,8 +185,7 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/bin/bash, -c, "source /opt/ros/noetic/setup.bash && exec python3 /s1u/device/cameras.py"]
           env:
-            - name: NODE_NAME
-              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - *node-name
             # Where the port listens: the node's address (the site tunnel's), which is this Pod's.
             - name: S1U_NODE_ADDRESS
               valueFrom: {fieldRef: {fieldPath: status.hostIP}}
@@ -199,23 +194,23 @@ spec:
             - {name: S1U_CAMERA_DIRECTORY, value: /camera}
             {{- if and .Values.cameraRTSPPrefix .Values.cameraSourceSecret }}
             - name: S1U_CAMERA_RTSP_PREFIX
-              value: {{ printf "%q" .Values.cameraRTSPPrefix }}
+              value: {{ .Values.cameraRTSPPrefix | printf "%q" }}
             - name: S1U_CAMERA_SOURCE_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ printf "%q" .Values.cameraSourceSecret }}
+                  name: {{ .Values.cameraSourceSecret | printf "%q" }}
                   key: source-key
                   optional: true
             - name: S1U_CAMERA_RTSP_USER
               valueFrom:
                 secretKeyRef:
-                  name: {{ printf "%q" .Values.cameraSourceSecret }}
+                  name: {{ .Values.cameraSourceSecret | printf "%q" }}
                   key: rtsp-username
                   optional: true
             - name: S1U_CAMERA_RTSP_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ printf "%q" .Values.cameraSourceSecret }}
+                  name: {{ .Values.cameraSourceSecret | printf "%q" }}
                   key: rtsp-password
                   optional: true
             {{- end }}
@@ -223,10 +218,7 @@ spec:
           readinessProbe:
             httpGet: {path: /cameras, port: 18891}
             periodSeconds: 5
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
+          securityContext: *unprivileged
           resources:
             requests: {cpu: 200m, memory: 128Mi}
             limits: {cpu: "1", memory: 256Mi}
@@ -241,11 +233,10 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/usr/bin/python3, /s1u/clock/clock.py]
           env:
-            - name: NODE_NAME
-              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - *node-name
             - {name: S1U_NODE_PROFILE, value: /s1u/tuner/node_profile.env}
-            - {name: S1U_NODE_WANTED, value: "{{ .Values.profile }}"}
-            - {name: S1U_SITE_TIME_SOURCE, value: "{{ .Values.timeSource }}"}
+            - {name: S1U_NODE_WANTED, value: {{ .Values.profile | printf "%q" }}}
+            - {name: S1U_SITE_TIME_SOURCE, value: {{ .Values.timeSource | printf "%q" }}}
           securityContext:
             privileged: true
           resources:
@@ -301,11 +292,8 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/device/start, --station]
           env:
-            - {name: STATION_CONTROL_URL, value: "{{ .Values.stationControlURL }}"}
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
+            - {name: STATION_CONTROL_URL, value: {{ .Values.stationControlURL | printf "%q" }}}
+          securityContext: *unprivileged
           resources:
             requests: {memory: 2Gi}
             limits: {memory: 4Gi}
@@ -324,10 +312,7 @@ spec:
           image: {{ .Values.deviceImage }}
           imagePullPolicy: IfNotPresent
           command: [/device/start, --episodes]
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
+          securityContext: *unprivileged
           resources:
             requests: {memory: 768Mi}
             limits: {memory: 832Mi}
