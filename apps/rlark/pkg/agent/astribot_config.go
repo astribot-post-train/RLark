@@ -20,6 +20,8 @@ type AstribotConfig struct {
 	ManagementNodeLabels []string
 	// TaskDaemonSetWorkers is the concurrency of the push controller of per-node Tasks' DaemonSets.
 	TaskDaemonSetWorkers int
+	// NetworkTelemetryConfig is the node network telemetry's JSON file; empty turns telemetry off.
+	NetworkTelemetryConfig string
 }
 
 func defaultAstribotConfig() AstribotConfig {
@@ -32,10 +34,19 @@ func defaultAstribotConfig() AstribotConfig {
 func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.HealthProbeBindAddress, "health-probe-bind-address", c.HealthProbeBindAddress, "The address /livez and /readyz bind to.")
 	fs.IntVar(&c.TaskDaemonSetWorkers, "task-daemonset-push-controller-workers", c.TaskDaemonSetWorkers, "Override Task Runtime push concurrency for DaemonSets (0 inherits)")
+	fs.StringVar(&c.NetworkTelemetryConfig, "network-telemetry-config", c.NetworkTelemetryConfig, "Path to independent node network telemetry JSON configuration")
 	fs.StringSliceVar(&c.ManagementNodeLabels, "management-node-labels", c.ManagementNodeLabels, "Node labels, besides RLark's own, that are declared on the management Node and carried to the Kubernetes Node: a key, or a prefix ending in / or - (cluster mode)")
 	fs.Lookup("metrics-bind-address").Usage = "The address the metrics and pprof endpoints bind to."
 	fs.Lookup("image").Usage = "Image of the tools the cluster Agent gives Task Pods (the tools init container, the network sidecar). New Pods get it; a running workload keeps the one it has until its Task changes. Node Agents run the image of the Cluster's spec.nodeAgents.image."
 	fs.Lookup("containerd-socket").Usage = "containerd socket used for image pulling (Kubernetes agent type); empty takes the socket the Node records in kubeadm.alpha.kubernetes.io/cri-socket, under the host /run mounted at /host/run"
+}
+
+// validate checks what can be checked before anything runs; hasNode says whether this process serves a node.
+func (c AstribotConfig) validate(hasNode bool) error {
+	if c.NetworkTelemetryConfig != "" && !hasNode {
+		return fmt.Errorf("network telemetry requires node services")
+	}
+	return nil
 }
 
 // apply checks the site's settings and puts the process-wide ones in place.

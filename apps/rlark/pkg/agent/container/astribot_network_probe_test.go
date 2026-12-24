@@ -160,7 +160,7 @@ func TestProbeDialsStayOutOfBusinessDialMetrics(t *testing.T) {
 	defer cancel()
 
 	before := directDialErrors(t)
-	probeDial, err := adapter.containerDial(ctx, nil, target, "domain", false)
+	probeDial, err := adapter.containerDial(ctx, nil, target, "domain", ignoreProbeDial)
 	require.NoError(t, err)
 	if conn, err := probeDial(ctx); err == nil {
 		_ = conn.Close()
@@ -168,7 +168,7 @@ func TestProbeDialsStayOutOfBusinessDialMetrics(t *testing.T) {
 	}
 	require.Equal(t, before, directDialErrors(t))
 
-	businessDial, err := adapter.containerDial(ctx, nil, target, "domain", true)
+	businessDial, err := adapter.containerDial(ctx, nil, target, "domain", recordBusinessDial)
 	require.NoError(t, err)
 	_, _ = businessDial(ctx)
 	require.Equal(t, before+1, directDialErrors(t))

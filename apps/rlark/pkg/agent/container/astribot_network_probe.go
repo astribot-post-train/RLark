@@ -29,16 +29,16 @@ func (a *containerNetworkAdapter) routedConnection(conn net.Conn, target v1alpha
 	}}
 }
 
-func recordDialMetric(business bool, mode string, err error) {
-	if !business {
-		return
-	}
+func recordBusinessDial(route string, err error) {
 	status := "success"
 	if err != nil {
 		status = "error"
 	}
-	nodeservermetrics.Metrics().IncDial(mode, status)
+	nodeservermetrics.Metrics().IncDial(route, status)
 }
+
+// ignoreProbeDial keeps dial_total to business traffic.
+func ignoreProbeDial(string, error) {}
 
 // ProbeNetwork starts at the source Agent and shares the business dial and
 // destination proxy. It verifies the fixed workload still belongs to the route.
@@ -55,7 +55,7 @@ func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, po
 	if transport != route.Transport {
 		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
-	dial, err := a.containerDial(ctx, domain, target, domainID, false)
+	dial, err := a.containerDial(ctx, domain, target, domainID, ignoreProbeDial)
 	if err != nil {
 		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
