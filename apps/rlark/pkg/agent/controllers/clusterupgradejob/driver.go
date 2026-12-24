@@ -14,7 +14,7 @@ import (
 // start → monitor → success/failure → rollback. The driver provides the
 // concrete primitives used at each step.
 type UpgradeDriver interface {
-	// StateStore returns the StateStore that holds the cluster state
+	// StateStore returns the StateStore used to persist cluster state
 	// (current image + deploy config) across upgrades.
 	StateStore() StateStore
 

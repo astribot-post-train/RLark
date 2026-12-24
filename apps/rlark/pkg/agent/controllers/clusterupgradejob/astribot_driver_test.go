@@ -69,7 +69,7 @@ func TestImageOnlyJobUseIsolatedIdentityAndImmutableConfiguration(t *testing.T) 
 	image := "registry.example/rlark-upgrade@sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
 	child := &rlarkv1alpha1.ClusterUpgradeJob{
 		ObjectMeta: metav1.ObjectMeta{Name: "image-upgrade", UID: "00000000-0000-4000-8000-000000000123"},
-		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: image, AutoRollback: true},
+		Spec:       rlarkv1alpha1.ClusterUpgradeJobSpec{Image: image, AutoRollback: true, TimeoutSeconds: 600},
 	}
 	policy := &clusterupgrade.JobPolicy{ExecutorImage: image, Deployment: "site-agent"}
 	driver := driverUnder(policy, kube, nil, "test-member", child)

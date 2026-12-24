@@ -29,7 +29,7 @@ func TestImageOnlyAttemptDoesNotUseStockState(t *testing.T) {
 	child := &rlark.ClusterUpgradeJob{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "lab", Name: "isolated-upgrade", UID: "attempt-uid"},
 		Spec: rlark.ClusterUpgradeJobSpec{
-			Image: image, AutoRollback: true,
+			Image: image, AutoRollback: true, TimeoutSeconds: 600,
 			ConfigPatch: "apiVersion: rlark.io/v1alpha1\nkind: DeployConfig\nplane: data\nkubernetes:\n  agent-image: " + image + "\n  image: " + image + "\n",
 		},
 	}

@@ -16,10 +16,6 @@ import (
 // upgradeJob is the Job that runs the rlark-upgrade image; each driver adds its own executor settings.
 func (d *policyDriver) upgradeJob(rollbackImage, configRef string) *batchv1.Job {
 	spec := d.child.Spec
-	timeout := spec.TimeoutSeconds
-	if timeout == 0 {
-		timeout = 600
-	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      d.jobName,
@@ -33,7 +29,7 @@ func (d *policyDriver) upgradeJob(rollbackImage, configRef string) *batchv1.Job 
 			TTLSecondsAfterFinished: ptr.To(int32(3600)),
 			// A failed health check takes half the timeout. Twice the timeout leaves room for the rollback before the
 			// deadline kills the Pod and its exit code is lost.
-			ActiveDeadlineSeconds: ptr.To(timeout * 2),
+			ActiveDeadlineSeconds: ptr.To(spec.TimeoutSeconds * 2),
 			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 				RestartPolicy:      corev1.RestartPolicyNever,
 				ServiceAccountName: d.serviceAccount,
@@ -44,7 +40,7 @@ func (d *policyDriver) upgradeJob(rollbackImage, configRef string) *batchv1.Job 
 						{Name: "TARGET_IMAGE", Value: spec.Image},
 						{Name: "ROLLBACK_IMAGE", Value: rollbackImage},
 						{Name: "AUTO_ROLLBACK", Value: fmt.Sprintf("%v", spec.AutoRollback)},
-						{Name: "HEALTH_CHECK_TIMEOUT", Value: fmt.Sprintf("%ds", timeout/2)},
+						{Name: "HEALTH_CHECK_TIMEOUT", Value: fmt.Sprintf("%ds", spec.TimeoutSeconds/2)},
 					},
 					VolumeMounts: []corev1.VolumeMount{{
 						Name: "deploy-config", MountPath: "/etc/rlark/" + deployConfigKey, SubPath: deployConfigKey,
