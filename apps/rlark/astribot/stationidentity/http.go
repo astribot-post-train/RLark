@@ -136,6 +136,31 @@ func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) 
 	writeJSON(w, http.StatusOK, summary)
 }
 
+// identified authenticates the caller of the cluster it names by its token; if it cannot, it has answered the request.
+func (a *API) identified(w http.ResponseWriter, r *http.Request, clusterID, token string) (evidence Evidence, ok bool) {
+	evidence, err := a.authenticate(r.Context(), clusterID, token)
+	if err == nil {
+		return evidence, true
+	}
+	log.Printf("identity for cluster %q: %v", clusterID, err)
+	if errors.Is(err, ErrIdentityUnavailable) {
+		writeError(w, http.StatusServiceUnavailable, "identity verification unavailable")
+	} else {
+		writeError(w, http.StatusUnauthorized, "identity rejected")
+	}
+	return Evidence{}, false
+}
+
+// withinRate counts a request of the node for what against its limit; if it is over, it has answered the request.
+func (a *API) withinRate(w http.ResponseWriter, limiter *NodeLimiter, evidence Evidence, what string) bool {
+	if limiter.Allow(evidence, a.Now()) {
+		return true
+	}
+	w.Header().Set("Retry-After", "1")
+	writeError(w, http.StatusTooManyRequests, what+" rate limit exceeded")
+	return false
+}
+
 // authenticate returns ErrIdentityUnavailable when the identity could not be read; any other error denies it.
 func (a *API) authenticate(ctx context.Context, clusterID, token string) (Evidence, error) {
 	if clusterID == "" {
@@ -156,9 +181,8 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	e, err := a.authenticate(r.Context(), req.ClusterID, token)
-	if err != nil {
-		writeAuthError(w, req.ClusterID, err)
+	e, ok := a.identified(w, r, req.ClusterID, token)
+	if !ok {
 		return
 	}
 	if err := validateObservation(req.Observation, a.Now()); err != nil {
@@ -166,9 +190,7 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !a.ObservationLimiter.Allow(e, a.Now()) {
-		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusTooManyRequests, "observation rate limit exceeded")
+	if !a.withinRate(w, a.ObservationLimiter, e, "observation") {
 		return
 	}
 	if err := a.Observations.Store(r.Context(), e, req.Observation); err != nil {

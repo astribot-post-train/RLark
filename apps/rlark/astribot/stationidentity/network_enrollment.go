@@ -66,18 +66,15 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	e, err := a.authenticate(r.Context(), req.ClusterID, token)
-	if err != nil {
-		writeAuthError(w, req.ClusterID, err)
+	e, ok := a.identified(w, r, req.ClusterID, token)
+	if !ok {
 		return
 	}
 	if err := req.validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !a.EnrollmentLimiter.Allow(e, a.Now()) {
-		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusTooManyRequests, "enrollment rate limit exceeded")
+	if !a.withinRate(w, a.EnrollmentLimiter, e, "enrollment") {
 		return
 	}
 	source, _, _ := net.SplitHostPort(r.RemoteAddr)

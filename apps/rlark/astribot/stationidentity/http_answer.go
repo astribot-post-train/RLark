@@ -2,7 +2,6 @@ package stationidentity
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"log"
 	"mime"
@@ -30,15 +29,6 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
-}
-
-func writeAuthError(w http.ResponseWriter, clusterID string, err error) {
-	log.Printf("identity for cluster %q: %v", clusterID, err)
-	if errors.Is(err, ErrIdentityUnavailable) {
-		writeError(w, http.StatusServiceUnavailable, "identity verification unavailable")
-		return
-	}
-	writeError(w, http.StatusUnauthorized, "identity rejected")
 }
 
 // refusal carries the request to writeError, which logs why it was refused:
