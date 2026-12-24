@@ -71,11 +71,9 @@ func (r *HeldRobotReconciler) SetupWithManager(mgr manager.Manager) error {
 }
 
 func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := r.Reader.Get(ctx, req.NamespacedName, admission); apierrors.IsNotFound(err) {
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read NodeAdmission: %w", err)
+	admission, err := orNone(readAdmission(ctx, r.Reader, req.Namespace, req.Name))
+	if admission == nil || err != nil {
+		return reconcile.Result{}, err
 	}
 	address := admission.Status.Address
 	// Redeemed: the machine has its tunnel. Joined: its record says so too.
@@ -110,14 +108,16 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 // keepNode answers the robot's management Node, made when there is none, with the category and the address its
 // admission gives it; one an agent has reported is left as it is.
 func (r *HeldRobotReconciler) keepNode(ctx context.Context, admission *stationv1alpha1.NodeAdmission) (*rlarkv1alpha1.Node, error) {
-	node := managementNode(admission.Spec.ClusterID, admission.Name)
-	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
+	node, err := orNone(readManagementNode(ctx, r.Reader, admission.Spec.ClusterID, admission.Name))
+	if err != nil {
+		return nil, err
+	}
+	if node == nil {
+		node = managementNode(admission.Spec.ClusterID, admission.Name)
 		node.Labels, node.Spec.Unschedulable = maps.Clone(admission.Spec.Labels), true
 		if err := r.Client.Create(ctx, node); err != nil {
 			return nil, fmt.Errorf("create the management Node of held robot %s: %w", admission.Name, err)
 		}
-	} else if err != nil {
-		return nil, fmt.Errorf("read the management Node of held robot %s: %w", admission.Name, err)
 	}
 	if node.Status.KubernetesNodeUID != "" {
 		return node, nil
@@ -195,8 +195,11 @@ func (r *HeldRobotReconciler) report(ctx context.Context, admission *stationv1al
 func (r *HeldRobotReconciler) keepRecord(
 	ctx context.Context, admission *stationv1alpha1.NodeAdmission, nodeUID string,
 ) (*stationv1alpha1.NetworkEnrollment, error) {
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(admission), enrollment); apierrors.IsNotFound(err) {
+	enrollment, err := orNone(readEnrollment(ctx, r.Reader, admission.Namespace, admission.Name))
+	if err != nil {
+		return nil, err
+	}
+	if enrollment == nil {
 		enrollment = &stationv1alpha1.NetworkEnrollment{
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: admission.Namespace, Name: admission.Name,
@@ -208,8 +211,6 @@ func (r *HeldRobotReconciler) keepRecord(
 			return nil, fmt.Errorf("create the record of held robot %s: %w", admission.Name, err)
 		}
 		return enrollment, nil
-	} else if err != nil {
-		return nil, fmt.Errorf("read the record of held robot %s: %w", admission.Name, err)
 	}
 	sameIdentity := enrollment.Spec.PublicKey == admission.Spec.PublicKey && enrollment.Spec.NodeUID == nodeUID
 	if sameIdentity && enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor {

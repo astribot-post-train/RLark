@@ -44,11 +44,9 @@ type StationTunnelRelease struct {
 }
 
 func (s StationTunnelRelease) Check(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	network := &stationv1alpha1.SiteNetwork{}
-	if err := s.Reader.Get(ctx, s.Network, network); apierrors.IsNotFound(err) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("read SiteNetwork: %w", err)
+	network, err := orNone(readSiteNetwork(ctx, s.Reader, s.Network))
+	if network == nil || err != nil {
+		return err
 	}
 	for _, node := range network.Spec.Nodes {
 		if node.ClusterID == op.Spec.ClusterID && node.NodeName == op.Spec.NodeName && node.PublicKey != "" {
@@ -65,8 +63,8 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 	if err := s.Check(ctx, op); err != nil {
 		return false, err
 	}
-	enrollment, err := readEnrollment(ctx, s.Reader, op.Namespace, op.Spec.NodeName)
-	if err != nil && !apierrors.IsNotFound(err) {
+	enrollment, err := orNone(readEnrollment(ctx, s.Reader, op.Namespace, op.Spec.NodeName))
+	if err != nil {
 		return false, err
 	}
 	if op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != "" {
@@ -124,10 +122,8 @@ func (s StationTunnelRelease) retireEnrollment(
 // releaseAdmission has the node's admission forget the machine's key, or
 // deletes one that is of no node and no Machine.
 func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	admission, err := readAdmission(ctx, s.Reader, op.Namespace, op.Spec.NodeName)
-	if apierrors.IsNotFound(err) {
-		return nil
-	} else if err != nil {
+	admission, err := orNone(readAdmission(ctx, s.Reader, op.Namespace, op.Spec.NodeName))
+	if admission == nil || err != nil {
 		return err
 	}
 	joinUID := op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation]

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -52,16 +51,11 @@ func (r *NodeReconciler) SetupWithManager(mgr manager.Manager) error {
 }
 
 func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	if err := r.Reader.Get(ctx, req.NamespacedName, enrollment); apierrors.IsNotFound(err) {
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read NetworkEnrollment: %w", err)
+	enrollment, err := orNone(readEnrollment(ctx, r.Reader, req.Namespace, req.Name))
+	if enrollment == nil || err != nil || enrollment.Status.Observation == nil {
+		return reconcile.Result{}, err
 	}
 	observation := enrollment.Status.Observation
-	if observation == nil {
-		return reconcile.Result{}, nil
-	}
 	now := r.Now().UTC()
 	node := &stationv1alpha1.NetworkEnrollmentNode{}
 	if enrollment.Status.Node != nil {
@@ -119,7 +113,7 @@ func (r *NodeReconciler) verifiedConditions(
 	if err != nil {
 		return nil, err
 	}
-	admission, err := r.admissionOf(ctx, enrollment)
+	admission, err := orNone(readAdmission(ctx, r.Reader, enrollment.Namespace, enrollment.Name))
 	if err != nil {
 		return nil, err
 	}
@@ -140,17 +134,6 @@ func (r *NodeReconciler) linkedCondition(ctx context.Context, enrollment *statio
 		return nodeCondition("RLarkLinked", metav1.ConditionFalse, "NodeNotReady", "the corresponding RLark Node is missing or not Ready"), nil
 	}
 	return nodeCondition("RLarkLinked", metav1.ConditionTrue, "NodeReady", "the corresponding RLark Node is Ready"), nil
-}
-
-// admissionOf is the NodeAdmission of the enrollment's name, nil when it has none.
-func (r *NodeReconciler) admissionOf(
-	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment,
-) (*stationv1alpha1.NodeAdmission, error) {
-	admission, err := readAdmission(ctx, r.Reader, enrollment.Namespace, enrollment.Name)
-	if apierrors.IsNotFound(err) {
-		return nil, nil
-	}
-	return admission, err
 }
 
 // networkCondition is what the node's probes of its peers say of its tunnel;
@@ -208,7 +191,7 @@ func (r *NodeReconciler) otherNode(
 	ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment, node *stationv1alpha1.NetworkEnrollmentNode, now time.Time,
 ) error {
 	observation := enrollment.Status.Observation
-	admission, err := r.admissionOf(ctx, enrollment)
+	admission, err := orNone(readAdmission(ctx, r.Reader, enrollment.Namespace, enrollment.Name))
 	if err != nil {
 		return err
 	}

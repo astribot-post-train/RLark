@@ -12,7 +12,6 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -49,19 +48,17 @@ func (r *NodeClassReconciler) SetupWithManager(mgr manager.Manager) error {
 }
 
 func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	var class stationv1alpha1.NodeClass
-	if err := r.Reader.Get(ctx, types.NamespacedName{Name: req.Name}, &class); apierrors.IsNotFound(err) {
-		// Its nodes stay as they are; a class is removed when none are left.
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read NodeClass %s: %w", req.Name, err)
+	class, err := orNone(readNodeClass(ctx, r.Reader, req.Name))
+	// The nodes of a class that is gone stay as they are; it is removed when none are left.
+	if class == nil || err != nil {
+		return reconcile.Result{}, err
 	}
 	var admissions stationv1alpha1.NodeAdmissionList
 	if err := r.Reader.List(ctx, &admissions); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list the NodeAdmissions of NodeClass %s: %w", class.Name, err)
 	}
 	if kind, _ := class.Identity(); kind == stationv1alpha1.MachineCategoryRobot {
-		if err := r.giveStations(ctx, &class, admissions.Items); err != nil {
+		if err := r.giveStations(ctx, class, admissions.Items); err != nil {
 			return reconcile.Result{}, err
 		}
 	}
@@ -70,7 +67,7 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		if admission.Spec.NodeClass != class.Name {
 			continue
 		}
-		wanted := classLabels(&class, admission)
+		wanted := classLabels(class, admission)
 		if !reflect.DeepEqual(admission.Spec.Labels, wanted) || !reflect.DeepEqual(admission.Spec.Taints, class.Spec.Taints) {
 			admission.Spec.Labels, admission.Spec.Taints = wanted, class.Spec.Taints
 			if err := r.Client.Update(ctx, admission); err != nil {
@@ -78,7 +75,7 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 					admission.Namespace, admission.Name, class.Name, err)
 			}
 		}
-		if err := r.labelNode(ctx, &class, admission); err != nil {
+		if err := r.labelNode(ctx, class, admission); err != nil {
 			return reconcile.Result{}, err
 		}
 	}
@@ -91,11 +88,9 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 func (r *NodeClassReconciler) labelNode(
 	ctx context.Context, class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission,
 ) error {
-	node := managementNode(admission.Spec.ClusterID, admission.Name)
-	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("read RLark Node %s/%s: %w", admission.Spec.ClusterID, admission.Name, err)
+	node, err := orNone(readManagementNode(ctx, r.Reader, admission.Spec.ClusterID, admission.Name))
+	if node == nil || err != nil {
+		return err
 	}
 	given := node.Annotations[nodeClassLabelsAnnotation]
 	declared := strings.Join(slices.Sorted(maps.Keys(admission.Spec.Labels)), ",")

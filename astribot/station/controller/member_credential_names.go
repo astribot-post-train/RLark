@@ -50,12 +50,12 @@ func (r *MemberCredentialReconciler) SetupWithManager(mgr manager.Manager) error
 
 // Reconcile looks again every credentialInterval: at a credential written since, and at one that could not be kept.
 func (r *MemberCredentialReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	siteNetwork := &stationv1alpha1.SiteNetwork{}
 	if req.NamespacedName != r.Network {
 		return reconcile.Result{}, nil
 	}
-	if err := r.Reader.Get(ctx, r.Network, siteNetwork); err != nil {
-		return reconcile.Result{}, client.IgnoreNotFound(err)
+	siteNetwork, err := orNone(readSiteNetwork(ctx, r.Reader, r.Network))
+	if siteNetwork == nil || err != nil {
+		return reconcile.Result{}, err
 	}
 	if err := r.keep(ctx, siteNetwork.Spec.Names); err != nil {
 		log.FromContext(ctx).Error(err, "keep the member credentials")

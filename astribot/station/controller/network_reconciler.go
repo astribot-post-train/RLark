@@ -103,11 +103,9 @@ func (r *NetworkReconciler) Reconcile(ctx context.Context, req reconcile.Request
 }
 
 func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, error) {
-	var siteNetwork stationv1alpha1.SiteNetwork
-	if err := r.reader.Get(ctx, r.network, &siteNetwork); apierrors.IsNotFound(err) {
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read SiteNetwork: %w", err)
+	siteNetwork, err := orNone(readSiteNetwork(ctx, r.reader, r.network))
+	if siteNetwork == nil || err != nil {
+		return reconcile.Result{}, err
 	}
 	var enrollments stationv1alpha1.NetworkEnrollmentList
 	if err := r.reader.List(ctx, &enrollments); err != nil {
@@ -146,7 +144,7 @@ func (r *NetworkReconciler) reconcile(ctx context.Context) (reconcile.Result, er
 	if err := r.answerAdmissions(ctx, pass, now); err != nil {
 		return reconcile.Result{}, err
 	}
-	return reconcile.Result{RequeueAfter: linkInterval}, r.writeStatus(ctx, &siteNetwork, *status, conditions, now)
+	return reconcile.Result{RequeueAfter: linkInterval}, r.writeStatus(ctx, siteNetwork, *status, conditions, now)
 }
 
 // writeStatus writes the SiteNetwork's status with its conditions, and the

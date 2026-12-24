@@ -124,6 +124,12 @@ func isInstance(node *corev1.Node, uid string) bool {
 	return string(node.UID) == uid && node.DeletionTimestamp == nil
 }
 
+// mayBeInstance is isInstance for an operation that learns the UID of its Node from the one it finds: with none yet it
+// may be any Node that is not going.
+func mayBeInstance(node *corev1.Node, uid string) bool {
+	return isInstance(node, uid) || uid == "" && node.DeletionTimestamp == nil
+}
+
 func cordon(ctx context.Context, client kubernetes.Interface, node *corev1.Node) error {
 	if node.Spec.Unschedulable {
 		return nil

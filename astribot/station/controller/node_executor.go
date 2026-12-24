@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,10 +38,7 @@ func findNode(
 	if err != nil {
 		return nil, nil, err
 	}
-	node, err := member.CoreV1().Nodes().Get(ctx, op.Spec.NodeName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return member, nil, nil
-	}
+	node, err := orNone(member.CoreV1().Nodes().Get(ctx, op.Spec.NodeName, metav1.GetOptions{}))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read member node: %w", err)
 	}
@@ -151,7 +147,7 @@ func (e *NodeLifecycleExecutor) removalPreflight(ctx context.Context, op *statio
 	if node == nil && op.Spec.NodeUID != "" {
 		return "", fmt.Errorf("cluster %s has no node %s to remove", op.Spec.ClusterID, op.Spec.NodeName)
 	}
-	if node != nil && !isInstance(node, cmp.Or(op.Spec.NodeUID, string(node.UID))) {
+	if node != nil && !mayBeInstance(node, op.Spec.NodeUID) {
 		return "", ErrNodeIdentityChanged
 	}
 	if err := e.PeerCleaner.Check(ctx, op); err != nil {
@@ -198,7 +194,7 @@ func (e *NodeLifecycleExecutor) verifyNode(ctx context.Context, op *stationv1alp
 	if node == nil {
 		return false, op.Status.NodeUID, nil
 	}
-	if !isInstance(node, cmp.Or(op.Status.NodeUID, string(node.UID))) {
+	if !mayBeInstance(node, op.Status.NodeUID) {
 		return false, "", ErrNodeIdentityChanged
 	}
 	return nodeReady(node), string(node.UID), nil
@@ -310,11 +306,9 @@ func (e *NodeLifecycleExecutor) verifyRemoval(ctx context.Context, op *stationv1
 // listedNode is the management plane's Node of the operation's Node; nil when
 // it has none, and an error when it is another Node's.
 func (e *NodeLifecycleExecutor) listedNode(ctx context.Context, op *stationv1alpha1.NodeOperation) (*rlarkv1alpha1.Node, error) {
-	listed := managementNode(op.Namespace, op.Spec.NodeName)
-	if err := e.Management.Get(ctx, client.ObjectKeyFromObject(listed), listed); apierrors.IsNotFound(err) {
-		return nil, nil
-	} else if err != nil {
-		return nil, fmt.Errorf("read the management plane's Node: %w", err)
+	listed, err := orNone(readManagementNode(ctx, e.Management, op.Namespace, op.Spec.NodeName))
+	if listed == nil || err != nil {
+		return nil, err
 	}
 	// A returned robot's Node without a UID yet is one the cluster agent is
 	// making again from a read of it before it went (its status is written
@@ -328,10 +322,8 @@ func (e *NodeLifecycleExecutor) listedNode(ctx context.Context, op *stationv1alp
 }
 
 func (e *NodeLifecycleExecutor) removeEnrollment(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	enrollment, err := readEnrollment(ctx, e.Management, op.Namespace, op.Spec.NodeName)
-	if apierrors.IsNotFound(err) {
-		return nil
-	} else if err != nil {
+	enrollment, err := orNone(readEnrollment(ctx, e.Management, op.Namespace, op.Spec.NodeName))
+	if enrollment == nil || err != nil {
 		return err
 	}
 	if op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {

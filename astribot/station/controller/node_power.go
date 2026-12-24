@@ -6,7 +6,6 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -36,10 +35,11 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	case state == "off":
 		return true, p.note(ctx, op, "powered off")
 	}
-	wanted := managementNode(op.Namespace, op.Spec.NodeName)
-	if err := p.Management.Get(ctx, client.ObjectKeyFromObject(wanted), wanted); err != nil && !apierrors.IsNotFound(err) {
+	wanted, err := orNone(readManagementNode(ctx, p.Management, op.Namespace, op.Spec.NodeName))
+	if err != nil {
 		return false, fmt.Errorf("read the robot's wanted power: %w", err)
-	} else if err != nil {
+	}
+	if wanted == nil {
 		return false, fmt.Errorf("the management plane has no Node %s to set the robot's power on", op.Spec.NodeName)
 	}
 	// One press of its own per removal: a robot wanted off before may have been started at the vendor's page since,

@@ -91,9 +91,9 @@ type classMachine struct {
 
 // machine reads the class and its accounts, which the caller clears.
 func (s NodeClassAccess) machine(ctx context.Context, className string, at MachineAddress) (classMachine, error) {
-	class := &stationv1alpha1.NodeClass{}
-	if err := s.Reader.Get(ctx, types.NamespacedName{Name: className}, class); err != nil {
-		return classMachine{}, fmt.Errorf("read NodeClass %s: %w", className, err)
+	class, err := readNodeClass(ctx, s.Reader, className)
+	if err != nil {
+		return classMachine{}, err
 	}
 	if class.Spec.Access == nil {
 		return classMachine{}, fmt.Errorf("NodeClass %s declares no access", className)

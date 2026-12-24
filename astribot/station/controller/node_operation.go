@@ -48,14 +48,9 @@ const verifyPatience = 5 * time.Minute
 const handoverPoll = 500 * time.Millisecond
 
 func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
-	op := &stationv1alpha1.NodeOperation{}
-	if err := r.Reader.Get(ctx, req.NamespacedName, op); apierrors.IsNotFound(err) {
-		return reconcile.Result{}, nil
-	} else if err != nil {
-		return reconcile.Result{}, fmt.Errorf("read node operation: %w", err)
-	}
-	if op.DeletionTimestamp != nil {
-		return reconcile.Result{}, nil
+	op, err := orNone(readOperation(ctx, r.Reader, req.Namespace, req.Name))
+	if op == nil || err != nil || op.DeletionTimestamp != nil {
+		return reconcile.Result{}, err
 	}
 	// Blocked is terminal: the stage stopped with a recorded reason. An
 	// administrator retries by asking for a new operation (a new request ID),

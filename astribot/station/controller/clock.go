@@ -55,9 +55,9 @@ func (r *ClockReporter) Start(ctx context.Context) error {
 }
 
 func (r *ClockReporter) report(ctx context.Context) error {
-	network := &stationv1alpha1.SiteNetwork{}
-	if err := r.Reader.Get(ctx, r.Network, network); err != nil {
-		return fmt.Errorf("read SiteNetwork: %w", err)
+	network, err := readSiteNetwork(ctx, r.Reader, r.Network)
+	if err != nil {
+		return err
 	}
 	enrollments := &stationv1alpha1.NetworkEnrollmentList{}
 	if err := r.Reader.List(ctx, enrollments); err != nil {

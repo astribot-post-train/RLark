@@ -32,14 +32,33 @@ func managementNode(namespace, name string) *rlarkv1alpha1.Node {
 	return &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
 }
 
-// readRecord reads one record of a node into record. Its error names the record and wraps the API's:
-// apierrors.IsNotFound tells a missing one.
+// readRecord reads one record of the management plane into record. Its error names the record and wraps the API's.
 func readRecord[T client.Object](ctx context.Context, reader client.Reader, kind, namespace, name string, record T) (T, error) {
 	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, record); err != nil {
 		var none T
 		return none, fmt.Errorf("read %s %s: %w", kind, name, err)
 	}
 	return record, nil
+}
+
+// orNone answers a record that is missing with nil instead of an error.
+func orNone[T any](record *T, err error) (*T, error) {
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	return record, err
+}
+
+func readManagementNode(ctx context.Context, reader client.Reader, namespace, name string) (*rlarkv1alpha1.Node, error) {
+	return readRecord(ctx, reader, "RLark Node", namespace, name, &rlarkv1alpha1.Node{})
+}
+
+func readNodeClass(ctx context.Context, reader client.Reader, name string) (*stationv1alpha1.NodeClass, error) {
+	return readRecord(ctx, reader, "NodeClass", "", name, &stationv1alpha1.NodeClass{})
+}
+
+func readSiteNetwork(ctx context.Context, reader client.Reader, name types.NamespacedName) (*stationv1alpha1.SiteNetwork, error) {
+	return readRecord(ctx, reader, "SiteNetwork", name.Namespace, name.Name, &stationv1alpha1.SiteNetwork{})
 }
 
 func readAdmission(ctx context.Context, reader client.Reader, namespace, name string) (*stationv1alpha1.NodeAdmission, error) {
@@ -81,11 +100,12 @@ func (r ManagementClusterResolver) ClusterOfNamespace(ctx context.Context, names
 
 // Namespace returns the management namespace of a registered cluster.
 func (r ManagementClusterResolver) Namespace(ctx context.Context, clusterID string) (string, error) {
-	cluster := &rlarkv1alpha1.Cluster{}
-	if err := r.Reader.Get(ctx, types.NamespacedName{Name: clusterID}, cluster); apierrors.IsNotFound(err) {
+	cluster, err := orNone(readRecord(ctx, r.Reader, "RLark Cluster", "", clusterID, &rlarkv1alpha1.Cluster{}))
+	if err != nil {
+		return "", err
+	}
+	if cluster == nil {
 		return "", ErrInvalidRegistration
-	} else if err != nil {
-		return "", fmt.Errorf("read RLark Cluster %s: %w", clusterID, err)
 	}
 	return cluster.Spec.AgentNamespace, nil
 }
@@ -95,11 +115,9 @@ func (r ManagementClusterResolver) Namespace(ctx context.Context, clusterID stri
 type ManagementNodeReadiness struct{ Reader client.Reader }
 
 func (r ManagementNodeReadiness) Ready(ctx context.Context, namespace, nodeName string) (bool, error) {
-	node := managementNode(namespace, nodeName)
-	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
-		return false, nil
-	} else if err != nil {
-		return false, fmt.Errorf("read RLark Node %s/%s: %w", namespace, nodeName, err)
+	node, err := orNone(readManagementNode(ctx, r.Reader, namespace, nodeName))
+	if node == nil || err != nil {
+		return false, err
 	}
 	return apimeta.IsStatusConditionTrue(node.Status.Conditions, "Ready"), nil
 }
@@ -114,10 +132,8 @@ type StationJoinedReadiness struct {
 }
 
 func (r StationJoinedReadiness) Ready(ctx context.Context, namespace, nodeName, nodeUID string) (bool, error) {
-	enrollment, err := readEnrollment(ctx, r.Reader, namespace, nodeName)
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	} else if err != nil {
+	enrollment, err := orNone(readEnrollment(ctx, r.Reader, namespace, nodeName))
+	if enrollment == nil || err != nil {
 		return false, err
 	}
 	if nodeState(enrollment) == stationv1alpha1.NodeStateConflict {
