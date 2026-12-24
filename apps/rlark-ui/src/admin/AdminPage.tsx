@@ -31,10 +31,7 @@ import {
 } from "../utils/nodes";
 import { isNodeCategory, NODE_CATEGORIES } from "../utils/nodeVisibility";
 import { buildNodeWorkloads } from "../utils/nodeWorkloads";
-import {
-  NODE_CATEGORY_KEYS,
-  getRemovedLabelKeys,
-} from "../utils/nodeBatchMetadata";
+import { getRemovedLabelKeys } from "../utils/nodeBatchMetadata";
 import { useAutoRefresh } from "../hooks";
 import { MetricCard, RefreshOverlay, StatusBadge } from "../components/shared";
 import { NodeResourceBrowser } from "../astribot/components/NodeResourceBrowser";
@@ -61,7 +58,7 @@ const NODE_MANAGED_ANNOTATION_KEYS = [
 // fallback but must never be written as an annotation.
 const NODE_MANAGED_KEYS = new Set<string>([
   ...NODE_MANAGED_ANNOTATION_KEYS,
-  ...NODE_CATEGORY_KEYS,
+  NODE_CATEGORY_LABEL,
 ]);
 
 type BatchMetadataField = "location" | "categories" | "gpu" | "device";
