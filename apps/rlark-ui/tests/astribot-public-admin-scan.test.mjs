@@ -11,6 +11,7 @@ const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.p
 const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationView.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
@@ -26,6 +27,7 @@ const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationCardControls.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const card = await readStationCard();
@@ -158,7 +160,7 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower, refreshAll: refreshRobotPowerNodes \}/);
   assert.match(stations, /useNodeEvents\([\s\S]*?\),\s*!publicInventory,?\s*\)/);
   assert.match(stations, /fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
-  assert.match(stations, /metadata\?\.labels \?\? robot\.labels/);
+  assert.match(stations, /metadata\.labels \?\? robot\.labels/);
   assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
   const restartAPI = apiSource.slice(apiSource.indexOf("requestRestart(node:"), apiSource.indexOf("// Home (初始姿势)"));
   assert.match(restartAPI, /if \(webBase\(\) === "\/rlark"\)/);

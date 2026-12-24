@@ -6,6 +6,7 @@ import { readStationCard } from "./read-station-card.mjs";
 const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationView.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
@@ -21,6 +22,7 @@ const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationCardControls.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const operator = (await Promise.all([
@@ -28,9 +30,13 @@ const operator = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 // The frame the administrator's page shares with the robot operator's page.
-const shared = await readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8");
+const shared = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/StationsSharedView.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/StationsTabsRow.tsx", import.meta.url), "utf8"),
+])).join("\n");
 const card = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useCardMedia.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/CameraStrip.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
   readStationCard(),
@@ -47,9 +53,14 @@ const panel = (await Promise.all([
 const dialog = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraDialogMedia.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/cameraPlayback.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useModalDialog.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
 ])).join("\n");
-const dialogShell = await readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8");
+const dialogShell = (await Promise.all([
+  readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/useModalDialog.ts", import.meta.url), "utf8"),
+])).join("\n");
 const fields = await readFile(new URL("../src/astribot/pages/StationFields.tsx", import.meta.url), "utf8");
 const nodeLinks = await readFile(new URL("../src/astribot/components/NodeLinks.tsx", import.meta.url), "utf8");
 const cardsIndex = await readFile(new URL("../src/astribot/pages/StationsCards.css", import.meta.url), "utf8");
@@ -80,8 +91,9 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
   assert.match(shared, /className="stations-phase-tabs"/);
   assert.match(shared, /className="stations-toolbar"/);
   assert.match(shared, /className="stations-group stations-robot-group"/);
-  assert.match(page, /<StationCardGroup key=\{group\.id\}/);
-  assert.match(page, /<StationGroup \{\.\.\.page\.groupToggle\(group\)\}/);
+  assert.match(page, /<StationCardGroup\s+key=\{group\.id\}/);
+  assert.match(page, /heading=\{page\.groupToggle\(group\)\}/);
+  assert.match(page, /<StationGroup \{\.\.\.heading\}/);
   assert.match(page, /className="stations-table-clusters"/);
   assert.match(page, /<CardGrid/);
   assert.match(page, /<StationDetailPanel/);
@@ -101,7 +113,7 @@ test("the site-node page keeps the toolbar and groups robot clusters apart in a 
 
 test("one station opens at a time and its detail opens as a dialog", () => {
   assert.match(page, /const \[openKey, setOpenKey\] = useState\(""\)/);
-  assert.match(page, /expanded=\{overlayState\.openKey === key\}/);
+  assert.match(page, /expanded: overlayState\.openKey === report\.key,[\s\S]*?const \{ key, \.\.\.view \} = station;[\s\S]*?<StationCard\s+\{\.\.\.view\}/);
   assert.match(page, /aria-expanded=\{expanded\}/);
   assert.match(page, /const toggleOpen =/);
   assert.match(page, /const closePanel =/);
@@ -121,7 +133,7 @@ test("administrator details use the registered cluster identity and guest reads 
   assert.match(page, /publicInventory \? loadPublicInventory\(signal\) : loadManagedStations\(signal\)/);
   assert.match(page, /const loadPublicInventory = async[\s\S]*?setSiteDataState\("unavailable"\);\s*\};\s*const loadManagedStations/);
   assert.match(panel, /const bodyStateClusterID = cluster\?\.id \?\? station\.spec\.clusterID/);
-  assert.match(panel, /robot && bodyStateClusterID && station\.spec\.nodeUID && \(?\s*<StationBodyStatePanel[\s\S]*?clusterID=\{bodyStateClusterID\}/);
+  assert.match(panel, /robot && bodyStateClusterID && \(?\s*<StationBodyStatePanel[\s\S]*?clusterID=\{bodyStateClusterID\}\s*uid=\{station\.spec\.nodeUID\}/);
   assert.match(operator, /new URLSearchParams\(\{ cluster_id: detail\.spec\.clusterID, node_uid: detail\.spec\.nodeUID \}\)/);
 });
 
@@ -241,7 +253,8 @@ test("a faulted power state and the Node's power note are visible", () => {
 test("home is one press and its stop is always at hand", () => {
   for (const source of [controls, robotPose, card, panel, page]) assert.doesNotMatch(source, /onPointerDown|setInterval\(tick|releasePoseSessions|按住回位/);
   // The page's stop is outside the filters, the views and the choice, and moves into an open dialog.
-  assert.match(page, /heldRobots\.length > 0 && \(stopHost \? createPortal\(stopAll, stopHost\) : stopAll\)/);
+  assert.match(page, /heldRobots\.length > 0 && <StopAll robots=\{heldRobots\} host=\{stopHost\}/);
+  assert.match(page, /function StopAll\([\s\S]*?return host \? createPortal\(stopAll, host\) : stopAll;/);
   assert.match(page, /const stopHost = confirmHost \?\? toastHost/);
   assert.match(page, /isRobotNode\(robot\.labels\) && !retired\.has\(robot\.key\)/);
   // The host of an open dialog takes no clicks itself.
@@ -274,7 +287,9 @@ test("the detail panel uses the full row for identity, network and conditions", 
   assert.match(panel, /data-detail-title tabIndex=\{-1\}/);
   assert.doesNotMatch(panel, /titleRef|useEffect\(\(\) => \{\s*\/\/ Keep the keyboard focus/);
   assert.match(dialogShell, /showModal\(\)/);
-  assert.match(dialogShell, /querySelector\("\.station-camera-dialog\[open\]"\)/);
+  assert.match(dialogShell, /if \(covered\) event\.preventDefault\(\);[\s\S]*?onCancel=\{cancel\}/);
+  assert.match(page, /<StationDetail\s[\s\S]*?covered=\{Boolean\(zoom\)\}/);
+  assert.match(operator, /<StationDetailDialog [^>]*covered=\{Boolean\(zoom\)\}/);
   assert.match(dialogShell, /querySelector<HTMLElement>\("\[data-detail-title\]"\)\?\.focus\(\{ preventScroll: true \}\)/);
   // The identity-verification note is a muted line unless it is a mismatch, which stays an alert like it is on
   // the tile and the inventory row.
@@ -361,7 +376,7 @@ test("one rate and one live-stream maximum are set on the page, not on a picture
   for (const picture of [card, dialog]) assert.doesNotMatch(picture, /<select/);
   assert.match(page, /<CameraPreviewDialog[\s\S]*?fps=\{fps\}/);
   assert.match(page, /<CameraWallView[\s\S]*?fps=\{fps\}/);
-  assert.match(page, /liveEnabled=\{viewState\.cardLive\}\s*fps=\{viewState\.fps\}/);
+  assert.match(page, /liveEnabled: viewState\.cardLive, fps: viewState\.fps \}/);
 });
 
 test("changing the rate restarts the card's single stream at the new fps", () => {
@@ -394,11 +409,12 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className=\{`station-tile-phase status/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
   assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
-  assert.match(card, /target\.textContent = t\("抽帧", "Snapshots"\)/);
-  assert.match(card, /label\.textContent = snapshots \? \(zh \? "抽帧" : "Snapshots"\) : ""/);
+  assert.match(card, /function noFramesLabel\([\s\S]*?text: t\("抽帧", "Snapshots"\)/);
+  assert.match(card, /if \(!snapshots\) return \{ text: "", title: "" \};\s*return \{\s*text: t\("抽帧", "Snapshots"\)/);
+  assert.match(card, /if \(!streaming\) writeRateLabel\(measuredFps\.current, \{ text: stillsText, title: stillsTitle \}\)/);
   assert.match(card, /const disconnect = \(\) => \{[\s\S]*?onDisconnected\(refusal\)/);
   assert.match(card, /connection = undefined;\s*onDisconnected\(refusal\)/);
-  assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeSnapshotsLabel\(measuredFps\.current, refusal, zh\)/);
+  assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeRateLabel\(measuredFps\.current, noFramesLabel\(refusal, zh\)\)/);
   // The dialog keeps its own measured rate, apart from the card's.
   assert.match(dialog, /station-preview-actual-fps/);
 });
@@ -433,10 +449,12 @@ test("robot telemetry starts visible and metadata shares one closed disclosure",
   const body = await readFile(new URL("../src/astribot/pages/StationBodyStatePanel.tsx", import.meta.url), "utf8");
   const models = await readFile(new URL("../src/astribot/pages/RobotModels.tsx", import.meta.url), "utf8");
   assert.match(panel, /className="station-detail-robot"[\s\S]*?<NodeCameras[\s\S]*?<StationBodyStatePanel/);
-  assert.match(panel, /<StationBodyStatePanel[\s\S]*?\/>\s*\)\}\s*<details className="station-detail-metadata">[\s\S]*?<StationMetadataColumns[\s\S]*?<NodeLinks[\s\S]*?<\/details>/);
+  assert.match(panel, /<StationBodyStatePanel[\s\S]*?\/>\s*\)\}\s*<StationMetadata\s/);
+  assert.match(panel, /function StationMetadata\([\s\S]*?return \(\s*<details className="station-detail-metadata">[\s\S]*?<StationMetadataColumns[\s\S]*?<NodeLinks[\s\S]*?<\/details>/);
   assert.match(body, /<section className="station-body"/);
   assert.doesNotMatch(body, /<details|onToggle/);
-  assert.match(body, /<table\s+className="station-body-table station-body-poses"[\s\S]*?<table\s+className="station-body-table station-body-joints"/);
+  assert.match(body, /<table\s+className=\{`station-body-table \$\{className\}`\}/);
+  assert.match(body, /<BodyTable[^<]*className="station-body-poses"[\s\S]*?<BodyTable[^<]*className="station-body-joints"/);
   assert.match(body, /<PoseValues\s+axes=\{positionAxes\}[\s\S]*?<PoseValues\s+axes=\{orientationAxes\}/);
   assert.match(models, /<article className="robot-model-card"[\s\S]*?<header className="robot-model-header">[\s\S]*?<div className="robot-model-capabilities">[\s\S]*?<\/article>/);
 });
@@ -488,7 +506,7 @@ test("an offline robot offers Rejoin beside Re-check, and Rejoin explains instea
 
 test("an online S1U robot offers a confirmed whole-machine restart through the one-shot Node label", () => {
   // The entry exists only for a Bound S1U robot: the tuner that acts on the label is the robot Addon's.
-  assert.match(page, /machineModel\(fleet\.labelsOf\(item\)\)\.toLowerCase\(\) === "s1u"/);
+  assert.match(page, /machineModel\(labels\)\.toLowerCase\(\) === "s1u"/);
   assert.match(page, /stationPhase\(item\) === "Bound"/);
   assert.match(page, /const restartPress = async \(item: StationItem\)/);
   // The confirmation says someone must be on site and that a Run is interrupted, not waited for.
@@ -518,7 +536,7 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
   assert.match(restartLib, /export function outstandingRestart/);
   assert.match(page, /outstandingRestart\(observation\)/);
   assert.match(page, /blocked:\s*outstanding &&/);
-  assert.match(page, /restart\.requests\[keyOf\(item\)\]/);
+  assert.match(page, /restart\.requests\[key\]/);
   // The card shows the state and the control group; the request is followed on the Node by name on a bounded series.
   assert.match(card, /station-tile-restart/);
   assert.match(card, /station-tile-action-group is-restart/);
@@ -663,7 +681,7 @@ test("robots keep their places whoever holds them, in a fixed order, and are wan
   assert.match(page, /holderMachines\[item\.metadata\.name\]\)/);
   assert.match(card, /归厂商使用/);
   assert.match(page, /<RobotControls[\s\S]*?robots=\{entries\}[\s\S]*?chosen=\{chosenEntries\}[\s\S]*?power=\{power\}[\s\S]*?zh=\{zh\}[\s\S]*?showMessage=\{false\}[\s\S]*?showCount=\{entries\.length !== holderItems\.length\}[\s\S]*?showStop=\{false\}[\s\S]*?showHome=\{false\}[\s\S]*?\/>/);
-  assert.match(page, /期望回位（\$\{chosenEntries\.length\} 台）/);
+  assert.match(page, /期望回位（\$\{chosenCount\} 台）/);
 });
 
 test("no page asks with window.confirm, which an embedded browser answers unseen", async () => {

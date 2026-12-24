@@ -12,6 +12,7 @@ import { NodeLinks } from "../components/NodeLinks";
 import { RobotNodeControls } from "../components/RobotControls";
 import { NodeCameras } from "../components/NodeCameras";
 import { useNodeNetworks } from "../components/useNodeNetworks";
+import { isZh } from "../i18n";
 import { nodeNetworkKey } from "../lib/nodeNetwork";
 import "../components/nodeNetwork.css";
 
@@ -51,7 +52,7 @@ export function NodeDetailReal({
   onDisplayNameSaved?: (node: CRDNode) => void;
   showConditions?: boolean;
 }) {
-  const zh = c.nav.overview === "总览";
+  const zh = isZh(c);
   const networks = useNodeNetworks(useMemo(() => [node], [node]));
 
   return (

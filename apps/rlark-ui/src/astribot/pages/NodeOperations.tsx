@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, Server, X } from "lucide-react";
+import { RefreshCw, Server } from "lucide-react";
 import type { NodeOperation } from "../api";
+import { Drawer } from "../components/Drawer";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeName, type NodeRef } from "../components/NodeName";
+import { StatusPill } from "../components/StatusPill";
+import { useAbortableRead } from "../components/useAbortableRead";
 import { bilingual } from "../i18n";
 import { operationStatusClass, pollNodeOperation, readNodeOperations } from "../lib/nodeOperation";
 
@@ -9,11 +13,27 @@ type NodeLookup = (namespace: string, name: string) => NodeRef;
 
 function OperationPhase({ operation }: { operation: NodeOperation }) {
   const phase = operation.status?.phase;
+  return <StatusPill tone={operationStatusClass(phase)}>{phase ?? "Pending"}</StatusPill>;
+}
+
+function OperationRow({ operation, nodeAt, onOpen }: {
+  operation: NodeOperation;
+  nodeAt: NodeLookup;
+  onOpen: () => void;
+}) {
+  const { action, nodeName } = operation.spec;
   return (
-    <span className={`status ${operationStatusClass(phase)}`}>
-      <i />
-      {phase ?? "Pending"}
-    </span>
+    <button type="button" className="station-operation-history-row" onClick={onOpen}>
+      <span>
+        <strong>
+          <NodeName node={nodeAt(operation.metadata.namespace, nodeName)} />
+        </strong>
+        <small className="muted">
+          {action} · {operation.status?.stage ?? "—"}
+        </small>
+      </span>
+      <OperationPhase operation={operation} />
+    </button>
   );
 }
 
@@ -25,78 +45,62 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
   onClose: () => void;
 }) {
   const t = bilingual(zh);
-  const close = t("关闭", "Close");
   return (
-    <>
-      <div className="addon-drawer-overlay stations-operation-overlay" onClick={onClose} />
-      <aside
-        className="addon-drawer station-drawer station-operation-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="station-operation-title"
-      >
-        <div className="addon-drawer-header station-drawer-header">
-          <div>
-            <span className="eyebrow">
-              <Server size={13} />
-              Station
-            </span>
-            <h3 id="station-operation-title">{t("节点操作状态", "Node operation status")}</h3>
-            <small className="muted">
-              {operation.spec.action} ·{" "}
-              <NodeName node={nodeAt(operation.metadata.namespace, operation.spec.nodeName)} />
-            </small>
-          </div>
-          <button type="button" className="icon-button" aria-label={close} title={close} onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
-        <div className="addon-drawer-body station-drawer-body">
-          <section className="station-drawer-section station-join-progress" aria-live="polite">
-            <OperationPhase operation={operation} />
-            <strong>{operation.status?.stage ?? t("等待控制器", "Waiting for controller")}</strong>
-            <small className="muted">{operation.metadata.name}</small>
-            {operation.status?.conditions?.map((condition) => (
-              <div key={condition.type} className="station-join-condition">
-                <strong>{condition.reason ?? condition.type}</strong>
-                <small className="muted">{condition.message}</small>
-              </div>
-            ))}
-            {error && <div className="cert-error" role="alert">{error}</div>}
-          </section>
-        </div>
-        <div className="addon-drawer-footer">
-          <button type="button" className="secondary-button" onClick={onClose}>{close}</button>
-        </div>
-      </aside>
-    </>
+    <Drawer
+      titleID="station-operation-title"
+      overlayClass="stations-operation-overlay"
+      className="station-drawer station-operation-drawer"
+      headClass="station-drawer-header"
+      head={
+        <>
+          <span className="eyebrow">
+            <Server size={13} />
+            Station
+          </span>
+          <h3 id="station-operation-title">{t("节点操作状态", "Node operation status")}</h3>
+          <small className="muted">
+            {operation.spec.action} ·{" "}
+            <NodeName node={nodeAt(operation.metadata.namespace, operation.spec.nodeName)} />
+          </small>
+        </>
+      }
+      zh={zh}
+      onClose={onClose}
+    >
+      <div className="addon-drawer-body station-drawer-body">
+        <section className="station-drawer-section station-join-progress" aria-live="polite">
+          <OperationPhase operation={operation} />
+          <strong>{operation.status?.stage ?? t("等待控制器", "Waiting for controller")}</strong>
+          <small className="muted">{operation.metadata.name}</small>
+          {operation.status?.conditions?.map((condition) => (
+            <div key={condition.type} className="station-join-condition">
+              <strong>{condition.reason ?? condition.type}</strong>
+              <small className="muted">{condition.message}</small>
+            </div>
+          ))}
+          <ErrorNotice message={error} />
+        </section>
+      </div>
+      <div className="addon-drawer-footer">
+        <button type="button" className="secondary-button" onClick={onClose}>{t("关闭", "Close")}</button>
+      </div>
+    </Drawer>
   );
 }
 
 // The operations of a cluster, and the one shown: read at once and every 3 s until it ends, for three minutes.
 function useNodeOperations(clusterID: string) {
   const [operations, setOperations] = useState<NodeOperation[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
   const [shown, setShown] = useState<NodeOperation>();
   const [shownError, setShownError] = useState("");
 
-  const load = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      setOperations(await readNodeOperations(clusterID));
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    void load();
-    // The panel is keyed by its cluster.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const { loading, error, reload } = useAbortableRead(
+    async (signal) => {
+      const latest = await readNodeOperations(clusterID);
+      if (!signal.aborted) setOperations(latest);
+    },
+    [clusterID],
+  );
 
   const shownName = shown?.metadata.name;
   useEffect(() => {
@@ -122,7 +126,7 @@ function useNodeOperations(clusterID: string) {
     setShown(operation);
     setShownError("");
   };
-  return { operations, loading, error, load, shown, shownError, show };
+  return { operations, loading, error, reload, shown, shownError, show };
 }
 
 // The node operations of one cluster (joins and removals), each opened in a drawer that follows it while it runs.
@@ -132,7 +136,7 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
   nodeAt: NodeLookup;
 }) {
   const t = bilingual(zh);
-  const { operations, loading, error, load, shown, shownError, show } = useNodeOperations(clusterID);
+  const { operations, loading, error, reload, shown, shownError, show } = useNodeOperations(clusterID);
   return (
     <>
       <section className="station-operation-history-panel">
@@ -141,7 +145,7 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
           <button
             type="button"
             className="icon-button"
-            onClick={() => void load()}
+            onClick={reload}
             disabled={loading}
             aria-label={t("刷新操作记录", "Refresh operations")}
             title={t("刷新", "Refresh")}
@@ -149,7 +153,7 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
             <RefreshCw size={15} />
           </button>
         </div>
-        {error && <div className="cert-error" role="alert">{error}</div>}
+        <ErrorNotice message={error} />
         {operations.length === 0 ? (
           <small className="muted">
             {loading ? t("正在加载…", "Loading…") : t("该集群没有操作记录", "No operations for this cluster")}
@@ -157,22 +161,12 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
         ) : (
           <div className="station-operation-history-list">
             {operations.map((operation) => (
-              <button
-                type="button"
-                className="station-operation-history-row"
+              <OperationRow
                 key={`${operation.metadata.namespace}/${operation.metadata.name}`}
-                onClick={() => show(operation)}
-              >
-                <span>
-                  <strong>
-                    <NodeName node={nodeAt(operation.metadata.namespace, operation.spec.nodeName)} />
-                  </strong>
-                  <small className="muted">
-                    {operation.spec.action} · {operation.status?.stage ?? "—"}
-                  </small>
-                </span>
-                <OperationPhase operation={operation} />
-              </button>
+                operation={operation}
+                nodeAt={nodeAt}
+                onOpen={() => show(operation)}
+              />
             ))}
           </div>
         )}

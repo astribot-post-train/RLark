@@ -874,6 +874,7 @@ test("unmute and metadata dimensions are not a frame until current video data is
 test("the card and dialog gate WHEP on the flag and keep the JPEG stream path", async () => {
   const card = (await Promise.all([
     readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCardMedia.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
   ])).join("\n");
@@ -881,6 +882,8 @@ test("the card and dialog gate WHEP on the flag and keep the JPEG stream path", 
     readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraDialogMedia.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/lib/cameraPlayback.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useModalDialog.ts", import.meta.url), "utf8"),
   ])).join("\n");
   const hook = await readFile(new URL("../src/astribot/components/useStationWhep.ts", import.meta.url), "utf8");
   for (const surface of [card, dialog]) assert.match(surface, /= useCameraTransport\(whepVideo/);

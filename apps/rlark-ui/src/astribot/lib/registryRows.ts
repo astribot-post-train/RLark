@@ -1,5 +1,5 @@
 import type { RegistryTagDetailPage } from "../registryApi.js";
-import { groupRegistryVersions, splitRepository, type RegistryVersion } from "./registryVersions.js";
+import { groupRegistryVersions, newestVersion, splitRepository, type RegistryVersion } from "./registryVersions.js";
 
 /** The first page of a repository's tags, or why it could not be read. */
 export type RepositoryPreview = { page: RegistryTagDetailPage } | { error: unknown };
@@ -19,9 +19,7 @@ function repositoryRow(name: string, preview: RepositoryPreview | undefined): Re
   const row = { name, ...splitRepository(name), preview };
   if (!preview || "error" in preview) return row;
   const versions = groupRegistryVersions(preview.page.items);
-  // The registry pages tags by name, so the first of several pages need not hold the newest one.
-  const latest = preview.page.next ? undefined : versions.find((version) => !version.unavailable);
-  return { ...row, versions, latest };
+  return { ...row, versions, latest: newestVersion(versions, !preview.page.next) };
 }
 
 function matchesTerm(row: RepositoryRow, term: string): boolean {

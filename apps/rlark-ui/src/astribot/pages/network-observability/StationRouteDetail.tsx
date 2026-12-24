@@ -1,5 +1,6 @@
 import { ArrowLeftRight, ArrowRight } from "lucide-react";
-import { bilingual } from "../../i18n";
+import { Fact } from "../../components/Fact";
+import { bilingual, type ZhEn } from "../../i18n";
 import { stationFormatters } from "../../lib/stationFormat";
 import type { stationClusterLabels, StationMember, StationNodeRoute } from "../../lib/stationOverview";
 import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
@@ -20,41 +21,24 @@ function SegmentMetrics({ path, zh }: { path?: StationTelemetryPath; zh: boolean
   const t = bilingual(zh);
   const { stamp, bytes, rate } = stationFormatters(zh);
   const { upload, download } = path ? stationLinkRates(path) : {};
+  const total = (count: number | undefined) => `${bytes(count)} ${t("累计", "total")}`;
   return (
     <dl className="station-segment-metrics">
-      <div>
-        <dt>HTTP RTT</dt>
-        <dd>
-          <ProbeReading path={path} zh={zh} />
-        </dd>
-      </div>
-      <div>
-        <dt>{t("上传", "Upload")}</dt>
-        <dd>
-          {rate(upload)}
-          <small>
-            {bytes(path?.sentBytes)} {t("累计", "total")}
-          </small>
-        </dd>
-      </div>
-      <div>
-        <dt>{t("下载", "Download")}</dt>
-        <dd>
-          {rate(download)}
-          <small>
-            {bytes(path?.receivedBytes)} {t("累计", "total")}
-          </small>
-        </dd>
-      </div>
-      <div>
-        <dt>{t("最近握手", "Last handshake")}</dt>
-        <dd>
-          {stamp(path?.latestHandshake)}
-          <small>
-            {t("上报", "Reported")} {stamp(path?.observedAt)}
-          </small>
-        </dd>
-      </div>
+      <Fact label="HTTP RTT">
+        <ProbeReading path={path} zh={zh} />
+      </Fact>
+      <Fact label={t("上传", "Upload")} note={total(path?.sentBytes)}>
+        {rate(upload)}
+      </Fact>
+      <Fact label={t("下载", "Download")} note={total(path?.receivedBytes)}>
+        {rate(download)}
+      </Fact>
+      <Fact
+        label={t("最近握手", "Last handshake")}
+        note={`${t("上报", "Reported")} ${stamp(path?.observedAt)}`}
+      >
+        {stamp(path?.latestHandshake)}
+      </Fact>
     </dl>
   );
 }
@@ -109,25 +93,59 @@ function PairMetrics({ probe, zh }: { probe?: StationTelemetryPath; zh: boolean 
   const connectMs = probe?.stale ? undefined : probe?.connectMs;
   return (
     <dl className="station-pair-metrics">
-      <div>
-        <dt>{t("端到端 HTTP RTT", "End-to-end HTTP RTT")}</dt>
-        <dd>
-          <ProbeReading path={probe} zh={zh} />
-        </dd>
-      </div>
-      <div>
-        <dt>{t("TCP 建连", "TCP connect")}</dt>
-        <dd>{connectMs === undefined ? "—" : rtt(connectMs)}</dd>
-      </div>
-      <div>
-        <dt>{t("丢包率", "Packet loss")}</dt>
-        <dd>{t("未采集", "Not measured")}</dd>
-      </div>
-      <div>
-        <dt>{t("探测时间", "Probe time")}</dt>
-        <dd>{stamp(probe?.observedAt)}</dd>
-      </div>
+      <Fact label={t("端到端 HTTP RTT", "End-to-end HTTP RTT")}>
+        <ProbeReading path={probe} zh={zh} />
+      </Fact>
+      <Fact label={t("TCP 建连", "TCP connect")}>
+        {connectMs === undefined ? "—" : rtt(connectMs)}
+      </Fact>
+      <Fact label={t("丢包率", "Packet loss")}>{t("未采集", "Not measured")}</Fact>
+      <Fact label={t("探测时间", "Probe time")}>{stamp(probe?.observedAt)}</Fact>
     </dl>
+  );
+}
+
+const routeNames: Record<StationNodeRoute["kind"], ZhEn> = {
+  direct: ["WireGuard 直连对端", "Direct WireGuard peer"],
+  relay: ["中继两段均有上报", "Both relay segments reported"],
+  partial: ["部分中继分段待确认", "Incomplete relay evidence"],
+  unknown: ["路径待确认", "Path unconfirmed"],
+};
+
+type RouteHeadProps = {
+  directionSource: StationMember;
+  direction: StationNodeRoute;
+  labels: ReturnType<typeof stationClusterLabels>;
+  reversed: boolean;
+  zh: boolean;
+  onToggleReverse: () => void;
+};
+
+function RouteHead({ directionSource, direction, labels, reversed, zh, onToggleReverse }: RouteHeadProps) {
+  const t = bilingual(zh);
+  return (
+    <header className="station-node-detail-head">
+      <div>
+        <h3>
+          {directionSource.node}
+          <ArrowRight size={17} aria-hidden="true" />
+          {direction.target.node}
+        </h3>
+        <p>
+          {labels.cluster(directionSource.cluster)} → {labels.cluster(direction.target.cluster)} ·{" "}
+          {t(...routeNames[direction.kind])}
+        </p>
+      </div>
+      <button
+        type="button"
+        className="netobs-btn"
+        aria-pressed={reversed}
+        onClick={onToggleReverse}
+      >
+        <ArrowLeftRight size={15} aria-hidden="true" />
+        {t("查看反向", "Reverse direction")}
+      </button>
+    </header>
   );
 }
 
@@ -141,49 +159,19 @@ export function RouteDirectionDetail({
   paused,
   zh,
   onToggleReverse,
-}: {
-  directionSource: StationMember;
-  direction: StationNodeRoute;
-  labels: ReturnType<typeof stationClusterLabels>;
-  reversed: boolean;
-  trends: StationTrends | undefined;
-  trendNow: number;
-  paused: boolean;
-  zh: boolean;
-  onToggleReverse: () => void;
-}) {
+}: RouteHeadProps & { trends: StationTrends | undefined; trendNow: number; paused: boolean }) {
   const t = bilingual(zh);
   const { rtt, rate } = stationFormatters(zh);
-  const routeNames: Record<StationNodeRoute["kind"], string> = {
-    direct: t("WireGuard 直连对端", "Direct WireGuard peer"),
-    relay: t("中继两段均有上报", "Both relay segments reported"),
-    partial: t("部分中继分段待确认", "Incomplete relay evidence"),
-    unknown: t("路径待确认", "Path unconfirmed"),
-  };
   return (
     <section className="station-node-detail" aria-label={t("节点路径详情", "Node path details")}>
-      <header className="station-node-detail-head">
-        <div>
-          <h3>
-            {directionSource.node}
-            <ArrowRight size={17} aria-hidden="true" />
-            {direction.target.node}
-          </h3>
-          <p>
-            {labels.cluster(directionSource.cluster)} → {labels.cluster(direction.target.cluster)} ·{" "}
-            {routeNames[direction.kind]}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="netobs-btn"
-          aria-pressed={reversed}
-          onClick={onToggleReverse}
-        >
-          <ArrowLeftRight size={15} aria-hidden="true" />
-          {t("查看反向", "Reverse direction")}
-        </button>
-      </header>
+      <RouteHead
+        directionSource={directionSource}
+        direction={direction}
+        labels={labels}
+        reversed={reversed}
+        zh={zh}
+        onToggleReverse={onToggleReverse}
+      />
       <PairMetrics probe={direction.probe} zh={zh} />
       <StationRouteGraph
         source={directionSource}

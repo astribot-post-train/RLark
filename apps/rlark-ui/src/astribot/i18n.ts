@@ -72,7 +72,6 @@ const storageClass = {
     selectClusters: "请选择集群",
     selectedClustersCount: (count: number) => `已选择 ${count} 个集群`,
     editDesc: "调整对象存储配置和访问参数。",
-    close: "关闭",
     selectPlaceholder: "请选择",
     associatedClusters: "关联集群",
     noClustersAvailable: "暂无可选集群",
@@ -150,7 +149,6 @@ const storageClass = {
     selectClusters: "Select clusters",
     selectedClustersCount: (count: number) => `${count} cluster${count === 1 ? "" : "s"} selected`,
     editDesc: "Update object storage settings and access parameters.",
-    close: "Close",
     selectPlaceholder: "Select",
     associatedClusters: "Associated clusters",
     noClustersAvailable: "No clusters available",
@@ -161,9 +159,11 @@ const storageClass = {
   },
 };
 
+export const isZh = (c: Copy) => c === copy.zh;
+
 // What our storage pages show: RLark's storage strings with ours.
 export function storageCopy(c: Copy) {
-  return { ...c.storageClass, ...storageClass[c === copy.zh ? "zh" : "en"] };
+  return { ...c.storageClass, ...storageClass[isZh(c) ? "zh" : "en"] };
 }
 
 // A text in both languages, as the tables of the pages hold it; bilingual(zh)(...pair) picks one.

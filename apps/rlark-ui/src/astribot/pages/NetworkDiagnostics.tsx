@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Activity, ChevronDown } from "lucide-react";
 import type { SiteNetworkMember, SiteNetworkSite, SiteNetworkView } from "../api";
 import { DisclosureSummary } from "../components/DisclosureSummary";
@@ -6,39 +7,37 @@ import { bilingual } from "../i18n";
 import { ScanActivityPanel } from "./ScanActivityPanel";
 import { SiteContextPanel } from "./SiteContextPanel";
 import type { useSiteInsights } from "./useSiteInsights";
+import "./NetworkDiagnostics.css";
 
-export function NetworkDiagnostics({
-  data,
-  selectedSite,
-  selectedSiteData,
-  siteHubs,
-  clusterTitle,
-  generationPending,
-  readOnly,
-  contextOpen,
-  insights,
-  zh,
-  onToggleContext,
-  onSelectSite,
-  onRefresh,
-  onNavigateStations,
-}: {
+type NetworkDiagnosticsProps = {
   data: SiteNetworkView;
-  selectedSite: string;
-  selectedSiteData?: SiteNetworkSite;
+  site: SiteNetworkSite;
   siteHubs: SiteNetworkMember[];
   clusterTitle: (id: string) => string;
   generationPending: boolean;
   readOnly: boolean;
-  contextOpen: boolean;
   insights: ReturnType<typeof useSiteInsights>;
   zh: boolean;
-  onToggleContext: (open: boolean) => void;
   onSelectSite: (site: string) => void;
   onRefresh: () => void;
   onNavigateStations: () => void;
-}) {
+};
+
+export function NetworkDiagnostics({
+  data,
+  site,
+  siteHubs,
+  clusterTitle,
+  generationPending,
+  readOnly,
+  insights,
+  zh,
+  onSelectSite,
+  onRefresh,
+  onNavigateStations,
+}: NetworkDiagnosticsProps) {
   const t = bilingual(zh);
+  const [contextOpen, setContextOpen] = useState(true);
   return (
     <details className="site-network-diagnostics astribot-panel-card astribot-disclosure">
       <summary className="site-network-diagnostics-summary">
@@ -52,19 +51,19 @@ export function NetworkDiagnostics({
       <div className="site-network-diagnostic-body">
         <PublicRelays zh={zh} disabled={readOnly} />
         <SiteContextPanel
-          site={selectedSiteData}
+          site={site}
           hubs={siteHubs}
           nodeClasses={data.nodeClasses}
           clusterTitle={clusterTitle}
           open={contextOpen}
           zh={zh}
-          onToggle={onToggleContext}
+          onToggle={setContextOpen}
         />
         <ScanRules zh={zh} />
         <ScanActivityPanel
           sites={data.sites}
           insights={insights}
-          selectedSite={selectedSite}
+          selectedSite={site.name}
           zh={zh}
           onSelectSite={onSelectSite}
           onRefresh={onRefresh}

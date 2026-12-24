@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { stationTelemetryPaths, stationTelemetrySample } from "../../dist/test/astribot/lib/stationTelemetry.js";
 import { buildStationOverview, stationClusterLabels, stationNodeRoutes } from "../../dist/test/astribot/lib/stationOverview.js";
-import { recordStationTrends, stationSegmentTrend, stationTrendPlot } from "../../dist/test/astribot/lib/stationTrends.js";
+import { recentTrendSamples, recordStationTrends, stationSegmentTrend, stationTrendPlot } from "../../dist/test/astribot/lib/stationTrends.js";
 
 import { buildStationRouteGraph, stationGraphLink } from "../../dist/test/astribot/lib/stationRouteGraph.js";
 
@@ -191,6 +191,11 @@ test("keeps real time-stamped segment samples for five minutes without duplicati
   const restarted = { ...update, counterIdentity: "different boot", observedAt: new Date(now + 60_000).toISOString(), sentDelta: undefined, receivedDelta: undefined };
   assert.deepEqual(points(recordStationTrends(sampled, [restarted], now + 60_000)),
     [{ time: now + 60_000, rtt: 2.75, upload: undefined, download: undefined }]);
+});
+
+test("a sample older than five minutes or later than now is not plotted", () => {
+  const samples = [-300_001, -300_000, 0, 1].map((offset) => ({ time: now + offset, rtt: 2 }));
+  assert.deepEqual(recentTrendSamples(samples, now).map(({ time }) => time - now), [-300_000, 0]);
 });
 
 test("leaves gaps for missing segment metrics and discontinuous report times", () => {

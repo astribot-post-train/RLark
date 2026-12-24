@@ -69,10 +69,6 @@
   overflow-wrap: anywhere;
 }
 
-.registry-command > span {
-  flex-shrink: 0;
-}
-
 /* Compact credential strip on the registry detail page */
 .storage-detail-info-grid.registry-info-strip {
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -321,6 +317,11 @@
 
 .registry-section-title small {
   font-weight: 500;
+}
+
+.registry-versions-error > span {
+  display: block;
+  margin: 1em 0;
 }
 
 .registry-version {

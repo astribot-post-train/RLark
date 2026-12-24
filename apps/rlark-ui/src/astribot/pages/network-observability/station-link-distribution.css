@@ -70,12 +70,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.station-distribution-site td:nth-child(2) .station-stat-track i {
-  background: var(--station-egress);
-}
-.station-distribution-site td:last-child .station-stat-track i {
-  background: var(--station-ingress);
-}
 .station-link-diagnosis > .station-link-distribution {
   border: 0;
   padding: 2px 0 14px;

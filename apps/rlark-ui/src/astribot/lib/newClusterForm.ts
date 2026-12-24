@@ -1,3 +1,4 @@
+import { clusterTypes } from "../api.js";
 import { bilingual } from "../i18n.js";
 import {
   defaultClusterName,
@@ -69,7 +70,8 @@ export function newClusterSummary(form: NewClusterForm, lang: Lang) {
   const address = form.joinBy === "code" ? "" : form.address.trim();
   return {
     clusterType:
-      form.clusterType || bilingual(lang === "zh")("未选择", "Not selected"),
+      clusterTypes.find((type) => type.value === form.clusterType)?.[lang] ??
+      bilingual(lang === "zh")("未选择", "Not selected"),
     site: form.site.trim() || "—",
     cluster:
       form.cluster.trim() ||

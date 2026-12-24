@@ -238,13 +238,8 @@
   font-size: 12px;
 }
 .remove-node-spinner {
-  animation: remove-node-spin 1s linear infinite;
+  animation: job-action-spin 1s linear infinite;
   color: var(--blue);
-}
-@keyframes remove-node-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 .remove-node-active {
   align-items: center;

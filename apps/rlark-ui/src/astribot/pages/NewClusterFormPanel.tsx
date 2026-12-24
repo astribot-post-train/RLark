@@ -1,12 +1,13 @@
 import type { FormEvent, ReactNode } from "react";
 import { Eye, EyeOff, Server } from "lucide-react";
 import { clusterTypes, type ClusterType } from "../api";
+import { ClearedSteps } from "../components/ClearedSteps";
+import { ErrorNotice } from "../components/ErrorNotice";
+import { OptionSelect } from "../components/OptionSelect";
 import { bilingual } from "../i18n";
 import { defaultClusterName, type NewClusterForm } from "../lib/clusterProvision";
-import type { NewClusterField } from "../lib/newClusterForm";
+import type { NewClusterField, NewClusterProblems } from "../lib/newClusterForm";
 import { NewClusterActionButtons } from "./NewClusterSummary";
-
-type FieldProblems = Partial<Record<NewClusterField, string>>;
 
 // One field's name, value, problem and change handler, spread into its input.
 type FieldBinding = (field: NewClusterField) => {
@@ -148,17 +149,14 @@ function ClusterTypeField({
   );
 }
 
-function SiteSection({
-  form,
-  problems,
-  field,
-  zh,
-}: {
+type SiteSectionProps = {
   form: NewClusterForm;
-  problems: FieldProblems;
+  problems: NewClusterProblems;
   field: FieldBinding;
   zh: boolean;
-}) {
+};
+
+function SiteSection({ form, problems, field, zh }: SiteSectionProps) {
   const t = bilingual(zh);
   const defaultClusterHint = form.clusterType
     ? defaultClusterName(form.site || "<site>", form.clusterType)
@@ -264,20 +262,26 @@ function JoinByFields({ joinBy, field, zh }: { joinBy: string; field: FieldBindi
     <div className="new-cluster-fields">
       <label className="new-cluster-field is-full">
         <span>{t("怎么接入", "How it joins")}</span>
-        <select value={joinBy} onChange={(event) => field("joinBy").onChange(event.target.value)}>
-          <option value="ssh">
-            {t(
-              "RLark 经 SSH 登录（机器有能连到的地址）",
-              "RLark logs in over SSH (the machine has an address)",
-            )}
-          </option>
-          <option value="code">
-            {t(
-              "入网码（机器只能上公网，没有公网 IP）",
-              "A join code (the machine is on the Internet with no address of its own)",
-            )}
-          </option>
-        </select>
+        <OptionSelect
+          value={joinBy}
+          options={[
+            [
+              "ssh",
+              t(
+                "RLark 经 SSH 登录（机器有能连到的地址）",
+                "RLark logs in over SSH (the machine has an address)",
+              ),
+            ],
+            [
+              "code",
+              t(
+                "入网码（机器只能上公网，没有公网 IP）",
+                "A join code (the machine is on the Internet with no address of its own)",
+              ),
+            ],
+          ]}
+          onChange={field("joinBy").onChange}
+        />
       </label>
       {joinBy === "code" && (
         <NewClusterFieldInput
@@ -295,7 +299,8 @@ function JoinByFields({ joinBy, field, zh }: { joinBy: string; field: FieldBindi
   );
 }
 
-function FormMessages({
+// What the page says between the fields and the buttons: failures, and what a clearing took away.
+export function NewClusterMessages({
   error,
   loadError,
   cleared,
@@ -310,60 +315,84 @@ function FormMessages({
 }) {
   return (
     <>
-      {error && (
-        <div className="cert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {loadError && (
-        <div className="cert-error" role="alert">
-          <span>{loadError}</span>
-          <button type="button" className="secondary-button" onClick={onRefresh}>
-            {bilingual(zh)("重试加载", "Retry loading")}
-          </button>
-        </div>
-      )}
-      {cleared.length > 0 && (
-        <ol className="provision-cleared">
-          {cleared.map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-      )}
+      <ErrorNotice message={error} />
+      <ErrorNotice
+        message={loadError}
+        retry={{ label: bilingual(zh)("重试加载", "Retry loading"), onRetry: onRefresh }}
+      />
+      <ClearedSteps steps={cleared} />
     </>
   );
 }
+
+function MachineSection({
+  joinBy,
+  field,
+  showPassword,
+  zh,
+  onTogglePassword,
+  children,
+}: {
+  joinBy: string;
+  field: FieldBinding;
+  showPassword: boolean;
+  zh: boolean;
+  onTogglePassword: () => void;
+  // What stands under the fields: the page's messages and the buttons.
+  children: ReactNode;
+}) {
+  const t = bilingual(zh);
+  return (
+    <section className="cluster-enrollment-card new-cluster-card">
+      <SectionHead
+        step="02"
+        title={t("第一台机器", "First machine")}
+        description={t(
+          "需要 systemd、tar 和 WireGuard 内核模块，且允许隧道 UDP 入站。",
+          "Requires systemd, tar, WireGuard kernel module, and inbound tunnel UDP access.",
+        )}
+      />
+      <JoinByFields joinBy={joinBy} field={field} zh={zh} />
+      {joinBy === "ssh" && (
+        <SSHLoginFields
+          field={field}
+          showPassword={showPassword}
+          zh={zh}
+          onTogglePassword={onTogglePassword}
+        />
+      )}
+      {children}
+    </section>
+  );
+}
+
+type NewClusterFormPanelProps = {
+  form: NewClusterForm;
+  // Empty until the form was submitted once.
+  problems: NewClusterProblems;
+  showPassword: boolean;
+  busy: boolean;
+  zh: boolean;
+  // The messages shown above the buttons.
+  children?: ReactNode;
+  onUpdate: (key: NewClusterField, value: string) => void;
+  onTogglePassword: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onReset: () => void;
+};
 
 export function NewClusterFormPanel({
   form,
   problems,
   showPassword,
   busy,
-  error,
-  loadError,
-  cleared,
   zh,
+  children,
   onUpdate,
   onTogglePassword,
   onSubmit,
   onReset,
-  onRefresh,
-}: {
-  form: NewClusterForm;
-  // Empty until the form was submitted once.
-  problems: FieldProblems;
-  showPassword: boolean;
-  busy: boolean;
-  error: string;
-  loadError: string;
-  cleared: string[];
-  zh: boolean;
-  onUpdate: (key: NewClusterField, value: string) => void;
-  onTogglePassword: () => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  onReset: () => void;
-  onRefresh: () => void;
-}) {
+}: NewClusterFormPanelProps) {
   const t = bilingual(zh);
   const remaining = Object.keys(problems).length;
   const field: FieldBinding = (name) => ({
@@ -390,31 +419,14 @@ export function NewClusterFormPanel({
         </div>
       )}
       <SiteSection form={form} problems={problems} field={field} zh={zh} />
-      <section className="cluster-enrollment-card new-cluster-card">
-        <SectionHead
-          step="02"
-          title={t("第一台机器", "First machine")}
-          description={t(
-            "需要 systemd、tar 和 WireGuard 内核模块，且允许隧道 UDP 入站。",
-            "Requires systemd, tar, WireGuard kernel module, and inbound tunnel UDP access.",
-          )}
-        />
-        <JoinByFields joinBy={form.joinBy} field={field} zh={zh} />
-        {form.joinBy === "ssh" && (
-          <SSHLoginFields
-            field={field}
-            showPassword={showPassword}
-            zh={zh}
-            onTogglePassword={onTogglePassword}
-          />
-        )}
-        <FormMessages
-          error={error}
-          loadError={loadError}
-          cleared={cleared}
-          zh={zh}
-          onRefresh={onRefresh}
-        />
+      <MachineSection
+        joinBy={form.joinBy}
+        field={field}
+        showPassword={showPassword}
+        zh={zh}
+        onTogglePassword={onTogglePassword}
+      >
+        {children}
         <NewClusterActionButtons
           busy={busy}
           zh={zh}
@@ -423,7 +435,7 @@ export function NewClusterFormPanel({
           showBusyLabel
           onReset={onReset}
         />
-      </section>
+      </MachineSection>
     </form>
   );
 }

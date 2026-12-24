@@ -47,27 +47,39 @@ function formatLiveMetrics(
     .join(" · ");
 }
 
-function writeMeasuredFps(target: HTMLSpanElement | null, rate: number, zh: boolean) {
+// What a card shows of its stream's rate, with the reason or the meaning on hover.
+export type RateLabel = { text: string; title: string };
+
+function writeRateLabel(target: HTMLSpanElement | null, { text, title }: RateLabel) {
+  // The camera wall's tiles have no place for it.
   if (!target) return;
+  target.textContent = text;
+  target.title = title;
+}
+
+function measuredLabel(rate: number, zh: boolean): RateLabel {
   const t = bilingual(zh);
-  target.textContent = `${t("实测", "Measured")} ${rate.toFixed(1)} FPS`;
-  target.title = t("约一秒内浏览器收到的不同画面", "Different frames the browser received in about a second");
+  return {
+    text: `${t("实测", "Measured")} ${rate.toFixed(1)} FPS`,
+    title: t("约一秒内浏览器收到的不同画面", "Different frames the browser received in about a second"),
+  };
 }
 
 // What stands in the rate's place while the stream gives no frames.
-function writeSnapshotsLabel(target: HTMLSpanElement | null, refusal: string, zh: boolean) {
-  if (!target) return;
+function noFramesLabel(refusal: string, zh: boolean): RateLabel {
   const t = bilingual(zh);
-  target.textContent = t("抽帧", "Snapshots");
-  target.title = refusal
-    ? t(
-        `实时流没有开起来：${refusal}；先显示抽帧，会自动重试`,
-        `The live stream did not start: ${refusal}; a snapshot stands in and it retries by itself`,
-      )
-    : t(
-        "实时流还没有画面（正在连接，或被 Gateway 的路数上限、网络挡住），先显示抽帧，会自动重试",
-        "The live stream has no picture yet (connecting, or refused by the Gateway's stream limit or the network); a snapshot stands in and it retries by itself",
-      );
+  return {
+    text: t("抽帧", "Snapshots"),
+    title: refusal
+      ? t(
+          `实时流没有开起来：${refusal}；先显示抽帧，会自动重试`,
+          `The live stream did not start: ${refusal}; a snapshot stands in and it retries by itself`,
+        )
+      : t(
+          "实时流还没有画面（正在连接，或被 Gateway 的路数上限、网络挡住），先显示抽帧，会自动重试",
+          "The live stream has no picture yet (connecting, or refused by the Gateway's stream limit or the network); a snapshot stands in and it retries by itself",
+        ),
+  };
 }
 
 // Slow still preview: one frame per view every few seconds, paused while the tab is hidden
@@ -207,6 +219,8 @@ type CameraStream = {
   bigImage: RefObject<HTMLImageElement | null>;
   metrics: RefObject<HTMLSpanElement | null>;
   measuredFps: RefObject<HTMLSpanElement | null>;
+  // The rate's place while the card does not stream.
+  stillsLabel: RateLabel;
   cameraClock: RefObject<{ offsetMs: number } | undefined>;
   keepShot: (view: CameraView, shot: CameraSnapshot) => void;
 };
@@ -226,6 +240,7 @@ export function useCameraMjpegStream({
   bigImage,
   metrics,
   measuredFps,
+  stillsLabel: { text: stillsText, title: stillsTitle },
   cameraClock,
   keepShot,
 }: CameraStream) {
@@ -233,9 +248,9 @@ export function useCameraMjpegStream({
 
   useEffect(() => {
     setHasLiveFrame(false);
-    writeSnapshotsLabel(measuredFps.current, "", zh);
     if (metrics.current) metrics.current.textContent = "";
     if (!streaming || !streamView) return;
+    writeRateLabel(measuredFps.current, noFramesLabel("", zh));
 
     const urls = frameURLs(bigImage.current);
     const rate = frameRate();
@@ -269,7 +284,7 @@ export function useCameraMjpegStream({
       },
       onDisconnected: (refusal) => {
         rate.reset();
-        writeSnapshotsLabel(measuredFps.current, refusal, zh);
+        writeRateLabel(measuredFps.current, noFramesLabel(refusal, zh));
         schedulePaint();
       },
       onHidden: () => {
@@ -281,7 +296,7 @@ export function useCameraMjpegStream({
       if (document.hidden) return;
       paint();
       const measured = rate.take();
-      if (measured !== null) writeMeasuredFps(measuredFps.current, measured, zh);
+      if (measured !== null) writeRateLabel(measuredFps.current, measuredLabel(measured, zh));
     }, 1000);
 
     return () => {
@@ -301,6 +316,10 @@ export function useCameraMjpegStream({
     // bigName follows streamView and zh, and the refs keep their identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streaming, node, namespace, streamView, fps, zh, nodeUID, load, keepShot]);
+
+  useEffect(() => {
+    if (!streaming) writeRateLabel(measuredFps.current, { text: stillsText, title: stillsTitle });
+  }, [streaming, stillsText, stillsTitle, measuredFps]);
 
   return hasLiveFrame;
 }

@@ -79,6 +79,11 @@ export function groupRegistryVersions(
   );
 }
 
+/** The newest version a page shows. The registry pages tags by name, so no page of several can tell which it is. */
+export function newestVersion(versions: RegistryVersion[], onlyPage: boolean): RegistryVersion | undefined {
+  return onlyPage ? versions.find((version) => !version.unavailable) : undefined;
+}
+
 export function splitRepository(name: string): {
   namespace: string;
   short: string;

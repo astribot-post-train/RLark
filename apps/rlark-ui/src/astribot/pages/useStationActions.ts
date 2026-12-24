@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useState } from "react";
 import { nodesApi } from "../../backend";
 import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
@@ -13,18 +13,19 @@ import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import { indexNodes, keyOf } from "../lib/stationKeys";
 import { useStationRecordActions } from "./useStationRecordActions";
+import type { UpdateNodes } from "./useStationsData";
 
 // Power requests followed on the page's own Nodes. The public inventory holds none, so nothing is read there.
 function usePagePower({
   zh,
   load,
   publicInventory,
-  setNodesByKey,
+  updateNodes,
 }: {
   zh: boolean;
   load: () => Promise<void>;
   publicInventory: boolean;
-  setNodesByKey: Dispatch<SetStateAction<Record<string, CRDNode>>>;
+  updateNodes: UpdateNodes;
 }) {
   const observeRobotPower = async (targets: { key: string; node: string; namespace: string }[]) => {
     const nodes: Record<string, CRDNode> = {};
@@ -37,13 +38,13 @@ function usePagePower({
         }
       }),
     );
-    setNodesByKey((current) => ({ ...current, ...nodes }));
+    updateNodes((current) => ({ ...current, ...nodes }));
     return nodes;
   };
 
   const refreshRobotPowerNodes = async () => {
     const nodes = indexNodes(await nodesApi.list());
-    setNodesByKey(nodes);
+    updateNodes(() => nodes);
     return nodes;
   };
 
@@ -61,25 +62,43 @@ function restartWarning(name: string, zh: boolean) {
   );
 }
 
+function usePageRestart(zh: boolean, load: () => Promise<void>) {
+  const restart = useNodeRestart(zh, load);
+  const restartPress = async (item: StationItem) => {
+    if (restart.pending) return;
+    const { name, namespace } = item.metadata;
+    const message = restartWarning(name, zh);
+    if (!(await confirmInPage(message, bilingual(zh)("整机重启", "Restart"), zh))) return;
+    restart.start({ key: keyOf(item), node: name, namespace, nodeUID: item.spec.nodeUID });
+  };
+  return { restart, restartPress };
+}
+
+type RejoinInput = Parameters<typeof useRobotRejoin>[0];
+
 export function useStationActions({
+  rejoin: rejoinInput,
+  clusters,
   nodesByKey,
-  setNodesByKey,
+  updateNodes,
+  labelsOf,
   publicInventory,
+  zh,
   load,
   onJoin,
-  ...stations
-}: Parameters<typeof useRobotRejoin>[0] & {
+}: Pick<RejoinInput, "clusters" | "labelsOf" | "zh"> & {
+  // What only the rejoin asks of the stations.
+  rejoin: Omit<RejoinInput, "clusters" | "labelsOf" | "zh">;
   nodesByKey: Record<string, CRDNode>;
-  setNodesByKey: Dispatch<SetStateAction<Record<string, CRDNode>>>;
+  updateNodes: UpdateNodes;
   publicInventory: boolean;
   load: () => Promise<void>;
   onJoin: (reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget) => void;
 }) {
-  const { clusters, zh, labelsOf } = stations;
   const records = useStationRecordActions({ clusters, nodesByKey, zh, load, onJoin });
-  const power = usePagePower({ zh, load, publicInventory, setNodesByKey });
-  const restart = useNodeRestart(zh, load);
-  const rejoin = useRobotRejoin(stations);
+  const power = usePagePower({ zh, load, publicInventory, updateNodes });
+  const restart = usePageRestart(zh, load);
+  const rejoin = useRobotRejoin({ ...rejoinInput, clusters, labelsOf, zh });
   const [recheckKey, setRecheckKey] = useState("");
 
   const powerPress = (item: StationItem, action: RobotPowerAction, label: string) => {
@@ -105,28 +124,14 @@ export function useStationActions({
     onJoin(undefined, { ...(cluster ? { clusterID: cluster.id } : {}), method: "machines" });
   };
 
-  const restartPress = async (item: StationItem) => {
-    if (restart.pending) return;
-    const name = item.metadata.name;
-    const message = restartWarning(name, zh);
-    if (!(await confirmInPage(message, bilingual(zh)("整机重启", "Restart"), zh))) return;
-    restart.start({
-      key: keyOf(item),
-      node: name,
-      namespace: item.metadata.namespace,
-      nodeUID: item.spec.nodeUID,
-    });
-  };
-
   return {
     ...records,
     ...rejoin,
+    ...restart,
     recheckKey,
     power,
-    restart,
     powerPress,
     recheck,
     manualRobotRejoin,
-    restartPress,
   };
 }

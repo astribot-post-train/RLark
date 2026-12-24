@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { clustersApi } from "../../backend";
 import type { ClusterSummary } from "../../types";
 import { machinesApi, siteNodesApi, type SiteNetworkView } from "../api";
+import { useKeptReads } from "../components/useKeptReads";
 import { bilingual } from "../i18n";
 import { publishedCameras } from "../lib/cameras";
 import { siteDisplay } from "../lib/siteNetwork";
@@ -37,11 +38,14 @@ function machineTone(machine: Machine): ScanEventTone {
   return machine.problem ? "warn" : "ok";
 }
 
+// The Gateway leaves the time out for a machine that no hub has seen.
+const isSeen = (machine: Machine): machine is Machine & { last_seen: string } => Boolean(machine.last_seen);
+
 function discoveryEvents(machines: Machine[], now: number, zh: boolean): ScanEvent[] {
   const t = bilingual(zh);
   return machines
-    .filter((machine) => machine.last_seen)
-    .sort((a, b) => (b.last_seen ?? "").localeCompare(a.last_seen ?? ""))
+    .filter(isSeen)
+    .sort((a, b) => b.last_seen.localeCompare(a.last_seen))
     .slice(0, shownEvents)
     .map((machine) => ({
       at: seenTime(machine.last_seen, now),
@@ -50,74 +54,69 @@ function discoveryEvents(machines: Machine[], now: number, zh: boolean): ScanEve
     }));
 }
 
+type SiteReads = { machines?: Machine[]; clusterDisplayNames: Record<string, string> };
+
+async function readClusterDisplayNames() {
+  const clusters = await clustersApi.list<ClusterSummary>();
+  return Object.fromEntries(clusters.filter(({ name }) => name).map(({ id, name }) => [id, name]));
+}
+
+const readSiteNodes = async (cluster: string) => (await siteNodesApi.list(cluster)).items;
+
 // What the page last read of the sites. A failed read keeps the values read before and is named in error.
 function useSiteReadings(zh: boolean) {
-  // Undefined until read once.
-  const [machines, setMachines] = useState<Machine[]>();
-  const [nodesByCluster, setNodesByCluster] = useState<Record<string, SiteNode[]>>({});
-  const [clusterDisplayNames, setClusterDisplayNames] = useState<Record<string, string>>({});
-  const [error, setError] = useState("");
-  const requestRef = useRef(0);
+  const t = bilingual(zh);
+  // The machines are undefined until read once.
+  const shared = useKeptReads<SiteReads>({ clusterDisplayNames: {} });
+  const nodes = useKeptReads<Record<string, SiteNode[]>>({});
+  const { load: loadShared } = shared;
+  const { load: loadNodes } = nodes;
 
-  const loadInsights = useCallback(async (view: SiteNetworkView) => {
-    const t = bilingual(zh);
-    const request = ++requestRef.current;
-    const clusterIDs = [...new Set(view.sites.flatMap((site) => site.clusters))];
-    const [[machineResult, clusterResult], nodeResults] = await Promise.all([
-      Promise.allSettled([machinesApi.list(), clustersApi.list<ClusterSummary>()]),
-      Promise.allSettled(clusterIDs.map((cluster) => siteNodesApi.list(cluster))),
+  const loadInsights = useCallback(async ({ sites }: SiteNetworkView) => {
+    const clusterIDs = sites.flatMap((site) => site.clusters);
+    await Promise.all([
+      loadShared({
+        machines: machinesApi.list().then(({ items }) => items),
+        clusterDisplayNames: readClusterDisplayNames(),
+      }),
+      loadNodes(Object.fromEntries([...new Set(clusterIDs)].map((id) => [id, readSiteNodes(id)]))),
     ]);
-    if (request !== requestRef.current) return;
-    const failures: string[] = [];
-    const failed = (what: string, reason: unknown) => failures.push(`${what}: ${(reason as Error).message}`);
+  }, [loadShared, loadNodes]);
 
-    if (machineResult.status === "fulfilled") setMachines(machineResult.value.items);
-    else failed(t("机器列表", "machines"), machineResult.reason);
-
-    if (clusterResult.status === "fulfilled") {
-      const named = clusterResult.value.filter((cluster) => cluster.name);
-      setClusterDisplayNames(Object.fromEntries(named.map(({ id, name }) => [id, name])));
-    } else failed(t("集群名称", "cluster names"), clusterResult.reason);
-
-    const nodes: Record<string, SiteNode[]> = {};
-    nodeResults.forEach((result, index) => {
-      const id = clusterIDs[index];
-      if (result.status === "fulfilled") nodes[id] = result.value.items;
-      else failed(t(`${id} 的场站节点`, `site nodes of ${id}`), result.reason);
-    });
-    setNodesByCluster((current) =>
-      Object.fromEntries(
-        clusterIDs.flatMap((id) => {
-          const known = nodes[id] ?? current[id];
-          return known ? [[id, known]] : [];
-        }),
-      ),
-    );
-    setError(failures.join(t("；", "; ")));
-  }, [zh]);
-
-  return { machines, nodesByCluster, clusterDisplayNames, error, loadInsights };
+  const readNames = {
+    machines: t("机器列表", "machines"),
+    clusterDisplayNames: t("集群名称", "cluster names"),
+  };
+  const error = [
+    ...shared.failures.map(({ name, message }) => `${readNames[name]}: ${message}`),
+    ...nodes.failures.map(({ name, message }) => `${t(`${name} 的场站节点`, `site nodes of ${name}`)}: ${message}`),
+  ].join(t("；", "; "));
+  return { ...shared.values, nodesByCluster: nodes.values, error, loadInsights };
 }
 
 export function useSiteInsights(
-  data: SiteNetworkView | undefined,
+  { sites }: SiteNetworkView,
   hubsBySite: Map<string, number>,
   savedEvents: ScanEvent[],
   zh: boolean,
 ) {
   const { machines: readMachines, nodesByCluster, ...readings } = useSiteReadings(zh);
   const machines = readMachines ?? [];
-  const seenTimes = machines.map((machine) => machine.last_seen).filter(Boolean).sort();
+  const seenTimes = machines.filter(isSeen).map((machine) => machine.last_seen).sort();
   const now = Date.now();
 
-  const siteLoad = (data?.sites ?? []).map((site) => ({
+  const siteLoad = sites.map((site) => ({
     name: site.name,
     title: siteDisplay(site, readings.clusterDisplayNames).title,
     count: machines.filter((machine) => machine.site === site.name).length,
     hubs: hubsBySite.get(site.name) ?? 0,
   }));
-  const siteNodes = useMemo(() => Object.values(nodesByCluster).flat(), [nodesByCluster]);
-  const siteOnline = (data?.sites ?? [])
+  // A cluster that left the sites keeps what was read of it, which counts no more.
+  const siteNodes = useMemo(() => {
+    const clusterIDs = new Set(sites.flatMap((site) => site.clusters));
+    return [...clusterIDs].flatMap((id) => nodesByCluster[id] ?? []);
+  }, [sites, nodesByCluster]);
+  const siteOnline = sites
     .filter((site) => site.clusters.some((id) => id in nodesByCluster))
     .map((site) => {
       const nodes = siteNodes.filter((node) => site.clusters.includes(node.cluster_id));
@@ -133,7 +132,7 @@ export function useSiteInsights(
   return {
     ...readings,
     machinesRead: Boolean(readMachines),
-    nodesRead: Object.keys(nodesByCluster).length > 0,
+    nodesRead: siteOnline.length > 0,
     now,
     siteLoad,
     maxLoad: Math.max(1, ...siteLoad.map((item) => item.count)),

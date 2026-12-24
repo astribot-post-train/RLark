@@ -1,7 +1,8 @@
 import { useState } from "react";
 
 // What a form sends: run marks it pending, clears the last failure, waits for work and keeps its failure's message.
-export function useAction() {
+// errorText words the failure where its own message does not do.
+export function useAction(errorText = (reason: unknown) => (reason as Error).message) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const run = async (work: () => Promise<unknown>) => {
@@ -10,7 +11,7 @@ export function useAction() {
     try {
       await work();
     } catch (reason) {
-      setError((reason as Error).message);
+      setError(errorText(reason));
     } finally {
       setPending(false);
     }

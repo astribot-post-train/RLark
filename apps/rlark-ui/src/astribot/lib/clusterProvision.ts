@@ -2,7 +2,8 @@ import type { IClusterProvision } from "../../generated/rlark/rlinf.io/v1alpha1/
 import type { ClusterType } from "../api.js";
 import { bilingual } from "../i18n.js";
 
-export type ClusterProvision = IClusterProvision;
+// As the Gateway answers it: a stored object, so it has a name and a creation time.
+export type ClusterProvision = IClusterProvision & { metadata: { name: string; creationTimestamp: string } };
 
 export interface NewClusterForm {
   // GPU or robot cluster; "" until chosen.

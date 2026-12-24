@@ -27,6 +27,18 @@ test("Station APIs encode Cluster IDs, names, and pagination parameters", async 
   assert.ok(calls.filter((call) => call.init.signal).every((call) => call.init.signal === controller.signal));
 });
 
+test("a class's passwords are written with a sudo password only when one is typed", async () => {
+  const bodies = [];
+  globalThis.fetch = async (input, init) => {
+    assert.equal(String(input), "/api/v1/station/node-classes/s1u/access");
+    bodies.push(JSON.parse(init.body));
+    return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  await machinesApi.setClassAccess("s1u", { password: "login", sudo: " " });
+  await machinesApi.setClassAccess("s1u", { password: "login", sudo: "other" });
+  assert.deepEqual(bodies, [{ node_password: "login" }, { node_password: "login", sudo_password: "other" }]);
+});
+
 test("site network reads and updates only the selected site's discovery route", async () => {
   globalThis.sessionStorage = storage();
   globalThis.window = { dispatchEvent() {} };

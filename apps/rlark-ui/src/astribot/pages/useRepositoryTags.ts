@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useAbortableRead } from "../components/useAbortableRead";
 import { registryBrowseApi, registryError, type RegistryTagDetailPage } from "../registryApi";
 import type { RepositoryPreview } from "../lib/registryRows";
 
-// The open page of a repository's tags. initial, the first page the list already read, saves the first request.
+// The open page of a repository's tags. initial, the first page the list already read, saves the first request. A page
+// stays until the next one arrives, so whether it is the only one follows from the cursor it was read with.
 export function useRepositoryTags({
   registryID,
   repository,
@@ -17,34 +19,24 @@ export function useRepositoryTags({
   onFirstPage: (repository: string, preview: RepositoryPreview) => void;
 }) {
   const [cursor, setCursor] = useState("");
-  const [page, setPage] = useState<RegistryTagDetailPage | null>(initial ?? null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(!initial);
-  const [retry, setRetry] = useState(0);
+  const [read, setRead] = useState(initial && { cursor: "", page: initial });
+  const { loading, error, reload } = useAbortableRead(
+    async (signal) => {
+      const result = await registryBrowseApi.tagDetails(registryID, repository, cursor, signal);
+      if (signal.aborted) return;
+      setRead({ cursor, page: result });
+      if (!cursor) onFirstPage(repository, { page: result });
+    },
+    [registryID, repository, cursor, zh, onFirstPage],
+    // initial only seeds the first page: a later preview of the list does not read again.
+    { errorText: (err) => registryError(err, zh), enabled: Boolean(cursor) || !initial },
+  );
 
-  useEffect(() => {
-    if (!cursor && initial && retry === 0) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    registryBrowseApi
-      .tagDetails(registryID, repository, cursor, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setPage(result);
-        if (!cursor) onFirstPage(repository, { page: result });
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) setError(registryError(err, zh));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-    // `initial` only seeds the first page; later preview updates must not refetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registryID, repository, cursor, retry, zh, onFirstPage]);
-
-  const reload = () => setRetry((value) => value + 1);
-  return { cursor, setCursor, page, error, loading, reload };
+  // Read anew even when initial has it: the page shown is a later one.
+  const openFirstPage = () => {
+    setCursor("");
+    reload();
+  };
+  const onlyPage = read !== undefined && !read.cursor && !read.page.next;
+  return { cursor, setCursor, openFirstPage, page: read?.page, onlyPage, error, loading, reload };
 }

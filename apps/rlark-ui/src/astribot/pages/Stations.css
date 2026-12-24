@@ -63,13 +63,6 @@
   height: 26px;
 }
 
-.stations-page .stations-table-scroll {
-  width: 100%;
-  min-width: 0;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-}
-
 .stations-page .stations-phase-tabs {
   display: flex;
   align-items: center;

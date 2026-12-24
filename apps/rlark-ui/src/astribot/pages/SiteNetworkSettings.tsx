@@ -12,7 +12,6 @@ import { useSiteInsights } from "./useSiteInsights";
 import "../styles/forms.css";
 import "./SiteNetworkSettings.css";
 import "./SiteDiscoveryEditor.css";
-import "./NetworkDiagnostics.css";
 
 type Navigate = (id: string, sub?: string) => void;
 
@@ -99,24 +98,28 @@ function ErrorBanners({ network, zh }: { network: ReturnType<typeof useSiteDraft
   );
 }
 
-function SiteWorkbench({ data, network, zh, navigate }: {
-  data: SiteNetworkView;
-  network: ReturnType<typeof useSiteDrafts>;
-  zh: boolean;
-  navigate: Navigate;
-}) {
-  const [chosenSite, selectSite] = useState("");
-  const [unclassifiedOpen, setUnclassifiedOpen] = useState<Record<string, boolean>>({});
-  const [contextOpen, setContextOpen] = useState(true);
+type Network = ReturnType<typeof useSiteDrafts>;
+
+// The network's Hubs, how many each site has, and what the page reads about the sites, again for every new data.
+function useHubsAndInsights(data: SiteNetworkView, { savedEvents }: Network, zh: boolean) {
   const hubs = useMemo(() => data.members.filter((member) => member.role === "Hub"), [data]);
   const hubCounts = useMemo(
     () => new Map(data.sites.map(({ name }) => [name, hubs.filter((hub) => hub.site === name).length])),
     [data, hubs],
   );
-  const insights = useSiteInsights(data, hubCounts, network.savedEvents, zh);
-  const { loadInsights, clusterDisplayNames } = insights;
+  const insights = useSiteInsights(data, hubCounts, savedEvents, zh);
+  const { loadInsights } = insights;
   useEffect(() => void loadInsights(data), [data, loadInsights]);
+  return { hubs, hubCounts, insights };
+}
 
+type SiteWorkbenchProps = { data: SiteNetworkView; network: Network; zh: boolean; navigate: Navigate };
+
+function SiteWorkbench({ data, network, zh, navigate }: SiteWorkbenchProps) {
+  const [chosenSite, selectSite] = useState("");
+  const [unclassifiedOpen, setUnclassifiedOpen] = useState<Record<string, boolean>>({});
+  const { hubs, hubCounts, insights } = useHubsAndInsights(data, network, zh);
+  const { clusterDisplayNames } = insights;
   const site = data.sites.find((item) => item.name === chosenSite) ?? data.sites[0];
   const draft = network.draftOf(site);
   const dirty = network.isDirty(site.name);
@@ -163,11 +166,8 @@ function SiteWorkbench({ data, network, zh, navigate }: {
       <NetworkDiagnostics
         {...shared}
         data={data}
-        selectedSite={site.name}
-        selectedSiteData={site}
-        contextOpen={contextOpen}
+        site={site}
         insights={insights}
-        onToggleContext={setContextOpen}
         onSelectSite={selectSite}
         onRefresh={() => void network.load(true)}
         onNavigateStations={() => navigate("stations")}

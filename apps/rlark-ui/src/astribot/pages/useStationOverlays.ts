@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { StationItem } from "../api";
 import { useConfirmHost } from "../components/ConfirmDialog";
 import {
@@ -39,57 +39,9 @@ function dropHardwareLink() {
   window.history.replaceState(window.history.state, "", url);
 }
 
-// The toasts' place in the open dialog, which is in the document two frames after the state changed.
-function useToastHost(openKey: string, zoom: StationZoomState | undefined) {
-  const [toastHost, setToastHost] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    if (!openKey && !zoom) {
-      setToastHost(null);
-      return;
-    }
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setToastHost(
-          document.querySelector(
-            ".station-detail-dialog[open] > .station-toast-host, .station-camera-dialog[open] .station-toast-host",
-          ),
-        );
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-    };
-  }, [openKey, zoom]);
-  return toastHost;
-}
-
-const focusExpander = (item: StationItem) =>
-  window.requestAnimationFrame(() =>
-    document.getElementById(stationExpanderID(item))?.focus(),
-  );
-
-export function useStationOverlays() {
-  const [showAdmissions, setShowAdmissions] = useState(false);
-  const [showNodeOperations, setShowNodeOperations] = useState(false);
-  const [openKey, setOpenKey] = useOpenStationKey();
+// The camera shown large; closing it gives the focus back to what opened it.
+function useStationZoom() {
   const [zoom, setZoom] = useState<StationZoomState>();
-  const toastHost = useToastHost(openKey, zoom);
-  const confirmHost = useConfirmHost();
-  const stopHost = confirmHost ?? toastHost;
-
-  const closePanel = (item: StationItem) => {
-    dropHardwareLink();
-    setOpenKey("");
-    focusExpander(item);
-  };
-
-  const toggleOpen = (item: StationItem) => {
-    const key = keyOf(item);
-    if (openKey === key) closePanel(item);
-    else setOpenKey(key);
-  };
 
   const openZoom = (
     item: StationItem,
@@ -116,6 +68,38 @@ export function useStationOverlays() {
     window.requestAnimationFrame(() => trigger?.focus());
   };
 
+  return { zoom, openZoom, closeZoom };
+}
+
+const focusExpander = (item: StationItem) =>
+  window.requestAnimationFrame(() =>
+    document.getElementById(stationExpanderID(item))?.focus(),
+  );
+
+export function useStationOverlays() {
+  const [showAdmissions, setShowAdmissions] = useState(false);
+  const [showNodeOperations, setShowNodeOperations] = useState(false);
+  const [openKey, setOpenKey] = useOpenStationKey();
+  const { zoom, openZoom, closeZoom } = useStationZoom();
+  // The toasts' place in each open dialog, which covers the page's own; the camera dialog is above the details.
+  const [detailToastHost, setDetailToastHost] = useState<HTMLElement | null>(null);
+  const [zoomToastHost, setZoomToastHost] = useState<HTMLElement | null>(null);
+  const toastHost = zoomToastHost ?? detailToastHost;
+  const confirmHost = useConfirmHost();
+  const stopHost = confirmHost ?? toastHost;
+
+  const closePanel = (item: StationItem) => {
+    dropHardwareLink();
+    setOpenKey("");
+    focusExpander(item);
+  };
+
+  const toggleOpen = (item: StationItem) => {
+    const key = keyOf(item);
+    if (openKey === key) closePanel(item);
+    else setOpenKey(key);
+  };
+
   return {
     showAdmissions,
     setShowAdmissions,
@@ -123,6 +107,8 @@ export function useStationOverlays() {
     setShowNodeOperations,
     openKey,
     zoom,
+    setDetailToastHost,
+    setZoomToastHost,
     toastHost,
     stopHost,
     closePanel,

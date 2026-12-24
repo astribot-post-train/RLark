@@ -12,7 +12,6 @@ const ours = {
 };
 
 const officialTests = [
-  "form-modal-dismiss",
   "job-actions",
   "node-batch-metadata",
   "node-worker-localization",
@@ -27,14 +26,6 @@ for (const name of officialTests) {
   let source = await readFile(new URL(`${name}.test.mjs`, import.meta.url), "utf8");
   for (const [official, own] of Object.entries(ours)) {
     if (name === "refresh-feedback" && official === "pages/Storage.tsx") continue;
-    if (name === "form-modal-dismiss" && official === "pages/Storage.tsx") {
-      source = source.replaceAll(official, "astribot/pages/StorageClassCreatePage.tsx");
-      continue;
-    }
-    if (name === "form-modal-dismiss" && official === "pages/ClusterManagement.tsx") {
-      source = source.replaceAll(official, "astribot/pages/ClusterActionConfirmDialog.tsx");
-      continue;
-    }
     if (name === "refresh-feedback" && official === "pages/ClusterManagement.tsx") {
       source = source.replace(
         'readSource("pages/ClusterManagement.tsx")',

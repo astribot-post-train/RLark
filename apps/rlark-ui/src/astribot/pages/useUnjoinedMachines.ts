@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAutoRefresh } from "../../hooks";
 import { machinesApi, nodeJoinsApi } from "../api";
 import { useDiscoveryScan } from "../components/DiscoveryScan";
+import { useKeptReads } from "../components/useKeptReads";
 import { scanJoinMachines, type MachineList } from "../lib/machine.js";
 import { machineJoinProgress } from "../lib/machineJoin";
 import { manualJoinRows } from "../lib/machineSelection";
 import type { NodeJoin } from "../lib/nodeJoin";
+
+// The list is undefined until read once.
+type Reads = { list?: MachineList; joins: NodeJoin[] };
 
 // The machines of a site that are not in the cluster: those its scan found and those joined over SSH by address.
 export function useUnjoinedMachines({
@@ -17,28 +21,14 @@ export function useUnjoinedMachines({
   site: string;
   zh: boolean;
 }) {
-  const [list, setList] = useState<MachineList>();
-  const [joins, setJoins] = useState<NodeJoin[]>([]);
   const [now, setNow] = useState(Date.now);
-  const [error, setError] = useState("");
-  const listRequest = useRef(0);
+  const { values, failures, load: loadReads } = useKeptReads<Reads>({ joins: [] });
+  const { list, joins } = values;
 
-  const load = useCallback(async () => {
-    const request = ++listRequest.current;
+  const load = useCallback(() => {
     setNow(Date.now());
-    const [machineResult, joinResult] = await Promise.allSettled([
-      machinesApi.list(site),
-      nodeJoinsApi.list(clusterID),
-    ]);
-    if (request !== listRequest.current) return;
-    if (machineResult.status === "fulfilled") {
-      setList(machineResult.value);
-      setError("");
-    }
-    if (joinResult.status === "fulfilled") setJoins(joinResult.value);
-    const failed = [machineResult, joinResult].find((r) => r.status === "rejected");
-    if (failed?.status === "rejected") setError((failed.reason as Error).message);
-  }, [clusterID, site]);
+    return loadReads({ list: machinesApi.list(site), joins: nodeJoinsApi.list(clusterID) });
+  }, [clusterID, site, loadReads]);
 
   const discovery = useDiscoveryScan(site, zh);
   const scanID = discovery.scan?.id;
@@ -57,5 +47,6 @@ export function useUnjoinedMachines({
   ]);
 
   const scanned = scanJoinMachines(list?.items ?? [], clusterID, now, scanID);
-  return { list, now, error, load, discovery, scanned, manual: manualJoinRows(joins, zh) };
+  const manual = manualJoinRows(joins, scanned, zh);
+  return { list, now, error: failures[0]?.message ?? "", load, discovery, scanned, manual };
 }

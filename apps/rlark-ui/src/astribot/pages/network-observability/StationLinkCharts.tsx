@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, type LucideIcon } from "lucide-react";
+import { OptionSelect, type Option } from "../../components/OptionSelect";
 import { bilingual } from "../../i18n";
 import type { StationLinkHistory, StationLinkPoint } from "./linkHistory";
 import { StationLinkTracks } from "./StationLinkTracks";
@@ -25,6 +26,46 @@ function bestSampledLink(links: StationLinkRow[], history?: StationLinkHistory) 
   );
 }
 
+// One direction's rate, with a bar against the faster direction's.
+function FlowRow({
+  direction,
+  from,
+  to,
+  Arrow,
+  rate,
+  maximum,
+  zh,
+}: {
+  direction: "outbound" | "inbound";
+  from: string;
+  to: string;
+  Arrow: LucideIcon;
+  rate?: number;
+  maximum: number;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div className="station-flow-row" data-direction={direction}>
+      <div className="station-flow-names">
+        <span>{t(...linkWords[direction])}</span>
+        <strong>
+          {from}
+          <ArrowRight size={13} aria-hidden="true" />
+          {to}
+        </strong>
+      </div>
+      <strong className="station-flow-value">
+        {rate === undefined ? t(...linkWords.noSample) : formatByteRate(rate, zh)}
+      </strong>
+      <div className="station-flow-track" data-missing={rate === undefined} aria-hidden="true">
+        {rate !== undefined && <i style={{ width: `${maximum > 0 ? (100 * rate) / maximum : 0}%` }} />}
+        <Arrow size={13} />
+      </div>
+    </div>
+  );
+}
+
 function LinkReadout({
   sites: [first, second],
   reading,
@@ -46,34 +87,9 @@ function LinkReadout({
       aria-label={t("链路流量与时延", "Link traffic and latency")}
     >
       <div className="station-flow-readout">
-        {directions.map(({ key, from, to, Arrow }) => {
-          const rate = reading?.[key];
-          return (
-            <div className="station-flow-row" key={key} data-direction={key}>
-              <div className="station-flow-names">
-                <span>{t(...linkWords[key])}</span>
-                <strong>
-                  {from}
-                  <ArrowRight size={13} aria-hidden="true" />
-                  {to}
-                </strong>
-              </div>
-              <strong className="station-flow-value">
-                {rate === undefined ? t(...linkWords.noSample) : formatByteRate(rate, zh)}
-              </strong>
-              <div
-                className="station-flow-track"
-                data-missing={rate === undefined}
-                aria-hidden="true"
-              >
-                {rate !== undefined && (
-                  <i style={{ width: `${maximum > 0 ? (100 * rate) / maximum : 0}%` }} />
-                )}
-                <Arrow size={13} />
-              </div>
-            </div>
-          );
-        })}
+        {directions.map(({ key, ...flow }) => (
+          <FlowRow key={key} direction={key} {...flow} rate={reading?.[key]} maximum={maximum} zh={zh} />
+        ))}
       </div>
       <div className="station-latency-readout">
         <span>{t("最高 HTTP RTT", "Highest HTTP RTT")}</span>
@@ -88,6 +104,60 @@ function LinkReadout({
   );
 }
 
+// Chooses the link shown and one of its samples; "" is the latest.
+function LinkControls({
+  links,
+  linkID,
+  samples,
+  sampleTime,
+  clock,
+  zh,
+  onSelect,
+  onSampleTime,
+}: {
+  links: StationLinkRow[];
+  linkID: string;
+  samples: StationLinkPoint[];
+  sampleTime: string;
+  clock: Intl.DateTimeFormat;
+  zh: boolean;
+  onSelect: (linkID: string) => void;
+  onSampleTime: (time: string) => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div className="station-link-chart-controls">
+      <OptionSelect
+        aria-label={t("选择链路", "Select link")}
+        value={linkID}
+        options={links.map(({ edge, label }) => [edge.id, label])}
+        onChange={onSelect}
+      />
+      {samples.length > 1 && (
+        <OptionSelect
+          aria-label={t("选择链路采样时间", "Select link sample time")}
+          value={sampleTime}
+          options={[
+            ["", `${t("最新", "Latest")} ${clock.format(samples.at(-1)!.time)}`],
+            ...samples.map(({ time }): Option<string> => [String(time), clock.format(time)]),
+          ]}
+          onChange={onSampleTime}
+        />
+      )}
+    </div>
+  );
+}
+
+type StationLinkTrendsProps = {
+  links: StationLinkRow[];
+  selected?: string;
+  onSelect: (linkID: string) => void;
+  history?: StationLinkHistory;
+  now: number;
+  zh: boolean;
+  children?: ReactNode;
+};
+
 export function StationLinkTrends({
   links,
   selected,
@@ -96,15 +166,7 @@ export function StationLinkTrends({
   now,
   zh,
   children,
-}: {
-  links: StationLinkRow[];
-  selected?: string;
-  onSelect: (linkID: string) => void;
-  history?: StationLinkHistory;
-  now: number;
-  zh: boolean;
-  children?: ReactNode;
-}) {
+}: StationLinkTrendsProps) {
   const t = bilingual(zh);
   const id = useId();
   const [selection, setSelection] = useState({ link: "", time: "" });
@@ -119,8 +181,7 @@ export function StationLinkTrends({
     selection.link === edge.id
       ? samples.find((point) => String(point.time) === selection.time)
       : undefined;
-  const latest = samples.at(-1);
-  const reading = picked ?? latest;
+  const reading = picked ?? samples.at(-1);
   const clock = new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", {
     hour: "2-digit",
     minute: "2-digit",
@@ -135,35 +196,16 @@ export function StationLinkTrends({
             {t(...stationLinkStatuses[edge.tone])}
           </span>
         </div>
-        <div className="station-link-chart-controls">
-          <select
-            aria-label={t("选择链路", "Select link")}
-            value={edge.id}
-            onChange={(event) => onSelect(event.target.value)}
-          >
-            {links.map((link) => (
-              <option key={link.edge.id} value={link.edge.id}>
-                {link.label}
-              </option>
-            ))}
-          </select>
-          {samples.length > 1 && (
-            <select
-              aria-label={t("选择链路采样时间", "Select link sample time")}
-              value={picked ? selection.time : ""}
-              onChange={(event) => setSelection({ link: edge.id, time: event.target.value })}
-            >
-              <option value="">
-                {t("最新", "Latest")} {clock.format(latest!.time)}
-              </option>
-              {samples.map(({ time }) => (
-                <option key={time} value={time}>
-                  {clock.format(time)}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+        <LinkControls
+          links={links}
+          linkID={edge.id}
+          samples={samples}
+          sampleTime={picked ? selection.time : ""}
+          clock={clock}
+          zh={zh}
+          onSelect={onSelect}
+          onSampleTime={(time) => setSelection({ link: edge.id, time })}
+        />
       </header>
       <LinkReadout sites={sites} reading={reading} zh={zh} />
       {children}
@@ -191,7 +233,7 @@ export function StationLinkHealth({
   const slices = counts.flatMap(({ tone, count }) => {
     if (!count) return [];
     const end = start + (count / links.length) * 100;
-    const slice = `var(--station-${tone}) ${start}% ${end}%`;
+    const slice = `var(--station-map-${tone}) ${start}% ${end}%`;
     start = end;
     return [slice];
   });

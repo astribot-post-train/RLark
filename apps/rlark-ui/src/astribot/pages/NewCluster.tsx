@@ -1,9 +1,9 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Shield } from "lucide-react";
-import { useAutoRefresh } from "../../hooks";
 import type { Lang } from "../../i18n";
 import { clusterProvisionsApi, type ClusterType } from "../api";
 import { useAction } from "../components/useAction";
+import { usePolledRead } from "../components/usePolledRead";
 import { bilingual } from "../i18n";
 import type { ClusterProvision, NewClusterForm } from "../lib/clusterProvision";
 import {
@@ -12,7 +12,7 @@ import {
   newClusterSummary,
   type NewClusterField,
 } from "../lib/newClusterForm";
-import { NewClusterFormPanel } from "./NewClusterFormPanel";
+import { NewClusterFormPanel, NewClusterMessages } from "./NewClusterFormPanel";
 import { NewClusterHistory, NewClusterProgress } from "./NewClusterProgress";
 import { NewClusterSummaryCard } from "./NewClusterSummary";
 import "./NewCluster.css";
@@ -34,24 +34,20 @@ const emptyForm: NewClusterForm = {
 function useClusterProvisions() {
   const [provisions, setProvisions] = useState<ClusterProvision[]>([]);
   const [selected, setSelected] = useState("");
-  const [loadError, setLoadError] = useState("");
-  const current = provisions.find((p) => p.metadata?.name === selected) ?? provisions[0];
+  const current = provisions.find((p) => p.metadata.name === selected) ?? provisions[0];
 
-  const refresh = useCallback(async () => {
-    try {
+  const { error: loadError, refresh } = usePolledRead(
+    async () => {
       const latest = await clusterProvisionsApi.list();
       setProvisions(latest);
-      setLoadError("");
       setSelected((value) =>
-        value && latest.some((item) => item.metadata?.name === value)
+        value && latest.some((item) => item.metadata.name === value)
           ? value
-          : (latest[0]?.metadata?.name ?? ""),
+          : (latest[0]?.metadata.name ?? ""),
       );
-    } catch (reason) {
-      setLoadError((reason as Error).message);
-    }
-  }, []);
-  useAutoRefresh(refresh, current?.status?.phase === "Running" ? 3000 : 20000, [refresh]);
+    },
+    current?.status?.phase === "Running" ? 3000 : 20000,
+  );
 
   return { provisions, current, loadError, refresh, setSelected };
 }
@@ -80,75 +76,106 @@ function NewClusterHeading({ zh }: { zh: boolean }) {
   );
 }
 
-export function NewClusterPage({ lang }: { lang: Lang }) {
-  const zh = lang === "zh";
+// What is typed for the new cluster. Its problems are shown once it was submitted, not while it is first filled in.
+function useNewClusterForm(lang: Lang) {
   const [form, setForm] = useState<NewClusterForm>(emptyForm);
   const [submitted, setSubmitted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [cleared, setCleared] = useState<string[]>([]);
-  const { provisions, current, loadError, refresh, setSelected } = useClusterProvisions();
-  const { pending: busy, error, setError, run } = useAction();
-
   const problems = newClusterFieldProblems(form, lang);
-  const summary = newClusterSummary(form, lang);
 
-  const update = (key: NewClusterField, value: string) =>
-    setForm((currentForm) => ({ ...currentForm, [key]: value }));
+  // Whether the form can be sent; if not, the first field with a problem gets the focus.
+  const check = () => {
+    setSubmitted(true);
+    const firstProblem = firstNewClusterProblem(problems);
+    if (firstProblem) document.getElementById(`new-cluster-${firstProblem}`)?.focus();
+    return !firstProblem;
+  };
+  const clear = () => {
+    setForm(emptyForm);
+    setSubmitted(false);
+  };
+  return {
+    form,
+    submitted,
+    problems: submitted ? problems : {},
+    summary: newClusterSummary(form, lang),
+    showPassword,
+    setShowPassword,
+    update: (key: NewClusterField, value: string) =>
+      setForm((current) => ({ ...current, [key]: value })),
+    check,
+    clear,
+  };
+}
+
+// The form with its creation: submit sends it and shows the new cluster's progress, reset empties the page's form.
+function useNewCluster(lang: Lang) {
+  const entry = useNewClusterForm(lang);
+  const [cleared, setCleared] = useState<string[]>([]);
+  const provisioning = useClusterProvisions();
+  const { refresh, setSelected } = provisioning;
+  const { pending: busy, error, setError, run } = useAction();
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setSubmitted(true);
-    const firstProblem = firstNewClusterProblem(problems);
-    if (firstProblem) {
-      document.getElementById(`new-cluster-${firstProblem}`)?.focus();
-      return;
-    }
+    if (!entry.check()) return;
     setCleared([]);
     void run(async () => {
       const made = await clusterProvisionsApi.create({
-        ...form,
-        clusterType: form.clusterType as ClusterType,
+        ...entry.form,
+        clusterType: entry.form.clusterType as ClusterType,
       });
-      setForm(emptyForm);
-      setSubmitted(false);
+      entry.clear();
       await refresh();
-      setSelected(made.metadata?.name ?? "");
+      setSelected(made.metadata.name);
     });
   };
 
   const reset = () => {
-    setForm(emptyForm);
-    setSubmitted(false);
-    setShowPassword(false);
+    entry.clear();
+    entry.setShowPassword(false);
     setError("");
     setCleared([]);
   };
+  const showCleared = (steps: string[]) => {
+    setCleared(steps);
+    setSelected("");
+  };
+  return { ...provisioning, entry, cleared, showCleared, busy, error, run, submit, reset };
+}
+
+export function NewClusterPage({ lang }: { lang: Lang }) {
+  const zh = lang === "zh";
+  const { entry, busy, run, current, refresh, reset, ...page } = useNewCluster(lang);
 
   return (
     <div className="page-content resource-page create-cluster-page">
       <NewClusterHeading zh={zh} />
       <div className="new-cluster-layout">
         <NewClusterFormPanel
-          form={form}
-          problems={submitted ? problems : {}}
-          showPassword={showPassword}
+          form={entry.form}
+          problems={entry.problems}
+          showPassword={entry.showPassword}
           busy={busy}
-          error={error}
-          loadError={loadError}
-          cleared={cleared}
           zh={zh}
-          onUpdate={update}
-          onTogglePassword={() => setShowPassword((value) => !value)}
-          onSubmit={submit}
+          onUpdate={entry.update}
+          onTogglePassword={() => entry.setShowPassword((value) => !value)}
+          onSubmit={page.submit}
           onReset={reset}
-          onRefresh={() => void refresh()}
-        />
+        >
+          <NewClusterMessages
+            error={page.error}
+            loadError={page.loadError}
+            cleared={page.cleared}
+            zh={zh}
+            onRefresh={() => void refresh()}
+          />
+        </NewClusterFormPanel>
         <aside className="new-cluster-aside">
           <NewClusterSummaryCard
-            form={form}
-            lang={lang}
-            submitted={submitted}
-            summary={summary}
+            zh={zh}
+            submitted={entry.submitted}
+            summary={entry.summary}
             busy={busy}
             onReset={reset}
           />
@@ -157,19 +184,16 @@ export function NewClusterPage({ lang }: { lang: Lang }) {
             lang={lang}
             busy={busy}
             run={run}
-            onCleared={(steps) => {
-              setCleared(steps);
-              setSelected("");
-            }}
+            onCleared={page.showCleared}
             onRefresh={refresh}
           />
         </aside>
       </div>
       <NewClusterHistory
-        provisions={provisions}
-        currentName={current?.metadata?.name}
+        provisions={page.provisions}
+        currentName={current?.metadata.name}
         zh={zh}
-        onSelect={setSelected}
+        onSelect={page.setSelected}
       />
     </div>
   );

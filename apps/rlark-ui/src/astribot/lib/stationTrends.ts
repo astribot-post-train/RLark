@@ -53,15 +53,18 @@ export function stationSegmentTrend(
   return trends?.get(key(source, destination))?.points ?? [];
 }
 
+// The samples of the last five minutes: what the page shows ages while no new report comes in.
+export function recentTrendSamples(samples: StationTrendPoint[], now: number) {
+  return samples.filter(({ time }) => time >= now - stationTrendWindowMs && time <= now);
+}
+
+// samples are the recent ones (recentTrendSamples).
 export function stationTrendPlot(
   samples: StationTrendPoint[],
   metric: StationTrendMetric,
   now: number,
 ) {
-  const recent = samples.filter(
-    ({ time }) => time >= now - stationTrendWindowMs && time <= now,
-  );
-  const values = recent.flatMap((sample) => {
+  const values = samples.flatMap((sample) => {
     const value = sample[metric];
     return value !== undefined && Number.isFinite(value) ? [value] : [];
   });
@@ -71,7 +74,7 @@ export function stationTrendPlot(
   let line = "";
   let last: number | undefined;
   const points = [];
-  for (const sample of recent) {
+  for (const sample of samples) {
     const value = sample[metric];
     if (value === undefined || !Number.isFinite(value)) {
       last = undefined;

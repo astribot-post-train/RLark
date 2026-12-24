@@ -1,5 +1,8 @@
+import { formatChinaDateTime } from "../../utils/time.js";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { admissionStateClass, admissionStateLabel, type NodeAdmission } from "../lib/siteNodeDisplay";
+import { MethodRecords } from "./JoinMethodShared";
 
 function JoinCodeRecord({ admission, zh }: { admission: NodeAdmission; zh: boolean }) {
   const { stuck, state } = admission;
@@ -7,12 +10,11 @@ function JoinCodeRecord({ admission, zh }: { admission: NodeAdmission; zh: boole
     <div className="join-code-record">
       <strong>{admission.node_name}</strong>
       <span title={admission.reason}>
-        <span className={`status ${stuck ? "status-failed" : admissionStateClass(state)}`}>
-          <i />
+        <StatusPill tone={stuck ? "status-failed" : admissionStateClass(state)}>
           {stuck ? bilingual(zh)("入网停住", "Join stopped") : admissionStateLabel(state, zh)}
-        </span>
+        </StatusPill>
       </span>
-      <small>{new Date(admission.expires_at).toLocaleString()}</small>
+      <small>{formatChinaDateTime(admission.expires_at)}</small>
     </div>
   );
 }
@@ -20,11 +22,7 @@ function JoinCodeRecord({ admission, zh }: { admission: NodeAdmission; zh: boole
 export function JoinCodeRecords({ admissions, zh }: { admissions: NodeAdmission[]; zh: boolean }) {
   const t = bilingual(zh);
   return (
-    <section className="join-method-records">
-      <header className="join-method-records-head">
-        <h4>{t("最近入网码", "Recent join codes")}</h4>
-        <span>{t(`${admissions.length} 条记录`, `${admissions.length} records`)}</span>
-      </header>
+    <MethodRecords title={t("最近入网码", "Recent join codes")} count={admissions.length} zh={zh}>
       <div className="join-code-records">
         <div className="join-code-record is-head">
           <span>{t("节点名", "Node")}</span>
@@ -39,6 +37,6 @@ export function JoinCodeRecords({ admissions, zh }: { admissions: NodeAdmission[
           />
         ))}
       </div>
-    </section>
+    </MethodRecords>
   );
 }

@@ -8,17 +8,13 @@ import {
   type LiveStreamChoice,
 } from "../lib/cameraLiveSettings";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import {
-  defaultViewModeForCount,
-  type FleetStation,
-  type FleetViewMode,
-} from "../lib/stationFleet";
+import { defaultViewModeForCount, type FleetViewMode } from "../lib/stationFleet";
 import type { StationFilterValues } from "../lib/stationFleetView";
-import { keyOf, selectionKey } from "../lib/stationKeys";
+import { selectionKey } from "../lib/stationKeys";
 import { useStationFilters } from "./useStationFilters";
 import { useStationOverlays } from "./useStationOverlays";
-import type { SiteDataState } from "./useSiteNodes";
 
+// Browsers keep the view as its bare name, which usePersistentState, reading JSON, would drop.
 const VIEW_STORAGE_KEY = "rlark.stations.view";
 
 function savedViewMode(): FleetViewMode | null {
@@ -114,6 +110,8 @@ function useStationSelection() {
   return { chosen, setChosen, choose };
 }
 
+export type StationSelection = ReturnType<typeof useStationSelection>;
+
 export function useStationsViewState() {
   const filters = useStationFilters();
   return {
@@ -124,41 +122,19 @@ export function useStationsViewState() {
   };
 }
 
-export function useStationsViewSync({
-  loading,
-  siteDataState,
-  robotCount,
-  savedView,
-  initialView,
-  setInitialView,
-  liveStreams,
-  unfolded,
-  cardKeys,
-  isRobotPlace,
-}: {
-  loading: boolean;
-  siteDataState: SiteDataState;
-  robotCount: number;
-  savedView: FleetViewMode | null;
-  initialView: FleetViewMode | undefined;
-  setInitialView: (mode: FleetViewMode) => void;
-  liveStreams: LiveStreamChoice;
-  unfolded: FleetStation[];
-  cardKeys: Set<string>;
-  isRobotPlace: (item: StationItem) => boolean;
-}): FleetViewMode {
+// The view shown: the one chosen, or what suits the number of robots once the first read is in. The cards' live
+// streams get the slots their robots can use.
+export function useStationsViewSync(
+  { savedView, initialView, setInitialView, liveStreams }: ReturnType<typeof useFleetLayout>,
+  { read, robotCount, cardRobots }: { read: boolean; robotCount: number; cardRobots: number },
+): FleetViewMode {
   const view = defaultViewModeForCount(robotCount, savedView ?? initialView ?? null);
 
   useEffect(() => {
-    if (!loading && siteDataState !== "loading" && !initialView) {
-      setInitialView(defaultViewModeForCount(robotCount, null));
-    }
-  }, [loading, siteDataState, initialView, robotCount, setInitialView]);
+    if (read && !initialView) setInitialView(defaultViewModeForCount(robotCount, null));
+  }, [read, initialView, robotCount, setInitialView]);
 
-  const liveLimit = liveStreamLimit(
-    liveStreams,
-    unfolded.filter((item) => cardKeys.has(keyOf(item)) && isRobotPlace(item)).length,
-  );
+  const liveLimit = liveStreamLimit(liveStreams, cardRobots);
   useLayoutEffect(() => {
     if (view !== "wall") cameraMediaScheduler.setMaxLiveStreams(liveLimit);
   }, [view, liveLimit]);

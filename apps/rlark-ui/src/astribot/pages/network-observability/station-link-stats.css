@@ -101,14 +101,12 @@
 #root .station-link-stats tbody th button {
   height: auto;
 }
-.station-link-stats [data-direction] .station-stat-track i {
+.station-map [data-direction] .station-stat-track i {
   background: var(--chart-series);
 }
 @container (max-width: 530px) {
   .station-link-stats {
     padding-inline: 11px;
-  }
-  .station-link-stats {
     position: relative;
   }
   .station-link-stats table,

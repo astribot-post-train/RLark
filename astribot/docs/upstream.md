@@ -74,7 +74,7 @@
 | `pkg/rlarkadm/component/component.go` 的 `kubeconfigVolume`、`constants.KCPKubeconfigPath` | 仍被调用，但 `init` 把 Gateway、controller-manager、Server 的这个卷和 `--kubeconfig` 参数换成各自的 kcp 凭据 |
 | `pkg/gateway/cert_handler.go` 的 `storeAgentCertSecret` 和 `handleRevokeCertificate`（路由指到 Server 的吊销接口 `handleRevokeCertificateViaServer`）、`pkg/addons/catalog.go` 的 `Registry` | 见上表 Gateway 行 |
 | `pkg/agent/controllers/task/workload/ray/kubernetes/observe.go` 的 `HasFailedScheduling` | `Observe` 改用 `PendingReason` |
-| `apps/rlark-ui/src/pages/` 的 `Storage.tsx`（除 `StorageClassFilesPage`）、`ClusterManagement.tsx`，`src/components/NodeResourceBrowser.tsx` | 换成 `src/astribot/` 下的同名文件（上表“控制台（整页换成我们的）”行）；`tests/astribot-pages.test.mjs` 把官方对它们的测试指到我们的文件再跑 |
+| `apps/rlark-ui/src/pages/` 的 `Storage.tsx`（除 `StorageClassFilesPage`）、`ClusterManagement.tsx`，`src/components/NodeResourceBrowser.tsx` | 换成 `src/astribot/` 下的同名文件（上表“控制台（整页换成我们的）”行）；`tests/astribot-pages.test.mjs` 把官方对它们的测试指到我们的文件再跑（点遮罩关不关弹层的 `form-modal-dismiss` 除外：它匹配源码，我们的弹层共用 `components/Modal.tsx`，由 `tests/astribot/dialogs.test.mjs` 渲染出来点） |
 | `apps/rlark-ui/src/backend.ts` 的 `certificatesApi`、`DeploymentConfig`，`types.ts` 的 `SignAgentCertResponse`、`AgentCertListItem`，`mockBackend.ts` 的 `GET /api/v1/certificates/agent` | 原来给删掉的创建集群页和部署配置一栏用 |
 | `apps/rlark-ui/src/data.ts` 的 `storageClasses` | 演示存储用 `astribot/mockBackend.ts` 的 |
 | `apps/rlark-ui/src/styles/` 里创建集群页的样式（`.cert-result*`、`.cert-yaml-*`、`.cluster-enrollment-notes`、`.cluster-enrollment-result`、`.cluster-yaml-card`、`.signed-cluster-*`、`.cert-list-chevron`） | 创建集群页删掉了，不再匹配任何元素 |

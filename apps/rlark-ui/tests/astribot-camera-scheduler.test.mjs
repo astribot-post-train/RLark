@@ -89,7 +89,7 @@ test("a queued WHEP preview stays snapshot-only until its grant", async () => {
   const granted = cameraTransportPlan({ whepEnabled: true, phase: "connecting", mjpegGranted: false });
   assert.equal(granted.postWhep, true);
 
-  const card = await readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8");
+  const card = await readFile(new URL("../src/astribot/components/useCardMedia.ts", import.meta.url), "utf8");
   const dialog = await readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8");
   const whepHook = await readFile(new URL("../src/astribot/components/useStationWhep.ts", import.meta.url), "utf8");
   const transport = await readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8");

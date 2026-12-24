@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Activity, Box, Camera, RefreshCw, Trash2 } from "lucide-react";
 import { robotModelsApi, type RobotModelItem } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
+import { useAbortableRead } from "../components/useAbortableRead";
+import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { partLabel, type BodyCapabilities } from "../lib/bodyCapabilities";
 import "./RobotModels.css";
@@ -155,30 +157,15 @@ function RobotModelCard({
 function useRobotModels(zh: boolean) {
   const t = bilingual(zh);
   const [models, setModels] = useState<RobotModelItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
-
-  const refresh = (signal?: AbortSignal) => {
-    setLoading(true);
-    robotModelsApi.list(signal)
-      .then((response) => {
-        setModels(response.items);
-        setError("");
-        setLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (signal?.aborted) return;
-        setError(err instanceof Error ? err.message : t("加载失败", "Load failed"));
-        setLoading(false);
-      });
-  };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    refresh(controller.signal);
-    return () => controller.abort();
-  }, []);
+  const { loading, error: readError, reload } = useAbortableRead(
+    async (signal) => {
+      const { items } = await robotModelsApi.list(signal);
+      if (!signal.aborted) setModels(items);
+    },
+    [],
+  );
+  const removal = useAction();
+  const [removing, setRemoving] = useState("");
 
   const remove = async (model: RobotModelItem) => {
     const prompt = t(
@@ -186,20 +173,70 @@ function useRobotModels(zh: boolean) {
       `Delete model ${model.name}?\n\nThis cannot be undone.`,
     );
     if (!(await confirmInPage(prompt, t("删除", "Delete"), zh))) return;
-    setBusy(model.name);
-    setError("");
-    robotModelsApi.delete(model.name)
-      .then(() => {
-        setModels((current) => current.filter((entry) => entry.name !== model.name));
-        setBusy("");
-      })
-      .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : t("删除失败", "Delete failed"));
-        setBusy("");
-      });
+    setRemoving(model.name);
+    await removal.run(async () => {
+      await robotModelsApi.delete(model.name);
+      setModels((current) => current.filter((entry) => entry.name !== model.name));
+    });
+  };
+  const refresh = () => {
+    removal.setError("");
+    reload();
   };
 
-  return { models, loading, error, busy, refresh, remove };
+  return {
+    models,
+    loading,
+    error: removal.error || readError,
+    busy: removal.pending ? removing : "",
+    refresh,
+    remove,
+  };
+}
+
+function PageHeader({
+  zh,
+  navigate,
+  onRefresh,
+}: {
+  zh: boolean;
+  navigate: (id: string, sub?: string) => void;
+  onRefresh: () => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <header className="page-header">
+      <div>
+        <h1>{t("机器人型号目录", "Robot model catalog")}</h1>
+        <p>
+          {t(
+            "型号在这里只做展示与删除；新增由后台 apply 维护。入网流程与节点上报按这里的型号 ID 对齐。",
+            "Models are listed and deleted here; new models are applied on the backend. Join flows and node reports align on these model IDs.",
+          )}
+        </p>
+      </div>
+      <div className="page-actions">
+        <button type="button" className="secondary-button" onClick={onRefresh}>
+          <RefreshCw size={15} />
+          {t("刷新", "Refresh")}
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => navigate("stations", "network")}
+        >
+          {t("扫描设置", "Discovery settings")}
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => navigate("stations")}
+        >
+          {t("返回站点", "Back to stations")}
+        </button>
+      </div>
+    </header>
+  );
 }
 
 export function RobotModelsPage({
@@ -211,52 +248,23 @@ export function RobotModelsPage({
 }) {
   const t = bilingual(zh);
   const { models, loading, error, busy, refresh, remove } = useRobotModels(zh);
+  const empty = !loading && !error && models.length === 0;
 
   return (
     <section className="table-page robot-models-page">
-      <header className="page-header">
-        <div>
-          <h1>{t("机器人型号目录", "Robot model catalog")}</h1>
-          <p>
-            {t(
-              "型号在这里只做展示与删除；新增由后台 apply 维护。入网流程与节点上报按这里的型号 ID 对齐。",
-              "Models are listed and deleted here; new models are applied on the backend. Join flows and node reports align on these model IDs.",
-            )}
-          </p>
-        </div>
-        <div className="page-actions">
-          <button type="button" className="secondary-button" onClick={() => refresh()}>
-            <RefreshCw size={15} />
-            {t("刷新", "Refresh")}
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => navigate("stations", "network")}
-          >
-            {t("扫描设置", "Discovery settings")}
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => navigate("stations")}
-          >
-            {t("返回站点", "Back to stations")}
-          </button>
-        </div>
-      </header>
+      <PageHeader zh={zh} navigate={navigate} onRefresh={refresh} />
       {error && (
         <p className="error-message" role="alert">
           {error}
         </p>
       )}
-      {loading ? (
+      {loading && (
         <p className="muted" role="status">
           {t("加载中…", "Loading…")}
         </p>
-      ) : models.length === 0 ? (
-        !error && <p className="muted">{t("目录为空。", "The catalog is empty.")}</p>
-      ) : (
+      )}
+      {empty && <p className="muted">{t("目录为空。", "The catalog is empty.")}</p>}
+      {!loading && models.length > 0 && (
         <div className="robot-model-grid">
           {models.map((model) => (
             <RobotModelCard

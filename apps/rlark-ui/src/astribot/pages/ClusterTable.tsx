@@ -90,6 +90,38 @@ type RowActions = {
   onClusterAction: (cluster: ClusterSummary, action: ClusterAction) => void;
 };
 
+function ClusterNameCell({ cluster }: { cluster: ClusterSummary }) {
+  return (
+    <span className="cluster-management-name">
+      <i>
+        <CloudCog size={16} />
+      </i>
+      <span>
+        <strong>{cluster.name}</strong>
+        {cluster.name !== cluster.id && <code className="real-name">{cluster.id}</code>}
+        {cluster.region && <small>{cluster.region}</small>}
+      </span>
+    </span>
+  );
+}
+
+function ClusterNodeCounts({ cluster }: { cluster: ClusterSummary }) {
+  const rate = clusterOnlineRate(cluster);
+  return (
+    <>
+      <strong>{cluster.totalNodes}</strong>
+      <span>{cluster.onlineNodes}</span>
+      <span>{cluster.offlineNodes}</span>
+      <span className="cluster-list-rate">
+        <i>
+          <b style={{ width: `${rate}%` }} />
+        </i>
+        <small>{rate}%</small>
+      </span>
+    </>
+  );
+}
+
 function ClusterRow({
   cluster,
   adminMode,
@@ -101,7 +133,6 @@ function ClusterRow({
   onClusterAction,
 }: RowActions & { cluster: ClusterSummary }) {
   const t = bilingual(zh);
-  const rate = clusterOnlineRate(cluster);
   const menuOpen = actionClusterID === cluster.id;
   const openCluster = () => {
     onToggleActionMenu(undefined);
@@ -120,31 +151,14 @@ function ClusterRow({
         }
       }}
     >
-      <span className="cluster-management-name">
-        <i>
-          <CloudCog size={16} />
-        </i>
-        <span>
-          <strong>{cluster.name}</strong>
-          {cluster.name !== cluster.id && <code className="real-name">{cluster.id}</code>}
-          {cluster.region && <small>{cluster.region}</small>}
-        </span>
-      </span>
+      <ClusterNameCell cluster={cluster} />
       <span className="cluster-type-chip" title={clusterTypeLabel(cluster.type, zh)}>
         {ourClusterTypeLabel(cluster.clusterType, zh)}
         {cluster.agentNamespaceConflict && t(" · 命名空间冲突", " · Namespace conflict")}
       </span>
       <ClusterControlPlane cluster={cluster} zh={zh} />
       <span className="cluster-kubernetes-version">{kubernetesVersionText(cluster.kubernetes, zh)}</span>
-      <strong>{cluster.totalNodes}</strong>
-      <span>{cluster.onlineNodes}</span>
-      <span>{cluster.offlineNodes}</span>
-      <span className="cluster-list-rate">
-        <i>
-          <b style={{ width: `${rate}%` }} />
-        </i>
-        <small>{rate}%</small>
-      </span>
+      <ClusterNodeCounts cluster={cluster} />
       <ClusterStatus phase={cluster.phase} zh={zh} />
       {adminMode ? (
         <ClusterActionMenu

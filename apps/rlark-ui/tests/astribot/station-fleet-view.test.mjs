@@ -40,10 +40,11 @@ test("the filters, the groups with robots first and the pages follow one another
   assert.deepEqual([...groups.keys()], ["b", "a"]);
   assert.deepEqual([groups.get("b").online, groups.get("b").alerts], [1, 1]);
   const pages = pageFleet({
-    fleet, groupedItems, visibleRobots: [], isRobotItem: () => true, wallPageSize: 9,
+    fleet, groupedItems, visibleRobots: [], isRobotItem: () => true, isRobotPlace: ({ metadata }) => metadata.name === "s1u-3",
     layout: { collapsed: new Set(["a"]), cardPage: 5, cardPageSize: 2, wallKeys: new Set(["ns-b/s1u-2/uid-s1u-2"]), wallPage: 1 },
   });
   assert.deepEqual([pages.cardPages, pages.currentCardPage, [...pages.cardKeys]], [2, 2, ["ns-b/s1u-3"]]);
+  assert.equal(pages.cardRobots, 1);
   assert.deepEqual(names(pages.wallItems), ["s1u-2"]);
 });
 

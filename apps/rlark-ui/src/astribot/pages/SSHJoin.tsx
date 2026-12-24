@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, ShieldCheck, Terminal } from "lucide-react";
-import { useAutoRefresh } from "../../hooks";
 import { nodeJoinsApi } from "../api";
+import { ClearedSteps } from "../components/ClearedSteps";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
+import { usePolledRead } from "../components/usePolledRead";
 import { bilingual } from "../i18n";
 import type { NodeJoin, NodeJoinTarget } from "../lib/nodeJoin";
-import { MethodGuide } from "./JoinMethodShared";
+import { MethodGuide, MethodPanel } from "./JoinMethodShared";
 import { SSHJoinForm } from "./SSHJoinForm";
 import { SSHJoinRecords } from "./SSHJoinRecords";
 
@@ -50,9 +52,34 @@ function SSHJoinGuide({ zh }: { zh: boolean }) {
   );
 }
 
+// What failed, and what the last clear took away.
+function JoinMessages({
+  error,
+  pollError,
+  cleared,
+  zh,
+}: {
+  error: string;
+  pollError: string;
+  cleared: string[];
+  zh: boolean;
+}) {
+  return (
+    <>
+      <ErrorNotice message={error} />
+      {pollError && (
+        <ErrorNotice
+          role="status"
+          message={bilingual(zh)(`读不到入网记录：${pollError}`, `The joins cannot be read: ${pollError}`)}
+        />
+      )}
+      <ClearedSteps steps={cleared} />
+    </>
+  );
+}
+
 // The cluster's SSH joins, polled, and the one that is open.
 function useSSHJoins(clusterID: string, initial?: string, selectedOperation?: { record: string }) {
-  const [pollError, setPollError] = useState("");
   const [joins, setJoins] = useState<NodeJoin[]>([]);
   const [selected, setSelected] = useState(initial ?? "");
   // Once a record was opened or closed by hand, a poll no longer opens the running one.
@@ -69,38 +96,32 @@ function useSSHJoins(clusterID: string, initial?: string, selectedOperation?: { 
     setSelected(selectedOperation.record);
   }, [selectedOperation]);
 
-  const refresh = useCallback(async () => {
-    try {
+  const { error: pollError, refresh } = usePolledRead(
+    async () => {
       const list = await nodeJoinsApi.list(clusterID);
       setJoins(list);
-      setPollError("");
       if (!chosen.current) {
         chosen.current = true;
-        setSelected(list.find((j) => j.status?.phase === "Running")?.metadata?.name ?? "");
+        setSelected(list.find((j) => j.status?.phase === "Running")?.metadata.name ?? "");
       }
-    } catch (reason) {
-      setPollError((reason as Error).message);
-    }
-  }, [clusterID]);
-  useAutoRefresh(refresh, 3000, [refresh]);
+    },
+    3000,
+    [clusterID],
+  );
 
   return { joins, pollError, selected, choose, refresh };
 }
 
-export function SSHJoin({
-  zh,
-  clusterID,
-  initial,
-  selectedOperation,
-  prefill,
-}: {
+type SSHJoinProps = {
   zh: boolean;
   clusterID: string;
   initial?: string;
   // The record opened from the lists: a new object on each click, so opening the same one again shows it again.
   selectedOperation?: { record: string };
   prefill?: NodeJoinTarget;
-}) {
+};
+
+export function SSHJoin({ zh, clusterID, initial, selectedOperation, prefill }: SSHJoinProps) {
   const t = bilingual(zh);
   const { pending, error, run } = useAction();
   const { joins, pollError, selected, choose, refresh } = useSSHJoins(
@@ -110,67 +131,45 @@ export function SSHJoin({
   );
   const [cleared, setCleared] = useState<string[]>([]);
 
+  const records = (
+    <SSHJoinRecords
+      joins={joins}
+      selected={selected}
+      pending={pending}
+      zh={zh}
+      run={run}
+      onSelect={choose}
+      onCleared={(steps) => {
+        setCleared(steps);
+        choose("");
+      }}
+      onRefresh={refresh}
+    />
+  );
   return (
-    <section className="join-method-panel astribot-panel-card">
-      <header className="join-method-head">
-        <div>
-          <h3>{t("SSH 入网", "SSH join")}</h3>
-          <p>
-            {t(
-              "提供地址和 SSH 凭据，由 RLark 远程完成入网。支持 S1U 机器人、普通电脑和 GPU 服务器。",
-              "Provide an address and SSH credentials for RLark to join remotely. Works for S1U robots, ordinary computers and GPU servers.",
-            )}
-          </p>
-        </div>
-      </header>
-      <div className="join-method-body">
-        <div className="join-method-layout">
-          <SSHJoinForm
-            zh={zh}
-            clusterID={clusterID}
-            prefill={prefill}
-            pending={pending}
-            run={run}
-            onSubmit={() => setCleared([])}
-            onStarted={async (record) => {
-              choose(record);
-              await refresh();
-            }}
-          >
-            {error && (
-              <div className="cert-error" role="alert">
-                {error}
-              </div>
-            )}
-            {pollError && (
-              <div className="cert-error" role="status">
-                {t(`读不到入网记录：${pollError}`, `The joins cannot be read: ${pollError}`)}
-              </div>
-            )}
-            {cleared.length > 0 && (
-              <ol className="provision-cleared">
-                {cleared.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-            )}
-          </SSHJoinForm>
-          <SSHJoinGuide zh={zh} />
-        </div>
-        <SSHJoinRecords
-          joins={joins}
-          selected={selected}
-          pending={pending}
-          zh={zh}
-          run={run}
-          onSelect={choose}
-          onCleared={(steps) => {
-            setCleared(steps);
-            choose("");
-          }}
-          onRefresh={refresh}
-        />
-      </div>
-    </section>
+    <MethodPanel
+      title={t("SSH 入网", "SSH join")}
+      description={t(
+        "提供地址和 SSH 凭据，由 RLark 远程完成入网。支持 S1U 机器人、普通电脑和 GPU 服务器。",
+        "Provide an address and SSH credentials for RLark to join remotely. Works for S1U robots, ordinary computers and GPU servers.",
+      )}
+      records={records}
+    >
+      <SSHJoinForm
+        zh={zh}
+        clusterID={clusterID}
+        prefill={prefill}
+        pending={pending}
+        run={run}
+        onSubmit={() => setCleared([])}
+        onStarted={async (record) => {
+          choose(record);
+          await refresh();
+        }}
+      >
+        <JoinMessages error={error} pollError={pollError} cleared={cleared} zh={zh} />
+      </SSHJoinForm>
+      <SSHJoinGuide zh={zh} />
+    </MethodPanel>
   );
 }

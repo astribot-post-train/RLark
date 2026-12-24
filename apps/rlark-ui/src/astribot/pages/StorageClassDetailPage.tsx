@@ -1,5 +1,6 @@
 import { Database, HardDrive, Link2 } from "lucide-react";
 import type { Copy } from "../../i18n";
+import { StorageEyebrow } from "../components/StorageEyebrow";
 import { storageCopy } from "../i18n";
 import { smbLocation, storageLocation, storageProviderLabel } from "../lib/smbStorage";
 import { storageVolumeExample, type StorageClass } from "../lib/storageClass";
@@ -33,7 +34,7 @@ function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>
         [s.endpoint, storage.endpoint || "—"],
         [s.mountEndpoint, storage.mount_endpoint || storage.endpoint || "—"],
       );
-      const endpoints = Object.entries(storage.cluster_mount_endpoints ?? {});
+      const endpoints = Object.entries(storage.cluster_mount_endpoints);
       if (endpoints.length) {
         connection.push([
           s.clusterEndpoints,
@@ -42,8 +43,8 @@ function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>
         ]);
       }
       const options = [
-        ...(storage.effective_mount_options ?? []),
-        ...Object.entries(storage.effective_backend_options ?? {}).map(
+        ...storage.effective_mount_options,
+        ...Object.entries(storage.effective_backend_options).map(
           ([key, value]) => `${key}=${value}`,
         ),
       ];
@@ -59,7 +60,7 @@ function storageDetails(storage: StorageClass, s: ReturnType<typeof storageCopy>
   }
   basic.push([s.createdAt, storage.createdAt || "—"]);
   connection.push([s.description, storage.description || "—"]);
-  const profiles = Object.entries(storage.profiles ?? {})
+  const profiles = Object.entries(storage.profiles)
     .map(([name, value]) => `${name}${name === storage.default_profile ? " *" : ""}: ${value}`)
     .join("\n");
   const usage: DetailRow[] = [
@@ -90,10 +91,7 @@ export function StorageClassDetailPage({
           <button type="button" className="plain-button back-button" onClick={onBack}>
             ← {s.backToStorage}
           </button>
-          <span className="eyebrow">
-            <HardDrive size={13} />
-            {s.eyebrow}
-          </span>
+          <StorageEyebrow text={s.eyebrow} />
           <h2>{storageClass.name}</h2>
           <p>
             {storageProviderLabel(storageClass)} · {storageLocation(storageClass)}

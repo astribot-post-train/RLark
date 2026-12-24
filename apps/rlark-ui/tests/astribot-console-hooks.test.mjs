@@ -182,7 +182,7 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   }, (module) => module.useCameraMjpegStream({
     ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
     bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
-    keepShot,
+    keepShot, stillsLabel: { text: "Stills", title: "why there is no stream" },
   }), {
     document: { hidden: false },
     performance: { now: () => clock.now },
@@ -216,7 +216,7 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   assert.deepEqual(kept, [["head", "three", 0.2]]);
   assert.deepEqual(revoked, ["one", "two"]);
   assert.equal(image.src, "");
-  assert.equal(label.textContent, "Snapshots");
+  assert.deepEqual(label, { textContent: "Stills", title: "why there is no stream" });
   assert.equal(browser.timers.size, 0);
 });
 

@@ -31,6 +31,38 @@ function confirmRemoval(item: StationItem, uidConflict: boolean, zh: boolean) {
       );
 }
 
+const confirmRevoke = (name: string, zh: boolean) => {
+  const t = bilingual(zh);
+  return confirmInPage(
+    t(`作废 ${name} 的入网码？`, `Revoke the join code of ${name}?`),
+    t("作废", "Revoke"),
+    zh,
+  );
+};
+
+// Does the work and reads the page again; a refusal is told at the station the action was for.
+function useStationAct(load: () => Promise<void>) {
+  const [actionError, setActionError] = useState<{ key: string; message: string }>();
+  const act = async (key: string, work: () => Promise<unknown>) => {
+    setActionError(undefined);
+    try {
+      await work();
+      await load();
+    } catch (reason) {
+      setActionError({ key, message: (reason as Error).message });
+    }
+  };
+  return { act, actionError, setActionError };
+}
+
+type useStationRecordActionsProps = {
+  clusters: ClusterSummary[];
+  nodesByKey: Record<string, CRDNode>;
+  zh: boolean;
+  load: () => Promise<void>;
+  onJoin: (reissued: IssuedNodeAdmission) => void;
+};
+
 // What RLark keeps of a node: its station record and its join code.
 export function useStationRecordActions({
   clusters,
@@ -38,20 +70,13 @@ export function useStationRecordActions({
   zh,
   load,
   onJoin,
-}: {
-  clusters: ClusterSummary[];
-  nodesByKey: Record<string, CRDNode>;
-  zh: boolean;
-  load: () => Promise<void>;
-  onJoin: (reissued: IssuedNodeAdmission) => void;
-}) {
-  const t = bilingual(zh);
+}: useStationRecordActionsProps) {
   const [deletePending, setDeletePending] = useState("");
   const [admissionPending, setAdmissionPending] = useState<{
     key: string;
     kind: "reissue" | "revoke";
   }>();
-  const [actionError, setActionError] = useState<{ key: string; message: string }>();
+  const { act, actionError, setActionError } = useStationAct(load);
 
   const removeRecord = async (item: StationItem) => {
     const itemCluster = clusterForStation(clusters, item.metadata.namespace);
@@ -60,55 +85,29 @@ export function useStationRecordActions({
     const uidConflict = stationHasNodeUIDConflict(item);
     if (deletePending || !itemCluster || !stationDeletable(item, hasNode)) return;
     if (!(await confirmRemoval(item, uidConflict, zh))) return;
+    const { name, uid } = item.metadata;
     setDeletePending(key);
-    setActionError(undefined);
-    try {
-      if (uidConflict) {
-        // stationDeletable holds a conflicting record without a UID back.
-        await selfHealApi.forgetConflictingStation(
-          item.metadata.name,
-          itemCluster.id,
-          item.metadata.uid!,
-        );
-      } else {
-        await selfHealApi.deleteStation(item.metadata.name, itemCluster.id);
-      }
-      await load();
-    } catch (reason) {
-      setActionError({ key, message: (reason as Error).message });
-    } finally {
-      setDeletePending("");
-    }
+    await act(key, () =>
+      uidConflict
+        ? // stationDeletable holds a conflicting record without a UID back.
+          selfHealApi.forgetConflictingStation(name, itemCluster.id, uid!)
+        : selfHealApi.deleteStation(name, itemCluster.id),
+    );
+    setDeletePending("");
   };
 
   const actAdmission = async (item: StationItem, kind: "reissue" | "revoke") => {
     const itemCluster = clusterForStation(clusters, item.metadata.namespace);
     const key = keyOf(item);
+    const { name } = item.metadata;
     if (!itemCluster || admissionPending || deletePending === key) return;
-    if (
-      kind === "revoke" &&
-      !(await confirmInPage(
-        t(`作废 ${item.metadata.name} 的入网码？`, `Revoke the join code of ${item.metadata.name}?`),
-        t("作废", "Revoke"),
-        zh,
-      ))
-    ) {
-      return;
-    }
+    if (kind === "revoke" && !(await confirmRevoke(name, zh))) return;
     setAdmissionPending({ key, kind });
-    setActionError(undefined);
-    try {
-      if (kind === "reissue") {
-        onJoin(await nodeAdmissionsApi.reissue(item.metadata.name, itemCluster.id));
-      } else {
-        await nodeAdmissionsApi.revoke(item.metadata.name, itemCluster.id);
-      }
-      await load();
-    } catch (reason) {
-      setActionError({ key, message: (reason as Error).message });
-    } finally {
-      setAdmissionPending(undefined);
-    }
+    await act(key, async () => {
+      if (kind === "reissue") onJoin(await nodeAdmissionsApi.reissue(name, itemCluster.id));
+      else await nodeAdmissionsApi.revoke(name, itemCluster.id);
+    });
+    setAdmissionPending(undefined);
   };
 
   return {

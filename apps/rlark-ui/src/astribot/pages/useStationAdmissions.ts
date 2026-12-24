@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ClusterSummary } from "../../types";
 import { nodeAdmissionsApi } from "../api";
+import { readByCluster } from "../lib/clusterReads";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { clusterNodeKey } from "../lib/stationKeys";
 
 export function useStationAdmissions({
   clusters,
@@ -12,7 +14,7 @@ export function useStationAdmissions({
   clusterID: string;
   admissionsScope: string;
 }) {
-  const [admissions, setAdmissions] = useState<NodeAdmission[]>([]);
+  const [admissionsByCluster, setAdmissionsByCluster] = useState<Record<string, NodeAdmission[]>>({});
   const [admissionsLoading, setAdmissionsLoading] = useState(false);
   const [admissionError, setAdmissionError] = useState("");
 
@@ -32,34 +34,24 @@ export function useStationAdmissions({
     );
     setAdmissionsLoading(true);
     setAdmissionError("");
-    void Promise.allSettled(
-      targets.map((cluster) => nodeAdmissionsApi.list(cluster.id, signal)),
-    ).then((results) => {
+    void readByCluster(
+      targets.map(({ id }) => id),
+      (id) => nodeAdmissionsApi.list(id, signal),
+    ).then(({ read, failures }) => {
       if (signal.aborted) return;
-      const fresh: NodeAdmission[] = [];
-      let failure = "";
-      const refreshed = new Set<string>();
-      results.forEach((result, index) => {
-        if (result.status === "fulfilled") {
-          refreshed.add(targets[index].id);
-          fresh.push(...result.value.items);
-        } else {
-          failure = (result.reason as Error).message;
-        }
-      });
-      setAdmissions((current) => [
-        ...current.filter((entry) => !refreshed.has(entry.cluster_id)),
-        ...fresh,
-      ]);
-      setAdmissionError(failure);
+      setAdmissionsByCluster((current) => ({ ...current, ...read }));
+      setAdmissionError(failures.at(-1)?.message ?? "");
       setAdmissionsLoading(false);
     });
     return () => controller.abort();
   }, [admissionsScope, clusterID, clusters]);
 
+  const admissions = useMemo(() => Object.values(admissionsByCluster).flat(), [admissionsByCluster]);
   const admissionsByKey = useMemo(
     () =>
-      new Map(admissions.map((entry) => [`${entry.cluster_id}/${entry.node_name}`, entry])),
+      new Map(
+        admissions.map((entry) => [clusterNodeKey(entry.cluster_id, entry.node_name), entry]),
+      ),
     [admissions],
   );
 

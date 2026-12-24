@@ -156,7 +156,7 @@ export const clusterProvisionsApi = {
   // Newest first; the Gateway answers by name.
   async list() {
     const response = await requestJson<{ data?: ClusterProvision[] }>("/api/v1/cluster-provisions");
-    const created = (provision: ClusterProvision) => Date.parse(provision.metadata!.creationTimestamp!);
+    const created = (provision: ClusterProvision) => Date.parse(provision.metadata.creationTimestamp);
     return (response.data ?? []).sort((a, b) => created(b) - created(a));
   },
   // The new cluster's name, left empty, is rlark-<site>-<clusterType>.
@@ -534,11 +534,11 @@ export const machinesApi = {
   withdraw(name: string) {
     return requestJson<{ name: string }>(`/api/v1/station/machines/${encodeURIComponent(name)}/withdraw`, { method: "POST", body: {} });
   },
-  // The node's passwords of a NodeClass: written, never read back.
-  setClassAccess(nodeClass: string, input: { node_password: string; sudo_password?: string }) {
+  // The node's passwords of a NodeClass: written, never read back. A blank sudo password is the login password.
+  setClassAccess(nodeClass: string, { password, sudo }: { password: string; sudo: string }) {
     return requestJson<NodeClassAccess>(`/api/v1/station/node-classes/${encodeURIComponent(nodeClass)}/access`, {
       method: "PUT",
-      body: input,
+      body: { node_password: password, ...(sudo.trim() ? { sudo_password: sudo } : {}) },
     });
   },
 };

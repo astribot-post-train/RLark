@@ -5,65 +5,32 @@ import { displayNameApi } from "../api";
 import { bilingual } from "../i18n";
 import { displayNameError, displayNameFailure, displayNameMessage } from "../lib/displayName";
 import { NodeName } from "./NodeName";
+import { useAction } from "./useAction";
 import "./nodeDisplayNameEditor.css";
 
-export function NodeDisplayNameEditor({
-  node,
-  zh,
-  onSaved,
-}: {
+type EditorProps = {
   node: CRDNode;
   zh: boolean;
   onSaved: (node: CRDNode) => void;
-}) {
+};
+
+function DisplayNameForm({ node, zh, onSaved, onClose }: EditorProps & { onClose: () => void }) {
   const t = bilingual(zh);
   const { name, namespace = "" } = node.metadata;
   const shown = node.spec.displayName ?? "";
-  // Null while the name is only shown.
-  const [draft, setDraft] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [draft, setDraft] = useState(shown);
+  const { pending: saving, error, setError, run } = useAction((reason) => displayNameFailure(reason, "node", zh));
 
-  const show = () => {
-    setDraft(null);
-    setError("");
-  };
-  const save = async (value: string) => {
-    const trimmed = value.trim();
-    if (trimmed === shown) return show();
+  const save = () => {
+    const trimmed = draft.trim();
+    if (trimmed === shown) return onClose();
     const invalid = displayNameError(trimmed, "", []);
     if (invalid) return setError(displayNameMessage(invalid, "node", zh));
-    setSaving(true);
-    try {
+    void run(async () => {
       onSaved(await displayNameApi.node(name, namespace, trimmed));
-      show();
-    } catch (reason) {
-      setError(displayNameFailure(reason, "node", zh));
-    } finally {
-      setSaving(false);
-    }
+      onClose();
+    });
   };
-
-  if (draft === null) {
-    const editLabel = t("修改显示名", "Edit display name");
-    return (
-      <h3 className="job-title-row">
-        <NodeName node={node} />
-        <button
-          type="button"
-          className="job-title-edit-btn"
-          onClick={() => {
-            setDraft(shown);
-            setError("");
-          }}
-          title={editLabel}
-          aria-label={editLabel}
-        >
-          <Pencil size={16} />
-        </button>
-      </h3>
-    );
-  }
 
   return (
     <div className="node-name-edit">
@@ -76,8 +43,8 @@ export function NodeDisplayNameEditor({
           placeholder={name}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") void save(draft);
-            else if (event.key === "Escape") setDraft(null);
+            if (event.key === "Enter") save();
+            else if (event.key === "Escape") onClose();
           }}
         />
         {saving && <span className="job-name-saving">...</span>}
@@ -90,5 +57,26 @@ export function NodeDisplayNameEditor({
       </small>
       {error && <span className="job-name-edit-error">{error}</span>}
     </div>
+  );
+}
+
+export function NodeDisplayNameEditor(props: EditorProps) {
+  const [editing, setEditing] = useState(false);
+  if (editing) return <DisplayNameForm {...props} onClose={() => setEditing(false)} />;
+
+  const editLabel = bilingual(props.zh)("修改显示名", "Edit display name");
+  return (
+    <h3 className="job-title-row">
+      <NodeName node={props.node} />
+      <button
+        type="button"
+        className="job-title-edit-btn"
+        onClick={() => setEditing(true)}
+        title={editLabel}
+        aria-label={editLabel}
+      >
+        <Pencil size={16} />
+      </button>
+    </h3>
   );
 }

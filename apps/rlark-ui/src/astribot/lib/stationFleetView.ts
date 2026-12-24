@@ -1,6 +1,8 @@
-import type { CRDNode } from "../../types";
+import type { ClusterSummary, CRDNode } from "../../types";
 import type { StationItem } from "../api";
+import { WALL_PAGE_SIZE } from "./cameraWallLayout.js";
 import { nodeLabel } from "./displayName.js";
+import { pageOf } from "./paging.js";
 import { controlledRobot, isRobotNode, type ControlledRobot } from "./robotPower.js";
 import { stationPhase } from "./stationDisplay.js";
 import {
@@ -107,6 +109,14 @@ export function filterFleet({
   });
 }
 
+// The clusters with robots first, each part by name.
+export const orderClusters = (clusters: ClusterSummary[], robotClusterIDs: Set<string>) =>
+  [...clusters].sort(
+    (a, b) =>
+      Number(robotClusterIDs.has(b.id)) - Number(robotClusterIDs.has(a.id)) ||
+      a.name.localeCompare(b.name),
+  );
+
 // By cluster, the clusters with robots first.
 export function groupFleet(
   visible: FleetStation[],
@@ -154,40 +164,34 @@ export function heldRobotsOf(
   );
 }
 
-// The page asked for, or the last one when the list has become shorter.
-export function pageOf<T>(items: T[], pageSize: number, wantedPage: number) {
-  const pages = Math.max(1, Math.ceil(items.length / pageSize));
-  const page = Math.min(wantedPage, pages);
-  return { pages, page, items: items.slice((page - 1) * pageSize, page * pageSize) };
-}
-
 // The cards on their page and the robots of the camera wall: those put on it, or else every one the filters show.
 export function pageFleet({
   fleet,
   groupedItems,
   visibleRobots,
   isRobotItem,
+  isRobotPlace,
   layout,
-  wallPageSize,
 }: {
   fleet: FleetStation[];
   groupedItems: FleetStation[];
   visibleRobots: FleetStation[];
   isRobotItem: (item: StationItem) => boolean;
+  isRobotPlace: (item: StationItem) => boolean;
   layout: FleetLayout;
-  wallPageSize: number;
 }) {
   const unfolded = groupedItems.filter((item) => !layout.collapsed.has(groupOf(item)));
   const cards = pageOf(unfolded, layout.cardPageSize, layout.cardPage);
   const wallItems = layout.wallKeys.size
     ? fleet.filter((item) => isRobotItem(item) && layout.wallKeys.has(selectionKey(item)))
     : visibleRobots;
-  const wall = pageOf(wallItems, wallPageSize, layout.wallPage);
+  const wall = pageOf(wallItems, WALL_PAGE_SIZE, layout.wallPage);
   return {
     unfolded,
     cardPages: cards.pages,
     currentCardPage: cards.page,
     cardKeys: new Set(cards.items.map(keyOf)),
+    cardRobots: cards.items.filter(isRobotPlace).length,
     wallItems,
     wallPages: wall.pages,
     currentWallPage: wall.page,
