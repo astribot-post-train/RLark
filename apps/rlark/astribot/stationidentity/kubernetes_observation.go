@@ -105,8 +105,8 @@ func nameKeys[V any](
 }
 
 // observationPatch is v1alpha1.NodeObservation as a merge patch has to state it. A merge patch keeps what it does not
-// name: no field is left out, and what this report lacks is null or empty. The times keep the fractions of a second
-// that metav1.Time drops.
+// name, and the API types leave out what is empty, which would keep the value of an earlier report: here what this
+// report lacks is null or empty. The times keep the fractions of a second that metav1.Time drops.
 type observationPatch struct {
 	ReportedAt time.Time                `json:"reportedAt"`
 	NodeUID    string                   `json:"nodeUID"`

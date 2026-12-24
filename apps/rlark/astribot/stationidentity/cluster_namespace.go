@@ -24,7 +24,7 @@ func (r KubernetesClusterNamespaceResolver) ResolveObservationNamespace(ctx cont
 	if err != nil {
 		return "", fmt.Errorf("list registered RLark Clusters: %w", err)
 	}
-	// The namespace of the Cluster of that name, which no other Cluster may claim.
+	// Node records are named by node alone: in a namespace two Clusters claim, one's nodes would write the other's.
 	namespace, claims := "", map[string]int{}
 	for _, cluster := range typed[rlarkv1alpha1.ClusterList](list.UnstructuredContent()).Items {
 		claims[cluster.Spec.AgentNamespace]++

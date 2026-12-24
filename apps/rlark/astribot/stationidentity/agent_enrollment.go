@@ -56,6 +56,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	if answer.State != "enrolled" || len(answer.Config) == 0 {
 		return answer.State, nil
 	}
+	// The hash is of the document as station-controller computed it: one altered on its way here stays off the tunnel.
 	if hexDigest(answer.Config) != answer.ConfigHash {
 		return "", errors.New("network configuration does not match its hash")
 	}
