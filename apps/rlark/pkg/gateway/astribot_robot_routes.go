@@ -10,35 +10,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
-
-const roleOperator = "operator"
-
-func isOperator(c *gin.Context) bool {
-	role := c.GetString(authRoleKey)
-	return role == roleAdmin || role == roleOperator
-}
-
-func isAdmin(c *gin.Context) bool { return c.GetString(authRoleKey) == roleAdmin }
-
-// mayReadHardwareSummary lets the Fleet Dashboard's own account read what is otherwise an administrator's.
-func mayReadHardwareSummary(c *gin.Context) bool {
-	return isAdmin(c) || isOperator(c) && actorOf(c) == serviceAccountSubject+"fleet-dashboard"
-}
-
-func requireOperator() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if !isOperator(c) {
-			respondError(c, http.StatusForbidden, CodeForbidden, "administrator or operator access required")
-			return
-		}
-		c.Next()
-	}
-}
 
 func (g *Gateway) registerRobotRoutes(nodes gin.IRouter) {
 	g.robotControlRoutes().Register(nodes, requireOperator())
@@ -48,24 +25,17 @@ func (g *Gateway) registerRobotRoutes(nodes gin.IRouter) {
 }
 
 func (g *Gateway) nodeStore() stations.NodeStore {
-	nodes := g.accessors["nodes"]
 	return stations.NodeStore{
 		GetNode: func(ctx context.Context, ns, name string) (*rlarkv1alpha1.Node, error) {
-			return resultAs[*rlarkv1alpha1.Node](nodes.get(ctx, ns, name, metav1.GetOptions{}))
+			return g.kubeClient.RlinfV1alpha1().Nodes(ns).Get(ctx, name, metav1.GetOptions{})
 		},
 		ListNodes: func(ctx context.Context, ns string, opts metav1.ListOptions) (*rlarkv1alpha1.NodeList, error) {
-			return resultAs[*rlarkv1alpha1.NodeList](nodes.list(ctx, ns, opts))
+			return g.kubeClient.RlinfV1alpha1().Nodes(ns).List(ctx, opts)
 		},
 		PatchNode: func(ctx context.Context, ns, name string, patch []byte) (*rlarkv1alpha1.Node, error) {
-			return resultAs[*rlarkv1alpha1.Node](nodes.patch(ctx, ns, name, patch))
+			return g.kubeClient.RlinfV1alpha1().Nodes(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
 		},
 	}
-}
-
-// resultAs is a resourceAccessor's result in the type of its resource.
-func resultAs[T any](result any, err error) (T, error) {
-	typed, _ := result.(T)
-	return typed, err
 }
 
 func (g *Gateway) robotControlRoutes() stations.ControlRoutes {

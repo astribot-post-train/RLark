@@ -37,8 +37,8 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 	if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 		return
 	}
-	ctx, nodes := c.Request.Context(), g.accessors["nodes"]
-	node, found := nodeOf(c, nodes, namespace, name)
+	ctx := c.Request.Context()
+	node, found := g.nodeOf(c, namespace, name)
 	if !found {
 		return
 	}
@@ -58,7 +58,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		return
 	}
 	patch, _ := json.Marshal(stations.RestartRequestPatch(request.ID, request.Version))
-	if _, err := nodes.patch(ctx, namespace, name, patch); err != nil {
+	if _, err := g.nodeStore().PatchNode(ctx, namespace, name, patch); err != nil {
 		respondCreateError(c, err)
 		return
 	}

@@ -36,7 +36,7 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		return
 	}
 	namespace := cluster.Spec.AgentNamespace
-	node, found := nodeOf(c, g.accessors["nodes"], namespace, nodeName)
+	node, found := g.nodeOf(c, namespace, nodeName)
 	if !found {
 		return
 	}

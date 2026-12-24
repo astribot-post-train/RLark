@@ -15,8 +15,8 @@ import (
 // audit them. The generic Node update and patch may not change them; each answers the request when it refuses.
 
 // nodeOf is the Node of the name. On failure it has answered.
-func nodeOf(c *gin.Context, nodes *resourceAccessor, namespace, name string) (*rlarkiov1alpha1.Node, bool) {
-	node, err := resultAs[*rlarkiov1alpha1.Node](nodes.get(c.Request.Context(), namespace, name, metav1.GetOptions{}))
+func (g *Gateway) nodeOf(c *gin.Context, namespace, name string) (*rlarkiov1alpha1.Node, bool) {
+	node, err := g.kubeClient.RlinfV1alpha1().Nodes(namespace).Get(c.Request.Context(), name, metav1.GetOptions{})
 	if err != nil {
 		respondKubeError(c, err.Error(), err)
 	}
@@ -24,8 +24,8 @@ func nodeOf(c *gin.Context, nodes *resourceAccessor, namespace, name string) (*r
 }
 
 // nodeUpdateAllowed: a Node's new object keeps the stored power, claim and display name.
-func nodeUpdateAllowed(c *gin.Context, a *resourceAccessor, namespace, name string, body []byte) bool {
-	existing, found := nodeOf(c, a, namespace, name)
+func (g *Gateway) nodeUpdateAllowed(c *gin.Context, namespace, name string, body []byte) bool {
+	existing, found := g.nodeOf(c, namespace, name)
 	if !found {
 		return false
 	}
@@ -38,7 +38,7 @@ func nodeUpdateAllowed(c *gin.Context, a *resourceAccessor, namespace, name stri
 }
 
 // nodePatchAllowed: a Node's patch names neither power nor claim, and names the display name only as it is.
-func nodePatchAllowed(c *gin.Context, a *resourceAccessor, namespace, name string, body []byte) bool {
+func (g *Gateway) nodePatchAllowed(c *gin.Context, namespace, name string, body []byte) bool {
 	if reason := stations.ControlPatchConflict(body); reason != "" {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, reason)
 		return false
@@ -47,7 +47,7 @@ func nodePatchAllowed(c *gin.Context, a *resourceAccessor, namespace, name strin
 	if !named {
 		return true
 	}
-	existing, found := nodeOf(c, a, namespace, name)
+	existing, found := g.nodeOf(c, namespace, name)
 	if !found {
 		return false
 	}

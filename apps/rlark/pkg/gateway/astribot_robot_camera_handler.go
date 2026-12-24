@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
@@ -29,8 +30,11 @@ func (g *Gateway) memberNodes() stations.MemberNodes {
 			if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 				return false
 			}
-			_, found := nodeOf(c, g.accessors["nodes"], namespace, name)
-			return found
+			_, err := g.accessors["nodes"].get(c.Request.Context(), namespace, name, metav1.GetOptions{})
+			if err != nil {
+				respondKubeError(c, err.Error(), err)
+			}
+			return err == nil
 		},
 	}
 }

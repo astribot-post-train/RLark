@@ -71,6 +71,7 @@ func TestMachineRestartBlocksOutstandingRequestAndRecoversAfterCompletion(t *tes
 			},
 		}},
 	}
+	serveNodes(g)
 	router := gin.New()
 	role := roleOperator
 	router.Use(func(c *gin.Context) { c.Set(authRoleKey, role); c.Next() })

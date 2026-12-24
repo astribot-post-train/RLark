@@ -1329,7 +1329,7 @@ func (g *Gateway) handleKubeUpdate(resource string) gin.HandlerFunc {
 			}
 		}
 
-		if resource == "nodes" && !nodeUpdateAllowed(c, a, namespace, name, bodyBytes) {
+		if resource == "nodes" && !g.nodeUpdateAllowed(c, namespace, name, bodyBytes) {
 			return
 		}
 		if !enforceSpecQuotas(c, resource, bodyBytes) {
@@ -1479,7 +1479,7 @@ func (g *Gateway) handleKubePatch(resource string) gin.HandlerFunc {
 			}
 		}
 
-		if resource == "nodes" && !nodePatchAllowed(c, a, namespace, name, bodyBytes) {
+		if resource == "nodes" && !g.nodePatchAllowed(c, namespace, name, bodyBytes) {
 			return
 		}
 		if !enforceSpecQuotas(c, resource, bodyBytes) {

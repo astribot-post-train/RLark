@@ -51,6 +51,7 @@ func TestStationMarkReleasesTheClaimAndBlocksNewClaimsUntilCleared(t *testing.T)
 			return node, nil
 		},
 	}}}
+	serveNodes(g)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(authRoleKey, c.GetHeader("X-Test-Role"))

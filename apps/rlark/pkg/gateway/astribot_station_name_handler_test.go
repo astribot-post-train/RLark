@@ -66,6 +66,7 @@ func TestTheStationIsTheAdmissionsOwnLabelAndUniqueInTheCluster(t *testing.T) {
 			return nodes[name], nil
 		},
 	}}}
+	serveNodes(g)
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set(authRoleKey, roleOperator); c.Set(authSubjectKey, "alice"); c.Next() })
 	g.registerRobotRoutes(router.Group("/nodes"))

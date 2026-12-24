@@ -71,6 +71,7 @@ func TestARobotIsHeldByOneRunAtATimeUntilItIsReleasedOrItsLeaseIsOver(t *testing
 		},
 		update: func(context.Context, string, string, json.RawMessage) (any, error) { return node, nil },
 	}}}
+	serveNodes(g)
 	core, logged := observer.New(zapcore.InfoLevel)
 	ctx := log.WithLogger(context.Background(), zapr.NewLogger(zap.New(core)))
 	router := gin.New()
