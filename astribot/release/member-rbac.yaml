@@ -6,19 +6,15 @@
 # release that needs more states it here.
 apiVersion: v1
 kind: Namespace
-metadata:
-  name: rlark-system
+metadata: {name: rlark-system}
 ---
 apiVersion: v1
 kind: Namespace
-metadata:
-  name: station-system
+metadata: {name: station-system}
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata:
-  name: rlark-release
-  namespace: rlark-system
+metadata: {name: rlark-release, namespace: rlark-system}
 ---
 # Its token, kept as long as the Secret is (the management plane holds it in the cluster's credential).
 apiVersion: v1
@@ -32,8 +28,7 @@ type: kubernetes.io/service-account-token
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata:
-  name: rlark-release
+metadata: {name: rlark-release}
 rules:
 - {apiGroups: [""], resources: ["pods", "nodes"], verbs: ["get", "list"]}
 - {apiGroups: [""], resources: ["namespaces", "serviceaccounts"], verbs: ["get", "list", "create", "update", "patch"]}
@@ -41,8 +36,7 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata:
-  name: rlark-release
+metadata: {name: rlark-release}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rlark-release}
 subjects:
 - {kind: ServiceAccount, name: rlark-release, namespace: rlark-system}
@@ -50,9 +44,7 @@ subjects:
 # The cluster agent and the node agents (rlark-system), and its own token, which this file states.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata:
-  name: rlark-release
-  namespace: rlark-system
+metadata: {name: rlark-release, namespace: rlark-system}
 rules:
 - {apiGroups: ["apps"], resources: ["deployments", "daemonsets"], verbs: ["get", "list", "update"]}
 - {apiGroups: ["batch"], resources: ["jobs"], verbs: ["get", "list"]}
@@ -67,9 +59,7 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata:
-  name: rlark-release
-  namespace: rlark-system
+metadata: {name: rlark-release, namespace: rlark-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rlark-release}
 subjects:
 - {kind: ServiceAccount, name: rlark-release, namespace: rlark-system}
@@ -77,17 +67,13 @@ subjects:
 # Station's DaemonSets (station-system).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata:
-  name: rlark-release
-  namespace: station-system
+metadata: {name: rlark-release, namespace: station-system}
 rules:
 - {apiGroups: ["apps"], resources: ["daemonsets"], verbs: ["get", "list", "update"]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata:
-  name: rlark-release
-  namespace: station-system
+metadata: {name: rlark-release, namespace: station-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rlark-release}
 subjects:
 - {kind: ServiceAccount, name: rlark-release, namespace: rlark-system}
@@ -97,22 +83,18 @@ subjects:
 # events, no Secret) and the cluster's nodes and storage. It has no lasting token: each use is given one for an hour.
 apiVersion: v1
 kind: ServiceAccount
-metadata:
-  name: rlark-reader
-  namespace: rlark-system
+metadata: {name: rlark-reader, namespace: rlark-system}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata:
-  name: rlark-reader-view
+metadata: {name: rlark-reader-view}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
 subjects:
 - {kind: ServiceAccount, name: rlark-reader, namespace: rlark-system}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata:
-  name: rlark-reader
+metadata: {name: rlark-reader}
 rules:
 - {apiGroups: [""], resources: ["nodes", "persistentvolumes"], verbs: ["get", "list", "watch"]}
 - {apiGroups: ["storage.k8s.io"], resources: ["storageclasses", "csidrivers", "csinodes", "volumeattachments"], verbs: ["get", "list", "watch"]}
@@ -120,8 +102,7 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata:
-  name: rlark-reader
+metadata: {name: rlark-reader}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rlark-reader}
 subjects:
 - {kind: ServiceAccount, name: rlark-reader, namespace: rlark-system}
