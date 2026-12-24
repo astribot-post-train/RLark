@@ -6,7 +6,6 @@
 #
 #   upgrade.sh bundle VERSION   build the upgrade bundle of VERSION (pulls its images once)
 #   upgrade.sh up               the v1.35 cluster (NODE_IMAGE) with the static pods
-#   upgrade.sh moved            make the control-plane node one whose address changed after the cluster was made
 #   upgrade.sh to VERSION       load the bundle into the nodes and upgrade
 #   upgrade.sh back VERSION     roll the cluster back to VERSION, the version before the last upgrade
 #   upgrade.sh witness          the static pods' container IDs and start times
@@ -69,49 +68,6 @@ POD
   k wait --for=condition=Ready node --all --timeout=90s >/dev/null
   k wait --for=condition=Ready pod --all --timeout=60s >/dev/null
   witness
-}
-
-# at_new_address NODE ADDRESS: the control-plane node and its etcd say that they are at ADDRESS.
-at_new_address() {
-  local node etcd
-  node=$(k get node "$1" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null) &&
-    etcd=$(k -n kube-system get pod "etcd-$1" \
-      -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}' 2>/dev/null) &&
-    [[ $node == "$2" && $etcd == "https://$2:2379" ]]
-}
-
-# moved: the state a robot's control-plane node was found in. The node has a
-# new address beside the old one and one in the station's tunnel; its
-# manifests, every kubeconfig, cluster-info and kube-proxy name the new one;
-# the API server's certificate was issued again for it, etcd's two were not;
-# the kubeadm configuration and etcd's member list still tell of the day the
-# cluster was made. The node's kubelet reserves CPUs, as a robot's does.
-moved() {
-  local cp=$NAME-control-plane new=${1:-172.18.0.250} old
-  old=$(docker inspect $cp -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-  k -n kube-system get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' |
-    sed "s/^  certSANs:/  certSANs:\n  - $old/" > "$D/ClusterConfiguration"
-  k -n kube-system create configmap kubeadm-config --from-file="ClusterConfiguration=$D/ClusterConfiguration" --dry-run=client -o yaml |
-    k replace -f - >/dev/null
-  for map in kube-system/kube-proxy kube-public/cluster-info; do
-    k -n ${map%/*} get configmap ${map#*/} -o yaml |
-      sed "s#server: https://.*#server: https://$new:6443#" | k replace -f - >/dev/null
-  done
-  {
-    printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\nlocalAPIEndpoint: {advertiseAddress: "%s"}\n---\n' "$new"
-    sed "s/^  certSANs:/  certSANs:\n  - $new/" "$D/ClusterConfiguration"
-  } | docker exec -i $cp sh -c 'cat > /tmp/moved.yaml'
-  docker exec $NAME-worker sed -i "s#server: https://.*#server: https://$new:6443#" /etc/kubernetes/kubelet.conf
-  docker exec $NAME-worker systemctl restart kubelet
-  docker exec -i $cp sh -es "$old" "$new" < "$HERE/upgrade/on-machine/new_address.sh"
-  until at_new_address "$cp" "$new"; do sleep 2; done
-  k wait --for=condition=Ready node --all --timeout=120s >/dev/null
-  k -n kube-system wait --for=condition=Ready pod etcd-$cp kube-apiserver-$cp --timeout=120s >/dev/null
-  k -n kube-system delete pod -l k8s-app=kube-proxy >/dev/null
-  etcd() { etcdctl_by k "$cp" --endpoints https://127.0.0.1:2379 "$@"; }
-  etcd member update "$(etcd member list | cut -d, -f1)" --peer-urls=https://127.0.0.1:2380 >/dev/null
-  etcd member list
-  k get nodes -o wide
 }
 
 witness() {

@@ -138,7 +138,11 @@ refuse_while_nodes_need_it() {
 # keep_what_is_removed: /etc/kubernetes and, unless the last snapshot is made
 # already, etcd's data, in $keep.
 keep_what_is_removed() {
-  if [ ! -e "$S/handed-over" ]; then keep_etcd "$NODE_NAME" "$keep"; fi
+  if [ ! -e "$S/handed-over" ]; then
+    # etcd writes the snapshot where its pod has a directory of the machine.
+    logged "$keep/etcd-snapshot.log" "etcd snapshot" etcdctl "$NODE_NAME" snapshot save /var/lib/etcd/rlark-snapshot-kept.db
+    mv /var/lib/etcd/rlark-snapshot-kept.db "$keep/etcd-snapshot.db"
+  fi
   (umask 077 && tar -cpf "$keep/etc-kubernetes.tar" -C / etc/kubernetes)
   if [ -e "$S/handed-over" ]; then
     # A machine that was the cluster's control plane has no place to go back to.

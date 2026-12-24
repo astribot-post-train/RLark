@@ -9,9 +9,8 @@
 #          base of VERSION): kubeadm, kubelet, kubectl and every image the
 #          version's control plane and nodes run, so that no node needs the internet.
 # Order, as kubeadm prescribes: each control-plane node, then every other node,
-# one at a time: certificates (control plane) -> etcd snapshot (control plane)
-# -> kubeadm upgrade -> drain -> runtime -> kubelet -> confirm -> back to its
-# previous scheduling state. A node whose kubelet is at VERSION already is not
+# one at a time: etcd snapshot (control plane) -> kubeadm upgrade -> drain ->
+# runtime -> kubelet -> confirm -> back to its previous scheduling state. A node whose kubelet is at VERSION already is not
 # drained. The kubelet phase leaves a watchdog that puts the old kubelet back
 # after WATCHDOG_SECONDS (600) unless this script confirms it. It stops at the
 # first failed check; ROLLBACK=yes with the old version takes every worker back
@@ -45,7 +44,7 @@ check_cluster() {
   fi
   for item in $nodes; do
     # An entry of NODES without "node/" is refused here: the steps below that look for "node/NAME" in NODES
-    # would pass over it, the certificates of a control plane among them.
+    # would pass over it.
     [[ $item == node/* ]] && node_ready k "${item#node/}" ||
       fail "${item#node/} is not Ready: a node must be Ready before its upgrade"
   done
@@ -103,19 +102,13 @@ roll_back_workers() {
   done
 }
 
-# renew_certificates: kubeadm reaches etcd at the address etcd advertises and
-# verifies etcd's certificate for it. On a control-plane node whose address has
-# changed since the cluster was made it fails there, with etcd already replaced:
-# each control-plane node first issues the certificates that lack an address of
-# the node (upgrade.sh, PHASE=certs; nothing is done where none does), and
-# nothing else starts unless etcd then answers where it advertises.
-renew_certificates() {
+# check_etcd: kubeadm reaches etcd at the address etcd advertises and verifies etcd's certificate for it. On a
+# control-plane node where that fails, it would fail with etcd already replaced: nothing is started.
+check_etcd() {
   local item node url
   for item in $(control_planes); do
     [[ " $nodes " == *" $item "* ]] || continue
     node=${item#node/}
-    job "$node" certs
-    wait_seconds 300 api_ready k || fail "the API is not ready 5 min after certs phase on $node"
     url=$(k -n kube-system get pod "etcd-$node" -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}')
     etcdctl_by k "$node" --endpoints "$url" endpoint health >/dev/null 2>&1 ||
       fail "etcd on $node does not answer at $url, the address it advertises, with a certificate valid for it: kubeadm" \
@@ -239,7 +232,7 @@ if [[ -n ${ROLLBACK:-} ]]; then
   k get nodes -o wide
   exit 0
 fi
-renew_certificates
+check_etcd
 distribute_images
 for item in $nodes; do upgrade_node "${item#node/}"; done
 k get nodes -o wide

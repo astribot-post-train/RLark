@@ -1,7 +1,6 @@
 #!/bin/sh
 # Upgrades this node's Kubernetes by one minor version; station-bootstrap runs
 # it as a host process from a Job that upgrade-cluster.sh pins to the node.
-#   PHASE=certs     reissue control-plane certs lacking a node address (upgrade-certs.sh)
 #   PHASE=images    import and pin this version's images (phase_images)
 #   PHASE=control   run kubeadm upgrade apply/node (upgrade-control.sh)
 #   PHASE=runtime   bring containerd-fleet to the bundle's version (phase_runtime)
@@ -15,9 +14,8 @@ set -eu
 . "$B/lib-runtime.sh"
 . "$B/lib-kubelet.sh"
 . "$B/lib-etcd.sh"
-for part in certs control kubelet rollback; do . "$B/upgrade-$part.sh"; done
-admin() { kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system "$@"; }
-# What the watchdog of the kubelet phase and the certificates phase work with on the node.
+for part in control kubelet rollback; do . "$B/upgrade-$part.sh"; done
+# What the watchdog of the kubelet phase works with on the node.
 WATCH=/var/lib/rlark/kube-upgrade
 
 # find_node: what every phase works on: the directory of the node's kubelet (BIN), its
@@ -125,12 +123,11 @@ renew_tunnel_service() {
 find_node
 [ "$PHASE" = rollback ] || prepare_node
 case $PHASE in
-certs) phase_certs ;;
 images) phase_images ;;
 control) phase_control ;;
 runtime) phase_runtime ;;
 kubelet) phase_kubelet ;;
 confirm) phase_confirm ;;
 rollback) phase_rollback ;;
-*) fail "PHASE must be certs, images, control, runtime, kubelet, confirm or rollback" ;;
+*) fail "PHASE must be images, control, runtime, kubelet, confirm or rollback" ;;
 esac

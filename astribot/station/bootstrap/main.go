@@ -48,9 +48,7 @@ type helper struct {
 }
 
 var helpers = map[string]helper{
-	"kubelet-overrides": {arguments: []string{"NODE_FILE", "CLUSTER_FILE"}, run: func(a []string) { kubeletOverrides(a[0], a[1]) }},
-	"cert-sans": {arguments: []string{"CONFIG_FILE", "PKI", "NEW_CONFIG_FILE"}, more: "ADDRESS",
-		run: func(a []string) { certSANs(a[0], a[1], a[2], a[3:]) }},
+	"kubelet-overrides":  {arguments: []string{"NODE_FILE", "CLUSTER_FILE"}, run: func(a []string) { kubeletOverrides(a[0], a[1]) }},
 	"cert-addresses":     {arguments: []string{"PKI"}, more: "ADDRESS", run: func(a []string) { certAddresses(a[0], a[1:]) }},
 	"document-address":   {arguments: []string{"DOCUMENT"}, run: func(a []string) { fmt.Println(documentAddress(a[0])) }},
 	"document-interface": {arguments: []string{"DOCUMENT"}, run: func(a []string) { fmt.Println(readDocument(a[0]).Interface) }},

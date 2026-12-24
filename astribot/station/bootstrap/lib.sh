@@ -80,8 +80,6 @@ hosts_name() {
 ports_closed() { for port in "$@"; do [ -z "$(ss -Hltn "sport = :$port")" ] || return 1; done; }
 # socket_pid SOCKET: the process that serves a unix socket.
 socket_pid() { ss -Hxlp | awk -v s="$(readlink -f "$1")" '$5 == s' | sed -n 's/.*pid=\([0-9]*\).*/\1/p'; }
-# port_pid PORT: the process that listens on a TCP port.
-port_pid() { ss -Hltnp "sport = :$1" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1; }
 # ctr_of SOCKET: the ctr beside the containerd that serves the socket. A
 # machine's containerd need not be in the PATH, nor be the only one.
 ctr_of() { echo "$(dirname "$(readlink "/proc/$(socket_pid "$1")/exe")")/ctr"; }

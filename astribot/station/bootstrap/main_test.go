@@ -43,7 +43,7 @@ func TestAHelperWithTheWrongArgumentsDoesNothingElse(t *testing.T) {
 	for arguments, usage := range map[string]string{
 		"document-name document":      "usage: station-bootstrap document-name DOCUMENT NAME\n",
 		"document-address one two":    "usage: station-bootstrap document-address DOCUMENT\n",
-		"cert-sans config pki":        "usage: station-bootstrap cert-sans CONFIG_FILE PKI NEW_CONFIG_FILE [ADDRESS...]\n",
+		"cert-addresses":              "usage: station-bootstrap cert-addresses PKI [ADDRESS...]\n",
 		"cert-addresses /nonexistent": "",
 	} {
 		command := exec.Command(os.Args[0], strings.Fields(arguments)...)

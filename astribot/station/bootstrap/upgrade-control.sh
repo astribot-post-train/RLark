@@ -74,7 +74,7 @@ keep_etcd_snapshot() {
 rewrite_controller_manager() {
   {
     printf 'apiVersion: kubeadm.k8s.io/v1beta4\nkind: InitConfiguration\n---\n'
-    admin get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'
+    kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system get configmap kubeadm-config -o jsonpath='{.data.ClusterConfiguration}'
   } > "$keep/kubeadm.yaml"
   logged "$keep/controller-manager.log" "kubeadm init phase control-plane controller-manager" \
     kubeadm init phase control-plane controller-manager --config "$keep/kubeadm.yaml"
