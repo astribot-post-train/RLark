@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -86,16 +85,18 @@ func RegisteredStation(
 	return record, err
 }
 
+var errMemberReplaced = refuse.ConflictFor("Conflict", "Member node identity does not match the site node record")
+
 // StationNode reads the station's Node in its cluster, which must be the instance uid.
 func (read MemberReader) StationNode(ctx context.Context, agentID, name, uid string) (metav1.ObjectMeta, error) {
 	node, status, err := read.NodeMetadata(ctx, agentID, name)
 	switch {
 	case status == http.StatusNotFound:
-		return node, refuse.New(status, "", "Node is absent from the member cluster")
+		return node, &refuse.Refusal{Status: status, AnswerReason: "NotFound", Message: "Node is absent from the member cluster"}
 	case err != nil:
-		return node, err
+		return node, fmt.Errorf("member node is unavailable: %w", err)
 	case string(node.UID) != uid:
-		return node, refuse.Conflict("Member node identity does not match the site node record")
+		return node, errMemberReplaced
 	}
 	return node, nil
 }
@@ -141,15 +142,9 @@ func (r RobotInstances) ValidateMember(ctx context.Context, namespace, name, uid
 	if !ok {
 		return apierrors.NewBadRequest("invalid member node identity")
 	}
-	node, status, err := r.ReadMember.NodeMetadata(ctx, agent, name)
-	if status == http.StatusNotFound {
-		return apierrors.NewNotFound(corev1.Resource("nodes"), name)
+	node, err := r.ReadMember.StationNode(ctx, agent, name, uid)
+	if err == nil && node.DeletionTimestamp != nil {
+		return errMemberReplaced
 	}
-	if err != nil {
-		return fmt.Errorf("member node is unavailable: %w", err)
-	}
-	if string(node.UID) != uid || node.DeletionTimestamp != nil {
-		return apierrors.NewConflict(corev1.Resource("nodes"), name, errors.New("member node identity does not match the site node record"))
-	}
-	return nil
+	return err
 }

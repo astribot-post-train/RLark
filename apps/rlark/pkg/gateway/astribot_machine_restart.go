@@ -54,7 +54,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		return
 	}
 	if err := g.robotInstances().ValidateMember(ctx, namespace, name, request.UID); err != nil {
-		respondKubeError(c, err.Error(), err)
+		respondFailure(c, err.Error(), err)
 		return
 	}
 	patch, _ := json.Marshal(stations.RestartRequestPatch(request.ID, request.Version))

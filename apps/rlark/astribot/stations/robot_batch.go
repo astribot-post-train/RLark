@@ -98,8 +98,11 @@ func undriven(node *rlarkv1alpha1.Node) *refuse.Refusal {
 	return nil
 }
 
-// kubeFailure is a Kubernetes API's error with the status it answered, or 502 when none came.
+// kubeFailure is a refusal as it is, a Kubernetes API's error with the status it answered, or 502 when none came.
 func kubeFailure(err error) *refuse.Refusal {
+	if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
+		return refused
+	}
 	var answered apierrors.APIStatus
 	if errors.As(err, &answered) {
 		return refuse.New(int(answered.Status().Code), "", err.Error())
