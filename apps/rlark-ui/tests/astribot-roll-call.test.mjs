@@ -91,7 +91,7 @@ test("the roll call button stays disabled and shows that reason", () => {
   assert.match(card, /<RobotRollCall/);
   assert.match(card, /uid=\{station\.spec\.nodeUID\}/);
   assert.match(card, /number=\{labels\?\.\["rlark\.io\/robot-id"\]\}/);
-  assert.match(card, /powerNow !== "ready" \? t\("驱动未就绪"/);
+  assert.match(card, /tile\.power !== "ready" \? t\("驱动未就绪"/);
   assert.match(stations, /nodesByKey\[key\]\?\.metadata\.annotations\?\.\["rlark\.io\/power"\]\s*\?\?\s*fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
 });
 

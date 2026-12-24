@@ -8,6 +8,7 @@ export async function readStationCard() {
     "pages/StationTileOverlay.tsx",
     "pages/StationTileStatus.tsx",
     "pages/StationTileActions.tsx",
+    "pages/RobotPowerButton.tsx",
     "pages/StationTileRecovery.tsx",
     "components/useRobotCommands.ts",
   ];

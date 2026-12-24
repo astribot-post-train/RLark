@@ -3,21 +3,22 @@ import type { RobotPowerRequest } from "../components/useRobotPower";
 import type { useRobotCommands } from "../components/useRobotCommands";
 import { RobotPoseStatus } from "../components/RobotControls";
 import { bilingual } from "../i18n";
-import { outstandingRestartText, restartProgressText } from "../lib/nodeRestart";
+import { outstandingRestartText, restartProgressText, type StationRestart } from "../lib/nodeRestart";
 import type { DesiredPoseView } from "../lib/robotPose";
 import {
-  robotPowerActionTiming, robotPowerActionWait, robotPowerShortLabel, type ControlledRobot,
+  robotPowerActionTiming, robotPowerActionWait, type ControlledRobot,
 } from "../lib/robotPower.js";
 import type { RobotRejoinObservation } from "../lib/robotRejoinTask";
 import { headsetState, parseRobotVR } from "../lib/robotVR";
-import type { StationTileState } from "../lib/stationTile";
-import type { StationRestart } from "./StationTileActions";
+import { actualPowerPill, type StationTileState } from "../lib/stationTile";
 
 const desiredPowerLabels: Record<StationTileState["desired"], readonly [string, string]> = {
   ready: ["运行", "Run"],
   powered: ["已上电", "Powered"],
   off: ["下电", "Off"],
 };
+
+const mutedPowerTones = new Set(["offline", "none", "off", "unknown"]);
 
 // What a just-sent power request reads on its card: the command on its way, then the Gateway's
 // acceptance, then what the robot itself reports within the action's bounded window.
@@ -62,13 +63,7 @@ function DockNote({ className, alert = false, title, children }: {
 
 function PowerPills({ tile, zh }: { tile: StationTileState; zh: boolean }) {
   const t = bilingual(zh);
-  const { power: powerNow, offline } = tile;
-  const alert = powerNow === "fault" || powerNow === "estop";
-  const tone = offline ? "offline" : alert ? "alert" : powerNow || "none";
-  const actual = offline
-    ? t("离线", "Offline")
-    : powerNow ? robotPowerShortLabel(powerNow, zh) : t("未上报", "No report");
-  const muted = offline || !powerNow || powerNow === "off" || powerNow === "unknown";
+  const { tone, text } = actualPowerPill(tile, zh);
   return (
     <>
       <span className="station-tile-pill is-desired">
@@ -77,7 +72,7 @@ function PowerPills({ tile, zh }: { tile: StationTileState; zh: boolean }) {
       </span>
       <span className={`station-tile-pill is-actual is-${tone}`}>
         <small>{t("实际", "Actual")}</small>
-        <strong className={muted ? "is-muted" : ""}>{actual}</strong>
+        <strong className={mutedPowerTones.has(tone) ? "is-muted" : ""}>{text}</strong>
       </span>
     </>
   );

@@ -3,7 +3,7 @@ import type { StationItem } from "../api";
 import { NodeName } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
-import { outstandingRestart, restartPhaseLabel } from "../lib/nodeRestart";
+import { outstandingRestart, restartPhaseLabel, type StationRestart } from "../lib/nodeRestart";
 import { rejoinBusy, rejoinObservation } from "../lib/robotRejoinTask";
 import { admissionStateLabel, machineModel } from "../lib/siteNodeDisplay";
 import {
@@ -16,7 +16,6 @@ import { stationFacts } from "../lib/stationDrawer";
 import { stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
 import { keyOf, selectionKey } from "../lib/stationKeys";
 import { StationCard, type StationCardVariant } from "./StationCard";
-import type { StationRestart } from "./StationTileActions";
 import { holderNodeOf, type StationsPageModel } from "./useStationsPage";
 
 interface StationPartProps {
