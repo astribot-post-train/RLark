@@ -40,7 +40,8 @@ func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok b
 	return agent, pod, refused == nil
 }
 
-// robotAddonPod is the s1u-robot Pod that runs on the node.
+// robotAddonPod is the s1u-robot Pod that runs on the node, by its labels alone: reading the DaemonSet as well would
+// delay every picture.
 func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (string, *refusal) {
 	pods, status, err := r.ReadMember.robotAddonPodsOn(ctx, agent, node)
 	if status == 0 {
@@ -71,10 +72,7 @@ func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node
 	if err != nil {
 		return "", err
 	}
-	if running := RunningPodsOf(&addon, pods); len(running) > 0 {
-		return running[0].Name, nil
-	}
-	return "", nil
+	return RobotAddonPod(&addon, pods), nil
 }
 
 // robotAddonPodsOn lists the robot Addon's Pods on a node; the status is 0 when no answer came.
@@ -92,9 +90,15 @@ func runningPods(pods []corev1.Pod) []corev1.Pod {
 	})
 }
 
-// RunningPodsOf are the runningPods that the robot Addon's DaemonSet made, and no other Pod with its labels.
-func RunningPodsOf(addon *appsv1.DaemonSet, pods []corev1.Pod) []corev1.Pod {
-	return slices.DeleteFunc(runningPods(pods), func(pod corev1.Pod) bool { return !metav1.IsControlledBy(&pod, addon) })
+// RobotAddonPod is, among a node's Pods, the running one that the robot Addon's DaemonSet made, and no other with its
+// labels; "" without one. The DaemonSet replaces its Pod only once it is deleted, so a node has at most one.
+func RobotAddonPod(addon *appsv1.DaemonSet, onNode []corev1.Pod) string {
+	for _, pod := range runningPods(onNode) {
+		if metav1.IsControlledBy(&pod, addon) {
+			return pod.Name
+		}
+	}
+	return ""
 }
 
 // BodySnapshotLimit bounds, in bytes, what the robot Addon answers at BodySnapshotPath.

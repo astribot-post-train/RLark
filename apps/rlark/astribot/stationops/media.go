@@ -20,26 +20,23 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
-// robotPod is the running s1u-robot Addon pod on node, through which a robot's body state and cameras are read.
+// robotPod is the robot Addon's Pod on the node, through which a robot's body state and cameras are read.
 func robotPod(ctx context.Context, client kubernetes.Interface, node string) (string, error) {
 	addon, err := client.AppsV1().DaemonSets(stations.RobotAddonNamespace).Get(ctx, stations.RobotAddonName, metav1.GetOptions{})
-	if err != nil || addon.DeletionTimestamp != nil {
-		return "", errors.New("robot add-on identity unavailable")
+	if err != nil {
+		return "", err
 	}
 	pods, err := client.CoreV1().Pods(stations.RobotAddonNamespace).List(ctx, metav1.ListOptions{
 		LabelSelector: stations.RobotAddonSelector, FieldSelector: "spec.nodeName=" + node,
 	})
 	if err != nil {
-		return "", errors.New("robot add-on pods unavailable")
+		return "", err
 	}
-	owned := stations.RunningPodsOf(addon, pods.Items)
-	switch len(owned) {
-	case 0:
+	pod := stations.RobotAddonPod(addon, pods.Items)
+	if pod == "" {
 		return "", errors.New("robot add-on is unavailable")
-	case 1:
-		return owned[0].Name, nil
 	}
-	return "", errors.New("robot add-on ownership is ambiguous")
+	return pod, nil
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
