@@ -13,10 +13,14 @@ import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
+import * as nodeRestart from "../../dist/test/astribot/lib/nodeRestart.js";
 import * as siteNodeDisplay from "../../dist/test/astribot/lib/siteNodeDisplay.js";
 import * as stationDisplay from "../../dist/test/astribot/lib/stationDisplay.js";
 import * as stationElementIDs from "../../dist/test/astribot/lib/stationElementIDs.js";
+import * as stationFleet from "../../dist/test/astribot/lib/stationFleet.js";
+import * as stationFleetView from "../../dist/test/astribot/lib/stationFleetView.js";
 import * as stationKeys from "../../dist/test/astribot/lib/stationKeys.js";
+import * as stationSummary from "../../dist/test/astribot/lib/stationSummary.js";
 import * as storageClass from "../../dist/test/astribot/lib/storageClass.js";
 import { copy } from "../../dist/test/i18n.js";
 import { findAll, hookRuntime, jsxRuntime, loadPage, settle, withParts } from "./hooks.mjs";
@@ -252,7 +256,7 @@ test("a robot that keeps its place without a record opens its details, in its ow
     "./useRobotFleetToggles": { useRobotFleetToggles: () => ({}) },
     "./useStationActions": { useStationActions: () => ({}) },
     "./useStationAdmissions": { useStationAdmissions: ({ admissionsScope }) => { scope = admissionsScope; return { admissionsByKey: new Map() }; } },
-    "./useStationFleet": { useStationFleet: () => ({ fleetByKey: new Map([["ns-one/s1u-001", kept]]) }) },
+    "./useStationFleet": { useStationFleet: () => ({ fleetByKey: new Map([["ns-one/s1u-001", kept]]), metrics: { robots: 1 } }) },
     "./useStationsData": { useStationsData: () => ({ items: [], clusters: [{ id: "one", agentNamespace: "ns-one" }] }) },
     "./useStationsViewState": {
       useStationsViewState: () => ({ filters: {}, viewState: {}, selection: {}, overlays: { openKey: "ns-one/s1u-001" } }),
@@ -261,6 +265,28 @@ test("a robot that keeps its place without a record opens its details, in its ow
   });
   assert.equal(render(() => useStationsPage(copy.en, () => {})).detailItem, kept);
   assert.equal(scope, "one");
+});
+
+test("a robot's power note is its Node's, or the station's own in the public list", () => {
+  const annotated = (note) => ({ namespace: "ns", name: "robot", annotations: { "rlark.io/power": note } });
+  const noteShown = (publicInventory, nodesByKey) => {
+    const { react, render } = hookRuntime();
+    const { useStationFleet } = loadPage("useStationFleet.ts", {
+      react, "../lib/nodeRestart": nodeRestart, "../lib/robotPower.js": robotPower, "../lib/stationDisplay": stationDisplay,
+      "../lib/stationFleet": stationFleet, "../lib/stationFleetView": stationFleetView, "../lib/stationKeys": stationKeys,
+      "../lib/stationSummary": stationSummary,
+    }, { Map, Set });
+    const items = [{ metadata: annotated("station"), spec: { nodeUID: "uid" } }];
+    const fleet = render(() => useStationFleet({
+      data: { items, clusters: [], nodesByKey, siteNodes: {} }, admissionsByKey: new Map(), holderMachines: {}, publicInventory,
+      filters: { clusterID: "", phase: "", search: "", summaryFilter: "", alertOnly: false, model: "", zone: "", powerFilter: "all", occupancy: "all", sort: "name" },
+      layout: { collapsed: new Set(), cardPage: 1, cardPageSize: 48, wallKeys: new Set(), wallPage: 1 }, chosen: new Set(),
+    }));
+    return fleet.powerNoteOf("ns/robot");
+  };
+  assert.equal(noteShown(false, { "ns/robot": { metadata: annotated("node") } }), "node");
+  assert.equal(noteShown(false, {}), undefined);
+  assert.equal(noteShown(true, {}), "station");
 });
 
 test("a failed trend read is tried again soon, a good one at the period's own pace", async () => {

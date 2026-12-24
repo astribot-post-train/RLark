@@ -3,6 +3,7 @@ import type { ClusterSummary } from "../../types";
 import { siteNodesApi, type StationItem } from "../api";
 import type { SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
+import { clusterNodeKey } from "../lib/stationKeys";
 
 export type SiteDataState = "loading" | "ready" | "unavailable";
 
@@ -30,7 +31,7 @@ export function useSiteNodes(clusters: ClusterSummary[], clusterID: string) {
     setSiteNodes((current) => {
       const kept = Object.values(current).filter((node) => unread.includes(node.cluster_id));
       return Object.fromEntries(
-        [...kept, ...read].map((node) => [`${node.cluster_id}/${node.node_name}`, node]),
+        [...kept, ...read].map((node) => [clusterNodeKey(node.cluster_id, node.node_name), node]),
       );
     });
     setUnreadClusters(unread);
@@ -40,7 +41,7 @@ export function useSiteNodes(clusters: ClusterSummary[], clusterID: string) {
   const clusterIDOf = (item: StationItem) =>
     clusterForStation(clusters, item.metadata.namespace)?.id;
   const siteNodeOf = (item: StationItem) =>
-    siteNodes[`${clusterIDOf(item)}/${item.metadata.name}`];
+    siteNodes[clusterNodeKey(clusterIDOf(item), item.metadata.name)];
   // Of the station's own cluster: one that cannot be read says nothing about the others.
   const siteDataStateOf = (item: StationItem) =>
     unreadClusters.includes(clusterIDOf(item) ?? "") ? "unavailable" : siteDataState;

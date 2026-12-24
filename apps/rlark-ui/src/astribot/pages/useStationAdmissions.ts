@@ -2,6 +2,25 @@ import { useEffect, useMemo, useState } from "react";
 import type { ClusterSummary } from "../../types";
 import { nodeAdmissionsApi } from "../api";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { clusterNodeKey } from "../lib/stationKeys";
+
+async function readAdmissions(targets: ClusterSummary[], signal: AbortSignal) {
+  const results = await Promise.allSettled(
+    targets.map((cluster) => nodeAdmissionsApi.list(cluster.id, signal)),
+  );
+  const fresh: NodeAdmission[] = [];
+  const refreshed = new Set<string>();
+  let failure = "";
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") {
+      refreshed.add(targets[index].id);
+      fresh.push(...result.value.items);
+    } else {
+      failure = (result.reason as Error).message;
+    }
+  });
+  return { fresh, refreshed, failure };
+}
 
 export function useStationAdmissions({
   clusters,
@@ -32,21 +51,8 @@ export function useStationAdmissions({
     );
     setAdmissionsLoading(true);
     setAdmissionError("");
-    void Promise.allSettled(
-      targets.map((cluster) => nodeAdmissionsApi.list(cluster.id, signal)),
-    ).then((results) => {
+    void readAdmissions(targets, signal).then(({ fresh, refreshed, failure }) => {
       if (signal.aborted) return;
-      const fresh: NodeAdmission[] = [];
-      let failure = "";
-      const refreshed = new Set<string>();
-      results.forEach((result, index) => {
-        if (result.status === "fulfilled") {
-          refreshed.add(targets[index].id);
-          fresh.push(...result.value.items);
-        } else {
-          failure = (result.reason as Error).message;
-        }
-      });
       setAdmissions((current) => [
         ...current.filter((entry) => !refreshed.has(entry.cluster_id)),
         ...fresh,
@@ -59,7 +65,9 @@ export function useStationAdmissions({
 
   const admissionsByKey = useMemo(
     () =>
-      new Map(admissions.map((entry) => [`${entry.cluster_id}/${entry.node_name}`, entry])),
+      new Map(
+        admissions.map((entry) => [clusterNodeKey(entry.cluster_id, entry.node_name), entry]),
+      ),
     [admissions],
   );
 

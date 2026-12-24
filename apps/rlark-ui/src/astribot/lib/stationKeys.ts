@@ -11,6 +11,12 @@ export function selectionKey(item: StationItem) {
   return `${keyOf(item)}/${item.spec.nodeUID}`;
 }
 
+// What the Gateway keys by cluster (site nodes, admissions) is found by the cluster's ID and the node's name; a station
+// of no known cluster has no such entry.
+export function clusterNodeKey(clusterID: string | undefined, nodeName: string) {
+  return `${clusterID}/${nodeName}`;
+}
+
 export function indexNodes(nodes: CRDNode[]) {
   return Object.fromEntries(
     nodes.map((node) => [`${node.metadata.namespace}/${node.metadata.name}`, node]),
