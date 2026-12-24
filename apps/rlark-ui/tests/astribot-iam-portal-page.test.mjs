@@ -217,7 +217,8 @@ test("both native forms switch themselves off in the portal build", () => {
 test("the IAM page never mounts its own credentials form behind the portal", () => {
   // A 403, a 5xx or an unreachable IAM renders the retry screen instead of the form.
   assert.match(iamLoginSource, /if \(iamPortalEnabled\(\)\) return <IAMPortalSession zh=\{zh\} onRetry=\{onRetry\} \/>;/);
-  assert.match(iamPageSource, /iamPortalEnabled\(\) \? \(\s*<IAMPortalSession/);
+  assert.match(iamPageSource, /<IAMLogin /);
+  assert.doesNotMatch(iamPageSource, /IAMStandaloneLogin/);
   assert.equal(iamLoginSource.match(/<IAMStandaloneLogin /g)?.length, 1);
   assert.doesNotMatch(iamLoginSource, /iam-login-screen/);
   assert.equal(iamStandaloneLoginSource.match(/<section className="iam-login-screen"/g)?.length, 1);

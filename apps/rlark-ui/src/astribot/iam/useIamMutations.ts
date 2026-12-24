@@ -1,5 +1,4 @@
 import type { FormEvent } from "react";
-import { ApiError } from "../../api";
 import { iamText as text, type IAMMessage } from "./i18n";
 import type { IAMSessionView, IAMUser } from "./api";
 import { iamClient } from "./client";
@@ -34,25 +33,17 @@ function useSelfServiceMutations(zh: boolean, session: IamSession, notify: (mess
     const currentUser = session.currentUser!;
     const validation = validatePasswordChange(change, zh);
     if (validation) return validation;
-    session.setApiLoading(true);
-    session.setApiError("");
-    try {
+    const showInFormAlone = () => undefined;
+    return session.run(async () => {
       await iamClient.changePassword({ currentPassword: change.current, newPassword: change.next });
       if (iamPortalEnabled()) {
         void signOutOfConsole("/admin/iam");
-        return "";
+        return;
       }
       notify(text(zh, "passwordUpdated"));
-      session.setLoginName(currentUser.username);
+      session.login.setName(currentUser.username);
       session.forgetSession();
-      return "";
-    } catch (error) {
-      // The form shows the refusal; only an ended session is the page's to handle.
-      if (error instanceof ApiError && error.status === 401) session.handleApiError(error);
-      return (error as Error).message;
-    } finally {
-      session.setApiLoading(false);
-    }
+    }, showInFormAlone);
   };
 
   const revokeOtherSessions = async () => {
@@ -61,17 +52,11 @@ function useSelfServiceMutations(zh: boolean, session: IamSession, notify: (mess
     const isOtherLiveSession = (entry: IAMSessionView) =>
       entry.userId === currentUser.id && !entry.revokedAt && entry.id !== currentSessionId;
     if (!sessions.some(isOtherLiveSession)) return;
-    session.setApiLoading(true);
-    session.setApiError("");
-    try {
+    await session.run(async () => {
       await iamClient.revokeOtherSessions();
       session.applySessions(await iamClient.sessions(currentUser.id));
       notify(text(zh, "otherSessionsRevoked"));
-    } catch (error) {
-      session.handleApiError(error);
-    } finally {
-      session.setApiLoading(false);
-    }
+    });
   };
 
   return { changePassword, revokeOtherSessions };
@@ -98,26 +83,11 @@ function useAdminCall({ zh, session, setModalError, closeDialog, notify }: IamMu
   };
 
   return async (work: () => Promise<unknown>, success: IAMMessage, withSessions = false) => {
-    session.setApiLoading(true);
-    session.setApiError("");
     setModalError("");
-    try {
-      await work();
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) session.handleApiError(error);
-      else setModalError((error as Error).message);
-      session.setApiLoading(false);
-      return;
-    }
+    if (await session.run(work, setModalError)) return;
     notify(text(zh, success));
     closeDialog();
-    try {
-      await reload(withSessions);
-    } catch (error) {
-      session.handleApiError(error);
-    } finally {
-      session.setApiLoading(false);
-    }
+    await session.run(() => reload(withSessions));
   };
 }
 

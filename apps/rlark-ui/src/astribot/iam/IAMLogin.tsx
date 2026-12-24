@@ -6,7 +6,7 @@ import type { LoginForm } from "./useStandaloneSignIn";
 
 const IAMStandaloneLogin = lazy(() => import("./IAMStandaloneLogin"));
 
-export function IAMPortalSession({ zh, onRetry }: { zh: boolean; onRetry: () => void }) {
+function IAMPortalSession({ zh, onRetry }: { zh: boolean; onRetry: () => void }) {
   return (
     <div className="iam-state iam-portal-state" role="alert">
       <p>{text(zh, "sessionUnconfirmed")}</p>

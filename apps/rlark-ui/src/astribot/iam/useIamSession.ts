@@ -103,6 +103,32 @@ function useSessionCheck({ enter, handleApiError, setApiLoading, setApiError }: 
   return { sessionChecked, retrySession };
 }
 
+// The page's requests: whether one is running and what the last one was refused with.
+function useRequests(onSessionEnded: () => void) {
+  const [apiLoading, setApiLoading] = useState(false);
+  const [apiError, setApiError] = useState("");
+
+  const handleApiError = (error: unknown, onRefused: (message: string) => void = setApiError) => {
+    if (error instanceof ApiError && error.status === 401) onSessionEnded();
+    else onRefused((error as Error).message);
+  };
+  // Gives what went wrong, "" when nothing did.
+  const run = async (work: () => Promise<unknown>, onRefused?: (message: string) => void): Promise<string> => {
+    setApiLoading(true);
+    setApiError("");
+    try {
+      await work();
+      return "";
+    } catch (error) {
+      handleApiError(error, onRefused);
+      return (error as Error).message;
+    } finally {
+      setApiLoading(false);
+    }
+  };
+  return { apiLoading, setApiLoading, apiError, setApiError, handleApiError, run };
+}
+
 export type IamSession = ReturnType<typeof useIamSession>;
 
 // Who is signed in, how the page learns it and how it ends.
@@ -111,25 +137,13 @@ export function useIamSession(
   { onSignedIn, onSignedOut }: { onSignedIn: (user: IAMUser) => void; onSignedOut: () => void },
 ) {
   const { enter, ...account } = useAccountData();
-  const [apiLoading, setApiLoading] = useState(false);
-  const [apiError, setApiError] = useState("");
-
-  const login = useLoginForm(zh, async (user) => {
-    onSignedIn(user);
-    await enter(user).catch(handleApiError);
-  });
 
   const forgetSession = () => {
     clearAuthSession();
     account.setCurrentUserId(null);
     account.setCurrentSessionId(null);
   };
-
-  const handleApiError = (error: unknown) => {
-    if (!(error instanceof ApiError && error.status === 401)) {
-      setApiError((error as Error).message);
-      return;
-    }
+  const { apiLoading, setApiLoading, apiError, setApiError, handleApiError, run } = useRequests(() => {
     if (iamPortalEnabled()) {
       void returnToPortal(addressPath(window.location));
       return;
@@ -137,8 +151,12 @@ export function useIamSession(
     const hadSession = Boolean(sessionStorage.getItem(AUTH_TOKEN_KEY));
     forgetSession();
     if (hadSession) login.setError(text(zh, "loginExpired"));
-  };
+  });
 
+  const login = useLoginForm(zh, async (user) => {
+    onSignedIn(user);
+    await enter(user).catch(handleApiError);
+  });
   const { sessionChecked, retrySession } = useSessionCheck({ enter, handleApiError, setApiLoading, setApiError });
 
   const signOut = async () => {
@@ -146,27 +164,23 @@ export function useIamSession(
       await signOutOfConsole(addressPath(window.location));
       return;
     }
-    setApiLoading(true);
-    setApiError("");
-    const error = await endServerSession();
-    if (error) setApiError(error);
-    forgetSession();
-    login.clearCredentials();
-    onSignedOut();
-    setApiLoading(false);
+    await run(async () => {
+      const error = await endServerSession();
+      if (error) setApiError(error);
+      forgetSession();
+      login.clearCredentials();
+      onSignedOut();
+    });
   };
   useAccountMenuSignOut(signOut);
 
   return {
     ...account,
     login,
-    setLoginName: login.setName,
     apiLoading,
-    setApiLoading,
     sessionChecked,
     apiError,
-    setApiError,
-    handleApiError,
+    run,
     forgetSession,
     retrySession,
     signOut,

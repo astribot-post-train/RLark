@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { iamText as text } from "./i18n";
 import { standardRoles, type IAMRole, type IAMUser } from "./api";
-import { iamPortalEnabled } from "./portal";
 import { IAMUsers, noUserFilters, type UserFilters } from "./IAMUsers";
 import { IAMRoles } from "./IAMRoles";
 import { IAMAudit, noAuditFilters, type AuditFilters } from "./IAMAudit";
 import { IAMProfile, type PasswordChange } from "./IAMProfile";
-import { IAMLogin, IAMPortalSession } from "./IAMLogin";
+import { IAMLogin } from "./IAMLogin";
 import { IAMDialog } from "./IAMDialog";
 import { IAMDrawer } from "./IAMDrawer";
 import { useIamMutations } from "./useIamMutations";
@@ -38,12 +37,8 @@ function IAMTabsBar({
 
 // What stands in for the page while nobody is known to be signed in.
 function IAMGate({ zh, session }: { zh: boolean; session: ReturnType<typeof useIamSession> }) {
-  const gate = iamPortalEnabled() ? (
-    <IAMPortalSession zh={zh} onRetry={session.retrySession} />
-  ) : (
-    <IAMLogin zh={zh} login={session.login} onRetry={session.retrySession} />
-  );
-  return !session.sessionChecked ? <div className="iam-state" role="status">{text(zh, "checkingSession")}</div> : gate;
+  if (!session.sessionChecked) return <div className="iam-state" role="status">{text(zh, "checkingSession")}</div>;
+  return <IAMLogin zh={zh} login={session.login} onRetry={session.retrySession} />;
 }
 
 function IAMAdminsOnly({ zh, onProfile }: { zh: boolean; onProfile: () => void }) {

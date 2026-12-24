@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
 import { findAll, withParts } from "./hooks.mjs";
-import { loadModule } from "../react-hooks.mjs";
+import { loadModule, mountHook, settled } from "../react-hooks.mjs";
 
 const iamText = (_zh, key) => key;
 
@@ -45,20 +45,25 @@ test("an account list its filters leave empty offers to clear them", () => {
 
 test("a wrong current password shows in the form alone; an ended session goes to the page", async () => {
   const change = async (error) => {
-    const pageErrors = [];
-    const { useIamMutations } = loadModule("iam/useIamMutations.ts", {
+    let left = false;
+    const page = mountHook("iam/useIamSession.ts", {
       "../../api": { ApiError },
       "./i18n": { iamText },
+      "./client": { iamClient: { me: () => new Promise(() => {}) } },
+      "./portal": { iamPortalEnabled: () => true, addressPath: () => "/admin/iam", returnToPortal: () => { left = true; } },
+      "./useStandaloneSignIn": { useLoginForm: () => ({}), useAccountMenuSignOut() {} },
+    }, (module) => module.useIamSession(false, {}), { window: {} });
+    const { useIamMutations } = loadModule("iam/useIamMutations.ts", {
+      "./i18n": { iamText },
       "./client": { iamClient: { changePassword: async () => { throw error; } } },
-    }, { Error });
-    const { changePassword } = useIamMutations({
-      zh: false,
-      session: { currentUser: {}, setApiLoading() {}, setApiError() {}, handleApiError: (seen) => pageErrors.push(seen) },
     });
+    const { changePassword } = useIamMutations({ zh: false, session: { ...page.current, currentUser: {} } });
     const message = await changePassword({ current: "old-password", next: "new-password", confirm: "new-password" });
-    return { message, pageErrors: pageErrors.length };
+    await settled();
+    return { message, pageError: page.current.apiError, loading: page.current.apiLoading, left };
   };
   assert.deepEqual(await change(new ApiError(403, "current password is incorrect")),
-    { message: "current password is incorrect", pageErrors: 0 });
-  assert.equal((await change(new ApiError(401, "session ended"))).pageErrors, 1);
+    { message: "current password is incorrect", pageError: "", loading: false, left: false });
+  assert.deepEqual(await change(new ApiError(401, "session ended")),
+    { message: "session ended", pageError: "", loading: false, left: true });
 });
