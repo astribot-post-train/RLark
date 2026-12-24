@@ -1,12 +1,10 @@
-export interface TopologyLabelAnchor {
-  id: string;
+export interface TopologyLabelPosition {
   x: number;
   y: number;
 }
 
-export interface TopologyLabelPosition {
-  x: number;
-  y: number;
+export interface TopologyLabelAnchor extends TopologyLabelPosition {
+  id: string;
 }
 
 export interface TopologyLabelObstacle extends TopologyLabelPosition {

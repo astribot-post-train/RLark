@@ -12,10 +12,7 @@ const reasons: Record<string, ZhEn> = {
   held_by_vendor: ["归厂商使用", "held by its vendor"],
   superseded: ["后来的请求已经写入", "a later request is written already"],
   not_started: ["机器人没有受理", "the robot did not take it"],
-  vendor_monitor_down: [
-    "厂商监控没有应答",
-    "the vendor's monitor does not answer",
-  ],
+  vendor_monitor_down: ["厂商监控没有应答", "the vendor's monitor does not answer"],
   desired: ["期望不是“驱动在跑”", "its desired state is not driver running"],
   estop: ["急停按下", "emergency stop pressed"],
   fault: ["硬件报错", "hardware error"],
@@ -30,23 +27,11 @@ const reasons: Record<string, ZhEn> = {
   in_use: ["正在被使用", "in use"],
   maintenance: ["在做维护", "under maintenance"],
   moving: ["正在移动", "moving"],
-  just_stopped: [
-    "刚停止，5 秒内不起动",
-    "just stopped; nothing starts for 5 s",
-  ],
-  expired: [
-    "起动到得太晚，没有执行",
-    "the start came too late and was not done",
-  ],
-  control_unknown: [
-    "厂商控制进程没有应答",
-    "the vendor's control process does not answer",
-  ],
+  just_stopped: ["刚停止，5 秒内不起动", "just stopped; nothing starts for 5 s"],
+  expired: ["起动到得太晚，没有执行", "the start came too late and was not done"],
+  control_unknown: ["厂商控制进程没有应答", "the vendor's control process does not answer"],
   control_source: ["控制权在别处", "controlled from elsewhere"],
-  control_not_ready: [
-    "厂商控制进程没就绪",
-    "the vendor's control process is not ready",
-  ],
+  control_not_ready: ["厂商控制进程没就绪", "the vendor's control process is not ready"],
   control_not_taken: ["没取到控制权", "control was not obtained"],
   control_lost: ["控制权被拿走", "control was taken away"],
   joints_lost: ["读不到关节", "the joints are not read"],
@@ -64,25 +49,13 @@ const reasons: Record<string, ZhEn> = {
   roll_call_busy: ["已有点名正在进行", "a roll call is already active"],
   roll_call_home_failed: ["未确认到达 Home", "Home was not confirmed"],
   roll_call_home_timeout: ["回位超时", "Home timed out"],
-  roll_call_adapter_failed: [
-    "点名硬件适配器故障",
-    "the roll call hardware adapter failed",
-  ],
-  roll_call_storage_unavailable: [
-    "无法保存点名状态",
-    "roll call state could not be recorded",
-  ],
-  roll_call_stop_unconfirmed: [
-    "点名停止未确认",
-    "roll call stop is unconfirmed",
-  ],
+  roll_call_adapter_failed: ["点名硬件适配器故障", "the roll call hardware adapter failed"],
+  roll_call_storage_unavailable: ["无法保存点名状态", "roll call state could not be recorded"],
+  roll_call_stop_unconfirmed: ["点名停止未确认", "roll call stop is unconfirmed"],
   robot_identity_changed: ["机器人身份已变化", "the robot identity changed"],
   missing_robot_id: ["缺少有效的机器人编号", "a valid robot number is missing"],
   locate_call_active: ["定位呼叫正在进行", "a locate call is active"],
-  station_unavailable: [
-    "机器人已停用或在维修",
-    "the robot is disabled or under repair",
-  ],
+  station_unavailable: ["机器人已停用或在维修", "the robot is disabled or under repair"],
 };
 
 export const parenthesized = (why: string, zh: boolean) => (why ? bilingual(zh)(`（${why}）`, ` (${why})`) : "");

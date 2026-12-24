@@ -89,28 +89,16 @@ export interface AdmittedMachine {
 const machineProblems: Record<string, ZhEn> = {
   CredentialRejected: ["Orin 口令不符", "Entry device refused the password"],
   HostKeyChanged: ["Orin 主机密钥变了", "Entry device's host key changed"],
-  NodeCredentialRejected: [
-    "x86 口令不符",
-    "Computer behind the entry device refused the password",
-  ],
-  NodeHostKeyChanged: [
-    "x86 主机密钥变了",
-    "Host key of the computer behind the entry device changed",
-  ],
-  NodeUnreachable: [
-    "Orin 通，x86 不通",
-    "Computer behind the entry device does not answer",
-  ],
+  NodeCredentialRejected: ["x86 口令不符", "Computer behind the entry device refused the password"],
+  NodeHostKeyChanged: ["x86 主机密钥变了", "Host key of the computer behind the entry device changed"],
+  NodeUnreachable: ["Orin 通，x86 不通", "Computer behind the entry device does not answer"],
   EntryUnreachable: ["连不上", "Does not answer"],
   HubUnreachable: ["场地 Hub 不应答", "The site's hub does not answer"],
   InspectFailed: ["读取失败", "Could not be read"],
   DuplicateSerial: ["序列号重复", "Duplicate serial"],
   AlreadyNode: ["已是别处的节点", "A node elsewhere already"],
   ClassIncomplete: ["机型声明不全", "Node class incomplete"],
-  AccessUnconfigured: [
-    "该机型的口令未配置",
-    "A password of the class has not been entered",
-  ],
+  AccessUnconfigured: ["该机型的口令未配置", "A password of the class has not been entered"],
   NumberTaken: ["号已被占用", "Number is taken"],
   BodySerialUnreadable: ["读不到本体 SN", "Body SN could not be read"],
   UnknownModel: ["机型未登记或与声明不符", "Robot model not registered or not the class's"],
