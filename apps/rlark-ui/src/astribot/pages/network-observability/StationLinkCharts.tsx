@@ -3,14 +3,9 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { bilingual } from "../../i18n";
 import type { StationLinkHistory, StationLinkPoint } from "./linkHistory";
 import { StationLinkTracks } from "./StationLinkTracks";
-import {
-  formatByteRate,
-  formatRttMs,
-  linkWords,
-  stationDisplayDirection,
-  stationLinkStatuses,
-  type StationLinkRow,
-} from "./stationMap";
+import { stationDisplayDirection } from "./linkMetrics";
+import { formatByteRate, formatRttMs, linkWords, stationLinkStatuses } from "./linkText";
+import type { StationLinkRow } from "./stationMap";
 
 /** The first link with samples of both traffic and RTT, else with either, else the first. */
 function bestSampledLink(links: StationLinkRow[], history?: StationLinkHistory) {

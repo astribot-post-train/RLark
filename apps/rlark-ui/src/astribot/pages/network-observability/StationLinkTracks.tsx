@@ -6,7 +6,7 @@ import {
   type StationLinkMetric,
   type StationLinkPoint,
 } from "./linkHistory";
-import { formatByteRate, formatRttMs, linkWords } from "./stationMap";
+import { formatByteRate, formatRttMs, linkWords } from "./linkText";
 
 type Plot = {
   start: number;

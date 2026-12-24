@@ -1,11 +1,8 @@
 import { bilingual } from "../../i18n";
 import type { StationMember } from "../../lib/stationOverview";
-import {
-  formatByteRate,
-  linkWords,
-  stationLinkDistribution,
-  type StationLinkRow,
-} from "./stationMap";
+import { stationLinkDistribution } from "./linkMetrics";
+import { formatByteRate, linkWords } from "./linkText";
+import type { StationLinkRow } from "./stationMap";
 
 export function LinkMetricBar({
   value,

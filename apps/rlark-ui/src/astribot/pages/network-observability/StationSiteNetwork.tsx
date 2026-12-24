@@ -20,15 +20,9 @@ import {
   type SiteFlow,
   type SiteNode,
 } from "./siteFlows";
-import type { StationNodeSelection } from "./StationMap";
-import {
-  formatByteRate,
-  formatRttMs,
-  linkWords,
-  probeFailedLabel,
-  stationLinkStatuses,
-  type StationMapTone,
-} from "./stationMap";
+import type { StationMapTone } from "./linkMetrics";
+import { formatByteRate, formatRttMs, linkWords, probeFailedLabel, stationLinkStatuses } from "./linkText";
+import type { StationNodeSelection } from "./stationMap";
 import "./station-site-network.css";
 
 type ClusterLabels = ReturnType<typeof stationClusterLabels>;

@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { bilingual } from "../../i18n";
 import { FullscreenButton } from "./FullscreenButton";
-import { stationLinkStatuses } from "./stationMap";
+import { stationLinkStatuses } from "./linkText";
 
 export function StationMapToolbar({
   mapRef,

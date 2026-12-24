@@ -11,7 +11,7 @@ import {
   stationGraphLink,
 } from "../../lib/stationRouteGraph";
 import { FullscreenButton } from "./FullscreenButton";
-import { probeFailedLabel, stationLinkStatuses } from "./stationMap";
+import { probeFailedLabel, stationLinkStatuses } from "./linkText";
 import "./station-route-graph.css";
 
 const toneLabels: Record<string, ZhEn> = {

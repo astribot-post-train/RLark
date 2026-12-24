@@ -3,14 +3,8 @@ import { bilingual } from "../../i18n";
 import type { stationClusterLabels, StationMember } from "../../lib/stationOverview";
 import type { StationTelemetryPath } from "../../lib/stationTelemetry";
 import type { StationLinkHistory } from "./linkHistory";
-import {
-  buildStationMap,
-  rankStationLinks,
-  stationLinkNeedsAttention,
-  stationLinkPriority,
-  stationLinkRows,
-  type StationLinkRow,
-} from "./stationMap";
+import { stationLinkNeedsAttention, stationLinkPriority } from "./linkMetrics";
+import { buildStationMap, rankStationLinks, stationLinkRows, type StationLinkRow, type StationNodeSelection } from "./stationMap";
 import { StationLinkTrends } from "./StationLinkCharts";
 import { StationLinkDistribution } from "./StationLinkDistribution";
 import { StationLinkStatsTable } from "./StationLinkStatsTable";
@@ -24,13 +18,6 @@ import "./station-map-inspector.css";
 import "./station-link-stats.css";
 import "./station-link-charts.css";
 import "./station-link-distribution.css";
-
-export type StationNodeSelection = {
-  source?: string;
-  reverse?: boolean;
-  target?: string;
-  site?: string;
-};
 
 // path is the node pair chosen on a link; without one the first pair is shown.
 type Selection = { kind: "link" | "site"; id: string; path?: string };

@@ -7,7 +7,7 @@ import {
   stationMapTone,
   stationTrafficDirections,
   type StationMapTone,
-} from "./stationMap.js";
+} from "./linkMetrics.js";
 
 export type SiteFlow = {
   source: string;
@@ -40,6 +40,10 @@ function siteFlows(paths: StationTelemetryPath[]): SiteFlow[] {
   return [...flows.values()];
 }
 
+/** The other end of a flow of a node: who it sends to, or who it hears from. */
+export const flowPeer = ({ source, destination }: SiteFlow, direction: FlowDirection) =>
+  direction === "outbound" ? destination : source;
+
 const flowPriority = ({ tone }: SiteFlow) =>
   tone && stationLinkNeedsAttention(tone) ? stationLinkPriority(tone) : 3;
 
@@ -54,7 +58,7 @@ export function stationSiteNetwork(
   site: string,
   inventory: StationMember[],
   paths: StationTelemetryPath[],
-  scope = inventory,
+  scope: StationMember[],
 ) {
   const relays = new Set(inventory.map(({ relay }) => relay));
   const siteIDs = new Set(
@@ -111,10 +115,9 @@ export function stationSiteFlowPage(
   requestedPage: number,
 ) {
   const term = query.trim().toLocaleLowerCase();
-  const matches = flows.filter(({ source, destination }) => {
-    const peer = direction === "outbound" ? destination : source;
-    return peer.toLocaleLowerCase().includes(term);
-  });
+  const matches = flows.filter((flow) =>
+    flowPeer(flow, direction).toLocaleLowerCase().includes(term),
+  );
   const total = matches.length;
   const lastPage = Math.max(0, Math.ceil(total / stationSiteFlowPageSize) - 1);
   const page = Math.min(requestedPage, lastPage);

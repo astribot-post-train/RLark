@@ -3,19 +3,10 @@ import { ArrowDown, ArrowRight, X } from "lucide-react";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates, type StationTelemetryPath } from "../../lib/stationTelemetry";
 import { StationLinkHealth } from "./StationLinkCharts";
-import type { StationNodeSelection } from "./StationMap";
-import {
-  formatByteRate,
-  formatRttMs,
-  linkWords,
-  pathRttMs,
-  probeFailedLabel,
-  stationLinkStatuses,
-  stationMapTone,
-  stationNodeName,
-  type StationLinkRow,
-  type StationMapVertex,
-} from "./stationMap";
+import { pathRttMs, stationMapTone, stationNodeName } from "./linkMetrics";
+import { formatByteRate, formatRttMs, linkWords, probeFailedLabel, stationLinkStatuses } from "./linkText";
+import type { StationLinkRow, StationNodeSelection } from "./stationMap";
+import type { StationMapVertex } from "./stationMapLayout";
 
 type Props = {
   id: string;

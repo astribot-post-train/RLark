@@ -1,19 +1,13 @@
 import type { RefObject } from "react";
 import { Server } from "lucide-react";
+import { onActivateKey } from "../../components/activateKey";
 import { bilingual, type ZhEn } from "../../i18n";
 import { stationLinkRates } from "../../lib/stationTelemetry";
 import { stationLinkTrafficPending, type StationLinkHistory } from "./linkHistory";
 import { fitLabel } from "./fitLabel";
-import {
-  formatByteRate,
-  formatRttMs,
-  linkWords,
-  onActivateKey,
-  stationLinkStatuses,
-  type StationLinkRow,
-  type StationMapEdge,
-  type StationMapVertex,
-} from "./stationMap";
+import { formatByteRate, formatRttMs, linkWords, stationLinkStatuses } from "./linkText";
+import type { StationLinkRow } from "./stationMap";
+import type { StationMapEdge, StationMapVertex } from "./stationMapLayout";
 import { stationCard, stationLinkLabel } from "./stationMapLayout";
 
 type Props = {
