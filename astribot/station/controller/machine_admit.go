@@ -18,12 +18,16 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-// admit gives the machine its node name and starts its join. The name bound
+// admit gives the machine, once an administrator admitted it and nothing is in
+// its way, its node name and starts its join. The name bound
 // to the machine's serial is its name again; a new machine takes one by its number.
 func (r *MachineReconciler) admit(
 	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass,
 ) (reconcile.Result, error) {
 	status, admit := &machine.Status, machine.Spec.Admit
+	if status.Problem != "" || admit == nil {
+		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
+	}
 	if class.Spec.Naming == nil {
 		status.Problem, status.Message = stationv1alpha1.MachineClassIncomplete, "NodeClass "+class.Name+" declares no naming"
 		return reconcile.Result{}, nil

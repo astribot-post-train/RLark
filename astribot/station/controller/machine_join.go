@@ -175,18 +175,21 @@ func (r *MachineReconciler) createOrRead(
 	return existing, nil
 }
 
-// held answers for a joined robot that passes between its vendor and RLark,
-// and starts its change of hands when one was asked for since. Such a robot is
-// not looked at anew: its entry device keeps its factory's key, and held by
-// its vendor it has no kubelet that says what node it is.
+// held says whether a joined machine is a robot that passes between its vendor
+// and RLark, and starts its change of hands when one was asked for since. Such
+// a robot is not looked at anew: its entry device keeps its factory's key, and
+// held by its vendor it has no kubelet that says what node it is.
 func (r *MachineReconciler) held(
 	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode,
-) (done bool, err error) {
+) (held bool, err error) {
+	admission, admit := node.admission, machine.Spec.Admit
+	if admit == nil || admit.Holder == "" || machine.Status.Operation == "" {
+		return false, nil
+	}
 	holder, err := r.holderOf(ctx, machine, node)
 	if err != nil {
-		return true, err
+		return false, err
 	}
-	admission, admit := node.admission, machine.Spec.Admit
 	if holder == "" || admission != nil && AdmissionNodeRemoved(admission) {
 		return false, nil
 	}

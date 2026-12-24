@@ -33,11 +33,10 @@ func (r *MachineReconciler) needsInspection(machine *stationv1alpha1.Machine) bo
 	return admit != nil && status.InspectedAt.Before(&admit.RequestedAt)
 }
 
-// inspect logs in to the machine and says on it what it is; done when the
-// pass ends with what it found.
+// inspect logs in to the machine, says on it what it is and goes on with that.
 func (r *MachineReconciler) inspect(
 	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, ownKey string, factoryKey bool,
-) (done bool, result reconcile.Result, err error) {
+) (reconcile.Result, error) {
 	status := &machine.Status
 	seen, err := r.Inspector.Inspect(ctx, class.Name, MachineAddress{
 		Entry: status.Entry.Address, EntryHostKey: status.Entry.HostKeyFingerprint, Via: status.Entry.Via, NodeHostKey: status.NodeHostKeyFingerprint,
@@ -46,8 +45,7 @@ func (r *MachineReconciler) inspect(
 		status.Serial = seen.Serial
 	}
 	if err != nil {
-		result, err := r.inspectionFailed(machine, class, ownKey, err)
-		return true, result, err
+		return r.inspectionFailed(machine, class, ownKey, err)
 	}
 	now := metav1.NewTime(r.Now())
 	status.InspectedAt = &now

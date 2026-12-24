@@ -128,7 +128,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 }
 
 // reconcileSeen takes a machine of a class, seen at an address, on from where it is: it follows its join, leaves a
-// joined one alone, and inspects and admits the others.
+// joined one alone unless its node was removed or it was set up anew, and inspects and admits the others.
 func (r *MachineReconciler) reconcileSeen(
 	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode,
 ) (reconcile.Result, error) {
@@ -140,13 +140,19 @@ func (r *MachineReconciler) reconcileSeen(
 	case stationv1alpha1.MachineAdmitted:
 		return r.follow(ctx, machine, class, node)
 	case stationv1alpha1.MachineJoined:
-		if done, err := r.joined(ctx, machine, class, node, factoryKey && showsLoginKey); done || err != nil {
-			if status.Phase == stationv1alpha1.MachineJoined {
-				// It stays joined and nobody looks at it anew: a problem its class had goes here once the class is repaired.
-				status.Problem, status.Message = "", ""
-			}
+		// Nobody looks at a joined machine anew: a problem its class had goes here once the class is repaired.
+		status.Problem, status.Message = "", ""
+		if held, err := r.held(ctx, machine, class, node); held || err != nil {
 			return reconcile.Result{}, err
 		}
+		removed := node.admission != nil && AdmissionNodeRemoved(node.admission)
+		setUpAnew := factoryKey && showsLoginKey
+		if removed {
+			noNode(status) // it can be admitted again
+		} else if !setUpAnew {
+			return reconcile.Result{}, nil
+		}
+		status.InspectedAt = nil
 	}
 
 	if !showsLoginKey {
@@ -159,12 +165,7 @@ func (r *MachineReconciler) reconcileSeen(
 		return reconcile.Result{}, nil
 	}
 	if r.needsInspection(machine) {
-		if done, result, err := r.inspect(ctx, machine, class, node.ownKey, factoryKey); done {
-			return result, err
-		}
-	}
-	if status.Problem != "" || machine.Spec.Admit == nil {
-		return reconcile.Result{RequeueAfter: machineInspectEvery}, nil
+		return r.inspect(ctx, machine, class, node.ownKey, factoryKey)
 	}
 	return r.admit(ctx, machine, class)
 }
@@ -195,30 +196,6 @@ func useOwnEntryKey(status *stationv1alpha1.MachineStatus, factory []string, own
 	if joined || status.Problem == stationv1alpha1.MachineHostKeyChanged {
 		status.Entry.HostKeyFingerprint, status.InspectedAt = ownKey, nil
 	}
-}
-
-// joined answers for a joined machine; done unless it is to be looked at
-// anew: its node was removed, or it shows its factory's key again (set up anew).
-func (r *MachineReconciler) joined(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode, showsFactoryKey bool,
-) (done bool, err error) {
-	status := &machine.Status
-	if admit := machine.Spec.Admit; admit != nil && admit.Holder != "" && status.Operation != "" {
-		if done, err := r.held(ctx, machine, class, node); done || err != nil {
-			return true, err
-		}
-	}
-	if node.admission != nil && AdmissionNodeRemoved(node.admission) {
-		// It can be admitted again.
-		noNode(status)
-		status.InspectedAt = nil
-		return false, nil
-	}
-	if !showsFactoryKey {
-		return true, nil
-	}
-	status.InspectedAt = nil
-	return false, nil
 }
 
 // noNode: the machine is no node, nor becoming one.
