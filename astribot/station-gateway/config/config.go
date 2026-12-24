@@ -114,6 +114,7 @@ func peerConfig(p tunneldoc.Peer) (wgtypes.PeerConfig, error) {
 		}
 		config.AllowedIPs = append(config.AllowedIPs, *allowed)
 	}
+	// The computation takes from a peer what would route a dialled endpoint into the tunnel, and may leave it nothing.
 	if len(config.AllowedIPs) == 0 {
 		return wgtypes.PeerConfig{}, errors.New("peer requires allowed IPs")
 	}

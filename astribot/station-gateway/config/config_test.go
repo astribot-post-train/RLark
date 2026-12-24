@@ -106,9 +106,7 @@ func TestParseForwards(t *testing.T) {
 		t.Fatalf("%+v %v", d, err)
 	}
 	for _, refused := range []string{
-		`[{"destination":"0.0.0.0/0","sources":["10.254.240.2"]}]`,
 		`[{"destination":"10.11.5.12","sources":["10.254.240.2"]}]`,
-		`[{"destination":"10.11.5.12/32","sources":[]}]`,
 		`[{"destination":"10.11.5.12/32","sources":["10.254.240.2/32"]}]`,
 		`[{"destination":"10.11.5.12/32","sources":["10.254.240.2"],"port":445}]`,
 	} {

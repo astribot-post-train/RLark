@@ -16,7 +16,8 @@ func parseRoutes(declared []string) ([]*net.IPNet, error) {
 		if err != nil {
 			return nil, fmt.Errorf("route: %w", err)
 		}
-		if network.String() == "0.0.0.0/0" || network.String() == "::/0" {
+		// The SiteNetwork's schema takes any prefix as the pool, which a relayed leaf routes whole.
+		if network.String() == "0.0.0.0/0" {
 			return nil, errors.New("default routes are forbidden")
 		}
 		parsed = append(parsed, network)
@@ -34,6 +35,7 @@ type Uplink struct {
 func parseUplinks(declared []tunneldoc.UplinkRoute) ([]Uplink, error) {
 	var uplinks []Uplink
 	for _, route := range declared {
+		// The computation adds /32 to a dialled endpoint's address, which the schema lets be an IPv6 one.
 		ip, dst, err := net.ParseCIDR(route.Destination)
 		gateway := net.ParseIP(route.Gateway).To4()
 		if err != nil || ip.To4() == nil || dst.String() != ip.String()+"/32" || gateway == nil {
@@ -54,14 +56,14 @@ func parseForwards(declared []tunneldoc.Forward) ([]Forward, error) {
 	var forwards []Forward
 	for _, d := range declared {
 		destination, err := netip.ParsePrefix(d.Destination)
-		if err != nil || !destination.Addr().Is4() || destination.Bits() == 0 || len(d.Sources) == 0 {
-			return nil, errors.New("a forward requires a non-default IPv4 destination prefix and sources")
+		if err != nil {
+			return nil, fmt.Errorf("forward destination: %w", err)
 		}
 		f := Forward{Destination: destination}
 		for _, text := range d.Sources {
 			source, err := netip.ParseAddr(text)
-			if err != nil || !source.Is4() {
-				return nil, errors.New("a forward's sources are IPv4 addresses")
+			if err != nil {
+				return nil, fmt.Errorf("forward source: %w", err)
 			}
 			f.Sources = append(f.Sources, source)
 		}
