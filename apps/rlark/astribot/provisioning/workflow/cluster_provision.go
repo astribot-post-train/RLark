@@ -69,8 +69,8 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 		}
 		// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
 		if p.Status.Stage == stageAccept {
-			err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{})
-			if client.IgnoreNotFound(err) != nil {
+			jobs := g.kubeClient.RlinfV1alpha1().Jobs()
+			if err := client.IgnoreNotFound(jobs.Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{})); err != nil {
 				return fmt.Errorf("delete the check Job of %s: %w", p.Name, err)
 			}
 		}
@@ -84,12 +84,10 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 // firstMachine is what a making does another way when RLark logs in to its machine (sshMachine) than when the machine joins
 // by a code (codeMachine).
 type firstMachine interface {
-	// declare and controlPlane are the work of those stages.
 	declare(ctx context.Context) (string, error)
 	controlPlane(ctx context.Context) (string, error)
-	// adminConf reads the administrator's kubeconfig of the cluster.
+	// adminConf is the administrator's kubeconfig of the cluster.
 	adminConf(ctx context.Context) ([]byte, error)
-	// giveStorage gives the new cluster the storages it starts with.
 	giveStorage(ctx context.Context) (string, error)
 	// putBack undoes what the stages did on the machine; reached: the control-plane stage had begun there.
 	putBack(ctx context.Context, reached bool, steps *clearSteps) error

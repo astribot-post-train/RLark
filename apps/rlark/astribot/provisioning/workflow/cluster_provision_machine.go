@@ -204,9 +204,8 @@ func (r sshMachine) adminConf(ctx context.Context) ([]byte, error) {
 	return []byte(out), err
 }
 
-// giveStorage gives the new cluster every S3 storage every other cluster has. A storage a cloud's
-// clusters mount at an endpoint of their own network is mounted at the Gateway's own endpoint, which is reachable
-// from anywhere.
+// giveStorage gives the new cluster every S3 storage every other cluster has. One that a cloud's clusters mount at an
+// endpoint of their own network is mounted at the Gateway's own, which is reachable from anywhere.
 func (r sshMachine) giveStorage(ctx context.Context) (string, error) {
 	g, cluster := r.g, r.p.Name
 	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
