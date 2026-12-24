@@ -16,7 +16,7 @@ import (
 func Commands() []*cobra.Command {
 	commands := append(apiCommands(), releaseCommand())
 	for _, cmd := range commands {
-		quietAtWork(cmd)
+		hideUsageAtWork(cmd)
 	}
 	return commands
 }
@@ -29,12 +29,9 @@ type options struct {
 	selects []string
 }
 
-// apiCommands are login, api, wait and the groups of operations and composites. station register, which does not go
-// through the API, is under the same station as the records.
+// apiCommands are login, api, wait and the groups of operations and composites.
 func apiCommands() []*cobra.Command {
 	o := &options{}
-	byGroup := map[string]*cobra.Command{}
-	lists := map[string]operation{}
 	var commands []*cobra.Command
 	for _, group := range groups() {
 		cmd := &cobra.Command{Use: group.name, Short: group.short}
@@ -43,33 +40,18 @@ func apiCommands() []*cobra.Command {
 		for _, op := range group.operations {
 			cmd.AddCommand(o.command(group.name, op, list))
 		}
-		byGroup[group.name], lists[group.name] = cmd, list
+		for _, composite := range group.composites {
+			cmd.AddCommand(composite(o, list))
+		}
 		commands = append(commands, cmd)
 	}
-	o.addComposites(byGroup, lists)
 	return append(commands, loginCommand(&o.target), logoutCommand(), o.apiCommand(), o.waitCommand())
 }
 
-// addComposites adds the commands that take more than one request, or none of the table's kind, to their groups.
-func (o *options) addComposites(byGroup map[string]*cobra.Command, lists map[string]operation) {
-	robots := lists["robot"]
-	byGroup["job"].AddCommand(o.jobWait(lists["job"]), o.jobCleanStart(lists["job"]), o.jobLogs())
-	byGroup["pod"].AddCommand(o.podTerminal(), o.podUpload(), o.podDownload())
-	byGroup["node"].AddCommand(o.nodeRemove(lists["node"]))
-	byGroup["robot"].AddCommand(
-		o.robotPower(robots), o.robotStopMove(robots), o.robotTakeover(robots), o.robotReturn(robots), o.robotReboot())
-	byGroup["station"].AddCommand(stationRegister())
-	byGroup["network"].AddCommand(o.networkRelay(), o.networkDiscovery())
-	byGroup["addon"].AddCommand(o.addonConfigure())
-	byGroup["storage"].AddCommand(o.storageUpload(), o.storageDownload())
-	byGroup["sshkey"].AddCommand(o.sshKeyDelete())
-	byGroup["user"].AddCommand(o.userDisabled("disable", true), o.userDisabled("enable", false))
-}
-
-// quietAtWork: what fails once a command runs is not a mistake in its command line, whose usage would hide it.
-func quietAtWork(cmd *cobra.Command) {
+// hideUsageAtWork: what fails once a command runs is not a mistake in its command line, whose usage would hide it.
+func hideUsageAtWork(cmd *cobra.Command) {
 	for _, below := range cmd.Commands() {
-		quietAtWork(below)
+		hideUsageAtWork(below)
 	}
 	if work := cmd.RunE; work != nil {
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {

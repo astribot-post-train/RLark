@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
-	"sync"
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -22,12 +22,19 @@ const powerDesiredLabel = "rlark.io/power-desired"
 // desiredPower returns the power-desired label that the console button for action sets, given the current label
 // ("" means ready).
 func desiredPower(action, desired string) string {
-	switch {
-	case action == "driver-on":
-		return "ready"
-	case action == "off", desired == "off" && action == "driver-off":
+	switch action {
+	case "off":
 		return "off"
-	case action == "driver-off", desired == "off", desired == "powered":
+	case "driver-on":
+		return "ready"
+	case "driver-off":
+		if desired == "off" {
+			return "off"
+		}
+		return "powered"
+	}
+	// on starts no driver that was stopped.
+	if desired == "off" || desired == "powered" {
 		return "powered"
 	}
 	return "ready"
@@ -68,26 +75,17 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 		say(cmd, robot.Name, "is "+cmp.Or(labels[stations.RobotPowerStateLabel], "unreported")+", wanted "+robot.desired)
 		byDesired[robot.desired] = append(byDesired[robot.desired], robot)
 	}
-	var group sync.WaitGroup
-	var collecting sync.Mutex
-	var failed error
-	for desired, same := range byDesired {
+	return inParallel(slices.Collect(maps.Keys(byDesired)), func(desired string) error {
 		var refs []robotbatch.Ref
-		for _, robot := range same {
+		for _, robot := range byDesired[desired] {
 			refs = append(refs, robot.Ref)
 		}
-		group.Go(func() {
-			done, err := c.batch(cmd.Context(), http.MethodPut, "power", object{"desired": desired}, refs)
-			for _, robot := range same {
-				robot.waited = done[robot.Ref]
-			}
-			collecting.Lock()
-			defer collecting.Unlock()
-			failed = errors.Join(failed, err)
-		})
-	}
-	group.Wait()
-	return failed
+		done, err := c.batch(cmd.Context(), http.MethodPut, "power", object{"desired": desired}, refs)
+		for _, robot := range byDesired[desired] {
+			robot.waited = done[robot.Ref]
+		}
+		return err
+	})
 }
 
 // awaitPower polls the Nodes until every accepted robot reports its target power state.
@@ -96,7 +94,7 @@ func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout 
 	if len(robots) == 0 {
 		return nil
 	}
-	ended := pollEvery(cmd.Context(), timeout, handoverPoll, func() (bool, error) {
+	ended := poll(cmd.Context(), timeout, handoverPoll, func() (bool, error) {
 		listed, err := readList[rlark.Node](cmd.Context(), c, nodes, nil, items)
 		if err != nil {
 			return false, unlessRetryable(err)
@@ -135,7 +133,8 @@ func (o *options) robotPower(list operation) *cobra.Command {
 	var namespace string
 	var timeout time.Duration
 	cmd := &cobra.Command{
-		Use: "power <on|driver-on|driver-off|off> <name...>", Short: "Power robots on or off, start or stop their driver, and wait until they report it",
+		Use:   "power <on|driver-on|driver-off|off> <name...>",
+		Short: "Power robots on or off, start or stop their driver, and wait until they report it",
 		Long: `Power robots on or off, start or stop their driver, and wait until they report it. off stops the driver first, under
 which the arms sink slowly, and takes the power once they have sunk (the node profile's S1U_DRIVER_STOP_SECONDS, 15 s
 on an S1U; the robot's power service does both). Nothing moves the robot otherwise.`,

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -26,8 +27,12 @@ type client struct {
 
 func newClient(address, token string) (*client, error) {
 	base, err := url.Parse(address)
-	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" {
+	if err != nil || base.Host == "" || !slices.Contains([]string{"http", "https"}, base.Scheme) {
 		return nil, fmt.Errorf("%q is not an http or https address", address)
+	}
+	// A path put behind a query would be part of it, and the server would see the base's.
+	if strings.ContainsAny(address, "?#") {
+		return nil, fmt.Errorf("%q has a query or a fragment: give the address without it", address)
 	}
 	// A redirect is the console's sign-in page, never an answer.
 	return &client{base: base, token: token,
@@ -42,21 +47,18 @@ type apiError struct {
 
 func (e *apiError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.message) }
 
+// at is a path of the API, with its query, under the base.
+func (c *client) at(path string) (*url.URL, error) {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return nil, fmt.Errorf("%q is not a path of the API", path)
+	}
+	return url.Parse(c.base.String() + path)
+}
+
 // send makes the request and returns an answer of status 2xx, whose body the caller closes.
-func (c *client) send(ctx context.Context, method, address string, contentType string, body io.Reader) (*http.Response, error) {
-	reference, err := url.Parse(address)
+func (c *client) send(ctx context.Context, method, address, contentType string, body io.Reader) (*http.Response, error) {
+	target, err := c.at(address)
 	if err != nil {
-		return nil, err
-	}
-	if !strings.HasPrefix(reference.Path, "/") || reference.Host != "" {
-		return nil, fmt.Errorf("%q is not a path of the API", address)
-	}
-	// The whole address is judged, not only its path under the base: a base that ends in a query would hide it.
-	target, err := url.Parse(strings.TrimRight(c.base.String(), "/") + address)
-	if err != nil {
-		return nil, err
-	}
-	if body, err = withoutMotion(method, target, body); err != nil {
 		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target.String(), body)
@@ -66,7 +68,7 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 	if c.token != "" {
 		request.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	if contentType != "" {
+	if contentType != "" && request.Body != http.NoBody {
 		request.Header.Set("Content-Type", contentType)
 	}
 	response, err := c.http.Do(request)
@@ -79,19 +81,13 @@ func (c *client) send(ctx context.Context, method, address string, contentType s
 	return nil, answerError(response)
 }
 
-// answerError is a failed answer's error: the error or message its JSON body names, else the body's text.
+// answerError is a failed answer's error: the message or error its JSON body names, else the body's text.
 func answerError(response *http.Response) error {
 	defer response.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-	message := strings.TrimSpace(string(data))
-	var said object
-	if json.Unmarshal(data, &said) == nil {
-		for _, field := range []string{"error", "message"} {
-			if text, ok := said[field].(string); ok && text != "" {
-				message = text
-			}
-		}
-	}
+	var said struct{ Error, Message string }
+	_ = json.Unmarshal(data, &said)
+	message := cmp.Or(said.Message, said.Error, strings.TrimSpace(string(data)))
 	if response.StatusCode == http.StatusUnauthorized {
 		message = cmp.Or(message, "not signed in") + " (rlarkctl login)"
 	}
@@ -99,17 +95,15 @@ func answerError(response *http.Response) error {
 }
 
 // fetch sends body as JSON (nil: none) and returns the answer.
-func (c *client) fetch(ctx context.Context, method, address string, body any) ([]byte, error) {
-	var reader io.Reader
-	contentType := ""
+func (c *client) fetch(ctx context.Context, method, address string, body object) ([]byte, error) {
+	var data []byte
 	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if data, err = json.Marshal(body); err != nil {
 			return nil, err
 		}
-		reader, contentType = bytes.NewReader(data), "application/json"
 	}
-	response, err := c.send(ctx, method, address, contentType, reader)
+	response, err := c.send(ctx, method, address, "application/json", bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +112,7 @@ func (c *client) fetch(ctx context.Context, method, address string, body any) ([
 }
 
 // call is fetch with the answer decoded: JSON, or its text when it is not.
-func (c *client) call(ctx context.Context, method, address string, body any) (any, error) {
+func (c *client) call(ctx context.Context, method, address string, body object) (any, error) {
 	data, err := c.fetch(ctx, method, address, body)
 	if err != nil {
 		return nil, err
@@ -128,8 +122,13 @@ func (c *client) call(ctx context.Context, method, address string, body any) (an
 
 // read gets an object of the API.
 func read[T any](ctx context.Context, c *client, address string) (T, error) {
+	return ask[T](ctx, c, http.MethodGet, address, nil)
+}
+
+// ask is fetch with the answer read as T.
+func ask[T any](ctx context.Context, c *client, method, address string, body object) (T, error) {
 	var object T
-	data, err := c.fetch(ctx, http.MethodGet, address, nil)
+	data, err := c.fetch(ctx, method, address, body)
 	if err != nil {
 		return object, err
 	}
@@ -139,10 +138,7 @@ func read[T any](ctx context.Context, c *client, address string) (T, error) {
 // typed reads a decoded answer, or rows of one, as T.
 func typed[T any](value any) (T, error) {
 	var object T
-	data, err := json.Marshal(value)
-	if err != nil {
-		return object, err
-	}
+	data, _ := json.Marshal(value) // it was JSON
 	return object, json.Unmarshal(data, &object)
 }
 

@@ -3,7 +3,6 @@ package rlarkctl
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,13 +20,9 @@ func (c *client) batch(
 	ctx context.Context, method, path string, body object, robots []robotbatch.Ref,
 ) (done map[robotbatch.Ref]bool, failed error) {
 	body["robots"] = robots
-	data, err := c.fetch(ctx, method, crds+"robots/"+path, body)
+	results, err := ask[[]robotbatch.Result](ctx, c, method, crds+"robots/"+path, body)
 	if err != nil {
 		return nil, err
-	}
-	var results []robotbatch.Result
-	if err := json.Unmarshal(data, &results); err != nil {
-		return nil, fmt.Errorf("the answer is not a list of robots: %w", err)
 	}
 	done = map[robotbatch.Ref]bool{}
 	for _, result := range results {
@@ -59,7 +54,8 @@ func (o *options) robotStopMove(list operation) *cobra.Command {
 	var namespace string
 	cmd := &cobra.Command{
 		Use: "stop-move <name...>", Short: "Stop home movements under way",
-		Long: "Stop home movements under way.\n\nPOST " + crds + "robots/pose\nIt does not ask first: it only ends a movement, and at once.",
+		Long: "Stop home movements under way.\n\nPOST " + crds + "robots/pose\n" +
+			"It does not ask first: it only ends a movement, and at once.",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {namespace}}, args)
 			if err != nil {
@@ -117,5 +113,6 @@ func robotRefs(targets []picked, namespaceOf func(picked) (string, error)) (robo
 }
 
 func namespaceFlag(cmd *cobra.Command, namespace *string) {
-	cmd.Flags().StringVar(namespace, "namespace", "", "The namespace of the Nodes (default: the Node's; needed for a name two clusters have)")
+	cmd.Flags().StringVar(namespace, "namespace", "",
+		"The namespace of the Nodes (default: the Node's; needed for a name two clusters have)")
 }

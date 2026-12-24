@@ -15,8 +15,8 @@ import (
 // disk both the earlier and the new one would be lost.
 const answerRoom = 64 << 10
 
-// writeOut writes what get gets to a new file only its owner reads, or with - or no --out to the output. once is of an
-// answer that is not given again.
+// writeOut writes what get gets to a new file only its owner reads, or with - or no --out to the output. once: the
+// answer cannot be asked for again.
 func writeOut(cmd *cobra.Command, out string, once bool, get func() (io.ReadCloser, error)) error {
 	if out == "" && cmd.Flags().Changed("out") {
 		return errors.New("--out names no file (-: the terminal)")

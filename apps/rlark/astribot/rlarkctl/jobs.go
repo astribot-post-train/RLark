@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,9 +14,8 @@ import (
 
 func jobPath(name string) string { return crds + "jobs/" + url.PathEscape(name) }
 
-// jobWait waits for Jobs to reach a phase.
 func (o *options) jobWait(list operation) *cobra.Command {
-	var until, fail []string
+	until := waitFor{ending: ending{field: "status.phase"}}
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "wait <name...>", Short: "Wait until Jobs reach a phase",
@@ -27,13 +27,13 @@ func (o *options) jobWait(list operation) *cobra.Command {
 				return err
 			}
 			return inTurn(targets, func(target picked) error {
-				return c.follow(cmd, waitFor{field: "status.phase", done: until, failed: fail}, jobPath(target.name), record{}, timeout)
+				return c.follow(cmd, until, jobPath(target.name), record{}, timeout)
 			})
 		}),
 	}
 	o.selectFlag(cmd)
-	cmd.Flags().StringSliceVar(&until, "until", []string{"Running", "Succeeded"}, "The phases that end the wait")
-	cmd.Flags().StringSliceVar(&fail, "fail", []string{"Failed"}, "The phases that fail it")
+	cmd.Flags().StringSliceVar(&until.done, "until", []string{"Running", "Succeeded"}, "The phases that end the wait")
+	cmd.Flags().StringSliceVar(&until.failed, "fail", []string{"Failed"}, "The phases that fail it")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "How long to wait for each")
 	return cmd
 }
@@ -62,11 +62,20 @@ func (c *client) cleanStart(cmd *cobra.Command, name string, timeout time.Durati
 	if err != nil {
 		return err
 	}
-	stopped, err := typed[rlark.Job](answer)
-	if err != nil {
+	if err := c.startOnceStopped(ctx, name, answer, timeout); err != nil {
 		return fmt.Errorf("stopped and not started: %w", err)
 	}
-	err = poll(ctx, timeout, func() (bool, error) {
+	fmt.Fprintln(cmd.OutOrStdout(), "started", name)
+	return nil
+}
+
+// startOnceStopped starts a Job when none of its workers is left; answer is the one that stopped it.
+func (c *client) startOnceStopped(ctx context.Context, name string, answer any, timeout time.Duration) error {
+	stopped, err := typed[rlark.Job](answer)
+	if err != nil {
+		return err
+	}
+	err = poll(ctx, timeout, pollInterval, func() (bool, error) {
 		job, err := read[rlark.Job](ctx, c, jobPath(name))
 		if err != nil {
 			return false, unlessRetryable(err)
@@ -77,11 +86,8 @@ func (c *client) cleanStart(cmd *cobra.Command, name string, timeout time.Durati
 		return job.Status.Phase == rlark.JobPhaseStopped && !hasWorkers && job.Status.ObservedGeneration >= stopped.Generation, nil
 	})
 	if err != nil {
-		return fmt.Errorf("stopped and not started: %w", err)
+		return err
 	}
-	if _, err := c.call(ctx, http.MethodPost, jobPath(name)+"/start", nil); err != nil {
-		return fmt.Errorf("stopped and not started: %w", err)
-	}
-	fmt.Fprintln(cmd.OutOrStdout(), "started", name)
-	return nil
+	_, err = c.call(ctx, http.MethodPost, jobPath(name)+"/start", nil)
+	return err
 }

@@ -20,6 +20,17 @@ func items(answer any) []any {
 	return rowsAt("data")(answer)
 }
 
+// matching are the rows that match.
+func matching[T any](rows []T, matches func(T) bool) []T {
+	found := []T{}
+	for _, row := range rows {
+		if matches(row) {
+			found = append(found, row)
+		}
+	}
+	return found
+}
+
 // rowsAt finds the rows of a list whose answer has them in a field of its own.
 func rowsAt(field string) func(any) []any {
 	return func(answer any) []any {
@@ -58,9 +69,8 @@ var pageTokens = []struct{ field, parameter string }{
 	{"nextCursor", "cursor"},  // the measured paths
 }
 
-// nextPage is the query's parameter, and its value, that gets the page after an answer of page rows, the last of the
-// read ones so far; "" when it was the last page. What the database keeps has no token: its answer counts a total, and
-// the offset is what was read.
+// nextPage is the query's parameter and its value for the page after answer; "" when that was the last one. page is how
+// many rows answer has, read how many all pages had so far. An answer of the database has a total in place of a token.
 func nextPage(answer any, page, read int) (parameter, value string) {
 	for _, next := range pageTokens {
 		if token := text(answer, next.field); token != "" {

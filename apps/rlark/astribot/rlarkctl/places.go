@@ -89,15 +89,14 @@ func (c *client) place(ctx context.Context, name, namespace, clusterID string) (
 
 // nodeNamed is the Node of a name in a list of them, in the namespace given or whichever it is in.
 func nodeNamed(listed []rlark.Node, name, namespace string) (rlark.Node, error) {
-	var found []rlark.Node
-	namespaces := []string{}
-	for _, node := range listed {
-		if node.Name == name && (namespace == "" || node.Namespace == namespace) {
-			found = append(found, node)
+	found := matching(listed, func(node rlark.Node) bool {
+		return node.Name == name && (namespace == "" || node.Namespace == namespace)
+	})
+	if len(found) != 1 {
+		var namespaces []string
+		for _, node := range found {
 			namespaces = append(namespaces, node.Namespace)
 		}
-	}
-	if len(found) != 1 {
 		return rlark.Node{}, fmt.Errorf("%d Nodes are named %s %v: give --namespace or --cluster-id, whichever the command has",
 			len(found), name, namespaces)
 	}

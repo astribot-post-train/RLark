@@ -8,12 +8,14 @@ import (
 	"net/url"
 	"slices"
 
+	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network"
 	"github.com/spf13/cobra"
 )
 
 const siteNetwork = "/api/v1/station/site-network"
 
-func (o *options) networkRelay() *cobra.Command {
+func (o *options) networkRelay(operation) *cobra.Command {
 	return &cobra.Command{
 		Use: "relay <cluster> <node> <on|off>", Short: "Turn a public hub's relaying on or off",
 		Args: cobra.MatchAll(cobra.ExactArgs(3), endsOnOrOff),
@@ -23,8 +25,8 @@ func (o *options) networkRelay() *cobra.Command {
 	}
 }
 
-// setRelay turns relaying on or off for a public hub. It rewrites the whole declared node list, whatever else its nodes
-// declare, and the write fails if someone else changed the list after it was read.
+// setRelay turns relaying on or off for a public hub. The write replaces the whole declared list, so the nodes go back as
+// they were answered, and it fails if the list was changed since it was read.
 func (o *options) setRelay(cmd *cobra.Command, c *client, cluster, node, state string) error {
 	spec, err := c.call(cmd.Context(), http.MethodGet, siteNetwork+"/spec", nil)
 	if err != nil {
@@ -46,20 +48,20 @@ func (o *options) setRelay(cmd *cobra.Command, c *client, cluster, node, state s
 
 // publicHub is the declared node of that name, which has to have a public endpoint.
 func publicHub(declared []any, cluster, name string) (object, error) {
-	var found []object
-	for _, row := range declared {
-		if text(row, "clusterID") == cluster && text(row, "nodeName") == name {
-			found = append(found, row.(object))
-		}
+	typedNodes, err := typed[[]station.SiteNetworkNode](declared)
+	if err != nil {
+		return nil, err
 	}
-	if len(found) != 1 {
-		return nil, fmt.Errorf("the site network declares %d nodes %s of %s", len(found), name, cluster)
+	isNamed := func(node station.SiteNetworkNode) bool { return node.ClusterID == cluster && node.NodeName == name }
+	if count := len(matching(typedNodes, isNamed)); count != 1 {
+		return nil, fmt.Errorf("the site network declares %d nodes %s of %s", count, name, cluster)
 	}
-	isPublic := func(endpoint any) bool { return text(endpoint, "scope") == "Public" }
-	if !slices.ContainsFunc(rowsAt("endpoints")(found[0]), isPublic) {
+	at := slices.IndexFunc(typedNodes, isNamed)
+	isPublic := func(endpoint station.SiteNetworkEndpoint) bool { return endpoint.Scope == network.ScopePublic }
+	if !slices.ContainsFunc(typedNodes[at].Endpoints, isPublic) {
 		return nil, errors.New("that node has no public endpoint")
 	}
-	return found[0], nil
+	return declared[at].(object), nil
 }
 
 func endsOnOrOff(_ *cobra.Command, args []string) error {
@@ -69,15 +71,16 @@ func endsOnOrOff(_ *cobra.Command, args []string) error {
 	return nil
 }
 
-func (o *options) networkDiscovery() *cobra.Command {
+func (o *options) networkDiscovery(operation) *cobra.Command {
 	var data, file string
 	var off bool
 	cmd := &cobra.Command{
 		Use: "discovery <site>", Args: cobra.ExactArgs(1),
-		Short: "Replace a site's discovery settings with JSON from --data or --file (shaped as in network get), or remove them with --off",
+		Short: "Replace a site's discovery settings with JSON from --data or --file (shaped as in network get), " +
+			"or remove them with --off",
 		Example: `  rlarkctl network discovery <site> -d '` +
 			`{"enabled":true,"ranges":["10.0.0.0/24"],"intervalSeconds":60,"from":{"clusterID":"<cluster>","nodeName":"<hub>"}}'`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			settings, err := readBody(cmd, data, file)
 			if err != nil {
 				return err
@@ -85,11 +88,10 @@ func (o *options) networkDiscovery() *cobra.Command {
 			if !off && settings == nil {
 				return errors.New("give the settings, or --off to take them away")
 			}
-			return o.setDiscovery(cmd, args[0], settings)
-		},
+			return o.setDiscovery(cmd, c, args[0], settings)
+		}),
 	}
-	cmd.Flags().StringVarP(&data, "data", "d", "", "The settings, JSON or YAML")
-	cmd.Flags().StringVarP(&file, "file", "f", "", "A file with the settings (-: standard input)")
+	bodyFlags(cmd, &data, &file, "The settings, JSON or YAML", "A file with the settings (-: standard input)")
 	cmd.Flags().BoolVar(&off, "off", false, "Take the settings away")
 	cmd.MarkFlagsMutuallyExclusive("data", "file", "off")
 	cmd.MarkFlagsOneRequired("data", "file", "off")
@@ -98,11 +100,7 @@ func (o *options) networkDiscovery() *cobra.Command {
 
 // setDiscovery replaces a site's discovery settings, or without any takes them away; the write fails if someone changed
 // them since they were read.
-func (o *options) setDiscovery(cmd *cobra.Command, site string, settings object) error {
-	c, err := o.client()
-	if err != nil {
-		return err
-	}
+func (o *options) setDiscovery(cmd *cobra.Command, c *client, site string, settings object) error {
 	network, err := read[struct{ ResourceVersion string }](cmd.Context(), c, siteNetwork)
 	if err != nil {
 		return err

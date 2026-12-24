@@ -41,20 +41,17 @@ func nextTransferMessage(connection *websocket.Conn, content io.Writer) (termina
 	}
 }
 
-func (o *options) podUpload() *cobra.Command {
+func (o *options) podUpload(operation) *cobra.Command {
 	return &cobra.Command{
-		Use: "upload <pod> <file> [path]", Short: "Put a file into a worker (default: the shell's directory)", Args: cobra.RangeArgs(2, 3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			into := "./" + filepath.Base(args[1])
-			if len(args) == 3 {
-				into = args[2]
-			}
-			return o.uploadToPod(cmd, args[0], args[1], into)
-		},
+		Use: "upload <pod> <file> [path]", Args: cobra.RangeArgs(2, 3),
+		Short: "Put a file into a worker (default: the shell's directory)",
+		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
+			return o.uploadToPod(cmd, c, args[0], args[1], thirdArgument(args, "./"+filepath.Base(args[1])))
+		}),
 	}
 }
 
-func (o *options) uploadToPod(cmd *cobra.Command, pod, name, into string) error {
+func (o *options) uploadToPod(cmd *cobra.Command, c *client, pod, name, into string) error {
 	file, err := os.Open(name)
 	if err != nil {
 		return err
@@ -65,10 +62,6 @@ func (o *options) uploadToPod(cmd *cobra.Command, pod, name, into string) error 
 		return err
 	}
 	if err := o.confirm(cmd, "Put "+name+" into the worker "+pod+" as "+into+". A file there is replaced."); err != nil {
-		return err
-	}
-	c, err := o.client()
-	if err != nil {
 		return err
 	}
 	connection, err := c.terminal(cmd, pod, nil)
@@ -111,14 +104,11 @@ func sendFile(connection *websocket.Conn, file io.Reader, size int64, into strin
 	return err
 }
 
-func (o *options) podDownload() *cobra.Command {
+func (o *options) podDownload(operation) *cobra.Command {
 	return &cobra.Command{
 		Use: "download <pod> <path> [file]", Short: "Get a file out of a worker", Args: cobra.RangeArgs(2, 3),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			out := path.Base(args[1])
-			if len(args) == 3 {
-				out = args[2]
-			}
+			out := thirdArgument(args, path.Base(args[1]))
 			connection, err := c.terminal(cmd, args[0], nil)
 			if err != nil {
 				return err

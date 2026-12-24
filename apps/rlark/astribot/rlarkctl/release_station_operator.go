@@ -17,7 +17,8 @@ func stationOperatorReleaseCommand() *cobra.Command {
 func stationOperatorManagement() *cobra.Command {
 	var environmentPath, treePath string
 	cmd := &cobra.Command{
-		Use: "management", Short: "Apply the scoped KCP accounts and permissions without enabling IAM admission", Args: cobra.NoArgs,
+		Use: "management", Args: cobra.NoArgs,
+		Short: "Apply the scoped KCP accounts and permissions without enabling IAM admission",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			tree, err := release.ReadTree(treePath)
 			if err != nil {
@@ -39,7 +40,8 @@ func stationOperatorManagement() *cobra.Command {
 func stationOperatorMember() *cobra.Command {
 	var member memberInstall
 	cmd := &cobra.Command{
-		Use: "member", Short: "Install and verify a member's admission policy before publishing scoped credentials", Args: cobra.NoArgs,
+		Use: "member", Args: cobra.NoArgs,
+		Short: "Install and verify a member's admission policy before publishing scoped credentials",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opened, err := member.open()
 			if err != nil {
@@ -50,19 +52,15 @@ func stationOperatorMember() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: station admission and dedicated credentials verified\n", member.cluster)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: station admission and dedicated credentials verified\n",
+				member.cluster)
 			return err
 		},
 	}
-	environmentFlag(cmd, &member.environment)
-	cmd.Flags().StringVar(&member.tree, "tree", "", "git archive of the release candidate")
-	cmd.Flags().StringVar(&member.cluster, "cluster", "", "Registered member cluster ID")
-	cmd.Flags().StringVar(&member.kubeconfig, "kubeconfig", "", "Member administrator kubeconfig with impersonation permission")
-	requireFlags(cmd, "tree", "cluster", "kubeconfig")
+	member.flags(cmd, "git archive of the release candidate", "Member administrator kubeconfig with impersonation permission")
 	return cmd
 }
 
-// stationOperatorScope reads no tree: only management and member write from one.
 func stationOperatorScope() *cobra.Command {
 	var environmentPath string
 	var selected []string

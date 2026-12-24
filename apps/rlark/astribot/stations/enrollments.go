@@ -19,7 +19,8 @@ import (
 // RobotCamerasAnnotation is the report of a robot's camera service on its Node, as JSON.
 const RobotCamerasAnnotation = "rlark.io/cameras"
 
-const nodeDisplayNameAnnotation = "rlark.io/display-name"
+// DisplayNameAnnotation is a Job's name for people, and on a site node's record its Node's.
+const DisplayNameAnnotation = "rlark.io/display-name"
 
 // MergeNode gives a site node's record the labels, annotations (its display name among them) and conditions of its
 // RLark Node: the Node's win, and the labels the Node observed on its Kubernetes Node only fill in.
@@ -34,7 +35,7 @@ func MergeNode(record *stationv1alpha1.NetworkEnrollment, node *rlarkv1alpha1.No
 	maps.Copy(annotations, record.Annotations)
 	maps.Copy(annotations, node.Annotations)
 	if node.Spec.DisplayName != "" {
-		annotations[nodeDisplayNameAnnotation] = node.Spec.DisplayName
+		annotations[DisplayNameAnnotation] = node.Spec.DisplayName
 	}
 	record.Annotations = annotations
 
@@ -157,7 +158,7 @@ func ParseEnrollmentFilter(query func(key string) string) (EnrollmentFilter, err
 func (filter EnrollmentFilter) Matches(record *stationv1alpha1.NetworkEnrollment, clusterName string) bool {
 	model, zone := strings.ToLower(enrollmentModel(record)), strings.ToLower(record.Status.Site)
 	text := strings.ToLower(strings.Join([]string{record.Name, record.Namespace, record.Spec.NodeUID,
-		record.Spec.SystemUUID, record.Annotations[nodeDisplayNameAnnotation], record.Labels[StationMarkLabel],
+		record.Spec.SystemUUID, record.Annotations[DisplayNameAnnotation], record.Labels[StationMarkLabel],
 		model, zone, clusterName}, " "))
 	occupied := record.Labels[RobotClaimLabel] != ""
 	switch {

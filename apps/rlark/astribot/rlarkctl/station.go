@@ -19,8 +19,8 @@ import (
 
 // stationRegister registers a cluster the Gateway did not make with the site's Station: one whose control plane the
 // installer made by itself. A cluster made by "new cluster" is registered by the Gateway, with the
-// same code (stationmember).
-func stationRegister() *cobra.Command {
+// same code (stationmember). It does not go through the API, and is in the group of the records it makes.
+func stationRegister(*options, operation) *cobra.Command {
 	var r memberRegistration
 	cmd := &cobra.Command{
 		Use:   "register",
@@ -34,7 +34,8 @@ nothing that is as it should be.`,
 			if err := r.register(cmd.Context()); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s is a member of Station; its credentials are %s\n", r.Cluster, memberclient.SecretName(r.Cluster))
+			fmt.Fprintf(cmd.OutOrStdout(), "%s is a member of Station; its credentials are %s\n",
+				r.Cluster, memberclient.SecretName(r.Cluster))
 			return nil
 		},
 	}
@@ -66,7 +67,7 @@ func (r memberRegistration) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	managementClient, managementDynamic, err := kubeconfigClients(r.kubeconfig)
+	managementClient, managementDynamic, err := release.KubeconfigClients(r.kubeconfig)
 	if err != nil {
 		return err
 	}

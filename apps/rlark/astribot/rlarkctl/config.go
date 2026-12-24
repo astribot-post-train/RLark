@@ -82,9 +82,11 @@ type target struct{ url, tokenFile string }
 
 func (t *target) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&t.url, "url", "", "The console's or the Gateway's address (or RLARKCTL_URL; default the one logged in to)")
-	fs.StringVar(&t.tokenFile, "token-file", "", "A file with the token, e.g. a service account's (or RLARKCTL_TOKEN; default the login's)")
+	fs.StringVar(&t.tokenFile, "token-file", "",
+		"A file with the token, e.g. a service account's (or RLARKCTL_TOKEN; default the login's)")
 }
 
+// address has no slash at its end, and so none is stored: the API's paths begin with one.
 func (t *target) address(stored config) string {
 	return strings.TrimRight(cmp.Or(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
 }
@@ -98,15 +100,17 @@ func (t *target) client() (*client, error) {
 	if address == "" {
 		return nil, errors.New("no address: rlarkctl login --url http://<console>, or --url")
 	}
-	var token string
-	if t.tokenFile != "" {
+	token := os.Getenv("RLARKCTL_TOKEN")
+	// The login's token is for the address logged in to only.
+	ofLogin := address == stored.URL
+	switch {
+	case t.tokenFile != "":
 		data, err := os.ReadFile(t.tokenFile)
 		if err != nil {
 			return nil, err
 		}
 		token = strings.TrimSpace(string(data))
-	} else if token = os.Getenv("RLARKCTL_TOKEN"); token == "" && address == strings.TrimRight(stored.URL, "/") {
-		// The login's token is for the address logged in to only.
+	case token == "" && ofLogin:
 		token = stored.Token
 	}
 	return newClient(address, token)

@@ -23,11 +23,9 @@ var robotGroups = []group{
 			}, rows: items, only: "metadata.labels[rlark.io/robot-model]"}},
 		{verb: "claim", arguments: takes("name"), method: http.MethodPut, path: nodes + "/{name}/robot-claim",
 			short: "Claim a robot for a Run, or renew the claim", query: []parameter{nodeNamespace, {path: "renew"}},
-			body: bodyForm{
-				fields: []parameter{
-					{path: "holder", required: true}, {path: "job"}, {path: "leaseSeconds", kind: numberField, value: "60"},
-				},
-			},
+			body: bodyForm{fields: []parameter{
+				{path: "holder", required: true}, {path: "job"}, {path: "leaseSeconds", kind: numberField, value: "60"},
+			}},
 			unasked: "a robot that another holds is refused, and programs renew"},
 		{verb: "release", arguments: takes("name"), method: http.MethodDelete, path: nodes + "/{name}/robot-claim",
 			short: "Release a robot's claim",
@@ -43,12 +41,10 @@ var robotGroups = []group{
 		{verb: "machine-restart", arguments: takes("name"), method: http.MethodPost, path: nodes + "/{name}/machine-restart",
 			short: "Queue a UID-bound restart: an administrator gives --resource-version (the Node's), a station operator --cluster-id",
 			query: required("namespace"),
-			body: bodyForm{
-				fields: []parameter{
-					{path: "node_uid", required: true}, {path: "request_id", required: true}, {path: "resource_version"},
-					{path: "cluster_id"},
-				},
-			},
+			body: bodyForm{fields: []parameter{
+				{path: "node_uid", required: true}, {path: "request_id", required: true}, {path: "resource_version"},
+				{path: "cluster_id"},
+			}},
 			note: "The station records the request before the device evaluates its maintenance checks."},
 		{verb: "mark", arguments: takesEach("name"), method: http.MethodPut, path: nodes + "/{name}/station-mark",
 			short: "Mark a robot for repair or disable it; --mark= clears", query: inNodeNamespace,
@@ -108,5 +104,7 @@ var robotGroups = []group{
 			path: nodes + "/{name}/cameras/{view}/stream", short: "A camera's MJPEG stream to --out until interrupted",
 			query:  []parameter{nodeNamespace, {path: "cluster_id"}, {path: "node_uid"}, {path: "fps", value: "5"}},
 			answer: answerForm{kind: rawAnswer}},
+	}, composites: []composite{
+		(*options).robotPower, (*options).robotStopMove, (*options).robotTakeover, (*options).robotReturn, (*options).robotReboot,
 	}},
 }

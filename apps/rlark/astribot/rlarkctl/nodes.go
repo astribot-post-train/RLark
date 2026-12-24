@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// nodeRemoval is what the flags of node remove say.
 type nodeRemoval struct {
 	cluster string
 	noWait  bool
@@ -26,13 +24,15 @@ type nodeRemoval struct {
 func (o *options) nodeRemove(list operation) *cobra.Command {
 	var flags nodeRemoval
 	cmd := &cobra.Command{
-		Use: "remove <name...>", Short: "Remove nodes from their clusters and wait: power off (a robot), drain, leave the tunnel, reset, delete",
+		Use:   "remove <name...>",
+		Short: "Remove nodes from their clusters and wait: power off (a robot), drain, leave the tunnel, reset, delete",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			return o.removeNodes(cmd, c, list, flags, args)
 		}),
 	}
 	o.selectFlag(cmd)
-	cmd.Flags().StringVar(&flags.cluster, "cluster-id", "", "The nodes' cluster (default: the Node's; needed for a name RLark has no Node of)")
+	cmd.Flags().StringVar(&flags.cluster, "cluster-id", "",
+		"The nodes' cluster (default: the Node's; needed for a name RLark has no Node of)")
 	cmd.Flags().BoolVar(&flags.noWait, "no-wait", false, "Ask for it only")
 	cmd.Flags().DurationVar(&flags.timeout, "timeout", 30*time.Minute, "How long each may take")
 	return cmd
@@ -82,18 +82,18 @@ type removal struct {
 
 // removalOf is the removal of a node of the cluster given or, without one, of the cluster its Node is in.
 func (c *client) removalOf(ctx context.Context, target picked, clusterID string) (removal, error) {
-	r := removal{picked: target, cluster: clusterID}
 	var err error
+	at := place{cluster: clusterID}
 	if clusterID != "" {
-		r.namespace, err = c.clusterNamespace(ctx, clusterID)
+		at.namespace, err = c.clusterNamespace(ctx, clusterID)
 	} else {
-		var at place
 		at, err = c.place(ctx, target.name, target.namespace, "")
-		r.namespace, r.cluster = at.namespace, at.cluster
 	}
 	if err != nil {
 		return removal{}, err
 	}
+	target.namespace = at.namespace
+	r := removal{picked: target, cluster: at.cluster}
 	r.uid, err = c.verifiedUID(ctx, r)
 	return r, err
 }
@@ -101,18 +101,18 @@ func (c *client) removalOf(ctx context.Context, target picked, clusterID string)
 // verifiedUID is the UID of the one Station record of the node that is neither retired nor in conflict; "" without one.
 func (c *client) verifiedUID(ctx context.Context, r removal) (string, error) {
 	ofCluster := url.Values{"cluster_id": {r.cluster}}
-	records, err := readList[station.NetworkEnrollment](ctx, c, "/api/v1/station/stations", ofCluster, items)
+	records, err := readList[station.NetworkEnrollment](ctx, c, siteRecords, ofCluster, items)
 	if err != nil {
 		return "", err
 	}
-	records = slices.DeleteFunc(records, func(record station.NetworkEnrollment) bool {
+	verified := matching(records, func(record station.NetworkEnrollment) bool {
 		inConflict := record.Status.Node != nil && record.Status.Node.State == station.NodeStateConflict
-		return record.Name != r.name || record.Namespace != r.namespace || record.Spec.Retired || inConflict
+		return record.Name == r.name && record.Namespace == r.namespace && !record.Spec.Retired && !inConflict
 	})
-	if len(records) != 1 {
+	if len(verified) != 1 {
 		return "", nil
 	}
-	return records[0].Spec.NodeUID, nil
+	return verified[0].Spec.NodeUID, nil
 }
 
 // describe names the node and the pods that its removal stops.
@@ -133,7 +133,8 @@ func (r removal) describe(pods []rlark.Pod) string {
 // remove asks the station-controller for the removal and, unless noWait, waits until it is done.
 func (c *client) remove(cmd *cobra.Command, r removal, flags nodeRemoval) error {
 	body := object{
-		"action": "Remove", "request_id": "remove-" + uuid.NewString(), "cluster_id": r.cluster, "node_name": r.name,
+		"action": station.NodeOperationRemove, "request_id": "remove-" + uuid.NewString(),
+		"cluster_id": r.cluster, "node_name": r.name,
 	}
 	if r.uid != "" {
 		body["node_uid"] = r.uid

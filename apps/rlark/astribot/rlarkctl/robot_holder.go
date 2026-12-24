@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -41,7 +42,8 @@ func (o *options) robotReturn(list operation) *cobra.Command {
 			"as they are, and the vendor teleoperation that was open is restarted.",
 	}
 	cmd := o.handoverCommand(list, h)
-	cmd.Flags().BoolVar(&h.offline, "offline", false, "Return robots that do not answer now; the on-robot steps of the return run when each answers again")
+	cmd.Flags().BoolVar(&h.offline, "offline", false,
+		"Return robots that do not answer now; the on-robot steps of the return run when each answers again")
 	return cmd
 }
 
@@ -99,26 +101,23 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 
 // await waits until the machine and the Node have the holder; stopped is an earlier operation, whose problem
 // is not of this one.
-func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, name string, at place, stopped string) error {
+func (h *handover) await(
+	cmd *cobra.Command, c *client, machines *machineCache, name string, at place, stopped string,
+) error {
 	ctx := cmd.Context()
 	last := ""
-	return pollEvery(ctx, h.timeout, handoverPoll, func() (bool, error) {
+	return poll(ctx, h.timeout, handoverPoll, func() (bool, error) {
 		machine, err := machines.machine(ctx, name, at.cluster)
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		if machine.Phase == "Admitted" {
-			if stopped != "" && machine.Operation == stopped {
-				return false, nil
-			}
-			if machine.Problem != "" {
-				return false, fmt.Errorf("stopped: %s %s (the same command tries again)", machine.Problem, machine.Message)
-			}
-			if stage := handoverStage(machine); stage != last {
+		if machine.Phase == string(station.MachineAdmitted) {
+			stage, err := handoverStage(machine, stopped)
+			if stage != "" && stage != last {
 				last = stage
 				say(cmd, name, stage)
 			}
-			return false, nil
+			return false, err
 		}
 		node, err := c.node(ctx, name, at.namespace)
 		if err != nil {
@@ -132,12 +131,18 @@ func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, 
 	})
 }
 
-// handoverStage is the last stage the machine's handover completed.
-func handoverStage(machine stations.Machine) string {
-	if machine.Join == nil || machine.Join.Stage == "" {
-		return "started"
+// handoverStage is the last stage the machine's handover completed, or the problem that stopped it; "" while the machine
+// still shows the earlier operation.
+func handoverStage(machine stations.Machine, earlier string) (string, error) {
+	switch {
+	case earlier != "" && machine.Operation == earlier:
+		return "", nil
+	case machine.Problem != "":
+		return "", fmt.Errorf("stopped: %s %s (the same command tries again)", machine.Problem, machine.Message)
+	case machine.Join == nil || machine.Join.Stage == "":
+		return "started", nil
 	}
-	return machine.Join.Stage
+	return machine.Join.Stage, nil
 }
 
 // machineCache shares one read of the machine list between the robots being waited for. A read is reused for half a
@@ -154,18 +159,15 @@ func (m *machineCache) machine(ctx context.Context, node, cluster string) (stati
 	m.reading.Lock()
 	defer m.reading.Unlock()
 	if time.Since(m.readAt) >= handoverPoll/2 {
-		machines, err := readList[stations.Machine](ctx, m.c, "/api/v1/station/machines", nil, items)
+		machines, err := readList[stations.Machine](ctx, m.c, siteMachines, nil, items)
 		if err != nil {
 			return stations.Machine{}, err
 		}
 		m.machines, m.readAt = machines, time.Now()
 	}
-	var found []stations.Machine
-	for _, machine := range m.machines {
-		if machine.NodeName == node && machine.ClusterID == cluster {
-			found = append(found, machine)
-		}
-	}
+	found := matching(m.machines, func(machine stations.Machine) bool {
+		return machine.NodeName == node && machine.ClusterID == cluster
+	})
 	if len(found) != 1 {
 		return stations.Machine{}, fmt.Errorf("%d machines are this node", len(found))
 	}

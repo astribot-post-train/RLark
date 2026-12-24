@@ -49,9 +49,8 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	if err := knownPaths(selectors, columns, listed); err != nil {
 		return nil, err
 	}
-	nameColumn, labelColumn := columns[0], columns[1]
 	for _, row := range rows {
-		name, label := text(row, nameColumn.path), text(row, labelColumn.path)
+		name, label := text(row, columns[0].path), text(row, columns[1].path)
 		targets = append(targets, picked{
 			name: name, namespace: text(row, "metadata.namespace"), shown: strings.TrimSpace(name + " " + label),
 		})
@@ -105,10 +104,15 @@ func atOnce[T fmt.Stringer](cmd *cobra.Command, targets []T, do func(T) error) e
 		cmd.SetOut(&lockedWriter{to: cmd.OutOrStdout()})
 		cmd.SetErr(&lockedWriter{to: cmd.ErrOrStderr()})
 	}
+	return inParallel(targets, func(target T) error { return named(targets, target, do(target)) })
+}
+
+// inParallel does one thing for all at the same time and joins the failures.
+func inParallel[T any](all []T, do func(T) error) error {
 	var group sync.WaitGroup
-	failures := make([]error, len(targets))
-	for i, target := range targets {
-		group.Go(func() { failures[i] = named(targets, target, do(target)) })
+	failures := make([]error, len(all))
+	for i, one := range all {
+		group.Go(func() { failures[i] = do(one) })
 	}
 	group.Wait()
 	return errors.Join(failures...)

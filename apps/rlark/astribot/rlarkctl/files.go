@@ -15,9 +15,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func storagePath(class string) string { return "/api/v1/storage/storageclass/" + url.PathEscape(class) }
+func storagePath(class string) string { return storageClasses + "/" + url.PathEscape(class) }
 
-func (o *options) storageUpload() *cobra.Command {
+func (o *options) storageUpload(operation) *cobra.Command {
 	var prefix string
 	cmd := &cobra.Command{
 		Use: "upload <class> <file>...", Args: cobra.MinimumNArgs(2),
@@ -76,15 +76,11 @@ func (c *client) uploadFile(cmd *cobra.Command, class, name, key string) error {
 	return nil
 }
 
-func (o *options) storageDownload() *cobra.Command {
+func (o *options) storageDownload(operation) *cobra.Command {
 	return &cobra.Command{
 		Use: "download <class> <key> [file]", Short: "Get a file out of a storage", Args: cobra.RangeArgs(2, 3),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			out := path.Base(args[1])
-			if len(args) == 3 {
-				out = args[2]
-			}
-			return c.downloadFile(cmd, args[0], args[1], out)
+			return c.downloadFile(cmd, args[0], args[1], thirdArgument(args, path.Base(args[1])))
 		}),
 	}
 }
@@ -109,7 +105,11 @@ func (c *client) downloadFile(cmd *cobra.Command, class, key, out string) error 
 // copySigned writes the file at a signed address. An error of the request names the address, whose signature lets
 // anyone get the file: it is told without it.
 func copySigned(ctx context.Context, address string, to io.Writer) error {
-	response, err := getSigned(ctx, address)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	var response *http.Response
+	if err == nil {
+		response, err = http.DefaultClient.Do(request)
+	}
 	var named *url.Error
 	if errors.As(err, &named) {
 		return fmt.Errorf("get the file from the storage: %w", named.Err)
@@ -123,12 +123,4 @@ func copySigned(ctx context.Context, address string, to io.Writer) error {
 	}
 	_, err = io.Copy(to, response.Body)
 	return err
-}
-
-func getSigned(ctx context.Context, address string) (*http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, err
-	}
-	return http.DefaultClient.Do(request)
 }

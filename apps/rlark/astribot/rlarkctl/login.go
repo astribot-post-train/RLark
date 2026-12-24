@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -19,7 +20,7 @@ func signIn(ctx context.Context, address, user, password string) (config, error)
 	if err != nil {
 		return config{}, err
 	}
-	answer, err := c.call(ctx, http.MethodPost, "/api/iam/login", map[string]string{"username": user, "password": password})
+	answer, err := c.call(ctx, http.MethodPost, "/api/iam/login", object{"username": user, "password": password})
 	if err != nil {
 		return config{}, err
 	}
@@ -78,7 +79,7 @@ func logoutCommand() *cobra.Command {
 				return err
 			}
 			var refused *apiError
-			if errors.As(ended, &refused) && (refused.status == http.StatusNotFound || refused.status == http.StatusUnauthorized) {
+			if errors.As(ended, &refused) && slices.Contains([]int{http.StatusNotFound, http.StatusUnauthorized}, refused.status) {
 				return nil
 			}
 			return ended

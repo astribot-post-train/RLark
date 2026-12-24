@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,34 +76,20 @@ func (f *commandFlags) putSecrets(cmd *cobra.Command, secrets []parameter, body 
 	return body, nil
 }
 
-// disagreement is a field of what the command itself sends that body has otherwise: the object asked about would not be
-// the one acted on.
-func disagreement(own, body object) string {
-	for key, value := range own {
-		given, isGiven := body[key]
-		if !isGiven {
-			continue
-		}
-		inner, isObject := value.(object)
-		if !isObject {
-			if given != value {
-				return key
-			}
-			continue
-		}
-		givenInner, ok := given.(object)
-		if !ok {
-			return key
-		}
-		if field := disagreement(inner, givenInner); field != "" {
-			return key + "." + field
+// conflictingField is a field that the command itself sends and to which body gives another value; "" when there is
+// none. With one, the object acted on would not be the one asked about.
+func conflictingField(own, body object) string {
+	bodyWins, commandWins := merge(own, body), merge(body, own)
+	for field := range own {
+		if !reflect.DeepEqual(bodyWins[field], commandWins[field]) {
+			return field
 		}
 	}
 	return ""
 }
 
-// everyCluster keeps an empty list of clusters, which the server takes for all of them, from being sent: all names
-// them, so that they are asked about and no others are meant.
+// everyCluster never sends an empty list of clusters, which the server takes for all of them: with all it names each
+// cluster there is, so that the question shows them.
 func (c *client) everyCluster(ctx context.Context, body object, path string, all bool) (object, error) {
 	named, _ := lookup(body, path).([]any)
 	if all == (len(named) > 0) {
@@ -142,8 +129,7 @@ func merge(base, over object) object {
 }
 
 func put(body object, path string, value any) object {
-	parts := segments(path)
-	for _, part := range slices.Backward(parts) {
+	for _, part := range slices.Backward(segments(path)) {
 		value = object{part: value}
 	}
 	return merge(body, value.(object))

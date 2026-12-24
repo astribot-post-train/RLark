@@ -88,9 +88,6 @@ func (o *options) printList(cmd *cobra.Command, c *client, address string, form 
 	}
 	rows := selected(listed, selectors)
 	if o.output != "table" {
-		if rows == nil {
-			rows = []any{}
-		}
 		return printValue(cmd.OutOrStdout(), rows, o.output)
 	}
 	table(cmd.OutOrStdout(), rows, form.columns)

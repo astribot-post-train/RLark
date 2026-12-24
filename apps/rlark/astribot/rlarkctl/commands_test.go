@@ -176,9 +176,22 @@ func TestLoginKeepsTheSessionForItsOwnAddressOnly(t *testing.T) {
 func TestRobotMotionIsRefused(t *testing.T) {
 	const pose, home = crds + "robots/pose", `{"action":"home","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`
 	f := console(t, map[string]any{"POST " + pose: `[{"namespace":"agent-a","name":"s1u-1","status":200,"reason":""}]`, "GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster})
-	// A base that ends in a query moves the path into it: what the server sees is the base's.
-	if _, err := run("api", "POST", "/x", "--url", f.URL+pose+"?q=", "-d", home, "-y"); err != errMotion {
-		t.Fatal(err)
+	// A base that ends in a query or a fragment would move the path into it, and the server would see the base's.
+	for _, end := range []string{"?q=", "?", "#", "/?"} {
+		if _, err := run("api", "POST", "/x", "--url", f.URL+pose+end, "-d", home, "-y"); err == nil || !strings.Contains(err.Error(), "has a query") {
+			t.Fatal(end, err)
+		}
+	}
+	// A base may end in the path, or in a part of it.
+	for base, path := range map[string]string{pose: "/", crds + "robots": "/pose", pose + "/x": "/.."} {
+		if _, err := run("api", "POST", path, "--url", f.URL+base, "-d", home, "-y"); err != errMotion {
+			t.Fatal(base, path, err)
+		}
+	}
+	for _, path := range []string{"x", "http://elsewhere/x", "//elsewhere/x"} {
+		if _, err := run("api", "GET", path); err == nil || !strings.Contains(err.Error(), "not a path of the API") {
+			t.Fatal(path, err)
+		}
 	}
 	if _, err := run("api", "PUT", pose, "-y"); err != errMotion {
 		t.Fatal("without a body", err)
@@ -924,7 +937,7 @@ func TestJobLogsFollowPrintsEachLineOnce(t *testing.T) {
 	cmd.SetContext(t.Context())
 	printer := newLogPrinter(cmd, false)
 	for i, lines := range []int{2, 3, 3} {
-		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
+		if _, err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.Count(out.String(), "same"); got != lines {
@@ -944,11 +957,11 @@ func TestJobLogsFollowPrintsNothingFromBeforeItsStart(t *testing.T) {
 	cmd.SetContext(t.Context())
 	printer := newLogPrinter(cmd, false)
 	for from, next := range map[string]string{"2026-12-01T00:00:10Z": "2026-12-01T00:00:10Z", "2026-11-30T00:00:00Z": "2026-11-30T23:59:50Z"} {
-		parameters := url.Values{"from": {from}}
-		if err := printer.read(c, jobPath("j")+"/logs", parameters); err != nil {
+		got, err := printer.read(c, jobPath("j")+"/logs", url.Values{"from": {from}})
+		if err != nil {
 			t.Fatal(err)
 		}
-		want(t, parameters.Get("from"), next)
+		want(t, got, next)
 	}
 }
 
@@ -985,7 +998,7 @@ func TestJobLogsFollowPrintsAPodsOwnLinesOnce(t *testing.T) {
 	printer := newLogPrinter(cmd, false)
 	for i, step := range steps {
 		out.Reset()
-		if err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
+		if _, err := printer.read(c, jobPath("j")+"/logs", url.Values{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.ReplaceAll(out.String(), "[w] ", ""); got != step.printed {
@@ -1163,7 +1176,7 @@ func TestRobotTakeoverWaitsUntilItChangedHands(t *testing.T) {
 
 func TestRobotRebootIsOfTheVerifiedMachineOnce(t *testing.T) {
 	node := func(uid, more string) string {
-		return `{"metadata":{"resourceVersion":"7"` + more + `},"status":{"kubernetesNodeUID":"` + uid + `"}}`
+		return `{"metadata":{"name":"s1u-1","namespace":"agent-a","resourceVersion":"7"` + more + `},"status":{"kubernetesNodeUID":"` + uid + `"}}`
 	}
 	var request string
 	f := console(t, map[string]any{"GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster,

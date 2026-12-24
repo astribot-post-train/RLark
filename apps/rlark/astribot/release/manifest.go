@@ -146,17 +146,24 @@ func LoadRelease(path string) (Release, error) {
 		return Release{}, err
 	}
 	release.dir = filepath.Dir(path)
-	for _, component := range Components {
-		if !strings.Contains(release.Images[component], "@sha256:") {
-			return Release{}, fmt.Errorf("%s: image %s is not named by its digest", path, component)
-		}
-	}
-	for name, addon := range release.Addons {
-		if _, err := release.render(addon.Values); err != nil {
-			return Release{}, fmt.Errorf("%s: Addon %s: %w", path, name, err)
-		}
+	if err := release.check(); err != nil {
+		return Release{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return release, nil
+}
+
+func (r Release) check() error {
+	for _, component := range Components {
+		if !strings.Contains(r.Images[component], "@sha256:") {
+			return fmt.Errorf("image %s is not named by its digest", component)
+		}
+	}
+	for name, addon := range r.Addons {
+		if _, err := r.render(addon.Values); err != nil {
+			return fmt.Errorf("Addon %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 var reference = regexp.MustCompile(`\{\{images\.([a-z0-9-]+)\}\}`)

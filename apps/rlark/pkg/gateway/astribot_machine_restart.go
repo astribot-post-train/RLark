@@ -57,9 +57,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
-	patch, _ := json.Marshal(gin.H{"metadata": gin.H{
-		"resourceVersion": request.Version, "labels": map[string]string{stations.RestartRequestLabel: request.ID},
-	}})
+	patch, _ := json.Marshal(stations.RestartRequestPatch(request.ID, request.Version))
 	if _, err := nodes.patch(ctx, namespace, name, patch); err != nil {
 		respondCreateError(c, err)
 		return

@@ -161,7 +161,7 @@ var sharedRequests = []struct{ args, sent string }{
 	{"robot ssh-config", `GET /api/v1/robot-ssh?format=ssh_config`},
 	{"robot known-hosts", `GET /api/v1/robot-ssh?format=known_hosts`},
 	{"robot roll-call-status s1u-1 agent-a uid-1", `POST ` + crds + `robots/pose {"action":"roll_call_status","robots":[{"namespace":"agent-a","name":"s1u-1","node_uid":"uid-1"}]}`},
-	{"robot stop-roll-call s1u-1 agent-a uid-1 773576a1-5984-42d7-9db1-bad01837fd25", `POST ` + crds + `robots/pose {"action":"roll_call_stop","robots":[{"namespace":"agent-a","name":"s1u-1","node_uid":"uid-1"}],"request_id":"ID"}`},
+	{"robot stop-roll-call s1u-1 agent-a uid-1 773576a1-5984-42d7-9db1-bad01837fd25", `POST ` + crds + `robots/pose {"action":"roll_call_stop","request_id":"ID","robots":[{"namespace":"agent-a","name":"s1u-1","node_uid":"uid-1"}]}`},
 	{"job get j", `GET ` + crds + `jobs/j`},
 	{"job start j", `POST ` + crds + `jobs/j/start`},
 	{"admission clear n --cluster-id a -y", `POST /api/v1/station/node-operations {"action":"Remove","cluster_id":"a","node_name":"n","request_id":"restart-ID"}`},

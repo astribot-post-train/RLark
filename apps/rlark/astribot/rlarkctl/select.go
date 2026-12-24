@@ -17,55 +17,40 @@ func (o *options) selectFlag(cmd *cobra.Command) {
 // selector is one --select: the rows whose text at path is value (=), is not (!=) or has it as a part (~).
 type selector struct{ path, operator, value string }
 
-var (
-	selectorForm = regexp.MustCompile(`(?s)^([^=!~]+)(=|!=|~)(.*)$`)
-	// A path or a value that begins or ends with a space is in no row, and != would take it for all of them.
-	spaced = regexp.MustCompile(`^\s|\s$`)
-)
+// selectorForm takes no space around a path or a value: such a one is in no row, and != would take it for all of them.
+var selectorForm = regexp.MustCompile(`(?s)^([^\s=!~](?:[^=!~]*[^\s=!~])?)(=|!=|~)(\S(?:.*\S)?)?$`)
 
 func parseSelectors(given []string) ([]selector, error) {
 	var selectors []selector
 	for _, one := range given {
 		found := selectorForm.FindStringSubmatch(one)
-		if found == nil {
-			return nil, malformedSelector(one)
+		if found == nil || found[2] == "~" && found[3] == "" {
+			return nil, fmt.Errorf(
+				"--select %q is not <path>=<value>, <path>!=<value> or <path>~<part>, without spaces around them", one)
 		}
-		s := selector{path: found[1], operator: found[2], value: found[3]}
-		anyPart := s.operator == "~" && s.value == ""
-		if anyPart || spaced.MatchString(s.path) || spaced.MatchString(s.value) {
-			return nil, malformedSelector(one)
-		}
-		selectors = append(selectors, s)
+		selectors = append(selectors, selector{path: found[1], operator: found[2], value: found[3]})
 	}
 	return selectors, nil
-}
-
-func malformedSelector(given string) error {
-	return fmt.Errorf("--select %q is not <path>=<value>, <path>!=<value> or <path>~<part>, without spaces around them", given)
 }
 
 func (s selector) String() string { return s.path + s.operator + s.value }
 
 func (s selector) matches(row any) bool {
-	is := text(row, s.path)
+	cell := text(row, s.path)
 	switch s.operator {
 	case "=":
-		return is == s.value
+		return cell == s.value
 	case "!=":
-		return is != s.value
+		return cell != s.value
 	}
-	return strings.Contains(is, s.value)
+	return strings.Contains(cell, s.value)
 }
 
 // selected are the rows that every selector matches.
 func selected(rows []any, selectors []selector) []any {
-	var kept []any
-	for _, row := range rows {
-		if !slices.ContainsFunc(selectors, func(s selector) bool { return !s.matches(row) }) {
-			kept = append(kept, row)
-		}
-	}
-	return kept
+	return matching(rows, func(row any) bool {
+		return !slices.ContainsFunc(selectors, func(s selector) bool { return !s.matches(row) })
+	})
 }
 
 // knownPaths refuses a mistyped path, which is in no row: != would act on all of them. A column of the list may be empty

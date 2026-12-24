@@ -1,7 +1,6 @@
 package rlarkctl
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -31,26 +30,25 @@ its server where the administrator reaches the API: at the address the SiteNetwo
 (cp.<…>.rlark.internal), where they declare it, verified as that name. The Gateway does the same for a cluster it makes.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			server, serverName, err := writeCredential(cmd.Context(), member)
-			if err != nil {
-				return err
-			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: the release's credential is %s/%s, its server %s (verified as %q)\n",
-				member.cluster, membercredential.Namespace, membercredential.SecretName(member.cluster), server, serverName)
-			return nil
+			return writeCredential(cmd, member)
 		},
 	}
-	environmentFlag(cmd, &member.environment)
-	cmd.Flags().StringVar(&member.cluster, "cluster", "", "The member cluster, as the management plane names it")
-	cmd.Flags().StringVar(&member.kubeconfig, "kubeconfig", "", "The member cluster's administrator kubeconfig")
-	cmd.Flags().StringVar(&member.tree, "tree", "", "git archive of the RLark commit whose astribot/release/member-rbac.yaml is written")
-	requireFlags(cmd, "cluster", "kubeconfig", "tree")
+	member.flags(cmd, "git archive of the RLark commit whose astribot/release/member-rbac.yaml is written",
+		"The member cluster's administrator kubeconfig")
 	return cmd
 }
 
 // memberInstall is what the release writes into a member cluster from, as flags name it: the environment file, the
 // release's tree and the member with its administrator's kubeconfig.
 type memberInstall struct{ environment, tree, cluster, kubeconfig string }
+
+func (m *memberInstall) flags(cmd *cobra.Command, treeUsage, kubeconfigUsage string) {
+	environmentFlag(cmd, &m.environment)
+	cmd.Flags().StringVar(&m.tree, "tree", "", treeUsage)
+	cmd.Flags().StringVar(&m.cluster, "cluster", "", "The member cluster, as the management plane names it")
+	cmd.Flags().StringVar(&m.kubeconfig, "kubeconfig", "", kubeconfigUsage)
+	requireFlags(cmd, "tree", "cluster", "kubeconfig")
+}
 
 // openInstall is a memberInstall read: the tree, the management plane's clients and the member's administrator.
 type openInstall struct {
@@ -71,25 +69,30 @@ func (m memberInstall) open() (opened openInstall, err error) {
 	return opened, err
 }
 
-// writeCredential writes the release's credential for the member, and returns the member's server in it and the name the
+// writeCredential writes the release's credential for the member, and says the member's server in it and the name the
 // server is verified as.
-func writeCredential(ctx context.Context, m memberInstall) (server, serverName string, err error) {
+func writeCredential(cmd *cobra.Command, m memberInstall) error {
 	opened, err := m.open()
 	if err != nil {
-		return "", "", err
+		return err
 	}
-	member, memberDynamic, err := clients(opened.administrator)
+	member, memberDynamic, err := release.Clients(opened.administrator)
 	if err != nil {
-		return "", "", err
+		return err
 	}
-	server, serverName, err = membercredential.ReachedAs(ctx, opened.management, opened.administrator)
+	server, serverName, err := membercredential.ReachedAs(cmd.Context(), opened.management, opened.administrator)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	rbac := []byte(opened.tree.Files["release-member-rbac.yaml"])
-	reached := membercredential.Member{Cluster: m.cluster, Client: member, Definitions: memberDynamic, Server: server, ServerName: serverName}
-	err = membercredential.Issue(ctx, opened.core, reached, rbac)
-	return server, serverName, err
+	reached := membercredential.Member{Cluster: m.cluster, Client: member, Definitions: memberDynamic,
+		Server: server, ServerName: serverName}
+	if err := membercredential.Issue(cmd.Context(), opened.core, reached, rbac); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: the release's credential is %s/%s, its server %s (verified as %q)\n",
+		m.cluster, membercredential.Namespace, membercredential.SecretName(m.cluster), server, serverName)
+	return nil
 }
 
 func kubectlCommand() *cobra.Command {

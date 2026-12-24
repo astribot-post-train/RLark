@@ -4,19 +4,17 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	jobs "github.com/rlinf/rlark/apps/rlark/pkg/controllermanager/job"
 )
 
-// jobSettled ends a wait at a Job that runs; the other waits of Jobs are its variants.
 var (
-	jobSettled = &waitFor{path: namedJob, field: "status.phase",
-		done: []string{"Running", "Succeeded"}, failed: []string{"Failed", "Stopped"}, fresh: ofGeneration}
-	jobCreated = &waitFor{path: answeredIn(crds + "jobs"), field: jobSettled.field,
-		done: jobSettled.done, failed: jobSettled.failed, fresh: ofGeneration}
-	jobRestarted = &waitFor{path: jobSettled.path, field: jobSettled.field,
-		done: jobSettled.done, failed: jobSettled.failed, fresh: ofRestart}
-	jobStopped = &waitFor{path: jobSettled.path, field: jobSettled.field,
-		done: []string{"Stopped", "Succeeded", "Failed"}, fresh: ofGeneration}
+	jobRuns      = ending{"status.phase", []string{"Running", "Succeeded"}, []string{"Failed", "Stopped"}}
+	jobSettled   = &waitFor{path: namedJob, ending: jobRuns, current: ofGeneration}
+	jobCreated   = &waitFor{path: answeredIn(crds + "jobs"), ending: jobRuns, current: ofGeneration}
+	jobRestarted = &waitFor{path: namedJob, ending: jobRuns, current: ofRestart}
+	jobStopped   = &waitFor{path: namedJob, current: ofGeneration,
+		ending: ending{field: "status.phase", done: []string{"Stopped", "Succeeded", "Failed"}}}
 )
 
 func namedJob(s started) string { return jobPath(s.args[0]) }
@@ -38,23 +36,27 @@ var (
 	}}
 	workflowResource = resource{name: "workflow", note: "The Workflow and its Jobs go.",
 		createNote: "An archived workflow of the same name is replaced.", columns: []column{
-			{"NAME", "metadata.name"}, {"PHASE", "status.phase"}, {"SUSPENDED", "spec.suspended"}, {"CREATED", "metadata.creationTimestamp"},
+			{"NAME", "metadata.name"}, {"PHASE", "status.phase"}, {"SUSPENDED", "spec.suspended"},
+			{"CREATED", "metadata.creationTimestamp"},
 		}}
 	domainResource = resource{name: "domain", note: "Jobs can no longer use it.", noCreate: true, columns: []column{
 		{"NAME", "metadata.name"}, {"CIDR", "spec.cidr"}, {"PHASE", "status.phase"}, {"CREATED", "metadata.creationTimestamp"},
 	}}
 )
 
+var jobQuery = optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order")
+
 var jobGroups = []group{
 	{name: "job", short: "Jobs", operations: append(jobResource.operations(), []operation{
 		{verb: "list", method: http.MethodGet, path: crds + "jobs", short: "List Jobs, archived ones too",
-			query: optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order"),
+			query: jobQuery,
 			answer: listOf([]column{
-				{"NAME", "metadata.name"}, {"DISPLAY", "metadata.annotations[rlark.io/display-name]"}, {"PHASE", "status.phase"},
-				{"SUSPENDED", "spec.suspended"}, {"BY", "metadata.annotations[rlark.io/submitted-by]"}, {"CREATED", "metadata.creationTimestamp"},
+				{"NAME", "metadata.name"}, {"DISPLAY", "metadata.annotations[" + stations.DisplayNameAnnotation + "]"}, {"PHASE", "status.phase"},
+				{"SUSPENDED", "spec.suspended"}, {"BY", "metadata.annotations[rlark.io/submitted-by]"},
+				{"CREATED", "metadata.creationTimestamp"},
 			})},
 		{verb: "summaries", method: http.MethodGet, path: crds + "job-summaries", short: "List administrator job summaries",
-			query:  optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order"),
+			query:  jobQuery,
 			answer: listOf([]column{{"NAME", "name"}, {"PHASE", "phase"}})},
 		{verb: "tags", method: http.MethodGet, path: crds + "jobs/tags", short: "List the tags Jobs carry",
 			answer: listOf([]column{{"KEY", "key"}, {"VALUES", "values"}})},
@@ -68,15 +70,15 @@ var jobGroups = []group{
 		{verb: "display-name", arguments: takes("name", "displayName"), method: http.MethodPatch, path: crds + "jobs/{name}",
 			short: "Set a Job's display name",
 			body: bodyForm{own: func(args []string) object {
-				return object{"metadata": object{"annotations": object{"rlark.io/display-name": args[1]}}}
+				return object{"metadata": object{"annotations": object{stations.DisplayNameAnnotation: args[1]}}}
 			}}},
 		{verb: "set-tags", arguments: takes("name"), method: http.MethodPatch, path: crds + "jobs/{name}",
 			short: "Replace a Job's tags", body: bodyForm{filling: tagsFilling}, note: "The tags it had go."},
 		{verb: "log-values", arguments: takes("name"), method: http.MethodGet, path: crds + "jobs/{name}/logs/label-values",
 			short:  "The workers (or another label's values) a Job's stored logs have",
 			query:  []parameter{{path: "label", value: "pod"}, {path: "from"}, {path: "to"}, {path: "task"}, {path: "pod"}},
-			answer: answerForm{kind: listAnswer, rows: rowsAt("values")}},
-	}...)},
+			answer: listAt("values", nil)},
+	}...), composites: []composite{(*options).jobWait, (*options).jobCleanStart, (*options).jobLogs}},
 	{name: "task", short: "Tasks of Jobs", operations: taskResource.operations()},
 	{name: "workflow", short: "Workflows", operations: append(workflowResource.operations(), []operation{
 		{verb: "stop", arguments: takesEach("name"), method: http.MethodPatch, path: crds + "workflows/{name}",
@@ -98,7 +100,7 @@ var jobGroups = []group{
 			short: "Patch a worker (--data)", query: required("namespace"), body: bodyForm{whole: true}, note: patched},
 		{verb: "events", arguments: takes("name"), method: http.MethodGet, path: crds + "pods/{name}/events",
 			short: "A worker's events"},
-	}},
+	}, composites: []composite{(*options).podTerminal, (*options).podUpload, (*options).podDownload}},
 	{name: "domain", short: "Network domains", operations: append(domainResource.operations(), []operation{
 		{verb: "create", arguments: takes("name"), method: http.MethodPost, path: crds + "domains",
 			short: "Create a network domain",

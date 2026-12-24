@@ -22,16 +22,10 @@ func (op operation) address(args []string) string {
 }
 
 // escapeSegments escapes a path but keeps its slashes, which the console's proxy wants as they are.
-func escapeSegments(path string) string {
-	segments := strings.Split(path, "/")
-	for i, segment := range segments {
-		segments[i] = url.PathEscape(segment)
-	}
-	return strings.Join(segments, "/")
-}
+func escapeSegments(path string) string { return strings.ReplaceAll(url.PathEscape(path), "%2F", "/") }
 
-// withQuery keeps the slashes of the values: the console's sign-in service refuses an address with %2F anywhere in it,
-// and one that ends with a slash.
+// withQuery adds the values as the address's query. The console's sign-in service refuses an address that has %2F in it
+// or ends with a slash, so slashes stay unescaped and an & follows a last one.
 func withQuery(address string, values url.Values) string {
 	encoded := strings.ReplaceAll(values.Encode(), "%2F", "/")
 	if encoded == "" {
