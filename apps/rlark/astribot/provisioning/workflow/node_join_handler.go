@@ -243,7 +243,7 @@ func nodeJoinRequestProblem(request createNodeJoinRequest, password, sudoPasswor
 		return "password is required, and a password is at most 4096 bytes"
 	case request.TunnelEndpoint != "" && !provisioning.ValidTunnelEndpoint(request.TunnelEndpoint):
 		return "tunnel_endpoint must be an IPv4 ip:port"
-	case request.MachineName == "" && request.MachineType != "" && request.MachineType != nodeJoinServer:
+	case request.MachineType != "" && request.MachineType != nodeJoinServer:
 		return "NodeJoin only accepts Server machines"
 	}
 	for key, value := range request.Labels {

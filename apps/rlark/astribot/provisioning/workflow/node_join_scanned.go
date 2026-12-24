@@ -82,11 +82,10 @@ func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinR
 		asked.port = request.Port
 	}
 	complete := entry.address != "" && entry.hostKey != "" && entry.algorithm != ""
-	server := request.MachineType == "" || request.MachineType == nodeJoinServer
 	switch {
 	case candidate.Status.Phase == "Joined" || candidate.Status.ClusterID != "" || candidate.Status.NodeName != "":
 		return nil, conflict("scanned Machine is already a joined node")
-	case !server || !complete || asked != entry:
+	case !complete || asked != entry:
 		return nil, conflict("scanned candidate identity changed; refresh discovery and review the host key")
 	case entry.admitted:
 		return nil, conflict("scanned Machine already has an admission")
