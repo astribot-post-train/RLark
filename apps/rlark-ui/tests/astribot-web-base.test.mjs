@@ -68,8 +68,9 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.match(publicNginx, /body-state\|operations/);
   const cameras = new RegExp(publicNginx.match(/location ~ (\S+\/cameras\S+) \{/)[1]);
   const node = "/rlark/api/v1/rlinf.io/v1alpha1/nodes/s1u-01/cameras";
-  for (const path of [node, `${node}/head.jpg`, `${node}/wrist_right.jpg`]) assert.match(path, cameras);
-  assert.doesNotMatch(`${node}/other.jpg`, cameras);
+  for (const path of [node, `${node}/head.jpg`, `${node}/wrist_right.jpg`, `${node}/head/video`, `${node}/wall/video`])
+    assert.match(path, cameras);
+  for (const path of [`${node}/other.jpg`, `${node}/other/video`]) assert.doesNotMatch(path, cameras);
   assert.match(publicNginx, /\/cameras\(.*\$ \{[\s\S]*?include snippets\/streaming\.conf;/);
   assert.match(streaming, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(publicNginx, /location = \/rlark\/admin\/stations \{/);

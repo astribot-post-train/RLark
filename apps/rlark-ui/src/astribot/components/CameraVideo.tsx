@@ -6,12 +6,8 @@ import { useCameraStill } from "./useCameraStill";
 import { useCameraVideo, videoEndReason, type CameraVideoSource } from "./useCameraVideo";
 import "./CameraVideo.css";
 
-function shownFrames(video: HTMLVideoElement) {
-  const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
-  return totalVideoFrames - droppedVideoFrames;
-}
-
-// Writes the frames shown in the last second straight to the label, without a render.
+// Writes the frames shown in the last second straight to the label, without a render. The browser's own count of
+// dropped frames does not do: this close to live, it can take nearly every frame for late, though it shows it.
 function useMeasuredRate(
   video: RefObject<HTMLVideoElement | null>,
   rate: RefObject<HTMLElement | null> | undefined,
@@ -22,13 +18,19 @@ function useMeasuredRate(
     const label = rate?.current;
     if (!label || !playing) return;
     const element = video.current!;
-    let before = shownFrames(element);
+    let frames = 0;
+    let request = 0;
+    const count = () => {
+      frames++;
+      request = element.requestVideoFrameCallback(count);
+    };
+    request = element.requestVideoFrameCallback(count);
     const tick = window.setInterval(() => {
-      const frames = shownFrames(element);
-      label.textContent = `${bilingual(zh)("实测", "Measured")} ${frames - before} FPS`;
-      before = frames;
+      label.textContent = `${bilingual(zh)("实测", "Measured")} ${frames} FPS`;
+      frames = 0;
     }, 1000);
     return () => {
+      element.cancelVideoFrameCallback(request);
       window.clearInterval(tick);
       label.textContent = "";
     };

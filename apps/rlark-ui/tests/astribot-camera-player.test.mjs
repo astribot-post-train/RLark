@@ -63,6 +63,8 @@ test("messages are answered as they come, appended in order, and the picture fol
   const browser = fakeBrowser(t, { protocol: "http:", host: "a", hostname: "a" });
   const { stop } = play(browser);
   browser.receive("header");
+  // The source is open before it has told so: there is no buffer yet, and the message is answered all the same.
+  browser.source.readyState = "open";
   browser.receive("one");
   assert.deepEqual([browser.sent, browser.operations], [2, []]);
   browser.open();
@@ -114,6 +116,8 @@ test("three seconds without a picture are reported, and an end is told once", (t
   t.mock.timers.tick(10000);
   assert.deepEqual(events.slice(4), [[4503, "camera ended"]]);
   assert.deepEqual([browser.video.src, browser.socket.onclose, browser.frames.size], ["", null, 0]);
+  // An end before the source has opened: the browser's late word of it finds nobody.
+  assert.equal(browser.source.onsourceopen, null);
 
   const broken = play(browser);
   browser.video.error = { message: "decode failed" };

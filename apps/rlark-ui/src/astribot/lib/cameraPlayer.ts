@@ -34,13 +34,13 @@ export function playCamera(
   const sourceURL = URL.createObjectURL(source);
   const socket = new WebSocket(relayAddress(path));
   const waiting: ArrayBuffer[] = [];
-  let buffer: SourceBuffer;
+  let buffer: SourceBuffer | undefined; // none until the source has opened
   let playing = false;
   let frameRequest = 0;
   let noPicture = setTimeout(onWaiting, NO_PICTURE_MS);
 
   const append = () => {
-    if (source.readyState !== "open" || buffer.updating) return;
+    if (!buffer || source.readyState !== "open" || buffer.updating) return;
     const held = buffer.buffered;
     // The browser itself would keep far more of what was played: over 100 MB a video.
     if (held.length && video.currentTime - held.start(0) > 10) buffer.remove(0, video.currentTime - 5);
@@ -78,6 +78,7 @@ export function playCamera(
     clearTimeout(noPicture);
     video.cancelVideoFrameCallback(frameRequest);
     video.onerror = null;
+    source.onsourceopen = null;
     socket.onmessage = null;
     socket.onclose = null;
     socket.close();

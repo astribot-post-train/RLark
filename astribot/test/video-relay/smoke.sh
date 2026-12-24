@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The whole way of a picture without a robot: a fake camera, the robot's encoder, the relay beside it and the one in
-# the cloud, in a network namespace of their own. Needs Go, ffmpeg 6.1 or later with libx264, Python and Node 22.
+# the cloud, in a network namespace of their own. Needs Go, ffmpeg 8 or later (as in the robot's image: 7 times the
+# frames wrongly) with libx264, Python and Node 22.
 # ROBOT_SERVER is the command that serves the robot's H.264 port; the default is the s1u-robot Addon's.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
