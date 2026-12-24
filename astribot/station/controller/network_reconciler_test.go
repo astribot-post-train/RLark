@@ -930,8 +930,8 @@ func TestNetworkTellsTheHubsOfADiscoverySiteWhatToLookForAndSaysWhenOneGoesSilen
 	reconcileNetwork(t, r)
 
 	hub := enrollmentStatus(t, c, "robot-01", "cp")
-	want := &network.Discovery{Ranges: []string{"192.168.31.0/24"}, Ports: []int{22}, HostKeys: []string{factory}, RelayPort: network.DiscoveryRelayPort, RelayFrom: "10.254.240.1"}
-	if got := configOf(t, hub).Discovery; got == nil || got.RelayFrom != want.RelayFrom || got.RelayPort != want.RelayPort || got.HostKeys[0] != factory || got.Ports[0] != 22 || got.Ranges[0] != want.Ranges[0] || strings.Contains(hub.Config, "intervalSeconds") {
+	want := &network.Discovery{Ranges: []string{"192.168.31.0/24"}, IntervalSeconds: 30, Ports: []int{22}, HostKeys: []string{factory}, RelayPort: network.DiscoveryRelayPort, RelayFrom: "10.254.240.1"}
+	if got := configOf(t, hub).Discovery; got == nil || got.RelayFrom != want.RelayFrom || got.RelayPort != want.RelayPort || got.HostKeys[0] != factory || got.Ports[0] != 22 || got.Ranges[0] != want.Ranges[0] || got.IntervalSeconds != 30 {
 		t.Fatalf("the document of the lab's hub: %+v", got)
 	}
 	if configOf(t, enrollmentStatus(t, c, "robot-01", "s1u-01-x86")).Discovery != nil || configOf(t, enrollmentStatus(t, c, "dev", "cailiang")).Discovery != nil {
