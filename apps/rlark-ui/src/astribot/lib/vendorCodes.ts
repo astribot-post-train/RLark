@@ -20,7 +20,7 @@ const zhKinds: [RegExp, string][] = [
 ];
 
 // What a vendor code means, "12244050 5 号电机欠压"; the code alone when the vendor's file does not name it.
-export function vendorCodeLabel(code: string, zh: boolean): string {
+function vendorCodeLabel(code: string, zh: boolean): string {
   const text = vendorCodeTexts[code];
   if (!text) return code;
   const kind = zh ? zhKinds.find(([pattern]) => pattern.test(text)) : undefined;

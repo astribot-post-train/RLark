@@ -108,7 +108,7 @@ const cameraSilent = (camera: CameraReport) => camera.state === "stale" || camer
 const cameraStuck = (camera: CameraReport) => camera.step === 3 && cameraSilent(camera);
 
 // A stuck camera that sends again is as its frames say: it leaves stuck once they have held for 5 minutes.
-export function cameraBadge(camera: CameraReport, zh: boolean): { badge: string; tone: CameraTone } {
+function cameraBadge(camera: CameraReport, zh: boolean): { badge: string; tone: CameraTone } {
   const t = bilingual(zh);
   if (cameraStuck(camera)) return { badge: t(...(stuckBadges[camera.reason ?? ""] ?? otherwiseStuck)), tone: "failed" };
   const recovering = camera.step === 1 || camera.step === 2;

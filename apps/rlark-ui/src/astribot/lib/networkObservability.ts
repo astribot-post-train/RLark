@@ -175,7 +175,7 @@ export function formatAge(
   return formatAgo(seconds, lang === "zh", 2);
 }
 
-export const formatPercent = (ratio: number) => `${(ratio * 100).toFixed(ratio === 0 || ratio === 1 ? 0 : 1)}%`;
+const formatPercent = (ratio: number) => `${(ratio * 100).toFixed(ratio === 0 || ratio === 1 ? 0 : 1)}%`;
 
 export const transportLabels: Record<NetworkTransport, ZhEn> = {
   ssh_relay: ["SSH 中继", "SSH Relay"],

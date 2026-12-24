@@ -104,8 +104,8 @@ export function assessRobotRejoin(input: RobotRejoinInput): RobotRejoinAssessmen
   if (input.stationPhase === "Conflict" || input.identityVerified === "False")
     return { kind: "identity-conflict", message: t(...identityConflictText) };
   if (!admission) return { kind: "no-admission", message: t(...noAdmissionText) };
-  // A NodeJoin is the Gateway's Server-only SSH join. Seeing one on a robot means the wrong entry was used; the card
-  // reports it instead of driving it further.
+  // A NodeJoin is the Server-only SSH join, whose form does not ask what the machine is. One on a robot means the wrong
+  // entry was used; the card reports it instead of driving it further.
   if (admission.join_phase) return { kind: "server-record", message: t(...serverRecordText(admission)) };
   const healed = t(...healedText(admission));
   switch (admission.state) {

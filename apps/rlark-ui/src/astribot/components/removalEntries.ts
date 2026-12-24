@@ -35,7 +35,7 @@ export function persistRemovals(entries: RemovalEntry[]) {
 }
 
 // The removals dismissed in this tab, by operation name: the server goes on listing them.
-export const readDismissed = () => new Set<string>(JSON.parse(sessionStorage.getItem(DISMISSED_KEY) ?? "[]"));
+const readDismissed = () => new Set<string>(JSON.parse(sessionStorage.getItem(DISMISSED_KEY) ?? "[]"));
 
 export const addDismissed = (operationName: string) =>
   sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...readDismissed(), operationName]));

@@ -10,7 +10,7 @@ export function isOperationTerminal(phase: string | undefined): boolean {
 // When an operation was asked for.
 export const operationCreatedAt = (operation: NodeOperation) => Date.parse(operation.metadata.creationTimestamp);
 
-export const newestOperationFirst = (a: NodeOperation, b: NodeOperation) =>
+const newestOperationFirst = (a: NodeOperation, b: NodeOperation) =>
   operationCreatedAt(b) - operationCreatedAt(a);
 
 export const newestOperation = (operations: NodeOperation[]): NodeOperation | undefined =>
