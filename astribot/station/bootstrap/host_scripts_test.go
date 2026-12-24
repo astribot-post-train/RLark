@@ -428,6 +428,28 @@ func TestAnUpgradeKeepsTheNodeAsItWasBeforeIt(t *testing.T) {
 	}
 }
 
+// An upgrade that failed because the API did not answer keeps the node's own kubelet settings when it is run again.
+func TestAnUpgradeRunAgainStillKeepsTheKubeletSettings(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/rlark/bootstrap/station-bootstrap", "#!/bin/sh\ncat \"$2\"\n")
+	h.write("var/lib/kubelet/config.yaml", "cpuManagerPolicy: static")
+	h.write("var/lib/kubelet/kubeadm-flags.env", "")
+	h.write("etc/kubernetes/kubelet.conf", "")
+	h.write("keep/.keep", "")
+	run := func(api string) (string, error) {
+		return h.run(`set -eu; B=$PWD BIN=`+h.path("bin")+` from=v1.36.6 keep=`+h.path("keep")+`; as_node() { `+api+`; }
+. ./lib-kubelet.sh; . ./upgrade-control.sh; keep_before_upgrade`, "KUBE_VERSION=v1.37.0")
+	}
+	if output, err := run("false"); err == nil || h.exists("keep/kubelet-overrides.yaml") {
+		t.Fatalf("without the API: %v, or a patch file was left\n%s", err, output)
+	}
+	output, err := run(":")
+	kept, _ := os.ReadFile(h.path("keep/kubelet-overrides.yaml"))
+	if err != nil || string(kept) != "cpuManagerPolicy: static" {
+		t.Fatalf("run again: %v, kept %q\n%s", err, kept, output)
+	}
+}
+
 // Run again, the installer restarts the kubelet and takes a snapshot only where it wrote something they read, whatever
 // it changed before them.
 func TestAnotherRunRestartsOnlyWhatItRewrote(t *testing.T) {

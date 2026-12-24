@@ -46,7 +46,7 @@ keep_before_upgrade() {
   fi
   keep_etcd_snapshot
   if [ ! -e "$keep/kubelet-overrides.yaml" ]; then
-    own_kubelet_settings as_node "$keep/cluster-kubelet.yaml" > "$keep/kubelet-overrides.yaml"
+    own_kubelet_settings as_node "$keep/cluster-kubelet.yaml" "$keep/kubelet-overrides.yaml"
   fi
 }
 # keep_etcd_snapshot: the one upgrade-cluster.sh took just before it started this
