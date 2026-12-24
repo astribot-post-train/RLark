@@ -109,7 +109,7 @@ func TestNetworkDocumentIsGivenForAProofOfTheNodesKey(t *testing.T) {
 		t.Fatalf("first request: %d %+v", status, challenged)
 	}
 	status, answer := node.ask(api, challenged.Challenge, node.prove(challenged))
-	if status != http.StatusOK || string(answer.Config) != `{"interface":"st-wg0"}` || answer.ConfigHash != `hash of {"interface":"st-wg0"}` {
+	if status != http.StatusOK || string(answer.Config) != `{"interface":"st-wg0"}` || answer.ConfigHash != documentHash(t, answer.Config) {
 		t.Fatalf("proof: %d %+v", status, answer)
 	}
 

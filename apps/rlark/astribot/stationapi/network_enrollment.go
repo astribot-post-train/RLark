@@ -2,7 +2,6 @@ package stationapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -14,6 +13,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/dynamic"
 )
@@ -100,11 +100,11 @@ func (s *KubernetesNetworkEnroller) answer(
 	answer := stationidentity.NetworkEnrollmentAnswer{State: stationidentity.EnrollmentPending}
 	switch enrollment.Status.Phase {
 	case v1alpha1.NetworkEnrollmentEnrolled:
-		config, hash, err := documentWithRelayToken(ctx, s.Client, keyindex.EnrolledHolder(enrollment))
+		config, err := documentWithRelayToken(ctx, s.Client, keyindex.EnrolledHolder(enrollment))
 		if err != nil {
 			return stationidentity.NetworkEnrollmentAnswer{}, err
 		}
-		answer.State, answer.Config, answer.ConfigHash = stationidentity.EnrollmentEnrolled, json.RawMessage(config), hash
+		answer.State, answer.Config, answer.ConfigHash = stationidentity.EnrollmentEnrolled, config, digest.Hex(config)
 	case v1alpha1.NetworkEnrollmentRejected:
 		answer.State = stationidentity.EnrollmentRejected
 	}

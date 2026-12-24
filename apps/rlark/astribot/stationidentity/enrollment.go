@@ -22,7 +22,8 @@ const (
 )
 
 // NetworkEnrollmentAnswer is station-controller's current answer. Config, which an enrolled node has, is the exact
-// document station-gateway reconciles (a Hub's with its relay token) and ConfigHash its SHA-256.
+// document station-gateway reconciles (a Hub's with its relay token). ConfigHash is its SHA-256: a station-agent of an
+// earlier image stores no document that comes without it.
 type NetworkEnrollmentAnswer struct {
 	State      string          `json:"state"`
 	Config     json.RawMessage `json:"config,omitempty"`

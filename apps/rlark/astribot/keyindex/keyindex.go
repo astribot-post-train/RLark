@@ -50,9 +50,9 @@ func (x *Index) Lookup(ctx context.Context, keys ...string) (map[string]*Holder,
 // the SiteNetwork's declaration of the node, which has none.
 type Holder struct {
 	// Enrolled tells an enrollment from the admission of a machine that has not enrolled yet.
-	Enrolled                      bool
-	Namespace, Name, ClusterID    string
-	PublicKey, Config, ConfigHash string
+	Enrolled                   bool
+	Namespace, Name, ClusterID string
+	PublicKey, Config          string
 	// HubSite is the site of an enrolled Hub, "" of any other node.
 	HubSite string
 }
@@ -65,7 +65,7 @@ func EnrolledHolder(enrollment *v1alpha1.NetworkEnrollment) *Holder {
 	status := enrollment.Status
 	holder := &Holder{
 		Enrolled: true, Namespace: enrollment.Namespace, Name: enrollment.Name, ClusterID: enrollment.Spec.ClusterID,
-		PublicKey: status.PublicKey, Config: status.Config, ConfigHash: status.ConfigHash,
+		PublicKey: status.PublicKey, Config: status.Config,
 	}
 	if status.Role == string(stationnetwork.RoleHub) {
 		holder.HubSite = status.Site
@@ -82,7 +82,7 @@ func admittedHolder(admission *v1alpha1.NodeAdmission) *Holder {
 	}
 	return &Holder{
 		Namespace: admission.Namespace, Name: admission.Name, ClusterID: admission.Spec.ClusterID,
-		PublicKey: status.PublicKey, Config: status.Config, ConfigHash: status.ConfigHash,
+		PublicKey: status.PublicKey, Config: status.Config,
 	}
 }
 
