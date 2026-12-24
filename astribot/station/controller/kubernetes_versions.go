@@ -10,6 +10,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -36,18 +37,12 @@ type KubernetesVersionReporter struct {
 // Start reports now and then every r.Every until ctx ends; it runs on the leader only.
 func (r *KubernetesVersionReporter) Start(ctx context.Context) error {
 	log := ctrl.Log.WithName("kubernetes-versions")
-	ticker := time.NewTicker(r.Every)
-	defer ticker.Stop()
-	for {
+	wait.NonSlidingUntilWithContext(ctx, func(ctx context.Context) {
 		if err := r.Report(ctx); err != nil {
 			log.Error(err, "report member Kubernetes versions")
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-	}
+	}, r.Every)
+	return nil
 }
 
 // Report reads every registered cluster's versions once.
@@ -87,12 +82,12 @@ func (r *KubernetesVersionReporter) reportCluster(ctx context.Context, cluster *
 
 // readMember returns the member API server's version and each member Node's kubelet version, or a short fixed
 // reason for the page and the error behind it.
-func (r *KubernetesVersionReporter) readMember(ctx context.Context, name string) (string, map[string]string, string, error) {
+func (r *KubernetesVersionReporter) readMember(ctx context.Context, name string) (version string, kubelets map[string]string, reason string, err error) {
 	member, err := r.Members.Client(ctx, name)
 	if err != nil {
 		return "", nil, "member unreachable", err
 	}
-	version, err := member.Discovery().ServerVersion()
+	server, err := member.Discovery().ServerVersion()
 	if err != nil {
 		return "", nil, "API server version unreadable", fmt.Errorf("read the member API server's version: %w", err)
 	}
@@ -100,11 +95,11 @@ func (r *KubernetesVersionReporter) readMember(ctx context.Context, name string)
 	if err != nil {
 		return "", nil, "member Nodes unreadable", fmt.Errorf("list member Nodes: %w", err)
 	}
-	kubelets := make(map[string]string, len(memberNodes.Items))
+	kubelets = make(map[string]string, len(memberNodes.Items))
 	for _, node := range memberNodes.Items {
 		kubelets[node.Name] = node.Status.NodeInfo.KubeletVersion
 	}
-	return version.GitVersion, kubelets, "", nil
+	return server.GitVersion, kubelets, "", nil
 }
 
 // annotate writes the values that differ from object's annotations in one merge patch; "" removes an annotation.
