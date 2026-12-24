@@ -3,9 +3,8 @@ package stationidentity
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,7 +40,9 @@ type AgentConfig struct {
 const pendingEnrollmentRetry = 5 * time.Second
 
 type Agent struct {
-	config               AgentConfig
+	config AgentConfig
+	// apiAddress is the host and port of config.APIURL.
+	apiAddress           string
 	client               *http.Client
 	read                 func(string) ([]byte, error)
 	post                 func(ctx context.Context, path string, body []byte) (int, []byte, error)
@@ -62,31 +63,25 @@ func NewAgent(config AgentConfig) (*Agent, error) {
 		return nil, err
 	}
 	// The file this process was started from: read once, it cannot change.
-	self, err := os.Open("/proc/self/exe")
-	if err != nil {
+	if agent.program.Digest, err = fileDigest("/proc/self/exe"); err != nil {
 		return nil, err
 	}
-	defer self.Close()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, self); err != nil {
-		return nil, err
-	}
-	agent.program = AgentProgram{Digest: hex.EncodeToString(sum.Sum(nil))}
 	return agent, nil
 }
 
 func newAgent(config AgentConfig, read func(string) ([]byte, error), now func() time.Time) (*Agent, error) {
 	// The Pod's token goes to Station API over verified TLS only.
-	if parsed, err := url.Parse(config.APIURL); err != nil || parsed.Scheme != "https" || parsed.Host == "" || config.ClusterID == "" || config.TokenFile == "" {
+	api, err := url.Parse(config.APIURL)
+	if err != nil || api.Scheme != "https" || api.Host == "" || config.ClusterID == "" || config.TokenFile == "" {
 		return nil, errors.New("an HTTPS Station API URL, the cluster ID and the projected token path are required")
 	}
 	client, err := newStationHTTPClient(read, config.CAFile, config.RequestLimit)
 	if err != nil {
 		return nil, err
 	}
-	agent := &Agent{config: config, client: client, read: read, now: now, observe: collectSystemObservation}
+	agent := &Agent{config: config, apiAddress: net.JoinHostPort(api.Hostname(), cmp.Or(api.Port(), "443")),
+		client: client, read: read, now: now, observe: collectSystemObservation, probe: stationPeerProbe}
 	agent.post = agent.send
-	agent.probe = stationPeerProbe
 	return agent, nil
 }
 
@@ -108,23 +103,19 @@ func (a *Agent) Run(ctx context.Context) error {
 		// A refused report is tried again sooner, and does not keep the node
 		// from asking for its network: its tunnel document must not hang on
 		// what station-api makes of an observation.
-		wait := a.config.Interval
+		wait, refusal := a.config.Interval, ""
 		if err := a.Report(ctx); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			if err.Error() != reported {
-				reported = err.Error()
-				fmt.Fprintln(os.Stderr, "observation:", reported)
-			}
-			wait = backoff
+			wait, refusal = backoff, err.Error()
 			backoff = min(backoff*2, maxBackoff)
 		} else {
 			backoff = time.Second
-			if reported != "" {
-				reported = ""
-				fmt.Fprintln(os.Stderr, "observation: accepted")
-			}
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if refusal != reported {
+			reported = refusal
+			fmt.Fprintln(os.Stderr, "observation:", cmp.Or(reported, "accepted"))
 		}
 		state, err := a.Enroll(ctx)
 		if err != nil {
@@ -139,12 +130,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		if state == "pending" {
 			wait = min(wait, pendingEnrollmentRetry)
 		}
-		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return nil
-		case <-timer.C:
+		case <-time.After(wait):
 		}
 	}
 }
@@ -212,7 +201,8 @@ func readWireguardSnapshot(path string, now time.Time) (json.RawMessage, *Gatewa
 	if dec.Decode(&snapshot) != nil {
 		return nil, nil
 	}
-	if snapshot.Gateway == nil || snapshot.ObservedAt.IsZero() || snapshot.ObservedAt.After(now.Add(5*time.Second)) || now.Sub(snapshot.ObservedAt) > 30*time.Second {
+	current := !snapshot.ObservedAt.After(now.Add(5*time.Second)) && now.Sub(snapshot.ObservedAt) <= 30*time.Second
+	if snapshot.Gateway == nil || !current {
 		return nil, nil
 	}
 	raw, _ := json.Marshal(snapshot.wireguardObservation)

@@ -10,12 +10,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
 // Enroll registers the node's WireGuard public key under the agent's verified
@@ -59,38 +60,33 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	if digest := sha256.Sum256(answer.Config); hex.EncodeToString(digest[:]) != answer.ConfigHash {
 		return "", errors.New("network configuration does not match its hash")
 	}
-	if current, err := os.ReadFile(a.config.NetworkConfigFile); err == nil && bytes.Equal(current, answer.Config) {
-		return answer.State, nil
+	return answer.State, a.storeNetworkConfig(answer.Config)
+}
+
+// storeNetworkConfig replaces the file the gateway container reads, in one step and only when it changes.
+func (a *Agent) storeNetworkConfig(config []byte) error {
+	target := a.config.NetworkConfigFile
+	if current, err := os.ReadFile(target); err == nil && bytes.Equal(current, config) {
+		return nil
 	}
-	file, err := os.CreateTemp(filepath.Dir(a.config.NetworkConfigFile), ".station-network-*")
+	file, err := os.CreateTemp(filepath.Dir(target), ".station-network-*")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.Remove(file.Name())
 	if err = file.Chmod(0644); err == nil {
-		_, err = file.Write(answer.Config)
+		_, err = file.Write(config)
 	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
 	}
-	if err != nil {
-		return "", err
-	}
-	return answer.State, os.Rename(file.Name(), a.config.NetworkConfigFile)
+	return os.Rename(file.Name(), target)
 }
 
 // localAddress is the source address the node uses towards station-api. A UDP
 // connect selects it from the routing table without sending a packet.
 func (a *Agent) localAddress() string {
-	parsed, err := url.Parse(a.config.APIURL)
-	if err != nil {
-		return ""
-	}
-	port := parsed.Port()
-	if port == "" {
-		port = "443"
-	}
-	connection, err := net.Dial("udp4", net.JoinHostPort(parsed.Hostname(), port))
+	connection, err := net.Dial("udp4", a.apiAddress)
 	if err != nil {
 		return ""
 	}
@@ -98,29 +94,24 @@ func (a *Agent) localAddress() string {
 	return connection.LocalAddr().(*net.UDPAddr).IP.String()
 }
 
+// stationPeerProbeBudget bounds a round of peer probes, and the response time Station API takes from one.
+const stationPeerProbeBudget = 3 * time.Second
+
 // probePeers checks the tunnel end to end: it opens a TCP connection to every
 // configured peer's tunnel address on the port the agents serve their health
 // probes on, which every network node listens on. A reply proves the route,
 // both directions of the tunnel and the peer's host; a heartbeat alone proves
 // none of them. The targets come from the configuration computed for this
 // node, so a node without one reports no probes.
-const stationPeerProbeBudget = 3 * time.Second
-
 func (a *Agent) probePeers(ctx context.Context) []Probe {
 	data, err := os.ReadFile(a.config.NetworkConfigFile)
 	if err != nil {
 		return nil
 	}
-	var config struct {
-		Interface string `json:"interface"`
-		Peers     []struct {
-			AllowedIPs []string `json:"allowedIPs"`
-		} `json:"peers"`
-	}
+	var config tunneldoc.NodeConfig
 	if json.Unmarshal(data, &config) != nil {
 		return nil
 	}
-	_, port, _ := net.SplitHostPort(a.config.ProbeAddress)
 	probes := make([]Probe, 0, len(config.Peers))
 	for _, peer := range config.Peers {
 		// The first prefix of a peer is its own tunnel address.
@@ -132,20 +123,22 @@ func (a *Agent) probePeers(ctx context.Context) []Probe {
 	defer cancel()
 	var wait sync.WaitGroup
 	for i := range probes {
-		wait.Add(1)
-		go func(probe *Probe) {
-			defer wait.Done()
-			connect, response, err := a.probe(probeCtx, net.JoinHostPort(probe.Target, port))
-			if err == nil {
-				millis := connect.Milliseconds()
-				probe.OK, probe.RTTMillis = true, &millis
-			}
-			if response != nil {
-				micros := response.Microseconds()
-				probe.ResponseMicros = &micros
-			}
-		}(&probes[i])
+		wait.Go(func() { a.probePeer(probeCtx, &probes[i]) })
 	}
 	wait.Wait()
 	return probes
+}
+
+// probePeer fills in how the peer of the probe's target answered.
+func (a *Agent) probePeer(ctx context.Context, probe *Probe) {
+	_, port, _ := net.SplitHostPort(a.config.ProbeAddress)
+	connect, response, err := a.probe(ctx, net.JoinHostPort(probe.Target, port))
+	if err == nil {
+		millis := connect.Milliseconds()
+		probe.OK, probe.RTTMillis = true, &millis
+	}
+	if response != nil {
+		micros := response.Microseconds()
+		probe.ResponseMicros = &micros
+	}
 }
