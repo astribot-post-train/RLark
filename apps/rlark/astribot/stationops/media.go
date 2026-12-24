@@ -96,7 +96,8 @@ func (h ReadRoutes) cameraStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// relayCameraFrames relays the JPEG parts of the S1U camera protocol. It returns an error only when not one frame was sent; after that a broken source or viewer just ends the stream.
+// relayCameraFrames relays the JPEG parts of the S1U camera protocol. It returns an error only when not one frame was
+// sent; after that a broken source or viewer just ends the stream.
 func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 	parts := textproto.NewReader(bufio.NewReader(io.LimitReader(stream, 64<<20)))
 	writer := multipart.NewWriter(w)
