@@ -2,8 +2,24 @@ package authorization
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 )
+
+// A misspelt scope or effect would never match, and a deny that never matches leaves the call allowed.
+func TestPolicyRowsAreWellFormedAndUnique(t *testing.T) {
+	for i, r := range policy {
+		valid := (r.scope == "api" || r.scope == "page") && r.roles != "" && r.methods != "" &&
+			strings.HasPrefix(r.path, "/") && (r.effect == "allow" || r.effect == "deny")
+		if !valid {
+			t.Errorf("invalid row %+v", r)
+		}
+		if slices.Contains(policy[:i], r) {
+			t.Errorf("duplicate row %+v", r)
+		}
+	}
+}
 
 func TestAPIAllowlist(t *testing.T) {
 	const resources = "/api/v1/rlinf.io/v1alpha1"

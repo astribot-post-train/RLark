@@ -6,7 +6,6 @@ import (
 	"encoding/csv"
 	"net/url"
 	"path"
-	"slices"
 	"strings"
 )
 
@@ -30,21 +29,9 @@ func loadPolicy() []rule {
 	}
 	rules := make([]rule, 0, len(rows))
 	for _, row := range rows {
-		r := rule{scope: row[0], roles: row[1], methods: row[2], path: row[3], effect: row[4]}
-		if !r.valid() {
-			panic("invalid Astribot authorization policy row")
-		}
-		if slices.Contains(rules, r) {
-			panic("duplicate Astribot authorization policy row")
-		}
-		rules = append(rules, r)
+		rules = append(rules, rule{scope: row[0], roles: row[1], methods: row[2], path: row[3], effect: row[4]})
 	}
 	return rules
-}
-
-func (r rule) valid() bool {
-	return (r.scope == "api" || r.scope == "page") && r.roles != "" && r.methods != "" &&
-		strings.HasPrefix(r.path, "/") && (r.effect == "allow" || r.effect == "deny")
 }
 
 func (r rule) matches(scope, role, method, address string) bool {
