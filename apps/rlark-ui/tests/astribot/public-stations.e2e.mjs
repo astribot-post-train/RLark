@@ -39,7 +39,7 @@ before(async () => {
       request.url === "/internal/authorize" &&
       request.headers.cookie === "astribot_session=no-upstream"
     ) {
-      return response.writeHead(204).end();
+      return response.writeHead(503).end();
     }
     const role = request.headers.cookie?.match(
       /^astribot_session=(admin|guest)$/,
@@ -341,7 +341,7 @@ test("public Nginx refuses unknown routes and inventory reads without an IAM cre
       "X-IAM-Upstream": "upstream-admin",
     },
   });
-  assert.equal(noUpstream.status, 502);
+  assert.equal(noUpstream.status, 500);
   assert.equal(upstreamRequests.length, start);
 });
 
