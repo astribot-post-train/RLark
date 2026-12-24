@@ -63,7 +63,9 @@ func (r *Reconciler) resolvePerNodeNamespace(ctx context.Context, t *rlarkv1alph
 // validatePerNodeTemplate checks a template's per-node placement against its carrier.
 func validatePerNodeTemplate(template *rlarkv1alpha1.JobTaskTemplate, path string) error {
 	perNode := template.Placement.PerNode
-	daemonSet := template.Workload.Carrier.Type == taskapi.CarrierTypeKubernetesDaemonSet
+	carrier := template.Workload.Carrier
+	daemonSet := carrier.Type == taskapi.CarrierTypeKubernetesDaemonSet
+	perNodeCarrier := daemonSet && carrier.Version == taskapi.CarrierVersionKubernetesV1
 	switch {
 	case perNode && len(template.Placement.NodeSelector) == 0:
 		return fmt.Errorf("%s.placement.perNode requires placement.nodeSelector to name the class of nodes", path)
@@ -71,13 +73,13 @@ func validatePerNodeTemplate(template *rlarkv1alpha1.JobTaskTemplate, path strin
 		// The head is the one instance the Job's other Tasks reach; a
 		// per-node Task has one instance per node.
 		return fmt.Errorf("%s.head must be false for a per-node Task", path)
-	case perNode && template.Runtime.Kind == rlarkv1alpha1.RuntimeKindKubernetes && (!daemonSet || template.Workload.Carrier.Version != taskapi.CarrierVersionKubernetesV1):
+	case perNode && template.Runtime.Kind == rlarkv1alpha1.RuntimeKindKubernetes && !perNodeCarrier:
 		return fmt.Errorf("%s.workload.carrier must be %s %s for a per-node Task", path, taskapi.CarrierTypeKubernetesDaemonSet, taskapi.CarrierVersionKubernetesV1)
 	case daemonSet && !perNode:
 		return fmt.Errorf("%s.workload.carrier %s requires placement.perNode", path, taskapi.CarrierTypeKubernetesDaemonSet)
 	}
 	if daemonSet {
-		if _, err := taskapi.DecodeKubernetesDaemonSetCarrierParameters(template.Workload.Carrier.Parameters); err != nil {
+		if _, err := taskapi.DecodeKubernetesDaemonSetCarrierParameters(carrier.Parameters); err != nil {
 			return fmt.Errorf("%s.workload.carrier.parameters: %w", path, err)
 		}
 	}

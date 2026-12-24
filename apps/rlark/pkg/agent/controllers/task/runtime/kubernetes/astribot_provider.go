@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -50,13 +51,11 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 			continue
 		}
 		*objectsForRevision = append(*objectsForRevision, &node)
-		state := instanceNode{notReady: !rollout.NodeReady(&node)}
-		if value, reported := node.Annotations[rlarkv1alpha1.NodeInUseAnnotation]; !reported {
-			state.inUse = "not reported"
-		} else {
-			state.inUse = value
+		inUse, reported := node.Annotations[rlarkv1alpha1.NodeInUseAnnotation]
+		if !reported {
+			inUse = "not reported"
 		}
-		nodes[name] = state
+		nodes[name] = instanceNode{notReady: !rollout.NodeReady(&node), inUse: inUse}
 	}
 	return nodes, nil
 }
@@ -65,20 +64,23 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 // and images. They travel as conditions so the runtime-neutral Instance needs no Kubernetes fields.
 func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.InstanceCondition {
 	var conditions []agentruntime.InstanceCondition
+	add := func(scope, subject, reason, message string) {
+		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: scope, Subject: subject, Reason: reason, Message: message})
+	}
 	if node.notReady {
-		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "node", Subject: pod.Spec.NodeName, Reason: "NotReady"})
+		add("node", pod.Spec.NodeName, "NotReady", "")
 	}
 	if node.inUse != "" {
-		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "node", Subject: pod.Spec.NodeName, Reason: "InUse", Message: node.inUse})
+		add("node", pod.Spec.NodeName, "InUse", node.inUse)
 	}
 	if generation, found := pod.Labels[rollout.TemplateGenerationLabel]; found {
-		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "revision", Subject: pod.Name, Message: generation})
+		add("revision", pod.Name, "", generation)
 	}
 	if rollout.PodReady(pod) {
-		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "instance", Subject: pod.Name, Reason: "Ready"})
+		add("instance", pod.Name, "Ready", "")
 	}
 	for _, container := range pod.Spec.Containers {
-		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "image", Subject: container.Name, Message: container.Image})
+		add("image", container.Name, "", container.Image)
 	}
 	return conditions
 }
@@ -115,7 +117,7 @@ func (p *Provider) keepPlatformAdditions(ctx context.Context, current, desired c
 // keepPlatformImages gives desired's platform containers the images they have in current.
 func keepPlatformImages(current, desired *corev1.PodTemplateSpec) {
 	images := map[string]string{}
-	for _, container := range append(append([]corev1.Container(nil), current.Spec.InitContainers...), current.Spec.Containers...) {
+	for _, container := range slices.Concat(current.Spec.InitContainers, current.Spec.Containers) {
 		if kubernetesobjects.PlatformContainer(container.Name) {
 			images[container.Name] = container.Image
 		}
