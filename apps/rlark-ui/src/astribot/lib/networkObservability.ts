@@ -1,5 +1,6 @@
 import type {
   NetworkBusinessSample,
+  NetworkPathHealth,
   NetworkPathSummary,
   NetworkProbeSample,
   NetworkSourceState,
@@ -73,31 +74,38 @@ const PATH_STATUS = {
   unknown: ["unknown", "muted", unknownLabel, ["状态未知", "Status unknown"]],
 } satisfies Record<string, PathStatusRow>;
 
-// The first matching condition wins: a confirmed fault beats an offline endpoint, which beats a missing reading.
-function pathStatusRow(path: NetworkPathSummary): PathStatusRow {
-  const { reason, probeState, sourceOnline, destinationOnline } = path.health;
-  const probe = path.probe;
-  const fresh = probe?.state === "fresh";
+// What a path without a verdict shows by the state of its probe.
+const unjudgedStatuses: Record<NetworkSourceState, PathStatusRow> = {
+  fresh: PATH_STATUS.unknown,
+  stale: PATH_STATUS.probeStale,
+  unavailable: PATH_STATUS.probeUnavailable,
+  unsupported: PATH_STATUS.unsupported,
+  missing: PATH_STATUS.missing,
+};
+
+// A confirmed fault, or else an endpoint that is offline; undefined for neither.
+function faultRow({ reason, probeState, sourceOnline, destinationOnline }: NetworkPathHealth): PathStatusRow | undefined {
   if (reason === "sidecar_unconfirmed") return PATH_STATUS.sidecarUnconfirmed;
   if (reason === "target_unavailable") return PATH_STATUS.targetUnavailable;
   if (probeState === "unreachable") return reason === "dial_failed" ? PATH_STATUS.dialFailed : PATH_STATUS.unreachable;
   if (sourceOnline === false) return PATH_STATUS.sourceOffline;
   if (destinationOnline === false) return PATH_STATUS.destinationOffline;
-  if (fresh && probeState === "timeout") return PATH_STATUS.timeout;
-  if (fresh && probeState === "degraded") return PATH_STATUS.degraded;
-  if (fresh && probeState === "healthy") return PATH_STATUS.healthy;
+}
+
+// What the probe of a path without a fault read, or why it read nothing.
+function readingRow({ health: { probeState }, probe, probeConfigured }: NetworkPathSummary): PathStatusRow {
+  const source = probe?.state ?? "missing";
+  const judged = probeState === "timeout" || probeState === "degraded" || probeState === "healthy";
+  if (judged && source === "fresh") return PATH_STATUS[probeState];
   if (probeState === "queued") return PATH_STATUS.queued;
   if (probeState === "insufficient_samples") return PATH_STATUS.insufficientSamples;
-  if (probeState === "unsupported" || probe?.state === "unsupported") return PATH_STATUS.unsupported;
-  if (!path.probeConfigured || probeState === "unconfigured") return PATH_STATUS.unconfigured;
-  if (probe?.state === "unavailable") return PATH_STATUS.probeUnavailable;
-  if (probe?.state === "stale") return PATH_STATUS.probeStale;
-  if (!probe || probe.state === "missing") return PATH_STATUS.missing;
-  return PATH_STATUS.unknown;
+  if (probeState === "unsupported" || source === "unsupported") return PATH_STATUS.unsupported;
+  if (!probeConfigured || probeState === "unconfigured") return PATH_STATUS.unconfigured;
+  return unjudgedStatuses[source];
 }
 
 export function classifyPathStatus(path: NetworkPathSummary, lang: "zh" | "en"): PathStatusInfo {
-  const [key, tone, label, hint] = pathStatusRow(path);
+  const [key, tone, label, hint] = faultRow(path.health) ?? readingRow(path);
   const t = bilingual(lang === "zh");
   return { key, label: t(...label), tone, hint: t(...hint) };
 }
