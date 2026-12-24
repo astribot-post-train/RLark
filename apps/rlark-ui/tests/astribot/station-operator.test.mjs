@@ -220,7 +220,7 @@ test("a hidden diagnostic overlay blanks every column of its probe", async () =>
 });
 
 test("the node scope offers only the nodes of the chosen cluster", async () => {
-  const { ScopeBar } = await vite.ssrLoadModule("/src/astribot/network-observability/NetworkObservabilityViews.tsx");
+  const { ScopeBar } = await vite.ssrLoadModule("/src/astribot/network-observability/ScopeControls.tsx");
   const nodes = [{ name: "n1", uid: "u1", clusterId: "a" }, { name: "n2", uid: "u2", clusterId: "b" }];
   const bar = (cluster) => renderToStaticMarkup(createElement(ScopeBar, {
     state: { scope: { cluster, node: "" }, overlays: { diagnostic: true, business: true } }, lang: "en", nodes,
