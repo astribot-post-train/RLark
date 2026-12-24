@@ -49,14 +49,11 @@ func (s ConfigMapCheckpoint) Save(ctx context.Context, state Checkpoint) error {
 	if err != nil {
 		return err
 	}
-	if saved != nil && *saved == state {
-		// A previous update may have committed before its response was lost.
-		return s.CheckLease(ctx)
-	}
 	payload, _ := json.Marshal(state)
 	object.Data["jobUID"] = s.JobUID
 	object.Data["snapshot.json"] = string(payload)
-	if err := s.CheckLease(ctx); err != nil {
+	if err := s.CheckLease(ctx); err != nil || (saved != nil && *saved == state) {
+		// A previous update may have committed before its response was lost.
 		return err
 	}
 	_, err = s.ConfigMaps.Update(ctx, object, metav1.UpdateOptions{})
