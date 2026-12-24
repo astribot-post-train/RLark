@@ -138,34 +138,29 @@ func machineConnection(status *stationv1alpha1.MachineStatus, access *stationv1a
 func (p machinePass) createOperation(
 	ctx context.Context, operation *stationv1alpha1.NodeOperation, nodeRemoved bool,
 ) (spent bool, err error) {
-	spent, ofAnother, err := p.createOrFind(ctx, operation, nodeRemoved)
-	if !ofAnother || err != nil {
-		return spent, err
+	// The first name may be another request's, or an earlier Machine's of the same name, whose generations began at one
+	// too: following that operation would take its end for this one's. The second name is this Machine's own, the same
+	// at every pass: one whose status was not written finds the operation it made.
+	for _, name := range []string{operation.Name, operation.Name + "-" + string(p.machine.UID)} {
+		operation.Name = name
+		if err := p.Client.Create(ctx, operation); err == nil {
+			return false, nil
+		} else if !apierrors.IsAlreadyExists(err) {
+			return false, fmt.Errorf("start the join of Machine %s: %w", p.machine.Name, err)
+		}
+		existing, err := readOperation(ctx, p.Reader, operation.Namespace, name)
+		if err != nil {
+			return false, err
+		}
+		if nodeRemoved && existing.Status.Phase == stationv1alpha1.NodeOperationSucceeded {
+			return true, nil
+		}
+		ofEarlierMachine := existing.CreationTimestamp.Before(&p.machine.CreationTimestamp)
+		if !ofEarlierMachine && existing.Spec.RequestID == operation.Spec.RequestID {
+			return false, nil
+		}
 	}
-	// Following the operation that has the name would take another request's end for this one's. The name of its own
-	// is the same at every pass: one whose status was not written finds the operation it made.
-	operation.Name += "-" + string(p.machine.UID)
-	spent, _, err = p.createOrFind(ctx, operation, nodeRemoved)
-	return spent, err
-}
-
-// createOrFind creates the operation, or says of the one that has its name whether it spent the request, or is another
-// request's or that of an earlier Machine of the name, whose generations began at one too.
-func (p machinePass) createOrFind(
-	ctx context.Context, operation *stationv1alpha1.NodeOperation, nodeRemoved bool,
-) (spent, ofAnother bool, err error) {
-	if err := p.Client.Create(ctx, operation); err == nil {
-		return false, false, nil
-	} else if !apierrors.IsAlreadyExists(err) {
-		return false, false, fmt.Errorf("start the join of Machine %s: %w", p.machine.Name, err)
-	}
-	existing, err := readOperation(ctx, p.Reader, operation.Namespace, operation.Name)
-	if err != nil {
-		return false, false, err
-	}
-	spent = nodeRemoved && existing.Status.Phase == stationv1alpha1.NodeOperationSucceeded
-	beforeMachine := existing.CreationTimestamp.Before(&p.machine.CreationTimestamp)
-	return spent, !spent && (beforeMachine || existing.Spec.RequestID != operation.Spec.RequestID), nil
+	return false, nil
 }
 
 // robotHands is how a joined machine stands with who is to hold it.
