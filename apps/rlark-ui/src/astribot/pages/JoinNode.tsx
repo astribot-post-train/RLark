@@ -207,15 +207,19 @@ function JoinPanel({ destination, choices, initialSSH, reissued, zh }: {
   );
 }
 
+function initialMethod(reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget): JoinMethod {
+  if (reissued) return "code";
+  if (sshJoin) return sshJoin.method ?? "ssh";
+  return "machines";
+}
+
 // How the machine joins, and what was opened or ticked for it on this page since; another cluster starts it afresh.
 function useJoinChoices(
   destination: ReturnType<typeof useJoinDestination>,
   reissued?: IssuedNodeAdmission,
   sshJoin?: NodeJoinTarget,
 ) {
-  const [method, setMethod] = useState<JoinMethod>(
-    reissued ? "code" : sshJoin?.method ?? (sshJoin ? "ssh" : "machines"),
-  );
+  const [method, setMethod] = useState(() => initialMethod(reissued, sshJoin));
   const [selectedSSH, setSelectedSSH] = useState<{ record: string }>();
   const [railReissued, setRailReissued] = useState<IssuedNodeAdmission>();
   const [ticked, setTicked] = useState<string[]>([]);
