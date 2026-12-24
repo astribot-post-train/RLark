@@ -52,7 +52,7 @@ func (d *discovery) serve(listener net.Listener) {
 // relay connects a peer of the tunnel to a host of the discovery networks,
 // so the management plane logs in from where the accounts are kept and no
 // account comes to this node. Targets outside the networks and ports of the
-// document are refused.
+// document are refused. The peer's first line says who asks, and for what.
 func (d *discovery) relay(conn net.Conn, attached []netip.Prefix) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -63,21 +63,31 @@ func (d *discovery) relay(conn net.Conn, attached []netip.Prefix) {
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	fields := strings.Fields(string(line))
-	if len(fields) == 3 && fields[0] == "gateway" {
-		if subtle.ConstantTimeCompare([]byte(fields[1]), []byte(d.RelayToken)) != 1 {
-			return
-		}
-		if far, err := d.dial(fields[2], slices.Concat(d.Ports, d.sshPorts()), attached); err == nil {
-			pipe(conn, reader, far)
-		}
+	switch {
+	case len(fields) == 3 && fields[0] == "gateway":
+		d.relayForGateway(conn, reader, fields[1], fields[2], attached)
+	case len(fields) == 1:
+		d.relayForController(conn, reader, fields[0], attached)
+	}
+}
+
+// relayForGateway serves the Gateway, which proves itself with the site's token and is told of no failure.
+func (d *discovery) relayForGateway(conn net.Conn, reader *bufio.Reader, token, target string, attached []netip.Prefix) {
+	if subtle.ConstantTimeCompare([]byte(token), []byte(d.RelayToken)) != 1 {
 		return
 	}
-	// The one-line protocol (station-controller's) carries no token: only the
-	// configured controller tunnel address may use it.
-	if remote, ok := conn.RemoteAddr().(*net.TCPAddr); !ok || remote.IP.String() != d.RelayFrom || len(fields) != 1 {
+	if far, err := d.dial(target, slices.Concat(d.Ports, d.sshPorts()), attached); err == nil {
+		pipe(conn, reader, far)
+	}
+}
+
+// relayForController serves station-controller, whose line carries no token:
+// only the configured controller tunnel address may use it.
+func (d *discovery) relayForController(conn net.Conn, reader *bufio.Reader, target string, attached []netip.Prefix) {
+	if from, _, _ := net.SplitHostPort(conn.RemoteAddr().String()); from != d.RelayFrom {
 		return
 	}
-	far, err := d.dial(fields[0], d.Ports, attached)
+	far, err := d.dial(target, d.Ports, attached)
 	switch {
 	case errors.Is(err, errOutsideDiscovery):
 		_, _ = io.WriteString(conn, "refused\n")
@@ -97,7 +107,8 @@ func (d *discovery) dial(raw string, ports []int, attached []netip.Prefix) (net.
 		return nil, errOutsideDiscovery
 	}
 	networks, err := d.networks(attached)
-	if err != nil || !slices.ContainsFunc(networks, func(prefix netip.Prefix) bool { return prefix.Contains(target.Addr()) }) {
+	reachable := func(prefix netip.Prefix) bool { return prefix.Contains(target.Addr()) }
+	if err != nil || !slices.ContainsFunc(networks, reachable) {
 		return nil, errOutsideDiscovery
 	}
 	return net.DialTimeout("tcp", target.String(), 5*time.Second)
