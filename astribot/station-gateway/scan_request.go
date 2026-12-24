@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -21,23 +20,9 @@ type discoveryAttempt struct {
 // discoveryAPI posts a request to Station API and returns the status and body of the answer.
 type discoveryAPI func(path string, request provable) (int, []byte, error)
 
-func (attempt *discoveryAttempt) poll(declared *discovery, api *stationClient) error {
-	url, ca, err := stationAPIOf(api.directory)
-	// A Hub whose tunnel a pod runs uses the address and CA mounted in its pod.
-	if errors.Is(err, errNoStationAPI) && os.Getenv("STATION_API_URL") != "" {
-		url = os.Getenv("STATION_API_URL")
-		ca, err = os.ReadFile(os.Getenv("STATION_API_CA_FILE"))
-	}
-	if err != nil {
-		return err
-	}
-	return attempt.run(func(path string, request provable) (int, []byte, error) {
-		return api.post(url, ca, path, request)
-	}, func(ctx context.Context) ([]nodeapi.Host, error) {
-		return declared.scan(ctx, attached(), neighbour, ownAddresses()...)
-	})
-}
-
+// run asks whether a scan is requested, and reports what the probe found for
+// it. The result stays until none is requested: a report that failed is sent
+// again without another probe.
 func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Context) ([]nodeapi.Host, error)) error {
 	status, body, err := request("/v1/network/discovery-scan", &nodeapi.KeyProof{})
 	if err != nil {
@@ -54,7 +39,7 @@ func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Co
 	if err := json.Unmarshal(body, &scan); err != nil {
 		return fmt.Errorf("read discovery scan request: %w", err)
 	}
-	if scan.ID == "" || !time.Now().Before(scan.Deadline) {
+	if !time.Now().Before(scan.Deadline) {
 		return nil
 	}
 	if attempt.id != scan.ID {

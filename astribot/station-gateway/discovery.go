@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/netip"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 // discovery is what a hub looks for on its site's own network, and what it
@@ -58,7 +60,9 @@ func discover(read func() *desired, api *stationClient) {
 		}
 		err := relay.follow(declared, at)
 		if err == nil && declared != nil {
-			err = attempt.poll(declared, api)
+			err = attempt.run(api.askAsHub, func(ctx context.Context) ([]nodeapi.Host, error) {
+				return declared.scan(ctx, attached(), neighbour, ownAddresses()...)
+			})
 		}
 		state := waiting
 		if err != nil {

@@ -101,6 +101,20 @@ func (c *stationClient) ask(path string, request provable) (string, int, []byte,
 	return url, status, data, err
 }
 
+// askAsHub is ask for what only a hub asks. A hub whose tunnel a pod runs has
+// no station-api.json: its pod is given the address and mounts the CA.
+func (c *stationClient) askAsHub(path string, request provable) (int, []byte, error) {
+	url, ca, err := stationAPIOf(c.directory)
+	if given := os.Getenv("STATION_API_URL"); errors.Is(err, errNoStationAPI) && given != "" {
+		url = given
+		ca, err = os.ReadFile(os.Getenv("STATION_API_CA_FILE"))
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	return c.post(url, ca, path, request)
+}
+
 // post sends the request: the first answer is a challenge, the second, to the
 // same request with the proof of the key, the answer. It returns the status
 // and the body of the answer.
