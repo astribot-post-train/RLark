@@ -47,15 +47,15 @@ type Guard struct {
 	holder                string
 	executor              string
 	stockMutationRecorded bool
-	cancel                context.CancelCauseFunc
-	done                  chan struct{}
+	stopRenewing          func()
 }
 
 // exitProof independently proves that the executor of a Lease holder terminated.
 type exitProof func(ctx context.Context, holder, executor string) (bool, error)
 
 // Acquire claims the provisioned Lease with an optimistic concurrency check.
-func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, executor string, confirmExited exitProof) (*Guard, context.Context, error) {
+func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, executor string,
+	confirmExited exitProof) (*Guard, context.Context, error) {
 	current, err := leases.Get(ctx, LeaseName, metav1.GetOptions{})
 	if err != nil {
 		return nil, ctx, fmt.Errorf("read member upgrade lease: %w", err)
@@ -79,10 +79,13 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 	if _, err := leases.Update(ctx, current, metav1.UpdateOptions{}); err != nil {
 		return nil, ctx, fmt.Errorf("claim member upgrade lease: %w", err)
 	}
-	work, cancel := context.WithCancelCause(ctx)
 	guard := &Guard{leases: leases, holder: holder, executor: executor,
-		stockMutationRecorded: current.Annotations[stockMutationAnnotation] != "", cancel: cancel, done: make(chan struct{})}
-	go guard.renew(work, now)
+		stockMutationRecorded: current.Annotations[stockMutationAnnotation] != ""}
+	work, stop := leaserenewal.Renewal{
+		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
+		Renew: guard.extend, Lost: heldByAnother, Stopped: ErrLeaseLost,
+	}.Start(ctx, now)
+	guard.stopRenewing = stop
 	return guard, work, nil
 }
 
@@ -147,17 +150,6 @@ func (g *Guard) markStockMutation(ctx context.Context) error {
 	return err
 }
 
-func (g *Guard) renew(ctx context.Context, claimed time.Time) {
-	defer close(g.done)
-	renewal := leaserenewal.Renewal{
-		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
-		Renew: g.extend, Lost: heldByAnother,
-	}
-	if err := renewal.Keep(ctx, claimed); err != nil {
-		g.cancel(errors.Join(ErrLeaseLost, err))
-	}
-}
-
 // ownedLease reads the Lease, with a LeaseConflict once it names another holder or executor.
 func (g *Guard) ownedLease(ctx context.Context) (*coordinationv1.Lease, error) {
 	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
@@ -200,11 +192,6 @@ func leaseLapsed(lease *coordinationv1.Lease, now time.Time) bool {
 // leaseExpired fails closed for the current holder: missing renewal data counts as expired.
 func leaseExpired(lease *coordinationv1.Lease, now time.Time) bool {
 	return lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil || leaseLapsed(lease, now)
-}
-
-func (g *Guard) stopRenewing() {
-	g.cancel(context.Canceled)
-	<-g.done
 }
 
 // Release stops renewal and clears the Lease if the same executor still owns it.

@@ -4,6 +4,7 @@ package leaserenewal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -15,6 +16,25 @@ type Renewal struct {
 	Renew      func(context.Context) error
 	// Lost says whether an error of Renew shows the Lease is no longer the holder's; any other is asked again.
 	Lost func(error) bool
+	// Stopped is why the holder's work ends once the Lease is lost or has lapsed.
+	Stopped error
+}
+
+// Start keeps the Lease in the background. The holder works under the returned context, which is cancelled when it may
+// no longer write; stop ends the renewal, waits for it and may be called again.
+func (l Renewal) Start(ctx context.Context, claimed time.Time) (work context.Context, stop func()) {
+	work, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := l.Keep(work, claimed); err != nil {
+			cancel(fmt.Errorf("%w: %w", l.Stopped, err))
+		}
+	}()
+	return work, func() {
+		cancel(context.Canceled)
+		<-done
+	}
 }
 
 // Keep renews every fifth of Duration from claimed on. It returns nil once ctx is done and an error once the Lease is

@@ -179,7 +179,7 @@ func TestStockInstallerDoesNotStartInAnInterruptedPod(t *testing.T) {
 		job, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace}})
 	stock := holdTestStock(t, member, job, "child")
 	member.PrependReactor("update", "leases", func(ktesting.Action) (bool, runtime.Object, error) {
-		stock.guard.cancel(context.Canceled)
+		stock.guard.stopRenewing()
 		return false, nil, nil
 	})
 	err := stock.Run(StockRequest{DeployConfig: "target", AutoRollback: true}, func(_, _ string) (StockOperations, error) {

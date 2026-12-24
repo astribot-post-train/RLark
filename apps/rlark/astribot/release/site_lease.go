@@ -40,19 +40,12 @@ func (r *Run) hold(ctx context.Context) (context.Context, func(), error) {
 	if err := lease.take(ctx); err != nil {
 		return ctx, nil, err
 	}
-	renewal := leaserenewal.Renewal{Duration: leaseSeconds * time.Second, RetryDelay: 5 * time.Second, Renew: lease.renew, Lost: siteLeaseLost}
-	renewing, stop := context.WithCancelCause(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if err := renewal.Keep(renewing, started); err != nil {
-			stop(fmt.Errorf("the site release lease was not renewed: %w", err))
-		}
-	}()
-
+	renewing, stop := leaserenewal.Renewal{
+		Duration: leaseSeconds * time.Second, RetryDelay: 5 * time.Second,
+		Renew: lease.renew, Lost: siteLeaseLost, Stopped: errors.New("the site release lease was not renewed"),
+	}.Start(ctx, started)
 	return renewing, func() {
-		stop(context.Canceled)
-		<-done
+		stop()
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		lease.release(cleanup)
