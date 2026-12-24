@@ -44,20 +44,32 @@ const statusPriority: Record<OperationStatus, number> = {
   success: 3,
 };
 
+const joinedLabel = { zh: "入网完成", en: "Joined" };
+
 // What RLark sees of a join by code: the installer on the machine reports no stage of its own.
 const codeSteps = [
   { zh: "兑换入网码", en: "Code redeemed" },
   { zh: "安装", en: "Install" },
-  { zh: "入网完成", en: "Joined" },
+  joinedLabel,
 ];
-
-const joinedLabel = { zh: "入网完成", en: "Joined" };
 
 // What each state of a code shows: its status, where the join is, and how many of codeSteps that is.
 const codeStates = {
-  Pending: { status: "waiting", step: { zh: "等待机器使用入网码", en: "Waiting for the machine to use the code" }, number: 0 },
-  Expired: { status: "failed", step: { zh: "入网码已过期或被作废", en: "Join code expired or revoked" }, number: 0 },
-  Redeemed: { status: "running", step: { zh: "已兑换，正在安装", en: "Redeemed, installing" }, number: 2 },
+  Pending: {
+    status: "waiting",
+    step: { zh: "等待机器使用入网码", en: "Waiting for the machine to use the code" },
+    number: 0,
+  },
+  Expired: {
+    status: "failed",
+    step: { zh: "入网码已过期或被作废", en: "Join code expired or revoked" },
+    number: 0,
+  },
+  Redeemed: {
+    status: "running",
+    step: { zh: "已兑换，正在安装", en: "Redeemed, installing" },
+    number: 2,
+  },
   Stopped: { status: "failed", step: { zh: "入网停住", en: "Join stopped" }, number: 2 },
   Joined: { status: "success", step: joinedLabel, number: codeSteps.length },
 } as const;
@@ -110,14 +122,16 @@ const sshStatus = { Succeeded: "success", Failed: "failed", Running: "running" }
 function sshOperation(join: NodeJoin, now: number, lang: Lang): JoinOperation {
   const { stages, phase } = nodeJoinView(join, lang);
   const status = sshStatus[phase];
+  const joined = status === "success";
   const stage = join.status?.stage ?? "";
+  const stageNumber = Math.max(1, stages.findIndex(({ name }) => name === stage) + 1);
   return {
     key: `ssh:${join.metadata?.name}`,
     name: join.spec.nodeName || join.spec.machine.address,
     source: "ssh",
     status,
-    step: status === "success" ? joinedLabel[lang] : joinStageLabel(stage, lang),
-    number: status === "success" ? stages.length : Math.max(1, stages.findIndex(({ name }) => name === stage) + 1),
+    step: joined ? joinedLabel[lang] : joinStageLabel(stage, lang),
+    number: joined ? stages.length : stageNumber,
     total: stages.length,
     ...startedAt(join.metadata?.creationTimestamp, now),
     reason: stages.find(({ state }) => state === "Failed")?.message ?? "",
@@ -127,7 +141,8 @@ function sshOperation(join: NodeJoin, now: number, lang: Lang): JoinOperation {
 }
 
 function codeOperation(admission: NodeAdmission, clusterID: string, now: number, lang: Lang): JoinOperation {
-  const { status, step, number } = codeStates[admission.state === "Redeemed" && admission.stuck ? "Stopped" : admission.state];
+  const stopped = admission.state === "Redeemed" && admission.stuck;
+  const { status, step, number } = codeStates[stopped ? "Stopped" : admission.state];
   const expired = admission.state === "Expired";
   return {
     key: `code:${admission.cluster_id}:${admission.node_name}`,
@@ -141,7 +156,9 @@ function codeOperation(admission: NodeAdmission, clusterID: string, now: number,
     reason: status === "failed" ? (admission.reason ?? step[lang]) : "",
     detail: stageStates(codeSteps.map((codeStep) => codeStep[lang]), number - 1, status),
     // An expired code may be a reissued one of a node that runs: only a record without a node is cleared.
-    clear: expired ? () => selfHealApi.clearNodeRecord(clusterID, admission.node_name, `clear-${randomUUID()}`) : undefined,
+    clear: expired
+      ? () => selfHealApi.clearNodeRecord(clusterID, admission.node_name, `clear-${randomUUID()}`)
+      : undefined,
   };
 }
 
