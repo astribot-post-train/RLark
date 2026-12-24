@@ -40,14 +40,14 @@ func updateRobotAdmission(ctx context.Context, reader client.Reader, writer clie
 // holdRobot gives a robot its holder, as one of the machine's own labels, and says whether it keeps its components.
 // A takeover never takes them away: one that stops on its way is asked for again with them.
 func holdRobot(admission *stationv1alpha1.NodeAdmission, holder string, kept bool) {
-	keptAsAsked := holder == RobotHeldRLark || kept == (admission.Annotations[RobotKeptAnnotation] != "")
-	if admission.Spec.Labels[RobotHolderLabel] == holder && keptAsAsked {
+	keptAsAsked := holder == stationv1alpha1.RobotHeldRLark || kept == (admission.Annotations[RobotKeptAnnotation] != "")
+	if admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == holder && keptAsAsked {
 		return
 	}
-	setOwnLabel(admission, RobotHolderLabel, holder)
+	setOwnLabel(admission, stationv1alpha1.RobotHolderLabel, holder)
 	if kept {
 		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, RobotKeptAnnotation, "true")
-	} else if holder == RobotHeldVendor {
+	} else if holder == stationv1alpha1.RobotHeldVendor {
 		delete(admission.Annotations, RobotKeptAnnotation)
 	}
 }

@@ -15,15 +15,6 @@ import (
 )
 
 const (
-	// MachineLabel is on the NodeOperation that joins a Machine, and on the
-	// Server NodeJoin the Gateway makes for it, and names the Machine.
-	MachineLabel = "station.rlark.io/machine"
-	// machineRequestAnnotation is, on that NodeOperation, the generation of
-	// the Machine it was made for: a request made anew gets a new operation.
-	machineRequestAnnotation = "station.rlark.io/machine-generation"
-	// machineLabelsAnnotation lists, on a NodeAdmission, the labels its
-	// machine has values of its own for; the class does not put them back.
-	machineLabelsAnnotation = "station.rlark.io/machine-labels"
 	// A machine that waits to be admitted is looked at again this often.
 	machineInspectEvery = 5 * time.Minute
 	machineCandidateTTL = 7 * 24 * time.Hour
@@ -300,5 +291,5 @@ func (r *MachineReconciler) nodeOf(ctx context.Context, status *stationv1alpha1.
 	} else if err != nil {
 		return machineNode{}, err
 	}
-	return machineNode{namespace: namespace, admission: admission, ownKey: admission.Annotations[EntryHostKeyAnnotation]}, nil
+	return machineNode{namespace: namespace, admission: admission, ownKey: admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation]}, nil
 }

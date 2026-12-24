@@ -22,13 +22,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-const (
-	// nodeClassLabelsAnnotation lists, on a management Node, the label keys
-	// its class gave it, so that a key the class drops is taken off again.
-	nodeClassLabelsAnnotation = "station.rlark.io/node-class-labels"
-	// stationLabel is the robot Station a node stands at: its number in three digits, or a name.
-	stationLabel = "rlark.io/station"
-)
+// nodeClassLabelsAnnotation lists, on a management Node, the label keys its class
+// gave it, so that a key the class drops is taken off again.
+const nodeClassLabelsAnnotation = "station.rlark.io/node-class-labels"
 
 // NodeClassReconciler keeps every node of a class at what the class declares
 // now, not at what it declared when the node came in: the admission, which a
@@ -93,7 +89,7 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 // ownLabels are the keys of the labels the machine has values of its own for:
 // its number, a body that is not the usual one.
 func ownLabels(admission *stationv1alpha1.NodeAdmission) []string {
-	return strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
+	return strings.FieldsFunc(admission.Annotations[stationv1alpha1.MachineOwnLabelsAnnotation], func(r rune) bool { return r == ',' })
 }
 
 // setOwnLabel gives the machine a value of its own for a label, which its class leaves alone.
@@ -104,7 +100,7 @@ func setOwnLabel(admission *stationv1alpha1.NodeAdmission, key, value string) {
 	admission.Spec.Labels[key] = value
 	own := append(ownLabels(admission), key)
 	slices.Sort(own)
-	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, machineLabelsAnnotation, strings.Join(slices.Compact(own), ","))
+	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationv1alpha1.MachineOwnLabelsAnnotation, strings.Join(slices.Compact(own), ","))
 }
 
 // classLabels are the class's labels with the machine's own over them.
@@ -210,18 +206,18 @@ func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, int, bool)
 func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.NodeAdmission) error {
 	taken := map[string]bool{}
 	for _, admission := range admissions {
-		if station := admission.Spec.Labels[stationLabel]; station != "" {
+		if station := admission.Spec.Labels[stationv1alpha1.StationLabel]; station != "" {
 			taken[admission.Namespace+"/"+station] = true
 		}
 	}
 	for i := range admissions {
 		admission := &admissions[i]
-		if admission.Spec.NodeClass != class.Name || admission.Spec.Labels[stationLabel] != "" {
+		if admission.Spec.NodeClass != class.Name || admission.Spec.Labels[stationv1alpha1.StationLabel] != "" {
 			continue
 		}
 		station := freeStation(class, admission, taken)
 		taken[admission.Namespace+"/"+station] = true
-		setOwnLabel(admission, stationLabel, station)
+		setOwnLabel(admission, stationv1alpha1.StationLabel, station)
 		if err := r.Client.Update(ctx, admission); err != nil {
 			return fmt.Errorf("give NodeAdmission %s/%s the Station %s: %w", admission.Namespace, admission.Name, station, err)
 		}

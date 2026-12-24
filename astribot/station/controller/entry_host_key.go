@@ -7,14 +7,11 @@ import (
 	"fmt"
 	"strings"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-// EntryHostKeyAnnotation is, on a NodeAdmission and on the member Node,
-// the SSH host key the machine's entry device got when the machine joined.
-const EntryHostKeyAnnotation = "rlark.io/entry-host-key"
 
 var (
 	//go:embed scripts/entry-host-key.sh
@@ -37,7 +34,7 @@ func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, nodeUI
 	}
 	entry, sudo, err := s.dialEntry(ctx)
 	var mismatch *SSHHostKeyMismatchError
-	if errors.As(err, &mismatch) && mismatch.Received == admission.Annotations[EntryHostKeyAnnotation] {
+	if errors.As(err, &mismatch) && mismatch.Received == admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation] {
 		return true, s.op.Status.NodeUID, nil
 	}
 	if err != nil {
@@ -52,9 +49,9 @@ func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, nodeUI
 	if !strings.HasPrefix(next, "SHA256:") {
 		return false, "", errors.New("the entry device did not name its new host key")
 	}
-	if admission.Annotations[EntryHostKeyAnnotation] != next {
+	if admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation] != next {
 		patch := client.MergeFrom(admission.DeepCopy())
-		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, EntryHostKeyAnnotation, next)
+		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationv1alpha1.EntryHostKeyAnnotation, next)
 		if err := s.Writer.Patch(ctx, admission, patch); err != nil {
 			return false, "", fmt.Errorf("record the entry device's host key: %w", err)
 		}
@@ -63,7 +60,7 @@ func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, nodeUI
 	if err != nil {
 		return false, "", err
 	}
-	annotation := fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`, EntryHostKeyAnnotation, next)
+	annotation := fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`, stationv1alpha1.EntryHostKeyAnnotation, next)
 	if _, err := member.CoreV1().Nodes().Patch(ctx, s.op.Spec.NodeName, types.MergePatchType, []byte(annotation), metav1.PatchOptions{}); err != nil {
 		return false, "", fmt.Errorf("record the entry device's host key on the node: %w", err)
 	}

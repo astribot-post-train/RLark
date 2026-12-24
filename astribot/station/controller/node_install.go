@@ -158,7 +158,7 @@ func (s machineStage) uplink(ctx context.Context) (done bool, nodeUID string, er
 
 // push sends the installer to the machine unless it has it; done when it has.
 func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err error) {
-	file, digest, err := s.bundle(s.op.Spec.Holder == RobotHeldVendor)
+	file, digest, err := s.bundle(s.op.Spec.Holder == stationv1alpha1.RobotHeldVendor)
 	if err != nil {
 		return false, "", err
 	}
@@ -207,7 +207,7 @@ func (s machineStage) install(ctx context.Context) (done bool, nodeUID string, e
 	}
 	seen := parseInstallObservation(output)
 	ranHere := seen.Operation == string(s.op.UID)
-	held := s.op.Spec.Holder == RobotHeldVendor // it becomes no node: its installer's end is the stage's
+	held := s.op.Spec.Holder == stationv1alpha1.RobotHeldVendor // it becomes no node: its installer's end is the stage's
 	switch {
 	case seen.Running:
 		return false, "", nil

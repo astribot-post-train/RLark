@@ -336,8 +336,8 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	}
 	_ = c.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, stored)
 	node, _ := member.CoreV1().Nodes().Get(ctx, "s1u-03-x86", metav1.GetOptions{})
-	if stored.Annotations[EntryHostKeyAnnotation] != next || node.Annotations[EntryHostKeyAnnotation] != next || !strings.Contains(robot.entryScripts[len(robot.entryScripts)-1], "systemctl restart ssh") {
-		t.Fatalf("the new key on the admission %q and the node %q", stored.Annotations[EntryHostKeyAnnotation], node.Annotations[EntryHostKeyAnnotation])
+	if stored.Annotations[stationv1alpha1.EntryHostKeyAnnotation] != next || node.Annotations[stationv1alpha1.EntryHostKeyAnnotation] != next || !strings.Contains(robot.entryScripts[len(robot.entryScripts)-1], "systemctl restart ssh") {
+		t.Fatalf("the new key on the admission %q and the node %q", stored.Annotations[stationv1alpha1.EntryHostKeyAnnotation], node.Annotations[stationv1alpha1.EntryHostKeyAnnotation])
 	}
 	// The device now shows a key; only the one that was written down ends the stage.
 	robot.entry.setKey(newTestSSHKey(t))
@@ -345,7 +345,7 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	if _, _, err := stage("RotateEntryHostKey"); !errors.As(err, &mismatch) {
 		t.Fatalf("an entry device with a key nobody wrote down: %v", err)
 	}
-	stored.Annotations[EntryHostKeyAnnotation] = robot.entry.fingerprint()
+	stored.Annotations[stationv1alpha1.EntryHostKeyAnnotation] = robot.entry.fingerprint()
 	_ = c.Update(ctx, stored)
 	if done, uid, err := stage("RotateEntryHostKey"); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("an entry device that shows its written-down key: %v %v", done, err)

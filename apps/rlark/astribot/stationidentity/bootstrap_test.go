@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -172,7 +173,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 		answer.Labels != "rlark.io/cluster-id=rlark-local-dev-gpu,rlark.io/enabled=true,rlark.io/node-category=robot,rlark.io/robot-id=s1u-01" || answer.Taints != "rlark.io/node-category=robot:NoSchedule" {
 		t.Fatalf("ready answer: %+v %d %v", answer, status, err)
 	}
-	if stored, _ := resource.Get(ctx, "s1u-01-x86", metav1.GetOptions{}); stored.GetAnnotations()[JoinTokenIssuedAnnotation] != now.UTC().Format(time.RFC3339) {
+	if stored, _ := resource.Get(ctx, "s1u-01-x86", metav1.GetOptions{}); stored.GetAnnotations()[v1alpha1.JoinTokenIssuedAnnotation] != now.UTC().Format(time.RFC3339) {
 		t.Fatalf("the admission does not say the machine has its join token: %v", stored.GetAnnotations())
 	}
 	node, err := management.Resource(rlarkNodeGVR).Namespace("rlark-local-dev-gpu").Get(ctx, "s1u-01-x86", metav1.GetOptions{})
@@ -365,7 +366,7 @@ func TestRedeemClearsWhatTheSameMachineLeftOfAnUnfinishedJoin(t *testing.T) {
 		}
 	}
 	redeemed, _ := resource.Get(ctx, "nb260706069", metav1.GetOptions{})
-	if key, _, _ := unstructured.NestedString(redeemed.Object, "spec", "publicKey"); key == "" || !strings.Contains(redeemed.GetAnnotations()[SelfHealedAnnotation], "office/cailiang-desktop") {
+	if key, _, _ := unstructured.NestedString(redeemed.Object, "spec", "publicKey"); key == "" || !strings.Contains(redeemed.GetAnnotations()[v1alpha1.SelfHealedAnnotation], "office/cailiang-desktop") {
 		t.Fatalf("the redeemed admission must hold the key and say what was cleared: %v", redeemed.GetAnnotations())
 	}
 }

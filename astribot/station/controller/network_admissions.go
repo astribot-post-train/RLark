@@ -251,18 +251,14 @@ func (r *NetworkReconciler) joins(admission *stationv1alpha1.NodeAdmission) bool
 	return !answered || admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined
 }
 
-// JoinTokenIssuedAnnotation is, on a NodeAdmission, when Station API last gave
-// the machine that redeemed it a token to join its cluster with.
-const JoinTokenIssuedAnnotation = "station.rlark.io/join-token-issued-at"
-
 // joinStep says where the join of a redeemed admission that has its tunnel
 // stands, from what the management plane holds of it: a code the console
 // shows in its language, and the details in English.
 func joinStep(admission *stationv1alpha1.NodeAdmission, enrollment *stationv1alpha1.NetworkEnrollment) string {
-	if admission.Spec.Labels[RobotHolderLabel] == RobotHeldVendor {
+	if admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor {
 		return "" // it has its tunnel, which is all it is to have while its vendor holds it
 	}
-	token, _ := time.Parse(time.RFC3339, admission.Annotations[JoinTokenIssuedAnnotation])
+	token, _ := time.Parse(time.RFC3339, admission.Annotations[stationv1alpha1.JoinTokenIssuedAnnotation])
 	if token.IsZero() || admission.Spec.RedeemedAt != nil && token.Before(admission.Spec.RedeemedAt.Time) {
 		return "JoinTokenNotFetched: the machine has its tunnel configuration and has not come back for its join token: " +
 			"the installer on it is not running, or cannot reach Station API"

@@ -59,15 +59,15 @@ func (r *MachineReconciler) startJoinRequest(
 		return err
 	}
 	action, annotations := joinAction(machine, admission, request.holder)
-	annotations[machineRequestAnnotation] = strconv.FormatInt(machine.Generation, 10)
-	if action == stationv1alpha1.NodeOperationJoin && request.holder == RobotHeldVendor {
+	annotations[stationv1alpha1.MachineRequestAnnotation] = strconv.FormatInt(machine.Generation, 10)
+	if action == stationv1alpha1.NodeOperationJoin && request.holder == stationv1alpha1.RobotHeldVendor {
 		if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), request.holder); err != nil {
 			return err
 		}
 	}
 	operation := &stationv1alpha1.NodeOperation{
 		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace, Name: request.operation, Labels: map[string]string{MachineLabel: machine.Name}, Annotations: annotations,
+			Namespace: namespace, Name: request.operation, Labels: map[string]string{stationv1alpha1.MachineLabel: machine.Name}, Annotations: annotations,
 		},
 		Spec: stationv1alpha1.NodeOperationSpec{
 			RequestID:   request.id,
@@ -103,13 +103,13 @@ func joinAction(
 ) (action string, annotations map[string]string) {
 	annotations = map[string]string{}
 	switch holder {
-	case RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle, Resume)
+	case stationv1alpha1.RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle, Resume)
 		if kept := admission.Annotations[RobotKeptAnnotation]; kept != "" {
 			annotations[robotKeptOperation] = kept
 		}
-	case RobotHeldVendor:
+	case stationv1alpha1.RobotHeldVendor:
 		owed := admission.Annotations[HandoverOwedAnnotation] != ""
-		if owed || admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark {
+		if owed || admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldRLark {
 			// It is the vendor's once RLark has let go (Hold); without the robot, what is done on it is owed, and
 			// done by a return of its own once it answers.
 			if machine.Spec.Admit.Offline && !owed {
@@ -184,7 +184,7 @@ func (r *MachineReconciler) held(
 		if AdmissionNodeRemoved(admission) {
 			return false, nil
 		}
-		holder = cmp.Or(holder, admission.Spec.Labels[RobotHolderLabel])
+		holder = cmp.Or(holder, admission.Spec.Labels[stationv1alpha1.RobotHolderLabel])
 		owed = admission.Annotations[HandoverOwedAnnotation] != ""
 	} else if holder == "" {
 		return true, fmt.Errorf("NodeAdmission %s of joined Machine %s is missing", status.NodeName, machine.Name)
@@ -194,7 +194,7 @@ func (r *MachineReconciler) held(
 	}
 	// Returned without the robot, which answers again (HeldRobotReconciler took the Machine's offline back):
 	// its owed handover is a return of its own.
-	owedNow := holder == RobotHeldVendor && owed && !admit.Offline
+	owedNow := holder == stationv1alpha1.RobotHeldVendor && owed && !admit.Offline
 	if holder == admit.Holder && !owedNow {
 		return true, nil
 	}
@@ -221,14 +221,14 @@ func (r *MachineReconciler) follow(
 		if err != nil {
 			return reconcile.Result{}, err
 		}
-		if key := admission.Annotations[EntryHostKeyAnnotation]; key != "" {
+		if key := admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation]; key != "" {
 			status.Entry.HostKeyFingerprint = key
 		}
 		status.Phase, status.Problem, status.Message = stationv1alpha1.MachineJoined, "", ""
 	case stationv1alpha1.NodeOperationBlocked, stationv1alpha1.NodeOperationFailed:
 		// Asked for again since: the stopped join gives way to a new one. A rejoin's operation is of the
 		// generation it was asked at too, so a change of hands asked after it stopped replaces it.
-		if machine.Spec.Admit != nil && operation.Annotations[machineRequestAnnotation] != strconv.FormatInt(machine.Generation, 10) {
+		if machine.Spec.Admit != nil && operation.Annotations[stationv1alpha1.MachineRequestAnnotation] != strconv.FormatInt(machine.Generation, 10) {
 			if err := r.Client.Delete(ctx, operation); err != nil && !apierrors.IsNotFound(err) {
 				return reconcile.Result{}, fmt.Errorf("remove the stopped NodeOperation %s: %w", operation.Name, err)
 			}

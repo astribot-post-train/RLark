@@ -18,6 +18,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -129,7 +130,7 @@ func relayGateway(via string) *Service {
 
 // scannedJoin is a join of the scanned Machine candidate-1 at addr, pinned to key.
 func scannedJoin(addr *net.TCPAddr, user, key, algorithm string) *rlarkv1alpha1.NodeJoin {
-	annotations := map[string]string{nodeJoinMachineAnnotation: "candidate-1", nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm, nodeJoinTypeAnnotation: "Server"}
+	annotations := map[string]string{stationv1alpha1.MachineLabel: "candidate-1", nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm, nodeJoinTypeAnnotation: "Server"}
 	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}
 }
 
@@ -378,7 +379,7 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
 	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineName: "candidate-1", MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
 	for key, value := range map[string]string{
-		nodeJoinMachineAnnotation: "candidate-1", nodeJoinTypeAnnotation: "Server", NodeJoinModelAnnotation: "x86-v2",
+		stationv1alpha1.MachineLabel: "candidate-1", nodeJoinTypeAnnotation: "Server", NodeJoinModelAnnotation: "x86-v2",
 		nodeJoinHostKeyAnnotation: "SHA256:pinned", nodeJoinHostKeyAlgorithmAnnotation: "ssh-ed25519",
 		nodeJoinInstallLabelsAnnotation: `{"rlark.io/node-category":"server"}`, nodeJoinReasonAnnotation: "SSH",
 	} {

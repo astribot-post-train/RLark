@@ -12,6 +12,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // ControlRoutes binds the station operations to the Gateway’s node store and authorization.
@@ -47,7 +48,7 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 }
 
 // RobotHolderLabel is who drives a robot: its vendor's software or RLark.
-const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = "rlark.io/robot-holder", "vendor", "rlark"
+const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = stationv1alpha1.RobotHolderLabel, stationv1alpha1.RobotHeldVendor, stationv1alpha1.RobotHeldRLark
 
 // HeldByVendor says whether a Node is of a robot its vendor holds: no agent runs on it, and station-controller
 // beats for it while its tunnel answers.

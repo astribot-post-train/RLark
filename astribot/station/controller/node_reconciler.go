@@ -28,11 +28,6 @@ const (
 	rebootMargin = 30 * time.Second
 )
 
-// SelfHealedAnnotation is, on a NodeAdmission, what RLark found of the
-// machine's earlier attempt or earlier node and put right by itself, as the
-// console shows it. Station API writes it too.
-const SelfHealedAnnotation = "station.rlark.io/self-healed"
-
 // NodeReconciler writes status.node of a NetworkEnrollment from the report
 // station-api stored in status.observation, and passes the record to another
 // Node of the name when an admission let that Node in.
@@ -257,7 +252,7 @@ func (r *NodeReconciler) passRecord(ctx context.Context, enrollment *stationv1al
 	base := enrollment.DeepCopy()
 	enrollment.Spec.NodeUID, enrollment.Spec.SystemUUID, enrollment.Spec.Retired = observation.NodeUID, observation.SystemUUID, false
 	// Who holds a robot is written again by what reports for it (HeldRobotReconciler).
-	delete(enrollment.Labels, RobotHolderLabel)
+	delete(enrollment.Labels, stationv1alpha1.RobotHolderLabel)
 	if err := r.Client.Patch(ctx, enrollment, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("pass NetworkEnrollment %s to Node UID %s: %w", enrollment.Name, observation.NodeUID, err)
 	}
@@ -274,7 +269,7 @@ func redeemedSince(admission *stationv1alpha1.NodeAdmission, lastSeen *metav1.Ti
 // registers with the components it kept, no code redeemed anew: its record was
 // the held robot's, and who holds it now is on its admission.
 func tookOver(enrollment *stationv1alpha1.NetworkEnrollment, admission *stationv1alpha1.NodeAdmission) bool {
-	changedHands := enrollment.Labels[RobotHolderLabel] == RobotHeldVendor && admission.Spec.Labels[RobotHolderLabel] == RobotHeldRLark
+	changedHands := enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor && admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldRLark
 	return changedHands && admission.Spec.PublicKey == enrollment.Spec.PublicKey && admission.Spec.RedeemedAt != nil
 }
 
@@ -288,11 +283,11 @@ func (r *NodeReconciler) noteHealed(ctx context.Context, enrollment *stationv1al
 			"RecordPassedOn: the station node record of %s was of Node UID %s, which is no longer in the cluster; it passed to the Node that joined, UID %s",
 			name, enrollment.Spec.NodeUID, reporting)
 	}
-	if admission.Annotations[SelfHealedAnnotation] == healed {
+	if admission.Annotations[stationv1alpha1.SelfHealedAnnotation] == healed {
 		return nil
 	}
 	noted := admission.DeepCopy()
-	metav1.SetMetaDataAnnotation(&noted.ObjectMeta, SelfHealedAnnotation, healed)
+	metav1.SetMetaDataAnnotation(&noted.ObjectMeta, stationv1alpha1.SelfHealedAnnotation, healed)
 	if err := r.Client.Patch(ctx, noted, client.MergeFrom(admission)); err != nil {
 		return fmt.Errorf("note on NodeAdmission %s what was put right: %w", name, err)
 	}
@@ -343,7 +338,7 @@ func (r *NodeReconciler) livePeers(ctx context.Context, failed []string) ([]stri
 	online := map[string]bool{}
 	for i := range enrollments.Items {
 		enrollment := &enrollments.Items[i]
-		if enrollment.Labels[RobotHolderLabel] == RobotHeldVendor {
+		if enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor {
 			continue // a robot its vendor holds runs no agent that would answer a probe
 		}
 		if enrollment.Status.TunnelAddress != "" && nodeState(enrollment) == stationv1alpha1.NodeStateBound {

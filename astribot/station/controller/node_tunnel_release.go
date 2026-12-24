@@ -24,8 +24,6 @@ var ErrNodeDeclaredInSiteNetwork = errors.New("the SiteNetwork declares this nod
 // not that node any more.
 const RemovedNodeAnnotation = "station.rlark.io/removed-node-uid"
 
-const sshJoinUIDAnnotation = "station.rlark.io/ssh-join-uid"
-
 // AdmissionNodeRemoved says whether the node an admission made was removed
 // and no machine has redeemed it since.
 func AdmissionNodeRemoved(admission *stationv1alpha1.NodeAdmission) bool {
@@ -91,7 +89,7 @@ func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv
 		return false, err
 	}
 	enrolled := err == nil
-	if op.Annotations[sshJoinUIDAnnotation] != "" {
+	if op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != "" {
 		if op.Spec.NodeUID == "" || enrolled && enrollment.Spec.NodeUID != op.Spec.NodeUID {
 			return false, ErrNodeIdentityChanged
 		}
@@ -133,8 +131,8 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 			return s.deleteAdmission(ctx, admission)
 		}
 	}
-	joinUID := op.Annotations[sshJoinUIDAnnotation]
-	ofAnotherJoin := joinUID != "" && admission.Annotations[sshJoinUIDAnnotation] != joinUID
+	joinUID := op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation]
+	ofAnotherJoin := joinUID != "" && admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != joinUID
 	removed := cmp.Or(op.Spec.NodeUID, string(op.UID))
 	forgot := admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] == removed
 	if ofAnotherJoin || forgot {

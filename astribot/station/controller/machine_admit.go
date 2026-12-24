@@ -146,7 +146,7 @@ func (r *MachineReconciler) newAdmission(
 	// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
 	digest := sha256.Sum256([]byte(rand.Text()))
 	return &stationv1alpha1.NodeAdmission{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: candidate, Annotations: map[string]string{machineLabelsAnnotation: strings.Join(own, ",")}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: candidate, Annotations: map[string]string{stationv1alpha1.MachineOwnLabelsAnnotation: strings.Join(own, ",")}},
 		Spec: stationv1alpha1.NodeAdmissionSpec{
 			ClusterID: admit.ClusterID,
 			Site:      machine.Spec.Site,

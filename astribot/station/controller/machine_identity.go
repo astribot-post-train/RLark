@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -18,9 +19,9 @@ import (
 func effectiveNodeClassIdentity(class *stationv1alpha1.NodeClass) (kind, model string) {
 	kind, model = string(class.Spec.Kind), class.Spec.Model
 	if model == "" {
-		model = class.Spec.Labels[robotModelKey]
+		model = class.Spec.Labels[stationv1alpha1.RobotModelLabel]
 	}
-	if kind == "" && (model != "" || class.Spec.Labels[nodeCategoryKey] == "robot") {
+	if kind == "" && (model != "" || class.Spec.Labels[rlarkv1alpha1.LabelNodeCategory] == "robot") {
 		kind = string(stationv1alpha1.MachineCategoryRobot)
 	}
 	return kind, model
@@ -113,7 +114,7 @@ func checkedIdentity(ctx context.Context, reader client.Reader, identity declare
 
 // labelledIdentity identifies an admission with neither spec.machine nor a class that names a model (a server joined by hand).
 func labelledIdentity(labels map[string]string) declaredIdentity {
-	model, category := labels[robotModelKey], labels[nodeCategoryKey]
+	model, category := labels[stationv1alpha1.RobotModelLabel], labels[rlarkv1alpha1.LabelNodeCategory]
 	switch {
 	case model != "" || category == "robot":
 		return declaredIdentity{kind: string(stationv1alpha1.MachineCategoryRobot), model: model}

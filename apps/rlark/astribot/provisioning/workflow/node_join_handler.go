@@ -297,7 +297,7 @@ func (g *Service) claimScannedMachine(c *gin.Context, candidate *stationv1alpha1
 		c.JSON(http.StatusConflict, gin.H{"error": "scanned Machine changed before its admission was recorded; refresh and retry"})
 		return false
 	}
-	join.Labels[nodeJoinMachineAnnotation] = candidate.Name
+	join.Labels[stationv1alpha1.MachineLabel] = candidate.Name
 	join.Annotations[nodeJoinMachineClaim] = claim
 	join.Annotations[nodeJoinMachineUID] = string(candidate.UID)
 	return true
@@ -531,7 +531,7 @@ func (g *Service) clearJoinWithoutNodeUID(ctx context.Context, namespace string,
 		if err != nil {
 			return nil, false, err
 		}
-		if admission.Annotations[stationidentity.SSHJoinUIDAnnotation] != string(j.UID) || !admission.Spec.RedeemedAt.IsZero() || admission.Spec.PublicKey != "" {
+		if admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != string(j.UID) || !admission.Spec.RedeemedAt.IsZero() || admission.Spec.PublicKey != "" {
 			if receipt.AdmissionUID != "" {
 				return nil, false, admissionCleanupConflict(j, "an Admission that replaced or consumed the retired code is still present")
 			}
@@ -627,7 +627,7 @@ func (g *Service) removeJoinedNode(ctx context.Context, namespace string, j *rla
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        name,
 			Namespace:   namespace,
-			Annotations: map[string]string{stationidentity.SSHJoinUIDAnnotation: string(j.UID)},
+			Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID)},
 		},
 		Spec: stationv1alpha1.NodeOperationSpec{
 			RequestID: requestID, Action: "Remove", ClusterID: j.Spec.ClusterID,
@@ -644,7 +644,7 @@ func (g *Service) removeJoinedNode(ctx context.Context, namespace string, j *rla
 		if err != nil {
 			return nil, err
 		}
-		if current.GetDeletionTimestamp() != nil || current.GetAnnotations()[stationidentity.SSHJoinUIDAnnotation] != string(j.UID) {
+		if current.GetDeletionTimestamp() != nil || current.GetAnnotations()[stationv1alpha1.SSHJoinUIDAnnotation] != string(j.UID) {
 			return nil, fmt.Errorf("the existing removal does not belong to this SSH join")
 		}
 	} else if err != nil {

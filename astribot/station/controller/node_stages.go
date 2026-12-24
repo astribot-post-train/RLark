@@ -92,11 +92,11 @@ func kindOfJoin(op *stationv1alpha1.NodeOperation) operationKind {
 	switch {
 	case isRejoin(op):
 		return kindRejoin
-	case op.Spec.Holder == RobotHeldVendor:
+	case op.Spec.Holder == stationv1alpha1.RobotHeldVendor:
 		return kindVendorJoin
-	case op.Spec.Holder == RobotHeldRLark && op.Annotations[robotKeptOperation] != "":
+	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark && op.Annotations[robotKeptOperation] != "":
 		return kindResume
-	case op.Spec.Holder == RobotHeldRLark:
+	case op.Spec.Holder == stationv1alpha1.RobotHeldRLark:
 		return kindTakeover
 	}
 	return kindJoin

@@ -133,7 +133,7 @@ func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1},
-		Spec:   stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin", Holder: RobotHeldRLark},
+		Spec:   stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin", Holder: stationv1alpha1.RobotHeldRLark},
 		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageInstall}}
 	timedOut := fmt.Errorf("read member node: %w", &net.DNSError{IsTimeout: true, Name: "member.example"})
 	reconcileWith := func(t *testing.T, stub *nodeExecutorStub) (*NodeOperationReconciler, func() (reconcile.Result, error), func() stationv1alpha1.NodeOperationStatus) {

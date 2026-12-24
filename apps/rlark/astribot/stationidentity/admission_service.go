@@ -172,16 +172,13 @@ func (svc AdmissionService) newJoinCodeFor(ctx context.Context) (network *v1alph
 	return typed[v1alpha1.SiteNetwork](object.Object), caDigest, code, codeHash, nil
 }
 
-// SSHJoinUIDAnnotation associates the code or removal with an SSH join attempt.
-const SSHJoinUIDAnnotation = "station.rlark.io/ssh-join-uid"
-
 // AdmissionCleanupAnnotation binds a retired, unused admission to its SSH join.
 const AdmissionCleanupAnnotation = "station.rlark.io/ssh-admission-cleanup"
 
 // dropJoinMarks drops the marks of how the admission's machine was joined (a new code drops them) and sets marks.
 func dropJoinMarks(admission metav1.Object, marks map[string]string) {
 	annotations := admission.GetAnnotations()
-	for _, key := range []string{AdmissionSSHLoginAnnotation, AdmissionSSHHostKeyAnnotation, AdmissionInstallFailureAnnotation, JoinTokenIssuedAnnotation, SelfHealedAnnotation, SSHJoinUIDAnnotation} {
+	for _, key := range []string{AdmissionSSHLoginAnnotation, AdmissionSSHHostKeyAnnotation, AdmissionInstallFailureAnnotation, v1alpha1.JoinTokenIssuedAnnotation, v1alpha1.SelfHealedAnnotation, v1alpha1.SSHJoinUIDAnnotation} {
 		delete(annotations, key)
 	}
 	if len(marks) > 0 && annotations == nil {

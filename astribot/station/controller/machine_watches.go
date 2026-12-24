@@ -16,7 +16,7 @@ import (
 
 func (r *MachineReconciler) SetupWithManager(mgr manager.Manager) error {
 	ofMachine := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, object client.Object) []reconcile.Request {
-		if name := object.GetLabels()[MachineLabel]; name != "" {
+		if name := object.GetLabels()[stationv1alpha1.MachineLabel]; name != "" {
 			return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: r.Namespace, Name: name}}}
 		}
 		return nil

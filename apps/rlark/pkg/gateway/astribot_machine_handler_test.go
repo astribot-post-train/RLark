@@ -14,6 +14,7 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -56,8 +57,8 @@ func TestMachinesAreListedAndAdmittedEachForItself(t *testing.T) {
 	join := func(name, generation, phase, stage string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]interface{}{
 			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
-			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a", "labels": map[string]interface{}{machineOperationLabel: "lab-03"},
-				"annotations": map[string]interface{}{machineRequestAnnotation: generation}},
+			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a", "labels": map[string]interface{}{stationv1alpha1.MachineLabel: "lab-03"},
+				"annotations": map[string]interface{}{stationv1alpha1.MachineRequestAnnotation: generation}},
 			"status": map[string]interface{}{"phase": phase, "stage": stage},
 		}}
 	}
@@ -158,7 +159,7 @@ func TestMachineShowsTheJoinOfItsPresentRequest(t *testing.T) {
 	}
 	join := func(machine, name, generation, phase string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
-			"metadata": map[string]any{"name": name, "namespace": "agent-a", "labels": map[string]any{machineOperationLabel: machine}, "annotations": map[string]any{machineRequestAnnotation: generation}},
+			"metadata": map[string]any{"name": name, "namespace": "agent-a", "labels": map[string]any{stationv1alpha1.MachineLabel: machine}, "annotations": map[string]any{stationv1alpha1.MachineRequestAnnotation: generation}},
 			"status":   map[string]any{"phase": phase}}}
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
@@ -434,12 +435,12 @@ func TestOnlyAMachineThatIsNotANodeOrJoiningIsForgotten(t *testing.T) {
 	}
 	operation := func(name, machine, phase string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation",
-			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a", "labels": map[string]interface{}{machineOperationLabel: machine}}, "status": map[string]interface{}{"phase": phase}}}
+			"metadata": map[string]interface{}{"name": name, "namespace": "agent-a", "labels": map[string]interface{}{stationv1alpha1.MachineLabel: machine}}, "status": map[string]interface{}{"phase": phase}}}
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.MachineGVR: "MachineList", stationidentity.NodeOperationGVR: "NodeOperationList"},
 		admitted("lab-01", "Admitted", "JoinBlocked"), admitted("lab-02", "Joined", ""), admitted("lab-03", "Admitted", "HubUnreachable"), admitted("lab-04", "Discovered", ""),
 		operation("join-lab-01-1", "lab-01", "Blocked"), operation("join-lab-02-1", "lab-02", "Succeeded"), operation("join-lab-03-1", "lab-03", "Running"))
-	nodeJoin := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "lab-01", Labels: map[string]string{machineOperationLabel: "lab-01"}}, Status: rlark.NodeJoinStatus{Phase: "Failed"}}
+	nodeJoin := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "lab-01", Labels: map[string]string{stationv1alpha1.MachineLabel: "lab-01"}}, Status: rlark.NodeJoinStatus{Phase: "Failed"}}
 	g := &Gateway{kubeClient: clientset.NewSimpleClientset(nodeJoin), astribotState: astribotState{stationClient: client}}
 	// lab-03's join retries an unreachable hub and lab-04 is checked but not yet picked up: both are joining.
 	for name, want := range map[string]int{"lab-01": http.StatusOK, "lab-02": http.StatusConflict, "lab-03": http.StatusConflict, "lab-04": http.StatusConflict, "lab-09": http.StatusNotFound} {

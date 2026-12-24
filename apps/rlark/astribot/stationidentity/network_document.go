@@ -251,7 +251,7 @@ func withGatewayRelayToken(ctx context.Context, client dynamic.Interface, holder
 	site := nestedString(holder, "status", "site")
 	if holder.GetKind() == "NetworkEnrollment" && nestedString(holder, "status", "role") == "Hub" && site != "" {
 		secrets := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-		secret, err := client.Resource(secrets).Namespace("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
+		secret, err := client.Resource(secrets).Namespace(v1alpha1.RelayTokenNamespace).Get(ctx, v1alpha1.RelayTokenName(site), metav1.GetOptions{})
 		if err == nil {
 			if token, err := base64.StdEncoding.DecodeString(nestedString(secret, "data", "token")); err == nil && len(token) > 0 {
 				discovery["relayToken"], _ = json.Marshal(string(token))

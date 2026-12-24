@@ -25,14 +25,6 @@ import (
 )
 
 const (
-	// RobotHolderLabel is who drives a robot: "vendor" (its own software; RLark runs nothing on it) or "rlark".
-	RobotHolderLabel = "rlark.io/robot-holder"
-	RobotHeldVendor  = "vendor"
-	RobotHeldRLark   = "rlark"
-
-	nodeCategoryKey = "rlark.io/node-category"
-	robotModelKey   = "rlark.io/robot-model"
-
 	// The RLark agent's own lease of a node's heartbeat, which the management plane judges a node by.
 	nodeHeartbeatLeasePrefix = "node-heartbeat-"
 	heldLeaseSeconds         = 90
@@ -90,7 +82,7 @@ func (r *HeldRobotReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	phase := admission.Status.Phase
 	admitted := phase == stationv1alpha1.NodeAdmissionRedeemed || phase == stationv1alpha1.NodeAdmissionJoined
 	inTunnel := admitted && admission.Spec.PublicKey != "" && address != ""
-	if admission.Spec.Labels[RobotHolderLabel] != RobotHeldVendor || !inTunnel {
+	if admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldVendor || !inTunnel {
 		return reconcile.Result{}, nil
 	}
 	// Returned while it did not answer: once it does, its Machine is no longer offline, and its handover is done.
@@ -131,9 +123,9 @@ func (r *HeldRobotReconciler) keepNode(ctx context.Context, admission *stationv1
 		return node, nil
 	}
 	// The console groups nodes by the management plane's annotation.
-	if category := admission.Spec.Labels[nodeCategoryKey]; category != "" && node.Annotations[nodeCategoryKey] != category {
+	if category := admission.Spec.Labels[rlarkv1alpha1.LabelNodeCategory]; category != "" && node.Annotations[rlarkv1alpha1.LabelNodeCategory] != category {
 		base := node.DeepCopy()
-		metav1.SetMetaDataAnnotation(&node.ObjectMeta, nodeCategoryKey, category)
+		metav1.SetMetaDataAnnotation(&node.ObjectMeta, rlarkv1alpha1.LabelNodeCategory, category)
 		if err := r.Client.Patch(ctx, node, client.MergeFrom(base)); err != nil {
 			return nil, fmt.Errorf("write the category of held robot %s: %w", admission.Name, err)
 		}
@@ -203,7 +195,7 @@ func (r *HeldRobotReconciler) keepRecord(ctx context.Context, admission *station
 	enrollment := &stationv1alpha1.NetworkEnrollment{}
 	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(admission), enrollment); apierrors.IsNotFound(err) {
 		enrollment = &stationv1alpha1.NetworkEnrollment{
-			ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: admission.Name, Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}},
+			ObjectMeta: metav1.ObjectMeta{Namespace: admission.Namespace, Name: admission.Name, Labels: map[string]string{stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor}},
 			Spec:       stationv1alpha1.NetworkEnrollmentSpec{ClusterID: admission.Spec.ClusterID, NodeUID: nodeUID, PublicKey: admission.Spec.PublicKey},
 		}
 		if err := r.Client.Create(ctx, enrollment); err != nil {
@@ -214,12 +206,12 @@ func (r *HeldRobotReconciler) keepRecord(ctx context.Context, admission *station
 		return nil, fmt.Errorf("read the record of held robot %s: %w", admission.Name, err)
 	}
 	sameIdentity := enrollment.Spec.PublicKey == admission.Spec.PublicKey && enrollment.Spec.NodeUID == nodeUID
-	if sameIdentity && enrollment.Labels[RobotHolderLabel] == RobotHeldVendor {
+	if sameIdentity && enrollment.Labels[stationv1alpha1.RobotHolderLabel] == stationv1alpha1.RobotHeldVendor {
 		return enrollment, nil
 	}
 	base := enrollment.DeepCopy()
 	enrollment.Spec.PublicKey, enrollment.Spec.NodeUID = admission.Spec.PublicKey, nodeUID
-	metav1.SetMetaDataLabel(&enrollment.ObjectMeta, RobotHolderLabel, RobotHeldVendor)
+	metav1.SetMetaDataLabel(&enrollment.ObjectMeta, stationv1alpha1.RobotHolderLabel, stationv1alpha1.RobotHeldVendor)
 	if err := r.Client.Patch(ctx, enrollment, client.MergeFrom(base)); err != nil {
 		return nil, fmt.Errorf("write the key and holder of held robot %s: %w", admission.Name, err)
 	}

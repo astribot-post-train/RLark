@@ -13,20 +13,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const (
-	// robotPowerStateLabel is, on a robot's Node, what its power is now: the
-	// robot's model Addon (s1u-robot) writes it; a node without it is no robot
-	// whose power RLark keeps.
-	robotPowerStateLabel = "rlark.io/power-state"
-	// robotPowerLabel and robotPowerSetAnnotation are, on the management
-	// plane's Node, the power wanted of the robot and who set it last: what
-	// the Gateway's robot-power API writes.
-	robotPowerLabel         = "rlark.io/robot-power"
-	robotPowerSetAnnotation = "rlark.io/robot-power-set"
-	// PowerOffAnnotation is, on a removal, what its PowerOff stage found.
-	PowerOffAnnotation = "station.rlark.io/power-off"
-)
-
 // RobotPowerOff powers a robot off before it is removed, the robot's own way:
 // its wanted power is set to off, as the Gateway's robot-power API sets it,
 // and its model Addon stops the driver, waits for the arms to sink and turns
@@ -44,7 +30,7 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	if err != nil {
 		return false, err
 	}
-	state, robot := node.Labels[robotPowerStateLabel]
+	state, robot := node.Labels[stationv1alpha1.RobotPowerStateLabel]
 	switch {
 	case !robot:
 		return true, nil
@@ -61,7 +47,7 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	}
 	// One press of its own per removal: a robot wanted off before may have been started at the vendor's page since,
 	// and its power service lowers it again only on a new press.
-	if strings.Contains(wanted.GetAnnotations()[robotPowerSetAnnotation], `"by":"removal `+op.Name+` (`) {
+	if strings.Contains(wanted.GetAnnotations()[stationv1alpha1.RobotPowerSetAnnotation], `"by":"removal `+op.Name+` (`) {
 		return false, nil
 	}
 	_, off := robotPowerRequest("off", "removal "+op.Name+" ("+op.Spec.RequestedBy+")", p.Now().UTC())
@@ -77,18 +63,18 @@ func robotPowerRequest(desired, by string, at time.Time) (power string, patch cl
 	power = fmt.Sprintf("%s.%d", desired, at.UnixMilli())
 	record, _ := json.Marshal(map[string]string{"desired": desired, "by": by, "at": at.Format(time.RFC3339)})
 	data, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-		"labels":      map[string]string{robotPowerLabel: power},
-		"annotations": map[string]string{robotPowerSetAnnotation: string(record)},
+		"labels":      map[string]string{stationv1alpha1.RobotPowerLabel: power},
+		"annotations": map[string]string{stationv1alpha1.RobotPowerSetAnnotation: string(record)},
 	}})
 	return power, client.RawPatch(types.MergePatchType, data)
 }
 
 // note writes on the operation what its PowerOff stage found.
 func (p RobotPowerOff) note(ctx context.Context, op *stationv1alpha1.NodeOperation, text string) error {
-	if op.Annotations[PowerOffAnnotation] == text {
+	if op.Annotations[stationv1alpha1.PowerOffAnnotation] == text {
 		return nil
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{PowerOffAnnotation: text}}})
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{stationv1alpha1.PowerOffAnnotation: text}}})
 	noted := op.DeepCopy()
 	if err := p.Management.Patch(ctx, noted, client.RawPatch(types.MergePatchType, patch)); err != nil {
 		return fmt.Errorf("record the power off on the operation: %w", err)

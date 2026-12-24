@@ -24,11 +24,6 @@ import (
 // where a hub relays connections to the hosts it found.
 const discoveryRelayPort = 18022
 
-// entryHostKeyAnnotation is EntryHostKeyAnnotation of
-// astribot/station/controller: on a NodeAdmission, the host key its machine's
-// entry device was given when it joined.
-const entryHostKeyAnnotation = "rlark.io/entry-host-key"
-
 var (
 	hardwareAddressPattern = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
 	hostKeyPattern         = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
@@ -187,7 +182,7 @@ func (d *NetworkDocuments) discoveryIndex(ctx context.Context, hub *unstructured
 		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
 	for _, admission := range typed[v1alpha1.NodeAdmissionList](admissions.UnstructuredContent()).Items {
-		key := admission.Annotations[entryHostKeyAnnotation]
+		key := admission.Annotations[v1alpha1.EntryHostKeyAnnotation]
 		index.ownKey[[2]string{admission.Spec.ClusterID, admission.Name}] = key
 		if key != "" {
 			index.knownKeys[key] = true

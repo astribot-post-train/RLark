@@ -31,11 +31,11 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	_ = coordinationv1.AddToScheme(scheme)
 	_ = rlarkv1alpha1.AddToScheme(scheme)
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-314"},
-		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", nodeCategoryKey: "robot", RobotHolderLabel: RobotHeldVendor}, PublicKey: "a2V5",
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{"rlark.io/robot-model": "s1u", rlarkv1alpha1.LabelNodeCategory: "robot", stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor}, PublicKey: "a2V5",
 			Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"}},
 		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionRedeemed, Config: `{"interface":"st-wg0"}`, Address: "10.254.240.12"}}
 	pending := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-114"},
-		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}}}
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor}}}
 	status := &rlarkv1alpha1.Node{}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status, &stationv1alpha1.NetworkEnrollment{}).WithObjects(admission, pending).Build()
 	answers, now := true, time.Now().Truncate(time.Second)
@@ -53,7 +53,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "robots", Name: "s1u-314"}, node); err != nil {
 		t.Fatal(err)
 	}
-	if !node.Spec.Unschedulable || node.Labels["rlark.io/robot-model"] != "s1u" || node.Annotations[nodeCategoryKey] != "robot" || len(node.Status.Addresses) != 1 {
+	if !node.Spec.Unschedulable || node.Labels["rlark.io/robot-model"] != "s1u" || node.Annotations[rlarkv1alpha1.LabelNodeCategory] != "robot" || len(node.Status.Addresses) != 1 {
 		t.Fatalf("the Node of a held robot: %+v", node)
 	}
 	lease := &coordinationv1.Lease{}
@@ -74,7 +74,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	}
 	seen := record.Status.Observation
 	if record.Spec.PublicKey != "a2V5" || record.Spec.NodeUID != string(node.GetUID()) || seen == nil || seen.NodeUID != record.Spec.NodeUID || !seen.ReportedAt.Time.Equal(now) ||
-		seen.Wireguard == nil || seen.Wireguard.Addresses[0] != "10.254.240.12/32" || seen.Identity.Model != "s1u" || record.Labels[RobotHolderLabel] != RobotHeldVendor {
+		seen.Wireguard == nil || seen.Wireguard.Addresses[0] != "10.254.240.12/32" || seen.Identity.Model != "s1u" || record.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("the record of a held robot: %+v %+v", record.Spec, seen)
 	}
 	// One that no longer answers goes offline when its lease runs out.
@@ -147,10 +147,10 @@ func TestAHeldRobotThatAnswersAgainHasItsOwedHandoverDone(t *testing.T) {
 	_ = coordinationv1.AddToScheme(scheme)
 	_ = rlarkv1alpha1.AddToScheme(scheme)
 	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "robots", Name: "s1u-093", Annotations: map[string]string{HandoverOwedAnnotation: "2026-12-08T07:00:00Z"}},
-		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{RobotHolderLabel: RobotHeldVendor}, PublicKey: "a2V5"},
+		Spec:   stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots", Labels: map[string]string{stationv1alpha1.RobotHolderLabel: stationv1alpha1.RobotHeldVendor}, PublicKey: "a2V5"},
 		Status: stationv1alpha1.NodeAdmissionStatus{Phase: stationv1alpha1.NodeAdmissionJoined, Address: "10.254.240.48"}}
 	machine := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Namespace: "machines", Name: "lab-093"},
-		Spec:   stationv1alpha1.MachineSpec{Admit: &stationv1alpha1.MachineAdmit{ClusterID: "robots", Holder: RobotHeldVendor, Offline: true, RequestedBy: "alice"}},
+		Spec:   stationv1alpha1.MachineSpec{Admit: &stationv1alpha1.MachineAdmit{ClusterID: "robots", Holder: stationv1alpha1.RobotHeldVendor, Offline: true, RequestedBy: "alice"}},
 		Status: stationv1alpha1.MachineStatus{NodeName: "s1u-093", ClusterID: "robots"}}
 	status := &rlarkv1alpha1.Node{}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(status, &stationv1alpha1.NetworkEnrollment{}, machine).WithObjects(admission, machine).Build()

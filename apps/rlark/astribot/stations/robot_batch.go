@@ -20,19 +20,14 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-// RobotPowerStateLabel is what a robot's power service says the robot is; a Node with it runs the service.
-const RobotPowerStateLabel = "rlark.io/power-state"
-
+// The names a robot's power goes by, as station-controller reads and writes them too.
 const (
-	// RobotPowerLabel is, on a robot's management Node, the power an
-	// administrator wants it to have: off, powered or ready, and when that
-	// was set (milliseconds). The agents carry it to the cluster's Node, where the robot's
-	// model Addon converges on it.
-	RobotPowerLabel = "rlark.io/robot-power"
-	// RobotPowerSetAnnotation says beside it who set it last, and when.
-	RobotPowerSetAnnotation = "rlark.io/robot-power-set"
+	RobotPowerStateLabel    = stationv1alpha1.RobotPowerStateLabel
+	RobotPowerLabel         = stationv1alpha1.RobotPowerLabel
+	RobotPowerSetAnnotation = stationv1alpha1.RobotPowerSetAnnotation
 )
 
 const robotPowerRefused = "a robot's desired power (label " + RobotPowerLabel + ") is set with PUT /api/v1/rlinf.io/v1alpha1/robots/power"

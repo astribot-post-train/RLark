@@ -125,7 +125,7 @@ func AdmissionView(object *unstructured.Unstructured, now time.Time) Admission {
 		IssuedBy: spec.IssuedBy, IssuedAt: timestamp(spec.IssuedAt), RedeemedAt: timestamp(spec.RedeemedAt),
 		PublicKey: spec.PublicKey, TunnelAddress: admission.Status.Address, Public: spec.JoinKey != "", Reason: admission.Status.Reason,
 		SSHLogin: annotations[AdmissionSSHLoginAnnotation], SSHHostKey: annotations[AdmissionSSHHostKeyAnnotation],
-		SelfHealed: annotations[SelfHealedAnnotation], JoinTokenAt: annotations[JoinTokenIssuedAnnotation],
+		SelfHealed: annotations[v1alpha1.SelfHealedAnnotation], JoinTokenAt: annotations[v1alpha1.JoinTokenIssuedAnnotation],
 	}
 	if spec.Uplink != nil {
 		view.Uplink = spec.Uplink.Gateway

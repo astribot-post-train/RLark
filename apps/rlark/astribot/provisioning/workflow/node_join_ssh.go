@@ -22,7 +22,6 @@ import (
 const (
 	nodeJoinMachineClaim               = "station.rlark.io/ssh-join-machine-claim"
 	nodeJoinMachineUID                 = "station.rlark.io/ssh-join-machine-uid"
-	nodeJoinMachineAnnotation          = "station.rlark.io/machine"
 	nodeJoinTypeAnnotation             = "station.rlark.io/machine-type"
 	NodeJoinModelAnnotation            = "station.rlark.io/machine-model"
 	nodeJoinHostKeyAnnotation          = "station.rlark.io/host-key"
@@ -51,7 +50,7 @@ func (g *Service) machineRelay(ctx context.Context, name string) (string, string
 	if _, _, err := net.SplitHostPort(endpoint); site == "" || err != nil {
 		return "", "", fmt.Errorf("the scanned Machine has no valid site relay endpoint (%q)", endpoint)
 	}
-	secret, err := g.rawClient.CoreV1().Secrets("default").Get(ctx, "station-relay-token-"+site, metav1.GetOptions{})
+	secret, err := g.rawClient.CoreV1().Secrets(stationv1alpha1.RelayTokenNamespace).Get(ctx, stationv1alpha1.RelayTokenName(site), metav1.GetOptions{})
 	if err != nil || len(secret.Data["token"]) == 0 {
 		return endpoint, "", fmt.Errorf("the site relay token for %s is unavailable", site)
 	}
@@ -59,7 +58,7 @@ func (g *Service) machineRelay(ctx context.Context, name string) (string, string
 }
 
 func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1alpha1.NodeJoin) error {
-	name, uid, claim := j.Annotations[nodeJoinMachineAnnotation], types.UID(j.Annotations[nodeJoinMachineUID]), j.Annotations[nodeJoinMachineClaim]
+	name, uid, claim := j.Annotations[stationv1alpha1.MachineLabel], types.UID(j.Annotations[nodeJoinMachineUID]), j.Annotations[nodeJoinMachineClaim]
 	if name == "" || uid == "" || claim == "" {
 		return nil
 	}
@@ -91,7 +90,7 @@ func (g *Service) dialNodeJoinMachine(ctx context.Context, j *rlarkv1alpha1.Node
 	if len(sudoPassword) == 0 {
 		sudoPassword = password
 	}
-	machine, name := joinMachine(j), j.Annotations[nodeJoinMachineAnnotation]
+	machine, name := joinMachine(j), j.Annotations[stationv1alpha1.MachineLabel]
 	if name == "" {
 		return g.provisionDial(ctx, machine, password, sudoPassword, j.Status.HostKey)
 	}
@@ -122,7 +121,7 @@ func machineAdmissionForServer(request createNodeJoinRequest, actor string, now 
 func nodeJoinAnnotations(request createNodeJoinRequest, hostKey string) map[string]string {
 	labels, _ := json.Marshal(request.Labels)
 	return map[string]string{
-		nodeJoinMachineAnnotation:          request.MachineName,
+		stationv1alpha1.MachineLabel:       request.MachineName,
 		nodeJoinTypeAnnotation:             "Server",
 		NodeJoinModelAnnotation:            request.MachineModel,
 		nodeJoinHostKeyAnnotation:          hostKey,

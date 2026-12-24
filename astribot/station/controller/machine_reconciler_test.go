@@ -90,7 +90,7 @@ func TestServerMachineProjectsNodeJoinWithoutRobotInspection(t *testing.T) {
 	machine.Spec.Admit = &stationv1alpha1.MachineAdmit{ClusterID: "robots", Type: stationv1alpha1.MachineCategoryServer, RequestedBy: "alice", RequestedAt: metav1.Now()}
 	// Looked at between its admission and its NodeJoin's creation.
 	machine.Status.Problem, machine.Status.Message = stationv1alpha1.MachineJoinNotStarted, "Server admission exists but its NodeJoin has not been created"
-	join := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "robots.server-02", Labels: map[string]string{MachineLabel: machine.Name}},
+	join := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "robots.server-02", Labels: map[string]string{stationv1alpha1.MachineLabel: machine.Name}},
 		Spec:   rlarkv1alpha1.NodeJoinSpec{ClusterID: "robots", NodeName: "server-02"},
 		Status: rlarkv1alpha1.NodeJoinStatus{Phase: "Running", Stage: "Install"}}
 	r, c, inspections := machineFixture(t, machine, join)
@@ -196,7 +196,7 @@ func TestTenMachinesAdmittedAtOnceGetTenNamesAndTenJoins(t *testing.T) {
 			t.Fatal(err)
 		}
 		if operation.Spec.Admission != admission.Name || operation.Spec.NodeClass != "s1u" || operation.Spec.SSH.Jump.Address != machine.Status.Entry.Address ||
-			operation.Spec.SSH.Jump.HostKeyFingerprint != factoryKey || operation.Spec.SSH.HostKeyFingerprint != stored.Status.NodeHostKeyFingerprint || operation.Labels[MachineLabel] != machine.Name {
+			operation.Spec.SSH.Jump.HostKeyFingerprint != factoryKey || operation.Spec.SSH.HostKeyFingerprint != stored.Status.NodeHostKeyFingerprint || operation.Labels[stationv1alpha1.MachineLabel] != machine.Name {
 			t.Fatalf("operation %s: %+v", operation.Name, operation.Spec)
 		}
 	}
@@ -330,7 +330,7 @@ func TestAMachineIsNumberedByItsBodysSerial(t *testing.T) {
 func TestAMachineItsVendorHoldsJoinsWithItsTunnelAlone(t *testing.T) {
 	ctx := context.Background()
 	machine := discoveredMachine(1, true)
-	machine.Spec.Admit.Holder = RobotHeldVendor
+	machine.Spec.Admit.Holder = stationv1alpha1.RobotHeldVendor
 	r, c, inspections := machineFixture(t, machine)
 	inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
 	if _, err := r.Reconcile(ctx, machineRequest(machine)); err != nil {
@@ -343,8 +343,8 @@ func TestAMachineItsVendorHoldsJoinsWithItsTunnelAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	stages, _ := operationStages(operation)
-	if operation.Spec.Holder != RobotHeldVendor || stages[len(stages)-1] != "Install" || admission.Spec.Labels[RobotHolderLabel] != RobotHeldVendor ||
-		!strings.Contains(admission.Annotations[machineLabelsAnnotation], RobotHolderLabel) {
+	if operation.Spec.Holder != stationv1alpha1.RobotHeldVendor || stages[len(stages)-1] != "Install" || admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldVendor ||
+		!strings.Contains(admission.Annotations[stationv1alpha1.MachineOwnLabelsAnnotation], stationv1alpha1.RobotHolderLabel) {
 		t.Fatalf("the join of a machine its vendor holds: %+v %v %+v", operation.Spec, stages, admission)
 	}
 	operation.Status.Phase = "Succeeded"
@@ -367,7 +367,7 @@ func TestAMachineItsVendorHoldsJoinsWithItsTunnelAlone(t *testing.T) {
 func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	ctx := context.Background()
 	machine := discoveredMachine(1, true)
-	machine.Spec.Admit.Holder = RobotHeldVendor
+	machine.Spec.Admit.Holder = stationv1alpha1.RobotHeldVendor
 	r, c, inspections := machineFixture(t, machine)
 	inspections.seen[machine.Status.Entry.Address] = MachineInspection{Serial: "1794925030600", NodeHostKey: "SHA256:node"}
 	stored, admission, operation := &stationv1alpha1.Machine{}, &stationv1alpha1.NodeAdmission{}, &stationv1alpha1.NodeOperation{}
@@ -407,9 +407,9 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	step()
 	finish("Succeeded")
 	// Asked to be RLark's, it is joined for it, and stays its vendor's until the vendor's software lets go.
-	ask(RobotHeldRLark)
-	if stages, _ := operationStages(operation); operation.Spec.Action != "Join" || operation.Spec.Holder != RobotHeldRLark || stages[0] != "Idle" || slices.Contains(stages, "RotateEntryHostKey") ||
-		admission.Spec.Labels[RobotHolderLabel] != RobotHeldVendor {
+	ask(stationv1alpha1.RobotHeldRLark)
+	if stages, _ := operationStages(operation); operation.Spec.Action != "Join" || operation.Spec.Holder != stationv1alpha1.RobotHeldRLark || stages[0] != "Idle" || slices.Contains(stages, "RotateEntryHostKey") ||
+		admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("the takeover: %+v %v", operation.Spec, admission.Spec.Labels)
 	}
 	// Its vendor's software did not let go: asked again, it begins again.
@@ -418,22 +418,22 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 		t.Fatalf("a takeover that stopped: %+v", stored.Status)
 	}
 	before := operation.Name
-	ask(RobotHeldRLark)
-	if operation.Name == before || operation.Spec.Holder != RobotHeldRLark {
+	ask(stationv1alpha1.RobotHeldRLark)
+	if operation.Name == before || operation.Spec.Holder != stationv1alpha1.RobotHeldRLark {
 		t.Fatalf("asked again: %s", operation.Name)
 	}
-	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), RobotHeldRLark); err != nil {
+	if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), stationv1alpha1.RobotHeldRLark); err != nil {
 		t.Fatal(err)
 	}
 	finish("Succeeded")
 	calls := inspections.calls
 	step()
-	if stored.Status.Phase != stationv1alpha1.MachineJoined || operation.Spec.Holder != RobotHeldRLark || inspections.calls != calls {
+	if stored.Status.Phase != stationv1alpha1.MachineJoined || operation.Spec.Holder != stationv1alpha1.RobotHeldRLark || inspections.calls != calls {
 		t.Fatalf("a robot RLark holds: %+v", stored.Status)
 	}
 	// Asked to be its vendor's again, it is returned, and is RLark's until that is done.
-	ask(RobotHeldVendor)
-	if stages, _ := operationStages(operation); operation.Spec.Action != "Return" || operation.Spec.SSH == nil || admission.Spec.Labels[RobotHolderLabel] != RobotHeldRLark ||
+	ask(stationv1alpha1.RobotHeldVendor)
+	if stages, _ := operationStages(operation); operation.Spec.Action != "Return" || operation.Spec.SSH == nil || admission.Spec.Labels[stationv1alpha1.RobotHolderLabel] != stationv1alpha1.RobotHeldRLark ||
 		slices.Contains(stages, "PowerOff") {
 		t.Fatalf("the return: %+v %v", operation.Spec, admission.Spec.Labels)
 	}
@@ -442,7 +442,7 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	}
 	finish("Succeeded")
 	// It kept its components: taken over again they are only started.
-	ask(RobotHeldRLark)
+	ask(stationv1alpha1.RobotHeldRLark)
 	if stages, _ := operationStages(operation); stages[0] != "Resume" || slices.Contains(stages, "Install") {
 		t.Fatalf("a takeover of a robot that kept its components: %v", stages)
 	}
@@ -517,7 +517,7 @@ func TestRejoinOfAMachineNoClassRecognisesUsesTheKeyItWasAdmittedWith(t *testing
 		// A scan has seen another key at its hardware address since it joined.
 		machine.Status.Entry.HostKeyFingerprint = seen
 		machine.Status.Phase, machine.Status.ClusterID, machine.Status.NodeName, machine.Status.Serial = stationv1alpha1.MachineJoined, "robots", "s1u-07-x86", "1794925030610"
-		admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86", Annotations: map[string]string{EntryHostKeyAnnotation: test.own}}, Spec: stationv1alpha1.NodeAdmissionSpec{
+		admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86", Annotations: map[string]string{stationv1alpha1.EntryHostKeyAnnotation: test.own}}, Spec: stationv1alpha1.NodeAdmissionSpec{
 			ClusterID: "robots", Serial: machine.Status.Serial, NodeClass: "s1u", Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"},
 		}}
 		enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86"}, Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "robots", NodeUID: "node-uid"}}
@@ -571,7 +571,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	machine.Spec.RejoinRequestID = "retry-001"
 	machine.Status.Phase, machine.Status.ClusterID, machine.Status.NodeName, machine.Status.Serial, machine.Status.NodeHostKeyFingerprint = stationv1alpha1.MachineJoined, "robots", "s1u-07-x86", "1794925030610", "SHA256:node"
 	entry := machine.Status.Entry
-	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86", Annotations: map[string]string{EntryHostKeyAnnotation: "SHA256:entry-own"}}, Spec: stationv1alpha1.NodeAdmissionSpec{
+	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86", Annotations: map[string]string{stationv1alpha1.EntryHostKeyAnnotation: "SHA256:entry-own"}}, Spec: stationv1alpha1.NodeAdmissionSpec{
 		ClusterID: "robots", Serial: machine.Status.Serial, NodeClass: "s1u", Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryRobot, Model: "s1u"},
 	}}
 	enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-07-x86"}, Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "robots", NodeUID: "node-uid"}}
@@ -590,7 +590,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
 		t.Fatal(err)
 	}
-	if operation.Spec.Action != "Join" || operation.Spec.NodeName != admission.Name || operation.Spec.NodeUID != "node-uid" || operation.Spec.Admission != admission.Name || operation.Spec.SSH == nil || operation.Spec.SSH.User != "robot" || operation.Spec.SSH.Jump.Address != entry.Address || operation.Annotations[machineRequestAnnotation] != "1" {
+	if operation.Spec.Action != "Join" || operation.Spec.NodeName != admission.Name || operation.Spec.NodeUID != "node-uid" || operation.Spec.Admission != admission.Name || operation.Spec.SSH == nil || operation.Spec.SSH.User != "robot" || operation.Spec.SSH.Jump.Address != entry.Address || operation.Annotations[stationv1alpha1.MachineRequestAnnotation] != "1" {
 		t.Fatalf("rejoin operation did not use the existing node and class credentials: %+v", operation.Spec)
 	}
 	after := &stationv1alpha1.NodeAdmission{}
@@ -640,7 +640,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Status().Update(ctx, operation); err != nil {
 		t.Fatal(err)
 	}
-	stored.Spec.Admit.Holder, stored.Spec.Admit.Offline = RobotHeldVendor, true
+	stored.Spec.Admit.Holder, stored.Spec.Admit.Offline = stationv1alpha1.RobotHeldVendor, true
 	stored.Generation++
 	if err := c.Update(ctx, stored); err != nil {
 		t.Fatal(err)
@@ -652,7 +652,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 		t.Fatal(err)
 	}
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil ||
-		stored.Status.Operation == retried || strings.HasPrefix(operation.Spec.RequestID, "rejoin-") || operation.Spec.Holder != RobotHeldVendor {
+		stored.Status.Operation == retried || strings.HasPrefix(operation.Spec.RequestID, "rejoin-") || operation.Spec.Holder != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("a change of hands after a stopped rejoin: %+v %+v %v", stored.Status, operation.Spec, err)
 	}
 }
@@ -787,7 +787,7 @@ func TestAMachineSaysHowItsJoinGoesAndWhatIsWrongWithIt(t *testing.T) {
 	_ = c.Status().Update(ctx, operation)
 	admission := &stationv1alpha1.NodeAdmission{}
 	_ = c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, admission)
-	admission.Annotations[EntryHostKeyAnnotation] = "SHA256:its-own"
+	admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation] = "SHA256:its-own"
 	_ = c.Update(ctx, admission)
 	if got := status(machine); got.Phase != stationv1alpha1.MachineJoined || got.Entry.HostKeyFingerprint != "SHA256:its-own" {
 		t.Fatalf("a machine whose join succeeded: %+v", got)
@@ -827,7 +827,7 @@ func TestAJoinedMachineForgetsTheProblemOfItsRepairedClass(t *testing.T) {
 	machine.Status.Phase, machine.Status.ClusterID, machine.Status.NodeName = stationv1alpha1.MachineJoined, "robots", "s1u-01-x86"
 	machine.Status.Entry.HostKeyFingerprint = "SHA256:its-own"
 	r, c, inspections := machineFixture(t, machine, &stationv1alpha1.NodeAdmission{Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "robots"},
-		ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-01-x86", Annotations: map[string]string{EntryHostKeyAnnotation: "SHA256:its-own"}}})
+		ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: "s1u-01-x86", Annotations: map[string]string{stationv1alpha1.EntryHostKeyAnnotation: "SHA256:its-own"}}})
 	class := &stationv1alpha1.NodeClass{}
 	if err := c.Get(ctx, types.NamespacedName{Name: "s1u"}, class); err != nil {
 		t.Fatal(err)
@@ -985,7 +985,7 @@ func TestAJoinedRoutedRobotSeenAtANewAddressKeepsItsMachineAndHolder(t *testing.
 
 	joined := discoveredMachine(1, true)
 	joined.Name = "lab-ipc0a83d1e"
-	joined.Spec.Admit.Holder = RobotHeldVendor
+	joined.Spec.Admit.Holder = stationv1alpha1.RobotHeldVendor
 	joined.Status.Phase = stationv1alpha1.MachineJoined
 	joined.Status.ClusterID = "robots"
 	joined.Status.NodeName = "s1u-350"
@@ -1014,7 +1014,7 @@ func TestAJoinedRoutedRobotSeenAtANewAddressKeepsItsMachineAndHolder(t *testing.
 		t.Fatalf("joined Machine missing: %v", err)
 	}
 	if joined.Status.Phase != stationv1alpha1.MachineJoined || joined.Status.NodeName != "s1u-350" ||
-		joined.Spec.Admit.Holder != RobotHeldVendor || joined.Status.Entry.Address != "192.168.61.45" ||
+		joined.Spec.Admit.Holder != stationv1alpha1.RobotHeldVendor || joined.Status.Entry.Address != "192.168.61.45" ||
 		joined.Status.Entry.DiscoveryScanID != "scan-2" {
 		t.Fatalf("joined Machine did not keep identity at new address: spec=%+v status=%+v", joined.Spec, joined.Status)
 	}
@@ -1053,16 +1053,16 @@ func TestARobotJoinedBeforeItCouldChangeHandsIsReturned(t *testing.T) {
 	if stored.Status.Phase != stationv1alpha1.MachineJoined || operation.Spec.Holder != "" {
 		t.Fatalf("joined without a holder: %+v %+v", stored.Status, operation.Spec)
 	}
-	if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, RobotHeldRLark); err != nil {
+	if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, stationv1alpha1.RobotHeldRLark); err != nil {
 		t.Fatal(err)
 	}
-	stored.Spec.Admit.Holder = RobotHeldVendor
+	stored.Spec.Admit.Holder = stationv1alpha1.RobotHeldVendor
 	stored.Generation++
 	if err := c.Update(ctx, stored); err != nil {
 		t.Fatal(err)
 	}
 	step()
-	if operation.Spec.Action != "Return" || operation.Spec.Holder != RobotHeldVendor {
+	if operation.Spec.Action != "Return" || operation.Spec.Holder != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("the return: %+v", operation.Spec)
 	}
 }
@@ -1105,10 +1105,12 @@ func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *tes
 	}
 	step(false)
 	step(true)
-	if err := setRobotHolder(ctx, r.Reader, r.Client, admission, RobotHeldRLark); err != nil {
+	if err := setRobotHolder(ctx, r.Reader, r.Client, admission, stationv1alpha1.RobotHeldRLark); err != nil {
 		t.Fatal(err)
 	}
-	ask(func(admit *stationv1alpha1.MachineAdmit) { admit.Holder, admit.Offline = RobotHeldVendor, true })
+	ask(func(admit *stationv1alpha1.MachineAdmit) {
+		admit.Holder, admit.Offline = stationv1alpha1.RobotHeldVendor, true
+	})
 	step(false)
 	if stages, _ := operationStages(operation); operation.Spec.Action != "Return" || !slices.Equal(stages, []string{"Preflight", "Drain", "DeleteNode", "Hold"}) {
 		t.Fatalf("the return without the robot: %+v %v", operation.Spec, stages)
@@ -1147,7 +1149,7 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 		{"its name taken by an earlier Machine's operation", func(t *testing.T, c client.Client, stored *stationv1alpha1.Machine, _ *stationv1alpha1.NodeOperation) {
 			earlier := &stationv1alpha1.NodeOperation{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "agents-robots", Name: fmt.Sprintf("join-s1u-01-x86-%d", stored.Generation+1)},
-				Spec:       stationv1alpha1.NodeOperationSpec{RequestID: "lab-earlier-2", Action: "Return", NodeName: "s1u-01-x86", Holder: RobotHeldVendor},
+				Spec:       stationv1alpha1.NodeOperationSpec{RequestID: "lab-earlier-2", Action: "Return", NodeName: "s1u-01-x86", Holder: stationv1alpha1.RobotHeldVendor},
 			}
 			if err := c.Create(context.Background(), earlier); err != nil {
 				t.Fatal(err)
@@ -1190,17 +1192,17 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 				t.Fatal(err)
 			}
 			reconcile()
-			if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, RobotHeldRLark); err != nil {
+			if err := setRobotHolder(ctx, r.Reader, r.Client, types.NamespacedName{Namespace: "agents-robots", Name: "s1u-01-x86"}, stationv1alpha1.RobotHeldRLark); err != nil {
 				t.Fatal(err)
 			}
 			tc.setup(t, c, stored, joined)
-			stored.Spec.Admit.Holder = RobotHeldVendor
+			stored.Spec.Admit.Holder = stationv1alpha1.RobotHeldVendor
 			stored.Generation++
 			if err := c.Update(ctx, stored); err != nil {
 				t.Fatal(err)
 			}
 			returned := reconcile()
-			if returned.Spec.Action != "Return" || returned.Spec.Holder != RobotHeldVendor || returned.Status.Phase != "" {
+			if returned.Spec.Action != "Return" || returned.Spec.Holder != stationv1alpha1.RobotHeldVendor || returned.Status.Phase != "" {
 				t.Fatalf("no return of its own began: %s %+v %+v", stored.Status.Operation, returned.Spec, returned.Status)
 			}
 			// A pass whose status write was lost comes again: it finds the return it began.
@@ -1222,5 +1224,5 @@ func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(
 
 // vendorKeepsComponents is what the end of a return (Hold) writes on a robot's admission.
 func vendorKeepsComponents(admission *stationv1alpha1.NodeAdmission) {
-	holdRobot(admission, RobotHeldVendor, true)
+	holdRobot(admission, stationv1alpha1.RobotHeldVendor, true)
 }

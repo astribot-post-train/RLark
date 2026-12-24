@@ -99,7 +99,7 @@ func (s machineStage) take(ctx context.Context, node *ssh.Client, sudo []byte) (
 	if err := s.Writer.Patch(ctx, managementNode(s.op.Namespace, s.op.Spec.NodeName), wanted); err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("write the power the robot is wanted at: %w", err)
 	}
-	return power, setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), RobotHeldRLark)
+	return power, setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), stationv1alpha1.RobotHeldRLark)
 }
 
 // resume takes over a robot that kept its components. One that has them no
@@ -119,7 +119,7 @@ func (s machineStage) resume(ctx context.Context) (done bool, nodeUID string, er
 		return false, "", err
 	}
 	if said["gone"] != "" {
-		if err := setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), RobotHeldVendor); err != nil {
+		if err := setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), stationv1alpha1.RobotHeldVendor); err != nil {
 			return false, "", err
 		}
 		return false, "", fmt.Errorf("%w: the robot no longer has its node's components (%s); take it over again and it is installed anew", ErrInstallerFailed, said["gone"])
@@ -189,7 +189,7 @@ func (s machineStage) park(ctx context.Context) (done bool, nodeUID string, err 
 func (d *InstallerJoinDriver) hold(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
 	name := types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}
 	err := updateRobotAdmission(ctx, d.Reader, d.Writer, name, func(admission *stationv1alpha1.NodeAdmission) {
-		holdRobot(admission, RobotHeldVendor, true)
+		holdRobot(admission, stationv1alpha1.RobotHeldVendor, true)
 		oweHandover(admission, op.Annotations[robotOfflineOperation] != "", d.Now())
 	})
 	return err == nil, "", err
