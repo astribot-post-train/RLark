@@ -12,39 +12,27 @@ STALE_SECONDS = 2.0
 
 def decode(data, dimensions):
     """The advertised fields of one message of the two pinned ROS wire types: a joint group's of ``dimensions`` joints,
-    or an endpoint's (None)."""
-    if len(data) > 4096:
-        raise ValueError("message exceeds limit")
+    or an endpoint's (None). Its layout is the type's, which receive checked; its numbers may be anything."""
     _, seconds, nanos, frame_size = struct.unpack_from("<4I", data)
-    if nanos >= 1_000_000_000 or frame_size > 128 or 16 + frame_size > len(data):
-        raise ValueError("invalid ROS header")
     frame = data[16:16 + frame_size].decode("utf-8")
     offset = 16 + frame_size
     sample = {"sourceUnixSeconds": seconds + nanos / 1e9} if seconds or nanos else {}
     if dimensions is not None:
         return dict(sample, **joint_vectors(data, offset, dimensions))
-    sample.update(endpoint_pose(data, offset))
+    pose = struct.unpack_from("<7d", data, offset)
+    if not all(map(math.isfinite, pose)) or not math.isclose(math.hypot(*pose[3:]), 1.0, abs_tol=0.01):
+        raise ValueError("invalid pose")
+    sample.update(position=pose[:3], quaternion=pose[3:])
     if frame:
         sample["frame"] = frame
     return sample
 
 
-def endpoint_pose(data, offset):
-    pose = struct.unpack_from("<7d", data, offset)
-    if not all(map(math.isfinite, pose)) or not math.isclose(math.hypot(*pose[3:]), 1.0, abs_tol=0.01):
-        raise ValueError("invalid pose")
-    return dict(position=pose[:3], quaternion=pose[3:])
-
-
 def joint_vectors(data, offset, dimensions):
     """The position and velocity of a joint group's ``dimensions`` joints, each where it is sent and finite."""
-    if offset == len(data):
-        raise ValueError("missing joint mode")
     offset += 1  # mode
     names, = struct.unpack_from("<I", data, offset)
     offset += 4
-    if names not in (0, dimensions):
-        raise ValueError("invalid joint name count")
     for _ in range(names):
         size, = struct.unpack_from("<I", data, offset)
         offset += 4 + size
@@ -94,7 +82,6 @@ class Latest:
 def subscribe(rospy, profile, body, uid):
     """Attach read-only ROS subscriptions and return a snapshot reader."""
     groups = {group["id"]: group["dimensions"] for group in profile["jointGroups"]}
-    endpoints = profile["endpoints"]
     latest = Latest()
 
     def receive(raw, subscription):
@@ -113,7 +100,7 @@ def subscribe(rospy, profile, body, uid):
     for key, size in groups.items():
         rospy.Subscriber("/astribot_%s/joint_space_states" % key, rospy.AnyMsg, receive,
                          (("joint", key), JOINT_TYPE, size), queue_size=1)
-    for key in endpoints:
+    for key in profile["endpoints"]:
         rospy.Subscriber("/astribot_%s/endpoint_current_states" % key, rospy.AnyMsg, receive,
                          (("endpoint", key), ENDPOINT_TYPE, None), queue_size=1)
 
@@ -122,7 +109,7 @@ def subscribe(rospy, profile, body, uid):
         return {
             "version": profile["version"], "nodeUID": uid, "body": body,
             "joints": [latest.read(("joint", group), now) for group in groups],
-            "endpoints": [latest.read(("endpoint", point), now) for point in endpoints],
+            "endpoints": [latest.read(("endpoint", point), now) for point in profile["endpoints"]],
         }
 
     return snapshot
