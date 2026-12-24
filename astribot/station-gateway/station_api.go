@@ -56,6 +56,26 @@ func stationAPIOf(directory string) (string, []byte, error) {
 	return api.URL, ca, nil
 }
 
+// stationAPISource is what the keeper's pod was given of Station API, and the
+// directory of the service's configuration to lay it in.
+type stationAPISource struct{ directory, url, caFile string }
+
+// lay keeps station-api.json and its CA (written first) beside the service's
+// configuration, so a machine installed earlier or whose Station API moved
+// gets them with the DaemonSet.
+func (s stationAPISource) lay() error {
+	ca, err := os.ReadFile(s.caFile)
+	if err != nil {
+		return err
+	}
+	if _, err := storeFile(filepath.Join(s.directory, "ca.crt"), ca, 0644); err != nil {
+		return err
+	}
+	pointer, _ := json.Marshal(stationAPI{URL: s.url, CA: "ca.crt"})
+	_, err = storeFile(filepath.Join(s.directory, stationAPIFile), append(pointer, '\n'), 0644)
+	return err
+}
+
 // stationClient asks Station API under this node's own identity, its
 // WireGuard key, and remembers for the healer how that last went.
 type stationClient struct {

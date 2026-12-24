@@ -1,15 +1,14 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
+	_ "embed"
 	"errors"
 	"fmt"
-	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,26 +18,34 @@ import (
 // keeper keeps the machine's own station-gateway service at the version of
 // the image of the station-agent-host DaemonSet it runs in. Replacing the
 // program does not touch the tunnel (the device is the kernel's); the unit
-// (Restart=always) starts the new file. A new program on trial (.trial) that
-// does not stay up and reconcile within the wait is replaced by the one
-// before it (.previous) and not tried again (.rejected). A machine restarted
-// during a trial takes the old program back by itself (trialGuard): the
-// tunnel may be its only way to the cluster.
+// (Restart=always) starts the new file. A new program on trial that does not
+// stay up and reconcile within the wait is replaced by the one before it and
+// not tried again. A machine restarted during a trial takes the old program
+// back by itself (trialGuard): the tunnel may be its only way to the cluster.
 type keeper struct {
 	self        string // this program's own file
 	target      string // the machine's program as this container sees it
 	name        string // the same file as the machine's unit names it
 	observation string // the file the service rewrites with every good pass
 	dropIn      string // the directory of the unit's drop-ins
-	// Where the service asks for its own document (document.go): the
-	// directory of its configuration, and what is kept there.
-	apiDirectory, apiURL, apiCA string
-	proc                        string
-	wait, stay                  time.Duration
-	signal                      func(pid int) error
-	sleep                       func(time.Duration)
-	now                         func() time.Time
+	api         stationAPISource
+	proc        string
+	wait, stay  time.Duration
+	signal      func(pid int) error
+	sleep       func(time.Duration)
+	now         func() time.Time
 }
+
+// What a trial leaves beside the machine's program, each the program's path
+// with one of these after it. trial-guard.conf spells them out too.
+const (
+	trialMark       = ".trial" // the digest on trial and the boot it began in
+	trialOverMark   = ".trial-of-an-earlier-boot"
+	previousProgram = ".previous"
+	interruptedMark = ".interrupted" // the digest of the trial a restart cut short
+	rejectedMark    = ".rejected"    // the digest that is not tried again
+	failureMark     = ".failure"     // why the last pass failed
+)
 
 func newKeeper(target, name, observation, dropIn string) (*keeper, error) {
 	self, err := os.Executable()
@@ -48,21 +55,6 @@ func newKeeper(target, name, observation, dropIn string) (*keeper, error) {
 	return &keeper{self: self, target: target, name: name, observation: observation, dropIn: dropIn, proc: "/proc",
 		wait: 2 * time.Minute, stay: 30 * time.Second,
 		signal: func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }, sleep: time.Sleep, now: time.Now}, nil
-}
-
-// digest streams the file through the hash: the programs it is used on are
-// megabytes, read every few seconds by the keeper and its readiness probe.
-func digest(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // running lists the service's processes: pid and whether the file it was
@@ -111,9 +103,9 @@ func (k *keeper) running() (map[int]bool, error) {
 	return found, nil
 }
 
-// current reports whether a process of the file at the path is running, after
-// telling every process of a file that is no longer there to end.
-func (k *keeper) current() (bool, error) {
+// endOutdated tells every process of a file that is no longer at the path to
+// end, and reports whether one of the file that is there runs.
+func (k *keeper) endOutdated() (bool, error) {
 	processes, err := k.running()
 	if err != nil {
 		return false, err
@@ -129,7 +121,9 @@ func (k *keeper) current() (bool, error) {
 	return found, nil
 }
 
-func (k *keeper) put(from string) error {
+// replaceProgram puts the file in place of the machine's program and ends the
+// processes of the one before it, which the unit then starts anew.
+func (k *keeper) replaceProgram(from string) error {
 	program, err := os.Open(from)
 	if err != nil {
 		return err
@@ -138,7 +132,7 @@ func (k *keeper) put(from string) error {
 	if err = replaceFile(k.target, program, 0755); err != nil {
 		return err
 	}
-	_, err = k.current()
+	_, err = k.endOutdated()
 	return err
 }
 
@@ -150,62 +144,40 @@ func (k *keeper) reconciling() bool {
 
 // trialGuard is the unit's drop-in, read by systemd at boot: a trial of an
 // earlier boot gives way to the program before it. The first trial a restart
-// cuts short is tried again (.interrupted), the second is the version's last
-// (.rejected). This boot's trials are the keeper's. It is written with its
-// continued lines joined: a container node reads the drop-in line by line.
-const trialGuard = `# Written by station-gateway --keep-host-program (station-agent-host).
-[Service]
-ExecStartPre=/bin/sh -c '\
-  p=%s; \
-  [ -e $$p.trial ] || exit 0; \
-  [ "$$(cut -d" " -f2 $$p.trial)" != "$$(cat /proc/sys/kernel/random/boot_id)" ] || exit 0; \
-  d=$$(cut -d" " -f1 $$p.trial); \
-  cp -p $$p.previous $$p.back && mv $$p.back $$p || exit 1; \
-  if [ "$$(cat $$p.interrupted 2>/dev/null)" = "$$d" ]; \
-    then echo $$d > $$p.rejected; else echo $$d > $$p.interrupted; fi; \
-  mv $$p.trial $$p.trial-of-an-earlier-boot'
-`
+// cuts short is tried again (interrupted), the second is the version's last
+// (rejected). This boot's trials are the keeper's.
+//
+//go:embed trial-guard.conf
+var trialGuard string
 
+// guard writes the drop-in with its continued lines joined: a container node
+// reads it line by line.
 func (k *keeper) guard() error {
-	content := strings.ReplaceAll(fmt.Sprintf(trialGuard, k.name), "\\\n", "")
+	content := strings.NewReplacer("PROGRAM", k.name, "\\\n", "").Replace(trialGuard)
 	_, err := storeFile(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
 	return err
 }
 
-// lay keeps station-api.json and its CA (written first) beside the service's
-// configuration, from what this pod was given, so a machine installed earlier
-// or whose Station API moved gets them with the DaemonSet.
-func (k *keeper) lay() error {
-	ca, err := os.ReadFile(k.apiCA)
-	if err != nil {
-		return err
-	}
-	pointer, _ := json.Marshal(stationAPI{URL: k.apiURL, CA: "ca.crt"})
-	for _, file := range []struct {
-		name    string
-		content []byte
-	}{{"ca.crt", ca}, {stationAPIFile, append(pointer, '\n')}} {
-		if _, err := storeFile(filepath.Join(k.apiDirectory, file.name), file.content, 0644); err != nil {
-			return err
-		}
-	}
-	return nil
+// rejected is whether the version of this digest failed its trial here.
+func (k *keeper) rejected(own string) bool {
+	digest, _ := os.ReadFile(k.target + rejectedMark)
+	return strings.TrimSpace(string(digest)) == own
 }
 
-// settledState is what the pod's readiness says: no trial stands, this
+// readiness is what the pod's readiness says: no trial stands, this
 // version was not rejected, and a machine that has this version runs it.
-func (k *keeper) settledState() error {
+func (k *keeper) readiness() error {
 	own, err := digest(k.self)
 	if err != nil {
 		return err
 	}
-	if rejected, _ := os.ReadFile(k.target + ".rejected"); strings.TrimSpace(string(rejected)) == own {
+	if k.rejected(own) {
 		return errors.New("this version was rejected on this machine")
 	}
-	if _, err := os.Stat(k.target + ".trial"); err == nil {
+	if _, err := os.Stat(k.target + trialMark); err == nil {
 		return errors.New("a new program is on trial")
 	}
-	if failure, err := os.ReadFile(k.target + ".failure"); err == nil {
+	if failure, err := os.ReadFile(k.target + failureMark); err == nil {
 		return errors.New("the last pass failed: " + strings.TrimSpace(string(failure)))
 	}
 	theirs, err := digest(k.target)
@@ -216,12 +188,10 @@ func (k *keeper) settledState() error {
 	if err != nil {
 		return err
 	}
-	for _, running := range processes {
-		if running {
-			return nil
-		}
+	if !slices.Contains(slices.Collect(maps.Values(processes)), true) {
+		return errors.New("the machine has this version and does not run it")
 	}
-	return errors.New("the machine has this version and does not run it")
+	return nil
 }
 
 // pass does one round and says what state the machine is left in.
@@ -230,27 +200,26 @@ func (k *keeper) pass() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, _ := os.ReadFile(k.target + ".trial")
+	data, _ := os.ReadFile(k.target + trialMark)
 	trial, _, _ := strings.Cut(strings.TrimSpace(string(data)), " ")
-	switch trial {
-	case "":
-	case own:
+	if trial == own {
 		// A trial this program began and did not see the end of.
-		if _, err = k.current(); err != nil {
+		if _, err = k.endOutdated(); err != nil {
 			return "", err
 		}
 		return k.judge(own)
-	default:
+	}
+	if trial != "" {
 		// A trial of another version: the program before it is the known one.
-		if err = k.put(k.target + ".previous"); err != nil {
+		if err = k.replaceProgram(k.target + previousProgram); err != nil {
 			return "", err
 		}
-		if err = os.Remove(k.target + ".trial"); err != nil {
+		if err = os.Remove(k.target + trialMark); err != nil {
 			return "", err
 		}
 		return "took back an unfinished trial", nil
 	}
-	if rejected, _ := os.ReadFile(k.target + ".rejected"); strings.TrimSpace(string(rejected)) == own {
+	if k.rejected(own) {
 		return "rejected", nil
 	}
 	theirs, err := digest(k.target)
@@ -258,7 +227,7 @@ func (k *keeper) pass() (string, error) {
 		return "", err
 	}
 	if theirs == own {
-		if running, err := k.current(); err != nil || running {
+		if running, err := k.endOutdated(); err != nil || running {
 			return "kept", err
 		}
 		return "kept, waiting for the service to start it", nil
@@ -275,25 +244,25 @@ func (k *keeper) pass() (string, error) {
 
 // judge ends the trial of this program: it stays, or the one before it comes back and this version is not tried again.
 func (k *keeper) judge(own string) (string, error) {
-	if reason := k.settled(); reason != "" {
-		if err := os.WriteFile(k.target+".rejected", []byte(own+"\n"), 0644); err != nil {
+	if reason := k.awaitTrial(); reason != "" {
+		if err := os.WriteFile(k.target+rejectedMark, []byte(own+"\n"), 0644); err != nil {
 			return "", err
 		}
-		if err := k.put(k.target + ".previous"); err != nil {
+		if err := k.replaceProgram(k.target + previousProgram); err != nil {
 			return "", fmt.Errorf("%s, and the program before it could not be put back: %w", reason, err)
 		}
-		if err := os.Remove(k.target + ".trial"); err != nil {
+		if err := os.Remove(k.target + trialMark); err != nil {
 			return "", err
 		}
 		return "rejected", errors.New(reason + ": the program before it is back")
 	}
-	os.Remove(k.target + ".interrupted")
-	os.Remove(k.target + ".trial-of-an-earlier-boot")
-	return "replaced", os.Remove(k.target + ".trial")
+	os.Remove(k.target + interruptedMark)
+	os.Remove(k.target + trialOverMark)
+	return "replaced", os.Remove(k.target + trialMark)
 }
 
 // begin puts this program in place of the machine's, the one before it kept
-// as .previous, and on trial when it can be judged: a program that is not
+// as the previous, and on trial when it can be judged: a program that is not
 // running cannot be made worse, and its successor cannot be judged by what
 // the machine does without it.
 func (k *keeper) begin(own string) (bool, error) {
@@ -309,7 +278,7 @@ func (k *keeper) begin(own string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	err = replaceFile(k.target+".previous", program, 0755)
+	err = replaceFile(k.target+previousProgram, program, 0755)
 	program.Close()
 	if err != nil {
 		return false, err
@@ -319,18 +288,18 @@ func (k *keeper) begin(own string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if err = replaceFile(k.target+".trial", strings.NewReader(own+" "+strings.TrimSpace(string(boot))+"\n"), 0644); err != nil {
+		if err = replaceFile(k.target+trialMark, strings.NewReader(own+" "+strings.TrimSpace(string(boot))+"\n"), 0644); err != nil {
 			return false, err
 		}
 	}
-	return judged, k.put(k.self)
+	return judged, k.replaceProgram(k.self)
 }
 
-// settled waits for one process of the new file that stays up and reconciles,
+// awaitTrial waits for one process of the new file that stays up and reconciles,
 // and returns why there is none.
-func (k *keeper) settled() string {
-	since, first, seen := k.now(), 0, time.Time{}
-	for k.now().Sub(since) < k.wait {
+func (k *keeper) awaitTrial() string {
+	started, serving, seen := k.now(), 0, time.Time{}
+	for k.now().Sub(started) < k.wait {
 		k.sleep(time.Second)
 		processes, _ := k.running()
 		alive := false
@@ -338,13 +307,13 @@ func (k *keeper) settled() string {
 			if !current {
 				continue
 			}
-			if pid != first {
-				first, seen = pid, k.now()
+			if pid != serving {
+				serving, seen = pid, k.now()
 			}
 			alive = true
 		}
 		if !alive {
-			first = 0
+			serving = 0
 			continue
 		}
 		observed, err := os.Stat(k.observation)
@@ -352,7 +321,7 @@ func (k *keeper) settled() string {
 			return ""
 		}
 	}
-	if first == 0 {
+	if serving == 0 {
 		return "the new program was not running after " + k.wait.String()
 	}
 	return "the new program did not stay up and reconcile within " + k.wait.String()
@@ -365,9 +334,9 @@ func (k *keeper) run(stop <-chan os.Signal) {
 	for {
 		// Not part of the pass: the program is replaced whether or not the
 		// machine can be told where Station API is, and the other way round.
-		if k.apiDirectory != "" {
-			said := "keeping " + stationAPIFile + " for " + k.apiURL
-			if err := k.lay(); err != nil {
+		if k.api.directory != "" {
+			said := "keeping " + stationAPIFile + " for " + k.api.url
+			if err := k.api.lay(); err != nil {
 				said = "keep " + stationAPIFile + ": " + err.Error()
 			}
 			laid.say("", said)
@@ -377,11 +346,11 @@ func (k *keeper) run(stop <-chan os.Signal) {
 		// pod's readiness and for whoever looks at the machine.
 		if err != nil {
 			log.Printf("keep %s: %v", k.name, err)
-			if err := os.WriteFile(k.target+".failure", []byte(err.Error()+"\n"), 0644); err != nil {
+			if err := os.WriteFile(k.target+failureMark, []byte(err.Error()+"\n"), 0644); err != nil {
 				log.Printf("keep %s: %v", k.name, err)
 			}
 		} else {
-			os.Remove(k.target + ".failure")
+			os.Remove(k.target + failureMark)
 		}
 		if next != "" {
 			state.say(k.name+": ", next)

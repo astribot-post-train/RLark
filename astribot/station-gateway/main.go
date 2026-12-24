@@ -95,9 +95,9 @@ func keepHostProgram() {
 	if err != nil {
 		log.Fatalf("keep host program: %v", err)
 	}
-	k.apiDirectory, k.apiURL, k.apiCA = *apiDirectory, *apiURL, *apiCA
+	k.api = stationAPISource{directory: *apiDirectory, url: *apiURL, caFile: *apiCA}
 	if *settled {
-		if err := k.settledState(); err != nil {
+		if err := k.readiness(); err != nil {
 			log.Print(err)
 			os.Exit(1)
 		}
