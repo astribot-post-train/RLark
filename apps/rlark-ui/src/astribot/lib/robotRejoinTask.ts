@@ -162,20 +162,6 @@ export function rejoinObservation(
   return { phase: "Pending", text, title: text, alert: false };
 }
 
-// Follow a Station list's continue token to its last page.
-export async function readOperationPages(
-  readPage: (pageToken: string | undefined) => Promise<{ items: NodeOperation[]; continue?: string }>,
-): Promise<NodeOperation[]> {
-  const items: NodeOperation[] = [];
-  let pageToken: string | undefined;
-  do {
-    const page = await readPage(pageToken);
-    items.push(...page.items);
-    pageToken = page.continue;
-  } while (pageToken);
-  return items;
-}
-
 function createdAt(operation: NodeOperation): number {
   return Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
 }

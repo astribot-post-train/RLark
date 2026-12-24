@@ -9,6 +9,7 @@ import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
+import * as readAllPages from "../../dist/test/astribot/lib/readAllPages.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
@@ -206,7 +207,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
     "../lib/stationKeys": stationKeys,
   };
   const { useStationsData } = loadPage("useStationsData.ts", {
-    ...modules, "../lib/listAllStations": loadPage("../lib/listAllStations.ts", { "../api.js": modules["../api"] }), "./useSiteNodes": loadPage("useSiteNodes.ts", modules),
+    ...modules, "../lib/listAllStations": loadPage("../lib/listAllStations.ts", { "../api.js": modules["../api"], "./readAllPages.js": readAllPages }), "./useSiteNodes": loadPage("useSiteNodes.ts", modules),
   });
   const data = () => render(() => useStationsData({ clusterID: "", publicInventory: false, zh: false }));
   data();
@@ -232,7 +233,9 @@ test("a reload asked for before the cluster filter changed reads the cluster cho
     react, "../../hooks": { useAutoRefresh }, "../../api": { ApiError }, "../i18n": i18n, "../lib/stationKeys": stationKeys,
     "../lib/listAllStations": loadPage("../lib/listAllStations.ts", {
       "../api.js": { stationsApi: { list: async ({ cluster_id }) => { read.push(cluster_id); return { items: [], continue: repeated }; } } },
-    }, { Error }),
+      "./readAllPages.js": readAllPages,
+    }),
+    "../lib/readAllPages": readAllPages,
     "../components/useNodeEvents": { useNodeEvents: () => {} },
     "./useSiteNodes": { useSiteNodes: () => ({ setSiteDataState() {} }) },
   });

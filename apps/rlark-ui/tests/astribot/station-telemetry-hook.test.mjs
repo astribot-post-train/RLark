@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as readAllPages from "../../dist/test/astribot/lib/readAllPages.js";
 import * as stationOverview from "../../dist/test/astribot/lib/stationOverview.js";
 import * as stationTelemetry from "../../dist/test/astribot/lib/stationTelemetry.js";
 import * as stationTrends from "../../dist/test/astribot/lib/stationTrends.js";
@@ -15,7 +16,7 @@ test("a page token that comes back ends the read and is retried at the next poll
     return { items: [], continue: "same" };
   };
   const hook = mountHook("pages/network-observability/useStationTelemetry.ts", {
-    "../../lib/listAllStations": loadModule("lib/listAllStations.ts", { "../api.js": { stationsApi: { list } } }),
+    "../../lib/listAllStations": loadModule("lib/listAllStations.ts", { "../api.js": { stationsApi: { list } }, "./readAllPages.js": readAllPages }),
     "../../lib/stationOverview": stationOverview,
     "../../lib/stationTelemetry": stationTelemetry,
     "../../lib/stationTrends": stationTrends,

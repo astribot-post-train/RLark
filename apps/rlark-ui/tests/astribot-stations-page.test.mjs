@@ -13,6 +13,7 @@ const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/useStationOverlays.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/lib/listAllStations.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/readAllPages.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useSiteNodes.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationAdmissions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useRobotFleetToggles.ts", import.meta.url), "utf8"),

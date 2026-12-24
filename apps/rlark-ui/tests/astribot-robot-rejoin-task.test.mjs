@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { readAllPages } from "../dist/test/astribot/lib/readAllPages.js";
 import {
   clearRejoinObservations,
   publishRejoinObservation,
@@ -13,7 +14,6 @@ import {
   machinesForRejoin,
   newRejoinRequestID,
   pickRejoinOperation,
-  readOperationPages,
   readRejoinTracks,
   rejoinBusy,
   rejoinCoarseKey,
@@ -109,7 +109,7 @@ test("an operation that does not name this cluster is not this card's task", () 
 
 test("list pages follow continue to the last page", async () => {
   const calls = [];
-  const items = await readOperationPages(async (pageToken) => {
+  const items = await readAllPages(async (pageToken) => {
     calls.push(pageToken);
     if (!pageToken) return { items: [operation("join-rejoin-aaaa", "n", "c", "Running")], continue: "page-2" };
     return { items: [operation("join-rejoin-bbbb", "n", "c", "Failed")], continue: "" };
