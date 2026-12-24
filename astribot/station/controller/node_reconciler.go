@@ -103,7 +103,8 @@ func noteReport(node *stationv1alpha1.NetworkEnrollmentNode, observation *statio
 	reported := observation.ReportedAt.Rfc3339Copy()
 	node.LastSeenTime = &reported
 	noteBoot(node, observation, now)
-	setNodeCondition(node, now, nodeCondition("IdentityMatched", metav1.ConditionTrue, "NodeUIDMatched", "the reporting Node is the one this record is of"))
+	setNodeCondition(node, now, nodeCondition("IdentityMatched", metav1.ConditionTrue, "NodeUIDMatched",
+		"the reporting Node is the one this record is of"))
 }
 
 // verifiedConditions hold the report against what others know of the node: its peers, RLark and its admission.
@@ -293,7 +294,8 @@ func (r *NodeReconciler) noteHealed(
 	healed := fmt.Sprintf("RecordRestored: node %s joined again as the same Node after its removal; its station node record is restored", name)
 	if reporting != enrollment.Spec.NodeUID {
 		healed = fmt.Sprintf(
-			"RecordPassedOn: the station node record of %s was of Node UID %s, which is no longer in the cluster; it passed to the Node that joined, UID %s",
+			"RecordPassedOn: the station node record of %s was of Node UID %s, which is no longer in the cluster; "+
+				"it passed to the Node that joined, UID %s",
 			name, enrollment.Spec.NodeUID, reporting)
 	}
 	if admission.Annotations[stationv1alpha1.SelfHealedAnnotation] == healed {

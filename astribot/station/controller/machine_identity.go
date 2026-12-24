@@ -27,7 +27,8 @@ func robotModelRegistered(ctx context.Context, reader client.Reader, model strin
 
 // machineIdentityCondition compares what a node reported of its type with what its admission declares.
 func machineIdentityCondition(
-	ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission, observation *stationv1alpha1.NodeObservation, fresh bool,
+	ctx context.Context, reader client.Reader,
+	admission *stationv1alpha1.NodeAdmission, observation *stationv1alpha1.NodeObservation, fresh bool,
 ) (metav1.Condition, error) {
 	verified := func(status metav1.ConditionStatus, reason, message string) (metav1.Condition, error) {
 		return nodeCondition("IdentityVerified", status, reason, message), nil

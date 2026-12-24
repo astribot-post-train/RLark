@@ -969,7 +969,7 @@ func TestNetworkTellsTheHubsOfADiscoverySiteWhatToLookForAndSaysWhenOneGoesSilen
 }
 
 // A node declared at an address another node holds by its admission is left out, and the network says so: the
-// machine that has the address keeps it (staging 11-17: a new cluster's first hub declared at a robot's address took
+// machine that has the address keeps it (a new cluster's first hub declared at a robot's address would take
 // the robot's tunnel).
 func TestNetworkLeavesOutADeclaredNodeAtAnAddressAnAdmissionHolds(t *testing.T) {
 	siteNetwork := testSiteNetwork()

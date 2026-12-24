@@ -37,7 +37,8 @@ func (p *networkPass) compute(topology network.Topology, previous stationv1alpha
 		p.keepLastAnswers(err)
 		answers.conditions = []metav1.Condition{
 			{Type: "Ready", Status: metav1.ConditionFalse, Reason: "InvalidTopology", Message: err.Error()},
-			{Type: "FullyConnected", Status: metav1.ConditionUnknown, Reason: "InvalidTopology", Message: "no paths are computed for an invalid SiteNetwork"},
+			{Type: "FullyConnected", Status: metav1.ConditionUnknown, Reason: "InvalidTopology",
+				Message: "no paths are computed for an invalid SiteNetwork"},
 		}
 		return answers
 	}

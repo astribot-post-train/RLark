@@ -176,7 +176,8 @@ func assignRelays(nodes []*node, result Result) {
 		} else if leaf.site.Relay != "" {
 			// A relay the site names and the leaf cannot use is said, not
 			// replaced: which hub carries a site's leaves is the declaration's.
-			result.Problems[leaf.ID] = append(result.Problems[leaf.ID], "the site's relay "+leaf.site.Relay+" is not a relaying hub this leaf can dial")
+			result.Problems[leaf.ID] = append(result.Problems[leaf.ID],
+				"the site's relay "+leaf.site.Relay+" is not a relaying hub this leaf can dial")
 		}
 	}
 }

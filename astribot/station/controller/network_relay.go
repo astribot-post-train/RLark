@@ -30,11 +30,13 @@ func (r *NetworkReconciler) gatewayRelayCondition(ctx context.Context, spec stat
 		enabled = true
 		secret := &corev1.Secret{}
 		name := stationv1alpha1.RelayTokenName(site.Name)
-		if err := r.reader.Get(ctx, types.NamespacedName{Namespace: stationv1alpha1.RelayTokenNamespace, Name: name}, secret); apierrors.IsNotFound(err) {
+		err := r.reader.Get(ctx, types.NamespacedName{Namespace: stationv1alpha1.RelayTokenNamespace, Name: name}, secret)
+		switch {
+		case apierrors.IsNotFound(err):
 			missing = append(missing, name)
-		} else if err != nil {
+		case err != nil:
 			unreadable = append(unreadable, name)
-		} else if !validRelayToken(secret.Data["token"]) {
+		case !validRelayToken(secret.Data["token"]):
 			invalid = append(invalid, name)
 		}
 	}

@@ -38,7 +38,7 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 }
 
 func robotNode(state string, ready corev1.ConditionStatus, inUse string) *corev1.Node {
-	// What uses the machine is no reason to keep it (user 12-10: RLark waits for no Run).
+	// What uses the machine is no reason to keep it: RLark waits for no Run.
 	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "s1u-03-x86", UID: "node-uid", Labels: map[string]string{stationv1alpha1.RobotPowerStateLabel: state},
 		Annotations: map[string]string{"rlark.io/in-use": inUse}},
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}

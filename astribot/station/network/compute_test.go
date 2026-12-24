@@ -25,7 +25,7 @@ const (
 	keyDesk  = "uaC5QIh01DyQvTqCObM2dl4hcMIedM5lPYIhkrcQjQQ="
 )
 
-// liveTopology is the site of 2026-11-12 16:10 (six nodes) written as a declaration.
+// liveTopology is the site of six nodes written as a declaration.
 func liveTopology() (Topology, []Member) {
 	topology := Topology{
 		Pool: "10.254.240.0/24", MTU: 1380, Interface: "st-wg0", ListenPort: 51820, KeepaliveSeconds: 25,

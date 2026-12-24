@@ -46,7 +46,8 @@ func linkSummary(links []stationv1alpha1.NetworkEnrollmentLink) string {
 	}
 	var lines []string
 	if unanswered := hubs[stationv1alpha1.NetworkLinkUnanswered]; len(unanswered) > 0 {
-		lines = append(lines, "this node's requests arrive at "+strings.Join(unanswered, ", ")+" and no session forms: the answers do not get back to it")
+		lines = append(lines, "this node's requests arrive at "+strings.Join(unanswered, ", ")+
+			" and no session forms: the answers do not get back to it")
 	}
 	if silent := hubs[stationv1alpha1.NetworkLinkSilent]; len(silent) > 0 && len(silent) == len(links) {
 		lines = append(lines, "nothing arrives from this node at any hub it dials since "+silentSince.UTC().Format(time.RFC3339))

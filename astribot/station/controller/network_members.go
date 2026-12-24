@@ -136,7 +136,8 @@ func (p *networkPass) leftOut(
 		answer.Reason = "the node was removed; a machine admitted under the name takes the record over"
 		return true
 	case nodeState(enrollment) == stationv1alpha1.NodeStateConflict:
-		answer.Reason = "the Node of this name has another UID than the record and no admission let it in: delete the record and it registers again"
+		answer.Reason = "the Node of this name has another UID than the record and no admission let it in: " +
+			"delete the record and it registers again"
 		return true
 	case enrollment.Spec.PublicKey == "":
 		// A node with no key is recorded and is no member of the tunnel.

@@ -77,7 +77,8 @@ func parseOptions() options {
 		"the node installer as a tar (bootstrap/build.sh): "+
 			"machines of a NodeClass are found on their sites' networks and joined from the list of Machines with it")
 	flag.StringVar(&o.addonsDirectory, "addons-dir", "/var/lib/rlark/addons",
-		"directory of what the site's addons publish; a NodeClass's uplink.setup names a file of a built-in addon (this image carries them) or one in it")
+		"directory of what the site's addons publish; "+
+			"a NodeClass's uplink.setup names a file of a built-in addon (this image carries them) or one in it")
 	flag.StringVar(&o.secretsNamespace, "rlark-secrets-namespace", "default",
 		"namespace of the management plane where RLark keeps its secrets; a NodeClass names the passwords of its machines there")
 	flag.StringVar(&o.stationAPIBootstrapURL, "station-api-bootstrap-url", "",

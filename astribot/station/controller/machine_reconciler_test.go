@@ -635,7 +635,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: failedOperation}, operation); err != nil || operation.Status.Phase != "Blocked" {
 		t.Fatalf("the previous failed NodeOperation was not preserved: operation=%+v err=%v", operation.Status, err)
 	}
-	// That rejoin stops too; a change of hands asked after it is an operation of its own (12-08: 291's return).
+	// That rejoin stops too; a change of hands asked after it is an operation of its own.
 	retried := stored.Status.Operation
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: retried}, operation); err != nil {
 		t.Fatal(err)
@@ -1100,7 +1100,7 @@ func TestARobotJoinedBeforeItCouldChangeHandsIsReturned(t *testing.T) {
 	}
 }
 
-// A robot that does not answer is returned without it (12-08: 093, 291, 330 and 347 were off): it leaves its cluster
+// A robot that does not answer is returned without it: it leaves its cluster
 // and is its vendor's at once, its handover owed; once it answers, that handover is a return of its own.
 func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *testing.T) {
 	ctx := context.Background()
@@ -1172,7 +1172,7 @@ func TestARobotThatDoesNotAnswerIsReturnedAndItsHandoverDoneWhenItAnswers(t *tes
 	}
 }
 
-// The returns of 12-03: a robot whose Machine was made anew meets an earlier operation under the name of its return,
+// A robot whose Machine was made anew meets an earlier operation under the name of its return,
 // or its last operation is gone; either way it changes hands, with no record touched by hand.
 func TestARobotIsReturnedThoughItsOperationsNameIsTakenOrItsLastOperationIsGone(t *testing.T) {
 	for _, tc := range []struct {

@@ -39,7 +39,8 @@ func (r *MachineReconciler) inspect(
 ) (reconcile.Result, error) {
 	status := &machine.Status
 	seen, err := r.Inspector.Inspect(ctx, class.Name, MachineAddress{
-		Entry: status.Entry.Address, EntryHostKey: status.Entry.HostKeyFingerprint, Via: status.Entry.Via, NodeHostKey: status.NodeHostKeyFingerprint,
+		Entry: status.Entry.Address, EntryHostKey: status.Entry.HostKeyFingerprint, Via: status.Entry.Via,
+		NodeHostKey: status.NodeHostKeyFingerprint,
 	})
 	if seen.Serial != "" {
 		status.Serial = seen.Serial
@@ -59,7 +60,8 @@ func (r *MachineReconciler) inspectionFailed(
 	machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, ownKey string, err error,
 ) (reconcile.Result, error) {
 	status := &machine.Status
-	problem, message := machineProblem(err), fmt.Sprintf("%v; a hub last saw the machine at %s", err, status.Entry.LastSeen.UTC().Format(time.RFC3339))
+	problem, lastSeen := machineProblem(err), status.Entry.LastSeen.UTC().Format(time.RFC3339)
+	message := fmt.Sprintf("%v; a hub last saw the machine at %s", err, lastSeen)
 	// A fault that is not the machine's is said and tried again; the machine has not been looked at. It is
 	// said when it starts: a write queues the Machine again at once, past the backoff, and the text of a
 	// dial's fault differs at each try.
