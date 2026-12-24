@@ -34,6 +34,7 @@ type ClusterUpgradeJobSpec struct {
 	// TimeoutSeconds is the timeout for the upgrade.
 	// +optional
 	// +kubebuilder:default=600
+	// +kubebuilder:validation:Minimum=60
 	TimeoutSeconds int64 `json:"timeoutSeconds,omitempty"`
 
 	// AutoRollback indicates whether to automatically rollback on failure.
