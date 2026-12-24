@@ -106,15 +106,15 @@ export function poseView(
   zh: boolean,
 ): PoseView | undefined {
   const told = report && isNews(report, now) ? reportView(report, zh) : undefined;
-  const reportedSince = Boolean(report) && report?.at !== ask?.reportedAt;
-  if (ask?.action === "home" && !reportedSince) return homeAskView(ask, told, now, zh);
+  if (!ask) return told;
+  const reportSince = report && report.at !== ask.reportedAt ? report : undefined;
+  if (ask.action === "home") return reportSince ? told : homeAskView(ask, told, now, zh);
   // The start's own report coming after the stop was asked confirms nothing.
-  const stopConfirmed = ask?.status === 200 || (report && reportedSince && !inMotion(report));
-  if (ask?.action === "stop" && !stopConfirmed)
-    return ask.status === 0
-      ? { text: text("stopPending", zh), tone: "moving", moving: ask.moving }
-      : { text: text("stopUnconfirmed", zh), tone: "emergency", moving: ask.moving };
-  return told;
+  const stopConfirmed = ask.status === 200 || (reportSince && !inMotion(reportSince));
+  if (stopConfirmed) return told;
+  return ask.status === 0
+    ? { text: text("stopPending", zh), tone: "moving", moving: ask.moving }
+    : { text: text("stopUnconfirmed", zh), tone: "emergency", moving: ask.moving };
 }
 
 // What is known of a robot's movement, as one mark: while it stays the same nothing new was heard of the robot.
