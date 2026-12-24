@@ -8,10 +8,11 @@ import (
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -20,10 +21,8 @@ var RobotModelsResource = stationv1alpha1.GroupVersion.WithResource("robotmodels
 
 // RobotModelRoutes holds the data readers for the administrator model catalog.
 type RobotModelRoutes struct {
-	Station                                               dynamic.Interface
-	NodeClasses, Nodes, Enrollments, Machines, Admissions schema.GroupVersionResource
-	MachineNamespace                                      string
-	NodeJoinModels                                        func(context.Context) ([]string, error)
+	Station        dynamic.Interface
+	NodeJoinModels func(context.Context) ([]string, error)
 	// Capabilities is what the console may show of a model's bodies (the station's body-state handler's).
 	Capabilities func(model string) json.RawMessage
 }
@@ -64,7 +63,7 @@ func (references robotModelReferences) of(model string) *robotModelReferenceCoun
 // allReferences lists each referencing resource once.
 func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferences, error) {
 	references := robotModelReferences{}
-	classes, err := typedobject.List[stationv1alpha1.NodeClass](ctx, r.Station.Resource(r.NodeClasses), metav1.ListOptions{})
+	classes, err := typedobject.List[stationv1alpha1.NodeClass](ctx, r.Station.Resource(stationidentity.NodeClassGVR), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +74,8 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferenc
 	if err := r.countNodes(ctx, references); err != nil {
 		return nil, err
 	}
-	machines, err := typedobject.List[stationv1alpha1.Machine](ctx, r.Station.Resource(r.Machines).Namespace(r.MachineNamespace), metav1.ListOptions{})
+	stationMachines := r.Station.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
+	machines, err := typedobject.List[stationv1alpha1.Machine](ctx, stationMachines, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferenc
 			references.of(observed).Machines++
 		}
 	}
-	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, r.Station.Resource(r.Admissions), metav1.ListOptions{})
+	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, r.Station.Resource(stationidentity.NodeAdmissionGVR), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -110,14 +110,14 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferenc
 func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelReferences) error {
 	type nodeOfModel struct{ model, namespace, name string }
 	seen := map[nodeOfModel]bool{}
-	nodes, err := typedobject.List[metav1.PartialObjectMetadata](ctx, r.Station.Resource(r.Nodes), metav1.ListOptions{})
+	nodes, err := typedobject.List[metav1.PartialObjectMetadata](ctx, r.Station.Resource(stationidentity.RLarkNodeGVR), metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
 	for _, node := range nodes {
 		seen[nodeOfModel{node.Labels[stationv1alpha1.RobotModelLabel], node.Namespace, node.Name}] = true
 	}
-	enrollments, err := typedobject.List[stationv1alpha1.NetworkEnrollment](ctx, r.Station.Resource(r.Enrollments), metav1.ListOptions{})
+	enrollments, err := typedobject.List[stationv1alpha1.NetworkEnrollment](ctx, r.Station.Resource(stationidentity.NetworkEnrollmentGVR), metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
