@@ -48,7 +48,7 @@ func (r *MachineReconciler) ofRobotModel(ctx context.Context, object client.Obje
 	}
 	classNames := map[string]struct{}{}
 	for i := range classes.Items {
-		_, model := effectiveNodeClassIdentity(&classes.Items[i])
+		_, model := classes.Items[i].Identity()
 		if model == object.GetName() {
 			classNames[classes.Items[i].Name] = struct{}{}
 		}

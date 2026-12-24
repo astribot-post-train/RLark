@@ -147,7 +147,7 @@ func (r *MachineReconciler) newAdmission(
 	machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, namespace, candidate string, number int, suffix string,
 ) *stationv1alpha1.NodeAdmission {
 	admit := machine.Spec.Admit
-	_, model := effectiveNodeClassIdentity(class)
+	_, model := class.Identity()
 	labels, own := admissionLabels(class, admit.Labels, number, suffix)
 	// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
 	digest := sha256.Sum256([]byte(rand.Text()))

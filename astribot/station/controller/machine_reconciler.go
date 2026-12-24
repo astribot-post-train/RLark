@@ -229,12 +229,12 @@ func (r *MachineReconciler) class(
 
 // classRefusal is why a class admits no Machine, or not the one admitted so; nil when it does.
 func classRefusal(admit *stationv1alpha1.MachineAdmit, class *stationv1alpha1.NodeClass) *machineRefusal {
-	kind, model := effectiveNodeClassIdentity(class)
-	if kind == string(stationv1alpha1.MachineCategoryServer) {
+	kind, model := class.Identity()
+	if kind == stationv1alpha1.MachineCategoryServer {
 		return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "Server classes are not joined through Machine admission"}
 	}
 	if admit != nil {
-		if admit.Type == stationv1alpha1.MachineCategoryRobot && kind != string(stationv1alpha1.MachineCategoryRobot) {
+		if admit.Type == stationv1alpha1.MachineCategoryRobot && kind != stationv1alpha1.MachineCategoryRobot {
 			return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "the selected NodeClass is not a Robot class"}
 		}
 		if admit.Model != "" && model != "" && admit.Model != model {
