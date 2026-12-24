@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
 )
 
 // gpuDevice is a GPU's device file; N in /dev/nvidiaN is the GPU's index here.
@@ -127,7 +129,7 @@ func (g *gpus) save() error {
 	if err != nil {
 		return err
 	}
-	return replaceFile(g.file, data, 0o644)
+	return atomicfile.Write(g.file, data, 0o644)
 }
 
 // assign gives a container n GPUs, or the ones it already holds, and returns

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
 )
 
 // Published is a target the node plugin bound, and what it bound.
@@ -39,11 +41,7 @@ func (s *PublishedStore) Put(record Published) error {
 	if err != nil {
 		return err
 	}
-	temporary := s.file(record.Target) + ".tmp"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temporary, s.file(record.Target))
+	return atomicfile.Write(s.file(record.Target), data, 0o600)
 }
 
 func (s *PublishedStore) Delete(target string) error {
