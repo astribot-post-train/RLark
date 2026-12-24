@@ -1,9 +1,11 @@
-/* Site nodes: the robot cards, the compact inventory, the open detail and the camera wall. The page shell, toolbar,
-   filters and status pills stay in Stations.css and the shared styles, the admission table in StationRecords.css. */
+/* Site nodes: the robot cards, the control plane's row, the compact inventory, the open detail and the camera wall. The
+   page shell, toolbar, filters and status pills stay in Stations.css and the shared styles, the admission table in
+   StationRecords.css. */
 @import "./StationsFrame.css";
 @import "./StationCamera.css";
 @import "./StationTile.css";
 @import "./StationTileDock.css";
+@import "./StationControlRow.css";
 @import "./StationInventory.css";
 @import "./StationDetail.css";
 @import "./StationDetailSections.css";
