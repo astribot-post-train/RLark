@@ -9,16 +9,16 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// Refusal is what kind of reason an admission is refused for.
+// Refusal is what kind of reason an admission is refused for: the status an HTTP handler answers it with.
 type Refusal int
 
 const (
 	// Invalid is a request that no admission can be made of.
-	Invalid Refusal = iota
+	Invalid Refusal = http.StatusBadRequest
 	// Conflict is a request the state of the admission does not allow.
-	Conflict
+	Conflict Refusal = http.StatusConflict
 	// Unavailable is a failure of the management API or of Station API.
-	Unavailable
+	Unavailable Refusal = http.StatusBadGateway
 )
 
 // Error is why the service did not do what it was asked.
@@ -30,16 +30,7 @@ type Error struct {
 func (e *Error) Error() string { return e.err.Error() }
 
 // HTTPStatus is the status an HTTP handler answers the refusal with.
-func (e *Error) HTTPStatus() int {
-	switch e.Refusal {
-	case Invalid:
-		return http.StatusBadRequest
-	case Conflict:
-		return http.StatusConflict
-	default:
-		return http.StatusBadGateway
-	}
-}
+func (e *Error) HTTPStatus() int { return int(e.Refusal) }
 
 func refuse(refusal Refusal, message string) *Error {
 	return &Error{Refusal: refusal, err: errors.New(message)}

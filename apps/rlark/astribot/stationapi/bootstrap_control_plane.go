@@ -29,7 +29,7 @@ func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &rejection):
 		b.countWrongCode()
-		writeError(w, r, rejectionStatus(rejection), errNotForControlPlane.Reason)
+		writeError(w, r, rejection.Status, errNotForControlPlane.Reason)
 	case err != nil:
 		unavailable(w, r, "bootstrap control plane", err, "bootstrap storage unavailable")
 	default:
