@@ -11,17 +11,10 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// ObservationNamespaceResolver maps a trusted RLark cluster ID to its management-plane agentNamespace.
-type ObservationNamespaceResolver interface {
-	ResolveObservationNamespace(context.Context, string) (string, error)
-}
-
-// KubernetesClusterNamespaceResolver reads the current RLark Cluster objects on every call; labels are not used to
-// establish membership.
-type KubernetesClusterNamespaceResolver struct{ Client dynamic.Interface }
-
-func (r KubernetesClusterNamespaceResolver) ResolveObservationNamespace(ctx context.Context, clusterID string) (string, error) {
-	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, r.Client.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
+// agentNamespace is the management namespace of a registered cluster's node records, by the RLark Cluster objects as they
+// are now; labels are not used to establish membership.
+func agentNamespace(ctx context.Context, management dynamic.Interface, clusterID string) (string, error) {
+	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, management.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
 	if err != nil {
 		return "", fmt.Errorf("list registered RLark Clusters: %w", err)
 	}

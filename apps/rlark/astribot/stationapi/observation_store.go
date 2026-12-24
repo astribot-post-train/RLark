@@ -19,9 +19,8 @@ import (
 // KubernetesObservationSink stores the latest validated report of a node in status.observation of its NetworkEnrollment,
 // which the node's first report creates. The rest of the status is station-controller's.
 type KubernetesObservationSink struct {
-	Client     dynamic.Interface
-	Namespaces ObservationNamespaceResolver
-	Now        func() time.Time
+	Client dynamic.Interface
+	Now    func() time.Time
 
 	// Enrolled is the enrollment each public key is enrolled with; Admitted the admission a machine that has not
 	// enrolled yet redeemed with it; Declared the node the SiteNetwork declares with it.
@@ -31,7 +30,7 @@ type KubernetesObservationSink struct {
 }
 
 func (s *KubernetesObservationSink) Store(ctx context.Context, evidence stationidentity.Evidence, observation stationidentity.Observation) error {
-	namespace, err := s.Namespaces.ResolveObservationNamespace(ctx, evidence.ClusterID)
+	namespace, err := agentNamespace(ctx, s.Client, evidence.ClusterID)
 	if err != nil {
 		return fmt.Errorf("resolve observation namespace: %w", err)
 	}

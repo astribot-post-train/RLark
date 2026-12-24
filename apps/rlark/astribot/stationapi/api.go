@@ -24,19 +24,14 @@ type ClusterRegistry interface {
 	Reader(context.Context, string) (stationidentity.IdentityReader, error)
 }
 
-// ObservationSink keeps the validated report of a node.
-type ObservationSink interface {
-	Store(context.Context, stationidentity.Evidence, stationidentity.Observation) error
-}
-
 // API is what the routes of Station API answer from.
 type API struct {
 	Registry           ClusterRegistry
-	Observations       ObservationSink
+	Observations       *KubernetesObservationSink
 	ObservationLimiter *NodeLimiter
 	Ready              func(context.Context) error
 	Now                func() time.Time
-	Enrollments        NetworkEnroller
+	Enrollments        *KubernetesNetworkEnroller
 	EnrollmentLimiter  *NodeLimiter
 	// Bootstrap admits machines that are not nodes yet by a one-time code.
 	Bootstrap *Bootstrap

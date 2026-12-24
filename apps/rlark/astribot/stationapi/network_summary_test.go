@@ -40,7 +40,7 @@ func (s summaryRegistryStub) Reader(context.Context, string) (stationidentity.Id
 func TestNetworkSummaryEndpointRequiresDedicatedCredential(t *testing.T) {
 	registry := summaryRegistryStub{summaryReaderStub{nodeUID: "node-uid"}}
 	credentialFile := filepath.Join(t.TempDir(), "token")
-	api := &API{Registry: registry, NetworkSummary: &NodeNetworkSummaryReader{Registry: registry, Client: testDynamicClient(), Namespaces: observationNamespaceMap{"cluster": "ns"}, Now: time.Now}, GatewayCredentialFile: credentialFile}
+	api := &API{Registry: registry, NetworkSummary: &NodeNetworkSummaryReader{Registry: registry, Client: testDynamicClient(testCluster("cluster", "ns")), Now: time.Now}, GatewayCredentialFile: credentialFile}
 	for _, tc := range []struct {
 		name, credential, token string
 		status                  int
@@ -92,7 +92,7 @@ func TestNodeNetworkSummaryIsOfTheCurrentNodesOwnFreshReport(t *testing.T) {
 		{"removed", []runtime.Object{record("node-uid", "node-uid", true, now)}, "unreported", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NodeNetworkSummaryReader{Registry: summaryRegistryStub{summaryReaderStub{nodeUID: "node-uid"}}, Client: testDynamicClient(tc.objects...), Namespaces: observationNamespaceMap{"cluster": "ns"}, Now: func() time.Time { return now }}
+			s := NodeNetworkSummaryReader{Registry: summaryRegistryStub{summaryReaderStub{nodeUID: "node-uid"}}, Client: testDynamicClient(append(tc.objects, testCluster("cluster", "ns"))...), Now: func() time.Time { return now }}
 			got, err := s.Read(context.Background(), "cluster", "node")
 			if (err != nil) != tc.fail || (!tc.fail && got.State != tc.expected) {
 				t.Fatalf("result = %+v, err = %v", got, err)
@@ -102,7 +102,7 @@ func TestNodeNetworkSummaryIsOfTheCurrentNodesOwnFreshReport(t *testing.T) {
 			}
 		})
 	}
-	denied := NodeNetworkSummaryReader{Registry: summaryRegistryStub{summaryReaderStub{err: stationidentity.ErrIdentityDenied}}, Client: testDynamicClient(), Namespaces: observationNamespaceMap{"cluster": "ns"}}
+	denied := NodeNetworkSummaryReader{Registry: summaryRegistryStub{summaryReaderStub{err: stationidentity.ErrIdentityDenied}}, Client: testDynamicClient(testCluster("cluster", "ns"))}
 	if _, err := denied.Read(context.Background(), "cluster", "node"); !errors.Is(err, stationidentity.ErrIdentityDenied) {
 		t.Fatalf("a Node that is not there: %v", err)
 	}

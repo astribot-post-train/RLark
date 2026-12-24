@@ -12,7 +12,6 @@ import (
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
@@ -23,10 +22,7 @@ import (
 // name is stored without taking the record, and neither Node enrolls until
 // the record is its own.
 func TestHTTPObservationMakesTheNodesRecord(t *testing.T) {
-	management := testDynamicClient(&unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster",
-		"metadata": map[string]any{"name": "cluster-a"}, "spec": map[string]any{"agentNamespace": "agent-a"},
-	}})
+	management := testDynamicClient(testCluster("cluster-a", "agent-a"))
 	member := k8sfake.NewSimpleClientset(
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "station-agent", Namespace: "station-system", UID: "service-account-uid"}},
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "agent-pod", Namespace: "station-system", UID: "pod-uid"}, Spec: corev1.PodSpec{ServiceAccountName: "station-agent", NodeName: "node-a"}},
@@ -60,11 +56,10 @@ func TestHTTPObservationMakesTheNodesRecord(t *testing.T) {
 	registry.NewMemberClient = func([]byte) (kubernetes.Interface, error) {
 		return member, nil
 	}
-	namespaces := KubernetesClusterNamespaceResolver{Client: management}
 	api := &API{
 		Registry:           registry,
-		Observations:       &KubernetesObservationSink{Client: management, Namespaces: namespaces, Now: time.Now},
-		Enrollments:        &KubernetesNetworkEnroller{Client: management, Namespaces: namespaces},
+		Observations:       testObservationSink(management, time.Now),
+		Enrollments:        &KubernetesNetworkEnroller{Client: management},
 		ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf},
 		Now: time.Now,
 	}

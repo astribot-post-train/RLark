@@ -90,7 +90,7 @@ func documentHolder(kind, namespace, name, phase, key, config string) *unstructu
 
 func testNetworkDocuments(t *testing.T, now *time.Time, objects ...runtime.Object) (http.Handler, *dynamicfake.FakeDynamicClient) {
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.MachineGVR: "MachineList", stationidentity.SiteNetworkGVR: "SiteNetworkList"}, objects...)
+		map[schema.GroupVersionResource]string{stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.MachineGVR: "MachineList", stationidentity.SiteNetworkGVR: "SiteNetworkList"}, objects...)
 	documents := NewNetworkDocuments(client, stationidentity.EnrolledKeys(client))
 	clock := func() time.Time { return *now }
 	documents.Now, documents.Enrolled.Now, documents.Admitted.Now = clock, clock, clock
@@ -168,7 +168,7 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	_ = unstructured.SetNestedField(hub.Object, "n", "spec", "nodeUID")
 	hub.SetGeneration(3)
 	secret := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]interface{}{"namespace": "default", "name": "station-relay-token-office"}, "data": map[string]interface{}{"token": base64.StdEncoding.EncodeToString([]byte(token))}}}
-	api, client := testNetworkDocuments(t, &now, hub, secret)
+	api, client := testNetworkDocuments(t, &now, testCluster("robots", "robots"), hub, secret)
 	status, challenge := node.ask(api, "", "")
 	if status != http.StatusUnauthorized {
 		t.Fatal(status)
@@ -197,7 +197,7 @@ func TestHubDocumentGetsRelayTokenWithoutPersistingIt(t *testing.T) {
 	}
 
 	// The Hub's agent stores its answer in the same file: it is the same document.
-	enroller := &KubernetesNetworkEnroller{Client: client, Namespaces: observationNamespaceMap{"robots": "robots"}}
+	enroller := &KubernetesNetworkEnroller{Client: client}
 	enrolled, err := enroller.Enroll(context.Background(), stationidentity.Evidence{ClusterID: "robots", NodeName: "cp", NodeUID: "n"}, stationidentity.NetworkEnrollmentRequest{PublicKey: node.public()}, "")
 	if err != nil || !bytes.Equal(enrolled.Config, answer.Config) || enrolled.ConfigHash != answer.ConfigHash {
 		t.Fatalf("the agent's document: %+v, %v", enrolled, err)

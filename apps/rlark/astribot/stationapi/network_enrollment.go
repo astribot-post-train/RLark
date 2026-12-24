@@ -17,12 +17,6 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// NetworkEnroller enrolls the WireGuard keys of nodes.
-type NetworkEnroller interface {
-	// Enroll takes the request of the node of evidence, which came from the address observedSource.
-	Enroll(ctx context.Context, evidence stationidentity.Evidence, request stationidentity.NetworkEnrollmentRequest, observedSource string) (stationidentity.NetworkEnrollmentAnswer, error)
-}
-
 func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 	var req stationidentity.NetworkEnrollmentRequest
 	if !decodeBody(w, r, &req) {
@@ -60,14 +54,14 @@ var ErrNodeNotRecorded = errors.New("the node record is not of this Node")
 // KubernetesNetworkEnroller writes the node's key and addresses into its NetworkEnrollment and returns the status
 // station-controller wrote for exactly that request. Whose the record is, is not its to change.
 type KubernetesNetworkEnroller struct {
-	Client     dynamic.Interface
-	Namespaces ObservationNamespaceResolver
+	Client dynamic.Interface
 }
 
+// Enroll takes the request of the node of evidence, which came from the address observedSource.
 func (s *KubernetesNetworkEnroller) Enroll(
 	ctx context.Context, evidence stationidentity.Evidence, request stationidentity.NetworkEnrollmentRequest, observedSource string,
 ) (stationidentity.NetworkEnrollmentAnswer, error) {
-	namespace, err := s.Namespaces.ResolveObservationNamespace(ctx, evidence.ClusterID)
+	namespace, err := agentNamespace(ctx, s.Client, evidence.ClusterID)
 	if err != nil {
 		return stationidentity.NetworkEnrollmentAnswer{}, fmt.Errorf("resolve enrollment namespace: %w", err)
 	}

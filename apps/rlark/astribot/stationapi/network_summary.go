@@ -10,10 +10,9 @@ import (
 
 // NodeNetworkSummaryReader answers what the Gateway shows of a node's network.
 type NodeNetworkSummaryReader struct {
-	Registry   ClusterRegistry
-	Client     dynamic.Interface
-	Namespaces ObservationNamespaceResolver
-	Now        func() time.Time
+	Registry ClusterRegistry
+	Client   dynamic.Interface
+	Now      func() time.Time
 }
 
 // Read answers from the report of the Node that is in the cluster now.
@@ -26,7 +25,7 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 	if err != nil {
 		return stationidentity.NodeNetworkSummary{}, err
 	}
-	namespace, err := s.Namespaces.ResolveObservationNamespace(ctx, clusterID)
+	namespace, err := agentNamespace(ctx, s.Client, clusterID)
 	if err != nil {
 		return stationidentity.NodeNetworkSummary{}, err
 	}

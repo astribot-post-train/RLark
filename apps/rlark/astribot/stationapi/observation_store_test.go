@@ -14,17 +14,26 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/fake"
 )
 
-type observationNamespaceMap map[string]string
+func testCluster(name, namespace string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster",
+		"metadata": map[string]interface{}{"name": name},
+		"spec":     map[string]interface{}{"agentNamespace": namespace},
+	}}
+}
 
-func (m observationNamespaceMap) ResolveObservationNamespace(_ context.Context, clusterID string) (string, error) {
-	namespace := m[clusterID]
-	if namespace == "" {
-		return "", stationidentity.ErrClusterNotRegistered
+// testObservationSink stores what the nodes of the client's Clusters report.
+func testObservationSink(client dynamic.Interface, now func() time.Time) *KubernetesObservationSink {
+	sink := &KubernetesObservationSink{
+		Client: client, Now: now, Enrolled: stationidentity.EnrolledKeys(client),
+		Admitted: stationidentity.AdmittedKeys(client), Declared: stationidentity.DeclaredNodeKeys(client),
 	}
-	return namespace, nil
+	sink.Enrolled.Now, sink.Admitted.Now, sink.Declared.Now = now, now, now
+	return sink
 }
 
 func testDynamicClient(objects ...runtime.Object) *fake.FakeDynamicClient {
@@ -40,9 +49,9 @@ func testDynamicClient(objects ...runtime.Object) *fake.FakeDynamicClient {
 // before it in status.observation and touches nothing else of the record,
 // whichever Node of the name sends it.
 func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *testing.T) {
-	client := testDynamicClient()
+	client := testDynamicClient(testCluster("cluster-a", "agent-a"))
 	receivedAt := time.Date(2026, 11, 11, 1, 2, 3, 4, time.FixedZone("test", 8*60*60))
-	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Now: func() time.Time { return receivedAt }}
+	sink := testObservationSink(client, func() time.Time { return receivedAt })
 	evidence := validEvidence()
 	evidence.ClusterID = "cluster-a"
 	evidence.NodeName = "node-a"
@@ -145,30 +154,23 @@ func TestObservedNodeIdentityIsOfLabelsThatNameAMachineType(t *testing.T) {
 	}
 }
 
-func TestKubernetesClusterNamespaceResolverRequiresUniqueAuthoritativeScope(t *testing.T) {
-	cluster := func(name, namespace string) *unstructured.Unstructured {
-		return &unstructured.Unstructured{Object: map[string]interface{}{
-			"apiVersion": "rlinf.io/v1alpha1", "kind": "Cluster",
-			"metadata": map[string]interface{}{"name": name},
-			"spec":     map[string]interface{}{"agentNamespace": namespace},
-		}}
-	}
+func TestAgentNamespaceRequiresUniqueAuthoritativeScope(t *testing.T) {
 	t.Run("resolves by cluster object name", func(t *testing.T) {
-		resolver := KubernetesClusterNamespaceResolver{Client: testDynamicClient(cluster("cluster-a", "agent-a"))}
-		namespace, err := resolver.ResolveObservationNamespace(context.Background(), "cluster-a")
+		client := testDynamicClient(testCluster("cluster-a", "agent-a"))
+		namespace, err := agentNamespace(context.Background(), client, "cluster-a")
 		if err != nil || namespace != "agent-a" {
 			t.Fatalf("namespace=%q err=%v", namespace, err)
 		}
 	})
 	t.Run("rejects duplicate namespace claim", func(t *testing.T) {
-		resolver := KubernetesClusterNamespaceResolver{Client: testDynamicClient(cluster("cluster-a", "agent-a"), cluster("cluster-b", "agent-a"))}
-		if _, err := resolver.ResolveObservationNamespace(context.Background(), "cluster-a"); err == nil {
+		client := testDynamicClient(testCluster("cluster-a", "agent-a"), testCluster("cluster-b", "agent-a"))
+		if _, err := agentNamespace(context.Background(), client, "cluster-a"); err == nil {
 			t.Fatal("accepted duplicate authoritative namespace")
 		}
 	})
 	t.Run("rejects unknown cluster", func(t *testing.T) {
-		resolver := KubernetesClusterNamespaceResolver{Client: testDynamicClient(cluster("cluster-a", "agent-a"))}
-		if _, err := resolver.ResolveObservationNamespace(context.Background(), "missing"); !errors.Is(err, stationidentity.ErrClusterNotRegistered) {
+		client := testDynamicClient(testCluster("cluster-a", "agent-a"))
+		if _, err := agentNamespace(context.Background(), client, "missing"); !errors.Is(err, stationidentity.ErrClusterNotRegistered) {
 			t.Fatalf("unknown cluster error=%v", err)
 		}
 	})
@@ -188,6 +190,7 @@ func TestObservationPeersAreStoredUnderTheMemberEnrolledWithTheirKey(t *testing.
 	leaf, moved, stranger := "bGVhZi1rZXktbGVhZi1rZXktbGVhZi1rZXktbGVhZi0=", "bW92ZWQta2V5LW1vdmVkLWtleS1tb3ZlZC1rZXktbW8=", "c3RyYW5nZXItc3RyYW5nZXItc3RyYW5nZXItc3RyYW4="
 	redeemed, declared := "cmVkZWVtZWQtcmVkZWVtZWQtcmVkZWVtZWQtcmVkZWU=", "ZGVjbGFyZWQtZGVjbGFyZWQtZGVjbGFyZWQtZGVjbGE="
 	client := testDynamicClient(
+		testCluster("cluster-a", "agent-a"),
 		enrollment("agent-robot", "robot-01", "s1u-01-x86", "Enrolled", leaf),
 		// A machine that moved leaves a rejected enrollment with its key behind.
 		enrollment("agent-old", "old", "desk", "Rejected", moved),
@@ -207,7 +210,7 @@ func TestObservationPeersAreStoredUnderTheMemberEnrolledWithTheirKey(t *testing.
 			}},
 		}},
 	)
-	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Enrolled: stationidentity.EnrolledKeys(client), Admitted: stationidentity.AdmittedKeys(client), Declared: stationidentity.DeclaredNodeKeys(client), Now: time.Now}
+	sink := testObservationSink(client, time.Now)
 	e := validEvidence()
 	e.ClusterID = "cluster-a"
 	e.NodeName = "hub"
@@ -255,10 +258,9 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 		}}
 	}
 	first, second := "bGVhZi1rZXktbGVhZi1rZXktbGVhZi1rZXktbGVhZi0=", "bW92ZWQta2V5LW1vdmVkLWtleS1tb3ZlZC1rZXktbW8="
-	client := testDynamicClient(enrollment("first", first))
+	client := testDynamicClient(testCluster("cluster-a", "agent-a"), enrollment("first", first))
 	clock := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
-	sink := &KubernetesObservationSink{Client: client, Namespaces: observationNamespaceMap{"cluster-a": "agent-a"}, Now: func() time.Time { return clock }, Enrolled: stationidentity.EnrolledKeys(client), Admitted: stationidentity.AdmittedKeys(client), Declared: stationidentity.DeclaredNodeKeys(client)}
-	sink.Enrolled.Now, sink.Admitted.Now, sink.Declared.Now = sink.Now, sink.Now, sink.Now
+	sink := testObservationSink(client, func() time.Time { return clock })
 	e := validEvidence()
 	e.ClusterID = "cluster-a"
 	e.NodeName = "hub"

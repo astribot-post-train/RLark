@@ -15,8 +15,11 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/time/rate"
+	"k8s.io/apimachinery/pkg/runtime"
+	ktesting "k8s.io/client-go/testing"
 )
 
 type testRegistry struct {
@@ -35,21 +38,6 @@ func (r testRegistry) Reader(_ context.Context, id string) (stationidentity.Iden
 	return reader, nil
 }
 
-type testObservationSink struct {
-	items    []stationidentity.Observation
-	evidence []stationidentity.Evidence
-	err      error
-}
-
-func (s *testObservationSink) Store(_ context.Context, e stationidentity.Evidence, o stationidentity.Observation) error {
-	if s.err != nil {
-		return s.err
-	}
-	s.evidence = append(s.evidence, e)
-	s.items = append(s.items, o)
-	return nil
-}
-
 func apiRequest(handler http.Handler, method, path, body, token string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
@@ -66,9 +54,9 @@ var testAgent = `"agent":{"digest":"` + strings.Repeat("cd", 32) + `"}`
 
 func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
-	sink := &testObservationSink{}
+	client := testDynamicClient(testCluster("c", "agent-c"))
 	now := time.Unix(2000, 0)
-	api := &API{Registry: testRegistry{readers: map[string]stationidentity.IdentityReader{"c": reader}}, Observations: sink, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: func() time.Time { return now }}
+	api := &API{Registry: testRegistry{readers: map[string]stationidentity.IdentityReader{"c": reader}}, Observations: testObservationSink(client, func() time.Time { return now }), ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: func() time.Time { return now }}
 	body := `{"cluster_id":"c","observation":{` + testAgent + `,"wireguard":{"interface":"st-wg0"},"probes":[{"target":"nas:445","ok":true}]}}`
 	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, ""); w.Code != 401 {
 		t.Fatalf("missing auth status=%d", w.Code)
@@ -76,7 +64,11 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); w.Code != 202 {
 		t.Fatalf("valid status=%d body=%s", w.Code, w.Body.String())
 	}
-	if sink.evidence[0].NodeUID != "n" || sink.items[0].Wireguard.Interface != "st-wg0" {
+	stored, err := typedobject.Get[v1alpha1.NetworkEnrollment](t.Context(), client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-c"), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reported := stored.Status.Observation; reported.NodeUID != "n" || reported.Wireguard.Interface != "st-wg0" {
 		t.Fatal("stored observation was not attributed to validated subject")
 	}
 	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", `{"cluster_id":"c","unexpected":true}`, "token"); w.Code != 400 {
@@ -143,8 +135,14 @@ func TestARefusedJoinCodeIsNotLogged(t *testing.T) {
 
 func TestTheCauseOfAGenericRefusalIsLogged(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
-	api := &API{Now: time.Now, Observations: &testObservationSink{err: errors.New("patch refused")}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
-		Enrollments: &testEnroller{err: errors.New("update refused")}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
+	client := testDynamicClient(testCluster("c", "agent-c"))
+	for _, verb := range []string{"patch", "get"} {
+		client.PrependReactor(verb, "networkenrollments", func(ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New(verb + " refused")
+		})
+	}
+	api := &API{Now: time.Now, Observations: testObservationSink(client, time.Now), ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
+		Enrollments: &KubernetesNetworkEnroller{Client: client}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
 	registered := testRegistry{readers: map[string]stationidentity.IdentityReader{"c": reader}}
 	observation := `{"cluster_id":"c","observation":{` + testAgent + `}}`
 	enrollment := `{"cluster_id":"c","public_key":"` + testPublicKey + `"}`
@@ -153,8 +151,8 @@ func TestTheCauseOfAGenericRefusalIsLogged(t *testing.T) {
 		identity            error
 		path, body, logLine string
 	}{
-		{registered, nil, "/v1/observations", observation, "observation of c/node: patch refused"},
-		{registered, nil, "/v1/network/enrollments", enrollment, "network enrollment of c/node: update refused"},
+		{registered, nil, "/v1/observations", observation, "observation of c/node: patch the observation of NetworkEnrollment: patch refused"},
+		{registered, nil, "/v1/network/enrollments", enrollment, "network enrollment of c/node: read NetworkEnrollment: get refused"},
 		{testRegistry{err: errors.New("credential incomplete")}, nil, "/v1/observations", observation, `identity for cluster "c": identity verification unavailable: credential incomplete`},
 		{registered, errors.New("review rejected"), "/v1/network/enrollments", enrollment, `identity for cluster "c": review rejected`},
 	} {
@@ -181,23 +179,24 @@ func TestHTTPReadinessIsSeparateFromLiveness(t *testing.T) {
 
 func TestHTTPObservationRateLimitRunsAfterIdentityAndBeforePersistence(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
-	sink := &testObservationSink{}
+	client := testDynamicClient(testCluster("c", "agent-c"))
 	limiter := &NodeLimiter{Rate: 1, Burst: 1}
 	now := time.Unix(5000, 0)
 	api := &API{
 		Registry:     testRegistry{readers: map[string]stationidentity.IdentityReader{"c": reader}},
-		Observations: sink, ObservationLimiter: limiter, Now: func() time.Time { return now },
+		Observations: testObservationSink(client, time.Now), ObservationLimiter: limiter, Now: func() time.Time { return now },
 	}
 	body := `{"cluster_id":"c","observation":{` + testAgent + `}}`
 	if got := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); got.Code != http.StatusAccepted {
 		t.Fatalf("initial observation status=%d %s", got.Code, got.Body.String())
 	}
+	client.ClearActions()
 	limited := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token")
 	if limited.Code != http.StatusTooManyRequests || limited.Header().Get("Retry-After") != "1" {
 		t.Fatalf("limited response=%d retry-after=%q", limited.Code, limited.Header().Get("Retry-After"))
 	}
-	if len(sink.items) != 1 {
-		t.Fatalf("rate-limited observation persisted; count=%d", len(sink.items))
+	if len(client.Actions()) != 0 {
+		t.Fatalf("rate-limited observation reached the records: %v", client.Actions())
 	}
 	now = now.Add(time.Second)
 	if got := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); got.Code != http.StatusAccepted {
@@ -229,8 +228,9 @@ func TestWireguardPeerObservationValidation(t *testing.T) {
 		{"handshake in the future", `{"publicKey":"` + key + `","latestHandshake":"2026-11-14T12:01:01Z"}`, false},
 		{"an endpoint", `{"publicKey":"` + key + `","endpoint":"203.0.113.7:40000"}`, false},
 	}
-	api := &API{Registry: testRegistry{readers: map[string]stationidentity.IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, Observations: &testObservationSink{},
-		ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: func() time.Time { return now }}
+	clock := func() time.Time { return now }
+	api := &API{Registry: testRegistry{readers: map[string]stationidentity.IdentityReader{"c": &fakeReader{evidence: validEvidence()}}},
+		Observations: testObservationSink(testDynamicClient(testCluster("c", "agent-c")), clock), ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: clock}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := `{"interface":"st-wg0"}`
@@ -267,7 +267,7 @@ func TestProgramObservationValidation(t *testing.T) {
 			t.Errorf("%s: error = %v, want valid = %v", name, err, tc.valid)
 		}
 	}
-	api := &API{Registry: testRegistry{readers: map[string]stationidentity.IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, Observations: &testObservationSink{}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: time.Now}
+	api := &API{Registry: testRegistry{readers: map[string]stationidentity.IdentityReader{"c": &fakeReader{evidence: validEvidence()}}}, ObservationLimiter: &NodeLimiter{Rate: rate.Inf}, Now: time.Now}
 	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", `{"cluster_id":"c","observation":{"gateway":{"documentLevel":1,"digest":"`+digest+`","image":"x"}}}`, "token"); w.Code != http.StatusBadRequest {
 		t.Fatalf("a field the gateway does not state was accepted: %d", w.Code)
 	}
