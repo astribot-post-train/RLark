@@ -5,7 +5,6 @@ import (
 	"log"
 	"net"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -37,15 +36,14 @@ func deviceConfig(d *config.Desired, key wgtypes.Key, current *wgtypes.Device) (
 		cfg.PrivateKey = &key
 	}
 	if d.ListenPort != 0 && current.ListenPort != d.ListenPort {
-		port := d.ListenPort
-		cfg.ListenPort = &port
+		cfg.ListenPort = &d.ListenPort
 	}
 	prefixesOf := func(ips []net.IPNet) string {
 		texts := make([]string, 0, len(ips))
 		for _, ip := range ips {
 			texts = append(texts, ip.String())
 		}
-		sort.Strings(texts)
+		slices.Sort(texts)
 		return strings.Join(texts, ",")
 	}
 	existing := make(map[wgtypes.Key]wgtypes.Peer, len(current.Peers))

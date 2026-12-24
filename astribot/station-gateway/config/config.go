@@ -55,13 +55,7 @@ type Desired struct {
 
 // Dialled are the peers this node dials: those the document gives an endpoint.
 func (d *Desired) Dialled() []wgtypes.PeerConfig {
-	var peers []wgtypes.PeerConfig
-	for _, p := range d.Peers {
-		if p.Endpoint != nil {
-			peers = append(peers, p)
-		}
-	}
-	return peers
+	return slices.DeleteFunc(slices.Clone(d.Peers), func(p wgtypes.PeerConfig) bool { return p.Endpoint == nil })
 }
 
 func (d *Desired) Dials(key wgtypes.Key) bool {
@@ -75,8 +69,7 @@ func Parse(data []byte) (*Desired, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, err
 	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, errors.New("configuration must contain exactly one JSON object")
 	}
 	if err := c.validate(); err != nil {

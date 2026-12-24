@@ -63,7 +63,7 @@ func InTunnel(link netlink.Link, wanted []*net.IPNet) (existing, stale []netlink
 func ReplaceInTunnel(link netlink.Link, wanted []*net.IPNet, existing, stale []netlink.Route) error {
 	installed := map[string]bool{}
 	for _, r := range existing {
-		if r.Priority == Priority && r.Gw == nil && r.Table == Table && r.Type == unix.RTN_UNICAST {
+		if r.Priority == Priority && r.Gw == nil && r.Type == unix.RTN_UNICAST {
 			installed[r.Dst.String()] = true
 		}
 	}

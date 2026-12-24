@@ -3,6 +3,7 @@
 package clock
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
@@ -52,22 +53,22 @@ func Start(document Document, directory string) {
 	go hold(document, directory, &contested)
 }
 
-// timeServer is the address of the time service among the names; invalid where they
-// hold none, or on the machine that is it.
+// timeServer is the time service's address; invalid where the names hold none, or on the machine that is it.
 func timeServer(own string, names []tunneldoc.HostName) netip.Addr {
-	for _, wanted := range []string{timeName, managementName} {
+	addressOf := func(wanted string) string {
 		for _, name := range names {
-			if name.Name != wanted {
-				continue
+			if name.Name == wanted {
+				return name.Address
 			}
-			if name.Address == own {
-				return netip.Addr{}
-			}
-			address, _ := netip.ParseAddr(name.Address)
-			return address
 		}
+		return ""
 	}
-	return netip.Addr{}
+	server := cmp.Or(addressOf(timeName), addressOf(managementName))
+	if server == own {
+		return netip.Addr{}
+	}
+	address, _ := netip.ParseAddr(server)
+	return address
 }
 
 // regime is what steers this machine's clock, as the comment at the top of the file lists them.
