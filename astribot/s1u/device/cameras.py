@@ -155,11 +155,8 @@ def main():
                          lambda message, view=view: cameras.receive(view, message._buff),
                          queue_size=1, buff_size=16 * 1024 * 1024)
     vital(revive, cameras, lambda: restart_camera_driver(call, stop=False), event, lambda: recovery.driver.last_at)
-    try:
-        capabilities = json.loads(Path("/s1u/device/capabilities.json").read_text())
-        body_state.append(body_observer.subscribe(rospy, capabilities, body, metadata["uid"]))
-    except (OSError, ValueError, KeyError) as error:
-        print("Read-only body state unavailable: %s" % error, flush=True)
+    capabilities = json.loads(Path(__file__).with_name("capabilities.json").read_text())  # the image's (Dockerfile)
+    body_state.append(body_observer.subscribe(rospy, capabilities, body, metadata["uid"]))
     threading.Event().wait()
 
 

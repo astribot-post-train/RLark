@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from typing import List, Optional
 
 import kube
-from fault import Fault, noted
+from fault import Fault
 
 STEPS = ("limit", "driver", "power", "reboot", "call")  # the record names a step to come or tried by its index
 LIMIT, DRIVER, POWER, REBOOT, CALL = range(len(STEPS))
@@ -21,10 +21,10 @@ PRIVATE = ("next", "kind", "silent", "silent_label")  # of the record, not on th
 def evidence(monitor, annotations):
     """What the robot shows now, for the record of a step: the cameras that are not ok, the self-check's failures,
     the vendor's error codes."""
-    cameras = noted(annotations, "rlark.io/cameras").get("cameras", {})
-    found = dict(cameras={view: {key: camera.get(key) for key in ("state", "last_result", "diagnosis")}
-                          for view, camera in cameras.items() if camera.get("state") != "ok"},
-                 self_check=noted(annotations, "rlark.io/self-check").get("failed", []),
+    cameras = kube.noted(annotations, "rlark.io/cameras").get("cameras", {})
+    found = dict(cameras={view: {key: camera[key] for key in ("state", "last_result", "diagnosis")}
+                          for view, camera in cameras.items() if camera["state"] != "ok"},
+                 self_check=kube.noted(annotations, "rlark.io/self-check").get("failed", []),
                  errors=monitor.state()["errors"])
     text = json.dumps({key: value for key, value in found.items() if value}, ensure_ascii=False)
     return text[:EVIDENCE_CHARACTERS]

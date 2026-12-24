@@ -93,8 +93,6 @@ class Latest:
 
 def subscribe(rospy, profile, body, uid):
     """Attach read-only ROS subscriptions and return a snapshot reader."""
-    if profile["version"] != 1 or body not in {variant["id"] for variant in profile["variants"]}:
-        raise ValueError("unsupported body profile")
     groups = {group["id"]: group["dimensions"] for group in profile["jointGroups"]}
     endpoints = profile["endpoints"]
     latest = Latest()

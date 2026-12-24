@@ -76,6 +76,11 @@ def issued(metadata, kind):
     return labels.get(key, "") if labels.get(key + "-uid") == metadata.get("uid") else ""
 
 
+def noted(annotations, name):
+    """The JSON object of the Node's annotation ``name``, empty before it was first written."""
+    return json.loads(annotations.get(name, "{}"))
+
+
 def say(message):
     """``message`` in the container's log with the time."""
     print("%s %s" % (time.strftime("%F %T"), message), flush=True)

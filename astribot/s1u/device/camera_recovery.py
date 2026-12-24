@@ -8,7 +8,7 @@ from typing import NamedTuple, Optional
 from camera_driver import DriverRestarts
 from camera_orin import VENDOR, VIEWS, OrinRequests
 from camera_reasons import (ALL_SILENT, HEAD_CHECKS, MISWIRED, NO_DEVICE, NO_DIAGNOSIS, NO_SERVICE, OFF_BUS,
-                            RESET_FAILED, STOPPED, STUCK, SUSPECT, UNANSWERING, Reason, wiring_advice)
+                            RESET_FAILED, STOPPED, STUCK, STUCK_STEP, SUSPECT, UNANSWERING, Reason, wiring_advice)
 
 SLOW_FPS, SLOW_SECONDS, SLOW_RESTART_SECONDS = 10.0, 30.0, 3600.0
 GRACE_SECONDS = 90.0
@@ -42,7 +42,7 @@ class Place:
 class Record:
     """What GET /cameras and the Node say of a camera beside its state and rate (camera_http.report): its step and what
     came of it, why it is stuck (``reason``, a code of camera_reasons.py), and its place on the Orin's USB."""
-    step: int = 0  # 0 none, 1 the driver restarted, 2 its USB reset, 3 stuck
+    step: int = 0  # 0 none, 1 the driver restarted, 2 its USB reset, STUCK_STEP
     attempts: int = 0
     next_attempt_at: Optional[int] = None
     last_action: Optional[str] = None
@@ -162,8 +162,8 @@ class Recovery:
         """The cameras of ``reasons`` stuck, each for its Reason, and their facts asked of the orin container."""
         self.retried_at = now
         for view, reason in reasons.items():
-            self.note(view, step=3, attempts=self.ladder[view].attempts, next_attempt_at=None, last_action="stuck",
-                      last_result=reason.text, reason=reason.code, diagnosis=None)
+            self.note(view, step=STUCK_STEP, attempts=self.ladder[view].attempts, next_attempt_at=None,
+                      last_action="stuck", last_result=reason.text, reason=reason.code, diagnosis=None)
         awaited = self.diagnosing.views if self.diagnosing else []
         self.diagnosing = self.orin.ask("diagnose", awaited + list(reasons), now)
 

@@ -2,6 +2,8 @@
 pipeline (fault.py) decides by and in words, and what to check on its USB."""
 from typing import NamedTuple
 
+STUCK_STEP = 3  # the step in a camera's record once the ladder gave it up
+
 
 class Reason(NamedTuple):
     """Why the ladder gave a camera up: ``code`` and ``text`` are its record's reason and last_result."""

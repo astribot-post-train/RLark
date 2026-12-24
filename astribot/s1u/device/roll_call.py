@@ -208,7 +208,6 @@ class RollCall:
             now = time.monotonic()
             if now >= due:
                 if not state["speaking"]:
-                    self.watch(operation)
                     self.adapter("speak", operation, text=operation["robot_id"] + "，我在")
                 due = now + SPEAK_INTERVAL
             self.cancel.wait(POLL)

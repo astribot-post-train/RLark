@@ -1,8 +1,9 @@
 """What is wrong with the robot, for the repair pipeline (repair.py): its fault, read from the Node's labels and
 annotations and the power service, and the cameras their ladder gave up."""
-import json
 from dataclasses import dataclass
 
+import kube
+from camera_reasons import STUCK_STEP
 from motors import MOTOR_SILENT
 
 # The kinds of a fault's causes; the first of a fault's is what makes it the same one again: its text also names codes
@@ -83,7 +84,7 @@ def self_check_fault(labels, annotations):
     """What the failed self-check says beside the cameras. A camera on its own ladder, or given up by it, accounts for
     the self-check's cameras and nothing else. The round without motor power fails on the vendor's software while a
     robot boots, its cameras still to come."""
-    check = noted(annotations, "rlark.io/self-check")
+    check = kube.noted(annotations, "rlark.io/self-check")
     others = [item["name"] for item in check.get("failed", []) if not item["name"].startswith(CAMERA_ITEM)]
     if others and check["round"] == "powered":
         return Fault(((ROBOT_FAILED, ROBOT_FAILED + "、".join(others)),))
@@ -92,19 +93,14 @@ def self_check_fault(labels, annotations):
     return Fault(((CHECK_FAILED, CHECK_FAILED),))
 
 
-def noted(annotations, name):
-    """The JSON object of the Node's annotation ``name``, empty before it was first written."""
-    return json.loads(annotations.get(name, "{}"))
-
-
 def self_checked_at(annotations):
-    return noted(annotations, "rlark.io/self-check").get("checked_at") or 0.0
+    return kube.noted(annotations, "rlark.io/self-check").get("checked_at") or 0.0
 
 
 def stuck_cameras(annotations):
     """{view: camera} of the cameras the ladder gave up, also one that sends for a moment."""
-    return {view: camera for view, camera in noted(annotations, "rlark.io/cameras").get("cameras", {}).items()
-            if camera.get("step") == 3}
+    return {view: camera for view, camera in kube.noted(annotations, "rlark.io/cameras").get("cameras", {}).items()
+            if camera["step"] == STUCK_STEP}
 
 
 def all_stuck_for(annotations, reasons):
@@ -117,6 +113,6 @@ def camera_parts(annotations):
     """The stuck cameras and why, in words."""
     parts = []
     for view, camera in stuck_cameras(annotations).items():
-        said = [camera.get("last_result"), camera.get("usb_advice")]
+        said = [camera["last_result"], camera["usb_advice"]]
         parts.append("%s：%s" % (view, "；".join(dict.fromkeys(filter(None, said)))))
     return parts

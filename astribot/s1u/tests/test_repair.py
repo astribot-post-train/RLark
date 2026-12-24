@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
 import camera_reasons  # noqa: E402
+import camera_recovery  # noqa: E402
 import convergence  # noqa: E402
 import fault  # noqa: E402
 import host  # noqa: E402
@@ -25,8 +26,15 @@ from robots import power_of  # noqa: E402
 
 STUCK = {"rlark.io/camera-state": "stuck", "rlark.io/self-check-state": "failed"}
 GOOD = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "ok"}
-CAMERAS = {"rlark.io/cameras": json.dumps({"cameras": {"head": {"state": "absent", "last_result": "no USB device",
-                                                                 "diagnosis": "not on the USB"}}})}
+
+
+def reported(**cameras):
+    """The Node's annotation of the ``cameras``, each with what it says beside a record's defaults."""
+    return {"rlark.io/cameras": json.dumps({"cameras": {
+        view: dict(vars(camera_recovery.Record()), **camera) for view, camera in cameras.items()}})}
+
+
+CAMERAS = reported(head=dict(state="absent", last_result="no USB device", diagnosis="not on the USB"))
 
 
 class Clock:
@@ -85,8 +93,7 @@ def clear(pipeline, clock, annotations={}):
 
 def camera(reason, view="head", state="absent"):
     """A camera its ladder gave up for ``reason`` (camera_reasons.Reason)."""
-    return {"rlark.io/cameras": json.dumps({"cameras": {view: {
-        "state": state, "step": 3, "last_result": reason.text, "reason": reason.code}}})}
+    return reported(**{view: dict(state=state, step=3, last_result=reason.text, reason=reason.code)})
 
 
 def codes(service, pipeline, clock, *errors):
@@ -245,6 +252,14 @@ def test_a_joint_past_its_limit_is_widened_for_moved_home_and_put_back(tmp_path,
     robot(tmp_path)
     assert (tmp_path / "astribot_arm_left.yaml").read_text() == ARM and not list(tmp_path.glob("limit-kept*"))
     assert (tmp_path / "astribot_arm_right.yaml").read_text() == "arm_name: astribot_arm_right\n" + ARM
+
+
+def test_a_home_movement_that_is_refused_is_not_taken_for_the_last_one_that_arrived():
+    pose = types.SimpleNamespace(
+        moving=False, report=dict(phase="arrived", reason=""), check=lambda take: (200, dict(before=0.0)),
+        start=lambda before, take: (409, dict(reason="estop")))
+    with pytest.raises(RuntimeError, match="home: estop"):
+        limit_step.move_home(pose, None)
 
 
 def test_a_joint_moved_back_by_hand_while_the_limit_step_waits_is_not_moved(tmp_path):
@@ -537,13 +552,11 @@ def test_a_call_ended_at_rlark_is_quiet_and_the_fault_stays_marked(tmp_path):
 
 
 def test_a_camera_off_the_orins_usb_is_no_matter_of_the_driver_or_the_motors():
-    gone = {"rlark.io/cameras": json.dumps({"cameras": {
-        "head": {"state": "absent", "step": 3, "reason": "no_device", "last_result": "Orin 的 USB 上没有这路相机（camera_info.json 的序列号），hub 端口断电重上也没回来"},
-        "torso": {"state": "ok", "step": 0, "last_result": None}}})}
+    head = dict(state="absent", step=3, reason="no_device", last_result="Orin 的 USB 上没有这路相机（camera_info.json 的序列号），hub 端口断电重上也没回来")
+    gone = reported(head=head, torso=dict(state="ok"))
     assert fault.all_stuck_for(gone, camera_reasons.BEYOND_DRIVER) and not fault.all_stuck_for(CAMERAS, camera_reasons.BEYOND_DRIVER)
-    stalled = json.loads(gone["rlark.io/cameras"])
-    stalled["cameras"]["torso"] = {"state": "stale", "step": 3, "last_result": "相机需要断电或 USB 复位"}
-    assert not fault.all_stuck_for({"rlark.io/cameras": json.dumps(stalled)}, camera_reasons.BEYOND_DRIVER)
+    stalled = reported(head=head, torso=dict(state="stale", step=3, last_result="相机需要断电或 USB 复位"))
+    assert not fault.all_stuck_for(stalled, camera_reasons.BEYOND_DRIVER)
     service, pipeline, clock, calls, events = robot(tmp_path := __import__("pathlib").Path(__import__("tempfile").mkdtemp()))
     pipeline.tick(STUCK, gone)
     finish(pipeline)
