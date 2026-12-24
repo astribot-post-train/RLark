@@ -53,10 +53,10 @@ func ReadDeploymentTarget(ctx context.Context, deployments apps.DeploymentInterf
 	return found, nil
 }
 
-// WriteDeploymentImages updates only the Agent container image and its tools
+// replaceImages updates only the Agent container image and its tools
 // argument. Passing the snapshot and target in reverse performs rollback.
-func WriteDeploymentImages(ctx context.Context, deployments apps.DeploymentInterface, target DeploymentTarget, from, to Images, checkLease func(context.Context) error) error {
-	deployment, err := deployments.Get(ctx, target.Name, metav1.GetOptions{})
+func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, from, to Images) error {
+	deployment, err := e.Deployments.Get(ctx, target.Name, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
@@ -79,10 +79,10 @@ func WriteDeploymentImages(ctx context.Context, deployments apps.DeploymentInter
 	} else {
 		selected.Args[index] = to.Tools
 	}
-	if err := checkLease(ctx); err != nil {
+	if err := e.CheckLease(ctx); err != nil {
 		return fmt.Errorf("check cluster upgrade lease before writing Agent: %w", err)
 	}
-	_, err = deployments.Update(ctx, deployment, metav1.UpdateOptions{})
+	_, err = e.Deployments.Update(ctx, deployment, metav1.UpdateOptions{})
 	return err
 }
 

@@ -220,7 +220,7 @@ func (e Executor) restore(ctx context.Context, checkpoint Checkpoint) error {
 
 func (e Executor) writeDeployment(ctx context.Context, target DeploymentTarget, from, to Images) error {
 	return retryMemberAPI(ctx, func(call context.Context) error {
-		return WriteDeploymentImages(call, e.Deployments, target, from, to, e.CheckLease)
+		return e.replaceImages(call, target, from, to)
 	})
 }
 

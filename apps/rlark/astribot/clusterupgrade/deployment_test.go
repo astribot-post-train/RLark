@@ -33,12 +33,12 @@ func TestDeploymentImagesPreserveTemplateAndFenceRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := Images{"next-agent", "next-tools"}
-	lost := func(context.Context) error { return errors.New("lease lost") }
-	if err := WriteDeploymentImages(ctx, deployments, target, target.Before, next, lost); err == nil {
+	executor := Executor{Deployments: deployments, CheckLease: func(context.Context) error { return errors.New("lease lost") }}
+	if err := executor.replaceImages(ctx, target, target.Before, next); err == nil {
 		t.Fatal("write without a lease succeeded")
 	}
-	held := func(context.Context) error { return nil }
-	if err := WriteDeploymentImages(ctx, deployments, target, target.Before, next, held); err != nil {
+	executor.CheckLease = func(context.Context) error { return nil }
+	if err := executor.replaceImages(ctx, target, target.Before, next); err != nil {
 		t.Fatal(err)
 	}
 	got, err := deployments.Get(ctx, agent.Name, metav1.GetOptions{})
@@ -51,7 +51,7 @@ func TestDeploymentImagesPreserveTemplateAndFenceRollback(t *testing.T) {
 	if !apiequality.Semantic.DeepEqual(got.Spec, want.Spec) {
 		t.Fatal("upgrade changed fields outside the Agent and tools images")
 	}
-	if err := WriteDeploymentImages(ctx, deployments, target, next, target.Before, held); err != nil {
+	if err := executor.replaceImages(ctx, target, next, target.Before); err != nil {
 		t.Fatal(err)
 	}
 	got, err = deployments.Get(ctx, agent.Name, metav1.GetOptions{})
@@ -62,7 +62,7 @@ func TestDeploymentImagesPreserveTemplateAndFenceRollback(t *testing.T) {
 	if _, err := deployments.Update(ctx, got, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteDeploymentImages(ctx, deployments, target, next, target.Before, held); !errors.Is(err, ErrTargetChanged) {
+	if err := executor.replaceImages(ctx, target, next, target.Before); !errors.Is(err, ErrTargetChanged) {
 		t.Fatalf("rollback accepted a third version: %v", err)
 	}
 }
