@@ -2,6 +2,7 @@ package stations
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -88,13 +89,15 @@ func TestHardwareScrapeTimestamp(t *testing.T) {
 
 func TestHostThermalAndLogicalCPUs(t *testing.T) {
 	now := time.Now()
-	rows, err := hardwareReadings([]byte(fmt.Sprintf(`{"status":"success","data":{"resultType":"vector","result":[
+	var samples []hardwareSample
+	require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(`[
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"sample"},"value":[1,"%d"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"temperature"},"value":[1,"104.1"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"2"},"value":[1,"0"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"10"},"value":[1,"75.5"]},
  {"metric":{"member_uid":"m","management_uid":"g","node":"r","field":"core","cpu":"bad"},"value":[1,"45"]}
- ]}}`, now.Unix())), map[string]bool{"r": true}, now)
+ ]`, now.Unix())), &samples))
+	rows, err := hardwareReadings(samples, map[string]bool{"r": true}, now)
 	require.NoError(t, err)
 	require.Equal(t, 104.1, *rows["r"].Temperature)
 	require.Equal(t, map[int]float64{2: 0, 10: 75.5}, rows["r"].Cores)

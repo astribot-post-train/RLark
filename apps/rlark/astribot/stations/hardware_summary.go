@@ -2,7 +2,6 @@ package stations
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -92,16 +91,17 @@ func hardwareScope(c *gin.Context) (names []string, problem string) {
 // machine's after a same-name replacement. Fleet compares the management and member UIDs to its own directory as well.
 // A peer whose Node cannot be read is left out; it does not take the samples of the asked node, names[0], with it.
 func (r HardwareRoutes) currentHardware(ctx context.Context, agent string, names []string) (map[string]*hardwareReading, error) {
-	var vector json.RawMessage
 	// Per-CPU labels push even 41 twenty-thread hosts past 256 KiB.
-	if err := r.ReadMember.queryHardware(ctx, agent, "query", url.Values{"query": {hardwareQuery}}, 2<<20, &vector); err != nil {
+	params := url.Values{"query": {hardwareQuery}}
+	samples, err := queryHardware[hardwareSample](ctx, r.ReadMember, agent, "query", "vector", params, 2<<20)
+	if err != nil {
 		return nil, err
 	}
 	allowed := make(map[string]bool, len(names))
 	for _, name := range names {
 		allowed[name] = true
 	}
-	readings, err := hardwareReadings(vector, allowed, time.Now())
+	readings, err := hardwareReadings(samples, allowed, time.Now())
 	if err != nil {
 		return nil, err
 	}

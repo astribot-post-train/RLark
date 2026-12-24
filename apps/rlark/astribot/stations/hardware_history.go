@@ -2,12 +2,11 @@ package stations
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -72,7 +71,7 @@ func (r HardwareRoutes) hardwareHistory(c *gin.Context) {
 
 type hardwareSeries struct {
 	Metric map[string]string
-	Values [][]json.RawMessage
+	Values []hardwarePoint
 }
 
 // readHardwareTrace reads the trace of the member Node that has the name now.
@@ -86,22 +85,13 @@ func (r HardwareRoutes) readHardwareTrace(ctx context.Context, agent string, req
 	start := end - request.hours*3600
 	params := url.Values{"query": {hardwareTraceQuery(request.metric, request.node, uid)},
 		"start": {fmt.Sprint(start)}, "end": {fmt.Sprint(end)}, "step": {fmt.Sprint(request.step)}}
-	var matrix struct {
-		Status string
-		Data   struct {
-			ResultType string
-			Result     []hardwareSeries
-		}
-	}
-	if err := r.ReadMember.queryHardware(ctx, agent, "query_range", params, 128<<10, &matrix); err != nil {
+	matrix, err := queryHardware[hardwareSeries](ctx, r.ReadMember, agent, "query_range", "matrix", params, 128<<10)
+	if err != nil {
 		return nil, err
-	}
-	if matrix.Status != "success" || matrix.Data.ResultType != "matrix" {
-		return nil, errors.New("invalid hardware matrix")
 	}
 	trace := &hardwareTrace{MemberUID: uid, Start: start, Step: request.step, Values: make([]*float64, (end-start)/request.step+1)}
 	// A management Node made again gives the same member a second series: together they are its trace.
-	for _, series := range matrix.Data.Result {
+	for _, series := range matrix {
 		if series.Metric["node"] != request.node || series.Metric["member_uid"] != uid || series.Metric["management_uid"] == "" {
 			return nil, errors.New("hardware series of another node")
 		}
@@ -119,20 +109,15 @@ func hardwareTraceQuery(metric, node, uid string) string {
 	return strings.ReplaceAll(scraped, "$host", fmt.Sprintf(`job="hardware",node=%q,member_uid=%q`, node, uid))
 }
 
-// fill puts a series' points, each [time, "value"], at their steps; a value the metric cannot have stays a gap.
-func (trace *hardwareTrace) fill(metric string, points [][]json.RawMessage) error {
+// fill puts a series' points at their steps; a value the metric cannot have stays a gap.
+func (trace *hardwareTrace) fill(metric string, points []hardwarePoint) error {
 	for _, point := range points {
-		var at int64
-		var text string
-		if len(point) != 2 || json.Unmarshal(point[0], &at) != nil || json.Unmarshal(point[1], &text) != nil {
-			return errors.New("invalid hardware point")
-		}
-		index := (at - trace.Start) / trace.Step
-		if at < trace.Start || (at-trace.Start)%trace.Step != 0 || index >= int64(len(trace.Values)) {
+		index := (point.at - float64(trace.Start)) / float64(trace.Step)
+		if index < 0 || index != math.Trunc(index) || index >= float64(len(trace.Values)) {
 			return errors.New("hardware point outside the steps asked for")
 		}
-		if value, err := strconv.ParseFloat(text, 64); err == nil && validHardwareValue(metric, value) {
-			trace.Values[index] = &value
+		if value, valid := point.value(metric); valid {
+			trace.Values[int(index)] = &value
 		}
 	}
 	return nil
