@@ -48,7 +48,7 @@ type AuditEvent struct {
 }
 
 type Store interface {
-	Authenticate(context.Context, string) (User, error)
+	GetUserByName(context.Context, string) (User, error)
 	GetUser(context.Context, string) (User, error)
 	ListUsers(context.Context) ([]User, error)
 	CreateUser(context.Context, User) error

@@ -16,14 +16,14 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	users, err := s.store.ListUsers(r.Context())
 	if err != nil {
-		writeError(w, 503, "service unavailable")
+		refuse(w, http.StatusServiceUnavailable)
 		return
 	}
 	out := make([]User, 0, len(users))
 	for _, u := range users {
 		out = append(out, publicUser(u))
 	}
-	writeJSON(w, 200, map[string]any{"users": out, "stationOperatorEnabled": s.isStationOperator(roleRobotOperator)})
+	writeJSON(w, http.StatusOK, map[string]any{"users": out, "stationOperatorEnabled": s.isStationOperator(roleRobotOperator)})
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
@@ -39,65 +39,57 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Disabled    bool   `json:"disabled"`
 	}
 	if decodeJSON(w, r, &req) != nil {
-		writeError(w, 400, "invalid request")
+		writeError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
 	if !validUsername(req.Username) || req.DisplayName == "" || !s.assignableRole(req.Role) || !validPassword(req.Password) {
-		writeError(w, 400, "invalid user data")
+		writeError(w, http.StatusBadRequest, "invalid user data")
 		return
 	}
-	id, err := newID("u_")
+	u := User{
+		ID: "u_" + randomHex(16), Username: req.Username, DisplayName: req.DisplayName,
+		Role: req.Role, Disabled: req.Disabled, PasswordHash: hashPassword(req.Password),
+	}
+	err := s.store.CreateUser(r.Context(), u)
+	if errors.Is(err, ErrConflict) {
+		s.audit(r, a.user, "user-create", req.Username, auditFailure, nil)
+		writeError(w, http.StatusConflict, "username already exists")
+		return
+	}
 	if err != nil {
-		writeError(w, 500, "internal error")
+		refuse(w, http.StatusServiceUnavailable)
 		return
 	}
-	u := User{ID: id, Username: req.Username, DisplayName: req.DisplayName, Role: req.Role, Disabled: req.Disabled, PasswordHash: hashPassword(req.Password)}
-	if err = s.store.CreateUser(r.Context(), u); errors.Is(err, ErrConflict) {
-		s.audit(r, a.user.Username, a.user.ID, "user-create", req.Username, "failure", nil)
-		writeError(w, 409, "username already exists")
-		return
-	} else if err != nil {
-		writeError(w, 503, "service unavailable")
-		return
-	}
-	s.audit(r, a.user.Username, a.user.ID, "user-create", u.Username, "success", nil)
+	s.audit(r, a.user, "user-create", u.Username, auditSuccess, nil)
 	u, err = s.store.GetUser(r.Context(), u.ID)
 	if err != nil {
-		writeError(w, 503, "service unavailable")
+		refuse(w, http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, 201, map[string]any{"user": publicUser(u)})
+	writeJSON(w, http.StatusCreated, map[string]any{"user": publicUser(u)})
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.requireAdmin(w, r)
-	if !ok {
-		return
-	}
-	target, ok := s.loadTarget(w, r)
+	a, target, ok := s.adminTarget(w, r)
 	if !ok {
 		return
 	}
 	if target.ID == a.user.ID {
-		writeError(w, 400, "cannot delete the current user")
+		writeError(w, http.StatusBadRequest, "cannot delete the current user")
 		return
 	}
 	if err := s.store.DeleteUser(r.Context(), target.ID); err != nil {
-		writeError(w, 503, "service unavailable")
+		refuse(w, http.StatusServiceUnavailable)
 		return
 	}
-	s.audit(r, a.user.Username, a.user.ID, "user-delete", target.Username, "success", nil)
-	w.WriteHeader(204)
+	s.audit(r, a.user, "user-delete", target.Username, auditSuccess, nil)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.requireAdmin(w, r)
-	if !ok {
-		return
-	}
-	target, ok := s.loadTarget(w, r)
+	a, target, ok := s.adminTarget(w, r)
 	if !ok {
 		return
 	}
@@ -107,28 +99,25 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		Disabled    *bool  `json:"disabled"`
 	}
 	if decodeJSON(w, r, &req) != nil {
-		writeError(w, 400, "invalid request")
+		writeError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
 	if req.DisplayName == "" || !s.assignableRole(req.Role) {
-		writeError(w, 400, "invalid user data")
+		writeError(w, http.StatusBadRequest, "invalid user data")
 		return
 	}
-	disabled := target.Disabled
+	wasDisabled, disabled := target.Disabled, target.Disabled
 	if req.Disabled != nil {
 		disabled = *req.Disabled
 	}
 	if target.ID == a.user.ID && (disabled || req.Role != RoleAdmin) {
-		writeError(w, 400, "cannot disable or demote the current admin")
+		writeError(w, http.StatusBadRequest, "cannot disable or demote the current admin")
 		return
 	}
-	wasDisabled := target.Disabled
-	target.DisplayName = req.DisplayName
-	target.Role = req.Role
-	target.Disabled = disabled
+	target.DisplayName, target.Role, target.Disabled = req.DisplayName, req.Role, disabled
 	if err := s.store.UpdateUser(r.Context(), target); err != nil {
-		writeError(w, 503, "service unavailable")
+		refuse(w, http.StatusServiceUnavailable)
 		return
 	}
 	action := "user-update"
@@ -137,16 +126,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	} else if wasDisabled && !disabled {
 		action = "user-enable"
 	}
-	s.audit(r, a.user.Username, a.user.ID, action, target.Username, "success", nil)
-	writeJSON(w, 200, map[string]any{"user": publicUser(target)})
+	s.audit(r, a.user, action, target.Username, auditSuccess, nil)
+	writeJSON(w, http.StatusOK, map[string]any{"user": publicUser(target)})
 }
 
 func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.requireAdmin(w, r)
-	if !ok {
-		return
-	}
-	target, ok := s.loadTarget(w, r)
+	a, target, ok := s.adminTarget(w, r)
 	if !ok {
 		return
 	}
@@ -154,47 +139,51 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		NewPassword string `json:"newPassword"`
 	}
 	if decodeJSON(w, r, &req) != nil || !validPassword(req.NewPassword) {
-		writeError(w, 400, "password must be at least 8 characters")
+		writeError(w, http.StatusBadRequest, "password must be at least 8 characters")
 		return
 	}
 	if err := s.store.SetPassword(r.Context(), target.ID, hashPassword(req.NewPassword)); err != nil {
-		writeError(w, 503, "service unavailable")
+		refuse(w, http.StatusServiceUnavailable)
 		return
 	}
-	s.audit(r, a.user.Username, a.user.ID, "password-reset", target.Username, "success", nil)
-	w.WriteHeader(204)
+	s.audit(r, a.user, "password-reset", target.Username, auditSuccess, nil)
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// loadTarget reads the user the path names, or answers that it cannot.
-func (s *Server) loadTarget(w http.ResponseWriter, r *http.Request) (User, bool) {
+// adminTarget authenticates an administrator and reads the user the path names, or answers that it cannot.
+func (s *Server) adminTarget(w http.ResponseWriter, r *http.Request) (authContext, User, bool) {
+	a, ok := s.requireAdmin(w, r)
+	if !ok {
+		return a, User{}, false
+	}
 	target, err := s.store.GetUser(r.Context(), r.PathValue("id"))
 	if errors.Is(err, ErrNotFound) {
-		writeError(w, 404, "user not found")
+		writeError(w, http.StatusNotFound, "user not found")
 	} else if err != nil {
-		writeError(w, 503, "service unavailable")
+		refuse(w, http.StatusServiceUnavailable)
 	}
-	return target, err == nil
+	return a, target, err == nil
 }
 
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
-	limit := 100
-	if n := r.URL.Query().Get("limit"); n != "" {
+	query, limit := r.URL.Query(), 100
+	if n := query.Get("limit"); n != "" {
 		parsed, err := strconv.Atoi(n)
 		if err != nil || parsed < 1 || parsed > 500 {
-			writeError(w, 400, "limit must be between 1 and 500")
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 500")
 			return
 		}
 		limit = parsed
 	}
-	events, err := s.store.ListAudit(r.Context(), r.URL.Query().Get("actor"), r.URL.Query().Get("action"), r.URL.Query().Get("result"), limit)
+	events, err := s.store.ListAudit(r.Context(), query.Get("actor"), query.Get("action"), query.Get("result"), limit)
 	if err != nil {
-		writeError(w, 503, "service unavailable")
+		refuse(w, http.StatusServiceUnavailable)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"events": events})
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
 func validUsername(v string) bool {
