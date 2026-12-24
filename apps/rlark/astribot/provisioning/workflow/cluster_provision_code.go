@@ -32,12 +32,11 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &req, true) {
 		return
 	}
-	ctx := c.Request.Context()
-	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		g.http.RespondKubeError(c, "get cluster provision: "+err.Error(), err)
+	p, found := g.provisionOf(c)
+	if !found {
 		return
 	}
+	ctx := c.Request.Context()
 	facts := p.Status.Facts
 	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
 	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {

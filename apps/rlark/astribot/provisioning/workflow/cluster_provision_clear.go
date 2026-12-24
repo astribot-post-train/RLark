@@ -40,12 +40,11 @@ func (g *Service) HandleClearClusterProvision(c *gin.Context) {
 		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
 		return
 	}
-	ctx := c.Request.Context()
-	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		g.http.RespondKubeError(c, "get cluster provision: "+err.Error(), err)
+	p, found := g.provisionOf(c)
+	if !found {
 		return
 	}
+	ctx := c.Request.Context()
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		g.http.RespondKubeError(c, err.Error(), err)

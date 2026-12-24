@@ -302,10 +302,19 @@ func joinExpired(stages []rlarkv1alpha1.ClusterProvisionStage) bool {
 	return finished != nil && time.Since(finished.Time) > joinKeptFor
 }
 
-func (g *Service) HandleGetNodeJoin(c *gin.Context) {
+// nodeJoinOf reads the join the request names; when it is not read, the request is answered and found is false.
+func (g *Service) nodeJoinOf(c *gin.Context) (j *rlarkv1alpha1.NodeJoin, found bool) {
 	j, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if err != nil {
 		g.http.RespondKubeError(c, "get node join: "+err.Error(), err)
+		return nil, false
+	}
+	return j, true
+}
+
+func (g *Service) HandleGetNodeJoin(c *gin.Context) {
+	j, found := g.nodeJoinOf(c)
+	if !found {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -326,10 +335,8 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 			clear(sudoPassword)
 		}
 	}()
-	ctx := c.Request.Context()
-	j, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		g.http.RespondKubeError(c, "get node join: "+err.Error(), err)
+	j, found := g.nodeJoinOf(c)
+	if !found {
 		return
 	}
 	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
@@ -344,7 +351,7 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	if j, err = g.resumeNodeJoin(ctx, j, namespace, request.User, password, sudoPassword); err != nil {
+	if j, err = g.resumeNodeJoin(c.Request.Context(), j, namespace, request.User, password, sudoPassword); err != nil {
 		g.respondJoinError(c, err)
 		return
 	}
@@ -381,10 +388,8 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 	sudoPassword := []byte(request.SudoPassword)
 	defer clear(password)
 	defer clear(sudoPassword)
-	ctx := c.Request.Context()
-	j, err := g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		g.http.RespondKubeError(c, "get node join: "+err.Error(), err)
+	j, found := g.nodeJoinOf(c)
+	if !found {
 		return
 	}
 	namespace, err := g.http.StationNamespace(c, j.Spec.ClusterID)
@@ -404,7 +409,7 @@ func (g *Service) HandleClearNodeJoin(c *gin.Context) {
 		return
 	}
 	run := &joinClear{g: g, j: j, namespace: namespace, actor: g.http.Actor(c), password: password, sudoPassword: sudoPassword, machineGone: request.MachineGone}
-	if err := run.run(ctx); err != nil {
+	if err := run.run(c.Request.Context()); err != nil {
 		status := http.StatusBadGateway
 		if apierrors.IsConflict(err) {
 			status = http.StatusConflict

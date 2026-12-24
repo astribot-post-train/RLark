@@ -52,10 +52,19 @@ func (g *Service) HandleListClusterProvisions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": list.Items})
 }
 
-func (g *Service) HandleGetClusterProvision(c *gin.Context) {
+// provisionOf reads the making the request names; when it is not read, the request is answered and found is false.
+func (g *Service) provisionOf(c *gin.Context) (p *rlarkv1alpha1.ClusterProvision, found bool) {
 	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
 	if err != nil {
 		g.http.RespondKubeError(c, "get cluster provision: "+err.Error(), err)
+		return nil, false
+	}
+	return p, true
+}
+
+func (g *Service) HandleGetClusterProvision(c *gin.Context) {
+	p, found := g.provisionOf(c)
+	if !found {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": p})
@@ -203,17 +212,16 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 		g.http.RespondError(c, http.StatusBadRequest, g.http.CodeInvalidRequestBody, err.Error())
 		return
 	}
-	ctx := c.Request.Context()
-	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		g.http.RespondKubeError(c, "get cluster provision: "+err.Error(), err)
+	p, found := g.provisionOf(c)
+	if !found {
 		return
 	}
 	if err := retryRefusal("the making of "+p.Name, p.Status.Phase, p.Status.Stage, provisionStages); err != nil {
 		g.respondProvisionError(c, err)
 		return
 	}
-	if p, err = g.resumeProvision(ctx, p, req); err != nil {
+	p, err := g.resumeProvision(c.Request.Context(), p, req)
+	if err != nil {
 		g.respondProvisionError(c, err)
 		return
 	}
