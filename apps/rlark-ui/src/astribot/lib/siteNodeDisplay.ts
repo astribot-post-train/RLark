@@ -15,7 +15,7 @@ export interface SiteNode {
   identity_reason?: string;
   // A robot's cameras as its Node's annotation rlark.io/cameras has them (lib/cameras.ts publishedCameras).
   cameras?: string;
-  // The node's own record of its tunnel as its Node's annotation rlark.io/link has it (lib/nodeNetwork.ts nodeSelfLink).
+  // The node's own record of its tunnel as its Node's annotation rlark.io/link has it (lib/nodeSelfLink.ts).
   link?: string;
   // Its clock against the management plane's (lib/nodeNetwork.ts).
   clock?: NodeClock;
