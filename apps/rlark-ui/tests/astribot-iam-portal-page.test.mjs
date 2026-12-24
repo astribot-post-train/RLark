@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { clearAuthSession } from "../dist/test/api.js";
+import { landingPath as landingPathAt, readNext as readNextAt } from "../dist/test/astribot/sign-in/address.js";
 
-const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
+// The page as the image serves it.
+await promisify(execFile)(process.execPath, [
+  fileURLToPath(new URL("../src/astribot/sign-in/build.mjs", import.meta.url)),
+  fileURLToPath(new URL("../dist/test", import.meta.url)),
+]);
+const login = await readFile(new URL("../dist/test/login.html", import.meta.url), "utf8");
 const nginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
 const snippet = (name) => readFile(new URL(`../../../astribot/release/snippets/${name}.conf`, import.meta.url), "utf8");
 const iamSubrequest = await snippet("iam-subrequest");
@@ -18,7 +27,7 @@ const userLoginSource = await readFile(new URL("../src/pages/Login.tsx", import.
 const iamPageSource = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
 const iamLoginSource = await readFile(new URL("../src/astribot/iam/IAMLogin.tsx", import.meta.url), "utf8");
 
-function startLoginPage(fetch, language = "zh-CN", globals = {}) {
+function startLoginPage(fetch, language = "zh-CN", globals = {}, address = { pathname: "/login", search: "" }) {
   const elements = new Map();
   function getElementById(id) {
     if (!elements.has(id)) {
@@ -36,7 +45,7 @@ function startLoginPage(fetch, language = "zh-CN", globals = {}) {
   const document = { documentElement: { lang: "zh-CN" }, getElementById };
   const script = login.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
-  const location = { pathname: "/login", search: "", replace(path) { this.landed = path; } };
+  const location = { ...address, replace(path) { this.landed = path; } };
   runInNewContext(script, { document, navigator: { language }, fetch, window: { location }, ...globals });
   return { document, getElementById, location };
 }
@@ -86,6 +95,23 @@ test("a sign-in clears every key the console stores for an account and tells the
   assert.equal(location.landed, "/");
 });
 
+test("under the public prefix the page signs in and lands under it", async () => {
+  const session = { token: "fresh", role: "admin" };
+  const asked = [];
+  const globals = {
+    sessionStorage: { removeItem() {} },
+    BroadcastChannel: class { postMessage() {} close() {} },
+  };
+  const { getElementById: get, location } = startLoginPage(async (path) => {
+    asked.push(path);
+    return { ok: true, json: async () => session };
+  }, "zh-CN", globals, { pathname: "/rlark/login", search: "?next=/rlark/admin/iam" });
+  await get("form").submit({ preventDefault() {} });
+  assert.deepEqual(asked, ["/rlark/api/iam/login", "/rlark/api/iam/session"]);
+  assert.equal(location.landed, "/rlark/admin/iam");
+  assert.match(login, /url\("login-hero\.jpg"\)/);
+});
+
 test("the password toggle updates its visual and accessible labels", () => {
   const { document, getElementById: get } = startLoginPage(undefined, "en");
   assert.equal(document.documentElement.lang, "en");
@@ -107,13 +133,7 @@ test("the sign-in heading uses the short label in both languages", () => {
   }
 });
 
-const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var toggle)/)?.[0];
-assert.ok(pathSource, "login.html defines root, readNext() and landingPath()");
-const loginPaths = (search = "") =>
-  new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({
-    location: { pathname: "/login", search },
-  });
-const readNext = (search) => loginPaths(search).readNext();
+const readNext = (search) => readNextAt({ search, href: `https://console.example/login${search}` }, "");
 
 test("the address a redirect carries is read back whole", () => {
   // nginx: next=$request_uri, as the browser wrote it.
@@ -147,10 +167,9 @@ test("the way back is a path of this origin only", () => {
   }
 });
 
-const { landingPath } = loginPaths();
+const landingPath = (next, role) => landingPathAt(next, role, "");
 
 test("the successful sign-in uses the IAM role to choose the default console", () => {
-  assert.match(login, /window\.location\.replace\(landingPath\(readNext\(\), role\)\);/);
   for (const search of ["", "?next=/", "?next=%2F", "?next=/?lang=zh", "?next=/overview", "?next=/overview?lang=zh"]) {
     assert.equal(landingPath(readNext(search), "admin"), "/admin", search);
     assert.equal(landingPath(readNext(search), "operator"), readNext(search), search);

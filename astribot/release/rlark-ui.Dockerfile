@@ -12,7 +12,8 @@ WORKDIR /src/apps/rlark-ui
 COPY apps/rlark-ui/ ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --registry=${NPM_REGISTRY} \
     && npm run build -- --config src/astribot/station-operator/vite.config.mjs \
-    && node scripts/verify-build-assets.mjs dist
+    && node scripts/verify-build-assets.mjs dist \
+    && node src/astribot/sign-in/build.mjs dist
 
 # -- Runtime stage ---------------------------------------------------------
 FROM ${BASE_IMAGE}
@@ -25,8 +26,7 @@ COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.temp
 # The VPN-facing server, beside the internal one in the same nginx.
 COPY astribot/release/rlark-ui.public-server.nginx.conf /etc/nginx/templates/99-rlark-public-server.conf.template
 COPY astribot/release/snippets/ /etc/nginx/snippets/
-# The sign-in page and its pictures, copied out of dist to names without a hash, which login.html refers to.
-COPY astribot/release/login.html /usr/share/nginx/html/login.html
+# The sign-in page's pictures, copied out of dist to the names without a hash that login.html refers to.
 COPY --from=build /src/apps/rlark-ui/dist/assets/astribot-login-hero-*.jpg /usr/share/nginx/html/login-hero.jpg
 COPY --from=build /src/apps/rlark-ui/dist/assets/astribot-logo-light-*.png /usr/share/nginx/html/astribot-logo-light.png
 COPY --from=build /src/apps/rlark-ui/dist /usr/share/nginx/html

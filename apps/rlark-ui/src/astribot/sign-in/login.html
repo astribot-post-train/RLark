@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Astribot Post-Training RL 管理平台</title>
+<link rel="stylesheet" href="login.css" />
+</head>
+<body>
+  <main class="shell">
+    <div class="hero">
+      <div class="hero-copy" lang="en">
+        <p class="hero-brand">Astribot</p>
+        <p class="hero-title">Post-Training<br />RL Platform</p>
+      </div>
+    </div>
+    <section class="pane" aria-labelledby="title">
+      <div class="card">
+        <div class="brand">
+          <img src="astribot-logo-light.png" alt="Astribot" />
+          <span class="brand-divider" aria-hidden="true"></span>
+          <img src="rlark-logo-zh-light.png" alt="RLark" id="rlark-logo" />
+        </div>
+        <!-- The script writes every label, in the browser's language, from its table. -->
+        <h1 id="title"></h1>
+        <form id="form" method="post" autocomplete="on">
+          <div class="field">
+            <label id="username-label" for="username"></label>
+            <div class="input"><input id="username" name="username" autocomplete="username" required /></div>
+          </div>
+          <div class="field">
+            <label id="password-label" for="password"></label>
+            <div class="input">
+              <input id="password" name="password" type="password" autocomplete="current-password" required />
+              <button type="button" class="toggle" id="toggle" aria-controls="password"></button>
+            </div>
+          </div>
+          <p class="error" id="error" role="alert"></p>
+          <button class="primary" id="submit-button" type="submit"><span id="submit-label"></span></button>
+        </form>
+        <footer class="foot">
+          <a href="https://www.astribot.com/" target="_blank" rel="noreferrer">Astribot</a>
+          <a href="https://github.com/RLinf/RLark" target="_blank" rel="noreferrer">RLark Open Source</a>
+        </footer>
+      </div>
+    </section>
+  </main>
+<script type="module" src="main.ts"></script>
+</body>
+</html>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { landingPath, readNext as readNextAt, servedBase } from "../dist/test/astribot/sign-in/address.js";
 import { publicEdition, stripWebBase, webBase, withWebBase } from "../dist/test/astribot/lib/webBase.js";
 
 const rootNginx = await readFile(new URL("../../../astribot/release/rlark-ui.nginx.conf", import.meta.url), "utf8");
@@ -13,7 +14,6 @@ const iamLocations = await readFile(new URL("../../../astribot/release/snippets/
 const pageGate = await readFile(new URL("../../../astribot/release/snippets/page-gate.conf", import.meta.url), "utf8");
 const streaming = await readFile(new URL("../../../astribot/release/snippets/streaming.conf", import.meta.url), "utf8");
 const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
-const login = await readFile(new URL("../../../astribot/release/login.html", import.meta.url), "utf8");
 
 test("only the server-rendered public entry prefixes a browser path", (t) => {
   assert.equal(webBase(), "");
@@ -106,6 +106,7 @@ test("the public login page ends the session the browser keeps under its __Host-
 test("one image starts the internal and VPN-facing servers", () => {
   assert.doesNotMatch(dockerfile, /RLARK_WEB_BASE|VITE_BASE/);
   assert.match(dockerfile, /rlark-ui\.nginx\.conf \/etc\/nginx\/templates\/default\.conf\.template/);
+  assert.match(dockerfile, /node src\/astribot\/sign-in\/build\.mjs dist/);
   assert.match(dockerfile, /rlark-ui\.public-server\.nginx\.conf \/etc\/nginx\/templates\/99-rlark-public-server\.conf\.template/);
   assert.match(dockerfile, /astribot\/release\/snippets\/ \/etc\/nginx\/snippets\//);
   assert.doesNotMatch(dockerfile, /^(ENTRYPOINT|CMD)/m, "the nginx image's own entrypoint renders both templates");
@@ -126,15 +127,11 @@ test("one image starts the internal and VPN-facing servers", () => {
 });
 
 test("a prefix login keeps Location targets and next under /rlark, and root login does not", () => {
-  const pathSource = login.match(/  var root = [\s\S]*?\n(?=  var toggle)/)?.[0];
-  assert.ok(pathSource);
-  const loginPaths = (pathname, search = "") =>
-    new Function("window", `"use strict"; ${pathSource}; return { readNext, landingPath };`)({
-      location: { search, pathname, href: `https://console.example${pathname}${search}` },
-    });
-  const atRoot = loginPaths("/login");
-  const atPrefix = loginPaths("/rlark/login");
-  const readNext = (search, pathname) => loginPaths(pathname, search).readNext();
+  const readNext = (search, pathname) =>
+    readNextAt({ search, href: `https://console.example${pathname}${search}` }, servedBase(pathname));
+  const landingAt = (pathname) => ({ landingPath: (next, role) => landingPath(next, role, servedBase(pathname)) });
+  const atRoot = landingAt("/login");
+  const atPrefix = landingAt("/rlark/login");
 
   assert.equal(readNext("?next=/admin/stations", "/login"), "/admin/stations");
   assert.equal(readNext("", "/login"), "/");
@@ -153,9 +150,6 @@ test("a prefix login keeps Location targets and next under /rlark, and root logi
   assert.equal(atPrefix.landingPath("/", "admin"), "/rlark/admin");
   assert.equal(atPrefix.landingPath("/admin/iam", "operator"), "/rlark/");
   assert.equal(atPrefix.landingPath("/fleet/data?task=a", "robot-operator"), "/fleet/data?task=a");
-  assert.match(login, /join\("\/api\/iam\/login"\)/);
-  assert.match(login, /join\("\/api\/iam\/session"\)/);
-  assert.match(login, /url\("login-hero\.jpg"\)/);
 });
 
 test("51821 and the internal station registration are not rewritten", async () => {
