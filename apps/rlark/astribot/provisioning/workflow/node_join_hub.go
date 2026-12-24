@@ -3,13 +3,13 @@ package workflow
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -83,6 +83,29 @@ func (r *nodeJoinRun) declare(ctx context.Context) (string, error) {
 	}
 	addTiming(&facts.Timings, "status.declared", time.Now())
 	sum := sha256.Sum256([]byte(document))
-	return fmt.Sprintf("%s; status.declared document %s… (published %s after the declaration)",
-		readback, hex.EncodeToString(sum[:])[:12], time.Since(declaredAt).Round(time.Second)), nil
+	return fmt.Sprintf("%s; status.declared document %x… (published %s after the declaration)",
+		readback, sum[:6], time.Since(declaredAt).Round(time.Second)), nil
+}
+
+// declareHub declares a machine of a cluster's site as a hub, at a tunnel address of its own (the one it has, or the
+// lowest free), and answers that address and the SiteNetwork's generation that holds the declaration.
+func (g *Service) declareHub(ctx context.Context, hub provisioning.Hub) (string, int64, error) {
+	admitted, err := g.admissionAddresses(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	generation, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
+		if provisioning.SiteOf(network, hub.Cluster) == "" {
+			return fmt.Errorf("no site of the SiteNetwork has the cluster %s", hub.Cluster)
+		}
+		declared, _ := provisioning.DeclaredNode(network, hub.Cluster, hub.Node)
+		if hub.TunnelAddress = declared.Address; hub.TunnelAddress == "" {
+			if hub.TunnelAddress, err = provisioning.AllocateAddress(network, admitted); err != nil {
+				return err
+			}
+		}
+		provisioning.DeclareHub(network, hub)
+		return nil
+	})
+	return hub.TunnelAddress, generation, err
 }

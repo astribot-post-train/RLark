@@ -244,17 +244,20 @@ func (r *provisionRun) station(ctx context.Context) (string, error) {
 	if err != nil {
 		return "member credentials stored", err
 	}
-	enrolled, err := r.g.awaitControlPlaneEnrolled(ctx, p.Name, facts.NodeName)
-	return "member credentials stored; " + host + enrolled, err
+	readback := "member credentials stored; " + host
+	if err := r.g.awaitControlPlaneEnrolled(ctx, p.Name, facts.NodeName); err != nil {
+		return readback, err
+	}
+	return readback + "; " + facts.NodeName + " Enrolled", r.g.forgetControlPlane(ctx, p.Name)
 }
 
-// awaitControlPlaneEnrolled waits until the control plane's node has enrolled with the network, and then forgets its
-// bootstrap credential (forgetControlPlane).
-func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node string) (string, error) {
+// awaitControlPlaneEnrolled waits until the control plane's node has enrolled with the network.
+func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node string) error {
 	var phase stationv1alpha1.NetworkEnrollmentPhase
-	if err := g.await(5*time.Minute, func() string {
+	late := func() string {
 		return fmt.Sprintf("the network enrollment of %s is %q after 5 min (station-agent-host's log says why)", node, phase)
-	}, func() (bool, error) {
+	}
+	return g.await(5*time.Minute, late, func() (bool, error) {
 		enrollment, err := g.networkEnrollment(ctx, cluster, node)
 		if err != nil {
 			return false, err
@@ -267,8 +270,5 @@ func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node s
 			return false, err
 		}
 		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && provisioning.Declared(network, cluster, node) == "", nil
-	}); err != nil {
-		return "", err
-	}
-	return "; " + node + " Enrolled", g.forgetControlPlane(ctx, cluster)
+	})
 }

@@ -4,11 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -22,23 +20,6 @@ const (
 	joinKeptFor    = 7 * 24 * time.Hour
 	joinSweepEvery = time.Hour
 )
-
-// HandleListNodeJoins answers GET /api/v1/station/node-joins?cluster_id=: the cluster's joins, running ones first,
-// then the newest.
-func (g *Service) HandleListNodeJoins(c *gin.Context) {
-	clusterID := c.Query("cluster_id")
-	if clusterID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id is required"})
-		return
-	}
-	items, err := NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)
-	if err != nil {
-		g.http.RespondKubeError(c, "list node joins: "+err.Error(), err)
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"items": items})
-}
 
 // NodeJoinsOf lists a cluster's joins but the expired ones, running ones first and then the newest.
 func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID string) ([]rlarkv1alpha1.NodeJoin, error) {

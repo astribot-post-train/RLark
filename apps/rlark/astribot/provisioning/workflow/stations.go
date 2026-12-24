@@ -4,16 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const maxNodeAdmissionRequestBytes = 16 * 1024
@@ -66,14 +69,42 @@ func (g *Service) editSiteNetwork(ctx context.Context, change func(*stationv1alp
 	return generation, err
 }
 
+// declaredDocument waits for the first tunnel document station-controller publishes for a node declared by its key, from
+// a SiteNetwork of generation or later; late says that it did not in 2 min.
+func (g *Service) declaredDocument(ctx context.Context, cluster, node string, generation int64, late string) (string, error) {
+	document := ""
+	err := g.await(2*time.Minute, func() string { return late }, func() (bool, error) {
+		network, err := g.siteNetwork(ctx)
+		if err != nil {
+			return false, err
+		}
+		document = provisioning.Declared(network, cluster, node)
+		return document != "" && network.Status.ObservedGeneration >= generation, nil
+	})
+	return document, err
+}
+
+// takenDeclaration is the first tunnel document of a node declared by its key, which station-controller published when
+// it took the declaration.
+func (g *Service) takenDeclaration(ctx context.Context, cluster, node string) (string, error) {
+	network, err := g.siteNetwork(ctx)
+	if err != nil {
+		return "", err
+	}
+	document := provisioning.Declared(network, cluster, node)
+	if document == "" {
+		return "", fmt.Errorf("SiteNetwork status.declared has no tunnel document for %s: "+
+			"station-controller has not taken the declaration", node)
+	}
+	return document, nil
+}
+
+// networkEnrollment is the network enrollment of a node, nil when it has none.
 func (g *Service) networkEnrollment(ctx context.Context, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
 	enrollments := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
 	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
-	if apierrors.IsNotFound(err) {
-		return nil, nil
-	}
 	if err != nil {
-		return nil, err
+		return nil, client.IgnoreNotFound(err)
 	}
 	return &enrollment, nil
 }

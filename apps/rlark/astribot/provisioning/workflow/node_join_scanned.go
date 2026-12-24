@@ -14,9 +14,9 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // A join may name a Machine that discovery scanned: it is logged in to as it was scanned, and while the join is there
@@ -129,11 +129,8 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 	}
 	name := j.Labels[stationv1alpha1.MachineLabel]
 	machine, err := g.readMachine(ctx, name)
-	if apierrors.IsNotFound(err) {
-		return true, nil
-	}
 	if err != nil {
-		return true, err
+		return true, client.IgnoreNotFound(err)
 	}
 	admit := machine.Spec.Admit
 	if machine.Annotations[nodeJoinMachineClaim] != claim || admit == nil {

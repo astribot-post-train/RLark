@@ -44,21 +44,6 @@ func (r *nodeJoinRun) tunnel(ctx context.Context) (string, error) {
 	return started + "; " + readback, err
 }
 
-// takenDeclaration is the first tunnel document of a node declared by its key, which station-controller published when
-// it took the declaration.
-func (g *Service) takenDeclaration(ctx context.Context, cluster, node string) (string, error) {
-	network, err := g.siteNetwork(ctx)
-	if err != nil {
-		return "", err
-	}
-	document := provisioning.Declared(network, cluster, node)
-	if document == "" {
-		return "", fmt.Errorf("SiteNetwork status.declared has no tunnel document for %s: "+
-			"station-controller has not taken the declaration", node)
-	}
-	return document, nil
-}
-
 // tunnelWait is a run's wait for the tunnel it has just started on its machine; the stage says where the wait stands.
 type tunnelWait struct {
 	run   *stagedRun

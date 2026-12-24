@@ -11,7 +11,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
-	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
@@ -20,33 +19,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
-
-// HandleClearClusterProvision answers POST /api/v1/cluster-provisions/:name/clear: a making that stopped half way,
-// or the record of one whose cluster was deleted, is taken away so that the site, the cluster's name and the machine
-// can be used again. Until then they are held: the SiteNetwork has the site, the control plane's name and the hub by
-// its key, and a new cluster of the name is refused. It answers what it did, a line a step.
-func (g *Service) HandleClearClusterProvision(c *gin.Context) {
-	var req clusterProvisionRequest
-	if !g.http.BindJSON(c, &req) {
-		return
-	}
-	p, found := g.provisionOf(c)
-	if !found {
-		return
-	}
-	clearing, err := g.startProvisionClear(c.Request.Context(), p, req)
-	if err != nil {
-		g.respondProvisionError(c, err)
-		return
-	}
-	defer g.provisions.end(p.Name)
-	defer clearing.discard()
-	if err := clearing.takeBack(c.Request.Context()); err != nil {
-		c.JSON(clearStoppedStatus(err), gin.H{"success": false, "message": err.Error(), "steps": clearing.steps})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "steps": clearing.steps})
-}
 
 // provisionClear takes away what a making left, and then its record. It is the making's run, not started: it logs in to
 // the machine with the request's password, and without one leaves it as it is.

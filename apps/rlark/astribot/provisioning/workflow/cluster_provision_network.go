@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
@@ -279,42 +278,4 @@ func reachNeighbors(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.Clust
 			provisioning.AddReach(network, p.Spec.Site, neighbor)
 		}
 	}
-}
-
-// declareHub declares a machine of a cluster's site as a hub, at a tunnel address of its own (the one it has, or the
-// lowest free), and answers that address and the SiteNetwork's generation that holds the declaration.
-func (g *Service) declareHub(ctx context.Context, hub provisioning.Hub) (string, int64, error) {
-	admitted, err := g.admissionAddresses(ctx)
-	if err != nil {
-		return "", 0, err
-	}
-	generation, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
-		if provisioning.SiteOf(network, hub.Cluster) == "" {
-			return fmt.Errorf("no site of the SiteNetwork has the cluster %s", hub.Cluster)
-		}
-		declared, _ := provisioning.DeclaredNode(network, hub.Cluster, hub.Node)
-		if hub.TunnelAddress = declared.Address; hub.TunnelAddress == "" {
-			if hub.TunnelAddress, err = provisioning.AllocateAddress(network, admitted); err != nil {
-				return err
-			}
-		}
-		provisioning.DeclareHub(network, hub)
-		return nil
-	})
-	return hub.TunnelAddress, generation, err
-}
-
-// declaredDocument waits for the first tunnel document station-controller publishes for a node declared by its key, from
-// a SiteNetwork of generation or later; late says that it did not in 2 min.
-func (g *Service) declaredDocument(ctx context.Context, cluster, node string, generation int64, late string) (string, error) {
-	document := ""
-	err := g.await(2*time.Minute, func() string { return late }, func() (bool, error) {
-		network, err := g.siteNetwork(ctx)
-		if err != nil {
-			return false, err
-		}
-		document = provisioning.Declared(network, cluster, node)
-		return document != "" && network.Status.ObservedGeneration >= generation, nil
-	})
-	return document, err
 }

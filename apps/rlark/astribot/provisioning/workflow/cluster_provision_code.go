@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
@@ -20,35 +18,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // codeMachineWithin is how long a machine has to become the control plane once it redeemed its code.
 const codeMachineWithin = 2 * time.Hour
-
-// HandleClusterProvisionCode answers POST /api/v1/cluster-provisions/:name/code: a code for the machine that becomes
-// the new cluster's control plane, once its site is declared. A new code takes the place of the one before. It is
-// answered once, with the line to run on the machine.
-func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
-	var req nodeadmission.ReissueRequest
-	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &req, true) {
-		return
-	}
-	p, found := g.provisionOf(c)
-	if !found {
-		return
-	}
-	issued, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
-	if err != nil {
-		g.respondProvisionError(c, err)
-		return
-	}
-	status := http.StatusOK
-	if issued.Created {
-		status = http.StatusCreated
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(status, issued)
-}
 
 // issueProvisionCode gives out the code of a making that waits for its machine.
 func (g *Service) issueProvisionCode(
@@ -153,11 +127,7 @@ func (r *provisionRun) takeControlPlane(ctx context.Context, secret *corev1.Secr
 // forgetControlPlane deletes what the machine handed over: RLark has accounts of its own in the cluster.
 func (g *Service) forgetControlPlane(ctx context.Context, cluster string) error {
 	secrets := g.rawClient.CoreV1().Secrets(stationidentity.ControlPlaneNamespace)
-	err := secrets.Delete(ctx, stationidentity.ControlPlaneSecretName(cluster), metav1.DeleteOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	return err
+	return client.IgnoreNotFound(secrets.Delete(ctx, stationidentity.ControlPlaneSecretName(cluster), metav1.DeleteOptions{}))
 }
 
 // withdrawCode takes away the admission of a making by a code, which is the making's own, and what its machine handed over.

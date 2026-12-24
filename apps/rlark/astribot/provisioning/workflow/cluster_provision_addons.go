@@ -217,9 +217,10 @@ func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rla
 	for _, gpu := range gpus {
 		want += int64(gpu.Count)
 	}
-	err := g.await(5*time.Minute, func() string {
+	late := func() string {
 		return fmt.Sprintf("node %s offers %d nvidia.com/gpu after 5 min; the machine has %d", name, got, want)
-	}, func() (bool, error) {
+	}
+	err := g.await(5*time.Minute, late, func() (bool, error) {
 		node, err := g.kubeClient.RlinfV1alpha1().Nodes(cluster).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, err
