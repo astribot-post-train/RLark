@@ -11,6 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 )
 
 const (
@@ -28,13 +29,14 @@ func (r *Reconciler) resolveTemplate(ctx context.Context, job *rlarkv1alpha1.Job
 	if err != nil || !templateHasGPUs(t) || gpuInstances(job) < 2 || job.Spec.Domain != "" {
 		return t, err
 	}
-	var addons rlarkv1alpha1.AddonList
-	if err := r.List(ctx, &addons, client.InNamespace(namespace)); err != nil {
+	var installed rlarkv1alpha1.AddonList
+	if err := r.List(ctx, &installed, client.InNamespace(namespace)); err != nil {
 		return t, fmt.Errorf("list Addons of cluster %q: %w", namespace, err)
 	}
-	for _, addon := range addons.Items {
+	for _, addon := range installed.Items {
 		if addon.Spec.AddonName == rdmaAddon && addon.DeletionTimestamp.IsZero() {
-			return templateWithRDMA(t, addon.Spec.Values), nil
+			item, _ := addons.Catalog.Get(rdmaAddon)
+			return templateWithRDMA(t, item.Meta().WithDefaults(addon.Spec.Values)), nil
 		}
 	}
 	return t, nil
@@ -66,15 +68,7 @@ func gpuInstances(job *rlarkv1alpha1.Job) int32 {
 // declares stays. Only the Addon's declaration counts, never its health: a
 // Task's template must not change (and restart it) as the plugin comes and goes.
 func templateWithRDMA(t rlarkv1alpha1.JobTaskTemplate, values map[string]string) rlarkv1alpha1.JobTaskTemplate {
-	name := values["resourceName"]
-	if name == "" {
-		name = "hca"
-	}
-	hca := corev1.ResourceName("rdma/" + name)
-	environment, ok := values["environment"]
-	if !ok {
-		environment = "NCCL_NET=IB"
-	}
+	hca := corev1.ResourceName("rdma/" + values["resourceName"])
 	t = *t.DeepCopy()
 	spec := &t.Workload.Template.Spec
 	// A RoCE card's addresses are the node's: a Pod's own network has none of them.
@@ -82,7 +76,7 @@ func templateWithRDMA(t rlarkv1alpha1.JobTaskTemplate, values map[string]string)
 	spec.DNSPolicy = corev1.DNSClusterFirstWithHostNet
 	for i := range spec.Containers {
 		if requestsGPUs(spec.Containers[i]) {
-			giveRDMA(&spec.Containers[i], hca, strings.Fields(environment))
+			giveRDMA(&spec.Containers[i], hca, strings.Fields(values["environment"]))
 		}
 	}
 	return t

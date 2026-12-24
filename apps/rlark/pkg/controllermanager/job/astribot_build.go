@@ -10,6 +10,7 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
@@ -43,21 +44,20 @@ func (r *Reconciler) resolvePerNodeNamespace(ctx context.Context, t *rlarkv1alph
 	if err := r.List(ctx, &nodeList); err != nil {
 		return "", fmt.Errorf("list Nodes matching selector for Task template %q: %w", t.Name, err)
 	}
-	namespaces := map[string]struct{}{}
+	namespaces := sets.New[string]()
 	for _, node := range nodeList.Items {
 		if nodeMatchesSelector(&node, t.Placement.NodeSelector) {
-			namespaces[node.Namespace] = struct{}{}
+			namespaces.Insert(node.Namespace)
 		}
 	}
 	switch len(namespaces) {
 	case 0:
 		return "", fmt.Errorf("no Nodes match selector for per-node Task template %q", t.Name)
 	case 1:
-		for namespace := range namespaces {
-			return namespace, nil
-		}
+		return namespaces.UnsortedList()[0], nil
+	default:
+		return "", fmt.Errorf("selector of per-node Task template %q matches Nodes of %d clusters; a per-node Task runs in one cluster, so narrow its nodeSelector to one", t.Name, len(namespaces))
 	}
-	return "", fmt.Errorf("selector of per-node Task template %q matches Nodes of %d clusters; a per-node Task runs in one cluster, so narrow its nodeSelector to one", t.Name, len(namespaces))
 }
 
 // validatePerNodeTemplate checks a template's per-node placement against its carrier.
