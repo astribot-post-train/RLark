@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { cameraDisplayLatency, type CameraClock } from "../lib/cameraLatency";
-import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
+import { nextSnapshotDelayMs } from "../lib/cameraMediaScheduler";
 import { fetchCameraSnapshot } from "../lib/cameraPreview";
 import {
   cameraFramePath,
@@ -95,10 +95,10 @@ function pollCameraStills(load: CameraMediaClient["request"], framePath: string,
       // The next one is asked for all the same.
     }
     if (!closing.signal.aborted) {
-      timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
+      timer = window.setTimeout(() => void ask(), nextSnapshotDelayMs());
     }
   };
-  timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs(1800, 300));
+  timer = window.setTimeout(() => void ask(), nextSnapshotDelayMs(1800, 300));
   return () => {
     closing.abort();
     window.clearTimeout(timer);

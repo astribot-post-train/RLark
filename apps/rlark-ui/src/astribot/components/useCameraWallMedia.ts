@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import { bilingual } from "../i18n";
-import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
+import { nextSnapshotDelayMs } from "../lib/cameraMediaScheduler";
 import { fetchCameraSnapshot, openCameraPreview, type CameraSnapshot, type FrameTimes } from "../lib/cameraPreview";
 import {
   cameraFramePath,
@@ -117,7 +117,7 @@ export function useCameraSnapshots({
     let stopped = false;
 
     const schedule = () => {
-      timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
+      timer = window.setTimeout(() => void ask(), nextSnapshotDelayMs());
     };
     const ask = async () => {
       if (inFlight || document.hidden) return;

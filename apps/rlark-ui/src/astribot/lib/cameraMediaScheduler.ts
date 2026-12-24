@@ -85,19 +85,14 @@ export function createCameraMediaScheduler(options: { maxLiveStreams: number }) 
         activeIds: active.map((entry) => entry.id),
       };
     },
-    nextSnapshotDelayMs(
-      baseMs = 5000,
-      jitterMs = 1500,
-      randomFn = Math.random,
-    ) {
-      return Math.max(
-        1500,
-        Math.round(baseMs + (randomFn() * 2 - 1) * jitterMs),
-      );
-    },
   };
 }
 
-// Three live streams each: WHEP leaves one of the Gateway's four per-viewer slots free during peer handover.
+// Pages set the JPEG scheduler's limit as they open; WHEP, a pilot, keeps to its three sessions.
 export const cameraMediaScheduler = createCameraMediaScheduler({ maxLiveStreams: 3 });
 export const cameraWhepScheduler = createCameraMediaScheduler({ maxLiveStreams: 3 });
+
+// When a card asks for its next still: spread around baseMs, so the cards of a wall do not all ask at once.
+export function nextSnapshotDelayMs(baseMs = 5000, jitterMs = 1500, random = Math.random): number {
+  return Math.max(1500, Math.round(baseMs + (random() * 2 - 1) * jitterMs));
+}

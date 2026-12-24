@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { cameraMediaScheduler, cameraWhepScheduler, createCameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
+import { cameraMediaScheduler, cameraWhepScheduler, createCameraMediaScheduler, nextSnapshotDelayMs } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
 import { cameraTransportPlan, whepRetryBlocked } from "../dist/test/astribot/lib/cameraWhepPlan.js";
 import { mountHook } from "./react-hooks.mjs";
 
@@ -31,8 +31,11 @@ test("budget changes notify demotions and promote queued entries", () => {
   assert.equal(scheduler.getStats().activeCount, 3);
   assert.equal(changes.c, true);
   releases.forEach((release) => release());
-  assert.equal(scheduler.nextSnapshotDelayMs(5000, 1500, () => 0), 3500);
-  assert.equal(scheduler.nextSnapshotDelayMs(1000, 0, () => 0.5), 1500);
+});
+
+test("the next still is asked for around the base delay, never within 1.5 seconds", () => {
+  assert.equal(nextSnapshotDelayMs(5000, 1500, () => 0), 3500);
+  assert.equal(nextSnapshotDelayMs(1000, 0, () => 0.5), 1500);
 });
 
 test("reacquiring an ID grants the new lease and fences the old release", () => {
