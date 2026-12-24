@@ -197,7 +197,7 @@ const selfSteps: Record<string, ZhEn> = {
 };
 
 export function nodeSelfStep(step: string, zh: boolean): string {
-  return selfSteps[step]?.[zh ? 0 : 1] ?? step;
+  return bilingual(zh)(...(selfSteps[step] ?? [step, step]));
 }
 
 // MM-DD HH:MM in China time.

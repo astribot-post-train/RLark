@@ -129,7 +129,7 @@ const restartPhases: Record<NodeRestartPhase, ZhEn> = {
 };
 
 export function restartPhaseLabel(phase: NodeRestartPhase, zh: boolean): string {
-  return restartPhases[phase][zh ? 0 : 1];
+  return bilingual(zh)(...restartPhases[phase]);
 }
 
 // A new request id every time: the tuner does a label value once, so a second click must not reuse the first one's

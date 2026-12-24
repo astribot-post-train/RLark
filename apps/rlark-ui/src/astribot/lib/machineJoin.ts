@@ -1,4 +1,5 @@
 import { bilingual, type ZhEn } from "../i18n.js";
+import type { Stage } from "./clusterProvision.js";
 import {
   machineStateLabel,
   machineUnseen,
@@ -11,16 +12,10 @@ import {
 import { joinStages } from "./nodeJoin.js";
 import { holderChange } from "./robotHolder.js";
 
-interface JoinStep {
-  name: string;
-  zh: string;
-  en: string;
-}
-
 // The steps of a ticked machine's join: station-controller logs in to read it and gives it its node name (the
 // Machine is Admitted), then the NodeOperation that joins it goes through its stages
 // (installerStages, astribot/station/controller/node_install.go).
-export const machineJoinSteps: JoinStep[] = [
+export const machineJoinSteps: Stage[] = [
   { name: "Admit", zh: "登录读取、分配节点名", en: "Read and named" },
   { name: "Preflight", zh: "登录 x86 预检", en: "Pre-check" },
   { name: "Uplink", zh: "Orin 上联", en: "Entry device uplink" },
@@ -101,7 +96,7 @@ function cause(machine: Machine, now: number, zh: boolean): string {
 }
 
 // What a stopped machine's row says: the cause, and what starts it again.
-function stoppedText(machine: Machine, problem: string, position: string, step: JoinStep, now: number, zh: boolean): string {
+function stoppedText(machine: Machine, problem: string, position: string, step: Stage, now: number, zh: boolean): string {
   const t = bilingual(zh);
   const why = cause(machine, now, zh);
   if (machine.phase === "Admitted")
@@ -113,7 +108,7 @@ function stoppedText(machine: Machine, problem: string, position: string, step: 
   return again ? why + t("；", "; ") + t(...again) : why;
 }
 
-function runningText(machine: Machine, position: string, step: JoinStep, now: number, zh: boolean): string {
+function runningText(machine: Machine, position: string, step: Stage, now: number, zh: boolean): string {
   const t = bilingual(zh);
   const unseen = machineUnseen(machine, now) ? unseenFor(machine.last_seen, now, zh) : "";
   return t(`第 ${position} 步：${step.zh}`, `Step ${position}: ${step.en}`) + (unseen && t(`（${unseen}）`, ` (${unseen})`));

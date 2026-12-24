@@ -129,11 +129,8 @@ export function machineStateLabel(
   machine: Pick<Machine, "phase" | "problem">,
   zh: boolean,
 ): string {
-  if (machine.problem) {
-    const known = machineProblems[machine.problem];
-    return known ? known[zh ? 0 : 1] : machine.problem;
-  }
-  return machinePhases[machine.phase][zh ? 0 : 1];
+  const { phase, problem } = machine;
+  return bilingual(zh)(...(problem ? (machineProblems[problem] ?? [problem, problem]) : machinePhases[phase]));
 }
 
 // The machines the "add node" list of a cluster shows: every one that is not a node yet and is not being joined to

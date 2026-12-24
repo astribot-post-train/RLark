@@ -23,8 +23,15 @@ export interface NewClusterForm {
 
 export type Lang = "zh" | "en";
 
+// One stage of a making or a join, by the name its status records.
+export interface Stage {
+  name: string;
+  zh: string;
+  en: string;
+}
+
 // The stages the Gateway makes a cluster in, in order (astribot_cluster_provision.go).
-export const provisionStages: { name: string; zh: string; en: string }[] = [
+export const provisionStages: Stage[] = [
   { name: "precheck", zh: "预检", en: "Pre-check" },
   { name: "bundle", zh: "安装包和隧道密钥", en: "Installer and tunnel key" },
   { name: "declare", zh: "声明场地", en: "Declare the site" },
@@ -61,7 +68,7 @@ export function defaultClusterName(
 }
 
 // Whether a stage of defs comes no later than the one named last; false for a stage defs does not have.
-export function stageUpTo(defs: { name: string }[], stage: string, last: string): boolean {
+export function stageUpTo(defs: Stage[], stage: string, last: string): boolean {
   const names = defs.map((def) => def.name);
   return names.slice(0, names.indexOf(last) + 1).includes(stage);
 }
@@ -90,7 +97,7 @@ interface RecordedStage {
 
 // The stages of defs in their order, each as the status records it (Pending when it does not yet).
 export function stagesView(
-  defs: { name: string; zh: string; en: string }[],
+  defs: Stage[],
   recorded: RecordedStage[] | undefined,
   lang: Lang,
 ): StageView[] {

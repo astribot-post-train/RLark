@@ -1,5 +1,5 @@
 import type { INodeJoin } from "../../generated/rlark/rlinf.io/v1alpha1/NodeJoin.js";
-import { stagesView, stageUpTo, type Lang } from "./clusterProvision.js";
+import { stagesView, stageUpTo, type Lang, type Stage } from "./clusterProvision.js";
 
 export type NodeJoin = INodeJoin;
 
@@ -18,7 +18,7 @@ export interface NodeJoinTarget {
 }
 
 // The stages the Gateway joins a machine over SSH in, in order (astribot_node_join.go).
-export const joinStages: { name: string; zh: string; en: string }[] = [
+export const joinStages: Stage[] = [
   { name: "precheck", zh: "登录和预检", en: "Login and pre-check" },
   { name: "bundle", zh: "安装包和隧道密钥", en: "Installer and tunnel key" },
   { name: "declare", zh: "声明 Hub", en: "Declare the hub" },

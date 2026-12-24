@@ -76,7 +76,7 @@ const reachLabels: Record<ReachState, ZhEn> = {
 };
 
 export function reachLabel(state: ReachState, zh: boolean): string {
-  return reachLabels[state][zh ? 0 : 1];
+  return bilingual(zh)(...reachLabels[state]);
 }
 
 // Entry/x86 reachability describes robot machines with a registered class.
