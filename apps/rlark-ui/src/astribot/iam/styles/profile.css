@@ -5,9 +5,6 @@
 }
 
 .iam-profile-hero {
-  width: 100%;
-  max-width: none;
-  justify-self: stretch;
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   align-items: center;
@@ -77,48 +74,35 @@
 
 .iam-profile-role,
 .iam-profile-status {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
   width: max-content;
   max-width: 100%;
   padding: 4px 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--ink-2);
   font-size: 12px;
   font-weight: 600;
-  white-space: nowrap;
+}
+
+.iam-profile-role:not(.admin) {
+  color: var(--ink-2);
 }
 
 .iam-profile-role.admin {
   border-color: color-mix(in srgb, var(--blue) 24%, var(--line));
-  background: var(--blue-bg);
-  color: var(--blue);
 }
 
-.iam-profile-status {
-  background: var(--green-soft);
+.iam-profile-status,
+.iam-profile-result {
   border-color: color-mix(in srgb, var(--green-ink) 24%, var(--line));
-  color: var(--green-ink);
 }
 
-.iam-profile-status i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #4a9a5c;
-}
-
-.iam-profile-status.disabled {
-  background: var(--danger-soft);
+.iam-profile-status.disabled,
+.iam-profile-result.failure {
   border-color: color-mix(in srgb, var(--danger) 24%, var(--line));
-  color: var(--danger);
 }
 
-.iam-profile-status.disabled i {
-  background: var(--danger);
+.iam-profile-status:not(.disabled) i {
+  background: #4a9a5c;
 }
 
 .iam-profile-hero-facts {
@@ -174,9 +158,6 @@
 }
 
 .iam-profile-settings {
-  width: 100%;
-  max-width: none;
-  justify-self: stretch;
   display: grid;
   grid-template-columns: minmax(0, 1.13fr) minmax(360px, 0.87fr);
   align-items: start;
@@ -298,12 +279,8 @@
 }
 
 .iam-profile-session-row {
-  display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  align-items: center;
   gap: 10px;
   padding: 12px 2px;
-  border-top: 1px solid var(--line);
 }
 
 .iam-profile-session-row.is-current {
@@ -420,19 +397,12 @@
 .iam-profile-result {
   justify-self: start;
   padding: 3px 8px;
-  border: 1px solid color-mix(in srgb, var(--green-ink) 24%, var(--line));
+  border-width: 1px;
+  border-style: solid;
   border-radius: 999px;
-  background: var(--green-soft);
-  color: var(--green-ink);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
-}
-
-.iam-profile-result.failure {
-  border-color: color-mix(in srgb, var(--danger) 24%, var(--line));
-  background: var(--danger-soft);
-  color: var(--danger);
 }
 
 .iam-profile-activity-empty {

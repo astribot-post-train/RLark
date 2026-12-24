@@ -387,10 +387,6 @@
   .iam-login-heading h2 {
     font-size: 24px;
   }
-
-  .iam-demo-row {
-    align-items: center;
-  }
 }
 
 @media (max-width: 390px) {
