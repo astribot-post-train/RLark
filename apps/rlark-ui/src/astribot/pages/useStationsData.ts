@@ -3,7 +3,7 @@ import { ApiError } from "../../api";
 import { clustersApi, nodesApi } from "../../backend";
 import { useAutoRefresh } from "../../hooks";
 import type { ClusterSummary, CRDNode } from "../../types";
-import { stationsApi, type StationItem, type StationSummary } from "../api";
+import type { StationItem } from "../api";
 import { useLatestRead } from "../components/useAbortableRead";
 import { useNodeEvents } from "../components/useNodeEvents";
 import { bilingual } from "../i18n";
@@ -82,18 +82,12 @@ export function useStationsData({
   const [items, setItems] = useState<StationItem[]>([]);
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const nodes = useNodesByKey(publicInventory);
-  const [serverSummary, setServerSummary] = useState<StationSummary>();
   const { loadSiteNodes, setSiteDataState, ...site } = useSiteNodes(clusters, clusterID);
   const now = useListClock(items);
 
   // The sorted inventory includes Node labels and camera metadata in each station.
   const listStations = (signal: AbortSignal) =>
     listAllStations({ sort: publicInventory ? "name" : undefined, cluster_id: clusterID || undefined }, signal);
-
-  const loadSummary = async (signal: AbortSignal) => {
-    const summary = await stationsApi.summary(clusterID || undefined, signal).catch(() => undefined);
-    if (!signal.aborted) setServerSummary(summary);
-  };
 
   const loadPublicInventory = async (signal: AbortSignal) => {
     const records = await listStations(signal);
@@ -103,7 +97,6 @@ export function useStationsData({
   };
 
   const loadManagedStations = async (signal: AbortSignal) => {
-    void loadSummary(signal);
     const [records, latestClusters, latestNodes] = await Promise.all([
       listStations(signal),
       clustersApi.list<ClusterSummary>(),
@@ -128,14 +121,11 @@ export function useStationsData({
     },
     { errorText: (reason) => readErrorText(reason, publicInventory, zh) },
   );
-  useEffect(() => {
-    setServerSummary(undefined);
-    return cancel;
-  }, [clusterID, cancel]);
+  useEffect(() => cancel, [clusterID, cancel]);
   // What waits minutes before it reloads (a restart) still reads the cluster chosen by then.
   const { refresh } = useAutoRefresh(load, 30000, [clusterID]);
 
   return {
-    items, clusters, ...nodes, serverSummary, ...site, loading, refreshing, setRefreshing, error, now, load: refresh,
+    items, clusters, ...nodes, ...site, loading, refreshing, setRefreshing, error, now, load: refresh,
   };
 }

@@ -13,6 +13,8 @@ export interface RobotPoseReport {
 export function robotPowerNote(annotation?: string): {
   waiting?: string;
   errors?: string[];
+  // The codes a driver that falls at once fell on, while its next start waits.
+  last_errors?: string[];
   // Why a robot wanted home is not moving there.
   pose_waiting?: string | null;
   pose?: RobotPoseReport | null;
@@ -27,11 +29,8 @@ export function robotPowerNote(annotation?: string): {
   return parseJSON(annotation, {});
 }
 
-// The vendor codes behind a robot not being what is wanted: the errors of its fault, or the last error codes a driver
-// that falls at once fell on (waiting "…; last error codes 12244050"); "" for none.
+// The vendor codes behind a robot not being what is wanted, those of its fault first; "" for none.
 export function robotPowerCodes(annotation?: string): string {
-  const power = robotPowerNote(annotation);
-  return power.errors?.length
-    ? power.errors.join(",")
-    : (power.waiting?.match(/last error codes ([\d,]+)/)?.[1] ?? "");
+  const { errors = [], last_errors = [] } = robotPowerNote(annotation);
+  return (errors.length ? errors : last_errors).join(",");
 }

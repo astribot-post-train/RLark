@@ -1,17 +1,8 @@
 // The clusters as an administrator names, types and places them, and the making of new ones.
 import { requestJson } from "../api.js";
 import type { ClusterProvision, NewClusterForm } from "./lib/clusterProvision.js";
+import type { ClusterType } from "./lib/clusterType.js";
 import type { IssuedNodeAdmission } from "./lib/siteNodeDisplay.js";
-
-// A cluster's type, the Cluster's label rlark.io/cluster-type; the Gateway's cluster list and detail (ClusterInfo)
-// carry it as clusterType, absent on a cluster whose type was never set. Not the official ClusterInfo.type
-// (Cloud / Embodied / Hybrid, from its nodes). A Node's kind stays the official rlark.io/node-category-* label.
-export type ClusterType = "gpu" | "robot";
-export const clusterTypes: { value: ClusterType; zh: string; en: string }[] = [
-  { value: "gpu", zh: "GPU 集群", en: "GPU cluster" },
-  { value: "robot", zh: "机器人集群", en: "Robot cluster" },
-];
-export type WithClusterType = { clusterType?: ClusterType };
 
 // An administrator's change to an existing cluster: its display name, its type, or where it is (the Cluster's
 // annotation rlark.io/city, which its nodes show unless one names its own place). An empty value clears it; the

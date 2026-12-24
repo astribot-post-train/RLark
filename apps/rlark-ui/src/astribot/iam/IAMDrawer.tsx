@@ -1,9 +1,7 @@
 import { useRef, type ReactNode } from "react";
-import { X } from "lucide-react";
 import { iamText as text } from "./i18n";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
-import { AccountStatus, dateLabel, eventLabel, initials, useModalKeyboard, userStatus } from "./parts";
-import { trapFocus } from "../components/dialogKeyboard";
+import { AccountStatus, dateLabel, eventLabel, IAMSurface, initials, useModalKeyboard, userStatus } from "./parts";
 import { userActions, type OnUserAction } from "./IAMUsers";
 
 function IAMSessionList({ zh, sessions }: { zh: boolean; sessions: IAMSessionView[] }) {
@@ -144,33 +142,21 @@ export function IAMDrawer({
   useModalKeyboard(drawerRef, covered ? null : shown, onClose);
   if (!drawerUser && !drawerEvent) return null;
   return (
-    <div
-      className="iam-drawer-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <IAMSurface
+      name="iam-drawer" ref={drawerRef} zh={zh} onClose={onClose}
+      eyebrow={text(zh, drawerUser ? "accountInfo" : "eventDetails")}
+      title={text(zh, drawerUser ? "userDetails" : "eventDetails")}
     >
-      <aside className="iam-drawer" ref={drawerRef} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="iam-drawer-title">
-        <div className="iam-drawer-head">
-          <div>
-            <span className="iam-eyebrow">{text(zh, drawerUser ? "accountInfo" : "eventDetails")}</span>
-            <h2 id="iam-drawer-title">{text(zh, drawerUser ? "userDetails" : "eventDetails")}</h2>
-          </div>
-          <button className="iam-icon-button" type="button" aria-label={text(zh, "close")} onClick={onClose}>
-            <X size={18} />
-          </button>
-        </div>
-        {drawerUser && (
-          <IAMDrawerUser
-            zh={zh}
-            user={drawerUser}
-            sessions={sessions}
-            currentUserId={currentUserId}
-            onAction={onAction}
-          />
-        )}
-        {drawerEvent && <IAMDrawerEvent zh={zh} event={drawerEvent} />}
-      </aside>
-    </div>
+      {drawerUser && (
+        <IAMDrawerUser
+          zh={zh}
+          user={drawerUser}
+          sessions={sessions}
+          currentUserId={currentUserId}
+          onAction={onAction}
+        />
+      )}
+      {drawerEvent && <IAMDrawerEvent zh={zh} event={drawerEvent} />}
+    </IAMSurface>
   );
 }

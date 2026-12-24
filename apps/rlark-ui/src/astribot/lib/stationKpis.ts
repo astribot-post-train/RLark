@@ -1,12 +1,12 @@
-import type { StationSummary } from "../api.js";
 import { bilingual } from "../i18n.js";
 import type { StationFleetMeta } from "./stationFleet.js";
 import { matchesSummaryFilter, type SummaryFilter } from "./stationFleetFilters.js";
+import type { FleetSummary } from "./stationSummary.js";
 
 export function buildStationKpis(
   metaByKey: Map<string, StationFleetMeta>,
   robotPlaces: Set<string>,
-  metrics: StationSummary,
+  metrics: FleetSummary,
   robotCount: number,
   zh: boolean,
 ): { id: SummaryFilter; label: string; count: number }[] {
@@ -27,7 +27,7 @@ export function buildStationKpis(
     { id: "camera", label: t("相机异常", "Camera faults"), count: metrics.cameraFault },
     { id: "occupied", label: t("占用中", "Occupied"), count: metrics.occupied },
     { id: "free", label: t("未占用", "Free"), count: matching("free") },
-    { id: "offline", label: t("离线", "Offline"), count: metrics.byPhase.Offline ?? 0 },
+    { id: "offline", label: t("离线", "Offline"), count: metrics.byPhase.Offline },
     { id: "vendor", label: t("归还厂商", "With vendor"), count: matching("vendor") },
   ];
 }

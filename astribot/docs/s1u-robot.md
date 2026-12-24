@@ -36,7 +36,8 @@ restores the claim afterward.
 - `rlark.io/robot-power`: desired state (`off | powered | ready`, optional `.timestamp`); defaults to `ready`.
 - `rlark.io/power-desired`: desired state in force (becomes `ready` when a Run uses the robot via `bring_up`).
 - `rlark.io/power-state`: `off | powered | ready | estop | fault | unknown`.
-- `rlark.io/power`: JSON `{desired, used_by_a_run, state, waiting, recovered, errors, warnings, restart, pose, pose_waiting, roll_call}`.
+- `rlark.io/power`: JSON `{desired, used_by_a_run, state, waiting, recovered, errors, last_errors, warnings, restart, pose, pose_waiting, roll_call}`;
+  `last_errors` are the codes a driver that falls at once fell on, while its next start waits.
 - `rlark.io/robot-claim`: active Run holder, mirrored to `/run/rlark/s1u/claim`.
 - `rlark.io/robot-restart` / `rlark.io/power.restart`: Run-requested driver or power restart, run once per `(id, holder)`.
 - `station.rlark.io/operator-command-*`: one-shot operator power, hold-to-move, and pose-stop commands validated against

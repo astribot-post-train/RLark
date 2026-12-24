@@ -1,9 +1,7 @@
 import { useRef, type FormEvent } from "react";
-import { X } from "lucide-react";
 import { iamText as text, type IAMMessage } from "./i18n";
 import type { IAMRole, IAMUser } from "./api";
-import { useModalKeyboard } from "./parts";
-import { trapFocus } from "../components/dialogKeyboard";
+import { IAMSurface, useModalKeyboard } from "./parts";
 import { TextField } from "../components/TextField";
 import type { IamOverlays } from "./useIamOverlays";
 
@@ -153,21 +151,11 @@ export function IAMDialog({
     }
   };
   return (
-    <div
-      className="iam-modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) closeDialog();
-      }}
+    <IAMSurface
+      name="iam-modal" ref={dialogRef} zh={zh} onClose={closeDialog}
+      title={text(zh, dialog.kind === "create" ? "createUser" : dialog.kind)}
     >
-      <div className="iam-modal" ref={dialogRef} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby="iam-dialog-title">
-        <div className="iam-modal-heading">
-          <h2 id="iam-dialog-title">{text(zh, dialog.kind === "create" ? "createUser" : dialog.kind)}</h2>
-          <button type="button" className="iam-icon-button" aria-label={text(zh, "close")} onClick={closeDialog}>
-            <X size={18} />
-          </button>
-        </div>
-        {body()}
-      </div>
-    </div>
+      {body()}
+    </IAMSurface>
   );
 }

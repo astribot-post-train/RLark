@@ -22,12 +22,13 @@ export function clusterLabel(clusters: ClusterSummary[], namespace: string) {
   return clusterForStation(clusters, namespace)?.name ?? namespace;
 }
 
+// The name a cluster is shown as; one that is not listed shows as its ID.
+export const clusterName = (clusters: Array<{ id: string; name: string }>, id: string) =>
+  clusters.find((cluster) => cluster.id === id)?.name ?? id;
+
 // A Job's clusters as shown: job.cluster is its Tasks' cluster IDs, joined by ", ".
 export function clusterIDsLabel(clusters: ClusterSummary[], ids: string) {
-  return ids
-    .split(", ")
-    .map((id) => clusters.find((cluster) => cluster.id === id)?.name ?? id)
-    .join(", ");
+  return ids.split(", ").map((id) => clusterName(clusters, id)).join(", ");
 }
 
 // What a Job's worker's node is shown as: its Node's display name once read.

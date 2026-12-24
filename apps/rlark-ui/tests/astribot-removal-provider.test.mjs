@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as nodeOperation from "../dist/test/astribot/lib/nodeOperation.js";
 import * as nodeRemoval from "../dist/test/astribot/lib/nodeRemoval.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
 import { randomUUID } from "../dist/test/astribot/lib/randomUUID.js";
@@ -26,7 +27,8 @@ async function mountProvider({ pages, removeNode }) {
   const shared = {
     "../api": api,
     "../lib/nodeRemoval": nodeRemoval,
-    "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
+    "../lib/nodeOperation": nodeOperation,
+    "../lib/nodeOperationReads": loadModule("lib/nodeOperationReads.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     "../lib/pollSerially": pollingOn(browser),
     "../lib/randomUUID": { randomUUID },
     "../lib/stationKeys": stationKeys,

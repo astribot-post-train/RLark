@@ -25,12 +25,12 @@ import {
   type StationFilterValues,
 } from "../lib/stationFleetView";
 import { clusterNodeKey, keyOf, selectionKey } from "../lib/stationKeys";
-import { computeFleetSummary, selectFleetSummary } from "../lib/stationSummary";
+import { computeFleetSummary } from "../lib/stationSummary";
 import type { useStationsData } from "./useStationsData";
 
 type StationsData = Pick<
   ReturnType<typeof useStationsData>,
-  "items" | "clusters" | "nodesByKey" | "siteNodes" | "serverSummary"
+  "items" | "clusters" | "nodesByKey" | "siteNodes"
 >;
 
 const asOffline = (item: StationItem): StationItem => ({
@@ -199,11 +199,10 @@ export function useStationFleet({
   const lookups = useFleetLookups(fleet, robotPlaces, nodesByKey);
   const { metaByKey, isRobotItem, isRobotPlace, isHolderItem } = lookups;
 
-  const localSummary = useMemo(
+  const metrics = useMemo(
     () => computeFleetSummary(fleet, (item) => metaByKey.get(keyOf(item))!),
     [fleet, metaByKey],
   );
-  const metrics = selectFleetSummary(data.serverSummary, localSummary);
 
   const visible = useMemo(
     () => filterFleet({ fleet, nodesByKey, metaByKey, robotPlaces, filters }),

@@ -21,9 +21,8 @@ async function authenticate(name: string, password: string, zh: boolean): Promis
 
 function loginFailureMessage(error: unknown, zh: boolean): string {
   const status = error instanceof ApiError ? error.status : 0;
-  const message = (error as Error).message;
-  if (status === 403 && message === "account disabled") return text(zh, "accountDisabled");
-  return status === 401 ? text(zh, "loginError") : message;
+  if (status === 403) return text(zh, "accountDisabled");
+  return status === 401 ? text(zh, "loginError") : (error as Error).message;
 }
 
 export type LoginForm = ReturnType<typeof useLoginForm>;

@@ -1,34 +1,23 @@
 import type { ReactNode } from "react";
 import { Eye, EyeOff, Search } from "lucide-react";
-import type { NetworkClusterRef, NetworkNodeRef, NetworkProbeState, NetworkTransport } from "./api";
+import type { NetworkClusterRef, NetworkNodeRef } from "./api";
 import type { Lang } from "../../i18n";
-import { bilingual, type ZhEn } from "../i18n";
-import { transportLabels, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
+import { OptionSelect, type Option } from "../components/OptionSelect";
+import { bilingual, type Translate, type ZhEn } from "../i18n";
+import { probeStateLabels, transportLabels, type OverlayLayerName, type OverlayLayers } from "../lib/networkObservability";
 import type { NetworkObservabilityState, NetworkTableQuery } from "../lib/networkController.js";
 import type { NetworkObservabilityScope } from "./scope";
 
-const PROBE_STATE_OPTIONS: [NetworkProbeState | "", ZhEn][] = [
-  ["", ["全部探测状态", "All probe states"]],
-  ["unreachable", ["不可达", "Unreachable"]],
-  ["timeout", ["超时", "Timeout"]],
-  ["degraded", ["降级", "Degraded"]],
-  ["healthy", ["正常", "Healthy"]],
-  ["queued", ["排队中", "Queued"]],
-  ["insufficient_samples", ["样本不足", "Low samples"]],
-  ["unconfigured", ["未配置", "Unconfigured"]],
-  ["unsupported", ["不支持", "Unsupported"]],
-  ["unknown", ["未知", "Unknown"]],
+const nodeOptions = (all: string, nodes: NetworkNodeRef[]): Option<string>[] => [
+  ["", all],
+  ...nodes.map(({ uid, name, clusterId }): Option<string> => [uid, `${name} (${clusterId})`]),
 ];
 
-type Translate = ReturnType<typeof bilingual>;
-
-function NodeOptions({ nodes }: { nodes: NetworkNodeRef[] }) {
-  return nodes.map((node) => (
-    <option key={node.uid} value={node.uid}>
-      {node.name} ({node.clusterId})
-    </option>
-  ));
-}
+// The choice of every value, then each value of labels in its order.
+const labelOptions = <T extends string>(all: string, labels: Record<T, ZhEn>, t: Translate): Option<T | "">[] => [
+  ["", all],
+  ...(Object.entries(labels) as [T, ZhEn][]).map(([value, label]): Option<T> => [value, t(...label)]),
+];
 
 function OverlayToggles({ shown, t, onOverlay }: {
   shown: OverlayLayers;
@@ -79,26 +68,22 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
         <div className="netobs-scope-controls">
           <label className="netobs-field">
             <span>{t("集群范围", "Cluster")}</span>
-            <select
+            <OptionSelect
               aria-label={t("集群范围", "Cluster scope")}
               value={cluster}
-              onChange={(event) => onScope({ cluster: event.target.value, node: "" })}
-            >
-              <option value="">{t("全部集群", "All clusters")}</option>
-              {clusters.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-            </select>
+              options={[["", t("全部集群", "All clusters")], ...clusters.map(({ id, name }): Option<string> => [id, name])]}
+              onChange={(next) => onScope({ cluster: next, node: "" })}
+            />
           </label>
           <label className="netobs-field">
             <span>{t("节点范围", "Node")}</span>
-            <select
+            <OptionSelect
               aria-label={t("节点范围", "Node scope")}
               value={state.scope.node}
               disabled={nodes.length === 0}
-              onChange={(event) => onScope({ cluster, node: event.target.value })}
-            >
-              <option value="">{t("全部节点", "All nodes")}</option>
-              <NodeOptions nodes={nodes} />
-            </select>
+              options={nodeOptions(t("全部节点", "All nodes"), nodes)}
+              onChange={(node) => onScope({ cluster, node })}
+            />
           </label>
           {backToGlobal}
         </div>
@@ -136,35 +121,30 @@ export function PathFilters({ tableQuery, nodes, lang, searchText, onSearch, onQ
           aria-label={t("过滤路径", "Filter paths")}
         />
       </div>
-      <select
+      <OptionSelect
         aria-label={t("链路类型", "Transport")}
         value={tableQuery.transport}
-        onChange={(event) => onQuery({ transport: event.target.value as NetworkTransport | "" })}
-      >
-        <option value="">{t("全部链路", "All transports")}</option>
-        {(["ssh_relay", "direct_tcp"] as const).map((transport) => (
-          <option key={transport} value={transport}>{t(...transportLabels[transport])}</option>
-        ))}
-      </select>
-      <select
+        options={labelOptions(t("全部链路", "All transports"), transportLabels, t)}
+        onChange={(transport) => onQuery({ transport })}
+      />
+      <OptionSelect
         aria-label={t("探测状态", "Probe state")}
         value={tableQuery.state}
-        onChange={(event) => onQuery({ state: event.target.value as NetworkProbeState | "" })}
-      >
-        {PROBE_STATE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{t(...label)}</option>)}
-      </select>
-      <select aria-label={t("源节点", "Source node")} value={tableQuery.source} onChange={(event) => onQuery({ source: event.target.value })}>
-        <option value="">{t("全部源节点", "All sources")}</option>
-        <NodeOptions nodes={nodes} />
-      </select>
-      <select
+        options={labelOptions(t("全部探测状态", "All probe states"), probeStateLabels, t)}
+        onChange={(state) => onQuery({ state })}
+      />
+      <OptionSelect
+        aria-label={t("源节点", "Source node")}
+        value={tableQuery.source}
+        options={nodeOptions(t("全部源节点", "All sources"), nodes)}
+        onChange={(source) => onQuery({ source })}
+      />
+      <OptionSelect
         aria-label={t("目的节点", "Destination node")}
         value={tableQuery.destination}
-        onChange={(event) => onQuery({ destination: event.target.value })}
-      >
-        <option value="">{t("全部目的节点", "All destinations")}</option>
-        <NodeOptions nodes={nodes} />
-      </select>
+        options={nodeOptions(t("全部目的节点", "All destinations"), nodes)}
+        onChange={(destination) => onQuery({ destination })}
+      />
     </div>
   );
 }

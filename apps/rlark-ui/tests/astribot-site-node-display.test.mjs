@@ -229,11 +229,9 @@ test("removing a node whose machine no hub has seen for ten minutes is warned ab
   assert.equal(unseenMachineOf([machine("2026-11-18T03:53:15Z")], "c", "other", now), undefined);
 });
 
-test("a site node's model is its label's, else the declared one, else the observed one", () => {
-  const site = { declared_type: "Robot", observed_type: "Server", observed_model: "s1u-v2" };
-  assert.equal(stationModel({ "rlark.io/robot-model": "s1u" }, site), "s1u");
-  assert.equal(stationModel({}, { ...site, declared_model: "s1u" }), "s1u");
-  assert.equal(stationModel(undefined, site), "s1u-v2");
-  assert.equal(stationModel({}, { declared_type: "Robot" }), "Robot");
+test("a station's model is its site node's, else its label's", () => {
+  assert.equal(stationModel({}, { model: "s1u" }), "s1u");
+  assert.equal(stationModel({ "rlark.io/robot-model": "s1u" }), "s1u");
+  assert.equal(stationModel({ "rlark.io/node-category": "robot" }, {}), "robot");
   assert.equal(stationModel(), "");
 });

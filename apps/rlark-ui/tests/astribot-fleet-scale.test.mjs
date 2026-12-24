@@ -8,7 +8,7 @@ import * as robotPowerNote from "../dist/test/astribot/lib/robotPowerNote.js";
 import * as robotReasons from "../dist/test/astribot/lib/robotReasons.js";
 import { extractStationMeta, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
 import { defaultViewModeForCount, filterAndSortFleetItems } from "../dist/test/astribot/lib/stationFleetFilters.js";
-import { computeFleetSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationSummary.js";
+import { computeFleetSummary } from "../dist/test/astribot/lib/stationSummary.js";
 import { computeVirtualWindow } from "../dist/test/astribot/lib/virtualWindow.js";
 
 const station = (name, state) => ({
@@ -255,7 +255,7 @@ test("a robot a newer request took over is no longer followed for the older one"
   assert.equal(requests.value[targets[1].key].label, "Start drivers");
 });
 
-test("fleet summaries use canonical phases and per-cluster counts", () => {
+test("fleet summaries use canonical phases", () => {
   const ready = { ...station("robot", "ready"), clusterID: "second" };
   const offline = { ...station("offline", "off"), clusterID: "second",
     status: { node: { state: "Offline" } } };
@@ -263,22 +263,11 @@ test("fleet summaries use canonical phases and per-cluster counts", () => {
   const summary = computeFleetSummary([ready, offline, retired], extractStationMeta);
   assert.deepEqual(summary.byPhase, { Bound: 1, Offline: 1, Conflict: 0, Retired: 1, Unknown: 0 });
   assert.equal(summary.robots, 2);
-  assert.deepEqual(summary.clusters.map(({ clusterId, namespace, total, robots, bound, offline }) =>
-    ({ clusterId, namespace, total, robots, bound, offline })), [
-    { clusterId: "first", namespace: "robots", total: 1, robots: 0, bound: 0, offline: 0 },
-    { clusterId: "second", namespace: "robots", total: 2, robots: 2, bound: 1, offline: 1 },
-  ]);
   const pendingReport = computeFleetSummary([{ ...station("pending"), status: undefined }], extractStationMeta);
   assert.equal(pendingReport.byPhase.Unknown, 1);
 });
 
-test("the default view uses locally detected robots when enrollment counts miss them", () => {
-  const local = computeFleetSummary(Array.from({ length: 13 }, (_, index) => station(`robot-${index}`, "ready")), extractStationMeta);
-  const server = {
-    ...local, robots: 0, otherNodes: 13, clusters: local.clusters.map((cluster) => ({ ...cluster, robots: 0 })),
-  };
-  assert.equal(server.robots, 0);
-  assert.equal(defaultViewModeForCount(selectFleetSummary(server, local).robots, null), "table");
-  assert.equal(selectFleetSummary(undefined, local), local);
-  assert.equal(selectFleetSummary(server, computeFleetSummary([], extractStationMeta)), server);
+test("the default view goes by the robots the page lists", () => {
+  const summary = computeFleetSummary(Array.from({ length: 13 }, (_, index) => station(`robot-${index}`, "ready")), extractStationMeta);
+  assert.equal(defaultViewModeForCount(summary.robots, null), "table");
 });

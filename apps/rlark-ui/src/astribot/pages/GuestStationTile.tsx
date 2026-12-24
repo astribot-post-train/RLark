@@ -24,7 +24,7 @@ export function GuestStationTile({ card, guest }: { card: TileCard; guest: Stati
     <StationTile
       card={card}
       tile={tile}
-      cells={guestSnapshotCells(undefined, zh, tile.online)}
+      cells={guestSnapshotCells(zh, tile.online)}
       media={{ allowWhep: false, mediaClient, nodeUID }}
       overlay={{ chooseDisabled }}
       dock={

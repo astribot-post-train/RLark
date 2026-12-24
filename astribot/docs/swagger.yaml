@@ -188,15 +188,17 @@ paths:
                   boot_time: {type: string, format: date-time}
                   reboots: {type: integer, description: Boot-time changes seen since the record was made or passed to this Node}
                   labels: {type: object, additionalProperties: {type: string}}
+                  model: {type: string, description: "The robot model or node category by its labels, else as declared or observed; the type where no model is known"}
                   cameras: {type: string, description: "A robot's cameras as its camera service last wrote them (the Node annotation rlark.io/cameras, the JSON of GET .../nodes/{name}/cameras)"}
                   link: {type: string, description: "The node's own record of its tunnel, as its station-gateway last reported it to Station API once that answered (the Node annotation rlark.io/link, JSON: state up|down, since, rlarkLost, uplink, restartOwner, done, restarts, restart {id, at, why}, actions (the last 10) [{at, step: down|recovered|uplink|wireguard|restart|unowned|rlark, result}]; Unix seconds of the node's clock), sent again every 10 minutes. It arrives only once the node is back: a node whose network links are down and whose restartOwner is empty needs a person to restart it; an unowned action is an outage nothing restarted. Absent for a hub and before the first report"}
                   clock:
                     type: object
                     description: The node's clock against the management plane's, measured through the tunnel; absent until it was first measured
                     properties:
-                      state: {type: string, enum: [Aligned, Off, Unknown], description: "Off: further off than max_offset_ms (SiteNetwork spec.clock); Unknown: not measured for three periods of 30 s, or the node says more than one phc2sys sets its clock (reason starts with contested); reason says why"}
+                      state: {type: string, enum: [Aligned, Off, Unknown], description: "Off: further off than max_offset_ms (SiteNetwork spec.clock); Unknown: not measured for three periods of 30 s, or the node says more than one phc2sys sets its clock (contested); reason says why"}
                       since: {type: string, format: date-time}
                       reason: {type: string}
+                      contested: {type: boolean, description: More than one phc2sys sets the node's clock}
                       offset_ms: {type: number, description: How far the clock was ahead, within half of round_trip_ms}
                       round_trip_ms: {type: number}
                       max_offset_ms: {type: integer, description: "What the state was judged by: 5 for a node on the management plane's own network, 50 for any other (SiteNetwork spec.clock)"}
@@ -2485,6 +2487,7 @@ components:
         next_attempt_at: {type: integer, nullable: true, description: When the recovery acts next (Unix seconds)}
         last_action: {type: string, nullable: true, enum: [driver_restart, usb_reset, stuck]}
         last_result: {type: string, nullable: true, description: 'Stuck: why (相机需要断电或 USB 复位; 疑似硬件 when it stalled again within 5 minutes of its USB reset; Orin 的 USB 上没有这路相机 when the reset found no device; 相机在 USB … 有连接但不应答 when a port is connected to something that does not answer; 头部相机与 … 接在同一个 USB 根口 when a wrist loses its frames to the head). At step 2: the USB reset''s result, or why it did not run'}
+        reason: {type: string, nullable: true, description: 'Stuck: the code of last_result (astribot/s1u/device/camera_reasons.py)'}
         diagnosis: {type: string, nullable: true, description: 'Stuck: what the Orin showed of it (on the USB or not and where, the vendor camera process, the Orbbec SDK colour and depth streams)'}
         usb:
           type: object

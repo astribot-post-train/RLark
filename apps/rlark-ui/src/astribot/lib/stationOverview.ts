@@ -1,5 +1,6 @@
 import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
+import { clusterName } from "./displayName.js";
 import {
   enrolledStations,
   memberID,
@@ -31,8 +32,7 @@ export function stationClusterLabels(
   clusters: Pick<ClusterSummary, "id" | "name">[],
   members: StationMember[],
 ) {
-  const names = new Map(clusters.map(({ id, name }) => [id, name]));
-  const cluster = (id: string) => names.get(id) || id;
+  const cluster = (id: string) => clusterName(clusters, id);
   const sites = new Map<string, Set<string>>();
   for (const member of members) {
     const ids = sites.get(member.site) ?? new Set<string>();
@@ -123,11 +123,12 @@ function relayCandidates(
   for (const relayID of new Set([source.relay, target.relay])) {
     const relay = relayID && data.members.get(relayID);
     if (!relay || relay.id === source.id || relay.id === target.id) continue;
-    const segments = [segmentBetween(data, source, relay), segmentBetween(data, relay, target)];
+    const toRelay = segmentBetween(data, source, relay);
+    const segments = [toRelay, segmentBetween(data, relay, target)];
     const fresh = segments.filter(freshPeer).length;
     // A target's relay is a candidate only when the source reports that peer.
-    if (fresh && (relayID === source.relay || freshPeer(segments[0])))
-      candidates.push({ segments, fresh });
+    const reachable = relayID === source.relay || freshPeer(toRelay);
+    if (fresh && reachable) candidates.push({ segments, fresh });
   }
   return candidates;
 }

@@ -90,8 +90,7 @@ export function useStationRecordActions({
     setDeletePending(key);
     await act(key, () =>
       uidConflict
-        ? // stationDeletable holds a conflicting record without a UID back.
-          stationsApi.forgetConflictingStation(name, itemCluster.id, uid!)
+        ? stationsApi.forgetConflictingStation(name, itemCluster.id, uid)
         : stationsApi.deleteStation(name, itemCluster.id),
     );
     setDeletePending("");

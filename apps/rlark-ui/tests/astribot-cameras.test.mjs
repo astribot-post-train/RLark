@@ -70,38 +70,23 @@ test("while the live report cannot be read no view shows a state, the published 
   assert.ok(cameraCells(undefined, false, false).every((cell) => cell.present === undefined && cell.badge === "Live state unavailable" && !cell.frames));
 });
 
-test("a guest card asks for JPEGs when the station list has no camera report, and stays dark otherwise", () => {
-  const quiet = guestSnapshotCells(undefined, true, false);
+test("a guest card asks for JPEGs without a camera report while its robot is bound, and stays dark otherwise", () => {
+  const quiet = guestSnapshotCells(true, false);
   assert.ok(quiet.every((cell) => !cell.frames && cell.badge === "读不到实时状态" && cell.badge !== "正常"));
-  const asking = guestSnapshotCells(undefined, false, true);
+  const asking = guestSnapshotCells(false, true);
   assert.deepEqual(asking.map((cell) => [cell.view, cell.frames, cell.badge]), [
     ["head", true, "Live state unavailable"],
     ["torso", true, "Live state unavailable"],
     ["wrist_left", true, "Live state unavailable"],
     ["wrist_right", true, "Live state unavailable"],
   ]);
-  const report = {
-    state: "ok", updated_at: 0, cameras: {
-      head: camera(),
-      torso: camera({ state: "absent", age_seconds: null }),
-      wrist_right: camera(),
-    },
-  };
-  const limited = guestSnapshotCells(report, true, true);
-  assert.deepEqual(limited.map((cell) => [cell.view, cell.present, cell.frames, cell.badge]), [
-    ["head", true, true, "正常"],
-    ["torso", true, false, "无画面"],
-    ["wrist_left", false, false, "该本体没有这路相机"],
-    ["wrist_right", true, true, "正常"],
-  ]);
-  assert.ok(guestSnapshotCells(report, true, false).every((cell) => !cell.frames));
 });
 
 test("a stuck camera says why and what the Orin showed, and a camera's USB advice is said whatever its state", () => {
   const usb = { path: "2-3.3.3", device: 13, speed: 5000, hubs: ["0bda:0420", "0424:5806"] };
   const advice = "与 torso、wrist_left、wrist_right 共用 USB 根口 2-3（经 2 级 hub），建议改接独立根口";
   const [head, torso] = cameraCells({ state: "stuck", updated_at: 0, cameras: {
-    head: camera({ state: "stale", step: 3, last_action: "stuck", last_result: "疑似硬件：USB 复位后 52 秒又停，需要断电或现场检查接线",
+    head: camera({ state: "stale", step: 3, last_action: "stuck", last_result: "疑似硬件：USB 复位后 52 秒又停，需要断电或现场检查接线", reason: "suspect",
       diagnosis: "在 USB 2-3.3.3（5000M，经 2 级 hub）；厂商相机进程在跑", usb, usb_advice: advice }),
     torso: camera({ usb: { ...usb, path: "2-3.4.6" } }),
   } }, true);
@@ -118,10 +103,10 @@ test("a stuck camera says why and what the Orin showed, and a camera's USB advic
 });
 
 test("a camera that only hands bring back says which", () => {
-  const badges = (last_result) => [true, false].map((zh) =>
-    cameraCells({ state: "stuck", updated_at: 0, cameras: { head: camera({ state: "stale", step: 3, last_result }) } }, zh)[0].badge);
-  assert.deepEqual(badges("头部相机与 wrist_left 接在同一个 USB 根口（头部 2-1.3.3，wrist_left 2-1.2），头部深度突发挤掉它的帧"),
+  const badges = (reason) => [true, false].map((zh) =>
+    cameraCells({ state: "stuck", updated_at: 0, cameras: { head: camera({ state: "stale", step: 3, reason }) } }, zh)[0].badge);
+  assert.deepEqual(badges("miswired"),
     ["和头部相机插在同一个 USB 根口，请断电后对调插头", "On the head's USB port: power off and swap the plugs"]);
-  assert.deepEqual(badges("相机在 USB 2-3.2.3 有连接但不应答（USB3 链路坏）：先断整机总电再上电"),
+  assert.deepEqual(badges("unanswering"),
     ["有连接但不应答，请断总电重上，再查线和接头", "Connected but silent: cut the main power, then check its cable"]);
 });

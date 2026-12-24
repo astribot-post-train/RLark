@@ -66,9 +66,8 @@ export function holderChange(
 ): Pick<RobotHolderState, "phase" | "text"> {
   const t = bilingual(zh);
   if (machine?.phase === "Admitted" && machine.problem) {
-    const why = machine.message?.replace("the vendor's software has the robot: ", "");
     const text = t(...holderTexts.stopped[desired]);
-    return { phase: "stopped", text: why ? `${text}${t("：", ": ")}${why}` : text };
+    return { phase: "stopped", text: machine.message ? `${text}${t("：", ": ")}${machine.message}` : text };
   }
   const stage = machine?.join?.stage ?? "";
   // A return without the robot stops nothing on it (the operation has no Park stage).

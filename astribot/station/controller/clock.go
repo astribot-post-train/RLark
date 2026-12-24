@@ -25,9 +25,9 @@ const (
 	clockLocalTrip = 10 * time.Millisecond // a node this near has its measurement within half of it
 )
 
-// clockContestedReason starts with the code the console knows it by (Contested); Fleet shows it as it is.
-const clockContestedReason = "Contested: more than one phc2sys sets the node's system clock, " +
-	"so its measured offset cannot be trusted; restart the whole robot to recover"
+// errClockContested is the reason of a contested clock; Fleet shows it as it is.
+var errClockContested = errors.New("Contested: more than one phc2sys sets the node's system clock, " +
+	"so its measured offset cannot be trusted; restart the whole robot to recover")
 
 // ClockReporter measures the clock of every enrolled node against this machine's, which keeps public time, and writes
 // it to the node's record against the SiteNetwork's expectation. Every node's station-gateway serves its clock at its
@@ -126,7 +126,7 @@ func clockOf(
 	}
 	clock.Since = before.Since
 	// A node may go from one failure to another, as from no answer to Contested: its reason follows.
-	sameFailure := measured.failure != nil && clock.Reason == before.Reason
+	sameFailure := measured.failure != nil && clock.Reason == before.Reason && clock.Contested == before.Contested
 	measuredLately := measured.failure == nil && before.MeasuredAt != nil && now.Sub(before.MeasuredAt.Time) < clockRefresh
 	if sameFailure || measuredLately {
 		return nil
@@ -163,6 +163,7 @@ func unknownClock(before *stationv1alpha1.NodeClock, failure error) *stationv1al
 	}
 	reason := failure.Error()
 	clock.State, clock.Reason = stationv1alpha1.NodeClockUnknown, reason[:min(len(reason), 256)] // the field's limit
+	clock.Contested = errors.Is(failure, errClockContested)
 	return clock
 }
 
@@ -174,7 +175,7 @@ func MeasureSNTP(ctx context.Context, address string) (sntp.Sample, error) {
 func measureSNTP(ctx context.Context, address string) (sntp.Sample, error) {
 	sample, err := sntp.Measure(ctx, address, clockExchanges)
 	if err == nil && sample.Unsynchronised { // the node's station-gateway says more than one phc2sys sets its clock
-		return sntp.Sample{}, errors.New(clockContestedReason)
+		return sntp.Sample{}, errClockContested
 	}
 	return sample, err
 }

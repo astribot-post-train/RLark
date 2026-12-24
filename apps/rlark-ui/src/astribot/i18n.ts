@@ -174,6 +174,7 @@ export type ZhEn = readonly [zh: string, en: string];
 export function bilingual(zh: boolean) {
   return (zhText: string, enText: string) => (zh ? zhText : enText);
 }
+export type Translate = ReturnType<typeof bilingual>;
 
 // What a table calls a value the backend sent; a value the table does not have shows as itself.
 export function labelOf(table: Record<string, ZhEn>, value: string, zh: boolean): string {

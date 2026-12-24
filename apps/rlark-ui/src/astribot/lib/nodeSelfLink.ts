@@ -50,7 +50,7 @@ export function nodeSelfTime(at: number): string {
 }
 
 // The hubs hear the node down and nothing on it owns its restart (by the owner it last reported): a person restarts it.
-export function nodeNeedsPerson(site: SiteNodeLinks): boolean {
+function nodeNeedsPerson(site: SiteNodeLinks): boolean {
   return (
     !!site.self && !site.self.restartOwner && nodeLinkHealth(site) === "down"
   );

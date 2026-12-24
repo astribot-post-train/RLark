@@ -12,11 +12,11 @@ test("higher priorities preempt, and release wakes the highest priority FIFO wai
   const releaseCard = add("card", "card");
   add("pinned", "pinned");
   add("dialog", "dialog");
-  assert.deepEqual(scheduler.getStats().activeIds, ["dialog"]);
+  assert.deepEqual(scheduler.activeIds(), ["dialog"]);
   assert.equal(changes.get("card"), false);
   const releaseDialog = add("dialog", "dialog");
   releaseDialog();
-  assert.deepEqual(scheduler.getStats().activeIds, ["pinned"]);
+  assert.deepEqual(scheduler.activeIds(), ["pinned"]);
   releaseCard();
 });
 
@@ -24,11 +24,11 @@ test("budget changes notify demotions and promote queued entries", () => {
   const scheduler = new CameraMediaScheduler(2);
   const changes = {};
   const releases = ["a", "b", "c"].map((id) => scheduler.acquire(id, "card", (active) => { changes[id] = active; }));
-  assert.equal(scheduler.getStats().activeCount, 2);
+  assert.equal(scheduler.activeIds().length, 2);
   scheduler.setMaxLiveStreams(1);
-  assert.equal(scheduler.getStats().activeCount, 1);
+  assert.equal(scheduler.activeIds().length, 1);
   scheduler.setMaxLiveStreams(3);
-  assert.equal(scheduler.getStats().activeCount, 3);
+  assert.equal(scheduler.activeIds().length, 3);
   assert.equal(changes.c, true);
   releases.forEach((release) => release());
 });
@@ -50,11 +50,11 @@ test("reacquiring an ID grants the new lease and fences the old release", () => 
   assert.deepEqual(old, [true, false]);
   assert.deepEqual(replacement, [true]);
   releaseOld();
-  assert.deepEqual(scheduler.getStats().activeIds, ["same"]);
+  assert.deepEqual(scheduler.activeIds(), ["same"]);
   assert.deepEqual(waiter, []);
   releaseReplacement();
   assert.deepEqual(replacement, [true, false]);
-  assert.deepEqual(scheduler.getStats().activeIds, ["waiter"]);
+  assert.deepEqual(scheduler.activeIds(), ["waiter"]);
   assert.deepEqual(waiter, [true]);
 });
 
@@ -63,13 +63,16 @@ test("WHEP has an independent three-preview limit", () => {
   const media = new CameraMediaScheduler(3);
   const whepReleases = ["a", "b", "c", "d"].map((id) => whep.acquire(id, "card", () => {}));
   const mediaReleases = ["a", "b", "c", "d"].map((id) => media.acquire(id, "card", () => {}));
-  assert.equal(whep.getStats().activeCount, 3);
-  assert.equal(whep.getStats().queuedCount, 1);
-  assert.equal(media.getStats().activeCount, 3);
+  assert.equal(whep.activeIds().length, 3);
+  assert.equal(whep.activeIds().includes("d"), false);
+  assert.equal(media.activeIds().length, 3);
   whepReleases.forEach((release) => release());
   mediaReleases.forEach((release) => release());
-  assert.equal(cameraWhepScheduler.getStats().maxLiveStreams, 3);
-  assert.equal(cameraMediaScheduler.getStats().maxLiveStreams, 3);
+  for (const scheduler of [cameraWhepScheduler, cameraMediaScheduler]) {
+    const releases = ["a", "b", "c", "d"].map((id) => scheduler.acquire(id, "card", () => {}));
+    assert.deepEqual(scheduler.activeIds(), ["a", "b", "c"]);
+    releases.forEach((release) => release());
+  }
 });
 
 test("a dialog takes priority over cards and cancellation removes a queued WHEP preview", () => {
@@ -78,8 +81,8 @@ test("a dialog takes priority over cards and cancellation removes a queued WHEP 
   const releases = ["card-a", "card-b", "card-c"].map((id) => scheduler.acquire(id, "card", (active) => changes.set(id, active)));
   scheduler.acquire("dialog", "dialog", (active) => changes.set("dialog", active));
   assert.equal(changes.get("dialog"), true);
-  assert.equal(scheduler.getStats().activeIds.includes("dialog"), true);
-  assert.equal(scheduler.getStats().activeIds.includes("card-c"), false);
+  assert.equal(scheduler.activeIds().includes("dialog"), true);
+  assert.equal(scheduler.activeIds().includes("card-c"), false);
   const cancel = scheduler.acquire("queued", "card", (active) => changes.set("queued", active));
   cancel();
   assert.equal(changes.has("queued"), false);

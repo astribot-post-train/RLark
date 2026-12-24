@@ -1,6 +1,7 @@
 package stations
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sort"
@@ -43,6 +44,7 @@ type SiteNode struct {
 	DeclaredModel    string            `json:"declared_model,omitempty"`
 	ObservedType     string            `json:"observed_type,omitempty"`
 	ObservedModel    string            `json:"observed_model,omitempty"`
+	Model            string            `json:"model,omitempty"`
 	IdentityVerified string            `json:"identity_verified,omitempty"`
 	IdentityReason   string            `json:"identity_reason,omitempty"`
 	Network          *SiteNodeNetwork  `json:"network,omitempty"`
@@ -63,6 +65,7 @@ type SiteNodeClock struct {
 	State       string  `json:"state"`
 	Since       string  `json:"since"`
 	Reason      string  `json:"reason,omitempty"`
+	Contested   bool    `json:"contested,omitempty"`
 	OffsetMS    float64 `json:"offset_ms"`
 	RoundTripMS float64 `json:"round_trip_ms"`
 	MaxOffsetMS int64   `json:"max_offset_ms"`
@@ -153,6 +156,10 @@ func siteNodeOf(
 		result.Cameras = node.Annotations[RobotCamerasAnnotation]
 		result.Link = node.Annotations[rlarkv1alpha1.NodeLinkAnnotation]
 	}
+	// Its labels', else as its admission declares it or its machine is observed; the type where no model is known.
+	result.Model = cmp.Or(
+		result.Labels[stationv1alpha1.RobotModelLabel], result.Labels[rlarkv1alpha1.LabelNodeCategory],
+		result.DeclaredModel, result.ObservedModel, result.DeclaredType, result.ObservedType)
 	result.RobotID = result.Labels[RobotIDLabel]
 	if report := enrollment.Status.Node; report != nil {
 		result.takeReport(report)
@@ -160,7 +167,7 @@ func siteNodeOf(
 	if clock := enrollment.Status.Clock; clock != nil {
 		// Passed on for display as station-controller wrote it; no metric is labelled with it.
 		result.Clock = &SiteNodeClock{
-			State: string(clock.State), Since: typedobject.Timestamp(&clock.Since), Reason: clock.Reason,
+			State: string(clock.State), Since: typedobject.Timestamp(&clock.Since), Reason: clock.Reason, Contested: clock.Contested,
 			OffsetMS: float64(clock.OffsetMicroseconds) / 1000, RoundTripMS: float64(clock.RoundTripMicroseconds) / 1000,
 			MaxOffsetMS: int64(clock.MaxOffsetMilliseconds), MeasuredAt: typedobject.Timestamp(clock.MeasuredAt),
 		}

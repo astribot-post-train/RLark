@@ -1,11 +1,11 @@
 import { useEffect, type ReactNode, type RefObject } from "react";
-import { Search, type UsersRound } from "lucide-react";
-import { useEscape } from "../components/dialogKeyboard";
+import { Search, X, type UsersRound } from "lucide-react";
+import { trapFocus, useEscape } from "../components/dialogKeyboard";
 import type { IAMUser } from "./api";
 import { iamText, type IAMMessage } from "./i18n";
 
 // Pieces the IAM views share: dates, avatars, audit action names, a page's
-// heading, its filters, the stat strip and the keyboard of the dialog and the drawer.
+// heading, its filters, the stat strip and what the dialog and the drawer have in common.
 
 export const dateLabel = (value: string | null, zh: boolean) =>
   value
@@ -93,10 +93,45 @@ export function Stats({ items }: { items: Array<{ label: string; value: number |
 }
 
 // Moves the focus to the first button (Close) on opening and closes on Escape; `openKey` names what is shown, null when
-// nothing is. The surface itself keeps Tab inside with trapFocus.
+// nothing is.
 export function useModalKeyboard(ref: RefObject<HTMLElement | null>, openKey: unknown, onClose: () => void) {
   useEscape(onClose, !openKey);
   useEffect(() => {
     if (openKey) ref.current?.querySelector("button")?.focus();
   }, [ref, openKey]);
+}
+
+// The dialog or the drawer over the dimmed page, which closes it when pressed: its head with the close button, and what
+// it holds. Tab stays inside.
+export function IAMSurface({ name, ref, zh, eyebrow, title, onClose, children }: {
+  // Begins its id and the classes of its parts.
+  name: "iam-modal" | "iam-drawer";
+  ref: RefObject<HTMLDivElement | null>;
+  zh: boolean;
+  eyebrow?: string;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={`${name}-backdrop`}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className={name} ref={ref} onKeyDown={trapFocus} role="dialog" aria-modal="true" aria-labelledby={`${name}-title`}>
+        <div className={`${name}-head`}>
+          <div>
+            {eyebrow && <span className="iam-eyebrow">{eyebrow}</span>}
+            <h2 id={`${name}-title`}>{title}</h2>
+          </div>
+          <button className="iam-icon-button" type="button" aria-label={iamText(zh, "close")} onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
 }

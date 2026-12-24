@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { newRequestID } from "../dist/test/astribot/lib/requestID.js";
+import { newRequestID } from "../dist/test/astribot/lib/randomUUID.js";
 import {
   clearRejoinObservations,
   publishRejoinObservation,
@@ -19,7 +19,6 @@ import {
   isRobotRejoinOperation,
   machinesForRejoin,
   pickRejoinOperation,
-  robotModelForRejoin,
 } from "../dist/test/astribot/lib/robotRejoinRequest.js";
 import { readRejoinTracks, writeRejoinTrack } from "../dist/test/astribot/lib/robotRejoinTracks.js";
 
@@ -83,11 +82,9 @@ test("the remembered task is per cluster and node, and a request id is a DNS lab
   assert.equal(tracks.length, 2);
   assert.equal(tracks.find((track) => track.clusterID === "cluster-a").operationName, "join-rejoin-bbbb");
   assert.equal(tracks.find((track) => track.clusterID === "cluster-b").operationName, "join-rejoin-cccc");
-  const id = newRequestID("card", 1_700_000_000_000, () => 0.5);
+  const id = newRequestID("card");
   assert.match(id, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
   assert.ok(id.length <= 63);
-  assert.equal(robotModelForRejoin("S1U"), "s1u");
-  assert.equal(robotModelForRejoin("not a model"), undefined);
 });
 
 test("only one joined machine of this cluster and node is eligible", () => {
@@ -146,7 +143,8 @@ test("a stage update is published only to that card", () => {
 
 test("the demo's rejoin goes through the stages in order", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
-  globalThis.sessionStorage ??= { getItem: () => null, setItem() {} };
+  const stored = new Map();
+  globalThis.sessionStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
   const { rejoinRoute } = await import("../dist/test/astribot/mockRejoin.js");
   const { mockStationClusterNames } = await import("../dist/test/astribot/mockStations.js");
   const call = async (method, path, body) => (await rejoinRoute(method, path,

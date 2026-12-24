@@ -18,7 +18,7 @@ interface PathTableProps {
   items: NetworkPathSummary[];
   state: NetworkObservabilityState;
   lang: Lang;
-  clusterNameById: Map<string, string>;
+  clusterNameOf: (id: string) => string;
   onSort: (column: NetworkPathsSort) => void;
   onSelect: (pathId: string) => void;
 }
@@ -45,10 +45,9 @@ function FreshnessDot({ item, source, state, lang }: Pick<PathRowProps, "item" |
   return <span className={`netobs-dot netobs-dot-${tone}`} role="img" title={label} aria-label={label} />;
 }
 
-function PathRow({ item, state, lang, clusterNameById, onSelect }: PathRowProps) {
+function PathRow({ item, state, lang, clusterNameOf, onSelect }: PathRowProps) {
   const status = classifyPathStatus(item, lang);
   const selected = item.pathId === state.selectedPathId;
-  const clusterName = (id: string) => clusterNameById.get(id) ?? id;
   const { diagnostic, business } = state.overlays;
   return (
     <tr className={selected ? "selected" : ""} onClick={() => onSelect(item.pathId)}>
@@ -57,7 +56,7 @@ function PathRow({ item, state, lang, clusterNameById, onSelect }: PathRowProps)
           <button type="button" className="netobs-path-button netobs-mono" aria-pressed={selected}>
             {item.source.name} → {item.destination.name}
           </button>
-          <small>{clusterName(item.source.clusterId)} → {clusterName(item.destination.clusterId)}</small>
+          <small>{clusterNameOf(item.source.clusterId)} → {clusterNameOf(item.destination.clusterId)}</small>
         </div>
       </td>
       <td><span className="netobs-pill">{bilingual(lang === "zh")(...transportLabels[item.transport])}</span></td>

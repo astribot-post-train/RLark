@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
-import * as clustersApi from "../../dist/test/astribot/clustersApi.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as clusterProvision from "../../dist/test/astribot/lib/clusterProvision.js";
+import * as clusterType from "../../dist/test/astribot/lib/clusterType.js";
 import * as clusterReads from "../../dist/test/astribot/lib/clusterReads.js";
 import * as controlledRobot from "../../dist/test/astribot/lib/controlledRobot.js";
 import * as format from "../../dist/test/astribot/lib/format.js";
@@ -20,6 +20,7 @@ import * as robotHolder from "../../dist/test/astribot/lib/robotHolder.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
+import * as displayName from "../../dist/test/astribot/lib/displayName.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as nodeRestart from "../../dist/test/astribot/lib/nodeRestart.js";
 import * as siteNodeDisplay from "../../dist/test/astribot/lib/siteNodeDisplay.js";
@@ -169,7 +170,7 @@ test("a record opened in one cluster is never handed to another cluster's SSH pa
     "../../backend": { clustersApi: { list: async () => [{ id: "a" }, { id: "b" }] } },
     "../siteNetworkApi": { siteNetworkApi: { get: async () => ({ sites: [] }) } },
     "../components/useAbortableRead": useAbortableReadOf(react),
-    "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
+    "../lib/displayName": displayName, "../lib/siteNetwork": siteNetwork, "../i18n": i18n,
     "../components/tabKeyboard": loadPage("../components/tabKeyboard.ts", {}),
   });
   const handed = [];
@@ -320,7 +321,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
       siteNodesApi: { list: (id) => id === broken ? refused("502") : Promise.resolve({ items: [{ cluster_id: id, node_name: "robot", online: true }] }) },
     },
     "../api": {
-      stationsApi: { summary: async () => ({}), list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
+      stationsApi: { list: async () => ({ items: [station("robot", "ns-one"), station("robot", "ns-two")] }) },
     },
     "../components/useAbortableRead": useAbortableReadOf(react),
     "../components/useNodeEvents": { useNodeEvents: () => {} },
@@ -483,7 +484,7 @@ test("a repair that waits for its first step shows its cause and what it waits f
 
 test("the cluster name can be emptied: the default is a hint, not its value", () => {
   const { NewClusterFormPanel } = loadPage("NewClusterFormPanel.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../clustersApi": clustersApi, "../lib/clusterProvision": clusterProvision,
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/clusterType": clusterType, "../lib/clusterProvision": clusterProvision,
   });
   const form = withParts(NewClusterFormPanel({
     form: { clusterType: "gpu", site: "baidu", cluster: "", joinBy: "ssh", address: "" }, problems: {}, cleared: [], zh: false,
@@ -813,7 +814,7 @@ test("a refused cluster action stays told in its dialog through the polls", asyn
   let poll;
   const { ClusterManagementPage } = loadPage("ClusterManagement.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
-    "../clustersApi": { clusterTypes: [] },
+    "../lib/clusterType": { clusterTypes: [] },
     "../../components/shared": { useColumnFilter: () => ({}), PageToolbar: "PageToolbar", Pagination: "Pagination" },
     "../components/useRobotPower": { useRobotPower: () => ({}) },
     "./useClusterFilters": { useClusterFilters: () => ({ types: [], phases: [] }) },

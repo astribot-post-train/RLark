@@ -113,7 +113,7 @@ export function useCardMedia({
     showing: previewActive && streamView !== undefined,
   });
 
-  const { whepOn, whepPlaying, streaming, cameraClock } = transport;
+  const { whepOn, whepPlaying, streaming } = transport;
   const mainNeedsStill = whepOn ? transport.whepNeedsStill : !streaming;
   const stripViews = monitor ? [] : small.filter((cell) => cell.frames).map((cell) => cell.view);
   const snapshotViews = [mainNeedsStill && streamView, ...stripViews].filter(Boolean);
@@ -124,7 +124,7 @@ export function useCardMedia({
   const snapshots = mediaActive && online && streamView !== undefined && !whepPlaying;
   const hasLiveFrame = useCameraMjpegStream({
     streaming, node, namespace, streamView, bigName: big?.name, fps, zh, nodeUID, load,
-    bigImage, metrics, measuredFps, cameraClock, keepShot,
+    bigImage, metrics, measuredFps, keepShot,
     stillsLabel: stillsLabel(snapshots, liveEnabled, zh),
   });
 

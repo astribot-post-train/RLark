@@ -65,21 +65,18 @@ export function clusterMenuActions(cluster: { phase: string; runningJobs: number
     disabled,
   });
   if (cluster.phase === "Delisted") return [entry("restore", pending), entry("delete", pending)];
-  const drainDisabled = pending || cluster.phase !== "Cordoned";
-  const noRunningJobs = cluster.runningJobs === 0;
-  const delistOrDeleteDisabled = drainDisabled || !noRunningJobs;
+  const cordoned = cluster.phase === "Cordoned";
+  const idle = cluster.runningJobs === 0;
+  const drainEntry = () => {
+    if (cluster.phase === "Draining") return entry("undrain", pending);
+    if (cordoned && idle) return entry("drain", true, t("无运行中任务", "No running jobs"));
+    return entry("drain", pending || !cordoned);
+  };
+  const removable = cordoned && idle && !pending;
   return [
-    entry(cluster.phase === "Cordoned" ? "uncordon" : "cordon", pending),
-    cluster.phase === "Draining"
-      ? entry("undrain", pending)
-      : entry(
-          "drain",
-          drainDisabled || noRunningJobs,
-          cluster.phase === "Cordoned" && noRunningJobs
-            ? t("无运行中任务", "No running jobs")
-            : undefined,
-        ),
-    entry("delist", delistOrDeleteDisabled),
-    entry("delete", delistOrDeleteDisabled),
+    entry(cordoned ? "uncordon" : "cordon", pending),
+    drainEntry(),
+    entry("delist", !removable),
+    entry("delete", !removable),
   ];
 }

@@ -80,12 +80,12 @@ func TestANodesClockIsMeasuredAgainstTheExpectation(t *testing.T) {
 		t.Fatalf("a node that does not answer: %+v", clock)
 	}
 	silent := pass().Since
-	failure, now = errors.New(clockContestedReason), now.Add(time.Minute)
-	if clock := pass(); clock.Reason != clockContestedReason || !clock.Since.Equal(&silent) {
+	failure, now = errClockContested, now.Add(time.Minute)
+	if clock := pass(); clock.Reason != errClockContested.Error() || !clock.Contested || !clock.Since.Equal(&silent) {
 		t.Fatalf("a node that answers with a contested clock: %+v", clock)
 	}
 	failure = nil
-	if clock := pass(); clock.State != stationv1alpha1.NodeClockAligned || clock.Reason != "" {
+	if clock := pass(); clock.State != stationv1alpha1.NodeClockAligned || clock.Reason != "" || clock.Contested {
 		t.Fatalf("a node that answers again: %+v", clock)
 	}
 	synced = false
@@ -128,7 +128,7 @@ func TestAClockIsReadOverSNTP(t *testing.T) {
 		t.Fatalf("%v %v", sample, err)
 	}
 	contested.Store(true)
-	if _, err := measureSNTP(context.Background(), server.LocalAddr().String()); err == nil || err.Error() != clockContestedReason {
+	if _, err := measureSNTP(context.Background(), server.LocalAddr().String()); !errors.Is(err, errClockContested) {
 		t.Fatalf("a contested clock is no measurement: %v", err)
 	}
 }

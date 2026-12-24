@@ -9,6 +9,8 @@ export interface SiteNode {
   node_name: string;
   online: boolean;
   labels?: Record<string, string>;
+  // Its robot model or node category, by its labels or its identity.
+  model?: string;
   declared_type?: string;
   declared_model?: string;
   observed_type?: string;
@@ -74,17 +76,9 @@ export function machineModel(labels?: Record<string, string>): string {
   return labels?.["rlark.io/robot-model"] ?? labels?.["rlark.io/node-category"] ?? "";
 }
 
-// A site node's model: by its labels, else as its admission declares it or its node reports it; "" for none of these.
-export function stationModel(labels?: Record<string, string>, siteNode?: SiteNode): string {
-  return (
-    machineModel(labels) ||
-    siteNode?.declared_model ||
-    siteNode?.observed_model ||
-    siteNode?.declared_type ||
-    siteNode?.observed_type ||
-    ""
-  );
-}
+// A station's model: its site node's, or by its labels where the page reads no site nodes; "" for none.
+export const stationModel = (labels?: Record<string, string>, siteNode?: SiteNode) =>
+  siteNode?.model ?? machineModel(labels);
 
 const admissionStateClasses: Record<NodeAdmissionState, string> = {
   Pending: "status-pending",

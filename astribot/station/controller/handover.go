@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -27,8 +26,13 @@ const (
 	HandoverOwedAnnotation = "station.rlark.io/handover-owed"
 )
 
-// ErrVendorBusy stops a handover the vendor's software, or a user of the robot, does not let go for.
-var ErrVendorBusy = errors.New("the vendor's software has the robot")
+// VendorBusyError stops a handover the vendor's software, or a user of the robot, does not let go for: what the
+// handover script says is in the way.
+type VendorBusyError string
+
+func (why VendorBusyError) Error() string {
+	return "the vendor's software has the robot: " + string(why)
+}
 
 // runHandover runs before and the named handover scripts as one, and answers the values they print. A script that says
 // what is in the way is an error.
@@ -57,7 +61,7 @@ func (s machineStage) runHandover(
 		}
 	}
 	if said["busy"] != "" {
-		return nil, fmt.Errorf("%w: %s", ErrVendorBusy, said["busy"])
+		return nil, VendorBusyError(said["busy"])
 	}
 	return said, nil
 }

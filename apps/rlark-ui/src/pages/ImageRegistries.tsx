@@ -23,7 +23,7 @@ function useClusterOptions() {
   const [clusters, setClusters] = useState<ClusterOption[]>([]);
   useEffect(() => {
     clustersApi
-      .list<{ id: string; name?: string }>()
+      .list<{ id: string; name: string }>()
       .then((items) =>
         setClusters(
           items.map(registryClusterOption),

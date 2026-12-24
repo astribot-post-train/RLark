@@ -29,7 +29,6 @@ export function stationHasNodeUIDConflict(item: StationItem): boolean {
 // A record an administrator may delete: its node was removed, another Node reports under its name, or its node
 // does not report and RLark has no Node of the name (hasNode).
 export function stationDeletable(item: StationItem, hasNode: boolean): boolean {
-  if (stationHasNodeUIDConflict(item)) return Boolean(item.metadata.uid);
   const state = item.status?.node?.state;
   return (
     item.spec.retired === true ||

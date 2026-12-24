@@ -16,7 +16,7 @@ export function RobotPowerButton({ item, powerNow, unavailable, disabled, hint, 
   onPress: (action: RobotPowerAction, label: string) => void;
 }) {
   const { action } = item;
-  const label = bilingual(zh)(item.zh, item.en);
+  const label = bilingual(zh)(...item.label);
   const blocked = unavailable ?? robotPowerActionBlocked(action, powerNow, zh);
   return (
     <button

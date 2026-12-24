@@ -9,11 +9,12 @@ import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as nodeRestartText from "../dist/test/astribot/lib/nodeRestartText.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
+import * as nodeOperation from "../dist/test/astribot/lib/nodeOperation.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
 import * as dnsLabel from "../dist/test/astribot/lib/dnsLabel.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import * as robotRejoinTracks from "../dist/test/astribot/lib/robotRejoinTracks.js";
-import * as requestID from "../dist/test/astribot/lib/requestID.js";
+import * as randomUUID from "../dist/test/astribot/lib/randomUUID.js";
 import * as stationKeys from "../dist/test/astribot/lib/stationKeys.js";
 import { ApiError } from "../dist/test/api.js";
 import * as nodeWorkloads from "../dist/test/utils/nodeWorkloads.js";
@@ -57,8 +58,9 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
       "../api.js": api, "../joiningApi.js": api,
       "./dnsLabel.js": dnsLabel, "./format.js": format,
       "./errorBody.js": loadModule("lib/errorBody.ts", { "../../api.js": { ApiError } }),
-      "./requestID.js": requestID,
-      "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
+      "./randomUUID.js": randomUUID,
+      "./nodeOperation.js": nodeOperation,
+      "./nodeOperationReads.js": loadModule("lib/nodeOperationReads.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     }),
     "../lib/pollSerially": pollingOn(browser),
     "../lib/stationKeys": stationKeys,
@@ -205,7 +207,7 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
     "../lib/liveFrames": loadModule("lib/liveFrames.ts", {}, globals),
   }, (module) => module.useCameraMjpegStream({
     ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
-    bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
+    bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label },
     keepShot, stillsLabel: { text: "Stills", title: "why there is no stream" },
   }), globals);
   const draw = () => frames.splice(0).forEach((paint) => paint());
@@ -334,7 +336,7 @@ function mountRestart(node, answer = () => {}) {
     "../i18n": { bilingual },
     "../lib/nodeRestart": nodeRestart,
     "../lib/nodeRestartText": nodeRestartText,
-    "../lib/requestID": requestID,
+    "../lib/randomUUID": randomUUID,
     "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
   }), (module) => module.useNodeRestart(false, () => reloads.push(1)), { performance: { now: () => 0 } });
   const tick = async () => {

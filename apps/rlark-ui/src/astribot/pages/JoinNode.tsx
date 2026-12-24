@@ -8,6 +8,7 @@ import { OptionSelect } from "../components/OptionSelect";
 import { tabProps } from "../components/tabKeyboard";
 import { useAbortableRead } from "../components/useAbortableRead";
 import { bilingual, type ZhEn } from "../i18n";
+import { clusterName } from "../lib/displayName";
 import { siteOfCluster } from "../lib/siteNetwork";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
@@ -46,7 +47,7 @@ function useJoinDestination(initialClusterID: string) {
     clusters,
     clusterID,
     setClusterID,
-    clusterName: clusters.find((cluster) => cluster.id === clusterID)?.name ?? clusterID,
+    clusterName: clusterName(clusters, clusterID),
     siteNetwork,
     site,
     scanEnabled: Boolean(siteNetwork?.sites.find((item) => item.name === site)?.discovery?.enabled),

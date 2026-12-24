@@ -85,15 +85,14 @@ export function robotPowerStateClass(state: RobotPowerState): string {
 export interface RobotPowerActionItem {
   action: RobotPowerAction;
   group: "power" | "driver";
-  zh: string;
-  en: string;
+  label: ZhEn;
 }
 
 export const robotPowerActions: readonly RobotPowerActionItem[] = [
-  { action: "power_on", group: "power", zh: "上电", en: "Power on" },
-  { action: "power_off", group: "power", zh: "下电", en: "Power off" },
-  { action: "driver_on", group: "driver", zh: "启动驱动", en: "Start driver" },
-  { action: "driver_off", group: "driver", zh: "关闭驱动", en: "Stop driver" },
+  { action: "power_on", group: "power", label: ["上电", "Power on"] },
+  { action: "power_off", group: "power", label: ["下电", "Power off"] },
+  { action: "driver_on", group: "driver", label: ["启动驱动", "Start driver"] },
+  { action: "driver_off", group: "driver", label: ["关闭驱动", "Stop driver"] },
 ];
 
 // What each of the page's four buttons makes the desired state: powering on leaves a driver that is wanted running

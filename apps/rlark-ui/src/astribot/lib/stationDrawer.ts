@@ -4,7 +4,7 @@ import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import { formatRelativeTime } from "./format.js";
 import { type NodeAdmission, admissionStateLabel } from "./siteNodeDisplay.js";
 import { stationUptime } from "./stationDisplay.js";
-import { stationDeletable, stationHasNodeUIDConflict } from "./stationRecord.js";
+import { stationDeletable } from "./stationRecord.js";
 
 const conditionNames: Record<string, ZhEn> = {
   Observed: ["已观测", "Observed"],
@@ -78,8 +78,6 @@ export function stationDeleteReason(
 ): string {
   const t = bilingual(zh);
   if (stationDeletable(item, hasNode)) return "";
-  if (stationHasNodeUIDConflict(item))
-    return t("缺少登记 UID，请刷新后重试。", "Refresh to obtain the enrollment UID.");
   if (hasNode)
     return t(
       "集群中仍有同名 Node，需先完成节点移除后才能删除记录。",

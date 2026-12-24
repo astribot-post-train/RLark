@@ -1,8 +1,7 @@
 // One WHEP session of a station camera: offer, POST, answer, first frame, renewal and teardown. It uses the same
 // `request` helper as the JPEG paths so the IAM bearer token is attached once, on the console origin.
-import { ApiError, type request } from "../../api.js";
+import { ApiError, withQuery, type request } from "../../api.js";
 import type { WhepFailure } from "./cameraWhepPlan.js";
-import { cameraWhepPath, resolveWhepSession } from "./cameraWhepAddress.js";
 
 /** The card's JPEG stream watchdog. ICE gathering and the first frame share it. */
 export const WHEP_ICE_GATHERING_TIMEOUT_MS = 8000;
@@ -11,9 +10,24 @@ export const WHEP_RENEW_INTERVAL_MS = 6000;
 /** Best-effort session DELETE. A hung request must not hold the preview open. */
 export const WHEP_DELETE_TIMEOUT_MS = 2000;
 
+// The resource is the stream path with only its final `/stream` segment rewritten.
+// An earlier "stream" (a node name, for example) stays put, and the query keeps
+// the namespace alone so fps and any other stream parameter are not forwarded.
+export function cameraWhepPath(streamPath: string): string {
+  const { pathname, searchParams } = new URL(streamPath, "https://whep.invalid");
+  return withQuery(pathname.replace(/\/stream$/, "/whep"), { namespace: searchParams.get("namespace")! });
+}
+
+// Where the session is renewed and deleted. A foreign origin must not receive the IAM Authorization header, cookies, or a
+// session PUT/DELETE; the refusal is a technical failure.
+export function whepSessionURL(location: string, origin: string): string {
+  const session = new URL(location, origin);
+  if (session.origin !== origin) throw new Error("whep location cross-origin");
+  return session.href;
+}
+
 export interface StationWhepPreviewOptions {
   streamPath: string;
-  namespace: string;
   origin: string;
   request: typeof request;
   video: HTMLVideoElement;
@@ -21,24 +35,12 @@ export interface StationWhepPreviewOptions {
   onFailure: (failure: WhepFailure) => void;
 }
 
-class WhepControlError extends Error {
-  constructor(readonly failure: WhepFailure) {
-    super(failure.detail);
-    this.name = "WhepControlError";
-  }
-}
-
-function failureFromStatus(status: number, detail: string): WhepFailure {
-  if (status === 401 || status === 403)
-    return { kind: "unauthorized", status, detail };
-  if (status === 429) return { kind: "rate-limited", status, detail };
-  return { kind: "technical", status, detail };
-}
-
 function failureFromError(error: unknown): WhepFailure {
-  if (error instanceof WhepControlError) return error.failure;
-  if (error instanceof ApiError) return failureFromStatus(error.status, error.message);
-  return { kind: "technical", detail: (error as Error).message };
+  const detail = (error as Error).message;
+  if (!(error instanceof ApiError)) return { kind: "technical", detail };
+  const { status } = error;
+  if (status === 401 || status === 403) return { kind: "unauthorized", status, detail };
+  return { kind: status === 429 ? "rate-limited" : "technical", status, detail };
 }
 
 function waitForIceGathering(peer: RTCPeerConnection, signal: AbortSignal): Promise<void> {
@@ -51,10 +53,7 @@ function waitForIceGathering(peer: RTCPeerConnection, signal: AbortSignal): Prom
     };
     peer.addEventListener("icegatheringstatechange", onState, { signal: listening.signal });
     signal.addEventListener("abort", () => reject(signal.reason), { signal: listening.signal });
-    timer = setTimeout(
-      () => reject(new WhepControlError({ kind: "technical", detail: "ice-gathering-timeout" })),
-      WHEP_ICE_GATHERING_TIMEOUT_MS,
-    );
+    timer = setTimeout(() => reject(new Error("ice-gathering-timeout")), WHEP_ICE_GATHERING_TIMEOUT_MS);
   }).finally(() => {
     clearTimeout(timer);
     listening.abort();
@@ -127,29 +126,20 @@ export class StationWhepPreview {
     await peer.setLocalDescription(offer);
     this.signal.throwIfAborted();
     await waitForIceGathering(peer, this.signal);
-    const sdp = peer.localDescription?.sdp ?? "";
-    if (!sdp.trim()) throw new WhepControlError({ kind: "technical", detail: "empty offer sdp" });
-    return sdp;
+    return peer.localDescription!.sdp;
   }
 
   private async postOffer(offer: string): Promise<{ answer: string; sessionUrl: string }> {
-    const { streamPath, namespace, origin } = this.options;
-    const postPath = cameraWhepPath(streamPath);
-    const response = await this.options.request(postPath, {
+    const { streamPath, origin, request: send } = this.options;
+    const response = await send(cameraWhepPath(streamPath), {
       method: "POST",
       headers: { "Content-Type": "application/sdp", Accept: "application/sdp" },
       body: offer,
       signal: this.signal,
     });
-    const session = resolveWhepSession(response.headers.get("Location"), namespace, origin, postPath);
-    // Kept before the answer is judged: a refused session is deleted too.
-    if (session.ok) this.sessionUrl = session.url;
-    // Gateway create is 201; `request` has already thrown for an error status.
-    if (response.status !== 201) throw new WhepControlError(failureFromStatus(response.status, "unexpected whep status"));
-    if (!session.ok) throw new WhepControlError({ kind: "technical", detail: `whep location ${session.reason}` });
-    const answer = await response.text();
-    if (!answer.trim()) throw new WhepControlError({ kind: "technical", detail: "empty answer sdp" });
-    return { answer, sessionUrl: session.url };
+    // Kept before the answer is read: a session whose answer fails is deleted too.
+    this.sessionUrl = whepSessionURL(response.headers.get("Location")!, origin);
+    return { answer: await response.text(), sessionUrl: this.sessionUrl };
   }
 
   // ICE, video and track errors fail the session; so does a track that never produces a frame within the first-frame
@@ -191,9 +181,7 @@ export class StationWhepPreview {
 
   private async renew(sessionUrl: string) {
     try {
-      const response = await this.options.request(sessionUrl, { method: "PUT", signal: this.signal });
-      // Gateway renew is 204. 202 is the DELETE status and is not a renew.
-      if (response.status !== 204) this.fail(failureFromStatus(response.status, "whep renew failed"));
+      await this.options.request(sessionUrl, { method: "PUT", signal: this.signal });
     } catch (error) {
       // 404 means the session is already gone: technical, so the caller snapshots
       // and may start MJPEG inside the existing budget. 401/403 do not fall back.

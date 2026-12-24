@@ -90,7 +90,7 @@ async function fetchFrame(port, path, role) {
 test("the guest card is wired to snapshots and the administrator card is not narrowed", () => {
   assert.equal(operator.match(/liveEnabled=\{false\}/g).length, 2);
   assert.match(operator, /allowWhep=\{false\}/);
-  assert.match(card, /cells=\{guestSnapshotCells\(undefined, zh, tile\.online\)\}/);
+  assert.match(card, /cells=\{guestSnapshotCells\(zh, tile\.online\)\}/);
   const online = (state, labels) => stationTileState({ spec: {}, status: { node: { state } } }, labels).online;
   assert.deepEqual([online("Bound"), online("Offline"), online("Bound", { "rlark.io/robot-holder": "vendor" })], [true, false, false]);
   // Neither page switches the wall's pictures off: they are on unless a caller says otherwise.
@@ -107,7 +107,7 @@ test("without a camera report the old guest card stays black and the same JPEG d
   try {
     const namespace = "rlark-robot-s1u-01";
     const nodeUID = "uid-s1u-014";
-    const dark = frameURLs(guestSnapshotCells(undefined, true, false), nodeUID);
+    const dark = frameURLs(guestSnapshotCells(true, false), nodeUID);
     assert.deepEqual(dark, []);
     const anonymous = await fetchFrame(port, cameraFramePath("s1u-014", namespace, "head", nodeUID));
     assert.equal(anonymous.status, 401);
@@ -135,7 +135,7 @@ test("without a camera report the old guest card stays black and the same JPEG d
       { width: 320, height: 240 },
     ]);
 
-    const guestURLs = frameURLs(guestSnapshotCells(undefined, true, true), nodeUID);
+    const guestURLs = frameURLs(guestSnapshotCells(true, true), nodeUID);
     assert.deepEqual(guestURLs, [
       cameraFramePath("s1u-014", namespace, "head", nodeUID),
       cameraFramePath("s1u-014", namespace, "torso", nodeUID),
@@ -153,11 +153,6 @@ test("without a camera report the old guest card stays black and the same JPEG d
       guestFrames.push(jpegSize(response.body));
     }
     assert.deepEqual(guestFrames, adminFrames);
-
-    const partial = guestSnapshotCells({
-      state: "degraded", updated_at: 0, cameras: { head: camera(), torso: camera({ state: "absent", age_seconds: null }) },
-    }, true, true);
-    assert.deepEqual(partial.filter((cell) => cell.frames).map((cell) => cell.view), ["head"]);
 
     const guestHits = seen.filter((line) => line.role === "guest" && line.status === 200);
     assert.equal(guestHits.length, 4);

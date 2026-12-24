@@ -1,10 +1,8 @@
 import { Activity, AlertTriangle, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
 import type { Lang } from "../../i18n";
-import { bilingual } from "../i18n";
+import { bilingual, type Translate } from "../i18n";
 import type { NetworkObservabilityError, NetworkObservabilityState } from "../lib/networkController.js";
 import { formatUtcClock, type NetworkTone } from "../lib/networkObservability";
-
-type Translate = ReturnType<typeof bilingual>;
 
 function pollingStatus(
   { error, paused, hidden, refreshing }: NetworkObservabilityState,

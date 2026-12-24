@@ -3,6 +3,7 @@ import type {
   NetworkPathHealth,
   NetworkPathSummary,
   NetworkProbeSample,
+  NetworkProbeState,
   NetworkSourceState,
   NetworkTransport,
 } from "../network-observability/api.js";
@@ -26,21 +27,10 @@ export interface PathStatusInfo {
   hint: string;
 }
 
-export function toggleOverlayLayer(
-  layers: OverlayLayers,
-  layer: OverlayLayerName,
-): OverlayLayers {
-  return { ...layers, [layer]: !layers[layer] };
-}
-
 const noReplies = (probe: NetworkProbeSample) => probe.timeoutCount + probe.disconnectCount;
 
-export function calculateNoReplyRate(
-  probe: NetworkProbeSample | null | undefined,
-): number | null {
-  if (!probe || probe.settledCount <= 0) return null;
-  return noReplies(probe) / probe.settledCount;
-}
+export const calculateNoReplyRate = (probe: NetworkProbeSample | null | undefined): number | null =>
+  probe?.settledCount ? noReplies(probe) / probe.settledCount : null;
 
 export function isAnomalousPath(path: NetworkPathSummary): boolean {
   return (
@@ -52,26 +42,40 @@ export function isAnomalousPath(path: NetworkPathSummary): boolean {
   );
 }
 
+// Worst first, as the state filter lists them.
+export const probeStateLabels = {
+  unreachable: ["不可达", "Unreachable"],
+  timeout: ["超时", "Timeout"],
+  degraded: ["降级", "Degraded"],
+  healthy: ["正常", "Healthy"],
+  queued: ["排队中", "Queued"],
+  insufficient_samples: ["样本不足", "Low samples"],
+  unconfigured: ["未配置", "Unconfigured"],
+  unsupported: ["不支持", "Unsupported"],
+  unknown: ["未知", "Unknown"],
+} satisfies Record<NetworkProbeState, ZhEn>;
+
 type PathStatusRow = [key: string, tone: NetworkTone, label: ZhEn, hint: ZhEn];
-const unknownLabel: ZhEn = ["未知", "Unknown"];
+const probeRow = (state: NetworkProbeState, tone: NetworkTone, hint: ZhEn): PathStatusRow =>
+  [state, tone, probeStateLabels[state], hint];
 const PATH_STATUS = {
-  sidecarUnconfirmed: ["unknown", "muted", unknownLabel, ["目的侧车未确认", "Destination sidecar unconfirmed"]],
-  targetUnavailable: ["unknown", "muted", unknownLabel, ["回显工作负载不可用", "Echo workload unavailable"]],
-  dialFailed: ["unreachable", "bad", ["不可达", "Unreachable"], ["探测建连失败", "Probe connection failed"]],
-  unreachable: ["unreachable", "bad", ["不可达", "Unreachable"], ["探测连接已断开", "Probe disconnected"]],
+  sidecarUnconfirmed: probeRow("unknown", "muted", ["目的侧车未确认", "Destination sidecar unconfirmed"]),
+  targetUnavailable: probeRow("unknown", "muted", ["回显工作负载不可用", "Echo workload unavailable"]),
+  dialFailed: probeRow("unreachable", "bad", ["探测建连失败", "Probe connection failed"]),
+  unreachable: probeRow("unreachable", "bad", ["探测连接已断开", "Probe disconnected"]),
   sourceOffline: ["offline", "muted", ["源节点离线", "Source offline"], ["源节点心跳缺失", "Source node heartbeat missing"]],
   destinationOffline: ["offline", "muted", ["对端离线", "Peer offline"], ["目的节点心跳缺失", "Destination node heartbeat missing"]],
-  timeout: ["timeout", "bad", ["超时", "Timeout"], ["新鲜探测全部超时", "Fresh probes timed out"]],
-  degraded: ["degraded", "warn", ["降级", "Degraded"], ["新鲜探测存在应答缺失或高时延", "Fresh probes show missing replies or elevated latency"]],
-  healthy: ["healthy", "good", ["正常", "Healthy"], ["新鲜探测正常", "Fresh probe healthy"]],
-  queued: ["queued", "muted", ["排队中", "Queued"], ["已进入探测队列", "Waiting for probe execution"]],
-  insufficientSamples: ["insufficient_samples", "muted", ["样本不足", "Low samples"], ["成功样本量不足以计算分位", "Not enough samples for percentiles"]],
-  unsupported: ["unsupported", "muted", ["不支持", "Unsupported"], ["当前 Agent 或路径类型不支持", "Unsupported by agent or route type"]],
+  timeout: probeRow("timeout", "bad", ["新鲜探测全部超时", "Fresh probes timed out"]),
+  degraded: probeRow("degraded", "warn", ["新鲜探测存在应答缺失或高时延", "Fresh probes show missing replies or elevated latency"]),
+  healthy: probeRow("healthy", "good", ["新鲜探测正常", "Fresh probe healthy"]),
+  queued: probeRow("queued", "muted", ["已进入探测队列", "Waiting for probe execution"]),
+  insufficientSamples: probeRow("insufficient_samples", "muted", ["成功样本量不足以计算分位", "Not enough samples for percentiles"]),
+  unsupported: probeRow("unsupported", "muted", ["当前 Agent 或路径类型不支持", "Unsupported by agent or route type"]),
   unconfigured: ["unconfigured", "muted", ["未配置探测", "Unconfigured"], ["仅业务采集路径", "Business-only path"]],
   probeUnavailable: ["probe_unavailable", "warn", ["探测不可用", "Probe unavailable"], ["诊断采集端不可用", "Diagnostic collector unavailable"]],
   probeStale: ["probe_stale", "muted", ["探测过期", "Probe stale"], ["保留最后已知探测读数", "Retaining last known probe reading"]],
   missing: ["missing", "muted", ["未测", "Unmeasured"], ["尚无可用探测窗口", "No probe window yet"]],
-  unknown: ["unknown", "muted", unknownLabel, ["状态未知", "Status unknown"]],
+  unknown: probeRow("unknown", "muted", ["状态未知", "Status unknown"]),
 } satisfies Record<string, PathStatusRow>;
 
 // What a path without a verdict shows by the state of its probe.
@@ -151,12 +155,9 @@ export function formatNoReplyRate(
   probe: NetworkProbeSample | null | undefined,
   includeCount = false,
 ): string {
-  const ratio = calculateNoReplyRate(probe);
-  if (ratio == null || !probe) return "—";
-  const percent = formatPercent(ratio);
-  return includeCount
-    ? `${percent} (${noReplies(probe)}/${probe.settledCount})`
-    : percent;
+  if (!probe?.settledCount) return "—";
+  const percent = formatPercent(noReplies(probe) / probe.settledCount);
+  return includeCount ? `${percent} (${noReplies(probe)}/${probe.settledCount})` : percent;
 }
 
 export function formatUtcClock(iso: string | null | undefined): string {
@@ -182,7 +183,7 @@ export function formatAge(
   return formatAgo(seconds, lang === "zh", 2);
 }
 
-export const formatPercent = (ratio: number) => `${(ratio * 100).toFixed(ratio === 0 || ratio === 1 ? 0 : 1)}%`;
+const formatPercent = (ratio: number) => `${(ratio * 100).toFixed(ratio === 0 || ratio === 1 ? 0 : 1)}%`;
 
 export const transportLabels: Record<NetworkTransport, ZhEn> = {
   ssh_relay: ["SSH 中继", "SSH Relay"],

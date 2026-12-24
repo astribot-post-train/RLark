@@ -1,6 +1,7 @@
 import { CheckCircle2, Circle, X } from "lucide-react";
 import type { NodeOperation } from "../api";
 import { bilingual } from "../i18n";
+import { operationProgress } from "../lib/nodeOperation";
 import { removalFailureMessage, removalStageLabel, removalStages, removalStuckState, removalStuckText } from "../lib/nodeRemoval";
 import { formatDuration } from "../lib/format";
 import { entryOutcome, type RemovalOutcome } from "./removalEntries";
@@ -100,7 +101,7 @@ function RemovalOperationDetails({ operation, outcome, zh }: {
       <RemovalStageStepper done={done} active={outcome === "active"} iconSize={16} className="removal-drawer-stepper" zh={zh} />
       {operation && outcome === "failed" && (
         <div className="removal-condition error" role="alert">
-          <strong>{conditions.find((item) => item.type === "Progressing")?.reason ?? operation.status?.phase}</strong>
+          <strong>{operationProgress(operation)?.reason ?? operation.status?.phase}</strong>
           <span>{removalFailureMessage(operation)}</span>
         </div>
       )}

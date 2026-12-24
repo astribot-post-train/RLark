@@ -97,5 +97,4 @@ test("stored sessions parse valid recent records and ignore unreadable or expire
   ];
   assert.deepEqual(parseStoredRemovals(JSON.stringify(stored), now), [stored[0]]);
   assert.deepEqual(parseStoredRemovals("{", now), []);
-  assert.deepEqual(parseStoredRemovals(JSON.stringify(Array.from({ length: 12 }, (_, index) => ({ ...stored[0], nodeName: `node-${index}` }))), now).length, 10);
 });

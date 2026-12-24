@@ -25,8 +25,9 @@ export interface CameraReport {
   attempts: number;
   next_attempt_at: number | null;
   last_action: string | null;
-  // Stuck: why (相机需要断电或 USB 复位, 疑似硬件 when a USB reset did not hold, or the Orin's USB lacks it).
+  // Stuck: why, in words and by its code (astribot/s1u/device/camera_reasons.py).
   last_result: string | null;
+  reason: string | null;
   // Stuck: what the Orin showed of it (on the USB or not and where, the vendor's camera process, the Orbbec SDK's streams).
   diagnosis: string | null;
   // Where it is on the Orin's USB, null before the Orin is read or while it is not on the bus.
@@ -90,16 +91,15 @@ export const cameraViewNames: Record<CameraView, ZhEn> = {
   wrist_right: ["右腕", "Right wrist"],
 };
 
-// A stuck camera's reason (astribot/s1u/device/camera_reasons.py's NO_DEVICE, SUSPECT, NO_SERVICE, ALL_SILENT,
-// MISWIRED, UNANSWERING), said as what the person sent to the robot does about it.
-const stuckBadges: [reason: string, badge: ZhEn][] = [
-  ["Orin 的 USB 上没有这路相机", ["USB 上找不到这路相机，请现场查线和接头", "Not on the USB: check its cable and connector"]],
-  ["疑似硬件", ["复位后又停，疑似相机坏了，请现场检查", "Stops again after each reset: likely hardware"]],
-  ["相机驱动重启不了", ["相机驱动连不上机器人，需整机重启", "Its driver cannot reach the robot: restart the robot"]],
-  ["相机驱动重启后所有相机仍然没有画面", ["驱动重启后所有相机都没画面，需整机重启", "No camera sends after a driver restart: restart the robot"]],
-  ["头部相机与", ["和头部相机插在同一个 USB 根口，请断电后对调插头", "On the head's USB port: power off and swap the plugs"]],
-  ["相机在 USB", ["有连接但不应答，请断总电重上，再查线和接头", "Connected but silent: cut the main power, then check its cable"]],
-];
+// A stuck camera's reason, said as what the person sent to the robot does about it.
+const stuckBadges: Record<string, ZhEn> = {
+  no_device: ["USB 上找不到这路相机，请现场查线和接头", "Not on the USB: check its cable and connector"],
+  suspect: ["复位后又停，疑似相机坏了，请现场检查", "Stops again after each reset: likely hardware"],
+  no_service: ["相机驱动连不上机器人，需整机重启", "Its driver cannot reach the robot: restart the robot"],
+  all_silent: ["驱动重启后所有相机都没画面，需整机重启", "No camera sends after a driver restart: restart the robot"],
+  miswired: ["和头部相机插在同一个 USB 根口，请断电后对调插头", "On the head's USB port: power off and swap the plugs"],
+  unanswering: ["有连接但不应答，请断总电重上，再查线和接头", "Connected but silent: cut the main power, then check its cable"],
+};
 const otherwiseStuck: ZhEn = ["需要断电或 USB 复位", "Needs a power cycle or USB reset"];
 
 const cameraSilent = (camera: CameraReport) => camera.state === "stale" || camera.state === "absent";
@@ -107,15 +107,10 @@ const cameraSilent = (camera: CameraReport) => camera.state === "stale" || camer
 // Recovery reached its last step (power cycle or USB reset) and the camera still sends nothing.
 const cameraStuck = (camera: CameraReport) => camera.step === 3 && cameraSilent(camera);
 
-function stuckBadge(camera: CameraReport, zh: boolean): string {
-  const known = stuckBadges.find(([reason]) => camera.last_result?.startsWith(reason));
-  return bilingual(zh)(...(known?.[1] ?? otherwiseStuck));
-}
-
 // A stuck camera that sends again is as its frames say: it leaves stuck once they have held for 5 minutes.
-export function cameraBadge(camera: CameraReport, zh: boolean): { badge: string; tone: CameraTone } {
+function cameraBadge(camera: CameraReport, zh: boolean): { badge: string; tone: CameraTone } {
   const t = bilingual(zh);
-  if (cameraStuck(camera)) return { badge: stuckBadge(camera, zh), tone: "failed" };
+  if (cameraStuck(camera)) return { badge: t(...(stuckBadges[camera.reason ?? ""] ?? otherwiseStuck)), tone: "failed" };
   const recovering = camera.step === 1 || camera.step === 2;
   if (cameraSilent(camera) && recovering)
     return { badge: t(`恢复中 第 ${camera.step} 步`, `Recovering, step ${camera.step}`), tone: "pending" };
@@ -134,19 +129,10 @@ export function cameraAge(
   return formatAgo(Math.round(seconds), zh);
 }
 
-// The guest card's four cells. The station list often has no camera report; that is not a camera that never
-// sent a frame, so a bound robot still has a JPEG to ask for. A view the report says is missing, or that has
-// not sent a frame, stays dark. While the guest is not asking, nothing is requested.
-export function guestSnapshotCells(
-  report: CamerasReport | undefined,
-  zh: boolean,
-  ask: boolean,
-): CameraCell[] {
-  return cameraCells(report, zh, Boolean(report)).map((cell) => ({
-    ...cell,
-    frames: ask && (report ? cell.frames : true),
-  }));
-}
+// The guest card's four cells. The station list has no camera report, which is not a camera that never sent a frame: a
+// bound robot (ask) still has a JPEG to ask for in each view.
+export const guestSnapshotCells = (zh: boolean, ask: boolean): CameraCell[] =>
+  cameraCells(undefined, zh, false).map((cell) => ({ ...cell, frames: ask }));
 
 // The wall's four cells, in its order, as the live report says them. While the report cannot be read (live false),
 // each view of the last published one says so, with no state of its own.
@@ -172,7 +158,7 @@ function cameraCell(view: CameraView, report: CamerasReport | undefined, zh: boo
     ...cameraBadge(camera, zh),
     age: cameraAge(camera.age_seconds, zh),
     frames: camera.state !== "absent",
-    note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join("；") : undefined,
+    note: cameraStuck(camera) ? [camera.last_result, camera.diagnosis].filter(Boolean).join(t("；", "; ")) : undefined,
     advice: camera.usb_advice ?? undefined,
   };
 }

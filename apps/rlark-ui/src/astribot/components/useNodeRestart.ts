@@ -3,7 +3,7 @@ import { ApiError } from "../../api";
 import { nodesApi } from "../../backend";
 import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
-import { bilingual, type ZhEn } from "../i18n";
+import { bilingual, type Translate, type ZhEn } from "../i18n";
 import { useTrackedRequests } from "./useTrackedRequests";
 import {
   outstandingRestart, readNodeRestart, restartPhaseOf, restartUIDMatches, restartWhy,
@@ -12,7 +12,7 @@ import {
 import {
   changedSinceRead, identityMismatch, nodeUnreadable, overtakenBy, replacedMeanwhile, restartOutstanding, restartSubmitted,
 } from "../lib/nodeRestartText";
-import { newRequestID } from "../lib/requestID";
+import { newRequestID } from "../lib/randomUUID";
 
 // The request is a one-shot Node label, not a command: the Gateway writes it, the robot's agent syncs it down and the
 // tuner acts on it once under its own guards. The console follows the Node's own records (rlark.io/restart-request-state
@@ -69,7 +69,7 @@ function readProgress(
   node: CRDNode,
   target: NodeRestartTarget,
   requestID: string,
-  t: ReturnType<typeof bilingual>,
+  t: Translate,
 ): Partial<NodeRestartRequest> {
   const observedUID = node.status?.kubernetesNodeUID;
   if (!restartUIDMatches(target.nodeUID, observedUID))

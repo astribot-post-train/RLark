@@ -30,7 +30,7 @@ const rejoinPhases = ["Running", "Succeeded", "Failed", "Blocked"] as const;
 type RejoinPhase = "Pending" | (typeof rejoinPhases)[number];
 
 // Pending until the operation reports one of the phases the card knows.
-export function rejoinPhase(operation: NodeOperation | undefined): RejoinPhase {
+function rejoinPhase(operation: NodeOperation | undefined): RejoinPhase {
   return rejoinPhases.find((phase) => phase === operation?.status?.phase) ?? "Pending";
 }
 

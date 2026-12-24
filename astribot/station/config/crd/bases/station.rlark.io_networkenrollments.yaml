@@ -117,6 +117,10 @@ spec:
                 description: Clock is the node's clock against the management plane's,
                   as the clock reporter last measured it through the tunnel.
                 properties:
+                  contested:
+                    description: 'Contested: State is Unknown because more than one
+                      phc2sys sets the node''s system clock.'
+                    type: boolean
                   maxOffsetMilliseconds:
                     description: MaxOffsetMilliseconds is the SiteNetwork's expectation
                       State was judged by.

@@ -4,7 +4,6 @@ import test, { mock } from "node:test";
 import { ApiError } from "../dist/test/api.js";
 import { CameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
 import { cameraStreamPath } from "../dist/test/astribot/lib/cameraRequests.js";
-import { cameraWhepPath, resolveWhepSession } from "../dist/test/astribot/lib/cameraWhepAddress.js";
 import { cameraTransportPlan, phaseAfterWhepFailure, stationWhepEnabled } from "../dist/test/astribot/lib/cameraWhepPlan.js";
 import {
   StationWhepPreview,
@@ -12,7 +11,9 @@ import {
   WHEP_FIRST_FRAME_BUDGET_MS,
   WHEP_ICE_GATHERING_TIMEOUT_MS,
   WHEP_RENEW_INTERVAL_MS,
+  cameraWhepPath,
   startScheduledStationWhepPreview,
+  whepSessionURL,
 } from "../dist/test/astribot/lib/cameraWhepSession.js";
 
 globalThis.requestAnimationFrame ??= (callback) => setImmediate(callback);
@@ -25,10 +26,6 @@ const POST_PATH = "/api/v1/rlinf.io/v1alpha1/nodes/stream-01/cameras/head/whep";
 
 function sessionLocation(id = SESSION_ID) {
   return `${POST_PATH}/${id}?namespace=${NAMESPACE}`;
-}
-
-function postTarget() {
-  return cameraWhepPath(cameraStreamPath("stream-01", NAMESPACE, "head", 30));
 }
 
 class FakeMediaStream {
@@ -75,9 +72,8 @@ function peer(options = {}) {
     closed: false,
     track: media,
     transceivers: [],
-    offerSdp: options.offerSdp ?? "v=0\r\noffer-line",
     addTransceiver(kind, init) { this.transceivers.push({ kind, init }); },
-    async createOffer() { return { type: "offer", sdp: this.offerSdp }; },
+    async createOffer() { return { type: "offer", sdp: "v=0\r\noffer-line" }; },
     async setLocalDescription(description) {
       this.localDescription = { type: description.type, sdp: description.sdp };
     },
@@ -171,14 +167,13 @@ function harness(route, options = {}) {
     };
     calls.push(entry);
     const response = await route(entry);
-    if (!options.rawStatus && !response.ok) throw new ApiError(response.status, response.statusText || `HTTP ${response.status}`);
+    if (!response.ok) throw new ApiError(response.status, response.statusText || `HTTP ${response.status}`);
     return response;
   };
   usePeer(pc);
   const startPreview = options.scheduled ? startScheduledStationWhepPreview : (preview) => new StationWhepPreview(preview);
   const preview = startPreview({
     streamPath: options.streamPath ?? cameraStreamPath("stream-01", NAMESPACE, "head", 30),
-    namespace: options.namespace ?? NAMESPACE,
     origin: ORIGIN,
     request,
     video: element,
@@ -222,21 +217,6 @@ test("a flag other than 1 plans no WHEP POST and leaves the JPEG plan in place",
   assert.equal(live.postWhep, false);
   assert.equal(live.requestSnapshot, false);
   assert.equal(live.requestMjpeg, true);
-});
-
-test("an empty local offer is a technical failure and does not POST", async () => {
-  globalThis.MediaStream = FakeMediaStream;
-  const session = harness(() => new Response("v=0\r\nanswer", { status: 201 }), {
-    peer: peer({ offerSdp: "   " }),
-  });
-  await settle();
-  session.pc.completeIce();
-  const failure = await session.failurePromise;
-  assert.equal(failure.kind, "technical");
-  assert.match(failure.detail, /empty offer/);
-  assert.equal(session.calls.length, 0);
-  assert.equal(session.playing, false);
-  assert.equal(session.pc.closed, true);
 });
 
 test("POST waits until ICE gathering is complete and sends application/sdp", async () => {
@@ -337,20 +317,9 @@ test("a cross-origin Location receives no auth and no PUT or DELETE", async () =
   assert.equal(session.calls.some((call) => call.url.includes("evil.example")), false);
   assert.equal(session.playing, false);
   assert.equal(session.pc.closed, true);
-  assert.equal(resolveWhepSession(`https://evil.example/whep/session?namespace=${NAMESPACE}`, NAMESPACE, ORIGIN, postTarget()).ok, false);
-});
-
-test("a missing Location or one without the namespace is not called", async () => {
-  globalThis.MediaStream = FakeMediaStream;
-  for (const headers of [{}, { Location: "/whep/session" }, { Location: "" }]) {
-    const session = harness(() => new Response("v=0\r\nanswer", { status: 201, headers }));
-    await settle();
-    session.pc.completeIce();
-    const failure = await session.failurePromise;
-    assert.equal(failure.kind, "technical");
-    assert.deepEqual(session.calls.map((call) => call.method), ["POST"]);
-    assert.equal(session.pc.closed, true);
-  }
+  assert.equal(whepSessionURL(sessionLocation(), ORIGIN), `${ORIGIN}${sessionLocation()}`);
+  for (const foreign of ["https://evil.example", "//evil.example", "\\\\evil.example\\"])
+    assert.throws(() => whepSessionURL(`${foreign}${sessionLocation()}`, ORIGIN), /cross-origin/);
 });
 
 test("401 and 403 do not request a snapshot and do not start MJPEG", async () => {
@@ -479,13 +448,13 @@ test("late cleanup from an old WHEP session preserves a newer video stream", asy
     return new Response("v=0\\r\\nanswer", { status: 201, headers: { Location: sessionLocation(postCount === 1 ? SESSION_ID : "123e4567-e89b-42d3-a456-426614174001") } });
   };
   usePeer(oldPeer);
-  const oldPreview = new StationWhepPreview({ streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 30), namespace: NAMESPACE, origin: ORIGIN, request, video: element, onPlaying: () => {}, onFailure: () => {} });
+  const oldPreview = new StationWhepPreview({ streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 30), origin: ORIGIN, request, video: element, onPlaying: () => {}, onFailure: () => {} });
   await settle();
   oldPeer.completeIce();
   await settle();
   const oldStop = oldPreview.stop();
   usePeer(newPeer);
-  const newPreview = new StationWhepPreview({ streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 30), namespace: NAMESPACE, origin: ORIGIN, request, video: element, onPlaying: () => {}, onFailure: () => {} });
+  const newPreview = new StationWhepPreview({ streamPath: cameraStreamPath("stream-01", NAMESPACE, "head", 30), origin: ORIGIN, request, video: element, onPlaying: () => {}, onFailure: () => {} });
   await settle();
   newPeer.completeIce();
   await settle();
@@ -522,7 +491,7 @@ test("timeout, ICE failure, and other technical errors snapshot first and use MJ
   let queued = false;
   full.acquire("camera", "card", (active) => { queued = active; });
   assert.equal(queued, false);
-  assert.equal(full.getStats().activeCount, 1);
+  assert.equal(full.activeIds().length, 1);
   const waiting = cameraTransportPlan({ whepEnabled: true, phase: phaseAfterWhepFailure(timeoutFailure), mjpegGranted: queued });
   assert.equal(waiting.requestSnapshot, true);
   assert.equal(waiting.requestMjpeg, true);
@@ -602,7 +571,7 @@ test("HTTP 404 on renew is a technical failure and 401 or 429 on renew do not up
   await expectRenew(429, "rate-limited");
 });
 
-test("a missed first frame, an ended track, an empty answer, and a video error are failures", async (t) => {
+test("a missed first frame, an ended track, and a video error are failures", async (t) => {
   globalThis.MediaStream = FakeMediaStream;
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   t.after(() => mock.timers.reset());
@@ -638,19 +607,6 @@ test("a missed first frame, an ended track, an empty answer, and a video error a
   assert.equal(ended.playing, false);
   assert.equal(ended.pc.closed, true);
 
-  const empty = harness(() => new Response("   ", {
-    status: 201,
-    headers: { Location: sessionLocation() },
-  }));
-  await settle();
-  empty.pc.completeIce();
-  const emptyFailure = await empty.failurePromise;
-  await settle();
-  assert.match(emptyFailure.detail, /empty answer/);
-  assert.equal(empty.playing, false);
-  assert.equal(callsOf(empty.calls, "DELETE").length, 1);
-  assert.equal(empty.pc.closed, true);
-
   const broken = harness((call) => {
     if (call.method === "POST") return new Response("v=0\r\nanswer", { status: 201, headers: { Location: sessionLocation() } });
     return new Response(null, { status: 204 });
@@ -664,119 +620,6 @@ test("a missed first frame, an ended track, an empty answer, and a video error a
   assert.equal(videoFailure.detail, "video error");
   assert.equal(broken.pc.closed, true);
   assert.equal(callsOf(broken.calls, "DELETE").length, 1);
-});
-
-test("Location must be this POST path plus one UUID, with one exact namespace query", () => {
-  const post = postTarget();
-  const accepted = resolveWhepSession(sessionLocation(), NAMESPACE, ORIGIN, post);
-  assert.equal(accepted.ok, true);
-  assert.equal(accepted.url, `${ORIGIN}${sessionLocation()}`);
-  const upper = SESSION_ID.toUpperCase();
-  assert.equal(resolveWhepSession(sessionLocation(upper), NAMESPACE, ORIGIN, post).ok, true);
-
-  const rejected = [
-    [sessionLocation(), "other-namespace", "namespace"],
-    [`${POST_PATH}/${SESSION_ID}?namespace=${NAMESPACE}&namespace=${NAMESPACE}`, NAMESPACE, "namespace"],
-    [`${POST_PATH}/${SESSION_ID}?namespace=${NAMESPACE}&fps=30`, NAMESPACE, "namespace"],
-    [`${POST_PATH}/${SESSION_ID}?namespace=${NAMESPACE}-extra`, NAMESPACE, "namespace"],
-    [`${POST_PATH}/session?namespace=${NAMESPACE}`, NAMESPACE, "resource"],
-    [`${POST_PATH}/${SESSION_ID}/extra?namespace=${NAMESPACE}`, NAMESPACE, "resource"],
-    [`${POST_PATH}/../admin?namespace=${NAMESPACE}`, NAMESPACE, "resource"],
-    [`/api/v1/secrets/${NAMESPACE}?namespace=${NAMESPACE}`, NAMESPACE, "resource"],
-    [`${sessionLocation()}#fragment`, NAMESPACE, "resource"],
-    [`https://user:pass@console.example${sessionLocation()}`, NAMESPACE, "cross-origin"],
-    [`https://evil.example${sessionLocation()}`, NAMESPACE, "cross-origin"],
-    [`//evil.example${sessionLocation()}`, NAMESPACE, "cross-origin"],
-    [`\\\\evil.example\\${sessionLocation()}`, NAMESPACE, "cross-origin"],
-    ["", NAMESPACE, "missing"],
-    [null, NAMESPACE, "missing"],
-  ];
-  for (const [location, namespace, reason] of rejected) {
-    const result = resolveWhepSession(location, namespace, ORIGIN, post);
-    assert.equal(result.ok, false, String(location));
-    assert.equal(result.reason, reason, String(location));
-  }
-});
-
-test("a same-origin Location that is not this session gets no PUT or DELETE", async () => {
-  globalThis.MediaStream = FakeMediaStream;
-  const attacks = [
-    `${ORIGIN}/api/v1/admin/delete?namespace=${NAMESPACE}`,
-    `${POST_PATH}/session?namespace=${NAMESPACE}`,
-    `https://user:pass@console.example${sessionLocation()}`,
-    `${sessionLocation()}#session`,
-    `${POST_PATH}/${SESSION_ID}?namespace=${NAMESPACE}&namespace=other`,
-  ];
-  for (const location of attacks) {
-    const session = harness(() => new Response("v=0\r\nanswer", { status: 201, headers: { Location: location } }));
-    await settle();
-    session.pc.completeIce();
-    const failure = await session.failurePromise;
-    assert.equal(failure.kind, "technical");
-    assert.deepEqual(session.calls.map((call) => call.method), ["POST"]);
-    assert.equal(session.pc.closed, true);
-    assert.equal(session.playing, false);
-  }
-});
-
-test("a returned 401, 403, or 429 response is classified without an ApiError", async (t) => {
-  globalThis.MediaStream = FakeMediaStream;
-  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  t.after(() => mock.timers.reset());
-  for (const status of [401, 403, 429]) {
-    const session = harness(() => new Response("no", { status, headers: { Location: sessionLocation() } }), { rawStatus: true });
-    await settle();
-    session.pc.completeIce();
-    const failure = await session.failurePromise;
-    assert.equal(failure.kind, status === 429 ? "rate-limited" : "unauthorized");
-    assert.equal(failure.status, status);
-    const plan = cameraTransportPlan({ whepEnabled: true, phase: phaseAfterWhepFailure(failure), mjpegGranted: false });
-    assert.equal(plan.postWhep, false);
-    assert.equal(plan.requestMjpeg, false);
-    assert.equal(plan.requestSnapshot, status === 429);
-    assert.equal(session.playing, false);
-  }
-
-  const created = harness(() => new Response("v=0\r\nanswer", {
-    status: 202,
-    headers: { Location: sessionLocation() },
-  }), { rawStatus: true });
-  await settle();
-  created.pc.completeIce();
-  const createdFailure = await created.failurePromise;
-  assert.equal(createdFailure.kind, "technical");
-  assert.equal(createdFailure.status, 202);
-  assert.equal(created.playing, false);
-  assert.equal(created.pc.remoteDescription, null);
-
-  for (const status of [401, 403, 429, 202]) {
-    const session = harness((call) => {
-      if (call.method === "POST") return new Response("v=0\r\nanswer", { status: 201, headers: { Location: sessionLocation() } });
-      if (call.method === "PUT") return new Response("no", { status });
-      return new Response(null, { status: 202 });
-    }, { rawStatus: true, videoWidth: 1, peer: peer({ track: Object.assign(track(), { muted: false }) }) });
-    await settle();
-    session.pc.completeIce();
-    await session.playingPromise;
-    mock.timers.tick(WHEP_RENEW_INTERVAL_MS);
-    const failure = await session.failurePromise;
-    await settle();
-    const kind = status === 401 || status === 403 ? "unauthorized" : status === 429 ? "rate-limited" : "technical";
-    assert.equal(failure.kind, kind);
-    assert.equal(failure.status, status);
-    const plan = cameraTransportPlan({ whepEnabled: true, phase: phaseAfterWhepFailure(failure), mjpegGranted: false });
-    if (kind === "unauthorized") {
-      assert.equal(plan.requestSnapshot, false);
-      assert.equal(plan.requestMjpeg, false);
-    } else if (kind === "rate-limited") {
-      assert.equal(plan.requestSnapshot, true);
-      assert.equal(plan.requestMjpeg, false);
-    } else {
-      assert.equal(plan.requestSnapshot, true);
-      assert.equal(plan.requestMjpeg, true);
-    }
-    assert.equal(session.pc.closed, true);
-  }
 });
 
 test("close releases the peer before DELETE, and a hung DELETE does not block fallback", async (t) => {

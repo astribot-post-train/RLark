@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Lang } from "../../i18n";
-import { bilingual } from "../i18n";
+import { bilingual, type Translate } from "../i18n";
 import type { NetworkObservabilityState } from "../lib/networkController.js";
 import { formatRateMbps, formatUtcClock } from "../lib/networkObservability";
 
@@ -20,7 +20,7 @@ function Tile({ label, value, shown = true, children }: {
 }
 
 // The small print of the probe, business and rate tiles.
-function kpiNotes({ overview, overlays: { diagnostic, business } }: NetworkObservabilityState, t: ReturnType<typeof bilingual>) {
+function kpiNotes({ overview, overlays: { diagnostic, business } }: NetworkObservabilityState, t: Translate) {
   const coverage = overview?.coverage;
   const probeNote = () => {
     if (!diagnostic) return t("诊断覆盖层已隐藏", "Diagnostic overlay hidden");

@@ -138,7 +138,6 @@ export function normalizeStorageClass(raw: StorageClass): StorageClass {
     ...blankStorageClass,
     ...raw,
     id: raw.name,
-    clusters: raw.clusters ?? [],
     mount_options: raw.mount_options ?? [],
     effective_mount_options: raw.effective_mount_options ?? [],
   };
