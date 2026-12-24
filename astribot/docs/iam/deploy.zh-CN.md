@@ -83,7 +83,7 @@ go -C apps/rlark test ./astribot/authorization ./astribot/iam ./astribot/station
 | IAM 服务（Go） | `apps/rlark/astribot/iam/`，入口 `apps/rlark/astribot/cmd/astribot-iam` |
 | 门户守卫与控制台页面 | `apps/rlark-ui/src/astribot/iam/`（`portal.ts`；管理员控制台的「身份与访问」页，`/admin/iam`） |
 | 登录页 | `apps/rlark-ui/src/astribot/sign-in/`（`build.mjs` 把它做成控制台镜像里的单个文件 `login.html`） |
-| 发布接线 | `astribot/release/rlark.Dockerfile`（其中 `iam` target 是 IAM 的独立镜像）、`astribot/release/rlark-ui.Dockerfile`、`astribot/release/images`、`astribot/release/control-plane/rlark.compose.yaml`、`astribot/release/rlark-ui.nginx.conf` 和同目录的 `rlark-ui.*.nginx.conf` |
+| 发布接线 | `astribot/release/rlark.Dockerfile`（IAM 是它的镜像里的一个程序）、`astribot/release/rlark-ui.Dockerfile`、`astribot/release/images`、`astribot/release/control-plane/rlark.compose.yaml`、`astribot/release/rlark-ui.nginx.conf` 和同目录的 `rlark-ui.*.nginx.conf` |
 | 服务账号供给 | `astribot/release/iam-provision.sh`（通过 Kubernetes 写入 service account Secret 哈希，不调用原生登录；明文 token 只写进 `${R}/iam/upstream-tokens.json`，0600） |
 
 compose 里 `astribot-iam` 只在内部网络监听 8081，不发布宿主端口；`rlark-ui` 通过 `ASTRIBOT_IAM_URL` 转发。服务的镜像取 `ASTRIBOT_IAM_IMAGE`，由发布写进 env 文件；缺了它 compose 拒绝整个文件。网关的 `19000` 端口保持原样（Fleet 依赖），后续如需收敛用网络策略限制来源。
@@ -141,7 +141,7 @@ Astribot 定制控制台的侧栏在浅色和深色主题下均展示 Astribot �
 - 使用用户列表上方的「角色」和「状态」下拉框筛选账号。浅色和深色主题下，下拉框右侧都显示向下箭头。
 - **审计**：「审计」页记录登录成败、登出、用户增删改、重置密码、改密、授权拒绝；按操作者/动作/结果/时间过滤。
 - **会话**：会话有效期 7 天；改密、重置、停用、撤销都会立即失效相关会话。已建立的 WebSocket 终端不受影响，随下一次握手失效。
-- **单独滚动 IAM、登录页或门户守卫**：`astribot-iam` 另有独立镜像（`astribot/release/rlark.Dockerfile` 加 `--target iam`；服务只有一个二进制），控制台镜像由 `astribot/release/rlark-ui.Dockerfile` 构建。把镜像按摘要发布到控制面的拉取仓库，写进发布的 `images`（`astribot-iam`、`rlark-ui`），再执行 `rlarkctl release apply`：console 阶段先重建 `astribot-iam`，再重建 `rlark-ui`（nginx 启动时才解析地址）。滚动 IAM 不会让任何人掉线：会话存在 PostgreSQL 里。
+- **单独滚动 IAM、登录页或门户守卫**：`astribot-iam` 是 `astribot/release/rlark.Dockerfile` 所建镜像里的一个程序，控制台镜像由 `astribot/release/rlark-ui.Dockerfile` 构建。先跑测试（`go -C apps/rlark test ./astribot/authorization ./astribot/iam`），构建镜像时不跑。把镜像按摘要发布到控制面的拉取仓库，只写进发布的 `images` 里 `astribot-iam` 或 `rlark-ui` 这一项（同一镜像里的其他程序仍用原来的镜像），再执行 `rlarkctl release apply`：console 阶段先重建 `astribot-iam`，再重建 `rlark-ui`（nginx 启动时才解析地址）。滚动 IAM 不会让任何人掉线：会话存在 PostgreSQL 里。
 - **上游 token 轮换**：执行 `iam-provision.sh --rotate-upstream-tokens`，脚本会先更新 service account Secret 中的 SHA-256 哈希，再原子替换 token 文件。重启 `astribot-iam` 使其读取新凭据。IAM 只存哈希不存明文的只有它自己的会话；上游 token 文件是唯一明文落盘点，备份与权限按 0600 管理。
 - **主机重启后恢复控制台**：如果首页返回 500 且 `/api/iam/session` 返回 502，先确认 IAM 和网关已运行，再执行 `docker restart rlark-ui`，让 nginx 重新解析当前容器地址。无会话 cookie 时，首页应跳转到 `/login`，会话接口应返回 401。
 

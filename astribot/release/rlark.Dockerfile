@@ -3,7 +3,7 @@ ARG GO_BASE_IMAGE=golang:1.26-alpine
 ARG RUNTIME_BASE_IMAGE=ubuntu:22.04
 
 # -- Build stage -----------------------------------------------------------
-FROM ${GO_BASE_IMAGE} AS iam-builder
+FROM ${GO_BASE_IMAGE} AS builder
 # Where Go modules come from: the build site names its proxy (goproxy.cn); empty is Go's own default.
 ARG GOPROXY
 ENV CGO_ENABLED=0 GOOS=linux GOMODCACHE=/go/pkg/mod GOCACHE=/root/.cache/go-build
@@ -22,24 +22,13 @@ COPY apps/rlark/ ./apps/rlark/
 COPY astribot/station/ ./astribot/station/
 
 WORKDIR /src/apps/rlark
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    go test ./astribot/authorization && \
-    go build -o /out/ ./astribot/cmd/astribot-iam
-
 # One program at a time: linking them together needs more memory than the management machine gives a build.
-FROM iam-builder AS builder
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     for program in \
         cmd/server cmd/controller-manager cmd/gateway cmd/agent cmd/network-sidecar \
         cmd/rlarkadm cmd/rlarkctl cmd/rlark-tools \
-        astribot/cmd/csi-nodepath astribot/cmd/station-api astribot/cmd/station-operator; \
+        astribot/cmd/csi-nodepath astribot/cmd/station-api astribot/cmd/astribot-iam astribot/cmd/station-operator; \
     do go build -o /out/ ./$program || exit 1; done
-
-# -- IAM alone (--target iam) ----------------------------------------------
-# The image to roll astribot-iam by itself: one binary and the CA certificates.
-FROM ${RUNTIME_BASE_IMAGE} AS iam
-COPY --from=iam-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=iam-builder /out/astribot-iam /usr/local/bin/astribot-iam
 
 # -- Runtime stage ---------------------------------------------------------
 FROM ${RUNTIME_BASE_IMAGE}
