@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { machinesForRejoin } from "../dist/test/astribot/lib/robotRejoinTask.js";
+import { machinesForRejoin } from "../dist/test/astribot/lib/robotRejoinRequest.js";
 
 const machine = (fields = {}) => ({
   name: "machine-s1u-02",

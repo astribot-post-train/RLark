@@ -9,6 +9,7 @@ import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
+import * as dnsLabel from "../dist/test/astribot/lib/dnsLabel.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import * as robotRejoinTracks from "../dist/test/astribot/lib/robotRejoinTracks.js";
 import * as requestID from "../dist/test/astribot/lib/requestID.js";
@@ -52,7 +53,9 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../joiningApi": api,
     "../i18n": { bilingual },
     "../lib/robotRejoinRequest": loadModule("lib/robotRejoinRequest.ts", {
-      "../../api.js": { ApiError }, "../api.js": api, "../joiningApi.js": api, "./robotRejoinTask.js": robotRejoinTask,
+      "../api.js": api, "../joiningApi.js": api,
+      "./dnsLabel.js": dnsLabel, "./format.js": format,
+      "./errorBody.js": loadModule("lib/errorBody.ts", { "../../api.js": { ApiError } }),
       "./requestID.js": requestID,
       "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     }),

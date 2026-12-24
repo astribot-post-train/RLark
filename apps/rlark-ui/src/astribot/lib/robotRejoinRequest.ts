@@ -1,28 +1,75 @@
-import { ApiError } from "../../api.js";
 import { stationsApi, type NodeOperation } from "../api.js";
 import type { bilingual, ZhEn } from "../i18n.js";
 import { machinesApi } from "../joiningApi.js";
+import { dnsLabel } from "./dnsLabel.js";
+import { errorBody } from "./errorBody.js";
+import { DAY_MS } from "./format.js";
 import type { Machine } from "./machine.js";
-import { isOperationTerminal, listNodeOperations } from "./nodeOperation.js";
+import { isOperationTerminal, listNodeOperations, newestOperation, operationCreatedAt } from "./nodeOperation.js";
 import { newRequestID } from "./requestID.js";
-import {
-  machinesForRejoin,
-  pickRejoinOperation,
-  robotModelForRejoin,
-  type RejoinRobot,
-  type RobotRejoinCardState,
-  type RobotRejoinTrack,
-} from "./robotRejoinTask.js";
+import type { RejoinRobot, RobotRejoinCardState, RobotRejoinTrack } from "./robotRejoinTask.js";
 
-// The requests behind a card's rejoin. Each answers with the task the card shows next.
+// The requests behind a card's rejoin, each answering with the task the card shows next, and which operation and
+// Machine are the robot's own.
+
+// The Gateway prefixes the request id of a rejoin's Join with "rejoin-".
+// clusterID is required: an operation that does not name this cluster is another task.
+export function isRobotRejoinOperation({ spec }: NodeOperation, clusterID: string, nodeName: string): boolean {
+  const { action, requestID = "" } = spec;
+  return action === "Join" && spec.nodeName === nodeName && spec.clusterID === clusterID && requestID.startsWith("rejoin-");
+}
+
+// The rejoin that runs: the one the page waits for, else the newest.
+function runningRejoin(rejoins: NodeOperation[], track: RobotRejoinTrack | undefined): NodeOperation | undefined {
+  const running = rejoins.filter((operation) => !isOperationTerminal(operation.status?.phase));
+  return running.find((operation) => operation.metadata.name === track?.operationName) ?? newestOperation(running);
+}
+
+// The newest that ended, any the page waits for. Otherwise one of the last day that did not succeed: a success says
+// nothing about a robot that is offline again.
+function endedRejoin(ended: NodeOperation[], track: RobotRejoinTrack | undefined, now: number) {
+  if (track) return newestOperation(ended);
+  const newest = newestOperation(ended.filter((operation) => now - operationCreatedAt(operation) < DAY_MS));
+  return newest?.status?.phase === "Succeeded" ? undefined : newest;
+}
+
+// The rejoin the card of this cluster's node shows; another node's operation is never selected.
+export function pickRejoinOperation(
+  operations: NodeOperation[],
+  { clusterID, nodeName }: RejoinRobot,
+  track: RobotRejoinTrack | undefined,
+  now: number,
+): NodeOperation | undefined {
+  const rejoins = operations.filter((operation) => isRobotRejoinOperation(operation, clusterID, nodeName));
+  return runningRejoin(rejoins, track) ?? endedRejoin(rejoins, track, now);
+}
+
+// Its join succeeded once, or its latest one stopped and may be asked for again.
+const rejoinable = ({ phase, join }: Machine) =>
+  phase === "Joined" || (phase === "Admitted" && (join?.phase === "Failed" || join?.phase === "Blocked"));
+
+const ofCluster = (machine: Machine, clusterID: string) =>
+  machine.cluster_id === clusterID || machine.admit_cluster_id === clusterID;
+
+// One joined robot Machine for this cluster and node. Zero or several means the card must not guess.
+export function machinesForRejoin(machines: Machine[], clusterID: string, nodeName: string): Machine[] {
+  return machines.filter(
+    (machine) =>
+      machine.node_name === nodeName &&
+      machine.machine_type !== "Server" &&
+      ofCluster(machine, clusterID) &&
+      rejoinable(machine),
+  );
+}
+
+// The robot's model label as the rejoin request takes it; left out when it is no name a model can have.
+export function robotModelForRejoin(label = ""): string | undefined {
+  const model = label.toLowerCase();
+  return dnsLabel.test(model) ? model : undefined;
+}
 
 // The refusals that mean a rejoin of this robot may be under way already.
 const underWayCodes = new Set(["REJOIN_IN_PROGRESS", "JOIN_IN_PROGRESS", "MACHINE_NOT_JOINED"]);
-
-function apiCode(reason: unknown): string {
-  const body = reason instanceof ApiError ? (reason.body as { code?: string } | undefined) : undefined;
-  return body?.code ?? "";
-}
 
 const taskOf = ({ clusterID, nodeName }: RejoinRobot, operation: NodeOperation): RobotRejoinCardState => ({
   track: { clusterID, nodeName, operationName: operation.metadata.name },
@@ -91,7 +138,7 @@ async function postRejoin(
     // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
     return { track: { clusterID, nodeName, operationName: accepted.metadata.name } };
   } catch (refusal) {
-    if (!underWayCodes.has(apiCode(refusal))) throw refusal;
+    if (!underWayCodes.has(errorBody(refusal).code ?? "")) throw refusal;
     const underWay = await rejoinUnderWay(robot, signal).catch(() => undefined);
     if (!underWay) throw refusal;
     return underWay;

@@ -10,15 +10,17 @@ import {
 } from "../dist/test/astribot/lib/rejoinObservations.js";
 import {
   describeRejoin,
-  isRobotRejoinOperation,
-  machinesForRejoin,
-  pickRejoinOperation,
   rejoinBusy,
   rejoinCoarseKey,
   rejoinConditionReason,
   rejoinObservation,
-  robotModelForRejoin,
 } from "../dist/test/astribot/lib/robotRejoinTask.js";
+import {
+  isRobotRejoinOperation,
+  machinesForRejoin,
+  pickRejoinOperation,
+  robotModelForRejoin,
+} from "../dist/test/astribot/lib/robotRejoinRequest.js";
 import { readRejoinTracks, writeRejoinTrack } from "../dist/test/astribot/lib/robotRejoinTracks.js";
 
 const operation = (name, nodeName, clusterID, phase, extra = {}) => ({
