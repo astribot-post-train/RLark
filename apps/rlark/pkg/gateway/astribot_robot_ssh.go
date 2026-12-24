@@ -182,8 +182,8 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 	if secret == nil {
 		secret = &corev1.Secret{}
 	}
-	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
-	if err != nil || len(clusters.Items) == 0 {
+	clusters, err := g.registeredClusters(ctx)
+	if err != nil || len(clusters) == 0 {
 		return err
 	}
 	want := jobSecretRequest{
@@ -191,7 +191,7 @@ func (g *Gateway) syncRobotSSHKeys(ctx context.Context) error {
 		Description: robotSSHKeysDescription,
 		Data:        map[string]string{robotSSHKeysKey: operatorAuthorizedKeys(secret)},
 	}
-	for _, cluster := range clusters.Items {
+	for _, cluster := range clusters {
 		want.Clusters = append(want.Clusters, cluster.Name)
 	}
 	sort.Strings(want.Clusters)

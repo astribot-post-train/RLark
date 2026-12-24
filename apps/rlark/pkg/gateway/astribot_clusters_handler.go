@@ -94,14 +94,14 @@ func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 }
 
 func (g *Gateway) otherClusterNames(ctx context.Context, clusterID string) ([]shownNames, error) {
-	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
+	clusters, err := g.registeredClusters(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var others []shownNames
-	for _, other := range clusters.Items {
+	for _, other := range clusters {
 		if other.Name != clusterID {
-			others = append(others, shownNames{id: other.Name, name: other.Name, displayName: strings.TrimSpace(other.Spec.DisplayName)})
+			others = append(others, shownNames{id: other.Name, name: other.Name, displayName: other.Spec.DisplayName})
 		}
 	}
 	return others, nil
@@ -175,8 +175,8 @@ func setAstribotClusterInfo(info *ClusterInfo, cluster rlarkv1alpha1.Cluster) {
 	if location := cluster.Annotations[clusterCityAnnotation]; location != "" {
 		info.Location = location
 	}
-	if displayName := strings.TrimSpace(cluster.Spec.DisplayName); displayName != "" {
-		info.Name = displayName
-		info.DisplayName = displayName
+	info.DisplayName = cluster.Spec.DisplayName
+	if info.DisplayName != "" {
+		info.Name = info.DisplayName
 	}
 }

@@ -115,7 +115,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 	if record.Spec.NodeUID != uid || record.GetDeletionTimestamp() != nil || phase == "Retired" || phase == "Conflict" {
 		return conflict()
 	}
-	cluster, err := typed.Get[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), record.Spec.ClusterID)
+	cluster, err := typed.Get[rlarkv1alpha1.Cluster](ctx, g.clusters(), record.Spec.ClusterID)
 	if err != nil {
 		return err
 	}

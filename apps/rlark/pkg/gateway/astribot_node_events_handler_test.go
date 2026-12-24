@@ -17,9 +17,8 @@ import (
 
 func TestNodeEventsTellAChangeOfANodeOfAClusterAsItHappens(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	client := clientset.NewSimpleClientset(&rlarkiov1alpha1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "cluster-a"}, Spec: rlarkiov1alpha1.ClusterSpec{AgentNamespace: "agent-cluster-a"}})
-	g := &Gateway{kubeClient: client}
+	client := clientset.NewSimpleClientset()
+	g := &Gateway{kubeClient: client, astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster-a", "agent-cluster-a"))}}
 	router := gin.New()
 	router.GET("/events", g.handleNodeEvents)
 	server := httptest.NewServer(router)

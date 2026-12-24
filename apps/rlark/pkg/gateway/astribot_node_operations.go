@@ -101,7 +101,7 @@ func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, re
 		}
 	}
 	if request.RecordOnly {
-		_, err := g.stationClient.Resource(siteNodeGVR).Namespace(namespace).Get(ctx, request.NodeName, metav1.GetOptions{})
+		_, err := g.rlarkNodes(namespace).Get(ctx, request.NodeName, metav1.GetOptions{})
 		if err == nil {
 			return refuseConflict("the node is in the cluster: only the record of a name without a node is cleared here")
 		}

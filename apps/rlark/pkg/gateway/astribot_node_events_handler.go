@@ -26,12 +26,12 @@ const nodeEventsHeartbeat = 15 * time.Second
 func (g *Gateway) handleNodeEvents(c *gin.Context) {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
-	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
+	clusters, err := g.registeredClusters(ctx)
 	if err != nil {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
-	events, ended, err := g.watchNodes(ctx, clusters.Items)
+	events, ended, err := g.watchNodes(ctx, clusters)
 	if err != nil {
 		respondKubeError(c, err.Error(), err)
 		return

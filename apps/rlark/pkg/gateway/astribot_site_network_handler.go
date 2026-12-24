@@ -299,7 +299,7 @@ func (g *Gateway) discoverySourceRefusal(
 	if !slices.ContainsFunc(network.Nodes, isSource) {
 		return refuseInvalid(discoveryFromRule)
 	}
-	_, err := g.stationClient.Resource(stationClusterGVR).Get(ctx, from.ClusterID, metav1.GetOptions{})
+	_, err := g.clusters().Get(ctx, from.ClusterID, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return refuseInvalid(discoveryFromRule)
 	}

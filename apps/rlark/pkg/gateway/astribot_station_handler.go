@@ -109,7 +109,7 @@ func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.Resour
 }
 
 func (g *Gateway) nodesByName(ctx context.Context, namespace string) (map[string]*rlarkv1alpha1.Node, error) {
-	raw, err := listAllPages(ctx, g.stationClient.Resource(siteNodeGVR).Namespace(namespace))
+	raw, err := listAllPages(ctx, g.rlarkNodes(namespace))
 	if err != nil {
 		return nil, err
 	}

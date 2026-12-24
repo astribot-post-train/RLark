@@ -30,9 +30,13 @@ func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, 
 	return g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
 }
 
+func (g *Gateway) clusters() dynamic.ResourceInterface {
+	return g.stationClient.Resource(stationClusterGVR)
+}
+
 // registeredClusters is every Cluster.
 func (g *Gateway) registeredClusters(ctx context.Context) ([]rlarkv1alpha1.Cluster, error) {
-	list, err := listAllPages(ctx, g.stationClient.Resource(stationClusterGVR))
+	list, err := listAllPages(ctx, g.clusters())
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +48,12 @@ func (g *Gateway) machines() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
 }
 
-// nodeOperations, nodeAdmissions and enrollments hold a cluster's, in its agent namespace; "" is every cluster's.
+// rlarkNodes, nodeOperations, nodeAdmissions and enrollments hold a cluster's, in its agent namespace; "" is every
+// cluster's.
+func (g *Gateway) rlarkNodes(namespace string) dynamic.ResourceInterface {
+	return g.stationClient.Resource(siteNodeGVR).Namespace(namespace)
+}
+
 func (g *Gateway) nodeOperations(namespace string) dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(namespace)
 }
@@ -62,7 +71,7 @@ func (g *Gateway) nodeClasses() dynamic.ResourceInterface {
 }
 
 func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string, *refusal) {
-	cluster, err := typed.Get[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), clusterID)
+	cluster, err := typed.Get[rlarkv1alpha1.Cluster](ctx, g.clusters(), clusterID)
 	return cluster.Spec.AgentNamespace, refuseLookup(err, "Cluster not found", "Cluster API request failed")
 }
 

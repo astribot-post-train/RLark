@@ -71,7 +71,7 @@ func (g *Gateway) stationInUse(ctx context.Context, record *stationv1alpha1.Netw
 	if record.Spec.Retired || phase == "Conflict" {
 		return nil
 	}
-	_, err := g.stationClient.Resource(siteNodeGVR).Namespace(record.Namespace).Get(ctx, record.Name, metav1.GetOptions{})
+	_, err := g.rlarkNodes(record.Namespace).Get(ctx, record.Name, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return refuseUnavailable("Station API request failed")
 	}
