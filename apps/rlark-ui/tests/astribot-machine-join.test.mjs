@@ -75,6 +75,27 @@ test("a robot that changes hands says so instead of a join's steps, and one give
   ]);
 });
 
+test("a scanned server goes through the stages of its join over SSH, not a robot's steps", () => {
+  const server = (name, fields) => machine(name, { machine_type: "Server", phase: "Admitted", node_name: name, ...fields });
+  const machines = [
+    server("installing", { join: { phase: "Running", stage: "install" } }),
+    server("asked", { phase: "Discovered" }),
+    server("stopped", { problem: "JoinBlocked", message: "no GPU driver", join: { phase: "Failed", stage: "gpu" } }),
+    server("joined", { phase: "Joined", join: { phase: "Succeeded", stage: "gpu" } }),
+  ];
+  const progress = machineJoinProgress(machines, "robots", now, true);
+  assert.deepEqual(progress.rows.map((row) => [row.machine.name, row.state, row.done, row.text]), [
+    ["stopped", "failed", undefined, "停在第 8/8 步「GPU 与标签」：入网停住了：no GPU driver"],
+    ["asked", "running", undefined, "第 1/8 步：登录和预检"],
+    ["installing", "running", undefined, "第 5/8 步：入网码兑换和安装"],
+    ["joined", "joined", undefined, "已加入，节点 joined"],
+  ]);
+  // Still under way for the page, which reads the list more often meanwhile.
+  assert.equal(progress.running, 2);
+  assert.equal(machineJoinProgress(machines, "robots", now, false).rows[0].text,
+    "Stopped at step 8/8, GPUs and label: Join stopped: no GPU driver");
+});
+
 test("a machine no hub has seen lately says so while it waits", () => {
   const progress = machineJoinProgress([machine("quiet", { last_seen: at(18, 11, 53) })], "robots", now, true);
   assert.equal(progress.rows[0].text, "第 1/9 步：登录读取、分配节点名（Hub 已 2 天没看到）");

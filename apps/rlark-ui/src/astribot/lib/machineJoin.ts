@@ -8,6 +8,7 @@ import {
   type MachineList,
   type NodeClassAccess,
 } from "./machine.js";
+import { joinStages } from "./nodeJoin.js";
 import { holderChange } from "./robotHolder.js";
 
 interface JoinStep {
@@ -59,7 +60,8 @@ export type MachineJoinState = "joined" | "running" | "failed";
 export interface MachineJoinRow {
   machine: Machine;
   state: MachineJoinState;
-  // How many of machineJoinSteps are done; none for a robot that changes hands, which goes through other stages.
+  // How many of machineJoinSteps are done; none for a robot that changes hands and for a server, which go through
+  // other stages.
   done?: number;
   // The step under way, or where and why it stopped.
   text: string;
@@ -74,7 +76,6 @@ export interface MachineJoinProgress {
 }
 
 function stepsDone(machine: Machine): number {
-  if (machine.phase === "Joined") return machineJoinSteps.length;
   if (machine.phase !== "Admitted") return 0;
   // Named: the first step is done, and those of its join up to the last it completed.
   return Math.max(
@@ -112,27 +113,44 @@ function stoppedText(machine: Machine, problem: string, position: string, step: 
   return again ? why + t("；", "; ") + t(...again) : why;
 }
 
+function runningText(machine: Machine, position: string, step: JoinStep, now: number, zh: boolean): string {
+  const t = bilingual(zh);
+  const unseen = machineUnseen(machine, now) ? unseenFor(machine.last_seen, now, zh) : "";
+  return t(`第 ${position} 步：${step.zh}`, `Step ${position}: ${step.en}`) + (unseen && t(`（${unseen}）`, ` (${unseen})`));
+}
+
+// A server joins over SSH: its join is a NodeJoin, which names the stage under way, and is retried from its SSH record.
+function serverRow(machine: Machine, now: number, zh: boolean): MachineJoinRow {
+  const current = Math.max(0, joinStages.findIndex((stage) => stage.name === machine.join?.stage));
+  const stage = joinStages[current];
+  const position = `${current + 1}/${joinStages.length}`;
+  if (!machine.problem) return { machine, state: "running", text: runningText(machine, position, stage, now, zh) };
+  const why = cause(machine, now, zh);
+  const text = bilingual(zh)(`停在第 ${position} 步「${stage.zh}」：${why}`, `Stopped at step ${position}, ${stage.en}: ${why}`);
+  return { machine, state: "failed", text };
+}
+
 const returned = (machine: Machine) => machine.join?.action === "Return";
 
 function row(machine: Machine, now: number, zh: boolean): MachineJoinRow {
-  const t = bilingual(zh);
-  const done = stepsDone(machine);
+  const isServer = machine.machine_type === "Server";
   if (machine.phase === "Joined") {
     const node = machine.node_name ?? "";
-    return { machine, state: "joined", done, text: t(`已加入，节点 ${node}`, `Joined as ${node}`) };
+    const text = bilingual(zh)(`已加入，节点 ${node}`, `Joined as ${node}`);
+    return { machine, state: "joined", done: isServer ? undefined : machineJoinSteps.length, text };
   }
+  if (isServer) return serverRow(machine, now, zh);
   if (returned(machine) || machine.join?.holder === "rlark") {
     const change = holderChange(machine, returned(machine) ? "vendor" : "rlark", zh);
     return { machine, state: change.phase === "stopped" ? "failed" : "running", text: change.text };
   }
+  const done = stepsDone(machine);
   const current = Math.min(done, machineJoinSteps.length - 1);
   const step = machineJoinSteps[current];
   const position = `${current + 1}/${machineJoinSteps.length}`;
   if (machine.problem)
     return { machine, state: "failed", done, text: stoppedText(machine, machine.problem, position, step, now, zh) };
-  const unseen = machineUnseen(machine, now) ? unseenFor(machine.last_seen, now, zh) : "";
-  const shown = unseen && t(`（${unseen}）`, ` (${unseen})`);
-  return { machine, state: "running", done, text: t(`第 ${position} 步：${step.zh}`, `Step ${position}: ${step.en}`) + shown };
+  return { machine, state: "running", done, text: runningText(machine, position, step, now, zh) };
 }
 
 const order: Record<MachineJoinState, number> = {

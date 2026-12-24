@@ -47,7 +47,6 @@ export interface Machine {
   // Where the NodeOperation of the present request stands: its phase and the last stage it completed; and what it does:
   // Return gives a robot back to its vendor, a Join with a holder is for the one who is to hold it.
   join?: { phase?: string; stage?: string; action?: string; holder?: "vendor" | "rlark" };
-  node_join?: { phase?: string; stage?: string; reason?: string };
   observed_identity?: { category?: string; model?: string; source?: string };
   identity_verified?: "True" | "False" | "Unknown";
   identity_reason?: string;
