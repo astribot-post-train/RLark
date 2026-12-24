@@ -198,10 +198,13 @@ test("guest and station-operator cannot see or call administrator operations", (
   assert.doesNotMatch(allow, /robot-holder/);
   assert.doesNotMatch(allow, /robot-call/);
   assert.doesNotMatch(allow, /robot-pose/);
-  assert.match(card, /const admin = surface === "admin"/);
+  assert.match(card, /\{ admin: StationAdmin; guest\?: undefined \} \| \{ guest: StationGuest; admin\?: undefined \}/);
+  assert.match(card, /admin: Boolean\(admin\)/);
+  assert.match(card, /admin=\{Boolean\(admin\)\}/);
   assert.match(card, /\{admin && \(?\s*<RobotHolderSwitch/);
   assert.match(card, /\{admin && \(?\s*<div className="station-tile-action-group is-pose"/);
   assert.match(card, /<RobotRollCall/);
-  assert.match(guest, /surface="guest"/);
+  assert.match(guest, /<StationCard [\s\S]*?guest=\{\{/);
+  assert.doesNotMatch(guest, /admin=\{/);
   assert.doesNotMatch(guest, /SiteNetworkSettingsPage|DiscoveryScan|RobotRollCall|robot-holder|site-network/);
 });

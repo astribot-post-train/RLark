@@ -1,4 +1,4 @@
-import { useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
 import type { NodeRef } from "../components/NodeName";
@@ -69,7 +69,7 @@ type StationCardProps = {
   onZoom: (view: CameraView, trigger: HTMLElement) => void;
 } & ({ admin: StationAdmin; guest?: undefined } | { guest: StationGuest; admin?: undefined });
 
-export function StationCard(props: StationCardProps) {
+export const StationCard = memo(function StationCard(props: StationCardProps) {
   const { station, node, zh, expanded, onToggle, variant } = props;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || !expanded) return;
@@ -82,7 +82,7 @@ export function StationCard(props: StationCardProps) {
     );
   }
   return <StationTile {...props} onKeyDown={onKeyDown} />;
-}
+});
 
 // What a rejoin under way last published for the card; until then, what the page read.
 function useRejoinObservation(rejoin?: StationRejoinControl) {

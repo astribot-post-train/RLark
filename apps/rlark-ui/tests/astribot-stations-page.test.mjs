@@ -160,8 +160,8 @@ test("a robot renders as a camera-wall tile and the control plane is a compact r
   assert.match(card, /variant === "control"/);
   assert.match(card, /station-control-row/);
   // An alert robot (power fault, e-stop, failed self-check, maintenance) rings its tile.
-  assert.match(card, /tileAlert/);
-  assert.match(card, /station-tile\$\{expanded \? " is-expanded" : ""\}/);
+  assert.match(card, /needsAttention\(tile, labels\) && "is-alert"/);
+  assert.match(card, /"station-tile",\s*expanded && "is-expanded"/);
   // Details are no longer rendered inside the card.
   assert.doesNotMatch(card, /stations-card-details|stations-card-tabs|role="tablist"/);
   assert.doesNotMatch(card, /<NodeCameras/);
@@ -447,7 +447,7 @@ test("an offline robot offers a bounded re-check and says where the browser stop
   assert.match(stationDisplay, /export function stationRecoveryHint/);
   assert.match(stationDisplay, /现场或走带外接入/);
   assert.match(stationDisplay, /out-of-band path/);
-  assert.match(card, /stationRecoveryHint\(station, now!, zh\)/);
+  assert.match(card, /stationRecoveryHint\(station, now, zh\)/);
   assert.match(card, /station-tile-recovery/);
   assert.match(card, /station-tile-recovery-note/);
   assert.match(card, /station-tile-recheck/);
@@ -456,7 +456,7 @@ test("an offline robot offers a bounded re-check and says where the browser stop
   assert.match(page, /const \[recheckKey, setRecheckKey\] = useState\(""\)/);
   assert.match(page, /const recheck = async \(item: StationItem\)/);
   assert.match(page, /await load\(\);\s*\} finally \{\s*setRecheckKey\(""\);/);
-  assert.match(page, /recheck=\{\{\s*pending: actions\.recheckKey === key,\s*run: \(\) => void actions\.recheck\(item\),\s*\}\}/);
+  assert.match(page, /recheck: \{\s*pending: actions\.recheckKey === key,\s*run: \(\) => void actions\.recheck\(item\),\s*\}/);
   // The open detail repeats the note and offers the same re-read.
   assert.match(panel, /stationRecoveryHint\(station, now, zh\)/);
   assert.match(panel, /station-detail-recovery/);
