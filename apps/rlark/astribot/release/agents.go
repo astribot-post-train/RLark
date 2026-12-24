@@ -52,9 +52,7 @@ func stationImageChanges(current, desired State) []Change {
 		if now.GatewayProgram != "" {
 			changed(name+" gateway-program", now.GatewayProgram, want.GatewayProgram, &changes)
 		}
-		if want.StationPullSecret != "" {
-			changed(name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &changes)
-		}
+		changed(name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &changes)
 	}
 	return changes
 }
@@ -133,7 +131,7 @@ func (r *Run) setStationAgents(ctx context.Context, _ State) error {
 // nodeAgentsLeft are the node agents' DaemonSets of every cluster not yet replaced and ready.
 func (r *Run) nodeAgentsLeft(ctx context.Context, _ observe.Snapshot) ([]string, error) {
 	return r.daemonSetsLeft(ctx, agentNamespace, []string{nodeAgentDaemon}, func(want ClusterState, container corev1.Container) bool {
-		return want.NodeAgent == "" || container.Image == want.NodeAgent
+		return container.Image == want.NodeAgent
 	})
 }
 
@@ -191,11 +189,8 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 			made.Spec.Template.Spec.Containers[i].Image = *image
 		}
 	}
-	// The cluster's account of the site's registry is the one it pulls with, and no other; none stated leaves it.
-	made.Spec.Template.Spec.ImagePullSecrets = has.Spec.Template.Spec.ImagePullSecrets
-	if want.StationPullSecret != "" {
-		made.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: want.StationPullSecret}}
-	}
+	// The cluster's account of the site's registry is the one it pulls with, and no other.
+	made.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: want.StationPullSecret}}
 	return has, made, nil
 }
 

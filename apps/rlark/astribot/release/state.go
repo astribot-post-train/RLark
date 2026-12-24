@@ -46,7 +46,7 @@ type ClusterState struct {
 	// environment states the cluster's own.
 	GatewayProgram string `json:"gatewayProgram"`
 	// StationPullSecret is the account every Station DaemonSet of the cluster pulls with (the environment's
-	// station.pullSecret), read as the imagePullSecrets each has while they agree. One not stated is not compared.
+	// station.pullSecret), read as the imagePullSecrets each has while they agree.
 	StationPullSecret string                `json:"stationPullSecret,omitempty"`
 	Addons            map[string]AddonState `json:"addons"`
 }
