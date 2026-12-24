@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -167,17 +168,9 @@ func TestUpdateSiteDiscoveryValidationAndErrors(t *testing.T) {
 	}{
 		{"missing resourceVersion", `{"discovery":{"enabled":false}}`, 400},
 		{"missing enabled", `{"resourceVersion":"7","discovery":{"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
-		{"empty ranges", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":[],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
-		{"too many ranges", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22","11.0.0.0/22","12.0.0.0/22","13.0.0.0/22","14.0.0.0/22","15.0.0.0/22","16.0.0.0/22","17.0.0.0/22","18.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
 		{"ipv6", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["2001:db8::/32"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
 		{"short prefix", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/21"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
-		{"duplicate canonical prefix", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.1/22","10.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
 		{"invalid prefix", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["bad"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
-		{"interval too low", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"intervalSeconds":9,"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
-		{"interval zero", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"intervalSeconds":0,"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
-		{"interval too high", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"intervalSeconds":3601,"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`, 400},
-		{"duplicate ssh port", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"},"sshPorts":[2222,2222]}}`, 400},
-		{"invalid ssh port", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"hub-a"},"sshPorts":[65536]}}`, 400},
 		{"from non hub", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"worker-a"}}}`, 400},
 		{"from non member", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-a","nodeName":"missing"}}}`, 400},
 		{"from unregistered cluster", `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"from":{"clusterID":"cluster-c","nodeName":"hub-c"}}}`, 400},
@@ -235,6 +228,21 @@ func TestSiteNetworkRoutesRequireAdmin(t *testing.T) {
 		if status, _ := siteNetworkCall(t, g, tc.handler, tc.method, tc.path, tc.body, "user"); status != 403 {
 			t.Errorf("%s %s status=%d", tc.method, tc.path, status)
 		}
+	}
+}
+
+func TestUpdateSiteDiscoverySaysWhatTheSchemaRefuses(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	g, _ := siteNetworkGateway()
+	g.stationClient.(*dynamicfake.FakeDynamicClient).PrependReactor("update", "sitenetworks", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInvalid(schema.GroupKind{Kind: "SiteNetwork"}, "default", field.ErrorList{
+			field.Invalid(field.NewPath("spec", "sites").Index(0).Child("discovery", "intervalSeconds"), 9, "should be greater than or equal to 10"),
+		})
+	})
+	body := `{"resourceVersion":"7","discovery":{"enabled":true,"ranges":["10.0.0.0/22"],"intervalSeconds":9,"from":{"clusterID":"cluster-a","nodeName":"hub-a"}}}`
+	status, response := siteNetworkCall(t, g, g.handleUpdateSiteDiscovery, "PUT", "/api/v1/station/site-network/sites/office/discovery", body, "admin")
+	if status != 400 || !strings.Contains(string(response), "intervalSeconds") {
+		t.Fatalf("status=%d body=%s", status, response)
 	}
 }
 

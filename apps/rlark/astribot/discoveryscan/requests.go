@@ -61,8 +61,8 @@ func viewOf(scan stationidentity.DiscoveryScan, enrollments []stationv1alpha1.Ne
 	return result
 }
 
-// SiteIn is the network's site of the name, in place.
-func SiteIn(network *stationv1alpha1.SiteNetwork, name string) (*stationv1alpha1.SiteNetworkSite, *refuse.Refusal) {
+// siteIn is the network's site of the name, in place.
+func siteIn(network *stationv1alpha1.SiteNetwork, name string) (*stationv1alpha1.SiteNetworkSite, *refuse.Refusal) {
 	index := slices.IndexFunc(network.Spec.Sites, func(site stationv1alpha1.SiteNetworkSite) bool { return site.Name == name })
 	if index < 0 {
 		return nil, refuse.New(http.StatusNotFound, "", "site not found")
@@ -85,7 +85,7 @@ func (s Service) lastScan(ctx context.Context, name string) (last siteScan, err 
 	if last.network, err = typedobject.Decode[stationv1alpha1.SiteNetwork](last.rawNetwork); err != nil {
 		return last, err
 	}
-	site, refused := SiteIn(&last.network, name)
+	site, refused := siteIn(&last.network, name)
 	if refused != nil {
 		return last, refused
 	}
