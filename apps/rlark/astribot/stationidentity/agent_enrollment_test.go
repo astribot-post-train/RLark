@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 func TestAgentEnrollsPublicKeyAndStoresComputedConfiguration(t *testing.T) {
@@ -127,7 +129,7 @@ func TestAgentProbesEveryConfiguredPeerThroughTheTunnel(t *testing.T) {
 	if probes[0].ResponseMicros == nil || *probes[0].ResponseMicros != 250 || probes[1].ResponseMicros != nil {
 		t.Fatalf("peer response timing lost: %+v", probes)
 	}
-	if err := validateObservation(Observation{Probes: probes, Agent: AgentProgram{Digest: hex.EncodeToString(make([]byte, 32))}}, time.Now()); err != nil {
+	if err := validateObservation(Observation{Probes: probes, Agent: v1alpha1.AgentProgram{Digest: hex.EncodeToString(make([]byte, 32))}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

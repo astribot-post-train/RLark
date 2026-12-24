@@ -104,54 +104,78 @@ func nameKeys[V any](
 	return others, nil
 }
 
-func observationStatus(evidence Evidence, observation Observation, members map[string]string, receivedAt time.Time) map[string]interface{} {
-	// A merge patch keeps what it does not name: what this report lacks is written as null.
+// observationPatch is v1alpha1.NodeObservation as a merge patch has to state it. A merge patch keeps what it does not
+// name: no field is left out, and what this report lacks is null or empty. The times keep the fractions of a second
+// that metav1.Time drops.
+type observationPatch struct {
+	ReportedAt time.Time                `json:"reportedAt"`
+	NodeUID    string                   `json:"nodeUID"`
+	SystemUUID string                   `json:"systemUUID"`
+	Identity   *identityPatch           `json:"identity"`
+	Hardware   hardwarePatch            `json:"hardware"`
+	BootTime   *time.Time               `json:"bootTime"`
+	Wireguard  *wireguardPatch          `json:"wireguard"`
+	Probes     []v1alpha1.StationProbe  `json:"probes"`
+	Gateway    *v1alpha1.GatewayProgram `json:"gateway"`
+	Agent      v1alpha1.AgentProgram    `json:"agent"`
+	Pressures  []string                 `json:"pressures"`
+}
+
+type identityPatch struct {
+	Category   v1alpha1.MachineCategory `json:"category"`
+	Model      string                   `json:"model"`
+	Source     string                   `json:"source"`
+	ReportedAt time.Time                `json:"reportedAt"`
+}
+
+type hardwarePatch struct {
+	Architecture  string `json:"architecture"`
+	OSImage       string `json:"osImage"`
+	KernelVersion string `json:"kernelVersion"`
+}
+
+// wireguardPatch is the reported tunnel with its peers by member name.
+type wireguardPatch struct {
+	wireguardObservation
+	Peers []namedPeer `json:"peers"`
+}
+
+type namedPeer struct {
+	Name string `json:"name"`
+	wireguardTraffic
+}
+
+func observationStatus(evidence Evidence, observation Observation, members map[string]string, receivedAt time.Time) observationPatch {
 	info := evidence.NodeInfo
-	status := map[string]interface{}{
-		"reportedAt": receivedAt.UTC().Format(time.RFC3339Nano),
-		"nodeUID":    evidence.NodeUID,
-		"systemUUID": evidence.SystemUUID,
-		"bootTime":   nil,
-		"wireguard":  nil,
-		"probes":     append([]Probe{}, observation.Probes...),
-		"gateway":    observation.Gateway,
-		"agent":      observation.Agent,
-		// Written as a list even when empty, or the merge patch would keep the pressures of the last report.
-		"pressures": append([]string{}, evidence.NodePressures...),
-		"identity":  observedNodeIdentity(evidence, receivedAt),
-		"hardware":  map[string]interface{}{"architecture": info.Architecture, "osImage": info.OSImage, "kernelVersion": info.KernelVersion},
+	status := observationPatch{
+		ReportedAt: receivedAt.UTC(), NodeUID: evidence.NodeUID, SystemUUID: evidence.SystemUUID,
+		Identity: observedNodeIdentity(evidence, receivedAt),
+		Hardware: hardwarePatch{Architecture: info.Architecture, OSImage: info.OSImage, KernelVersion: info.KernelVersion},
+		Probes:   append([]v1alpha1.StationProbe{}, observation.Probes...),
+		Gateway:  observation.Gateway, Agent: observation.Agent,
+		Pressures: append([]string{}, evidence.NodePressures...),
 	}
 	if observation.BootTime != nil {
-		status["bootTime"] = observation.BootTime.UTC().Format(time.RFC3339Nano)
+		bootTime := observation.BootTime.UTC()
+		status.BootTime = &bootTime
 	}
 	if wireguard := observation.Wireguard; wireguard != nil {
-		// The peers are stored by member name, and always written: a merge patch keeps what it does not name.
-		type namedPeer struct {
-			Name string `json:"name"`
-			wireguardTraffic
-		}
 		peers := make([]namedPeer, 0, len(wireguard.Peers))
 		for _, peer := range wireguard.Peers {
 			if name := members[peer.PublicKey]; name != "" {
 				peers = append(peers, namedPeer{name, peer.wireguardTraffic})
 			}
 		}
-		status["wireguard"] = struct {
-			wireguardObservation
-			Peers []namedPeer `json:"peers"`
-		}{*wireguard, peers}
+		status.Wireguard = &wireguardPatch{*wireguard, peers}
 	}
 	return status
 }
 
 // observedNodeIdentity is the machine type and model the Node's labels declare; nil when they name no type.
-func observedNodeIdentity(evidence Evidence, receivedAt time.Time) map[string]interface{} {
+func observedNodeIdentity(evidence Evidence, receivedAt time.Time) *identityPatch {
 	category, model := v1alpha1.LabelledIdentity(evidence.NodeLabels)
 	if category == "" {
 		return nil
 	}
-	return map[string]interface{}{
-		"category": category, "model": model, "source": "node-labels",
-		"reportedAt": receivedAt.UTC().Format(time.RFC3339Nano),
-	}
+	return &identityPatch{Category: category, Model: model, Source: "node-labels", ReportedAt: receivedAt.UTC()}
 }

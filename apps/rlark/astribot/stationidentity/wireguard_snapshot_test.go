@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 func TestWireguardSnapshotFreshnessAndValidation(t *testing.T) {
@@ -64,7 +66,7 @@ func TestAgentForwardsWhatTheGatewayStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent.observe = func() (Observation, error) { return Observation{}, nil }
-	agent.program = AgentProgram{Digest: strings.Repeat("cd", 32)}
+	agent.program = v1alpha1.AgentProgram{Digest: strings.Repeat("cd", 32)}
 	var sent string
 	agent.post = func(_ context.Context, _ string, body []byte) (int, []byte, error) {
 		sent = string(body)

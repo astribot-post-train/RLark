@@ -6,40 +6,23 @@ import (
 	"net"
 	"regexp"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // Observation is one report of a node's station-agent.
 type Observation struct {
-	BootTime  *time.Time            `json:"bootTime,omitempty"`
-	Wireguard *wireguardObservation `json:"wireguard,omitempty"`
-	Probes    []Probe               `json:"probes,omitempty"`
+	BootTime  *time.Time              `json:"bootTime,omitempty"`
+	Wireguard *wireguardObservation   `json:"wireguard,omitempty"`
+	Probes    []v1alpha1.StationProbe `json:"probes,omitempty"`
 	// Gateway is what the node's station-gateway states of itself in its
 	// observation file (none while it is not reconciling), Agent the
 	// station-agent that sends the report.
-	Gateway *GatewayProgram `json:"gateway,omitempty"`
-	Agent   AgentProgram    `json:"agent"`
-}
-
-// GatewayProgram is a station-gateway by the sha256 of its file and the
-// newest configuration document it understands.
-type GatewayProgram struct {
-	DocumentLevel int32  `json:"documentLevel"`
-	Digest        string `json:"digest"`
-}
-
-type AgentProgram struct {
-	Digest string `json:"digest"`
+	Gateway *v1alpha1.GatewayProgram `json:"gateway,omitempty"`
+	Agent   v1alpha1.AgentProgram    `json:"agent"`
 }
 
 var programDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-type Probe struct {
-	Target         string `json:"target"`
-	Via            string `json:"via,omitempty"`
-	OK             bool   `json:"ok"`
-	RTTMillis      *int64 `json:"rttMs,omitempty"` // The duration of the TCP setup.
-	ResponseMicros *int64 `json:"responseUs,omitempty"`
-}
 
 func validateObservation(o Observation, now time.Time) error {
 	if len(o.Probes) > 256 {

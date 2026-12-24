@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
@@ -101,7 +102,7 @@ const stationPeerProbeBudget = 3 * time.Second
 // both directions of the tunnel and the peer's host; a heartbeat alone proves
 // none of them. The targets come from the configuration computed for this
 // node, so a node without one reports no probes.
-func (a *Agent) probePeers(ctx context.Context) []Probe {
+func (a *Agent) probePeers(ctx context.Context) []v1alpha1.StationProbe {
 	data, err := os.ReadFile(a.config.NetworkConfigFile)
 	if err != nil {
 		return nil
@@ -110,11 +111,11 @@ func (a *Agent) probePeers(ctx context.Context) []Probe {
 	if json.Unmarshal(data, &config) != nil {
 		return nil
 	}
-	probes := make([]Probe, 0, len(config.Peers))
+	probes := make([]v1alpha1.StationProbe, 0, len(config.Peers))
 	for _, peer := range config.Peers {
 		// The first prefix of a peer is its own tunnel address.
 		if len(peer.AllowedIPs) > 0 && strings.HasSuffix(peer.AllowedIPs[0], "/32") && len(probes) < 256 {
-			probes = append(probes, Probe{Target: strings.TrimSuffix(peer.AllowedIPs[0], "/32"), Via: config.Interface})
+			probes = append(probes, v1alpha1.StationProbe{Target: strings.TrimSuffix(peer.AllowedIPs[0], "/32"), Via: config.Interface})
 		}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, min(a.config.RequestLimit, stationPeerProbeBudget))
@@ -128,7 +129,7 @@ func (a *Agent) probePeers(ctx context.Context) []Probe {
 }
 
 // probePeer fills in how the peer of the probe's target answered.
-func (a *Agent) probePeer(ctx context.Context, probe *Probe) {
+func (a *Agent) probePeer(ctx context.Context, probe *v1alpha1.StationProbe) {
 	_, port, _ := net.SplitHostPort(a.config.ProbeAddress)
 	connect, response, err := a.probe(ctx, net.JoinHostPort(probe.Target, port))
 	if err == nil {

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/time/rate"
 )
 
@@ -252,14 +253,14 @@ func TestProgramObservationValidation(t *testing.T) {
 		observation Observation
 		valid       bool
 	}{
-		"an agent without a gateway":     {Observation{Agent: AgentProgram{Digest: digest}}, true},
-		"a gateway and an agent":         {Observation{Gateway: &GatewayProgram{DocumentLevel: 1, Digest: digest}, Agent: AgentProgram{Digest: digest}}, true},
+		"an agent without a gateway":     {Observation{Agent: v1alpha1.AgentProgram{Digest: digest}}, true},
+		"a gateway and an agent":         {Observation{Gateway: &v1alpha1.GatewayProgram{DocumentLevel: 1, Digest: digest}, Agent: v1alpha1.AgentProgram{Digest: digest}}, true},
 		"no agent":                       {Observation{}, false},
-		"a gateway without a level":      {Observation{Gateway: &GatewayProgram{Digest: digest}, Agent: AgentProgram{Digest: digest}}, false},
-		"a gateway without a digest":     {Observation{Gateway: &GatewayProgram{DocumentLevel: 1}, Agent: AgentProgram{Digest: digest}}, false},
-		"a gateway digest that is a tag": {Observation{Gateway: &GatewayProgram{DocumentLevel: 1, Digest: "v0.4.0"}, Agent: AgentProgram{Digest: digest}}, false},
-		"a digest in upper case":         {Observation{Agent: AgentProgram{Digest: strings.ToUpper(digest)}}, false},
-		"a digest with a line after it":  {Observation{Agent: AgentProgram{Digest: digest + "\n"}}, false},
+		"a gateway without a level":      {Observation{Gateway: &v1alpha1.GatewayProgram{Digest: digest}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
+		"a gateway without a digest":     {Observation{Gateway: &v1alpha1.GatewayProgram{DocumentLevel: 1}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
+		"a gateway digest that is a tag": {Observation{Gateway: &v1alpha1.GatewayProgram{DocumentLevel: 1, Digest: "v0.4.0"}, Agent: v1alpha1.AgentProgram{Digest: digest}}, false},
+		"a digest in upper case":         {Observation{Agent: v1alpha1.AgentProgram{Digest: strings.ToUpper(digest)}}, false},
+		"a digest with a line after it":  {Observation{Agent: v1alpha1.AgentProgram{Digest: digest + "\n"}}, false},
 	} {
 		if err := validateObservation(tc.observation, time.Now()); (err == nil) != tc.valid {
 			t.Errorf("%s: error = %v, want valid = %v", name, err, tc.valid)

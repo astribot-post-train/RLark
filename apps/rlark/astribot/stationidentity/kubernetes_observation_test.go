@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -53,9 +53,9 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	observation := Observation{
 		BootTime:  &receivedAt,
 		Wireguard: &wireguardObservation{Interface: "st-wg0", Addresses: []string{"10.254.240.10/32"}},
-		Probes:    []Probe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
-		Gateway:   &GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
-		Agent:     AgentProgram{Digest: strings.Repeat("cd", 32)},
+		Probes:    []v1alpha1.StationProbe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
+		Gateway:   &v1alpha1.GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
+		Agent:     v1alpha1.AgentProgram{Digest: strings.Repeat("cd", 32)},
 	}
 	resource := client.Resource(NetworkEnrollmentGVR).Namespace("agent-a")
 	store := func(e Evidence, o Observation) map[string]interface{} {
@@ -138,7 +138,7 @@ func TestObservedNodeIdentityIsOfLabelsThatNameAMachineType(t *testing.T) {
 			}
 			continue
 		}
-		if fmt.Sprint(identity["category"]) != test.category || identity["model"] != test.model {
+		if string(identity.Category) != test.category || identity.Model != test.model {
 			t.Errorf("%s: %v", test.name, identity)
 		}
 	}

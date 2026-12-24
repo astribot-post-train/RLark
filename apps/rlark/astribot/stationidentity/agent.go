@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 type AgentConfig struct {
@@ -49,11 +51,11 @@ type Agent struct {
 	mu                   sync.RWMutex
 	lastSuccessfulReport time.Time
 	// The last finished round of peer probes, sent with the next report, and whether a round is running.
-	peerProbes []Probe
+	peerProbes []v1alpha1.StationProbe
 	probing    bool
 	observe    func() (Observation, error)
 	probe      func(context.Context, string) (time.Duration, *time.Duration, error)
-	program    AgentProgram
+	program    v1alpha1.AgentProgram
 }
 
 func NewAgent(config AgentConfig) (*Agent, error) {
@@ -183,7 +185,7 @@ const wireguardObservationBytes = 256 * 1024
 // identity heartbeat independent of the network container. What the gateway
 // states of itself goes with the snapshot: a gateway that is not reconciling
 // is not known to understand anything.
-func readWireguardSnapshot(path string, now time.Time) (*wireguardObservation, *GatewayProgram) {
+func readWireguardSnapshot(path string, now time.Time) (*wireguardObservation, *v1alpha1.GatewayProgram) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil
@@ -194,8 +196,8 @@ func readWireguardSnapshot(path string, now time.Time) (*wireguardObservation, *
 		return nil, nil
 	}
 	var snapshot struct {
-		ObservedAt time.Time       `json:"observedAt"`
-		Gateway    *GatewayProgram `json:"gateway"`
+		ObservedAt time.Time                `json:"observedAt"`
+		Gateway    *v1alpha1.GatewayProgram `json:"gateway"`
 		wireguardObservation
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
