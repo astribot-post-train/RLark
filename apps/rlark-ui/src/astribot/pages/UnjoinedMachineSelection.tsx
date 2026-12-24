@@ -1,8 +1,7 @@
 import { KeyRound, Terminal } from "lucide-react";
 import { bilingual } from "../i18n";
 import type { JoinMethod } from "./JoinMethodShared";
-
-export type SetTicked = (update: string[] | ((current: string[]) => string[])) => void;
+import type { SetTicked } from "./useTickedMachines";
 
 export function MachineColumnHeads({
   zh,

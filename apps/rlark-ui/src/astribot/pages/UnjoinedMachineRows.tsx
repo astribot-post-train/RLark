@@ -1,3 +1,4 @@
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { machineStateLabel, machineUnseen, seenTime, unseenFor, type Machine, type MachineList } from "../lib/machine.js";
 import { hasRegisteredRobotClass, machineNotTickable, machineReach, reachLabel, type Reach } from "../lib/machineReach.js";
@@ -9,15 +10,6 @@ const reachPills = {
   checking: "status-pending",
   unknown: "",
 };
-
-function StatusPill({ tone, children }: { tone: string; children: string }) {
-  return (
-    <span className={`status ${tone}`}>
-      <i />
-      {children}
-    </span>
-  );
-}
 
 function ReachCell({
   zh,
@@ -181,6 +173,42 @@ function StateColumn({
   );
 }
 
+function JoinAction({
+  zh,
+  machine,
+  inProgress,
+  joinDisabled,
+  onJoin,
+  onViewProgress,
+}: {
+  zh: boolean;
+  machine: Machine;
+  inProgress: boolean;
+  joinDisabled: boolean;
+  onJoin: () => void;
+  onViewProgress: () => void;
+}) {
+  const t = bilingual(zh);
+  if (inProgress) {
+    return (
+      <button type="button" className="table-action-button" onClick={onViewProgress}>
+        {t("查看进度", "View progress")}
+      </button>
+    );
+  }
+  if (!machine.admissible) return <span className="muted">—</span>;
+  return (
+    <button
+      type="button"
+      className="table-action-button is-primary"
+      disabled={joinDisabled}
+      onClick={onJoin}
+    >
+      {t("加入", "Join")}
+    </button>
+  );
+}
+
 export function ScannedMachineCard({
   zh,
   machine,
@@ -204,7 +232,6 @@ export function ScannedMachineCard({
   onJoin: () => void;
   onViewProgress: () => void;
 }) {
-  const t = bilingual(zh);
   const reach = hasRegisteredRobotClass(machine, classes) ? machineReach(machine, zh) : undefined;
   const inProgress = joiningCluster(machine, clusterID);
   let blocker = "";
@@ -243,22 +270,14 @@ export function ScannedMachineCard({
       />
       <StateColumn zh={zh} machine={machine} inProgress={inProgress} blocker={blocker} />
       <div className="join-machine-action">
-        {inProgress && (
-          <button type="button" className="table-action-button" onClick={onViewProgress}>
-            {t("查看进度", "View progress")}
-          </button>
-        )}
-        {!inProgress && machine.admissible && (
-          <button
-            type="button"
-            className="table-action-button is-primary"
-            disabled={!clusterID}
-            onClick={onJoin}
-          >
-            {t("加入", "Join")}
-          </button>
-        )}
-        {!inProgress && !machine.admissible && <span className="muted">—</span>}
+        <JoinAction
+          zh={zh}
+          machine={machine}
+          inProgress={inProgress}
+          joinDisabled={!clusterID}
+          onJoin={onJoin}
+          onViewProgress={onViewProgress}
+        />
       </div>
     </article>
   );

@@ -148,12 +148,15 @@ async function openMachines() {
     "./UnjoinedMachineRows": { ScannedMachineCard: "Card", ManualSSHRow: "Row" },
     "./JoinMachinesDialog": { JoinMachinesDialog: "Dialog" },
   };
+  const selection = loadPage("UnjoinedMachineSelection.tsx", modules);
   const { UnjoinedMachines } = loadPage("UnjoinedMachines.tsx", {
     ...modules,
     "./useUnjoinedMachines": loadPage("useUnjoinedMachines.ts", modules),
-    "./UnjoinedMachineSelection": loadPage("UnjoinedMachineSelection.tsx", modules),
+    "./useTickedMachines": loadPage("useTickedMachines.ts", modules),
+    "./UnjoinedMachineSelection": selection,
+    "./UnjoinedMachinesPanel": loadPage("UnjoinedMachinesPanel.tsx", { ...modules, "./UnjoinedMachineSelection": selection }),
   });
-  const page = () => withParts(render(() => UnjoinedMachines({
+  const page = () => render(() => withParts(UnjoinedMachines({
     zh: false, clusterID: "c1", site: "lab", scanEnabled: true, ticked,
     setTicked: (update) => { ticked = typeof update === "function" ? update(ticked) : update; },
   })));
@@ -447,9 +450,12 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
   assert.deepEqual(plain(alerts(page())), ["in use"]);
 });
 
+const loadStorageForm = (modules) =>
+  loadPage("StorageClassCreatePage.tsx", { ...modules, "./useStorageForm": loadPage("useStorageForm.ts", modules) });
+
 test("a storage edit that does not go through says the save failed", async () => {
   const { react, render } = hookRuntime();
-  const { StorageClassCreatePage } = loadPage("StorageClassCreatePage.tsx", {
+  const { StorageClassCreatePage } = loadStorageForm({
     react, "react/jsx-runtime": jsxRuntime,
     "../../api": { ApiError },
     "../../backend": { clustersApi: { list: async () => [] }, storageClassesApi: { providers: async () => [], update: () => refused("Failed to fetch") } },
@@ -533,7 +539,7 @@ test("a node removal has no target while its preflight runs or after it failed",
 test("switching the edited storage in an open dialog saves the new storage's own fields", async () => {
   const { react, render } = hookRuntime();
   const updates = [];
-  const { StorageClassCreatePage } = loadPage("StorageClassCreatePage.tsx", {
+  const { StorageClassCreatePage } = loadStorageForm({
     react, "react/jsx-runtime": jsxRuntime,
     "../../api": { ApiError },
     "../../backend": {

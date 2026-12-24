@@ -9,6 +9,8 @@ import { findAll, hookRuntime, jsxRuntime, loadPage, withParts } from "./astribo
 const joinFiles = [
   "JoinNode.tsx",
   "UnjoinedMachines.tsx",
+  "UnjoinedMachinesPanel.tsx",
+  "useTickedMachines.ts",
   "UnjoinedMachineFilters.tsx",
   "UnjoinedMachineSelection.tsx",
   "UnjoinedMachineRows.tsx",
@@ -99,8 +101,8 @@ test("the join page CSS is full width at desktop, uses valid tokens, and rows be
   assert.match(styles, /\.join-method-layout\s*\{[^}]*minmax\(0, 1fr\) 260px/);
   assert.match(styles, /\.join-node-page \.join-machine-card\s*\{[^}]*border-bottom/);
   assert.match(styles, /\.astribot-input-group :is\(input, select, textarea\)\s*\{[^}]*background-color:/);
-  assert.match(page, /source !== "manual" && \([\s\S]*className="join-machine-filter"/);
-  assert.match(page, /openJoinDialog\(\[machine\]\)/);
+  assert.match(page, /source !== "manual" && \(\s*<FilterGroup/);
+  assert.match(page, /onJoin=\{\(\) => onJoin\(\[machine\]\)\}/);
 });
 
 test("rejoin opens the node's existing SSH record, or starts its form with the mapped values", () => {
@@ -191,8 +193,8 @@ test("ordinary servers can issue a code without robot configuration", () => {
 });
 
 test("a failed join record is cleared by RLark: a stopped batch join is withdrawn, an expired code's record cleared", () => {
-  assert.match(page, /clear: status === "failed" && !overSSH \? \(\) => machinesApi\.withdraw\(row\.machine\.name\)/);
-  assert.match(page, /clear: expired \? \(\) => selfHealApi\.clearNodeRecord\(clusterID, admission\.node_name,/);
+  assert.match(page, /clear: status === "failed" \? \(\) => machinesApi\.withdraw\(machine\.name\)/);
+  assert.match(page, /clear: expired\s*\? \(\) => selfHealApi\.clearNodeRecord\(clusterID, admission\.node_name,/);
   assert.match(page, /\{t\("清除记录", "Clear record"\)\}/);
 });
 

@@ -57,5 +57,6 @@ export function useUnjoinedMachines({
   ]);
 
   const scanned = scanJoinMachines(list?.items ?? [], clusterID, now, scanID);
-  return { list, now, error, load, discovery, scanned, manual: manualJoinRows(joins, zh) };
+  const manual = manualJoinRows(joins, scanned, zh);
+  return { list, now, error, load, discovery, scanned, manual };
 }
