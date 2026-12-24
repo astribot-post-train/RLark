@@ -1,9 +1,10 @@
 package upgrade
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"maps"
+	"reflect"
 	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,6 +18,7 @@ import (
 // plannedTarget is what one cluster's child is created with. A managed child carries the UID of the cluster it was
 // approved for.
 type plannedTarget struct {
+	cluster string
 	clusterupgrade.BatchTarget
 	annotations map[string]string
 }
@@ -51,19 +53,55 @@ func rejectedTargets(job *rlarkv1alpha1.UpgradeJob) []rlarkv1alpha1.UpgradeJobCo
 	return rejected
 }
 
-// planTargets plans the child of every cluster that has none and was not rejected. A cluster that cannot be upgraded
-// gets a TargetRejected condition on the job; rejected says that this pass added one.
-func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob, clusters []string, existing map[string]struct{}) (targets map[string]plannedTarget, rejected bool, err error) {
-	settled := maps.Clone(existing)
+// nextTargets are the clusters whose child is created next, in the job's order, and how many of them may be. There is
+// none once the job is over or its failure tolerance is exceeded.
+func (r *Reconciler) nextTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob) (targets []plannedTarget, remaining int, err error) {
+	if job.Status.CompletionTime != nil {
+		return nil, 0, nil
+	}
+	clusters, err := r.getTargetClusters(ctx, job)
+	if err != nil {
+		return nil, 0, fmt.Errorf("get target clusters: %w", err)
+	}
+	var existing rlarkv1alpha1.ClusterUpgradeJobList
+	if err := r.List(ctx, &existing, client.MatchingLabels{"rlark.io/upgrade-job": job.Name}); err != nil {
+		return nil, 0, fmt.Errorf("list cluster upgrade jobs: %w", err)
+	}
+	children := ownedChildren(job, existing.Items)
+	if exceedsFailureTolerance(job, managedRollbacks(children)) {
+		return nil, 0, nil
+	}
+	settled := make(map[string]struct{}, len(clusters))
+	active := 0
+	for _, child := range children {
+		settled[child.Labels["rlark.io/cluster"]] = struct{}{}
+		if !isTerminalPhase(child.Status.Phase) {
+			active++
+		}
+	}
+	targets, rejected, err := r.planTargets(ctx, job, clusters, settled)
+	if err != nil {
+		return nil, 0, err
+	}
+	if rejected {
+		// Account for rejected targets against the configured threshold before dispatch.
+		return nil, 0, r.Status().Update(ctx, job)
+	}
+	return targets, max(0, int(job.Spec.Strategy.Concurrency)-active), nil
+}
+
+// planTargets plans the child of every cluster that is not settled: one that has none and was not rejected. A cluster
+// that cannot be upgraded gets a TargetRejected condition on the job; rejected says that this pass added one.
+func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.UpgradeJob, clusters []string, settled map[string]struct{}) (targets []plannedTarget, rejected bool, err error) {
 	for _, condition := range rejectedTargets(job) {
 		settled[condition.Cluster] = struct{}{}
 	}
-	targets = make(map[string]plannedTarget, len(clusters))
 	plan, planErr := clusterupgrade.ParseBatchPlan(job.Spec)
 	for _, name := range clusters {
 		if _, done := settled[name]; done {
 			continue
 		}
+		settled[name] = struct{}{}
 		var cluster rlarkv1alpha1.Cluster
 		reason := planErr
 		if err := r.Get(ctx, client.ObjectKey{Name: name}, &cluster); apierrors.IsNotFound(err) {
@@ -77,18 +115,17 @@ func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.Upgrade
 		}
 		if reason != nil {
 			job.Status.Conditions = append(job.Status.Conditions, clusterupgrade.RejectedTargetCondition(name, job.Spec.Image, reason))
-			settled[name] = struct{}{}
 			rejected = true
 			continue
 		}
-		targets[name] = target
+		targets = append(targets, target)
 	}
 	return targets, rejected, nil
 }
 
 func planTarget(plan clusterupgrade.BatchPlan, cluster rlarkv1alpha1.Cluster) (plannedTarget, error) {
 	batch, err := plan.ForCluster(cluster)
-	target := plannedTarget{BatchTarget: batch}
+	target := plannedTarget{cluster: cluster.Name, BatchTarget: batch}
 	if batch.Managed {
 		target.annotations = map[string]string{clusterupgrade.ChildClusterUIDAnnotation: string(cluster.UID)}
 	}
@@ -99,4 +136,19 @@ func planTarget(plan clusterupgrade.BatchPlan, cluster rlarkv1alpha1.Cluster) (p
 func exceedsFailureTolerance(job *rlarkv1alpha1.UpgradeJob, managedRolledBack int32) bool {
 	failed := job.Status.FailedClusters + managedRolledBack
 	return job.Status.TotalClusters > 0 && float64(failed)/float64(job.Status.TotalClusters) > job.Spec.Strategy.FailureTolerate
+}
+
+// saveStatus writes the job's status when this pass changed it: a write wakes this controller again. The first
+// completion time stays.
+func (r *Reconciler) saveStatus(ctx context.Context, job *rlarkv1alpha1.UpgradeJob, before *rlarkv1alpha1.UpgradeJobStatus) error {
+	slices.SortStableFunc(job.Status.Conditions, func(a, b rlarkv1alpha1.UpgradeJobCondition) int {
+		return cmp.Compare(a.Cluster, b.Cluster)
+	})
+	if before.CompletionTime != nil {
+		job.Status.CompletionTime = before.CompletionTime
+	}
+	if reflect.DeepEqual(*before, job.Status) {
+		return nil
+	}
+	return r.Status().Update(ctx, job)
 }

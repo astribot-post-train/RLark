@@ -3,10 +3,8 @@
 package upgrade
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"reflect"
 	"slices"
 	"time"
 
@@ -104,53 +102,17 @@ func (r *Reconciler) reconcileDeletion(ctx context.Context, job *rlarkv1alpha1.U
 // reconcileClusterUpgradeJobs creates ClusterUpgradeJob for target clusters,
 // respecting the concurrency limit in the upgrade strategy.
 func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlarkv1alpha1.UpgradeJob) error {
-	if job.Status.CompletionTime != nil {
-		return nil
-	}
-
-	clusters, err := r.getTargetClusters(ctx, job)
-	if err != nil {
-		return fmt.Errorf("get target clusters: %w", err)
-	}
-
-	var existingJobs rlarkv1alpha1.ClusterUpgradeJobList
-	if err := r.List(ctx, &existingJobs, client.MatchingLabels{"rlark.io/upgrade-job": job.Name}); err != nil {
-		return fmt.Errorf("list cluster upgrade jobs: %w", err)
-	}
-
-	children := ownedChildren(job, existingJobs.Items)
-	if exceedsFailureTolerance(job, managedRollbacks(children)) {
-		return nil
-	}
-	existingByCluster := make(map[string]struct{}, len(children))
-	active := 0
-	for _, cuj := range children {
-		existingByCluster[cuj.Labels["rlark.io/cluster"]] = struct{}{}
-		if !isTerminalPhase(cuj.Status.Phase) {
-			active++
-		}
-	}
-
-	targets, rejected, err := r.planTargets(ctx, job, clusters, existingByCluster)
+	targets, remaining, err := r.nextTargets(ctx, job)
 	if err != nil {
 		return err
 	}
-	if rejected {
-		// Account for rejected targets against the configured threshold before dispatch.
-		return r.Status().Update(ctx, job)
-	}
-	remaining := max(0, int(job.Spec.Strategy.Concurrency)-active)
 
-	for _, clusterName := range clusters {
+	for _, target := range targets {
 		if remaining == 0 {
 			break
 		}
 
-		target, planned := targets[clusterName]
-		if !planned {
-			continue
-		}
-
+		clusterName := target.cluster
 		clusterUpgradeJobName := fmt.Sprintf("%s-%s", job.Name, clusterName)
 		clusterNamespace := clusterName
 
@@ -241,17 +203,11 @@ func (r *Reconciler) aggregateStatus(ctx context.Context, job *rlarkv1alpha1.Upg
 	job.Status.UpgradedClusters = upgraded
 	job.Status.FailedClusters = failed
 	job.Status.RollbackClusters = rolledBack
-	slices.SortStableFunc(conditions, func(a, b rlarkv1alpha1.UpgradeJobCondition) int {
-		return cmp.Compare(a.Cluster, b.Cluster)
-	})
 	job.Status.Conditions = conditions
 
 	r.updatePhase(job, managedRollbacks(children))
 
-	if reflect.DeepEqual(*before, job.Status) {
-		return ctrl.Result{}, nil
-	}
-	return ctrl.Result{}, r.Status().Update(ctx, job)
+	return ctrl.Result{}, r.saveStatus(ctx, job, before)
 }
 
 // getTargetClusters returns the list of target cluster names.
@@ -321,9 +277,8 @@ func (r *Reconciler) updatePhase(job *rlarkv1alpha1.UpgradeJob, managedRolledBac
 		return
 	}
 
-	// Check if all clusters completed or failure tolerance exceeded
-	switch {
-	case completed >= job.Status.TotalClusters && job.Status.TotalClusters > 0:
+	// Check if all clusters completed
+	if completed >= job.Status.TotalClusters && job.Status.TotalClusters > 0 {
 		if job.Status.FailedClusters > 0 {
 			job.Status.Phase = rlarkv1alpha1.UpgradeJobFailed
 		} else if job.Status.RollbackClusters > 0 {
@@ -331,19 +286,22 @@ func (r *Reconciler) updatePhase(job *rlarkv1alpha1.UpgradeJob, managedRolledBac
 		} else {
 			job.Status.Phase = rlarkv1alpha1.UpgradeJobSucceeded
 		}
-	case exceedsFailureTolerance(job, managedRolledBack):
-		job.Status.Phase = rlarkv1alpha1.UpgradeJobFailed
-	default:
-		if completed > 0 {
-			job.Status.Phase = rlarkv1alpha1.UpgradeJobUpgrading
-		} else {
-			job.Status.Phase = rlarkv1alpha1.UpgradeJobPending
-		}
+		job.Status.CompletionTime = &metav1.Time{Time: time.Now()}
 		return
 	}
-	if job.Status.CompletionTime == nil {
-		now := metav1.Now()
-		job.Status.CompletionTime = &now
+
+	// Check failure tolerance
+	if exceedsFailureTolerance(job, managedRolledBack) {
+		job.Status.Phase = rlarkv1alpha1.UpgradeJobFailed
+		job.Status.CompletionTime = &metav1.Time{Time: time.Now()}
+		return
+	}
+
+	// Some clusters completed but none are actively upgrading
+	if completed > 0 {
+		job.Status.Phase = rlarkv1alpha1.UpgradeJobUpgrading
+	} else {
+		job.Status.Phase = rlarkv1alpha1.UpgradeJobPending
 	}
 }
 
