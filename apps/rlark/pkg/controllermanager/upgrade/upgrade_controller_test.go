@@ -437,7 +437,7 @@ func TestReconcileCountsRejectedTargetAgainstTolerance(t *testing.T) {
 			}
 			require.EqualValues(t, 1, updated.Status.FailedClusters)
 			require.True(t, slices.ContainsFunc(updated.Status.Conditions, func(condition rlarkv1alpha1.UpgradeJobCondition) bool {
-				return condition.Type == batchplan.TargetRejected && condition.Cluster == "legacy"
+				return condition.Type == targetRejected && condition.Cluster == "legacy"
 			}))
 		})
 	}

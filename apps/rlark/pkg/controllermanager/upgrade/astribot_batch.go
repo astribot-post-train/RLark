@@ -15,6 +15,9 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 )
 
+// targetRejected is the type of the condition of a cluster that could not be upgraded.
+const targetRejected = "TargetRejected"
+
 // plannedTarget is what one cluster's child is created with. A managed child carries the UID of the cluster it was
 // approved for.
 type plannedTarget struct {
@@ -46,7 +49,7 @@ func managedRollbacks(children []rlarkv1alpha1.ClusterUpgradeJob) int32 {
 func rejectedTargets(job *rlarkv1alpha1.UpgradeJob) []rlarkv1alpha1.UpgradeJobCondition {
 	var rejected []rlarkv1alpha1.UpgradeJobCondition
 	for _, condition := range job.Status.Conditions {
-		if condition.Type == batchplan.TargetRejected {
+		if condition.Type == targetRejected {
 			rejected = append(rejected, condition)
 		}
 	}
@@ -106,7 +109,10 @@ func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.Upgrade
 			return nil, false, err
 		}
 		if rejection != nil {
-			job.Status.Conditions = append(job.Status.Conditions, batchplan.RejectedTargetCondition(name, job.Spec.Image, rejection))
+			job.Status.Conditions = append(job.Status.Conditions, rlarkv1alpha1.UpgradeJobCondition{
+				Type: targetRejected, Cluster: name, Status: string(rlarkv1alpha1.ClusterUpgradeJobFailed),
+				Reason: rejection.Error(), TargetImage: job.Spec.Image,
+			})
 			rejected = true
 			continue
 		}

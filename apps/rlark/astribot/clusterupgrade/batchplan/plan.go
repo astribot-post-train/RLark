@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	yamlv3 "go.yaml.in/yaml/v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
 	yaml "sigs.k8s.io/yaml"
 )
@@ -38,6 +41,8 @@ type batchConfig struct {
 // configuration is nil.
 type Plan struct {
 	batchConfig
+	clusterNames  []string
+	selector      labels.Selector
 	stockImage    string
 	timeout       int64
 	managedImages clusterupgrade.ImagePlan
@@ -62,13 +67,22 @@ func Parse(spec rlark.UpgradeJobSpec) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	plan := Plan{batchConfig: batch, stockImage: spec.Image, timeout: spec.Strategy.TimeoutSeconds}
+	plan := Plan{
+		batchConfig: batch, clusterNames: spec.ClusterNames, selector: labels.Everything(),
+		stockImage: spec.Image, timeout: spec.Strategy.TimeoutSeconds,
+	}
 	if batch.Managed != nil {
 		if clusterupgrade.ValidatePinnedImage(batch.Managed.ExecutorImage) != nil {
 			return Plan{}, errors.New("managed executorImage must be pinned by sha256 digest")
 		}
-		if plan.managedImages, err = clusterupgrade.ParseImagePlan(batch.Managed.DeployConfig, clusterupgrade.ManagedNodeMode); err != nil {
+		plan.managedImages, err = clusterupgrade.ParseImagePlan(batch.Managed.DeployConfig, clusterupgrade.ManagedNodeMode)
+		if err != nil {
 			return Plan{}, fmt.Errorf("managed DeployConfig: %w", err)
+		}
+	}
+	if len(spec.ClusterNames) == 0 && spec.ClusterSelector != nil {
+		if plan.selector, err = metav1.LabelSelectorAsSelector(spec.ClusterSelector); err != nil {
+			return Plan{}, fmt.Errorf("invalid upgrade cluster selector: %w", err)
 		}
 	}
 	return plan, nil
@@ -100,6 +114,14 @@ func decodeBatchConfig(config string) (batchConfig, error) {
 		return batch, nil
 	}
 	return batch, clusterupgrade.ValidateStockConfig(*batch.Stock, "stock batch")
+}
+
+// Selects reports whether the batch asks for the cluster: names win over the selector, as in the upstream controller.
+func (p Plan) Selects(cluster rlark.Cluster) bool {
+	if len(p.clusterNames) > 0 {
+		return slices.Contains(p.clusterNames, cluster.Name)
+	}
+	return p.selector.Matches(labels.Set(cluster.Labels))
 }
 
 func (p Plan) ForCluster(cluster rlark.Cluster) (Target, error) {
@@ -144,4 +166,38 @@ func (p Plan) managedTarget(cluster rlark.Cluster) (Target, error) {
 		// The Job, its rollback and one Lease handoff.
 		GrantLifetime: 2*time.Duration(p.timeout)*time.Second + clusterupgrade.ExecutorHandoff,
 	}, nil
+}
+
+// Preflight stops an Astribot target before the stock installer can run. A
+// batch passes while one of its targets can be upgraded.
+func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
+	plan, err := Parse(spec)
+	if err != nil {
+		return err
+	}
+	targets := spec.ClusterNames
+	if len(targets) == 0 {
+		for _, cluster := range clusters {
+			if plan.Selects(cluster) {
+				targets = append(targets, cluster.Name)
+			}
+		}
+		slices.Sort(targets)
+	}
+	if len(targets) == 0 {
+		return errors.New("no clusters match the upgrade targets")
+	}
+	var rejected []error
+	for _, name := range targets {
+		at := slices.IndexFunc(clusters, func(cluster rlark.Cluster) bool { return cluster.Name == name })
+		if at < 0 {
+			rejected = append(rejected, fmt.Errorf("upgrade target cluster %s does not exist", name))
+		} else if _, err := plan.ForCluster(clusters[at]); err != nil {
+			rejected = append(rejected, fmt.Errorf("upgrade target %s: %w", name, err))
+		}
+	}
+	if len(rejected) == len(targets) {
+		return errors.Join(rejected...)
+	}
+	return nil
 }

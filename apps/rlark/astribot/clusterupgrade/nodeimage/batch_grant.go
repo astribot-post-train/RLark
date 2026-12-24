@@ -9,7 +9,9 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	appsv1 "k8s.io/api/apps/v1"
+	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -49,7 +51,11 @@ func (b broker) approvedTarget(ctx context.Context, cluster *rlark.Cluster,
 	if err != nil {
 		return batchplan.Target{}, err
 	}
-	target, err := batchplan.TargetFor(parent.Spec, *cluster)
+	plan, err := batchplan.Parse(parent.Spec)
+	if err != nil || !plan.Selects(*cluster) {
+		return batchplan.Target{}, errNoGrant
+	}
+	target, err := plan.ForCluster(*cluster)
 	if err != nil || !target.Managed {
 		return batchplan.Target{}, errNoGrant
 	}
@@ -83,6 +89,37 @@ func (b broker) activeAttempt(ctx context.Context, cluster *rlark.Cluster,
 		return child, parent, errNoGrant
 	}
 	return child, parent, nil
+}
+
+// Effective permissions can differ from the role templates. Old Agents must
+// refresh their roles before the management plane can trust child provenance.
+func verifyBatchWriters(ctx context.Context, management kubernetes.Interface, namespace, child, parent string) error {
+	identity := "system:serviceaccount:" + namespace + ":" + apis.RLarkAgentServiceAccountName
+	groups := []string{"system:serviceaccounts", "system:serviceaccounts:" + namespace, "system:authenticated"}
+	for _, target := range []authv1.ResourceAttributes{
+		{Resource: "clusterupgradejobs", Namespace: namespace, Name: child},
+		{Resource: "upgradejobs", Name: parent},
+		{Resource: "clusters", Name: namespace},
+	} {
+		target.Group = rlark.GroupVersion.Group
+		for _, verb := range []string{"create", "update", "patch", "delete", "deletecollection"} {
+			attributes := target
+			attributes.Verb = verb
+			if verb == "create" || verb == "deletecollection" {
+				attributes.Name = ""
+			}
+			sar, err := management.AuthorizationV1().SubjectAccessReviews().Create(ctx, &authv1.SubjectAccessReview{
+				Spec: authv1.SubjectAccessReviewSpec{User: identity, Groups: groups, ResourceAttributes: &attributes},
+			}, metav1.CreateOptions{})
+			if err != nil {
+				return err
+			}
+			if sar.Status.Allowed || sar.Status.EvaluationError != "" {
+				return clusterupgrade.ErrBatchAuthority
+			}
+		}
+	}
+	return nil
 }
 
 // managedBaseline returns the member's node Agent DaemonSet once it runs the
