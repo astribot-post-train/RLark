@@ -113,7 +113,7 @@ func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHo
 	resuming types.UID) (bool, error) {
 	child, heldByJob := strings.CutPrefix(previousHolder, upgradeJobHolder)
 	former := strings.Split(previousExecutor, "/") // as leaseExecutor names it
-	if !heldByJob || len(former) != 3 || slices.Contains(former, "") {
+	if !heldByJob || len(former) != 3 {
 		return false, nil
 	}
 	podName, podUID, jobUID := former[0], former[1], former[2]

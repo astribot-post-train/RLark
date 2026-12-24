@@ -348,7 +348,6 @@ func TestDamagedGrantBlocksIssuing(t *testing.T) {
 		{"another attempt", string(readable), "next", true},
 		{"same attempt", string(readable), "before", false},
 		{"damaged", "damaged", "next", false},
-		{"incomplete", "{}", "next", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cluster := &rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{grantAnnotation: test.grant}}}

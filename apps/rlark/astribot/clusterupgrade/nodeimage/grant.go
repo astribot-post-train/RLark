@@ -69,23 +69,16 @@ func readGrant(cluster *rlark.Cluster, childUID types.UID) (imageGrant, error) {
 // proves nothing about its attempt and blocks until an operator removes it.
 func mayIssueGrant(cluster *rlark.Cluster, childUID types.UID) bool {
 	existing := cluster.Annotations[grantAnnotation]
-	if existing == "" {
-		return true
-	}
 	var previous imageGrant
-	readable := json.Unmarshal([]byte(existing), &previous) == nil && previous.ChildUID != "" && !previous.Expires.IsZero()
-	return readable && previous.ChildUID != childUID
+	return existing == "" || (json.Unmarshal([]byte(existing), &previous) == nil && previous.ChildUID != childUID)
 }
 
 // declaredImage is the node Agent image that a grant in this phase declares.
 func declaredImage(grant imageGrant) string {
-	switch grant.Phase {
-	case grantApproved, grantRolledBack:
-		return grant.Before
-	case grantApplied:
+	if grant.Phase == grantApplied {
 		return grant.Target
 	}
-	return ""
+	return grant.Before
 }
 
 func managedNodeDaemonSet(ds *appsv1.DaemonSet) bool {
