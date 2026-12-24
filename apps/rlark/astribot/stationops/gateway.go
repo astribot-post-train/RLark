@@ -47,7 +47,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	request := r.Clone(context.WithValue(r.Context(), actorKey{}, actor))
 	request.Header.Del("Authorization")
 	request.Header.Del("Cookie")
-	request.Header.Set("X-IAM-User", actor)
+	request.Header.Del("X-IAM-User") // the caller's own: handlers read actorOf
 	w.Header().Set("Cache-Control", "no-store")
 	g.routes.ServeHTTP(w, request)
 }

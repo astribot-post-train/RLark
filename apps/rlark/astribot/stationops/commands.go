@@ -195,16 +195,12 @@ func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind comman
 }
 
 func (h CommandRoutes) restart(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		ClusterID string `json:"cluster_id"`
-		NodeUID   string `json:"node_uid"`
-		ID        string `json:"request_id"`
-	}
-	if !decode(w, r, &input) {
+	var request Request
+	if !decode(w, r, &request) || request.Name != "" { // the address names the robot, never the body
 		http.Error(w, "invalid restart request", http.StatusBadRequest)
 		return
 	}
-	request := Request{ID: input.ID, Target: Target{ClusterID: input.ClusterID, Name: r.PathValue("name"), NodeUID: input.NodeUID}}
+	request.Name = r.PathValue("name")
 	namespace := r.URL.Query().Get("namespace")
 	if !request.valid() || len(validation.IsDNS1123Label(namespace)) != 0 {
 		http.Error(w, "invalid robot target, namespace or request ID", http.StatusBadRequest)

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,23 +87,26 @@ func TestStationOperatorCredentialReachesOnlyDedicatedGateway(t *testing.T) {
 		response.Header().Get("X-IAM-Upstream") != "" {
 		t.Fatalf("IAM issued an unrelated credential: %d", response.Code)
 	}
-	const target = "/api/v1/station/summary?cluster_id=test"
-	response := call("/internal/authorize", http.MethodGet, target)
+	const target = "/api/v1/rlinf.io/v1alpha1/nodes/r1/machine-restart?namespace=member"
+	response := call("/internal/authorize", http.MethodPost, target)
 	credential := response.Header().Get("X-IAM-Upstream")
 	if response.Code != 200 || credential == "" || response.Header().Get("X-IAM-Route") != "station-operator" {
 		t.Fatalf("IAM did not route to the station gateway: %d", response.Code)
 	}
+	commands, journal := http.NewServeMux(), &submitted{}
+	stationops.CommandRoutes{Targets: memberStation{}, Restarts: journal}.Register(commands)
 	gateway := stationops.NewGateway(public, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" || r.Header.Get("X-IAM-User") != "robot-operator-fixture" {
-			t.Error("gateway did not replace untrusted account information")
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-IAM-User") != "" {
+			t.Error("gateway passed on untrusted account information")
 		}
-		w.WriteHeader(http.StatusOK)
+		commands.ServeHTTP(w, r)
 	}))
 	for _, check := range []struct {
 		path string
 		want int
-	}{{target, 200}, {"/api/v1/station/summary?cluster_id=other", 401}} {
-		request := httptest.NewRequest(http.MethodGet, check.path, nil)
+	}{{target, 202}, {strings.Replace(target, "r1", "r2", 1), 401}} {
+		body := strings.NewReader(`{"cluster_id":"test","node_uid":"instance","request_id":"once"}`)
+		request := httptest.NewRequest(http.MethodPost, check.path, body)
 		request.Header.Set("Authorization", "Bearer "+credential)
 		request.Header.Set("X-IAM-User", "admin")
 		recorder := httptest.NewRecorder()
@@ -111,6 +115,24 @@ func TestStationOperatorCredentialReachesOnlyDedicatedGateway(t *testing.T) {
 			t.Errorf("status %s = %d, want %d", check.path, recorder.Code, check.want)
 		}
 	}
+	if len(journal.actors) != 1 || journal.actors[0] != "robot-operator-fixture" {
+		t.Errorf("commands were recorded for %v, want the signed-in account", journal.actors)
+	}
+}
+
+// memberStation finds every target, in the agent namespace "member".
+type memberStation struct{}
+
+func (memberStation) Resolve(context.Context, stationops.Target) (string, error) {
+	return "member", nil
+}
+
+// submitted keeps who the commands were recorded for.
+type submitted struct{ actors []string }
+
+func (s *submitted) Submit(_ context.Context, command stationops.Command, _ time.Time) (bool, error) {
+	s.actors = append(s.actors, command.Actor)
+	return true, nil
 }
 
 func TestStationOperatorCanaryRejectsOtherExistingSessions(t *testing.T) {
