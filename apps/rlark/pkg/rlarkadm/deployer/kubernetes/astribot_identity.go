@@ -33,10 +33,6 @@ func (d *Installer) postDeployKCP(ctx context.Context, clientset *kubernetes.Cli
 // only: kcp writes it anew at every start, so a component given it would be turned away after kcp's
 // first restart.
 func issueKCPIdentities(ctx context.Context, kubeconfig string, clientset *kubernetes.Clientset, podName string, admin []byte) error {
-	restConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
-	if err != nil {
-		return fmt.Errorf("build kubeconfig: %w", err)
-	}
 	adminConfig, err := clientcmd.Load(admin)
 	if err != nil {
 		return fmt.Errorf("kcp admin kubeconfig: %w", err)
@@ -45,29 +41,15 @@ func issueKCPIdentities(ctx context.Context, kubeconfig string, clientset *kuber
 	if err != nil {
 		return fmt.Errorf("kcp admin kubeconfig, context %q: %w", identity.RootContext, err)
 	}
-	// The components reach kcp where its administrator kubeconfig says; this machine reaches it
-	// through a port forward to the kcp Pod, checking kcp's certificate for that same name.
-	server := kcpConfig.Host
-	local, stop, err := forwardKCP(restConfig, clientset, podName)
+	kcp, stop, err := reachKCP(kubeconfig, clientset, podName, *kcpConfig)
 	if err != nil {
 		return err
 	}
 	defer close(stop)
-	u, err := url.Parse(server)
-	if err != nil {
-		return err
-	}
-	kcpConfig.ServerName = u.Hostname()
-	u.Host = "127.0.0.1:" + strconv.Itoa(local)
-	kcpConfig.Host = u.String()
-	kcp, err := kubernetes.NewForConfig(kcpConfig)
-	if err != nil {
-		return err
-	}
 
 	store := identity.Secrets{Client: clientset, Namespace: constants.Namespace}
 	for _, c := range identity.RLark() {
-		cred, err := identity.Issue(ctx, kcp, c, server, kcpConfig.CAData)
+		cred, err := identity.Issue(ctx, kcp, c, kcpConfig.Host, kcpConfig.CAData)
 		if err != nil {
 			return fmt.Errorf("identity of %s: %w", c.Name, err)
 		}
@@ -77,6 +59,32 @@ func issueKCPIdentities(ctx context.Context, kubeconfig string, clientset *kuber
 		log.GetLogger().Info("kcp identity issued", "component", c.Name, "token", cred.Secret, "in", store.Where(c))
 	}
 	return nil
+}
+
+// reachKCP connects to kcp until stop is closed. The components reach kcp where its administrator kubeconfig says;
+// this machine reaches it through a port forward to the kcp Pod, checking kcp's certificate for that same name.
+func reachKCP(kubeconfig string, clientset *kubernetes.Clientset, podName string, config rest.Config) (*kubernetes.Clientset, chan struct{}, error) {
+	server, err := url.Parse(config.Host)
+	if err != nil {
+		return nil, nil, err
+	}
+	restConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("build kubeconfig: %w", err)
+	}
+	port, stop, err := forwardKCP(restConfig, clientset, podName)
+	if err != nil {
+		return nil, nil, err
+	}
+	config.ServerName = server.Hostname()
+	server.Host = "127.0.0.1:" + strconv.Itoa(port)
+	config.Host = server.String()
+	kcp, err := kubernetes.NewForConfig(&config)
+	if err != nil {
+		close(stop)
+		return nil, nil, err
+	}
+	return kcp, stop, nil
 }
 
 // forwardKCP forwards a local port to kcp's port in its Pod until stop is closed.
