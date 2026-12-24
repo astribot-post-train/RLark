@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -60,6 +61,40 @@ type serviceAccountRequest struct {
 type tokenDelivery struct {
 	Clusters   []string `json:"clusters"`
 	SecretName string   `json:"secret_name"`
+}
+
+// complete fills in what the request leaves to its defaults, and refuses a name or role there cannot be.
+func (req *serviceAccountRequest) complete() *refuse.Refusal {
+	req.Name = strings.TrimSpace(req.Name)
+	req.Role = cmp.Or(req.Role, "user")
+	if len(req.TenantIDs) == 0 {
+		req.TenantIDs = []string{tenant.DefaultID}
+	}
+	validName := len(validation.IsDNS1123Label(req.Name)) == 0 && len(req.Name) <= 40
+	if !validName || !slices.Contains([]string{"user", roleOperator, roleAdmin}, req.Role) {
+		return refuse.Invalid("name must be a DNS label of at most 40 characters and role user, operator or admin")
+	}
+	return nil
+}
+
+// secret is what is stored of the account, without its token.
+func (req *serviceAccountRequest) secret(namespace string) *v1.Secret {
+	secret := &v1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: serviceAccountSecretName(req.Name), Namespace: namespace,
+			Labels: map[string]string{serviceAccountLabel: "true"},
+		},
+		Type: v1.SecretTypeOpaque,
+		Data: map[string][]byte{
+			"name": []byte(req.Name), "description": []byte(req.Description), "role": []byte(req.Role),
+			"tenant-ids": []byte(strings.Join(req.TenantIDs, ",")),
+		},
+	}
+	if req.Deliver != nil {
+		secret.Data["deliver-clusters"] = []byte(strings.Join(req.Deliver.Clusters, ","))
+		secret.Data["deliver-secret"] = []byte(req.Deliver.SecretName)
+	}
+	return secret
 }
 
 type serviceAccountView struct {
@@ -171,39 +206,16 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	req.Name = strings.TrimSpace(req.Name)
-	if req.Role == "" {
-		req.Role = "user"
+	refused := req.complete()
+	if refused == nil && req.Deliver != nil {
+		// Checked before anything is stored: the account and its delivery are one request.
+		refused = g.tokenDeliveryRefusal(c.Request.Context(), req.Deliver)
 	}
-	if len(req.TenantIDs) == 0 {
-		req.TenantIDs = []string{tenant.DefaultID}
-	}
-	validName := len(validation.IsDNS1123Label(req.Name)) == 0 && len(req.Name) <= 40
-	if !validName || !slices.Contains([]string{"user", roleOperator, roleAdmin}, req.Role) {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest,
-			"name must be a DNS label of at most 40 characters and role user, operator or admin")
+	if refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
-	data := map[string][]byte{
-		"name": []byte(req.Name), "description": []byte(req.Description), "role": []byte(req.Role),
-		"tenant-ids": []byte(strings.Join(req.TenantIDs, ",")),
-	}
-	if req.Deliver != nil {
-		// Checked before anything is stored: the account and its delivery are one request.
-		if refused := g.tokenDeliveryRefusal(c.Request.Context(), req.Deliver); refused != nil {
-			respondRefusal(c, refused)
-			return
-		}
-		data["deliver-clusters"] = []byte(strings.Join(req.Deliver.Clusters, ","))
-		data["deliver-secret"] = []byte(req.Deliver.SecretName)
-	}
-	secret := &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: serviceAccountSecretName(req.Name), Namespace: g.managementNamespace(),
-			Labels: map[string]string{serviceAccountLabel: "true"},
-		},
-		Type: v1.SecretTypeOpaque, Data: data,
-	}
+	secret := req.secret(g.managementNamespace())
 	tenant.SetIdentity(secret, tenant.DefaultID, c.GetString(authSubjectKey))
 	answer, err := g.issueServiceAccountToken(c.Request.Context(), c.GetString(authSubjectKey), secret, true)
 	if errors.IsAlreadyExists(err) {
