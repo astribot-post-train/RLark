@@ -163,11 +163,11 @@ func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJ
 	view := Machine{
 		Name: machine.Name, Site: spec.Site, NodeClass: spec.NodeClass, Source: spec.Source,
 		Phase: string(status.Phase), Problem: status.Problem, Message: status.Message, Serial: status.Serial, BodySerial: status.BodySerial,
-		InspectedAt: timeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint, HostKeyFingerprint: entry.HostKeyFingerprint,
-		Address: entry.Address, MAC: entry.MAC, LastSeen: timeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
+		InspectedAt: TimeText(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint, HostKeyFingerprint: entry.HostKeyFingerprint,
+		Address: entry.Address, MAC: entry.MAC, LastSeen: TimeText(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
 		Port: int64(entry.Port), HostKeyAlgorithm: entry.HostKeyAlgorithm, Banner: entry.Banner,
 		ClusterID: status.ClusterID, NodeName: status.NodeName,
-		RequestedBy: admit.RequestedBy, RequestedAt: timeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
+		RequestedBy: admit.RequestedBy, RequestedAt: TimeText(&admit.RequestedAt), AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
 		Operation:        status.Operation,
 		Join:             presentJoin(joins[machine.Name], status.Operation, machine.Generation),
 		ObservedIdentity: status.ObservedIdentity,
@@ -212,8 +212,8 @@ func ClassModel(model string, labels map[string]string) string {
 	return cmp.Or(model, labels["rlark.io/robot-model"])
 }
 
-// timeText normalises t to UTC RFC3339, or returns "" without one.
-func timeText(t *metav1.Time) string {
+// TimeText normalises t to UTC RFC3339, or returns "" without one.
+func TimeText(t *metav1.Time) string {
 	if t == nil || t.IsZero() {
 		return ""
 	}

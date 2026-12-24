@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -106,13 +105,6 @@ type siteNodeLink struct {
 	LatestHandshake string `json:"latest_handshake,omitempty"`
 }
 
-func formatMetaTime(t *metav1.Time) string {
-	if t == nil || t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
-}
-
 // siteNodes is, for one cluster, every unretired site node (NetworkEnrollment) with its RLark Node's labels, by name.
 func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]siteNode, error) {
 	ctx := c.Request.Context()
@@ -187,9 +179,9 @@ func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment,
 	if clock := enrollment.Status.Clock; clock != nil {
 		// Passed on for display as station-controller wrote it; no metric is labelled with it.
 		result.Clock = &siteNodeClock{
-			State: string(clock.State), Since: formatMetaTime(&clock.Since), Reason: clock.Reason,
+			State: string(clock.State), Since: stations.TimeText(&clock.Since), Reason: clock.Reason,
 			OffsetMS: float64(clock.OffsetMicroseconds) / 1000, RoundTripMS: float64(clock.RoundTripMicroseconds) / 1000,
-			MaxOffsetMS: int64(clock.MaxOffsetMilliseconds), MeasuredAt: formatMetaTime(clock.MeasuredAt),
+			MaxOffsetMS: int64(clock.MaxOffsetMilliseconds), MeasuredAt: stations.TimeText(clock.MeasuredAt),
 		}
 	}
 	// A node without a key is not in the tunnel network.
@@ -202,7 +194,7 @@ func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment,
 // takeReport fills in what the node's last report says of it.
 func (result *siteNode) takeReport(report *stationv1alpha1.NetworkEnrollmentNode) {
 	result.Phase, result.Reboots = string(report.State), report.Reboots
-	result.LastSeenTime, result.BootTime = formatMetaTime(report.LastSeenTime), formatMetaTime(report.BootTime)
+	result.LastSeenTime, result.BootTime = stations.TimeText(report.LastSeenTime), stations.TimeText(report.BootTime)
 	result.Online = report.State == stationv1alpha1.NodeStateBound
 	for _, condition := range report.Conditions {
 		switch condition.Type {
@@ -222,7 +214,7 @@ func siteNodeNetworkOf(enrollment *stationv1alpha1.NetworkEnrollment) *siteNodeN
 	}
 	for _, link := range status.Links {
 		network.Links = append(network.Links, siteNodeLink{
-			Hub: link.Hub, State: string(link.State), Since: formatMetaTime(&link.Since), LatestHandshake: formatMetaTime(link.LatestHandshake),
+			Hub: link.Hub, State: string(link.State), Since: stations.TimeText(&link.Since), LatestHandshake: stations.TimeText(link.LatestHandshake),
 		})
 	}
 	return network

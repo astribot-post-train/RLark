@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
@@ -80,7 +81,7 @@ func serviceAccountFromSecret(secret *v1.Secret) serviceAccountView {
 	return serviceAccountView{
 		Name: string(secret.Data["name"]), Description: string(secret.Data["description"]), Role: string(secret.Data["role"]),
 		TenantIDs: list("tenant-ids"), DeliverClusters: list("deliver-clusters"), DeliverSecret: string(secret.Data["deliver-secret"]),
-		CreatedBy: secret.Annotations[tenant.CreatedByAnnotation], CreatedAt: secret.CreationTimestamp.UTC().Format("2006-01-02T15:04:05Z"),
+		CreatedBy: secret.Annotations[tenant.CreatedByAnnotation], CreatedAt: stations.TimeText(&secret.CreationTimestamp),
 	}
 }
 

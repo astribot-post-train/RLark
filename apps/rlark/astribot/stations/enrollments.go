@@ -208,5 +208,5 @@ func lastSeen(record *stationv1alpha1.NetworkEnrollment) string {
 	if record.Status.Node == nil {
 		return ""
 	}
-	return timeText(record.Status.Node.LastSeenTime)
+	return TimeText(record.Status.Node.LastSeenTime)
 }
