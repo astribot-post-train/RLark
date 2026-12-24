@@ -142,6 +142,12 @@ func TestReadTree(t *testing.T) {
 		written.Addons["s1u-robot"].Version != "v1.4.0" || written.Addons["s1u-robot"].After[0] != "site-registry" {
 		t.Errorf("candidate: %+v", written)
 	}
+	// A quick release builds one image and keeps the base's of every other component the site runs.
+	for _, component := range []string{"astribot-iam", "rlark-upgrade"} {
+		if image := written.Images[component]; image == "" || image != base.Images[component] {
+			t.Errorf("the candidate's %s is %q, the base's %q", component, image, base.Images[component])
+		}
+	}
 	// What the tree pins: its images, its values of the base's Addons and of Addons the base has not.
 	if written.Images["cluster-check"] != "registry.rlark.internal:5443/mirror/ubuntu@sha256:45e9" || written.Addons["site-registry"].Values["relayImage"] != "{{images.relay}}" ||
 		written.Addons["site-registry"].Values["prewarm"] == "" || written.Addons["nvidia-gpu"].Version != "v0.1.2" {

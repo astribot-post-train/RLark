@@ -48,6 +48,7 @@ const (
 	newRobot = "registry.rlark.internal:5443/rlark/s1u-robot@sha256:88888888888800000000000000000000000000000000000000000000000000d2"
 	device   = "registry.rlark.internal:5443/fleet/robot@sha256:99999999999900000000000000000000000000000000000000000000000000e1"
 	cache    = "registry.rlark.internal:5443/rlark/registry@sha256:aaaaaaaaaaaa00000000000000000000000000000000000000000000000000f1"
+	upgrade  = "registry.rlark.internal:5443/rlark/rlark-upgrade@sha256:bbbbbbbbbbbb00000000000000000000000000000000000000000000000000a3"
 )
 
 // fakeSite is a site of two clusters that does
@@ -452,6 +453,7 @@ images:
   rlark-controller-manager: *rlark
   rlark-gateway: *rlark
   rlark-ui: ` + newUI + `
+  astribot-iam: *rlark
   station-api: *rlark
   station-controller: *rlark
   station-agent: ` + station + `
@@ -459,6 +461,7 @@ images:
   cluster-agent: *rlark
   node-agent: *rlark
   tools: ` + oldRLark + `
+  rlark-upgrade: ` + upgrade + `
   s1u-robot: ` + newRobot + `
   fleet-robot: ` + device + `
   site-registry: ` + cache + `

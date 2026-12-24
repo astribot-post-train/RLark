@@ -16,9 +16,9 @@ import (
 // Components are the images a release names, one per component even where
 // several are built as one image: each is read back by itself.
 var Components = []string{
-	"rlark-server", "rlark-controller-manager", "rlark-gateway", "rlark-ui",
+	"rlark-server", "rlark-controller-manager", "rlark-gateway", "rlark-ui", "astribot-iam",
 	"station-api", "station-controller", "station-agent", "station-wireguard",
-	"cluster-agent", "node-agent", "tools",
+	"cluster-agent", "node-agent", "tools", "rlark-upgrade",
 }
 
 // Release is what a release is, the same for every environment that runs it: the commits it is built from, the image
