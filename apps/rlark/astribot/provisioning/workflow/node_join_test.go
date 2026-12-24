@@ -558,7 +558,7 @@ func TestARetriedTunnelIsWaitedForAnew(t *testing.T) {
 	status := newJoinStatus("SHA256:box")
 	status.Phase = rlarkv1alpha1.ClusterProvisionFailed
 	status.Facts = rlarkv1alpha1.NodeJoinFacts{Route: rlarkv1alpha1.NodeJoinRouteTunnel, DeclaredHub: true, TunnelAddress: "10.254.240.6", MachineFacts: rlarkv1alpha1.MachineFacts{PublicKey: joinKey}}
-	addTiming(&status.Facts, "status.declared", time.Now().Add(-time.Hour))
+	addTiming(&status.Facts.Timings, "status.declared", time.Now().Add(-time.Hour))
 	setStage(&status.StagedRunStatus, stageTunnel, rlarkv1alpha1.ClusterProvisionStageFailed, "", "no answer")
 	if _, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Create(context.Background(), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box"},
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}}, Status: status}, metav1.CreateOptions{}); err != nil {

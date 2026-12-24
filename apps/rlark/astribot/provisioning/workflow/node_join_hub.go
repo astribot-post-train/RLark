@@ -69,7 +69,7 @@ func (r *nodeJoinRun) declare(ctx context.Context) (string, error) {
 	}
 	declaredAt := time.Now()
 	facts.TunnelAddress, facts.DeclaredHub, facts.DeclaredGeneration = address, true, generation
-	addTiming(facts, "hub declared", declaredAt)
+	addTiming(&facts.Timings, "hub declared", declaredAt)
 	// Written before the wait: a join cut off there and cleared takes its declaration out again.
 	if err := r.saveFacts(ctx); err != nil {
 		return "", fmt.Errorf("record the hub declaration: %w", err)
@@ -85,7 +85,7 @@ func (r *nodeJoinRun) declare(ctx context.Context) (string, error) {
 	if err != nil {
 		return readback, err
 	}
-	addTiming(facts, "status.declared", time.Now())
+	addTiming(&facts.Timings, "status.declared", time.Now())
 	sum := sha256.Sum256([]byte(document))
 	return fmt.Sprintf("%s; status.declared document %s… (published %s after the declaration)",
 		readback, hex.EncodeToString(sum[:])[:12], time.Since(declaredAt).Round(time.Second)), nil

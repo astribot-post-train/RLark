@@ -138,27 +138,33 @@ func (r *joinClear) planUnreported(admission *stationv1alpha1.NodeAdmission, ret
 		facts := r.j.Status.Facts
 		// Not retired by this join, its code may have been redeemed: with the machine gone too, nothing shows whose the
 		// hub declaration is.
-		if lost := facts.DeclaredHub && facts.AdmissionIssuedAt != nil && retired == ""; lost && r.machineGone {
+		mayBeRedeemed := facts.AdmissionIssuedAt != nil && retired == ""
+		if mayBeRedeemed && facts.DeclaredHub && r.machineGone {
 			return 0, admissionCleanupConflict(r.j,
 				"issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
 		}
 		return undoUnredeemed, nil
 	}
-	issuedByJoin := admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] == string(r.j.UID)
-	redeemed := !admission.Spec.RedeemedAt.IsZero() || admission.Spec.PublicKey != ""
-	unused := issuedByJoin && !redeemed
-	switch {
-	case unused && retired != "" && retired != admission.UID:
-		return 0, admissionCleanupConflict(r.j, "the Admission identity does not match the original cleanup")
-	case unused:
+	if r.unusedCode(admission) {
+		if retired != "" && retired != admission.UID {
+			return 0, admissionCleanupConflict(r.j, "the Admission identity does not match the original cleanup")
+		}
 		return retireAdmission, nil
-	case retired != "":
+	}
+	if retired != "" {
 		return 0, admissionCleanupConflict(r.j, "an Admission that replaced or consumed the retired code is still present")
-	case !r.machineGone:
+	}
+	if !r.machineGone {
 		return 0, errors.New("the admission may already belong to a Node; " +
 			"use Site Nodes to inspect it or select machine_gone to clear only the SSH attempt")
 	}
 	return preserveAdmission, nil
+}
+
+// unusedCode is whether the admission is of this join's own code, which no machine has redeemed.
+func (r *joinClear) unusedCode(admission *stationv1alpha1.NodeAdmission) bool {
+	issuedByJoin := admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] == string(r.j.UID)
+	return issuedByJoin && admission.Spec.RedeemedAt.IsZero() && admission.Spec.PublicKey == ""
 }
 
 // unredeemed takes away what a join left before its code's line ran: what it put on the machine, when the password is

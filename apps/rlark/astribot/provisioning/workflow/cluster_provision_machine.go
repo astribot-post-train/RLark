@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -92,10 +91,11 @@ func (r *provisionRun) controlPlane(ctx context.Context) (string, error) {
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "start_tunnel"), strings.NewReader(document), nil); err != nil {
 		return "", err
 	}
-	tunnel, err := tunnelWait{
+	wait := tunnelWait{
 		run: r.stagedRun, stage: stageControlPlane, self: p.Name + "/" + facts.NodeName, document: document,
-		endpoint: p.Spec.Machine.TunnelEndpoint, facts: &rlarkv1alpha1.NodeJoinFacts{},
-	}.await(ctx)
+		endpoint: p.Spec.Machine.TunnelEndpoint,
+	}
+	tunnel, err := wait.await(ctx)
 	if err != nil {
 		return tunnel, err
 	}

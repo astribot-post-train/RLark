@@ -132,8 +132,8 @@ func (r *nodeJoinRun) audit(ctx context.Context, stage string, state rlarkv1alph
 }
 
 // addTiming records when one step of the join was seen, once.
-func addTiming(facts *rlarkv1alpha1.NodeJoinFacts, event string, at time.Time) {
-	if !slices.ContainsFunc(facts.Timings, func(t rlarkv1alpha1.NodeJoinTiming) bool { return t.Event == event }) {
-		facts.Timings = append(facts.Timings, rlarkv1alpha1.NodeJoinTiming{Event: event, At: metav1.NewTime(at)})
+func addTiming(timings *[]rlarkv1alpha1.NodeJoinTiming, event string, at time.Time) {
+	if !slices.ContainsFunc(*timings, func(t rlarkv1alpha1.NodeJoinTiming) bool { return t.Event == event }) {
+		*timings = append(*timings, rlarkv1alpha1.NodeJoinTiming{Event: event, At: metav1.NewTime(at)})
 	}
 }

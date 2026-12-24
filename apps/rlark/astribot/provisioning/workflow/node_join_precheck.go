@@ -18,7 +18,8 @@ func (r *nodeJoinRun) precheck(ctx context.Context) (string, error) {
 	read, readback, err := provisioning.ReadMachine(ctx, machine, joinDiskFloor)
 	facts := &j.Status.Facts
 	facts.MachineFacts = read.MachineFacts
-	login := fmt.Sprintf("%s, host key %s; node %s", joinLoginOf(j), j.Status.HostKey, j.Spec.NodeName)
+	recorded := joinLoginOf(j)
+	login := fmt.Sprintf("%s, host key %s; node %s", recorded, recorded.HostKey, j.Spec.NodeName)
 	if err != nil {
 		return login + "; " + readback, err
 	}

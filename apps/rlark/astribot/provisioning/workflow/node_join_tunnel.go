@@ -34,10 +34,12 @@ func (r *nodeJoinRun) tunnel(ctx context.Context) (string, error) {
 		return "", err
 	}
 	started := provisioning.LastLine(out, "tunnel service started")
-	readback, err := tunnelWait{
+	wait := tunnelWait{
 		run: r.stagedRun, stage: stageTunnel, self: joinIdentity(j), document: document,
-		endpoint: joinTunnelEndpoint(j), facts: &j.Status.Facts,
-	}.await(ctx)
+		endpoint: joinTunnelEndpoint(j), timings: j.Status.Facts.Timings,
+	}
+	readback, err := wait.await(ctx)
+	j.Status.Facts.Timings = wait.timings
 	return started + "; " + readback, err
 }
 
@@ -64,14 +66,14 @@ type tunnelWait struct {
 	self, document, endpoint string
 	// since is when await began, not the declaration: a retry after the network was repaired waits as long.
 	since time.Time
-	// facts get the time each step was seen.
-	facts *rlarkv1alpha1.NodeJoinFacts
+	// timings are the moments of the run so far, to which the wait adds those it sees.
+	timings []rlarkv1alpha1.NodeJoinTiming
 }
 
 // await waits until Station API answers the machine at its tunnel address, which is what a code's line redeems through
 // and what the machine's control plane is reached by. It fails on what stationidentity.JudgePropagation reads from the
 // evidence of each round, and after PropagationLongest and tunnelAnswerWithin from since whatever it reads.
-func (w tunnelWait) await(ctx context.Context) (string, error) {
+func (w *tunnelWait) await(ctx context.Context) (string, error) {
 	address := w.run.g.stationBootstrap.TunnelAddress()
 	w.since = w.run.g.now()
 	state := stationidentity.PropagationState{Since: w.since}
@@ -88,15 +90,15 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 		message, verdict := stationidentity.JudgePropagation(&state, seen.peers, seen.handshakes, seen.keepalive, w.endpoint, seen.at)
 		waited := seen.at.Sub(w.since)
 		if seen.answered {
-			addTiming(w.facts, "Station API answered through the tunnel", seen.at)
+			addTiming(&w.timings, "Station API answered through the tunnel", seen.at)
 			return fmt.Sprintf("%s; Station API %s answered through the tunnel; %s; took %s",
-				message, address, describeTimings(w.facts.Timings), waited.Round(time.Second)), nil
+				message, address, describeTimings(w.timings), waited.Round(time.Second)), nil
 		}
 		if verdict == nil {
 			verdict = w.overdue(address, message, seen.at, shaken)
 		}
 		if verdict != nil {
-			return describeTimings(w.facts.Timings), verdict
+			return describeTimings(w.timings), verdict
 		}
 		w.run.line(ctx, w.stage, message)
 		time.Sleep(w.run.g.waitStep)
@@ -105,7 +107,7 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 
 // overdue ends a wait in which Station API has stayed silent too long, at a time when the evidence (message) names no
 // fault: since a peer first shook hands (shaken, zero before that), or in all.
-func (w tunnelWait) overdue(address, message string, at, shaken time.Time) error {
+func (w *tunnelWait) overdue(address, message string, at, shaken time.Time) error {
 	// The longest the evidence allows, whatever it says: the wait does not hold its stage Running.
 	const longest = stationidentity.PropagationLongest + tunnelAnswerWithin
 	if !shaken.IsZero() && at.Sub(shaken) > tunnelAnswerWithin {
@@ -131,7 +133,7 @@ type tunnelEvidence struct {
 // look reads the machine's handshakes and, for every peer the machine's document dials, whether the peer's latest report
 // names the machine (its tunnel has taken the machine's key). The packets of its probe make the machine's kernel shake
 // hands again, which it stops doing 90 s after an unanswered try.
-func (w tunnelWait) look(ctx context.Context, address string, enrolled *stationidentity.KeyIndex) (tunnelEvidence, error) {
+func (w *tunnelWait) look(ctx context.Context, address string, enrolled *stationidentity.KeyIndex) (tunnelEvidence, error) {
 	out, err := w.run.machine.Run(ctx, stationReachScript(address, "tunnel_status\nprobe_reach"), nil, nil)
 	if err != nil {
 		return tunnelEvidence{}, err
@@ -144,10 +146,10 @@ func (w tunnelWait) look(ctx context.Context, address string, enrolled *stationi
 	seen.at = w.run.g.now()
 	for _, peer := range seen.peers {
 		if peer.HasKey {
-			addTiming(w.facts, peer.Name+" has the key", seen.at)
+			addTiming(&w.timings, peer.Name+" has the key", seen.at)
 		}
 		if at, ok := seen.handshakes[peer.PublicKey]; ok {
-			addTiming(w.facts, peer.Name+" first handshake", at)
+			addTiming(&w.timings, peer.Name+" first handshake", at)
 			seen.shaken = true
 		}
 	}
