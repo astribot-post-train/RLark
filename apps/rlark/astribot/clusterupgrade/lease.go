@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	LeaseName              = "rlark-agent-upgrade"
-	Namespace              = "rlark-system"
-	leaseDurationSeconds   = 300
-	executorHandoffSeconds = leaseDurationSeconds + 60
-	upgradeJobHolder       = "upgrade-job/"
+	LeaseName            = "rlark-agent-upgrade"
+	Namespace            = "rlark-system"
+	leaseDurationSeconds = 300
+	// ExecutorHandoff is how long a Job's next Pod waits for the Lease of the one before.
+	ExecutorHandoff  = (leaseDurationSeconds + 60) * time.Second
+	upgradeJobHolder = "upgrade-job/"
 	// ReleaseHolder and the run ID of an rlarkctl release name its Lease holder.
 	ReleaseHolder = "rlarkctl-release/"
 )

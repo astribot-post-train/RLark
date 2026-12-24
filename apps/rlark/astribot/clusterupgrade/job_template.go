@@ -29,7 +29,7 @@ const BrokerTokenMount = "/var/run/rlark-upgrade/broker"
 func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, cluster string) {
 	metav1.SetMetaDataLabel(&job.ObjectMeta, ChildUIDLabel, childUID)
 	configureExecutorRetry(job)
-	*job.Spec.ActiveDeadlineSeconds += executorHandoffSeconds
+	*job.Spec.ActiveDeadlineSeconds += int64(ExecutorHandoff.Seconds())
 	pod := &job.Spec.Template.Spec
 	executor := &pod.Containers[0]
 	pod.ServiceAccountName = JobServiceAccount
@@ -63,7 +63,7 @@ func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool
 	configureExecutorRetry(job)
 	// Reserve a rollout timeout for rollback after the forward attempt, and
 	// time for two replacement Pods to wait out the previous Lease.
-	*job.Spec.ActiveDeadlineSeconds += *job.Spec.ActiveDeadlineSeconds/2 + 2*executorHandoffSeconds
+	*job.Spec.ActiveDeadlineSeconds += *job.Spec.ActiveDeadlineSeconds/2 + 2*int64(ExecutorHandoff.Seconds())
 	container := &job.Spec.Template.Spec.Containers[0]
 	container.Env = append(container.Env, podIdentityEnv(DriverStock, childUID)...)
 	container.Env = append(container.Env, corev1.EnvVar{Name: StockLockEnv, Value: "1"})

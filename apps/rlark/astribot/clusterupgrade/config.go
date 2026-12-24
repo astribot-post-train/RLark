@@ -10,13 +10,18 @@ import (
 	"strings"
 
 	"github.com/distribution/reference"
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 	yaml "go.yaml.in/yaml/v3"
 )
 
 // DriverAnnotation is set in the management Cluster's deployment declaration.
 // An entry selects the image-only Astribot protocol instead of the stock install.
-const DriverAnnotation = "rlark.io/upgrade-driver"
-const DriverImageOnly = "astribot-image-only"
+const (
+	DriverAnnotation = "rlark.io/upgrade-driver"
+	DriverImageOnly  = "astribot-image-only"
+	DriverStock      = "stock"
+)
 
 type Images struct {
 	Agent string
@@ -103,6 +108,27 @@ func stringValue(node yaml.Node) string {
 		return ""
 	}
 	return node.Value
+}
+
+// ValidateStockTarget requires an explicit opt-in: the installer would rebuild
+// the workloads of an Astribot member that nobody annotated.
+func ValidateStockTarget(cluster rlark.Cluster) error {
+	if cluster.Spec.NodeAgents != nil {
+		return fmt.Errorf("upgrade target %s has managed node Agents and cannot use the stock installer", cluster.Name)
+	}
+	if cluster.Annotations[DriverAnnotation] != DriverStock {
+		return fmt.Errorf("upgrade target %s must explicitly declare %s=%s to use the stock installer", cluster.Name, DriverAnnotation, DriverStock)
+	}
+	return nil
+}
+
+// ValidateStockConfig keeps the parser's details, which may quote the configuration, out of the error.
+func ValidateStockConfig(config, label string) error {
+	stock, err := types.ParseDeployConfig([]byte(config))
+	if err != nil {
+		return fmt.Errorf("invalid DeployConfig for %s", label)
+	}
+	return stock.ValidateStockUpgrade(label)
 }
 
 // ValidatePinnedImage requires an image reference with a sha256 digest.

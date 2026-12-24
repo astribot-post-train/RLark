@@ -1,18 +1,28 @@
-package clusterupgrade
+package batchplan
 
 import (
 	"strings"
 	"testing"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+const digest = "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+
+const imagesConfig = `apiVersion: rlark.io/v1alpha1
+kind: DeployConfig
+plane: data
+kubernetes:
+  agent-image: registry.example/agent@` + digest + `
+  image: registry.example/tools@` + digest + "\n"
+
 func TestPreflightKeepsStockTargetsAndRefusesUnsafeFallback(t *testing.T) {
-	standard := rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "standard", Annotations: map[string]string{DriverAnnotation: DriverStock}, Labels: map[string]string{"role": "worker"}}}
+	standard := rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "standard", Annotations: map[string]string{clusterupgrade.DriverAnnotation: clusterupgrade.DriverStock}, Labels: map[string]string{"role": "worker"}}}
 	astribot := rlark.Cluster{ObjectMeta: metav1.ObjectMeta{
 		Name: "astribot", Labels: map[string]string{"role": "robot"},
-		Annotations: map[string]string{DriverAnnotation: DriverImageOnly},
+		Annotations: map[string]string{clusterupgrade.DriverAnnotation: clusterupgrade.DriverImageOnly},
 	}}
 	clusters := []rlark.Cluster{standard, astribot}
 	spec := rlark.UpgradeJobSpec{
@@ -40,7 +50,7 @@ func TestPreflightRejectsLegacyAndManagedTargets(t *testing.T) {
 	if err := Preflight(spec, []rlark.Cluster{member}); err == nil || !strings.Contains(err.Error(), "explicitly declare") {
 		t.Fatalf("unmarked target was not rejected: %v", err)
 	}
-	member.Annotations = map[string]string{DriverAnnotation: DriverStock}
+	member.Annotations = map[string]string{clusterupgrade.DriverAnnotation: clusterupgrade.DriverStock}
 	member.Spec.NodeAgents = &rlark.ClusterNodeAgents{}
 	if err := Preflight(spec, []rlark.Cluster{member}); err == nil || !strings.Contains(err.Error(), "managed node Agents") {
 		t.Fatalf("managed target was not rejected: %v", err)

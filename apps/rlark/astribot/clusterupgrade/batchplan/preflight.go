@@ -1,4 +1,4 @@
-package clusterupgrade
+package batchplan
 
 import (
 	"errors"
@@ -10,7 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 )
 
-const DriverStock = "stock"
 const TargetRejected = "TargetRejected"
 
 // RejectedTargetCondition preserves the upstream UpgradeJobCondition's
@@ -22,22 +21,10 @@ func RejectedTargetCondition(cluster, target string, err error) rlark.UpgradeJob
 	}
 }
 
-// ValidateStockTarget requires an explicit opt-in: the installer would rebuild
-// the workloads of an Astribot member that nobody annotated.
-func ValidateStockTarget(cluster rlark.Cluster) error {
-	if cluster.Spec.NodeAgents != nil {
-		return fmt.Errorf("upgrade target %s has managed node Agents and cannot use the stock installer", cluster.Name)
-	}
-	if cluster.Annotations[DriverAnnotation] != DriverStock {
-		return fmt.Errorf("upgrade target %s must explicitly declare %s=%s to use the stock installer", cluster.Name, DriverAnnotation, DriverStock)
-	}
-	return nil
-}
-
 // Preflight stops an Astribot target before the stock installer can run. A
 // batch passes while one of its targets can be upgraded.
 func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
-	plan, err := ParseBatchPlan(spec)
+	plan, err := Parse(spec)
 	if err != nil {
 		return err
 	}
@@ -60,29 +47,18 @@ func Preflight(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) error {
 	return nil
 }
 
-// BatchSelects reports whether the batch asks for the cluster: names win over the selector, as in the upstream controller.
-func BatchSelects(spec rlark.UpgradeJobSpec, cluster rlark.Cluster) bool {
-	if len(spec.ClusterNames) > 0 {
-		return slices.Contains(spec.ClusterNames, cluster.Name)
-	}
-	if spec.ClusterSelector == nil {
-		return true
-	}
-	selector, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector)
-	return err == nil && selector.Matches(labels.Set(cluster.Labels))
-}
-
 // selectTargets keeps the names that match no cluster, for Preflight to report.
 func selectTargets(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) ([]string, error) {
 	if len(spec.ClusterNames) > 0 {
 		return spec.ClusterNames, nil
 	}
-	if _, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector); err != nil {
-		return nil, fmt.Errorf("invalid upgrade cluster selector: %w", err)
+	selects, err := Selector(spec)
+	if err != nil {
+		return nil, err
 	}
 	var targets []string
 	for _, cluster := range clusters {
-		if BatchSelects(spec, cluster) {
+		if selects(cluster) {
 			targets = append(targets, cluster.Name)
 		}
 	}
@@ -91,4 +67,20 @@ func selectTargets(spec rlark.UpgradeJobSpec, clusters []rlark.Cluster) ([]strin
 	}
 	slices.Sort(targets)
 	return targets, nil
+}
+
+// Selector tells which clusters the batch asks for: names win over the label selector, and without either it is every
+// cluster, as in the upstream controller.
+func Selector(spec rlark.UpgradeJobSpec) (func(rlark.Cluster) bool, error) {
+	if len(spec.ClusterNames) > 0 {
+		return func(cluster rlark.Cluster) bool { return slices.Contains(spec.ClusterNames, cluster.Name) }, nil
+	}
+	if spec.ClusterSelector == nil {
+		return func(rlark.Cluster) bool { return true }, nil
+	}
+	selector, err := metav1.LabelSelectorAsSelector(spec.ClusterSelector)
+	if err != nil {
+		return nil, fmt.Errorf("invalid upgrade cluster selector: %w", err)
+	}
+	return func(cluster rlark.Cluster) bool { return selector.Matches(labels.Set(cluster.Labels)) }, nil
 }

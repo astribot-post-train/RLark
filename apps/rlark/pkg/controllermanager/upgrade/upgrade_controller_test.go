@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -436,7 +437,7 @@ func TestReconcileCountsRejectedTargetAgainstTolerance(t *testing.T) {
 			}
 			require.EqualValues(t, 1, updated.Status.FailedClusters)
 			require.True(t, slices.ContainsFunc(updated.Status.Conditions, func(condition rlarkv1alpha1.UpgradeJobCondition) bool {
-				return condition.Type == clusterupgrade.TargetRejected && condition.Cluster == "legacy"
+				return condition.Type == batchplan.TargetRejected && condition.Cluster == "legacy"
 			}))
 		})
 	}
@@ -461,7 +462,7 @@ func TestMixedBatchDispatchAndRollbackStopsFurtherScheduling(t *testing.T) {
 	}
 	managed := &rlarkv1alpha1.Cluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "managed", UID: "managed-cluster-uid", Annotations: map[string]string{
-			clusterupgrade.DriverAnnotation: clusterupgrade.DriverImageOnly, clusterupgrade.ManagedBatchAnnotation: "enabled",
+			clusterupgrade.DriverAnnotation: clusterupgrade.DriverImageOnly, batchplan.ManagedBatchAnnotation: "enabled",
 		}},
 		Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "managed", NodeAgents: &rlarkv1alpha1.ClusterNodeAgents{Enabled: true, Image: "registry.example/node-old" + digest}},
 	}
@@ -478,7 +479,7 @@ func TestMixedBatchDispatchAndRollbackStopsFurtherScheduling(t *testing.T) {
 		case "managed":
 			assert.Equal(t, managedImage, child.Spec.Image)
 			assert.Equal(t, managedConfig, child.Spec.ConfigPatch)
-			assert.Equal(t, string(managed.UID), child.Annotations[clusterupgrade.ChildClusterUIDAnnotation])
+			assert.Equal(t, string(managed.UID), child.Annotations[batchplan.ChildClusterUIDAnnotation])
 			require.True(t, metav1.IsControlledBy(child, job))
 			child.Status.Phase = rlarkv1alpha1.ClusterUpgradeJobRolledBack
 		case "stock-one":

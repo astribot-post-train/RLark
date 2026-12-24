@@ -12,6 +12,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -167,7 +168,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	current = readCluster()
 	delete(current.Annotations, grantAnnotation)
-	current.Annotations[clusterupgrade.ManagedBatchAnnotation] = "enabled"
+	current.Annotations[batchplan.ManagedBatchAnnotation] = "enabled"
 	current.Spec.AgentNamespace = "lab"
 	require.NoError(t, clusters.Update(ctx, current))
 	ds.Spec.Template.Spec.Containers[0].Image = grant.Before
@@ -184,7 +185,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	}
 	child := &rlark.ClusterUpgradeJob{
 		ObjectMeta: metav1.ObjectMeta{Name: id.ChildName, Namespace: "lab", UID: types.UID(id.ChildUID),
-			Annotations:     map[string]string{clusterupgrade.ChildClusterUIDAnnotation: string(grant.ClusterUID)},
+			Annotations:     map[string]string{batchplan.ChildClusterUIDAnnotation: string(grant.ClusterUID)},
 			Labels:          map[string]string{"rlark.io/cluster": "lab"},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(parent, rlark.GroupVersion.WithKind("UpgradeJob"))}},
 		Spec: rlark.ClusterUpgradeJobSpec{UpgradeJobName: parent.Name, Image: grant.ExecutorImage, ConfigPatch: deployConfig + "# edited child\n", TimeoutSeconds: 120, AutoRollback: true},

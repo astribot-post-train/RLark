@@ -7,6 +7,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -43,39 +44,43 @@ func (b broker) approve(ctx context.Context, cluster *rlark.Cluster, member brok
 // approvedTarget returns what the approved parent plans for this Cluster, once
 // the executor's child still equals it.
 func (b broker) approvedTarget(ctx context.Context, cluster *rlark.Cluster,
-	identity clusterupgrade.ExecutorIdentity, pinned string) (clusterupgrade.BatchTarget, error) {
+	identity clusterupgrade.ExecutorIdentity, pinned string) (batchplan.Target, error) {
 	var child rlark.ClusterUpgradeJob
 	if err := b.management.Get(ctx, client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}, &child); err != nil {
-		return clusterupgrade.BatchTarget{}, err
+		return batchplan.Target{}, err
 	}
 	owner := metav1.GetControllerOf(&child)
 	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) {
-		return clusterupgrade.BatchTarget{}, errNoGrant
+		return batchplan.Target{}, errNoGrant
 	}
 	if err := verifyBatchWriters(ctx, b.authorizer, cluster.Name, child.Name, owner.Name); err != nil {
-		return clusterupgrade.BatchTarget{}, err
+		return batchplan.Target{}, err
 	}
 	var parent rlark.UpgradeJob
 	if err := b.management.Get(ctx, client.ObjectKey{Name: owner.Name}, &parent); err != nil {
-		return clusterupgrade.BatchTarget{}, err
+		return batchplan.Target{}, err
+	}
+	selects, err := batchplan.Selector(parent.Spec)
+	if err != nil {
+		return batchplan.Target{}, errNoGrant
 	}
 	activeParent := parent.UID == owner.UID && parent.DeletionTimestamp == nil && parent.Status.CompletionTime == nil
-	if !activeParent || !clusterupgrade.BatchSelects(parent.Spec, *cluster) {
-		return clusterupgrade.BatchTarget{}, errNoGrant
+	if !activeParent || !selects(*cluster) {
+		return batchplan.Target{}, errNoGrant
 	}
-	plan, err := clusterupgrade.ParseBatchPlan(parent.Spec)
+	plan, err := batchplan.Parse(parent.Spec)
 	if err != nil {
-		return clusterupgrade.BatchTarget{}, errNoGrant
+		return batchplan.Target{}, errNoGrant
 	}
 	target, err := plan.ForCluster(*cluster)
 	if err != nil || !target.Managed {
-		return clusterupgrade.BatchTarget{}, errNoGrant
+		return batchplan.Target{}, errNoGrant
 	}
 	strategy := parent.Spec.Strategy
 	approvedImage := target.ExecutorImage == pinned && child.Spec.Image == pinned
 	sameStrategy := strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
 	if !approvedImage || !sameStrategy || target.DeployConfig != child.Spec.ConfigPatch {
-		return clusterupgrade.BatchTarget{}, errNoGrant
+		return batchplan.Target{}, errNoGrant
 	}
 	return target, nil
 }
@@ -103,7 +108,7 @@ func activeChild(child *rlark.ClusterUpgradeJob, cluster *rlark.Cluster, owner *
 	running := child.Status.Phase == "" || child.Status.Phase == rlark.ClusterUpgradeJobPending || child.Status.Phase == rlark.ClusterUpgradeJobUpgrading
 	ownedByUpgradeJob := owner != nil && owner.Kind == "UpgradeJob" && owner.APIVersion == rlark.GroupVersion.String()
 	return running && child.DeletionTimestamp == nil && ownedByUpgradeJob &&
-		child.Annotations[clusterupgrade.ChildClusterUIDAnnotation] == string(cluster.UID) && child.Name == owner.Name+"-"+cluster.Name
+		child.Annotations[batchplan.ChildClusterUIDAnnotation] == string(cluster.UID) && child.Name == owner.Name+"-"+cluster.Name
 }
 
 // mayIssueGrant admits a first grant or one for another child. A damaged grant

@@ -12,14 +12,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 )
 
 // plannedTarget is what one cluster's child is created with. A managed child carries the UID of the cluster it was
 // approved for.
 type plannedTarget struct {
 	cluster string
-	clusterupgrade.BatchTarget
+	batchplan.Target
 	annotations map[string]string
 }
 
@@ -34,7 +34,7 @@ func ownedChildren(job *rlarkv1alpha1.UpgradeJob, children []rlarkv1alpha1.Clust
 func managedRollbacks(children []rlarkv1alpha1.ClusterUpgradeJob) int32 {
 	var count int32
 	for i := range children {
-		managed := children[i].Annotations[clusterupgrade.ChildClusterUIDAnnotation] != ""
+		managed := children[i].Annotations[batchplan.ChildClusterUIDAnnotation] != ""
 		if managed && children[i].Status.Phase == rlarkv1alpha1.ClusterUpgradeJobRolledBack {
 			count++
 		}
@@ -46,7 +46,7 @@ func managedRollbacks(children []rlarkv1alpha1.ClusterUpgradeJob) int32 {
 func rejectedTargets(job *rlarkv1alpha1.UpgradeJob) []rlarkv1alpha1.UpgradeJobCondition {
 	var rejected []rlarkv1alpha1.UpgradeJobCondition
 	for _, condition := range job.Status.Conditions {
-		if condition.Type == clusterupgrade.TargetRejected {
+		if condition.Type == batchplan.TargetRejected {
 			rejected = append(rejected, condition)
 		}
 	}
@@ -106,7 +106,7 @@ func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.Upgrade
 			return nil, false, err
 		}
 		if rejection != nil {
-			job.Status.Conditions = append(job.Status.Conditions, clusterupgrade.RejectedTargetCondition(name, job.Spec.Image, rejection))
+			job.Status.Conditions = append(job.Status.Conditions, batchplan.RejectedTargetCondition(name, job.Spec.Image, rejection))
 			rejected = true
 			continue
 		}
@@ -126,7 +126,7 @@ func (r *Reconciler) planTarget(ctx context.Context, spec rlarkv1alpha1.UpgradeJ
 	if err != nil {
 		return plannedTarget{}, nil, fmt.Errorf("read upgrade target %s: %w", name, err)
 	}
-	plan, rejection := clusterupgrade.ParseBatchPlan(spec)
+	plan, rejection := batchplan.Parse(spec)
 	if rejection != nil {
 		return plannedTarget{}, rejection, nil
 	}
@@ -134,9 +134,9 @@ func (r *Reconciler) planTarget(ctx context.Context, spec rlarkv1alpha1.UpgradeJ
 	if rejection != nil {
 		return plannedTarget{}, rejection, nil
 	}
-	target = plannedTarget{cluster: name, BatchTarget: batch}
+	target = plannedTarget{cluster: name, Target: batch}
 	if batch.Managed {
-		target.annotations = map[string]string{clusterupgrade.ChildClusterUIDAnnotation: string(cluster.UID)}
+		target.annotations = map[string]string{batchplan.ChildClusterUIDAnnotation: string(cluster.UID)}
 	}
 	return target, nil, nil
 }

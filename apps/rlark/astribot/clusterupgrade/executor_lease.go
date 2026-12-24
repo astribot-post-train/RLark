@@ -36,7 +36,7 @@ func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, iden
 		return readExecutor(call, member, identity, approved)
 	}}
 	var lastErr error
-	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Duration(executorHandoffSeconds)*time.Second, true, func(call context.Context) (bool, error) {
+	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, ExecutorHandoff, true, func(call context.Context) (bool, error) {
 		if lastErr = lease.acquire(ctx, call, holder); mayStillAcquire(lastErr, holder) {
 			return false, nil
 		}

@@ -10,6 +10,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 )
 
 // attemptDriver is the driver of one attempt, chosen by the policy it runs under.
@@ -64,7 +65,7 @@ func startedPolicy(job *rlarkv1alpha1.ClusterUpgradeJob) *clusterupgrade.JobPoli
 // approved cluster is no longer this one.
 func (r *pullReconciler) verifyTarget(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, policy *clusterupgrade.JobPolicy) error {
 	stock := policy == nil || policy.Mode == clusterupgrade.DriverStock
-	approvedUID := job.Annotations[clusterupgrade.ChildClusterUIDAnnotation]
+	approvedUID := job.Annotations[batchplan.ChildClusterUIDAnnotation]
 	if !stock && approvedUID == "" {
 		return nil
 	}
@@ -81,7 +82,7 @@ func (r *pullReconciler) verifyTarget(ctx context.Context, job *rlarkv1alpha1.Cl
 		return nil
 	}
 	managed := policy != nil && policy.Mode == clusterupgrade.ManagedNodeMode
-	optedIn := cluster.Annotations[clusterupgrade.ManagedBatchAnnotation] == "enabled"
+	optedIn := cluster.Annotations[batchplan.ManagedBatchAnnotation] == "enabled"
 	if !managed || !optedIn || approvedUID != string(cluster.UID) {
 		return fmt.Errorf("managed upgrade policy or cluster identity does not match the approved child")
 	}
