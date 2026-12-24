@@ -56,11 +56,11 @@ func renderRcloneRemote(stored StoredClass, mountEndpoint string) (rcloneRemote,
 		// rclone's smb backend only accepts an obscured password.
 		pass, err := RcloneObscure(stored.Password)
 		if err != nil {
-			return rcloneRemote{}, fmt.Errorf("obscure smb password: %w", err)
+			return rcloneRemote{}, err
 		}
 		data := struct{ Host, User, Pass, Domain string }{stored.Host, stored.Username, pass, stored.Domain}
 		if err := smbRemoteTmpl.Execute(&config, data); err != nil {
-			return rcloneRemote{}, fmt.Errorf("render secret config: %w", err)
+			return rcloneRemote{}, err
 		}
 		return rcloneRemote{config.String(), "smb", smbRemotePath(stored)}, nil
 	}
@@ -75,7 +75,7 @@ func renderRcloneRemote(stored StoredClass, mountEndpoint string) (rcloneRemote,
 		Region: stored.Region, PathStyle: stored.PathStyle,
 	}
 	if err := s3RemoteTmpl.Execute(&config, request); err != nil {
-		return rcloneRemote{}, fmt.Errorf("render secret config: %w", err)
+		return rcloneRemote{}, err
 	}
 	remotePath := stored.Bucket
 	if stored.Prefix != "" {

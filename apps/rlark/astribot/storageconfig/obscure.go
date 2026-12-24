@@ -5,7 +5,6 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
-	"fmt"
 	"io"
 )
 
@@ -24,26 +23,18 @@ var rcloneObscureKey = []byte{
 // obscureRand supplies the IV; tests replace it to reproduce rclone vectors.
 var obscureRand io.Reader = rand.Reader
 
-func rcloneCrypt(out, in, iv []byte) error {
-	block, err := aes.NewCipher(rcloneObscureKey)
-	if err != nil {
-		return err
-	}
-	cipher.NewCTR(block, iv).XORKeyStream(out, in)
-	return nil
-}
-
 // RcloneObscure returns value in rclone's obscured form, as required for
 // password fields such as the smb backend's "pass".
 func RcloneObscure(value string) (string, error) {
-	plaintext := []byte(value)
-	ciphertext := make([]byte, aes.BlockSize+len(plaintext))
-	iv := ciphertext[:aes.BlockSize]
+	block, err := aes.NewCipher(rcloneObscureKey)
+	if err != nil {
+		return "", err
+	}
+	obscured := make([]byte, aes.BlockSize+len(value))
+	iv, ciphertext := obscured[:aes.BlockSize], obscured[aes.BlockSize:]
 	if _, err := io.ReadFull(obscureRand, iv); err != nil {
-		return "", fmt.Errorf("read iv: %w", err)
+		return "", err
 	}
-	if err := rcloneCrypt(ciphertext[aes.BlockSize:], plaintext, iv); err != nil {
-		return "", fmt.Errorf("obscure: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(ciphertext), nil
+	cipher.NewCTR(block, iv).XORKeyStream(ciphertext, []byte(value))
+	return base64.RawURLEncoding.EncodeToString(obscured), nil
 }

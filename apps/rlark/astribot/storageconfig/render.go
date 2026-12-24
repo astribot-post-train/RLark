@@ -16,7 +16,6 @@ package storageconfig
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -176,13 +175,13 @@ var applyPolicy = distribution.ApplyPolicy{Mode: "ServerSideApply", ConflictPoli
 func storageDeliverySecret(id string, manifests []any) (v1.Secret, error) {
 	storageManifests, err := yaml.Marshal(manifests)
 	if err != nil {
-		return v1.Secret{}, fmt.Errorf("marshal storage class manifests: %w", err)
+		return v1.Secret{}, err
 	}
 	deliveryConfig := distribution.Config{Apply: applyPolicy}
 	deliveryConfig.Security.AllowClusterScoped = true
 	deliveryConfigYAML, err := yaml.Marshal(deliveryConfig)
 	if err != nil {
-		return v1.Secret{}, fmt.Errorf("marshal delivery config: %w", err)
+		return v1.Secret{}, err
 	}
 	return v1.Secret{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
@@ -198,7 +197,7 @@ func storageDeliverySecret(id string, manifests []any) (v1.Secret, error) {
 func storageViewConfigMap(id string, view storageref.View) (v1.ConfigMap, error) {
 	data, err := json.Marshal(view)
 	if err != nil {
-		return v1.ConfigMap{}, fmt.Errorf("marshal storage view: %w", err)
+		return v1.ConfigMap{}, err
 	}
 	return v1.ConfigMap{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
@@ -235,13 +234,13 @@ func storageReplication(meta metav1.ObjectMeta, id string, stored StoredClass, t
 	}
 	manifest, err := yaml.Marshal([]any{delivery, viewConfigMap})
 	if err != nil {
-		return nil, fmt.Errorf("marshal replication manifests: %w", err)
+		return nil, err
 	}
 	config := distribution.Config{Apply: applyPolicy}
 	config.Targets.Namespaces = &distribution.GlobSelector{Include: target.clusters, Exclude: []string{apis.Namespace}}
 	configYAML, err := yaml.Marshal(config)
 	if err != nil {
-		return nil, fmt.Errorf("marshal replication config: %w", err)
+		return nil, err
 	}
 	return &v1.Secret{
 		ObjectMeta: meta,
@@ -271,7 +270,7 @@ func RenderReplication(namespace, id string, stored StoredClass) (*v1.Secret, er
 	}
 	storedJSON, err := json.Marshal(stored)
 	if err != nil {
-		return nil, fmt.Errorf("marshal storage class: %w", err)
+		return nil, err
 	}
 	secret.Data["storageclass"] = storedJSON
 	return secret, nil
