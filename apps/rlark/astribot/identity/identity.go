@@ -159,19 +159,24 @@ func Tokens(ctx context.Context, kcp kubernetes.Interface, c Component) ([]corev
 
 // NewToken asks kcp for a new token of the component and waits until kcp has signed it.
 func NewToken(ctx context.Context, kcp kubernetes.Interface, c Component) (*corev1.Secret, error) {
-	secret, err := kcp.CoreV1().Secrets(c.Namespace).Create(ctx, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: c.ServiceAccount + "-token-",
-			Namespace:    c.Namespace,
-			Labels:       map[string]string{LabelIdentity: c.Name},
-			Annotations:  map[string]string{corev1.ServiceAccountNameKey: c.ServiceAccount},
-		},
-		Type: corev1.SecretTypeServiceAccountToken,
-	}, metav1.CreateOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("token secret: %w", err)
+	return TokenSecret(ctx, kcp, c.ServiceAccount, metav1.ObjectMeta{
+		GenerateName: c.ServiceAccount + "-token-", Namespace: c.Namespace, Labels: map[string]string{LabelIdentity: c.Name},
+	})
+}
+
+// TokenSecret makes a long-lived token of the ServiceAccount, in a Secret that meta names, or takes the one that has
+// the name already, and waits until it is filled.
+func TokenSecret(ctx context.Context, cluster kubernetes.Interface, account string, meta metav1.ObjectMeta) (*corev1.Secret, error) {
+	metav1.SetMetaDataAnnotation(&meta, corev1.ServiceAccountNameKey, account)
+	secret := &corev1.Secret{ObjectMeta: meta, Type: corev1.SecretTypeServiceAccountToken}
+	created, err := cluster.CoreV1().Secrets(meta.Namespace).Create(ctx, secret, metav1.CreateOptions{})
+	if meta.Name != "" && apierrors.IsAlreadyExists(err) {
+		return WaitToken(ctx, cluster, meta.Namespace, meta.Name)
 	}
-	return WaitToken(ctx, kcp, c.Namespace, secret.Name)
+	if err != nil {
+		return nil, fmt.Errorf("the token Secret of %s/%s: %w", meta.Namespace, account, err)
+	}
+	return WaitToken(ctx, cluster, meta.Namespace, created.Name)
 }
 
 // WaitToken waits until a cluster's token controller has put the token into a ServiceAccount token Secret.
