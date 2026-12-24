@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"slices"
 
+	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network"
 	"github.com/spf13/cobra"
 )
 
@@ -46,17 +48,20 @@ func (o *options) setRelay(cmd *cobra.Command, c *client, cluster, node, state s
 
 // publicHub is the declared node of that name, which has to have a public endpoint.
 func publicHub(declared []any, cluster, name string) (object, error) {
-	found := matching(declared, func(node any) bool {
-		return text(node, "clusterID") == cluster && text(node, "nodeName") == name
-	})
-	if len(found) != 1 {
-		return nil, fmt.Errorf("the site network declares %d nodes %s of %s", len(found), name, cluster)
+	typedNodes, err := typed[[]station.SiteNetworkNode](declared)
+	if err != nil {
+		return nil, err
 	}
-	isPublic := func(endpoint any) bool { return text(endpoint, "scope") == "Public" }
-	if !slices.ContainsFunc(rowsAt("endpoints")(found[0]), isPublic) {
+	isNamed := func(node station.SiteNetworkNode) bool { return node.ClusterID == cluster && node.NodeName == name }
+	if count := len(matching(typedNodes, isNamed)); count != 1 {
+		return nil, fmt.Errorf("the site network declares %d nodes %s of %s", count, name, cluster)
+	}
+	at := slices.IndexFunc(typedNodes, isNamed)
+	isPublic := func(endpoint station.SiteNetworkEndpoint) bool { return endpoint.Scope == network.ScopePublic }
+	if !slices.ContainsFunc(typedNodes[at].Endpoints, isPublic) {
 		return nil, errors.New("that node has no public endpoint")
 	}
-	return found[0].(object), nil
+	return declared[at].(object), nil
 }
 
 func endsOnOrOff(_ *cobra.Command, args []string) error {
