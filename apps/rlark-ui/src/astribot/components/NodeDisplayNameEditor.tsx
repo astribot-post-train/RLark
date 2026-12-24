@@ -5,6 +5,7 @@ import { displayNameApi } from "../api";
 import { bilingual } from "../i18n";
 import { displayNameError, displayNameFailure, displayNameMessage } from "../lib/displayName";
 import { NodeName } from "./NodeName";
+import { useAction } from "./useAction";
 import "./nodeDisplayNameEditor.css";
 
 type EditorProps = {
@@ -18,23 +19,17 @@ function DisplayNameForm({ node, zh, onSaved, onClose }: EditorProps & { onClose
   const { name, namespace = "" } = node.metadata;
   const shown = node.spec.displayName ?? "";
   const [draft, setDraft] = useState(shown);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const { pending: saving, error, setError, run } = useAction((reason) => displayNameFailure(reason, "node", zh));
 
-  const save = async () => {
+  const save = () => {
     const trimmed = draft.trim();
     if (trimmed === shown) return onClose();
     const invalid = displayNameError(trimmed, "", []);
     if (invalid) return setError(displayNameMessage(invalid, "node", zh));
-    setSaving(true);
-    try {
+    void run(async () => {
       onSaved(await displayNameApi.node(name, namespace, trimmed));
       onClose();
-    } catch (reason) {
-      setError(displayNameFailure(reason, "node", zh));
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
   return (
@@ -48,7 +43,7 @@ function DisplayNameForm({ node, zh, onSaved, onClose }: EditorProps & { onClose
           placeholder={name}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") void save();
+            if (event.key === "Enter") save();
             else if (event.key === "Escape") onClose();
           }}
         />

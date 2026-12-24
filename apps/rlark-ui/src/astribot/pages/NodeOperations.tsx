@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, Server, X } from "lucide-react";
 import type { NodeOperation } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
@@ -58,7 +59,7 @@ function NodeOperationDrawer({ operation, error, zh, nodeAt, onClose }: {
                 <small className="muted">{condition.message}</small>
               </div>
             ))}
-            {error && <div className="cert-error" role="alert">{error}</div>}
+            <ErrorNotice message={error} />
           </section>
         </div>
         <div className="addon-drawer-footer">
@@ -145,7 +146,7 @@ export function NodeOperations({ clusterID, zh, nodeAt }: {
             <RefreshCw size={15} />
           </button>
         </div>
-        {error && <div className="cert-error" role="alert">{error}</div>}
+        <ErrorNotice message={error} />
         {operations.length === 0 ? (
           <small className="muted">
             {loading ? t("正在加载…", "Loading…") : t("该集群没有操作记录", "No operations for this cluster")}

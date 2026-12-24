@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as i18n from "../../dist/test/astribot/i18n.js";
-import * as machine from "../../dist/test/astribot/lib/machine.js";
-import * as machineJoin from "../../dist/test/astribot/lib/machineJoin.js";
+import { joinOperations } from "../../dist/test/astribot/lib/joinOperations.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
 import * as nodeJoin from "../../dist/test/astribot/lib/nodeJoin.js";
-import { loadPage } from "./hooks.mjs";
-
-const { joinOperations } = loadPage("joinOperations.ts", {
-  "../i18n": i18n, "../lib/machine.js": machine, "../lib/machineJoin": machineJoin,
-  "../lib/machineSelection": machineSelection, "../lib/nodeJoin": nodeJoin,
-});
 
 // station-controller names the machine's operation after the NodeJoin that joins it.
 const scanned = {

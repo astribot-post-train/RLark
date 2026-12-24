@@ -3,6 +3,7 @@ import { AlertCircle, HardDrive, Plus, X } from "lucide-react";
 import type { StorageProvider } from "../../data";
 import { copy, type Copy } from "../../i18n";
 import { useEscape } from "../components/dialogKeyboard";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { HostPathStorageFields } from "../components/HostPathStorageFields";
 import { S3StorageFields } from "../components/S3StorageFields";
 import { SmbStorageFields } from "../components/SmbStorageFields";
@@ -163,6 +164,76 @@ function StorageFormError({
   );
 }
 
+function StorageFormActions({
+  isEdit,
+  submitting,
+  s,
+  onCancel,
+}: {
+  isEdit: boolean;
+  submitting: boolean;
+  s: StorageStrings;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="form-actions">
+      <button type="button" className="secondary-button" onClick={onCancel}>
+        {s.cancel}
+      </button>
+      <button type="submit" className="primary-button" disabled={submitting}>
+        <Plus size={17} />
+        {submitButtonLabel(submitting, isEdit, s)}
+      </button>
+    </div>
+  );
+}
+
+function StorageFields({
+  copy: c,
+  isEdit,
+  form,
+  clustersMenu,
+  onChange,
+}: {
+  copy: Copy;
+  isEdit: boolean;
+  form: StorageClassFormState;
+  clustersMenu: { open: boolean; setOpen: (open: boolean) => void };
+  onChange: (patch: Partial<StorageClassFormState>) => void;
+}) {
+  const s = storageCopy(c);
+  const { providers, clusters, errors } = useStorageFormOptions();
+  return (
+    <>
+      <StorageBasicFields isEdit={isEdit} s={s} value={form} providers={providers} onChange={onChange} />
+      <StorageClusterSelect
+        selected={form.clusters}
+        options={clusters}
+        open={clustersMenu.open}
+        s={s}
+        onToggleOpen={() => clustersMenu.setOpen(!clustersMenu.open)}
+        onClose={() => clustersMenu.setOpen(false)}
+        onChange={(selected) => onChange({ clusters: selected })}
+      />
+      {errors.map((error) => (
+        <ErrorNotice key={error} message={error} />
+      ))}
+      <StorageConnectionFields copy={c} isEdit={isEdit} value={form} onChange={onChange} />
+      <div className="form-section">
+        <label>
+          {s.description}
+          <textarea
+            value={form.description}
+            onChange={(e) => onChange({ description: e.target.value })}
+            placeholder={s.descriptionPlaceholder}
+            rows={3}
+          />
+        </label>
+      </div>
+    </>
+  );
+}
+
 export function StorageClassCreatePage({
   copy: c,
   onBack,
@@ -184,7 +255,6 @@ export function StorageClassCreatePage({
       onBack();
     },
   );
-  const { providers, clusters } = useStorageFormOptions();
   const [clustersMenuOpen, setClustersMenuOpen] = useState(false);
 
   useEscape(() => {
@@ -198,44 +268,15 @@ export function StorageClassCreatePage({
       <div className="modal storage-create-modal" role="dialog" aria-modal="true">
         <StorageFormHead isEdit={isEdit} s={s} onClose={onBack} />
         <form onSubmit={submit} className="storage-create-form">
-          <StorageBasicFields
+          <StorageFields
+            copy={c}
             isEdit={isEdit}
-            s={s}
-            value={form}
-            providers={providers}
+            form={form}
+            clustersMenu={{ open: clustersMenuOpen, setOpen: setClustersMenuOpen }}
             onChange={patchForm}
           />
-          <StorageClusterSelect
-            selected={form.clusters}
-            options={clusters}
-            open={clustersMenuOpen}
-            s={s}
-            onToggleOpen={() => setClustersMenuOpen((open) => !open)}
-            onClose={() => setClustersMenuOpen(false)}
-            onChange={(selected) => patchForm({ clusters: selected })}
-          />
-          <StorageConnectionFields copy={c} isEdit={isEdit} value={form} onChange={patchForm} />
-          <div className="form-section">
-            <label>
-              {s.description}
-              <textarea
-                value={form.description}
-                onChange={(e) => patchForm({ description: e.target.value })}
-                placeholder={s.descriptionPlaceholder}
-                rows={3}
-              />
-            </label>
-          </div>
           {error && <StorageFormError message={error} s={s} onDismiss={dismissError} />}
-          <div className="form-actions">
-            <button type="button" className="secondary-button" onClick={onBack}>
-              {s.cancel}
-            </button>
-            <button type="submit" className="primary-button" disabled={submitting}>
-              <Plus size={17} />
-              {submitButtonLabel(submitting, isEdit, s)}
-            </button>
-          </div>
+          <StorageFormActions isEdit={isEdit} submitting={submitting} s={s} onCancel={onBack} />
         </form>
       </div>
     </div>

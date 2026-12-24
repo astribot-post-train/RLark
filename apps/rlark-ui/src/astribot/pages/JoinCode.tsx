@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { KeyRound, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
 import { useAutoRefresh } from "../../hooks";
 import { machinesApi, nodeAdmissionsApi, robotModelsApi, type RobotModelItem } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { joinCodeRequest, newJoinCodeForm, readJoinCodeForm, type JoinCodeForm } from "../lib/joinCodeForm";
@@ -124,14 +125,14 @@ function IssueForm({ joinCode, zh }: { joinCode: ReturnType<typeof useJoinCode>;
         onChange={update}
       />
       <JoinCodeAdvanced form={form} facts={facts} zh={zh} onChange={update} />
-      {error && <div className="cert-error" role="alert">{error}</div>}
+      <ErrorNotice message={error} />
       {facts.robot && profiles.error && (
-        <div className="cert-error" role="alert">
-          {t(
+        <ErrorNotice
+          message={t(
             `机器人型号和配置读取失败：${profiles.error}`,
             `Could not load robot models and profiles: ${profiles.error}`,
           )}
-        </div>
+        />
       )}
       <div className="join-method-actions">
         {joinCode.askForProfile && (

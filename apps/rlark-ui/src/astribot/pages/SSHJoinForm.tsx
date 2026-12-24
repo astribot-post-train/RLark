@@ -181,12 +181,11 @@ export function SSHJoinForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!canSubmit) return;
     onSubmit();
     void run(async () => {
       try {
         const made = await nodeJoinsApi.create(joinRequest(clusterID, form));
-        await onStarted(made.metadata!.name!);
+        await onStarted(made.metadata.name);
       } catch (reason) {
         const said = (reason as Error).message;
         throw new Error(sshJoinFailure(sshJoinFailureReason(reason), said, zh));

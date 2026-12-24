@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ErrorNotice } from "../components/ErrorNotice";
 import type { Machine } from "../lib/machine.js";
 import { stillJoinable } from "../lib/machineSelection";
 import { JoinMachinesDialog } from "./JoinMachinesDialog";
@@ -100,11 +101,7 @@ export function UnjoinedMachines({
           onChange={selection.setLabel}
         />
       )}
-      {error && (
-        <div className="cert-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorNotice message={error} />
       {dialog.machines.length > 0 && (
         <JoinMachinesDialog
           {...dialog}

@@ -2,13 +2,14 @@ import { useCallback, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { useAutoRefresh } from "../../hooks";
 import { machinesApi, nodeAdmissionsApi, nodeJoinsApi } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
+import { joinOperations, operationStatusLabels, splitJoinOperations, type JoinOperation } from "../lib/joinOperations";
 import type { Machine } from "../lib/machine.js";
 import type { NodeJoin } from "../lib/nodeJoin";
 import type { IssuedNodeAdmission, NodeAdmission } from "../lib/siteNodeDisplay";
 import { JoinOperationRow } from "./JoinOperationRow";
-import { joinOperations, operationStatusLabels, splitJoinOperations, type JoinOperation } from "./joinOperations";
 
 // The records the rail is made of, read again every 3 s; one that cannot be read keeps what was read before.
 function useJoinRecords(clusterID: string) {
@@ -112,14 +113,10 @@ export function JoinOperationRail({
       <RailHead zh={zh} onRefresh={() => void refresh()} />
       {active.length > 0 && <OperationCounts active={active} zh={zh} />}
       {error && (
-        <div className="cert-error" role="alert">
-          {t(`操作记录读取失败：${error}`, `Could not load operations: ${error}`)}
-        </div>
+        <ErrorNotice message={t(`操作记录读取失败：${error}`, `Could not load operations: ${error}`)} />
       )}
       {actionError && (
-        <div className="cert-error" role="alert">
-          {t(`操作失败：${actionError}`, `Action failed: ${actionError}`)}
-        </div>
+        <ErrorNotice message={t(`操作失败：${actionError}`, `Action failed: ${actionError}`)} />
       )}
       {active.length > 0 && <div className="join-rail-list">{active.map(renderRow)}</div>}
       {!active.length && loaded && !error && <p className="join-rail-empty">{emptyText}</p>}

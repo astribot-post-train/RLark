@@ -11,6 +11,9 @@ import {
 } from "../../components/shared";
 import { copy, type Copy } from "../../i18n";
 import { confirmInPage } from "../components/ConfirmDialog";
+import { ErrorNotice } from "../components/ErrorNotice";
+import { useAbortableRead } from "../components/useAbortableRead";
+import { useAction } from "../components/useAction";
 import { storageCopy } from "../i18n";
 import { storageLocation, storageProviderLabel } from "../lib/smbStorage";
 import { normalizeStorageClass, type StorageClass } from "../lib/storageClass";
@@ -233,38 +236,27 @@ function matchesStorage(storage: StorageClass, search: string, providers: string
 
 function useStorageClasses(refreshKey: number) {
   const [classes, setClasses] = useState<StorageClass[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  const refresh = async () => {
-    if (loading) return;
-    setLoading(true);
-    try {
+  const { loading, error: readError, reload } = useAbortableRead(
+    async (signal) => {
       const data = await storageClassesApi.list<StorageClass>();
-      setClasses(Object.values(data).map(normalizeStorageClass));
-      setError("");
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setLoading(false);
-    }
+      if (!signal.aborted) setClasses(Object.values(data).map(normalizeStorageClass));
+    },
+    [refreshKey],
+    { errorText: (reason) => (reason as Error).message },
+  );
+  const removal = useAction();
+
+  const refresh = () => {
+    removal.setError("");
+    reload();
   };
-
-  useEffect(() => {
-    void refresh();
-  }, [refreshKey]);
-
-  const remove = async (storage: StorageClass) => {
-    setError("");
-    try {
+  const remove = (storage: StorageClass) =>
+    removal.run(async () => {
       await storageClassesApi.remove(storage.id);
-      void refresh();
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-  };
+      reload();
+    });
 
-  return { classes, loading, error, refresh, remove };
+  return { classes, loading, error: removal.error || readError, refresh, remove };
 }
 
 type StorageListing = ReturnType<typeof useStorageListing>;
@@ -393,18 +385,14 @@ export function StorageClassesPage({
   return (
     <div className="page-content resource-page storage-class-page">
       <StorageHeading s={s} onCreate={onCreate} />
-      {error && (
-        <div className="cert-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorNotice message={error} />
       <StorageOverview classCount={classes.length} providers={listing.providers} s={s} />
       <StorageClassList copy={c} storages={storages} listing={listing} actions={actions} />
       {editingClass && (
         <StorageClassCreatePage
           copy={c}
           initialStorageClass={editingClass}
-          onCreated={() => void refresh()}
+          onCreated={refresh}
           onBack={() => setEditingClass(null)}
         />
       )}

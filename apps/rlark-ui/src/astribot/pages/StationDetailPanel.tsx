@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from "react";
 import { ChevronDown, Fingerprint } from "lucide-react";
 import type { StationItem } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeLinks } from "../components/NodeLinks";
 import { bilingual } from "../i18n";
 import type { CameraView } from "../lib/cameras";
@@ -52,14 +53,11 @@ function StationNotices({
   const phase = stationPhase(station);
   return (
     <>
-      {refreshError && (
-        <div className="cert-error station-detail-alert" role="alert">
-          <span>{refreshError}</span>
-          <button type="button" className="secondary-button" onClick={onRefresh}>
-            {t("重试", "Retry")}
-          </button>
-        </div>
-      )}
+      <ErrorNotice
+        message={refreshError}
+        className="station-detail-alert"
+        retry={{ label: t("重试", "Retry"), onRetry: onRefresh }}
+      />
 
       {phase !== "Retired" && phase !== "Bound" && (
         <p className="station-detail-recovery" role="note">
@@ -153,7 +151,7 @@ function StationOverview({
         />
       )}
 
-      {robot && bodyStateClusterID && station.spec.nodeUID && (
+      {robot && bodyStateClusterID && (
         <StationBodyStatePanel
           name={station.metadata.name}
           clusterID={bodyStateClusterID}
@@ -199,8 +197,7 @@ export function StationDetailPanel(props: StationOverviewProps & StationRecordAc
   const canMonitor =
     isRobotNode(labels) &&
     stationPhase(station) !== "Retired" &&
-    !stationHasNodeUIDConflict(station) &&
-    Boolean(station.spec.nodeUID);
+    !stationHasNodeUIDConflict(station);
   const monitoring = canMonitor && monitor;
   return (
     <section

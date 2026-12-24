@@ -1,7 +1,8 @@
 import type { INodeJoin } from "../../generated/rlark/rlinf.io/v1alpha1/NodeJoin.js";
 import { stagesView, stageUpTo, type Lang } from "./clusterProvision.js";
 
-export type NodeJoin = INodeJoin;
+// As the Gateway lists it: a stored join always has its name.
+export type NodeJoin = INodeJoin & { metadata: { name: string } };
 
 // A join page opened for one known machine: the cluster, an SSH join to show when one already exists, and the
 // values the SSH form starts with when none does. Nothing here submits a join; the operator still does that.

@@ -6,8 +6,10 @@ import { hasNodeCategory } from "../../utils/nodes";
 import { MetricCard } from "../../components/shared";
 import { clusterTypes, putClusterField, type ClusterType } from "../api";
 import { ClusterStatus } from "../components/ClusterStatus";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { NodeResourceBrowser } from "../components/NodeResourceBrowser";
 import { RobotControls } from "../components/RobotControls";
+import { useAction } from "../components/useAction";
 import type { useRobotPower } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
 import {
@@ -20,36 +22,23 @@ import { controlledRobot, heldByVendor } from "../lib/robotPower";
 import { ClusterRenameDialog } from "./ClusterRenameDialog";
 
 function ClusterTypeSelect({
-  cluster,
+  value,
+  pending,
   zh,
-  onError,
-  onReload,
+  onSave,
 }: {
-  cluster: ClusterSummary;
+  value?: ClusterType;
+  pending: boolean;
   zh: boolean;
-  onError: (error: string) => void;
-  onReload: () => Promise<void>;
+  onSave: (clusterType: ClusterType) => void;
 }) {
   const t = bilingual(zh);
-  const [pending, setPending] = useState(false);
-  const save = async (clusterType: ClusterType) => {
-    setPending(true);
-    onError("");
-    try {
-      await putClusterField(cluster.id, "cluster-type", { clusterType });
-      await onReload();
-    } catch (reason) {
-      onError((reason as Error).message);
-    } finally {
-      setPending(false);
-    }
-  };
   return (
     <select
       aria-label={t("集群类型", "Cluster type")}
-      value={cluster.clusterType ?? ""}
+      value={value ?? ""}
       disabled={pending}
-      onChange={(event) => void save(event.target.value as ClusterType)}
+      onChange={(event) => onSave(event.target.value as ClusterType)}
     >
       <option value="" disabled>
         {t("设置集群类型", "Set the cluster type")}
@@ -66,16 +55,16 @@ function ClusterTypeSelect({
 function ClusterHero({
   cluster,
   adminMode,
+  savingType,
   zh,
-  onError,
-  onReload,
+  onSaveType,
   onRename,
 }: {
   cluster: ClusterSummary;
   adminMode: boolean;
+  savingType: boolean;
   zh: boolean;
-  onError: (error: string) => void;
-  onReload: () => Promise<void>;
+  onSaveType: (clusterType: ClusterType) => void;
   onRename: () => void;
 }) {
   const t = bilingual(zh);
@@ -100,7 +89,9 @@ function ClusterHero({
         </div>
       </div>
       <div className="cluster-detail-hero-actions">
-        {adminMode && <ClusterTypeSelect cluster={cluster} zh={zh} onError={onError} onReload={onReload} />}
+        {adminMode && (
+          <ClusterTypeSelect value={cluster.clusterType} pending={savingType} zh={zh} onSave={onSaveType} />
+        )}
         {adminMode && (
           <button type="button" className="secondary-button" onClick={onRename}>
             <Pencil size={14} />
@@ -231,8 +222,13 @@ export function ClusterDetail({ adminMode, error, onBack, onReload, ...list }: C
   const { cluster, clusters, zh } = list;
   const t = bilingual(zh);
   const [renameOpen, setRenameOpen] = useState(false);
-  // A cluster type that was not saved; error is the list's own, which the next read clears.
-  const [saveError, setSaveError] = useState("");
+  // Its error is a cluster type that was not saved; error is the list's own, which the next read clears.
+  const typeSave = useAction();
+  const saveType = (clusterType: ClusterType) =>
+    void typeSave.run(async () => {
+      await putClusterField(cluster.id, "cluster-type", { clusterType });
+      await onReload();
+    });
 
   return (
     <div className="page-content resource-page cluster-management-page cluster-detail-page">
@@ -247,15 +243,13 @@ export function ClusterDetail({ adminMode, error, onBack, onReload, ...list }: C
       <ClusterHero
         cluster={cluster}
         adminMode={adminMode}
+        savingType={typeSave.pending}
         zh={zh}
-        onError={setSaveError}
-        onReload={onReload}
+        onSaveType={saveType}
         onRename={() => setRenameOpen(true)}
       />
-      {[...new Set([saveError, error])].filter(Boolean).map((message) => (
-        <div key={message} className="cert-error" role="alert" style={{ marginBottom: 12 }}>
-          {message}
-        </div>
+      {[...new Set([typeSave.error, error])].map((message) => (
+        <ErrorNotice key={message} message={message} spaced />
       ))}
       {renameOpen && (
         <ClusterRenameDialog

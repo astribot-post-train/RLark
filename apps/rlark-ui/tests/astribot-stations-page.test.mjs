@@ -125,7 +125,7 @@ test("administrator details use the registered cluster identity and guest reads 
   assert.match(page, /publicInventory \? loadPublicInventory\(signal\) : loadManagedStations\(signal\)/);
   assert.match(page, /const loadPublicInventory = async[\s\S]*?setSiteDataState\("unavailable"\);\s*\};\s*const loadManagedStations/);
   assert.match(panel, /const bodyStateClusterID = cluster\?\.id \?\? station\.spec\.clusterID/);
-  assert.match(panel, /robot && bodyStateClusterID && station\.spec\.nodeUID && \(?\s*<StationBodyStatePanel[\s\S]*?clusterID=\{bodyStateClusterID\}/);
+  assert.match(panel, /robot && bodyStateClusterID && \(?\s*<StationBodyStatePanel[\s\S]*?clusterID=\{bodyStateClusterID\}\s*uid=\{station\.spec\.nodeUID\}/);
   assert.match(operator, /new URLSearchParams\(\{ cluster_id: detail\.spec\.clusterID, node_uid: detail\.spec\.nodeUID \}\)/);
 });
 

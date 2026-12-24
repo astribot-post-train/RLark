@@ -56,7 +56,7 @@ export function stillJoinable(
 
 // A scanned server joins over SSH too: its operation is then its NodeJoin's name.
 export const isJoinOf = (join: NodeJoin, machine: Machine) =>
-  join.metadata?.name === machine.operation;
+  join.metadata.name === machine.operation;
 
 // The unfinished SSH joins, but for those a scanned machine shows as its own. Once a join stops, only its own row
 // tells the stage and opens the record.
@@ -69,7 +69,7 @@ export const manualJoinRows = (
     .filter((join) => join.status?.phase !== "Succeeded")
     .filter((join) => !scanned.some((machine) => machine.joining && isJoinOf(join, machine)))
     .map((join) => ({
-      record: join.metadata?.name ?? "",
+      record: join.metadata.name,
       name: join.spec.nodeName || join.spec.machine.address,
       address: join.spec.machine.address,
       user: join.spec.machine.user,

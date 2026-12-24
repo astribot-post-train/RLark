@@ -1,6 +1,8 @@
 import type { FormEvent, ReactNode } from "react";
 import { Eye, EyeOff, Server } from "lucide-react";
 import { clusterTypes, type ClusterType } from "../api";
+import { ClearedSteps } from "../components/ClearedSteps";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { bilingual } from "../i18n";
 import { defaultClusterName, type NewClusterForm } from "../lib/clusterProvision";
 import type { NewClusterField, NewClusterProblems } from "../lib/newClusterForm";
@@ -309,26 +311,12 @@ export function NewClusterMessages({
 }) {
   return (
     <>
-      {error && (
-        <div className="cert-error" role="alert">
-          {error}
-        </div>
-      )}
-      {loadError && (
-        <div className="cert-error" role="alert">
-          <span>{loadError}</span>
-          <button type="button" className="secondary-button" onClick={onRefresh}>
-            {bilingual(zh)("重试加载", "Retry loading")}
-          </button>
-        </div>
-      )}
-      {cleared.length > 0 && (
-        <ol className="provision-cleared">
-          {cleared.map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-      )}
+      <ErrorNotice message={error} />
+      <ErrorNotice
+        message={loadError}
+        retry={{ label: bilingual(zh)("重试加载", "Retry loading"), onRetry: onRefresh }}
+      />
+      <ClearedSteps steps={cleared} />
     </>
   );
 }

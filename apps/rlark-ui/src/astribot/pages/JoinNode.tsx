@@ -3,6 +3,7 @@ import { ChevronLeft, KeyRound, ListChecks, Terminal } from "lucide-react";
 import { clustersApi } from "../../backend";
 import { siteNetworkApi, type SiteNetworkView } from "../api";
 import type { ClusterSummary } from "../../types";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { onTabKeyDown } from "../components/tabKeyboard";
 import { bilingual } from "../i18n";
 import { siteOfCluster } from "../lib/siteNetwork";
@@ -221,7 +222,7 @@ export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: 
       <JoinHeader zh={zh} onBack={onBack} onScanSettings={onScanSettings} />
       <JoinToolbar destination={destination} zh={zh} onSelectCluster={selectCluster} onScanSettings={onScanSettings} />
       <JoinMethodTabs method={method} zh={zh} onSelect={setMethod} />
-      {error && <div className="cert-error" role="alert">{error}</div>}
+      <ErrorNotice message={error} />
 
       <div className="join-body">
         <main className="join-main">

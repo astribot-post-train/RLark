@@ -3,6 +3,7 @@ import type { ImageRegistryItem } from "../../backend";
 import { PageToolbar, RefreshOverlay } from "../../components/shared";
 import type { Copy } from "../../i18n";
 import { CopyButton } from "../components/CopyButton";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { bilingual } from "../i18n";
 import { registryCommands } from "../lib/registryCommands";
 import { namespaceCounts, repositoryRows, type RepositorySort } from "../lib/registryRows";
@@ -118,11 +119,7 @@ function RepositoryResults({
       className={`table-panel refreshable-region${loading ? " is-refreshing" : ""}`}
       aria-busy={loading}
     >
-      {error && (
-        <p className="cert-error" role="alert">
-          {error}
-        </p>
-      )}
+      <ErrorNotice message={error} spaced />
       {!loading && !error && empty && (
         <p className="table-empty-state">
           {t("当前页没有匹配的镜像", "No matching images on this page")}

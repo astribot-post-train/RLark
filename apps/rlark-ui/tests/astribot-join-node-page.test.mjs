@@ -25,7 +25,7 @@ const joinFiles = [
   "../lib/joinCodeForm.ts",
   "JoinOperationRail.tsx",
   "JoinOperationRow.tsx",
-  "joinOperations.ts",
+  "../lib/joinOperations.ts",
   "JoinMethodShared.tsx",
 ];
 const page = (await Promise.all(joinFiles.map((f) => readFile(new URL(`../src/astribot/pages/${f}`, import.meta.url), "utf8")))).join("\n");

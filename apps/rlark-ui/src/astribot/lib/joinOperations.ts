@@ -1,12 +1,12 @@
-import { machinesApi, selfHealApi } from "../api";
-import type { ZhEn } from "../i18n";
-import type { Lang, StageState as RecordedState } from "../lib/clusterProvision";
-import { seenTime, type Machine } from "../lib/machine.js";
-import { machineJoinProgress, machineJoinSteps, type MachineJoinRow } from "../lib/machineJoin";
-import { isJoinOf } from "../lib/machineSelection";
-import { joinStageLabel, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
-import { randomUUID } from "../lib/randomUUID";
-import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { machinesApi, selfHealApi } from "../api.js";
+import type { ZhEn } from "../i18n.js";
+import type { Lang, StageState as RecordedState } from "./clusterProvision.js";
+import { seenTime, type Machine } from "./machine.js";
+import { machineJoinProgress, machineJoinSteps, type MachineJoinRow } from "./machineJoin.js";
+import { isJoinOf } from "./machineSelection.js";
+import { joinStageLabel, nodeJoinView, type NodeJoin } from "./nodeJoin.js";
+import { randomUUID } from "./randomUUID.js";
+import type { NodeAdmission } from "./siteNodeDisplay.js";
 
 export type OperationStatus = "running" | "failed" | "waiting" | "success";
 export type StageState = "done" | "running" | "failed" | "pending";
@@ -126,17 +126,17 @@ function sshOperation(join: NodeJoin, now: number, lang: Lang): JoinOperation {
   const stage = join.status?.stage ?? "";
   const stageNumber = Math.max(1, stages.findIndex(({ name }) => name === stage) + 1);
   return {
-    key: `ssh:${join.metadata?.name}`,
+    key: `ssh:${join.metadata.name}`,
     name: join.spec.nodeName || join.spec.machine.address,
     source: "ssh",
     status,
     step: joined ? joinedLabel[lang] : joinStageLabel(stage, lang),
     number: joined ? stages.length : stageNumber,
     total: stages.length,
-    ...startedAt(join.metadata?.creationTimestamp, now),
+    ...startedAt(join.metadata.creationTimestamp, now),
     reason: stages.find(({ state }) => state === "Failed")?.message ?? "",
     detail: stages.map(({ label, state }) => ({ label, state: sshStageStates[state] })),
-    sshRecord: join.metadata?.name,
+    sshRecord: join.metadata.name,
   };
 }
 

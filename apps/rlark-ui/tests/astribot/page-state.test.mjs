@@ -30,10 +30,20 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 const alerts = (tree) => findAll(tree, ({ props }) => props.role === "alert").map(({ props }) => props.children);
 
 // useAction as the pages use it, kept in the page's own state.
-const useActionOf = (react) => () => {
+const useActionOf = (react) => (errorText = (reason) => reason.message) => {
   const [error, setError] = react.useState("");
-  return { pending: false, error, setError, run: (work) => work().catch((reason) => setError(reason.message)) };
+  return {
+    pending: false, error, setError,
+    run: (work) => {
+      setError("");
+      return work().catch((reason) => setError(errorText(reason)));
+    },
+  };
 };
+
+const useAbortableReadOf = (react) => loadPage("../components/useAbortableRead.ts", { react });
+const useActionModule = (react) => ({ useAction: useActionOf(react) });
+const errorNotice = loadPage("../components/ErrorNotice.tsx", { "react/jsx-runtime": jsxRuntime });
 
 test("a record opened from the lists stays collapsed through the polls", async () => {
   const { react, render } = hookRuntime();
@@ -460,6 +470,8 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
     "../../components/shared": { PageToolbar: "Toolbar", useColumnFilter: () => ({ openFor() {} }) },
     "../../i18n": { copy }, "../i18n": i18n,
     "../components/ConfirmDialog": { confirmInPage: async (text) => asked.push(text) },
+    "../components/ErrorNotice": errorNotice,
+    "../components/useAbortableRead": useAbortableReadOf(react), "../components/useAction": useActionModule(react),
     "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
     "../lib/storageClass": storageClass,
   });
@@ -469,7 +481,9 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
   page();
   await settle();
   list = () => refused("502");
-  await find(({ type }) => type === "Toolbar").onRefresh();
+  find(({ type }) => type === "Toolbar").onRefresh();
+  page();
+  await settle();
   assert.deepEqual([rows(), plain(alerts(page()))], [1, ["502"]]);
   find(({ props }) => props.className === "icon-button danger").onClick({ stopPropagation() {} });
   await settle();
@@ -488,6 +502,7 @@ test("a storage edit that does not go through says the save failed", async () =>
     "../../backend": { clustersApi: { list: async () => [] }, storageClassesApi: { providers: async () => [], update: () => refused("Failed to fetch") } },
     "../../i18n": { copy }, "../i18n": i18n,
     "../components/dialogKeyboard": { useEscape: () => {} },
+    "../components/useAbortableRead": useAbortableReadOf(react), "../components/useAction": useActionModule(react),
     "../lib/storageClass": storageClass,
   });
   const initialStorageClass = storageClass.normalizeStorageClass({ name: "ks3" });
@@ -496,11 +511,28 @@ test("a storage edit that does not go through says the save failed", async () =>
   assert.match(JSON.stringify(alerts(withParts(page()))), /Failed to save storage class/);
 });
 
+test("a storage form whose providers cannot be read says so and still offers the clusters", async () => {
+  const { react, render } = hookRuntime();
+  const { useStorageFormOptions } = loadPage("useStorageForm.ts", {
+    react,
+    "../../backend": {
+      clustersApi: { list: async () => [{ id: "one" }] },
+      storageClassesApi: { providers: () => refused("502") },
+    },
+    "../components/useAbortableRead": useAbortableReadOf(react),
+  });
+  const options = () => plain(render(useStorageFormOptions));
+  options();
+  await settle();
+  assert.deepEqual(options(), { providers: [], clusters: [{ id: "one" }], errors: ["502", ""] });
+});
+
 test("a robot model catalog that cannot be read is not called empty", async () => {
   const { react, render } = hookRuntime();
   const { RobotModelsPage } = loadPage("RobotModels.tsx", {
     react, "react/jsx-runtime": jsxRuntime, "../i18n": i18n,
     "../api": { robotModelsApi: { list: () => refused("502") } },
+    "../components/useAbortableRead": useAbortableReadOf(react), "../components/useAction": useActionModule(react),
   }, { Error });
   const page = () => render(() => RobotModelsPage({ zh: false }));
   page();
@@ -597,6 +629,7 @@ test("switching the edited storage in an open dialog saves the new storage's own
       storageClassesApi: { providers: async () => [], update: async (name, { bucket, ...payload }) => { updates.push([name, payload.name, bucket]); } },
     },
     "../components/dialogKeyboard": { useEscape: () => {} },
+    "../components/useAbortableRead": useAbortableReadOf(react), "../components/useAction": useActionModule(react),
     "../i18n": i18n,
     "../lib/storageClass": storageClass,
   });

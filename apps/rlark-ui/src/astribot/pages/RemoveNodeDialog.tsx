@@ -133,7 +133,6 @@ function ActiveRemoval({
 
 function RemoveNodeFooter({
   active,
-  ready,
   pending,
   cancelRef,
   zh,
@@ -141,12 +140,12 @@ function RemoveNodeFooter({
   onConfirm,
 }: {
   active: boolean;
-  ready: boolean;
   pending: boolean;
   cancelRef: Ref<HTMLButtonElement>;
   zh: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  // Missing while there is nothing to confirm yet.
+  onConfirm?: () => void;
 }) {
   const t = bilingual(zh);
   return (
@@ -172,7 +171,7 @@ function RemoveNodeFooter({
             type="button"
             className="remove-node-confirm"
             onClick={onConfirm}
-            disabled={!ready || pending}
+            disabled={!onConfirm || pending}
           >
             <Trash2 size={15} />
             {pending ? t("提交中…", "Submitting…") : t("确认删除节点", "Remove node")}
@@ -183,20 +182,68 @@ function RemoveNodeFooter({
   );
 }
 
-// Asks for the removal of the target, unless one of the node already runs (active).
+// Asks for the removal of the target. There is no submit before the target was read, or while a removal of the node
+// already runs (active).
 function useRemovalRequest(target: RemovalTarget | null, nodeName: string, onSent: () => void) {
   const { pending, error, run } = useAction();
   const { entryFor, start, openDrawer } = useRemovalProgress();
   const entry = target ? entryFor(target.cluster.id, nodeName) : undefined;
   const active = entry && (!entry.operation || removalIsActive(entry.operation)) ? entry : undefined;
-  const submit = () => {
-    if (!target || active || pending) return;
-    void run(async () => {
-      await start({ clusterID: target.cluster.id, nodeName, nodeUID: target.nodeUID });
-      onSent();
-    });
-  };
+  const submit =
+    target && !active
+      ? () =>
+          void run(async () => {
+            await start({ clusterID: target.cluster.id, nodeName, nodeUID: target.nodeUID });
+            onSent();
+          })
+      : undefined;
   return { pending, error, active, submit, openDrawer };
+}
+
+function DialogBody({
+  node,
+  preflight: { target, loading, error, retry },
+  removal,
+  zh,
+  onClose,
+}: {
+  node: CRDNode;
+  preflight: ReturnType<typeof useRemovalPreflight>;
+  removal: ReturnType<typeof useRemovalRequest>;
+  zh: boolean;
+  onClose: () => void;
+}) {
+  const t = bilingual(zh);
+  const { active, pending } = removal;
+  return (
+    <div className="modal-body astribot-node-dialog-body remove-node-body">
+      {loading && <PreflightLoading zh={zh} />}
+      {error && (
+        <RemovalError title={t("无法完成删除预检", "Removal preflight failed")} message={error}>
+          <button type="button" className="secondary-button" onClick={retry} disabled={pending}>
+            {t("重试预检", "Retry preflight")}
+          </button>
+        </RemovalError>
+      )}
+      {target && active && (
+        <ActiveRemoval
+          entry={active}
+          zh={zh}
+          onViewProgress={() => {
+            removal.openDrawer(target.cluster.id, node.metadata.name);
+            onClose();
+          }}
+        />
+      )}
+      {removal.error && (
+        <RemovalError
+          title={t("提交删除请求失败", "Could not submit removal")}
+          message={removal.error}
+        />
+      )}
+      {target && !active && <RemovalImpact node={node} target={target} zh={zh} />}
+    </div>
+  );
 }
 
 // Confirms a node's removal: what it touches is read first, and nothing is sent before that read succeeded.
@@ -209,10 +256,8 @@ export function RemoveNodeDialog({
   node: CRDNode;
   onClose: () => void;
 }) {
-  const t = bilingual(zh);
-  const nodeName = node.metadata.name;
-  const { target, loading, error, retry } = useRemovalPreflight(node, zh);
-  const removal = useRemovalRequest(target, nodeName, onClose);
+  const preflight = useRemovalPreflight(node, zh);
+  const removal = useRemovalRequest(preflight.target, node.metadata.name, onClose);
   const { pending, active } = removal;
   const cancelRef = useInitialFocus<HTMLButtonElement>();
   useNodeDialog(onClose, pending);
@@ -228,49 +273,19 @@ export function RemoveNodeDialog({
         aria-modal="true"
         aria-labelledby="remove-node-title"
         aria-describedby="remove-node-description"
-        aria-busy={loading || pending}
+        aria-busy={preflight.loading || pending}
         onKeyDown={trapFocus}
       >
         <RemoveNodeHeader
           node={node}
-          clusterName={target?.cluster.name}
+          clusterName={preflight.target?.cluster.name}
           pending={pending}
           zh={zh}
           onClose={onClose}
         />
-        <div className="modal-body astribot-node-dialog-body remove-node-body">
-          {loading && <PreflightLoading zh={zh} />}
-          {error && (
-            <RemovalError
-              title={t("无法完成删除预检", "Removal preflight failed")}
-              message={error}
-            >
-              <button type="button" className="secondary-button" onClick={retry} disabled={pending}>
-                {t("重试预检", "Retry preflight")}
-              </button>
-            </RemovalError>
-          )}
-          {target && active && (
-            <ActiveRemoval
-              entry={active}
-              zh={zh}
-              onViewProgress={() => {
-                removal.openDrawer(target.cluster.id, nodeName);
-                onClose();
-              }}
-            />
-          )}
-          {removal.error && (
-            <RemovalError
-              title={t("提交删除请求失败", "Could not submit removal")}
-              message={removal.error}
-            />
-          )}
-          {target && !active && <RemovalImpact node={node} target={target} zh={zh} />}
-        </div>
+        <DialogBody node={node} preflight={preflight} removal={removal} zh={zh} onClose={onClose} />
         <RemoveNodeFooter
           active={Boolean(active)}
-          ready={Boolean(target)}
           pending={pending}
           cancelRef={cancelRef}
           zh={zh}

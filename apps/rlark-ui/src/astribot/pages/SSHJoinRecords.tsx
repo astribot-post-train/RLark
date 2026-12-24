@@ -53,7 +53,7 @@ function SSHJoinProgress({
   onRefresh: () => Promise<void>;
 }) {
   const t = bilingual(zh);
-  const name = join.metadata!.name!;
+  const { name } = join.metadata;
   const view = nodeJoinView(join, zh ? "zh" : "en");
   const hostKey = join.status?.hostKey ?? "";
   const requestedBy = join.spec.requestedBy ?? "";
@@ -70,7 +70,7 @@ function SSHJoinProgress({
         user={join.spec.machine.user}
         pending={pending}
         run={run}
-        showSudo={join.metadata?.annotations?.["station.rlark.io/machine-type"] === "Server"}
+        showSudo={join.metadata.annotations?.["station.rlark.io/machine-type"] === "Server"}
         retry={async (user, password, sudoPassword) => {
           await nodeJoinsApi.retry(name, password, user, sudoPassword);
           await onRefresh();
@@ -116,7 +116,7 @@ export function SSHJoinRecords({
       <div className="join-ssh-records">
         <div className="cert-list">
           {joins.map((join) => {
-            const name = join.metadata!.name!;
+            const { name } = join.metadata;
             const open = name === selected;
             return (
               <div key={name} className="cert-list-item">

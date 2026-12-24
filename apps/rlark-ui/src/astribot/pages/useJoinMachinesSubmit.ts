@@ -32,14 +32,19 @@ type MachineWithHostKey = Machine & { host_key: string; host_key_algorithm: stri
 const hasHostKey = (machine: Machine | undefined): machine is MachineWithHostKey =>
   Boolean(machine?.host_key && machine.host_key_algorithm);
 
-function serverJoinProblem({ selectedMachine, server, zh }: JoinValidationInput): string {
-  const complete = server.user.trim() && server.password && hasHostKey(selectedMachine);
-  return complete
-    ? ""
-    : bilingual(zh)(
-        "单独选择一台带有已扫描 SSH 主机密钥的机器，并填写账号和口令。",
-        "Select one machine with a scanned SSH host key and enter its account and password.",
-      );
+// Why the join cannot be sent; without a problem, server is the one to log in to when it is a server's.
+type JoinCheck = { problem?: string; server?: MachineWithHostKey };
+
+function checkServerJoin({ selectedMachine, server, zh }: JoinValidationInput): JoinCheck {
+  if (server.user.trim() && server.password && hasHostKey(selectedMachine)) {
+    return { server: selectedMachine };
+  }
+  return {
+    problem: bilingual(zh)(
+      "单独选择一台带有已扫描 SSH 主机密钥的机器，并填写账号和口令。",
+      "Select one machine with a scanned SSH host key and enter its account and password.",
+    ),
+  };
 }
 
 function robotJoinProblem({
@@ -73,18 +78,20 @@ function robotJoinProblem({
   return "";
 }
 
-export function validateJoinSubmit(input: JoinValidationInput): string {
+export function validateJoinSubmit(input: JoinValidationInput): JoinCheck {
   const t = bilingual(input.zh);
   if (!input.canSubmitMachines) {
-    return t(
-      "所选机器的发现记录已过期或已不可加入。请返回列表重新选择。",
-      "A selected machine is no longer recently seen or joinable. Return to the list and select again.",
-    );
+    return {
+      problem: t(
+        "所选机器的发现记录已过期或已不可加入。请返回列表重新选择。",
+        "A selected machine is no longer recently seen or joinable. Return to the list and select again.",
+      ),
+    };
   }
   if (input.machineType === "Unknown") {
-    return t("请选择机器人或普通服务器。", "Choose Robot or Server.");
+    return { problem: t("请选择机器人或普通服务器。", "Choose Robot or Server.") };
   }
-  return input.machineType === "Server" ? serverJoinProblem(input) : robotJoinProblem(input);
+  return input.machineType === "Server" ? checkServerJoin(input) : { problem: robotJoinProblem(input) };
 }
 
 const relayFailures = ["Unreachable", "RelayUnavailable", "RelayRejected"];
@@ -172,19 +179,17 @@ export function useJoinMachinesSubmit(input: JoinSubmitInput) {
   const { pending, error: actionError, setError, run } = useAction();
   const relayRetrying = useRelayRetrying(pending && machineType === "Server");
 
-  const submitServerJoin = async () => {
-    const { selectedMachine, server, setServer } = input;
-    if (!hasHostKey(selectedMachine)) return;
+  const submitServerJoin = async (machine: MachineWithHostKey) => {
     try {
-      await nodeJoinsApi.create(serverJoinRequest(clusterID, selectedMachine, server));
-      await onJoined([selectedMachine.name]);
+      await nodeJoinsApi.create(serverJoinRequest(clusterID, machine, input.server));
+      await onJoined([machine.name]);
       onClose();
     } catch (reason) {
       const reasonName = sshJoinFailureReason(reason);
       if (reasonName && relayFailures.includes(reasonName)) setOfferCode(true);
       throw new Error(sshJoinFailure(reasonName, (reason as Error).message, zh));
     } finally {
-      setServer((current) => ({ ...current, password: "", sudo: "" }));
+      input.setServer((current) => ({ ...current, password: "", sudo: "" }));
     }
   };
 
@@ -197,8 +202,7 @@ export function useJoinMachinesSubmit(input: JoinSubmitInput) {
   };
 
   const submit = () => {
-    if (pending) return;
-    const validationError = validateJoinSubmit({
+    const { problem: validationError, server } = validateJoinSubmit({
       ...input,
       canSubmitMachines: input.canSubmitMachines(),
     });
@@ -209,7 +213,7 @@ export function useJoinMachinesSubmit(input: JoinSubmitInput) {
     setProblem("");
     setAnswers([]);
     setOfferCode(false);
-    void run(machineType === "Server" ? submitServerJoin : submitRobotJoin);
+    void run(() => (server ? submitServerJoin(server) : submitRobotJoin()));
   };
 
   return {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, KeyRound } from "lucide-react";
 import { machinesApi } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { StatusPill } from "../components/StatusPill";
 import { useAction } from "../components/useAction";
 import { bilingual, type ZhEn } from "../i18n";
@@ -93,11 +94,7 @@ function ClassPasswordForm({ form, zh }: { form: ReturnType<typeof useClassPassw
           "Entered once for the class and kept as an RLark secret; afterwards only whether it is there is shown. Until then RLark logs in to no machine of the class and none can be ticked.",
         )}
       </small>
-      {error && (
-        <div className="cert-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorNotice message={error} />
       <div className="join-node-actions">
         {editing && (
           <button type="button" className="secondary-button" onClick={form.close} disabled={pending}>

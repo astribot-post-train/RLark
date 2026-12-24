@@ -4,6 +4,7 @@ import { formatChinaDateTime } from "../../utils/time.js";
 import { StatusPill } from "../components/StatusPill";
 import type { RegistryTagDetailPage } from "../registryApi";
 import { CopyButton } from "../components/CopyButton";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { useEscape } from "../components/dialogKeyboard";
 import { bilingual } from "../i18n";
 import { pullCommand } from "../lib/registryCommands";
@@ -223,14 +224,11 @@ function VersionList({
           {t("加载中…", "Loading…")}
         </p>
       )}
-      {error && (
-        <div className="cert-error" role="alert">
-          <p>{error}</p>
-          <button type="button" className="secondary-button" onClick={onRetry}>
-            {t("重试", "Retry")}
-          </button>
-        </div>
-      )}
+      <ErrorNotice
+        message={error}
+        className="registry-versions-error"
+        retry={{ label: t("重试", "Retry"), onRetry }}
+      />
       {!loading && !error && versions.length === 0 && (
         <p className="muted">{t("没有标签", "No tags")}</p>
       )}

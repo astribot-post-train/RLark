@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Activity, Box, Camera, RefreshCw, Trash2 } from "lucide-react";
 import { robotModelsApi, type RobotModelItem } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
+import { useAbortableRead } from "../components/useAbortableRead";
+import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { partLabel, type BodyCapabilities } from "../lib/bodyCapabilities";
 import "./RobotModels.css";
@@ -155,28 +157,16 @@ function RobotModelCard({
 function useRobotModels(zh: boolean) {
   const t = bilingual(zh);
   const [models, setModels] = useState<RobotModelItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
-
-  const refresh = async (signal?: AbortSignal) => {
-    setLoading(true);
-    try {
+  const { loading, error: readError, reload } = useAbortableRead(
+    async (signal) => {
       const { items } = await robotModelsApi.list(signal);
-      setModels(items);
-      setError("");
-    } catch (reason) {
-      if (signal?.aborted) return;
-      setError((reason as Error).message);
-    }
-    setLoading(false);
-  };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
-  }, []);
+      if (!signal.aborted) setModels(items);
+    },
+    [],
+    { errorText: (reason) => (reason as Error).message },
+  );
+  const removal = useAction();
+  const [removing, setRemoving] = useState("");
 
   const remove = async (model: RobotModelItem) => {
     const prompt = t(
@@ -184,18 +174,25 @@ function useRobotModels(zh: boolean) {
       `Delete model ${model.name}?\n\nThis cannot be undone.`,
     );
     if (!(await confirmInPage(prompt, t("删除", "Delete"), zh))) return;
-    setBusy(model.name);
-    setError("");
-    try {
+    setRemoving(model.name);
+    await removal.run(async () => {
       await robotModelsApi.delete(model.name);
       setModels((current) => current.filter((entry) => entry.name !== model.name));
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-    setBusy("");
+    });
+  };
+  const refresh = () => {
+    removal.setError("");
+    reload();
   };
 
-  return { models, loading, error, busy, refresh, remove };
+  return {
+    models,
+    loading,
+    error: removal.error || readError,
+    busy: removal.pending ? removing : "",
+    refresh,
+    remove,
+  };
 }
 
 function PageHeader({
@@ -256,7 +253,7 @@ export function RobotModelsPage({
 
   return (
     <section className="table-page robot-models-page">
-      <PageHeader zh={zh} navigate={navigate} onRefresh={() => void refresh()} />
+      <PageHeader zh={zh} navigate={navigate} onRefresh={refresh} />
       {error && (
         <p className="error-message" role="alert">
           {error}

@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, errorMessage } from "../../api";
 import { clustersApi, storageClassesApi } from "../../backend";
 import type { ClusterSummary } from "../../types";
+import { useAbortableRead } from "../components/useAbortableRead";
+import { useAction } from "../components/useAction";
 import type { storageCopy } from "../i18n";
 import {
   storageClassPayload,
@@ -48,57 +50,57 @@ export function useStorageForm(
   onSaved: () => void,
 ) {
   const [form, setForm] = useState<StorageClassFormState>(() => storageClassToForm(edited));
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
+  const { pending, error, setError, run } = useAction((reason) =>
+    storageClassSubmissionError(reason, s, edited ? s.saveFailed : s.createFailed),
+  );
 
   // The list can switch to another storage while the dialog stays mounted.
   useEffect(() => {
     setForm(storageClassToForm(edited));
   }, [edited]);
 
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
-    setError("");
-    const payload = storageClassPayload(form);
-    try {
+    return run(async () => {
+      const payload = storageClassPayload(form);
       if (edited) await storageClassesApi.update(edited.name, payload);
       else await storageClassesApi.create(payload);
       onSaved();
-    } catch (reason) {
-      setError(storageClassSubmissionError(reason, s, edited ? s.saveFailed : s.createFailed));
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   return {
     form,
     patchForm: (patch: Partial<StorageClassFormState>) => setForm({ ...form, ...patch }),
-    submitting,
+    submitting: pending,
     error,
     dismissError: () => setError(""),
     submit,
   };
 }
 
+// The items of one choice list, read when the form opens.
+function useOptions<T>(list: () => Promise<T[]>) {
+  const [items, setItems] = useState<T[]>([]);
+  const { error } = useAbortableRead(
+    async (signal) => {
+      const latest = await list();
+      if (!signal.aborted) setItems(latest);
+    },
+    [],
+    { errorText: (reason) => (reason as Error).message },
+  );
+  return { items, error };
+}
+
+// What the form offers to choose from. A list that cannot be read stays empty and says so; the other is still offered.
 export function useStorageFormOptions() {
-  const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   // Providers must use the backend canonical names so rclone recognizes them.
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([
-      storageClassesApi.providers().catch(() => []),
-      clustersApi.list<ClusterSummary>().catch(() => []),
-    ]).then(([listedProviders, listedClusters]) => {
-      if (cancelled) return;
-      setProviders(listedProviders);
-      setClusters(listedClusters);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return { providers, clusters };
+  const providers = useOptions<ProviderOption>(storageClassesApi.providers);
+  const clusters = useOptions<ClusterSummary>(clustersApi.list<ClusterSummary>);
+  return {
+    providers: providers.items,
+    clusters: clusters.items,
+    errors: [...new Set([providers.error, clusters.error])],
+  };
 }

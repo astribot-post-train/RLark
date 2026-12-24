@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { putClusterField } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { ClusterSummary } from "../lib/clusterDisplay";
@@ -75,7 +76,7 @@ function useClusterRename({ cluster, clusters, zh, onClose, onSaved }: ClusterRe
   const savedLocation = cluster.location ?? "";
   const [displayName, setDisplayName] = useState(savedName);
   const [location, setLocation] = useState(savedLocation);
-  const { pending, error, setError, run } = useAction();
+  const { pending, error, setError, run } = useAction((reason) => displayNameFailure(reason, "cluster", zh));
 
   const store = async () => {
     const [nextName, nextLocation] = [displayName.trim(), location.trim()];
@@ -92,11 +93,7 @@ function useClusterRename({ cluster, clusters, zh, onClose, onSaved }: ClusterRe
     const existing = clusters.map(({ id, displayName: shown }) => ({ id, name: id, displayName: shown }));
     const invalid = displayNameError(displayName, cluster.id, existing);
     if (invalid) return setError(displayNameMessage(invalid, "cluster", zh));
-    void run(() =>
-      store().catch((reason: unknown) => {
-        throw new Error(displayNameFailure(reason, "cluster", zh));
-      }),
-    );
+    void run(store);
   };
   return { displayName, setDisplayName, location, setLocation, pending, error, save };
 }
@@ -165,11 +162,7 @@ export function ClusterRenameDialog(props: ClusterRenameDialogProps) {
         <RenameHead pending={pending} zh={zh} onClose={onClose} />
         <div className="modal-body">
           <RenameFields clusterID={cluster.id} rename={rename} zh={zh} />
-          {error && (
-            <div className="cert-error" role="alert" style={{ marginBottom: 12 }}>
-              {error}
-            </div>
-          )}
+          <ErrorNotice message={error} spaced />
           <div className="step-actions">
             <button className="secondary-button" disabled={pending} onClick={onClose}>
               {t("取消", "Cancel")}

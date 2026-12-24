@@ -319,6 +319,11 @@
   font-weight: 500;
 }
 
+.registry-versions-error > span {
+  display: block;
+  margin: 1em 0;
+}
+
 .registry-version {
   display: grid;
   gap: 8px;

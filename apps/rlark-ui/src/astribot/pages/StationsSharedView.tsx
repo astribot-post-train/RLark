@@ -3,6 +3,7 @@ import { ChevronDown, ListFilter } from "lucide-react";
 import { PageToolbar } from "../../components/shared";
 import type { Copy } from "../../i18n";
 import type { StationItem } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { bilingual } from "../i18n";
 import { keyOf } from "../lib/stationKeys";
 import { StationsFleetFilters, type StationsFilterControl } from "./StationsFleetFilters";
@@ -171,11 +172,7 @@ export function StationsSharedView({
         <StationsToolbar toolbar={toolbar} copy={copy} zh={zh} />
         {toolbar.below}
 
-        {error && (
-          <div className="cert-error stations-error" role="alert">
-            {error}
-          </div>
-        )}
+        <ErrorNotice message={error ?? ""} className="stations-error" />
 
         <StationsFleetFilters filters={filters} zh={zh} />
 

@@ -2,13 +2,13 @@ import { ChevronDown } from "lucide-react";
 import { nodeAdmissionsApi } from "../api";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual, type ZhEn } from "../i18n";
-import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import {
   operationStatusLabels,
   type JoinOperation,
   type OperationStatus,
   type StageState,
-} from "./joinOperations";
+} from "../lib/joinOperations";
+import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 
 const statusTones: Record<OperationStatus, string> = {
   success: "status-online",

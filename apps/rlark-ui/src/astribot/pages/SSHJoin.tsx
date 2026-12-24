@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, ShieldCheck, Terminal } from "lucide-react";
 import { useAutoRefresh } from "../../hooks";
 import { nodeJoinsApi } from "../api";
+import { ClearedSteps } from "../components/ClearedSteps";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { NodeJoin, NodeJoinTarget } from "../lib/nodeJoin";
@@ -64,23 +66,14 @@ function JoinMessages({
 }) {
   return (
     <>
-      {error && (
-        <div className="cert-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorNotice message={error} />
       {pollError && (
-        <div className="cert-error" role="status">
-          {bilingual(zh)(`读不到入网记录：${pollError}`, `The joins cannot be read: ${pollError}`)}
-        </div>
+        <ErrorNotice
+          role="status"
+          message={bilingual(zh)(`读不到入网记录：${pollError}`, `The joins cannot be read: ${pollError}`)}
+        />
       )}
-      {cleared.length > 0 && (
-        <ol className="provision-cleared">
-          {cleared.map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-      )}
+      <ClearedSteps steps={cleared} />
     </>
   );
 }
@@ -111,7 +104,7 @@ function useSSHJoins(clusterID: string, initial?: string, selectedOperation?: { 
       setPollError("");
       if (!chosen.current) {
         chosen.current = true;
-        setSelected(list.find((j) => j.status?.phase === "Running")?.metadata?.name ?? "");
+        setSelected(list.find((j) => j.status?.phase === "Running")?.metadata.name ?? "");
       }
     } catch (reason) {
       setPollError((reason as Error).message);
