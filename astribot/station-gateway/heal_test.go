@@ -165,3 +165,31 @@ func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
 		}
 	}
 }
+
+// The peer on the way to Station API speaks for the tunnel; without one, any
+// peer the node dials does, and one that dials the node never.
+func TestTheTunnelAnswersThroughTheWayToStationAPI(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	hub, other, leaf := wgtypes.Key{1}, wgtypes.Key{2}, wgtypes.Key{3}
+	endpoint := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 51820}
+	allowed := func(last byte) []net.IPNet {
+		return []net.IPNet{{IP: net.IPv4(10, 254, 240, last).To4(), Mask: net.CIDRMask(32, 32)}}
+	}
+	d := &desired{peers: []wgtypes.PeerConfig{{PublicKey: hub, Endpoint: endpoint, AllowedIPs: allowed(1)},
+		{PublicKey: other, Endpoint: endpoint, AllowedIPs: allowed(2)}, {PublicKey: leaf, AllowedIPs: allowed(3)}}}
+	for _, test := range []struct {
+		url      string
+		answered wgtypes.Key
+		want     bool
+	}{
+		{"https://10.254.240.1:18443", hub, true},
+		{"https://10.254.240.1:18443", other, false},
+		{"", other, true},
+		{"", leaf, false},
+	} {
+		device := &wgtypes.Device{Peers: []wgtypes.Peer{{PublicKey: test.answered, LastHandshakeTime: now.Add(-time.Minute)}}}
+		if got := tunnelAnswers(d, device, test.url, now); got != test.want {
+			t.Errorf("asked %q, handshake with peer %d: %v", test.url, test.answered[0], got)
+		}
+	}
+}

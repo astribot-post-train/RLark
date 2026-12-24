@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -38,7 +37,6 @@ const (
 	clockExchanges   = 4
 	nearRoundTrip    = 20 * time.Millisecond
 	preciseRoundTrip = 10 * time.Millisecond // a longer exchange queued on a busy link: its offset is off by up to half of it
-	vendorMark       = inUseDirectory + "/vendor"
 )
 
 // timeServer is the address of the time service in the node's configuration; invalid where it
@@ -149,8 +147,7 @@ func keepClock(read func() *desired, directory string, contested *atomic.Bool) {
 
 func (k *clockKeeper) round(server netip.Addr, device string, writers int) {
 	_, err := os.Stat(vendorMark)
-	owner, _ := os.ReadFile(filepath.Join(k.directory, "restart-owner"))
-	regime := clockRegimeOf(device, err == nil, writers > 1, strings.TrimSpace(string(owner)) == "s1u-robot")
+	regime := clockRegimeOf(device, err == nil, writers > 1, restartOwner(k.directory) == robotOwner)
 	if k.servo != nil && device == "" {
 		if err := setRate(k.trimmed, k.servo.rate(0)); err != nil {
 			log.Printf("clock: leave %s at its learned rate: %v", k.trimmed, err)

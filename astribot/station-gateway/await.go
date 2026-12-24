@@ -74,11 +74,9 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 	}
 	dialled := map[string]bool{}
 	keepalive := 25 * time.Second
-	for _, p := range d.Peers {
-		if p.Endpoint != "" {
-			dialled[p.PublicKey] = true
-			keepalive = max(keepalive, time.Duration(p.KeepaliveSeconds)*time.Second)
-		}
+	for _, p := range d.dialled() {
+		dialled[p.PublicKey.String()] = true
+		keepalive = max(keepalive, *p.PersistentKeepaliveInterval)
 	}
 	api := &stationClient{directory: filepath.Dir(configPath), key: key}
 	a := awaiter{

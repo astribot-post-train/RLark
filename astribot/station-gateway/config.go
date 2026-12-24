@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,21 @@ type desired struct {
 	address *netlink.Addr
 	peers   []wgtypes.PeerConfig
 	routes  []*net.IPNet
+}
+
+// dialled are the peers this node dials: those the document gives an endpoint.
+func (d *desired) dialled() []wgtypes.PeerConfig {
+	var peers []wgtypes.PeerConfig
+	for _, p := range d.peers {
+		if p.Endpoint != nil {
+			peers = append(peers, p)
+		}
+	}
+	return peers
+}
+
+func (d *desired) dials(key wgtypes.Key) bool {
+	return slices.ContainsFunc(d.dialled(), func(p wgtypes.PeerConfig) bool { return p.PublicKey == key })
 }
 
 func parse(data []byte) (*desired, error) {

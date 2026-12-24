@@ -37,8 +37,8 @@ const (
 	healRestartAfter = 3 * time.Minute
 	healRestartFirst = 15 * time.Minute // the wait after the first restart, doubled after each
 	healRestartLast  = 4 * time.Hour
-	healSettled      = 30 * time.Minute // up this long: the restarts before are forgotten
-	inUseDirectory   = "/run/rlark/in-use"
+	healSettled      = 30 * time.Minute           // up this long: the restarts before are forgotten
+	vendorMark       = "/run/rlark/in-use/vendor" // there while the vendor holds the machine
 )
 
 // healer keeps link.json and takes its steps.
@@ -64,39 +64,50 @@ func newHealer(path string, api *stationClient, now time.Time) *healer {
 // pass reads the tunnel and takes the step it calls for. current is nil when
 // the device is not there.
 func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
-	var dialled []net.IP
-	watched := map[wgtypes.Key]bool{}
-	for _, p := range d.peers {
-		if p.Endpoint != nil {
-			dialled = append(dialled, p.Endpoint.IP)
-			watched[p.PublicKey] = true
-		}
-	}
+	dialled := d.dialled()
 	if len(dialled) == 0 || now.Sub(h.started) < handshakeAge {
 		return // a hub, or too soon after this program started to tell
 	}
+	hub := dialled[0].Endpoint.IP
 	url, reached := h.api.lastAsked()
 	h.heard(url != "", reached, now, h.started)
-	if peer, ok := peerTo(url, d); ok {
-		watched = map[wgtypes.Key]bool{peer: true}
-	}
-	answered := current != nil && slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
-		return watched[p.PublicKey] && now.Sub(p.LastHandshakeTime) < handshakeAge
-	})
-	whole := wholeUplink(dialled[0])
+	answered := current != nil && tunnelAnswers(d, current, url, now)
+	whole := wholeUplink(hub)
 	if whole != "" && answered {
 		h.Uplink = whole // whole and answered, it is the one remembered
 	}
-	declared, _ := os.ReadFile(filepath.Join(filepath.Dir(h.path), "restart-owner"))
-	h.RestartOwner = string(bytes.TrimSpace(declared))
+	h.RestartOwner = restartOwner(filepath.Dir(h.path))
 	h.observe(answered, now)
 	if step := h.step(now); step != "" {
-		h.take(step, d.Interface, uplinkKept(whole, dialled[0]), now)
+		h.take(step, d.Interface, uplinkKept(whole, hub), now)
 	}
 	data, _ := json.Marshal(h.link)
 	if err := replaceFile(h.path, bytes.NewReader(data), 0644); err != nil {
 		log.Printf("link: keep %s: %v", h.path, err)
 	}
+}
+
+// tunnelAnswers is whether the peer on the way to Station API at url has
+// answered within handshakeAge; any peer the node dials when none is.
+func tunnelAnswers(d *desired, current *wgtypes.Device, url string, now time.Time) bool {
+	onTheWay, known := peerTo(url, d)
+	return slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
+		watched := d.dials(p.PublicKey)
+		if known {
+			watched = p.PublicKey == onTheWay
+		}
+		return watched && now.Sub(p.LastHandshakeTime) < handshakeAge
+	})
+}
+
+// robotOwner is the Addon that restarts an S1U: a machine it owns is a robot.
+const robotOwner = "s1u-robot"
+
+// restartOwner is what restarts this machine, as the file beside the node's
+// key names it; "" is a person.
+func restartOwner(directory string) string {
+	declared, _ := os.ReadFile(filepath.Join(directory, "restart-owner"))
+	return string(bytes.TrimSpace(declared))
 }
 
 // take does the step, or asks for it, and records what came of it.

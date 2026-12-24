@@ -73,12 +73,8 @@ type redial struct {
 const redialFirst, redialLongest, handshakeAge = 30 * time.Second, 16 * time.Minute, 3 * time.Minute
 
 func (r *redial) due(d *desired, current *wgtypes.Device, now time.Time) bool {
-	dialled := map[wgtypes.Key]bool{}
-	for _, p := range d.peers {
-		dialled[p.PublicKey] = p.Endpoint != nil
-	}
 	unanswered := slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
-		return dialled[p.PublicKey] && now.Sub(p.LastHandshakeTime) > handshakeAge
+		return d.dials(p.PublicKey) && now.Sub(p.LastHandshakeTime) > handshakeAge
 	})
 	if !unanswered || r.since.IsZero() {
 		r.since, r.wait = now, redialFirst
