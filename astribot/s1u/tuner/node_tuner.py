@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from typing import NamedTuple, Optional
 
 import node_spec
@@ -82,6 +83,7 @@ SELF_CHECK_STATE, SELF_CHECK = "rlark.io/self-check-state", "rlark.io/self-check
 SSH_KEYS, SSH_KEYS_ANNOTATION = "/ssh-keys/authorized_keys", "rlark.io/ssh-keys"
 KUBELET_CONFIG = "/proc/1/root/etc/kubernetes/kubelet.conf"  # the host's (this Pod is in its PID namespace)
 LINK_FILE = "/proc/1/root/var/lib/station/wg/link.json"  # the host's station-gateway's (this Pod is in its PID namespace)
+AWAY = (OSError, HTTPException)  # the API server is not reached, or its answer was cut in the middle
 RESTART_OWNER = os.path.join(os.path.dirname(LINK_FILE), "restart-owner")  # read by the gateway: who carries out its restart
 
 
@@ -588,11 +590,25 @@ def keep_host():
     host("apply")
 
 
+def node_category():
+    """This Node's category, waited for while the API server is away. A host this tuner installed before the outage (its
+    RESTART_OWNER is there) is a robot: it follows its profile meanwhile and is restarted when its gateway asks."""
+    while True:
+        try:
+            return kube.node_metadata().get("labels", {}).get(CATEGORY)
+        except AWAY as error:
+            print("the Node is not reached, again in a minute: %s" % error, flush=True)
+        installed = os.environ["S1U_NODE_WANTED"] != "removed" and os.path.exists(RESTART_OWNER)
+        if installed:
+            keep_host()
+        time.sleep(10 if installed and relink() else 60)
+
+
 def main():
     keep_api_server()
     for name in HOST_FILES:
         shutil.copy(f"{SOURCE}/{name}", f"{HOST}/{name}")
-    category = kube.node_metadata().get("labels", {}).get(CATEGORY)
+    category = node_category()
     if category != "robot":
         # The profile rewrites a host's CPU affinities and kubelet: only a robot's (the robot cluster's control plane
         # is a workstation, and a selector by cluster would reach it).
@@ -622,7 +638,7 @@ def main():
             relinking = relink()
             if not relinking:
                 follow(profile, source)
-        except OSError as error:  # the API server is away
+        except AWAY as error:
             print("the Node is not reached, again in a minute: %s" % error, flush=True)
         if "--once" in sys.argv:
             return

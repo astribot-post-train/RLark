@@ -1606,6 +1606,39 @@ def test_the_tuner_declares_itself_the_owner_of_a_robots_restart_and_takes_it_ba
     assert not owner.exists()
 
 
+def test_a_tuner_started_while_the_api_server_is_away_still_keeps_a_robot_it_installed(tmp_path, monkeypatch):
+    # Its container may restart during an outage: the gateway's restart is still this tuner's to carry out.
+    class Stop(Exception):
+        pass
+
+    cut_off, looks, slept = OSError("no route to host"), [], []
+
+    def node_metadata(timeout=10):
+        looks.append(True)
+        raise cut_off if len(looks) < 3 else Stop
+
+    kept = []
+    monkeypatch.setattr(node_tuner, "RESTART_OWNER", str(tmp_path / "restart-owner"))
+    monkeypatch.setattr(node_tuner.kube, "node_metadata", node_metadata)
+    monkeypatch.setattr(node_tuner, "keep_host", lambda: kept.append("host"))
+    monkeypatch.setattr(node_tuner, "relink", lambda: kept.append("relink") or True)
+    monkeypatch.setattr(node_tuner.time, "sleep", slept.append)
+
+    def wait(wanted):
+        looks.clear(), kept.clear(), slept.clear()
+        monkeypatch.setenv("S1U_NODE_WANTED", wanted)
+        with pytest.raises(Stop):
+            node_tuner.node_category()
+        return kept
+
+    assert wait("installed") == [] and slept == [60, 60]  # never installed here: perhaps no robot, not touched
+    (tmp_path / "restart-owner").write_text("s1u-robot\n")
+    assert wait("installed") == ["host", "relink"] * 2 and slept == [10, 10]
+    assert wait("removed") == []
+    cut_off = node_tuner.HTTPException("an answer cut in the middle")
+    assert wait("installed") == ["host", "relink"] * 2
+
+
 HANDOVER = CATALOG / "bootstrap/handover"
 
 
