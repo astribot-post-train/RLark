@@ -53,17 +53,7 @@ func (r setNodeClassAccessRequest) validate() error {
 	return nil
 }
 
-// jobSecretValues are the values of a job secret, none of one that does not exist.
-func (g *Gateway) jobSecretValues(ctx context.Context, name string) (map[string]string, error) {
-	_, stored, err := g.storedJobSecretOf(ctx, name)
-	if apierrors.IsNotFound(err) {
-		return nil, nil
-	}
-	return stored.Data, err
-}
-
-// nodeClassAccessOf reads which passwords of a class are there, nil for a class
-// that declares no access.
+// nodeClassAccessOf reads which passwords of a class are there, nil for a class that declares no access.
 func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.NodeClass) (*stations.MachineClassAccess, error) {
 	if class.Spec.Access == nil {
 		return nil, nil
@@ -75,11 +65,11 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 		if _, read := values[secret]; read || secret == "" {
 			continue
 		}
-		stored, err := g.jobSecretValues(ctx, secret)
-		if err != nil {
+		_, stored, err := g.storedJobSecretOf(ctx, secret)
+		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, err
 		}
-		values[secret] = stored
+		values[secret] = stored.Data
 	}
 	password := func(ref stationv1alpha1.SecretValue) stations.MachineClassPassword {
 		return stations.MachineClassPassword{Secret: ref.Secret, Key: ref.Key, Configured: values[ref.Secret][ref.Key] != ""}
@@ -100,11 +90,15 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 	return access, nil
 }
 
-// existingNodeClass is the NodeClass the request names. On failure it has answered.
-func (g *Gateway) existingNodeClass(c *gin.Context) (*stationv1alpha1.NodeClass, bool) {
+// nodeClassWithAccess is the NodeClass the request names, which has to declare access. On failure it has answered.
+func (g *Gateway) nodeClassWithAccess(c *gin.Context) (*stationv1alpha1.NodeClass, bool) {
 	class, err := typedobject.Get[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), c.Param("name"))
-	if refused := refuse.Lookup(err, "no such NodeClass", "NodeClass request failed"); refused != nil {
+	if refused := refuse.Lookup(err, "no such NodeClass", nodeClassRequestFailed); refused != nil {
 		respondRefusal(c, refused)
+		return nil, false
+	}
+	if class.Spec.Access == nil {
+		respondError(c, http.StatusConflict, CodeResourceConflict, "the NodeClass declares no access")
 		return nil, false
 	}
 	return &class, true
@@ -112,18 +106,14 @@ func (g *Gateway) existingNodeClass(c *gin.Context) (*stationv1alpha1.NodeClass,
 
 // handleGetNodeClassAccess answers GET /api/v1/station/node-classes/{name}/access.
 func (g *Gateway) handleGetNodeClassAccess(c *gin.Context) {
-	class, ok := g.existingNodeClass(c)
+	class, ok := g.nodeClassWithAccess(c)
 	if !ok {
 		return
 	}
 	access, err := g.nodeClassAccessOf(c.Request.Context(), class)
 	if err != nil {
 		log.FromContext(c.Request.Context()).Error(err, "read the passwords of a NodeClass", "class", class.Name)
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "secret request failed")
-		return
-	}
-	if access == nil {
-		respondError(c, http.StatusConflict, CodeResourceConflict, "the NodeClass declares no access")
+		respondUnavailable(c, "secret request failed")
 		return
 	}
 	c.JSON(http.StatusOK, access)
@@ -144,12 +134,8 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
-	class, ok := g.existingNodeClass(c)
+	class, ok := g.nodeClassWithAccess(c)
 	if !ok {
-		return
-	}
-	if class.Spec.Access == nil {
-		respondError(c, http.StatusConflict, CodeResourceConflict, "the NodeClass declares no access")
 		return
 	}
 	ctx, name, actor := c.Request.Context(), class.Name, c.GetString(authSubjectKey)
@@ -161,20 +147,19 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 	set, _ := json.Marshal(map[string]string{"by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
 	patch["metadata"] = map[string]any{"annotations": map[string]any{nodeClassPasswordsSetAnnotation: string(set)}}
 	body, _ := json.Marshal(patch)
+	var updated stationv1alpha1.NodeClass
 	patched, err := g.nodeClasses().Patch(ctx, name, types.MergePatchType, body, metav1.PatchOptions{})
+	if err == nil {
+		updated, err = typedobject.Decode[stationv1alpha1.NodeClass](patched)
+	}
 	if err != nil {
 		log.FromContext(ctx).Error(err, "record who entered the passwords of a NodeClass", "class", name)
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
-		return
-	}
-	updated, err := typedobject.Decode[stationv1alpha1.NodeClass](patched)
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
+		respondUnavailable(c, nodeClassRequestFailed)
 		return
 	}
 	access, err := g.nodeClassAccessOf(ctx, &updated)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "secret request failed")
+		respondUnavailable(c, "secret request failed")
 		return
 	}
 	c.JSON(http.StatusOK, access)
