@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { ApiError } from "../dist/test/api.js";
+import * as controlledRobot from "../dist/test/astribot/lib/controlledRobot.js";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
 import { robotReasonLabel } from "../dist/test/astribot/lib/robotReasons.js";
@@ -163,6 +164,7 @@ function loadControls(answer = true, views = () => undefined) {
     "lucide-react": { House: "house", OctagonX: "octagon", Power: "power" },
     "../../utils/nodes": {},
     "../i18n": { bilingual: (zh) => (zhText, enText) => (zh ? zhText : enText) },
+    "../lib/controlledRobot": controlledRobot,
     "../lib/robotPose": robotPose,
     "../lib/robotPower": robotPower,
     "./ConfirmDialog": { confirmInPage: async (...question) => { questions.push(question); await undefined; return answer; } },

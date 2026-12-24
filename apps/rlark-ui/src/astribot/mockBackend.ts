@@ -1,8 +1,8 @@
 // The mock console's answers to the Gateway routes this fork adds or changes. mockBackend.ts asks
 // astribotMockRoute first and adds the fields of our storages to the ones it saves.
-import type { CRDNode } from "../types";
 import type { RobotRef, StationItem } from "./api";
 import { displayNameError } from "./lib/displayName.js";
+import { keyOf } from "./lib/stationKeys.js";
 import { blankStorageClass, type StorageClass } from "./lib/storageClass.js";
 import { mockRejoinMachine, rejoinRoute } from "./mockRejoin.js";
 import { conflict, json, notFound, refusal, type MockState, type Route } from "./mockResponses.js";
@@ -237,13 +237,12 @@ const nodeNameRoute: Route = async (method, path, request, state) => {
   const node = state.nodes.find((item) => item.metadata.name === decodeURIComponent(route[1]));
   if (!node) return notFound();
   const { displayName = "" } = await request.json();
-  const idOf = ({ metadata }: CRDNode) => `${metadata.namespace}/${metadata.name}`;
   const peers = state.nodes.map((item) => ({
-    id: idOf(item),
+    id: keyOf(item),
     name: item.metadata.name,
     displayName: item.spec.displayName,
   }));
-  const error = displayNameError(displayName, idOf(node), peers);
+  const error = displayNameError(displayName, keyOf(node), peers);
   if (error) return refusal(error);
   node.spec.displayName = displayName.trim() || undefined;
   return json(node);

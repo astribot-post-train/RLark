@@ -1,8 +1,8 @@
 import { bilingual, type ZhEn } from "../i18n.js";
+import type { ControlledRobot } from "./controlledRobot.js";
 import {
   robotPowerNote,
   robotPowerState,
-  type ControlledRobot,
   type RobotPoseReport,
 } from "./robotPower.js";
 import { parenthesized, robotReasonLabel } from "./robotReasons.js";

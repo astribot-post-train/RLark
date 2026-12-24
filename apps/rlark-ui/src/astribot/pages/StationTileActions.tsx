@@ -4,11 +4,12 @@ import { RobotRollCall } from "../components/RobotRollCall";
 import type { useRobotCommands } from "../components/useRobotCommands";
 import type { RobotPowerRequest } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
+import type { ControlledRobot } from "../lib/controlledRobot";
 import type { NodeRestartObservation, NodeRestartOutstanding, NodeRestartProgress } from "../lib/nodeRestart";
 import type { DesiredPoseView } from "../lib/robotPose";
 import {
   robotPowerActionBlocked, robotPowerActionWait, robotPowerActions, robotPowerCodes,
-  robotPowerStateNote, type ControlledRobot, type RobotPowerAction, type RobotPowerActionItem,
+  robotPowerStateNote, type RobotPowerAction, type RobotPowerActionItem,
 } from "../lib/robotPower.js";
 import type { StationTileState } from "../lib/stationTile";
 import { vendorCodesLabel } from "../lib/vendorCodes";

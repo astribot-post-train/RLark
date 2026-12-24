@@ -51,6 +51,10 @@ export interface FleetStation extends StationItem {
   site?: SiteNode;
 }
 
+// The cluster a site node is listed under and how it is named: its namespace while the cluster is not known.
+export const groupOf = (item: FleetStation) => item.clusterID ?? item.metadata.namespace;
+export const groupNameOf = (item: FleetStation) => item.clusterName ?? item.metadata.namespace;
+
 type FleetAlert = { severity: 1 | 2 | 3; reason: ZhEn };
 const fleetAlerts = {
   estop: { severity: 3, reason: ["急停", "Emergency stop"] },

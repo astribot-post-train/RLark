@@ -1,4 +1,4 @@
-import type { FleetStation, StationFleetMeta } from "./stationFleet.js";
+import { groupNameOf, groupOf, type FleetStation, type StationFleetMeta } from "./stationFleet.js";
 
 export type FleetViewMode = "table" | "cards" | "wall";
 export type FleetSortKey = "alert" | "name" | "heartbeat" | "restarts";
@@ -29,15 +29,19 @@ function matchesPower(meta: StationFleetMeta, power: FleetPowerFilter = "all") {
   return meta.powerBucket === power;
 }
 
-function matchesQuery(item: FleetStation, meta: StationFleetMeta, query: string) {
-  return [
+type SearchTexts = (string | undefined)[];
+
+function matchesQuery(item: FleetStation, meta: StationFleetMeta, more: SearchTexts, query: string) {
+  const texts: SearchTexts = [
     item.metadata.name,
     item.metadata.namespace,
     item.spec.nodeUID,
-    item.clusterName ?? "",
+    item.clusterName,
     meta.model,
     meta.zone,
-  ].some((value) => value.toLocaleLowerCase().includes(query));
+    ...more,
+  ];
+  return texts.some((text) => text?.toLocaleLowerCase().includes(query));
 }
 
 // What a sort puts first; the name sort has no rank.
@@ -54,17 +58,18 @@ function fleetOrder(
   if (sort === "name")
     return (a, b) => a.metadata.name.localeCompare(b.metadata.name, undefined, { numeric: true });
   const rank = (item: FleetStation) => fleetRanks[sort](metaOf(item));
-  const cluster = (item: FleetStation) => item.clusterName ?? item.metadata.namespace;
   return (a, b) =>
     rank(b) - rank(a) ||
-    cluster(a).localeCompare(cluster(b)) ||
+    groupNameOf(a).localeCompare(groupNameOf(b)) ||
     a.metadata.name.localeCompare(b.metadata.name);
 }
 
+// searchMore: what else of a site node the search matches.
 export function filterAndSortFleetItems<T extends FleetStation>(
   items: T[],
   metaOf: (item: FleetStation) => StationFleetMeta,
   filters: FleetFilters = {},
+  searchMore: (item: FleetStation) => SearchTexts = () => [],
 ): T[] {
   const query = filters.q?.trim().toLocaleLowerCase() ?? "";
   const { cluster, model, zone, power, occupancy = "all", alertOnly, sort = "name" } = filters;
@@ -72,8 +77,8 @@ export function filterAndSortFleetItems<T extends FleetStation>(
     .filter((item) => {
       const meta = metaOf(item);
       return (
-        matchesQuery(item, meta, query) &&
-        (!cluster || (item.clusterID ?? item.metadata.namespace) === cluster) &&
+        matchesQuery(item, meta, searchMore(item), query) &&
+        (!cluster || groupOf(item) === cluster) &&
         (!model || meta.model === model) &&
         (!zone || meta.zone === zone) &&
         matchesPower(meta, power) &&

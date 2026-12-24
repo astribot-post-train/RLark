@@ -3,10 +3,11 @@ import type { RobotPowerRequest } from "../components/useRobotPower";
 import type { useRobotCommands } from "../components/useRobotCommands";
 import { RobotPoseStatus } from "../components/RobotControls";
 import { bilingual } from "../i18n";
+import type { ControlledRobot } from "../lib/controlledRobot";
 import { outstandingRestartText, restartProgressText } from "../lib/nodeRestart";
 import type { DesiredPoseView } from "../lib/robotPose";
 import {
-  robotPowerActionTiming, robotPowerActionWait, robotPowerShortLabel, type ControlledRobot,
+  robotPowerActionTiming, robotPowerActionWait, robotPowerShortLabel,
 } from "../lib/robotPower.js";
 import type { RobotRejoinObservation } from "../lib/robotRejoinTask";
 import { headsetState, parseRobotVR } from "../lib/robotVR";

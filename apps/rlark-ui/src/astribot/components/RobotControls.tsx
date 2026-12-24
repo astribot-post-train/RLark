@@ -2,13 +2,9 @@ import { House, OctagonX, Power } from "lucide-react";
 import { createPortal } from "react-dom";
 import type { CRDNode } from "../../types";
 import { hasNodeCategory } from "../../utils/nodes";
+import { controlledRobot, type ControlledRobot } from "../lib/controlledRobot";
 import { homeBlocked } from "../lib/robotPose";
-import {
-  controlledRobot,
-  heldByVendor,
-  type ControlledRobot,
-  type RobotPowerDesired,
-} from "../lib/robotPower";
+import { heldByVendor, type RobotPowerDesired } from "../lib/robotPower";
 import { confirmInPage, useConfirmHost } from "./ConfirmDialog";
 import { bilingual } from "../i18n";
 import { askHome, askStop, usePoseViews } from "./useRobotPose";

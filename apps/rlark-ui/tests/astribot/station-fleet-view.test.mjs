@@ -48,6 +48,19 @@ test("the filters, the groups with robots first and the pages follow one another
   assert.deepEqual(names(pages.wallItems), ["s1u-2"]);
 });
 
+test("the search also finds a site node by its machine's UUID and its Node's display name", () => {
+  const items = [station("s1u-1", "b"), station("s1u-2", "b"), station("s1u-3", "b")];
+  items[0].status.observation = { systemUUID: "D49B0C21" };
+  const nodesByKey = { "ns-b/s1u-2": { metadata: { name: "s1u-2", namespace: "ns-b" }, spec: { displayName: "Lab robot" } } };
+  const metas = new Map(items.map((item) => [keyOf(item), extractStationMeta(item)]));
+  const found = (search) => names(filterFleet({
+    fleet: items, nodesByKey, metaByKey: metas, robotPlaces: new Set(), filters: { ...filters, search },
+  }));
+  assert.deepEqual(found("d49b0c"), ["s1u-1"]);
+  assert.deepEqual(found("lab"), ["s1u-2"]);
+  assert.deepEqual(found("absent"), []);
+});
+
 test("a server the site inventory names is no free robot", () => {
   const server = { ...station("gpu-2", "a", "Bound", {}), site: { declared_type: "Server" } };
   const items = [server, station("s1u-2", "b")];

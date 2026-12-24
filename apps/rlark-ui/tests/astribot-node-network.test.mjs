@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { nodeLinkHealth, nodeNetworkKey, nodeNetworkModel, nodeNetworkSearchText } from "../dist/test/astribot/lib/nodeNetwork.js";
+import { keyOf } from "../dist/test/astribot/lib/stationKeys.js";
+import { nodeLinkHealth, nodeNetworkModel, nodeNetworkSearchText } from "../dist/test/astribot/lib/nodeNetwork.js";
 import { nodeSelfLine, nodeSelfLink } from "../dist/test/astribot/lib/nodeSelfLink.js";
 import { NodeLinkState, NodeNetworkAddresses } from "../dist/test/astribot/components/NodeNetworkAddresses.js";
 import { NodeLinks } from "../dist/test/astribot/components/NodeLinks.js";
@@ -81,8 +82,8 @@ test("address search includes WG IPv4 and IPv6; keys separate identically named 
   assert.match(searchable, /10\.254\.240\.10/);
   assert.match(searchable, /fd00::10/);
   assert.notEqual(
-    nodeNetworkKey(node),
-    nodeNetworkKey({
+    keyOf(node),
+    keyOf({
       ...node,
       metadata: { ...node.metadata, namespace: "cluster-b" },
     }),

@@ -1,7 +1,7 @@
 import type { StationClusterSummary, StationSummary } from "../api";
 import { isRobotNode } from "./robotPower.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
-import type { FleetStation, StationFleetMeta } from "./stationFleet.js";
+import { groupOf, type FleetStation, type StationFleetMeta } from "./stationFleet.js";
 
 // The page counts robots whose record is away while they change hands, which the Gateway does not have: a server
 // summary that misses some of them gives way to the page's own.
@@ -45,7 +45,7 @@ export function computeFleetSummary(
     const phase = stationPhase(item);
     byPhase[phase]++;
     const namespace = item.metadata.namespace;
-    const clusterId = item.clusterID ?? namespace;
+    const clusterId = groupOf(item);
     const cluster = byCluster.get(clusterId) ?? {
       clusterId,
       namespace,

@@ -13,7 +13,7 @@ import {
 import type { Machine } from "../lib/machine";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { bilingual } from "../i18n";
-import { nodeNetworkKey } from "../lib/nodeNetwork";
+import { keyOf } from "../lib/stationKeys";
 import "./robotHolder.css";
 
 // Asks every node's holder change at once and keeps the press's receipt: the refusals, or what was sent.
@@ -128,7 +128,7 @@ export function RobotHolderBar({ nodes, chosen, onChoose, zh }: {
 }) {
   const { pending, error, receipt, asking, setAsking, press } = useHolderChange(zh);
   const robots = nodes.filter((node) => node.metadata.labels?.["rlark.io/robot-holder"]);
-  const picked = robots.filter((node) => chosen.has(nodeNetworkKey(node)));
+  const picked = robots.filter((node) => chosen.has(keyOf(node)));
   if (!robots.length) return null;
   const t = bilingual(zh);
   const all = picked.length === robots.length;
@@ -139,7 +139,7 @@ export function RobotHolderBar({ nodes, chosen, onChoose, zh }: {
   return (
     <div className="robot-controls" role="group" aria-label={t("机器人归属", "Who holds the robots")}>
       <span>{t(`归属：已选 ${picked.length} / ${robots.length} 台`, `Robots' holder: ${picked.length} of ${robots.length} chosen`)}</span>
-      <button type="button" className="secondary-button" onClick={() => onChoose(robots.map(nodeNetworkKey), !all)}>
+      <button type="button" className="secondary-button" onClick={() => onChoose(robots.map(keyOf), !all)}>
         {all ? t("取消全选", "Choose none") : t("全选机器人", "Choose all robots")}
       </button>
       <button type="button" className="secondary-button" disabled={pending || !picked.length} onClick={() => setAsking("rlark")}>

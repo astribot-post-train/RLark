@@ -215,24 +215,5 @@ export function robotPowerCodes(annotation?: string): string {
     : (power.waiting?.match(/last error codes ([\d,]+)/)?.[1] ?? "");
 }
 
-// A robot the controls act on: its RLark Node and the labels its power service reports on it.
-export interface ControlledRobot {
-  key: string;
-  node: string;
-  namespace: string;
-  labels?: Record<string, string>;
-  // Its annotation rlark.io/power.
-  powerNote?: string;
-}
-
 // A robot its vendor holds has its tunnel and no kubelet.
 export const heldByVendor = (node: CRDNode) => vendorHolds(node.metadata.labels);
-
-// A robot's RLark Node as the robot controls take it.
-export const controlledRobot = (node: CRDNode): ControlledRobot => ({
-  key: `${node.metadata.namespace ?? ""}/${node.metadata.name}`,
-  node: node.metadata.name,
-  namespace: node.metadata.namespace ?? "",
-  labels: node.metadata.labels,
-  powerNote: node.metadata.annotations?.["rlark.io/power"],
-});

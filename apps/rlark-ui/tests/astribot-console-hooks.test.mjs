@@ -124,7 +124,7 @@ test("the receipt of a takeover gives way to the robot's own state", async () =>
   };
   const mounted = mountHook("components/RobotHolderSwitch.tsx", {
     "../api": { stationsApi: { setRobotHolder: async () => undefined } },
-    "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork, "../lib/robotHolder": robotHolder, "../i18n": { bilingual },
+    "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork, "../lib/stationKeys": stationKeys, "../lib/robotHolder": robotHolder, "../i18n": { bilingual },
   }, (module) => module.RobotHolderSwitch({ ...props, zh: false }));
   const children = () => mounted.current.props.children;
   const line = () => children()[1].props.children;
@@ -351,7 +351,7 @@ test("the node page reads the Machines for an administrator alone", () => {
       "../../api": { hasAuthSession: (wanted) => wanted === role },
       "../../components/shared": { useColumnFilter: () => ({}) },
       "../i18n": { bilingual },
-      "../lib/nodeNetwork": nodeNetwork,
+      "../lib/nodeNetwork": nodeNetwork, "../lib/stationKeys": stationKeys,
       "./removalProgressContext": { useRemovalProgress: () => ({ entries: [], registerClusters() {}, registerNodes() {} }) },
       "./useNodeBrowserFilters": { useNodeBrowserFilters: () => ({ pagedNodes: [], filteredNodes: [], filters: [], tabs: [] }) },
       "./useNodeNetworks": { useNodeNetworks: () => ({}) },

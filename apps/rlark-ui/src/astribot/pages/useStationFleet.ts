@@ -2,22 +2,22 @@ import { useEffect, useMemo, useRef } from "react";
 import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import type { Machine } from "../lib/machine";
+import { robotOf } from "../lib/controlledRobot";
 import { readNodeRestart } from "../lib/nodeRestart";
 import { isRobotNode } from "../lib/robotPower.js";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import {
   extractStationMeta,
+  groupOf,
   type FleetStation,
 } from "../lib/stationFleet";
 import {
   filterFleet,
   groupFleet,
-  groupOf,
   heldRobotsOf,
   isRetired,
   pageFleet,
-  robotOf,
   type FleetLayout,
   type StationFilterValues,
 } from "../lib/stationFleetView";

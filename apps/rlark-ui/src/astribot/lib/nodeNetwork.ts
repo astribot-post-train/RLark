@@ -89,10 +89,6 @@ export function nodeLinkHealth(
   return "connected";
 }
 
-export function nodeNetworkKey(node: { metadata: Pick<CRDNode["metadata"], "namespace" | "name"> }): string {
-  return `${node.metadata.namespace ?? ""}/${node.metadata.name}`;
-}
-
 // The S1U's vendor page, proxied by the console's nginx at the robot's node address, because the page's script dials
 // a fixed address only the robot's own network reaches. undefined for other nodes.
 export function vendorPageURL(node: CRDNode): string | undefined {

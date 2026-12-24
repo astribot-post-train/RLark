@@ -16,7 +16,8 @@ import {
   ourClusterTypeLabel,
   type ClusterSummary,
 } from "../lib/clusterDisplay";
-import { controlledRobot, heldByVendor } from "../lib/robotPower";
+import { controlledRobot } from "../lib/controlledRobot";
+import { heldByVendor } from "../lib/robotPower";
 import { ClusterRenameDialog } from "./ClusterRenameDialog";
 
 function ClusterTypeSelect({
