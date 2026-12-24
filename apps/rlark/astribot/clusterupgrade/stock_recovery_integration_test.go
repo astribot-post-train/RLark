@@ -59,7 +59,7 @@ func TestStockRecoveryAfterSIGKILL(t *testing.T) {
 	}
 
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: LockedStockJobName("child")},
-		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+		Spec: batchv1.JobSpec{ActiveDeadlineSeconds: ptr.To(int64(600)), Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 			RestartPolicy: corev1.RestartPolicyNever, ServiceAccountName: StockJobServiceAccount,
 			Containers: []corev1.Container{{Name: "upgrade", Image: image}},
 		}}}}

@@ -8,13 +8,12 @@ import (
 )
 
 // ConfigureExecutor applies the member policy to the launcher's single-container
-// image-only Job. The launcher attaches only the immutable DeployConfig volume.
+// image-only Job. The launcher sets a deadline and attaches only the immutable
+// DeployConfig volume.
 func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, cluster string) {
 	metav1.SetMetaDataLabel(&job.ObjectMeta, ChildUIDLabel, childUID)
 	configureExecutorRetry(job)
-	if job.Spec.ActiveDeadlineSeconds != nil {
-		job.Spec.ActiveDeadlineSeconds = ptr.To(*job.Spec.ActiveDeadlineSeconds + executorHandoffSeconds)
-	}
+	*job.Spec.ActiveDeadlineSeconds += executorHandoffSeconds
 	pod := &job.Spec.Template.Spec
 	executor := &pod.Containers[0]
 	pod.ServiceAccountName = JobServiceAccount
@@ -46,12 +45,9 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool) {
 	metav1.SetMetaDataLabel(&job.ObjectMeta, ChildUIDLabel, childUID)
 	configureExecutorRetry(job)
-	if job.Spec.ActiveDeadlineSeconds != nil {
-		// Reserve a rollout timeout for rollback after the forward attempt, and
-		// time for two replacement Pods to wait out the previous Lease.
-		original := *job.Spec.ActiveDeadlineSeconds
-		job.Spec.ActiveDeadlineSeconds = ptr.To(original + original/2 + 2*executorHandoffSeconds)
-	}
+	// Reserve a rollout timeout for rollback after the forward attempt, and
+	// time for two replacement Pods to wait out the previous Lease.
+	*job.Spec.ActiveDeadlineSeconds += *job.Spec.ActiveDeadlineSeconds/2 + 2*executorHandoffSeconds
 	container := &job.Spec.Template.Spec.Containers[0]
 	container.Env = append(container.Env, podIdentityEnv(DriverStock, childUID)...)
 	container.Env = append(container.Env, corev1.EnvVar{Name: "RLARK_UPGRADE_STOCK_LOCK", Value: "1"})
