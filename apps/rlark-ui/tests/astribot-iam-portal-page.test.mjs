@@ -180,9 +180,10 @@ test("every startup state is answered before a native form can be rendered", () 
   assert.match(portalGateSource, /import \{\s+addressPath,\s+portalHomeRedirect,\s+resolvePortalView,[\s\S]*?\} from "\.\/portal";/);
   assert.match(portalGateSource, /const view = state && resolvePortalView\(state, window\.location\.pathname\);/);
   // The three states that must not reach a form each have their own screen, and the App shows it before anything else.
-  assert.match(portalGateSource, /case "error":\s+return \{[^}]*screen: <PortalError/);
-  assert.match(portalGateSource, /case "pending":\s+return \{[^}]*screen: <PortalStatus/);
-  assert.match(portalGateSource, /case "home":\s+return \{[^}]*screen: \(\s*<PortalStatus/);
+  assert.match(portalGateSource, /case "error":\s+return <PortalError/);
+  assert.match(portalGateSource, /case "pending":\s+return <PortalStatus/);
+  assert.match(portalGateSource, /case "home":\s+return \(\s*<PortalStatus/);
+  assert.match(portalGateSource, /return \{ [^}]*screen: portalScreen\(view, zh, retry\) \};/);
   assert.match(appSource, /if \(portal\?\.screen\) return portal\.screen;\s+if \(isAdmin\)/);
   // A role without admin access is sent home once, never to AdminLogin.
   assert.match(portalGateSource, /const target = view && portalHomeRedirect\(view\);/);

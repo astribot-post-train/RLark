@@ -8,6 +8,7 @@ import {
   retryIamSession,
   signOutOfConsole,
   type PortalAuthState,
+  type PortalView,
 } from "./portal";
 
 export interface PortalGate {
@@ -44,28 +45,27 @@ export function usePortalGate(iamState: PortalAuthState | undefined, zh: boolean
       if (next) setState(next);
     });
   };
-  const t = bilingual(zh);
   const userName = state.status === "authenticated" ? state.userName : undefined;
+  return { admin: view.kind === "admin", userName, signOut, screen: portalScreen(view, zh, retry) };
+}
+
+function portalScreen(view: PortalView, zh: boolean, retry: () => void): ReactNode {
+  const t = bilingual(zh);
   switch (view.kind) {
     case "error":
-      return { admin: false, userName, signOut, screen: <PortalError zh={zh} reason={view.reason} onRetry={retry} /> };
+      return <PortalError zh={zh} reason={view.reason} onRetry={retry} />;
     case "pending":
-      return { admin: false, userName, signOut, screen: <PortalStatus message={t("正在确认登录状态…", "Confirming your session…")} /> };
+      return <PortalStatus message={t("正在确认登录状态…", "Confirming your session…")} />;
     case "home":
-      return {
-        admin: false,
-        userName,
-        signOut,
-        screen: (
-          <PortalStatus
-            message={t(
-              "当前账号没有管理后台权限，正在返回控制台…",
-              "This account has no admin access. Returning to the console…",
-            )}
-          />
-        ),
-      };
+      return (
+        <PortalStatus
+          message={t(
+            "当前账号没有管理后台权限，正在返回控制台…",
+            "This account has no admin access. Returning to the console…",
+          )}
+        />
+      );
     default:
-      return { admin: view.kind === "admin", userName, signOut };
+      return undefined;
   }
 }
