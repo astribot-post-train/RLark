@@ -1,5 +1,6 @@
 import type { RobotModelItem } from "../api";
 import { OptionSelect } from "../components/OptionSelect";
+import { TextField } from "../components/TextField";
 import { bilingual } from "../i18n";
 import type { JoinCodeFacts, JoinCodeForm } from "../lib/joinCodeForm";
 import { nodeClassChoices, nodeClassModel, robotClasses, robotModelChoices, type NodeClasses } from "../lib/nodeClass";
@@ -56,22 +57,18 @@ function MachineFields({ form, facts: { robot }, zh, onChange }: FieldsProps) {
   const t = bilingual(zh);
   return (
     <>
-      <label>
-        {t("节点名", "Node name")} *
-        <input
-          value={form.nodeName}
-          onChange={(event) => onChange({ nodeName: event.target.value })}
-          maxLength={253}
-          autoComplete="off"
-          placeholder={robot ? "s1u-09-x86" : "office-server-01"}
-        />
-        <small className="muted">
-          {t(
-            "Kubernetes 节点名（调度用，加入后不可改，之后只能改显示名）",
-            "The Kubernetes Node name (used for scheduling; it cannot change after the join, only the display name can)",
-          )}
-        </small>
-      </label>
+      <TextField
+        label={`${t("节点名", "Node name")} *`}
+        hint={t(
+          "Kubernetes 节点名（调度用，加入后不可改，之后只能改显示名）",
+          "The Kubernetes Node name (used for scheduling; it cannot change after the join, only the display name can)",
+        )}
+        value={form.nodeName}
+        onChange={(event) => onChange({ nodeName: event.target.value })}
+        maxLength={253}
+        autoComplete="off"
+        placeholder={robot ? "s1u-09-x86" : "office-server-01"}
+      />
       <label>
         {t("机器类型", "Machine kind")}
         <OptionSelect
@@ -94,16 +91,14 @@ export function JoinCodeFields(props: FieldsProps) {
     <div className="join-method-fields astribot-input-group">
       <MachineFields {...props} />
       {facts.robot && <RobotProfileSelects {...props} />}
-      <label>
-        {t("场站", "Site")}
-        <input
-          value={form.site}
-          onChange={(event) => onChange({ site: event.target.value })}
-          maxLength={63}
-          autoComplete="off"
-          placeholder={t("留空则使用集群所在场站", "Defaults to the cluster's site")}
-        />
-      </label>
+      <TextField
+        label={t("场站", "Site")}
+        value={form.site}
+        onChange={(event) => onChange({ site: event.target.value })}
+        maxLength={63}
+        autoComplete="off"
+        placeholder={t("留空则使用集群所在场站", "Defaults to the cluster's site")}
+      />
       <JoinCodeTTL seconds={form.ttl} zh={zh} onChange={(ttl) => onChange({ ttl })} />
       <label>
         {t("机器在哪", "Where the machine is")}

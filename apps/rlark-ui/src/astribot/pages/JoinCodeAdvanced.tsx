@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { TextField } from "../components/TextField";
 import { bilingual } from "../i18n";
 import type { JoinCodeFacts, JoinCodeForm } from "../lib/joinCodeForm";
 import { robotIDOfNode } from "../lib/joinForm";
@@ -43,17 +44,15 @@ function RobotIdentity({ form, zh, onChange }: AdvancedProps) {
     <fieldset className="join-code-advanced-group">
       <legend>{t("机器人标识", "Robot identity")}</legend>
       <div className="join-method-fields astribot-input-group join-code-advanced-fields">
-        <label>
-          {t("机器人编号", "Robot ID")}
-          <input
-            value={form.robotID}
-            onChange={(event) => onChange({ robotID: event.target.value, labels: undefined })}
-            maxLength={63}
-            autoComplete="off"
-            placeholder={robotIDOfNode(form.nodeName) || "robot-01"}
-          />
-          <small>{t("留空时从节点名推导。", "Derived from the node name when left blank.")}</small>
-        </label>
+        <TextField
+          label={t("机器人编号", "Robot ID")}
+          hint={t("留空时从节点名推导。", "Derived from the node name when left blank.")}
+          value={form.robotID}
+          onChange={(event) => onChange({ robotID: event.target.value, labels: undefined })}
+          maxLength={63}
+          autoComplete="off"
+          placeholder={robotIDOfNode(form.nodeName) || "robot-01"}
+        />
       </div>
     </fieldset>
   );
@@ -65,29 +64,23 @@ function NetworkFields({ form, zh, onChange }: AdvancedProps) {
     <fieldset className="join-code-advanced-group">
       <legend>{t("网络", "Network")}</legend>
       <div className="join-method-fields astribot-input-group join-code-advanced-fields">
-        <label>
-          {t("固定隧道地址", "Pinned tunnel address")}
-          <input
-            value={form.address}
-            onChange={(event) => onChange({ address: event.target.value })}
-            maxLength={15}
-            autoComplete="off"
-            placeholder={t("自动分配", "Automatically assigned")}
-          />
-        </label>
-        <label>
-          {t("上联网关", "Uplink gateway")}
-          <input
-            value={form.uplink}
-            onChange={(event) => onChange({ uplink: event.target.value })}
-            maxLength={15}
-            autoComplete="off"
-            placeholder={t("使用默认路由", "Use the default route")}
-          />
-          <small>
-            {t("默认路由无法接入时填写。", "Enter a gateway when the default route cannot reach the site.")}
-          </small>
-        </label>
+        <TextField
+          label={t("固定隧道地址", "Pinned tunnel address")}
+          value={form.address}
+          onChange={(event) => onChange({ address: event.target.value })}
+          maxLength={15}
+          autoComplete="off"
+          placeholder={t("自动分配", "Automatically assigned")}
+        />
+        <TextField
+          label={t("上联网关", "Uplink gateway")}
+          hint={t("默认路由无法接入时填写。", "Enter a gateway when the default route cannot reach the site.")}
+          value={form.uplink}
+          onChange={(event) => onChange({ uplink: event.target.value })}
+          maxLength={15}
+          autoComplete="off"
+          placeholder={t("使用默认路由", "Use the default route")}
+        />
       </div>
     </fieldset>
   );

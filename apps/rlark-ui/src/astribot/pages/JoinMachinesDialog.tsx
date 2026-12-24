@@ -6,7 +6,9 @@ import type { Machine } from "../lib/machine";
 import type { NodeClasses } from "../lib/nodeClass";
 import { RobotClassCredentials } from "./JoinMachinesCredentials";
 import { JoinMachinesFeedback } from "./JoinMachinesFeedback";
-import { RobotProfileFields, SelectedMachinesList, ServerJoinFields } from "./JoinMachinesFields";
+import {
+  machineFieldClass, RobotProfileFields, SelectedMachinesList, ServerJoinFields,
+} from "./JoinMachinesFields";
 import { useJoinMachinesForm, type JoinMachinesForm, type MachineKindChoice } from "./useJoinMachinesForm";
 import { useJoinMachinesSubmit } from "./useJoinMachinesSubmit";
 import "./JoinMachinesDialog.css";
@@ -26,7 +28,7 @@ function MachineTypeSelect({
 }) {
   const t = bilingual(zh);
   return (
-    <label className="join-machines-field astribot-input-group">
+    <label className={machineFieldClass}>
       <span>{t("机器类型", "Machine type")}</span>
       <select
         value={value}

@@ -1,5 +1,6 @@
-import type { InputHTMLAttributes, RefObject } from "react";
+import type { ChangeEvent } from "react";
 import { OptionSelect } from "../components/OptionSelect";
+import { TextField } from "../components/TextField";
 import { bilingual } from "../i18n";
 import type { Machine } from "../lib/machine";
 import {
@@ -7,26 +8,7 @@ import {
 } from "../lib/nodeClass";
 import type { JoinMachinesForm, MachineKindChoice, ServerForm } from "./useJoinMachinesForm";
 
-export function TextField({
-  label,
-  hint,
-  inputRef,
-  onText,
-  ...input
-}: {
-  label: string;
-  hint?: string;
-  inputRef?: RefObject<HTMLInputElement | null>;
-  onText: (value: string) => void;
-} & InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <label className="join-machines-field astribot-input-group">
-      <span>{label}</span>
-      <input ref={inputRef} onChange={(event) => onText(event.target.value)} {...input} />
-      {hint && <small>{hint}</small>}
-    </label>
-  );
-}
+export const machineFieldClass = "join-machines-field astribot-input-group";
 
 function MachineNumberInput({
   machine,
@@ -158,7 +140,7 @@ export function RobotProfileFields({
   const t = bilingual(zh);
   return (
     <>
-      <label className="join-machines-field astribot-input-group">
+      <label className={machineFieldClass}>
         <span>{t("机器人配置", "Robot class profile")}</span>
         <OptionSelect
           value={form.nodeClass}
@@ -167,7 +149,7 @@ export function RobotProfileFields({
           disabled={pending}
         />
       </label>
-      <label className="join-machines-field astribot-input-group">
+      <label className={machineFieldClass}>
         <span>{t("机器人型号", "Robot model")}</span>
         {form.model ? (
           <input value={form.model} readOnly aria-label={t("NodeClass 型号", "NodeClass model")} />
@@ -219,8 +201,9 @@ export function ServerJoinFields({
 }) {
   const t = bilingual(zh);
   const field = (name: keyof ServerForm) => ({
+    className: machineFieldClass,
     value: server[name],
-    onText: (value: string) => onChange({ [name]: value }),
+    onChange: (event: ChangeEvent<HTMLInputElement>) => onChange({ [name]: event.target.value }),
     disabled: pending,
   });
   return (

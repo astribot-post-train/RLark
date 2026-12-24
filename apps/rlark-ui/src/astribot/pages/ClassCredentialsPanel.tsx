@@ -3,35 +3,13 @@ import { ChevronDown, KeyRound } from "lucide-react";
 import { machinesApi } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { StatusPill } from "../components/StatusPill";
+import { TextField } from "../components/TextField";
 import { useAction } from "../components/useAction";
 import { bilingual, type ZhEn } from "../i18n";
 import { classPasswordLabel, type NodeClassAccess, type NodeClassPassword } from "../lib/machine.js";
 import { nodeClassLabel } from "../lib/nodeClass";
 
 type ScanClass = { name: string; access: NodeClassAccess };
-
-function PasswordInput({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <label>
-      {label}
-      <input
-        type="password"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        maxLength={256}
-        autoComplete="new-password"
-      />
-    </label>
-  );
-}
 
 function PasswordState({ label, password, zh }: { label: string; password: NodeClassPassword; zh: boolean }) {
   return (
@@ -66,6 +44,8 @@ function useClassPassword(name: string, onSaved: () => Promise<unknown>) {
   return { editing, setEditing, password, setPassword, sudo, setSudo, pending, error, close, save };
 }
 
+const secretInput = { type: "password", maxLength: 256, autoComplete: "new-password" };
+
 function ClassPasswordForm({ form, zh }: { form: ReturnType<typeof useClassPassword>; zh: boolean }) {
   const t = bilingual(zh);
   const { editing, password, sudo, pending, error } = form;
@@ -77,15 +57,17 @@ function ClassPasswordForm({ form, zh }: { form: ReturnType<typeof useClassPassw
       }}
     >
       <div className="form-grid astribot-input-group">
-        <PasswordInput
+        <TextField
+          {...secretInput}
           label={t("x86 登录口令", "Computer login password")}
           value={password}
-          onChange={form.setPassword}
+          onChange={(event) => form.setPassword(event.target.value)}
         />
-        <PasswordInput
+        <TextField
+          {...secretInput}
           label={t("sudo 口令（和登录口令相同就不填）", "sudo password (empty: the login password)")}
           value={sudo}
-          onChange={form.setSudo}
+          onChange={(event) => form.setSudo(event.target.value)}
         />
       </div>
       <small className="muted">

@@ -8,6 +8,7 @@ import { HostPathStorageFields } from "../components/HostPathStorageFields";
 import { S3StorageFields } from "../components/S3StorageFields";
 import { SmbStorageFields } from "../components/SmbStorageFields";
 import { StorageClusterSelect } from "../components/StorageClusterSelect";
+import { StorageTextField } from "../components/StorageTextField";
 import { isZh, storageCopy } from "../i18n";
 import type { StorageClass, StorageClassFormState, StorageType } from "../lib/storageClass";
 import { useStorageForm, useStorageFormOptions, type ProviderOption } from "./useStorageForm";
@@ -99,16 +100,14 @@ function StorageBasicFields({
     <div className="form-section">
       <strong>{s.basicInfo}</strong>
       <div className="form-grid">
-        <label>
-          {s.name} *
-          <input
-            required
-            value={value.name}
-            onChange={(e) => onChange({ name: e.target.value })}
-            placeholder="ks3"
-          />
-          {isEdit && <span className="muted">{s.renameHint}</span>}
-        </label>
+        <StorageTextField
+          label={`${s.name} *`}
+          hint={isEdit ? s.renameHint : undefined}
+          required
+          value={value.name}
+          onChange={(name) => onChange({ name })}
+          placeholder="ks3"
+        />
         <label>
           {s.type} *
           <select

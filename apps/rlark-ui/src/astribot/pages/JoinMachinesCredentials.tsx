@@ -1,10 +1,11 @@
 import type { ReactNode, RefObject } from "react";
 import { KeyRound, ShieldCheck } from "lucide-react";
 import { StatusPill } from "../components/StatusPill";
+import { TextField } from "../components/TextField";
 import { bilingual } from "../i18n";
 import type { JoinCredentialGroup, JoinCredentialInput } from "../lib/machineJoin";
 import { nodeClassLabel } from "../lib/nodeClass";
-import { TextField } from "./JoinMachinesFields";
+import { machineFieldClass } from "./JoinMachinesFields";
 
 function CredentialState({
   icon,
@@ -67,7 +68,13 @@ function ClassCredentials({
   const stored = Boolean(access?.node.configured);
   const entryConfigured = Boolean(access?.entry.configured);
   const missing = t("未配置", "Not configured");
-  const secret = { type: "password", maxLength: 256, autoComplete: "new-password", disabled: pending };
+  const secret = {
+    className: machineFieldClass,
+    type: "password",
+    maxLength: 256,
+    autoComplete: "new-password",
+    disabled: pending,
+  };
   return (
     <section className="join-machines-class">
       <div className="join-machines-class-head">
@@ -92,14 +99,14 @@ function ClassCredentials({
         label={t("x86 登录口令", "x86 login password")}
         inputRef={passwordRef}
         value={typed.password}
-        onText={(value) => onUpdate({ password: value })}
+        onChange={(event) => onUpdate({ password: event.target.value })}
       />
       <TextField
         {...secret}
         label={t("sudo 口令（可选）", "sudo password (optional)")}
         value={typed.sudo}
         placeholder={t("与登录口令相同则留空", "Same as the login password when empty")}
-        onText={(sudo) => onUpdate({ sudo })}
+        onChange={(event) => onUpdate({ sudo: event.target.value })}
       />
     </section>
   );

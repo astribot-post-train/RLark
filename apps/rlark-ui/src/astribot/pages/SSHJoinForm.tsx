@@ -1,5 +1,6 @@
 import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { nodeJoinsApi } from "../api";
+import { TextField } from "../components/TextField";
 import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
@@ -46,29 +47,27 @@ function joinRequest(clusterID: string, form: SSHJoinFormState) {
   };
 }
 
+const secretInput = { type: "password", maxLength: 4096, autoComplete: "new-password" };
+
 function LoginFields({ field, zh }: { field: FieldBinding; zh: boolean }) {
   const t = bilingual(zh);
   return (
     <div className="join-method-fields astribot-input-group">
-      <label>
-        {t("IP 地址", "IP address")} *
-        <input {...field("address")} maxLength={253} autoComplete="off" placeholder="10.11.107.154" />
-      </label>
-      <label>
-        {t("账号", "Account")} *
-        <input {...field("user")} maxLength={64} autoComplete="off" />
-      </label>
-      <label>
-        {t("密码", "Password")} *
-        <input {...field("password")} type="password" maxLength={4096} autoComplete="new-password" />
-      </label>
-      <label>
-        {t("sudo 密码（可选）", "sudo password (optional)")}
-        <input {...field("sudoPassword")} type="password" maxLength={4096} autoComplete="new-password" />
-        <small>
-          {t("和 SSH 密码不同才填写。", "Only enter when it differs from the SSH password.")}
-        </small>
-      </label>
+      <TextField
+        {...field("address")}
+        label={`${t("IP 地址", "IP address")} *`}
+        maxLength={253}
+        autoComplete="off"
+        placeholder="10.11.107.154"
+      />
+      <TextField {...field("user")} label={`${t("账号", "Account")} *`} maxLength={64} autoComplete="off" />
+      <TextField {...field("password")} {...secretInput} label={`${t("密码", "Password")} *`} />
+      <TextField
+        {...field("sudoPassword")}
+        {...secretInput}
+        label={t("sudo 密码（可选）", "sudo password (optional)")}
+        hint={t("和 SSH 密码不同才填写。", "Only enter when it differs from the SSH password.")}
+      />
     </div>
   );
 }
