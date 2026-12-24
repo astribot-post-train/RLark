@@ -138,6 +138,9 @@ func (r *stagedRun) step(ctx context.Context, logger logr.Logger, stage string, 
 	return true
 }
 
+// joinWaitStep is how often the stages that wait for the management plane look again.
+var joinWaitStep = 5 * time.Second
+
 // untilAnswered repeats a read or write of the run's object while the management API is away: a run that gave up there
 // would leave its object Running with nothing running, which neither a retry nor a clear takes. It answers false when
 // the object is gone or being cleared.
