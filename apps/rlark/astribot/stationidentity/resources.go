@@ -48,16 +48,6 @@ func Timestamp(t *metav1.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// SetAnnotation sets an annotation of an object, typed or not.
-func SetAnnotation(object metav1.Object, key, value string) {
-	annotations := object.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[key] = value
-	object.SetAnnotations(annotations)
-}
-
 // ReadSiteNetwork reads the SiteNetwork; an empty one when none is declared.
 func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*v1alpha1.SiteNetwork, error) {
 	siteNetworks := station.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace)

@@ -1,4 +1,6 @@
-package stationidentity
+// Package propagation follows how far a new node's key has come to the peers it dials, from what those peers report, and
+// judges whether the wait for them can still end. Station API and the join workflow both wait so.
+package propagation
 
 import (
 	"context"
@@ -7,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
@@ -16,16 +19,16 @@ import (
 )
 
 const (
-	// PropagationReportAge is the age of a peer's report beyond which it says nothing of now (station-controller's
+	// reportAge is the age of a peer's report beyond which it says nothing of now (station-controller's
 	// linkReportAge).
-	PropagationReportAge = 2 * time.Minute
-	// PropagationLongest is how long a wait goes on that only peers without a fresh report hold up.
-	PropagationLongest = 15 * time.Minute
+	reportAge = 2 * time.Minute
+	// Longest is how long a wait goes on that only peers without a fresh report hold up.
+	Longest = 15 * time.Minute
 )
 
-// PeerPropagation is what one peer a new node dials reports of the node: whether the peer's tunnel holds the node's
+// Peer is what one peer a new node dials reports of the node: whether the peer's tunnel holds the node's
 // key (its observation names the node, which it does only for a key in its kernel), and its last handshake with it.
-type PeerPropagation struct {
+type Peer struct {
 	// Name is the peer as "<cluster>/<node>", or its key's beginning when no member holds the key.
 	Name      string `json:"name"`
 	PublicKey string `json:"publicKey"`
@@ -37,22 +40,22 @@ type PeerPropagation struct {
 	Handshake  *time.Time `json:"handshake,omitempty"`
 }
 
-// Propagation reads, for each peer the document of self ("<cluster>/<node>") dials, what the peer's latest
+// Read reads, for each peer the document of self ("<cluster>/<node>") dials, what the peer's latest
 // observation says of self, and the longest keepalive of those peers.
-func Propagation(
-	ctx context.Context, client dynamic.Interface, enrolled *KeyIndex, self, document string,
-) ([]PeerPropagation, time.Duration, error) {
+func Read(
+	ctx context.Context, client dynamic.Interface, enrolled *stationidentity.KeyIndex, self, document string,
+) ([]Peer, time.Duration, error) {
 	var config tunneldoc.NodeConfig
 	if err := json.Unmarshal([]byte(document), &config); err != nil {
 		return nil, 0, fmt.Errorf("the node's document: %w", err)
 	}
 	var keys []string
-	peers, keepalive := []PeerPropagation{}, time.Duration(0)
+	peers, keepalive := []Peer{}, time.Duration(0)
 	for _, peer := range config.Peers {
 		if peer.Endpoint != "" {
 			keys = append(keys, peer.PublicKey)
 			unnamed := "key " + peer.PublicKey[:min(8, len(peer.PublicKey))]
-			peers = append(peers, PeerPropagation{Name: unnamed, PublicKey: peer.PublicKey, Endpoint: peer.Endpoint})
+			peers = append(peers, Peer{Name: unnamed, PublicKey: peer.PublicKey, Endpoint: peer.Endpoint})
 			keepalive = max(keepalive, time.Duration(peer.KeepaliveSeconds)*time.Second)
 		}
 	}
@@ -67,7 +70,7 @@ func Propagation(
 		}
 		peer.Name = member.Member()
 		// The index is up to 30 s old; the peer's report is read now.
-		enrollments := client.Resource(NetworkEnrollmentGVR).Namespace(member.Namespace)
+		enrollments := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(member.Namespace)
 		current, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, enrollments, member.Name)
 		if apierrors.IsNotFound(err) {
 			continue
@@ -83,7 +86,7 @@ func Propagation(
 }
 
 // observe takes from the peer's latest report what it says of self.
-func (p *PeerPropagation) observe(observation *v1alpha1.NodeObservation, self string) {
+func (p *Peer) observe(observation *v1alpha1.NodeObservation, self string) {
 	p.ObservedAt = &observation.ReportedAt.Time
 	if observation.Wireguard == nil {
 		return
@@ -99,15 +102,15 @@ func (p *PeerPropagation) observe(observation *v1alpha1.NodeObservation, self st
 	}
 }
 
-// PropagationState is what a wait remembers between rounds: when it started (the node's key was declared or
+// State is what a wait remembers between rounds: when it started (the node's key was declared or
 // redeemed) and when each peer was first seen holding the key.
-type PropagationState struct {
+type State struct {
 	Since time.Time            `json:"since"`
 	Keyed map[string]time.Time `json:"keyed,omitempty"`
 }
 
-// propagationRound is one round of the peers' reports: the peers the node dials, by what is known of each.
-type propagationRound struct {
+// peerRound is one round of the peers' reports: the peers the node dials, by what is known of each.
+type peerRound struct {
 	// endpoints are where the node dials the peers.
 	endpoints []string
 	// Of the peers with a fresh report, keyed hold the node's key and missing do not; silent have no fresh report.
@@ -119,11 +122,11 @@ type propagationRound struct {
 }
 
 // round sorts the peers by their reports and the node's own handshakes, and remembers when each first had the key.
-func (s *PropagationState) round(peers []PeerPropagation, handshakes map[string]time.Time, now time.Time) propagationRound {
-	round := propagationRound{lastKeyed: s.Since}
+func (s *State) round(peers []Peer, handshakes map[string]time.Time, now time.Time) peerRound {
+	round := peerRound{lastKeyed: s.Since}
 	for _, peer := range peers {
 		round.endpoints = append(round.endpoints, peer.Endpoint)
-		reported := peer.ObservedAt != nil && now.Sub(*peer.ObservedAt) <= PropagationReportAge
+		reported := peer.ObservedAt != nil && now.Sub(*peer.ObservedAt) <= reportAge
 		// The node's own handshake counts always; a peer's report of one only when the report is fresh and the
 		// handshake is not older than the wait (an earlier machine of the same name).
 		handshake, shaken := handshakes[peer.PublicKey]
@@ -152,7 +155,7 @@ func (s *PropagationState) round(peers []PeerPropagation, handshakes map[string]
 }
 
 // message is where the round stands, as the console shows it.
-func (r propagationRound) message() string {
+func (r peerRound) message() string {
 	message := fmt.Sprintf(msgPeersKeyed, len(r.keyed), len(r.keyed)+len(r.missing))
 	if len(r.missing) > 0 {
 		message += fmt.Sprintf(msgPeersWaiting, strings.Join(r.missing, ", "))
@@ -168,14 +171,14 @@ func (r propagationRound) message() string {
 	return message
 }
 
-// JudgePropagation takes one round of the peers' reports and the node's own handshakes (by the peer's key) into the
+// Judge takes one round of the peers' reports and the node's own handshakes (by the peer's key) into the
 // state, and says where the wait stands. An error is a wait that the evidence says will not end:
 //   - a peer whose fresh report still lacks the key after nodeapi.KeyWindow;
 //   - peers that all hold it and do not shake hands for two keepalives and 15 s: UDP to endpoint, where they dial the
 //     node, does not reach it, or, with no endpoint, the peers' endpoints do not answer the node, which alone dials;
-//   - only peers without a fresh report, for PropagationLongest.
-func JudgePropagation(
-	state *PropagationState, peers []PeerPropagation, handshakes map[string]time.Time,
+//   - only peers without a fresh report, for Longest.
+func Judge(
+	state *State, peers []Peer, handshakes map[string]time.Time,
 	keepalive time.Duration, endpoint string, now time.Time,
 ) (string, error) {
 	if state.Keyed == nil {
@@ -195,8 +198,8 @@ func JudgePropagation(
 			return message, fmt.Errorf(msgNoPeerAnswered, strings.Join(round.endpoints, ", "), message)
 		}
 		return message, fmt.Errorf(msgNoHandshake, endpoint, message)
-	case noneReported && waited > PropagationLongest:
-		return message, fmt.Errorf(msgNoPeerReported, PropagationLongest, message)
+	case noneReported && waited > Longest:
+		return message, fmt.Errorf(msgNoPeerReported, Longest, message)
 	}
 	return message, nil
 }

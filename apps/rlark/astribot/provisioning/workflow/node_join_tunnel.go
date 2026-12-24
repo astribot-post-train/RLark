@@ -8,6 +8,7 @@ import (
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/propagation"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
@@ -79,11 +80,11 @@ type tunnelWait struct {
 }
 
 // await waits until Station API answers the machine at its tunnel address, which is what a code's line redeems through
-// and what the machine's control plane is reached by. It fails on what stationidentity.JudgePropagation reads from the
-// evidence of each round, and after PropagationLongest and tunnelAnswerWithin from since whatever it reads.
+// and what the machine's control plane is reached by. It fails on what propagation.Judge reads from the
+// evidence of each round, and after propagation.Longest and tunnelAnswerWithin from since whatever it reads.
 func (w tunnelWait) await(ctx context.Context) (string, error) {
 	address := w.g.stationBootstrap.TunnelAddress()
-	state := stationidentity.PropagationState{Since: w.since}
+	state := propagation.State{Since: w.since}
 	enrolled := stationidentity.EnrolledKeys(w.g.stationClient)
 	var shaken time.Time
 	for {
@@ -94,7 +95,7 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 		if seen.shaken && shaken.IsZero() {
 			shaken = seen.at
 		}
-		message, verdict := stationidentity.JudgePropagation(&state, seen.peers, seen.handshakes, seen.keepalive, w.endpoint, seen.at)
+		message, verdict := propagation.Judge(&state, seen.peers, seen.handshakes, seen.keepalive, w.endpoint, seen.at)
 		waited := seen.at.Sub(w.since)
 		if seen.answered {
 			addTiming(w.facts, "Station API answered through the tunnel", seen.at)
@@ -116,7 +117,7 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 // fault: since a peer first shook hands (shaken, zero before that), or in all.
 func (w tunnelWait) overdue(address, message string, at, shaken time.Time) error {
 	// The longest the evidence allows, whatever it says: the wait does not hold its stage Running.
-	const longest = stationidentity.PropagationLongest + tunnelAnswerWithin
+	const longest = propagation.Longest + tunnelAnswerWithin
 	if !shaken.IsZero() && at.Sub(shaken) > tunnelAnswerWithin {
 		return fmt.Errorf("the tunnel has shaken hands, but Station API %s did not answer through it within %s: %s",
 			address, tunnelAnswerWithin, message)
@@ -130,7 +131,7 @@ func (w tunnelWait) overdue(address, message string, at, shaken time.Time) error
 // tunnelEvidence is what one round of the wait saw.
 type tunnelEvidence struct {
 	at         time.Time
-	peers      []stationidentity.PeerPropagation
+	peers      []propagation.Peer
 	handshakes map[string]time.Time
 	keepalive  time.Duration
 	// shaken: a peer of the document has shaken hands; answered: Station API was reached at its tunnel address.
@@ -147,7 +148,7 @@ func (w tunnelWait) look(ctx context.Context, address string, enrolled *stationi
 	}
 	values := provisioning.OutputValues(out)
 	seen := tunnelEvidence{handshakes: handshakesOf(values["status"]), answered: values["reached"] == "yes"}
-	if seen.peers, seen.keepalive, err = stationidentity.Propagation(ctx, w.g.stationClient, enrolled, w.self, w.document); err != nil {
+	if seen.peers, seen.keepalive, err = propagation.Read(ctx, w.g.stationClient, enrolled, w.self, w.document); err != nil {
 		return seen, err
 	}
 	seen.at = joinClock()
