@@ -1,6 +1,7 @@
 package clusterupgrade
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,8 @@ const (
 	ManagedBatchAnnotation    = "rlark.io/managed-upgrade-batch"
 	ChildClusterUIDAnnotation = "rlark.io/upgrade-target-cluster-uid"
 )
+
+var errManagedBatchRequired = errors.New("managed upgrade requires an Astribot BatchDeployConfig")
 
 type ManagedBatchConfig struct {
 	ExecutorImage string `json:"executorImage"`
@@ -56,25 +59,13 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 	if spec.Image == "" {
 		return BatchPlan{}, errors.New("spec.image is required")
 	}
-	plan := BatchPlan{defaultImage: spec.Image, plainDeployConfig: spec.ConfigPatch, timeout: spec.Strategy.TimeoutSeconds}
-	var meta struct {
-		Kind       string `yaml:"kind"`
-		APIVersion string `yaml:"apiVersion"`
+	batch, err := decodeBatchConfig(spec.ConfigPatch)
+	if err != nil {
+		return BatchPlan{}, err
 	}
-	decoder := yamlv3.NewDecoder(strings.NewReader(spec.ConfigPatch))
-	if err := decoder.Decode(&meta); err != nil && err != io.EOF {
-		return BatchPlan{}, errors.New("invalid upgrade configuration YAML")
-	}
-	if meta.Kind != BatchConfigKind && meta.APIVersion != BatchConfigAPIVersion {
+	plan := BatchPlan{defaultImage: spec.Image, plainDeployConfig: spec.ConfigPatch, timeout: spec.Strategy.TimeoutSeconds, batch: batch}
+	if batch == nil {
 		return plan, nil
-	}
-	if decoder.Decode(new(yamlv3.Node)) != io.EOF {
-		return BatchPlan{}, errors.New("BatchDeployConfig must contain exactly one YAML document")
-	}
-	var batch batchConfig
-	if err := yaml.UnmarshalStrict([]byte(spec.ConfigPatch), &batch); err != nil ||
-		batch.Kind != BatchConfigKind || batch.APIVersion != BatchConfigAPIVersion {
-		return BatchPlan{}, errors.New("invalid Astribot BatchDeployConfig")
 	}
 	if batch.Stock != nil && *batch.Stock != "" {
 		if err := validateStockConfig(*batch.Stock, "stock batch"); err != nil {
@@ -91,8 +82,31 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 		}
 		plan.managedImages = images
 	}
-	plan.batch = &batch
 	return plan, nil
+}
+
+// decodeBatchConfig returns nil for a plain stock DeployConfig.
+func decodeBatchConfig(config string) (*batchConfig, error) {
+	var meta struct {
+		Kind       string `yaml:"kind"`
+		APIVersion string `yaml:"apiVersion"`
+	}
+	decoder := yamlv3.NewDecoder(strings.NewReader(config))
+	if err := decoder.Decode(&meta); err != nil && err != io.EOF {
+		return nil, errors.New("invalid upgrade configuration YAML")
+	}
+	if meta.Kind != BatchConfigKind && meta.APIVersion != BatchConfigAPIVersion {
+		return nil, nil
+	}
+	if decoder.Decode(new(yamlv3.Node)) != io.EOF {
+		return nil, errors.New("BatchDeployConfig must contain exactly one YAML document")
+	}
+	var batch batchConfig
+	if err := yaml.UnmarshalStrict([]byte(config), &batch); err != nil ||
+		batch.Kind != BatchConfigKind || batch.APIVersion != BatchConfigAPIVersion {
+		return nil, errors.New("invalid Astribot BatchDeployConfig")
+	}
+	return &batch, nil
 }
 
 // validateStockConfig keeps the parser's details, which may quote the configuration, out of the error.
@@ -123,12 +137,11 @@ func (p BatchPlan) ForCluster(cluster rlark.Cluster) (BatchTarget, error) {
 func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
 	if p.batch == nil {
 		// An unsupported field is the more specific error to report.
-		if _, err := ParseImagePlan(p.plainDeployConfig, ClusterOnlyMode); err != nil {
-			return BatchTarget{}, err
-		}
+		_, err := ParseImagePlan(p.plainDeployConfig, ClusterOnlyMode)
+		return BatchTarget{}, cmp.Or(err, errManagedBatchRequired)
 	}
-	if p.batch == nil || p.batch.Managed == nil {
-		return BatchTarget{}, errors.New("managed upgrade requires an Astribot BatchDeployConfig")
+	if p.batch.Managed == nil {
+		return BatchTarget{}, errManagedBatchRequired
 	}
 	optedIn := cluster.Annotations[ManagedBatchAnnotation] == "enabled" && cluster.DeletionTimestamp == nil
 	ownNamespace := cluster.Spec.AgentNamespace == cluster.Name && len(validation.IsDNS1123Label(cluster.Name)) == 0
