@@ -75,6 +75,11 @@ type KubernetesEnv struct {
 	KCP              *ComponentConfig `json:"kcp,omitempty" yaml:"kcp,omitempty"`
 	Etcd             *EtcdConfig      `json:"etcd,omitempty" yaml:"etcd,omitempty"`
 	Postgresql       *ComponentConfig `json:"postgresql,omitempty" yaml:"postgresql,omitempty"`
+	// ContainerdSocket is the host path to the containerd socket used by the
+	// node-agent for image pre-pull progress monitoring. Defaults to
+	// /run/containerd/containerd.sock when empty. Set this for non-standard
+	// runtimes such as k3s (/run/k3s/containerd/containerd.sock).
+	ContainerdSocket string `json:"containerdSocket,omitempty" yaml:"containerd-socket,omitempty"`
 
 	AstribotKubernetesEnv `json:",inline" yaml:",inline"`
 }
@@ -202,6 +207,9 @@ func ParseDeployConfig(data []byte) (*DeployConfig, error) {
 	var cfg DeployConfig
 	if err := yaml.UnmarshalStrict(data, &cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal deploy config: %w", err)
+	}
+	if cfg.Kubernetes != nil && cfg.Kubernetes.ContainerdSocket != "" {
+		return nil, errContainerdSocket
 	}
 	return &cfg, nil
 }

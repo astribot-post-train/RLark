@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -27,19 +26,19 @@ import (
 // credential into the Secret its Pods mount. kcp's administrator credential is used for this
 // only: kcp writes it anew at every start, so a component given it would be turned away after kcp's
 // first restart.
-func issueKCPIdentities(ctx context.Context, clientset kubernetes.Interface, kubeconfig string) error {
-	kcpConfig, server, stop, err := connectKCPAdmin(ctx, clientset, kubeconfig)
+func issueKCPIdentities(ctx context.Context, clientset kubernetes.Interface, kubeconfig, podName string) error {
+	admin, err := connectKCPAdmin(ctx, clientset, kubeconfig, podName)
 	if err != nil {
 		return err
 	}
-	defer close(stop)
-	kcp, err := kubernetes.NewForConfig(kcpConfig)
+	defer close(admin.stop)
+	kcp, err := kubernetes.NewForConfig(admin.config)
 	if err != nil {
 		return err
 	}
 	store := identity.Secrets{Client: clientset, Namespace: constants.Namespace}
 	for _, c := range identity.RLark() {
-		cred, err := identity.Issue(ctx, kcp, c, server, kcpConfig.CAData)
+		cred, err := identity.Issue(ctx, kcp, c, admin.server, admin.config.CAData)
 		if err != nil {
 			return fmt.Errorf("identity of %s: %w", c.Name, err)
 		}
@@ -51,39 +50,32 @@ func issueKCPIdentities(ctx context.Context, clientset kubernetes.Interface, kub
 	return nil
 }
 
-// connectKCPAdmin reaches kcp as its administrator through a port forward to its Pod, open until stop is closed. server
-// is where the components reach kcp: where the administrator's kubeconfig says. The certificate is checked for that name.
-func connectKCPAdmin(ctx context.Context, clientset kubernetes.Interface, kubeconfig string) (config *rest.Config, server string, stop chan struct{}, err error) {
-	pods, err := clientset.CoreV1().Pods(constants.Namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: "app=" + constants.ComponentKCP,
-	})
+// kcpAdmin is kcp reached as its administrator through a port forward, open until stop is closed.
+type kcpAdmin struct {
+	config *rest.Config
+	server string // where the components reach kcp: where the administrator's kubeconfig says
+	stop   chan struct{}
+}
+
+func connectKCPAdmin(ctx context.Context, clientset kubernetes.Interface, kubeconfig, podName string) (*kcpAdmin, error) {
+	config, err := kcpAdminConfig(ctx, kubeconfig, podName)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("list kcp pods: %w", err)
+		return nil, err
 	}
-	if len(pods.Items) == 0 {
-		return nil, "", nil, fmt.Errorf("no kcp pods found")
-	}
-	podName := pods.Items[0].Name
-	if config, err = kcpAdminConfig(ctx, kubeconfig, podName); err != nil {
-		return nil, "", nil, err
-	}
-	server = config.Host
+	server := config.Host
 	address, err := url.Parse(server)
 	if err != nil {
-		return nil, "", nil, err
+		return nil, err
 	}
-	member, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	port, stop, err := forwardKCP(kubeconfig, clientset, podName)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("build kubeconfig: %w", err)
+		return nil, err
 	}
-	local, stop, err := forwardKCP(member, clientset, podName)
-	if err != nil {
-		return nil, "", nil, err
-	}
+	// The certificate is checked for the name the components use.
 	config.ServerName = address.Hostname()
-	address.Host = "127.0.0.1:" + strconv.Itoa(local)
+	address.Host = "127.0.0.1:" + strconv.Itoa(port)
 	config.Host = address.String()
-	return config, server, stop, nil
+	return &kcpAdmin{config: config, server: server, stop: stop}, nil
 }
 
 // kcpAdminConfig is kcp's administrator credential in its root workspace.
@@ -104,7 +96,11 @@ func kcpAdminConfig(ctx context.Context, kubeconfig, podName string) (*rest.Conf
 }
 
 // forwardKCP forwards a local port to kcp's port in its Pod until stop is closed.
-func forwardKCP(restConfig *rest.Config, clientset kubernetes.Interface, podName string) (int, chan struct{}, error) {
+func forwardKCP(kubeconfig string, clientset kubernetes.Interface, podName string) (int, chan struct{}, error) {
+	restConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	if err != nil {
+		return 0, nil, fmt.Errorf("build kubeconfig: %w", err)
+	}
 	transport, upgrader, err := spdy.RoundTripperFor(restConfig)
 	if err != nil {
 		return 0, nil, err

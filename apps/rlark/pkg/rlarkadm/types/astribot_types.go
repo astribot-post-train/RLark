@@ -1,6 +1,11 @@
 package types
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+var errContainerdSocket = errors.New("kubernetes.containerd-socket is not supported: node agents take the runtime socket from each node's kubeadm.alpha.kubernetes.io/cri-socket annotation")
 
 // ValidateStockUpgrade accepts a configuration the stock installer can upgrade. label names the request in the error.
 func (c *DeployConfig) ValidateStockUpgrade(label string) error {
@@ -23,8 +28,7 @@ type ImagePullCredential struct {
 	DockerConfigJSON string `json:"dockerConfigJSON" yaml:"docker-config-json"`
 }
 
-// AstribotKubernetesEnv is what the site adds to KubernetesEnv. A config naming containerd-socket is refused: node
-// agents take the runtime socket from each node's kubeadm.alpha.kubernetes.io/cri-socket annotation.
+// AstribotKubernetesEnv is what the site adds to KubernetesEnv.
 type AstribotKubernetesEnv struct {
 	// ImagePullCredentials are the image registry credentials RLark gives the cluster with its agent's certificate
 	// (the Gateway's answer, image_pull_secrets): put in before the agent, whose own image is pulled with them, and
