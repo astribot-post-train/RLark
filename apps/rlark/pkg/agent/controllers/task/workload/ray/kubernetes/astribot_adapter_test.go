@@ -13,6 +13,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 	compatibility "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/compatibility/kubernetes"
+	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/compatibility/kubernetes/kubernetesobjects"
 	kubernetesworkload "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/workload/ray/kubernetes"
 	agentruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/runtime"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/workload"
@@ -75,13 +76,8 @@ func TestRayKubernetesAdapterRendersPerNodeTaskAsDaemonSet(t *testing.T) {
 // made from, whether it is ready, and a container waiting reason.
 func daemonSetInstance(node string, nodeReady bool, generation string, ready bool, waiting string) agentruntime.Instance {
 	name := "task-" + node
-	conditions := []agentruntime.InstanceCondition{{Scope: "node", Subject: node}, {Scope: "revision", Subject: name, Message: generation}}
-	if !nodeReady {
-		conditions = append(conditions, agentruntime.InstanceCondition{Scope: "node", Subject: node, Reason: "NotReady"})
-	}
-	if ready {
-		conditions = append(conditions, agentruntime.InstanceCondition{Scope: "instance", Subject: name, Reason: "Ready"})
-	}
+	state := kubernetesobjects.InstanceState{Node: kubernetesobjects.InstanceNode{Name: node, NotReady: !nodeReady}, Revision: generation, Ready: ready, Waiting: waiting}
+	conditions := []agentruntime.InstanceCondition{state.Condition(name)}
 	if waiting != "" {
 		conditions = append(conditions, agentruntime.InstanceCondition{Scope: "container", Subject: "main", Reason: waiting})
 	}
@@ -91,7 +87,9 @@ func daemonSetInstance(node string, nodeReady bool, generation string, ready boo
 func TestObservePerNodeTaskCountsOnlyInstancesOnReadyNodes(t *testing.T) {
 	current := func(node string) agentruntime.Instance { return daemonSetInstance(node, true, "2", true, "") }
 	inUse := func(instance agentruntime.Instance) agentruntime.Instance {
-		instance.Conditions = append(instance.Conditions, agentruntime.InstanceCondition{Scope: "node", Reason: "InUse", Message: "fleet-station"})
+		state := kubernetesobjects.ReadInstanceState(instance)
+		state.Node.InUse = true
+		instance.Conditions = append(instance.Conditions, state.Condition(instance.Name))
 		return instance
 	}
 	tests := []struct {

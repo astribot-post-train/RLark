@@ -63,10 +63,10 @@ func perNodeInstances(instances agentruntime.InstanceSnapshot) []rlarkv1alpha1.T
 func perNodeInstance(instance agentruntime.Instance) rlarkv1alpha1.TaskInstanceStatus {
 	state := kubernetesobjects.ReadInstanceState(instance)
 	phase, message := perNodePhase(instance, state)
-	if !state.NodeReady {
+	if state.Node.NotReady {
 		message = "node not ready"
 	}
-	return rlarkv1alpha1.TaskInstanceStatus{Name: instance.Name, Phase: phase, Message: message, Node: state.Node, Image: state.Image}
+	return rlarkv1alpha1.TaskInstanceStatus{Name: instance.Name, Phase: phase, Message: message, Node: state.Node.Name, Image: state.Image}
 }
 
 // perNodePhase: an instance is Running when its Pod runs and is ready, Failed when a container cannot start or keeps

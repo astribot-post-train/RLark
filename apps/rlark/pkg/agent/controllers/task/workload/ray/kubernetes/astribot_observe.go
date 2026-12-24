@@ -45,21 +45,22 @@ type perNodeCount struct {
 }
 
 // countPerNode counts the instances up to the first on a Ready node that fails, whose failure it returns.
-func countPerNode(instances agentruntime.InstanceSnapshot, generation string, whenIdle bool) (count perNodeCount, failure string) {
+func countPerNode(instances agentruntime.InstanceSnapshot, generation string, whenIdle bool) (perNodeCount, string) {
+	var count perNodeCount
 	for _, instance := range instances.Instances {
 		state := kubernetesobjects.ReadInstanceState(instance)
-		if !state.NodeReady {
+		if state.Node.NotReady {
 			count.offline++
 			continue
 		}
-		if failure, found := InstanceFailureMessage(agentruntime.InstanceSnapshot{Instances: []agentruntime.Instance{instance}}); found {
+		if failure, failed := InstanceFailureMessage(agentruntime.InstanceSnapshot{Instances: []agentruntime.Instance{instance}}); failed {
 			return count, failure
 		}
 		count.onReadyNodes++
 		switch {
 		case state.Revision == generation && state.Ready:
 			count.current++
-		case state.Ready && whenIdle && state.NodeInUse:
+		case state.Ready && whenIdle && state.Node.InUse:
 			// It is replaced when its node is idle, which may be hours away; until then the Task runs as it should.
 			count.waitingForIdle++
 		}
@@ -111,7 +112,7 @@ func PendingReason(snapshot agentruntime.InstanceSnapshot) (string, bool) {
 	for _, reason := range PendingReasons {
 		for _, instance := range snapshot.Instances {
 			found := slices.IndexFunc(instance.Conditions, func(condition agentruntime.InstanceCondition) bool {
-				return condition.Scope == kubernetesobjects.InstanceScopeInstance && condition.Reason == reason
+				return condition.Scope == "instance" && condition.Reason == reason
 			})
 			if found < 0 {
 				continue

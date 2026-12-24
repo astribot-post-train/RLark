@@ -13,6 +13,11 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
+const (
+	CarrierDaemonSet = "DaemonSet"
+	CarrierJob       = "Job"
+)
+
 // BuildDaemonSet compiles a per-node Task spec into an OnDelete DaemonSet: the cluster Agent deletes outdated
 // Pods as the rollout policy says (package rollout), so a node never runs two instances of the Task at once.
 func BuildDaemonSet(task *rlarkv1alpha1.Task, namespace string, spec *rlarkv1alpha1.TaskWorkloadSpec, policy rlarkv1alpha1.RolloutPolicy) *appsv1.DaemonSet {
