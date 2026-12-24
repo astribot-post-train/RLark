@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,7 +26,7 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	lab.Agent = oldRLark
 	desired.Clusters["lab"] = lab
 	run := newRun(t, s, environment, desired, nil)
-	clusters := s.management.Resource(clusterGVR)
+	clusters := s.management.Resource(objects.ClusterGVR)
 	stock, err := clusters.Get(ctx, "lab", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +34,7 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	stock.SetUID("stock-member")
 	stock.SetAnnotations(map[string]string{clusterupgrade.DriverAnnotation: clusterupgrade.DriverStock})
 	delete(stock.Object["spec"].(map[string]any), "nodeAgents")
-	if err := s.management.Tracker().Update(clusterGVR, stock, ""); err != nil {
+	if err := s.management.Tracker().Update(objects.ClusterGVR, stock, ""); err != nil {
 		t.Fatal(err)
 	}
 	work, releaseMembers, err := run.holdMembers(ctx)
@@ -82,7 +83,7 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	}
 	verifyStockRBACUpgrade(t, run, work)
 	stock.SetUID("replacement")
-	if err := s.management.Tracker().Update(clusterGVR, stock, ""); err != nil {
+	if err := s.management.Tracker().Update(objects.ClusterGVR, stock, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := run.initializeStockMember(work, "lab"); err == nil {
@@ -159,14 +160,14 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 		decl := desired.Clusters[name]
 		decl.Agent = oldRLark
 		desired.Clusters[name] = decl
-		cluster, err := s.management.Resource(clusterGVR).Get(ctx, name, metav1.GetOptions{})
+		cluster, err := s.management.Resource(objects.ClusterGVR).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cluster.SetUID("stock-" + types.UID(name))
 		cluster.SetAnnotations(map[string]string{clusterupgrade.DriverAnnotation: clusterupgrade.DriverStock})
 		delete(cluster.Object["spec"].(map[string]any), "nodeAgents")
-		if err := s.management.Tracker().Update(clusterGVR, cluster, ""); err != nil {
+		if err := s.management.Tracker().Update(objects.ClusterGVR, cluster, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

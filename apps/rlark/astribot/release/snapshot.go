@@ -5,17 +5,15 @@ package release
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 )
@@ -23,12 +21,6 @@ import (
 // ObservationFresh is how old a node's last report may be: station-agent
 // reports every 30 s, so two minutes is four reports missed.
 const ObservationFresh = 2 * time.Minute
-
-var (
-	clusterGVR = rlark.GroupVersion.WithResource("clusters")
-	nodeGVR    = rlark.GroupVersion.WithResource("nodes")
-	addonGVR   = rlark.GroupVersion.WithResource("addons")
-)
 
 // Snapshot is everything the checks read. A site is never all green, so a
 // snapshot taken before a batch is the baseline a later one is compared
@@ -122,31 +114,31 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 
 // readCluster reads a cluster's nodes and Addons, which the management plane keeps in namespace.
 func (snapshot *Snapshot) readCluster(ctx context.Context, client dynamic.Interface, clusterID, namespace string) error {
-	nodes, err := list[rlark.Node](ctx, client.Resource(nodeGVR).Namespace(namespace))
+	nodes, err := objects.List[rlark.Node](ctx, client.Resource(objects.NodeGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
-	for name, node := range nodes {
-		snapshot.Nodes[clusterID+"/"+name] = string(node.Status.Phase)
+	for _, node := range nodes {
+		snapshot.Nodes[clusterID+"/"+node.Name] = string(node.Status.Phase)
 	}
-	addons, err := list[rlark.Addon](ctx, client.Resource(addonGVR).Namespace(namespace))
+	addons, err := objects.List[rlark.Addon](ctx, client.Resource(objects.AddonGVR).Namespace(namespace), metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
-	for name, addon := range addons {
-		snapshot.Addons[clusterID+"/"+name] = Addon{Phase: string(addon.Status.Phase), Version: addon.Status.Version}
+	for _, addon := range addons {
+		snapshot.Addons[clusterID+"/"+addon.Name] = Addon{Phase: string(addon.Status.Phase), Version: addon.Status.Version}
 	}
 	return nil
 }
 
 // readEnrollments reads a cluster's enrollments and the last observation of each node.
 func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.ResourceInterface, clusterID string, now time.Time) error {
-	enrollments, err := list[stationv1alpha1.NetworkEnrollment](ctx, resource)
+	enrollments, err := objects.List[stationv1alpha1.NetworkEnrollment](ctx, resource, metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
-	for name, enrollment := range enrollments {
-		status := enrollment.Status
+	for _, enrollment := range enrollments {
+		id, status := clusterID+"/"+enrollment.Name, enrollment.Status
 		slices.Sort(status.Problems)
 		entry := Enrollment{Phase: string(status.Phase), ConfigHash: status.ConfigHash, Problems: status.Problems}
 		if len(status.Links) > 0 {
@@ -155,10 +147,10 @@ func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.
 		for _, link := range status.Links {
 			entry.Links[link.Hub] = string(link.State)
 		}
-		snapshot.Enrollments[clusterID+"/"+name] = entry
+		snapshot.Enrollments[id] = entry
 		if observation := status.Observation; observation != nil {
 			slices.Sort(observation.Pressures)
-			snapshot.Observations[clusterID+"/"+name] = Observation{
+			snapshot.Observations[id] = Observation{
 				ReportedAt: observation.ReportedAt.UTC(), Fresh: now.Sub(observation.ReportedAt.Time) <= ObservationFresh,
 				GatewayLevel: ptr.Deref(observation.Gateway, stationv1alpha1.GatewayProgram{}).DocumentLevel, Pressures: observation.Pressures,
 			}
@@ -168,37 +160,5 @@ func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.
 }
 
 func readSiteNetwork(ctx context.Context, management dynamic.Interface) (stationv1alpha1.SiteNetwork, error) {
-	return get[stationv1alpha1.SiteNetwork](ctx, management.Resource(stationidentity.SiteNetworkGVR).Namespace(stationNamespace), "default")
-}
-
-func get[T any](ctx context.Context, resource dynamic.ResourceInterface, name string) (T, error) {
-	object, err := resource.Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		var none T
-		return none, err
-	}
-	return typed[T](object)
-}
-
-func list[T any](ctx context.Context, resource dynamic.ResourceInterface) (map[string]T, error) {
-	objects, err := resource.List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	items := make(map[string]T, len(objects.Items))
-	for i := range objects.Items {
-		object := &objects.Items[i]
-		if items[object.GetName()], err = typed[T](object); err != nil {
-			return nil, err
-		}
-	}
-	return items, nil
-}
-
-func typed[T any](object *unstructured.Unstructured) (T, error) {
-	var item T
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &item); err != nil {
-		return item, fmt.Errorf("%s %s/%s: %w", object.GetKind(), object.GetNamespace(), object.GetName(), err)
-	}
-	return item, nil
+	return objects.Get[stationv1alpha1.SiteNetwork](ctx, management.Resource(stationidentity.SiteNetworkGVR).Namespace(stationNamespace), "default")
 }

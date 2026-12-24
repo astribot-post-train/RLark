@@ -9,6 +9,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -95,16 +96,24 @@ type Site struct {
 
 // ReadCluster is the management plane's Cluster name.
 func ReadCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
-	return get[rlark.Cluster](ctx, management.Resource(clusterGVR), name)
+	return objects.Get[rlark.Cluster](ctx, management.Resource(objects.ClusterGVR), name)
 }
 
 // Clusters are the management plane's Clusters by their names.
 func Clusters(ctx context.Context, management dynamic.Interface) (map[string]rlark.Cluster, error) {
-	return list[rlark.Cluster](ctx, management.Resource(clusterGVR))
+	list, err := objects.List[rlark.Cluster](ctx, management.Resource(objects.ClusterGVR), metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	clusters := make(map[string]rlark.Cluster, len(list))
+	for _, cluster := range list {
+		clusters[cluster.Name] = cluster
+	}
+	return clusters, nil
 }
 
-func (s *Site) addons(ctx context.Context, namespace string) (map[string]rlark.Addon, error) {
-	return list[rlark.Addon](ctx, s.Management.Resource(addonGVR).Namespace(namespace))
+func (s *Site) addons(ctx context.Context, namespace string) ([]rlark.Addon, error) {
+	return objects.List[rlark.Addon](ctx, s.Management.Resource(objects.AddonGVR).Namespace(namespace), metav1.ListOptions{})
 }
 
 // Installed is every cluster of the site -> the Addons installed in it.
@@ -119,7 +128,11 @@ func (s *Site) Installed(ctx context.Context) (map[string][]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		installed[name] = slices.Sorted(maps.Keys(addons))
+		var names []string
+		for _, addon := range addons {
+			names = append(names, addon.Name)
+		}
+		installed[name] = names
 	}
 	return installed, nil
 }
@@ -175,8 +188,8 @@ func (s *Site) readClusterState(ctx context.Context, name string) (ClusterState,
 	if err != nil {
 		return ClusterState{}, err
 	}
-	for addon, has := range installed {
-		current.Addons[addon] = AddonState{Version: has.Spec.Version, Values: has.Spec.Values}
+	for _, addon := range installed {
+		current.Addons[addon.Name] = AddonState{Version: addon.Spec.Version, Values: addon.Spec.Values}
 	}
 	return current, nil
 }

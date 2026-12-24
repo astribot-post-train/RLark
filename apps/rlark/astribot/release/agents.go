@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -88,7 +89,7 @@ func (r *Run) nodeAgentChanges(_ context.Context, current State) ([]Change, erro
 
 // setNodeAgents changes each cluster's declared node agent image, which its cluster agent rolls out.
 func (r *Run) setNodeAgents(ctx context.Context, current State) error {
-	clusters := r.Site.Management.Resource(clusterGVR)
+	clusters := r.Site.Management.Resource(objects.ClusterGVR)
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		now, target := current.Clusters[name], r.Desired.Clusters[name].NodeAgent
 		if now.NodeAgent == target {
@@ -202,13 +203,13 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 func statedStationDaemonSet(file, name string, want ClusterState) (*appsv1.DaemonSet, error) {
 	rendered := strings.NewReplacer("REPLACE_RLARK_IMAGE", want.StationAgent, "REPLACE_PRIVATE_WIREGUARD_IMAGE", want.StationWireguard,
 		"REPLACE_IMAGE_PULL_SECRET", want.StationPullSecret).Replace(file)
-	objects, err := parseObjects("station-agent.yaml", []byte(rendered))
+	stated, err := parseObjects("station-agent.yaml", []byte(rendered))
 	if err != nil {
 		return nil, err
 	}
-	for _, object := range objects {
+	for _, object := range stated {
 		if object.GetKind() == "DaemonSet" && object.GetName() == name {
-			daemonSet, err := typed[appsv1.DaemonSet](object)
+			daemonSet, err := objects.Typed[appsv1.DaemonSet](object)
 			return &daemonSet, err
 		}
 	}
