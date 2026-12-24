@@ -80,6 +80,29 @@
 
 控制面（`station-bootstrap control-plane`）：`CONTROL_PLANE_NAME`、`POD_SUBNET`、`SERVICE_SUBNET` 必填；端点是名字，etcd 听隧道地址；每天 etcd 快照到 `/var/backups/rlark-etcd`（留 14 份）；`WORKLOADS=yes` 时控制面也跑工作负载。`control-plane check` 只预检，`control-plane undo` 撤掉；`handover` 中途失败时用 `control-plane resume` 恢复；已经交出后带 `SUCCESSOR=<节点>` 再跑一次 `handover`，把最后的快照改给这台节点。用入网码建控制面时，预检通过、离开旧集群之后，才删掉旧成员留下的隧道文档和别的地址的 `st-wg0`；预检拒绝时隧道不动。控制面不知道机器自己网络的地址，所以机器可以换网络。
 
+控制面的参数（环境变量）：
+
+| 参数 | 含义（默认值） |
+|---|---|
+| `CONTROL_PLANE_NAME` | 必填：所有节点访问 API 用的名字 |
+| `POD_SUBNET`、`SERVICE_SUBNET` | 必填：集群的 Pod 网段和 Service 网段 |
+| `NODE_NAME` | 节点名（已有的节点名，否则主机名） |
+| `TUNNEL_INTERFACE` | 隧道接口（`st-wg0`） |
+| `TUNNEL_ADDRESS` | 用入网码建控制面时码给的地址，文档是 `bootstrap.json`；离开旧集群之后才删旧成员的隧道。不给就用机器现有的隧道 |
+| `POD_MTU` | `1360` |
+| `WORKLOADS` | `yes`：也跑集群的工作负载（新场站的第一台机器），不加控制面污点，下面两项按系统所需取默认值；否则只跑控制面 |
+| `SYSTEM_RESERVED_MEMORY` | Kubernetes 不能占用的内存，单位 Gi 或 Mi（除控制面可用的 10 Gi 外全部；`WORKLOADS=yes` 时 16 Gi，小机器取八分之一） |
+| `SYSTEM_RESERVED_CPU` | 同上，CPU 数（除 4 个外全部；`WORKLOADS=yes` 时 4 个，小机器取四分之一） |
+| `ETCD_SNAPSHOT_DIR`、`ETCD_SNAPSHOT_KEEP` | 快照目录（`/var/backups/rlark-etcd`）和保留份数（`14`） |
+| `NODE_VOLUMES` | 节点卷 `NAME=SIZE:PATH,...`，在装运行时之前建好 |
+| `FROM_CONTROL_PLANE` | 把控制面交给这台节点的旧控制面的隧道地址，快照从它那里取 |
+| `FROM_SNAPSHOT` | 另一个控制面的快照服务写的目录（`etcd-*.db` 和 `pki.tar`）：这台机器接替它 |
+
+控制面随集群换机器（`move-control-plane.sh` 按这个顺序做）：
+1. 旧机器：`control-plane handover`，带 `SUCCESSOR=<节点>`。停止写入，做最后一份快照，全部停下；快照和集群密钥只给这台节点的 kubelet。
+2. 新机器（集群的工作节点）：`control-plane`，带 `FROM_CONTROL_PLANE=<旧机器的隧道地址>`。取快照接着跑；`SiteNetwork` 的 `spec.names` 把名字改到它的地址。
+3. 节点在新控制面下都 Ready 之后，旧机器：`control-plane undo`。在这之前要退回：新机器 `undo`，把名字改回来，旧机器 `control-plane resume`。
+
 ## 运维脚本（`astribot/station/hack/`）
 
 | 脚本 | 做什么 |
@@ -88,7 +111,6 @@
 | `migrate-node.sh` | 把节点从一个集群迁到另一个，不登录机器；保留运行时、镜像、WireGuard 密钥和隧道地址 |
 | `move-control-plane.sh` | 把控制面交给集群里另一台节点（`handover`、`FROM_CONTROL_PLANE`）；接手的节点预检通过后才停旧控制面；是否也跑工作负载（`WORKLOADS`）照旧控制面节点的污点，留给系统的内存和 CPU 按新机器的大小取默认值，要别的值就给 `SYSTEM_RESERVED_MEMORY`、`SYSTEM_RESERVED_CPU`；`SiteNetwork` 的 `spec.names` 里要有控制面的名字 |
 | `upgrade-cluster.sh` | 逐台升级 Kubernetes，镜像是发布构建的 `rlark/node-bootstrap:ci-<r7>-installer-live` |
-| `node-volumes.sh` | 把旧节点的数据挪进声明的节点卷（节点停一次） |
 | `e2e/` | 一次性的隔离演练环境（kind） |
 
 ## 删除节点

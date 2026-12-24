@@ -47,9 +47,9 @@ UNIT
 }
 
 # import_images NODE: the image archive on standard input into the runtime of
-# NODE's kubelet, found as the installer finds it (bootstrap/lib.sh).
+# NODE's kubelet, found as the installer finds it (bootstrap/lib-runtime.sh).
 import_images() {
-  on "$1" sh -c '. /var/lib/rlark/bootstrap/lib.sh
+  on "$1" sh -c 'cd /var/lib/rlark/bootstrap; . ./lib.sh; . ./lib-runtime.sh
     SOCKET=$(kubelet_socket)
     "$(ctr_of "$SOCKET")" -a "$SOCKET" -n k8s.io images import - >/dev/null'
 }
@@ -59,7 +59,7 @@ import_images() {
 # container name, the machine being a container without a docker of its own.
 # DOCKER_ARGS are further flags of that docker run.
 run_cp() {
-  local node=$1 action= env=(); shift
+  local node=$1 action= pair env=(); shift
   if [[ ${1:-} =~ ^(undo|check|handover|resume)$ ]]; then
     action=$1
     shift
@@ -92,6 +92,10 @@ ANSWER
     mv "$D/stub/answers/$code.json.part" "$D/stub/answers/$code.json"
   ) >>"$D/admit.log" 2>&1 &
   echo "$code"
+}
+# as_robot NODE COMMAND...: COMMAND (admit, worker) with the labels and the taint of the robot NODE.
+as_robot() {
+  LABELS=rlark.io/node-category=robot,rlark.io/robot-id=$1 TAINTS=rlark.io/node-category=robot:NoSchedule "${@:2}"
 }
 # worker NODE CONTROL_PLANE API_SERVER: the installer's worker mode on a machine, with the volumes VOLUMES.
 worker() {

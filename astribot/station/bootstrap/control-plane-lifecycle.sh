@@ -25,7 +25,8 @@ say_next() {
 # a last snapshot is made, and what was running is ended: nothing of a control
 # plane that is handed over goes on beside the one that takes its place.
 stop_control_plane() {
-  SOCKET=$(cat "$S/socket")
+  local socket back component ctr task
+  socket=$(cat "$S/socket")
   back="\"control-plane resume\" starts the control plane again"
   install -d "$S/held"
   # No more writes: the API, and what writes through it. etcd answers on.
@@ -39,7 +40,10 @@ stop_control_plane() {
   retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet. $back" ports_closed 2379
   # The node's other pods end too: the cluster starts them where it goes on.
   systemctl disable --now kubelet >/dev/null 2>&1
-  every_task kill -s SIGKILL
+  ctr=$(ctr_of "$socket")
+  for task in $("$ctr" -a "$socket" -n k8s.io tasks ls -q); do
+    "$ctr" -a "$socket" -n k8s.io tasks kill -s SIGKILL "$task" >/dev/null 2>&1 || true
+  done
   date '+%F %T' > "$S/handed-over"
   stamp "handed over. The last snapshot: $(cat "$S/last-snapshot")"
 }
@@ -70,11 +74,12 @@ stop_serving_snapshot() {
 }
 
 resume() {
+  local held_name elsewhere
   # A handover that stopped halfway holds the static pods too.
   [ -e "$S/handed-over" ] || [ -n "$(ls -A "$S/held" 2>/dev/null)" ] || fail "this control plane was not handed over"
-  name=$(cat "$S/name")
-  elsewhere=$(named_elsewhere "$name" "$ADDRESS")
-  [ -z "$elsewhere" ] || fail "the site network gives $name to another machine ($elsewhere): the nodes look for the" \
+  held_name=$(cat "$S/name")
+  elsewhere=$(named_elsewhere "$held_name" "$ADDRESS")
+  [ -z "$elsewhere" ] || fail "the site network gives $held_name to another machine ($elsewhere): the nodes look for the" \
     "control plane there. Give the name back first (SiteNetwork, names)"
   stop_serving_snapshot
   mv "$S"/held/*.yaml $K/manifests/
@@ -89,32 +94,32 @@ resume() {
 # undo: the control plane is taken away; the machine goes back into the cluster it
 # had left, if there is one.
 undo() {
+  local socket keep made_node old_node cordoned
   if [ ! -e "$S/leaving" ] && [ ! -e "$S/left" ] && [ ! -e "$S/init-started" ]; then
     stamp "no control plane was made on this machine by this installer: nothing to undo"
     exit 0
   fi
-  SOCKET=$(cat "$S/socket")
+  socket=$(cat "$S/socket")
   keep=/var/backups/rlark-control-plane/removed-$(date +%Y%m%d%H%M%S)
-  name=$(cat "$S/name" 2>/dev/null || true)
   if initialized; then
-    NODE_NAME=$(sed -n 's/.* node=//p' "$S/cluster")
-    refuse_while_nodes_need_it
+    made_node=$(sed -n 's/.* node=//p' "$S/cluster")
+    refuse_while_nodes_need_it "$(cat "$S/name")" "$made_node"
   fi
   install -d -m 700 "$keep"
-  if initialized; then keep_what_is_removed; fi
+  if initialized; then keep_what_is_removed "$keep" "$made_node"; fi
   stop_serving_snapshot
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/rlark-etcd-snapshot.timer /etc/systemd/system/rlark-etcd-snapshot.service /opt/rlark/bin/rlark-etcd-snapshot
-  kube_reset "$B/bin/kubeadm" "$SOCKET" "$keep/reset.log"
+  kube_reset "$socket" "$keep/reset.log"
   rm -f $K/kubelet.conf.d/20-rlark-control-plane.conf
   hosts_name "" ""
   stamp "the control plane is removed"
   if [ -d "$OLD" ]; then
-    restore_old_cluster
-    node=$(node_name)
-    cordoned="the old kubelet is started with its old identity, but its cluster did not let it uncordon $node in 2 min:"
-    retry 60 2 "$cordoned kubectl uncordon $node there" old uncordon "$node"
-    stamp "back in the cluster this machine had left, as $node, schedulable"
+    restore_old_cluster "$OLD"
+    old_node=$(node_name)
+    cordoned="the old kubelet is started with its old identity, but its cluster did not let it uncordon $old_node in 2 min:"
+    retry 60 2 "$cordoned kubectl uncordon $old_node there" old uncordon "$old_node"
+    stamp "back in the cluster this machine had left, as $old_node, schedulable"
   else
     systemctl disable kubelet >/dev/null 2>&1 || true
     systemctl daemon-reload
@@ -123,28 +128,31 @@ undo() {
   rm -rf "$S" "$HANDOVER"
   echo "Done."
 }
-# refuse_while_nodes_need_it: the cluster's other nodes have their control plane
-# elsewhere when this one was handed over, or when the site network gives the name
-# to another machine.
+# refuse_while_nodes_need_it NAME NODE: the control plane NAME on NODE is not taken from other nodes. They have
+# theirs elsewhere when this one was handed over, or when the site network gives the name to another machine.
 refuse_while_nodes_need_it() {
-  if [ -e "$S/handed-over" ] || [ -n "$(named_elsewhere "$name" "$ADDRESS")" ]; then return 0; fi
+  if [ -e "$S/handed-over" ] || [ -n "$(named_elsewhere "$1" "$ADDRESS")" ]; then return 0; fi
   adm get --raw /readyz >/dev/null 2>&1 ||
     fail "the API of this control plane does not answer, so it cannot be seen whether other nodes are in its cluster:" \
       "start it first (systemctl start kubelet)"
-  others=$(adm get nodes -o name | grep -v "^node/$NODE_NAME\$" | tr '\n' ' ')
+  local others; others=$(adm get nodes -o name | grep -v "^node/$2\$" | tr '\n' ' ')
   [ -z "$others" ] || fail "other nodes are in this cluster ($others): they would be left without a control plane." \
     "Move them to another cluster first"
 }
-# keep_what_is_removed: /etc/kubernetes and, unless the last snapshot is made
-# already, etcd's data, in $keep.
+# keep_what_is_removed DIRECTORY NODE: /etc/kubernetes and, unless the last snapshot is made
+# already, etcd's data.
 keep_what_is_removed() {
-  if [ ! -e "$S/handed-over" ]; then keep_etcd "$NODE_NAME" "$keep"; fi
-  (umask 077 && tar -cpf "$keep/etc-kubernetes.tar" -C / etc/kubernetes)
+  if [ ! -e "$S/handed-over" ]; then
+    # etcd writes the snapshot where its pod has a directory of the machine.
+    logged "$1/etcd-snapshot.log" "etcd snapshot" etcdctl "$2" snapshot save /var/lib/etcd/rlark-snapshot-kept.db
+    mv /var/lib/etcd/rlark-snapshot-kept.db "$1/etcd-snapshot.db"
+  fi
+  (umask 077 && tar -cpf "$1/etc-kubernetes.tar" -C / etc/kubernetes)
   if [ -e "$S/handed-over" ]; then
     # A machine that was the cluster's control plane has no place to go back to.
     rm -rf "$OLD"
-    stamp "kept in $keep: /etc/kubernetes; the last snapshot is in $(cat "$S/snapshot-dir")"
+    stamp "kept in $1: /etc/kubernetes; the last snapshot is in $(cat "$S/snapshot-dir")"
   else
-    stamp "kept in $keep: /etc/kubernetes and a last snapshot of etcd"
+    stamp "kept in $1: /etc/kubernetes and a last snapshot of etcd"
   fi
 }

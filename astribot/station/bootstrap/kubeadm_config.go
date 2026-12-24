@@ -25,7 +25,11 @@ func kubeletOverrides(nodeFile, clusterFile string) {
 		return
 	}
 	overrides["apiVersion"], overrides["kind"] = "kubelet.config.k8s.io/v1beta1", "KubeletConfiguration"
-	os.Stdout.Write(toYAML(overrides))
+	patch, err := yaml.Marshal(overrides)
+	if err != nil {
+		log.Fatal(err)
+	}
+	os.Stdout.Write(patch)
 }
 
 func readYAML(path string) map[string]interface{} {
@@ -38,12 +42,4 @@ func readYAML(path string) map[string]interface{} {
 		log.Fatalf("%s: %v", path, err)
 	}
 	return config
-}
-
-func toYAML(value interface{}) []byte {
-	out, err := yaml.Marshal(value)
-	if err != nil {
-		log.Fatal(err)
-	}
-	return out
 }

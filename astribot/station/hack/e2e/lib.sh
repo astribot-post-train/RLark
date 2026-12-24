@@ -21,3 +21,22 @@ server_certificate() {
      -extfile <(echo "subjectAltName=DNS:$3${4:+,IP:$4}") 2>/dev/null
    chmod 644 ./*.key)
 }
+
+# kind_config NODES: the configuration of a kind cluster of a control plane and NODES - 1 workers. /boot: kubeadm's
+# system verification reads the kernel configuration, which a node container lacks.
+kind_config() {
+  local role=control-plane
+  printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n'
+  for _ in $(seq "$1"); do
+    printf -- '- role: %s\n  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]\n' $role
+    role=worker
+  done
+}
+
+# own_kubelet_setting CONTAINER KUBECTL NODE: the kubelet of NODE, the machine CONTAINER, has a setting its cluster's
+# has not, as a workstation's swap handling is; KUBECTL is the caller's command for the cluster.
+own_kubelet_setting() {
+  docker exec "$1" sh -c "sed -i '/^maxPods:/d' /var/lib/kubelet/config.yaml &&
+    echo 'maxPods: 77' >> /var/lib/kubelet/config.yaml && systemctl restart kubelet"
+  until [[ $($2 get node "$3" -o jsonpath='{.status.capacity.pods}') == 77 ]]; do sleep 1; done
+}

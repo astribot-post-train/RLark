@@ -1,7 +1,8 @@
 # What the scripts here that run the installer image on a node share. Sourced:
 # PULL_SECRET (name of an image pull secret) and JOB_NAMESPACE (where it is and
 # the Jobs run; kube-system) come from the environment.
-. "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib-etcd.sh" # etcdctl_by
+# Two parts of the installer serve here too: etcdctl_by; READY, node_ready and control_plane_taint.
+for part in etcd node; do . "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib-$part.sh"; done
 stamp() { echo "$(date +%T) $*"; }
 NS=${JOB_NAMESPACE:-kube-system}
 pull=${PULL_SECRET:+"imagePullSecrets: [{name: $PULL_SECRET}]"}
@@ -19,10 +20,6 @@ wait_seconds() {
 api_ready() { $1 get --raw /readyz >/dev/null 2>&1; }
 # server_version KUBECTL: the Kubernetes version of the cluster's API server.
 server_version() { $1 version -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["serverVersion"]["gitVersion"])'; }
-# READY: where a Node says whether it is Ready (jsonpath).
-READY='{.status.conditions[?(@.type=="Ready")].status}'
-# node_ready KUBECTL NODE: NODE reports itself Ready.
-node_ready() { [[ $($1 get node "$2" -o jsonpath="$READY") == True ]]; }
 # job_name TEXT: TEXT as the name of a Job, at most 63 characters.
 job_name() { echo "$1" | cut -c1-63 | sed 's/-*$//'; }
 job_failed() { [[ $($1 -n "$NS" get job "$2" -o jsonpath='{.status.failed}') -ge 1 ]]; } # KUBECTL JOB

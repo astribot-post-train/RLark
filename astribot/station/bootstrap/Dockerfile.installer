@@ -33,6 +33,7 @@ WORKDIR /src
 COPY api/ ./api/
 COPY astribot/station/ ./astribot/station/
 COPY astribot/station-gateway/ ./astribot/station-gateway/
+COPY apps/rlark/pkg/addons/astribot_shared/ ./apps/rlark/pkg/addons/astribot_shared/
 RUN cd astribot/station-gateway && GOWORK=off CGO_ENABLED=0 go build -trimpath -o /out/station-gateway . && \
     cd ../station && GOWORK=off CGO_ENABLED=0 go build -trimpath -o /out/station-bootstrap ./bootstrap
 COPY --from=base / /base/

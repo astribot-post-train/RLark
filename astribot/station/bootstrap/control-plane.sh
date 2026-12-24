@@ -5,68 +5,27 @@
 #   sudo docker run --rm --privileged --net=host --pid=host -e CONTROL_PLANE_NAME=cp.<cluster-id>.rlark.internal \
 #     -e POD_SUBNET=... -e SERVICE_SUBNET=... IMAGE control-plane
 #
-# It asks Station API for nothing and carries no credential. Run again, it
-# goes on where an earlier run stopped, and changes nothing on a machine that
-# is finished. "IMAGE control-plane check" runs the pre-flight alone and
-# changes nothing. "IMAGE control-plane undo" takes the control plane away
-# again and puts the machine back into the cluster it had left.
+#   control-plane check      the pre-flight alone; changes nothing
+#   control-plane undo       takes the control plane away and puts the machine back into the cluster it had left
+#   control-plane handover   stops this control plane, for SUCCESSOR=<node> to take over with FROM_CONTROL_PLANE
+#   control-plane resume     takes up where handover stopped, until undo
 #
-# A cluster's control plane moves to another machine with the cluster:
-#   on the machine it leaves   IMAGE control-plane handover   with SUCCESSOR=<node>: no more writes, a last snapshot,
-#                                                             everything stopped; the snapshot and the cluster's keys
-#                                                             are given to that node's kubelet, and to nobody else
-#   on the machine it goes to  IMAGE control-plane            with FROM_CONTROL_PLANE=<the old one's tunnel address>,
-#                                                             on that node, a worker of the cluster: it takes the
-#                                                             snapshot and goes on from there; the site network is
-#                                                             to give the name its address (SiteNetwork, names)
-#   on the machine it leaves   IMAGE control-plane undo       once the nodes are Ready under the new one
-# Until that undo, "IMAGE control-plane resume" on the old machine (after undo
-# on the new one, and the name given back) takes up where handover stopped.
+# Run again, it goes on where an earlier run stopped, and changes nothing on a machine that is finished. The
+# parameters (environment) and the order of a move to another machine are in astribot/docs/install-join.md.
 #
-# The steps are the calls at the end of this file, each described at its function. The
-# pre-flight (control-plane-preflight.sh) makes every refusal before anything is changed. The
-# variables the steps share, and what a run leaves for a later one, are in control-plane-state.sh.
+# The steps are the calls at the end of this file; the pre-flight (control-plane-preflight.sh) makes every refusal
+# before anything is changed. The variables they share, and what a run leaves for a later one, are in
+# control-plane-state.sh. What a run replaces or removes is kept under /var/backups/rlark-control-plane.
 #
-# Nothing of the control plane knows the machine by an address of its own
-# network: the machine can be carried to another network, and comes back as
-# the same control plane when its tunnel does. The machine's swap, its docker,
-# its GPU and what runs outside Kubernetes are not touched or restarted.
-#
-# Parameters (environment):
-#   CONTROL_PLANE_NAME      required: the name every node reaches the API at
-#   POD_SUBNET, SERVICE_SUBNET   required
-#   NODE_NAME               this node's name (the one it has, else the hostname)
-#   TUNNEL_INTERFACE        st-wg0
-#   TUNNEL_ADDRESS          the address this machine was admitted with by a code (join.go), whose document is
-#                           bootstrap.json: the tunnel of an earlier membership goes once the machine
-#                           has left its old cluster. Without it, the machine's tunnel is the one it has
-#   POD_MTU                 1360
-#   WORKLOADS               yes: the machine runs its cluster's work too (a new site's first machine, its
-#                           GPUs the site's): no control-plane taint, and the reservations below default to
-#                           what the system needs; otherwise it runs the control plane only
-#   SYSTEM_RESERVED_MEMORY  what Kubernetes may never take (Gi or Mi; all but the 10 Gi the control plane may
-#                           use, or with WORKLOADS 16 Gi, an eighth of a smaller machine)
-#   SYSTEM_RESERVED_CPU     likewise, in CPUs (all but 4, or with WORKLOADS 4, a quarter of a smaller machine)
-#   ETCD_SNAPSHOT_DIR       /var/backups/rlark-etcd; ETCD_SNAPSHOT_KEEP 14
-#   NODE_VOLUMES            the machine's volumes, "NAME=SIZE:PATH,..." (lib-volumes.sh), made before its runtime
-#   FROM_CONTROL_PLANE      the tunnel address of the control plane that was
-#                           handed over to this node: its snapshot is taken from it
-#   FROM_SNAPSHOT           a directory written by another control plane's
-#                           snapshot service (etcd-*.db and pki.tar): this
-#                           machine takes that control plane's place
-# What it replaces or removes is kept under /var/backups/rlark-control-plane.
+# Nothing of the control plane knows the machine by an address of its own network: carried to another network, it
+# comes back as the same control plane when its tunnel does. The machine's swap, its docker, its GPU and what runs
+# outside Kubernetes are not touched or restarted.
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
-. "$B/lib-old-cluster.sh"
-. "$B/lib-tunnel.sh"
-. "$B/lib-runtime.sh"
-. "$B/lib-volumes.sh"
-. "$B/lib-kubelet.sh"
-. "$B/lib-etcd.sh"
-. "$B/control-plane-preflight.sh"
-. "$B/control-plane-leave.sh"
-. "$B/control-plane-init.sh"
-. "$B/control-plane-cluster.sh"
+for part in mount-unit volume-image lib-node lib-own-node lib-old-cluster lib-tunnel lib-runtime lib-volumes lib-kubelet \
+  lib-etcd control-plane-preflight control-plane-leave control-plane-init control-plane-cluster; do
+  . "$B/$part.sh"
+done
 export PATH="/opt/rlark/bin:$PATH"
 . "$B/control-plane-state.sh"
 
@@ -82,28 +41,27 @@ install_tunnel() {
     "$ADDRESS: journalctl -u rlark-station-gateway"
 }
 
-# install_runtime: the runtime the machine has, or one of its own, with the bundle's images.
+# install_runtime: the runtime the machine has, or one of its own ($S/socket says which), with the bundle's images.
 install_runtime() {
   kernel
   volumes
   if [ ! -e "$S/socket" ]; then
     own_runtime
-    SOCKET=$OWN_SOCKET
-    echo "$SOCKET" > "$S/socket"
+    echo $OWN_SOCKET > "$S/socket"
   fi
-  registry
+  local socket; socket=$(cat "$S/socket")
+  registry "$socket"
   [ "$(cat "$S/images" 2>/dev/null)" != "$(cat "$B/tag")" ] || return 0
-  import_images "$B/images"
-  import_images "$B/images/control-plane"
+  import_images "$socket" "$B/images"
+  import_images "$socket" "$B/images/control-plane"
   cat "$B/tag" > "$S/images"
   changed=images
-  stamp "tunnel up ($ADDRESS on $TUNNEL_INTERFACE, a host service); the images of $VERSION are in the runtime at $SOCKET"
+  stamp "tunnel up ($ADDRESS on $TUNNEL_INTERFACE, a host service); the images of $VERSION are in the runtime at $socket"
 }
 
 # install_kubelet: the bundle's kubelet, and what it leaves to everything that is not
 # Kubernetes (SYSTEM_RESERVED_*).
 install_kubelet() {
-  kubelet_changed=
   kubelet_unit
   kubelet_drop_in $KUBELET_CONF_D/20-rlark-control-plane.conf <<CONF
 systemReserved:
@@ -114,6 +72,20 @@ CONF
   [ -n "$kubelet_changed" ] || return 0
   changed=kubelet
   if initialized; then systemctl restart kubelet; fi
+}
+
+# hosts_name ADDRESS NAME: /etc/hosts holds the one line "ADDRESS NAME # rlark control-plane" (none without an
+# address): a control plane's name must resolve on its own machine before any site network declares it. The file is
+# written over in place, so it is never missing or empty in between.
+hosts_name() {
+  local line="${1:+$1 $2 # rlark control-plane}"
+  [ "$(grep ' # rlark control-plane$' /etc/hosts)" != "$line" ] || return 0
+  {
+    grep -v ' # rlark control-plane$' /etc/hosts || true
+    if [ -n "$line" ]; then echo "$line"; fi
+  } > "$B/hosts"
+  dd if="$B/hosts" of=/etc/hosts conv=notrunc 2>/dev/null && truncate -s "$(wc -c < "$B/hosts")" /etc/hosts
+  changed=hosts
 }
 
 # name_this_machine: the control plane's name, which this machine resolves by a line
@@ -135,11 +107,12 @@ undo|handover|resume) . "$B/control-plane-lifecycle.sh"; "$1"; exit 0 ;;
 esac
 preflight_settings
 preflight_tunnel
-preflight_disk
+# Room for the images and etcd, which a small disk may lack with a fifth of it free.
+initialized || disk 20 10
 preflight_resources
 preflight_machine
-SOCKET=$(runtime_socket)
-preflight_runtime
+socket=$(runtime_socket)
+preflight_runtime "$socket"
 preflight_passed
 if [ "${1:-}" = check ]; then checked_only; exit 0; fi
 settings="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU"
@@ -150,17 +123,18 @@ handed_over_snapshot
 install -d "$S" "$ETCD_SNAPSHOT_DIR"
 echo "$name" > "$S/name"
 echo "$ETCD_SNAPSHOT_DIR" > "$S/snapshot-dir"
-leave
+leave "$socket"
 install_programs
 install_tunnel
 install_runtime
+socket=$(cat "$S/socket")
 skipped_check=$(cgroup_v1)
 install_kubelet
 name_this_machine
-kubeadm_init "$skipped_check"
+kubeadm_init "$socket" "$skipped_check"
 api_up
 manifests
-snapshots
+snapshots "$socket"
 addresses
 annotations "$settings" "$spec"
 rlark_label

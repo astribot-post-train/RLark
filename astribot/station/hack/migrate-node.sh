@@ -74,6 +74,21 @@ withdraw() {
   new delete node "$NODE" --ignore-not-found >/dev/null
 }
 
+# wait_until_moved: until the node is Ready in the new cluster; the run ends where it is not, its admission withdrawn.
+wait_until_moved() {
+  if ! wait_seconds $(( TIMEOUT - $(elapsed) )) over; then
+    withdraw
+    fail "$NODE is not Ready in $CLUSTER after $TIMEOUT s. The node returns to its old control plane by itself when its" \
+      "join fails: old get node $NODE"
+  fi
+  if stayed && ! ready_since; then
+    echo "$NODE did not move: the installer on it failed and the node is Ready under its old control plane. The end of its log:" >&2
+    job_log_end old "$job"
+    withdraw
+    exit 1
+  fi
+}
+
 # What the node has now is what it keeps.
 read -r old_namespace address < <(enrollment) || true
 [[ -n ${old_namespace:-} ]] ||
@@ -81,9 +96,10 @@ read -r old_namespace address < <(enrollment) || true
     "that name (kubectl get networkenrollments.station.rlark.io -A)"
 old_cluster=$(mgmt -n "$old_namespace" get networkenrollments.station.rlark.io "$NODE" -o jsonpath='{.spec.clusterID}')
 uplink=$(declared_uplink)
-! old get nodes -l node-role.kubernetes.io/control-plane -o name | grep -qx "node/$NODE" ||
+if old get nodes -l node-role.kubernetes.io/control-plane -o name | grep -qx "node/$NODE"; then
   fail "$NODE is the control plane of $old_cluster: that cluster would end with it. A control plane moves to another" \
     "machine with its cluster (the installer's control-plane mode, FROM_SNAPSHOT)"
+fi
 [[ $old_cluster != "$CLUSTER" ]] ||
   fail "$NODE is a node of $CLUSTER already. A cluster whose control plane moves to another machine keeps its nodes" \
     "where they are (the installer's control-plane mode, FROM_SNAPSHOT)"
@@ -95,17 +111,7 @@ code=$(echo "$command" | tail -1 | sed -n 's#.*/b/\([a-z0-9]*\) .*#\1#p')
 job=$(job_name "node-migrate-$NODE")
 start_move "$code"
 stamp "$NODE: the move is running on the node"
-if ! wait_seconds $(( TIMEOUT - $(elapsed) )) over; then
-  withdraw
-  fail "$NODE is not Ready in $CLUSTER after $TIMEOUT s. The node returns to its old control plane by itself when its" \
-    "join fails: old get node $NODE"
-fi
-if stayed && ! ready_since; then
-  echo "$NODE did not move: the installer on it failed and the node is Ready under its old control plane. The end of its log:" >&2
-  job_log_end old "$job"
-  withdraw
-  exit 1
-fi
+wait_until_moved
 stamp "$NODE: Ready in $CLUSTER after $(elapsed) s"
 wait_seconds 300 joined ||
   fail "$NODE is Ready in $CLUSTER, and its admission is not Joined after 5 min: it has not enrolled from there (its" \

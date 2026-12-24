@@ -109,7 +109,7 @@ func (s machineStage) resume(ctx context.Context, robot robotLogin) (done bool, 
 }
 
 // declare says on the Node a resumed robot registered what it was installed from (resume.sh), as the installer does
-// (bootstrap/lib.sh, node_install): its return deleted the Node that said so, and nothing was installed since. The uid
+// (bootstrap/lib-own-node.sh, node_install): its return deleted the Node that said so, and nothing was installed since. The uid
 // makes the patch conditional: it lands on the Node VerifyNode found, or fails.
 func (s machineStage) declare(ctx context.Context) (done bool, err error) {
 	op := s.op

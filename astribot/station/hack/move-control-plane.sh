@@ -29,6 +29,17 @@ address() { k get node "$1" -o jsonpath='{.status.addresses[?(@.type=="InternalI
 # setting NAME: a value of the cluster's kubeadm configuration.
 setting() { echo "$configuration" | sed -n "s/^ *$1: *//p" | tr -d '"'; }
 
+# say_plan: what moves where, and what each machine gives Kubernetes.
+say_plan() {
+  local offered
+  offered=$(k get node "$from" -o jsonpath='{.status.allocatable.cpu} of {.status.capacity.cpu} CPUs, '\
+'{.status.allocatable.memory} of {.status.capacity.memory} memory')
+  stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
+  stamp "the control plane runs the cluster's work too: $workloads, as now. $from gives Kubernetes $offered; $TO keeps" \
+    "for its system ${SYSTEM_RESERVED_MEMORY:-the default memory} and ${SYSTEM_RESERVED_CPU:-the default} CPUs for a" \
+    "machine of its size"
+}
+
 # start_successor: the new one goes first: it passes its pre-flight, then waits
 # for the snapshot, then for the name.
 start_successor() {
@@ -101,15 +112,10 @@ name=$(setting controlPlaneEndpoint) name=${name%:*}
 pods=$(setting podSubnet) services=$(setting serviceSubnet)
 nodes=$(k get nodes -o name | grep -v -x "node/$from")
 # A control plane without the taint runs its cluster's work: so does the one that takes over.
-tainted=$(k get node "$from" -o jsonpath='{.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}')
+tainted=$(control_plane_taint k "$from")
 workloads=yes
 if [[ -n $tainted ]]; then workloads=no; fi
-offered=$(k get node "$from" -o jsonpath='{.status.allocatable.cpu} of {.status.capacity.cpu} CPUs, '\
-'{.status.allocatable.memory} of {.status.capacity.memory} memory')
-stamp "$name: $from ($old) -> $TO ($new); pods $pods, Services $services"
-stamp "the control plane runs the cluster's work too: $workloads, as now. $from gives Kubernetes $offered; $TO keeps" \
-  "for its system ${SYSTEM_RESERVED_MEMORY:-the default memory} and ${SYSTEM_RESERVED_CPU:-the default} CPUs for a" \
-  "machine of its size"
+say_plan
 
 # Everything that can refuse does so while the old control plane runs.
 names=$(mgmt -n station-system get sitenetwork default -o jsonpath='{range .spec.names[*]}{.name}{"\n"}{end}')

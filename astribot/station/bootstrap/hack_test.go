@@ -105,7 +105,7 @@ esac`, "migrate-node.sh", "old", "new", "new", "n1", "api:18443", "image")
 }
 
 // A patch upgrade that is told no nodes puts the images on every one of them before the control plane's upgrade, and
-// looks at the certificates of every control-plane node.
+// asks the etcd of every control-plane node first.
 func TestAPatchUpgradePreparesEveryNode(t *testing.T) {
 	output, calls, err := hack(t, `
 case "$*" in
@@ -122,7 +122,13 @@ esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")
 	if err == nil || !strings.Contains(output, "phase control failed on cp1") {
 		t.Fatalf("%v\n%s", err, output)
 	}
-	for _, job := range []string{"certs-cp1", "certs-cp2", "images-cp1", "images-cp2", "images-w1", "images-w2"} {
+	checks, _, _ := strings.Cut(calls, "kube-upgrade-")
+	for _, node := range []string{"cp1", "cp2"} {
+		if !strings.Contains(checks, "exec etcd-"+node+" -- etcdctl") {
+			t.Errorf("the etcd of %s was not asked before the first job:\n%s", node, calls)
+		}
+	}
+	for _, job := range []string{"images-cp1", "images-cp2", "images-w1", "images-w2"} {
 		if !strings.Contains(calls, "logs job/kube-upgrade-"+job+"\n") {
 			t.Errorf("no job %s:\n%s", job, output)
 		}

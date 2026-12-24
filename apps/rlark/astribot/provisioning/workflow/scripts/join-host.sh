@@ -54,10 +54,10 @@ verify_worker_identity() {
 }
 
 # reset_worker takes what kubeadm made of a worker off the host. The runtime socket is read by runtime_endpoint of the
-# installer (lib.sh), in a subshell: lib.sh has a fail of its own.
+# installer (lib-runtime.sh), in a subshell: its lib.sh has a fail of its own.
 reset_worker() {
   kubelet_credentials || return 0
-  socket=$( (. "$bootstrap/lib.sh"; runtime_endpoint) 2>/dev/null || true)
+  socket=$( (. "$bootstrap/lib.sh"; . "$bootstrap/lib-runtime.sh"; runtime_endpoint) 2>/dev/null || true)
   test -x /opt/rlark/bin/kubeadm
   systemctl stop kubelet
   /opt/rlark/bin/kubeadm reset --force ${socket:+--cri-socket "unix://$socket"}

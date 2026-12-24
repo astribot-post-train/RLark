@@ -26,7 +26,8 @@ tunnels() {
     on "$node" sh -c 'if [ -d /run/station-network ]; then cat > /run/station-network/config.json; fi' < "$D/tunnel-$node.json"
   done
   if exists office && [[ -e $D/tunnel-ws.json ]] && k office get namespace station-system >/dev/null 2>&1; then
-    k office -n station-system create configmap tunnel-documents --from-literal=ws.json="$(cat "$D/tunnel-ws.json")" --dry-run=client -o yaml |
+    k office -n station-system create configmap tunnel-documents --from-literal=ws.json="$(cat "$D/tunnel-ws.json")" \
+      --dry-run=client -o yaml |
       k office apply -f - >/dev/null
   fi
 }

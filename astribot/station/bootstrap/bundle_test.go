@@ -11,14 +11,27 @@ import (
 // A bundle has every script the machine runs or sources and none of the build's, its tag, and the registry's CA as
 // registry-trust writes it: with one newline at its end.
 func TestTheBundleIsLaidOut(t *testing.T) {
-	bundle, ca := t.TempDir(), filepath.Join(t.TempDir(), "ca")
-	if err := os.WriteFile(ca, []byte("CERTIFICATE\n\n"), 0o644); err != nil {
+	bundle, programs := t.TempDir(), t.TempDir()
+	ca, archive := filepath.Join(programs, "ca"), filepath.Join(programs, "archive.tar")
+	for file, content := range map[string]string{ca: "CERTIFICATE\n\n", programs + "/station-gateway": "gateway", programs + "/station-bootstrap": "bootstrap"} {
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(bundle, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command("sh", "lay-out-bundle.sh", bundle, "install-v1-x", ca).CombinedOutput(); err != nil {
+	if output, err := exec.Command("sh", "lay-out-bundle.sh", bundle, "install-v1-x", programs, archive, ca).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}
+	// The archive has station-bootstrap beside the bundle's files; the image has it apart.
+	listed, err := exec.Command("tar", "-tf", archive).Output()
+	if _, inBundle := os.Stat(filepath.Join(bundle, "station-bootstrap")); err != nil || inBundle == nil ||
+		!strings.Contains(string(listed), "./station-bootstrap\n") || !strings.Contains(string(listed), "./bin/station-gateway\n") {
+		t.Errorf("%v, station-bootstrap in the bundle: %v\n%s", err, inBundle == nil, listed)
+	}
 	scripts, _ := filepath.Glob("*.sh")
+	scripts = append(scripts, "mount-unit.sh", "volume-image.sh")
 	for _, script := range scripts {
 		info, err := os.Stat(filepath.Join(bundle, script))
 		if ofBuild := script == "build.sh" || strings.HasPrefix(script, "lay-out-"); ofBuild != (err != nil) || !ofBuild && info.Mode().Perm() != 0o755 {

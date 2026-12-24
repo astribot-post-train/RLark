@@ -74,8 +74,8 @@ func TestImportImagesUnderDashTakesThisPlatformsArchives(t *testing.T) {
 		"aarch64": {"--local --platform linux/arm64" + pinned + images + "/node.tar", "--local --platform linux/arm64" + pinned + images + "/linux-arm64/installer.tar"},
 	} {
 		log := filepath.Join(t.TempDir(), "ctr.log")
-		command := exec.Command("dash", "-c", `. ./lib.sh; . ./lib-runtime.sh; B=$STUBS; import_images "$IMAGES"`)
-		command.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"), "STUBS="+stubs, "IMAGES="+images, "ARCH="+arch, "LOG="+log, "SOCKET=/run/test.sock")
+		command := exec.Command("dash", "-c", `. ./lib.sh; . ./lib-runtime.sh; B=$STUBS; import_images /run/test.sock "$IMAGES"`)
+		command.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"), "STUBS="+stubs, "IMAGES="+images, "ARCH="+arch, "LOG="+log)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", arch, err, output)
 		}

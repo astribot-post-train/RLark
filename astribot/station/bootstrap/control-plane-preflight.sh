@@ -17,26 +17,27 @@ fail_unanswered() {
 # tunnel_is_up: the interface is there and holds no other address than ADDRESS, as an
 # earlier membership's would.
 tunnel_is_up() {
-  held=$(tunnel_ip | head -1)
-  ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 && [ "${held:-$ADDRESS}" = "$ADDRESS" ]
+  ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 || return 1
+  case $(tunnel_ip | head -1) in ""|"$ADDRESS") ;; *) return 1 ;; esac
 }
-# old_api: the API server of the cluster the machine is a node of.
-old_api() { sed -n 's/^ *server: //p' $K/kubelet.conf; }
 
 preflight_settings() {
+  local have
   [ -n "$name" ] || fail "CONTROL_PLANE_NAME is required: the name every node reaches the control plane at," \
     "cp.<cluster-id>.rlark.internal. It goes into the certificates and into every node's kubeconfig, and is what lets" \
     "the control plane move to another machine later"
   # A DNS name has a letter, which an address has not.
-  { echo "$name" | grep -q -E '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' && echo "$name" | grep -q '[a-z]'; } ||
+  if ! echo "$name" | grep -q -E '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || ! echo "$name" | grep -q '[a-z]'; then
     fail "CONTROL_PLANE_NAME=$name is not a name. An address is not accepted: a control plane that is known by an" \
       "address cannot move without every node's certificates and kubeconfig changing"
-  [ -n "${POD_SUBNET:-}" ] && [ -n "${SERVICE_SUBNET:-}" ] ||
+  fi
+  if [ -z "${POD_SUBNET:-}" ] || [ -z "${SERVICE_SUBNET:-}" ]; then
     fail "POD_SUBNET and SERVICE_SUBNET are required: the cluster's pod and Service networks, which no other cluster of" \
       "the site may use"
+  fi
   if [ -e $K/manifests/kube-apiserver.yaml ] && [ ! -e "$S/init-started" ]; then
     fail "this machine is the control plane of a cluster already" \
-      "($(sed -n 's/^ *server: //p' $K/admin.conf 2>/dev/null)): that cluster ends when it leaves, which is not this" \
+      "($(api_server $K/admin.conf)): that cluster ends when it leaves, which is not this" \
       "command's to decide"
   fi
   if [ -e $K/kubelet.conf ]; then
@@ -52,14 +53,13 @@ preflight_settings() {
 preflight_tunnel() {
   [ -n "$ADDRESS" ] ||
     fail "this machine has no address in the site tunnel: $TUNNEL_INTERFACE has none, and neither" \
-      "/var/lib/station/wg/last-applied.json nor /etc/rlark/station/bootstrap.json holds a tunnel configuration. The" \
+      "$APPLIED_DOCUMENT nor $ADMITTED_DOCUMENT holds a tunnel configuration. The" \
       "nodes reach the control plane through the tunnel: enroll the machine in the site network first"
   modprobe wireguard || fail "the kernel has no wireguard module"
-  # After a reboot a host service runs the tunnel, one there is or one this installer makes from a configuration.
-  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 ||
-    [ -e /var/lib/station/wg/last-applied.json ] || [ -e /etc/rlark/station/bootstrap.json ] ||
+  # After a reboot a host service runs the tunnel: one there is, or one made here from a document the machine keeps.
+  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || [ -e $APPLIED_DOCUMENT ] || [ -e $ADMITTED_DOCUMENT ] ||
     fail "the tunnel on $TUNNEL_INTERFACE is run by a pod of the cluster this machine would leave, and its" \
-      "configuration is not kept on the machine (/var/lib/station/wg/last-applied.json): the tunnel would not come" \
+      "configuration is not kept on the machine ($APPLIED_DOCUMENT): the tunnel would not come" \
       "back after a reboot"
   # A tunnel that is up already is asked now; one this installer starts, when it
   # has, also in the place of an earlier membership's.
@@ -67,26 +67,22 @@ preflight_tunnel() {
   # The node a control plane was handed over to does not wait to be named: the
   # other nodes learn the name's new address from their agents, whom Station
   # API knows by asking their cluster's API, and that is this machine now.
-  elsewhere=$(named_elsewhere "$name" "$ADDRESS")
+  local elsewhere; elsewhere=$(named_elsewhere "$name" "$ADDRESS")
   if [ -z "${FROM_CONTROL_PLANE:-}" ] && [ -n "$elsewhere" ]; then
     fail "the site network gives $name another address than this machine's $ADDRESS ($elsewhere): every other node" \
       "would look for the control plane there. Change the SiteNetwork (names) first"
   fi
 }
 
-# preflight_disk: room for the images and etcd, which a small disk may lack with a fifth of it free.
-preflight_disk() { if ! initialized; then disk 20 10; fi; }
-
-# reservation_defaults TOTAL CPUS NEED: SYSTEM_RESERVED_* where they are not given, for a
-# machine of TOTAL Mi and CPUS CPUs. One that runs the control plane alone keeps all but the
-# NEED Mi the control plane may use.
+# reservation_defaults TOTAL NEED: SYSTEM_RESERVED_* where they are not given, for a machine of TOTAL Mi.
+# One that runs the control plane alone keeps all but the NEED Mi the control plane may use.
 reservation_defaults() {
-  total=$1 cpus=$2 need=$3
+  local cpus; cpus=$(nproc)
   if [ "$WORKLOADS" = yes ]; then
-    : "${SYSTEM_RESERVED_MEMORY:=$(( total > 131072 ? 16384 : total / 8 ))Mi}"
+    : "${SYSTEM_RESERVED_MEMORY:=$(( $1 > 131072 ? 16384 : $1 / 8 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 16 ? 4 : cpus / 4 ))}"
   else
-    : "${SYSTEM_RESERVED_MEMORY:=$(( total > need ? total - need : 0 ))Mi}"
+    : "${SYSTEM_RESERVED_MEMORY:=$(( $1 > $2 ? $1 - $2 : 0 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 8 ? cpus - 4 : cpus / 2 ))}"
   fi
 }
@@ -95,10 +91,11 @@ reservation_defaults() {
 # limit, and all pods together by what is not reserved for the system (the
 # kubelet enforces it on their common cgroup). Pods get no swap.
 preflight_resources() {
+  local total available need reserved
   total=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
   available=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
   need=$(( $(echo "$RESOURCES" | awk '{sum += $5} END {print sum}') + 1024 ))
-  reservation_defaults "$total" "$(nproc)" "$need"
+  reservation_defaults "$total" "$need"
   case $SYSTEM_RESERVED_MEMORY in
   *Gi) reserved=$(( ${SYSTEM_RESERVED_MEMORY%Gi} * 1024 )) ;;
   *Mi) reserved=${SYSTEM_RESERVED_MEMORY%Mi} ;;
@@ -125,44 +122,43 @@ preflight_machine() {
     if [ -n "${FROM_SNAPSHOT:-}" ]; then preflight_snapshot; fi
     if [ -n "${FROM_CONTROL_PLANE:-}" ]; then preflight_handed_over; fi
   fi
-  at=$ETCD_SNAPSHOT_DIR
-  until [ -e "$at" ]; do at=$(dirname "$at"); done
-  [ -d "$at" ] && [ -w "$at" ] || fail "ETCD_SNAPSHOT_DIR=$ETCD_SNAPSHOT_DIR cannot be written"
+  local existing="$ETCD_SNAPSHOT_DIR"
+  until [ -e "$existing" ]; do existing=$(dirname "$existing"); done
+  if [ ! -d "$existing" ] || [ ! -w "$existing" ]; then fail "ETCD_SNAPSHOT_DIR=$ETCD_SNAPSHOT_DIR cannot be written"; fi
 }
 
 # subnet_free SUBNET: the machine has no route into it or around it. The default route is
 # around everything, and the routes bird made are a cluster's own.
 subnet_free() {
-  routes=$(
+  local routes; routes=$(
     { ip -4 route show root "$1"; ip -4 route show match "$1"; } |
       grep -v -E '^default |proto bird' | sort -u | tr '\n' ';'
   )
   [ -z "$routes" ] ||
     fail "$1 is in use on this machine's networks already ($routes): the cluster's pod and Service networks must be free"
 }
-# port_free PORT: no process listens on it.
-port_free() {
-  ports_closed "$1" && return 0
-  holder=$(ss -Hltnp "sport = :$1" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)
-  fail "port $1 is in use on this machine ($holder); the control plane needs it"
-}
-# preflight_nothing_in_the_way: the cluster's networks, the control plane's ports
-# and etcd's directory are free on this machine.
+# preflight_nothing_in_the_way: the cluster's networks, the control plane's ports and etcd's directory are free.
 preflight_nothing_in_the_way() {
+  local port
   # A worker of the cluster it takes over, or one that was until an earlier run, has that cluster's pod routes.
-  if [ -z "$own_cluster" ] && [ ! -e "$S/took-over" ]; then
+  if [ ! -e "$S/took-over" ] && ! takes_over_own_cluster; then
     subnet_free "$POD_SUBNET"
     subnet_free "$SERVICE_SUBNET"
   fi
-  for port in 6443 2379 2380 10257 10259; do port_free $port; done
+  for port in 6443 2379 2380 10257 10259; do
+    ports_closed $port ||
+      fail "port $port is in use on this machine" \
+        "($(ss -Hltnp "sport = :$port" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)); the control plane needs it"
+  done
   [ -z "$(ls -A /var/lib/etcd 2>/dev/null)" ] ||
     fail "/var/lib/etcd holds data that this installer did not put there; move it away"
 }
 
 preflight_snapshot() {
-  [ -n "$(newest_snapshot "$FROM_SNAPSHOT")" ] && [ -e "$FROM_SNAPSHOT/pki.tar" ] ||
+  if [ -z "$(newest_snapshot "$FROM_SNAPSHOT")" ] || [ ! -e "$FROM_SNAPSHOT/pki.tar" ]; then
     fail "FROM_SNAPSHOT=$FROM_SNAPSHOT holds no etcd-*.db with a pki.tar: it is the directory another control plane's" \
       "snapshot service writes"
+  fi
 }
 # preflight_handed_over: a snapshot that is on the machine already is of the cluster it is a node of. One an
 # earlier takeover left may be another's, and would not be fetched again. A machine that has left has no CA to
@@ -183,32 +179,33 @@ runtime_socket() {
     kubelet_socket
   fi
 }
-# preflight_runtime: after a reboot the control plane comes back only if the runtime
+# preflight_runtime SOCKET: after a reboot the control plane comes back only if the runtime
 # of the machine's kubelet does.
 preflight_runtime() {
-  # A machine that is no node, or whose runtime an earlier run found.
   if [ ! -e $K/kubelet.conf ] || [ -e "$S/socket" ]; then return 0; fi
-  unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$SOCKET")/cgroup" | head -1)
+  local unit; unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$1")/cgroup" | head -1)
   systemctl is-enabled "$unit" >/dev/null 2>&1 ||
-    fail "the container runtime of this node ($SOCKET, ${unit:-not a service}) is not started at boot: after a reboot" \
+    fail "the container runtime of this node ($1, ${unit:-not a service}) is not started at boot: after a reboot" \
       "the control plane would not come back. systemctl enable $unit"
-  if [ -z "$own_cluster" ] && ! old get node "$node" >/dev/null 2>&1; then
-    fail "the cluster this machine is a node of does not answer its kubelet ($(old_api)): the node cannot be drained" \
-      "there. Nothing was changed"
+  if ! takes_over_own_cluster && ! old get node "$node" >/dev/null 2>&1; then
+    fail "the cluster this machine is a node of does not answer its kubelet" \
+      "($(api_server $K/kubelet.conf)): the node cannot be drained there. Nothing was changed"
   fi
 }
 
 preflight_passed() {
-  swap=$(awk 'NR > 1 {sum += $3} END {print int(sum / 1048576)}' /proc/swaps)
+  local swap; swap=$(awk 'NR > 1 {sum += $3} END {print int(sum / 1048576)}' /proc/swaps)
   stamp "pre-flight passed: $NODE_NAME becomes the control plane at $name ($ADDRESS, Kubernetes $VERSION); the system" \
     "keeps $SYSTEM_RESERVED_MEMORY and $SYSTEM_RESERVED_CPU CPUs; swap ($swap Gi) stays as it is and pods get none"
 }
 # checked_only: what "control-plane check" says after the pre-flight.
 checked_only() {
+  local outcome
   if initialized; then
     outcome="This machine is the control plane at $name."
   elif [ -e $K/kubelet.conf ]; then
-    outcome="This machine would leave the cluster it is a node of ($(old_api)) and become the control plane at $name."
+    outcome="This machine would leave the cluster it is a node of ($(api_server $K/kubelet.conf)) and become the control"
+    outcome="$outcome plane at $name."
   else
     outcome="This machine can become the control plane at $name."
   fi

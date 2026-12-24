@@ -8,16 +8,10 @@
 #   IMAGE  the upgrade bundle of VERSION (bootstrap/Dockerfile.installer over the
 #          base of VERSION): kubeadm, kubelet, kubectl and every image the
 #          version's control plane and nodes run, so that no node needs the internet.
-# Order, as kubeadm prescribes: each control-plane node, then every other node,
-# one at a time: certificates (control plane) -> etcd snapshot (control plane)
-# -> kubeadm upgrade -> drain -> runtime -> kubelet -> confirm -> back to its
-# previous scheduling state. A node whose kubelet is at VERSION already is not
-# drained. The kubelet phase leaves a watchdog that puts the old kubelet back
-# after WATCHDOG_SECONDS (600) unless this script confirms it. It stops at the
-# first failed check; ROLLBACK=yes with the old version takes every worker back
-# (NODES does not limit it) once the control plane is back (upgrade.sh, PHASE=rollback). What a node
-# replaced is kept on it in /var/backups/rlark-kube-upgrade/<old version>/;
-# the phases are described in bootstrap/upgrade.sh.
+# Each control-plane node, then every other node, one at a time (upgrade_node; the phases are described in
+# bootstrap/upgrade.sh); it stops at the first failed check. The kubelet phase leaves a watchdog that puts the old
+# kubelet back after WATCHDOG_SECONDS (600) unless this script confirms it. ROLLBACK=yes with the old version takes
+# every worker back (NODES does not limit it) once the control plane is back (upgrade.sh, PHASE=rollback).
 # Environment: PULL_SECRET and JOB_NAMESPACE (lib.sh), NODES, WATCHDOG_SECONDS,
 # IMAGES_SKIP, ROLLBACK; MANAGEMENT_KUBECONFIG and MANAGEMENT_NAMESPACE for a
 # cluster under an RLark agent (the management plane and the cluster's namespace in it).
@@ -45,9 +39,10 @@ check_cluster() {
   fi
   for item in $nodes; do
     # An entry of NODES without "node/" is refused here: the steps below that look for "node/NAME" in NODES
-    # would pass over it, the certificates of a control plane among them.
-    [[ $item == node/* ]] && node_ready k "${item#node/}" ||
+    # would pass over it.
+    if [[ $item != node/* ]] || ! node_ready k "${item#node/}"; then
       fail "${item#node/} is not Ready: a node must be Ready before its upgrade"
+    fi
   done
 }
 
@@ -64,12 +59,9 @@ job() { # node phase
 - {name: WATCHDOG_SECONDS, value: "$watchdog"}
 - {name: NODE_NAME, value: "$node"}
 ENV
-  ended() {
-    status=$(k -n "$NS" get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null) || return 1
-    [[ $status == 1/* || $status == */1 ]]
-  }
   began=$(date +%s)
-  until ended; do
+  until status=$(k -n "$NS" get job "$name" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null) &&
+    [[ $status == 1/* || $status == */1 ]]; do
     # No phase takes this long. A kubelet phase that does not end has left a
     # node without a kubelet, the old one included: its Job never reports.
     if (( $(date +%s) - began > watchdog + 300 )); then
@@ -103,19 +95,13 @@ roll_back_workers() {
   done
 }
 
-# renew_certificates: kubeadm reaches etcd at the address etcd advertises and
-# verifies etcd's certificate for it. On a control-plane node whose address has
-# changed since the cluster was made it fails there, with etcd already replaced:
-# each control-plane node first issues the certificates that lack an address of
-# the node (upgrade.sh, PHASE=certs; nothing is done where none does), and
-# nothing else starts unless etcd then answers where it advertises.
-renew_certificates() {
+# check_etcd: kubeadm reaches etcd at the address etcd advertises and verifies etcd's certificate for it. On a
+# control-plane node where that fails, it would fail with etcd already replaced: nothing is started.
+check_etcd() {
   local item node url
   for item in $(control_planes); do
     [[ " $nodes " == *" $item "* ]] || continue
     node=${item#node/}
-    job "$node" certs
-    wait_seconds 300 api_ready k || fail "the API is not ready 5 min after certs phase on $node"
     url=$(k -n kube-system get pod "etcd-$node" -o jsonpath='{.metadata.annotations.kubeadm\.kubernetes\.io/etcd\.advertise-client-urls}')
     etcdctl_by k "$node" --endpoints "$url" endpoint health >/dev/null 2>&1 ||
       fail "etcd on $node does not answer at $url, the address it advertises, with a certificate valid for it: kubeadm" \
@@ -142,30 +128,29 @@ distribute_images() {
   stamp "images of $VERSION on every Ready node"
 }
 
+plugin_pods() { k get pods -A --field-selector "spec.nodeName=$1" -o json | python3 "$HERE/device_plugins.py" pods; }
+missing_devices() { k get node "$1" -o json | python3 "$HERE/device_plugins.py" missing; }
+# plugins_back NODE COUNT: COUNT device plugins are Ready there, and the node offers every device it has.
+plugins_back() {
+  local pods missing
+  pods=$(plugin_pods "$1") && missing=$(missing_devices "$1") || return 1
+  [[ $(grep -c ' True$' <<<"$pods") == "$2" && -z $missing ]]
+}
 # renew_device_plugins NODE: a container that ran through the kubelet's replacement
 # may have lost its devices: a GPU device plugin then offers none, or cannot see
 # them. The node's device-plugin pods are made anew, and what the node offers checked.
 renew_device_plugins() {
-  local node=$1 pod old now missing
-  plugin_pods() { k get pods -A --field-selector "spec.nodeName=$node" -o json | python3 "$HERE/device_plugins.py" pods; }
-  # plugins_back: as many as there were are Ready, and the node offers every device it has.
-  plugins_back() {
-    now=$(plugin_pods) || return 1
-    [[ $(echo "$now" | grep -c ' True$') == $(echo "$old" | grep -c .) ]] || return 1
-    missing=$(k get node "$node" -o json | python3 "$HERE/device_plugins.py" missing) || return 1
-    [[ -z $missing ]]
-  }
-  old=$(plugin_pods | cut -d' ' -f1)
+  local node=$1 pod old
+  old=$(plugin_pods "$node" | cut -d' ' -f1)
   for pod in $old; do k -n "${pod%/*}" delete pod "${pod#*/}" >/dev/null; done
-  wait_seconds 180 plugins_back ||
+  wait_seconds 180 plugins_back "$node" "$(wc -w <<<"$old")" ||
     fail "$node: 180 s after its device plugins were made anew they are not all Ready or the node offers fewer devices" \
-      "than it has: ${missing:-}"
+      "than it has: $(missing_devices "$node")"
 }
 
-# cordoned_before NODE DRAIN: whether the node was cordoned before its upgrade (true or
-# false), empty for a node that is not drained, by this run (DRAIN) or a failed one. It is
-# kept on the node: a run that goes on after a failed one finds the node cordoned by that
-# one's drain. The caller reads the answer from a subshell, where bash does not stop at a failure.
+# cordoned_before NODE DRAIN: whether the node was cordoned before its upgrade (true or false), empty for one
+# that is not drained, by this run (DRAIN) or a failed one. Kept on the node: a run that goes on after a failed
+# one finds that one's cordon. It is called in a subshell, where bash does not stop at a failure.
 cordoned_before() {
   local cordoned
   cordoned=$(k get node "$1" -o jsonpath='{.metadata.annotations.rlark\.io/unschedulable-before-upgrade}') || return 1
@@ -239,7 +224,7 @@ if [[ -n ${ROLLBACK:-} ]]; then
   k get nodes -o wide
   exit 0
 fi
-renew_certificates
+check_etcd
 distribute_images
 for item in $nodes; do upgrade_node "${item#node/}"; done
 k get nodes -o wide

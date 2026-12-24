@@ -37,7 +37,10 @@ func join() {
 	granted := redeem(client, server, code, publicKey)
 	log.Printf("admitted as %s in %s, tunnel address %s", granted.NodeName, granted.ClusterID, granted.TunnelAddress)
 
-	tunnel := tunnelInterface(granted.Config)
+	var tunnel tunneldoc.NodeConfig
+	if err := json.Unmarshal(granted.Config, &tunnel); err != nil || tunnel.Interface == "" || len(tunnel.Peers) == 0 {
+		log.Fatalf("the tunnel configuration names no interface or no peer: %v", err)
+	}
 	storeDocument(server, ca, granted.Config)
 	settings := append(os.Environ(),
 		"PATH=/opt/rlark/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -52,7 +55,7 @@ func join() {
 		log.Printf("handed over to RLark, which installs its part now: the console shows cluster %s when it is online", granted.ClusterID)
 		return
 	}
-	settings = append(settings, workerSettings(granted, tunnel)...)
+	settings = append(settings, workerSettings(granted, tunnel.Interface)...)
 	// RLARK_MIGRATE: the Job of hack/migrate-node.sh moves a node of one cluster into another.
 	if os.Getenv("RLARK_MIGRATE") != "" {
 		asUnit("rlark-node-migrate", stage+"/install.log", settings, []string{stage + "/install.sh"},
@@ -82,16 +85,6 @@ func workerSettings(granted nodeapi.RedeemAnswer, tunnel string) []string {
 		"NODE_LABELS=" + granted.Labels,
 		"NODE_TAINTS=" + granted.Taints,
 	}
-}
-
-// tunnelInterface is the interface a tunnel configuration names; one that names
-// none, or no peer, ends the run.
-func tunnelInterface(config json.RawMessage) string {
-	var tunnel tunneldoc.NodeConfig
-	if err := json.Unmarshal(config, &tunnel); err != nil || tunnel.Interface == "" || len(tunnel.Peers) == 0 {
-		log.Fatalf("the tunnel configuration names no interface or no peer: %v", err)
-	}
-	return tunnel.Interface
 }
 
 // storeDocument leaves on the machine the document it was admitted with, before
@@ -143,10 +136,13 @@ func checkClock(client *http.Client, server string) {
 		log.Fatalf("Station API is not reachable at %s: %v", server, err)
 	}
 	response.Body.Close()
-	at, err := http.ParseTime(response.Header.Get("Date"))
 	// A machine its vendor holds joins no cluster: its clock is set when RLark takes it over.
-	if err != nil || os.Getenv("RLARK_HOLDER") == "vendor" {
+	if os.Getenv("RLARK_HOLDER") == "vendor" {
 		return
+	}
+	at, err := http.ParseTime(response.Header.Get("Date"))
+	if err != nil {
+		log.Fatalf("Station API's answer at %s has no date to check this machine's clock with: %v", server, err)
 	}
 	if skew := time.Since(at); skew.Abs() > 4*time.Minute {
 		log.Fatalf("this machine's clock is %s off the server's; set the clock and run again", skew.Round(time.Second))

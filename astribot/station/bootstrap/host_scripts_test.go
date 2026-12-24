@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,13 +29,15 @@ func newHost(t *testing.T) host {
 	}
 	h.write("var/lib/rlark/bootstrap/station-bootstrap", "#!/bin/sh\nexec env AS_STATION_BOOTSTRAP=1 "+program+" \"$@\"\n")
 	moved := strings.NewReplacer("/etc/", h.root+"/etc/", "/var/", h.root+"/var/", "/run/", h.root+"/run/", "/opt/", h.root+"/opt/")
+	const shared = "../../../apps/rlark/pkg/addons/astribot_shared/"
 	scripts, _ := filepath.Glob("*.sh")
+	scripts = append(scripts, shared+"mount-unit.sh", shared+"volume-image.sh")
 	for _, script := range scripts {
 		data, err := os.ReadFile(script)
 		if err != nil {
 			t.Fatal(err)
 		}
-		h.write("var/lib/rlark/bootstrap/"+script, moved.Replace(string(data)))
+		h.write("var/lib/rlark/bootstrap/"+filepath.Base(script), moved.Replace(string(data)))
 	}
 	return h
 }
@@ -103,7 +104,7 @@ func TestAWorkerPassesThePreflightForItsOwnClustersControlPlane(t *testing.T) {
 	h.command("df", "echo 99999999")
 	h.command("kubectl", "exit 1")
 	output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
-kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine; SOCKET=$(runtime_socket); preflight_runtime`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
+kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine; preflight_runtime "$(runtime_socket)"`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}
@@ -153,7 +154,7 @@ func TestAMachineKnowsItsOwnClustersControlPlane(t *testing.T) {
 		"FROM_SNAPSHOT=" + h.path("other"):     " from " + h.path("other"),
 		"CONTROL_PLANE_NAME=cp.rlark.internal": " from ",
 	} {
-		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; echo "$own_cluster from $snapshots_from"`, setting)
+		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh; own=; if takes_over_own_cluster; then own=yes; fi; echo "$own from $(snapshots_from)"`, setting)
 		if err != nil || output != want+"\n" {
 			t.Errorf("%s: %q %v, want %q", setting, output, err, want)
 		}
@@ -277,15 +278,17 @@ func TestTheNetworkIsRestartedByALaterRun(t *testing.T) {
 	}
 }
 
-// The runtime endpoint of a node made by kubeadm 1.34 or later, which has no flag for it, and one that has.
+// The runtime endpoint of a node is in its kubelet's flags, which kubeadm before 1.34 wrote alone, or in either of the
+// configuration files, quoted or not.
 func TestTheRuntimeEndpointOfALeftInstallation(t *testing.T) {
 	for file, content := range map[string]string{
 		"kubeadm-flags.env":    `KUBELET_KUBEADM_ARGS="--container-runtime-endpoint=unix:///run/containerd-fleet/containerd.sock --node-ip=10.0.0.1"` + "\n",
+		"config.yaml":          `containerRuntimeEndpoint: "unix:///run/containerd-fleet/containerd.sock"` + "\n",
 		"instance-config.yaml": "containerRuntimeEndpoint: unix:///run/containerd-fleet/containerd.sock\n",
 	} {
 		h := newHost(t)
 		h.write("var/lib/kubelet/"+file, content)
-		if output, err := h.run(". ./lib.sh; runtime_endpoint"); err != nil || output != "/run/containerd-fleet/containerd.sock\n" {
+		if output, err := h.run(". ./lib.sh; . ./lib-runtime.sh; runtime_endpoint"); err != nil || output != "/run/containerd-fleet/containerd.sock\n" {
 			t.Errorf("%s: %q, %v", file, output, err)
 		}
 	}
@@ -302,68 +305,96 @@ func TestTheVolumesAMachineKept(t *testing.T) {
 	}
 }
 
+// A declared volume is made once, mounted by a unit of its own, and refused at another size.
+func TestADeclaredVolumeIsMadeAndMounted(t *testing.T) {
+	h := newHost(t)
+	h.command("numfmt", `case $1 in --from=iec) cat "`+h.path("size")+`" ;; *) cat ;; esac`)
+	h.command("fallocate", `[ -z "${NO_ROOM:-}" ] && printf 1234 > "$3"`)
+	h.command("systemd-escape", "echo data.mount")
+	h.write("etc/systemd/system/.keep", "")
+	h.write("size", "4\n")
+	volumes := func(settings ...string) (string, error) {
+		return h.run("set -eu; . ./lib.sh; . ./mount-unit.sh; . ./volume-image.sh; . ./lib-volumes.sh; volumes", append(settings, "NODE_VOLUMES=data=4:"+h.path("data"))...)
+	}
+	image := "var/lib/rlark/volumes/data.img"
+	if output, err := volumes("NO_ROOM=1"); err == nil || !strings.Contains(output, "FAILED: make the volume data in ") || h.exists(image) || h.exists(image+".new") {
+		t.Fatalf("on a full disk: %v\n%s", err, output)
+	}
+	for range 2 {
+		if output, err := volumes(); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+	}
+	unit, _ := os.ReadFile(h.path("etc/systemd/system/data.mount"))
+	if !strings.Contains(string(unit), "What="+h.path(image)+"\nWhere="+h.path("data")+"\nType=ext4\nOptions=loop\n") ||
+		strings.Count(h.calls(), "mkfs.ext4 ") != 1 || !strings.Contains(h.calls(), "systemctl start data.mount\n") {
+		t.Fatalf("%s\n%s", unit, h.calls())
+	}
+	// In use, it is left alone: its directory keeps its mode, and systemd has nothing to read again.
+	h.command("mountpoint", "")
+	if err := os.Chmod(h.path("data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reloads := strings.Count(h.calls(), "daemon-reload")
+	output, err := volumes()
+	if data, _ := os.Stat(h.path("data")); err != nil || data.Mode().Perm() != 0o700 || strings.Count(h.calls(), "daemon-reload") != reloads {
+		t.Fatalf("a mounted volume was touched (%v): %v\n%s", data.Mode(), err, output)
+	}
+	h.write("size", "8\n")
+	if output, err := volumes(); err == nil || !strings.Contains(output, "a volume is not resized") {
+		t.Fatalf("at another size: %v\n%s", err, output)
+	}
+}
+
+// A control plane whose Node cannot be read for a moment is annotated all the same, and the run goes on.
+func TestAFailedReadOfTheNodeLeadsToItsAnnotations(t *testing.T) {
+	h := newHost(t)
+	output, err := h.run(`set -eu; . ./control-plane-cluster.sh; node_field() { return 1; }; node_install() { echo "installed $*"; }; annotations settings spec; echo "changed=$changed"`)
+	if err != nil || output != "installed settings ok\nchanged=annotations\n" {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
 // containerd 2 lists two directories by default; the site's registry is trusted in the first, not in one named by both.
 func TestTheRegistryIsTrustedInTheFirstDirectoryOfAList(t *testing.T) {
 	h := newHost(t)
 	h.write("var/lib/rlark/bootstrap/certs.d/registry/ca.crt", "")
 	h.write("etc/hosts", "")
 	h.command("containerd", `echo "      config_path = '`+h.path("certs.d")+`:`+h.path("docker")+`'"`)
-	output, err := h.run(`. ./lib.sh; . ./lib-runtime.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; SOCKET=/run/c.sock; registry`)
+	output, err := h.run(`. ./lib.sh; . ./lib-runtime.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; registry /run/c.sock`)
 	if err != nil || !h.exists("certs.d/registry/ca.crt") {
 		t.Fatalf("the CA is not in the first directory: %v\n%s", err, output)
 	}
 }
 
-// A copy into a new volume that fails leaves no part of the volume behind, which a later run would take for a whole
-// one, and the node says that it failed also when it does not come back.
-func TestAFailedCopyRemovesTheVolumeItWasMaking(t *testing.T) {
-	for name, heartbeat := range map[string]string{"failed; back to the data as it was": "True 9999", "failed; the node did not come back": "Unknown 0"} {
-		t.Run(name, func(t *testing.T) {
-			h := newHost(t)
-			listener, err := net.Listen("unix", filepath.Join(h.root, "c.sock"))
-			if err != nil {
-				t.Skipf("no unix socket at this path: %v", err)
-			}
-			defer listener.Close()
-			h.write("var/lib/kubelet/kubeadm-flags.env", "--container-runtime-endpoint=unix://"+listener.Addr().String())
-			h.write("var/lib/data/file", "1")
-			for command, body := range map[string]string{
-				"ss": "", "ps": "echo runtime.service", "numfmt": "echo 1000000", "mountpoint": "exit 1", "cp": "exit 1", "systemd-escape": "echo data.mount",
-				"fallocate": `touch "$3"`, "kubectl": `case "$*" in *" get node "*) echo "` + heartbeat + `" ;; esac`,
-			} {
-				h.command(command, body)
-			}
-			output, err := h.run("./volumes.sh", "NODE_NAME=n1", "NODE_VOLUMES=data=1M:"+h.path("var/lib/data"))
-			if err == nil || !strings.Contains(output, "FAILED: copy") {
-				t.Fatalf("the copy did not fail: %v\n%s", err, output)
-			}
-			if h.exists("var/lib/rlark/volumes/data.img") || !h.exists("var/lib/data/file") {
-				t.Fatalf("the part of the volume stayed, or the data did not:\n%s", output)
-			}
-			annotated := h.calls()[strings.LastIndex(h.calls(), "rlark.io/node-volumes="):]
-			if !strings.HasPrefix(annotated, "rlark.io/node-volumes="+name) {
-				t.Fatalf("the node says %q, want %q", annotated, name)
-			}
-		})
+// A node's name is the one its kubelet has by a flag, else the hostname.
+func TestANodeIsNamedAsItsKubeletIs(t *testing.T) {
+	h := newHost(t)
+	h.command("hostname", "echo Machine")
+	for flags, want := range map[string]string{"--node-ip=10.0.0.1 --hostname-override=n1": "n1\n", "--node-ip=10.0.0.1": "machine\n"} {
+		h.write("var/lib/kubelet/kubeadm-flags.env", `KUBELET_KUBEADM_ARGS="`+flags+`"`)
+		if output, err := h.run(". ./lib.sh; . ./lib-own-node.sh; node_name"); err != nil || output != want {
+			t.Errorf("%s: %q, %v", flags, output, err)
+		}
+	}
+	h.write("etc/default/kubelet", `KUBELET_EXTRA_ARGS="--hostname-override=gpu-07"`)
+	h.write("var/lib/kubelet/kubeadm-flags.env", `KUBELET_KUBEADM_ARGS="--node-ip=10.0.0.1"`)
+	if output, err := h.run(". ./lib.sh; . ./lib-own-node.sh; node_name"); err != nil || output != "gpu-07\n" {
+		t.Errorf("from the distribution's file: %q, %v", output, err)
 	}
 }
 
-// Run by hand, the volumes script speaks for the node the machine is, which its kubelet may name by a flag.
-func TestTheVolumesScriptNamesTheNodeAsItsKubeletDoes(t *testing.T) {
+// What an upgrade says of a node's installation is said of one the installer made, and of no other.
+func TestOnlyAnInstalledNodeIsAnnotated(t *testing.T) {
 	h := newHost(t)
-	listener, err := net.Listen("unix", filepath.Join(h.root, "c.sock"))
-	if err != nil {
-		t.Skipf("no unix socket at this path: %v", err)
+	const annotate = `set -eu; . ./lib.sh; . ./lib-own-node.sh; NODE_NAME=n1; annotate_install n1 state=back`
+	if output, err := h.run(annotate); err != nil || strings.Contains(h.calls(), "annotate") {
+		t.Fatalf("%v\n%s%s", err, output, h.calls())
 	}
-	defer listener.Close()
-	h.write("var/lib/kubelet/kubeadm-flags.env", "--container-runtime-endpoint=unix://"+listener.Addr().String()+" --hostname-override=n1")
-	h.command("ss", "")
-	h.command("ps", "echo runtime.service")
-	h.command("mountpoint", "")
-	h.command("df", "printf 'h\n/dev/x 100 0 90 10%% /\n'")
-	output, err := h.run("./volumes.sh", "NODE_VOLUMES=data=1M:"+h.path("var/lib/data"))
-	if err != nil || !strings.Contains(h.calls(), "annotate node n1 --overwrite rlark.io/node-volumes=data=1M:") {
-		t.Fatalf("%v\n%s\n%s", err, output, h.calls())
+	h.write("var/lib/rlark/bootstrap/tag", "install-v1-x\n")
+	output, err := h.run(annotate + "; node_install settings ok; cat " + h.path("etc/rlark/node-install"))
+	if err != nil || !strings.Contains(h.calls(), "annotate node n1 rlark.io/node-install-spec=install-v1-x."+strings.TrimSpace(output)+" rlark.io/node-install-state=ok rlark.io/node-volumes= --overwrite\n") {
+		t.Fatalf("%v\n%s%s", err, output, h.calls())
 	}
 }
 
@@ -423,7 +454,7 @@ func TestAnUpgradeKeepsTheNodeAsItWasBeforeIt(t *testing.T) {
 	}
 	h.write("etc/systemd/system/.keep", "")
 	h.command("curl", "")
-	output, err := h.run(`set -eu; . ./lib.sh; BIN=`+h.path("bin")+`; disarm() { :; }
+	output, err := h.run(`set -eu; . ./lib.sh; . ./lib-kubelet.sh; BIN=`+h.path("bin")+`; disarm() { :; }
 . ./upgrade-rollback.sh; phase_rollback`, "KUBE_VERSION=v1.36.6")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
@@ -466,7 +497,7 @@ func TestAnotherRunRestartsOnlyWhatItRewrote(t *testing.T) {
 		t.Helper()
 		h.write("calls", "")
 		output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
-ctr_of() { echo ctr; }; SOCKET=/run/c.sock changed=images; install_kubelet; snapshots; echo "changed: $changed"`, "SYSTEM_RESERVED_CPU=1", "SYSTEM_RESERVED_MEMORY="+reserved)
+ctr_of() { echo ctr; }; changed=images; install_kubelet; snapshots /run/c.sock; echo "changed: $changed"`, "SYSTEM_RESERVED_CPU=1", "SYSTEM_RESERVED_MEMORY="+reserved)
 		if err != nil {
 			t.Fatalf("%v\n%s", err, output)
 		}
@@ -524,6 +555,44 @@ func TestCalicoIsSetToTheCluster(t *testing.T) {
 `
 	if err != nil || output != want {
 		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+// Swap turned on since the images phase is refused before the kubelet is replaced.
+func TestSwapIsRefusedBeforeTheKubeletIsReplaced(t *testing.T) {
+	h := newHost(t)
+	h.write("node/kubelet", "old")
+	output, err := h.run(`set -eu; . ./lib.sh; . ./lib-kubelet.sh; . ./upgrade-kubelet.sh; refuse_swap() { fail "swap is on"; }; phase_kubelet`,
+		"KUBE_VERSION=v1.37.0", "from=v1.36.6", "keep="+h.path("keep"), "BIN="+h.path("node"))
+	kept, _ := os.ReadFile(h.path("node/kubelet"))
+	if err == nil || !strings.Contains(output, "swap is on") || string(kept) != "old" || strings.Contains(h.calls(), "systemctl") {
+		t.Fatalf("%v, the kubelet is %q\n%s%s", err, kept, output, h.calls())
+	}
+}
+
+// An upgraded node's tunnel service runs the bundle's station-gateway from one restart, whether or not its unit changed;
+// a document that cannot be read leaves the service as it is.
+func TestAnUpgradeRenewsTheTunnelService(t *testing.T) {
+	h := newHost(t)
+	h.write("etc/systemd/system/.keep", "")
+	h.write("etc/rlark/station/resolv.conf", "")
+	h.write("opt/rlark/bin/station-gateway", "old")
+	h.command("station-gateway", "")
+	renew := func(document string) (string, error) {
+		h.write("calls", "")
+		h.write("etc/rlark/station/bootstrap.json", document)
+		return h.run("set -eu; . ./lib.sh; . ./lib-tunnel.sh; . ./upgrade-confirm.sh; renew_tunnel_service")
+	}
+	if output, err := renew("not a document"); err == nil || strings.Contains(h.calls(), "restart") || h.exists("etc/systemd/system/rlark-station-gateway.service") {
+		t.Fatalf("an unreadable document: %v\n%s\n%s", err, output, h.calls())
+	}
+	for _, unit := range []string{"new", "unchanged"} {
+		h.write("opt/rlark/bin/station-gateway", "old")
+		output, err := renew(`{"interface":"st-hub0"}`)
+		written, _ := os.ReadFile(h.path("etc/systemd/system/rlark-station-gateway.service"))
+		if err != nil || strings.Count(h.calls(), "systemctl restart rlark-station-gateway\n") != 1 || !strings.Contains(string(written), "addr show dev st-hub0 ") {
+			t.Fatalf("%s unit: %v\n%s\n%s\n%s", unit, err, output, h.calls(), written)
+		}
 	}
 }
 

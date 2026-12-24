@@ -10,6 +10,7 @@ api_up() {
   # The snapshot's other control-plane nodes are none any more: etcd is this one
   # member. A machine among them that should stay in the cluster is installed as
   # a worker.
+  local other
   for other in $(adm get nodes -l node-role.kubernetes.io/control-plane -o name | grep -v "^node/$NODE_NAME\$" || true); do
     adm delete "$other" --wait=false >/dev/null
     stamp "${other#node/} was the control plane this one replaces: its Node object is removed"
@@ -56,6 +57,7 @@ manifests() {
   install -d "$S/manifests"
   cni_api_endpoint
   # A manifest is applied when it is not the one this machine applied last.
+  local manifest applied rendered
   for manifest in "$B"/manifests/*.yaml; do
     [ -e "$manifest" ] || continue
     applied=$S/manifests/$(basename "$manifest")
@@ -72,18 +74,18 @@ manifests() {
     fi
     rm -f "$rendered"
   done
-  node_ready() { [ "$(node_field "$READY")" = True ]; }
-  retry 150 2 "the node is not Ready after 5 min: kubectl --kubeconfig $K/admin.conf describe node $NODE_NAME" node_ready
+  retry 150 2 "the node is not Ready after 5 min: kubectl --kubeconfig $K/admin.conf describe node $NODE_NAME" \
+    node_ready adm "$NODE_NAME"
 }
 
-# write_snapshot_service: the program (etcd-snapshot.sh, given this control plane's
+# write_snapshot_service SOCKET: the program (etcd-snapshot.sh, given this control plane's
 # settings), the service that runs it and its timer, in the bundle's directory.
 write_snapshot_service() {
   {
     cat <<SETTINGS
 #!/bin/sh
 # Written by control-plane.sh from etcd-snapshot.sh.
-SOCKET="$SOCKET" CTR="$(ctr_of "$SOCKET")"
+SOCKET="$1" CTR="$(ctr_of "$1")"
 ETCD_SNAPSHOT_DIR="$ETCD_SNAPSHOT_DIR" ETCD_SNAPSHOT_KEEP=$ETCD_SNAPSHOT_KEEP
 SETTINGS
     sed 1d "$B/etcd-snapshot.sh"
@@ -106,11 +108,11 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 }
-# snapshots: a snapshot of etcd every day, the first one now, and the keys a control plane is rebuilt
-# from beside it (FROM_SNAPSHOT on the machine that takes this one's place).
+# snapshots SOCKET: a snapshot of etcd every day by the runtime at SOCKET, the first one now, and the keys a control
+# plane is rebuilt from beside it (FROM_SNAPSHOT on the machine that takes this one's place).
 snapshots() {
-  write_snapshot_service
-  rewritten=
+  write_snapshot_service "$1"
+  local rewritten=
   if ! cmp -s "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot; then
     install -m 755 "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot
     rewritten=yes
@@ -142,29 +144,30 @@ cluster_records() {
 # addresses: a refusal to call it done while a certificate, a kubeconfig, etcd or an
 # object of the cluster holds one of them: it would tie the control plane to that network.
 addresses() {
-  held=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
+  local found records address
+  found=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
   records=$(cluster_records 2>&1)
   for address in $(machine_addresses); do
     if echo "$records" | grep -q -w -F "$address"; then
-      held="$held
+      found="$found
 a kubeconfig, a static pod, etcd's members or an object of the cluster holds $address"
     fi
   done
-  [ -z "$held" ] ||
+  [ -z "$found" ] ||
     fail "this control plane holds an address of the network the machine stands in, and would not survive the machine's" \
       "move to another:
-$held"
+$found"
 }
 
 # node_field JSONPATH: a field of this control plane's Node.
 node_field() { adm get node "$NODE_NAME" -o jsonpath="$1"; }
 
-# annotations SETTINGS SPEC: what this node was installed from and how that went (lib.sh, node_install).
+# annotations SETTINGS SPEC: what this node was installed from and how that went (lib-own-node.sh, node_install).
 annotations() {
-  if [ "$(node_field '{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')" != "$2 ok" ]; then
-    node_install "$1" ok
-    changed=annotations
-  fi
+  local installed='.metadata.annotations.rlark\.io/node-install'
+  [ "$(node_field "{$installed-spec} {$installed-state}")" != "$2 ok" ] || return 0
+  node_install "$1" ok
+  changed=annotations
 }
 # rlark_label: the cluster's agent registers with the management plane the nodes that
 # carry this label; a control plane is one of them. Not its category: a node class's
@@ -178,7 +181,7 @@ rlark_label() {
 # workloads_taint: kubeadm taints a control plane; a machine that runs its cluster's
 # work has it taken off, and one that does not keeps it.
 workloads_taint() {
-  tainted=$(node_field '{.spec.taints[?(@.key=="node-role.kubernetes.io/control-plane")].effect}')
+  local tainted; tainted=$(control_plane_taint adm "$NODE_NAME")
   if [ "$WORKLOADS" = yes ] && [ -n "$tainted" ]; then
     adm taint node "$NODE_NAME" node-role.kubernetes.io/control-plane- >/dev/null
     changed=taint

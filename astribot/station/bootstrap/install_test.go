@@ -8,12 +8,13 @@ import (
 )
 
 // install runs install.sh on a machine whose kubeadm join is a stand-in: JOIN_FAILS makes it, and the reset after it,
-// fail; RESET_FAILS every reset.
+// fail; RESET_FAILS every reset; NO_RESOLV keeps the tunnel service from writing the name servers.
 func install(t *testing.T, h host, environment ...string) (string, error) {
 	h.command("kubeadm", `case $1 in
 join) cp "$3" `+h.path("joined.yaml")+`; [ -z "${JOIN_FAILS:-}" ] ;;
 reset) [ -z "${RESET_FAILS:-}" ] && { [ -z "${JOIN_FAILS:-}" ] || [ ! -e `+h.path("joined.yaml")+` ]; } ;;
 esac`)
+	h.command("systemctl", `[ "$*" != "restart rlark-station-gateway" ] || [ -n "${NO_RESOLV:-}" ] || : > `+h.path("etc/rlark/station/resolv.conf"))
 	h.command("kubelet", "echo Kubernetes v1.36.6")
 	h.command("kubectl", `case "$*" in *bootID*) echo "uid-1 $(cat /proc/sys/kernel/random/boot_id) True" ;; esac`)
 	h.command("ip", `case "$*" in *"route get"*) echo "10.9.0.1 dev st-wg0 src 198.18.99.8 uid 0" ;; *"addr show"*) echo "4: st-wg0 inet 198.18.99.8/32" ;; esac`)
@@ -44,6 +45,21 @@ func TestAMachineJoins(t *testing.T) {
 		if !strings.HasSuffix(string(joined), want) || !strings.Contains(string(joined), `{name: node-ip, value: "198.18.99.8"}`) || !strings.Contains(string(joined), `"a=b,station.rlark.io/network=host"`) {
 			t.Fatalf("joined with\n%s", joined)
 		}
+	}
+}
+
+// A tunnel service that does not write the pods' name servers ends the join there, before the kubelet that reads them,
+// and so does the next run, which finds the service enabled and running; once they are written, the machine joins.
+func TestAMachineWithoutNameServersDoesNotJoin(t *testing.T) {
+	h := newHost(t)
+	for run := 1; run <= 2; run++ {
+		output, err := install(t, h, "NO_RESOLV=1")
+		if err == nil || !strings.Contains(output, "has not written "+h.path("etc/rlark/station/resolv.conf")) || h.exists("joined.yaml") {
+			t.Fatalf("run %d: %v\n%s", run, err, output)
+		}
+	}
+	if output, err := install(t, h); err != nil || !h.exists("joined.yaml") {
+		t.Fatalf("%v\n%s", err, output)
 	}
 }
 

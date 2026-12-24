@@ -2,11 +2,9 @@
 # and what its certificates, kubeconfigs and static pods say.
 pki=/etc/kubernetes/pki
 names() { openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null; }
-own_addresses() {
-  ip -4 -o addr show |
-    awk '$2 != "lo" && $2 != "st-wg0" && $2 != "tunl0" && $2 !~ /^cali/ {print $4}' | cut -d/ -f1
-}
-for address in $(own_addresses); do
+TUNNEL_INTERFACE=st-wg0
+. /var/lib/rlark/bootstrap/control-plane-cluster.sh
+for address in $(machine_addresses); do
   grep -r -l -w -F "$address" /etc/kubernetes /var/lib/kubelet/kubeadm-flags.env /var/lib/kubelet/config.yaml 2>/dev/null |
     sed "s/^/HOLDS $address: /"
   for certificate in $pki/*.crt $pki/etcd/*.crt; do

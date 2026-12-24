@@ -51,14 +51,9 @@ down() {
 
 create_cluster() { # cluster nodes
   local cluster=$1 nodes=$2 config="$D/$1.kind.yaml"
-  # /boot: kubeadm's system verification reads the kernel configuration, which a node container lacks.
-  local boot='  extraMounts: [{hostPath: /boot, containerPath: /boot, readOnly: true}]'
-  {
-    printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n%s\n' "$boot"
-    for _ in $(seq 2 "$nodes"); do printf -- '- role: worker\n%s\n' "$boot"; done
-    echo "${KIND_NETWORKING:-}"
-  } > "$config"
-  kind create cluster --name "$cluster" --image "$NODE_IMAGE" --config "$config" --kubeconfig "$D/$cluster.kubeconfig" --wait "${KIND_WAIT:-120s}" 2>&1 | tail -2
+  { kind_config "$nodes"; echo "${KIND_NETWORKING:-}"; } > "$config"
+  kind create cluster --name "$cluster" --image "$NODE_IMAGE" --config "$config" \
+    --kubeconfig "$D/$cluster.kubeconfig" --wait "${KIND_WAIT:-120s}" 2>&1 | tail -2
   load "$cluster"
 }
 
@@ -109,8 +104,9 @@ agents() { # cluster [id]
   sed -e "/REPLACE_STATION_AGENT_CONTAINER/{r $deploy/station-agent-container.yaml" -e 'd}' \
       -e "/REPLACE_STATION_AGENT_VOLUMES/{r $deploy/station-agent-volumes.yaml" -e 'd}' \
       "${AGENT_MANIFEST:-$deploy/station-agent.yaml}" |
-    sed -e "s#REPLACE_STATION_API_ENDPOINT#${STATION_API_ENDPOINT:-$X-station-api:18443}#" -e "s#REPLACE_REGISTERED_CLUSTER_ID#${2:-$1}#" \
-      -e "s#REPLACE_RLARK_IMAGE#$AGENT_IMAGE#" -e "s#REPLACE_PRIVATE_WIREGUARD_IMAGE#$WIREGUARD_IMAGE#" -e "s#REPLACE_IMAGE_PULL_SECRET#station-registry#" |
+    sed -e "s#REPLACE_STATION_API_ENDPOINT#${STATION_API_ENDPOINT:-$X-station-api:18443}#" \
+      -e "s#REPLACE_REGISTERED_CLUSTER_ID#${2:-$1}#" -e "s#REPLACE_IMAGE_PULL_SECRET#station-registry#" \
+      -e "s#REPLACE_RLARK_IMAGE#$AGENT_IMAGE#" -e "s#REPLACE_PRIVATE_WIREGUARD_IMAGE#$WIREGUARD_IMAGE#" |
     member "$1" apply -f - >/dev/null
 }
 
@@ -135,7 +131,8 @@ load() { kind load docker-image --name "$1" "$AGENT_IMAGE" "$WIREGUARD_IMAGE" >/
 # plane_base starts the management plane's API, with Station's objects declared and no member yet.
 plane_base() {
   docker rm -f $X-station-api $X-station-controller $X-kcp >/dev/null 2>&1 || true
-  docker run -d --restart unless-stopped --name $X-kcp --network kind --user 0 ghcr.io/kcp-dev/kcp:v0.30.0 start --root-directory=/data >/dev/null
+  docker run -d --restart unless-stopped --name $X-kcp --network kind --user 0 \
+    ghcr.io/kcp-dev/kcp:v0.30.0 start --root-directory=/data >/dev/null
   until docker cp $X-kcp:/data/admin.kubeconfig "$D/kcp-admin.kubeconfig" 2>/dev/null && [[ -s $D/kcp-admin.kubeconfig ]]; do sleep 1; done
   # kcp's serving certificate names its container address; the host and the other containers both reach it there.
   sed -E "s#server: https://[^/]+:6443#server: https://$(ip_of $X-kcp):6443#" "$D/kcp-admin.kubeconfig" > "$D/kcp.kubeconfig"
@@ -160,7 +157,6 @@ plane_base() {
 plane() {
   plane_base
   for cluster in "${!CLUSTERS[@]}"; do register "$cluster"; done
-
   services
   echo "plane: management plane at $D/kcp.kubeconfig, members at $D/<cluster>.kubeconfig"
 }
