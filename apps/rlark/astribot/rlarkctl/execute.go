@@ -23,7 +23,7 @@ func (o *options) command(group string, op, list operation) *cobra.Command {
 	}
 	names, each := op.arguments.names, op.arguments.each
 	switch {
-	case each && len(names) == 1 && list.answer.kind == listAnswer:
+	case each && len(names) == 1:
 		o.selectFlag(cmd)
 	case each, op.body.filling != nil:
 		cmd.Args = cobra.MinimumNArgs(len(names))

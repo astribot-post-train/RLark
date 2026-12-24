@@ -79,10 +79,9 @@ func (f *commandFlags) putSecrets(cmd *cobra.Command, secrets []parameter, body 
 // conflictingField is a field that the command itself sends and to which body gives another value; "" when there is
 // none. With one, the object acted on would not be the one asked about.
 func conflictingField(own, body object) string {
-	given := merge(own, body)
-	asked := merge(given, own)
+	bodyWins, commandWins := merge(own, body), merge(body, own)
 	for field := range own {
-		if !reflect.DeepEqual(given[field], asked[field]) {
+		if !reflect.DeepEqual(bodyWins[field], commandWins[field]) {
 			return field
 		}
 	}
