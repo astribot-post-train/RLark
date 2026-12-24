@@ -83,7 +83,7 @@ func TestANodesReportsMakeItBoundCountItsRebootsAndLetItGoOffline(t *testing.T) 
 	reconcileNode, c := newNodeTest(t, &now, testNode("uid-a", "uid-a", now))
 	result, stored := reconcileNode()
 	node := stored.Status.Node
-	if node.State != stationv1alpha1.NodeStateBound || !node.LastSeenTime.Time.Equal(now) || node.Reboots != 0 || result.RequeueAfter != DefaultOfflineAfter {
+	if node.State != stationv1alpha1.NodeStateBound || !node.LastSeenTime.Time.Equal(now) || node.Reboots != 0 || result.RequeueAfter != stationv1alpha1.OfflineAfter {
 		t.Fatalf("first report: %+v, requeue %s", node, result.RequeueAfter)
 	}
 	for condition, want := range map[string]metav1.ConditionStatus{"Observed": metav1.ConditionTrue, "IdentityMatched": metav1.ConditionTrue, "NetworkVerified": metav1.ConditionTrue, "RLarkLinked": metav1.ConditionTrue} {
@@ -113,7 +113,7 @@ func TestANodesReportsMakeItBoundCountItsRebootsAndLetItGoOffline(t *testing.T) 
 	}
 
 	// Its reports stop.
-	now = now.Add(DefaultOfflineAfter)
+	now = now.Add(stationv1alpha1.OfflineAfter)
 	result, stored = reconcileNode()
 	if node = stored.Status.Node; node.State != stationv1alpha1.NodeStateOffline || node.Reboots != 1 || result.RequeueAfter != 0 {
 		t.Fatalf("no report for the window: %+v, requeue %s", node, result.RequeueAfter)
@@ -146,7 +146,7 @@ func TestNodeIdentityConditionComparesAuthenticatedObservationWithAdmission(t *t
 		t.Fatalf("mismatched identity condition: %+v", condition)
 	}
 
-	now = now.Add(DefaultOfflineAfter)
+	now = now.Add(stationv1alpha1.OfflineAfter)
 	_, stored = reconcileNode()
 	condition = apimeta.FindStatusCondition(stored.Status.Node.Conditions, "IdentityVerified")
 	if condition == nil || condition.Status != metav1.ConditionUnknown || condition.Reason != "ObservationStale" {

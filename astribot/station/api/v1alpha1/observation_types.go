@@ -11,6 +11,9 @@ import (
 // so it is four reports missed.
 const ObservationFresh = 2 * time.Minute
 
+// OfflineAfter is how old a node's last report may be before the node is shown as offline and its tunnel as stale.
+const OfflineAfter = 90 * time.Second
+
 // NodeObservation is the latest report of a node's station-agent, as
 // station-api verified and stored it (status.observation).
 type NodeObservation struct {
