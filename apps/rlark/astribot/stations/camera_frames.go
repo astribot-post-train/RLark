@@ -72,9 +72,10 @@ func openCameraViewer(c *gin.Context) (*cameraViewer, bool) {
 
 func (v *cameraViewer) close() { _ = v.conn.Close() }
 
-// refuse is CameraRoutes.RespondError of a request that is a WebSocket already: the close code is 4000 and the HTTP
-// status, the reason as much of the message as a control frame holds.
-func (v *cameraViewer) refuse(_ *gin.Context, status int, _ ErrorKind, message string) {
+// refuse closes the WebSocket: the close code is 4000 and the refusal's HTTP status, the reason as much of the message
+// as a control frame holds.
+func (v *cameraViewer) refuse(refused *refusal) {
+	status, message := refused.status, refused.message
 	if !v.dial.Stop() {
 		status, message = http.StatusGatewayTimeout, fmt.Sprintf("the robot did not answer within %v", cameraDialTimeout)
 	}

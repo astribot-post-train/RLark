@@ -63,6 +63,11 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 	if !ok {
 		return
 	}
+	r.passCameraOn(c, agent, path)
+}
+
+// passCameraOn answers the request with what the robot's camera service answers at path.
+func (r CameraRoutes) passCameraOn(c *gin.Context, agent, path string) {
 	answer, refused := r.openCamera(c, agent, path)
 	if refused != nil {
 		r.RespondError(c, refused.status, refused.kind, refused.message)
@@ -97,23 +102,28 @@ func (r CameraRoutes) cameraStream(c *gin.Context) {
 	if !ok {
 		return
 	}
-	refuse, relay := r.RespondError, func(stream *http.Response) { relayCameraAnswer(c, stream) }
 	if websocket.IsWebSocketUpgrade(c.Request) {
-		viewer, ok := openCameraViewer(c)
-		if !ok {
-			return
-		}
-		defer viewer.close()
-		// From here a refusal is the WebSocket's close, and the requests to the cluster end with the viewer.
-		refuse, relay = viewer.refuse, func(stream *http.Response) { viewer.relay(stream.Body) }
+		r.streamOverWebSocket(c, agent, path)
+		return
 	}
+	r.passCameraOn(c, agent, path)
+}
+
+// streamOverWebSocket is passCameraOn for a viewer on a WebSocket: once it is open a refusal is its close, and the
+// requests to the cluster end with the viewer.
+func (r CameraRoutes) streamOverWebSocket(c *gin.Context, agent, path string) {
+	viewer, ok := openCameraViewer(c)
+	if !ok {
+		return
+	}
+	defer viewer.close()
 	answer, refused := r.openCamera(c, agent, path)
 	if refused != nil {
-		refuse(c, refused.status, refused.kind, refused.message)
+		viewer.refuse(refused)
 		return
 	}
 	defer func() { _ = answer.Body.Close() }()
-	relay(answer)
+	viewer.relay(answer.Body)
 }
 
 // cameraPath is the camera service's path of the request, or it answers that there is none.
