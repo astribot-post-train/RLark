@@ -126,21 +126,17 @@ func (r *pullReconciler) alreadyApplied(ctx context.Context, obj, existing *unst
 
 // mayWaitForImage is rollout.MayWaitForImage for an object as the cluster has it.
 func (r *pullReconciler) mayWaitForImage(ctx context.Context, object *unstructured.Unstructured) (bool, error) {
-	var workload client.Object
-	switch object.GetKind() {
-	case "DaemonSet":
-		workload = &appsv1.DaemonSet{}
-	case "Deployment":
-		workload = &appsv1.Deployment{}
-	case "StatefulSet":
-		workload = &appsv1.StatefulSet{}
-	default:
+	if object.GroupVersionKind().Group != appsv1.GroupName {
 		return false, nil
+	}
+	workload, err := r.c.LocalKubeClient.Scheme().New(object.GroupVersionKind())
+	if err != nil {
+		return false, err
 	}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, workload); err != nil {
 		return false, fmt.Errorf("read %s %s: %w", object.GetKind(), object.GetName(), err)
 	}
-	return rollout.MayWaitForImage(ctx, r.c.LocalKubeClient, workload)
+	return rollout.MayWaitForImage(ctx, r.c.LocalKubeClient, workload.(client.Object))
 }
 
 // keepLivePullSecrets gives obj's Pod template the image pull credentials it has in existing.
