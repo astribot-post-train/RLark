@@ -39,31 +39,27 @@ func provisionHostScript(owner types.UID, function string) string {
 // if it has one to prove, and the digests of the marker and of the tunnel document.
 type takeoverInspection struct{ worker, markerDigest, documentDigest string }
 
-// joinHost is the machine's side of a join: its functions in join-host.sh are called with these values.
+// variables are the shell variables by which claim_takeover finds the host as it was inspected.
+func (i takeoverInspection) variables() []string {
+	return []string{"inspected_worker", i.worker, "inspected_marker", i.markerDigest, "inspected_document", i.documentDigest}
+}
+
+// joinHost is the machine's side of a join: whose the host is when a function of join-host.sh has claimed it.
 type joinHost struct {
 	owner types.UID
 	// identity is "<cluster>/<node>".
 	identity string
-	// mayResetWorker lets clear_tunnel reset a worker left on the host, once its Node is proven absent.
-	mayResetWorker bool
-	inspected      takeoverInspection
 }
 
 func joinHostOf(j *rlarkv1alpha1.NodeJoin) joinHost {
 	return joinHost{owner: j.UID, identity: j.Spec.ClusterID + "/" + j.Spec.NodeName}
 }
 
-// script calls a function of join-host.sh.
-func (h joinHost) script(function string) string {
-	mayReset := "no"
-	if h.mayResetWorker {
-		mayReset = "yes"
-	}
-	return "set -eu\n" + provisioning.Assign(
-		"bootstrap", provisioning.BootstrapDir, "marker", joinTunnelHostMarker, "owner", string(h.owner),
-		"join_identity", h.identity, "may_reset_worker", mayReset,
-		"inspected_worker", h.inspected.worker, "inspected_marker", h.inspected.markerDigest, "inspected_document", h.inspected.documentDigest) +
-		hostClaimFunctions + joinHostFunctions + function + "\n"
+// script calls a function of join-host.sh with the shell variables it takes, names and values in turn.
+func (h joinHost) script(function string, variables ...string) string {
+	return "set -eu\n" + provisioning.Assign("bootstrap", provisioning.BootstrapDir, "marker", joinTunnelHostMarker,
+		"owner", string(h.owner), "join_identity", h.identity) +
+		provisioning.Assign(variables...) + hostClaimFunctions + joinHostFunctions + function + "\n"
 }
 
 // joinUnitScript calls a function of join-unit.sh for the join; start_unit alone takes a command, the code's line.

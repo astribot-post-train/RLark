@@ -2,11 +2,6 @@
 # ($join_identity).
 tunnel_document=/etc/rlark/station/bootstrap.json
 
-fail() {
-  echo "$1" >&2
-  exit 1
-}
-
 kubelet_credentials() {
   [ -e /etc/kubernetes/kubelet.conf ] || [ -e /etc/kubernetes/bootstrap-kubelet.conf ]
 }
@@ -65,7 +60,7 @@ reset_worker() {
 }
 
 # clear_tunnel takes away the tunnel a join started on the machine. A worker left there is reset only when the Gateway
-# has seen its Node absent (may_reset_worker).
+# has seen its Node absent ($may_reset_worker is yes).
 clear_tunnel() {
   begin_clear
   require_idle_installer 'SSH join is still active on the host'
@@ -81,7 +76,8 @@ clear_tunnel() {
 
 # A takeover claims a host that claim_host refuses, for one that joins again: its marker names an earlier attempt, or it
 # has none (joined by a code, or as a scanned robot). The Gateway checks what inspect_takeover prints against the
-# member's API, and claim_takeover finds the same under the lock.
+# member's API, and claim_takeover finds the same under the lock ($inspected_worker, $inspected_marker,
+# $inspected_document).
 
 # worker_identity prints the node's name, the digest of the worker's API server and public CA, by which the claim sees
 # that neither changed since the inspection, and the server; never its join token or client keys. The installer's
@@ -99,19 +95,18 @@ worker_identity() {
   printf '%s/%s/%s' "$name" "${digest%% *}" "$server"
 }
 
-# digest_of FILE: of its text without the final newlines, as the Gateway reads it.
 digest_of() {
-  text=$(cat "$1")
-  digest=$(printf '%s' "$text" | sha256sum)
+  digest=$(sha256sum "$1")
   echo "${digest%% *}"
 }
 
+# marker_digest is empty for a host without a marker.
 marker_digest() {
-  if [ -e "$marker" ]; then digest_of "$marker"; else digest_of /dev/null; fi
+  [ ! -e "$marker" ] || digest_of "$marker"
 }
 
-# inspect_takeover prints the worker's identity (when a worker is left without a join identity), the digest of the
-# marker, and the tunnel document.
+# inspect_takeover prints the worker's identity (when a worker is left without a join identity), the digests of the
+# marker and of the tunnel document, and the document in base64.
 inspect_takeover() {
   lock_host
   require_no_control_plane
@@ -122,8 +117,10 @@ inspect_takeover() {
   else
     verify_worker_identity
   fi
-  marker_digest
-  cat "$tunnel_document"
+  marker_found=$(marker_digest)
+  document_found=$(digest_of "$tunnel_document")
+  document=$(base64 -w0 "$tunnel_document")
+  printf '%s\n' "marker_digest=$marker_found" "document_digest=$document_found" "document=$document"
 }
 
 claim_takeover() {

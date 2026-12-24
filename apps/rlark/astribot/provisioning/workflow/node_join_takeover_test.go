@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -31,7 +32,7 @@ func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
 			j := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "new-attempt"},
 				Spec:   rlark.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"},
 				Status: rlark.NodeJoinStatus{HostKey: "SHA256:verified", Facts: rlark.NodeJoinFacts{PublicKey: tc.publicKey}}}
-			box := &joinBox{answer: func(string) (string, error) { return fmt.Sprintf("%x\n%s\n", sha256.Sum256(nil), document), nil }}
+			box := &joinBox{answer: func(string) (string, error) { return inspectedHost("", document), nil }}
 			g := &Service{hooks: Hooks{ProxyKubeRequest: func(_ context.Context, method, agent, path string, _ []byte) (*http.Response, error) {
 				if method != http.MethodGet || path != "api/v1/nodes/box" || agent != "cluster-a" {
 					t.Fatalf("unexpected native lookup %s %s %s", method, agent, path)
@@ -68,9 +69,11 @@ func TestHistoricalTunnelClaimRefusesChangedMarkerOrDocument(t *testing.T) {
 				h.write(joinTunnelHostMarker, tc.marker+"\n", 0600)
 			}
 			h.write("etc/rlark/station/bootstrap.json", tc.document+"\n", 0600)
-			host := joinHostOf(j)
-			host.inspected = takeoverInspection{markerDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(before))), documentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(oldDocument)))}
-			out, err := h.run(host.script("claim_takeover"))
+			inspected := takeoverInspection{documentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(oldDocument+"\n")))}
+			if before != "" {
+				inspected.markerDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(before+"\n")))
+			}
+			out, err := h.run(joinHostOf(j).script("claim_takeover", inspected.variables()...))
 			if (err == nil) != tc.want {
 				t.Fatalf("claim expected %v: %s %v", tc.want, out, err)
 			}
@@ -82,6 +85,11 @@ func TestHistoricalTunnelClaimRefusesChangedMarkerOrDocument(t *testing.T) {
 	}
 }
 
+// inspectedHost is what inspect_takeover prints of a host without a marker, with the worker, if any, and the document.
+func inspectedHost(worker, document string) string {
+	return fmt.Sprintf("%smarker_digest=\ndocument_digest=%x\ndocument=%s\n", worker, sha256.Sum256([]byte(document)), base64Std(document))
+}
+
 // What inspect_takeover prints of a host is what claim_takeover finds there, also for a worker named by its join.yaml.
 func TestAnInspectedHostIsTakenOver(t *testing.T) {
 	h := newScriptHost(t)
@@ -91,13 +99,13 @@ func TestAnInspectedHostIsTakenOver(t *testing.T) {
 	h.write("var/lib/rlark/bootstrap/join.yaml", "nodeRegistration:\n  name: \"box\"\n", 0600)
 	h.write("etc/rlark/station/bootstrap.json", "{}\n", 0600)
 	host := joinHost{owner: "new-attempt", identity: "cluster-a/box"}
-	lines := strings.Split(h.must(host.script("inspect_takeover")), "\n")
-	want := fmt.Sprintf("worker=box/%x/https://member-api:6443", sha256.Sum256([]byte("https://member-api:6443\nca")))
-	if len(lines) != 4 || lines[0] != want || lines[1] != fmt.Sprintf("%x", sha256.Sum256(nil)) || lines[2] != "{}" {
-		t.Fatalf("inspection %q, want %s first", lines, want)
+	worker := fmt.Sprintf("box/%x/https://member-api:6443", sha256.Sum256([]byte("https://member-api:6443\nca")))
+	out := h.must(host.script("inspect_takeover"))
+	if want := inspectedHost("worker="+worker+"\n", "{}\n"); out != want {
+		t.Fatalf("inspection %q, want %q", out, want)
 	}
-	host.inspected = takeoverInspection{worker: strings.TrimPrefix(lines[0], "worker="), markerDigest: lines[1], documentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("{}")))}
-	h.must(host.script("clear_takeover"))
+	inspected := takeoverInspection{worker: worker, documentDigest: provisioning.OutputValues(out)["document_digest"]}
+	h.must(host.script("clear_takeover", append(inspected.variables(), "may_reset_worker", "no")...))
 	if h.exists("etc/kubernetes/kubelet.conf") || h.exists("etc/rlark/station/bootstrap.json") {
 		t.Fatal("the worker or the tunnel document is still there")
 	}
@@ -131,12 +139,12 @@ func TestResidualWorkerRequiresMatchingJoinIdentityAndResets(t *testing.T) {
 // A reset that leaves the worker's credentials stops there: the tunnel stays, and so does the join's claim.
 func TestAWorkerThatIsNotResetKeepsItsTunnel(t *testing.T) {
 	h := newScriptHost(t)
-	host := joinHost{owner: "join", identity: "cluster-a/box", mayResetWorker: true}
+	host := joinHost{owner: "join", identity: "cluster-a/box"}
 	h.program("var/lib/rlark/bootstrap/station-bootstrap", "exit 0")
 	h.must(host.script("claim_tunnel"))
 	h.write("etc/kubernetes/kubelet.conf", "", 0600)
 	h.program("opt/rlark/bin/kubeadm", "exit 0")
-	if out, err := h.run(host.script("clear_tunnel")); err == nil || !h.exists("etc/rlark/station/bootstrap.json") {
+	if out, err := h.run(host.script("clear_tunnel", "may_reset_worker", "yes")); err == nil || !h.exists("etc/rlark/station/bootstrap.json") {
 		t.Fatalf("cleared the tunnel of a worker still there: %s", out)
 	}
 }
@@ -161,7 +169,7 @@ func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 				HostKey: "SHA256:pinned", Facts: rlark.NodeJoinFacts{PublicKey: "original-key"},
 			}}
 			box := &joinBox{answer: func(string) (string, error) {
-				return fmt.Sprintf("worker=%s\n%x\n%s\n", test.proof, sha256.Sum256(nil), `{"publicKey":"original-key"}`), nil
+				return inspectedHost("worker="+test.proof+"\n", `{"publicKey":"original-key"}`), nil
 			}}
 			g := &Service{hooks: Hooks{ProxyKubeRequest: func(_ context.Context, method, agent, path string, _ []byte) (*http.Response, error) {
 				if method != http.MethodGet || agent != "cluster-a" {
@@ -197,12 +205,12 @@ func TestATunnelStartsFromTheDeclaredDocument(t *testing.T) {
 		for _, computed := range []string{"run/station-network/config.json", "var/lib/station/wg/last-applied.json"} {
 			h.write(computed, "{}", 0600)
 		}
-		host := joinHost{owner: "new-attempt", identity: "cluster-a/box"}
+		var inspected takeoverInspection
 		if function == "start_takeover" {
 			h.write("etc/rlark/station/bootstrap.json", "old", 0600)
-			host.inspected = takeoverInspection{markerDigest: fmt.Sprintf("%x", sha256.Sum256(nil)), documentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("old")))}
+			inspected = takeoverInspection{documentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("old")))}
 		}
-		h.must(host.script(function))
+		h.must(joinHost{owner: "new-attempt", identity: "cluster-a/box"}.script(function, inspected.variables()...))
 		ran, _ := os.ReadFile(log)
 		want := "systemctl is-active -q rlark-station-gateway\nsystemctl stop rlark-station-gateway\nip link show st-wg0\nip link del st-wg0\nstation-bootstrap tunnel\n"
 		if !strings.HasSuffix(string(ran), want) {

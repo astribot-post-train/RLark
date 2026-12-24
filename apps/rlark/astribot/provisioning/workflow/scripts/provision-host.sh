@@ -27,10 +27,7 @@ bind_installer() {
 record_host_cluster() {
   lock_host
   verify_owner
-  if [ ! -e "$journal/initialized" ]; then
-    echo 'the installer has made no complete cluster' >&2
-    exit 1
-  fi
+  [ -e "$journal/initialized" ] || fail 'the installer has made no complete cluster'
   native=$(native_cluster_uid)
   test -n "$native"
   if [ -e "$marker.cluster" ]; then
@@ -49,8 +46,7 @@ verify_host_cluster() {
     test "$native" = "$(cat "$marker.cluster")"
   elif [ -e /etc/kubernetes/admin.conf ] || [ -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || [ -d "$journal" ]; then
     if [ -e "$journal/initialized" ] || [ ! -s "$journal/provision-uid" ] || [ "$(cat "$journal/provision-uid")" != "$owner" ]; then
-      echo 'the control-plane installer journal is not bound to this attempt' >&2
-      exit 1
+      fail 'the control-plane installer journal is not bound to this attempt'
     fi
   fi
 }

@@ -2,6 +2,11 @@
 # ($owner), and is read and written under its lock. host_unused, which tells a host that holds no installation, is the
 # script's own (provision-host.sh, join-host.sh).
 
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+
 # refuse REASON MESSAGE: the Gateway goes on from the reason (hasHostReason), a person from the message.
 refuse() {
   printf '%s\n' "reason=$1" "$2" >&2
@@ -33,22 +38,19 @@ claim_host() {
   write_marker "$owner"
 }
 
-# verify_owner ends a clear that has been done, and refuses a host another attempt holds.
-verify_owner() {
-  if [ -f "$marker" ] && [ "$(cat "$marker")" = "cleared-$owner" ]; then
-    echo cleared=yes
-    exit 0
-  fi
-  if [ ! -f "$marker" ] || [ "$(cat "$marker")" != "$owner" ]; then
-    refuse ownership_missing 'host has no matching ownership record'
-  fi
+marker_is() {
+  [ -f "$marker" ] && [ "$(cat "$marker")" = "$1" ]
 }
 
-# begin_clear takes the lock and checks the owner. An attempt can fail before it claims the host: with nothing on it,
-# its clear is done.
+verify_owner() {
+  marker_is "$owner" || refuse ownership_missing 'host has no matching ownership record'
+}
+
+# begin_clear takes the lock and checks the owner. It ends the script when the clear is done already: by an earlier one,
+# or because the attempt failed before it claimed the host and nothing is on it.
 begin_clear() {
   lock_host
-  if [ ! -e "$marker" ] && host_unused; then
+  if marker_is "cleared-$owner" || { [ ! -e "$marker" ] && host_unused; }; then
     echo cleared=yes
     exit 0
   fi

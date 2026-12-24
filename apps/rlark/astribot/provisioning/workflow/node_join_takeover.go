@@ -2,7 +2,7 @@ package workflow
 
 import (
 	"context"
-	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,10 +27,11 @@ func (g *Service) startJoinTunnel(
 	if err == nil || !hasHostReason(out, "installation_artifacts") {
 		return out, err
 	}
-	if host.inspected, err = g.authorizeTakeover(ctx, machine, j); err != nil {
+	inspected, err := g.authorizeTakeover(ctx, machine, j)
+	if err != nil {
 		return "", fmt.Errorf("verify historical tunnel before reuse: %w", err)
 	}
-	return machine.Run(ctx, host.script("start_takeover"), strings.NewReader(document), nil)
+	return machine.Run(ctx, host.script("start_takeover", inspected.variables()...), strings.NewReader(document), nil)
 }
 
 // clearJoinTunnel takes the join's tunnel off the machine. A worker left there is reset only once the member's API shows
@@ -39,21 +40,21 @@ func (g *Service) clearJoinTunnel(ctx context.Context, machine provisioning.Mach
 	host := joinHostOf(j)
 	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
 	begun := context.WithoutCancel(ctx)
-	out, err := machine.Run(begun, host.script("clear_tunnel"), nil, nil)
+	out, err := machine.Run(begun, host.script("clear_tunnel", "may_reset_worker", "no"), nil, nil)
 	if err != nil && hasHostReason(out, "worker_credentials") {
 		if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
 			return err
 		}
-		host.mayResetWorker = true
-		out, err = machine.Run(begun, host.script("clear_tunnel"), nil, nil)
+		out, err = machine.Run(begun, host.script("clear_tunnel", "may_reset_worker", "yes"), nil, nil)
 	}
-	if err != nil && hasHostReason(out, "ownership_missing") {
-		host.mayResetWorker = false
-		if host.inspected, err = g.authorizeTakeover(ctx, machine, j); err != nil {
-			return err
-		}
-		_, err = machine.Run(begun, host.script("clear_takeover"), nil, nil)
+	if err == nil || !hasHostReason(out, "ownership_missing") {
+		return err
 	}
+	inspected, err := g.authorizeTakeover(ctx, machine, j)
+	if err != nil {
+		return err
+	}
+	_, err = machine.Run(begun, host.script("clear_takeover", append(inspected.variables(), "may_reset_worker", "no")...), nil, nil)
 	return err
 }
 
@@ -74,35 +75,32 @@ func hasHostReason(output, reason string) bool {
 func (g *Service) authorizeTakeover(
 	ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin,
 ) (takeoverInspection, error) {
-	var inspected takeoverInspection
 	// Without a key this join read none on the machine and built no tunnel there: a clear comes here so when the Gateway
 	// stopped as the tunnel stage began on a machine that needs none, and what is left there is not the join's to take.
 	if j.Status.Facts.PublicKey == "" {
-		return inspected, errors.New("historical tunnel has no verified tunnel identity")
+		return takeoverInspection{}, errors.New("historical tunnel has no verified tunnel identity")
 	}
 	out, err := machine.Run(ctx, joinHostOf(j).script("inspect_takeover"), nil, nil)
 	if err != nil {
-		return inspected, err
+		return takeoverInspection{}, err
 	}
-	if first, rest, _ := strings.Cut(out, "\n"); strings.HasPrefix(first, "worker=") {
-		inspected.worker, out = strings.TrimPrefix(first, "worker="), rest
-		if err := g.verifyResidualWorker(ctx, j, inspected.worker); err != nil {
-			return inspected, err
+	found := provisioning.OutputValues(out)
+	worker, left := found["worker"]
+	if left {
+		if err := g.verifyResidualWorker(ctx, j, worker); err != nil {
+			return takeoverInspection{}, err
 		}
 	}
-	markerDigest, document, _ := strings.Cut(out, "\n")
 	// The document (a NodeConfig) names no key of the machine's own, and the claim replaces it with the declared one. A
 	// file there that is no JSON is not what RLark wrote, and the machine is left as it is.
-	if !json.Valid([]byte(document)) {
-		return inspected, errors.New("historical tunnel document is not JSON")
+	document, _ := base64.StdEncoding.DecodeString(found["document"])
+	if !json.Valid(document) {
+		return takeoverInspection{}, errors.New("historical tunnel document is not JSON")
 	}
 	if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
-		return inspected, err
+		return takeoverInspection{}, err
 	}
-	inspected.markerDigest = markerDigest
-	// Machine.Run captures complete lines and can normalize the final newline: hash the shell's representation.
-	inspected.documentDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimRight(document, "\n"))))
-	return inspected, nil
+	return takeoverInspection{worker: worker, markerDigest: found["marker_digest"], documentDigest: found["document_digest"]}, nil
 }
 
 // verifyResidualWorker checks that a worker left on the machine, reported as its node's name, a digest of its API server
