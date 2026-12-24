@@ -124,7 +124,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, client.Apply(ctx, snap))
 	require.NoError(t, client.Apply(ctx, snap))
 
-	observed, err := client.call(ctx, ObserveNodeRollout)
+	observed, err := client.call(ctx, ObserveNodeRollout, &snap)
 	require.NoError(t, err)
 	require.False(t, observed.Ready, "an incomplete rollout cannot be certified")
 	ds.Spec.Template.Spec.Containers[0].Image = grant.Target
@@ -147,7 +147,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	lease.Spec.HolderIdentity = ptr.To("another-attempt")
 	_, err = member.CoordinationV1().Leases(Namespace).Update(ctx, lease, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	_, err = client.call(ctx, ReadNodeImage)
+	_, err = client.call(ctx, ReadNodeImage, &snap)
 	require.ErrorIs(t, err, ErrTargetChanged)
 
 	// Exercise automatic issuance with the same live verifier fixture and

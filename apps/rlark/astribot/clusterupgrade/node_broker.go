@@ -159,7 +159,7 @@ func readNodeImageGrant(cluster *rlark.Cluster, childUID types.UID) (NodeImageGr
 	var grant NodeImageGrant
 	imageOnly := cluster.DeletionTimestamp == nil && cluster.Annotations[DriverAnnotation] == DriverImageOnly
 	parsed := json.Unmarshal([]byte(cluster.Annotations[NodeImageGrantAnnotation]), &grant) == nil
-	forChild := grant.ClusterUID == cluster.UID && childUID != "" && grant.ChildUID == childUID
+	forChild := grant.ClusterUID == cluster.UID && grant.ChildUID == childUID
 	if !imageOnly || !parsed || !forChild {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}

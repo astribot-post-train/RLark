@@ -55,7 +55,7 @@ func (i batchGrantIssuer) approvedTarget(ctx context.Context, cluster *rlark.Clu
 		return BatchTarget{}, err
 	}
 	owner := metav1.GetControllerOf(&child)
-	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) || child.Spec.Image != pinned {
+	if !activeChild(&child, cluster, owner) || child.UID != types.UID(identity.ChildUID) {
 		return BatchTarget{}, ErrNodeImageGrant
 	}
 	if err := verifyBatchWriters(ctx, i.authorizer, cluster.Name, child.Name, owner.Name); err != nil {
@@ -78,7 +78,7 @@ func (i batchGrantIssuer) approvedTarget(ctx context.Context, cluster *rlark.Clu
 		return BatchTarget{}, ErrNodeImageGrant
 	}
 	strategy := parent.Spec.Strategy
-	matchesPlan := target.ExecutorImage == child.Spec.Image && target.DeployConfig == child.Spec.ConfigPatch &&
+	matchesPlan := target.ExecutorImage == pinned && child.Spec.Image == pinned && target.DeployConfig == child.Spec.ConfigPatch &&
 		strategy.AutoRollback == child.Spec.AutoRollback && strategy.TimeoutSeconds == child.Spec.TimeoutSeconds
 	if !matchesPlan {
 		return BatchTarget{}, ErrNodeImageGrant
