@@ -13,10 +13,9 @@ import (
 )
 
 const (
-	defaultJoinCodeTTL = 2 * time.Hour
-	minJoinCodeTTL     = 10 * time.Minute
-	maxJoinCodeTTL     = 7 * 24 * time.Hour
-	// JoinCodeLength is the number of characters in an issued code.
+	defaultJoinCodeTTL       = 2 * time.Hour
+	minJoinCodeTTL           = 10 * time.Minute
+	maxJoinCodeTTL           = 7 * 24 * time.Hour
 	JoinCodeLength           = 12
 	SSHLoginAnnotation       = "station.rlark.io/ssh-login"
 	SSHHostKeyAnnotation     = "station.rlark.io/ssh-host-key"
