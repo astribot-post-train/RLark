@@ -89,7 +89,7 @@ Stuck cameras leave stuck after streaming for `HEALTHY_SECONDS` (`recovering` un
 port; while stuck, their driver or USB port is retried once per hour. Node state: label `rlark.io/camera-state` (`ok | recovering | degraded | stuck`)
 and annotation `rlark.io/cameras`.
 
-## Repair pipeline (`device/repair.py`, `fault.py`, `limit_step.py`, `motors.py`)
+## Repair pipeline (`device/repair.py`, `repair_record.py`, `fault.py`, `limit_step.py`, `motors.py`)
 
 Runs inside the power service to recover faults that camera recovery and power convergence did not clear:
 `camera` (`camera-state=stuck`), `self-check` (`self-check-state=failed`), `hardware` (vendor error codes), `control`
@@ -149,7 +149,7 @@ persisted in `/state/clock-servo.json`).
 Node state: label `rlark.io/clock-state` (`locked | slewing | imprecise | contested | no_source | unreachable | no_hardware_clock`),
 annotation `rlark.io/clock-report`, and `/run/rlark/s1u/clock.json`.
 
-## Orin keeper (`orin/orin.py`, `orin_ssh.py`, `orin_trust.py`, `orin_keys.py`, `orin_host.py`, `orin_payloads.py`, `orin_cameras.py`, `orin_vr.py`, `remote/`)
+## Orin keeper (`orin/orin.py`, `orin_ssh.py`, `orin_trust.py`, `orin_keys.py`, `orin_host.py`, `orin_payloads.py`, `orin_cameras.py`, `orin_vr.py`, `orin_release.py`, `remote/`)
 
 Reconciles the robot's Orin every minute over SSH (`S1U_ORIN_IP_ADDRESS`) using the site secret at `/orin-access`
 (`ssh_key`, `password`, optional `adb_key`). `orin.py` holds the pass, `orin_ssh.py` the login, `orin_trust.py` which
