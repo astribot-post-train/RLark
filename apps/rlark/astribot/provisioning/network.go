@@ -42,11 +42,15 @@ func HasSite(network *stationv1alpha1.SiteNetwork, site string) bool {
 
 // DeclaredNode is the network's entry for a cluster's node, if it declares one.
 func DeclaredNode(network *stationv1alpha1.SiteNetwork, cluster, node string) (stationv1alpha1.SiteNetworkNode, bool) {
-	i := slices.IndexFunc(network.Spec.Nodes, func(n stationv1alpha1.SiteNetworkNode) bool { return n.ClusterID == cluster && n.NodeName == node })
+	i := nodeIndex(network, cluster, node)
 	if i < 0 {
 		return stationv1alpha1.SiteNetworkNode{}, false
 	}
 	return network.Spec.Nodes[i], true
+}
+
+func nodeIndex(network *stationv1alpha1.SiteNetwork, cluster, node string) int {
+	return slices.IndexFunc(network.Spec.Nodes, func(n stationv1alpha1.SiteNetworkNode) bool { return n.ClusterID == cluster && n.NodeName == node })
 }
 
 // Declared is the first tunnel document station-controller published for a node declared with its key, until
@@ -122,38 +126,40 @@ func ChooseSubnets(taken []netip.Prefix) (string, string, error) {
 	return "", "", errors.New("no pair of /16 in 10.200.0.0–10.255.255.255 is free of every cluster's and the machine's networks")
 }
 
-// HubEntry is the SiteNetwork's declaration of a hub by its key: a machine that reaches Station API only through its
-// tunnel. It listens on its tunnel endpoint's port; other sites dial the endpoint, and the machines of its own site
-// its private address at that port (a cloud's machines behind one address do not reach each other at it). A private
-// endpoint is dialled from its own network alone: its site's, and the sites NeighborSites finds there.
-func HubEntry(cluster, node, tunnelAddress, privateAddress, publicKey, endpoint string) stationv1alpha1.SiteNetworkNode {
-	_, port, _ := net.SplitHostPort(endpoint)
+// Hub is a hub declared by its key: a machine that reaches Station API only through its tunnel, which other sites dial
+// at Endpoint. PrivateAddress is its address on its own network.
+type Hub struct{ Cluster, Node, TunnelAddress, PrivateAddress, PublicKey, Endpoint string }
+
+// entry is the SiteNetwork's declaration of the hub. It listens on its tunnel endpoint's port; other sites dial the
+// endpoint, and the machines of its own site its private address at that port (a cloud's machines behind one address do
+// not reach each other at it). A private endpoint is dialled from its own network alone: its site's, and the sites
+// NeighborSites finds there.
+func (h Hub) entry() stationv1alpha1.SiteNetworkNode {
+	_, port, _ := net.SplitHostPort(h.Endpoint)
 	listen, _ := strconv.ParseInt(port, 10, 32)
 	entry := stationv1alpha1.SiteNetworkNode{
-		ClusterID: cluster, NodeName: node, Role: "Hub", Address: tunnelAddress, PublicKey: publicKey, ListenPort: int32(listen),
+		ClusterID: h.Cluster, NodeName: h.Node, Role: "Hub", Address: h.TunnelAddress, PublicKey: h.PublicKey, ListenPort: int32(listen),
 	}
-	if PrivateEndpoint(endpoint) {
-		entry.Endpoints = []stationv1alpha1.SiteNetworkEndpoint{{Address: endpoint, Scope: "Site"}}
+	if PrivateEndpoint(h.Endpoint) {
+		entry.Endpoints = []stationv1alpha1.SiteNetworkEndpoint{{Address: h.Endpoint, Scope: "Site"}}
 		return entry
 	}
-	entry.NodeAddress = privateAddress
+	entry.NodeAddress = h.PrivateAddress
 	entry.Endpoints = []stationv1alpha1.SiteNetworkEndpoint{
-		{Address: endpoint, Scope: "Public"},
-		{Address: net.JoinHostPort(privateAddress, port), Scope: "Site"},
+		{Address: h.Endpoint, Scope: "Public"},
+		{Address: net.JoinHostPort(h.PrivateAddress, port), Scope: "Site"},
 	}
 	return entry
 }
 
-// WithHub puts the hub's entry in place of an earlier one of the same node, or adds it.
-func WithHub(network *stationv1alpha1.SiteNetwork, hub stationv1alpha1.SiteNetworkNode) {
-	i := slices.IndexFunc(network.Spec.Nodes, func(n stationv1alpha1.SiteNetworkNode) bool {
-		return n.ClusterID == hub.ClusterID && n.NodeName == hub.NodeName
-	})
+// DeclareHub puts the hub's entry in place of an earlier one of the same node, or adds it.
+func DeclareHub(network *stationv1alpha1.SiteNetwork, hub Hub) {
+	i := nodeIndex(network, hub.Cluster, hub.Node)
 	if i < 0 {
-		network.Spec.Nodes = append(network.Spec.Nodes, hub)
+		network.Spec.Nodes = append(network.Spec.Nodes, hub.entry())
 		return
 	}
-	network.Spec.Nodes[i] = hub
+	network.Spec.Nodes[i] = hub.entry()
 }
 
 // PrivateEndpoint reports whether only the endpoint's own network dials it.

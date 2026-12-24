@@ -61,7 +61,9 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 	if err := r.retireEarlierRecord(ctx, node); err != nil {
 		return "", err
 	}
-	address, generation, err := r.g.declareHub(ctx, cluster, node, facts.PrivateAddress, facts.PublicKey, endpoint)
+	address, generation, err := r.g.declareHub(ctx, provisioning.Hub{
+		Cluster: cluster, Node: node, PrivateAddress: facts.PrivateAddress, PublicKey: facts.PublicKey, Endpoint: endpoint,
+	})
 	if err != nil {
 		return "", fmt.Errorf("declare the machine in the SiteNetwork: %w", err)
 	}
