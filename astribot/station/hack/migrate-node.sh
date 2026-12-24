@@ -10,7 +10,7 @@
 #
 # Environment: KCP (management kubeconfig), CA (Station API's CA file),
 # RLARK_URL and RLARK_TOKEN_FILE (the Gateway that gives out the admission's
-# code, and an administrator's token: admit-node.sh), TAINTS,
+# code, and an administrator's token: admit-node.sh), TAINTS, MACHINE,
 # PULL_SECRET and JOB_NAMESPACE (lib.sh), TIMEOUT (seconds to Ready in the new cluster; 600). A cluster's control-plane
 # node does not move: its cluster would end with it.
 # A node that does not become Ready in the new cluster goes back to the old
