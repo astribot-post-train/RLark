@@ -12,9 +12,9 @@ from camera_orin import VIEWS
 from camera_recovery import SLOW_FPS, SLOW_SECONDS
 from camera_wiring import MEAN_SECONDS
 
-CELL = (128, 72)
+CELL = (320, 180)
 FPS_SECONDS = 5  # the rate that is reported
-STALE_SECONDS = 5.0  # for the ladder and the wall: a frame this old is none
+STALE_SECONDS = 5.0  # for the ladder, the wall and the streams: a frame this old is none
 
 
 def jpeg_of(raw):
@@ -25,15 +25,6 @@ def jpeg_of(raw):
     offset += 4 + length
     (length,) = struct.unpack_from("<I", raw, offset)
     return raw[offset + 4:offset + 4 + length]
-
-
-def capture_time_ms(raw, received_ms):
-    """ROS header.stamp in Unix milliseconds, only when plausible on the robot clock."""
-    seconds, nanos = struct.unpack_from("<2I", raw, 4)
-    if not seconds or nanos >= 1_000_000_000:
-        return None
-    stamp = seconds * 1000 + nanos / 1_000_000
-    return stamp if -50 <= received_ms - stamp <= 5000 else None
 
 
 def state_of(frame, now, stale):
@@ -74,10 +65,9 @@ def mosaic(jpegs):
 
 
 class Cameras:
-    def __init__(self, views, clock=time.monotonic, wall=time.time):
+    def __init__(self, views, clock=time.monotonic):
         self.views = tuple(view for view in VIEWS if view in views)
         self.clock = clock
-        self.wall_clock = wall
         self.lock = threading.Lock()
         self.framed = threading.Condition(self.lock)
         # samples: (time, frames so far) of the last MEAN_SECONDS, one a second; slow_since: since when under SLOW_FPS.
@@ -88,8 +78,7 @@ class Cameras:
     def receive(self, view, raw):
         with self.lock:
             frame = self.frames[view]
-            frame.update(raw=raw, received=self.clock(), sequence=frame["sequence"] + 1,
-                         capture_ms=capture_time_ms(raw, self.wall_clock() * 1000))
+            frame.update(raw=raw, received=self.clock(), sequence=frame["sequence"] + 1)
             self.framed.notify_all()
 
     def fps(self, view, seconds=FPS_SECONDS):
@@ -117,19 +106,24 @@ class Cameras:
         return None if received is None else round(max(0.0, now - received), 2)
 
     def jpeg(self, view):
-        """(the newest JPEG, its age, its sequence), JPEG and age None before the camera's first frame."""
+        """(the newest JPEG, its age), both None before the camera's first frame."""
         with self.lock:
             frame = self.frames[view]
             newest = None if frame["raw"] is None else jpeg_of(frame["raw"])
-            return newest, self.age(view, self.clock()), frame["sequence"]
+            return newest, self.age(view, self.clock())
+
+    def live(self, view):
+        """Whether ``view`` still sends; for the wall, whether any view does."""
+        states = self.states(self.clock())
+        return any(states[name] in ("ok", "slow") for name in (self.views if view == "wall" else (view,)))
 
     def next(self, view, sequence):
-        """(JPEG, age, sequence, capture timestamp) of the newest frame after ``sequence``; a camera that
-        stopped gives its last frame again each second, so a viewer sees its age grow."""
+        """(JPEG, age, sequence) of the newest frame after ``sequence``; a camera that stopped gives its last
+        frame again each second, so a viewer sees its age grow, until it is not live."""
         with self.lock:
             frame = self.frames[view]
             self.framed.wait_for(lambda: frame["sequence"] != sequence, timeout=1)
-            return jpeg_of(frame["raw"]), self.age(view, self.clock()), frame["sequence"], frame["capture_ms"]
+            return jpeg_of(frame["raw"]), self.age(view, self.clock()), frame["sequence"]
 
     def wall(self):
         """The four views as one JPEG, made at most ten times a second however many ask; a view without a fresh

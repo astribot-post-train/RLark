@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
@@ -66,19 +65,7 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 	r.passCameraOn(c, agent, path)
 }
 
-// passCameraOn answers the request with what the robot's camera service answers at path.
-func (r CameraRoutes) passCameraOn(c *gin.Context, agent, path string) {
-	answer, refused := r.openCamera(c, agent, path)
-	if refused != nil {
-		r.RespondError(c, refused)
-		return
-	}
-	defer func() { _ = answer.Body.Close() }()
-	relayCameraAnswer(c, answer)
-}
-
-// cameraStream answers GET …/nodes/{name}/cameras/{view|wall}/stream: the camera service's stream part by part, or over
-// a WebSocket frame by frame (openCameraViewer).
+// cameraStream answers GET …/nodes/{name}/cameras/{view|wall}/stream: the camera service's stream part by part.
 func (r CameraRoutes) cameraStream(c *gin.Context) {
 	path, ok := r.cameraPath(c, true)
 	if !ok {
@@ -102,28 +89,7 @@ func (r CameraRoutes) cameraStream(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if websocket.IsWebSocketUpgrade(c.Request) {
-		r.streamOverWebSocket(c, agent, path)
-		return
-	}
 	r.passCameraOn(c, agent, path)
-}
-
-// streamOverWebSocket is passCameraOn for a viewer on a WebSocket: once it is open a refusal is its close, and the
-// requests to the cluster end with the viewer.
-func (r CameraRoutes) streamOverWebSocket(c *gin.Context, agent, path string) {
-	viewer, ok := openCameraViewer(c)
-	if !ok {
-		return
-	}
-	defer viewer.close()
-	answer, refused := r.openCamera(c, agent, path)
-	if refused != nil {
-		viewer.refuse(refused)
-		return
-	}
-	defer func() { _ = answer.Body.Close() }()
-	viewer.relay(answer.Body)
 }
 
 // cameraPath is the camera service's path of the request, or it answers that there is none.
@@ -136,22 +102,25 @@ func (r CameraRoutes) cameraPath(c *gin.Context, stream bool) (string, bool) {
 	return path, ok
 }
 
-// openCamera asks the camera service on the request's node; the caller closes its answer.
-func (r CameraRoutes) openCamera(c *gin.Context, agent, path string) (*http.Response, *refuse.Refusal) {
+// passCameraOn answers the request with what the camera service on its node answers at path.
+func (r CameraRoutes) passCameraOn(c *gin.Context, agent, path string) {
 	ctx := c.Request.Context()
 	pod, refused := r.robotAddonPod(ctx, agent, c.Param("name"))
 	if refused != nil {
-		return nil, refused
+		r.RespondError(c, refused)
+		return
 	}
 	answer, err := r.ReadMember(ctx, agent, RobotCameraAddress(pod, path))
 	if err != nil {
-		return nil, refuse.Unavailable(fmt.Sprintf("the robot's cameras: %v", err))
+		r.RespondError(c, refuse.Unavailable(fmt.Sprintf("the robot's cameras: %v", err)))
+		return
 	}
+	defer func() { _ = answer.Body.Close() }()
 	if answer.StatusCode != http.StatusOK {
-		defer func() { _ = answer.Body.Close() }()
-		return nil, cameraRefusal(answer)
+		r.RespondError(c, cameraRefusal(answer))
+		return
 	}
-	return answer, nil
+	relayCameraAnswer(c, answer)
 }
 
 // cameraRefusal maps the camera service's refusal to the Gateway's: its {"detail"}, or the API server's Status

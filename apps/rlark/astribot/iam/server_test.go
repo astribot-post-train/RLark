@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/authorization"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 )
 
@@ -600,7 +601,7 @@ func TestPagesAreAdmittedAndTheAPIEndpointAuthorizesOnlyCalls(t *testing.T) {
 	}
 }
 
-func TestAuthorizeCameraWHEPOnlyForAdministrators(t *testing.T) {
+func TestAuthorizeCameraVideoForEveryoneButGuests(t *testing.T) {
 	store := newMemoryStore()
 	store.users["camera-operator"] = User{ID: "camera-operator", Username: "operator", Role: RoleOperator}
 	store.users["camera-viewer"] = User{ID: "camera-viewer", Username: "viewer", Role: RoleViewer}
@@ -613,9 +614,8 @@ func TestAuthorizeCameraWHEPOnlyForAdministrators(t *testing.T) {
 	}, nil).Handler()
 	const camera = "/api/v1/rlinf.io/v1alpha1/nodes/s1u-01/cameras"
 	for _, action := range []struct{ method, path string }{
-		{http.MethodPost, camera + "/head/whep"},
-		{http.MethodPut, camera + "/head/whep/session"},
-		{http.MethodDelete, camera + "/head/whep/session"},
+		{http.MethodGet, camera + "/head/video"},
+		{http.MethodPost, camera + "/head/video"},
 		{http.MethodGet, camera + "/head.jpg"},
 	} {
 		for _, caller := range []struct{ id, user, upstream string }{
@@ -651,5 +651,9 @@ func TestAuthorizeCameraWHEPOnlyForAdministrators(t *testing.T) {
 				}
 			})
 		}
+	}
+	guest := string(roleRobotOperator)
+	if authorization.AllowsAPI(guest, http.MethodGet, camera+"/head/video") || !authorization.AllowsAPI(guest, http.MethodGet, camera+"/head.jpg") {
+		t.Fatal("a guest gets stills only")
 	}
 }

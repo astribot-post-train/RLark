@@ -16,7 +16,6 @@ const operator = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const wall = await readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8");
-const cardMedia = await readFile(new URL("../src/astribot/components/useCardMedia.ts", import.meta.url), "utf8");
 
 const camera = (fields) => ({
   state: "ok", fps: 30, age_seconds: 0.03, step: 0, attempts: 0, next_attempt_at: null, last_action: null, last_result: null,
@@ -89,15 +88,11 @@ async function fetchFrame(port, path, role) {
 
 test("the guest card is wired to snapshots and the administrator card is not narrowed", () => {
   assert.equal(operator.match(/liveEnabled=\{false\}/g).length, 2);
-  assert.match(operator, /allowWhep=\{false\}/);
   assert.match(card, /cells=\{guestSnapshotCells\(zh, tile\.online\)\}/);
   const online = (state, labels) => stationTileState({ spec: {}, status: { node: { state } } }, labels).online;
   assert.deepEqual([online("Bound"), online("Offline"), online("Bound", { "rlark.io/robot-holder": "vendor" })], [true, false, false]);
-  // Neither page switches the wall's pictures off: they are on unless a caller says otherwise.
-  assert.doesNotMatch(card, /mediaActive=/);
-  assert.match(cardMedia, /mediaActive = true/);
-  assert.match(card, /media=\{\{ allowWhep: true \}\}/);
-  assert.match(card, /media=\{\{ allowWhep: false, mediaClient, nodeUID \}\}/);
+  assert.equal(card.match(/media=\{\{/g).length, 1);
+  assert.match(card, /media=\{\{ mediaClient, nodeUID \}\}/);
   assert.match(wall, /liveEnabled=\{liveEnabled\}/);
   assert.match(operator, /return fetch\(withWebBase\(path\)/);
 });

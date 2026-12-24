@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiError } from "../../dist/test/api.js";
 import * as cameraRequests from "../../dist/test/astribot/lib/cameraRequests.js";
-import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as robotPowerNote from "../../dist/test/astribot/lib/robotPowerNote.js";
 import { fakeWindow, loadModule, mountHook, pollingOn, settled } from "../react-hooks.mjs";
 
@@ -14,49 +13,27 @@ const tickOf = (browser) => async () => {
   await settled();
 };
 
-test("the node page polls its cameras only while they are shown, keeps the last frames, and lets them go with the node", async () => {
+test("the node page reads its cameras' report only while they are shown, and drops it with the node", async () => {
   const browser = fakeWindow();
   const props = { foreground: true, active: true, node: "s1u-01" };
-  const ok = { state: "ok", fps: 30, age_seconds: 0 };
-  let answer = async () => ({ state: "ok", cameras: { head: ok, torso: { ...ok, state: "absent" } }, updated_at: 0 });
-  let frame = 0;
-  let missing = false;
+  const report = { state: "ok", cameras: {}, updated_at: 0 };
+  let answer = async () => report;
   let reports = 0;
-  const revoked = [];
-  const globals = {
-    window: browser.window, document: { hidden: false }, performance, AbortSignal, URL: { revokeObjectURL: (url) => revoked.push(url) },
-  };
   const mounted = mountHook("components/useNodeCameras.ts", {
     "../../api.js": { requestJson: () => (reports++, answer()) },
-    "../lib/cameraPreview": { fetchCameraSnapshot: async () => {
-      if (missing) throw new Error("no frame yet");
-      return { url: `frame-${++frame}` };
-    } },
-    "../lib/cameras": cameras,
     "../lib/cameraRequests": cameraRequests,
     "../lib/pollSerially": pollingOn(browser),
-    "./useCameraSnapshots": loadModule("components/useCameraSnapshots.ts", { "../lib/pollSerially": pollingOn(browser) }, globals),
     "./usePageForeground": { usePageForeground: () => props.foreground },
-  }, (module) => module.useNodeCameras(true, props.node, "site", props.active), globals);
+  }, (module) => module.useNodeCameras(true, props.node, "site", props.active), { AbortSignal });
   const tick = tickOf(browser);
 
   await settled();
-  await tick();
-  assert.equal(mounted.current.frames.head.url, "frame-1");
-  assert.equal(mounted.current.frames.torso, undefined);
-  await tick();
-  assert.equal(mounted.current.frames.head.url, "frame-2");
-  assert.deepEqual(revoked, ["frame-1"]);
-  missing = true;
-  await tick();
-  assert.equal(mounted.current.missed.head, "no frame yet");
-  assert.equal(mounted.current.frames.head.url, "frame-2");
-
+  assert.equal(mounted.current.report, report);
   for (const hidden of [{ foreground: false }, { active: false }]) {
     Object.assign(props, hidden);
     mounted.render();
     assert.equal(browser.timers.size, 0);
-    assert.equal(mounted.current.frames.head.url, "frame-2");
+    assert.equal(mounted.current.report, report);
     const before = reports;
     Object.assign(props, { foreground: true, active: true });
     mounted.render();
@@ -67,11 +44,11 @@ test("the node page polls its cameras only while they are shown, keeps the last 
   answer = async () => { throw new Error("unreachable"); };
   await tick();
   assert.deepEqual([mounted.current.report, mounted.current.failure], [undefined, "unreachable"]);
+  answer = () => new Promise(() => {});
   props.node = "s1u-02";
   mounted.render();
   await settled();
-  assert.deepEqual(revoked, ["frame-1", "frame-2"]);
-  assert.deepEqual(Object.keys(mounted.current.frames), []);
+  assert.equal(mounted.current.failure, "");
 });
 
 test("a scan start whose answer was lost is asked again under its ID until a read shows the scan", async () => {

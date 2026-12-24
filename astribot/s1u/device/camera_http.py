@@ -1,6 +1,5 @@
-"""What the cameras' port serves (cameras.py lists it): the report, each view's JPEG and stream, the wall, the body's
-state and the H.264 publisher's lease."""
-import hmac
+"""What the cameras' port serves (cameras.py lists it): the report, each view's JPEG and stream, the wall and the body's
+state."""
 import json
 import re
 import threading
@@ -43,26 +42,6 @@ class CameraHandler(BaseHTTPRequestHandler):
     def log_message(self, *arguments):
         pass
 
-    def change_source_lease(self):
-        match = re.fullmatch(r"/cameras/([a-z_]+)/h264-lease/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})", self.path)
-        if self.source_lease is None or not match or match[1] not in self.cameras.views:
-            return self.refuse(404, "Not found")
-        supplied = self.headers.get("X-RLark-Camera-Source-Key", "").encode()
-        if not hmac.compare_digest(supplied, self.source_key.encode()):
-            return self.refuse(403, "Forbidden")
-        if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
-            return self.refuse(400, "Unexpected request body")
-        view, reader = match.groups()
-        if self.headers.get("X-RLark-Camera-Source-Path") != self.source_lease.path + "/" + view:
-            return self.refuse(409, "Publisher path does not match this robot")
-        if self.command == "DELETE":
-            self.source_lease.release(view, reader)
-        elif not self.source_lease.renew(view, reader):
-            return self.refuse(409, "A different camera publisher is active or stopping")
-        self.answer(204, "text/plain", b"")
-
-    do_PUT = do_DELETE = change_source_lease
-
     def answer(self, status, kind, body, **headers):
         self.send_response(status)
         self.send_header("Content-Type", kind)
@@ -88,12 +67,13 @@ class CameraHandler(BaseHTTPRequestHandler):
         view, kind = match.groups()
         if kind == ".jpg" and view == "wall":
             return self.answer(200, "image/jpeg", self.cameras.wall())
-        if view != "wall":
-            jpeg, age, _ = self.cameras.jpeg(view)
+        if kind == ".jpg":
+            jpeg, age = self.cameras.jpeg(view)
             if jpeg is None:
                 return self.refuse(503, "no frame of %s yet" % view)
-            if kind == ".jpg":
-                return self.answer(200, "image/jpeg", jpeg, X_Age_Seconds=age)
+            return self.answer(200, "image/jpeg", jpeg, X_Age_Seconds=age)
+        if not self.cameras.live(view):
+            return self.refuse(503, "no new frame of %s" % view)
         self.answer_stream(view, parse_qs(url.query))
 
     def answer_body_state(self):
@@ -103,10 +83,7 @@ class CameraHandler(BaseHTTPRequestHandler):
         self.answer(200, "application/json", json.dumps(snapshot, allow_nan=False).encode())
 
     def answer_report(self):
-        received_ms = self.wall() * 1000
         said = report(self.cameras, self.recovery, self.cameras.clock(), self.wall)
-        # Not in the Node's annotation, which would change with every request's times.
-        said["clock"] = dict(received_ms=received_ms, sent_ms=self.wall() * 1000)
         self.answer(200, "application/json", json.dumps(said, ensure_ascii=False).encode())
 
     def answer_stream(self, view, query):
@@ -133,16 +110,14 @@ class CameraHandler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")  # the console's nginx passes each part on as it comes
         self.end_headers()
         sequence = None
-        while True:
+        while self.cameras.live(view):
             began = time.monotonic()
             if view == "wall":
                 jpeg, aged = self.cameras.wall(), ""
             else:
-                jpeg, age, sequence, captured = self.cameras.next(view, sequence)
+                jpeg, age, sequence = self.cameras.next(view, sequence)
                 jpeg = scaled(jpeg, scale) if scale > 1 else jpeg
                 aged = "X-Age-Seconds: %s\r\n" % age
-                if captured is not None:
-                    aged += "X-Camera-Capture-Ms: %.3f\r\n" % captured
             self.wfile.write(("--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n%s\r\n"
                               % (BOUNDARY, len(jpeg), aged)).encode() + jpeg + b"\r\n")
             self.wfile.flush()
@@ -151,7 +126,7 @@ class CameraHandler(BaseHTTPRequestHandler):
             time.sleep(max(0.0, spacing - (time.monotonic() - began)))
 
 
-def handler(cameras, recovery, wall=time.time, body_state=lambda: None, source_lease=None, source_key=""):
+def handler(cameras, recovery, wall=time.time, body_state=lambda: None):
     return type("Handler", (CameraHandler,), dict(
         cameras=cameras, recovery=recovery, wall=staticmethod(wall), body_state=staticmethod(body_state),
-        source_lease=source_lease, source_key=source_key, open_streams=threading.Semaphore(STREAMS)))
+        open_streams=threading.Semaphore(STREAMS)))

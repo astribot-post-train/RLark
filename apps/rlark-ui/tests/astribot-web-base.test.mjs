@@ -69,7 +69,11 @@ test("the public prefix keeps assets, API, WebSocket, login and the cookie under
   assert.ok(publicNginx.includes("location ~ ^/rlark/api/iam/(?<iam_sign>login|logout)$ {"));
   assert.match(publicNginx, /location = \/rlark\/api\/iam\/session/);
   assert.ok(publicNginx.includes("location ~ ^/rlark/api/v1/station/stations(/[^/]+/(body-state|operations/[^/]+))?$ {"));
-  assert.ok(publicNginx.includes(String.raw`cameras(/(head|torso|wrist_left|wrist_right)(\.jpg|/stream))?$`));
+  const cameras = new RegExp(publicNginx.match(/location ~ (\S+\/cameras\S+) \{/)[1]);
+  const node = "/rlark/api/v1/rlinf.io/v1alpha1/nodes/s1u-01/cameras";
+  for (const path of [node, `${node}/head.jpg`, `${node}/wrist_right.jpg`, `${node}/head/video`, `${node}/wall/video`])
+    assert.match(path, cameras);
+  for (const path of [`${node}/other.jpg`, `${node}/other/video`]) assert.doesNotMatch(path, cameras);
   assert.match(publicNginx, /\/cameras\(.*\$ \{[\s\S]*?include snippets\/streaming\.conf;/);
   assert.match(streaming, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(publicNginx, /location = \/rlark\/admin\/stations \{/);

@@ -15,7 +15,6 @@ const guestCalls = [
   "GET /api/v1/station/stations/*/operations/*",
   `GET ${API_BASE}/nodes/*/cameras`,
   `GET ${API_BASE}/nodes/*/cameras/*`,
-  `GET ${API_BASE}/nodes/*/cameras/*/stream`,
   `PUT ${API_BASE}/robots/power`,
   `POST ${API_BASE}/robots/pose`,
   `POST ${API_BASE}/nodes/*/machine-restart`,
@@ -42,10 +41,7 @@ async function guestMediaRequest(path: string, init?: RequestInit) {
   return response;
 }
 
-export const guestCameraMedia: CameraMediaClient = {
-  request: guestMediaRequest,
-  requestJson: async <T,>(path: string, init?: RequestInit) => (await guestMediaRequest(path, init)).json() as Promise<T>,
-};
+export const guestCameraMedia: CameraMediaClient = { request: guestMediaRequest };
 
 export async function readJSON<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await guestFetch(path, options);

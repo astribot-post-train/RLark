@@ -4,7 +4,6 @@ import { AlertTriangle, Check } from "lucide-react";
 import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { RobotStopButton } from "../components/RobotControls";
 import { bilingual } from "../i18n";
-import type { CameraFps } from "../lib/cameraRequests";
 import type { ControlledRobot } from "../lib/controlledRobot";
 import { stationDetailsID } from "../lib/stationElementIDs";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";
@@ -203,7 +202,6 @@ export function StationOverlays({
   actions,
   overlays,
   heldRobots,
-  fps,
   readError,
   zh,
   onRefresh,
@@ -212,7 +210,6 @@ export function StationOverlays({
   actions: StationActions;
   overlays: ReturnType<typeof useStationOverlays>;
   heldRobots: ControlledRobot[];
-  fps: CameraFps;
   readError: string;
   zh: boolean;
   onRefresh: () => void;
@@ -229,7 +226,6 @@ export function StationOverlays({
           view={zoom.view}
           cell={zoom.cell}
           zh={zh}
-          fps={fps}
           toastHost={overlays.setZoomToastHost}
           onDismiss={overlays.closeZoom}
         />

@@ -3,7 +3,6 @@ import { Fact } from "../components/Fact";
 import { NodeName } from "../components/NodeName";
 import { RobotHolderSwitch } from "../components/RobotHolderSwitch";
 import { bilingual } from "../i18n";
-import type { CameraFps } from "../lib/cameraRequests";
 import { admissionStateLabel } from "../lib/siteNodeDisplay";
 import { shortUID, stationPhase } from "../lib/stationDisplay";
 import { stationFacts } from "../lib/stationDrawer";
@@ -99,13 +98,13 @@ export function StationCardItem({
   station,
   actions,
   liveEnabled,
-  fps,
+  covered,
   variant,
 }: {
   station: StationView;
   actions: StationActions;
   liveEnabled: boolean;
-  fps: CameraFps;
+  covered: boolean;
   variant: StationCardVariant;
 }) {
   const { item, key } = station;
@@ -118,7 +117,7 @@ export function StationCardItem({
       expanded={station.expanded}
       chosen={station.chosen}
       liveEnabled={liveEnabled}
-      fps={fps}
+      covered={covered}
       variant={variant}
       onToggle={station.onToggle}
       onChoose={station.onChoose}

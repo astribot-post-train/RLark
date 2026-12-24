@@ -61,14 +61,6 @@
   background: #000;
 }
 
-.station-camera-dialog-frame img,
-.station-camera-dialog-frame video:not([hidden]) {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
 .station-camera-dialog-blank {
   display: flex;
   flex-direction: column;
@@ -95,8 +87,7 @@
   overflow-wrap: anywhere;
 }
 
-.station-camera-dialog-foot
-  :is(.station-preview-actual-fps, .station-preview-latency) {
+.station-camera-dialog-foot .station-preview-actual-fps {
   font-variant-numeric: tabular-nums;
 }
 

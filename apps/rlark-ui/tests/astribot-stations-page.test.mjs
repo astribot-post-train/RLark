@@ -40,15 +40,8 @@ const shared = (await Promise.all([
 ])).join("\n");
 const card = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/components/useCardMedia.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/CameraStrip.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
   readStationCard(),
-  readFile(new URL("../src/astribot/components/useCameraMjpegStream.ts", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/components/useCameraSnapshots.ts", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/lib/liveFrames.ts", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/lib/cameraPreview.ts", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/lib/pollSerially.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const robotPowerLib = await readFile(new URL("../src/astribot/lib/robotPower.ts", import.meta.url), "utf8");
 const panel = (await Promise.all([
@@ -59,11 +52,7 @@ const panel = (await Promise.all([
 ])).join("\n");
 const dialog = (await Promise.all([
   readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/components/useCameraDialogMedia.ts", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/lib/cameraPreview.ts", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/lib/pollSerially.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/useModalDialog.ts", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const dialogShell = (await Promise.all([
   readFile(new URL("../src/astribot/pages/StationDetailDialog.tsx", import.meta.url), "utf8"),
@@ -150,8 +139,8 @@ test("administrator details use the registered cluster identity and guest reads 
 
 test("a robot renders as a camera-wall tile and the control plane is a compact row", () => {
   assert.match(card, /function CameraWall/);
-  assert.match(card, /IntersectionObserver/);
-  assert.match(card, /visible && foreground && !expanded/);
+  assert.match(card, /useWatched\(wall\)/);
+  assert.match(card, /const showing = useWatched\(wall\) && online && !covered/);
   assert.match(card, /station-tile-media/);
   assert.match(card, /station-tile-main/);
   assert.match(card, /station-tile-overlay is-top/);
@@ -332,16 +321,10 @@ test("Hub links show a collapsed summary below the station detail columns", () =
   assert.match(nodeLinks, /<details className="station-network-links">\s*<summary>[\s\S]+nodeLinkLine\(site, zh\)/);
 });
 
-test("the camera dialog streams at the page's rate and returns focus to its button", () => {
+test("the camera dialog plays high definition and returns focus to its button", () => {
   assert.match(dialog, /showModal\(\)/);
   assert.match(dialog, /addEventListener\("close"/);
-  assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps, nodeUID\)/);
-  assert.match(dialog, /return pollWhileVisible\(connect, \{/);
-  assert.match(dialog, /closing\.abort\(\)/);
-  assert.match(card, /nextDelayMs = \(\) => nextSnapshotDelayMs\(\)/);
-  assert.match(card, /return pollSerially\(async \(signal\) => \{/);
-  assert.match(card, /return nextDelayMs\(performance\.now\(\) - started\);\s*\}, firstDelayMs\)/);
-  assert.match(card, /readCameraAge\(response\.headers\.get\("X-Age-Seconds"\)\)/);
+  assert.match(dialog, /<CameraVideo [^>]*quality="hd"/);
   assert.match(dialog, /onDismiss/);
   assert.match(dialog, /aria-labelledby="station-camera-dialog-title"/);
   assert.match(page, /const closeZoom =/);
@@ -376,89 +359,23 @@ test("the card shows the robot's round trip, flagged past 10 ms", () => {
   assert.match(cardsStyles, /\.station-tile-rtt\.is-slow \{ color:/);
 });
 
-test("the card top line carries the main camera name, frame age and fetch time", () => {
-  // The main camera's name, frame age and fetch time sit with the robot's name, above the model / UID line.
-  assert.match(card, /className="station-tile-title"[\s\S]*?<small\s+ref=\{camera\.metrics\}\s+className="station-tile-camera-metrics"/);
+test("the card top line carries the main camera's name and version and the rate its video is shown at", () => {
+  assert.match(card, /className="station-tile-title"[\s\S]*?<small className="station-tile-camera">\{camera\}<\/small>/);
   assert.match(card, /station-tile-title[\s\S]*?UID \{shortUID\(station\.spec\.nodeUID\)\}/);
-  assert.match(card, /`\$\{bigName\} · \$\{t\("帧龄", "Frame age"\)\} \$\{formatMilliseconds\(age\)\}`/);
-  assert.match(card, /`\$\{t\("取图", "Fetch"\)\} \$\{formatMilliseconds\(shot\.fetchMs\)\}`/);
+  assert.match(card, /<small ref=\{measuredFps\} className="station-tile-measured-fps"[\s\S]*?className="station-tile-phase"/);
+  assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
   assert.match(cardsStyles, /\.stations-page \.station-tile-top \{ display: flex; flex-wrap: wrap/);
   assert.match(cardsStyles, /@container stations-frame \(max-width: 720px\)/);
 });
 
-test("one rate and one live-stream maximum are set on the page, not on a picture", () => {
-  assert.match(shared, /CAMERA_FPS_OPTIONS\.map/);
+test("one live maximum is set on the page, not on a picture, and an open dialog pauses the page's cameras", () => {
   assert.match(shared, /LIVE_STREAM_CHOICES\.map/);
-  assert.match(page, /usePersistentState<CameraFps>/);
   assert.match(page, /usePersistentState<LiveStreamChoice>/);
   assert.match(page, /cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
   for (const picture of [card, dialog]) assert.doesNotMatch(picture, /<select/);
-  assert.match(page, /<CameraPreviewDialog[\s\S]*?fps=\{fps\}/);
-  assert.match(page, /<CameraWallView[\s\S]*?fps=\{fps\}/);
-  assert.match(page, /liveEnabled: viewState\.cardLive, fps: viewState\.fps \}/);
-});
-
-test("changing the rate restarts the card's single stream at the new fps", () => {
-  // The main camera streams through the existing camera stream path, so the rate is a real request parameter.
-  assert.match(card, /cameraStreamPath\(node, namespace, streamView, fps, nodeUID\)/);
-  assert.match(card, /URL\.createObjectURL\(new Blob\(\[jpeg\], \{ type: "image\/jpeg" \}\)\)/);
-  // Fetch time is measured to the first complete JPEG.
-  assert.match(card, /fetchMs \?\?= receivedAt - started/);
-  // Only one subscription exists: the render for a new rate aborts the old one first.
-  assert.match(card, /\[streaming, node, namespace, streamView, fps, zh, nodeUID, load, keepShot\]/);
-  assert.match(card, /return \(\) => \{\s*closing\.abort\(\);\s*clearTimeout\(timer\);/);
-  assert.match(card, /stopPolling\(\);\s*stopPolling = undefined;\s*onStop\(\);/);
-});
-
-test("high-frequency camera numbers never re-render React", () => {
-  // Frame age and fetch time are written to the DOM node on an animation-frame throttle.
-  assert.match(card, /target\.current\.textContent = shown \? describe\(shown\) : ""/);
-  assert.match(card, /liveCaption\(metrics, \(shot\) => formatLiveMetrics\(shot, /);
-  assert.match(card, /window\.requestAnimationFrame\(\(\) => \{\s*painting = 0;\s*paint\(\);\s*\}\)/);
-  // One timer paints the frame-age line and closes the measured-rate window; no React state changes.
-  assert.match(card, /window\.setInterval\(\(\) => \{\s*if \(document\.hidden\) return;\s*caption\.paint\(\);\s*const measured = rate\.take\(\);/);
-  assert.doesNotMatch(card, /setNow/);
-  // A frame kept longer than ten seconds reads stale even if the camera reported a smaller age.
-  assert.match(card, /at - shot\.receivedAt >= 10000 \|\| \(age !== undefined && age >= 5000\)/);
-  assert.match(card, /schedulePaint\(\);/);
-});
-
-test("a card shows the rate the browser actually received, or that it is snapshots and why", () => {
-  // Distinct frames are counted after the identical-frame check, in windows of about one second from the first frame.
-  assert.match(card, /if \(since\) frames\+\+;\s*else since = at;/);
-  assert.match(card, /const rate = \(frames \* 1000\) \/ \(now - since\)/);
-  assert.match(card, /<small ref=\{camera\.measuredFps\} className="station-tile-measured-fps"[\s\S]*?className="station-tile-phase"/);
-  assert.match(cardsStyles, /\.stations-page \.station-tile-measured-fps/);
-  assert.match(card, /`\$\{t\("实测", "Measured"\)\} \$\{rate\.toFixed\(1\)\} FPS`/);
-  assert.match(card, /function noFramesLabel\([\s\S]*?text: t\("抽帧", "Snapshots"\)/);
-  assert.match(card, /if \(!snapshots\) return \{ text: "", title: "" \};\s*return \{\s*text: t\("抽帧", "Snapshots"\)/);
-  assert.match(card, /if \(!streaming\) writeRateLabel\(measuredFps\.current, \{ text: stillsText, title: stillsTitle \}\)/);
-  assert.match(card, /onStopped: \(refusal\) => \{\s*still\.abort\(\);\s*onDisconnected\(refusal\);/);
-  assert.match(card, /refusal = reason;\s*onDisconnected\(refusal\)/);
-  assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeRateLabel\(measuredFps\.current, noFramesLabel\(refusal, zh\)\)/);
-  // The dialog keeps its own measured rate, apart from the card's.
-  assert.match(dialog, /station-preview-actual-fps/);
-});
-
-test("the card stream pauses in a hidden tab, falls back to a still and cleans up completely", () => {
-  assert.match(card, /if \(document\.hidden\) stop\(\);\s*else stopPolling \?\?= pollSerially\(read\);/);
-  assert.match(card, /document\.addEventListener\("visibilitychange", visibility\)/);
-  assert.match(card, /document\.removeEventListener\("visibilitychange", visibility\)/);
-  assert.match(card, /onHidden: caption\.clear,/);
-  assert.match(card, /clear\(\) \{\s*shown = undefined;\s*paint\(\);/);
-  assert.match(card, /onStopped\(refusal\);\s*if \(document\.hidden\) onHidden\(\);/);
-  // A gateway without a stream still shows its still-frame endpoint on the card.
-  assert.match(card, /cameraFramePath\(node, namespace, streamView, nodeUID\)/);
-  // Unmount and rate changes release timers, subscriptions, animation frames and object URLs.
-  assert.match(card, /window\.clearInterval\(tick\)/);
-  assert.match(card, /window\.cancelAnimationFrame\(painting\)/);
-  // The last picture stays (lastShots): its object URL is released when the next one replaces it.
-  assert.match(card, /if \(url\) keepShot\(streamView, lastShot\(url, last\)\)/);
-  assert.match(card, /if \(previous\) window\.setTimeout\(\(\) => URL\.revokeObjectURL\(previous\.url\), 1000\)/);
-  assert.doesNotMatch(card, /setFrames\(\{\}\)/);
-  assert.match(card, /if \(previousUrl\) URL\.revokeObjectURL\(previousUrl\)/);
-  assert.match(card, /image\?\.removeAttribute\("src"\)/);
-  assert.match(card, /if \(!streaming \|\| !streamView\)/);
+  assert.match(page, /covered: Boolean\(detailItem \|\| overlayState\.zoom\)/);
+  assert.match(page, /<CameraWallView[\s\S]*?covered=\{page\.covered\}/);
+  assert.match(page, /liveEnabled: viewState\.cardLive, covered: page\.covered \}/);
 });
 
 test("the tile keeps its reserved hint slot and mono facts row", () => {
@@ -636,7 +553,7 @@ test("fleet views share KPI filters and select across all loaded pages", () => {
   assert.match(page, /admissionsScope:\s*overlayState\.showAdmissions \? "\*" : detailClusterID/);
 });
 
-test("only virtual rows mount and live connections use shared view budgets and dialog priority", async () => {
+test("only virtual rows mount and live robots share the view's budget", async () => {
   const table = await readFile(new URL("../src/astribot/pages/StationsTableView.tsx", import.meta.url), "utf8");
   const wall = (await Promise.all([
     readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8"),
@@ -644,18 +561,13 @@ test("only virtual rows mount and live connections use shared view budgets and d
   ])).join("\n");
   assert.match(table, /computeVirtualWindow\([\s\S]*?overscan: 8/);
   assert.match(table, /items\.slice\(startIndex, endIndex\)/);
-  assert.doesNotMatch(table, /cameraStreamPath|useCameraClock/);
+  assert.doesNotMatch(table, /CameraVideo|useCameraStill/);
   assert.match(card, /memo\(\s*function StationCard/);
   assert.match(card, /cameraMediaScheduler\.acquire\(leaseID/);
   assert.match(card, /cameraMediaScheduler\.promote\(leaseID, "pinned"\)/);
-  assert.match(card, /const wantsLive = mediaActive && previewActive/);
-  assert.match(card, /mjpegWanted: wantsLive/);
-  assert.match(card, /useCameraClock\(node, namespace, streaming,/);
   assert.match(wall, /WALL_PAGE_SIZE = WALL_COLUMNS \* WALL_ROWS/);
   assert.match(wall, /setMaxLiveStreams\(WALL_PAGE_SIZE\)/);
   assert.match(page, /if \(view !== "wall"\) cameraMediaScheduler\.setMaxLiveStreams\(liveLimit\)/);
-  assert.match(dialog, /priority: "dialog"/);
-  assert.match(dialog, /cameraMediaScheduler\.acquire\(leaseID, priority, setLiveGranted\)/);
 });
 
 test("the camera wall centers a real 16:9 frame instead of letterboxing a full-width cell", async () => {
@@ -670,7 +582,7 @@ test("the camera wall centers a real 16:9 frame instead of letterboxing a full-w
   assert.match(wall, /gridW: WALL_COLUMNS \* videoW \+ \(WALL_COLUMNS - 1\) \* gap/);
   assert.match(cardsStyles, /\.stations-page \.stations-wall-tile \.station-tile-main \{[\s\S]*?aspect-ratio: 16 \/ 9;/);
   assert.match(cardsStyles, /\.stations-wall-grid \{[\s\S]*?margin-inline: auto;/);
-  assert.match(cardsStyles, /\.stations-page \.stations-wall-tile \.station-camera-frame img \{[\s\S]*?object-fit: contain;/);
+  assert.match(cardsStyles, /\.stations-page \.stations-wall-tile \.station-camera-frame :is\(img, video\) \{[\s\S]*?object-fit: contain;/);
   assert.match(cardsStyles, /\.stations-page \.stations-wall-tile \.station-camera\.is-missing \.station-camera-frame/);
   assert.match(cardsStyles, /\.stations-page \.stations-wall-tile \.station-camera\.is-empty \.station-camera-frame/);
   assert.doesNotMatch(cardsStyles, /\.stations-wall-grid \{[^}]*[^-]width:\s*100%/);

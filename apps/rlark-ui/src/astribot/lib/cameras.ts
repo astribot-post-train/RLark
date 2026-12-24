@@ -55,8 +55,6 @@ export interface CamerasReport {
   // The views of the robot's body only.
   cameras: Partial<Record<CameraView, CameraReport>>;
   updated_at: number;
-  // Only the live report includes the camera service's clock exchange.
-  clock?: { received_ms: number; sent_ms: number };
 }
 
 // The robot's last published report, from its Node's annotation; undefined when there is none to read.

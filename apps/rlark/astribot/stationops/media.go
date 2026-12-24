@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -76,7 +77,7 @@ func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 	parts := textproto.NewReader(bufio.NewReader(io.LimitReader(stream, 64<<20)))
 	writer := multipart.NewWriter(w)
 	for sent := false; ; sent = true {
-		_, frame, err := stations.NextCameraFrame(parts, 2<<20)
+		frame, err := nextCameraFrame(parts, 2<<20)
 		if err != nil {
 			if sent {
 				_ = writer.Close()
@@ -99,6 +100,29 @@ func relayCameraFrames(w http.ResponseWriter, stream io.Reader) error {
 			return nil
 		}
 	}
+}
+
+// nextCameraFrame reads one part, of at most limit bytes, of the camera service's multipart stream by its
+// Content-Length, without waiting for the boundary after it, which comes only with the next frame.
+func nextCameraFrame(parts *textproto.Reader, limit int) ([]byte, error) {
+	for boundary := ""; boundary == ""; {
+		line, err := parts.ReadLine()
+		if err != nil {
+			return nil, err
+		}
+		boundary = line
+	}
+	header, err := parts.ReadMIMEHeader()
+	if err != nil {
+		return nil, err
+	}
+	size, err := strconv.Atoi(header.Get("Content-Length"))
+	if err != nil || size <= 0 || size > limit {
+		return nil, fmt.Errorf("camera frame of Content-Length %q", header.Get("Content-Length"))
+	}
+	jpeg := make([]byte, size)
+	_, err = io.ReadFull(parts.R, jpeg)
+	return jpeg, err
 }
 
 // media has serve answer with what the robot's camera service answers at path. A connection is bounded, a stream's

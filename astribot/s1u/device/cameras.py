@@ -23,7 +23,6 @@ from camera_frames import Cameras  # noqa: E402
 from camera_http import SILENT_SECONDS, handler, report  # noqa: E402
 from camera_orin import VENDOR  # noqa: E402
 from camera_recovery import SETTLE_SECONDS, Recovery  # noqa: E402
-from camera_rtsp import SourceLease  # noqa: E402
 from threads import again, vital, watch_master  # noqa: E402
 
 TOPIC = "/astribot_camera/%s/color_compress/compressed"
@@ -97,22 +96,6 @@ def answered(call, value):
         caller.shutdown(wait=False)
 
 
-def source_lease(cameras, node, source_key):
-    """The H.264 publisher's lease, or None where the publisher is not configured or its path is not this robot's."""
-    target = os.environ.get("S1U_CAMERA_RTSP_PREFIX", "")
-    user, password = os.environ.get("S1U_CAMERA_RTSP_USER", ""), os.environ.get("S1U_CAMERA_RTSP_PASSWORD", "")
-    if not target:
-        return None
-    if len(source_key.encode()) < 32 or not user or not password:
-        print("Camera H.264 publisher disabled: source key or RTSP credentials are not configured", flush=True)
-        return None
-    try:
-        return SourceLease(cameras.jpeg, target, node, user, password)
-    except ValueError:
-        print("Camera H.264 publisher disabled: invalid RTSP path", flush=True)
-        return None
-
-
 def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     # On the device layer's CPUs, off the SDK command thread's core.
@@ -138,10 +121,7 @@ def main():
     body_state = []  # the body observer's snapshot reader, once ROS is there
     recovery = Recovery(cameras, lambda: restart_camera_driver(call), os.environ["S1U_CAMERA_DIRECTORY"], event)
     # The port first: with the robot's master down the cameras are absent, the service is not missing.
-    source_key = os.environ.get("S1U_CAMERA_SOURCE_KEY", "")
-    server = ThreadingHTTPServer((address, PORT), handler(
-        cameras, recovery, body_state=lambda: body_state[0]() if body_state else None,
-        source_lease=source_lease(cameras, node, source_key), source_key=source_key))
+    server = ThreadingHTTPServer((address, PORT), handler(cameras, recovery, body_state=lambda: body_state[0]() if body_state else None))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     vital(follow, cameras, recovery)

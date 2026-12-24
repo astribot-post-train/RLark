@@ -63,8 +63,6 @@ function viewControl({ fleet, view, viewState, zh }: StationsPageModel): Station
       onCardLive: viewState.setCardLive,
       liveStreams: viewState.liveStreams,
       onLiveStreams: viewState.setLiveStreams,
-      fps: viewState.fps,
-      onFps: viewState.setFps,
     },
     cardPage: fleet.currentCardPage,
     cardPages: fleet.cardPages,
@@ -210,7 +208,6 @@ function selectionBar({
 // The site nodes the filters leave, in the view chosen.
 function StationsBody({ page }: { page: StationsPageModel }) {
   const { actions, admissions, data, fleet, overlayState, stationOf, view, viewState, zh } = page;
-  const { fps } = viewState;
   const t = bilingual(zh);
   if (data.loading && data.items.length === 0) {
     return <div className="stations-state muted">{t("正在加载…", "Loading…")}</div>;
@@ -221,7 +218,7 @@ function StationsBody({ page }: { page: StationsPageModel }) {
         items={fleet.wallItems}
         metaByKey={fleet.metaByKey}
         zh={zh}
-        fps={fps}
+        covered={page.covered}
         page={fleet.currentWallPage}
         onPreview={(item, camera, trigger) => stationOf(item).onZoom(camera, trigger)}
       />
@@ -245,7 +242,7 @@ function StationsBody({ page }: { page: StationsPageModel }) {
       />
     );
   }
-  const card = { actions, liveEnabled: viewState.cardLive, fps: viewState.fps };
+  const card = { actions, liveEnabled: viewState.cardLive, covered: page.covered };
   return [...fleet.groups.values()].map((group) => (
     <StationCardGroup
       key={group.id}
@@ -277,7 +274,6 @@ export function StationsPage({
       actions={page.actions}
       overlays={overlayState}
       heldRobots={page.fleet.heldRobots}
-      fps={page.viewState.fps}
       readError={data.error}
       zh={zh}
       onRefresh={() => void data.load()}

@@ -9,7 +9,7 @@ description: |
   3. 时钟（clock）：声明了站点时间源时，把 x86 和 Orin 的时钟对到它；只在驱动没跑时跳，平时只调快慢。状态：rlark.io/clock-state。
   4. 电源（power）：让机器人保持在期望状态 rlark.io/robot-power（off / powered / ready，没有这个标签按 ready，所以新入网的机器人自动上电、启动驱动）；只在人调低期望状态或维护时往下走：先停驱动，手臂落下后再下电；急停或硬件报错时不重拉。也做回位和点名，并把占用机器人的 Run 镜像到宿主机。状态：rlark.io/power-state。
   5. 修复（在电源容器里）：相机恢复不了、自检没过、硬件报错或驱动起不来时，依次重启驱动、下电再上电、整机重启，跳过对这个故障没用的步骤，仍不好就亮红灯、语音呼叫并写明要查的部件；不等 Run 放手，维护中或急停时等着。状态：rlark.io/repair-state。
-  6. 相机（video）：机器人相机的唯一出口（节点地址的 18891 端口，只读，控制台和应用经网关看）和看护：没有画面的相机按阶梯重启驱动、复位 USB，仍不行标为 stuck。状态：rlark.io/camera-state。
+  6. 相机（video）：机器人相机的唯一出口（节点地址的 18891 端口，只读，控制台和应用经网关看）和看护：没有画面的相机按阶梯重启驱动、复位 USB，仍不行标为 stuck。状态：rlark.io/camera-state。同一批画面的 H.264 由 h264 容器给出（节点地址的 18892 端口）：转发（Addon video-relay）来拉哪一路才编码哪一路。
   7. 设备层（device，声明了 deviceImage 才有）：持有机器人 SDK 连接、供会话接入的程序，也跑机器人自检。状态：rlark.io/self-check-state。
   8. Station（station，声明了 deviceImage 才有）：机器人被一个 Run 占用时，向 stationControlURL 取连接参数，起这个 Run 的 Ray 节点和 env worker；占用换了或没了就退出。
   9. 发件箱（episodes，声明了 deviceImage 才有）：把封存的 episode 编码、传给所属 Run 的第一个数据跳，对方回执后从机器人上删掉；不依赖 Station 或 Run 还在。
@@ -50,22 +50,6 @@ parameters:
     displayName: 站点时间源
     description: |
       机器人时钟要对到的 NTP 服务器（地址或名字，机器人经站点隧道能到），按站点声明，不依赖场地的路由器：站点 Hub 的隧道地址或它在 SiteNetwork names 里的名字（Hub 的 station-gateway 在隧道地址的 udp/123 上给出 Hub 的时间）。空 = 不对时，时钟按厂商自己的时间链走、clock-state 是 no_source。声明了就要求每台机器人 clock-state=locked（与它相差 1 ms 以内），否则节点不符合规格。
-    type: string
-    default: ""
-    required: false
-
-  - name: cameraRTSPPrefix
-    displayName: 相机试点 RTSP 前缀
-    description: |
-      默认留空。为机器人集群设置 rtsp:// 或 rtsps:// 前缀，以该集群的 Agent 名和节点名结尾，例如 rtsp://media.internal:8554/robot-agent/$(NODE_NAME)。video 容器将相机视角附加到路径末尾。启用时同时指定 cameraSourceSecret。该 Secret 还须包含 rtsp-username 和 rtsp-password。
-    type: string
-    default: ""
-    required: false
-
-  - name: cameraSourceSecret
-    displayName: 相机试点源密钥 Secret
-    description: |
-      默认留空。填 rlark-system 命名空间下的 Secret 名称，其 source-key 必须至少 32 字节并与 Gateway 的 RLARK_CAMERA_SOURCE_KEY 相同。rtsp-username 和 rtsp-password 用于独立的 MediaMTX 发布账号。此参数只填 Secret 名称。
     type: string
     default: ""
     required: false

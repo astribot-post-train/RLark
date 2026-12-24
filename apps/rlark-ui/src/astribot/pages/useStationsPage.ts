@@ -96,6 +96,8 @@ export function useStationsPage(copy: Copy, onJoin: OpenJoin) {
     zh, filters, viewState, selection, overlayState, data, admissions, fleet, view, toggles, actions,
     stationOf,
     detail: detailItem && stationOf(detailItem),
+    // A dialog over the page: its cameras stop playing meanwhile.
+    covered: Boolean(detailItem || overlayState.zoom),
     groupToggle: (group: FleetGroup) => groupHeading(group, viewState, zh),
   };
 }

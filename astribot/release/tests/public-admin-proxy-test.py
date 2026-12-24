@@ -398,6 +398,16 @@ class PublicProxyTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertNotIn("/internal/admin/", calls[0][2])
 
+        for path in (f"{NODE}/cameras/head/video?namespace=agent&quality=small", f"{NODE}/cameras/wall/video?namespace=agent",
+                     f"{NODE}/cameras/wall.jpg?namespace=agent"):
+            with self.subTest(path=path):
+                status, _, calls = self.request("GET", path, Cookie="astribot_session=admin")
+                self.assertEqual(status, 200)
+                self.assertEqual([call[0] for call in calls], ["iam", "gateway"])
+                self.assertEqual(calls[1][2], path.removeprefix("/rlark"))
+                self.assertEqual(self.request("POST", path, Cookie="astribot_session=admin")[0], 403)
+        self.assertEqual(self.request("GET", f"{NODE}/cameras/stereo/video", Cookie="astribot_session=admin")[0], 404)
+
     def test_guest_reads_keep_legacy_iam_and_service(self):
         credentials = self.credentials("guest")
         path = "/rlark/admin/stations"

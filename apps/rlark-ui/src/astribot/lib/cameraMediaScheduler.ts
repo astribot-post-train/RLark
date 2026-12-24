@@ -1,4 +1,4 @@
-export type StreamPriority = "dialog" | "pinned" | "card";
+export type StreamPriority = "pinned" | "card";
 
 type Entry = {
   id: string;
@@ -11,7 +11,6 @@ type Entry = {
 const priorityRank: Record<StreamPriority, number> = {
   card: 0,
   pinned: 1,
-  dialog: 2,
 };
 
 function setActive(entry: Entry, active: boolean) {
@@ -20,14 +19,14 @@ function setActive(entry: Entry, active: boolean) {
   entry.onChange(active);
 }
 
-// Grants a page's cameras their live streams: the higher priority first, then who asked first.
+// Grants a page's robots their live places: the higher priority first, then who asked first.
 export class CameraMediaScheduler {
   private sequence = 0;
   private readonly entries = new Map<string, Entry>();
 
   constructor(private maxLiveStreams: number) {}
 
-  // Asks for a stream; onChange says when it is granted and taken away. Returns what gives it back. Asking again under
+  // Asks for a place; onChange says when it is granted and taken away. Returns what gives it back. Asking again under
   // the same id replaces the earlier request and keeps its place.
   acquire(id: string, priority: StreamPriority, onChange: (granted: boolean) => void): () => void {
     const existing = this.entries.get(id);
@@ -68,11 +67,5 @@ export class CameraMediaScheduler {
   }
 }
 
-// Pages set the JPEG scheduler's limit as they open; WHEP, a pilot, keeps to its three sessions.
+// Which robots play live on the page; the page sets how many may at once.
 export const cameraMediaScheduler = new CameraMediaScheduler(3);
-export const cameraWhepScheduler = new CameraMediaScheduler(3);
-
-// When a card asks for its next still: spread around baseMs, so the cards of a wall do not all ask at once.
-export function nextSnapshotDelayMs(baseMs = 5000, jitterMs = 1500, random = Math.random): number {
-  return Math.max(1500, Math.round(baseMs + (random() * 2 - 1) * jitterMs));
-}

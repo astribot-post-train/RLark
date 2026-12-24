@@ -52,17 +52,17 @@ restores the claim afterward.
 - Steps down only on a lowering of desired state or under a held maintenance lease (`/run/rlark/s1u/maintenance`).
 - Waits for the node tuner's first lease file after boot before powering on a robot.
 
-## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_ladder.py`, `camera_wiring.py`, `camera_orin.py`, `camera_reasons.py`, `camera_driver.py`, `camera_switch.py`, `camera_rtsp.py`, `body_observer.py`)
+## Cameras (`device/cameras.py`, `camera_frames.py`, `camera_http.py`, `camera_recovery.py`, `camera_ladder.py`, `camera_wiring.py`, `camera_orin.py`, `camera_reasons.py`, `camera_driver.py`, `camera_switch.py`, `body_observer.py`)
 
 Subscribes raw (`rospy.AnyMsg`) to `/astribot_camera/<camera>/color_compress/compressed` for each view of the robot's
 body (`rlark.io/robot-body`, `bodies.json`) and serves read-only HTTP on `S1U_NODE_ADDRESS:18891`:
 
-- `GET /cameras`: overall state, per-view state/fps/age/ladder status/USB location, and `clock` sample.
+- `GET /cameras`: overall state, per-view state/fps/age/ladder status/USB location.
 - `GET /cameras/<view>.jpg`, `/cameras/<view>/stream?fps=N&scale=S&kbps=K`: raw JPEG or multipart stream (decoded only
   when `scale > 1` or for the wall).
-- `GET /cameras/wall.jpg`, `/cameras/wall/stream?fps=N`: 256×144 2×2 grid of the four views.
+- `GET /cameras/wall.jpg`, `/cameras/wall/stream?fps=N`: 640×360 2×2 grid of the four views.
+- A stream ends once the view's last frame is over 5 s old (the wall's: once every view's is), and is refused with 503 then.
 - `GET /body-state`: read-only body observer snapshot (`body_observer.py`).
-- `PUT`/`DELETE /cameras/<view>/h264-lease/<reader>`: authenticated H.264 RTSP publisher lease (`camera_rtsp.py`).
 
 ### Health and recovery ladder
 
@@ -89,6 +89,18 @@ people to see: the repair pipeline and Fleet's admission act on `stuck` alone.
 Stuck cameras leave stuck after streaming for `HEALTHY_SECONDS` (`recovering` until then) or moving to a different USB
 port; while stuck, their driver or USB port is retried once per hour. Node state: label `rlark.io/camera-state` (`ok | recovering | degraded | stuck`)
 and annotation `rlark.io/cameras`.
+
+## H.264 (`device/camera_h264.py`)
+
+The container `h264` serves `GET http://S1U_NODE_ADDRESS:18892/<view>/<quality>` to the Addon `video-relay`: fragmented
+MP4, one frame a fragment, for as long as it is read. `small` is 640×360 at 10 frames a second and at most 500 kbit/s,
+`hd` is 1280×720 at 15 and at most 2500; `wall` is `small` only.
+
+- Each request runs one FFmpeg on the JPEG stream of port 18891, and nothing is encoded while nobody asks. A camera
+  slower than the rate gives fewer frames, still with a keyframe a second.
+- The video ends with that stream, 5 s after the camera's last frame. 503 when there is no picture to begin with.
+- It runs on `S1U_DEVICE_CPUS` with at most 2 CPUs and 384 MiB, and a small CPU request, so that it yields to the other containers there. An encoder that fails or runs out of memory
+  leaves the cameras' keeper (`video`) alone.
 
 ## Repair pipeline (`device/repair.py`, `repair_record.py`, `fault.py`, `limit_step.py`, `motors.py`)
 

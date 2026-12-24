@@ -74,9 +74,9 @@ export const settled = async () => {
   for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
 };
 
-// lib/pollSerially.ts over the timers of a fakeWindow, and over a document where it follows the tab.
-export const pollingOn = ({ window: { setTimeout, clearTimeout } }, document) =>
-  loadModule("lib/pollSerially.ts", {}, { document, setTimeout, clearTimeout });
+// lib/pollSerially.ts over the timers of a fakeWindow.
+export const pollingOn = ({ window: { setTimeout, clearTimeout } }) =>
+  loadModule("lib/pollSerially.ts", {}, { setTimeout, clearTimeout });
 
 // Session storage and timers a test runs by hand.
 export function fakeWindow() {

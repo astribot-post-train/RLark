@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useRef, type ComponentProps, type ReactNode } from "react";
 import type { CameraCell, CamerasReport } from "../lib/cameras";
 import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotHealth";
 import { robotVersions } from "../lib/robotVersions";
@@ -19,13 +19,15 @@ export function StationTile({ card, tile, report, cells, media, overlay, dock, f
   tile: StationTileState;
   report?: CamerasReport;
   cells: CameraCell[];
-  media: Pick<ComponentProps<typeof CameraWall>, "allowWhep" | "mediaClient" | "nodeUID">;
+  // How the robot operator's page fetches the pictures.
+  media?: Pick<ComponentProps<typeof CameraWall>, "mediaClient" | "nodeUID">;
   overlay: TileOverlayFacts;
   dock: ReactNode;
   footer?: ReactNode;
 }) {
-  const { station, node, labels, zh, expanded, chosen, liveEnabled, fps, onZoom, onKeyDown } = card;
+  const { station, node, labels, zh, expanded, chosen, liveEnabled, covered, onZoom, onKeyDown } = card;
   const { name, namespace } = station.metadata;
+  const measuredFps = useRef<HTMLSpanElement>(null);
   const placeholder = tilePlaceholder(tile, zh);
   // A robot the plane does not see keeps its wall running for each camera that has or may have a picture.
   const showsPictures = tile.online || cells.some((cell) => cell.frames || cell.present !== false);
@@ -42,11 +44,11 @@ export function StationTile({ card, tile, report, cells, media, overlay, dock, f
     <article className={className} aria-labelledby={stationCardNameID(station)} onKeyDown={onKeyDown}>
       <CameraWall
         cells={cells} node={name} namespace={namespace} zh={zh} online={showsPictures}
-        expanded={expanded} liveEnabled={liveEnabled} fps={fps}
+        covered={covered} liveEnabled={liveEnabled} rate={measuredFps}
         onZoom={onZoom} versions={versions.cameras} {...media} placeholder={placeholder}
-        overlayTop={({ metrics, measuredFps }, version) => (
+        overlayTop={(camera) => (
           <StationTileOverlay
-            card={card} tile={tile} facts={overlay} versions={versions} camera={{ metrics, version, measuredFps }}
+            card={card} tile={tile} facts={overlay} versions={versions} camera={camera} measuredFps={measuredFps}
           />
         )}
       />

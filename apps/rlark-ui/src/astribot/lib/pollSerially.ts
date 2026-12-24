@@ -18,25 +18,3 @@ export function pollSerially(read: Read, firstDelayMs?: number) {
     clearTimeout(timer);
   };
 }
-
-// Polls serially while the tab is visible: a hidden tab stops it, and one shown again reads at once. onStop is told of
-// each stop, the last one included. Returns what stops it for good.
-export function pollWhileVisible(read: Read, { firstDelayMs, onStop }: { firstDelayMs?: number; onStop: () => void }) {
-  let stopPolling: (() => void) | undefined;
-  const stop = () => {
-    if (!stopPolling) return;
-    stopPolling();
-    stopPolling = undefined;
-    onStop();
-  };
-  const visibility = () => {
-    if (document.hidden) stop();
-    else stopPolling ??= pollSerially(read);
-  };
-  document.addEventListener("visibilitychange", visibility);
-  if (!document.hidden) stopPolling = pollSerially(read, firstDelayMs);
-  return () => {
-    document.removeEventListener("visibilitychange", visibility);
-    stop();
-  };
-}

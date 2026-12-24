@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { usePersistentState } from "../../hooks";
 import type { StationItem } from "../api";
-import { DEFAULT_CAMERA_FPS, type CameraFps } from "../lib/cameraRequests";
 import {
   LIVE_STREAM_CHOICES,
   liveStreamLimit,
@@ -47,11 +46,7 @@ function useCameraSettings() {
   );
   const known = (LIVE_STREAM_CHOICES as readonly LiveStreamChoice[]).includes(storedLiveStreams);
   const liveStreams = known ? storedLiveStreams : "all";
-  const [fps, setFps] = usePersistentState<CameraFps>(
-    "rlark.stations.cameraFps",
-    DEFAULT_CAMERA_FPS,
-  );
-  return { cardLive, setCardLive, liveStreams, setLiveStreams, fps, setFps };
+  return { cardLive, setCardLive, liveStreams, setLiveStreams };
 }
 
 function useFleetLayout(filterValues: StationFilterValues) {
@@ -123,7 +118,7 @@ export function useStationsViewState() {
 }
 
 // The view shown: the one chosen, or what suits the number of robots once the first read is in. The cards' live
-// streams get the slots their robots can use.
+// videos get the places their robots can use.
 export function useStationsViewSync(
   { savedView, initialView, setInitialView, liveStreams }: ReturnType<typeof useFleetLayout>,
   { read, robotCount, cardRobots }: { read: boolean; robotCount: number; cardRobots: number },

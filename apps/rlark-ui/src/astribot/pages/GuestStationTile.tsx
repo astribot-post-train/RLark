@@ -14,7 +14,7 @@ export interface StationGuest {
   nodeUID: string;
 }
 
-// The robot operator's page: power, driver, hold-to-home and restart, plus JPEG snapshots of a bound robot. Its
+// The robot operator's page: power, driver, hold-to-home and restart, plus stills of a bound robot. Its
 // API reports nothing for the administrator's other controls, the facts and the recovery line.
 export function GuestStationTile({ card, guest }: { card: TileCard; guest: StationGuest }) {
   const { station, labels, zh } = card;
@@ -25,7 +25,7 @@ export function GuestStationTile({ card, guest }: { card: TileCard; guest: Stati
       card={card}
       tile={tile}
       cells={guestSnapshotCells(zh, tile.online)}
-      media={{ allowWhep: false, mediaClient, nodeUID }}
+      media={{ mediaClient, nodeUID }}
       overlay={{ chooseDisabled }}
       dock={
         <>

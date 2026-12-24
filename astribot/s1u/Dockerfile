@@ -7,7 +7,7 @@
 # C1CF6E31E6BADE8868B172B4F42ED6FBAB17C654). OpenCV makes the camera wall's thumbnails.
 ARG ROS_IMAGE=registry.rlark.internal:5443/mirror/ros@sha256:4c1435fd85be3edde3820f0d132ab30a6b030209dce4fa3ac428a2aa5a763caf
 ARG FFMPEG_IMAGE=registry.rlark.internal:5443/mirror/static-ffmpeg@sha256:3bfa407c614a29a4535f1e3220fd9f6bc9cd7c25483036962e3c8ff711b56e01
-# Focal's FFmpeg 4.2 lacks the scale filter option used by the H.264 publisher.
+# Focal's FFmpeg 4.2 lacks the options with which device/camera_h264.py keeps the cameras' frame times.
 FROM ${FFMPEG_IMAGE} AS ffmpeg
 FROM ${ROS_IMAGE} AS archives
 COPY astribot/s1u/ros-archive-keyring.gpg /usr/share/keyrings/ros-archive-keyring.gpg

@@ -14,7 +14,7 @@
 | `astribot/release/releases/<名字>.yaml` | 一个发布：`source`（RLark 和 Fleet 的提交）、`images`（组件 → 摘要）、`addons`（版本、取值、`after` 顺序） |
 | `astribot/release/environments/live.yaml` | 现网：用哪个发布、管理面身份、控制面 compose 的位置和取值、Station 的安装包目录和入网地址、安装器底座、两个仓库、运行记录目录 |
 | `apps/rlark/astribot/release/stages.yaml` | 上线的阶段、顺序、检查 |
-| `astribot/release/control-plane/rlark.compose.yaml` | 控制面服务（含 Station API、station-controller）和默认关闭的 MediaMTX 单站 profile |
+| `astribot/release/control-plane/rlark.compose.yaml` | 控制面服务（含 Station API、station-controller） |
 | `astribot/release/member-rbac.yaml` | 每个成员集群里发布和只读账号的 RBAC |
 
 ## 整套构建
@@ -38,8 +38,6 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 - 镜像里的时间戳都是 0：内容不变，镜像摘要就不变。
 - Portal 镜像构建复用正式测试的 BuildKit npm 下载缓存，安装仍以 lockfile 和完整性校验为准。
 - 构建时间长，在 tmux 里跑。
-
-控制台默认构建 `VITE_STATION_WHEP=0`。预生产单站构建可将 `VITE_STATION_WHEP=1` 与 `VITE_STATION_WHEP_NODES=<精确节点名>` 传给 `build.sh`；没有节点 allowlist 时构建会拒绝启用。MediaMTX profile、Gateway 凭据文件、站点网络配置和回滚步骤见[单站灰度指南](camera/mediamtx-rollout.zh-CN.md)。
 
 ## 快速上线（只换改了的镜像）
 
@@ -80,10 +78,11 @@ astribot/release/build.sh base <RLark 提交>                      # 安装器�
 
 - `s1u-robot` v1.7.4（发件箱；v1.7.3 这个版本号 11-26 14:55 已被一次没进仓库的构建发布到机器人集群，内容和 v1.7.2 相同，一个版本号只有一份内容，所以跳过）：多一个 `episodes` 容器（`deviceImage` 的 `/device/start --episodes`，Fleet 952cd5e9 起才有这个入口），所以 `deviceImage` 要换成那之后的 Fleet 镜像，同一次 `apply`；场站的 `fleet-episode-relay`（下一节）也在这次里装上，机器人的发件箱把 episode 发给它。Pod 的内存上限合计 5888 MiB，正好是节点规格给 Pod 的 6144 MiB 减去留给集群自己 Pod 的 256 MiB：`episodes` 的上限因此是 832 MiB（编码峰值 0.55 GiB）；再给它加内存要先提高节点规格的 `S1U_KUBERNETES_MEMORY_MIB`（每台机器人重启一次 kubelet）。
 
-- `s1u-robot` v1.7.5 使用新的不可变 Addon 包发布相机 RTSP 参数，默认关闭。现网站点的 `fleet-episode-relay` 保持经核对的现有镜像摘要，独立于机器人 `deviceImage`。
+- `s1u-robot` v1.7.5：现网站点的 `fleet-episode-relay` 保持经核对的现有镜像摘要，独立于机器人 `deviceImage`。
 
 - `s1u-robot` v1.9.2（三处修复，不依赖 Fleet）：电源容器读在用标记时，列出后、读之前被删掉的标记文件跳过（以前 FileNotFoundError 让容器崩溃重启）；时钟差 100 ms 以上的跳一次不再受 `reboot` 管，`never` 的站点里没人认领、没在用的机器人也停驱动、跳、再按期望拉回（只降到上电），跳之前有 Run 认领或在用标记出现就立刻放开租约、等 Run 结束再跳（不等 120 s 超时，机器人在 Run 开始时就能确认）；相机恢复里卡住相机的每小时重启只在厂商服务失败时才缩到 45 秒，不再因为“全部一起断”的重启而缩短，两者不再互相触发。电源服务也和 tuner、Orin、时钟一样只跑在 Pod 的 CPU（`S1U_KUBERNETES_CPUS`，16-19）上，不再落到 SDK 核和设备层的 CPU（VR 与录帧线程）。要重建 `rlark/s1u-robot` 镜像（`astribot/s1u` 的 `power.py`、`node_tuner.py`、`cameras.py`），Addon 版本 v1.9.2 编在 `rlarkctl` 和 agent 镜像里：快速上线 `--image s1u-robot=…`，`rlarkctl` 按这个提交编译；`addons` 阶段所有机器人一起换。
 
+- `s1u-robot` v1.10.18（和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：多一个 `h264` 容器（端口 18892），给 Addon `video-relay` 按需编码 H.264；去掉参数 `cameraRTSPPrefix`、`cameraSourceSecret` 和 RTSP 推流，现网取值里有它们就先删掉。相机墙从 256x144 变成 640x360，画面超过 5 秒没更新时 18891 的 `/stream` 会结束，所以换完马上换 Fleet Dashboard 和控制台：旧 Dashboard 的相机墙在这之间没有画面。`h264` 的内存上限 384 MiB，其中 128 从 `episodes` 挪来（832 改为 704），不改节点规格；9 路同时编码在工作站上（FFmpeg 9.0.2）播 10 分钟约 232-238 MiB，过载时 265 MiB，真机按设计 §11 播至少 30 分钟复测。整套顺序和回滚见[相机直播设计](camera/relay-design.zh-CN.md) §10。
 - `s1u-robot` v1.10.17（不依赖 Fleet，和这棵树构建的 `rlark/s1u-robot` 镜像一起上线）：`power` 容器只读挂 `/etc/astribot_config/motor_config`。修复跳过对故障没用的步骤，呼叫写明部件，连续 5 分钟没有故障才结束呼叫；不应答的电机修好后要在 RLark 重新设一次期望状态才启动驱动。呼叫中发现关节超限会做一次 `limit` 步骤，让机器人自己回位：第一次上线前先清开人，Station 有停用或维修标记时不做，解除标记后才做。Orin 上加载 `uvckeep.so`（头部的流遇到 USB 错误自动接回）：每台机器人的相机驱动重启一次，约 20–40 秒没有画面；上线前先确认每台 Orin 上 `debug_low_camera.sh`、`debug_high_camera.sh` 都在，而且没有被临时挂载盖住。回滚：旧版本不认识 `uvckeep.so`，直接回滚不会把它去掉；先设 `headStreamKeeper: false`，等每台机器人的注解 `s1u.rlark.io/orin` 里 `camera_timestamps` 是 `patched`（启动脚本已还原），再回滚；单独去掉它也用这个开关。回滚前还要确认没有机器人在做 `limit` 步骤（`rlark.io/repair` 的 `phase` 是 `acting`、最后一步是 `limit`，或 `power` 容器里有 `/state/limit-kept*.json`）：旧版本只还原 `limit-kept.json` 一份，两条手臂都超限时另一条的限位会一直是放宽的。
 - `s1u-robot` v1.10.16（不依赖 Fleet）：去掉参数 `orinRetiredUnits` 和它的环境变量 `S1U_ORIN_RETIRED_UNITS`（现网都是空的），缩短参数说明；ClusterRole 对 Node 的 `list` 保留，关机期间没换 Pod 的机器人开机先跑的旧镜像可能还要它。和这棵树构建的 `rlark/s1u-robot` 镜像一起上线。
 
@@ -114,9 +113,10 @@ addons:
 
 - `fleet-episode-relay`（场站 episode 中继，Fleet 的 `fleet.workers.relay_service`）：镜像是发布的 `fleet-robot`；站点的取值是所在节点（`nodeSelector`）、卷大小（`volumeSize`，建好后不能改）、拉镜像的账号。现在在机器人集群的管理机节点上（机器人经 `10.254.240.1:8030` 访问）；搬到场地缓存机时改 `nodeSelector`（和那台机器所在的集群），原节点上的卷和里面没转走的 episode 留在原地。
 - `node-ingress-shaping`（节点入向整形，v0.1.0）：镜像随发布（`pinned.yaml` 的 `registry-trust` busybox，每个节点从安装包就有），不用构建。站点的取值是要整形的节点（`nodeSelector`）、入向速率（`ingressRate`，略低于云给的下行带宽）、可选的出向速率、网卡和不整形的网段（`exempt`，同一网卡上的云内网）。给百度推理节点装时写在这里的 `rlark-baidu-5090` 下（例如 `nodeSelector: kubernetes.io/os=linux`、`ingressRate: 184mbit`，`exempt` 写百度 VPC 的网段），下一次 `apply` 的 `addons` 阶段装上；等不及发布时经 Gateway `PUT /api/v1/clusters/rlark-baidu-5090/addons/node-ingress-shaping` 用同样的取值装，之后补进这里。要 Gateway 和 `rlarkctl` 的 Addon 目录有 v0.1.0（按这个提交的 Gateway，或把 `catalog/node-ingress-shaping` 放进管理机的 `addons/node-ingress-shaping-v0.1.0`）。装上后看 Pod 日志：一行 `ingress at … through ifb-ingress`；`cake was refused` 说明节点内核没有 `sch_cake`、用的是 htb 加 fq_codel。
-- `node-kernel`（节点内核参数，v0.1.1）：镜像随发布（`pinned.yaml` 的 `registry-trust` busybox），不用构建。站点的取值是节点（`nodeSelector`）、模块（`modules`，空格分隔）和 sysctl（`sysctls`，`key=value` 用英文分号分隔，值按 `sysctl -n` 读回的写法）。relay 主机（机器人集群的 server008）：`rlark-robot-s1u-01` 下 `nodeSelector: kubernetes.io/hostname=server008`、`modules: tcp_bbr`、`sysctls: net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr`。等不及发布时 `rlarkctl addon install` 用同样的取值装（Gateway 的 Addon 目录要有 v0.1.1：按这个提交的 Gateway，或把 `catalog/node-kernel` 放进管理机的 `addons/node-kernel-v0.1.1`）。装上后 Pod 日志一行 `modules: … sysctls: …`，Pod 就绪即全部读回一致。
+- `node-kernel`（节点内核参数，v0.1.1）：镜像随发布（`pinned.yaml` 的 `registry-trust` busybox），不用构建。站点的取值是节点（`nodeSelector`）、模块（`modules`，空格分隔）和 sysctl（`sysctls`，`key=value` 用英文分号分隔，值按 `sysctl -n` 读回的写法）。机器人和 relay 主机（机器人集群的全部节点）：`rlark-robot-s1u-01` 下 `nodeSelector: kubernetes.io/os=linux`、`modules: tcp_bbr`、`sysctls: net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr`；云端 hub：`rlark-ksyun-gpu` 下 `nodeSelector: kubernetes.io/hostname=10-0-2-57`，另两项相同。只对之后新建的连接生效。等不及发布时 `rlarkctl addon install` 用同样的取值装（Gateway 的 Addon 目录要有 v0.1.1：按这个提交的 Gateway，或把 `catalog/node-kernel` 放进管理机的 `addons/node-kernel-v0.1.1`）。装上后 Pod 日志一行 `modules: … sysctls: …`，Pod 就绪即全部读回一致。
 - `node-ssh-keys`（节点 SSH 公钥，v0.1.4）：镜像随发布（`pinned.yaml` 的 `registry-trust` busybox 和 kubectl），不用构建。站点的取值是 `accounts`（人登录用的账户，空格分隔）：机器人集群（server008）`server`，东莞开发 `alexfu cailiang`，东莞编码 `baidu`，深圳和金山云 `root`；百度已交还，不装。v0.1.2 加 `sshd`：`keep`（默认）不动节点的 SSH 服务；`install` 在 Pod 启动时给没装 openssh-server 的节点用它自己的 apt 装上，写 `/etc/ssh/sshd_config.d/00-rlark.conf` 只在节点 InternalIP（站点隧道地址）上监听、只认公钥（`PasswordAuthentication no`），关掉 `ssh.socket`、用 `ssh.service`，之后每 30 秒没在跑就拉起（开机时隧道地址晚于 sshd）；深圳 shenzhen-01 用 `install`。v0.1.1 起避开容器节点（标签 `rlark.io/container-node`，container-node 建 Node 时带上；这个提交之前建的容器节点用 `rlarkctl node label <节点> rlark.io/container-node=true` 补上），所以金山云能装（开发机 `ksyun-dev-1` 是容器节点，不放公钥，也不进 ssh-config）。等不及发布时 `rlarkctl addon install` 用同样的取值装（Gateway 的 Addon 目录要有这个版本：按这个提交的 Gateway，或把 `catalog/node-ssh-keys` 放进管理机的 `addons/node-ssh-keys-<版本>`；网关要有把 `robot-ssh-keys` 发到每个集群的这一版）。装上后 Pod 日志一行 `<账户>: N people's keys`，`rlarkctl robot ssh-config` 列出这些节点。金山云手装 v0.1.1 以后，不要再 apply `ci-ec56f36-c3cba1d` 和更早的发布：它们把 node-ssh-keys 记为 v0.1.0，会把金山云换回没有容器节点避让的版本，DaemonSet 落到 `ksyun-dev-1` 上起不来；下一份整套发布要从包含这个提交的树出。v0.1.4 把启动脚本改写成逐步的写法，写的注解和 SSH 设置不变；`sshd=install` 时建不了 `/etc/ssh/sshd_config.d` 就失败（以前接着往下做）。
 - `shared-workspace`（共享工作区，v0.1.0）：挂载用的镜像随发布（`registry-trust` busybox），Samba 的 `serverImage` 是站点取值（发布里的 `rlark/storage-relay`），不用构建。`role: server` 写在机器人集群下（管理机 server008，卷组 `ubuntu-vg` 里 100G 的逻辑卷，不占根盘），东莞开发和深圳集群用默认的 `role: mount`。加一台电脑：它的隧道地址写进 server 的 `allowFrom`，它的集群下写 `shared-workspace` 和人的账户。
+- `video-relay`（相机视频转发，v0.1.0，[设计](camera/relay-design.zh-CN.md)）：镜像随发布（`rlark/agent` 和 `registry-trust` 的 busybox）。装两份，取值见设计 §5.7：机器人集群（server008）`listen: 0.0.0.0:8890`、`reader: 10.254.240.2`，`viewerRate` 要写成空（默认是 `20mbit`），`uplinkInterface` 先空，测过上行再填；金山云（10-0-2-57）`listen: 10.254.240.2:8890`、`upstream: ws://10.254.240.1:8890`、`viewerRate: 20mbit`。两份都要 `fleetOrigin`、`rlarkOrigin`，节点先打上 `nodeSelector` 的标签。先装它，再换公网 Caddy 的那一条和 `s1u-robot` v1.10.18，最后一起换 Gateway、IAM、`rlark-ui` 和 Fleet Dashboard。
 
 一个版本只有一份内容：Addon 目录里的文件改了（渲染结果不变也算）就要升版本，否则已有旧内容的集群拒绝写入（`published with other content`）。清单里的 `@shared <文件>` 一行在读目录时换成 `apps/rlark/pkg/addons/astribot_shared/<文件>` 的内容，所以改了那里的文件，要升每个用到它的 Addon 的版本；把目录放进管理机的 `addons/` 时，用到的文件一起拷进那个版本的目录（和 `addon.yaml` 并排），缺了这个版本不出现在目录里，Gateway 日志写明缺哪个文件。放进去之前 Gateway 要先换成认得 `@shared` 的这一版。下面几个随同一次重构升版本：
 
@@ -195,9 +195,24 @@ rlarkctl release apply -e environments/live.yaml -r releases/<名字>.yaml --tre
 ## 上线后看什么
 
 - 日志最后一行 `release <名字>: every stage done`。
-- 控制面：`docker ps` 看当前发布服务的镜像；MediaMTX 仅在显式启用 `camera-media` profile 后运行。
+- 控制面：`docker ps` 看当前发布服务的镜像。
 - 各集群：`rlarkctl release kubectl -e environments/live.yaml --cluster <集群> -- get pods -A`，看 `rlark-system`、`station-system` 没有异常 Pod；节点都 Ready。这条命令用每个集群里的只读账号 `rlark-system/rlark-reader`（看得到工作负载、日志、事件，读不了 Secret），机器上不留管理员 kubeconfig。
 - 机器人：`s1u-robot` Pod 全就绪，`rlark.io/power-state`、`rlark.io/self-check-state` 正常。
+
+## 公网入口上的相机视频
+
+公网入口 51821 的 Caddy 由 RLark Job `jo-406c9ae601c14e35` 运行，配置写在 Job 的 prepare 脚本里。要让公网看到视频，取**现网这个 Job 当时的定义**，在它的 `https://36.103.180.169:51821` 站点的 `route` 里、`handle @fleet` 之前加这一条，再用 `rlarkctl job replace` 换：
+
+```
+@camera_video path_regexp ^/(fleet/api/robots/[^/]+|rlark/api/v1/rlinf[.]io/v1alpha1/nodes/[^/]+)/cameras/[^/]+/video$
+handle @camera_video {
+	reverse_proxy http://10.254.240.2:8890 {
+		import rlark_session
+	}
+}
+```
+
+**不要把现网配置整份换成仓库里的 `astribot/release/rlark-fleet-public.Caddyfile`**：那一份会把机器人上下电、动姿态、重启等写操作开到公网。换之前留一份原来的 Job 定义；换的时候 51820 和 51821 中断几秒。
 
 ## 发布之外的现网改动
 

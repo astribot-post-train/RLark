@@ -60,8 +60,8 @@
   command: [/device/start, --episodes]
   securityContext: *unprivileged
   resources:
-    requests: {memory: 768Mi}
-    limits: {memory: 832Mi}
+    requests: {memory: 640Mi}
+    limits: {memory: 704Mi}
   volumeMounts:
     - {name: device-data, mountPath: /var/lib/fleet}
     - {name: device-token, mountPath: /site-token, readOnly: true}

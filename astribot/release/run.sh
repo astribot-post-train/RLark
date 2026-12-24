@@ -8,7 +8,6 @@
 #   BUILD_PARALLELISM (2)                 steps, and Go packages, built at once
 #   BUILD_RESERVE (3 GB)                  what must be available beside BUILD_MEMORY before a build step starts
 #   BUILD_WAIT (120 minutes)              how long a step waits for that
-#   VITE_STATION_WHEP, VITE_STATION_WHEP_NODES   the console's camera options
 # Fleet's own BuildKit on this machine is not bounded by these: the two are not run at once.
 set -euo pipefail
 shopt -s inherit_errexit # a step that fails inside $(…) stops there too
@@ -20,13 +19,10 @@ RLARKCTL=$WORK/rlarkctl
 # The release's name, the tag its images are pushed under, and the live release it is made from.
 NAME=ci-${RLARK_COMMIT:0:7}-${FLEET_COMMIT:0:7} TAG=ci-${RLARK_COMMIT:0:7}
 BASE=$RELEASE/environments/$(awk '/^release:/ {print $2}' "$RELEASE/environments/live.yaml")
-# Where Go modules and npm packages come from, and the console's camera options; a Dockerfile without the argument
-# takes no notice.
+# Where Go modules and npm packages come from; a Dockerfile without the argument takes no notice.
 BUILD_ARGUMENTS=(
   --opt build-arg:GOPROXY=https://goproxy.cn
   --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/
-  --opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP"
-  --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES"
 )
 # What the steps below add to: the release's components (--image component=reference …), and the references of the images
 # built here.

@@ -4,7 +4,6 @@ import type { StationItem } from "../api";
 import type { NodeRef } from "../components/NodeName";
 import type { useRobotCommands } from "../components/useRobotCommands";
 import type { RobotPowerRequest } from "../components/useRobotPower";
-import type { CameraFps } from "../lib/cameraRequests";
 import type { CameraView } from "../lib/cameras";
 import type { ControlledRobot } from "../lib/controlledRobot";
 import type { Machine } from "../lib/machine.js";
@@ -30,7 +29,8 @@ export interface TileCard {
   chosen: boolean;
   power: StationPower;
   liveEnabled: boolean;
-  fps: CameraFps;
+  // A dialog is open over the card.
+  covered: boolean;
   onToggle: () => void;
   onChoose: (checked: boolean) => void;
   onZoom: (view: CameraView, trigger: HTMLElement) => void;

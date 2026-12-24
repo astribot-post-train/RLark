@@ -100,7 +100,7 @@ export function StationCardGroup({
   // The cluster's stations; the current card page holds some of them.
   items: FleetStation[];
   fleet: Pick<StationFleet, "cardKeys" | "labelsOf" | "isRobotPlace">;
-  card: Pick<ComponentProps<typeof StationCardItem>, "actions" | "liveEnabled" | "fps">;
+  card: Pick<ComponentProps<typeof StationCardItem>, "actions" | "liveEnabled" | "covered">;
   admissionsRead: boolean;
   stationOf: StationOf;
 }) {

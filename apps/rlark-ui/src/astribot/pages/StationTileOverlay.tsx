@@ -27,20 +27,16 @@ export interface TileOverlayFacts {
   chooseDisabled?: boolean;
 }
 
-// What the wall says of its main camera. Both elements are written to directly as frames arrive, without a render.
-interface MainCamera {
-  metrics: RefObject<HTMLSpanElement | null>;
-  measuredFps: RefObject<HTMLSpanElement | null>;
-  version?: string;
-}
-
 // The identity line and the tags over the top of a robot's main picture.
-export function StationTileOverlay({ card, tile, facts, versions, camera }: {
+export function StationTileOverlay({ card, tile, facts, versions, camera, measuredFps }: {
   card: TileCard;
   tile: StationTileState;
   facts: TileOverlayFacts;
   versions: RobotVersions;
-  camera: MainCamera;
+  // The main camera's name and version.
+  camera: string;
+  // Written to directly once a second, without a render.
+  measuredFps: RefObject<HTMLSpanElement | null>;
 }) {
   const { station, node, zh, chosen, expanded, onChoose } = card;
   const t = bilingual(zh);
@@ -56,19 +52,12 @@ export function StationTileOverlay({ card, tile, facts, versions, camera }: {
         <div className="station-tile-name">
           <div className="station-tile-title">
             <h3 id={stationCardNameID(station)}><NodeName node={node} /></h3>
-            <small
-              ref={camera.metrics} className="station-tile-camera-metrics"
-              title={t(
-                "主相机名称、帧龄与取图耗时。帧龄取自相机服务上报或采集时间戳对时，取图耗时由浏览器测量。",
-                "Main camera name, frame age and fetch time. Frame age comes from the camera service or its capture stamp; fetch time is measured in the browser.",
-              )}
-            />
-            {camera.version && <small className="station-tile-camera-metrics">{camera.version}</small>}
+            <small className="station-tile-camera">{camera}</small>
           </div>
           <TileModelLine card={card} siteNode={facts.siteNode} />
           {facts.holderSwitch}
         </div>
-        <small ref={camera.measuredFps} className="station-tile-measured-fps" />
+        <small ref={measuredFps} className="station-tile-measured-fps" />
         <PhaseStatus phase={tile.phase} className="station-tile-phase" zh={zh} />
         <StationExpander
           station={station} expanded={expanded} className="station-tile-expand" iconSize={13}

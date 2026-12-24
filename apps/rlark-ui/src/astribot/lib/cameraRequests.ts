@@ -1,4 +1,4 @@
-// How a page asks for a robot's camera report, stills and streams.
+// How a page asks for a robot's camera report, stills and video.
 import { withQuery } from "../../api.js";
 import type { CameraView } from "./cameras.js";
 
@@ -6,14 +6,7 @@ import type { CameraView } from "./cameras.js";
 // is allowed.
 export type CameraMediaClient = {
   request: (path: string, init?: RequestInit) => Promise<Response>;
-  requestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
 };
-
-// The preview rates a camera can be streamed at, slowest first. A robot wall with several cards starts every
-// card at the lowest rate so that it does not ask the camera service for high frame rates by default.
-export const CAMERA_FPS_OPTIONS = [5, 10, 15, 30] as const;
-export type CameraFps = (typeof CAMERA_FPS_OPTIONS)[number];
-export const DEFAULT_CAMERA_FPS: CameraFps = CAMERA_FPS_OPTIONS[0];
 
 // A node's camera report, and what is under it. nodeUID pins a request to the node the page listed, so a node replaced
 // under the same name is not shown instead.
@@ -26,10 +19,11 @@ export const camerasPath = (node: string, namespace: string, nodeUID?: string) =
 export const cameraFramePath = (node: string, namespace: string, view: CameraView, nodeUID?: string) =>
   withQuery(`${nodeCamerasPath(node)}/${view}.jpg`, { namespace, node_uid: nodeUID });
 
-export const cameraStreamPath = (node: string, namespace: string, view: CameraView, fps: number, nodeUID?: string) =>
-  withQuery(`${nodeCamerasPath(node)}/${view}/stream`, { namespace, fps, node_uid: nodeUID });
+// What a video shows: one camera, or the robot's four in one 2 x 2 picture in the order of CAMERA_VIEWS (small only).
+export type VideoView = CameraView | "wall";
+// small 640x360 at 10 frames a second, hd 1280x720 at 15. Outside the office the relay gives small whatever is asked.
+export type CameraQuality = "small" | "hd";
 
-export function readCameraAge(header: string | null): number | undefined {
-  const seconds = Number.parseFloat(header ?? "");
-  return seconds >= 0 ? seconds : undefined;
-}
+// A view's video. The relay tells RLark's cameras from Fleet's by the prefix, so it is there inside the office too.
+export const cameraVideoPath = (node: string, namespace: string, view: VideoView, quality: CameraQuality) =>
+  withQuery(`/rlark${nodeCamerasPath(node)}/${view}/video`, { namespace, quality });

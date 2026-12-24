@@ -14,14 +14,12 @@ import (
 	"k8s.io/client-go/rest"
 
 	rlarkclient "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/typed/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotmodels"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 // astribotState is what our part of the Gateway holds; Gateway embeds it.
@@ -36,8 +34,7 @@ type astribotState struct {
 	vendorCameraClient *http.Client
 
 	provisioningWorkflow *workflow.Service
-	cameraStreams        camerarelay.Limiter
-	cameraRelay          *camerarelay.Relay
+	cameraStreams        cameraStreamLimiter
 
 	// submissionKey verifies who a workload was submitted by; without it no assertion is accepted.
 	submissionKey ed25519.PublicKey
@@ -154,13 +151,6 @@ func (g *Gateway) startAstribot(ctx context.Context) error {
 	}
 	go g.provisioningWorkflow.SweepNodeJoins(ctx)
 	go g.robotControlRoutes().SweepClaims(ctx)
-	relay, err := camerarelay.New(g.serverTransport, g.proxyKubeRequestUsing)
-	if err != nil {
-		log.FromContext(ctx).Error(err, "Camera WHEP disabled because its configuration is invalid")
-	} else if relay != nil {
-		g.cameraRelay = relay
-		go relay.Reconcile(ctx)
-	}
 	return nil
 }
 

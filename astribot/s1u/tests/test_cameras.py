@@ -1,10 +1,8 @@
 """The robot's camera service (astribot/s1u/device/cameras.py): a body's views, what each camera is, the ladder that
 brings cameras back, what the Node is told, the HTTP it serves."""
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import http.client
 import json
-import queue
 import struct
 import subprocess
 import sys
@@ -13,7 +11,6 @@ import time
 from http.server import ThreadingHTTPServer
 from xmlrpc.server import SimpleXMLRPCServer
 from pathlib import Path
-from types import SimpleNamespace
 
 import cv2
 import numpy
@@ -24,8 +21,8 @@ import cameras  # noqa: E402
 import camera_frames  # noqa: E402
 import camera_orin  # noqa: E402
 import camera_reasons  # noqa: E402
+import camera_h264  # noqa: E402
 import camera_recovery  # noqa: E402
-import camera_rtsp  # noqa: E402
 
 BODIES = json.loads((Path(__file__).resolve().parents[1] / "tuner/bodies.json").read_text())
 
@@ -40,19 +37,6 @@ def wrap(jpeg):
     frame = b"head_rgbd_color_optical_frame"
     return (struct.pack("<3I", 7, 1795000000, 5) + struct.pack("<I", len(frame)) + frame + struct.pack("<I", 4) + b"jpeg"
             + struct.pack("<I", len(jpeg)) + jpeg)
-
-
-def test_capture_timestamp_is_taken_from_the_matching_ros_frame():
-    raw = wrap(b"test jpeg")
-    wall = 1795000000.050
-    camera = cameras.Cameras(["head"], clock=lambda: 10, wall=lambda: wall)
-    camera.receive("head", raw)
-    jpeg, _, _, capture = camera.next("head", None)
-    assert jpeg == b"test jpeg"
-    assert capture == pytest.approx(1795000000000, abs=0.001)
-    assert camera_frames.capture_time_ms(raw, (wall + 6) * 1000) is None
-    assert camera_frames.capture_time_ms(raw, (wall - 1) * 1000) is None
-    assert camera_frames.capture_time_ms(bytes(16), wall * 1000) is None
 
 
 class Robot:
@@ -585,15 +569,14 @@ def test_the_node_is_written_when_the_state_changes_and_not_for_rates_and_ages(t
 
 
 @contextmanager
-def camera_http(tmp_path, **options):
-    cameras_ = cameras.Cameras(BODIES["s1u_observer"], wall=lambda: 1795000000.05)
-    recovery = cameras.Recovery(cameras_, lambda: None, tmp_path, lambda *event: None)
-    with ThreadingHTTPServer(("127.0.0.1", 0), cameras.handler(cameras_, recovery, **options)) as server:
+def serving(handler):
+    """The port ``handler`` answers on."""
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.daemon_threads = True
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield cameras_, server.server_address[1]
+            yield server.server_address[1]
         finally:
             server.shutdown()
             thread.join()
@@ -601,135 +584,15 @@ def camera_http(tmp_path, **options):
 
 @pytest.fixture
 def served(tmp_path):
-    with camera_http(tmp_path) as (cameras_, port):
+    cameras_ = cameras.Cameras(BODIES["s1u_observer"])
+    recovery = cameras.Recovery(cameras_, lambda: None, tmp_path, lambda *event: None)
+    with serving(cameras.handler(cameras_, recovery)) as port:
         def get(path):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             connection.request("GET", path)
             return connection.getresponse()
 
         yield cameras_, get
-
-
-def test_unconfigured_camera_source_leaves_jpeg_available(tmp_path):
-    with camera_http(tmp_path) as (cameras_, port):
-        raw, jpeg = message()
-        cameras_.receive("head", raw)
-        with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
-            connection.request("PUT", "/cameras/head/h264-lease", headers={"X-RLark-Camera-Source-Key": "k" * 32})
-            with connection.getresponse() as response:
-                assert response.status == 404
-            connection.request("GET", "/cameras/head.jpg")
-            with connection.getresponse() as response:
-                assert response.status == 200
-                assert response.getheader("Content-Type") == "image/jpeg"
-                assert response.read() == jpeg
-            connection.request("GET", "/cameras/head/stream")
-            with connection.getresponse() as response:
-                assert response.status == 200
-                assert part(response)[1] == jpeg
-
-
-def test_camera_source_lease_authentication_concurrency_and_expiry(tmp_path, monkeypatch):
-    key = "k" * 32
-    clock = SimpleNamespace(now=0)
-    monkeypatch.setattr(camera_rtsp, "time", SimpleNamespace(monotonic=lambda: clock.now))
-    workers = queue.Queue()
-    stopped = threading.Event()
-
-    def publish(frame, destination, fps, active):
-        workers.put((threading.current_thread(), frame(), destination, fps, active))
-        while active():
-            threading.Event().wait(0.01)
-        stopped.set()
-        return "lease_expired"
-
-    monkeypatch.setattr(camera_rtsp, "publish", publish)
-    cameras_ = cameras.Cameras(BODIES["s1u_observer"], clock=lambda: clock.now)
-    raw, jpeg = message()
-    cameras_.receive("head", raw)
-    source = camera_rtsp.SourceLease(cameras_.jpeg, "rtsps://media.internal/robot/s1u-01/", "s1u-01", "publisher", "password")
-    with camera_http(tmp_path, source_lease=source, source_key=key) as (_, port):
-        first, second = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
-
-        def change(method, view="head", reader=first, supplied=key, body=None, headers=None, path=None):
-            headers = dict(headers or {})
-            if supplied is not None:
-                headers["X-RLark-Camera-Source-Key"] = supplied
-            if path is not None:
-                headers["X-RLark-Camera-Source-Path"] = path
-            else:
-                headers["X-RLark-Camera-Source-Path"] = source.path + "/" + view
-            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
-                connection.request(method, "/cameras/%s/h264-lease/%s" % (view, reader), body=body, headers=headers)
-                with connection.getresponse() as response:
-                    assert key.encode() not in response.read()
-                    return response.status
-
-        assert change("PUT", supplied=None) == 403
-        assert change("PUT", supplied="wrong") == 403
-        assert change("PUT", body=b"x") == 400
-        assert change("PUT", headers={"Transfer-Encoding": "chunked"}) == 400
-        assert change("PUT", view="wrist_left") == 404
-        assert change("PUT", view="wall") == 404
-        assert change("PUT", path="/robot/other-node/head") == 409
-        assert workers.empty()
-        try:
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                assert list(pool.map(lambda _: change("PUT"), range(4))) == [204] * 4
-            assert change("PUT", reader=second) == 204
-            worker, frame, destination, fps, active = workers.get(timeout=2)
-            assert frame == (jpeg, 0, 1)
-            assert destination == "rtsps://publisher:password@media.internal/robot/s1u-01/head"
-            assert fps == 8 and active()
-            assert change("PUT", view="torso") == 409
-            assert change("DELETE", reader=first) == 204
-            assert active()
-            assert not stopped.is_set()
-            assert change("DELETE", reader=second) == 204
-            assert stopped.wait(timeout=2)
-            assert not active()
-            clock.now = 19
-            assert change("PUT", reader=first) == 204
-            clock.now = 20
-            assert active()
-            clock.now = 39
-            assert not active()
-        finally:
-            change("DELETE", reader=first)
-        worker.join(timeout=2)
-        assert not worker.is_alive()
-
-
-def test_rtsp_source_credentials_are_separate_from_the_url_prefix():
-    source = camera_rtsp.SourceLease(
-        lambda view: (b"frame", 0, 1),
-        "rtsp://media.internal/robot-agent/s1u-01/",
-        "s1u-01",
-        username="pilot-publisher",
-        password="p@ss word",
-    )
-    assert source.destination_prefix == "rtsp://pilot-publisher:p%40ss%20word@media.internal/robot-agent/s1u-01"
-    assert source.path == "/robot-agent/s1u-01"
-    with pytest.raises(ValueError, match="outside the URL"):
-        camera_rtsp.SourceLease(lambda view: None, "rtsp://publisher:password@media.internal/robot/s1u-01", "s1u-01", username="publisher", password="password")
-
-
-def test_addon_ffmpeg_encodes_camera_jpeg_as_h264(tmp_path):
-    _, jpeg = message()
-    destination = "rtsp://media.internal/robot/s1u-01/head"
-    command = camera_rtsp.encoder_command(destination, 8)
-    assert command[-5:] == ["-f", "rtsp", "-rtsp_transport", "tcp", destination]
-    # Exercise the packaged encoder and camera filters with a local output.
-    output = tmp_path / "preview.h264"
-    subprocess.run(command[:-5] + ["-f", "h264", str(output)], input=jpeg, check=True, timeout=10)
-    probe = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(output)],
-                           stdout=subprocess.PIPE, check=True, timeout=5)
-    stream, = json.loads(probe.stdout)["streams"]
-    assert stream["codec_name"] == "h264"
-    assert stream["profile"] == "Constrained Baseline"
-    assert (stream["width"], stream["height"]) == (854, 480)
-    # FFprobe can label full-range 4:2:0 from the JPEG input as yuvj420p.
-    assert stream["pix_fmt"] in {"yuv420p", "yuvj420p"}
 
 
 def image(jpeg):
@@ -750,7 +613,7 @@ def part(response):
 
 def test_body_route_becomes_available_without_changing_camera_report(tmp_path):
     observed = None
-    cameras_ = cameras.Cameras(BODIES["s1u_observer"], wall=lambda: 1795000000.05)
+    cameras_ = cameras.Cameras(BODIES["s1u_observer"])
     recovery = cameras.Recovery(cameras_, lambda: None, tmp_path, lambda *event: None)
     with ThreadingHTTPServer(("127.0.0.1", 0), cameras.handler(cameras_, recovery, body_state=lambda: observed)) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -776,9 +639,9 @@ def test_body_route_becomes_available_without_changing_camera_report(tmp_path):
 def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(served):
     cameras_, get = served
     said = json.loads(get("/cameras").read())
-    assert 0 < said["clock"]["received_ms"] <= said["clock"]["sent_ms"]
     assert said["state"] == "recovering" and said["cameras"]["torso"]["state"] == "absent"
     assert get("/cameras/head.jpg").status == 503 and get("/cameras/head/stream").status == 503  # no frame yet
+    assert get("/cameras/wall/stream").status == 503
     assert get("/cameras/wrist_left.jpg").status == 404 and get("/cameras/wrist_left/stream").status == 404  # not this body's
     assert get("/cameras/stereo.jpg").status == 404 and get("/status").status == 404 and get("/cameras/head").status == 404
     raw, jpeg = message((200, 30, 30), (1280, 720))
@@ -794,7 +657,6 @@ def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(serve
     assert response.getheader("Content-Type") == "multipart/x-mixed-replace; boundary=s1ucamera"
     assert response.getheader("X-Accel-Buffering") == "no"
     headers, first = part(response)
-    assert float(headers["X-Camera-Capture-Ms"]) == pytest.approx(1795000000000, abs=0.001)
     assert first == jpeg and headers["Content-Type"] == "image/jpeg" and float(headers["X-Age-Seconds"]) < 2
     other, second_jpeg = message((30, 200, 30))
     cameras_.receive("head", other)
@@ -816,20 +678,136 @@ def test_the_port_serves_the_state_each_views_jpeg_its_stream_and_the_wall(serve
     assert time.monotonic() - began > 0.2
     response.close()
     cameras_.receive("head", other)
-    # The wall: 256 x 144, head and torso above the wrists, a view without a fresh frame black.
+    # The wall: 640 x 360, head and torso above the wrists, a view without a fresh frame black.
     wall = image(get("/cameras/wall.jpg").read())
-    assert wall.shape == (144, 256, 3)
-    blue, green, red = wall[36, 64]
+    assert wall.shape == (360, 640, 3)
+    blue, green, red = wall[90, 160]
     assert green > 150 and red < 90 and blue < 90  # the head's newest frame
-    for x, y in ((192, 36), (64, 108), (192, 108)):
+    for x, y in ((480, 90), (160, 270), (480, 270)):
         assert wall[y, x].max() < 20  # torso without a frame, and the wrists this body lacks
     cameras_.receive("torso", wrap(b"not a JPEG"))
     cameras_.composed = (None, None)  # made anew, not the one of a moment ago
-    assert image(cameras_.wall()).shape == (144, 256, 3)  # a frame that does not decode is a black cell
+    assert image(cameras_.wall()).shape == (360, 640, 3)  # a frame that does not decode is a black cell
     response = get("/cameras/wall/stream")
     headers, jpeg = part(response)
-    assert image(jpeg).shape == (144, 256, 3) and "X-Age-Seconds" not in headers
+    assert image(jpeg).shape == (360, 640, 3) and "X-Age-Seconds" not in headers
     response.close()
+
+
+class Encoders:
+    """The robot's H.264 port over the camera service, with a clock that skips and cameras a thread keeps sending."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.skipped, self.rate, self.processes = 0.0, 30, []
+        self.cameras = cameras.Cameras(BODIES["s1u"], clock=lambda: time.monotonic() + self.skipped)
+        self.recovery = cameras.Recovery(self.cameras, lambda: None, tmp_path, lambda *event: None)
+        noise = numpy.random.default_rng(0).integers(0, 255, (90, 160, 3), numpy.uint8)
+        frames = [cv2.resize(numpy.roll(noise, 8 * step, 1), (1280, 720)) for step in range(20)]
+        self.messages = [wrap(cv2.imencode(".jpg", frame)[1].tobytes()) for frame in frames]
+        self.sending = threading.Event()
+        launch = subprocess.Popen
+
+        def launched(command, **options):
+            self.processes.append(launch(command, **options))
+            return self.processes[-1]
+
+        monkeypatch.setattr(camera_h264.subprocess, "Popen", launched)
+
+    def send(self):
+        for step in range(10 ** 9):
+            self.sending.wait()
+            for view in self.cameras.views:
+                self.cameras.receive(view, self.messages[step % len(self.messages)])
+            time.sleep(1 / self.rate)
+
+
+@pytest.fixture
+def encoders(tmp_path, monkeypatch):
+    robot = Encoders(tmp_path, monkeypatch)
+    threading.Thread(target=robot.send, daemon=True).start()
+    with serving(cameras.handler(robot.cameras, robot.recovery)) as source:
+        with serving(camera_h264.handler("http://127.0.0.1:%d" % source)) as port:
+            def get(path):
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                connection.request("GET", path)
+                return connection.getresponse()
+
+            yield robot, get
+    robot.sending.clear()
+
+
+def boxes(video):
+    """The names of the MP4 boxes in ``video``, in order; the last may be cut."""
+    names, at = [], 0
+    while at + 8 <= len(video):
+        size, name = struct.unpack_from(">I4s", video, at)
+        names.append(name.decode())
+        at += size
+    return names
+
+
+def watched(response, seconds):
+    """What ``response`` gives in ``seconds``."""
+    video, end = b"", time.monotonic() + seconds
+    while time.monotonic() < end:
+        video += response.read1(65536)
+    return video
+
+
+def probed(path, video):
+    """FFprobe's (stream, frames) of ``video``."""
+    path.write_bytes(video)
+    said = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_frames", "-of", "json", str(path)],
+                                     stdout=subprocess.PIPE, check=True, timeout=30).stdout)
+    return said["streams"][0], said["frames"]
+
+
+@pytest.mark.parametrize("path, size, rate, camera_rate", [
+    ("/head/small", (640, 360), 10, 30), ("/wall/small", (640, 360), 10, 30), ("/head/hd", (1280, 720), 15, 30),
+    ("/head/small", (640, 360), 2, 2)])
+def test_each_request_is_h264_a_browser_can_play_with_a_keyframe_a_second(encoders, tmp_path, path, size, rate, camera_rate):
+    robot, get = encoders
+    robot.rate = camera_rate
+    robot.sending.set()
+    time.sleep(0.2)
+    response = get(path)
+    assert response.status == 200 and response.getheader("Content-Type") == "video/mp4"
+    video = watched(response, 6)
+    response.close()
+    names = boxes(video)
+    assert names[:4] == ["ftyp", "moov", "moof", "mdat"] and set(names[2:]) == {"moof", "mdat"}
+    stream, frames = probed(tmp_path / "video.mp4", video)
+    assert (stream["codec_name"], stream["profile"]) == ("h264", "Constrained Baseline")
+    assert (stream["width"], stream["height"]) == size and stream["has_b_frames"] == 0
+    assert abs(len(frames) - names.count("moof")) <= 1  # a frame a fragment; the last may be cut
+    times = [float(frame["pts_time"]) for frame in frames]
+    assert (len(times) - 1) / (times[-1] - times[0]) == pytest.approx(rate, rel=0.15)
+    keys = [when for when, frame in zip(times, frames) if frame["key_frame"]]
+    assert keys[0] == times[0] and all(0.8 <= later - key <= 1.5 for key, later in zip(keys, keys[1:]))
+    assert len(keys) >= 4
+
+
+def test_an_encoder_ends_with_its_reader_and_a_camera_that_stopped_ends_the_video(encoders):
+    robot, get = encoders
+    assert get("/head/small").status == 503  # no frame yet
+    for path in ("/wall/hd", "/head/medium", "/stereo/small", "/head"):
+        assert get(path).status == 404
+    robot.sending.set()
+    time.sleep(0.2)
+    response = get("/head/small")
+    watched(response, 1)
+    response.close()
+    assert robot.processes[-1].wait(timeout=5) is not None
+    response = get("/head/small")
+    watched(response, 1)
+    robot.sending.clear()
+    time.sleep(0.2)
+    robot.skipped = 10
+    began = time.monotonic()
+    while response.read1(65536):
+        pass
+    assert time.monotonic() - began < 3
+    assert get("/head/small").status == 503 and get("/wall/small").status == 503
 
 
 def test_a_camera_driver_that_is_gone_is_started_at_once_and_once_for_each_time(tmp_path, monkeypatch):

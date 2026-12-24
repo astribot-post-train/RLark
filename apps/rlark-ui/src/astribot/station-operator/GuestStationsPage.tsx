@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { copy } from "../../i18n";
 import { FleetPagination } from "../components/FleetPagination";
-import { DEFAULT_CAMERA_FPS } from "../lib/cameraRequests";
 import { stationPhase } from "../lib/stationDisplay";
 import type { FleetViewMode } from "../lib/stationFleetFilters";
 import { CameraPreviewDialog } from "../pages/CameraPreviewDialog";
@@ -131,7 +130,7 @@ function GuestOverlays({ zoom, detail, detailBody, onCloseZoom, onCloseDetail }:
 > & { zoom?: GuestZoom; onCloseZoom: () => void }) {
   return <>
     {zoom && <CameraPreviewDialog node={zoom.station.metadata.name} namespace={zoom.station.metadata.namespace}
-      nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh fps={DEFAULT_CAMERA_FPS} allowWhep={false}
+      nodeUID={zoom.station.spec.nodeUID} view={zoom.view} cell={zoom.cell} zh
       mediaClient={guestCameraMedia} onDismiss={onCloseZoom} />}
     {detail && <StationDetailDialog labelledBy="guest-station-detail-title" covered={Boolean(zoom)} onClose={onCloseDetail}>
       <h2 id="guest-station-detail-title" data-detail-title tabIndex={-1}>{detail.metadata.name}</h2>
@@ -160,7 +159,7 @@ export function GuestStationsPage({
 
   const listing = () => {
     if (fleet.view === "wall") return <CameraWallView items={visible} metaByKey={fleet.metaByKey} zh
-      fps={DEFAULT_CAMERA_FPS} page={fleet.wall.page} allowWhep={false} liveEnabled={false}
+      page={fleet.wall.page} liveEnabled={false} covered={zoom !== undefined}
       mediaClient={guestCameraMedia} cellsFor={guestHeadWallCells}
       onPreview={(station, view) =>
         setZoom({ station, view, cell: guestHeadWallCells(station).find((cell) => cell.view === view) })} />;

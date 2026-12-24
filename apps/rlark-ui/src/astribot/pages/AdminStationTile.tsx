@@ -92,7 +92,6 @@ export function AdminStationTile({ card, admin }: { card: TileCard; admin: Stati
       tile={tile}
       report={report}
       cells={tile.offline ? cells.map((cell) => offlineCell(cell, zh)) : cells}
-      media={{ allowWhep: true }}
       overlay={{
         siteNode: admin.siteNode,
         admission: admin.admission,

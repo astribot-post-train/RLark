@@ -1,4 +1,3 @@
-import { DEFAULT_CAMERA_FPS } from "../lib/cameraRequests";
 import type { CameraCell, CameraView } from "../lib/cameras";
 import { robotPowerAfter, robotPowerDesired } from "../lib/robotPower.js";
 import type { FleetStation } from "../lib/stationFleet";
@@ -76,7 +75,7 @@ function GuestStationCard({ station, controls }: { station: GuestStation; contro
   const { detail, busy, selected, onOperate, onToggleSelect, onZoom } = controls;
   const key = guestStationKey(station);
   return <StationCard variant="robot" zh station={station} node={{ metadata: { name: station.metadata.name } }}
-    labels={station.labels} liveEnabled={false} fps={DEFAULT_CAMERA_FPS}
+    labels={station.labels} liveEnabled={false} covered={detail !== undefined}
     expanded={detail !== undefined && guestStationKey(detail) === key}
     chosen={selected.includes(key)}
     power={{ pending: busy, press: (action) => onOperate(robotPowerAfter(action, robotPowerDesired(station.labels)), [station]) }}
