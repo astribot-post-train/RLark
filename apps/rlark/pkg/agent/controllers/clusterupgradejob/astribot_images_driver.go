@@ -13,7 +13,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/imageupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/nodeimage"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
 // imagesDriver only changes the Agents' images. The Job reads its rollback baseline from the live objects and leaves a
@@ -26,7 +25,7 @@ type imagesDriver struct {
 func (*imagesDriver) StateStore() StateStore { return noState{} }
 
 func (d *imagesDriver) StartUpgrade(ctx context.Context, child *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (string, error) {
-	job := d.policyJob(child, rollbackImage, configRef)
+	job := d.upgradeJob(rollbackImage, configRef)
 	clusterupgrade.ConfigureExecutor(job, d.policy, string(child.UID), child.Name, d.managementCluster)
 	return d.startJob(ctx, job)
 }
@@ -37,7 +36,6 @@ func (d *imagesDriver) CheckJobResult(ctx context.Context, jobName string) (*Job
 	if err != nil || result.Status != JobStatusNotFound {
 		return result, err
 	}
-	log.FromContext(ctx).Info("upgrade job not found, determining result from spec image", "name", d.child.Name)
 	completed, err := d.completedByCheckpoint(ctx)
 	if err != nil {
 		return nil, err
@@ -54,7 +52,7 @@ func (d *imagesDriver) CheckJobResult(ctx context.Context, jobName string) (*Job
 // completedByCheckpoint checks the checkpoint the Job left against the live objects.
 func (d *imagesDriver) completedByCheckpoint(ctx context.Context) (bool, error) {
 	var object corev1.ConfigMap
-	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: imageupgrade.CheckpointConfigMap}, &object); err != nil {
+	if err := d.client.Get(ctx, client.ObjectKey{Namespace: StateStoreNamespace, Name: imageupgrade.CheckpointConfigMap}, &object); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
 	checkpoint, err := imageupgrade.ReadCheckpoint(&object, string(d.child.UID))
@@ -65,17 +63,17 @@ func (d *imagesDriver) completedByCheckpoint(ctx context.Context) (bool, error) 
 		return false, nil
 	}
 	var deployment appsv1.Deployment
-	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: checkpoint.Deployment.Name}, &deployment); err != nil {
+	if err := d.client.Get(ctx, client.ObjectKey{Namespace: StateStoreNamespace, Name: checkpoint.Deployment.Name}, &deployment); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
 	ready, err := imageupgrade.DeploymentAtTarget(&deployment, checkpoint.Deployment, checkpoint.Target)
 	if err != nil || !ready {
 		return false, nil
 	}
-	if !changedNodeAgents(checkpoint) {
-		return true, nil
+	if changedNodeAgents(checkpoint) {
+		return d.nodeAgentsCompleted(ctx, checkpoint)
 	}
-	return d.nodeAgentsCompleted(ctx, checkpoint)
+	return true, nil
 }
 
 // changedNodeAgents reports whether the attempt also changed the managed node Agents' image.
@@ -103,7 +101,7 @@ func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint *imag
 		return false, client.IgnoreNotFound(err)
 	}
 	var daemonSet appsv1.DaemonSet
-	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: nodeagent.Name}, &daemonSet); err != nil {
+	if err := d.client.Get(ctx, client.ObjectKey{Namespace: StateStoreNamespace, Name: nodeagent.Name}, &daemonSet); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
 	return nodeimage.VerifyCompletion(&cluster, &daemonSet, d.child, checkpoint.ImagePlan, checkpoint.NodeAgent), nil
@@ -113,5 +111,3 @@ func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint *imag
 type noState struct{}
 
 func (noState) Get(context.Context) (*ClusterState, error) { return &ClusterState{}, nil }
-
-func (noState) Save(context.Context, *ClusterState) error { return nil }

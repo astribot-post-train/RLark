@@ -1,9 +1,9 @@
 import { storageMountLabel } from "../astribot/lib/storageVolume";
-import { RealName } from "../astribot/components/NodeName";
-import { clusterIDsLabel, clusterLabel, workerNodeLabel } from "../astribot/lib/displayName";
+import { WorkerClusterChip, WorkerNodeChip, type WorkerNames } from "../astribot/components/WorkerChips";
+import { clusterIDsLabel, clusterLabel } from "../astribot/lib/displayName";
 import { useClusters } from "../astribot/components/useClusters";
 import { bilingual } from "../astribot/i18n";
-import { JobActionCell, jobListColumns, JobListDescription, JobListName } from "../astribot/components/PublicJobList";
+import { PublicJobName, publicJobListDescription } from "../astribot/components/PublicJobList";
 import { JobQuickFilters } from "../astribot/components/JobQuickFilters";
 import { isActiveGPUJob } from "../astribot/lib/jobQuickFilters";
 import type {
@@ -484,8 +484,10 @@ export function JobsPage({
     return () => window.clearTimeout(timer);
   }, [actionNotice]);
 
+  // The public edition serves summaries only: no Job page and no actions.
+  const summariesOnly = publicEdition();
   const selected =
-    !publicEdition() && selectedName && allJobs.length > 0
+    !summariesOnly && selectedName && allJobs.length > 0
       ? (allJobs.find((j) => j.name === selectedName) ?? null)
       : null;
 
@@ -597,13 +599,13 @@ export function JobsPage({
             {adminMode ? (zh ? "任务管理" : "Job management") : c.jobs.title}
           </h2>
           <p>
-            <JobListDescription zh={zh}>
-              {adminMode
-                ? zh
-                  ? "查看全平台任务状态，并执行停止、重启和删除等管理操作。"
-                  : "Review platform jobs and perform stop, restart, and delete operations."
-                : c.jobs.desc}
-            </JobListDescription>
+            {summariesOnly
+              ? publicJobListDescription(zh)
+              : adminMode
+              ? zh
+                ? "查看全平台任务状态，并执行停止、重启和删除等管理操作。"
+                : "Review platform jobs and perform stop, restart, and delete operations."
+              : c.jobs.desc}
           </p>
         </div>
         {!adminMode && (
@@ -693,13 +695,13 @@ export function JobsPage({
                   onClick={() => toggleSort("stoppedAt")}
                 />
               </th>
-              <JobActionCell as="th">{zh ? "操作" : "Actions"}</JobActionCell>
+              {!summariesOnly && <th>{zh ? "操作" : "Actions"}</th>}
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 && !loading && (
               <tr>
-                <td colSpan={jobListColumns()}>
+                <td colSpan={summariesOnly ? 9 : 10}>
                   <div className="table-empty-state">
                     <span>
                       <Workflow size={22} />
@@ -735,15 +737,13 @@ export function JobsPage({
                 <tr key={job.id}>
                   <td>
                     <div className="job-id-cell-wrap">
-                      <JobListName job={job}>
-                        <button
-                          className={`link-cell job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
-                          title={job.id}
-                          onClick={() => onSelect(job.id)}
-                        >
-                          <strong>{job.displayName}</strong>
-                        </button>
-                      </JobListName>
+                      {summariesOnly ? <PublicJobName job={job} /> : <button
+                        className={`link-cell job-id-cell${job.id.length > 28 ? " is-long" : ""}`}
+                        title={job.id}
+                        onClick={() => onSelect(job.id)}
+                      >
+                        <strong>{job.displayName}</strong>
+                      </button>}
                       <button
                         type="button"
                         className="plain-button job-id-copy"
@@ -819,7 +819,7 @@ export function JobsPage({
                   <td className="job-table-submitter">{job.submittedBy || "—"}</td>
                   <td>{formatTaskTime(job.submittedAt)}</td>
                   <td>{formatTaskTime(job.stoppedAt)}</td>
-                  <JobActionCell>
+                  {!summariesOnly && <td>
                     {adminMode ? (
                       <AdminJobActions
                         job={job}
@@ -852,7 +852,7 @@ export function JobsPage({
                         onRestart={() => setRestartTarget(job)}
                       />
                     )}
-                  </JobActionCell>
+                  </td>}
                 </tr>
               );
             })}
@@ -2985,8 +2985,7 @@ export function JobDetailPage({
                           )}
                           onSelectNode={onSelectNode}
                           onSelectCluster={onSelectCluster}
-                          clusterName={clusterLabel(clusters, worker.cluster ?? "")}
-                          nodeName={workerNodeLabel(networkNodes, worker)}
+                          names={{ clusters, nodes: networkNodes }}
                           diskWarning={
                             detailNodeDiskWarningMap[worker.node] ?? false
                           }
@@ -5114,8 +5113,7 @@ function WorkerTableRow({
   createdAt,
   onSelectNode,
   onSelectCluster,
-  clusterName,
-  nodeName,
+  names,
   diskWarning,
   tasks,
 }: {
@@ -5128,9 +5126,7 @@ function WorkerTableRow({
   createdAt: string;
   onSelectNode?: (name: string) => void;
   onSelectCluster?: (id: string) => void;
-  // What the worker's cluster and node are shown as.
-  clusterName: string;
-  nodeName: string;
+  names: WorkerNames;
   diskWarning: boolean;
   tasks: CRDTask[];
 }) {
@@ -5266,9 +5262,9 @@ function WorkerTableRow({
           </div>
         </td>
         <td>
-          <WorkerClusterLink
+          <WorkerClusterChip
             cluster={worker.cluster}
-            label={clusterName}
+            names={names}
             onSelectCluster={onSelectCluster}
           />
         </td>
@@ -5276,11 +5272,7 @@ function WorkerTableRow({
           <span
             className={`worker-node-with-warning${diskWarning ? " is-warning" : ""}`}
           >
-            <WorkerNodeLink
-              node={worker.node}
-              label={nodeName}
-              onSelectNode={onSelectNode}
-            />
+            <WorkerNodeChip worker={worker} names={names} onSelectNode={onSelectNode} />
             {diskWarning && (
               <PullProgressInfo
                 progress={[]}
@@ -5391,64 +5383,6 @@ function WorkerTableRow({
         </td>
       </tr>
     </>
-  );
-}
-
-// cluster and node are the keys a link opens; label is what the chip shows,
-// the key itself as its title.
-function WorkerClusterLink({
-  cluster,
-  label,
-  onSelectCluster,
-}: {
-  cluster?: string;
-  label: string;
-  onSelectCluster?: (id: string) => void;
-}) {
-  if (!onSelectCluster || !cluster || cluster === "—") {
-    return (
-      <span className="worker-chip" title={cluster || "—"}>
-        <span className="worker-link-label">{label ? <RealName label={label} name={cluster} /> : "—"}</span>
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className="worker-chip worker-chip-link"
-      onClick={() => onSelectCluster(cluster)}
-      title={cluster}
-    >
-      <span className="worker-link-label"><RealName label={label} name={cluster} /></span>
-    </button>
-  );
-}
-
-function WorkerNodeLink({
-  node,
-  label,
-  onSelectNode,
-}: {
-  node: string;
-  label: string;
-  onSelectNode?: (name: string) => void;
-}) {
-  if (!onSelectNode || !node || node === "—" || node.includes(",")) {
-    return (
-      <span className="worker-chip" title={node || "—"}>
-        <span className="worker-link-label">{label || "—"}</span>
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className="worker-chip worker-chip-link"
-      onClick={() => onSelectNode(node)}
-      title={node}
-    >
-      <span className="worker-link-label">{label}</span>
-    </button>
   );
 }
 import {

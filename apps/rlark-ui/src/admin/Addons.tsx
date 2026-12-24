@@ -249,15 +249,12 @@ export function AddonsPage({ lang }: { lang: Lang }) {
                           className="table-action-button danger"
                           onClick={async () => {
                             const label = a.spec?.addonName || a.metadata?.name;
-                            if (
-                              !(await confirmInPage(
-                                zh
-                                  ? `确定从集群 ${a.clusterId} 卸载组件“${label}”吗？`
-                                  : `Uninstall “${label}” from ${a.clusterId}?`,
-                                bilingual(zh)("卸载", "Uninstall"),
-                                zh,
-                              ))
-                            )
+                            const t = bilingual(zh);
+                            const question = t(
+                              `确定从集群 ${a.clusterId} 卸载组件“${label}”吗？`,
+                              `Uninstall “${label}” from ${a.clusterId}?`,
+                            );
+                            if (!(await confirmInPage(question, t("卸载", "Uninstall"), zh)))
                               return;
                             addonsApi
                               .remove(a.clusterId, a.metadata?.name)

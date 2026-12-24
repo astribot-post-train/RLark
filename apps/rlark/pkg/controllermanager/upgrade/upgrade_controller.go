@@ -68,14 +68,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 
-	// Aggregate status first so that reconcileClusterUpgradeJobs sees the latest
+	// Aggregate status first so that createNextChildren sees the latest
 	// failure counts before deciding whether to create more jobs.
 	if result, err := r.aggregateStatus(ctx, &upgradeJob); err != nil {
 		return result, err
 	}
 
 	// Create ClusterUpgradeJob for target clusters based on the latest status.
-	if err := r.reconcileClusterUpgradeJobs(ctx, &upgradeJob); err != nil {
+	if err := r.createNextChildren(ctx, &upgradeJob); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -97,58 +97,6 @@ func (r *Reconciler) reconcileDeletion(ctx context.Context, job *rlarkv1alpha1.U
 		}
 	}
 	return ctrl.Result{}, nil
-}
-
-// reconcileClusterUpgradeJobs creates ClusterUpgradeJob for target clusters,
-// respecting the concurrency limit in the upgrade strategy.
-func (r *Reconciler) reconcileClusterUpgradeJobs(ctx context.Context, job *rlarkv1alpha1.UpgradeJob) error {
-	targets, remaining, err := r.nextTargets(ctx, job)
-	if err != nil {
-		return err
-	}
-
-	for _, target := range targets {
-		if remaining == 0 {
-			break
-		}
-
-		clusterName := target.cluster
-		clusterUpgradeJobName := fmt.Sprintf("%s-%s", job.Name, clusterName)
-		clusterNamespace := clusterName
-
-		clusterUpgradeJob := &rlarkv1alpha1.ClusterUpgradeJob{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: clusterNamespace,
-				Name:      clusterUpgradeJobName,
-				Labels: map[string]string{
-					"rlark.io/upgrade-job": job.Name,
-					"rlark.io/cluster":     clusterName,
-				},
-				Annotations: target.annotations,
-			},
-			Spec: rlarkv1alpha1.ClusterUpgradeJobSpec{
-				UpgradeJobName: job.Name,
-				Image:          target.ExecutorImage,
-				ConfigPatch:    target.DeployConfig,
-				TimeoutSeconds: job.Spec.Strategy.TimeoutSeconds,
-				AutoRollback:   job.Spec.Strategy.AutoRollback,
-			},
-		}
-
-		if err := controllerutil.SetControllerReference(job, clusterUpgradeJob, r.Scheme); err != nil {
-			return fmt.Errorf("set owner reference: %w", err)
-		}
-
-		if err := r.Create(ctx, clusterUpgradeJob); err != nil {
-			if apierrors.IsAlreadyExists(err) {
-				continue
-			}
-			return fmt.Errorf("create cluster upgrade job: %w", err)
-		}
-		remaining--
-	}
-
-	return nil
 }
 
 // isTerminalPhase returns true if the ClusterUpgradeJob phase is a terminal state.

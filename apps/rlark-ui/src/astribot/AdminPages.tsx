@@ -1,8 +1,10 @@
 import { useState } from "react";
-import type { Copy } from "../i18n";
+import type { Copy, Lang } from "../i18n";
 import type { IssuedNodeAdmission } from "./lib/siteNodeDisplay";
 import type { NodeJoinTarget } from "./lib/nodeJoin";
 import { JoinNodePage } from "./pages/JoinNode";
+import { NetworkObservabilityPage } from "./network-observability/NetworkObservabilityPage";
+import { NewClusterPage } from "./pages/NewCluster";
 import { StationsPage } from "./pages/Stations";
 import { SiteNetworkSettingsPage } from "./pages/SiteNetworkSettings";
 import { RobotModelsPage } from "./pages/RobotModels";
@@ -13,13 +15,13 @@ export function AstribotAdminPages({
   page,
   sub,
   copy,
-  zh,
+  lang,
   navigate,
 }: {
   page: string;
   sub: string;
   copy: Copy;
-  zh: boolean;
+  lang: Lang;
   navigate: (id: string, sub?: string) => void;
 }) {
   // A reissued code, shown once on the page that adds a node.
@@ -27,6 +29,9 @@ export function AstribotAdminPages({
   // The join target a record or station opens: an SSH join of the admission records, or the machine workspace a
   // robot's manual rejoin opens.
   const [sshJoin, setSSHJoin] = useState<NodeJoinTarget>();
+  const zh = lang === "zh";
+  if (page === "create-cluster") return <NewClusterPage lang={lang} />;
+  if (page === "network-observability") return <NetworkObservabilityPage lang={lang} />;
   if (page === "iam") return <IAMPage zh={zh} />;
   if (page !== "stations") return null;
   if (sub === "network")

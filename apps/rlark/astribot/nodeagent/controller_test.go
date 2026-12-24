@@ -112,7 +112,7 @@ func TestRenderFollowsTheClusterAgent(t *testing.T) {
 		}
 	}
 	if slices.ContainsFunc(container.Args, func(a string) bool { return strings.HasPrefix(a, "--containerd-socket") }) {
-		t.Errorf("args %v must leave the socket to the Node's annotation", container.Args)
+		t.Errorf("args %v must not name one runtime socket: the DaemonSet serves Nodes of different runtimes", container.Args)
 	}
 	if pod.NodeSelector["rlark.io/enabled"] != "true" || len(pod.NodeSelector) != 1 {
 		t.Errorf("nodeSelector = %v", pod.NodeSelector)

@@ -1,4 +1,4 @@
-import type { ClusterSummary } from "../../types";
+import type { ClusterSummary, CRDNode } from "../../types";
 import { clusterForStation } from "./stationDisplay.js";
 import { isValidJobDisplayName } from "../../utils/job.js";
 import { ApiError } from "../../api.js";
@@ -15,6 +15,12 @@ export function nodeLabel(node: {
 }) {
   return node.spec?.displayName || node.metadata.name;
 }
+
+// The list with a node as its save returned it.
+export const withSavedNode = (nodes: CRDNode[], saved: CRDNode) =>
+  nodes.map((node) =>
+    node.metadata.namespace === saved.metadata.namespace && node.metadata.name === saved.metadata.name ? saved : node,
+  );
 
 // The name a namespace's cluster is shown as; a namespace that maps to no
 // single cluster (clusterForStation's rule) shows as itself.

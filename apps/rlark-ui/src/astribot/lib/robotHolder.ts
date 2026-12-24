@@ -18,6 +18,10 @@ export const hasHolder = (labels?: Record<string, string>) => Boolean(labels?.["
 // Its vendor's software has the robot: it has its tunnel and no kubelet, and RLark runs nothing on it.
 export const vendorHolds = (labels?: Record<string, string>) => labels?.["rlark.io/robot-holder"] === "vendor";
 
+// Paused by an administrator: a node its vendor holds is paused only because of that.
+export const pausedByUs = (node: { metadata: { labels?: Record<string, string> }; spec: { unschedulable?: boolean } }) =>
+  node.spec.unschedulable === true && !vendorHolds(node.metadata.labels);
+
 // A Run or another program (a batch replay) has the robot: the claim the Gateway grants.
 export const robotClaimed = (labels?: Record<string, string>) => Boolean(labels?.["rlark.io/robot-claim"]);
 

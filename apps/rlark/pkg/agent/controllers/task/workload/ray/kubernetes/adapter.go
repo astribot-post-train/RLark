@@ -261,18 +261,15 @@ func (a *Adapter) Compile(_ context.Context, request workload.CompileRequest) (e
 			Path: "spec.template",
 		},
 	}}
-	processes := []executionprocess.Declaration{}
-	if role == rlarkv1alpha1.RayRoleHead || role == rlarkv1alpha1.RayRoleWorker || role == "" {
-		args := launcherArgs(role)
-		if domain != "" {
-			args = append(args, "--wait-network")
-		}
-		processes = append(processes, executionprocess.Declaration{
-			Name: "ray-launcher", Target: workloadPodTemplateTarget, Locator: targets[0].Locator, ContainerName: "main",
-			Role: executionprocess.RolePrimary, Executable: "/rlark-tools/rlark-tools", Args: args,
-			RestartPolicy: executionprocess.RestartNever, Required: true,
-		})
+	args := launcherArgs(role)
+	if domain != "" {
+		args = append(args, "--wait-network")
 	}
+	processes := []executionprocess.Declaration{{
+		Name: "ray-launcher", Target: workloadPodTemplateTarget, Locator: targets[0].Locator, ContainerName: "main",
+		Role: executionprocess.RolePrimary, Executable: "/rlark-tools/rlark-tools", Args: args,
+		RestartPolicy: executionprocess.RestartNever, Required: true,
+	}}
 	// 6. Hash Adapter-owned objects and process declarations independently of
 	// execution ordering. Environment requirements and targets bind separately.
 	hash, err := compiledHash(objects, processes)

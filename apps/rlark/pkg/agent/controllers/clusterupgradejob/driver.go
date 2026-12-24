@@ -18,13 +18,6 @@ type UpgradeDriver interface {
 	// (current image + deploy config) across upgrades.
 	StateStore() StateStore
 
-	// FindsOwnBaseline reports that the workload reads what it rolls back to by itself,
-	// so that it can roll back on a cluster without recorded state.
-	FindsOwnBaseline() bool
-
-	// OwnsState reports whether the recorded state can speak for this attempt.
-	OwnsState(state *ClusterState) bool
-
 	// PrepareConfig persists the deploy config for an upgrade attempt.
 	// It returns an opaque configRef that is passed to StartUpgrade.
 	// The driver decides how to store it (e.g. ConfigMap in K8s mode).
@@ -40,8 +33,8 @@ type UpgradeDriver interface {
 	// configRef is the value returned by PrepareConfig.
 	StartUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) (jobName string, err error)
 
-	// CheckJobResult returns the state of a running or finished job. It returns JobStatusNotFound
-	// when the job no longer exists (e.g. TTL-cleared) and the recorded state has to tell its outcome.
+	// CheckJobResult returns the state of a running or finished job, and decides the outcome
+	// of one that no longer exists (e.g. TTL-cleared).
 	CheckJobResult(ctx context.Context, jobName string) (*JobResult, error)
 }
 
@@ -72,29 +65,20 @@ const (
 
 // ClusterState represents the current version and config of a data-plane cluster.
 type ClusterState struct {
-	// AttemptUID is the attempt whose own Job wrote this state, empty when the agent did.
-	AttemptUID string
 	// Image is the currently deployed rlark-upgrade image tag.
 	Image string
 	// DeployConfig is the full deploy-config YAML captured at last upgrade time.
 	DeployConfig string
 }
 
-// StateStore persists and retrieves the ClusterState for the local data plane.
+// StateStore reads the ClusterState of the local data plane. A stock upgrade Job writes it.
 type StateStore interface {
 	// Get returns the current ClusterState.
 	// It returns an error matching apierrors.IsNotFound when no state exists yet.
 	Get(ctx context.Context) (*ClusterState, error)
-
-	// Save persists the ClusterState, creating the underlying resource if needed.
-	Save(ctx context.Context, state *ClusterState) error
 }
 
 const (
 	StateStoreName      = "rlark-state"
 	StateStoreNamespace = "rlark-system"
 )
-
-func upgradeConfigMapName(jobName string) string {
-	return "upgrade-" + jobName + "-config"
-}

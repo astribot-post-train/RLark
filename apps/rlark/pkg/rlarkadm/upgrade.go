@@ -24,6 +24,11 @@ func Upgrade(cfg *types.DeployConfig) error {
 		return err
 	}
 
+	return upgradeWith(ctx, upgrader, cfg)
+}
+
+func upgradeWith(ctx context.Context, upgrader upgrader.Upgrader, cfg *types.DeployConfig) error {
+	logger := log.GetLogger()
 	// Phase 1: Pre-check
 	if err := upgrader.PreCheck(ctx, cfg); err != nil {
 		return fmt.Errorf("pre-check: %w", err)
@@ -66,6 +71,11 @@ func Rollback(cfg *types.DeployConfig) error {
 		return err
 	}
 
+	return rollbackWith(ctx, upgrader, cfg)
+}
+
+func rollbackWith(ctx context.Context, upgrader upgrader.Upgrader, cfg *types.DeployConfig) error {
+	logger := log.GetLogger()
 	// Phase 1: Pre-check (skip health check for rollback)
 	if err := upgrader.PreCheckForRollback(ctx, cfg); err != nil {
 		return fmt.Errorf("pre-check: %w", err)

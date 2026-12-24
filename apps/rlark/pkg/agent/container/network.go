@@ -209,34 +209,22 @@ func (a *containerNetworkAdapter) GetContainerNetworkDial(ctx context.Context, c
 	if target.Node == "" || target.IP == "" {
 		return func(context.Context) (net.Conn, error) { return nil, fmt.Errorf("server not found") }, nil
 	}
-	return a.containerDial(ctx, domain, target, cred.DomainID, recordBusinessDial)
-}
-
-func (a *containerNetworkAdapter) resolveNetworkTarget(domainID, host string) (*v1alpha1.DomainPeer, v1alpha1.DomainPodInfo, error) {
-	domain, err := a.domainPeerLister.DomainPeers(a.globalNamespace).Get(domainID)
+	dial, err := a.containerDial(ctx, domain, target, cred.DomainID)
 	if err != nil {
-		return nil, v1alpha1.DomainPodInfo{}, fmt.Errorf("get domain peer: %w", err)
+		return nil, err
 	}
-	for _, target := range domain.Spec.Pods {
-		if target.Name == host || target.IP == host {
-			return domain, target, nil
-		}
-	}
-	return domain, v1alpha1.DomainPodInfo{}, nil
+	return a.businessDial(dial, target), nil
 }
 
-// containerDial tells record how each dial of a route type ended.
-func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1alpha1.DomainPeer, targetPod v1alpha1.DomainPodInfo, domainID string, record func(route string, err error)) (utils.Dial, error) {
+func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1alpha1.DomainPeer, targetPod v1alpha1.DomainPodInfo, domainID string) (utils.Dial, error) {
 	logger := log.FromContext(ctx)
 	// 1. 如果在同一个集群内，可以直接通过节点访问
-	if targetPod.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
+	if a.routeTo(targetPod).Transport == observability.DirectTCP {
 		logger.V(1).Info("Target pod is in the same cluster, using direct node access", "targetPod", targetPod.LocalIP)
 		return func(ctx context.Context) (net.Conn, error) {
 			var dialer net.Dialer
 			// 直接通过目标 Pod 的 LocalIP 访问其 5700 端口（proxy 端口）
-			conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(targetPod.LocalIP, "5700"))
-			record("direct", err)
-			return a.routedConnection(conn, targetPod, observability.DirectTCP, "direct"), err
+			return dialer.DialContext(ctx, "tcp", net.JoinHostPort(targetPod.LocalIP, "5700"))
 		}, nil
 	}
 
@@ -256,9 +244,7 @@ func (a *containerNetworkAdapter) containerDial(ctx context.Context, dpeer *v1al
 				Certificate: dpeer.Spec.Cert,
 				PrivateKey:  dpeer.Spec.Key,
 			})
-			conn, err := dialer.DialContext(ctx, "tcp", target)
-			record("ssh", err)
-			return a.routedConnection(conn, targetPod, observability.SSHRelay, observability.SSHRouteID(a.sshAddr)), err
+			return dialer.DialContext(ctx, "tcp", target)
 		}, nil
 	}
 

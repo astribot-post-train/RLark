@@ -348,9 +348,10 @@ func (g *Gateway) updateClusterWithCleanup(c *gin.Context, update func(*rlarkv1a
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "cluster not found"})
 			return
 		}
+		nameTaken := displayNameConflict(err)
 		switch {
-		case errors.Is(err, errClusterDelisted), errors.Is(err, errClusterDraining), displayNameConflict(err) != nil:
-			respondErrorWithDetails(c, http.StatusConflict, CodeResourceConflict, err.Error(), displayNameConflict(err))
+		case errors.Is(err, errClusterDelisted), errors.Is(err, errClusterDraining), nameTaken != nil:
+			respondErrorWithDetails(c, http.StatusConflict, CodeResourceConflict, err.Error(), nameTaken)
 		case apierrors.IsInvalid(err), apierrors.IsBadRequest(err):
 			respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		default:

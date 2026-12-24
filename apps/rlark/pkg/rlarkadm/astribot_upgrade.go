@@ -2,44 +2,22 @@ package rlarkadm
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/upgrader/kubernetes"
 )
 
-// UpgradeStockDataPlane applies the standard Kubernetes component profile.
-// It is selected by explicitly opted-in stock batch children. A rollback skips
-// the health pre-check: the unhealthy workloads are why it runs.
+// UpgradeStockDataPlane applies the standard Kubernetes component profile to the member cluster it runs in, for a stock
+// batch child that holds the member's Lease.
 func UpgradeStockDataPlane(ctx context.Context, cfg *types.DeployConfig, rollback bool, check func(context.Context) error) error {
-	u, err := kubernetes.NewStockDataPlane(cfg, check)
+	u, err := kubernetes.NewStockDataPlane(check)
 	if err != nil {
 		return err
 	}
-	logger := log.GetLogger()
-	logger.Info("applying upgrade configuration", "plane", cfg.Plane, "mode", cfg.EnvMode(), "rollback", rollback)
-
-	preCheck := u.PreCheck
+	log.GetLogger().Info("applying upgrade configuration", "plane", cfg.Plane, "mode", cfg.EnvMode(), "rollback", rollback)
 	if rollback {
-		preCheck = u.PreCheckForRollback
+		return rollbackWith(ctx, u, cfg)
 	}
-	for _, phase := range []struct {
-		name string
-		run  func(context.Context, *types.DeployConfig) error
-	}{
-		{"pre-check", preCheck},
-		{"pre-upgrade", u.PreUpgrade},
-		{"upgrade", u.Upgrade},
-		{"post-upgrade", u.PostUpgrade},
-	} {
-		if err := phase.run(ctx, cfg); err != nil {
-			return fmt.Errorf("%s: %w", phase.name, err)
-		}
-	}
-	logger.Info("plane upgrade completed", "plane", cfg.Plane, "rollback", rollback)
-	if summary := u.Summary(); summary != nil {
-		summary.Print()
-	}
-	return nil
+	return upgradeWith(ctx, u, cfg)
 }

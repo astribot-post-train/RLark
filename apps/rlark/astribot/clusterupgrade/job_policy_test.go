@@ -7,10 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	appsv1 "k8s.io/api/apps/v1"
-	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -30,22 +28,14 @@ func TestClusterOnlyPolicyRejectsNodeAgentDaemonSet(t *testing.T) {
 	}
 }
 
-func TestUnconfiguredMembersResolveNoPolicyOnlyWithoutAstribotLease(t *testing.T) {
+func TestMemberWithoutPolicyCannotBeUpgraded(t *testing.T) {
 	scheme := runtime.NewScheme()
-	for _, register := range []func(*runtime.Scheme) error{corev1.AddToScheme, coordinationv1.AddToScheme} {
-		if err := register(scheme); err != nil {
-			t.Fatal(err)
-		}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
 	}
-	standard := runtimefake.NewClientBuilder().WithScheme(scheme).Build()
-	if policy, err := ResolveJobPolicy(t.Context(), standard); policy != nil || err != nil {
-		t.Fatalf("unexpected member policy: %v, %v", policy, err)
-	}
-	managed := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(&coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: memberlease.LeaseName, Namespace: apis.Namespace},
-	}).Build()
-	if _, err := ResolveJobPolicy(t.Context(), managed); err == nil || !strings.Contains(err.Error(), "no enabled executor policy") {
-		t.Fatalf("a managed member could use the stock installer: %v", err)
+	member := runtimefake.NewClientBuilder().WithScheme(scheme).Build()
+	if _, err := ResolveJobPolicy(t.Context(), member); err == nil || !strings.Contains(err.Error(), "no enabled executor policy") {
+		t.Fatalf("a member without a policy could use the stock installer: %v", err)
 	}
 }
 

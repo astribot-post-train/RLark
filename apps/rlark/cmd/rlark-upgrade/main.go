@@ -16,6 +16,16 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
+const (
+	// Exit codes
+	ExitSuccess           = 0
+	ExitUpgradeFailed     = 1
+	ExitRolledBack        = 2
+	ExitRollbackFailed    = 3
+	ExitPrecheckFailed    = 4
+	ExitHealthCheckFailed = 5
+)
+
 func main() {
 	// Setup signal handling for graceful shutdown
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -27,29 +37,21 @@ func main() {
 
 	logger.Info("starting rlark-upgrade")
 
-	mode := os.Getenv("RLARK_UPGRADE_MODE")
 	// Load configuration
 	config := &upgrade.Config{
-		StockDataPlane:      mode == "stock",
 		DeployConfigPath:    utils.GetEnv("DEPLOY_CONFIG", "/etc/rlark/deploy-config.yaml"),
 		RollbackConfigPath:  utils.GetEnv("ROLLBACK_CONFIG", "/etc/rlark/rollback-deploy-config.yaml"),
 		AutoRollback:        utils.GetEnvBool("AUTO_ROLLBACK", true),
 		HealthCheckTimeout:  utils.GetEnvDuration("HEALTH_CHECK_TIMEOUT", 5*time.Minute),
 		HealthCheckInterval: utils.GetEnvDuration("HEALTH_CHECK_INTERVAL", 10*time.Second),
 	}
-	if handled, code := command.Run(ctx, mode, config); handled {
+
+	if handled, code := command.Run(ctx, config); handled {
 		os.Exit(code)
 	}
-	os.Exit(runStock(ctx, config))
-}
-
-// runStock runs the upstream installer without a member Lease and returns the exit code: the agent's Job in stock mode,
-// or, without a mode, the standalone tool that pkg/upgrade/README.md describes.
-func runStock(ctx context.Context, config *upgrade.Config) int {
-	logger := log.GetLogger()
 	if config.DeployConfigPath == "" {
 		logger.Error(fmt.Errorf("DEPLOY_CONFIG is required"), "invalid config")
-		return command.ExitPrecheckFailed
+		os.Exit(ExitPrecheckFailed)
 	}
 
 	logger.Info("loaded config",
@@ -62,14 +64,14 @@ func runStock(ctx context.Context, config *upgrade.Config) int {
 	upgrader, err := upgrade.NewUpgrader(config)
 	if err != nil {
 		logger.Error(err, "create upgrader")
-		return command.ExitPrecheckFailed
+		os.Exit(ExitPrecheckFailed)
 	}
 
 	// Perform upgrade (includes multi-stage health check)
 	err = upgrader.Upgrade(ctx)
 	if err == nil {
 		logger.Info("upgrade completed successfully")
-		return command.ExitSuccess
+		os.Exit(ExitSuccess)
 	}
 
 	logger.Error(err, "upgrade failed")
@@ -77,7 +79,7 @@ func runStock(ctx context.Context, config *upgrade.Config) int {
 	// Handle rollback
 	if !config.AutoRollback {
 		logger.Info("auto-rollback disabled, exiting")
-		return command.ExitUpgradeFailed
+		os.Exit(ExitUpgradeFailed)
 	}
 
 	logger.Info("starting automatic rollback")
@@ -85,9 +87,9 @@ func runStock(ctx context.Context, config *upgrade.Config) int {
 	rollbackErr := upgrader.Rollback(ctx)
 	if rollbackErr != nil {
 		logger.Error(rollbackErr, "rollback failed")
-		return command.ExitRollbackFailed
+		os.Exit(ExitRollbackFailed)
 	}
 
 	logger.Info("rollback completed successfully")
-	return command.ExitRolledBack
+	os.Exit(ExitRolledBack)
 }

@@ -28,7 +28,7 @@ func Run(ctx context.Context, member kubernetes.Interface, reader client.Reader,
 	if err != nil {
 		return memberlease.ExecutorInterrupted(ctx, err)
 	}
-	if policy == nil || policy.Deployment != request.Deployment || policy.Mode != request.Mode {
+	if policy.Deployment != request.Deployment || policy.Mode != request.Mode {
 		return errors.New("no matching image-only upgrade executor policy")
 	}
 	plan, err := clusterupgrade.ParseImagePlan(request.DeployConfig, request.Mode)

@@ -7,6 +7,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// A migration is recorded as applied by a statement of its own after it commits, so one whose record failed runs again:
+// our migrations use IF [NOT] EXISTS.
 func init() {
 	Migrations.MustRegister(func(ctx context.Context, database *bun.DB) error {
 		return database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {

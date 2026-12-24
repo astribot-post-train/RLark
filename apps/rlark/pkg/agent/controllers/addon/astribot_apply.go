@@ -20,20 +20,30 @@ import (
 	raykubernetes "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/workload/ray/kubernetes"
 )
 
-// preparer returns what is done to each rendered object before it is applied: its volumes that name an RLark
-// storage are resolved (from the storage views in cluster, the Addon's management namespace, read once for the
-// Addon), and its DaemonSet is made one RLark rolls. The error is the Addon's status message.
-func (r *pullReconciler) preparer(ctx context.Context, cluster string) func(*unstructured.Unstructured) error {
+// applyManifests applies what was rendered of the Addon and then clears what it no longer has. The error is the Addon's
+// status message.
+func (r *pullReconciler) applyManifests(ctx context.Context, mgmtAddon *rlarkv1alpha1.Addon, manifests []addons.Manifest) error {
 	var storageViews []storageref.View
-	return func(obj *unstructured.Unstructured) error {
-		if err := r.resolveStorage(ctx, obj, cluster, &storageViews); err != nil {
-			return fmt.Errorf("storage: %v", err)
+	for i, manifest := range manifests {
+		objects, err := parseManifest(manifest.Raw)
+		if err != nil {
+			return fmt.Errorf("parse manifest %d: %w", i, err)
 		}
-		if err := rollDaemonSet(obj); err != nil {
-			return fmt.Errorf("%s/%s: %v", obj.GetKind(), obj.GetName(), err)
+		for _, object := range objects {
+			if err := r.resolveStorage(ctx, object, mgmtAddon.Namespace, &storageViews); err != nil {
+				return fmt.Errorf("storage: %w", err)
+			}
+			if err := rollDaemonSet(object); err != nil {
+				return fmt.Errorf("%s/%s: %w", object.GetKind(), object.GetName(), err)
+			}
+			injectLabels(object, mgmtAddon.Name, string(mgmtAddon.UID))
+			object.SetAnnotations(mergeMaps(object.GetAnnotations(), map[string]string{AddonGenerationAnnotation: addonGeneration(mgmtAddon)}))
+			if err := r.applyObject(ctx, object, mgmtAddon); err != nil {
+				return fmt.Errorf("apply %s/%s: %w", object.GetKind(), object.GetName(), err)
+			}
 		}
-		return nil
 	}
+	return r.clearLeftovers(ctx, mgmtAddon)
 }
 
 // rollDaemonSet hands an Addon's DaemonSet to RLark's rollout (package rollout) so a node that is off does not

@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -27,17 +26,7 @@ import (
 // credential into the Secret its Pods mount. kcp's administrator credential is used for this
 // only: kcp writes it anew at every start, so a component given it would be turned away after kcp's
 // first restart.
-func issueKCPIdentities(ctx context.Context, clientset kubernetes.Interface, kubeconfig string) error {
-	pods, err := clientset.CoreV1().Pods(constants.Namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: "app=" + constants.ComponentKCP,
-	})
-	if err != nil {
-		return fmt.Errorf("list kcp pods: %w", err)
-	}
-	if len(pods.Items) == 0 {
-		return fmt.Errorf("no kcp pods found")
-	}
-	podName := pods.Items[0].Name
+func issueKCPIdentities(ctx context.Context, clientset kubernetes.Interface, kubeconfig, podName string) error {
 	kcpConfig, err := kcpAdminConfig(ctx, kubeconfig, podName)
 	if err != nil {
 		return err
@@ -86,11 +75,7 @@ func reachKCP(kubeconfig string, clientset kubernetes.Interface, podName string,
 	if err != nil {
 		return nil, nil, err
 	}
-	restConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
-	if err != nil {
-		return nil, nil, fmt.Errorf("build kubeconfig: %w", err)
-	}
-	port, stop, err := forwardKCP(restConfig, clientset, podName)
+	port, stop, err := forwardKCP(kubeconfig, clientset, podName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -106,7 +91,11 @@ func reachKCP(kubeconfig string, clientset kubernetes.Interface, podName string,
 }
 
 // forwardKCP forwards a local port to kcp's port in its Pod until stop is closed.
-func forwardKCP(restConfig *rest.Config, clientset kubernetes.Interface, podName string) (int, chan struct{}, error) {
+func forwardKCP(kubeconfig string, clientset kubernetes.Interface, podName string) (int, chan struct{}, error) {
+	restConfig, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	if err != nil {
+		return 0, nil, fmt.Errorf("build kubeconfig: %w", err)
+	}
 	transport, upgrader, err := spdy.RoundTripperFor(restConfig)
 	if err != nil {
 		return 0, nil, err

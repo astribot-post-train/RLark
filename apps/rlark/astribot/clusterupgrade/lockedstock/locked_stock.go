@@ -44,7 +44,7 @@ func Hold(ctx context.Context, member kubernetes.Interface, reader client.Reader
 	if err != nil {
 		return nil, memberlease.ExecutorInterrupted(ctx, err)
 	}
-	if policy == nil || policy.Mode != clusterupgrade.DriverStock {
+	if policy.Mode != clusterupgrade.DriverStock {
 		return nil, errors.New("member has no enabled locked-stock upgrade policy")
 	}
 	lease, err := memberlease.AcquireExecutorLease(ctx, member, identity, policy.Executor(identity.ChildUID))

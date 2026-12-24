@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
@@ -20,42 +21,70 @@ func (a *containerNetworkAdapter) ObserveRoutes() {
 	a.observeRoutes = true
 }
 
-func (a *containerNetworkAdapter) routedConnection(conn net.Conn, target v1alpha1.DomainPodInfo, transport observability.Transport, id string) net.Conn {
+// resolveNetworkTarget finds a Pod of the domain by name or address; a Pod that is not there has no node.
+func (a *containerNetworkAdapter) resolveNetworkTarget(domainID, host string) (*v1alpha1.DomainPeer, v1alpha1.DomainPodInfo, error) {
+	domain, err := a.domainPeerLister.DomainPeers(a.globalNamespace).Get(domainID)
+	if err != nil {
+		return nil, v1alpha1.DomainPodInfo{}, fmt.Errorf("get domain peer: %w", err)
+	}
+	for _, target := range domain.Spec.Pods {
+		if target.Name == host || target.IP == host {
+			return domain, target, nil
+		}
+	}
+	return domain, v1alpha1.DomainPodInfo{}, nil
+}
+
+func (a *containerNetworkAdapter) routeTo(target v1alpha1.DomainPodInfo) observability.Route {
+	route := observability.Route{
+		Namespace: target.GlobalNamespace, Node: target.Node,
+		Transport: observability.SSHRelay, ID: observability.SSHRouteID(a.sshAddr),
+	}
+	if target.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
+		route.Transport, route.ID = observability.DirectTCP, "direct"
+	}
+	return route
+}
+
+// businessDial counts the dials to target in dial_total, which leaves probes out, and annotates their connections.
+func (a *containerNetworkAdapter) businessDial(dial utils.Dial, target v1alpha1.DomainPodInfo) utils.Dial {
+	kind := "ssh"
+	if a.routeTo(target).Transport == observability.DirectTCP {
+		kind = "direct"
+	}
+	return func(ctx context.Context) (net.Conn, error) {
+		conn, err := dial(ctx)
+		status := "success"
+		if err != nil {
+			status = "error"
+		}
+		nodeservermetrics.Metrics().IncDial(kind, status)
+		return a.routedConnection(conn, target), err
+	}
+}
+
+func (a *containerNetworkAdapter) routedConnection(conn net.Conn, target v1alpha1.DomainPodInfo) net.Conn {
 	if !a.observeRoutes || conn == nil {
 		return conn
 	}
-	return &nodeservermetrics.RoutedConnection{Conn: conn, Route: observability.Route{
-		Namespace: target.GlobalNamespace, Node: target.Node, Transport: transport, ID: id,
-	}}
+	return &nodeservermetrics.RoutedConnection{Conn: conn, Route: a.routeTo(target)}
 }
 
-func recordBusinessDial(route string, err error) {
-	status := "success"
-	if err != nil {
-		status = "error"
-	}
-	nodeservermetrics.Metrics().IncDial(route, status)
+// reachedBy reports whether route still leads to target, and target has the addresses to dial.
+func (a *containerNetworkAdapter) reachedBy(target v1alpha1.DomainPodInfo, route observability.Route) bool {
+	current := a.routeTo(target)
+	samePlace := current.Node == route.Node && current.Namespace == route.Namespace
+	return samePlace && current.Transport == route.Transport && target.IP != "" && target.LocalIP != ""
 }
-
-// ignoreProbeDial keeps dial_total to business traffic.
-func ignoreProbeDial(string, error) {}
 
 // ProbeNetwork starts at the source Agent and shares the business dial and
 // destination proxy. It verifies the fixed workload still belongs to the route.
 func (a *containerNetworkAdapter) ProbeNetwork(ctx context.Context, domainID, pod string, route observability.Route) observability.ProbeResult {
 	domain, target, err := a.resolveNetworkTarget(domainID, pod)
-	if err != nil || target.Node != route.Node || target.GlobalNamespace != route.Namespace ||
-		net.ParseIP(target.IP) == nil || net.ParseIP(target.LocalIP) == nil {
+	if err != nil || !a.reachedBy(target, route) {
 		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}
-	transport := observability.SSHRelay
-	if target.GlobalNamespace == a.globalNamespace && a.enableSameClusterDirect {
-		transport = observability.DirectTCP
-	}
-	if transport != route.Transport {
-		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
-	}
-	dial, err := a.containerDial(ctx, domain, target, domainID, ignoreProbeDial)
+	dial, err := a.containerDial(ctx, domain, target, domainID)
 	if err != nil {
 		return observability.ProbeResult{Outcome: observability.ProbeRouteMismatch}
 	}

@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import { type Copy, type Lang, type Theme, copy } from "../i18n";
 import { adminNavItems } from "../constants";
-import type { AdminNavItem } from "../types";
 import { ApiPage } from "../pages/Api";
 import { DomainsPage } from "../pages/Domains";
 import { ClusterManagementPage } from "../astribot/pages/ClusterManagement";
@@ -18,12 +17,10 @@ import {
   StorageClassCreatePage,
   StorageClassFilesPage,
 } from "../astribot/pages/Storage";
-import { NewClusterPage } from "../astribot/pages/NewCluster";
 import { AddonsPage } from "./Addons";
 import { UpgradeJobsPage } from "./UpgradeJobs";
 import { AdminPage } from "./AdminPage";
 import { AdminDashboard } from "./AdminDashboard";
-import { NetworkObservabilityPage } from "../astribot/network-observability/NetworkObservabilityPage";
 import { Header, Logo, PlatformFooter } from "../components/shared";
 import { useBackendMode, usePersistentState } from "../hooks";
 import { SSHKeysPage } from "../pages/SSHKeys";
@@ -33,6 +30,7 @@ import { bilingual } from "../astribot/i18n";
 import { SystemConfigPage } from "../pages/SystemConfig";
 import { JobsPage } from "../pages/Jobs";
 import { parseAdminRoute } from "../utils/route";
+import { isCurrentPage, navTarget } from "../astribot/lib/adminNav";
 import { withWebBase } from "../astribot/lib/webBase";
 import {
   clearAuthSession,
@@ -255,11 +253,6 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
     window.history.pushState({}, "", withWebBase(path));
   };
 
-  const isCurrent = (item: AdminNavItem) =>
-    item.subPageOf
-      ? adminPage === item.subPageOf && adminSub === item.id
-      : adminPage === item.id;
-
   useEffect(() => {
     const onPop = () => {
       const route = parseAdminRoute();
@@ -311,7 +304,7 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
               adminPage === item.id ||
               (item.id === "storageClass" && adminPage === "files");
             const isChildActive = isParent
-              ? item.children!.some(isCurrent)
+              ? item.children!.some((ch) => isCurrentPage(ch, adminPage, adminSub))
               : false;
             const expanded = isParent && (isChildActive || isActive);
             return (
@@ -349,8 +342,8 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
                           key={ch.id}
                           aria-label={childLabel}
                           title={childLabel}
-                          className={isCurrent(ch) ? "active" : ""}
-                          onClick={() => ch.subPageOf ? navigate(ch.subPageOf, ch.id) : navigate(ch.id)}
+                          className={isCurrentPage(ch, adminPage, adminSub) ? "active" : ""}
+                          onClick={() => navigate(...navTarget(ch))}
                         >
                           <ChIcon size={16} />
                           <span>{childLabel}</span>
@@ -412,9 +405,6 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
             onNavigate={(sub?: string) => navigate("clusters-nodes", sub)}
           />
         )}
-        {adminPage === "network-observability" && (
-          <NetworkObservabilityPage lang={lang} />
-        )}
         {adminPage === "clusters-list" && (
           <ClusterManagementPage
             copy={c}
@@ -441,7 +431,6 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
           />
         )}
         {adminPage === "api" && <ApiPage copy={c} />}
-        {adminPage === "create-cluster" && <NewClusterPage lang={lang} />}
         {adminPage === "addons" && <AddonsPage lang={lang} />}
         {adminPage === "upgrades" && (
           <UpgradeJobsPage
@@ -483,7 +472,7 @@ export function AdminApp({ portal }: { portal?: PortalGate }) {
             onSelect={(id?: string) => navigate("image-registries", id ?? "")}
           />
         )}
-        <AstribotAdminPages page={adminPage} sub={adminSub} copy={c} zh={zh} navigate={navigate} />
+        <AstribotAdminPages page={adminPage} sub={adminSub} copy={c} lang={lang} navigate={navigate} />
         {adminPage === "ssh-keys" && (
           <SSHKeysPage copy={c} userName={userName} />
         )}

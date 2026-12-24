@@ -38,7 +38,7 @@ func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
 	fs.StringSliceVar(&c.ManagementNodeLabels, "management-node-labels", c.ManagementNodeLabels, "Node labels, besides RLark's own, that are declared on the management Node and carried to the Kubernetes Node: a key, or a prefix ending in / or - (cluster mode)")
 	fs.Lookup("metrics-bind-address").Usage = "The address the metrics and pprof endpoints bind to."
 	fs.Lookup("image").Usage = "Image of the tools the cluster Agent gives Task Pods (the tools init container, the network sidecar). New Pods get it; a running workload keeps the one it has until its Task changes. Node Agents run the image of the Cluster's spec.nodeAgents.image."
-	fs.Lookup("containerd-socket").Usage = "containerd socket used for image pulling (Kubernetes agent type); empty takes the socket the Node records in kubeadm.alpha.kubernetes.io/cri-socket, under the host /run mounted at /host/run"
+	fs.Lookup("containerd-socket").Usage = "containerd socket used for image pulling (Kubernetes agent type); empty turns the image pull progress off; a managed node Agent sees the host's /run at /host/run"
 }
 
 // validate checks what can be checked before anything runs; hasNode says whether this process serves a node.

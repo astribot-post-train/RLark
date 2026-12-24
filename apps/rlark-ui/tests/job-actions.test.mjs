@@ -7,6 +7,10 @@ const jobsSource = await readFile(
   new URL("../src/pages/Jobs.tsx", import.meta.url),
   "utf8",
 );
+const workerChipsSource = await readFile(
+  new URL("../src/astribot/components/WorkerChips.tsx", import.meta.url),
+  "utf8",
+);
 const jobsStyles = await readStyles();
 const mockBackendSource = await readFile(
   new URL("../src/mockBackend.ts", import.meta.url),
@@ -493,8 +497,8 @@ test("worker details show cluster and link node names", () => {
     /cluster: pod\.taskNamespace \|\| pod\.namespace \|\| "—"/,
   );
   assert.match(jobsSource, /zh \? "集群" : "Cluster"/);
-  assert.match(jobsSource, /function WorkerNodeLink/);
-  assert.match(jobsSource, /onClick=\{\(\) => onSelectNode\(node\)\}/);
+  assert.match(jobsSource, /<WorkerNodeChip [^>]*onSelectNode=\{onSelectNode\}/);
+  assert.match(workerChipsSource, /onClick=\{\(\) => onOpen\(name\)\}/);
   assert.match(jobsStyles, /\.worker-chip-link/);
   assert.match(
     clustersSource,

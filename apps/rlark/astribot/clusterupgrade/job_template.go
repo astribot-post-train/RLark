@@ -15,7 +15,6 @@ const (
 	ChildNameEnv       = "RLARK_UPGRADE_CHILD_NAME"
 	ClusterEnv         = "RLARK_UPGRADE_CLUSTER"
 	DeploymentEnv      = "RLARK_UPGRADE_DEPLOYMENT"
-	StockLockEnv       = "RLARK_UPGRADE_STOCK_LOCK"
 	ConfigFromStateEnv = "RLARK_UPGRADE_STOCK_CONFIG_FROM_STATE"
 	PodNameEnv         = "POD_NAME"
 	PodUIDEnv          = "POD_UID"
@@ -32,7 +31,6 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 	*job.Spec.ActiveDeadlineSeconds += int64(memberlease.ExecutorHandoff.Seconds())
 	pod := &job.Spec.Template.Spec
 	executor := &pod.Containers[0]
-	pod.ServiceAccountName = memberlease.JobServiceAccount
 	executor.VolumeMounts[0].ReadOnly = true
 	executor.Env = append(executor.Env, corev1.EnvVar{Name: DeploymentEnv, Value: policy.Deployment})
 	if policy.Mode != ManagedNodeMode {
@@ -57,14 +55,12 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 }
 
 // ConfigureLockedStock keeps the stock ServiceAccount and enables checkpoint recovery.
-// Only the locally pinned executor can be trusted to honor the lock.
 func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool) {
 	bindExecutor(job, DriverStock, childUID)
 	// Reserve a rollout timeout for rollback after the forward attempt, and
 	// time for two replacement Pods to wait out the previous Lease.
 	*job.Spec.ActiveDeadlineSeconds += *job.Spec.ActiveDeadlineSeconds/2 + 2*int64(memberlease.ExecutorHandoff.Seconds())
 	container := &job.Spec.Template.Spec.Containers[0]
-	container.Env = append(container.Env, corev1.EnvVar{Name: StockLockEnv, Value: "1"})
 	if useStateConfig {
 		container.Env = append(container.Env, corev1.EnvVar{Name: ConfigFromStateEnv, Value: "1"})
 	}

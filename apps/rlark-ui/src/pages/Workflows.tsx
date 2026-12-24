@@ -1,5 +1,5 @@
 import { StorageMountOptions } from "../astribot/components/StorageMountOptions";
-import { defaultMountAccess, type MountField } from "../astribot/lib/storageVolume";
+import { defaultMountAccess, listMountableStorages, type MountField } from "../astribot/lib/storageVolume";
 import {
   useEffect,
   useLayoutEffect,
@@ -887,20 +887,7 @@ export function CreateWorkflowModal({
     setStorageClassLoading(true);
     setStorageClassFetched(false);
     try {
-      const data = await storageClassesApi.list<{
-        storageClassName: string;
-        name: string;
-        description?: string;
-        bucket?: string;
-      }>(cluster);
-      // A Job's volume names the storage; RLark resolves the StorageClass.
-      const list = Object.values(data).map((item) => ({
-        id: item.name,
-        name: item.name,
-        description: item.description ?? "",
-        bucket: item.bucket ?? "",
-      }));
-      setStorageClasses(list);
+      setStorageClasses(await listMountableStorages(cluster));
     } catch (e) {
       console.warn("Failed to fetch storage classes:", e);
       setStorageClasses([]);
@@ -2308,6 +2295,5 @@ export function CreateWorkflowModal({
 import {
   clustersApi,
   domainsApi,
-  storageClassesApi,
   workflowsApi,
 } from "../backend";

@@ -40,7 +40,7 @@ import { getRemovedLabelKeys } from "../utils/nodeBatchMetadata";
 import { useAutoRefresh } from "../hooks";
 import { MetricCard, RefreshOverlay, StatusBadge } from "../components/shared";
 import { NodeResourceBrowser } from "../astribot/components/NodeResourceBrowser";
-import { ClusterDetailReal, NodeDetailReal } from "../astribot/pages/Clusters";
+import { ClusterDetailReal, NodeDetailReal } from "../pages/Clusters";
 
 // Administrator-managed Node metadata lives on the management Node CR as
 // annotations. It is not derived from the data-plane Kubernetes Node, so these

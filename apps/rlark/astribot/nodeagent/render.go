@@ -18,6 +18,9 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+// HostRun is where a node Agent sees the host's /run.
+const HostRun = "/host/run"
+
 // Render returns the node Agent DaemonSet for the declaration. self is the cluster Agent's own Pod.
 func (r *Reconciler) Render(declared *rlarkv1alpha1.ClusterNodeAgents, self *corev1.Pod) (*appsv1.DaemonSet, error) {
 	if declared.Image == "" {

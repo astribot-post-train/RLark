@@ -9,15 +9,10 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/component"
-	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 )
 
-// NewStockDataPlane upgrades a Kubernetes data plane of the upstream components. With check, the upgrade runs inside the
-// member cluster and every write asks check first.
-func NewStockDataPlane(cfg *types.DeployConfig, check func(context.Context) error) (*Upgrader, error) {
-	if check == nil {
-		return newUpgrader(cfg, component.StockDataPlaneComponents)
-	}
+// NewStockDataPlane upgrades the upstream components of the member cluster it runs in. Every write asks check first.
+func NewStockDataPlane(check func(context.Context) error) (*Upgrader, error) {
 	config, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, fmt.Errorf("load locked member kubeconfig: %w", err)

@@ -34,10 +34,6 @@ func PostDeployKCP(ctx context.Context, cfg *types.DeployConfig) error {
 		return fmt.Errorf("kubeconfig not found in context")
 	}
 
-	if err := issueKCPIdentities(ctx, clientset, kubeconfig); err != nil {
-		return err
-	}
-
 	// Install CRDs via exec
 	pods, err := clientset.CoreV1().Pods(constants.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: "app=" + constants.ComponentKCP,
@@ -49,6 +45,10 @@ func PostDeployKCP(ctx context.Context, cfg *types.DeployConfig) error {
 		return fmt.Errorf("no kcp pods found")
 	}
 	podName := pods.Items[0].Name
+
+	if err := issueKCPIdentities(ctx, clientset, kubeconfig, podName); err != nil {
+		return err
+	}
 
 	installer := &ExecCRDInstaller{
 		PodName:    podName,

@@ -2,10 +2,16 @@ package server
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/hex"
+	"fmt"
 	"math/big"
+	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/gin-gonic/gin"
+	gocache "github.com/patrickmn/go-cache"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 )
@@ -15,6 +21,50 @@ import (
 type certificateRevocationStore interface {
 	AddRevokedCertificate(context.Context, *db.RevokedCertificateModel) error
 	IsCertificateRevoked(context.Context, string, string, string) (bool, error)
+}
+
+// admitClientCertificate lets a request in on its client certificate until release: within the telemetry limits, not
+// revoked, and refused while revocations cannot be read. A request that is not admitted has been answered.
+func (s *Server) admitClientCertificate(ctx *gin.Context, client *x509.Certificate, meta map[string]string) (release func(), admitted bool) {
+	leaveTelemetry, withinLimits := s.admitNetworkTelemetry(ctx, meta)
+	if !withinLimits {
+		return nil, false
+	}
+	defer func() {
+		if !admitted {
+			leaveTelemetry()
+		}
+	}()
+	revoked, err := s.checkCertRevoked(ctx, "x509", client.SerialNumber.String(), fmt.Sprintf("%x", client.SubjectKeyId))
+	if err != nil {
+		ctx.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "certificate revocation check unavailable"})
+		return nil, false
+	}
+	if revoked {
+		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "client certificate revoked"})
+		return nil, false
+	}
+	return leaveTelemetry, true
+}
+
+// checkCertRevoked caches only revocations: caching an allow decision delays revocation and masks an unavailable
+// store until the cache entry expires.
+func (s *Server) checkCertRevoked(ctx context.Context, certType, serialNumber, subjectKeyID string) (bool, error) {
+	cacheKey := fmt.Sprintf("%s:%s:%s", certType, serialNumber, subjectKeyID)
+	if _, revoked := s.rcCache.Get(cacheKey); revoked {
+		return true, nil
+	}
+	if s.rcStore == nil {
+		return false, nil
+	}
+	revoked, err := s.rcStore.IsCertificateRevoked(ctx, certType, serialNumber, subjectKeyID)
+	if err != nil {
+		return false, fmt.Errorf("check certificate revocation: %w", err)
+	}
+	if revoked {
+		s.rcCache.Set(cacheKey, true, gocache.DefaultExpiration)
+	}
+	return revoked, nil
 }
 
 // invalidRevocation says what is wrong with a revocation's certificate identity, or nothing. A revocation is stored

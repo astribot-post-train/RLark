@@ -403,12 +403,6 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "invalid request body")
 		return
 	}
-	emptyPassword := req.Password != nil && *req.Password == ""
-	emptyUsername := req.Username != nil && strings.TrimSpace(*req.Username) == ""
-	if emptyPassword || emptyUsername {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "username and password are left out to keep them, never empty")
-		return
-	}
 
 	var item imageRegistryItem
 	var invalid error

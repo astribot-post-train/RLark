@@ -16,7 +16,6 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/pinnedhttp"
 
 	appsv1 "k8s.io/api/apps/v1"
-	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -71,21 +70,12 @@ func parseBrokerTrust(origin, caPEM string) (BrokerTrust, error) {
 	return BrokerTrust{Origin: parsed, HTTP: client}, nil
 }
 
-// ResolveJobPolicy returns a nil policy when the member has neither the Astribot
-// lease nor an executor policy. The caller still has to check stock eligibility.
+// ResolveJobPolicy reads the member's policy; a member without one cannot be upgraded.
 func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, error) {
 	var config corev1.ConfigMap
 	err := kube.Get(ctx, client.ObjectKey{Namespace: apis.Namespace, Name: PolicyConfigMap}, &config)
 	if apierrors.IsNotFound(err) {
-		var lease coordinationv1.Lease
-		err = kube.Get(ctx, client.ObjectKey{Namespace: apis.Namespace, Name: memberlease.LeaseName}, &lease)
-		if apierrors.IsNotFound(err) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("verify member upgrade mode: %w", err)
-		}
-		return nil, errors.New("member has an Astribot upgrade lease but no enabled executor policy")
+		return nil, fmt.Errorf("member has no enabled executor policy: a release writes one for a cluster that declares %s=%s", DriverAnnotation, DriverStock)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read member upgrade policy: %w", err)

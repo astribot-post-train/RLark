@@ -24,11 +24,11 @@ func TestContainerNetworkRouteAnnotationIsOptIn(t *testing.T) {
 	directTarget := v1alpha1.DomainPodInfo{GlobalNamespace: direct.Namespace, Node: direct.Node}
 	relayTarget := v1alpha1.DomainPodInfo{GlobalNamespace: relay.Namespace, Node: relay.Node}
 
-	require.Same(t, conn, adapter.routedConnection(conn, directTarget, direct.Transport, direct.ID))
-	require.Same(t, conn, adapter.routedConnection(conn, relayTarget, relay.Transport, relay.ID))
+	require.Same(t, conn, adapter.routedConnection(conn, directTarget))
+	require.Same(t, conn, adapter.routedConnection(conn, relayTarget))
 
 	adapter.ObserveRoutes()
-	require.Equal(t, &nodeserver.RoutedConnection{Conn: conn, Route: direct}, adapter.routedConnection(conn, directTarget, direct.Transport, direct.ID))
-	require.Equal(t, &nodeserver.RoutedConnection{Conn: conn, Route: relay}, adapter.routedConnection(conn, relayTarget, relay.Transport, relay.ID))
-	require.Nil(t, adapter.routedConnection(nil, relayTarget, relay.Transport, relay.ID), "failed dials have no annotation")
+	require.Equal(t, &nodeserver.RoutedConnection{Conn: conn, Route: direct}, adapter.routedConnection(conn, directTarget))
+	require.Equal(t, &nodeserver.RoutedConnection{Conn: conn, Route: relay}, adapter.routedConnection(conn, relayTarget))
+	require.Nil(t, adapter.routedConnection(nil, relayTarget), "failed dials have no annotation")
 }
