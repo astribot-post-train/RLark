@@ -4,13 +4,13 @@ import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode, NodeCategory } from "../../types";
 import { categoryLabels, getNodeCategories, getNodeLocation, hasNodeCategory } from "../../utils/nodes";
 import { getNodeAllLabels } from "../../utils/nodeVisibility";
+import { nodeWorkloadKey, type NodeWorkload } from "../../utils/nodeWorkloads";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import { bilingual } from "../i18n";
 import { clusterLabel, nodeLabel } from "../lib/displayName";
 import { nodeNetworkKey, nodeNetworkSearchText, type NodeNetworkDisplay } from "../lib/nodeNetwork";
 
 export type CategoryFilter = "all" | NodeCategory;
-export type NodeWorkload = { jobs: string[]; workers: number };
 export type CategoryTab = { value: CategoryFilter; label: string; icon: typeof LayoutGrid };
 type FilterKey = "type" | "phase" | "cluster" | "location";
 type ColumnFilter = { key: FilterKey; label: string; options: { value: string; label: string }[] };
@@ -98,7 +98,7 @@ export function useNodeBrowserFilters({
       .filter((node) =>
         (category === "all" || hasNodeCategory(node, category)) &&
         matchesColumns(node, clusters, columnFilters) &&
-        searchText(node, clusters, nodeNetworks[nodeNetworkKey(node)], nodeWorkloads[node.metadata.name]).includes(wanted))
+        searchText(node, clusters, nodeNetworks[nodeNetworkKey(node)], nodeWorkloads[nodeWorkloadKey(node)]).includes(wanted))
       // Control planes first: each cluster is only as up as its control plane.
       .sort((a, b) => controlPlane(b) - controlPlane(a) || nodeLabel(a).localeCompare(nodeLabel(b), locale, { numeric: true }));
   }, [category, columnFilters, clusters, nodeWorkloads, nodes, nodeNetworks, query, locale]);

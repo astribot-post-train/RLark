@@ -7,6 +7,7 @@ import type { Phase } from "../../data";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { getNodeAllLabels } from "../../utils/nodeVisibility";
+import { nodeWorkloadKey, type NodeWorkload } from "../../utils/nodeWorkloads";
 import { bilingual } from "../i18n";
 import { nodeLabel } from "../lib/displayName";
 import type { Machine } from "../lib/machine";
@@ -22,7 +23,7 @@ import { NodeAdminActions, NodeResourceLines, NodeStatusCell, NodeTypeList, type
 import { useRemovalProgress } from "./removalProgressContext";
 import { RobotHolderBar } from "./RobotHolderSwitch";
 import {
-  namespaceOf, phaseOf, useNodeBrowserFilters, type CategoryFilter, type CategoryTab, type NodeBrowserFilters, type NodeWorkload,
+  namespaceOf, phaseOf, useNodeBrowserFilters, type CategoryFilter, type CategoryTab, type NodeBrowserFilters,
 } from "./useNodeBrowserFilters";
 import { useNodeNetworks } from "./useNodeNetworks";
 import { useRobotMachines } from "./useRobotMachines";
@@ -168,7 +169,7 @@ function NodeResourceTable({
             <NodeRow
               key={key} node={node} c={c} zh={zh} clusters={clusters} clusterID={cluster?.id ?? ""} location={locationOf(node) || "—"}
               network={nodeNetworks[key]} lan={lan[machineLANKey(cluster?.id ?? "", node.metadata.name)]}
-              machine={holderMachines[node.metadata.name]} workload={nodeWorkloads[node.metadata.name]} rowClass={rowClass}
+              machine={holderMachines[node.metadata.name]} workload={nodeWorkloads[nodeWorkloadKey(node)]} rowClass={rowClass}
               onCheck={selectable ? (on) => onChoose([key], on) : undefined} selected={selectedNodeKeys?.has(key) ?? false}
               offlineInfoOpen={offlineInfoKey === key} onToggleOfflineInfo={() => setOfflineInfoKey(offlineInfoKey === key ? null : key)}
               onSelectNode={onSelectNode} onRemove={() => onRemove(node)} admin={admin}
