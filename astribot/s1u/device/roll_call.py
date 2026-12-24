@@ -1,11 +1,9 @@
 """Coordinate one S1U roll call through Home and a node-local hardware adapter (roll_call_adapter.py)."""
 
-import math
 import re
 import sqlite3
 import threading
 import time
-import uuid
 
 from roll_call_adapter import ADAPTER_ERRORS, Adapter
 from roll_call_record import ACTIVE, Operations
@@ -14,14 +12,7 @@ SPEAK_INTERVAL = 5.0
 POLL = 0.25
 HOME_TIMEOUT = 15.0
 LAMP_TIMEOUT = 2.0
-ROBOT_ID = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", re.ASCII)
-
-
-def is_uuid4(text):
-    try:
-        return str(uuid.UUID(text, version=4)) == text
-    except (TypeError, ValueError, AttributeError):
-        return False
+UUID4 = re.compile("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 
 class Interrupted(Exception):
@@ -78,11 +69,11 @@ class RollCall:
 
     def request(self, body):
         """A person's request, its request_id a UUID v4 (empty: a status of the last one)."""
-        action = body.get("action")
-        operation = {name: body.get(name) for name in ("request_id", "node_uid")}
-        of_the_last = action == "roll_call_status" and operation["request_id"] == ""
-        if not (operation["node_uid"] and isinstance(operation["node_uid"], str)
-                and (of_the_last or is_uuid4(operation["request_id"]))):
+        action, request_id = body.get("action"), body.get("request_id")
+        operation = dict(request_id=request_id, node_uid=body.get("node_uid"))
+        of_the_last = action == "roll_call_status" and request_id == ""
+        identified = isinstance(request_id, str) and UUID4.fullmatch(request_id)
+        if not operation["node_uid"] or not (identified or of_the_last):
             return 400, dict(reason="invalid_roll_call_request")
         if self.node.get("uid") != operation["node_uid"]:
             return 409, dict(reason="robot_identity_changed")
@@ -91,14 +82,11 @@ class RollCall:
         if action == "roll_call_stop":
             return self.ask_to_stop(operation)
         robot_id = body.get("robot_id")
-        if not isinstance(robot_id, str) or len(robot_id) > 63 or not ROBOT_ID.fullmatch(robot_id):  # it is said aloud
+        if not robot_id:
             return 409, dict(reason="missing_robot_id")
         if action == "roll_call_check":
             return self.check(operation, robot_id)
-        before = body.get("before")
-        if type(before) not in (float, int) or not math.isfinite(before):
-            return 400, dict(reason="invalid_roll_call_permit")
-        return self.start(operation, robot_id, before)
+        return self.start(operation, robot_id, body.get("before"))
 
     def status(self, operation):
         with self.lock:
@@ -237,7 +225,7 @@ class RollCall:
             if stopped and not self.pose.moving:
                 self.phase(operation, "closed" if reason == "stop" else "failed", reason)
                 return
-            if not stopped or (self.pose.report or {}).get("reason") == "not_stopped":
+            if not stopped or self.pose.report["reason"] == "not_stopped":
                 if self.current["phase"] != "stop_unconfirmed":
                     self.phase(operation, "stop_unconfirmed", reason)
             time.sleep(1.0)

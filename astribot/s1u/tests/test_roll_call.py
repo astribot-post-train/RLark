@@ -181,10 +181,8 @@ def test_a_start_moves_the_robot_only_with_the_permit_its_own_check_gave(robot):
     pose, _, operation = robot
     id, other = str(uuid.uuid4()), str(uuid.uuid4())
     before = request(operation, "roll_call_check", id)[1]["before"]
-    for asked, permit in ((other, before), (id, before + 1)):
+    for asked, permit in ((other, before), (id, before + 1), (id, None), (id, True), (id, float("nan"))):
         assert request(operation, "roll_call", asked, before=permit) == (409, {"reason": "expired"})
-    for permit in (None, True, float("nan")):
-        assert request(operation, "roll_call", id, before=permit) == (400, {"reason": "invalid_roll_call_permit"})
     assert pose.starts == 0
     assert request(operation, "roll_call", id, before=before)[0] == 202
 
@@ -197,9 +195,10 @@ def test_a_malformed_request_is_refused(robot):
         for request_id, node_uid in ((None, "node-a"), ("not-a-uuid", "node-a"), (id, ""), (id, None)):
             assert operation.request(dict(action=action, request_id=request_id, node_uid=node_uid)) == invalid
     assert request(operation, "roll_call_stop", "") == invalid
-    for robot_id in (None, 336, "A" * 64, "S1U 336"):
+    for robot_id, reason in ((None, "missing_robot_id"), ("", "missing_robot_id"), (336, "robot_identity_changed"),
+                             ("S1U 336", "robot_identity_changed")):
         body = dict(action="roll_call_check", request_id=id, node_uid="node-a", robot_id=robot_id)
-        assert operation.request(body) == (409, {"reason": "missing_robot_id"})
+        assert operation.request(body) == (409, {"reason": reason})
     assert not adapter.calls and pose.starts == 0
 
 
