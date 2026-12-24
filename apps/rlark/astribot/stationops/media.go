@@ -22,12 +22,11 @@ import (
 
 // robotPod is the running s1u-robot Addon pod on node, through which a robot's body state and cameras are read.
 func robotPod(ctx context.Context, client kubernetes.Interface, node string) (string, error) {
-	s := stations.RobotAddonNamespace
-	addon, err := client.AppsV1().DaemonSets(s).Get(ctx, stations.RobotAddonName, metav1.GetOptions{})
+	addon, err := client.AppsV1().DaemonSets(stations.RobotAddonNamespace).Get(ctx, stations.RobotAddonName, metav1.GetOptions{})
 	if err != nil || addon.DeletionTimestamp != nil {
 		return "", errors.New("robot add-on identity unavailable")
 	}
-	pods, err := client.CoreV1().Pods(s).List(ctx, metav1.ListOptions{
+	pods, err := client.CoreV1().Pods(stations.RobotAddonNamespace).List(ctx, metav1.ListOptions{
 		LabelSelector: stations.RobotAddonSelector, FieldSelector: "spec.nodeName=" + node,
 	})
 	if err != nil {

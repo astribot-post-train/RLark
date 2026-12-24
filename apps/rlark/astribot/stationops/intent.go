@@ -71,6 +71,11 @@ type writtenIntent struct {
 	labels map[string]string
 }
 
+func intentOn(labels map[string]string, uid, kind string) writtenIntent {
+	label := stationLabelPrefix + kind
+	return writtenIntent{value: labels[label], ours: labels[label+"-uid"] == uid, labels: labels}
+}
+
 var intentRules = map[string]intentRule{
 	"power":   {capability: stationControlReady, follows: issuedAfter},
 	"pose":    {capability: stationControlReady, follows: issuedAfter},
@@ -80,8 +85,7 @@ var intentRules = map[string]intentRule{
 
 // checkOrder says whether the intent is on the Node already, or refuses it as older than (or racing) the one written there.
 func checkOrder(labels map[string]string, uid string, next intent) (unchanged bool, err error) {
-	rule, label := intentRules[next.kind], stationLabelPrefix+next.kind
-	before := writtenIntent{value: labels[label], ours: labels[label+"-uid"] == uid, labels: labels}
+	rule, before := intentRules[next.kind], intentOn(labels, uid, next.kind)
 	switch {
 	case before.value == "":
 		return false, nil

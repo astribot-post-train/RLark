@@ -17,7 +17,8 @@ import (
 )
 
 const holdTTL = 3 * time.Second
-const holdSelector = "station.rlark.io/robot-hold=true"
+const holdLabel = "station.rlark.io/robot-hold"
+const holdSelector = holdLabel + "=true"
 
 // holdAction is what an operator does with a hold: the pose route's actions but stop.
 type holdAction string
@@ -57,7 +58,7 @@ func (h Holds) Update(ctx context.Context, request Request, actor string, action
 		var current Hold
 		if create {
 			record = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
-				Name: name, Labels: map[string]string{"station.rlark.io/robot-hold": "true"},
+				Name: name, Labels: map[string]string{holdLabel: "true"},
 			}}
 		} else if json.Unmarshal([]byte(record.Data["hold"]), &current) != nil {
 			return ErrConflict

@@ -26,7 +26,7 @@ type Dispatcher struct {
 	Writers  MemberClients
 }
 
-const commandSelector = "station.rlark.io/robot-operation=true"
+const commandSelector = commandLabel + "=true"
 const deliveryConcurrency = 16
 
 // retention is how long commands and their results are kept.
