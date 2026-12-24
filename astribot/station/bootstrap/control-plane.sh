@@ -24,25 +24,8 @@
 # on the new one, and the name given back) takes up where handover stopped.
 #
 # The steps are the calls at the end of this file, each described at its function. The
-# pre-flight (control-plane-preflight.sh) makes every refusal before anything is changed.
-#
-# What a run leaves for a later one, for handover, resume and undo, in /var/lib/rlark/control-plane ($S):
-#   name, snapshot-dir      CONTROL_PLANE_NAME and ETCD_SNAPSHOT_DIR
-#   socket, images          the runtime the kubelet uses, and the bundle whose images it was given
-#   leaving, left           the machine is leaving its old cluster; it has left it
-#   old-cluster, old-bin    what made it a node there (lib.sh, keep_old_cluster), and its kubelet's directory
-#   took-over               the cluster it left is the one whose control plane it takes over
-#   kubelet-overrides.yaml  the settings of its own its kubelet had there
-#   init-started            kubeadm init was started: a run that finds this without "initialized" starts it over
-#   initialized, cluster    kubeadm init is done, and what the control plane was made with (made_with)
-#   from-snapshot           the snapshot etcd was made from
-#   restart-network         kube-proxy and Calico still hold the old control plane's address
-#   manifests               the manifests as they were applied last
-#   held                    the static pods a handover took from the kubelet
-#   handed-over             when it was handed over; last-snapshot is what the snapshot service said then
-#
-# A step that changes the machine says so in $changed, which is empty at the end of a run
-# that found everything as it is to be.
+# pre-flight (control-plane-preflight.sh) makes every refusal before anything is changed. The
+# variables the steps share, and what a run leaves for a later one, are in control-plane-state.sh.
 #
 # Nothing of the control plane knows the machine by an address of its own
 # network: the machine can be carried to another network, and comes back as
@@ -74,6 +57,7 @@
 # What it replaces or removes is kept under /var/backups/rlark-control-plane.
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-old-cluster.sh"
 . "$B/lib-tunnel.sh"
 . "$B/lib-runtime.sh"
 . "$B/lib-volumes.sh"
@@ -84,45 +68,7 @@ set -eu
 . "$B/control-plane-init.sh"
 . "$B/control-plane-cluster.sh"
 export PATH="/opt/rlark/bin:$PATH"
-S=/var/lib/rlark/control-plane K=/etc/kubernetes
-# Where the snapshot of the control plane handed over to this node is put.
-HANDOVER=/var/lib/rlark/control-plane-handover
-OLD=$S/old-cluster
-changed=
-: "${WORKLOADS:=no}" "${TUNNEL_INTERFACE:=st-wg0}" "${POD_MTU:=1360}"
-: "${ETCD_SNAPSHOT_DIR:=/var/backups/rlark-etcd}" "${ETCD_SNAPSHOT_KEEP:=14}"
-name=${CONTROL_PLANE_NAME:-}
-VERSION=$("$B/bin/kubeadm" version -o short)
-adm() { kubectl --kubeconfig $K/admin.conf "$@"; }
-# The cluster the machine is a node of, asked as its kubelet.
-old() { "$B/bin/kubectl" --kubeconfig $K/kubelet.conf "$@"; }
-initialized() { [ -e "$S/initialized" ]; }
-node=$(node_name)
-NODE_NAME=${NODE_NAME:-$node}
-kubelet=$(kubelet_binary)
-# This machine's address in the site tunnel: every other node reaches the control plane at it.
-ADDRESS=$(tunnel_address | head -1)
-# What the control plane was made with: running this again does not change it.
-made_with() { echo "name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET address=$ADDRESS node=$NODE_NAME"; }
-# snapshots_from: the directory of the snapshot this control plane is made from, if it takes another's place;
-# own_cluster: yes when that is the control plane of the very cluster this machine is a node of. One that hands
-# over gives its snapshot to a node of its own only: both ends show a certificate of the cluster's CA (one that is
-# on the machine already is compared with it by preflight_handed_over).
-snapshots_from=${FROM_SNAPSHOT:-} own_cluster=
-if [ -n "${FROM_CONTROL_PLANE:-}" ]; then
-  own_cluster=yes
-  initialized || snapshots_from=$HANDOVER
-elif [ -n "$snapshots_from" ] && trusts_ca_of "$snapshots_from"; then
-  own_cluster=yes
-fi
-# cpu request, cpu limit, memory request and limit (Mi) of the four static
-# pods: enough for a site of a hundred nodes, and no more than a workstation
-# can give beside its desktop. The API server's watch caches grow when a whole
-# site changes hands at once (every Node deleted and made again).
-RESOURCES='kube-apiserver 250m 2 1024 6144
-etcd 100m 1 384 1536
-kube-controller-manager 100m 1 192 1024
-kube-scheduler 50m 500m 96 512'
+. "$B/control-plane-state.sh"
 
 # install_tunnel: the tunnel as a host service (lib-tunnel.sh) with the key and the
 # configuration the machine has; its interface is not taken down in between. Of a machine
