@@ -208,11 +208,11 @@ func (r *Run) initializeStockMember(ctx context.Context, name string) error {
 	if len(plan.roles) == 0 && !plan.stateMissing && !plan.policyStale(r.Desired.StockExecutor) {
 		return nil
 	}
-	deployment, _, err := clusterAgent(ctx, member)
+	agent, err := clusterAgent(ctx, member)
 	if err != nil {
 		return err
 	}
-	reading, err := deploymentSettled(ctx, member, agentNamespace, deployment.Name, r.Desired.Clusters[name].Agent)
+	reading, err := deploymentSettled(ctx, member, agentNamespace, agent.Deployment.Name, r.Desired.Clusters[name].Agent)
 	if err != nil {
 		return err
 	}
