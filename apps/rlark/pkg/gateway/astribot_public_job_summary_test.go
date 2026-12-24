@@ -99,7 +99,7 @@ func TestJobSummaryKubeTenantFilterAndProjection(t *testing.T) {
 		users:     stubUserProvider{caller: &user{ID: "member", TenantIDs: []string{"team-a"}}},
 	}
 	c, recorder := publicJobTestContext("/api/v1/rlinf.io/v1alpha1/job-summaries?labelSelector=team%3Drobotics&limit=1&continue=cursor", "user")
-	g.handleListJobsKube(c, true)
+	g.handleListJobSummaries(c)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -141,7 +141,7 @@ func TestJobSummaryPersistenceTenantFilterAndPagination(t *testing.T) {
 		users:              stubUserProvider{caller: &user{ID: "member", TenantIDs: []string{"team-a"}}},
 	}
 	c, recorder := publicJobTestContext("/api/v1/rlinf.io/v1alpha1/job-summaries?labelSelector=team%3Drobotics&limit=2&offset=3", "user")
-	g.handleListFromPersistence(c, "jobs", true)
+	g.handleListJobSummaries(c)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
 	}
@@ -204,7 +204,7 @@ func TestJobListRawContractRemainsUnchanged(t *testing.T) {
 	client := clientset.NewSimpleClientset(summaryJob("raw-job", "team-a"))
 	g := &Gateway{kubeClient: client, accessors: registerAccessors(client)}
 	c, recorder := publicJobTestContext("/api/v1/rlinf.io/v1alpha1/jobs", roleAdmin)
-	g.handleListJobsKube(c, false)
+	g.handleListJobs(c)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
 	}

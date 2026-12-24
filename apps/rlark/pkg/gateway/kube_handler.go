@@ -451,36 +451,38 @@ func nodeListResponse(limit int64, items []rlarkiov1alpha1.Node, continueToken s
 
 // --- Generic Kubernetes client handlers using resourceAccessor ---
 
-func (g *Gateway) handleListJobsKube(c *gin.Context, summary bool) {
+// listJobsKube reads the Jobs a request may see from kcp, with the page size it asked for. When it returns false it
+// has answered the request.
+func (g *Gateway) listJobsKube(c *gin.Context) (*rlarkiov1alpha1.JobList, int, bool) {
 	a, ok := g.accessors["jobs"]
 	if !ok {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "unknown resource: jobs")
-		return
+		return nil, 0, false
 	}
 
 	scope, ok := g.tenantScopeFor(c, "jobs")
 	if !ok {
-		return
+		return nil, 0, false
 	}
 	if !authorizeTenantQuery(c, scope) {
-		return
+		return nil, 0, false
 	}
 
 	opts, err := parseKubeListOptions(c)
 	if err != nil {
 		respondInvalidQueryParam(c, err)
-		return
+		return nil, 0, false
 	}
 
 	result, err := a.list(c.Request.Context(), c.Query("namespace"), opts)
 	if err != nil {
 		respondKubeError(c, err.Error(), err)
-		return
+		return nil, 0, false
 	}
 	jobs := result.(*rlarkiov1alpha1.JobList)
 	if err := scope.restrictKubeList(jobs); err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to apply tenant scope")
-		return
+		return nil, 0, false
 	}
 	selectors := parseTagSelectors(c.Query("tagSelector"))
 	if len(selectors) > 0 {
@@ -492,14 +494,18 @@ func (g *Gateway) handleListJobsKube(c *gin.Context, summary bool) {
 		}
 		jobs.Items = items
 	}
-	if summary {
-		respondJobSummaries(c, jobs, int(opts.Limit))
+	return jobs, int(opts.Limit), true
+}
+
+func (g *Gateway) handleListJobsKube(c *gin.Context) {
+	jobs, limit, ok := g.listJobsKube(c)
+	if !ok {
 		return
 	}
 	// tagSelector removes items after the server already applied the window, so
 	// the reported window no longer describes the returned set. hasMore still
 	// reflects the untruncated server list and total is left to the server.
-	c.JSON(http.StatusOK, withListEnvelope(normalizedTenantObject(jobs), int(opts.Limit)))
+	c.JSON(http.StatusOK, withListEnvelope(normalizedTenantObject(jobs), limit))
 }
 
 func (g *Gateway) handleListJobTagsKube(c *gin.Context) {

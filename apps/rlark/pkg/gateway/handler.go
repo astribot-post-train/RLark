@@ -20,6 +20,7 @@ import (
 	rlarkiov1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 	"github.com/rlinf/rlark/apps/rlark/pkg/gateway/restore"
+	"github.com/rlinf/rlark/apps/rlark/pkg/persistence"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
 
@@ -259,7 +260,7 @@ func (g *Gateway) usePersistenceBackend(resource string) bool {
 func (g *Gateway) handleList(resource string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if g.usePersistenceBackend(resource) && g.persistenceBackend != nil {
-			g.handleListFromPersistence(c, resource, false)
+			g.handleListFromPersistence(c, resource)
 			return
 		}
 		g.handleListKube(c, resource)
@@ -277,12 +278,12 @@ func (g *Gateway) handleGet(resource string) gin.HandlerFunc {
 	}
 }
 
-func (g *Gateway) listJobs(c *gin.Context, summary bool) {
+func (g *Gateway) handleListJobs(c *gin.Context) {
 	if g.persistenceBackend != nil {
-		g.handleListFromPersistence(c, "jobs", summary)
+		g.handleListFromPersistence(c, "jobs")
 		return
 	}
-	g.handleListJobsKube(c, summary)
+	g.handleListJobsKube(c)
 }
 
 type jobTag struct {
@@ -300,29 +301,35 @@ func (g *Gateway) handleListJobTags(c *gin.Context) {
 
 // --- Database-backed read handlers ---
 
-// handleListFromPersistence 从持久化存储读列表（统一 PG 和 Secret）。
-func (g *Gateway) handleListFromPersistence(c *gin.Context, kind string, summary bool) {
+// listFromPersistence reads the objects a request may see from the persistence backend. When it returns false it has
+// answered the request.
+func (g *Gateway) listFromPersistence(c *gin.Context, kind string) (*persistence.ListResult, bool) {
 	scope, ok := g.tenantScopeFor(c, kind)
 	if !ok {
-		return
+		return nil, false
 	}
 	if !authorizeTenantQuery(c, scope) {
-		return
+		return nil, false
 	}
 
 	opts, err := g.parseListOptions(c)
 	if err != nil {
 		respondInvalidQueryParam(c, err)
-		return
+		return nil, false
 	}
 	scope.restrictListOptions(&opts)
 	result, err := g.persistenceBackend.List(c, kind, opts)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, err.Error())
-		return
+		return nil, false
 	}
-	if summary {
-		respondStoredJobSummaries(c, result)
+	return result, true
+}
+
+// handleListFromPersistence 从持久化存储读列表（统一 PG 和 Secret）。
+func (g *Gateway) handleListFromPersistence(c *gin.Context, kind string) {
+	result, ok := g.listFromPersistence(c, kind)
+	if !ok {
 		return
 	}
 	for _, item := range result.Items {

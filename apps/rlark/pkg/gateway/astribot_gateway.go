@@ -180,7 +180,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 		network.GET("/paths", g.getNetworkPaths)
 		network.GET("/paths/:id/samples", g.getNetworkSamples)
 	}
-	adminRlinfv1alpha1.GET("/job-summaries", func(c *gin.Context) { g.listJobs(c, true) })
+	adminRlinfv1alpha1.GET("/job-summaries", g.handleListJobSummaries)
 	jobSecrets := adminAPI.Group("/secrets")
 	{
 		jobSecrets.GET("", g.listJobSecrets)

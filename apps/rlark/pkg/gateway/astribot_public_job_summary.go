@@ -103,6 +103,19 @@ func summarizePublicJob(job rlarkiov1alpha1.Job) publicJobSummary {
 	}
 }
 
+// handleListJobSummaries lists the same Jobs as handleListJobs, each as its public summary.
+func (g *Gateway) handleListJobSummaries(c *gin.Context) {
+	if g.persistenceBackend != nil {
+		if result, ok := g.listFromPersistence(c, "jobs"); ok {
+			respondStoredJobSummaries(c, result)
+		}
+		return
+	}
+	if jobs, limit, ok := g.listJobsKube(c); ok {
+		respondJobSummaries(c, jobs, limit)
+	}
+}
+
 // respondStoredJobSummaries answers a list read from the persistence backend.
 func respondStoredJobSummaries(c *gin.Context, result *persistence.ListResult) {
 	items := make([]publicJobSummary, 0, len(result.Items))
