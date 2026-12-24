@@ -35,9 +35,11 @@ func main() {
 	var o options
 	flag.StringVar(&o.address, "addr", ":8081", "HTTP listen address")
 	flag.StringVar(&o.dbConfigFile, "db-config", "/etc/rlark/db-config.yaml", "PostgreSQL config file")
-	flag.StringVar(&o.upstreamTokenFile, "upstream-tokens", "/etc/rlark/iam/upstream-tokens.json", "IAM upstream service-account tokens file")
+	flag.StringVar(&o.upstreamTokenFile, "upstream-tokens", "/etc/rlark/iam/upstream-tokens.json",
+		"IAM upstream service-account tokens file")
 	flag.StringVar(&o.submissionKeyFile, "submission-signing-key", "", "Optional Ed25519 private key PEM for signing workload submissions")
-	flag.StringVar(&o.stationKeyFile, "station-operator-signing-key", "", "Opt-in Ed25519 private key PEM for the dedicated station gateway")
+	flag.StringVar(&o.stationKeyFile, "station-operator-signing-key", "",
+		"Opt-in Ed25519 private key PEM for the dedicated station gateway")
 	flag.StringVar(&o.stationCanaryUser, "station-operator-canary-user-id", "", "Limit the enabled station role to this stable IAM user ID")
 	flag.DurationVar(&o.sessionTTL, "session-ttl", 168*time.Hour, "IAM session lifetime")
 	flag.BoolVar(&o.cookieSecure, "cookie-secure", false, "Set Secure on the IAM session cookie")
@@ -133,14 +135,14 @@ func loadUpstreamTokens(filename string) (map[iam.Role]string, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("stat token file: %w", err)
+		return nil, err
 	}
 	if info.Mode().Perm()&0077 != 0 {
 		return nil, fmt.Errorf("token file permissions must be 0600 or stricter")
 	}
 	data, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, fmt.Errorf("read token file: %w", err)
+		return nil, err
 	}
 	var values map[string]string
 	if err := json.Unmarshal(data, &values); err != nil {

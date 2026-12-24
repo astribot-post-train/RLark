@@ -26,8 +26,8 @@ func (c *bufferedConn) Read(buffer []byte) (int, error) { return c.reader.Read(b
 // performs the ordinary pinned SSH/password handshake over the returned byte
 // stream. Only the relay token and target address are sent to the Hub.
 func DialRelay(ctx context.Context, relayEndpoint, token string, target Target, password []byte) (*ssh.Client, string, *Error) {
-	if strings.TrimSpace(token) == "" || strings.ContainsAny(token, "\r\n \t") {
-		return nil, "", &Error{RelayRejected, errors.New("relay token is missing or malformed")}
+	if strings.ContainsAny(token, "\r\n \t") {
+		return nil, "", &Error{RelayRejected, errors.New("relay token is malformed")}
 	}
 	conn, err := dialer.DialContext(ctx, "tcp", relayEndpoint)
 	if err != nil {
