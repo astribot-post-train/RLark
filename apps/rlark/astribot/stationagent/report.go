@@ -109,14 +109,11 @@ func collectSystemObservation() (stationidentity.Observation, error) {
 func parseBootTime(reader io.Reader) (time.Time, error) {
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) == 0 || fields[0] != "btime" {
+		value, found := strings.CutPrefix(scanner.Text(), "btime ")
+		if !found {
 			continue
 		}
-		if len(fields) != 2 {
-			return time.Time{}, errors.New("invalid /proc/stat btime field")
-		}
-		seconds, err := strconv.ParseInt(fields[1], 10, 64)
+		seconds, err := strconv.ParseInt(value, 10, 64)
 		if err != nil || seconds <= 0 {
 			return time.Time{}, errors.New("invalid /proc/stat boot time")
 		}
