@@ -114,46 +114,73 @@ func (r *provisionRun) agent(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	if err != nil {
 		return "", err
 	}
-	if err := r.g.installAgent(ctx, admin, rel, p); err != nil {
-		return "", err
-	}
-	// The agent reports in; its nodes, and so the Cluster, are online once their node agents run, which are the
-	// Cluster's declaration.
-	if err := r.g.waitCluster(ctx, p.Name, 5*time.Minute, "its agent connected", func(status rlarkv1alpha1.ClusterStatus) bool {
-		return meta.IsStatusConditionTrue(status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected)
-	}); err != nil {
-		return "the agent is installed", err
-	}
-	if err := r.g.declareNodeAgents(ctx, p, clusterUID, rel.Images["node-agent"]); err != nil {
-		return "the agent reports in", fmt.Errorf("declare the node agents and the cluster's type: %w", err)
-	}
-	m, err := stationmember.New(admin)
+	member, err := stationmember.New(admin)
 	if err != nil {
 		return "", err
 	}
-	nodeAgents, err := m.DaemonSetReady(ctx, "rlark-system", "rlark-agent-node", 5*time.Minute)
+	if readback, err := r.g.connectAgent(ctx, admin, rel, p); err != nil {
+		return readback, err
+	}
+	readback, err := r.g.bringNodeAgentsOnline(ctx, member, rel, p, clusterUID)
 	if err != nil {
-		return "the agent reports in", err
+		return readback, err
 	}
-	if err := r.g.waitCluster(ctx, p.Name, 5*time.Minute, "Online", func(status rlarkv1alpha1.ClusterStatus) bool {
-		return status.Phase == rlarkv1alpha1.ClusterOnline
-	}); err != nil {
-		return "the agent reports in; node agents " + nodeAgents, err
-	}
-	image := rel.Images["cluster-agent"]
-	digest := strings.TrimPrefix(image[strings.LastIndex(image, "@")+1:], "sha256:")
-	readback := fmt.Sprintf("Cluster %s Online (agent %s…); node agents %s", p.Name, provisioning.ShortDigest(digest), nodeAgents)
-
-	// The release reaches the cluster with an account of its own, which the release's tree states, at the address
-	// the site's names give the control plane's name (release.ReachedAs).
+	// Online took minutes, in which the Cluster can be deleted and its credentials cleared: one issued after that would
+	// stay for a cluster no one has.
 	if err := r.g.checkProvisionCluster(ctx, p, clusterUID); err != nil {
 		return readback, err
 	}
-	if err := release.IssueMemberCredential(ctx, m.Client, m.Dynamic, r.g.rawClient, p.Name, admin.Host, p.Status.Facts.ControlPlaneName,
-		[]byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID); err != nil {
-		return readback, fmt.Errorf("the release's credential: %w", err)
+	stored, err := r.g.issueReleaseCredential(ctx, member, rel, p)
+	return readback + stored, err
+}
+
+// connectAgent installs the cluster's agent and waits until it reports in.
+func (g *Service) connectAgent(
+	ctx context.Context, admin *rest.Config, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision,
+) (string, error) {
+	if err := g.installAgent(ctx, admin, rel, p); err != nil {
+		return "", err
 	}
-	return readback + "; the release's credential stored (" + release.CredentialNamespace + "/" + release.CredentialName(p.Name) + ")", nil
+	return "the agent is installed", g.waitCluster(ctx, p.Name, 5*time.Minute, "its agent connected", func(status rlarkv1alpha1.ClusterStatus) bool {
+		return meta.IsStatusConditionTrue(status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected)
+	})
+}
+
+// bringNodeAgentsOnline declares the node agents of a cluster whose agent reports in: its nodes, and so the Cluster, are
+// online once they run.
+func (g *Service) bringNodeAgentsOnline(
+	ctx context.Context, member *stationmember.Member, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision, clusterUID types.UID,
+) (string, error) {
+	const reported = "the agent reports in"
+	if err := g.declareNodeAgents(ctx, p, clusterUID, rel.Images["node-agent"]); err != nil {
+		return reported, fmt.Errorf("declare the node agents and the cluster's type: %w", err)
+	}
+	nodeAgents, err := member.DaemonSetReady(ctx, "rlark-system", "rlark-agent-node", 5*time.Minute)
+	if err != nil {
+		return reported, err
+	}
+	if err := g.waitCluster(ctx, p.Name, 5*time.Minute, "Online", func(status rlarkv1alpha1.ClusterStatus) bool {
+		return status.Phase == rlarkv1alpha1.ClusterOnline
+	}); err != nil {
+		return reported + "; node agents " + nodeAgents, err
+	}
+	image := rel.Images["cluster-agent"]
+	digest := strings.TrimPrefix(image[strings.LastIndex(image, "@")+1:], "sha256:")
+	return fmt.Sprintf("Cluster %s Online (agent %s…); node agents %s", p.Name, provisioning.ShortDigest(digest), nodeAgents), nil
+}
+
+// issueReleaseCredential gives the release an account of its own in the cluster, which the release's tree states, at the
+// address the site's names give the control plane's name (release.ReachedAs).
+func (g *Service) issueReleaseCredential(
+	ctx context.Context, member *stationmember.Member, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision,
+) (string, error) {
+	if err := release.IssueMemberCredential(
+		ctx, member.Client, member.Dynamic, g.rawClient, p.Name, member.Config.Host, p.Status.Facts.ControlPlaneName,
+		[]byte(rel.Files[releaseFileReleaseMemberRBAC]), p.UID,
+	); err != nil {
+		return "", fmt.Errorf("the release's credential: %w", err)
+	}
+	return "; the release's credential stored (" + release.CredentialNamespace + "/" + release.CredentialName(p.Name) + ")", nil
 }
 
 // registryPullSecrets returns all pull secrets delivered to agentID and the name of the one for relRegistry.
