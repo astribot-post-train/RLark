@@ -33,7 +33,7 @@ func RobotCameraAddress(pod, path string) string {
 }
 
 // RunningRobotAddon looks up the authorized node and the standing robot Addon Pod on it.
-func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok bool) {
+func (r MemberNodes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok bool) {
 	if agent, ok = r.robotCluster(c); !ok {
 		return "", "", false
 	}
@@ -46,7 +46,7 @@ func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok b
 
 // robotAddonPod is the s1u-robot Pod that runs on the node, by its labels alone: reading the DaemonSet as well would
 // delay every picture.
-func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (string, *refuse.Refusal) {
+func (r MemberNodes) robotAddonPod(ctx context.Context, agent, node string) (string, *refuse.Refusal) {
 	pods, status, err := r.ReadMember.robotAddonPodsOn(ctx, agent, node)
 	if status == 0 {
 		return "", refuse.Unavailable(fmt.Sprintf("the cluster's Pods: %v", err))

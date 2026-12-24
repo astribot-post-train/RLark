@@ -51,7 +51,10 @@ func openCameraViewer(c *gin.Context) (*cameraViewer, bool) {
 	}
 	ctx, leave := context.WithCancel(c.Request.Context())
 	c.Request = c.Request.WithContext(ctx)
-	v := &cameraViewer{conn: conn, gone: ctx.Done(), dial: time.AfterFunc(cameraDialTimeout, leave), credits: make(chan struct{}, cameraFramesInFlight)}
+	v := &cameraViewer{
+		conn: conn, gone: ctx.Done(), dial: time.AfterFunc(cameraDialTimeout, leave),
+		credits: make(chan struct{}, cameraFramesInFlight),
+	}
 	for range cameraFramesInFlight {
 		v.credits <- struct{}{}
 	}

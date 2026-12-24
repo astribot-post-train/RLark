@@ -119,7 +119,12 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 	if err != nil {
 		return errMachineRequest
 	}
-	admit, err := a.judge(ctx, target, MachineView(object, a.joins, nil))
+	machine, err := typedobject.Decode[stationv1alpha1.Machine](object)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "read Machine")
+		return errMachineRequest
+	}
+	admit, err := a.judge(ctx, target, MachineView(&machine, a.joins, nil))
 	if err != nil {
 		return err
 	}
@@ -144,7 +149,8 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, view Machine) (*stationv1alpha1.MachineAdmit, error) {
 	switch {
 	case view.Joining:
-		return nil, fmt.Errorf("the machine is being joined to cluster %s already, as %s asked at %s", view.AdmitClusterID, view.RequestedBy, view.RequestedAt)
+		return nil, fmt.Errorf("the machine is being joined to cluster %s already, as %s asked at %s",
+			view.AdmitClusterID, view.RequestedBy, view.RequestedAt)
 	case !view.Admissible:
 		return nil, errors.New("the machine cannot be admitted as it is")
 	case target.Number != nil && view.NodeName != "":

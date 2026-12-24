@@ -62,7 +62,7 @@ func respondMachineChanged(c *gin.Context, change func(ctx context.Context, name
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=, newest sighting first, with the classes.
 func (g *Gateway) handleListMachines(c *gin.Context) {
 	ctx := c.Request.Context()
-	list, err := g.machines().List(ctx, metav1.ListOptions{})
+	machines, err := typedobject.List[stationv1alpha1.Machine](ctx, g.machines(), metav1.ListOptions{})
 	if err != nil {
 		respondUnavailable(c, machineRequestFailed)
 		return
@@ -87,9 +87,9 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		return
 	}
 	site, phase := c.Query("site"), c.Query("phase")
-	items := make([]stations.Machine, 0, len(list.Items))
-	for i := range list.Items {
-		view := stations.MachineView(&list.Items[i], joins, classes)
+	items := make([]stations.Machine, 0, len(machines))
+	for i := range machines {
+		view := stations.MachineView(&machines[i], joins, classes)
 		if (site == "" || view.Site == site) && (phase == "" || view.Phase == phase) {
 			items = append(items, view)
 		}

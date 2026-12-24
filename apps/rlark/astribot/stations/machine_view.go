@@ -5,13 +5,10 @@ import (
 	"slices"
 	"strconv"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -155,13 +152,10 @@ type MachineClassPassword struct {
 
 // MachineView is a Machine as the list shows it, with the join of its
 // present request among joins (each Machine's join records, by its name).
-func MachineView(object *unstructured.Unstructured, joins map[string][]*MachineJoin, classes map[string]MachineClass) Machine {
-	machine, err := typedobject.Decode[stationv1alpha1.Machine](object)
-	if err != nil {
-		log.GetLogger().Error(err, "decode Machine", "name", object.GetName())
-	}
+func MachineView(machine *stationv1alpha1.Machine, joins map[string][]*MachineJoin, classes map[string]MachineClass) Machine {
 	spec, status, entry := machine.Spec, machine.Status, machine.Status.Entry
-	admit, identity := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{}), ptr.Deref(status.ObservedIdentity, stationv1alpha1.NodeIdentityObservation{})
+	admit := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{})
+	identity := ptr.Deref(status.ObservedIdentity, stationv1alpha1.NodeIdentityObservation{})
 	view := Machine{
 		Name: machine.Name, Site: spec.Site, NodeClass: spec.NodeClass, Source: spec.Source,
 

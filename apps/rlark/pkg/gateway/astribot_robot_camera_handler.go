@@ -35,9 +35,10 @@ func (g *Gateway) memberNodes() stations.MemberNodes {
 	}
 }
 
-func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
-	return stations.CameraRoutes{
-		MemberNodes: g.memberNodes(),
+func (g *Gateway) registerStationCameraRoutes(nodes gin.IRouter) {
+	members := g.memberNodes()
+	stations.CameraRoutes{
+		MemberNodes: members,
 		AdmitStream: func(c *gin.Context) (func(), bool) {
 			owner := cameraStreamOwner(c)
 			if !g.cameraStreams.Acquire(owner, g.config.CameraMaxLiveStreams, g.config.CameraMaxLiveStreamsPerUser) {
@@ -47,13 +48,10 @@ func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
 			}
 			return func() { g.cameraStreams.Release(owner) }, true
 		},
-	}
-}
-
-func (g *Gateway) registerStationCameraRoutes(nodes gin.IRouter) {
-	g.stationCameraRoutes().Register(nodes, requireOperator())
+	}.Register(nodes)
+	stations.StationLogRoutes{MemberNodes: members}.Register(nodes, requireOperator())
 	stations.HardwareRoutes{
-		MemberNodes: g.memberNodes(), IsAdmin: isAdmin, MayReadSummary: mayReadHardwareSummary,
+		MemberNodes: members, IsAdmin: isAdmin, MayReadSummary: mayReadHardwareSummary,
 	}.Register(nodes, requireOperator())
 	nodes.POST("/:name/cameras/:camera/whep", requireAdmin(), g.openCameraWHEP)
 	nodes.PUT("/:name/cameras/:camera/whep/:session", requireAdmin(), g.updateCameraWHEP)

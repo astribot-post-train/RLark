@@ -168,7 +168,8 @@ func (r ControlRoutes) release(c *gin.Context) {
 // which renew more often than that, keep them instead of the whole site being
 // let go at once.
 func (r ControlRoutes) SweepClaims(ctx context.Context) {
-	for quiet, listed := time.Minute, true; ; {
+	quiet, listed := time.Minute, true
+	for {
 		select {
 		case <-ctx.Done():
 			return

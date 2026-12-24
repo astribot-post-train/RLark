@@ -88,7 +88,7 @@ func (s Service) stoppedJoin(ctx context.Context, machine *stationv1alpha1.Machi
 // afresh), with its joins: a Machine found anew counts its generations from 1, and a join left of the same name would
 // read as its own, already spent.
 func (s Service) Forget(ctx context.Context, name, actor string) *refuse.Refusal {
-	machine, err := s.Machines.Get(ctx, name, metav1.GetOptions{})
+	machine, err := typedobject.Get[stationv1alpha1.Machine](ctx, s.Machines, name)
 	if err != nil {
 		return machineLookupRefusal(err)
 	}
@@ -96,7 +96,7 @@ func (s Service) Forget(ctx context.Context, name, actor string) *refuse.Refusal
 	if err != nil {
 		return errOperationLookup
 	}
-	view := stations.MachineView(machine, joins, nil)
+	view := stations.MachineView(&machine, joins, nil)
 	if view.Phase == string(stationv1alpha1.MachineJoined) || view.Joining {
 		return refuse.New(http.StatusConflict, "MACHINE_IN_USE",
 			"the machine is a node or its join is under way: remove the node or let the join stop first")
@@ -105,7 +105,7 @@ func (s Service) Forget(ctx context.Context, name, actor string) *refuse.Refusal
 	if refused != nil {
 		return refused
 	}
-	asRead := metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(machine.GetUID()))}
+	asRead := metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(machine.UID))}
 	err = s.Machines.Delete(ctx, name, asRead)
 	if refused := refuse.Delete(err, "MACHINE_DELETE_FAILED", "machine delete failed"); refused != nil {
 		return refused

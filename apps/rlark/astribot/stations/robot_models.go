@@ -6,10 +6,10 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -21,7 +21,8 @@ type RobotModelRoutes struct {
 	Station        dynamic.Interface
 	NodeJoinModels func(context.Context) ([]string, error)
 	// Capabilities is what the console may show of a model's bodies (the station's body-state handler's).
-	Capabilities func(model string) json.RawMessage
+	Capabilities   func(model string) json.RawMessage
+	RespondRefusal func(*gin.Context, *refuse.Refusal)
 }
 
 func (r RobotModelRoutes) Register(admin *gin.RouterGroup) {
@@ -42,12 +43,12 @@ func (r RobotModelRoutes) list(c *gin.Context) {
 	ctx := c.Request.Context()
 	models, err := typedobject.List[stationv1alpha1.RobotModel](ctx, r.Station.Resource(RobotModelsResource), metav1.ListOptions{})
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "RobotModel request failed"})
+		r.RespondRefusal(c, refuse.Unavailable("RobotModel request failed"))
 		return
 	}
 	references, err := r.allReferences(ctx)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "RobotModel reference request failed"})
+		r.RespondRefusal(c, refuse.Unavailable("RobotModel reference request failed"))
 		return
 	}
 	items := make([]robotModelView, 0, len(models))
@@ -64,20 +65,17 @@ func (r RobotModelRoutes) remove(c *gin.Context) {
 	ctx, name := c.Request.Context(), c.Param("name")
 	references, err := r.allReferences(ctx)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "RobotModel reference request failed"})
+		r.RespondRefusal(c, refuse.Unavailable("RobotModel reference request failed"))
 		return
 	}
 	if counts := *references.of(name); counts.NodeClasses+counts.Nodes+counts.Machines+counts.NodeAdmissions+counts.NodeJoins > 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "RobotModel is referenced and cannot be deleted", "references": counts})
+		r.RespondRefusal(c, &refuse.Refusal{Status: http.StatusConflict, Message: "RobotModel is referenced and cannot be deleted",
+			Details: map[string]any{"references": counts}})
 		return
 	}
 	err = r.Station.Resource(RobotModelsResource).Delete(ctx, name, metav1.DeleteOptions{})
-	if apierrors.IsNotFound(err) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "RobotModel not found"})
-		return
-	}
-	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "RobotModel could not be deleted"})
+	if refused := refuse.Lookup(err, "RobotModel not found", "RobotModel could not be deleted"); refused != nil {
+		r.RespondRefusal(c, refused)
 		return
 	}
 	c.Status(http.StatusNoContent)

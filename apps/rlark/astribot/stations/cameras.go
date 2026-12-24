@@ -16,16 +16,14 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
-// CameraRoutes reads a robot through its model Addon's Pod: the cameras and the Station container's log.
+// CameraRoutes reads a robot's cameras through its model Addon's Pod.
 type CameraRoutes struct {
 	MemberNodes
 	// AdmitStream holds a place for one live stream, or answers the request itself and says no.
 	AdmitStream func(*gin.Context) (release func(), ok bool)
 }
 
-// Register mounts camera routes and applies the operator guard to station logs.
-func (r CameraRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
-	nodes.GET("/:name/station-logs", requireOperator, r.stationLogs)
+func (r CameraRoutes) Register(nodes gin.IRouter) {
 	nodes.GET("/:name/cameras", r.cameras)
 	nodes.GET("/:name/cameras/:camera", r.cameras)
 	nodes.GET("/:name/cameras/:camera/stream", r.cameraStream)

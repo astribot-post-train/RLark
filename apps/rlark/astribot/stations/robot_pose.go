@@ -85,12 +85,12 @@ func (r RobotRoutes) home(ctx context.Context, caller robotCaller, robot robotRe
 	if refused == nil {
 		refused = undriven(node)
 	}
-	if refused != nil {
-		if refused.Status == http.StatusNotFound || refused.Status == http.StatusConflict {
-			return refusedOutcome(refused)
-		}
+	if refused != nil && refused.Status != http.StatusNotFound && refused.Status != http.StatusConflict {
 		// Not the management API's own status: its 504 would say that the robot may move.
 		return robotOutcome{http.StatusBadGateway, "not_started: " + refused.Message}
+	}
+	if refused != nil {
+		return refusedOutcome(refused)
 	}
 	check := r.askPose(ctx, caller, robot, map[string]any{"action": "check"})
 	if check.status == http.StatusConflict {

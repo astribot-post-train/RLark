@@ -37,8 +37,8 @@ type ControlRoutes struct {
 // Register mounts the station operations with the caller’s shared operator middleware.
 func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
 	nodes.PUT("/:name/station-mark", requireOperator, r.setMark)
-	nodes.PUT("/:name/robot-call", requireOperator, r.setSwitch(robotCall, "active"))
-	nodes.PUT("/:name/robot-call-mute", requireOperator, r.setSwitch(robotCallMute, "muted"))
+	nodes.PUT("/:name/robot-call", requireOperator, r.setCall)
+	nodes.PUT("/:name/robot-call-mute", requireOperator, r.setCallMute)
 	nodes.PUT("/:name/robot-pose", requireOperator, r.setPose)
 	nodes.POST("/:name/robot-restart", r.notHeld, r.restart)
 	nodes.PUT("/:name/station", requireOperator, r.setName)
@@ -51,7 +51,11 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 const RobotIDLabel = "rlark.io/robot-id"
 
 // RobotHolderLabel is who drives a robot: its vendor's software or RLark.
-const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = stationv1alpha1.RobotHolderLabel, stationv1alpha1.RobotHeldVendor, stationv1alpha1.RobotHeldRLark
+const (
+	RobotHolderLabel = stationv1alpha1.RobotHolderLabel
+	RobotHeldVendor  = stationv1alpha1.RobotHeldVendor
+	RobotHeldRLark   = stationv1alpha1.RobotHeldRLark
+)
 
 // HeldByVendor says whether a Node is of a robot its vendor holds: no agent runs on it, and station-controller
 // beats for it while its tunnel answers.

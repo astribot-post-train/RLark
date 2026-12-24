@@ -103,7 +103,7 @@ func TestHostThermalAndLogicalCPUs(t *testing.T) {
 }
 
 func TestHostHistoryScopeAndGaps(t *testing.T) {
-	admin, member := false, "m"
+	admin := false
 	reads, recreated := 0, ""
 	routes := HardwareRoutes{IsAdmin: func(*gin.Context) bool { return admin }, MemberNodes: MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
 		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) { c.AbortWithStatus(refused.Status) },
@@ -117,7 +117,7 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 				q := u.Query()
 				require.Contains(t, q.Get("query"), `node="r",member_uid="m"`)
 				require.Equal(t, "300", q.Get("step"))
-				body = fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"member_uid":"%s","management_uid":"g","node":"r"},"values":[[%s,"0"],[%s,"75.3"]]}SECOND]}}`, member, q.Get("start"), q.Get("end"))
+				body = fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"member_uid":"m","management_uid":"g","node":"r"},"values":[[%s,"0"],[%s,"75.3"]]}SECOND]}}`, q.Get("start"), q.Get("end"))
 				start, err := strconv.ParseInt(q.Get("start"), 10, 64)
 				require.NoError(t, err)
 				body = strings.Replace(body, "SECOND", strings.Replace(recreated, "%d", fmt.Sprint(start+300), 1), 1)
@@ -139,9 +139,6 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 		read(q, 400)
 	}
 	require.Zero(t, reads)
-	member = "old"
-	read(valid, 503)
-	member = "m"
 	body := read(valid, 200)
 	require.Contains(t, body, `"values":[0,null,`)
 	require.Contains(t, body, `,75.3]`)

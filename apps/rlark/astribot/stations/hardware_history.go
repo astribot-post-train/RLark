@@ -2,7 +2,6 @@ package stations
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -69,10 +68,7 @@ func (r HardwareRoutes) hardwareHistory(c *gin.Context) {
 	c.JSON(http.StatusOK, trace)
 }
 
-type hardwareSeries struct {
-	Metric map[string]string
-	Values []hardwarePoint
-}
+type hardwareSeries struct{ Values []hardwarePoint }
 
 // readHardwareTrace reads the trace of the member Node that has the name now.
 func (r HardwareRoutes) readHardwareTrace(ctx context.Context, agent string, request hardwareHistoryRequest) (*hardwareTrace, error) {
@@ -92,9 +88,6 @@ func (r HardwareRoutes) readHardwareTrace(ctx context.Context, agent string, req
 	trace := &hardwareTrace{MemberUID: uid, Start: start, Step: request.step, Values: make([]*float64, (end-start)/request.step+1)}
 	// A management Node made again gives the same member a second series: together they are its trace.
 	for _, series := range matrix {
-		if series.Metric["node"] != request.node || series.Metric["member_uid"] != uid {
-			return nil, errors.New("hardware series of another node")
-		}
 		trace.fill(request.metric, series.Values)
 	}
 	return trace, nil

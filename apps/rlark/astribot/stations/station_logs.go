@@ -14,8 +14,15 @@ import (
 // stationLogLimit bounds a log in bytes: a kubelet asked for so many may answer with slightly more.
 const stationLogLimit = 128 << 10
 
+// StationLogRoutes reads the log of the Station container in a robot's model Addon.
+type StationLogRoutes struct{ MemberNodes }
+
+func (r StationLogRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
+	nodes.GET("/:name/station-logs", requireOperator, r.stationLogs)
+}
+
 // stationLogs reads the bounded tail of the standing Station container.
-func (r CameraRoutes) stationLogs(c *gin.Context) {
+func (r StationLogRoutes) stationLogs(c *gin.Context) {
 	agent, pod, ok := r.RunningRobotAddon(c)
 	if !ok {
 		return
@@ -29,7 +36,7 @@ func (r CameraRoutes) stationLogs(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"logs": logs})
 }
 
-func (r CameraRoutes) readStationLogs(ctx context.Context, agent, pod string) (string, *refuse.Refusal) {
+func (r StationLogRoutes) readStationLogs(ctx context.Context, agent, pod string) (string, *refuse.Refusal) {
 	path := fmt.Sprintf("%s/%s/log?container=station&tailLines=200&limitBytes=%d", robotAddonPods, pod, stationLogLimit)
 	answer, err := r.ReadMember(ctx, agent, path)
 	if err != nil {
