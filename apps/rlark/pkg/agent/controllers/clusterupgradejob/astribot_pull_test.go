@@ -49,7 +49,7 @@ func TestImageOnlyAttemptDoesNotUseStockState(t *testing.T) {
 	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(child).WithObjects(child).Build()
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&batchv1.Job{}).Build()
 	driver := NewK8sDriver(kube, "lab")
-	driver.policy = &clusterupgrade.JobPolicy{Deployment: "agent", ExecutorImage: image}
+	driver.attempt = attemptUnder(&clusterupgrade.JobPolicy{Deployment: "agent", ExecutorImage: image})
 	driver.stateStore = blockedStateStore{t}
 	run := &pullRun{
 		pullReconciler: &pullReconciler{c: NewClusterUpgradeJobController(base.Controller{ManagementClient: management})},

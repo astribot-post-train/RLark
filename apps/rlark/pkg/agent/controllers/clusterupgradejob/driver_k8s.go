@@ -24,7 +24,7 @@ type K8sDriver struct {
 	namespace         string
 	managementCluster string
 	stateStore        StateStore
-	policy            *clusterupgrade.JobPolicy
+	attempt           attemptKind
 }
 
 // NewK8sDriver creates a K8sDriver.
@@ -34,21 +34,19 @@ func NewK8sDriver(c client.Client, managementCluster string) *K8sDriver {
 		namespace:         StateStoreNamespace,
 		managementCluster: managementCluster,
 		stateStore:        NewConfigMapStateStore(c),
+		attempt:           upstreamAttempt{},
 	}
 }
 
-// StateStore returns the ConfigMap-backed StateStore.
+// StateStore returns the ConfigMap-backed StateStore, as far as the attempt's mode leaves it to this agent.
 func (d *K8sDriver) StateStore() StateStore {
-	return d.stateStore
+	return d.attempt.stateStore(d.stateStore)
 }
 
 // PrepareConfig stores the merged deploy config as a ConfigMap.
 // The configRef returned is the ConfigMap name.
 func (d *K8sDriver) PrepareConfig(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, config string) (string, error) {
-	if err := d.validateAttempt(ctx, job, config); err != nil {
-		return "", err
-	}
-	cmName := d.attemptName(job) + "-config"
+	cmName := d.attempt.jobName(job) + "-config"
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      cmName,
@@ -58,14 +56,16 @@ func (d *K8sDriver) PrepareConfig(ctx context.Context, job *rlarkv1alpha1.Cluste
 			"deploy-config.yaml": config,
 		},
 	}
-	d.bindConfig(cm, job)
+	if err := d.attempt.bindConfig(ctx, d.client, job, cm); err != nil {
+		return "", err
+	}
 	if err := d.client.Create(ctx, cm); err != nil {
 		// Tolerate AlreadyExists in case the agent restarted after creating
 		// the ConfigMap but before recording the job status.
 		if !apierrors.IsAlreadyExists(err) {
 			return "", fmt.Errorf("create upgrade configmap: %w", err)
 		}
-		if err := d.verifyExistingConfig(ctx, cm); err != nil {
+		if err := d.attempt.adoptConfig(ctx, d.client, cm); err != nil {
 			return "", err
 		}
 	}
@@ -76,7 +76,7 @@ func (d *K8sDriver) PrepareConfig(ctx context.Context, job *rlarkv1alpha1.Cluste
 func (d *K8sDriver) CleanupConfig(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) error {
 	err := d.client.Delete(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      d.attemptName(job) + "-config",
+			Name:      d.attempt.jobName(job) + "-config",
 			Namespace: d.namespace,
 		},
 	})
@@ -131,7 +131,7 @@ func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.Cluster
 
 	// Use a stable job name so that a restarted agent can find the existing job
 	// instead of creating a duplicate.
-	jobName := d.attemptName(job)
+	jobName := d.attempt.jobName(job)
 	k8sJob := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      jobName,
@@ -169,12 +169,12 @@ func (d *K8sDriver) StartUpgrade(ctx context.Context, job *rlarkv1alpha1.Cluster
 		},
 	}
 
-	d.configureJob(k8sJob, job)
+	d.attempt.configureJob(k8sJob, job, d.managementCluster)
 	if err := d.client.Create(ctx, k8sJob); err != nil {
 		// If the job already exists (e.g. agent restarted after creating it),
 		// return the existing job name so the caller can resume monitoring.
 		if apierrors.IsAlreadyExists(err) {
-			if err := d.verifyExistingJob(ctx, job, k8sJob); err != nil {
+			if err := d.attempt.adoptJob(ctx, d.client, job, k8sJob); err != nil {
 				return "", err
 			}
 			return jobName, nil
@@ -201,13 +201,11 @@ func (d *K8sDriver) CheckJobResult(ctx context.Context, child *rlarkv1alpha1.Clu
 		return nil, err
 	}
 
-	if d.policy != nil {
-		if !d.ownsAttempt(child, &k8sJob) {
-			return &JobResult{Status: JobStatusFailed, ExitCode: -1, Message: "the local upgrade Job does not belong to this attempt"}, nil
-		}
-		if k8sJob.Spec.PodFailurePolicy != nil {
-			return d.retriedJobResult(ctx, &k8sJob)
-		}
+	if !d.attempt.owns(child, &k8sJob) {
+		return &JobResult{Status: JobStatusFailed, ExitCode: -1, Message: "the local upgrade Job does not belong to this attempt"}, nil
+	}
+	if k8sJob.Spec.PodFailurePolicy != nil {
+		return d.retriedJobResult(ctx, &k8sJob)
 	}
 
 	if k8sJob.Status.Active > 0 {

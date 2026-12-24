@@ -12,20 +12,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 )
 
-// UpgradeMode is what the Job of an attempt runs. It decides who reads and writes rlark-state, the image and
-// configuration the upstream installer goes back to.
-type UpgradeMode string
-
-const (
-	// UpgradeModeUpstream runs the upstream installer; this agent keeps rlark-state around it.
-	UpgradeModeUpstream UpgradeMode = "upstream"
-	// UpgradeModeLockedStock runs the upstream installer under the member's Lease; the Job itself writes rlark-state.
-	UpgradeModeLockedStock UpgradeMode = "locked-stock"
-	// UpgradeModeImages only changes the Agents' images. The Job reads its rollback baseline from the live objects and
-	// leaves a checkpoint of its own; rlark-state is neither read nor written.
-	UpgradeModeImages UpgradeMode = "images"
-)
-
 // jobPolicy is the member policy an attempt runs under; nil is the upstream installer.
 func (r *pullReconciler) jobPolicy(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (*clusterupgrade.JobPolicy, error) {
 	if job.Status.Phase == rlarkv1alpha1.ClusterUpgradeJobUpgrading {

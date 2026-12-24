@@ -42,7 +42,7 @@ func (r *pullReconciler) newDriver(ctx context.Context, job *rlarkv1alpha1.Clust
 	if err != nil {
 		return nil, err
 	}
-	driver.policy = policy
+	driver.attempt = attemptUnder(policy)
 	return driver, nil
 }
 
@@ -105,19 +105,16 @@ func (r *pullRun) startUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUp
 
 	var currentImage string
 	newConfig := job.Spec.ConfigPatch
-	mode := r.driver.Mode()
-	if mode != UpgradeModeImages {
-		state, err := r.driver.StateStore().Get(ctx)
-		switch {
-		case apierrors.IsNotFound(err):
-			r.log.Info("previous upgrade record absent")
-		case err != nil:
-			return ctrl.Result{}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobFailed, "", fmt.Sprintf("get state: %v", err))
-		default:
-			currentImage = state.Image
-			if newConfig == "" {
-				newConfig = state.DeployConfig
-			}
+	state, err := r.driver.StateStore().Get(ctx)
+	switch {
+	case apierrors.IsNotFound(err):
+		r.log.Info("previous upgrade record absent")
+	case err != nil:
+		return ctrl.Result{}, r.updateStatus(ctx, job, rlarkv1alpha1.ClusterUpgradeJobFailed, "", fmt.Sprintf("get state: %v", err))
+	default:
+		currentImage = state.Image
+		if newConfig == "" {
+			newConfig = state.DeployConfig
 		}
 	}
 
@@ -127,7 +124,7 @@ func (r *pullRun) startUpgrade(ctx context.Context, job *rlarkv1alpha1.ClusterUp
 	}
 
 	effectiveJob := job
-	if mode == UpgradeModeUpstream && currentImage == "" && job.Spec.AutoRollback {
+	if r.driver.Mode() == UpgradeModeUpstream && currentImage == "" && job.Spec.AutoRollback {
 		r.log.Info("first upgrade, disabling auto rollback")
 		jobCopy := job.DeepCopy()
 		jobCopy.Spec.AutoRollback = false
@@ -199,18 +196,18 @@ func (r *pullRun) handleJobNotFound(ctx context.Context, job *rlarkv1alpha1.Clus
 	return r.handleUpgradeFailure(ctx, job, JobResult{ExitCode: -1})
 }
 
-// Only the upstream installer leaves rlark-state to this agent; the other modes' Jobs record their own outcome.
+// handleUpgradeSuccess persists state and marks the job succeeded.
+// A Save failure is returned as an error so the controller retries before
+// declaring success.
 func (r *pullRun) handleUpgradeSuccess(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob) (ctrl.Result, error) {
 	r.log.Info("upgrade succeeded", "name", job.Name)
 
-	if r.driver.Mode() == UpgradeModeUpstream {
-		if err := r.driver.StateStore().Save(ctx, &ClusterState{
-			Image:        job.Spec.Image,
-			DeployConfig: job.Spec.ConfigPatch,
-		}); err != nil {
-			r.log.Error(err, "save state")
-			return ctrl.Result{}, fmt.Errorf("save state after upgrade: %w", err)
-		}
+	if err := r.driver.StateStore().Save(ctx, &ClusterState{
+		Image:        job.Spec.Image,
+		DeployConfig: job.Spec.ConfigPatch,
+	}); err != nil {
+		r.log.Error(err, "save state")
+		return ctrl.Result{}, fmt.Errorf("save state after upgrade: %w", err)
 	}
 
 	if err := r.driver.CleanupConfig(ctx, job); err != nil {
