@@ -17,6 +17,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -106,7 +107,7 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	if err != nil {
 		return nil, err
 	}
-	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, k.Management.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
+	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, k.Management.Resource(stationresource.RLarkClusterGVR), metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list station clusters: %w", err)
 	}
@@ -114,7 +115,7 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	for _, cluster := range clusters {
 		namespace := cluster.Spec.AgentNamespace
 		active := namespace != "" && !cluster.Spec.Delisted && cluster.DeletionTimestamp == nil
-		if active && scope.Allows(cluster.Name, string(cluster.UID)) && stationidentity.OwnsNamespaceAlone(clusters, cluster.Name, namespace) {
+		if active && scope.Allows(cluster.Name, string(cluster.UID)) && rlarkv1alpha1.OwnsNamespaceAlone(clusters, cluster.Name, namespace) {
 			name := cmp.Or(cluster.Spec.DisplayName, cluster.Name)
 			result = append(result, member{ID: cluster.Name, Name: name, Namespace: namespace})
 		}

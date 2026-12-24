@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
@@ -179,7 +179,7 @@ func (r *provisionRun) adminConf(ctx context.Context) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return secret.Data[stationidentity.ControlPlaneKubeconfig], nil
+		return secret.Data[stationresource.ControlPlaneKubeconfig], nil
 	}
 	machine, err := r.needMachine(ctx)
 	if err != nil {

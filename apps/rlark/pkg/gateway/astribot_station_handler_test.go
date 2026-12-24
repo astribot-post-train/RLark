@@ -10,7 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -20,12 +20,12 @@ import (
 
 func stationHandlerClient(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.RLarkClusterGVR:      "ClusterList",
-		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList",
-		stationidentity.RLarkNodeGVR:         "NodeList",
-		stationidentity.NodeOperationGVR:     "NodeOperationList",
-		stationidentity.MachineGVR:           "MachineList",
-		stationidentity.NodeAdmissionGVR:     "NodeAdmissionList",
+		stationresource.RLarkClusterGVR:      "ClusterList",
+		stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList",
+		stationresource.RLarkNodeGVR:         "NodeList",
+		stationresource.NodeOperationGVR:     "NodeOperationList",
+		stationresource.MachineGVR:           "MachineList",
+		stationresource.NodeAdmissionGVR:     "NodeAdmissionList",
 	}, objects...)
 }
 
@@ -126,7 +126,7 @@ func TestGetStationRequiresCluster(t *testing.T) {
 func TestListStationsScopedUpstreamListFailure(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	client := stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"))
-	client.PrependReactor("list", stationidentity.NetworkEnrollmentGVR.Resource, func(action kubetesting.Action) (bool, runtime.Object, error) {
+	client.PrependReactor("list", stationresource.NetworkEnrollmentGVR.Resource, func(action kubetesting.Action) (bool, runtime.Object, error) {
 		if namespace := action.GetNamespace(); namespace != "agent-a" {
 			t.Fatalf("List namespace = %q, want agent-a", namespace)
 		}

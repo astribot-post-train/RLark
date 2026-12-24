@@ -7,8 +7,6 @@ import (
 	"slices"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/util/retry"
@@ -69,17 +67,13 @@ func siteIn(network *stationv1alpha1.SiteNetwork, name string) (*stationv1alpha1
 
 // siteScan is a site's last scan, without an ID when it has none, and the SiteNetwork it is stored on.
 type siteScan struct {
-	scan       Scan
-	rawNetwork *unstructured.Unstructured
-	network    stationv1alpha1.SiteNetwork
-	site       *stationv1alpha1.SiteNetworkSite
+	scan    Scan
+	network stationv1alpha1.SiteNetwork
+	site    *stationv1alpha1.SiteNetworkSite
 }
 
 func (s Service) lastScan(ctx context.Context, name string) (last siteScan, err error) {
-	if last.rawNetwork, err = s.SiteNetworks.Get(ctx, "default", metav1.GetOptions{}); err != nil {
-		return last, err
-	}
-	if last.network, err = typedobject.Decode[stationv1alpha1.SiteNetwork](last.rawNetwork); err != nil {
+	if last.network, err = typedobject.Get[stationv1alpha1.SiteNetwork](ctx, s.SiteNetworks, "default"); err != nil {
 		return last, err
 	}
 	site, refused := siteIn(&last.network, name)
@@ -87,7 +81,7 @@ func (s Service) lastScan(ctx context.Context, name string) (last siteScan, err 
 		return last, refused
 	}
 	last.site = site
-	last.scan, err = Of(last.rawNetwork, name)
+	last.scan, err = Of(&last.network, name)
 	return last, err
 }
 
@@ -127,8 +121,8 @@ func (s Service) Start(ctx context.Context, site, id string) (result View, creat
 		if refused := startRefusal(last, scan); refused != nil {
 			return refused
 		}
-		Store(last.rawNetwork, site, scan)
-		if _, err := s.SiteNetworks.Update(ctx, last.rawNetwork, metav1.UpdateOptions{}); err != nil {
+		Store(&last.network, site, scan)
+		if _, err := typedobject.Update(ctx, s.SiteNetworks, &last.network); err != nil {
 			return err
 		}
 		result, created = viewOf(scan, enrollments, now), true

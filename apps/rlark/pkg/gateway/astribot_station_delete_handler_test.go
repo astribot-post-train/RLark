@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkfake "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -40,7 +40,7 @@ func TestDeleteStationDeletesARecordNoNodeStandsOn(t *testing.T) {
 		if recorder.Code != want {
 			t.Fatalf("%s = %d, want %d", name, recorder.Code, want)
 		}
-		_, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Get(t.Context(), name, metav1.GetOptions{})
+		_, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Get(t.Context(), name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) != (want == http.StatusOK) {
 			t.Fatalf("%s after the request: %v", name, err)
 		}
@@ -105,7 +105,7 @@ func TestForgetConflictDeletesOnlySelectedEnrollment(t *testing.T) {
 	if got := call("enrollment-old", false); got != http.StatusOK {
 		t.Fatalf("idempotent retry: %d", got)
 	}
-	resource := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a")
+	resource := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a")
 	newEnrollment := old.DeepCopy()
 	newEnrollment.SetUID("enrollment-new")
 	if _, err := resource.Create(t.Context(), newEnrollment, metav1.CreateOptions{}); err != nil {
@@ -114,7 +114,7 @@ func TestForgetConflictDeletesOnlySelectedEnrollment(t *testing.T) {
 	if got := call("enrollment-old", false); got != http.StatusConflict {
 		t.Fatalf("stale retry after same-name recreation: %d", got)
 	}
-	if got, err := client.Resource(stationidentity.RLarkNodeGVR).Namespace("agent-a").Get(t.Context(), "box", metav1.GetOptions{}); err != nil || got.GetUID() != "new-node" {
+	if got, err := client.Resource(stationresource.RLarkNodeGVR).Namespace("agent-a").Get(t.Context(), "box", metav1.GetOptions{}); err != nil || got.GetUID() != "new-node" {
 		t.Fatalf("native/management replacement Node affected: %v %v", got, err)
 	}
 }

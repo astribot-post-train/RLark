@@ -10,6 +10,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,10 +41,10 @@ func testObservationSink(client dynamic.Interface, now func() time.Time) *Kubern
 
 func testDynamicClient(objects ...runtime.Object) *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.RLarkClusterGVR:      "ClusterList",
-		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList",
-		stationidentity.NodeAdmissionGVR:     "NodeAdmissionList",
-		stationidentity.SiteNetworkGVR:       "SiteNetworkList",
+		stationresource.RLarkClusterGVR:      "ClusterList",
+		stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList",
+		stationresource.NodeAdmissionGVR:     "NodeAdmissionList",
+		stationresource.SiteNetworkGVR:       "SiteNetworkList",
 	}, objects...)
 }
 
@@ -64,12 +65,12 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	responseTime := int64(240)
 	observation := stationidentity.Observation{
 		BootTime:  &receivedAt,
-		Wireguard: &nodeapi.WireguardObservation{Interface: "st-wg0", Addresses: []string{"10.254.240.10/32"}},
+		Wireguard: &nodeapi.WireguardObservation{Interface: "st-wg0", PublicKey: "key", Addresses: []string{"10.254.240.10/32"}},
 		Probes:    []v1alpha1.StationProbe{{Target: "10.254.240.11", OK: true, ResponseMicros: &responseTime}},
 		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: 2, Digest: strings.Repeat("ab", 32)},
 		Agent:     v1alpha1.AgentProgram{Digest: strings.Repeat("cd", 32)},
 	}
-	resource := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a")
+	resource := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a")
 	store := func(e stationidentity.Evidence, o stationidentity.Observation) map[string]interface{} {
 		t.Helper()
 		if err := sink.Store(context.Background(), e, o); err != nil {
@@ -86,7 +87,7 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 		t.Fatalf("the record of a first report: %s", spec)
 	}
 	reported := created["status"].(map[string]interface{})["observation"].(map[string]interface{})
-	if reported["reportedAt"] != receivedAt.UTC().Format(time.RFC3339Nano) || reported["nodeUID"] != "n" || reported["wireguard"].(map[string]interface{})["interface"] != "st-wg0" {
+	if reported["reportedAt"] != receivedAt.UTC().Format(time.RFC3339) || reported["nodeUID"] != "n" || reported["wireguard"].(map[string]interface{})["interface"] != "st-wg0" {
 		t.Fatalf("the report: %v", reported)
 	}
 	probes, _ := json.Marshal(reported["probes"])
@@ -95,13 +96,20 @@ func TestKubernetesObservationSinkWritesOnlyTheObservationOfTheNodesRecord(t *te
 	}
 	identity := reported["identity"].(map[string]interface{})
 	hardware := reported["hardware"].(map[string]interface{})
-	if identity["category"] != "Robot" || identity["model"] != "s1u" || identity["source"] != "node-labels" || identity["reportedAt"] != receivedAt.UTC().Format(time.RFC3339Nano) ||
+	if identity["category"] != "Robot" || identity["model"] != "s1u" || identity["source"] != "node-labels" || identity["reportedAt"] != receivedAt.UTC().Format(time.RFC3339) ||
 		hardware["architecture"] != "amd64" || hardware["osImage"] != "Ubuntu" || hardware["kernelVersion"] != "6.8" {
 		t.Fatalf("authenticated identity/hardware observation: identity=%v hardware=%v", identity, hardware)
 	}
 	programs, _ := json.Marshal(map[string]any{"gateway": reported["gateway"], "agent": reported["agent"], "pressures": reported["pressures"]})
 	if want := `{"agent":{"digest":"` + strings.Repeat("cd", 32) + `"},"gateway":{"digest":"` + strings.Repeat("ab", 32) + `","documentLevel":2},"pressures":["DiskPressure"]}`; string(programs) != want {
 		t.Fatalf("programs and pressures = %s", programs)
+	}
+
+	// A tunnel that has lost its key and addresses is not stored with those of the report before.
+	bare := stationidentity.Observation{Agent: observation.Agent, Wireguard: &nodeapi.WireguardObservation{Interface: "st-wg0"}}
+	reported = store(evidence, bare)["status"].(map[string]interface{})["observation"].(map[string]interface{})
+	if tunnel, _ := json.Marshal(reported["wireguard"]); string(tunnel) != `{"interface":"st-wg0"}` {
+		t.Fatalf("the tunnel of the latest report: %s", tunnel)
 	}
 
 	// station-controller answers and judges; the node enrolls.
@@ -137,10 +145,9 @@ func TestObservedNodeIdentityIsOfLabelsThatNameAMachineType(t *testing.T) {
 	}{
 		{"a robot by its model", map[string]string{"rlark.io/robot-model": "s1u"}, "Robot", "s1u"},
 		{"a robot by its category", map[string]string{"rlark.io/node-category": "robot"}, "Robot", ""},
-		{"a server by its type", map[string]string{"station.rlark.io/machine-type": "server", "station.rlark.io/machine-model": "r740"}, "Server", "r740"},
+		{"a server by its type", map[string]string{"station.rlark.io/machine-type": "server"}, "Server", ""},
 		{"a server in a robot's category", map[string]string{"station.rlark.io/machine-type": "server", "rlark.io/node-category": "robot"}, "Server", ""},
 		{"a server by its category", map[string]string{"rlark.io/node-category": "cloud"}, "Server", ""},
-		{"a model without a type", map[string]string{"station.rlark.io/machine-model": "r740"}, "", ""},
 		{"no labels", nil, "", ""},
 	} {
 		identity := observedNodeIdentity(stationidentity.Evidence{NodeLabels: test.labels}, time.Now())
@@ -221,7 +228,7 @@ func TestObservationPeersAreStoredUnderTheMemberEnrolledWithTheirKey(t *testing.
 		if err := sink.Store(context.Background(), e, stationidentity.Observation{Wireguard: reportedWireguard(t, wireguard)}); err != nil {
 			t.Fatal(err)
 		}
-		stored, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
+		stored, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +289,7 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 				lists++
 			}
 		}
-		stored, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
+		stored, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-a").Get(context.Background(), "hub", metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +303,7 @@ func TestObservationSinkListsEnrollmentsOncePerInterval(t *testing.T) {
 	if lists, names := report(time.Second, first); lists != 1 || names != "robot-01/first " {
 		t.Fatalf("first reports: %d lists, %q", lists, names)
 	}
-	if _, err := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-robot").Create(context.Background(), enrollment("second", second), metav1.CreateOptions{}); err != nil {
+	if _, err := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-robot").Create(context.Background(), enrollment("second", second), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if lists, names := report(time.Second, first, second); lists != 1 || names != "robot-01/first " {

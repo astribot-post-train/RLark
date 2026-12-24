@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 	ktesting "k8s.io/client-go/testing"
 )
 
@@ -65,7 +67,7 @@ func TestHTTPObservationAuthenticatesAndReturnsGenericFailures(t *testing.T) {
 	if w := apiRequest(api.Handler(), http.MethodPost, "/v1/observations", body, "token"); w.Code != 202 {
 		t.Fatalf("valid status=%d body=%s", w.Code, w.Body.String())
 	}
-	stored, err := typedobject.Get[v1alpha1.NetworkEnrollment](t.Context(), client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace("agent-c"), "node")
+	stored, err := typedobject.Get[v1alpha1.NetworkEnrollment](t.Context(), client.Resource(stationresource.NetworkEnrollmentGVR).Namespace("agent-c"), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,14 +138,15 @@ func TestARefusedJoinCodeIsNotLogged(t *testing.T) {
 
 func TestTheCauseOfAGenericRefusalIsLogged(t *testing.T) {
 	reader := &fakeReader{evidence: validEvidence()}
-	client := testDynamicClient(testCluster("c", "agent-c"))
-	for _, verb := range []string{"patch", "get"} {
+	refusing := func(verb string) dynamic.Interface {
+		client := testDynamicClient(testCluster("c", "agent-c"))
 		client.PrependReactor(verb, "networkenrollments", func(ktesting.Action) (bool, runtime.Object, error) {
 			return true, nil, errors.New(verb + " refused")
 		})
+		return client
 	}
-	api := &API{Now: time.Now, Observations: testObservationSink(client, time.Now), ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
-		Enrollments: &KubernetesNetworkEnroller{Client: client}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
+	api := &API{Now: time.Now, Observations: testObservationSink(refusing("patch"), time.Now), ObservationLimiter: &NodeLimiter{Rate: rate.Inf},
+		Enrollments: &KubernetesNetworkEnroller{Client: refusing("get")}, EnrollmentLimiter: &NodeLimiter{Rate: rate.Inf}}
 	registered := testRegistry{readers: map[string]stationidentity.IdentityReader{"c": reader}}
 	observation := `{"cluster_id":"c","observation":{` + testAgent + `}}`
 	enrollment := `{"cluster_id":"c","public_key":"` + testPublicKey + `"}`

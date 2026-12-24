@@ -4,6 +4,7 @@ package typedobject
 import (
 	"context"
 	"fmt"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -55,6 +56,14 @@ func Encode(typed any) (*unstructured.Unstructured, error) {
 	return &unstructured.Unstructured{Object: content}, err
 }
 
+// Timestamp is t as the API writes it, "" when there is none.
+func Timestamp(t *metav1.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
 // Get reads one object; the error of a read is the API's own.
 func Get[T any](ctx context.Context, resource dynamic.ResourceInterface, name string) (T, error) {
 	object, err := resource.Get(ctx, name, metav1.GetOptions{})
@@ -64,29 +73,29 @@ func Get[T any](ctx context.Context, resource dynamic.ResourceInterface, name st
 	return Decode[T](object)
 }
 
-// List reads the objects options select.
+// List reads the objects options select, a page at a time.
 func List[T any](ctx context.Context, resource dynamic.ResourceInterface, options metav1.ListOptions) ([]T, error) {
-	list, err := resource.List(ctx, options)
-	if err != nil {
-		return nil, err
-	}
-	return DecodeAll[T](list.Items)
-}
-
-// ListAll reads every object of the resource, a page at a time; its error says that listing what failed.
-func ListAll[T any](ctx context.Context, resource dynamic.ResourceInterface, what string) ([]T, error) {
 	var items []unstructured.Unstructured
-	options := metav1.ListOptions{Limit: 500}
+	options.Limit = 500
 	for {
 		page, err := resource.List(ctx, options)
 		if err != nil {
-			return nil, fmt.Errorf("list %s: %w", what, err)
+			return nil, err
 		}
 		items = append(items, page.Items...)
 		if options.Continue = page.GetContinue(); options.Continue == "" {
 			return DecodeAll[T](items)
 		}
 	}
+}
+
+// ListAll reads every object of the resource; its error says that listing what failed.
+func ListAll[T any](ctx context.Context, resource dynamic.ResourceInterface, what string) ([]T, error) {
+	all, err := List[T](ctx, resource, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", what, err)
+	}
+	return all, nil
 }
 
 // Update writes a typed object back and answers it as stored; its resourceVersion makes a concurrent writer lose.

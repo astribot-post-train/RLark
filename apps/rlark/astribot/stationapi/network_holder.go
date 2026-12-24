@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -47,7 +47,7 @@ func (k *NodeKeys) enrollment(ctx context.Context, key string) (*v1alpha1.Networ
 		return nil, err
 	}
 	indexed := enrolled[key]
-	enrollments := k.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(indexed.Namespace)
+	enrollments := k.Client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(indexed.Namespace)
 	enrollment, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, enrollments, indexed.Name)
 	if apierrors.IsNotFound(err) {
 		return nil, nil

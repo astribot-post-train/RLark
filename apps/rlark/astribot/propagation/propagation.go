@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
@@ -26,59 +26,68 @@ const Longest = 15 * time.Minute
 // key (its observation names the node, which it does only for a key in its kernel), and its last handshake with it.
 type Peer struct {
 	// Name is the peer as "<cluster>/<node>", or its key's beginning when no member holds the key.
-	Name      string `json:"name"`
-	PublicKey string `json:"publicKey"`
+	Name, PublicKey string
 	// Endpoint is where the node dials the peer.
-	Endpoint string `json:"endpoint"`
+	Endpoint string
 	// ObservedAt is when the peer last reported; nil, never.
-	ObservedAt *time.Time `json:"observedAt,omitempty"`
-	HasKey     bool       `json:"hasKey"`
-	Handshake  *time.Time `json:"handshake,omitempty"`
+	ObservedAt *time.Time
+	HasKey     bool
+	Handshake  *time.Time
 }
 
-// Read reads, for each peer the document of self ("<cluster>/<node>") dials, what the peer's latest
-// observation says of self, and the longest keepalive of those peers.
-func Read(
+// Evidence is what one round of a wait has to go by.
+type Evidence struct {
+	// Peers are those the node dials, Keepalive the longest keepalive of them.
+	Peers     []Peer
+	Keepalive time.Duration
+	// Handshakes are the node's own last handshakes, by the peer's key.
+	Handshakes map[string]time.Time
+	At         time.Time
+}
+
+// ReadPeers fills in, for each peer the document of self ("<cluster>/<node>") dials, what the peer's latest
+// observation says of self.
+func (e *Evidence) ReadPeers(
 	ctx context.Context, client dynamic.Interface, enrolled *keyindex.Index, self, document string,
-) ([]Peer, time.Duration, error) {
+) error {
 	var config tunneldoc.NodeConfig
 	if err := json.Unmarshal([]byte(document), &config); err != nil {
-		return nil, 0, fmt.Errorf("the node's document: %w", err)
+		return fmt.Errorf("the node's document: %w", err)
 	}
 	var keys []string
-	peers, keepalive := []Peer{}, time.Duration(0)
 	for _, peer := range config.Peers {
 		if peer.Endpoint != "" {
 			keys = append(keys, peer.PublicKey)
 			unnamed := "key " + peer.PublicKey[:min(8, len(peer.PublicKey))]
-			peers = append(peers, Peer{Name: unnamed, PublicKey: peer.PublicKey, Endpoint: peer.Endpoint})
-			keepalive = max(keepalive, time.Duration(peer.KeepaliveSeconds)*time.Second)
+			e.Peers = append(e.Peers, Peer{Name: unnamed, PublicKey: peer.PublicKey, Endpoint: peer.Endpoint})
+			e.Keepalive = max(e.Keepalive, time.Duration(peer.KeepaliveSeconds)*time.Second)
 		}
 	}
 	members, err := enrolled.Lookup(ctx, keys...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("list NetworkEnrollments: %w", err)
+		return fmt.Errorf("list NetworkEnrollments: %w", err)
 	}
-	for i := range peers {
-		peer, member := &peers[i], members[peers[i].PublicKey]
+	for i := range e.Peers {
+		peer := &e.Peers[i]
+		member := members[peer.PublicKey]
 		if member == nil {
 			continue
 		}
 		peer.Name = member.Member()
 		// The index is up to 30 s old; the peer's report is read now.
-		enrollments := client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(member.Namespace)
+		enrollments := client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(member.Namespace)
 		current, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, enrollments, member.Name)
 		if apierrors.IsNotFound(err) {
 			continue
 		}
 		if err != nil {
-			return nil, 0, fmt.Errorf("read the observation of %s: %w", peer.Name, err)
+			return fmt.Errorf("read the observation of %s: %w", peer.Name, err)
 		}
 		if observation := current.Status.Observation; observation != nil {
 			peer.observe(observation, self)
 		}
 	}
-	return peers, keepalive, nil
+	return nil
 }
 
 // observe takes from the peer's latest report what it says of self.
@@ -118,14 +127,17 @@ type peerRound struct {
 }
 
 // round sorts the peers by their reports and the node's own handshakes, and remembers when each first had the key.
-func (s *State) round(peers []Peer, handshakes map[string]time.Time, now time.Time) peerRound {
+func (s *State) round(seen Evidence) peerRound {
+	if s.Keyed == nil {
+		s.Keyed = map[string]time.Time{}
+	}
 	round := peerRound{lastKeyed: s.Since}
-	for _, peer := range peers {
+	for _, peer := range seen.Peers {
 		round.endpoints = append(round.endpoints, peer.Endpoint)
-		reported := peer.ObservedAt != nil && now.Sub(*peer.ObservedAt) <= v1alpha1.ObservationFresh
+		reported := peer.ObservedAt != nil && seen.At.Sub(*peer.ObservedAt) <= v1alpha1.ObservationFresh
 		// The node's own handshake counts always; a peer's report of one only when the report is fresh and the
 		// handshake is not older than the wait (an earlier machine of the same name).
-		handshake, shaken := handshakes[peer.PublicKey]
+		handshake, shaken := seen.Handshakes[peer.PublicKey]
 		if !shaken && reported && peer.Handshake != nil && !peer.Handshake.Before(s.Since) {
 			handshake = *peer.Handshake
 		}
@@ -139,8 +151,8 @@ func (s *State) round(peers []Peer, handshakes map[string]time.Time, now time.Ti
 			round.missing = append(round.missing, peer.Name)
 		default:
 			round.keyed = append(round.keyed, peer.Name)
-			if _, seen := s.Keyed[peer.Name]; !seen {
-				s.Keyed[peer.Name] = now
+			if _, known := s.Keyed[peer.Name]; !known {
+				s.Keyed[peer.Name] = seen.At
 			}
 			if at := s.Keyed[peer.Name]; at.After(round.lastKeyed) {
 				round.lastKeyed = at
@@ -167,35 +179,32 @@ func (r peerRound) message() string {
 	return message
 }
 
-// Judge takes one round of the peers' reports and the node's own handshakes (by the peer's key) into the
-// state, and says where the wait stands. An error is a wait that the evidence says will not end:
+// Verdict is where a wait stands after a round, as the console shows it. Failure is why it will not end by the evidence,
+// "" while it may.
+type Verdict struct{ Message, Failure string }
+
+// Judge takes one round into the state and says where the wait stands. It fails on
 //   - a peer whose fresh report still lacks the key after nodeapi.KeyWindow;
 //   - peers that all hold it and do not shake hands for two keepalives and 15 s: UDP to endpoint, where they dial the
 //     node, does not reach it, or, with no endpoint, the peers' endpoints do not answer the node, which alone dials;
 //   - only peers without a fresh report, for Longest.
-func Judge(
-	state *State, peers []Peer, handshakes map[string]time.Time,
-	keepalive time.Duration, endpoint string, now time.Time,
-) (string, error) {
-	if state.Keyed == nil {
-		state.Keyed = map[string]time.Time{}
-	}
-	round := state.round(peers, handshakes, now)
-	message, waited := round.message(), now.Sub(state.Since)
+func (s *State) Judge(seen Evidence, endpoint string) Verdict {
+	round := s.round(seen)
+	message, waited := round.message(), seen.At.Sub(s.Since)
 	allKeyed := len(round.keyed) > 0 && len(round.missing) == 0
 	noneReported := len(round.keyed) == 0 && len(round.missing) == 0
+	failure := ""
 	switch {
 	case len(round.missing) > 0 && waited > nodeapi.KeyWindow:
-		return message, fmt.Errorf(msgKeyNotTaken, strings.Join(round.missing, ", "), nodeapi.KeyWindow, message)
+		failure = fmt.Sprintf(msgKeyNotTaken, strings.Join(round.missing, ", "), nodeapi.KeyWindow, message)
 	case len(round.shaken) > 0:
-		return message, nil
-	case allKeyed && now.Sub(round.lastKeyed) > 2*keepalive+15*time.Second:
+	case allKeyed && seen.At.Sub(round.lastKeyed) > 2*seen.Keepalive+15*time.Second:
+		failure = fmt.Sprintf(msgNoHandshake, endpoint, message)
 		if endpoint == "" {
-			return message, fmt.Errorf(msgNoPeerAnswered, strings.Join(round.endpoints, ", "), message)
+			failure = fmt.Sprintf(msgNoPeerAnswered, strings.Join(round.endpoints, ", "), message)
 		}
-		return message, fmt.Errorf(msgNoHandshake, endpoint, message)
 	case noneReported && waited > Longest:
-		return message, fmt.Errorf(msgNoPeerReported, Longest, message)
+		failure = fmt.Sprintf(msgNoPeerReported, Longest, message)
 	}
-	return message, nil
+	return Verdict{Message: message, Failure: failure}
 }

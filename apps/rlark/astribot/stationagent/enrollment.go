@@ -9,7 +9,6 @@ import (
 	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
@@ -47,10 +46,6 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	}
 	if answer.State != stationidentity.EnrollmentEnrolled {
 		return answer.State, nil
-	}
-	// The hash was taken of the document when it was computed: other bytes than those stay off the tunnel.
-	if digest.Hex(answer.Config) != answer.ConfigHash {
-		return "", errors.New("network configuration does not match its hash")
 	}
 	if _, err := nodefile.Store(a.config.NetworkConfigFile, answer.Config, 0644); err != nil {
 		return "", err

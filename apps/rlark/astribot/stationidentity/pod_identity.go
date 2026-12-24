@@ -1,3 +1,6 @@
+// Package stationidentity is the proof of which Node a Pod runs on, and what a node's agent sends Station API with it. The
+// station agent is stationagent, Station API stationapi, the codes that admit machines nodeadmission and the Gateway's
+// way to Station API stationclient.
 package stationidentity
 
 import (
@@ -91,8 +94,6 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	if string(pod.UID) != uids[0] || !current {
 		return Evidence{}, errors.New("the token is not of a current Pod on a current Node")
 	}
-	// The Node is in hand for its UID; its system UUID and pressure are stored
-	// with the report it vouches for, so no agent is given a way to read or to state them.
 	return Evidence{
 		ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID),
 		NodeLabels: node.Labels, NodeInfo: node.Status.NodeInfo, NodePressures: pressuresOf(node),

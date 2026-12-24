@@ -14,7 +14,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -79,8 +79,8 @@ func (g *Service) issueProvisionCode(
 
 // handedOver is what the machine that became the control plane by its code handed over.
 func (g *Service) handedOver(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (*corev1.Secret, error) {
-	secrets := g.rawClient.CoreV1().Secrets(stationidentity.ControlPlaneNamespace)
-	return secrets.Get(ctx, stationidentity.ControlPlaneSecretName(p.Name), metav1.GetOptions{})
+	secrets := g.rawClient.CoreV1().Secrets(stationresource.ControlPlaneNamespace)
+	return secrets.Get(ctx, stationresource.ControlPlaneSecretName(p.Name), metav1.GetOptions{})
 }
 
 // awaitCodeMachine waits for the machine of the code to have become the control plane: as long as the code is open,
@@ -141,8 +141,8 @@ func codeProgress(admission *stationv1alpha1.NodeAdmission) (string, error) {
 // takeControlPlane records what the machine handed over, once its API is reached.
 func (r *provisionRun) takeControlPlane(ctx context.Context, secret *corev1.Secret) (string, error) {
 	facts := &r.p.Status.Facts
-	facts.RegistryCA = string(secret.Data[stationidentity.ControlPlaneRegistryCA])
-	facts.GPUs = provisioning.CountGPUs(strings.Split(string(secret.Data[stationidentity.ControlPlaneGPUs]), "\n"))
+	facts.RegistryCA = string(secret.Data[stationresource.ControlPlaneRegistryCA])
+	facts.GPUs = provisioning.CountGPUs(strings.Split(string(secret.Data[stationresource.ControlPlaneGPUs]), "\n"))
 	if err := r.g.awaitAPI(ctx, facts.TunnelAddress); err != nil {
 		return "", err
 	}
@@ -152,8 +152,8 @@ func (r *provisionRun) takeControlPlane(ctx context.Context, secret *corev1.Secr
 
 // forgetControlPlane deletes what the machine handed over: RLark has accounts of its own in the cluster.
 func (g *Service) forgetControlPlane(ctx context.Context, cluster string) error {
-	secrets := g.rawClient.CoreV1().Secrets(stationidentity.ControlPlaneNamespace)
-	err := secrets.Delete(ctx, stationidentity.ControlPlaneSecretName(cluster), metav1.DeleteOptions{})
+	secrets := g.rawClient.CoreV1().Secrets(stationresource.ControlPlaneNamespace)
+	err := secrets.Delete(ctx, stationresource.ControlPlaneSecretName(cluster), metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}

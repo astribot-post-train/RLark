@@ -9,7 +9,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -26,7 +26,7 @@ func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) 
 		writeError(w, r, http.StatusUnauthorized, "invalid service credential")
 		return
 	}
-	var request stationidentity.NodeNetworkRequest
+	var request stationresource.NodeNetworkRequest
 	if !decodeBody(w, r, &request) {
 		return
 	}
@@ -52,7 +52,7 @@ type NodeNetworkSummaryReader struct {
 // Read answers from the report of the Node that is in the cluster now.
 func (s *NodeNetworkSummaryReader) Read(
 	ctx context.Context, clusterID, nodeName string,
-) (none stationidentity.NodeNetworkSummary, err error) {
+) (none stationresource.NodeNetworkSummary, err error) {
 	reader, err := s.Registry.Reader(ctx, clusterID)
 	if err != nil {
 		return none, err
@@ -65,6 +65,6 @@ func (s *NodeNetworkSummaryReader) Read(
 	if err != nil {
 		return none, err
 	}
-	enrollments := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
-	return stationidentity.ReadNodeNetwork(ctx, enrollments, nodeName, nodeUID, s.Now())
+	enrollments := s.Client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(namespace)
+	return stationresource.ReadNodeNetwork(ctx, enrollments, nodeName, nodeUID, s.Now())
 }

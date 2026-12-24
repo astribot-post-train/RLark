@@ -15,6 +15,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -128,7 +129,7 @@ func (b *Bootstrap) UplinkSetup(ctx context.Context, code string) (setup []byte,
 	if !b.Now().Before(admission.Spec.ExpiresAt.Time) || admission.Spec.PublicKey != "" || name == "" {
 		return nil, true, nil
 	}
-	class, err := typedobject.Get[v1alpha1.NodeClass](ctx, b.Management.Resource(stationidentity.NodeClassGVR), name)
+	class, err := typedobject.Get[v1alpha1.NodeClass](ctx, b.Management.Resource(stationresource.NodeClassGVR), name)
 	if err != nil {
 		return nil, true, fmt.Errorf("read NodeClass %s: %w", name, err)
 	}
@@ -160,7 +161,7 @@ func (b *Bootstrap) addonFile(addon, path string) ([]byte, error) {
 // admission returns the NodeAdmission the code belongs to, nil if none, and every admission there is.
 func (b *Bootstrap) admission(ctx context.Context, code string) (*v1alpha1.NodeAdmission, []v1alpha1.NodeAdmission, error) {
 	hash := digest.Hex([]byte(code))
-	admissions := b.Management.Resource(stationidentity.NodeAdmissionGVR)
+	admissions := b.Management.Resource(stationresource.NodeAdmissionGVR)
 	all, err := typedobject.ListAll[v1alpha1.NodeAdmission](ctx, admissions, "NodeAdmissions")
 	if err != nil {
 		return nil, nil, err

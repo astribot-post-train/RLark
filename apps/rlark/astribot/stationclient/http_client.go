@@ -5,14 +5,14 @@ package stationclient
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/pinnedhttp"
 )
 
 // HTTPSOrigin parses address and says whether it is https://host[:port] and nothing more.
@@ -28,17 +28,14 @@ func NewHTTPClient(read func(string) ([]byte, error), caFile string, timeout tim
 	if err != nil {
 		return nil, errors.New("read Station API CA")
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
+	client, err := pinnedhttp.Client(pem, timeout)
+	if err != nil {
 		return nil, errors.New("invalid Station API CA")
 	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("Station API redirects are not allowed")
-		},
-	}, nil
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return errors.New("Station API redirects are not allowed")
+	}
+	return client, nil
 }
 
 // PostJSON posts body with the bearer token, and answers the status and the first MB of what came back.

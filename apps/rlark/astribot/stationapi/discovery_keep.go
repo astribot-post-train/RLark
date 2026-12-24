@@ -2,14 +2,17 @@ package stationapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
@@ -21,6 +24,27 @@ import (
 
 // maxUnclassified is how many Machines without a class a site keeps.
 const maxUnclassified = 512
+
+var (
+	// unicastMAC takes no group address: the lowest bit of the first byte marks one.
+	unicastMAC     = regexp.MustCompile(`^[0-9a-fA-F][02468aceACE](:[0-9a-fA-F]{2}){5}$`)
+	hostKeyPattern = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+)
+
+// discoveredHost is a valid host of a hub's report with the NodeClass whose factory host key it shows, "" for none.
+type discoveredHost struct {
+	nodeapi.Host
+	ip    net.IP
+	class string
+}
+
+// validHost says one reported host is well formed: an IPv4 address, an SSH host key fingerprint and, on the hub's
+// own network, a unicast hardware address.
+func validHost(host nodeapi.Host) bool {
+	reachable := stationidentity.IsIPv4(host.Address) && host.Port >= 1 && host.Port <= 65535
+	ssh := hostKeyPattern.MatchString(host.HostKey) && len(host.HostKeyAlgorithm) <= 64 && len(host.Banner) <= 200
+	return reachable && ssh && (host.MAC == "" || unicastMAC.MatchString(host.MAC))
+}
 
 // discoveryReport keeps the hosts one hub's report names as Machines.
 type discoveryReport struct {
@@ -43,7 +67,7 @@ func (d discoveryScans) newDiscoveryReport(ctx context.Context, scan *pendingSca
 	if err != nil {
 		return nil, err
 	}
-	store := d.Client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
+	store := d.Client.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace)
 	machines, err := typedobject.ListAll[v1alpha1.Machine](ctx, store, "Machines")
 	if err != nil {
 		return nil, err
@@ -56,43 +80,41 @@ func (d discoveryScans) newDiscoveryReport(ctx context.Context, scan *pendingSca
 	}, nil
 }
 
-// keep writes what was seen of one host on its Machine, creating it if need be; full says the host was left out
-// because the site has as many unclassified Machines as it may.
-func (r *discoveryReport) keep(ctx context.Context, reported nodeapi.Host) (full bool, err error) {
+// errSiteFull leaves a host out because the site has as many unclassified Machines as it may.
+var errSiteFull = errors.New("the site has reached its unclassified Machine limit")
+
+// keep writes what was seen of one host on its Machine, and makes one for a host not seen before.
+func (r *discoveryReport) keep(ctx context.Context, reported nodeapi.Host) error {
 	if !validHost(reported) {
-		return false, nil
+		return nil
 	}
 	host := discoveredHost{Host: reported, ip: net.ParseIP(reported.Address), class: r.knowledge.classOf[reported.HostKey]}
 	name := r.machines.nameOf(host)
 	if r.written[name] {
-		return false, nil
+		return nil
 	}
 	machine, err := typedobject.Get[v1alpha1.Machine](ctx, r.store, name)
 	switch {
 	case err == nil:
 		if !r.updates(&machine, host) {
-			return false, nil
+			return nil
 		}
-	case apierrors.IsNotFound(err):
-		if host.class == "" && !r.keepsUnclassified(host) {
-			return false, nil
-		}
-		if host.class == "" && r.machines.unclassified >= maxUnclassified {
-			return true, nil
-		}
-		if machine, err = r.create(ctx, name, host.class); err != nil {
-			return false, fmt.Errorf("keep Machine %s: %w", name, err)
-		}
+	case !apierrors.IsNotFound(err):
+		return fmt.Errorf("read Machine %s: %w", name, err)
+	case host.class == "" && !r.keepsUnclassified(host):
+		return nil
 	default:
-		return false, fmt.Errorf("read Machine %s: %w", name, err)
+		if machine, err = r.create(ctx, name, host.class); err != nil {
+			return fmt.Errorf("keep Machine %s: %w", name, err)
+		}
 	}
 	if host.class != "" && unclassifiedMachine(&machine) {
 		machine.Spec.NodeClass = host.class
 		if machine, err = typedobject.Update(ctx, r.store, &machine); err != nil {
-			return false, fmt.Errorf("classify unadmitted Machine %s: %w", name, err)
+			return fmt.Errorf("classify unadmitted Machine %s: %w", name, err)
 		}
 	}
-	return false, r.see(ctx, &machine, host)
+	return r.see(ctx, &machine, host)
 }
 
 func (r *discoveryReport) keepsUnclassified(host discoveredHost) bool {
@@ -114,6 +136,9 @@ func (r *discoveryReport) updates(machine *v1alpha1.Machine, host discoveredHost
 
 // create makes the Machine of a host not seen before; one made meanwhile, by another Hub's report, is that Machine.
 func (r *discoveryReport) create(ctx context.Context, name, class string) (v1alpha1.Machine, error) {
+	if class == "" && r.machines.unclassified >= maxUnclassified {
+		return v1alpha1.Machine{}, errSiteFull
+	}
 	machine, err := typedobject.Create(ctx, r.store, &v1alpha1.Machine{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Machine"},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: identity.StationNamespace},

@@ -3,7 +3,6 @@ package iam
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 const cookieName = "astribot_session"
@@ -156,8 +156,7 @@ func (s *Server) audit(r *http.Request, actor User, action, target, result strin
 }
 
 func tokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
+	return digest.Hex([]byte(token))
 }
 
 // randomHex is n random bytes in hexadecimal; crypto/rand cannot fail.

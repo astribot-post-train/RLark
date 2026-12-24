@@ -6,7 +6,7 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	"github.com/rlinf/rlark/apps/rlark/astribot/classaccess"
 	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"strings"
 	"testing"
 
@@ -33,7 +33,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 			"node":  map[string]interface{}{"password": map[string]interface{}{"secret": "orin-access", "key": "x86_password"}}}},
 	}}
 	g := &Gateway{config: Config{KubeClientConfig: configs.KubernetesClientConfig{Namespace: "management"}}, rawClient: fake.NewSimpleClientset(), kubeClient: clientset.NewSimpleClientset(),
-		astribotState: astribotState{stationClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.MachineGVR: "MachineList", stationidentity.NodeClassGVR: "NodeClassList", stationidentity.NodeOperationGVR: "NodeOperationList"},
+		astribotState: astribotState{stationClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationresource.MachineGVR: "MachineList", stationresource.NodeClassGVR: "NodeClassList", stationresource.NodeOperationGVR: "NodeOperationList"},
 			class, handlerMachine("lab-01", "Discovered", "AccessUnconfigured", ""))}}
 	const path = "/api/v1/station/node-classes/s1u/access"
 
@@ -98,7 +98,7 @@ func TestTheNodePasswordsOfAClassAreEnteredAndNeverAnswered(t *testing.T) {
 		stored.Data["x86_password_sudo"] != "sudo-secret" || stored.Description != "the Orins" || len(stored.Clusters) != 1 || stored.Clusters[0] != "robots" {
 		t.Fatalf("the secret after entering: %v, description %q, clusters %v, %d values", err, stored.Description, stored.Clusters, len(stored.Data))
 	}
-	written, _ := g.stationClient.Resource(stationidentity.NodeClassGVR).Get(ctx, "s1u", metav1.GetOptions{})
+	written, _ := g.stationClient.Resource(stationresource.NodeClassGVR).Get(ctx, "s1u", metav1.GetOptions{})
 	if sudo, _, _ := unstructured.NestedStringMap(written.Object, "spec", "access", "node", "sudoPassword"); sudo["secret"] != "orin-access" || sudo["key"] != "x86_password_sudo" ||
 		!strings.Contains(written.GetAnnotations()[classaccess.PasswordsSetAnnotation], `"by":"alice"`) {
 		t.Fatalf("the NodeClass after entering: %v", written.Object)

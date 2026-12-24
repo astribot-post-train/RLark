@@ -12,7 +12,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -201,5 +201,5 @@ func (filter EnrollmentFilter) Sort(records []stationv1alpha1.NetworkEnrollment,
 }
 
 func lastSeen(record *stationv1alpha1.NetworkEnrollment) string {
-	return stationidentity.Timestamp(nodeReport(record).LastSeenTime)
+	return typedobject.Timestamp(nodeReport(record).LastSeenTime)
 }

@@ -24,7 +24,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/jobsecret"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
@@ -109,7 +109,7 @@ func accountOf(secret *v1.Secret) Account {
 	return Account{
 		Name: string(secret.Data["name"]), Description: string(secret.Data["description"]), Role: string(secret.Data["role"]),
 		TenantIDs: list("tenant-ids"), DeliverClusters: list("deliver-clusters"), DeliverSecret: string(secret.Data["deliver-secret"]),
-		CreatedBy: secret.Annotations[tenant.CreatedByAnnotation], CreatedAt: stationidentity.Timestamp(&secret.CreationTimestamp),
+		CreatedBy: secret.Annotations[tenant.CreatedByAnnotation], CreatedAt: typedobject.Timestamp(&secret.CreationTimestamp),
 	}
 }
 

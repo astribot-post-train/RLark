@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 
 	"github.com/gin-gonic/gin"
 	rlarkfake "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
@@ -216,8 +216,8 @@ func loopbackStationClient() (*dynamicfake.FakeDynamicClient, error) {
 		"spec": map[string]any{"displayName": "S02"}, "status": map[string]any{"phase": "Offline"},
 	}}
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList",
-		robotmodels.Resource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkNodeGVR: "NodeList",
+		stationresource.RLarkClusterGVR: "ClusterList", stationresource.MachineGVR: "MachineList", stationresource.NodeAdmissionGVR: "NodeAdmissionList", stationresource.NodeClassGVR: "NodeClassList",
+		robotmodels.Resource: "RobotModelList", stationresource.NodeOperationGVR: "NodeOperationList", stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationresource.RLarkNodeGVR: "NodeList",
 	}, cluster, machine, admission, class, model, enrollment, memberNode), nil
 }
 
@@ -285,7 +285,7 @@ func loopbackReconcile(ctx context.Context, stationClient *dynamicfake.FakeDynam
 
 func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, controllerClient client.Client,
 	machineReconciler *controller.MachineReconciler, operationReconciler *controller.NodeOperationReconciler, terminalRequestID string) (bool, string) {
-	dynamicMachine, err := stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(ctx, rejoinFixtureMachine, metav1.GetOptions{})
+	dynamicMachine, err := stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Get(ctx, rejoinFixtureMachine, metav1.GetOptions{})
 	if err != nil {
 		return false, ""
 	}
@@ -333,7 +333,7 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 			}
 		}
 	}
-	current, err := stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoinFixtureNamespace).Get(ctx, stationv1alpha1.RejoinOperationName(rejoinFixtureNode, rejoinRequestID), metav1.GetOptions{})
+	current, err := stationClient.Resource(stationresource.NodeOperationGVR).Namespace(rejoinFixtureNamespace).Get(ctx, stationv1alpha1.RejoinOperationName(rejoinFixtureNode, rejoinRequestID), metav1.GetOptions{})
 	if err == nil {
 		phase, _, _ := unstructured.NestedString(current.Object, "status", "phase")
 		if phase == "Succeeded" || phase == "Failed" || phase == "Blocked" {
@@ -344,7 +344,7 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 }
 
 func syncMachineStatus(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, machine *stationv1alpha1.Machine) {
-	current, err := stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(ctx, machine.Name, metav1.GetOptions{})
+	current, err := stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Get(ctx, machine.Name, metav1.GetOptions{})
 	if err != nil {
 		return
 	}
@@ -357,11 +357,11 @@ func syncMachineStatus(ctx context.Context, stationClient *dynamicfake.FakeDynam
 		return
 	}
 	current.Object["status"] = status
-	_, _ = stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(ctx, current, metav1.UpdateOptions{})
+	_, _ = stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Update(ctx, current, metav1.UpdateOptions{})
 }
 
 func syncOperation(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, operation *stationv1alpha1.NodeOperation) {
-	resource := stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(operation.Namespace)
+	resource := stationClient.Resource(stationresource.NodeOperationGVR).Namespace(operation.Namespace)
 	encoded, err := runtime.DefaultUnstructuredConverter.ToUnstructured(operation)
 	if err != nil {
 		return

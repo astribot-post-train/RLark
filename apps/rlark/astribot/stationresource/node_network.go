@@ -1,4 +1,4 @@
-package stationidentity
+package stationresource
 
 import (
 	"context"
@@ -50,7 +50,7 @@ func ReadNodeNetwork(
 		return summary, nil
 	}
 	summary.State, summary.Interface, summary.Addresses = "current", obs.Wireguard.Interface, obs.Wireguard.Addresses
-	if now.Sub(obs.ReportedAt.Time) > 90*time.Second {
+	if now.Sub(obs.ReportedAt.Time) > v1alpha1.OfflineAfter {
 		summary.State = "stale"
 	}
 	return summary, nil

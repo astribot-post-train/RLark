@@ -6,7 +6,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -141,14 +141,14 @@ func View(machine *stationv1alpha1.Machine, joins map[string][]*Join, classes ma
 		ClusterID: status.ClusterID, NodeName: status.NodeName, Operation: status.Operation,
 
 		Serial: status.Serial, BodySerial: status.BodySerial,
-		InspectedAt: stationidentity.Timestamp(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint,
+		InspectedAt: typedobject.Timestamp(status.InspectedAt), NodeHostKeyFingerprint: status.NodeHostKeyFingerprint,
 		ObservedIdentity: status.ObservedIdentity, IdentityVerified: status.IdentityVerified, IdentityReason: status.IdentityReason,
 
 		HostKeyFingerprint: entry.HostKeyFingerprint, HostKeyAlgorithm: entry.HostKeyAlgorithm,
 		Address: entry.Address, Port: int64(entry.Port), MAC: entry.MAC, Banner: entry.Banner,
-		LastSeen: stationidentity.Timestamp(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
+		LastSeen: typedobject.Timestamp(entry.LastSeen), DiscoveryScanID: entry.DiscoveryScanID,
 
-		RequestedBy: admit.RequestedBy, RequestedAt: stationidentity.Timestamp(&admit.RequestedAt),
+		RequestedBy: admit.RequestedBy, RequestedAt: typedobject.Timestamp(&admit.RequestedAt),
 		AdmitClusterID: admit.ClusterID, Holder: admit.Holder, Offline: admit.Offline,
 
 		Join:     presentJoin(machine, joins),

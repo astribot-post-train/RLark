@@ -30,40 +30,37 @@ func (a *API) networkDocument(w http.ResponseWriter, r *http.Request) {
 	if holder == nil {
 		return
 	}
-	config, hash, err := documentWithRelayToken(r.Context(), a.Keys.Client, holder)
+	config, err := documentWithRelayToken(r.Context(), a.Keys.Client, holder)
 	if err != nil {
 		unavailable(w, r, "network document", err, "network document storage unavailable")
 		return
 	}
-	httpjson.Write(w, http.StatusOK, nodeapi.Document{Config: json.RawMessage(config), ConfigHash: hash})
+	httpjson.Write(w, http.StatusOK, nodeapi.Document{Config: config, ConfigHash: digest.Hex(config)})
 }
 
-// documentWithRelayToken is the holder's document and its hash, with the relay token of its site, which is kept outside
-// Kubernetes status, for a Hub whose document has a discovery. A node's gateway and its agent store their answers in one
+// documentWithRelayToken is the holder's document, with the relay token of its site, which is kept outside Kubernetes
+// status, for a Hub whose document has a discovery. A node's gateway and its agent store their answers in one
 // file: both come from here, or two different documents would replace each other there.
-func documentWithRelayToken(
-	ctx context.Context, client dynamic.Interface, holder *keyindex.Holder,
-) (config, hash string, err error) {
+func documentWithRelayToken(ctx context.Context, client dynamic.Interface, holder *keyindex.Holder) (json.RawMessage, error) {
 	// Decoded no further than needed: what this program does not know of the document stays in it.
 	var payload, discovery map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(holder.Config), &payload); err != nil {
-		return "", "", errors.New("stored network document is not an object")
+		return nil, errors.New("stored network document is not an object")
 	}
 	if json.Unmarshal(payload["discovery"], &discovery) != nil || len(discovery) == 0 {
-		return holder.Config, holder.ConfigHash, nil
+		return json.RawMessage(holder.Config), nil
 	}
 	if holder.HubSite != "" {
 		token, err := relayToken(ctx, client, holder.HubSite)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
 		if token != "" {
 			discovery["relayToken"], _ = json.Marshal(token)
 		}
 	}
 	payload["discovery"], _ = json.Marshal(discovery)
-	data, _ := json.Marshal(payload)
-	return string(data), digest.Hex(data), nil
+	return json.Marshal(payload)
 }
 
 // relayToken is the relay token of a site, "" when its Secret is not there, its Role does not name it or it holds no

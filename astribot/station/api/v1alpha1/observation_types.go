@@ -11,6 +11,10 @@ import (
 // so it is four reports missed.
 const ObservationFresh = 2 * time.Minute
 
+// OfflineAfter is how old a node's last report may be before the node is shown as offline and its tunnel as stale: three
+// reports missed.
+const OfflineAfter = 90 * time.Second
+
 // NodeObservation is the latest report of a node's station-agent, as
 // station-api verified and stored it (status.observation).
 type NodeObservation struct {
@@ -44,7 +48,8 @@ type NodeObservation struct {
 	// +kubebuilder:validation:MaxItems=3
 	// +kubebuilder:validation:items:Enum=DiskPressure;MemoryPressure;PIDPressure
 	// +listType=set
-	Pressures []string `json:"pressures,omitempty"`
+	// +optional
+	Pressures []string `json:"pressures,omitzero"`
 }
 
 type NodeIdentityObservation struct {

@@ -5,8 +5,6 @@ package stationapi
 import (
 	"bytes"
 	"crypto/ecdh"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/pinnedhttp"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -71,11 +70,12 @@ func (c *Client) AskAsHub(path string, request Request) (Answer, error) {
 // post sends the request: the first answer is a challenge, the second, to the
 // same request with the proof of the key, the answer.
 func (c *Client) post(url string, ca []byte, path string, request Request) (Answer, error) {
-	pool := x509.NewCertPool()
-	pool.AppendCertsFromPEM(ca)
-	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Timeout: 10 * time.Second, Transport: transport}
+	client, err := pinnedhttp.Client(ca, 10*time.Second)
+	if err != nil {
+		c.noteAsked(url, false)
+		return Answer{}, fmt.Errorf("Station API is not reached: %v", err)
+	}
+	defer client.CloseIdleConnections()
 	request.SetKeyProof(nodeapi.KeyProof{PublicKey: c.Key.PublicKey().String()})
 	for range 2 {
 		body, _ := json.Marshal(request)

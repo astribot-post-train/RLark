@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 )
 
 // ReadGatewayCredential reads what the Gateway shows Station API, as it is now: both sides read their file for each
@@ -47,13 +47,13 @@ func NewNetworkClient(address, caFile, credentialFile string) (*NetworkClient, e
 	return &NetworkClient{endpoint: endpoint, credentialFile: credentialFile, http: client}, nil
 }
 
-func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (stationidentity.NodeNetworkSummary, error) {
-	var result stationidentity.NodeNetworkSummary
+func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (stationresource.NodeNetworkSummary, error) {
+	var result stationresource.NodeNetworkSummary
 	token, err := ReadGatewayCredential(s.credentialFile)
 	if err != nil {
 		return result, err
 	}
-	body, _ := json.Marshal(stationidentity.NodeNetworkRequest{ClusterID: cluster, NodeName: node})
+	body, _ := json.Marshal(stationresource.NodeNetworkRequest{ClusterID: cluster, NodeName: node})
 	status, answer, err := PostJSON(ctx, s.http, s.endpoint, token, body)
 	switch {
 	case err != nil:

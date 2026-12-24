@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"k8s.io/client-go/dynamic"
@@ -25,16 +25,16 @@ type joinedNode struct{ clusterID, name string }
 
 func readSiteKnowledge(ctx context.Context, client dynamic.Interface, site string) (none siteKnowledge, err error) {
 	enrollments, err := typedobject.ListAll[v1alpha1.NetworkEnrollment](
-		ctx, client.Resource(stationidentity.NetworkEnrollmentGVR), "enrolled members")
+		ctx, client.Resource(stationresource.NetworkEnrollmentGVR), "enrolled members")
 	if err != nil {
 		return none, err
 	}
-	classes, err := typedobject.ListAll[v1alpha1.NodeClass](ctx, client.Resource(stationidentity.NodeClassGVR), "NodeClasses")
+	classes, err := typedobject.ListAll[v1alpha1.NodeClass](ctx, client.Resource(stationresource.NodeClassGVR), "NodeClasses")
 	if err != nil {
 		return none, err
 	}
 	admissions, err := typedobject.ListAll[v1alpha1.NodeAdmission](
-		ctx, client.Resource(stationidentity.NodeAdmissionGVR), "NodeAdmissions")
+		ctx, client.Resource(stationresource.NodeAdmissionGVR), "NodeAdmissions")
 	if err != nil {
 		return none, err
 	}

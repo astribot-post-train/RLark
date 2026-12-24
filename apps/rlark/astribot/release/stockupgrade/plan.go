@@ -9,7 +9,7 @@ import (
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -81,7 +81,7 @@ func (m Member) Read(ctx context.Context, executor string) (*Plan, error) {
 
 // cluster is the member's Cluster; nil when it does not name the stock driver.
 func (m Member) cluster(ctx context.Context) (*rlark.Cluster, error) {
-	cluster, err := typedobject.Get[rlark.Cluster](ctx, m.Management.Resource(stationidentity.RLarkClusterGVR), m.Name)
+	cluster, err := typedobject.Get[rlark.Cluster](ctx, m.Management.Resource(stationresource.RLarkClusterGVR), m.Name)
 	if err != nil || cluster.Annotations[clusterupgrade.DriverAnnotation] != clusterupgrade.DriverStock {
 		return nil, err
 	}

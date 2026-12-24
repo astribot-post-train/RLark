@@ -9,7 +9,7 @@ import (
 )
 
 // networkPropagation answers a node that waits for its peers to take its key (station-gateway --await-peers), for its
-// own identity: its peers' reports of it and the verdict on the wait, with the state it sends back next time.
+// own identity: the verdict on the wait by its peers' reports of it, with the state it sends back next time.
 func (a *API) networkPropagation(w http.ResponseWriter, r *http.Request) {
 	var request nodeapi.PropagationRequest[propagation.State]
 	if !decodeBody(w, r, &request) || !a.Keys.proven(w, r, request.KeyProof) {
@@ -19,23 +19,17 @@ func (a *API) networkPropagation(w http.ResponseWriter, r *http.Request) {
 	if holder == nil {
 		return
 	}
-	peers, keepalive, err := propagation.Read(r.Context(), a.Keys.Client, a.Keys.Enrolled, holder.Member(), holder.Config)
-	if err != nil {
+	seen := propagation.Evidence{Handshakes: request.Handshakes}
+	if err := seen.ReadPeers(r.Context(), a.Keys.Client, a.Keys.Enrolled, holder.Member(), holder.Config); err != nil {
 		unavailable(w, r, "network propagation", err, "the peers' observations are unavailable")
 		return
 	}
-	now := a.Keys.Now()
-	if request.State.Since.IsZero() || request.State.Since.After(now) {
-		request.State.Since = now
+	seen.At = a.Keys.Now()
+	if request.State.Since.IsZero() || request.State.Since.After(seen.At) {
+		request.State.Since = seen.At
 	}
-	message, verdict := propagation.Judge(&request.State, peers, request.Handshakes, keepalive, "", now)
-	answer := struct {
-		nodeapi.PropagationAnswer[propagation.State]
-		Peers []propagation.Peer `json:"peers"`
-	}{Peers: peers}
-	answer.State, answer.Message = request.State, message
-	if verdict != nil {
-		answer.Failure = verdict.Error()
-	}
-	httpjson.Write(w, http.StatusOK, answer)
+	verdict := request.State.Judge(seen, "")
+	httpjson.Write(w, http.StatusOK, nodeapi.PropagationAnswer[propagation.State]{
+		State: request.State, Message: verdict.Message, Failure: verdict.Failure,
+	})
 }

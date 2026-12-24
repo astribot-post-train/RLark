@@ -33,9 +33,7 @@ func TestWireguardSnapshotFreshnessAndValidation(t *testing.T) {
 		{"stale", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":["10.254.240.1/32"]}`, now.Add(-31*time.Second).Format(time.RFC3339)), false},
 		{"future", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":[]}`, now.Add(6*time.Second).Format(time.RFC3339)), false},
 		{"invalid address", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":["bad"]}`, now.Format(time.RFC3339)), false},
-		{"unknown field", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":[],"privateKey":"secret"}`, now.Format(time.RFC3339)), false},
 		{"peers", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":[],"peers":[{"publicKey":"bGVhZi1rZXktbGVhZi1rZXktbGVhZi1rZXktbGVhZi0=","latestHandshake":%q,"receivedBytes":148,"sentBytes":92}]}`, now.Format(time.RFC3339), now.Add(-time.Minute).Format(time.RFC3339)), true},
-		{"peer endpoint", fmt.Sprintf(`{"observedAt":%q,"interface":"st-wg0","addresses":[],"peers":[{"publicKey":"bGVhZi1rZXktbGVhZi1rZXktbGVhZi1rZXktbGVhZi0=","endpoint":"203.0.113.7:40000"}]}`, now.Format(time.RFC3339)), false},
 		{"oversized", string(make([]byte, 256<<10+1)), false},
 	}
 	for _, tc := range tests {

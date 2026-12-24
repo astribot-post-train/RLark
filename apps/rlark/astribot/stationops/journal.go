@@ -2,12 +2,11 @@ package stationops
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,8 +34,7 @@ const (
 )
 
 func commandName(request Request) string {
-	sum := sha256.Sum256([]byte(request.ClusterID + "\x00" + request.NodeUID + "\x00" + request.ID))
-	return "station-command-" + hex.EncodeToString(sum[:])
+	return "station-command-" + digest.Hex([]byte(request.ClusterID+"\x00"+request.NodeUID+"\x00"+request.ID))
 }
 
 func (j KubernetesJournal) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {

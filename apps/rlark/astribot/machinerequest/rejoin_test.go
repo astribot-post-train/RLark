@@ -10,7 +10,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotmodels"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -57,8 +57,8 @@ func stationObject(kind, name string, spec, status map[string]any) *unstructured
 
 func rejoinTestService(client dynamic.Interface) Service {
 	return Service{
-		NodeClasses: client.Resource(stationidentity.NodeClassGVR), RobotModels: client.Resource(robotmodels.Resource),
-		Admissions: func(string) dynamic.ResourceInterface { return client.Resource(stationidentity.NodeAdmissionGVR) },
+		NodeClasses: client.Resource(stationresource.NodeClassGVR), RobotModels: client.Resource(robotmodels.Resource),
+		Admissions: func(string) dynamic.ResourceInterface { return client.Resource(stationresource.NodeAdmissionGVR) },
 	}
 }
 

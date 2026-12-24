@@ -10,7 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,7 +40,7 @@ func TestMachineRestartBlocksOutstandingRequestAndRecoversAfterCompletion(t *tes
 		"spec":     map[string]any{"agentNamespace": namespace},
 	}}
 	stationClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkClusterGVR: "ClusterList",
+		stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationresource.RLarkClusterGVR: "ClusterList",
 	}, enrollment, cluster)
 	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, UID: uid}})

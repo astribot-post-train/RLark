@@ -13,10 +13,8 @@ import (
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	"golang.org/x/crypto/ssh"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -281,11 +279,7 @@ func (s machineStage) issueCode(ctx context.Context) (string, error) {
 		return "", err
 	}
 	code := strings.ToLower(rand.Text())[:24]
-	now := metav1.NewTime(s.Now())
-	spec := &admission.Spec
-	spec.CodeHash, spec.ExpiresAt = digest.Hex([]byte(code)), metav1.NewTime(now.Add(time.Hour))
-	spec.PublicKey, spec.RedeemedAt = "", nil
-	spec.IssuedBy, spec.IssuedAt = s.op.Spec.RequestedBy, &now
+	admission.Spec.OpenFor(code, s.op.Spec.RequestedBy, s.Now(), time.Hour)
 	if err := s.Management.Update(ctx, admission); err != nil {
 		return "", fmt.Errorf("give NodeAdmission %s its code: %w", s.op.Spec.Admission, err)
 	}

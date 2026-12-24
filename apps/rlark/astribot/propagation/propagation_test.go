@@ -18,33 +18,33 @@ func TestJudgePropagationWaitsOnEvidenceAndFailsOnIt(t *testing.T) {
 	}
 	state := &State{Since: start}
 	// Peers take the key one by one: no failure while they do.
-	if message, err := Judge(state, peers(start.Add(30*time.Second), true, false), nil, 25*time.Second, "1.2.3.4:51821", start.Add(30*time.Second)); err != nil || !strings.Contains(message, "1/2（等 b/hub-2）") {
-		t.Fatalf("%q %v", message, err)
+	if verdict := state.Judge(Evidence{Peers: peers(start.Add(30*time.Second), true, false), Keepalive: 25 * time.Second, At: start.Add(30 * time.Second)}, "1.2.3.4:51821"); verdict.Failure != "" || !strings.Contains(verdict.Message, "1/2（等 b/hub-2）") {
+		t.Fatalf("%+v", verdict)
 	}
-	if _, err := Judge(state, peers(start.Add(90*time.Second), true, true), nil, 25*time.Second, "1.2.3.4:51821", start.Add(90*time.Second)); err != nil {
-		t.Fatal(err)
+	if verdict := state.Judge(Evidence{Peers: peers(start.Add(90*time.Second), true, true), Keepalive: 25 * time.Second, At: start.Add(90 * time.Second)}, "1.2.3.4:51821"); verdict.Failure != "" {
+		t.Fatal(verdict.Failure)
 	}
 	// Every peer has the key and none shakes hands within two keepalives and 15 s of the last one taking it.
-	_, err := Judge(state, peers(start.Add(156*time.Second), true, true), nil, 25*time.Second, "1.2.3.4:51821", start.Add(156*time.Second))
-	if err == nil || !strings.Contains(err.Error(), "UDP 1.2.3.4:51821") {
-		t.Fatalf("err %v", err)
+	verdict := state.Judge(Evidence{Peers: peers(start.Add(156*time.Second), true, true), Keepalive: 25 * time.Second, At: start.Add(156 * time.Second)}, "1.2.3.4:51821")
+	if verdict.Failure == "" || !strings.Contains(verdict.Failure, "UDP 1.2.3.4:51821") {
+		t.Fatalf("%+v", verdict)
 	}
 	// A handshake of the node's own ends that.
-	if message, err := Judge(state, peers(start.Add(156*time.Second), true, true), map[string]time.Time{"k1": start.Add(150 * time.Second)}, 25*time.Second, "", start.Add(156*time.Second)); err != nil || !strings.Contains(message, "握手：a/hub-1") {
-		t.Fatalf("%q %v", message, err)
+	if verdict := state.Judge(Evidence{Peers: peers(start.Add(156*time.Second), true, true), Handshakes: map[string]time.Time{"k1": start.Add(150 * time.Second)}, Keepalive: 25 * time.Second, At: start.Add(156 * time.Second)}, ""); verdict.Failure != "" || !strings.Contains(verdict.Message, "握手：a/hub-1") {
+		t.Fatalf("%+v", verdict)
 	}
 	// Peers without a fresh report are waited for, up to Longest.
 	silent := []Peer{{Name: "c/hub-3", PublicKey: "k3"}}
 	quiet := &State{Since: start}
-	if _, err := Judge(quiet, silent, nil, 0, "", start.Add(10*time.Minute)); err != nil {
-		t.Fatal(err)
+	if verdict := quiet.Judge(Evidence{Peers: silent, At: start.Add(10 * time.Minute)}, ""); verdict.Failure != "" {
+		t.Fatal(verdict.Failure)
 	}
-	if _, err := Judge(quiet, silent, nil, 0, "", start.Add(Longest+time.Second)); err == nil || !strings.Contains(err.Error(), "无报告：c/hub-3") {
-		t.Fatalf("err %v", err)
+	if verdict := quiet.Judge(Evidence{Peers: silent, At: start.Add(Longest + time.Second)}, ""); verdict.Failure == "" || !strings.Contains(verdict.Failure, "无报告：c/hub-3") {
+		t.Fatalf("%+v", verdict)
 	}
 	// A silent peer's last report of a handshake, with an earlier machine of the same name, says nothing of now.
 	stale := []Peer{{Name: "c/hub-3", PublicKey: "k3", ObservedAt: seen(start.Add(-time.Hour)), HasKey: true, Handshake: seen(start.Add(-time.Hour))}}
-	if _, err := Judge(&State{Since: start}, stale, nil, 0, "", start.Add(Longest+time.Second)); err == nil || !strings.Contains(err.Error(), "无报告：c/hub-3") {
-		t.Fatalf("err %v", err)
+	if verdict := (&State{Since: start}).Judge(Evidence{Peers: stale, At: start.Add(Longest + time.Second)}, ""); verdict.Failure == "" || !strings.Contains(verdict.Failure, "无报告：c/hub-3") {
+		t.Fatalf("%+v", verdict)
 	}
 }

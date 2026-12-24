@@ -24,7 +24,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -252,7 +252,7 @@ func (s Store) List(ctx context.Context) ([]Stored, error) {
 			continue
 		}
 		stored.CreatedBy = declaration.Annotations[tenant.CreatedByAnnotation]
-		stored.CreatedAt = stationidentity.Timestamp(&declaration.CreationTimestamp)
+		stored.CreatedAt = typedobject.Timestamp(&declaration.CreationTimestamp)
 		items = append(items, stored)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })

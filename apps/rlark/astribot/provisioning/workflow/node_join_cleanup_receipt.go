@@ -11,7 +11,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,7 +24,7 @@ const nodeJoinCleanupAnnotation = "station.rlark.io/admission-cleanup"
 type joinAdmissionCleanup struct{ AdmissionUID types.UID }
 
 func admissionCleanupConflict(j *rlark.NodeJoin, message string) error {
-	return apierrors.NewConflict(stationidentity.NodeAdmissionGVR.GroupResource(), j.Spec.NodeName, errors.New(message))
+	return apierrors.NewConflict(stationresource.NodeAdmissionGVR.GroupResource(), j.Spec.NodeName, errors.New(message))
 }
 
 func readJoinAdmissionCleanup(j *rlark.NodeJoin) (receipt joinAdmissionCleanup, err error) {

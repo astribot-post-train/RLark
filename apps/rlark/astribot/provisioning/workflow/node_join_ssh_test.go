@@ -22,7 +22,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -135,7 +135,7 @@ func relayGateway(via string) *Service {
 		"spec":     map[string]interface{}{"site": "office"},
 		"status":   map[string]interface{}{"entry": map[string]interface{}{"via": via}},
 	}}
-	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.MachineGVR: "MachineList"}, machineObject)
+	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationresource.MachineGVR: "MachineList"}, machineObject)
 	raw := kubefake.NewSimpleClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "station-relay-token-office", Namespace: "default"}, Data: map[string][]byte{"token": []byte("site-secret-token")}})
 	return &Service{kubeClient: clientset.NewSimpleClientset(), rawClient: raw, stationClient: station, provisionDial: provisioning.DialMachine}
 }

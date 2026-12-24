@@ -1,9 +1,14 @@
 {{- /* The one line an operator pastes on the machine. fetch ends in the URL of the code's script, which its user may
-extend, and holds no single quote: the setup of the machine's own device runs it inside ssh's quotes. */ -}}
+extend, and holds no single quote: the setup of the machine's own device runs it inside ssh's quotes. A line that begins
+with {{- ""}} goes on with the one before it. */ -}}
 {{- define "fetch" -}}
-c=$(mktemp) && curl --connect-timeout 15 -fsSk https://{{.StationAPI}}/v1/bootstrap/ca -o $c && echo "{{.CADigest}}  $c" | sha256sum -c - && curl -fsS --cacert $c https://{{.StationAPI}}/b/{{.Code}}
+c=$(mktemp) && curl --connect-timeout 15 -fsSk https://{{.StationAPI}}/v1/bootstrap/ca -o $c
+{{- ""}} && echo "{{.CADigest}}  $c" | sha256sum -c -
+{{- ""}} && curl -fsS --cacert $c https://{{.StationAPI}}/b/{{.Code}}
 {{- end -}}
 {{- with .Device -}}
-ssh -t {{.User}}@{{.Address}} 'f=$(mktemp) {{template "fetch" $}}/uplink -o $f && echo "{{.SetupDigest}}  $f" | sha256sum -c - && sudo sh $f' && {{end -}}
+ssh -t {{.User}}@{{.Address}} 'f=$(mktemp) {{template "fetch" $}}/uplink -o $f
+{{- ""}} && echo "{{.SetupDigest}}  $f" | sha256sum -c -
+{{- ""}} && sudo sh $f' && {{end -}}
 {{template "fetch" .}} | sudo sh
 {{- /* no line end */ -}}

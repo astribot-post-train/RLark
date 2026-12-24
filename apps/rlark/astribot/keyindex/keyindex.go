@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
@@ -50,9 +50,9 @@ func (x *Index) Lookup(ctx context.Context, keys ...string) (map[string]*Holder,
 // the SiteNetwork's declaration of the node, which has none.
 type Holder struct {
 	// Enrolled tells an enrollment from the admission of a machine that has not enrolled yet.
-	Enrolled                      bool
-	Namespace, Name, ClusterID    string
-	PublicKey, Config, ConfigHash string
+	Enrolled                   bool
+	Namespace, Name, ClusterID string
+	PublicKey, Config          string
 	// HubSite is the site of an enrolled Hub, "" of any other node.
 	HubSite string
 }
@@ -65,7 +65,7 @@ func EnrolledHolder(enrollment *v1alpha1.NetworkEnrollment) *Holder {
 	status := enrollment.Status
 	holder := &Holder{
 		Enrolled: true, Namespace: enrollment.Namespace, Name: enrollment.Name, ClusterID: enrollment.Spec.ClusterID,
-		PublicKey: status.PublicKey, Config: status.Config, ConfigHash: status.ConfigHash,
+		PublicKey: status.PublicKey, Config: status.Config,
 	}
 	if status.Role == string(stationnetwork.RoleHub) {
 		holder.HubSite = status.Site
@@ -82,7 +82,7 @@ func admittedHolder(admission *v1alpha1.NodeAdmission) *Holder {
 	}
 	return &Holder{
 		Namespace: admission.Namespace, Name: admission.Name, ClusterID: admission.Spec.ClusterID,
-		PublicKey: status.PublicKey, Config: status.Config, ConfigHash: status.ConfigHash,
+		PublicKey: status.PublicKey, Config: status.Config,
 	}
 }
 
@@ -105,7 +105,7 @@ func holdersByKey[T any](client dynamic.Interface, resource schema.GroupVersionR
 
 // Enrolled indexes the NetworkEnrollments that are Enrolled: one that was rejected leaves its key behind.
 func Enrolled(client dynamic.Interface) *Index {
-	return holdersByKey(client, stationidentity.NetworkEnrollmentGVR, func(enrollment *v1alpha1.NetworkEnrollment) *Holder {
+	return holdersByKey(client, stationresource.NetworkEnrollmentGVR, func(enrollment *v1alpha1.NetworkEnrollment) *Holder {
 		if enrollment.Status.Phase != v1alpha1.NetworkEnrollmentEnrolled {
 			return nil
 		}
@@ -115,14 +115,14 @@ func Enrolled(client dynamic.Interface) *Index {
 
 // Admitted indexes the NodeAdmissions that hold a document.
 func Admitted(client dynamic.Interface) *Index {
-	return holdersByKey(client, stationidentity.NodeAdmissionGVR, admittedHolder)
+	return holdersByKey(client, stationresource.NodeAdmissionGVR, admittedHolder)
 }
 
 // Declared indexes the nodes the SiteNetwork declares with their key: a new site's machines, which have their tunnel before
 // they redeem a code.
 func Declared(client dynamic.Interface) *Index {
 	return &Index{Now: time.Now, list: func(ctx context.Context) (map[string]*Holder, error) {
-		network, err := stationidentity.ReadSiteNetwork(ctx, client)
+		network, err := stationresource.SiteNetworkOrEmpty(ctx, client)
 		if err != nil {
 			return nil, err
 		}

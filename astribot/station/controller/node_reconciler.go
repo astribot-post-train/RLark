@@ -20,13 +20,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-const (
-	// DefaultOfflineAfter is how old a node's last report may be before the node is Offline: three reports missed. What
-	// the report says of other nodes counts for one more (ObservationFresh).
-	DefaultOfflineAfter = 90 * time.Second
-	// rebootMargin is how much later a reported boot time must be to count as a reboot.
-	rebootMargin = 30 * time.Second
-)
+// rebootMargin is how much later a reported boot time must be to count as a reboot.
+const rebootMargin = 30 * time.Second
 
 // NodeReconciler writes status.node of a NetworkEnrollment from the report
 // station-api stored in status.observation, and passes the record to another
@@ -66,7 +61,7 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 	}
 
 	age := now.Sub(observation.ReportedAt.Time)
-	fresh := age >= 0 && age < DefaultOfflineAfter
+	fresh := age >= 0 && age < stationv1alpha1.OfflineAfter
 	noteReport(node, observation, now, fresh)
 	verified, err := r.verifiedConditions(ctx, enrollment, fresh)
 	if err != nil {
@@ -79,7 +74,7 @@ func (r *NodeReconciler) Reconcile(ctx context.Context, req reconcile.Request) (
 		return reconcile.Result{}, err
 	}
 	if fresh {
-		return reconcile.Result{RequeueAfter: DefaultOfflineAfter - age}, nil
+		return reconcile.Result{RequeueAfter: stationv1alpha1.OfflineAfter - age}, nil
 	}
 	return reconcile.Result{}, nil
 }

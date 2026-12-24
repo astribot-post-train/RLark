@@ -2,7 +2,6 @@ package stationapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -12,8 +11,10 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/dynamic"
 )
@@ -66,7 +67,7 @@ func (s *KubernetesNetworkEnroller) Enroll(
 	if err != nil {
 		return answer, err
 	}
-	resource := s.Client.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	resource := s.Client.Resource(stationresource.NetworkEnrollmentGVR).Namespace(namespace)
 	enrollment, err := typedobject.Get[v1alpha1.NetworkEnrollment](ctx, resource, evidence.NodeName)
 	if apierrors.IsNotFound(err) {
 		return answer, ErrNodeNotRecorded
@@ -88,8 +89,7 @@ func (s *KubernetesNetworkEnroller) Enroll(
 		}
 	}
 	if !recorded || status.ObservedGeneration != enrollment.Generation || status.PublicKey != request.PublicKey {
-		answer.State, answer.Reason = stationidentity.EnrollmentPending, "waiting for station-controller"
-		return answer, nil
+		return stationidentity.NetworkEnrollmentAnswer{State: stationidentity.EnrollmentPending}, nil
 	}
 	return s.answer(ctx, &enrollment)
 }
@@ -98,18 +98,14 @@ func (s *KubernetesNetworkEnroller) Enroll(
 func (s *KubernetesNetworkEnroller) answer(
 	ctx context.Context, enrollment *v1alpha1.NetworkEnrollment,
 ) (stationidentity.NetworkEnrollmentAnswer, error) {
-	status := enrollment.Status
-	answer := stationidentity.NetworkEnrollmentAnswer{
-		State: stationidentity.EnrollmentPending, Reason: status.Reason,
-		Address: status.Address, TunnelAddress: status.TunnelAddress,
-	}
-	switch status.Phase {
+	answer := stationidentity.NetworkEnrollmentAnswer{State: stationidentity.EnrollmentPending}
+	switch enrollment.Status.Phase {
 	case v1alpha1.NetworkEnrollmentEnrolled:
-		config, hash, err := documentWithRelayToken(ctx, s.Client, keyindex.EnrolledHolder(enrollment))
+		config, err := documentWithRelayToken(ctx, s.Client, keyindex.EnrolledHolder(enrollment))
 		if err != nil {
 			return stationidentity.NetworkEnrollmentAnswer{}, err
 		}
-		answer.State, answer.Config, answer.ConfigHash = stationidentity.EnrollmentEnrolled, json.RawMessage(config), hash
+		answer.State, answer.Config, answer.ConfigHash = stationidentity.EnrollmentEnrolled, config, digest.Hex(config)
 	case v1alpha1.NetworkEnrollmentRejected:
 		answer.State = stationidentity.EnrollmentRejected
 	}

@@ -3,6 +3,7 @@ package stationidentity
 import (
 	"encoding/json"
 	"errors"
+	"net"
 )
 
 // NetworkEnrollmentRequest is what a node reports to join the site network. Its private key never leaves the node, and
@@ -21,14 +22,12 @@ const (
 )
 
 // NetworkEnrollmentAnswer is station-controller's current answer. Config, which an enrolled node has, is the exact
-// document station-gateway reconciles (a Hub's with its relay token) and ConfigHash its SHA-256.
+// document station-gateway reconciles (a Hub's with its relay token). ConfigHash is its SHA-256: a station-agent of an
+// earlier image stores no document that comes without it.
 type NetworkEnrollmentAnswer struct {
-	State         string          `json:"state"`
-	Reason        string          `json:"reason,omitempty"`
-	Address       string          `json:"address,omitempty"`
-	TunnelAddress string          `json:"tunnel_address,omitempty"`
-	Config        json.RawMessage `json:"config,omitempty"`
-	ConfigHash    string          `json:"config_hash,omitempty"`
+	State      string          `json:"state"`
+	Config     json.RawMessage `json:"config,omitempty"`
+	ConfigHash string          `json:"config_hash,omitempty"`
 }
 
 func (r NetworkEnrollmentRequest) Validate() error {
@@ -44,4 +43,8 @@ func (r NetworkEnrollmentRequest) Validate() error {
 		}
 	}
 	return nil
+}
+
+func IsIPv4(address string) bool {
+	return net.ParseIP(address).To4() != nil
 }

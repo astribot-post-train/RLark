@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -71,7 +71,7 @@ func TestDiscoveryScanReportsRequireTargetProofAndFinalBatch(t *testing.T) {
 	if response := request(first, report, `,"scan_id":"`+id+`"`+hosts); response.Code != http.StatusOK {
 		t.Fatalf("first batch: %d %s", response.Code, response.Body.String())
 	}
-	observed, err := client.Resource(stationidentity.MachineGVR).Namespace("station-system").Get(context.Background(), "lab-48b02d5c9a11", metav1.GetOptions{})
+	observed, err := client.Resource(stationresource.MachineGVR).Namespace("station-system").Get(context.Background(), "lab-48b02d5c9a11", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

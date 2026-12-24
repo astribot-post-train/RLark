@@ -5,7 +5,6 @@ package nodeagent
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +25,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 const (
@@ -159,7 +159,7 @@ func (r *Reconciler) applyDaemonSet(ctx context.Context, daemonSet *appsv1.Daemo
 	if err != nil {
 		return err
 	}
-	hash := fmt.Sprintf("%x", sha256.Sum256(rendered))
+	hash := digest.Hex(rendered)
 	existing := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: Name, Namespace: r.Namespace}}
 	return r.apply(ctx, existing, func() {
 		existing.Labels = labels.Merge(existing.Labels, daemonSet.Labels)

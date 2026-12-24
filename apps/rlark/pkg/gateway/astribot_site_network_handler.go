@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -106,7 +107,7 @@ func siteNetworkStatusOf(status *stationv1alpha1.SiteNetworkStatus) siteNetworkS
 }
 
 func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
-	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](c.Request.Context(), g.siteNetworks(), "default")
+	network, err := stationresource.ReadSiteNetwork(c.Request.Context(), g.stationClient)
 	if err != nil {
 		respondKubeError(c, siteNetworkRequestFailed, err)
 		return
@@ -116,7 +117,7 @@ func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
 		respondKubeError(c, nodeClassRequestFailed, err)
 		return
 	}
-	c.JSON(http.StatusOK, siteNetworkViewOf(&network, classes))
+	c.JSON(http.StatusOK, siteNetworkViewOf(network, classes))
 }
 
 // Messages more than one rule or handler answers with.

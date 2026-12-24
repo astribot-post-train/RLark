@@ -48,8 +48,7 @@ func Key(path string) (wgtypes.Key, error) {
 	return key, f.Close()
 }
 
-// Publish lets the agent container enroll the public key. The file
-// holds nothing secret.
+// Publish lets the agent container enroll the public key.
 func Publish(path string, key wgtypes.Key) error {
 	content, _ := json.Marshal(nodeapi.GatewayIdentity{PublicKey: key.PublicKey().String()})
 	return nodefile.Replace(path, bytes.NewReader(content), 0644)

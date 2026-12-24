@@ -9,7 +9,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,29 +23,29 @@ func (g *Service) admissionService() nodeadmission.Service {
 }
 
 func (g *Service) admissions(namespace string) dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
+	return g.stationClient.Resource(stationresource.NodeAdmissionGVR).Namespace(namespace)
 }
 
 func (g *Service) machines() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
+	return g.stationClient.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace)
 }
 
 func (g *Service) siteNetworks() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace)
+	return g.stationClient.Resource(stationresource.SiteNetworkGVR).Namespace(identity.StationNamespace)
 }
 
 var errNoSiteNetwork = errors.New("there is no SiteNetwork (station-system/default): a new site is declared in it")
 
 // siteNetwork reads the one SiteNetwork, in which a new site and its hubs are declared.
 func (g *Service) siteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, error) {
-	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
+	network, err := stationresource.ReadSiteNetwork(ctx, g.stationClient)
 	if apierrors.IsNotFound(err) {
 		return nil, errNoSiteNetwork
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the SiteNetwork: %w", err)
 	}
-	return &network, nil
+	return network, nil
 }
 
 // editSiteNetwork changes the SiteNetwork as it is now, again when another write came between, and answers the
@@ -67,7 +67,7 @@ func (g *Service) editSiteNetwork(ctx context.Context, change func(*stationv1alp
 }
 
 func (g *Service) networkEnrollment(ctx context.Context, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
-	enrollments := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	enrollments := g.stationClient.Resource(stationresource.NetworkEnrollmentGVR).Namespace(namespace)
 	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
 	if apierrors.IsNotFound(err) {
 		return nil, nil

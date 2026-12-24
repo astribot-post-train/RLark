@@ -3,10 +3,7 @@ package containernode
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,8 +15,10 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/admission"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/pinnedhttp"
 )
 
 // join redeems the admission code, as station-bootstrap does, and keeps the
@@ -58,11 +57,9 @@ func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (nodeapi.Redee
 	if err != nil {
 		return nodeapi.RedeemAnswer{}, err
 	}
-	trusted := x509.NewCertPool()
-	trusted.AppendCertsFromPEM(ca)
-	client := &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}},
+	client, err := pinnedhttp.Client(ca, 15*time.Second)
+	if err != nil {
+		return nodeapi.RedeemAnswer{}, err
 	}
 	said := ""
 	answer, err := admission.Redeem(ctx, client, m.cfg.StationAPI, m.cfg.AdmissionCode, key, func(reason string, unanswered error) error {
@@ -120,7 +117,7 @@ func (m *machine) stationCA(ctx context.Context) ([]byte, error) {
 			slog.Warn("fetch Station API's CA", "status", response.StatusCode, "error", err)
 			continue
 		}
-		if sum := sha256.Sum256(ca); hex.EncodeToString(sum[:]) != strings.TrimPrefix(m.cfg.StationAPICAHash, "sha256:") {
+		if digest.Hex(ca) != strings.TrimPrefix(m.cfg.StationAPICAHash, "sha256:") {
 			return nil, fmt.Errorf("Station API's CA at %s is not the one stationAPICAHash names", m.cfg.StationAPI)
 		}
 		return ca, nil

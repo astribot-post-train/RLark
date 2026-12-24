@@ -9,7 +9,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -141,7 +140,7 @@ func (a admission) judge(
 	switch {
 	case joining:
 		return nil, fmt.Errorf("the machine is being joined to cluster %s already, as %s asked at %s",
-			machine.Spec.Admit.ClusterID, machine.Spec.Admit.RequestedBy, stationidentity.Timestamp(&machine.Spec.Admit.RequestedAt))
+			machine.Spec.Admit.ClusterID, machine.Spec.Admit.RequestedBy, typedobject.Timestamp(&machine.Spec.Admit.RequestedAt))
 	case !admissible:
 		return nil, errors.New("the machine cannot be admitted as it is")
 	case target.Number != nil && machine.Status.NodeName != "":

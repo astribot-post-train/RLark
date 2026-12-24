@@ -2,11 +2,9 @@ package containernode
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"log/slog"
@@ -15,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -149,8 +148,7 @@ func pinnedCA(ctx context.Context, joined nodeapi.AdmittedNode) (*x509.Certifica
 		authorities = append(authorities, certificates...)
 	}
 	i := slices.IndexFunc(authorities, func(authority *x509.Certificate) bool {
-		sum := sha256.Sum256(authority.RawSubjectPublicKeyInfo)
-		return "sha256:"+hex.EncodeToString(sum[:]) == joined.Join.CACertHash
+		return "sha256:"+digest.Hex(authority.RawSubjectPublicKeyInfo) == joined.Join.CACertHash
 	})
 	if i < 0 {
 		return nil, fmt.Errorf("the CA of kube-public/cluster-info at %s is not the one the join pins (%s)",

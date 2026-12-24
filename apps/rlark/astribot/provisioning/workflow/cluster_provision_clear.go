@@ -15,7 +15,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -225,7 +225,7 @@ func verifyProvisionNetwork(p *rlarkv1alpha1.ClusterProvision, network *stationv
 		return false, nil
 	}
 	if owner != receipt || !matches {
-		return false, apierrors.NewConflict(stationidentity.SiteNetworkGVR.GroupResource(), network.Name,
+		return false, apierrors.NewConflict(stationresource.SiteNetworkGVR.GroupResource(), network.Name,
 			fmt.Errorf("cannot verify SiteNetwork declarations for provisioning record %s", p.Name))
 	}
 	return true, nil

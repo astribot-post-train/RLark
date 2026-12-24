@@ -13,7 +13,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -60,11 +60,11 @@ func (r ObservationRoutes) clusterAgent(ctx context.Context, clusterID, namespac
 	if !prefixed || len(validation.IsDNS1123Label(agentID)) > 0 {
 		return "", refuse.Conflict("Cluster namespace does not identify a Kubernetes agent")
 	}
-	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
+	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(stationresource.RLarkClusterGVR), metav1.ListOptions{})
 	if err != nil {
 		return "", err
 	}
-	if !stationidentity.OwnsNamespaceAlone(clusters, clusterID, namespace) {
+	if !rlarkv1alpha1.OwnsNamespaceAlone(clusters, clusterID, namespace) {
 		return "", refuse.Conflict("Cluster namespace ownership could not be verified")
 	}
 	return agentID, nil
@@ -77,7 +77,7 @@ var ErrStationReplaced = refuse.Conflict("Site node record no longer matches thi
 func RegisteredStation(
 	ctx context.Context, management dynamic.Interface, clusterID, namespace, name, uid string,
 ) (stationv1alpha1.NetworkEnrollment, error) {
-	enrollments := management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	enrollments := management.Resource(stationresource.NetworkEnrollmentGVR).Namespace(namespace)
 	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
 	if err == nil && (record.Spec.ClusterID != clusterID || !record.Spec.IsOfNode(uid)) {
 		err = ErrStationReplaced

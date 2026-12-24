@@ -12,6 +12,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -72,16 +73,16 @@ func discoveryChange(previous, discovery *stationv1alpha1.SiteNetworkDiscovery) 
 func (g *Gateway) networkWithDiscovery(
 	ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery,
 ) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refuse.Refusal) {
-	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
+	network, err := stationresource.ReadSiteNetwork(ctx, g.stationClient)
 	if err != nil {
 		return nil, nil, refuseKubeError(siteNetworkRequestFailed, err)
 	}
 	if network.ResourceVersion != version {
 		return nil, nil, refuse.Conflict(siteNetworkChanged)
 	}
-	previous, refused := discoveryscan.Configure(&network, site, discovery)
+	previous, refused := discoveryscan.Configure(network, site, discovery)
 	if refused != nil || discovery == nil {
-		return &network, previous, refused
+		return network, previous, refused
 	}
 	_, err = g.clusters().Get(ctx, discovery.From.ClusterID, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -90,5 +91,5 @@ func (g *Gateway) networkWithDiscovery(
 	if err != nil {
 		return nil, nil, refuseKubeError("Cluster request failed", err)
 	}
-	return &network, previous, nil
+	return network, previous, nil
 }

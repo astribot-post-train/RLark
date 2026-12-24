@@ -17,3 +17,9 @@ func ClusterOfNamespace(clusters []Cluster, namespace string) (string, error) {
 	}
 	return owner, nil
 }
+
+// OwnsNamespaceAlone says that the Cluster clusterID has the agent namespace, and no other Cluster claims it.
+func OwnsNamespaceAlone(clusters []Cluster, clusterID, namespace string) bool {
+	owner, err := ClusterOfNamespace(clusters, namespace)
+	return err == nil && owner == clusterID
+}
