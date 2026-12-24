@@ -12,6 +12,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -36,7 +37,7 @@ var (
 
 // NodeOperationName is the name of the NodeOperation of a request within its cluster.
 func NodeOperationName(clusterID, requestID string) string {
-	return "node-op-" + HexDigest([]byte(clusterID + "\x00" + requestID))[:32]
+	return "node-op-" + sha256hex.Of([]byte(clusterID + "\x00" + requestID))[:32]
 }
 
 // Timestamp is t as the API writes it, "" when there is none.

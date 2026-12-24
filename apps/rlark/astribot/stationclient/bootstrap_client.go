@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 )
 
 // BootstrapClient reads installer artifacts through a verified Station API connection.
@@ -69,7 +69,7 @@ func (s *BootstrapClient) Digest(ctx context.Context, path string) (string, erro
 		return "", err
 	}
 	defer resp.Body.Close()
-	return stationidentity.StreamDigest(io.LimitReader(resp.Body, 1<<20))
+	return sha256hex.OfReader(io.LimitReader(resp.Body, 1<<20))
 }
 
 // Open streams a bootstrap artifact and returns its content length. It has no time limit of the client's: the

@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 )
 
 //go:embed scripts/receive-installer.sh
@@ -30,8 +32,8 @@ func (d *InstallerJoinDriver) bundle(withoutImages bool) (file, digest string, e
 	}
 	if withoutImages {
 		digest, err = writeWithoutImages(file, d.BundleFile)
-	} else {
-		digest, err = installerDigest(d.BundleFile)
+	} else if digest, err = sha256hex.OfFile(d.BundleFile); err != nil {
+		err = fmt.Errorf("the installer: %w", err)
 	}
 	if err != nil {
 		return "", "", err
@@ -41,19 +43,6 @@ func (d *InstallerJoinDriver) bundle(withoutImages bool) (file, digest string, e
 	}
 	d.digests[withoutImages] = digest
 	return file, digest, nil
-}
-
-func installerDigest(installer string) (string, error) {
-	bundle, err := os.Open(installer)
-	if err != nil {
-		return "", fmt.Errorf("the installer: %w", err)
-	}
-	defer bundle.Close()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, bundle); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // writeWithoutImages writes the installer without its container images to file and answers that file's digest.

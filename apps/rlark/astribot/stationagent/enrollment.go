@@ -10,6 +10,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 )
 
 // Enroll registers the node's WireGuard public key under the agent's verified identity, stores the configuration
@@ -49,7 +50,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 		return answer.State, nil
 	}
 	// The hash was taken of the document when it was computed: other bytes than those stay off the tunnel.
-	if stationidentity.HexDigest(answer.Config) != answer.ConfigHash {
+	if sha256hex.Of(answer.Config) != answer.ConfigHash {
 		return "", errors.New("network configuration does not match its hash")
 	}
 	if _, err := nodefile.Store(a.config.NetworkConfigFile, answer.Config, 0644); err != nil {

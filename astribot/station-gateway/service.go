@@ -12,11 +12,11 @@ import (
 
 	"github.com/rlinf/rlark/astribot/station-gateway/clock"
 	"github.com/rlinf/rlark/astribot/station-gateway/discovery"
-	"github.com/rlinf/rlark/astribot/station-gateway/hostprogram"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -94,7 +94,7 @@ func newTunnel(from sources, files nodeFiles, api *stationapi.Client) *tunnel {
 		}
 	}
 	// The file this process was started from, whatever stands at its path by now.
-	program, err := hostprogram.Digest("/proc/self/exe")
+	program, err := sha256hex.OfFile("/proc/self/exe")
 	if err != nil {
 		log.Fatalf("read this program: %v", err)
 	}

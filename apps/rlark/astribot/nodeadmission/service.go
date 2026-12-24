@@ -14,6 +14,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -179,7 +180,7 @@ func (svc Service) newJoinCode(ctx context.Context) (joinCode, *Error) {
 	}
 	code := RandomText(JoinCodeLength)
 	return joinCode{
-		network: network, caDigest: caDigest, code: code, hash: stationidentity.HexDigest([]byte(code)),
+		network: network, caDigest: caDigest, code: code, hash: sha256hex.Of([]byte(code)),
 	}, nil
 }
 

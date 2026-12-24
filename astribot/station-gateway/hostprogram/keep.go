@@ -3,11 +3,8 @@
 package hostprogram
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"maps"
 	"os"
@@ -21,6 +18,7 @@ import (
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 )
 
 // Keeper keeps the machine's own station-gateway service at the version of
@@ -155,7 +153,7 @@ func (k *Keeper) reconciling() bool {
 // Readiness is what the pod's readiness says: no trial stands, this
 // version was not rejected, and a machine that has this version runs it.
 func (k *Keeper) Readiness() error {
-	own, err := Digest(k.self)
+	own, err := sha256hex.OfFile(k.self)
 	if err != nil {
 		return err
 	}
@@ -167,7 +165,7 @@ func (k *Keeper) Readiness() error {
 	case marks.failure != nil:
 		return marks.failure
 	}
-	theirs, err := Digest(k.target)
+	theirs, err := sha256hex.OfFile(k.target)
 	if err != nil || theirs != own {
 		return err
 	}
@@ -183,7 +181,7 @@ func (k *Keeper) Readiness() error {
 
 // pass does one round and says what state the machine is left in.
 func (k *Keeper) pass() (string, error) {
-	own, err := Digest(k.self)
+	own, err := sha256hex.OfFile(k.self)
 	if err != nil {
 		return "", err
 	}
@@ -199,7 +197,7 @@ func (k *Keeper) pass() (string, error) {
 	case marks.rejected == own:
 		return "rejected", nil
 	}
-	theirs, err := Digest(k.target)
+	theirs, err := sha256hex.OfFile(k.target)
 	if err != nil {
 		return "", err
 	}
@@ -262,19 +260,4 @@ func (k *Keeper) keepStationAPI() string {
 		return "keep " + stationapi.FileName + ": " + err.Error()
 	}
 	return "keeping " + stationapi.FileName + " for " + k.api.URL
-}
-
-// Digest is the sha256 of the file, streamed through the hash: the programs it is used on are
-// megabytes, read every few seconds by the keeper and its readiness probe.
-func Digest(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
 }

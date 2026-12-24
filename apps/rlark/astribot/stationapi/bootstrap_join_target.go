@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -93,7 +93,7 @@ func clusterEndpoint(clusterID, text string) (server, caHash string, err error) 
 	if err != nil {
 		return "", "", &clusterRefusal{fmt.Sprintf(msgBadCACertificate, clusterID, err)}
 	}
-	return endpoint.Host, "sha256:" + stationidentity.HexDigest(certificate.RawSubjectPublicKeyInfo), nil
+	return endpoint.Host, "sha256:" + sha256hex.Of(certificate.RawSubjectPublicKeyInfo), nil
 }
 
 // newJoinToken creates a kubeadm bootstrap token that lives half an hour, with the hash of the cluster's CA kubeadm join

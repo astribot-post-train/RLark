@@ -17,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sha256hex"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -157,7 +158,7 @@ func (b *Bootstrap) addonFile(addon, path string) ([]byte, error) {
 
 // admission returns the NodeAdmission the code belongs to, nil if none, and every admission there is.
 func (b *Bootstrap) admission(ctx context.Context, code string) (*v1alpha1.NodeAdmission, []v1alpha1.NodeAdmission, error) {
-	hash := stationidentity.HexDigest([]byte(code))
+	hash := sha256hex.Of([]byte(code))
 	all, err := typedobject.List[v1alpha1.NodeAdmission](ctx, b.Management.Resource(stationidentity.NodeAdmissionGVR), metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("list NodeAdmissions: %w", err)
