@@ -79,8 +79,6 @@ func (g *Service) HandleCreateNodeJoin(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"data": j})
 }
 
-// createNodeJoin logs in to the machine a valid request asks to join, records the join and runs its stages from that
-// login.
 func (g *Service) createNodeJoin(
 	ctx context.Context, request createNodeJoinRequest, actor, namespace string,
 ) (j *rlarkv1alpha1.NodeJoin, err error) {
@@ -298,8 +296,7 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"data": j})
 }
 
-// resumeNodeJoin goes on with a stopped join from its stage, logging in as the request's user from now on when it
-// gives one.
+// resumeNodeJoin goes on with a stopped join from its stage, from now on as the request's user when it gives one.
 func (g *Service) resumeNodeJoin(
 	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace string, request nodeJoinRequest,
 ) (*rlarkv1alpha1.NodeJoin, error) {

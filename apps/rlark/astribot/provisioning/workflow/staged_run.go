@@ -34,6 +34,8 @@ type stagedRecord interface {
 	// login is how the object's machine is logged in to, without a password; dial logs in with the password given.
 	login() provisioning.Login
 	dial(ctx context.Context) (provisioning.Machine, error)
+	// audit records each state a stage reaches in the admissions' audit trail.
+	audit(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState)
 }
 
 // skipped is a stage that had nothing to do, and why.
@@ -56,8 +58,6 @@ type stagedRun struct {
 	keyAuthorized bool
 	progressSent  time.Time
 	record        stagedRecord
-	// audit records each state a stage reaches in the admissions' audit trail; a making has none there.
-	audit func(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState)
 }
 
 // start runs the stages in the background from stage on; false when the object's run already runs, and this one is then
@@ -97,34 +97,29 @@ func (r *stagedRun) step(ctx context.Context, logger logr.Logger, stage string) 
 	if !r.beginStage(ctx, logger, stage) {
 		return false
 	}
-	ended := outcomeOf(r.record.runStage(ctx, stage))
-	if !r.endStage(ctx, logger, stage, ended) {
+	readback, err := r.record.runStage(ctx, stage)
+	ended := outcomeOf(stage, readback, err)
+	if !r.endStage(ctx, logger, ended) {
 		return false
 	}
-	if ended.state == rlarkv1alpha1.ClusterProvisionStageFailed {
-		logger.Info("staged run stopped", "stage", stage, "reason", ended.message)
+	if ended.State == rlarkv1alpha1.ClusterProvisionStageFailed {
+		logger.Info("staged run stopped", "stage", stage, "reason", ended.Message)
 		return false
 	}
-	logger.Info("stage done", "stage", stage, "readback", ended.readback)
+	logger.Info("stage done", "stage", stage, "readback", ended.Readback)
 	return true
 }
 
-// stageOutcome is how a stage ended, as its record says it.
-type stageOutcome struct {
-	state             rlarkv1alpha1.ClusterProvisionStageState
-	readback, message string
-}
-
-// outcomeOf is the outcome of a stage that read readback back and stopped with err, if it did.
-func outcomeOf(readback string, err error) stageOutcome {
+// outcomeOf is how the stage of that name ended, which read readback back and stopped with err, if it did.
+func outcomeOf(name, readback string, err error) rlarkv1alpha1.ClusterProvisionStage {
+	ended := rlarkv1alpha1.ClusterProvisionStage{Name: name, State: rlarkv1alpha1.ClusterProvisionStageDone, Readback: readback}
 	var reason skipped
-	switch {
-	case errors.As(err, &reason):
-		return stageOutcome{state: rlarkv1alpha1.ClusterProvisionStageSkipped, readback: string(reason)}
-	case err != nil:
-		return stageOutcome{rlarkv1alpha1.ClusterProvisionStageFailed, readback, err.Error()}
+	if errors.As(err, &reason) {
+		ended.State, ended.Readback = rlarkv1alpha1.ClusterProvisionStageSkipped, string(reason)
+	} else if err != nil {
+		ended.State, ended.Message = rlarkv1alpha1.ClusterProvisionStageFailed, err.Error()
 	}
-	return stageOutcome{state: rlarkv1alpha1.ClusterProvisionStageDone, readback: readback}
+	return ended
 }
 
 // beginStage records that the stage runs, and reads the object for it; false when there is no object to go on with.
@@ -141,27 +136,25 @@ func (r *stagedRun) beginStage(ctx context.Context, logger logr.Logger, stage st
 	if !r.g.untilAnswered(logger, "read the object for stage "+stage, func() error { return r.record.read(ctx) }) {
 		return false
 	}
-	if r.audit != nil {
-		r.audit(ctx, stage, rlarkv1alpha1.ClusterProvisionStageRunning)
-	}
+	r.record.audit(ctx, stage, rlarkv1alpha1.ClusterProvisionStageRunning)
 	r.progressSent = time.Time{}
 	return true
 }
 
 // endStage records how the stage ended, and with the last one the run; false when there is no object to record it in.
-func (r *stagedRun) endStage(ctx context.Context, logger logr.Logger, stage string, ended stageOutcome) bool {
-	written := r.g.untilAnswered(logger, "write the end of stage "+stage, func() error {
+func (r *stagedRun) endStage(ctx context.Context, logger logr.Logger, ended rlarkv1alpha1.ClusterProvisionStage) bool {
+	written := r.g.untilAnswered(logger, "write the end of stage "+ended.Name, func() error {
 		return r.record.writeStatus(ctx, true, func(status *rlarkv1alpha1.StagedRunStatus) {
-			if ended.state == rlarkv1alpha1.ClusterProvisionStageFailed {
+			if ended.State == rlarkv1alpha1.ClusterProvisionStageFailed {
 				status.Phase = rlarkv1alpha1.ClusterProvisionFailed
-			} else if stage == r.stages[len(r.stages)-1] {
+			} else if ended.Name == r.stages[len(r.stages)-1] {
 				status.Phase = rlarkv1alpha1.ClusterProvisionSucceeded
 			}
-			setStage(status, stage, ended.state, ended.readback, ended.message)
+			setStage(status, ended.Name, ended.State, ended.Readback, ended.Message)
 		})
 	})
-	if written && r.audit != nil {
-		r.audit(ctx, stage, ended.state)
+	if written {
+		r.record.audit(ctx, ended.Name, ended.State)
 	}
 	return written
 }

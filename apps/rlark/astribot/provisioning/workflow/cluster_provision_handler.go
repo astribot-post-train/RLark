@@ -232,8 +232,7 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": p})
 }
 
-// resumeProvision goes on with a stopped making from its stage, logging in as the request's user from now on when it
-// gives one.
+// resumeProvision goes on with a stopped making from its stage, from now on as the request's user when it gives one.
 func (g *Service) resumeProvision(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req clusterProvisionRequest,
 ) (*rlarkv1alpha1.ClusterProvision, error) {

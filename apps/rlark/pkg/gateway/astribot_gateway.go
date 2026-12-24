@@ -163,13 +163,12 @@ func (g *Gateway) setupProvisioningWorkflow() {
 }
 
 func respondProvisioningError(c *gin.Context, status int, kind workflow.ErrorKind, message string) {
-	code := [...]string{
+	respondError(c, status, [...]string{
 		workflow.Conflict:       CodeResourceConflict,
 		workflow.AlreadyExists:  CodeResourceAlreadyExists,
 		workflow.InvalidRequest: CodeInvalidRequest,
 		workflow.NotConfigured:  CodeNotConfigured,
-	}[kind]
-	respondError(c, status, code, message)
+	}[kind], message)
 }
 
 // startAstribot is Run's part once init is done, before the HTTP server starts.

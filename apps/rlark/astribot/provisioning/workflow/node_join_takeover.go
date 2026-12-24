@@ -59,12 +59,7 @@ func (g *Service) clearJoinTunnel(ctx context.Context, machine provisioning.Mach
 
 // hasHostReason reads the embedded host script protocol independently of its diagnostics.
 func hasHostReason(output, reason string) bool {
-	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) == "reason="+reason {
-			return true
-		}
-	}
-	return false
+	return provisioning.OutputValues(output)["reason"] == reason
 }
 
 // authorizeTakeover serves a machine that joins again: a tunnel, and maybe a worker, are left on it, and the join-tunnel

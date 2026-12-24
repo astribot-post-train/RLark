@@ -244,9 +244,8 @@ func (r *provisionRun) station(ctx context.Context) (string, error) {
 	if err != nil {
 		return "member credentials stored", err
 	}
-	readback := "member credentials stored; " + host
 	enrolled, err := r.g.awaitControlPlaneEnrolled(ctx, p.Name, facts.NodeName)
-	return readback + enrolled, err
+	return "member credentials stored; " + host + enrolled, err
 }
 
 // awaitControlPlaneEnrolled waits until the control plane's node has enrolled with the network, and then forgets its

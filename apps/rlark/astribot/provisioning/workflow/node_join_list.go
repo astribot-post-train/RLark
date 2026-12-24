@@ -53,14 +53,9 @@ func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID 
 			items = append(items, j)
 		}
 	}
-	ended := func(j rlarkv1alpha1.NodeJoin) int {
-		if j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning {
-			return 0
-		}
-		return 1
-	}
+	runningFirst := map[rlarkv1alpha1.ClusterProvisionPhase]int{rlarkv1alpha1.ClusterProvisionRunning: -1}
 	slices.SortStableFunc(items, func(a, b rlarkv1alpha1.NodeJoin) int {
-		return cmp.Or(ended(a)-ended(b), b.CreationTimestamp.Compare(a.CreationTimestamp.Time))
+		return cmp.Or(runningFirst[a.Status.Phase]-runningFirst[b.Status.Phase], b.CreationTimestamp.Compare(a.CreationTimestamp.Time))
 	})
 	return items, nil
 }

@@ -39,7 +39,6 @@ func (r *nodeJoinRun) install(ctx context.Context) (string, error) {
 		return "", err
 	}
 	facts := &j.Status.Facts
-	admission := types.NamespacedName{Namespace: r.namespace, Name: j.Spec.NodeName}
 	out, err := machine.Run(ctx, joinUnitScript(j, "unit_state", ""), nil, nil)
 	if err != nil {
 		return "", err
@@ -60,14 +59,14 @@ func (r *nodeJoinRun) install(ctx context.Context) (string, error) {
 	// A unit that still runs, after a Gateway restart, is followed as it is.
 	running := state["active"] == "yes"
 	if !running && succeeded {
-		return r.installReadback(ctx, admission, sshJoinExit+"0"), nil
+		return r.installReadback(ctx, sshJoinExit+"0"), nil
 	}
 	if !running {
 		if err := r.startInstall(ctx, machine); err != nil {
 			return "", err
 		}
 	}
-	return r.followInstall(ctx, machine, admission)
+	return r.followInstall(ctx, machine)
 }
 
 // startInstall issues the machine's code and starts its line as the unit rlark-join.
@@ -107,9 +106,7 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 }
 
 // followInstall follows the unit rlark-join to its end, and records the Node UID its installer reports.
-func (r *nodeJoinRun) followInstall(
-	ctx context.Context, machine provisioning.Machine, admission types.NamespacedName,
-) (string, error) {
+func (r *nodeJoinRun) followInstall(ctx context.Context, machine provisioning.Machine) (string, error) {
 	last, status := "", ""
 	var receipts []string
 	_, err := machine.Run(ctx, joinUnitScript(r.j, "follow_unit", ""), nil, func(line string) {
@@ -134,17 +131,17 @@ func (r *nodeJoinRun) followInstall(
 		return "", errors.Join(fmt.Errorf("the join on the machine wrote no end (see %s on the machine); its last line: %s", sshJoinLog, last), uidErr)
 	case status != "0":
 		failure := "the installer stopped (exit " + status + "): " + last
-		r.g.markInstallFailure(admission, failure)
-		return r.installReadback(ctx, admission, sshJoinExit+status), errors.Join(errors.New(failure), uidErr)
+		r.markInstallFailure(failure)
+		return r.installReadback(ctx, sshJoinExit+status), errors.Join(errors.New(failure), uidErr)
 	case uidErr != nil:
 		return "", uidErr
 	}
-	return r.installReadback(ctx, admission, sshJoinExit+"0; "+last), nil
+	return r.installReadback(ctx, sshJoinExit+"0; "+last), nil
 }
 
 // installReadback is the admission's story of the code, and how the line ended.
-func (r *nodeJoinRun) installReadback(ctx context.Context, name types.NamespacedName, ended string) string {
-	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(name.Namespace), name.Name)
+func (r *nodeJoinRun) installReadback(ctx context.Context, ended string) string {
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), r.j.Spec.NodeName)
 	if err != nil {
 		return ended
 	}
@@ -156,7 +153,7 @@ func (r *nodeJoinRun) installReadback(ctx context.Context, name types.Namespaced
 	return readback + "; " + ended
 }
 
-func (g *Service) markInstallFailure(admission types.NamespacedName, failure string) {
+func (r *nodeJoinRun) markInstallFailure(failure string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if len(failure) > 1000 {
@@ -165,8 +162,8 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 		"annotations": map[string]string{nodeadmission.InstallFailureAnnotation: failure},
 	}})
-	admissions := g.admissions(admission.Namespace)
-	if _, err := admissions.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", admission.String())
+	node := r.j.Spec.NodeName
+	if _, err := r.g.admissions(r.namespace).Patch(ctx, node, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", r.namespace+"/"+node)
 	}
 }

@@ -55,7 +55,7 @@ func (g *Service) newNodeJoinRun(name, namespace, password, sudoPassword string)
 		g: g, kind: "nodeJoin", name: name, stages: joinStages, runs: &g.nodeJoins,
 		password: []byte(password), sudoPassword: []byte(sudoPassword),
 	}}
-	r.record, r.audit = r, r.auditStage
+	r.record = r
 	return r
 }
 
@@ -125,7 +125,7 @@ func (r *nodeJoinRun) dial(ctx context.Context) (provisioning.Machine, error) {
 
 func (r *nodeJoinRun) login() provisioning.Login { return joinLoginOf(r.j).Login }
 
-func (r *nodeJoinRun) auditStage(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState) {
+func (r *nodeJoinRun) audit(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState) {
 	j := r.j
 	log.FromContext(ctx).WithName("audit").Info("node admission", "action", "ssh-join", "actor", j.Spec.RequestedBy,
 		"cluster", j.Spec.ClusterID, "node", j.Spec.NodeName, "stage", stage, "state", string(state))

@@ -142,6 +142,9 @@ func (r *provisionRun) runStage(ctx context.Context, stage string) (string, erro
 	return provisionStageFuncs[stage](r, ctx)
 }
 
+// audit does nothing: a making is no admission.
+func (r *provisionRun) audit(context.Context, string, rlarkv1alpha1.ClusterProvisionStageState) {}
+
 // login is that of the making's machine, which must show the host key it showed the first time.
 func (r *provisionRun) login() provisioning.Login {
 	return provisioning.Login{Machine: r.p.Spec.Machine.SSHMachine, HostKey: r.p.Status.HostKey}
