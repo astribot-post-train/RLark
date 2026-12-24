@@ -86,11 +86,7 @@ func (g *Gateway) prepareStorageUpdate(c *gin.Context, name string, req *CreateS
 // and the storage's endpoint declarations are made the rendered ones, owned as
 // identity is.
 func (g *Gateway) storageDeclarationWritten(c *gin.Context, identity *v1.Secret, stored *storedStorageClass, names ...string) bool {
-	g.storageClientsMu.Lock()
-	for _, name := range names {
-		delete(g.storageClients, name)
-	}
-	g.storageClientsMu.Unlock()
+	g.invalidateStorageClients(names...)
 	id, _ := storageconfig.ParseClassID(identity.Name)
 	if err := storageconfig.SyncEndpointSecrets(c.Request.Context(), g.rawClient, g.managementNamespace(), id, stored, identity); err != nil {
 		respondKubeError(c, err.Error(), err)

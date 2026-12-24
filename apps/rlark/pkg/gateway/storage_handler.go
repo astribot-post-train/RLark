@@ -215,7 +215,6 @@ func (g *Gateway) updateStorageClass(c *gin.Context) {
 		respondKubeError(c, fmt.Sprintf("update storage class replication: %v", err), err)
 		return
 	}
-	g.invalidateStorageClients(name)
 	if !g.storageDeclarationWritten(c, identity, &stored, name, stored.Name) {
 		return
 	}
@@ -267,18 +266,16 @@ func respondStorageClassCredentialValidationError(c *gin.Context, err error) {
 
 // --- Storage class file operation handlers ---
 
-// getStorageClient resolves the storage.Client from the management-plane
-// StorageClass declaration rather than reading data-plane resources.
-func (g *Gateway) invalidateStorageClients(name string) {
+func (g *Gateway) invalidateStorageClients(names ...string) {
 	g.storageClientsMu.Lock()
 	defer g.storageClientsMu.Unlock()
-	for cacheKey := range g.storageClients {
-		if strings.HasSuffix(cacheKey, "/"+name) {
-			delete(g.storageClients, cacheKey)
-		}
+	for _, name := range names {
+		delete(g.storageClients, name)
 	}
 }
 
+// getStorageClient resolves the storage.Client from the management-plane
+// StorageClass declaration rather than reading data-plane resources.
 func (g *Gateway) getStorageClient(ctx context.Context, name string) (*storage.Client, error) {
 	cacheKey := name
 	g.storageClientsMu.RLock()
