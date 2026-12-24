@@ -2,7 +2,6 @@ package stationidentity
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -51,27 +50,24 @@ func (s *NodeNetworkSummaryReader) Read(ctx context.Context, clusterID, nodeName
 	if err != nil {
 		return NodeNetworkSummary{}, fmt.Errorf("read NetworkEnrollment: %w", err)
 	}
-	return SummaryOf(enrollment, nodeUID, clock(s.Now))
+	return SummaryOf(enrollment, nodeUID, clock(s.Now)), nil
 }
 
 // SummaryOf is the summary of a node's record, of the Node of this UID.
-func SummaryOf(object *unstructured.Unstructured, nodeUID string, now time.Time) (NodeNetworkSummary, error) {
+func SummaryOf(object *unstructured.Unstructured, nodeUID string, now time.Time) NodeNetworkSummary {
 	enrollment := typed[v1alpha1.NetworkEnrollment](object.Object)
 	obs := enrollment.Status.Observation
 	if enrollment.Spec.Retired || enrollment.Spec.NodeUID != nodeUID || obs == nil || obs.NodeUID != nodeUID {
-		return NodeNetworkSummary{State: "unreported"}, nil
-	}
-	if obs.ReportedAt.IsZero() {
-		return NodeNetworkSummary{}, errors.New("invalid observation receipt time")
+		return NodeNetworkSummary{State: "unreported"}
 	}
 	reportedAt := obs.ReportedAt.Time
 	// The summary shows no peers.
-	if obs.Wireguard == nil || obs.Wireguard.Interface == "" {
-		return NodeNetworkSummary{State: "unreported", ReportedAt: &reportedAt}, nil
+	if obs.Wireguard == nil {
+		return NodeNetworkSummary{State: "unreported", ReportedAt: &reportedAt}
 	}
 	state := "current"
 	if now.Sub(reportedAt) > 90*time.Second {
 		state = "stale"
 	}
-	return NodeNetworkSummary{State: state, Interface: obs.Wireguard.Interface, Addresses: obs.Wireguard.Addresses, ReportedAt: &reportedAt}, nil
+	return NodeNetworkSummary{State: state, Interface: obs.Wireguard.Interface, Addresses: obs.Wireguard.Addresses, ReportedAt: &reportedAt}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"slices"
 	"time"
@@ -106,8 +105,7 @@ func (d *NetworkDocuments) ServeDiscoveryScan(w http.ResponseWriter, r *http.Req
 	}
 	scan, _, err := d.pendingDiscoveryScan(r.Context(), request.PublicKey)
 	if err != nil {
-		log.Printf("discovery scan: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "discovery scan storage unavailable")
+		unavailable(w, "discovery scan", err, "discovery scan storage unavailable")
 		return
 	}
 	if scan.ID == "" {

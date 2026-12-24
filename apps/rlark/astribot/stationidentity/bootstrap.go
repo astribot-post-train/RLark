@@ -114,8 +114,7 @@ func (b *Bootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(clock(b.Now).Add(30 * time.Minute))
 		digest, err := b.BundleDigest()
 		if err != nil {
-			log.Printf("installer digest: %v", err)
-			writeError(w, http.StatusServiceUnavailable, "the installer cannot be read")
+			unavailable(w, "installer digest", err, "the installer cannot be read")
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain")
@@ -206,8 +205,7 @@ func (b *Bootstrap) uplink(w http.ResponseWriter, r *http.Request, code string) 
 	setup, known, err := b.UplinkSetup(r.Context(), code)
 	if err != nil {
 		// The reason stays here: the caller is a machine nobody knows yet.
-		log.Printf("bootstrap uplink: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "bootstrap storage unavailable")
+		unavailable(w, "bootstrap uplink", err, "bootstrap storage unavailable")
 		return
 	}
 	if setup == nil {
@@ -369,8 +367,7 @@ func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
 	}
 	status, err := b.HandOver(r.Context(), req)
 	if err != nil {
-		log.Printf("bootstrap control plane: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "bootstrap storage unavailable")
+		unavailable(w, "bootstrap control plane", err, "bootstrap storage unavailable")
 		return
 	}
 	if status != http.StatusOK {

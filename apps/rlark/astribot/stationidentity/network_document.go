@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"time"
 
@@ -73,8 +72,8 @@ func (d *NetworkDocuments) serverKey(challenge, publicKey []byte) *ecdh.PrivateK
 // proven says whether the request proves its public key; if not, it has
 // answered the request, with a challenge.
 func (d *NetworkDocuments) proven(w http.ResponseWriter, request documentRequest) bool {
-	publicKey, err := base64.StdEncoding.DecodeString(request.PublicKey)
-	if err != nil || len(publicKey) != 32 {
+	publicKey, valid := wireguardKey(request.PublicKey)
+	if !valid {
 		writeError(w, http.StatusBadRequest, "public_key must be a WireGuard public key")
 		return false
 	}
@@ -114,8 +113,7 @@ func (d *NetworkDocuments) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	config, hash, err := d.document(r.Context(), request.PublicKey)
 	if err != nil {
-		log.Printf("network document: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "network document storage unavailable")
+		unavailable(w, "network document", err, "network document storage unavailable")
 		return
 	}
 	if config == "" {

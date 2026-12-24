@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -200,8 +199,7 @@ func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Reque
 	}
 	holder, err := d.holder(r.Context(), request.PublicKey)
 	if err != nil {
-		log.Printf("network propagation: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "network document storage unavailable")
+		unavailable(w, "network propagation", err, "network document storage unavailable")
 		return
 	}
 	if holder == nil {
@@ -210,8 +208,7 @@ func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Reque
 	}
 	peers, keepalive, err := Propagation(r.Context(), d.Client, d.Enrolled, memberName(holder), nestedString(holder, "status", "config"))
 	if err != nil {
-		log.Printf("network propagation: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "the peers' observations are unavailable")
+		unavailable(w, "network propagation", err, "the peers' observations are unavailable")
 		return
 	}
 	now := clock(d.Now)

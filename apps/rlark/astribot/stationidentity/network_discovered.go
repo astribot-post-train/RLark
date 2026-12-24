@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -63,8 +62,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 	}
 	scan, hub, err := d.pendingDiscoveryScan(r.Context(), request.PublicKey)
 	if err != nil {
-		log.Printf("discovery scan: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "discovery scan storage unavailable")
+		unavailable(w, "discovery scan", err, "discovery scan storage unavailable")
 		return
 	}
 	if scan.ID != request.ScanID || hub == nil {
@@ -81,8 +79,7 @@ func (d *NetworkDocuments) ServeDiscovered(w http.ResponseWriter, r *http.Reques
 		err = d.finishDiscoveryScan(ctx, hub, request.PublicKey, request.ScanID, request.Failed || status == http.StatusTooManyRequests)
 	}
 	if err != nil {
-		log.Printf("discovered machines: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "machine storage unavailable")
+		unavailable(w, "discovered machines", err, "machine storage unavailable")
 		return
 	}
 	if status != http.StatusOK {

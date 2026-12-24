@@ -66,5 +66,5 @@ func (g *Gateway) heldNodeNetwork(ctx context.Context, namespace string, node *r
 	} else if err != nil {
 		return stationidentity.NodeNetworkSummary{}, err
 	}
-	return stationidentity.SummaryOf(enrollment, string(node.UID), time.Now())
+	return stationidentity.SummaryOf(enrollment, string(node.UID), time.Now()), nil
 }

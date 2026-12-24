@@ -68,7 +68,7 @@ type Probe struct {
 	Target         string `json:"target"`
 	Via            string `json:"via,omitempty"`
 	OK             bool   `json:"ok"`
-	RTTMillis      *int64 `json:"rttMs,omitempty"` // Legacy wire name for TCP setup duration.
+	RTTMillis      *int64 `json:"rttMs,omitempty"` // The duration of the TCP setup.
 	ResponseMicros *int64 `json:"responseUs,omitempty"`
 }
 
@@ -82,14 +82,15 @@ type API struct {
 	ObservationLimiter *NodeLimiter
 	Ready              func(context.Context) error
 	Now                func() time.Time
-	NetworkSummary     *NodeNetworkSummaryReader
 	Enrollments        NetworkEnroller
 	EnrollmentLimiter  *NodeLimiter
 	// Bootstrap, when set, admits machines that are not nodes yet by a one-time code.
 	Bootstrap *Bootstrap
-	// Documents, when set, gives a node its document for its WireGuard key.
-	Documents         *NetworkDocuments
+	// Documents gives a node its document for its WireGuard key.
+	Documents *NetworkDocuments
+	// GatewayCredential, when set, is what the Gateway reads NetworkSummary with.
 	GatewayCredential func() ([]byte, error)
+	NetworkSummary    *NodeNetworkSummaryReader
 }
 
 type observationRequest struct {
@@ -144,7 +145,7 @@ func (a *API) ServeHTTP(response http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) {
-	if a.NetworkSummary == nil || a.GatewayCredential == nil {
+	if a.GatewayCredential == nil {
 		writeError(w, http.StatusServiceUnavailable, "network summary is not configured")
 		return
 	}
@@ -190,15 +191,7 @@ func (a *API) authenticate(ctx context.Context, clusterID, token string) (Eviden
 		}
 		return Evidence{}, fmt.Errorf("%w: %w", ErrIdentityUnavailable, err)
 	}
-	e, err := reader.Authenticate(ctx, token)
-	if err != nil {
-		return Evidence{}, err
-	}
-	// The reader validated the evidence (Authenticate).
-	if e.ClusterID != clusterID {
-		return Evidence{}, ErrIdentityDenied
-	}
-	return e, nil
+	return reader.Authenticate(ctx, token)
 }
 
 func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
@@ -222,8 +215,7 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	if err := a.Observations.Store(r.Context(), e, req.Observation); err != nil {
-		log.Printf("observation of %s/%s: %v", req.ClusterID, e.NodeName, err)
-		writeError(w, http.StatusServiceUnavailable, "observation storage unavailable")
+		unavailable(w, "observation of "+req.ClusterID+"/"+e.NodeName, err, "observation storage unavailable")
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "node_uid": e.NodeUID, "reported_at": clock(a.Now).UTC()})
@@ -242,10 +234,10 @@ func validateObservation(o Observation, now time.Time) error {
 		return errors.New("observation exceeds limits")
 	}
 	for _, probe := range o.Probes {
-		if probe.Target == "" || len(probe.Target) > 256 || len(probe.Via) > 256 || (probe.RTTMillis != nil && (*probe.RTTMillis < 0 || *probe.RTTMillis > 600000)) {
+		if probe.Target == "" || len(probe.Target) > 256 || len(probe.Via) > 256 || !within(probe.RTTMillis, 600000) {
 			return errors.New("invalid probe")
 		}
-		if probe.ResponseMicros != nil && (!probe.OK || *probe.ResponseMicros < 0 || *probe.ResponseMicros > stationPeerProbeBudget.Microseconds()) {
+		if probe.ResponseMicros != nil && !probe.OK || !within(probe.ResponseMicros, stationPeerProbeBudget.Microseconds()) {
 			return errors.New("invalid Station peer response duration")
 		}
 	}
@@ -261,6 +253,11 @@ func validateObservation(o Observation, now time.Time) error {
 		return errors.New("invalid agent program")
 	}
 	return nil
+}
+
+// within says a reported duration, if there is one, is from 0 to limit.
+func within(duration *int64, limit int64) bool {
+	return duration == nil || *duration >= 0 && *duration <= limit
 }
 
 // A hub of a hundred leaves reports a hundred peers, about 140 bytes each.
@@ -304,8 +301,8 @@ func validateWireguardObservation(raw json.RawMessage, now time.Time) error {
 		return errors.New("invalid WireGuard observation")
 	}
 	if observation.PublicKey != "" {
-		decoded, err := base64.StdEncoding.DecodeString(observation.PublicKey)
-		if err != nil || len(decoded) != 32 || base64.StdEncoding.EncodeToString(decoded) != observation.PublicKey {
+		key, valid := wireguardKey(observation.PublicKey)
+		if !valid || base64.StdEncoding.EncodeToString(key) != observation.PublicKey {
 			return errors.New("invalid WireGuard public key")
 		}
 	}
@@ -321,14 +318,21 @@ func validateWireguardObservation(raw json.RawMessage, now time.Time) error {
 	}
 	peers := make(map[string]struct{}, len(observation.Peers))
 	for _, peer := range observation.Peers {
-		key, err := base64.StdEncoding.DecodeString(peer.PublicKey)
-		if _, exists := peers[peer.PublicKey]; exists || err != nil || len(key) != 32 || peer.ReceivedBytes < 0 || peer.SentBytes < 0 ||
-			peer.LatestHandshake != nil && peer.LatestHandshake.After(now.Add(time.Minute)) {
+		_, repeated := peers[peer.PublicKey]
+		_, validKey := wireguardKey(peer.PublicKey)
+		ahead := peer.LatestHandshake != nil && peer.LatestHandshake.After(now.Add(time.Minute))
+		if repeated || !validKey || ahead || peer.ReceivedBytes < 0 || peer.SentBytes < 0 {
 			return errors.New("invalid WireGuard peer observation")
 		}
 		peers[peer.PublicKey] = struct{}{}
 	}
 	return nil
+}
+
+// wireguardKey decodes a WireGuard key and says whether text is one.
+func wireguardKey(text string) (key []byte, valid bool) {
+	key, err := base64.StdEncoding.DecodeString(text)
+	return key, err == nil && len(key) == 32
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -351,6 +355,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	}
 	return true
 }
+
 func writeAuthError(w http.ResponseWriter, clusterID string, err error) {
 	log.Printf("identity for cluster %q: %v", clusterID, err)
 	if errors.Is(err, ErrIdentityUnavailable) {
@@ -375,12 +380,19 @@ func (w refusal) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 var joinCodePath = regexp.MustCompile(`^/b/[^/]+`)
 
+// unavailable logs the failure of what and answers with message alone: the caller is not told what is behind it.
+func unavailable(w http.ResponseWriter, what string, err error, message string) {
+	log.Printf("%s: %v", what, err)
+	writeError(w, http.StatusServiceUnavailable, message)
+}
+
 func writeError(w http.ResponseWriter, status int, message string) {
 	if refused, ok := w.(refusal); ok {
 		log.Printf("%s %s from %s: %d %s", refused.request.Method, joinCodePath.ReplaceAllString(refused.request.URL.Path, "/b/***"), refused.request.RemoteAddr, status, message)
 	}
 	writeJSON(w, status, map[string]string{"error": message})
 }
+
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

@@ -2,7 +2,6 @@ package stationidentity
 
 import (
 	"encoding/json"
-	"log"
 	"net/http"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -36,8 +35,7 @@ func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
 	}
 	holder, err := d.holder(r.Context(), request.PublicKey)
 	if err != nil {
-		log.Printf("node link: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "network document storage unavailable")
+		unavailable(w, "node link", err, "network document storage unavailable")
 		return
 	}
 	// An admitted machine that has not enrolled has no RLark Node yet.
@@ -51,8 +49,7 @@ func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
 	case apierrors.IsNotFound(err):
 		writeError(w, http.StatusNotFound, "no RLark Node of this name")
 	case err != nil:
-		log.Printf("node link of %s/%s: %v", holder.GetNamespace(), holder.GetName(), err)
-		writeError(w, http.StatusServiceUnavailable, "RLark Node unavailable")
+		unavailable(w, "node link of "+holder.GetNamespace()+"/"+holder.GetName(), err, "RLark Node unavailable")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

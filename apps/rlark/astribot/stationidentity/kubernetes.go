@@ -61,10 +61,11 @@ func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registra
 	if err != nil {
 		return Evidence{}, fmt.Errorf("%w: TokenReview request failed: %w", ErrIdentityUnavailable, err)
 	}
-	if review.Status.Error != "" || !review.Status.Authenticated || review.Status.User.Username != "system:serviceaccount:"+reg.Namespace+":"+reg.ServiceAccount || string(review.Status.User.UID) != reg.ServiceAccountUID {
+	user, authenticated := review.Status.User, review.Status.Authenticated && review.Status.Error == ""
+	if !authenticated || user.Username != "system:serviceaccount:"+reg.Namespace+":"+reg.ServiceAccount || user.UID != reg.ServiceAccountUID {
 		return Evidence{}, errors.New("token review rejected identity")
 	}
-	names, uids := review.Status.User.Extra["authentication.kubernetes.io/pod-name"], review.Status.User.Extra["authentication.kubernetes.io/pod-uid"]
+	names, uids := user.Extra["authentication.kubernetes.io/pod-name"], user.Extra["authentication.kubernetes.io/pod-uid"]
 	if len(names) != 1 || len(uids) != 1 {
 		return Evidence{}, errors.New("token missing bound pod identity")
 	}
@@ -83,17 +84,18 @@ func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registra
 	if err != nil {
 		return Evidence{}, readError("bound Node", err)
 	}
-	if string(sa.UID) != reg.ServiceAccountUID || pod.Spec.ServiceAccountName != reg.ServiceAccount || string(pod.UID) != uids[0] || node.UID == "" ||
-		!slices.Contains(review.Status.Audiences, reg.Audience) ||
-		pod.DeletionTimestamp != nil || sa.DeletionTimestamp != nil || node.DeletionTimestamp != nil {
+	registered := string(sa.UID) == reg.ServiceAccountUID && pod.Spec.ServiceAccountName == reg.ServiceAccount && slices.Contains(review.Status.Audiences, reg.Audience)
+	current := string(pod.UID) == uids[0] && node.UID != "" && pod.DeletionTimestamp == nil && sa.DeletionTimestamp == nil && node.DeletionTimestamp == nil
+	if !registered || !current {
 		return Evidence{}, errors.New("the token is not of a current Pod of the registered ServiceAccount on a current Node")
 	}
 	// The Node is in hand for its UID; its system UUID and pressure are stored
 	// with the report it vouches for, so no agent is given a way to read or to state them.
 	e := Evidence{ClusterID: reg.ClusterID, NodeName: node.Name, NodeUID: string(node.UID), SystemUUID: node.Status.NodeInfo.SystemUUID,
 		NodeLabels: node.Labels, NodeInfo: node.Status.NodeInfo, NodePressures: []string{}}
+	pressures := []corev1.NodeConditionType{corev1.NodeDiskPressure, corev1.NodeMemoryPressure, corev1.NodePIDPressure}
 	for _, condition := range node.Status.Conditions {
-		if condition.Status == corev1.ConditionTrue && slices.Contains([]corev1.NodeConditionType{corev1.NodeDiskPressure, corev1.NodeMemoryPressure, corev1.NodePIDPressure}, condition.Type) {
+		if condition.Status == corev1.ConditionTrue && slices.Contains(pressures, condition.Type) {
 			e.NodePressures = append(e.NodePressures, string(condition.Type))
 		}
 	}

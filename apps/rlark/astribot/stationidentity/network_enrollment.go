@@ -2,11 +2,9 @@ package stationidentity
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"slices"
@@ -58,7 +56,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 		writeAuthError(w, req.ClusterID, err)
 		return
 	}
-	if key, err := base64.StdEncoding.DecodeString(req.PublicKey); err != nil || len(key) != 32 {
+	if _, valid := wireguardKey(req.PublicKey); !valid {
 		writeError(w, http.StatusBadRequest, "public_key must be a WireGuard public key")
 		return
 	}
@@ -85,8 +83,7 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 		return
 	}
 	if err != nil {
-		log.Printf("network enrollment of %s/%s: %v", req.ClusterID, e.NodeName, err)
-		writeError(w, http.StatusServiceUnavailable, "network enrollment storage unavailable")
+		unavailable(w, "network enrollment of "+req.ClusterID+"/"+e.NodeName, err, "network enrollment storage unavailable")
 		return
 	}
 	writeJSON(w, http.StatusOK, answer)
