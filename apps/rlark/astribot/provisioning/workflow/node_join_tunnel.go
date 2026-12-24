@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -72,7 +73,7 @@ type tunnelWait struct {
 }
 
 // await waits until Station API answers the machine at its tunnel address, which is what a code's line redeems through
-// and what the machine's control plane is reached by. It fails on what propagation.Judge reads from the
+// and what the machine's control plane is reached by. It fails on what propagation.State.Judge reads from the
 // evidence of each round, and after propagation.Longest and tunnelAnswerWithin from since whatever it reads.
 func (w *tunnelWait) await(ctx context.Context) (string, error) {
 	address := w.run.g.stationBootstrap.TunnelAddress()
@@ -86,22 +87,23 @@ func (w *tunnelWait) await(ctx context.Context) (string, error) {
 			return "", err
 		}
 		if seen.shaken && shaken.IsZero() {
-			shaken = seen.at
+			shaken = seen.At
 		}
-		message, verdict := propagation.Judge(&state, seen.peers, seen.handshakes, seen.keepalive, w.endpoint, seen.at)
-		waited := seen.at.Sub(w.since)
+		verdict := state.Judge(seen.Evidence, w.endpoint)
+		waited := seen.At.Sub(w.since)
 		if seen.answered {
-			addTiming(&w.timings, "Station API answered through the tunnel", seen.at)
+			addTiming(&w.timings, "Station API answered through the tunnel", seen.At)
 			return fmt.Sprintf("%s; Station API %s answered through the tunnel; %s; took %s",
-				message, address, describeTimings(w.timings), waited.Round(time.Second)), nil
+				verdict.Message, address, describeTimings(w.timings), waited.Round(time.Second)), nil
 		}
-		if verdict == nil {
-			verdict = w.overdue(address, message, seen.at, shaken)
+		failure := w.overdue(address, verdict.Message, seen.At, shaken)
+		if verdict.Failure != "" {
+			failure = errors.New(verdict.Failure)
 		}
-		if verdict != nil {
-			return describeTimings(w.timings), verdict
+		if failure != nil {
+			return describeTimings(w.timings), failure
 		}
-		w.run.line(ctx, w.stage, message)
+		w.run.line(ctx, w.stage, verdict.Message)
 		time.Sleep(w.run.g.waitStep)
 	}
 }
@@ -123,10 +125,7 @@ func (w *tunnelWait) overdue(address, message string, at, shaken time.Time) erro
 
 // tunnelEvidence is what one round of the wait saw.
 type tunnelEvidence struct {
-	at         time.Time
-	peers      []propagation.Peer
-	handshakes map[string]time.Time
-	keepalive  time.Duration
+	propagation.Evidence
 	// shaken: a peer of the document has shaken hands; answered: Station API was reached at its tunnel address.
 	shaken, answered bool
 }
@@ -140,16 +139,17 @@ func (w *tunnelWait) look(ctx context.Context, address string, enrolled *keyinde
 		return tunnelEvidence{}, err
 	}
 	values := provisioning.OutputValues(out)
-	seen := tunnelEvidence{handshakes: handshakesOf(values["status"]), answered: values["reached"] == "yes"}
-	if seen.peers, seen.keepalive, err = propagation.Read(ctx, w.run.g.stationClient, enrolled, w.self, w.document); err != nil {
+	seen := tunnelEvidence{answered: values["reached"] == "yes"}
+	seen.Handshakes = handshakesOf(values["status"])
+	if err := seen.ReadPeers(ctx, w.run.g.stationClient, enrolled, w.self, w.document); err != nil {
 		return seen, err
 	}
-	seen.at = w.run.g.now()
-	for _, peer := range seen.peers {
+	seen.At = w.run.g.now()
+	for _, peer := range seen.Peers {
 		if peer.HasKey {
-			addTiming(&w.timings, peer.Name+" has the key", seen.at)
+			addTiming(&w.timings, peer.Name+" has the key", seen.At)
 		}
-		if at, ok := seen.handshakes[peer.PublicKey]; ok {
+		if at, ok := seen.Handshakes[peer.PublicKey]; ok {
 			addTiming(&w.timings, peer.Name+" first handshake", at)
 			seen.shaken = true
 		}

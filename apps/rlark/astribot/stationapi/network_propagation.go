@@ -19,19 +19,17 @@ func (a *API) networkPropagation(w http.ResponseWriter, r *http.Request) {
 	if holder == nil {
 		return
 	}
-	peers, keepalive, err := propagation.Read(r.Context(), a.Keys.Client, a.Keys.Enrolled, holder.Member(), holder.Config)
-	if err != nil {
+	seen := propagation.Evidence{Handshakes: request.Handshakes}
+	if err := seen.ReadPeers(r.Context(), a.Keys.Client, a.Keys.Enrolled, holder.Member(), holder.Config); err != nil {
 		unavailable(w, r, "network propagation", err, "the peers' observations are unavailable")
 		return
 	}
-	now := a.Keys.Now()
-	if request.State.Since.IsZero() || request.State.Since.After(now) {
-		request.State.Since = now
+	seen.At = a.Keys.Now()
+	if request.State.Since.IsZero() || request.State.Since.After(seen.At) {
+		request.State.Since = seen.At
 	}
-	message, verdict := propagation.Judge(&request.State, peers, request.Handshakes, keepalive, "", now)
-	answer := nodeapi.PropagationAnswer[propagation.State]{State: request.State, Message: message}
-	if verdict != nil {
-		answer.Failure = verdict.Error()
-	}
-	httpjson.Write(w, http.StatusOK, answer)
+	verdict := request.State.Judge(seen, "")
+	httpjson.Write(w, http.StatusOK, nodeapi.PropagationAnswer[propagation.State]{
+		State: request.State, Message: verdict.Message, Failure: verdict.Failure,
+	})
 }
