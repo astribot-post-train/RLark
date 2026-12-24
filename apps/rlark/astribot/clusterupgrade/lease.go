@@ -53,30 +53,21 @@ type Guard struct {
 	stop                  sync.Once
 }
 
+// exitProof independently proves that the executor of a Lease holder terminated.
+type exitProof func(ctx context.Context, holder, executor string) (bool, error)
+
 // Acquire claims the provisioned Lease with an optimistic concurrency check.
-// An expired release CLI is fenced by the renewed Lease. A Job executor also
-// requires confirmExited to independently prove it terminated.
-func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, executor string, confirmExited func(context.Context, string, string) (bool, error)) (*Guard, context.Context, error) {
+func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, executor string, confirmExited exitProof) (*Guard, context.Context, error) {
 	current, err := leases.Get(ctx, LeaseName, metav1.GetOptions{})
 	if err != nil {
 		return nil, ctx, fmt.Errorf("read member upgrade lease: %w", err)
 	}
-	previous := ptr.Deref(current.Spec.HolderIdentity, "")
-	previousExecutor := current.Annotations[executorAnnotation]
 	now := time.Now()
-	if previous != "" && (previous != holder || previousExecutor != executor) {
-		if !leaseLapsed(current, now) {
-			return nil, ctx, &LeaseConflict{Holder: previous}
-		}
-		releaseCLI := previousExecutor != "" && previous == ReleaseHolder+previousExecutor
-		if !releaseCLI {
-			exited, err := confirmExited(ctx, previous, previousExecutor)
-			if err != nil {
-				return nil, ctx, fmt.Errorf("cannot verify that %q exited: %w", previous, err)
-			}
-			if !exited {
-				return nil, ctx, &LeaseConflict{Holder: previous}
-			}
+	previous := ptr.Deref(current.Spec.HolderIdentity, "")
+	free := previous == "" || (previous == holder && current.Annotations[executorAnnotation] == executor)
+	if !free {
+		if err := verifyLapsedHolder(ctx, current, now, confirmExited); err != nil {
+			return nil, ctx, err
 		}
 	}
 	if current.Annotations == nil {
@@ -95,6 +86,28 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 		stockMutationRecorded: current.Annotations[stockMutationAnnotation] != "", cancel: cancel, done: make(chan struct{})}
 	go guard.renew(work, now.Add(leaseDurationSeconds*time.Second))
 	return guard, work, nil
+}
+
+// verifyLapsedHolder lets the Lease be taken from another holder once it lapsed.
+// An expired release CLI is fenced by the renewed Lease; a Job executor must
+// also be proven to have terminated.
+func verifyLapsedHolder(ctx context.Context, lease *coordinationv1.Lease, now time.Time, confirmExited exitProof) error {
+	holder, executor := *lease.Spec.HolderIdentity, lease.Annotations[executorAnnotation]
+	if !leaseLapsed(lease, now) {
+		return &LeaseConflict{Holder: holder}
+	}
+	releaseCLI := executor != "" && holder == ReleaseHolder+executor
+	if releaseCLI {
+		return nil
+	}
+	exited, err := confirmExited(ctx, holder, executor)
+	if err != nil {
+		return fmt.Errorf("cannot verify that %q exited: %w", holder, err)
+	}
+	if !exited {
+		return &LeaseConflict{Holder: holder}
+	}
+	return nil
 }
 
 // Check fences each workload write against the current Lease holder.
