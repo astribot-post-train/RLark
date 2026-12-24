@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The scripts ask a document for the machine's own address and for where the site network has a name: none for a name
 // that is at this machine, one it does not have, and a machine without a document.
@@ -23,5 +26,15 @@ func TestTheScriptsReadTheTunnelDocument(t *testing.T) {
 		if err != nil || output != want {
 			t.Errorf("%s: %q %v, want %q", script, output, err, want)
 		}
+	}
+}
+
+// A document that cannot be read does not say that the control plane is nowhere else.
+func TestAnUnreadableTunnelDocumentIsAFailure(t *testing.T) {
+	h := newHost(t)
+	h.write("var/lib/station/wg/last-applied.json", "{")
+	output, err := h.run("set -eu; . ./lib.sh; . ./lib-tunnel.sh; elsewhere=$(named_elsewhere cp.test 198.18.99.8); echo goes on")
+	if err == nil || !strings.Contains(output, "FAILED: read the tunnel document") {
+		t.Fatalf("%v\n%s", err, output)
 	}
 }

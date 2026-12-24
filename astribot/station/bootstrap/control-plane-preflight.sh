@@ -47,23 +47,18 @@ preflight_settings() {
   fi
 }
 
-# tunnel_returns: after a reboot a host service runs the tunnel, one there is or one this installer makes from a
-# configuration that is kept on the machine.
-tunnel_returns() {
-  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 ||
-    [ -e /var/lib/station/wg/last-applied.json ] || [ -e /etc/rlark/station/bootstrap.json ]
-}
 # preflight_tunnel: the machine has an address in the site tunnel, comes back with it
 # after a reboot, is answered there, and is where the site network says the control plane is.
 preflight_tunnel() {
   [ -n "$ADDRESS" ] ||
     fail "this machine has no address in the site tunnel: $TUNNEL_INTERFACE has none, and neither" \
-      "/var/lib/station/wg/last-applied.json nor /etc/rlark/station/bootstrap.json holds a tunnel configuration. The" \
+      "$APPLIED_DOCUMENT nor $ADMITTED_DOCUMENT holds a tunnel configuration. The" \
       "nodes reach the control plane through the tunnel: enroll the machine in the site network first"
   modprobe wireguard || fail "the kernel has no wireguard module"
-  tunnel_returns ||
+  # After a reboot a host service runs the tunnel: one there is, or one made here from a document the machine keeps.
+  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || [ -e $APPLIED_DOCUMENT ] || [ -e $ADMITTED_DOCUMENT ] ||
     fail "the tunnel on $TUNNEL_INTERFACE is run by a pod of the cluster this machine would leave, and its" \
-      "configuration is not kept on the machine (/var/lib/station/wg/last-applied.json): the tunnel would not come" \
+      "configuration is not kept on the machine ($APPLIED_DOCUMENT): the tunnel would not come" \
       "back after a reboot"
   # A tunnel that is up already is asked now; one this installer starts, when it
   # has, also in the place of an earlier membership's.
@@ -140,21 +135,18 @@ subnet_free() {
   [ -z "$routes" ] ||
     fail "$1 is in use on this machine's networks already ($routes): the cluster's pod and Service networks must be free"
 }
-# port_free PORT: no process listens on it.
-port_free() {
-  ports_closed "$1" && return 0
-  holder=$(ss -Hltnp "sport = :$1" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)
-  fail "port $1 is in use on this machine ($holder); the control plane needs it"
-}
-# preflight_nothing_in_the_way: the cluster's networks, the control plane's ports
-# and etcd's directory are free on this machine.
+# preflight_nothing_in_the_way: the cluster's networks, the control plane's ports and etcd's directory are free.
 preflight_nothing_in_the_way() {
   # A worker of the cluster it takes over, or one that was until an earlier run, has that cluster's pod routes.
   if [ -z "$own_cluster" ] && [ ! -e "$S/took-over" ]; then
     subnet_free "$POD_SUBNET"
     subnet_free "$SERVICE_SUBNET"
   fi
-  for port in 6443 2379 2380 10257 10259; do port_free $port; done
+  for port in 6443 2379 2380 10257 10259; do
+    ports_closed $port ||
+      fail "port $port is in use on this machine" \
+        "($(ss -Hltnp "sport = :$port" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)); the control plane needs it"
+  done
   [ -z "$(ls -A /var/lib/etcd 2>/dev/null)" ] ||
     fail "/var/lib/etcd holds data that this installer did not put there; move it away"
 }
@@ -187,7 +179,6 @@ runtime_socket() {
 # preflight_runtime: after a reboot the control plane comes back only if the runtime
 # of the machine's kubelet does.
 preflight_runtime() {
-  # A machine that is no node, or whose runtime an earlier run found.
   if [ ! -e $K/kubelet.conf ] || [ -e "$S/socket" ]; then return 0; fi
   unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$SOCKET")/cgroup" | head -1)
   systemctl is-enabled "$unit" >/dev/null 2>&1 ||

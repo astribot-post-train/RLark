@@ -97,8 +97,8 @@ install_tunnel() {
   tunnel_service
   # The peers learn this machine's key from their agents and gateways; Station
   # API says from their reports how far it has gone, and when it will not.
-  station-gateway --config /etc/rlark/station/bootstrap.json --await-peers ||
-    fail "no peer has answered through the tunnel: station-gateway --config /etc/rlark/station/bootstrap.json --status"
+  station-gateway --config $ADMITTED_DOCUMENT --await-peers ||
+    fail "no peer has answered through the tunnel: station-gateway --config $ADMITTED_DOCUMENT --status"
   # The peers may have answered an interface that runs on another document than this join's.
   tunnel_ip | grep -qx "$TUNNEL_ADDRESS" ||
     fail "$TUNNEL_INTERFACE does not hold this join's tunnel address $TUNNEL_ADDRESS ($(tunnel_ip | tr '\n' ' ')):" \
