@@ -49,15 +49,8 @@ type Observation struct {
 	// Gateway is what the node's station-gateway states of itself in its
 	// observation file (none while it is not reconciling), Agent the
 	// station-agent that sends the report.
-	Gateway *GatewayProgram `json:"gateway,omitempty"`
-	Agent   AgentProgram    `json:"agent"`
-}
-
-// GatewayProgram is a station-gateway by the sha256 of its file and the
-// newest configuration document it understands.
-type GatewayProgram struct {
-	DocumentLevel int32  `json:"documentLevel"`
-	Digest        string `json:"digest"`
+	Gateway *nodeapi.GatewayProgram `json:"gateway,omitempty"`
+	Agent   AgentProgram            `json:"agent"`
 }
 
 type AgentProgram struct {

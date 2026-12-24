@@ -102,6 +102,25 @@ type PropagationAnswer[State any] struct {
 	Failure string `json:"failure,omitempty"`
 }
 
+// GatewayObservation is the file station-gateway leaves for station-agent to
+// report: what it sees of the interface, and what program it is.
+type GatewayObservation struct {
+	ObservedAt time.Time       `json:"observedAt"`
+	Gateway    *GatewayProgram `json:"gateway"`
+	Interface  string          `json:"interface"`
+	PublicKey  string          `json:"publicKey"`
+	Addresses  []string        `json:"addresses"`
+	Peers      []WireguardPeer `json:"peers"`
+}
+
+// GatewayProgram is a station-gateway by the sha256 of its file, which is what
+// the keeper and an image digest tell builds apart by, and the newest
+// configuration document it understands.
+type GatewayProgram struct {
+	DocumentLevel int32  `json:"documentLevel"`
+	Digest        string `json:"digest"`
+}
+
 // WireguardPeer is what a node knows of one peer of its tunnel, in the
 // observation the gateway leaves for station-agent to report.
 type WireguardPeer struct {

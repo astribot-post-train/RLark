@@ -42,21 +42,6 @@ func observedPeers(device *wgtypes.Device) []nodeapi.WireguardPeer {
 	return peers
 }
 
-// observation is the file station-agent forwards. Gateway is this program:
-// the sha256 of its file, which is what the keeper and an image digest tell
-// builds apart by, and the document level it was compiled with.
-type observation struct {
-	ObservedAt time.Time `json:"observedAt"`
-	Gateway    struct {
-		DocumentLevel int    `json:"documentLevel"`
-		Digest        string `json:"digest"`
-	} `json:"gateway"`
-	Interface string                  `json:"interface"`
-	PublicKey string                  `json:"publicKey"`
-	Addresses []string                `json:"addresses"`
-	Peers     []nodeapi.WireguardPeer `json:"peers"`
-}
-
 // publishObservation writes the observation of the interface. It never
 // includes a private or preshared key, an endpoint or allowed addresses.
 func publishObservation(path string, d *desired, now time.Time, program string) error {
@@ -77,10 +62,9 @@ func publishObservation(path string, d *desired, now time.Time, program string) 
 		values = append(values, address.IPNet.String())
 	}
 	sort.Strings(values)
-	observed := observation{ObservedAt: now.UTC(), Interface: d.Interface, PublicKey: device.PublicKey.String(),
-		Addresses: values, Peers: observedPeers(device)}
-	observed.Gateway.DocumentLevel, observed.Gateway.Digest = tunneldoc.DocumentLevel, program
-	content, _ := json.Marshal(observed)
+	content, _ := json.Marshal(nodeapi.GatewayObservation{ObservedAt: now.UTC(),
+		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: program},
+		Interface: d.Interface, PublicKey: device.PublicKey.String(), Addresses: values, Peers: observedPeers(device)})
 	return replaceFile(path, bytes.NewReader(content), 0644)
 }
 

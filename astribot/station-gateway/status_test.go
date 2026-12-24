@@ -81,8 +81,9 @@ func TestObservedPeersCarryKeyHandshakeAndCountersOnly(t *testing.T) {
 // file its test reads (TestAgentForwardsWhatTheGatewayStates in
 // apps/rlark/astribot/stationidentity).
 func TestObservationStatesTheProgram(t *testing.T) {
-	observed := observation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC), Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []nodeapi.WireguardPeer{}}
-	observed.Gateway.DocumentLevel, observed.Gateway.Digest = tunneldoc.DocumentLevel, strings.Repeat("ab", 32)
+	observed := nodeapi.GatewayObservation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC),
+		Gateway:   &nodeapi.GatewayProgram{DocumentLevel: tunneldoc.DocumentLevel, Digest: strings.Repeat("ab", 32)},
+		Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []nodeapi.WireguardPeer{}}
 	data, err := json.Marshal(observed)
 	if err != nil {
 		t.Fatal(err)
