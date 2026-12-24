@@ -30,7 +30,7 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 	subject := "service-account:fleet-dashboard"
 	member := "m"
 	calls := 0
-	routes := CameraRoutes{AuthorizeNode: func(c *gin.Context, ns, name string) bool {
+	routes := HardwareRoutes{MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool {
 		if name != "s1u-047" {
 			c.AbortWithStatus(403)
 			return false
@@ -48,7 +48,7 @@ func TestHardwareScopeAndRecovery(t *testing.T) {
 				require.Contains(t, path, "services/http:hardware-prometheus:http/proxy/api/v1/query?query=")
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response))}, nil
-		}}
+		}}}
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("auth.role", role); c.Set("auth.subject", subject) })
 	routes.Register(router.Group("/nodes"), func(c *gin.Context) { c.Next() })
@@ -103,7 +103,7 @@ func TestHostThermalAndLogicalCPUs(t *testing.T) {
 func TestHostHistoryScopeAndGaps(t *testing.T) {
 	role, member := "operator", "m"
 	reads, recreated := 0, ""
-	routes := CameraRoutes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
+	routes := HardwareRoutes{MemberNodes{AuthorizeNode: func(c *gin.Context, ns, name string) bool { return name == "r" },
 		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
 		ReadMember: func(ctx context.Context, agent, path string) (*http.Response, error) {
 			reads++
@@ -121,7 +121,7 @@ func TestHostHistoryScopeAndGaps(t *testing.T) {
 				body = strings.Replace(body, "SECOND", strings.Replace(recreated, "%d", fmt.Sprint(start+300), 1), 1)
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-		}}
+		}}}
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("auth.role", role) })
 	routes.Register(router.Group("/nodes"), func(c *gin.Context) { c.Next() })
@@ -161,7 +161,7 @@ func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
 	sample("a", "new", "cpu", 42)
 	sample("b", "b-uid", "sample", now)
 	unreadable := "b"
-	routes := CameraRoutes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
+	routes := HardwareRoutes{MemberNodes{AuthorizeNode: func(*gin.Context, string, string) bool { return true },
 		RespondError: func(c *gin.Context, status int, _ ErrorKind, _ string) { c.AbortWithStatus(status) },
 		ReadMember: func(_ context.Context, _, path string) (*http.Response, error) {
 			body := `{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(samples, ",") + `]}}`
@@ -172,7 +172,7 @@ func TestRejoinedNodeAndUnreadablePeerKeepTheOtherSamples(t *testing.T) {
 				body = `{"metadata":{"name":"a","uid":"new"}}`
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-		}}
+		}}}
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("auth.role", "admin") })
 	routes.Register(router.Group("/nodes"), func(c *gin.Context) { c.Next() })

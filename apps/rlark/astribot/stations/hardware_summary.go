@@ -14,9 +14,18 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
+// HardwareRoutes reads the host hardware of member Nodes from the Prometheus of their cluster's hardware Addon.
+type HardwareRoutes struct{ MemberNodes }
+
+// Register mounts the hardware routes behind the operator guard; each checks further who asks.
+func (r HardwareRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
+	nodes.GET("/:name/hardware-history", requireOperator, r.hardwareHistory)
+	nodes.GET("/:name/hardware-summary", requireOperator, r.hardwareSummary)
+}
+
 // hardwareSummary answers GET …/nodes/{name}/hardware-summary?namespace=[&peers=a,b]: the newest reading of the node
 // and of the peers that can be read.
-func (r CameraRoutes) hardwareSummary(c *gin.Context) {
+func (r HardwareRoutes) hardwareSummary(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	if !mayReadHardwareSummary(c) {
 		r.RespondError(c, http.StatusForbidden, Forbidden, "hardware reader required")
@@ -82,7 +91,7 @@ func hardwareScope(c *gin.Context) (names []string, problem string) {
 // currentHardware reads the named nodes' samples and keeps those of the Node that has the name now: never a previous
 // machine's after a same-name replacement. Fleet compares the management and member UIDs to its own directory as well.
 // A peer whose Node cannot be read is left out; it does not take the samples of the asked node, names[0], with it.
-func (r CameraRoutes) currentHardware(ctx context.Context, agent string, names []string) (map[string]*hardwareReading, error) {
+func (r HardwareRoutes) currentHardware(ctx context.Context, agent string, names []string) (map[string]*hardwareReading, error) {
 	var vector json.RawMessage
 	// Per-CPU labels push even 41 twenty-thread hosts past 256 KiB.
 	if err := r.ReadMember.queryHardware(ctx, agent, "query", url.Values{"query": {hardwareQuery}}, 2<<20, &vector); err != nil {

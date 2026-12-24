@@ -8,19 +8,36 @@ import (
 	"time"
 )
 
-// No PromQL, upstream path or target address is supplied by a caller.
-// Use the last actual scrape timestamp, not the instant query evaluation time.
-const hostTemperature = `max without(zone,type)(node_thermal_zone_temp{job="hardware",type="x86_pkg_temp"})`
-const hostCpu = `100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{job="hardware",mode="idle"}[1m])))`
-const hostMemory = `100*(1-node_memory_MemAvailable_bytes{job="hardware"}/node_memory_MemTotal_bytes{job="hardware"})`
-const hostSystemDisk = `100*(1-node_filesystem_free_bytes{job="hardware",mountpoint="/"}/node_filesystem_size_bytes{job="hardware",mountpoint="/"})`
-const hardwareQuery = `
+// No PromQL, upstream path or target address is supplied by a caller. The host expressions take the label selector of
+// the series they read.
+func hostTemperature(selector string) string {
+	return "max without(zone,type)(node_thermal_zone_temp{" + selector + `,type="x86_pkg_temp"})`
+}
+
+func hostCPU(selector string) string {
+	return "100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{" + selector + `,mode="idle"}[1m])))`
+}
+
+func hostMemory(selector string) string {
+	return "100*(1-node_memory_MemAvailable_bytes{" + selector + "}/node_memory_MemTotal_bytes{" + selector + "})"
+}
+
+func hostSystemDisk(selector string) string {
+	const root = `,mountpoint="/"}`
+	return "100*(1-node_filesystem_free_bytes{" + selector + root + "/node_filesystem_size_bytes{" + selector + root + ")"
+}
+
+const everyHost = `job="hardware"`
+
+// hardwareQuery is every field of every host's reading. Its sample is the last actual scrape timestamp, not the
+// instant query's evaluation time.
+var hardwareQuery = `
 label_replace(timestamp(up{job="hardware"}) and (up{job="hardware"} == 1),"field","sample","","")
 or label_replace(clamp(100*(1-rate(node_cpu_seconds_total{job="hardware",mode="idle"}[1m])),0,100),"field","core","","")
-or label_replace(` + hostTemperature + `,"field","temperature","","")
-or label_replace(` + hostCpu + `,"field","cpu","","")
-or label_replace(` + hostMemory + `,"field","memory","","")
-or label_replace(` + hostSystemDisk + `,"field","systemDisk","","")
+or label_replace(` + hostTemperature(everyHost) + `,"field","temperature","","")
+or label_replace(` + hostCPU(everyHost) + `,"field","cpu","","")
+or label_replace(` + hostMemory(everyHost) + `,"field","memory","","")
+or label_replace(` + hostSystemDisk(everyHost) + `,"field","systemDisk","","")
 `
 
 type hardwareReading struct {

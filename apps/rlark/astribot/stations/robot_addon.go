@@ -6,12 +6,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
-
-	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 )
 
 // A robot's cameras are served by its model Addon (s1u-robot's video container, astribot/s1u/device/cameras.py) on
@@ -37,19 +34,6 @@ func (r CameraRoutes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok b
 	return agent, pod, refused == nil
 }
 
-// robotCluster authorizes the node and names its cluster; it asks nothing of that cluster.
-func (r CameraRoutes) robotCluster(c *gin.Context) (string, bool) {
-	namespace := c.Query("namespace")
-	if !r.AuthorizeNode(c, namespace, c.Param("name")) {
-		return "", false
-	}
-	agent, ok := strings.CutPrefix(namespace, apis.RLarkAgentNamespacePrefix)
-	if !ok {
-		r.RespondError(c, http.StatusBadRequest, InvalidRequest, "namespace is the robot's cluster ("+apis.RLarkAgentNamespacePrefix+"<cluster>)")
-	}
-	return agent, ok
-}
-
 // robotAddonPod is the s1u-robot Pod that runs on the node.
 func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (string, *refusal) {
 	query := url.Values{"labelSelector": {RobotAddonSelector}, "fieldSelector": {"spec.nodeName=" + node}}
@@ -61,13 +45,18 @@ func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (st
 	if err != nil {
 		return "", badGateway("the cluster's Pods: HTTP %d", status)
 	}
-	running := slices.IndexFunc(pods.Items, func(pod corev1.Pod) bool {
-		return pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodRunning
-	})
-	if running < 0 {
+	running := RunningPods(pods.Items)
+	if len(running) == 0 {
 		return "", &refusal{http.StatusNotFound, NotFound, "no s1u-robot Pod runs on " + node}
 	}
-	return pods.Items[running].Name, nil
+	return running[0].Name, nil
+}
+
+// RunningPods are the Pods that run and are not being deleted.
+func RunningPods(pods []corev1.Pod) []corev1.Pod {
+	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool {
+		return pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning
+	})
 }
 
 // stationLogs reads the bounded tail of the standing Station container.

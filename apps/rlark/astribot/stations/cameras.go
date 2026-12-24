@@ -14,19 +14,15 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// CameraRoutes binds the read-only camera and station-log handlers to the Gateway.
+// CameraRoutes reads a robot through its model Addon's Pod: the cameras and the Station container's log.
 type CameraRoutes struct {
-	AuthorizeNode func(*gin.Context, string, string) bool
-	ReadMember    MemberReader
-	RespondError  func(*gin.Context, int, ErrorKind, string)
+	MemberNodes
 	// AdmitStream holds a place for one live stream, or answers the request itself and says no.
 	AdmitStream func(*gin.Context) (release func(), ok bool)
 }
 
 // Register mounts camera routes and applies the operator guard to station logs.
 func (r CameraRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFunc) {
-	nodes.GET("/:name/hardware-history", requireOperator, r.hardwareHistory)
-	nodes.GET("/:name/hardware-summary", requireOperator, r.hardwareSummary)
 	nodes.GET("/:name/station-logs", requireOperator, r.stationLogs)
 	nodes.GET("/:name/cameras", r.cameras)
 	nodes.GET("/:name/cameras/:camera", r.cameras)
