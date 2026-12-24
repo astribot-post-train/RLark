@@ -202,8 +202,8 @@ round, replacing only the lines with that comment; a deleted key goes in the nex
 
 ## Node tuner (`tuner/node_tuner.py`, `maintenance.py`, `restart_request.py`, `link_restart.py`, `node_report.py`, `node_profile.sh`, `node_spec.py`, `boot_report.py`)
 
-Copies `node_profile.sh` and what its `install` places (`node_status.sh` and `node_facts.sh`, its `status` and
-`facts`/`ssh-keys`; `node_profile.env`, `bodies.json`, `host_cpus.py`, `boot_report.py`, the two `rlark-s1u-*.service`
+Copies `node_profile.sh`, its `install` (`node_install.sh`) and what that places (`node_status.sh` and `node_facts.sh`,
+its `status` and `facts`/`ssh-keys`; `node_profile.env`, `bodies.json`, `host_cpus.py`, `boot_report.py`, the two `rlark-s1u-*.service`
 boot units; `node_tuner.HOST_FILES`) to `/run/rlark/s1u`, runs `install` once and `apply`/`status` every minute inside the host namespaces via `nsenter`, and publishes:
 
 - Profile state: label `rlark.io/node-profile-state` (`ok | drift | kubelet-restart-required | removed`) and annotation

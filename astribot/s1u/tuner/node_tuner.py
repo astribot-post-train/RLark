@@ -41,8 +41,8 @@ from maintenance import (OPERATOR_RESTART_STATE, REQUESTED, RESTART, Seen, advan
 
 READER = ThreadPoolExecutor(1)
 # What node_profile.sh install takes from beside itself, itself included.
-HOST_FILES = ("node_profile.sh", "node_status.sh", "node_facts.sh", "node_profile.env", "bodies.json", "host_cpus.py",
-              "boot_report.py", "rlark-s1u-profile.service", "rlark-s1u-boot-report.service")
+HOST_FILES = ("node_profile.sh", "node_install.sh", "node_status.sh", "node_facts.sh", "node_profile.env", "bodies.json",
+              "host_cpus.py", "boot_report.py", "rlark-s1u-profile.service", "rlark-s1u-boot-report.service")
 CATEGORY = "rlark.io/node-category"
 ROBOT, BODY = "rlark.io/robot-id", "rlark.io/robot-body"
 # People's keys from RLark's SSH key page (the job secret robot-ssh-keys, mounted here; none mounted: none placed).

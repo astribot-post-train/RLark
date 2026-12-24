@@ -11,6 +11,10 @@ rule() {  # rule NAME ACTUAL EXPECTED [KUBELET]: status's $drift where it does n
   fi
 }
 
+allowed() {  # the CPUs a thread may run on: allowed /proc/PID or /proc/PID/task/TID
+  awk '/^Cpus_allowed_list:/ {print $2}' "$1/status" 2>/dev/null
+}
+
 status() {
   source "$PROFILE"
   local drift=0

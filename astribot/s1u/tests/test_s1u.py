@@ -45,9 +45,9 @@ PROFILE = dict(line.split("=", 1) for line in (TUNER / "node_profile.env").read_
 
 
 def shell(function):
-    """A function of node_profile.sh with the profile's values, on a 20-CPU host."""
+    """A function of node_profile.sh or its install with the profile's values, on a 20-CPU host."""
     script = (TUNER / "node_profile.sh").read_text()
-    functions = script[script.index("cpus() {"):script.index('case "${1:-}" in')]
+    functions = script[script.index("cpus() {"):script.index('case "${1:-}" in')] + (TUNER / "node_install.sh").read_text()
     return subprocess.run(["bash", "-c", f"nproc() {{ echo 20; }}\n{functions}\nsource {TUNER}/node_profile.env\n{function}"],
                           check=True, capture_output=True, text=True).stdout.strip()
 
@@ -534,7 +534,7 @@ printf 'Mounted on Use%%\\n/ %s%%\\n/ %s%%\\n' "$(cat $STUB/used)" "$(cat $STUB/
 def test_the_profile_is_installed_whole_and_taken_back_whole(tmp_path):
     """Everything install writes is gone after uninstall, backed up, on a robot no earlier version changed the boot of."""
     root = tmp_path / "root"
-    script = (TUNER / "node_profile.sh").read_text().rsplit('case "${1:-}" in', 1)[0]
+    script = (TUNER / "node_profile.sh").read_text().rsplit('case "${1:-}" in', 1)[0] + (TUNER / "node_install.sh").read_text()
     for path in ("/etc/", "/usr/local/", "/run/", "/var/"):
         script = script.replace(path, "%s%s" % (root, path))
     (tmp_path / "library.sh").write_text(script.replace('HERE=$(dirname "$(realpath "${BASH_SOURCE[0]}")")', "HERE=%s" % TUNER))
