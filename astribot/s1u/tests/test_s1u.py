@@ -1847,7 +1847,7 @@ def test_a_returned_orin_keeps_only_its_stopped_payloads_files(tmp_path):
     import camera_timestamps
     kept = home / camera_timestamps.KEPT.relative_to(Path.home())
     kept.mkdir()
-    files = {name: home / path.relative_to(Path.home()) for name, path in camera_timestamps.FILES}
+    files = {name: home / path.relative_to(Path.home()) for path, name in camera_timestamps.FILES.items()}
     for name, path in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("ours")
@@ -2269,10 +2269,10 @@ def test_the_vendors_camera_library_is_patched_kept_and_restored(tmp_path, monke
         path.write_text(vendor_start)
         path.chmod(0o755)
     # FILES as the module makes it, from the paths above.
-    monkeypatch.setattr(patch, "FILES", [("libastribot_camera_lib.vendor.so", patch.LIBRARY), ("camera_config.vendor.yaml", patch.CONFIG),
-                                         *((name.replace("/", "."), tmp_path / name) for name in [*patch.WRIST_FILES, patch.D405]),
-                                         *(("camera_params." + path.name, path) for path in patch.PARAMETERS),
-                                         *((path.name, path) for path in patch.STARTS)])
+    monkeypatch.setattr(patch, "FILES", {patch.LIBRARY: "libastribot_camera_lib.vendor.so", patch.CONFIG: "camera_config.vendor.yaml",
+                                         **{tmp_path / name: name.replace("/", ".") for name in [*patch.WRIST_FILES, patch.D405]},
+                                         **{path: "camera_params." + path.name for path in patch.PARAMETERS},
+                                         **{path: path.name for path in patch.STARTS}})
     vendor_parameters = '{\n\t"head_width" : 1280,\n\t"wrist_height" : 360,\n\t"wrist_width" : 640\n}\n'
     for path in patch.PARAMETERS:
         path.write_text(vendor_parameters)
