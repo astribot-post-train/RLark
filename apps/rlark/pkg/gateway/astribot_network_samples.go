@@ -140,6 +140,16 @@ func networkBusiness(row db.NetworkWindow, now time.Time) *networkBusinessSample
 	}
 }
 
+// latestNetworkBusiness is the business traffic of the last window that measured any, nil without one.
+func latestNetworkBusiness(rows []db.NetworkWindow, now time.Time) *networkBusinessSample {
+	for _, row := range slices.Backward(rows) {
+		if sample := networkBusiness(row, now); sample != nil {
+			return sample
+		}
+	}
+	return nil
+}
+
 // networkProbe sums up the probes whose windows ended in the history before now, with the path's state and its reason.
 func networkProbe(rows []db.NetworkWindow, now time.Time, history time.Duration) (*networkProbeSample, string, *string) {
 	sample, outcomes := aggregateNetworkProbes(rows, now, history)
@@ -261,12 +271,7 @@ func networkSummaries(rows []db.NetworkWindow, inventory networkInventory, now t
 		}
 		path.BusinessExpected = last.Window.BusinessConfigured || last.Window.Business != nil
 		if path.BusinessExpected {
-			for i := len(windows) - 1; i >= 0; i-- {
-				if sample := networkBusiness(windows[i], now); sample != nil {
-					path.Business = sample
-					break
-				}
-			}
+			path.Business = latestNetworkBusiness(windows, now)
 		}
 		paths = append(paths, path)
 	}
@@ -295,12 +300,7 @@ func networkTrend(rows []db.NetworkWindow, now time.Time, history time.Duration)
 		if bucketEnd.After(now) {
 			bucketEnd = now
 		}
-		point := networkSamplePoint{Start: bucketStart, End: bucketEnd}
-		for j := len(bucket) - 1; j >= 0; j-- {
-			if point.Business = networkBusiness(bucket[j], bucketEnd); point.Business != nil {
-				break
-			}
-		}
+		point := networkSamplePoint{Start: bucketStart, End: bucketEnd, Business: latestNetworkBusiness(bucket, bucketEnd)}
 		if slices.ContainsFunc(bucket, func(row db.NetworkWindow) bool { return row.Window.Probe != nil }) {
 			point.Probe, _, _ = networkProbe(bucket, bucketEnd, networkTrendBucket)
 		}

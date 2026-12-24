@@ -78,9 +78,9 @@ func (g *Gateway) networkInventory(c *gin.Context) (networkInventory, error) {
 			continue
 		}
 		entry := networkNode{NodeRef: observability.NodeRef{ClusterID: cluster, Name: node.Name, UID: string(node.UID)}}
-		if connected := apimeta.FindStatusCondition(node.Status.Conditions, v1.ConditionTypeAgentConnected); connected != nil && connected.Status != metav1.ConditionUnknown {
-			online := connected.Status == metav1.ConditionTrue
-			entry.Online = &online
+		connected := apimeta.FindStatusCondition(node.Status.Conditions, v1.ConditionTypeAgentConnected)
+		if connected != nil && connected.Status != metav1.ConditionUnknown {
+			entry.Online = ptr.To(connected.Status == metav1.ConditionTrue)
 		}
 		inventory.Nodes = append(inventory.Nodes, entry)
 	}

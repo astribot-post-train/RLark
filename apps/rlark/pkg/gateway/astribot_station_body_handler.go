@@ -129,8 +129,9 @@ func (g *Gateway) readBodySnapshot(ctx context.Context, observation stations.Obs
 		return nil, nil
 	}
 	var snapshot stationBodySnapshot
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&snapshot) != nil ||
-		snapshot.Version != 1 || snapshot.NodeUID != uid || snapshot.Body != body {
+	read := response.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&snapshot) == nil
+	ofThisRobot := snapshot.NodeUID == uid && snapshot.Body == body
+	if !read || snapshot.Version != 1 || !ofThisRobot {
 		return nil, refuseUnavailable("Body observer returned an unavailable or mismatched snapshot")
 	}
 	return &snapshot, nil
@@ -153,8 +154,8 @@ func bodyObserverPod(ctx context.Context, observation stations.ObservationRoutes
 		return "", err
 	}
 	for _, pod := range pods.Items {
-		if owner := metav1.GetControllerOf(&pod); owner != nil && owner.Kind == "DaemonSet" && owner.UID == addon.UID &&
-			pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodRunning {
+		running := pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodRunning
+		if running && metav1.IsControlledBy(&pod, &addon) {
 			return pod.Name, nil
 		}
 	}

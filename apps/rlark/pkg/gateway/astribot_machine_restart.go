@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
 // The node's tuner takes a restart asked for by the label and records how it went in the annotation.
@@ -53,8 +54,9 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		c.Status(http.StatusAccepted)
 		return
 	}
-	if node.ResourceVersion != input.Version || !strings.EqualFold(node.Labels["rlark.io/robot-model"], "s1u") ||
-		node.Labels["rlark.io/robot-holder"] == "vendor" {
+	isS1U := strings.EqualFold(node.Labels["rlark.io/robot-model"], "s1u")
+	heldByVendor := node.Labels[stations.RobotHolderLabel] == stations.RobotHeldVendor
+	if node.ResourceVersion != input.Version || !isS1U || heldByVendor {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "node changed, is not an S1U, or is held by its vendor")
 		return
 	}

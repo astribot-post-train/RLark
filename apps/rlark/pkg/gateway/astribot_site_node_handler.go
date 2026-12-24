@@ -112,7 +112,7 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := listTyped[rlarkv1alpha1.Node](ctx, g.stationClient.Resource(siteNodeGVR).Namespace(namespace), metav1.ListOptions{})
+	nodeOf, err := g.nodesByName(ctx, namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -123,10 +123,6 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 	machines, err := listTyped[stationv1alpha1.Machine](ctx, g.machines(), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
-	}
-	nodeOf := map[string]*rlarkv1alpha1.Node{}
-	for i := range nodes {
-		nodeOf[nodes[i].Name] = &nodes[i]
 	}
 	admissionOf := map[string]*stationv1alpha1.NodeAdmission{}
 	for i := range admissions {
