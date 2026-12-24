@@ -1,6 +1,7 @@
 import { machinesApi, selfHealApi } from "../api";
 import type { ZhEn } from "../i18n";
-import type { Lang, StageState as RecordedState } from "../lib/clusterProvision";
+import type { Lang } from "../../i18n";
+import type { StageState as RecordedState } from "../lib/stages";
 import { seenTime, type Machine } from "../lib/machine.js";
 import { machineJoinProgress, machineJoinSteps, type MachineJoinRow } from "../lib/machineJoin";
 import { joinStageLabel, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";

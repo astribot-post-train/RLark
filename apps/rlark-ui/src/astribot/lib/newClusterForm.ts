@@ -1,10 +1,10 @@
+import type { Lang } from "../../i18n.js";
 import { bilingual } from "../i18n.js";
 import {
   defaultClusterName,
   provisionStages,
   tunnelEndpointProblem,
   type ClusterProvision,
-  type Lang,
   type NewClusterForm,
 } from "./clusterProvision.js";
 import { dnsLabel } from "./dnsLabel.js";

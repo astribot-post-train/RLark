@@ -1,5 +1,5 @@
 import { bilingual, type ZhEn } from "../i18n.js";
-import type { Stage } from "./clusterProvision.js";
+import type { Stage } from "./stages.js";
 import {
   machineStateLabel,
   machineUnseen,
