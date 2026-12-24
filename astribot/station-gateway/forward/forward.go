@@ -85,23 +85,32 @@ func (f Forward) rules(way egress, tunnel string) (filter, nat []string) {
 	return filter, nat
 }
 
+// state is what the table, as `iptables -S` listed it, has of the chain: whether
+// it is there, how often the hook enters it, and its rules.
+func (c tableChain) state(listed []string) (exists bool, entries int, rules []string) {
+	for _, line := range listed {
+		switch {
+		case line == "-N "+c.name:
+			exists = true
+		case line == "-A "+c.hook+" -j "+c.name:
+			entries++
+		case strings.HasPrefix(line, "-A "+c.name+" "):
+			rules = append(rules, line)
+		}
+	}
+	return exists, entries, rules
+}
+
 // script is what iptables-restore --noflush is given to make the chain the
 // rules, entered once; empty when the table, as `iptables -S` listed it,
 // already has it so. With no rules the chain and its entry go.
 func (c tableChain) script(rules, listed []string) string {
-	exists, entry := slices.Contains(listed, "-N "+c.name), c.hook+" -j "+c.name
-	entries, stated := 0, []string{}
-	for _, line := range listed {
-		if line == "-A "+entry {
-			entries++
-		} else if strings.HasPrefix(line, "-A "+c.name+" ") {
-			stated = append(stated, line)
-		}
-	}
+	exists, entries, stated := c.state(listed)
+	leave := "-D " + c.hook + " -j " + c.name
 	var commands []string
 	switch {
 	case len(rules) == 0:
-		commands = slices.Repeat([]string{"-D " + entry}, entries)
+		commands = slices.Repeat([]string{leave}, entries)
 		if exists {
 			commands = append(commands, "-F "+c.name, "-X "+c.name)
 		}
@@ -111,7 +120,7 @@ func (c tableChain) script(rules, listed []string) string {
 		if entries == 0 {
 			commands = append(commands, "-I "+c.hook+" 1 -j "+c.name)
 		} else {
-			commands = append(commands, slices.Repeat([]string{"-D " + entry}, entries-1)...)
+			commands = append(commands, slices.Repeat([]string{leave}, entries-1)...)
 		}
 	}
 	if len(commands) == 0 {
