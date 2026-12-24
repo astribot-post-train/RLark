@@ -86,18 +86,9 @@ func relay(ctx context.Context, client net.Conn, idle time.Duration, allow []str
 	if err != nil {
 		return
 	}
-	if request.Method != http.MethodConnect {
-		rejectTunnel(client, "405 Method Not Allowed")
-		return
-	}
-	if !Allowed(allow, request.Host) {
-		rlarklog.GetLogger().Info("refusing a target that is not allowed", "target", request.Host)
-		rejectTunnel(client, "403 Forbidden")
-		return
-	}
-	upstream, err := (&net.Dialer{Timeout: idle}).DialContext(ctx, "tcp", request.Host)
-	if err != nil {
-		rejectTunnel(client, "502 Bad Gateway")
+	upstream, refusal := connect(ctx, request, idle, allow)
+	if refusal != "" {
+		rejectTunnel(client, refusal)
 		return
 	}
 	defer upstream.Close()
@@ -105,27 +96,11 @@ func relay(ctx context.Context, client net.Conn, idle time.Duration, allow []str
 		return
 	}
 
-	var last atomic.Int64
-	last.Store(time.Now().UnixNano())
+	var lastRead atomic.Int64
+	lastRead.Store(time.Now().UnixNano())
 	done := make(chan struct{}, 2)
-	pipe := func(dst io.Writer, src io.Reader) {
-		buf := make([]byte, 64<<10)
-		for {
-			n, err := src.Read(buf)
-			if n > 0 {
-				last.Store(time.Now().UnixNano())
-				if _, werr := dst.Write(buf[:n]); werr != nil {
-					break
-				}
-			}
-			if err != nil {
-				break
-			}
-		}
-		done <- struct{}{}
-	}
-	go pipe(upstream, reader)
-	go pipe(client, upstream)
+	go func() { pipe(upstream, reader, &lastRead); done <- struct{}{} }()
+	go func() { pipe(client, upstream, &lastRead); done <- struct{}{} }()
 
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -136,10 +111,43 @@ func relay(ctx context.Context, client net.Conn, idle time.Duration, allow []str
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if silent := time.Since(time.Unix(0, last.Load())); silent > idle {
+			if silent := time.Since(time.Unix(0, lastRead.Load())); silent > idle {
 				rlarklog.GetLogger().Info("closing a silent tunnel", "target", request.Host, "silent", silent.Round(time.Second))
 				return
 			}
+		}
+	}
+}
+
+// connect dials the target a CONNECT request names, or answers the HTTP status that refuses it.
+func connect(ctx context.Context, request *http.Request, idle time.Duration, allow []string) (upstream net.Conn, refusal string) {
+	if request.Method != http.MethodConnect {
+		return nil, "405 Method Not Allowed"
+	}
+	if !Allowed(allow, request.Host) {
+		rlarklog.GetLogger().Info("refusing a target that is not allowed", "target", request.Host)
+		return nil, "403 Forbidden"
+	}
+	upstream, err := (&net.Dialer{Timeout: idle}).DialContext(ctx, "tcp", request.Host)
+	if err != nil {
+		return nil, "502 Bad Gateway"
+	}
+	return upstream, ""
+}
+
+// pipe copies src to dst until either ends, and notes when it last read something.
+func pipe(dst io.Writer, src io.Reader, lastRead *atomic.Int64) {
+	buf := make([]byte, 64<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			lastRead.Store(time.Now().UnixNano())
+			if _, err := dst.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
 		}
 	}
 }
