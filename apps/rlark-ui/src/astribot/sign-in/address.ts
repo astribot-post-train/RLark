@@ -7,7 +7,7 @@ export function servedBase(pathname: string): WebBase {
 }
 
 // The next parameter, always the last of the query. A redirect carries the address as the browser wrote it (nginx:
-// next=$request_uri; the console: encodeURIComponent).
+// next=$request_uri; the console and Fleet: percent-encoded).
 function nextParameter(search: string): string {
   const value = /^\?(?:.*?&)??next=(.*)$/.exec(search)?.[1] ?? "";
   if (!/^%2f/i.test(value)) return value;

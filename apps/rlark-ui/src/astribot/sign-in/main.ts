@@ -58,21 +58,14 @@ function failureText(): string {
   );
 }
 
-interface Session {
-  token: string;
-  role: string;
-}
-
 // Whether the browser's cookie is the session just made. Cookies know no port: one that another entry of this host set
 // for /rlark/ is sent before the one for /, and would keep the page on the earlier account.
-async function browserHolds(signedIn: Session): Promise<boolean> {
+async function browserHolds(token: string): Promise<boolean> {
   const response = await fetch(withWebBase("/api/iam/session", base), {
     credentials: "same-origin",
     cache: "no-store",
   });
-  if (!response.ok) return false;
-  const current: Session = await response.json();
-  return current.token === signedIn.token && current.role === signedIn.role;
+  return response.ok && (await response.json()).token === token;
 }
 
 // Signs in and returns the account's role, or undefined once the failure is shown.
@@ -87,8 +80,8 @@ async function signIn(username: string, password: string): Promise<string | unde
     error.textContent = refusalText(response.status);
     return undefined;
   }
-  const signedIn: Session = await response.json();
-  if (!(await browserHolds(signedIn))) {
+  const signedIn: { token: string; role: string } = await response.json();
+  if (!(await browserHolds(signedIn.token))) {
     error.textContent = t(
       "浏览器未切换到刚登录的账号，请重试。",
       "The browser did not switch to the account you just signed in with. Try again.",
