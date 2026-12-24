@@ -259,11 +259,9 @@ spec:
                 type: integer
               phase:
                 enum:
-                - Pending
                 - Running
                 - Blocked
                 - Succeeded
-                - Failed
                 type: string
               stage:
                 description: Stage names the last verified step, not an instruction

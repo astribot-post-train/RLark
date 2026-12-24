@@ -13,14 +13,22 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
+func (r *MachineReconciler) nodeJoins(ctx context.Context, machine *stationv1alpha1.Machine) ([]rlarkv1alpha1.NodeJoin, error) {
+	joins := &rlarkv1alpha1.NodeJoinList{}
+	if err := r.Reader.List(ctx, joins, client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}); err != nil {
+		return nil, fmt.Errorf("list NodeJoins for Machine %s: %w", machine.Name, err)
+	}
+	return joins.Items, nil
+}
+
 // projectNodeJoin says on a Server Machine how the NodeJoin the Gateway made for it goes.
 func (r *MachineReconciler) projectNodeJoin(ctx context.Context, machine *stationv1alpha1.Machine) error {
 	status, admit := &machine.Status, machine.Spec.Admit
-	joins := &rlarkv1alpha1.NodeJoinList{}
-	if err := r.Reader.List(ctx, joins, client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}); err != nil {
-		return fmt.Errorf("list NodeJoins for Machine %s: %w", machine.Name, err)
+	joins, err := r.nodeJoins(ctx, machine)
+	if err != nil {
+		return err
 	}
-	ofMachine := slices.DeleteFunc(joins.Items, func(join rlarkv1alpha1.NodeJoin) bool {
+	ofMachine := slices.DeleteFunc(joins, func(join rlarkv1alpha1.NodeJoin) bool {
 		otherCluster := admit != nil && join.Spec.ClusterID != admit.ClusterID
 		otherNode := status.NodeName != "" && join.Spec.NodeName != status.NodeName
 		return otherCluster || otherNode
@@ -63,11 +71,11 @@ func projectProgress(status *stationv1alpha1.MachineStatus, join *rlarkv1alpha1.
 
 // collectCandidate removes a candidate that expired, unless a NodeJoin is of it.
 func (r *MachineReconciler) collectCandidate(ctx context.Context, machine *stationv1alpha1.Machine) (reconcile.Result, error) {
-	joins := &rlarkv1alpha1.NodeJoinList{}
-	if err := r.Reader.List(ctx, joins, client.MatchingLabels{stationv1alpha1.MachineLabel: machine.Name}); err != nil {
-		return reconcile.Result{}, fmt.Errorf("check NodeJoins before collecting Machine %s: %w", machine.Name, err)
+	joins, err := r.nodeJoins(ctx, machine)
+	if err != nil {
+		return reconcile.Result{}, err
 	}
-	if len(joins.Items) != 0 {
+	if len(joins) != 0 {
 		return reconcile.Result{RequeueAfter: time.Hour}, nil
 	}
 	// A concurrent admission or a fresh sighting must win over collection.

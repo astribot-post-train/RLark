@@ -115,7 +115,7 @@ const (
 )
 
 type NodeOperationStatus struct {
-	// +kubebuilder:validation:Enum=Pending;Running;Blocked;Succeeded;Failed
+	// +kubebuilder:validation:Enum=Running;Blocked;Succeeded
 	Phase string `json:"phase,omitempty"`
 	// Stage names the last verified step, not an instruction to replay an effect.
 	// +kubebuilder:validation:MaxLength=128

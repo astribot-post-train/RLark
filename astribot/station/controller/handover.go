@@ -13,14 +13,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// A robot passes between its vendor and RLark by what its model's Addon
-// publishes for it, beside the uplink setup of its class: idle.sh, settle.sh,
-// resume.sh, release.sh and restore.sh run on its computer (idle.sh and restore.sh after vendor.sh, what the two know
-// of the vendor's software), release-entry.sh on its entry device.
-// Each is run as root and knows its model; RLark does not. Neither way
-// restarts the robot or touches its motors: a returned robot keeps its node's
-// components, stopped, and its node leaves the cluster; taken over again it
-// starts them and registers anew.
+// A robot passes between its vendor and RLark by scripts its model's Addon publishes, run as root: release-entry.sh on
+// its entry device, the others on its computer. Neither way restarts the robot or touches its motors. A returned robot
+// leaves its cluster and keeps its node's components, stopped; taken over again it starts them and registers anew.
 const (
 	handoverDirectory = "bootstrap/handover/"
 
@@ -72,16 +67,13 @@ func (s machineStage) runHandover(
 	return said, nil
 }
 
-// idle is done when the vendor's software lets go of the robot, which is
-// RLark's from here on. One that is a management Node already is wanted as it
-// is: nothing is lowered or raised. A machine joined for RLark straight away is
-// no Node yet and is wanted ready, as any robot that just joined.
+// idle is done when the vendor's software lets go of the robot, which is RLark's from here on.
 func (s machineStage) idle(ctx context.Context, robot robotLogin) (done bool, nodeUID string, err error) {
 	_, err = s.take(ctx, robot)
 	return err == nil, "", err
 }
 
-// take lets the vendor's software go and makes the robot RLark's.
+// take lets the vendor's software go and makes the robot RLark's, wanted at the power it has: nothing is lowered or raised.
 func (s machineStage) take(ctx context.Context, robot robotLogin) (power string, err error) {
 	said, err := s.runHandover(ctx, robot.node, robot.sudo, "", "vendor.sh", "idle.sh")
 	if err != nil {
