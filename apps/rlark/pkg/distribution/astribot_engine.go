@@ -2,8 +2,6 @@ package distribution
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 
 	corev1 "k8s.io/api/core/v1"
@@ -14,12 +12,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 func declarationDigest(declaration *corev1.Secret) string {
 	data, _ := json.Marshal(declaration.Data)
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return digest.Hex(data)
 }
 
 // applyObject applies object (data is its JSON) over existing, nil when there is none. A StorageClass cannot be

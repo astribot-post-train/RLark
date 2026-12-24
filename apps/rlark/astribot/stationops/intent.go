@@ -1,13 +1,13 @@
 package stationops
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 )
 
 // desiredPowers are the power states a robot can be asked to have.
@@ -45,8 +45,7 @@ func timedValue(value string, issued time.Time) string {
 }
 
 func restartToken(uid, requestID string) string {
-	digest := sha256.Sum256([]byte(uid + "\x00" + requestID))
-	return "operator-" + hex.EncodeToString(digest[:10])
+	return "operator-" + digest.Hex([]byte(uid + "\x00" + requestID))[:20]
 }
 
 // restartReported says whether the device reported the end of the restart: booted again, or expired unclaimed.

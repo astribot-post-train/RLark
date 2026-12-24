@@ -2,10 +2,8 @@ package containernode
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
 	"github.com/rlinf/rlark/astribot/station/admission"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
@@ -119,7 +118,7 @@ func (m *machine) stationCA(ctx context.Context) ([]byte, error) {
 			slog.Warn("fetch Station API's CA", "status", response.StatusCode, "error", err)
 			continue
 		}
-		if sum := sha256.Sum256(ca); hex.EncodeToString(sum[:]) != strings.TrimPrefix(m.cfg.StationAPICAHash, "sha256:") {
+		if digest.Hex(ca) != strings.TrimPrefix(m.cfg.StationAPICAHash, "sha256:") {
 			return nil, fmt.Errorf("Station API's CA at %s is not the one stationAPICAHash names", m.cfg.StationAPI)
 		}
 		return ca, nil
