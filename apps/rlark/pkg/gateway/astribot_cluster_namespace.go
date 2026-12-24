@@ -61,7 +61,7 @@ func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, 
 
 // registeredClusters is every Cluster.
 func (g *Gateway) registeredClusters(ctx context.Context) ([]rlarkv1alpha1.Cluster, error) {
-	list, err := listAllStations(ctx, g.stationClient.Resource(stationClusterGVR))
+	list, err := listAllPages(ctx, g.stationClient.Resource(stationClusterGVR))
 	if err != nil {
 		return nil, err
 	}

@@ -89,15 +89,13 @@ func TestGetSiteNetworkReturnsSafeView(t *testing.T) {
 	if view.ResourceVersion != "7" || view.Generation != 4 || len(view.Sites) != 2 || len(view.Members) != 3 || len(view.NodeClasses) != 1 {
 		t.Fatalf("unexpected view: %+v", view)
 	}
-	if view.Sites[0].Discovery == nil || len(view.Sites[0].Discovery.Ranges) != 1 || view.Sites[0].Discovery.Ranges[0] != "192.168.1.9/24" || view.Members[1]["site"] != "farm" || fmt.Sprint(view.NodeClasses[0]["entryPort"]) != "22" {
+	if view.Sites[0].Discovery == nil || len(view.Sites[0].Discovery.Ranges) != 1 || view.Sites[0].Discovery.Ranges[0] != "192.168.1.9/24" || view.Members[1].Site != "farm" || view.NodeClasses[0].EntryPort != 22 {
 		t.Fatalf("unexpected projected fields: discovery=%+v member=%#v nodeClass=%#v", view.Sites[0].Discovery, view.Members[1], view.NodeClasses[0])
 	}
-	encoded, _ := json.Marshal(view)
-	if strings.Contains(string(encoded), "must-not-leak") || strings.Contains(string(encoded), "private") {
-		t.Fatalf("sensitive fields leaked: %s", encoded)
+	if strings.Contains(string(body), "must-not-leak") || strings.Contains(string(body), "private") {
+		t.Fatalf("sensitive fields leaked: %s", body)
 	}
-	declared := view.Status["declared"].([]any)
-	if _, ok := declared[0].(map[string]any)["config"]; ok {
+	if len(view.Status.Declared) != 1 || strings.Contains(string(body), `"config"`) {
 		t.Fatal("status.declared.config was not removed")
 	}
 }

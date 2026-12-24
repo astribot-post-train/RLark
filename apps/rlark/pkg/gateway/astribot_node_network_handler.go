@@ -47,11 +47,11 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		summary, err = g.networkSummary.Read(c.Request.Context(), clusterID, nodeName)
 	}
 	if err != nil {
+		message := "network summary unavailable"
 		if errors.Is(err, stationidentity.ErrNetworkCredentialRejected) {
-			respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network summary service authentication failed")
-			return
+			message = "network summary service authentication failed"
 		}
-		respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network summary unavailable")
+		respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, message)
 		return
 	}
 	c.Header("Cache-Control", "no-store")

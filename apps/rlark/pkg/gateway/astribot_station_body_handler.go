@@ -98,37 +98,43 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 		return
 	}
 
-	unavailable := func() {
+	snapshot, refused := g.readBodySnapshot(ctx, observation, agentID, name, uid, body)
+	switch {
+	case refused != nil:
+		refused.answer(c)
+	case snapshot == nil:
 		c.JSON(http.StatusOK, gin.H{"state": "unavailable", "body": body, "capabilities": capabilities})
+	default:
+		c.JSON(http.StatusOK, gin.H{"state": "available", "body": body, "capabilities": capabilities, "snapshot": snapshot})
 	}
+}
+
+const bodyObserverPods = "/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods"
+
+// readBodySnapshot asks the robot's body observer for its state, nil when no observer runs there or it serves none.
+func (g *Gateway) readBodySnapshot(ctx context.Context, observation stations.ObservationRoutes, agentID, name, uid, body string) (*stationBodySnapshot, *stationRefusal) {
 	pod, err := bodyObserverPod(ctx, observation, agentID, name)
-	if pod == "" && err == nil {
-		unavailable()
-		return
-	}
-	var response *http.Response
-	if err == nil {
-		response, err = g.proxyKubeRequest(ctx, http.MethodGet, agentID, bodyObserverPods+"/"+url.PathEscape(pod)+":"+stations.RobotCameraPort+"/proxy/body-state", nil)
-	}
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Body observer is unavailable")
-		return
+		return nil, refuseUnavailable("Body observer is unavailable")
+	}
+	if pod == "" {
+		return nil, nil
+	}
+	response, err := g.proxyKubeRequest(ctx, http.MethodGet, agentID, bodyObserverPods+"/"+url.PathEscape(pod)+":"+stations.RobotCameraPort+"/proxy/body-state", nil)
+	if err != nil {
+		return nil, refuseUnavailable("Body observer is unavailable")
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
-		unavailable()
-		return
+		return nil, nil
 	}
 	var snapshot stationBodySnapshot
 	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&snapshot) != nil ||
 		snapshot.Version != 1 || snapshot.NodeUID != uid || snapshot.Body != body {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Body observer returned an unavailable or mismatched snapshot")
-		return
+		return nil, refuseUnavailable("Body observer returned an unavailable or mismatched snapshot")
 	}
-	c.JSON(http.StatusOK, gin.H{"state": "available", "body": body, "capabilities": capabilities, "snapshot": snapshot})
+	return &snapshot, nil
 }
-
-const bodyObserverPods = "/api/v1/namespaces/" + stations.RobotAddonNamespace + "/pods"
 
 // bodyObserverPod is the running pod on the node of the installed model Addon, the only source of body state; ""
 // while the Addon or such a pod is absent.

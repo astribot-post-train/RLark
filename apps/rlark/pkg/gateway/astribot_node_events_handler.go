@@ -31,25 +31,10 @@ func (g *Gateway) handleNodeEvents(c *gin.Context) {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
-	events := make(chan watch.Event)
-	ended := make(chan struct{}, len(clusters.Items))
-	for namespace := range uniqueClusterNamespaces(ctx, clusters.Items) {
-		watcher, err := g.kubeClient.RlinfV1alpha1().Nodes(namespace).Watch(ctx, metav1.ListOptions{})
-		if err != nil {
-			respondKubeError(c, err.Error(), err)
-			return
-		}
-		defer watcher.Stop()
-		go func() {
-			defer func() { ended <- struct{}{} }()
-			for event := range watcher.ResultChan() {
-				select {
-				case events <- event:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
+	events, ended, err := g.watchNodes(ctx, clusters.Items)
+	if err != nil {
+		respondKubeError(c, err.Error(), err)
+		return
 	}
 	c.Header("Content-Type", "application/x-ndjson")
 	c.Header("Cache-Control", "no-store")
@@ -87,6 +72,30 @@ func (g *Gateway) handleNodeEvents(c *gin.Context) {
 		}
 		c.Writer.Flush()
 	}
+}
+
+// watchNodes merges the Node watches of the clusters until ctx is done; ended tells when one of them ends by itself.
+func (g *Gateway) watchNodes(ctx context.Context, clusters []rlarkiov1alpha1.Cluster) (<-chan watch.Event, <-chan struct{}, error) {
+	events := make(chan watch.Event)
+	ended := make(chan struct{}, len(clusters))
+	for namespace := range uniqueClusterNamespaces(ctx, clusters) {
+		watcher, err := g.kubeClient.RlinfV1alpha1().Nodes(namespace).Watch(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, nil, err
+		}
+		context.AfterFunc(ctx, watcher.Stop)
+		go func() {
+			defer func() { ended <- struct{}{} }()
+			for event := range watcher.ResultChan() {
+				select {
+				case events <- event:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	return events, ended, nil
 }
 
 // nodeContent is the Node without what changes by itself.

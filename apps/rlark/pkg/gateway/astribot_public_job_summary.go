@@ -1,14 +1,19 @@
 package gateway
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	rlarkiov1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/persistence"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
 
 // publicJobSummary lists display fields independently of the Job resource.
@@ -28,79 +33,88 @@ type publicJobSummary struct {
 }
 
 func summarizePublicJob(job rlarkiov1alpha1.Job) publicJobSummary {
-	displayName := job.Annotations[jobDisplayNameAnnotation]
-	if displayName == "" {
-		displayName = job.Labels[jobDisplayNameAnnotation]
-	}
-	if displayName == "" {
-		displayName = job.Name
-	}
-	submitter := strings.TrimSpace(job.Annotations["rlark.io/submitted-by"])
-	creator := strings.TrimSpace(job.Annotations["rlark.io/created-by"])
-	if submitter == "" && !strings.HasPrefix(creator, "service-account:") {
-		submitter = creator
-	}
-
-	phase := string(job.Status.Phase)
-	switch {
-	case job.DeletionTimestamp != nil && phase != "Stopped":
-		phase = "Deleting"
-	case job.Spec.Suspended && (phase == "" || phase == "Pending" || phase == "Running"):
-		phase = "Stopping"
-	case phase == "":
-		phase = "Pending"
-	}
-
-	roles, categories := map[string]bool{}, map[string]bool{}
+	roles := map[string]bool{}
 	for _, task := range job.Spec.Tasks {
-		categories[strings.ToLower(string(task.Role))] = true
-		role := task.Name
-		if template := task.Workload.Template; template != nil {
-			for _, container := range template.Spec.Containers {
-				if container.Name != "main" {
-					continue
-				}
-				for _, variable := range container.Env {
-					if variable.Name == "RLARK_TASK_ROLE" {
-						role = variable.Value
-						break
-					}
-				}
-				break
-			}
-		}
-		if role != "" {
+		if role := taskRole(task); role != "" {
 			roles[role] = true
-		}
-	}
-	jobType := job.Labels["rlark.io/job-type"]
-	switch jobType {
-	case "RL", "DataCollection", "Evaluation", "Custom":
-	default:
-		switch {
-		case categories["actor"]:
-			jobType = "RL"
-		case categories["env"] && categories["rollout"]:
-			jobType = "Evaluation"
-		case categories["env"]:
-			jobType = "DataCollection"
-		case categories["rollout"]:
-			jobType = "RL"
-		default:
-			jobType = "Custom"
 		}
 	}
 	running := 0
 	for _, task := range job.Status.Tasks {
-		if task.Phase == "Running" {
+		if task.Phase == rlarkiov1alpha1.TaskPhaseRunning {
 			running++
 		}
 	}
 	return publicJobSummary{
-		Name: job.Name, DisplayName: displayName, Type: jobType, Phase: phase,
-		SubmittedBy: submitter, SubmittedAt: job.CreationTimestamp, StoppedAt: job.Status.EndTime,
+		Name: job.Name, DisplayName: cmp.Or(job.Annotations[jobDisplayNameAnnotation], job.Name), Type: jobType(job), Phase: jobPhase(job),
+		SubmittedBy: jobSubmitter(job), SubmittedAt: job.CreationTimestamp, StoppedAt: job.Status.EndTime,
 		Workers: len(job.Spec.Tasks), RunningWorkers: running, RoleCount: len(roles), Tags: job.Spec.Tags,
 	}
+}
+
+// jobSubmitter is who submitted the Job. A Job without one was made by the person who created it, unless a service
+// account did.
+func jobSubmitter(job rlarkiov1alpha1.Job) string {
+	submitter := strings.TrimSpace(job.Annotations[tenant.SubmittedByAnnotation])
+	creator := strings.TrimSpace(job.Annotations[tenant.CreatedByAnnotation])
+	if submitter == "" && !strings.HasPrefix(creator, serviceAccountSubject) {
+		return creator
+	}
+	return submitter
+}
+
+// jobPhase is the Job's phase with what was asked of it but has not happened yet.
+func jobPhase(job rlarkiov1alpha1.Job) string {
+	phase := cmp.Or(string(job.Status.Phase), "Pending")
+	switch {
+	case job.DeletionTimestamp != nil && phase != "Stopped":
+		return "Deleting"
+	case job.Spec.Suspended && (phase == "Pending" || phase == "Running"):
+		return "Stopping"
+	}
+	return phase
+}
+
+// taskRole is the role the task's main container runs as, else the task's name.
+func taskRole(task rlarkiov1alpha1.JobTaskTemplate) string {
+	template := task.Workload.Template
+	if template == nil {
+		return task.Name
+	}
+	main := slices.IndexFunc(template.Spec.Containers, func(container corev1.Container) bool { return container.Name == "main" })
+	if main < 0 {
+		return task.Name
+	}
+	env := template.Spec.Containers[main].Env
+	role := slices.IndexFunc(env, func(variable corev1.EnvVar) bool { return variable.Name == "RLARK_TASK_ROLE" })
+	if role < 0 {
+		return task.Name
+	}
+	return env[role].Value
+}
+
+// jobType is the type the Job is labelled with. One submitted without the label is told by its tasks' roles.
+func jobType(job rlarkiov1alpha1.Job) string {
+	labelled := job.Labels["rlark.io/job-type"]
+	if slices.Contains([]string{"RL", "DataCollection", "Evaluation", "Custom"}, labelled) {
+		return labelled
+	}
+	has := func(role string) bool {
+		return slices.ContainsFunc(job.Spec.Tasks, func(task rlarkiov1alpha1.JobTaskTemplate) bool {
+			return strings.EqualFold(string(task.Role), role)
+		})
+	}
+	switch {
+	case has("actor"):
+		return "RL"
+	case has("env") && has("rollout"):
+		return "Evaluation"
+	case has("env"):
+		return "DataCollection"
+	case has("rollout"):
+		return "RL"
+	}
+	return "Custom"
 }
 
 // respondStoredJobSummaries answers a list read from the persistence backend.
