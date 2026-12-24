@@ -532,7 +532,8 @@ func newRun(t *testing.T, s *fakeSite, environment Environment, desired State, o
 	}
 	return &Run{
 		Site: s.site(environment), Desired: desired, Tree: &Tree{Commit: "1111111111111111111111111111111111111111", Files: map[string]string{"station-agent.yaml": string(stationAgents)}},
-		Name: "candidate", Timeout: 50 * time.Millisecond, Poll: time.Millisecond, Out: out,
+		progress: newProgress(),
+		Name:     "candidate", Timeout: 50 * time.Millisecond, Poll: time.Millisecond, Out: out,
 		RollbackCommand: func(before string) string { return "rlarkctl release apply -e live.yaml --to " + before + " --back" },
 	}
 }

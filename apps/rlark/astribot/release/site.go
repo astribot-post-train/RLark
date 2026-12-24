@@ -9,7 +9,6 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -201,50 +200,7 @@ func readStationDaemonSets(ctx context.Context, member kubernetes.Interface, cur
 	return nil
 }
 
-// podOwner is what a Pod is of: "<cluster> <namespace>/<owner>", the owner being its Deployment, DaemonSet or
-// StatefulSet. A Deployment may make a new Pod before it takes the old one away (surges); the others do not.
-type podOwner struct {
-	name   string
-	surges bool
-}
-
-// Pods is the owner of every Pod of the member clusters by its uid. A Job's Pods and those being deleted are not
-// among them.
-func (s *Site) Pods(ctx context.Context) (map[string]podOwner, error) {
-	pods := map[string]podOwner{}
-	for name, member := range s.Members {
-		list, err := member.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("cluster %s: %w", name, err)
-		}
-		for _, pod := range list.Items {
-			// A Job's Pod (a CronJob's through its Job) is made on the Job's own time, never by a release.
-			if pod.DeletionTimestamp != nil || len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "Job" {
-				continue
-			}
-			pods[string(pod.UID)] = podOwner{
-				name:   name + " " + pod.Namespace + "/" + ownerOf(pod),
-				surges: len(pod.OwnerReferences) > 0 && pod.OwnerReferences[0].Kind == "ReplicaSet",
-			}
-		}
-	}
-	return pods, nil
-}
-
-func ownerOf(pod corev1.Pod) string {
-	if len(pod.OwnerReferences) == 0 {
-		return pod.Name
-	}
-	owner := pod.OwnerReferences[0]
-	if owner.Kind == "ReplicaSet" {
-		// <deployment>-<pod-template-hash>
-		if at := strings.LastIndex(owner.Name, "-"); at > 0 {
-			return owner.Name[:at]
-		}
-	}
-	return owner.Name
-}
-
+// agreeing is image where read, what the DaemonSets before it have, says the same, and both where it does not.
 func agreeing(read, image string) string {
 	switch read {
 	case "":

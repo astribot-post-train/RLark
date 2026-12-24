@@ -39,11 +39,23 @@ type stockDeferredError struct{ reason string }
 
 func (e *stockDeferredError) Error() string { return e.reason }
 
+// deferStockMember leaves the member out of the stage for the rest of the walk.
 func (r *Run) deferStockMember(name, reason string) Change {
-	if r.stockDeferred != nil {
-		r.stockDeferred[name] = reason
-	}
+	r.progress.stockDeferred[name] = reason
 	return Change{Stage: stockUpgradeStage, What: name + " stock upgrade initialization", DeferredReason: reason}
+}
+
+// reportStockDeferred says which members the finished run has left for a later one, if there are any.
+func (r *Run) reportStockDeferred() bool {
+	deferred := r.progress.stockDeferred
+	if len(deferred) == 0 {
+		return false
+	}
+	r.log.printf("release %s: stock upgrade configuration deferred on %d member(s)", r.Name, len(deferred))
+	for _, name := range slices.Sorted(maps.Keys(deferred)) {
+		r.log.printf("  %s: %s", name, deferred[name])
+	}
+	return true
 }
 
 // stockMember is the member's Cluster where this run configures its stock upgrades: the run has a tree and an executor,
@@ -119,7 +131,7 @@ func (r *Run) stockUpgradeChanges(ctx context.Context, _ State) ([]Change, error
 
 // stockChanges are what the stage changes of a member, or that it is deferred, which stays so for the rest of a run.
 func (r *Run) stockChanges(ctx context.Context, name string) ([]Change, error) {
-	if reason := r.stockDeferred[name]; reason != "" {
+	if reason := r.progress.stockDeferred[name]; reason != "" {
 		return []Change{r.deferStockMember(name, reason)}, nil
 	}
 	changes, err := r.stockPlanChanges(ctx, name)
@@ -170,7 +182,7 @@ func checkStockPolicy(policy *core.ConfigMap, cluster *rlark.Cluster) error {
 // initializeStockMembers initializes every stock member but those deferred; one busy with an upgrade is deferred.
 func (r *Run) initializeStockMembers(ctx context.Context, _ State) error {
 	for _, cluster := range slices.Sorted(maps.Keys(r.Site.MemberDefinitions)) {
-		if r.stockDeferred[cluster] != "" {
+		if r.progress.stockDeferred[cluster] != "" {
 			continue
 		}
 		err := r.initializeStockMember(ctx, cluster)

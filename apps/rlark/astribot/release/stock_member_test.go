@@ -190,7 +190,7 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 	}) {
 		t.Fatalf("preview did not report deferred member: %v %v", changes, err)
 	}
-	run.stockDeferred = map[string]string{}
+	run.progress = newProgress()
 	if err := run.stage(work, stage, Snapshot{}); err != nil {
 		t.Fatalf("busy Job blocked the stage: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 	if reading, err := run.settled(work, stage, Snapshot{}); err != nil || reading != "" {
 		t.Fatalf("deferred member restarted the readback: %q %v", reading, err)
 	}
-	run.stockDeferred = map[string]string{}
+	run.progress = newProgress()
 	if err := run.stage(work, stage, Snapshot{}); err != nil {
 		t.Fatal(err)
 	}

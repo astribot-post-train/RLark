@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,25 +36,33 @@ type Run struct {
 	RollbackCommand func(before string) string
 	Out             io.Writer
 
-	log logTo
 	// Images are the images the images stage copies into the site's registry (Environment.SiteImages: the release's
 	// but the installer, and the installer's base); none for a run that goes back to a recorded state.
 	Images []string
 
-	// installerSum is the SHA-256 of the installer this run laid down, which the station-api stage reads back.
+	log logTo
+	// memberGuards are the member leases the run holds, by cluster (holdMembers).
+	memberGuards map[string]*clusterupgrade.Guard
+	progress     progress
+}
+
+// progress is what one walk over the stages has done so far that a later reading or stage goes by.
+type progress struct {
+	// installerSum is the SHA-256 of the installer the walk laid down, which the station-api stage reads back.
 	installerSum string
-	// addonVersions are the Addons ("<cluster>/<addon>") whose version this run has written, and the version: the
-	// checks of every later stage, which compare with the baseline taken before the run, take an Addon at that
-	// version as the run made it (going back, addons is the first stage, and the agents' stages come after it).
+	// addonVersions are the Addons ("<cluster>/<addon>") whose version the walk has written, and the version: the
+	// checks of every later stage take an Addon at that version as the run made it.
 	addonVersions map[string]string
-	// notReadyAddons are the Addons ("<cluster>/<addon>") that were not Ready before the run, or before the one that
-	// stopped and this one goes on from: some sit in Installing on a good day, and none of them is waited for. Going
-	// back adds those not Ready before this run, until it writes one: what it takes back must come up.
+	// notReadyAddons are the Addons ("<cluster>/<addon>") the walk does not wait for (keepNotReadyAddons).
 	notReadyAddons []string
-	// notReadyBefore are those of a run going back that were not Ready before the run it takes back.
+	// notReadyBefore are, when a run goes back, those that were not Ready before the run it takes back.
 	notReadyBefore []string
-	memberGuards   map[string]*clusterupgrade.Guard
-	stockDeferred  map[string]string
+	// stockDeferred is why each member whose stock upgrades are left for a later run is.
+	stockDeferred map[string]string
+}
+
+func newProgress() progress {
+	return progress{addonVersions: map[string]string{}, stockDeferred: map[string]string{}}
 }
 
 // StageError is a run stopped at a stage, with what it read there.
@@ -70,25 +77,17 @@ func (e *StageError) Error() string {
 }
 
 // Stages are the stages of a run in the order it walks them.
-func (r *Run) Stages() ([]Stage, error) {
-	stages, err := LoadStages(StagesYAML)
-	if err != nil {
-		return nil, err
-	}
+func (r *Run) Stages() []Stage {
 	if !r.Back {
-		return stages, nil
+		return shippedStages
 	}
-	back := slices.DeleteFunc(slices.Clone(stages), func(stage Stage) bool { return !stage.Back })
+	back := slices.DeleteFunc(slices.Clone(shippedStages), func(stage Stage) bool { return !stage.Back })
 	slices.Reverse(back)
-	return back, nil
+	return back
 }
 
 // Plan is every change of every stage, in order.
 func (r *Run) Plan(ctx context.Context, current State) ([]Change, error) {
-	stages, err := r.Stages()
-	if err != nil {
-		return nil, err
-	}
 	// A record given with --to can name a cluster removed since the run that wrote it.
 	for name := range r.Desired.Clusters {
 		if _, found := current.Clusters[name]; !found {
@@ -96,7 +95,7 @@ func (r *Run) Plan(ctx context.Context, current State) ([]Change, error) {
 		}
 	}
 	var all []Change
-	for _, stage := range stages {
+	for _, stage := range r.Stages() {
 		changes, err := r.changes(ctx, stage.Name, current)
 		if err != nil {
 			return nil, err
@@ -128,7 +127,7 @@ func (r *Run) changes(ctx context.Context, stage string, current State) ([]Chang
 // and the stage's checks against the baseline until they hold or the stage
 // times out. It stops at the first stage that does not settle.
 func (r *Run) Apply(ctx context.Context) error {
-	r.log = logTo{out: r.Out}
+	r.log, r.progress = logTo{out: r.Out}, newProgress()
 	current, err := r.Site.Read(ctx)
 	if err != nil {
 		return err
@@ -167,8 +166,7 @@ func (r *Run) Apply(ctx context.Context) error {
 }
 
 func (r *Run) applyLocked(ctx context.Context) error {
-	r.addonVersions, r.stockDeferred = map[string]string{}, map[string]string{}
-	defer func() { r.stockDeferred = nil }()
+	r.progress = newProgress()
 	current, err := r.Site.Read(ctx)
 	if err != nil {
 		return err
@@ -188,11 +186,7 @@ func (r *Run) applyLocked(ctx context.Context) error {
 	if err := r.keepNotReadyAddons(notReady, baseline); err != nil {
 		return err
 	}
-	stages, err := r.Stages()
-	if err != nil {
-		return err
-	}
-	for _, stage := range stages {
+	for _, stage := range r.Stages() {
 		if err := r.stage(ctx, stage, baseline); err != nil {
 			return r.stopped(ctx, stage.Name, before, err)
 		}
@@ -200,12 +194,7 @@ func (r *Run) applyLocked(ctx context.Context) error {
 	if err := os.Remove(notReady); err != nil {
 		return err
 	}
-	if len(r.stockDeferred) > 0 {
-		r.log.printf("release %s: stock upgrade configuration deferred on %d member(s)", r.Name, len(r.stockDeferred))
-		for _, name := range slices.Sorted(maps.Keys(r.stockDeferred)) {
-			r.log.printf("  %s: %s", name, r.stockDeferred[name])
-		}
-	} else {
+	if !r.reportStockDeferred() {
 		r.log.printf("release %s: every stage done, delisted and left out: %v", r.Name, r.Site.Delisted)
 	}
 	return r.record(ctx, current)
@@ -239,13 +228,10 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 	if err != nil {
 		return err
 	}
-	changes = slices.DeleteFunc(changes, func(change Change) bool {
-		if change.DeferredReason == "" {
-			return false
-		}
+	changes, deferred := splitDeferred(changes)
+	for _, change := range deferred {
 		r.log.printf("%s", change)
-		return true
-	})
+	}
 	if !stageKinds[stage.Name].always && len(changes) == 0 {
 		// As stated is not yet done: a run that stopped here left what it wrote, which may not have come up.
 		reading, err := r.settled(ctx, stage, baseline)
@@ -289,7 +275,7 @@ func (r *Run) passGates(ctx context.Context, stage Stage, baseline Snapshot) err
 		if err != nil {
 			return err
 		}
-		if result := gate.Verify(baseline, snapshot, r.addonVersions); !result.OK {
+		if result := gate.Verify(baseline, snapshot, r.progress.addonVersions); !result.OK {
 			return &StageError{Stage: stage.Name, Reading: "gate " + gate.String() + ": " + result.Reading}
 		}
 	}
@@ -310,53 +296,6 @@ func (r *Run) levelWritten(ctx context.Context, stage string, gate Condition) bo
 	}
 	r.log.printf("%s: gate %s passed: the running controller already writes level %d", stage, gate, running)
 	return true
-}
-
-// checkRecreated logs the Pods made anew since before and fails for those that took the place of another, of an owner
-// the stage does not replace. What only gained Pods meanwhile, such as a Run submitted during the stage, stops nothing.
-func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, before map[string]podOwner, started time.Time) error {
-	after, err := r.Site.Pods(ctx)
-	if err != nil {
-		return err
-	}
-	recreates := slices.Clone(stage.Recreates)
-	if of := stageKinds[stage.Name].recreates; of != nil {
-		recreates = append(recreates, of(current)...)
-	}
-	recreated, replaced := recreatedOwners(before, after)
-	var made, unexpected []string
-	for _, owner := range slices.Sorted(maps.Keys(recreated)) {
-		made = append(made, fmt.Sprintf("%s(%d)", owner, recreated[owner]))
-		_, object, _ := strings.Cut(owner, " ")
-		ofTheStage := slices.ContainsFunc(recreates, func(pattern string) bool { return matched(pattern, object) })
-		if replaced[owner] && !ofTheStage {
-			unexpected = append(unexpected, owner)
-		}
-	}
-	if len(made) == 0 {
-		made = []string{"none"}
-	}
-	r.log.printf("%s: done in %s; Pods made anew: %s", stage.Name, time.Since(started).Round(time.Second), strings.Join(made, " "))
-	if len(unexpected) > 0 {
-		return errors.New("Pods were made anew that this stage does not replace: " + strings.Join(unexpected, ", "))
-	}
-	return nil
-}
-
-// recreatedOwners are the owners with Pods made since before, with how many, and the owners that lost one or may have.
-func recreatedOwners(before, after map[string]podOwner) (recreated map[string]int, replaced map[string]bool) {
-	recreated, replaced = map[string]int{}, map[string]bool{}
-	for uid, owner := range after {
-		if _, was := before[uid]; !was {
-			recreated[owner.name]++
-		}
-	}
-	for uid, owner := range before {
-		if _, stays := after[uid]; !stays || owner.surges {
-			replaced[owner.name] = true
-		}
-	}
-	return recreated, replaced
 }
 
 // act changes what the stage changes, nothing else: its own writes, then the control plane's services it starts anew.
@@ -433,10 +372,9 @@ func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (stri
 		if err != nil {
 			return "", err
 		}
-		for _, change := range changes {
-			if change.DeferredReason == "" {
-				left = append(left, "still "+change.String())
-			}
+		pending, _ := splitDeferred(changes)
+		for _, change := range pending {
+			left = append(left, "still "+change.String())
 		}
 	}
 	if kind.left != nil {
@@ -455,7 +393,7 @@ func (r *Run) settled(ctx context.Context, stage Stage, baseline Snapshot) (stri
 		return "", err
 	}
 	for _, check := range stage.Check {
-		if result := check.Verify(baseline, snapshot, r.addonVersions); !result.OK {
+		if result := check.Verify(baseline, snapshot, r.progress.addonVersions); !result.OK {
 			left = append(left, check.String()+": "+result.Reading)
 		}
 	}

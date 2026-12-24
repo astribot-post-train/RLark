@@ -32,12 +32,12 @@ func (r *Run) putAddons(ctx context.Context, current State) error {
 				return err
 			}
 			if was.Version != want.Version {
-				r.addonVersions[id] = want.Version
+				r.progress.addonVersions[id] = want.Version
 			}
-			if r.Back && !slices.Contains(r.notReadyBefore, id) {
-				r.notReadyAddons = slices.DeleteFunc(r.notReadyAddons, func(other string) bool { return other == id })
+			if r.Back && !slices.Contains(r.progress.notReadyBefore, id) {
+				r.progress.notReadyAddons = slices.DeleteFunc(r.progress.notReadyAddons, func(other string) bool { return other == id })
 			}
-			if slices.Contains(r.notReadyAddons, id) {
+			if slices.Contains(r.progress.notReadyAddons, id) {
 				continue
 			}
 			if err := r.wait(ctx, "addons: "+id, r.Timeout, func() (string, error) { return r.addonSettled(ctx, cluster, name) }); err != nil {
@@ -70,37 +70,50 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 	return ordered
 }
 
-// keepNotReadyAddons sets notReadyAddons from baseline and keeps them in the file at path until a run is done. A run
-// that goes on from one that stopped reads that one's instead, and so still waits for what it wrote, which its own
-// baseline shows not Ready. A run back also skips what is not Ready before it: an Addon the new agents broke comes up
-// only once they are taken back, stages after the Addons' own. One it writes itself it waits for (putAddons).
+// keepNotReadyAddons sets the Addons the run does not wait for, those not Ready before it (some sit in Installing on a
+// good day), and keeps them in the file at path until a run is done. A run that goes on from one that stopped takes
+// that one's instead: it still waits for what the other wrote, which its own baseline shows not Ready.
+//
+// A run back adds what is not Ready before it: an Addon the new agents broke comes up only once they are taken back,
+// stages after the Addons' own. One it writes itself it waits for (putAddons).
 func (r *Run) keepNotReadyAddons(path string, baseline Snapshot) error {
-	kept, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	before, goesOn, err := r.readNotReadyAddons(path)
+	if err != nil {
 		return err
 	}
-	r.notReadyAddons = []string{}
-	if err == nil {
-		r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", kept, path)
-		if err := json.Unmarshal(kept, &r.notReadyAddons); err != nil || !r.Back {
-			return err
-		}
-		r.notReadyBefore = slices.Clone(r.notReadyAddons)
-	}
-	for _, id := range slices.Sorted(maps.Keys(baseline.Addons)) {
-		if baseline.Addons[id].Phase != "Ready" && !slices.Contains(r.notReadyBefore, id) {
-			r.notReadyAddons = append(r.notReadyAddons, id)
-		}
-	}
-	r.log.printf("Addons not Ready before this run, which it does not wait for: %v", r.notReadyAddons)
-	if err == nil {
+	r.progress.notReadyAddons = before
+	if goesOn && !r.Back {
 		return nil
 	}
-	data, err := json.Marshal(r.notReadyAddons)
+	r.progress.notReadyBefore = slices.Clone(before)
+	for _, id := range slices.Sorted(maps.Keys(baseline.Addons)) {
+		if baseline.Addons[id].Phase != "Ready" && !slices.Contains(before, id) {
+			r.progress.notReadyAddons = append(r.progress.notReadyAddons, id)
+		}
+	}
+	r.log.printf("Addons not Ready before this run, which it does not wait for: %v", r.progress.notReadyAddons)
+	if goesOn {
+		return nil
+	}
+	data, err := json.Marshal(r.progress.notReadyAddons)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+// readNotReadyAddons reads the list a run that stopped left at path; goesOn is false where none did.
+func (r *Run) readNotReadyAddons(path string) (before []string, goesOn bool, err error) {
+	kept, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", kept, path)
+	err = json.Unmarshal(kept, &before)
+	return before, true, err
 }
 
 // addonsLeft are the stated Addons not yet ready at their version, but notReadyAddons.
@@ -109,7 +122,7 @@ func (r *Run) addonsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
 	for _, cluster := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters[cluster].Addons)) {
 			id := cluster + "/" + name
-			if slices.Contains(r.notReadyAddons, id) {
+			if slices.Contains(r.progress.notReadyAddons, id) {
 				continue
 			}
 			reading, err := r.addonSettled(ctx, cluster, name)

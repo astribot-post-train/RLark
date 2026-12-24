@@ -16,6 +16,15 @@ import (
 //go:embed stages.yaml
 var StagesYAML []byte
 
+// shippedStages are the stages of StagesYAML. A file that does not load is a broken build.
+var shippedStages = func() []Stage {
+	stages, err := LoadStages(StagesYAML)
+	if err != nil {
+		panic(err)
+	}
+	return stages
+}()
+
 // Stage is one step of a batch; stages.yaml describes the fields.
 type Stage struct {
 	Name  string      `json:"name"`

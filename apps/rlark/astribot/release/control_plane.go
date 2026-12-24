@@ -78,10 +78,10 @@ func (r *Run) operatorPreflight(ctx context.Context, current State) error {
 func (r *Run) layInstaller(ctx context.Context, current State) error {
 	installer := cmp.Or(r.Desired.Compose, current.Compose).Variables[installerVariable]
 	var err error
-	if r.installerSum, err = r.Site.Station.Put(ctx, installer); err != nil {
+	if r.progress.installerSum, err = r.Site.Station.Put(ctx, installer); err != nil {
 		return fmt.Errorf("lay down the installer %s: %w", short(installer), err)
 	}
-	r.log.printf("station-api: installer %s, SHA-256 %s", short(installer), r.installerSum)
+	r.log.printf("station-api: installer %s, SHA-256 %s", short(installer), r.progress.installerSum)
 	return nil
 }
 
@@ -91,7 +91,7 @@ func (r *Run) stationAPIReady(ctx context.Context, _ Snapshot) ([]string, error)
 	if err := r.Site.Station.Ready(ctx, stationAPI); err != nil {
 		return []string{stationAPI + ": " + err.Error()}, nil
 	}
-	if r.installerSum == "" {
+	if r.progress.installerSum == "" {
 		compose, err := r.Site.Plane.Compose(ctx)
 		if err != nil {
 			return nil, err
@@ -104,8 +104,8 @@ func (r *Run) stationAPIReady(ctx context.Context, _ Snapshot) ([]string, error)
 	if err != nil {
 		return []string{"Station API: " + err.Error()}, nil
 	}
-	if served != r.installerSum {
-		return []string{fmt.Sprintf("Station API serves an installer of SHA-256 %s, not %s", served[:12], r.installerSum[:12])}, nil
+	if served != r.progress.installerSum {
+		return []string{fmt.Sprintf("Station API serves an installer of SHA-256 %s, not %s", served[:12], r.progress.installerSum[:12])}, nil
 	}
 	return nil, nil
 }

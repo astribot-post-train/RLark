@@ -61,11 +61,24 @@ type ClusterState struct {
 
 // Change is one thing a stage changes: what, from what, to what.
 type Change struct {
-	Stage          string
-	What           string
-	From           string
-	To             string
+	Stage string
+	What  string
+	From  string
+	To    string
+	// DeferredReason is why the run leaves the change for a later one; empty for a change it makes.
 	DeferredReason string
+}
+
+// splitDeferred are the changes a run makes and those it leaves for a later one.
+func splitDeferred(changes []Change) (pending, deferred []Change) {
+	for _, change := range changes {
+		if change.DeferredReason == "" {
+			pending = append(pending, change)
+		} else {
+			deferred = append(deferred, change)
+		}
+	}
+	return pending, deferred
 }
 
 func (c Change) String() string {
