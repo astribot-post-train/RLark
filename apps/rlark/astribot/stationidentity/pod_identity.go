@@ -75,7 +75,8 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	}
 	user, authenticated := review.Status.User, review.Status.Authenticated && review.Status.Error == ""
 	ofAgent := user.Username == "system:serviceaccount:"+reg.Namespace+":"+reg.ServiceAccount && user.UID == reg.ServiceAccountUID
-	if !authenticated || !ofAgent {
+	forStation := slices.Contains(review.Status.Audiences, reg.Audience)
+	if !authenticated || !ofAgent || !forStation {
 		return Evidence{}, errors.New("token review rejected identity")
 	}
 	names, uids := user.Extra["authentication.kubernetes.io/pod-name"], user.Extra["authentication.kubernetes.io/pod-uid"]
@@ -89,18 +90,13 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 	if pod.Spec.NodeName == "" {
 		return Evidence{}, errors.New("pod has no assigned node")
 	}
-	sa, err := client.CoreV1().ServiceAccounts(reg.Namespace).Get(ctx, reg.ServiceAccount, metav1.GetOptions{})
-	if err != nil {
-		return Evidence{}, readError("registered ServiceAccount", err)
-	}
 	node, err := client.CoreV1().Nodes().Get(ctx, pod.Spec.NodeName, metav1.GetOptions{})
 	if err != nil {
 		return Evidence{}, readError("bound Node", err)
 	}
 	ofPod := string(pod.UID) == uids[0] && pod.Spec.ServiceAccountName == reg.ServiceAccount
-	registered := string(sa.UID) == reg.ServiceAccountUID && slices.Contains(review.Status.Audiences, reg.Audience)
-	current := pod.DeletionTimestamp == nil && sa.DeletionTimestamp == nil && node.DeletionTimestamp == nil
-	if !ofPod || !registered || !current {
+	current := pod.DeletionTimestamp == nil && node.DeletionTimestamp == nil
+	if !ofPod || !current {
 		return Evidence{}, errors.New("the token is not of a current Pod of the registered ServiceAccount on a current Node")
 	}
 	// The Node is in hand for its UID; its system UUID and pressure are stored
