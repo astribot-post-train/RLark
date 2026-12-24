@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -51,9 +50,9 @@ func (r *Run) stationTemplateChanges(ctx context.Context, cluster, name string) 
 		return nil, fmt.Errorf("cluster %s: DaemonSet %s as the tree states it: %w", cluster, name, err)
 	}
 	var changes []Change
-	for _, differs := range differences(stationDaemonSetView(has), stationDaemonSetView(served), true) {
+	for _, differs := range differences(jsonValue(has.Spec), jsonValue(served.Spec), true) {
 		if !strings.HasSuffix(differs.path, "].image") && !strings.Contains(differs.path, ".imagePullSecrets") {
-			changes = append(changes, Change{Stage: stationAgentStage, What: cluster + " DaemonSet " + name + " " + differs.path, From: differs.from, To: differs.to})
+			changes = append(changes, Change{Stage: stationAgentStage, What: cluster + " DaemonSet " + name + " spec." + differs.path, From: differs.from, To: differs.to})
 		}
 	}
 	return changes, nil
@@ -111,13 +110,8 @@ func (r *Run) nodeAgentsLeft(ctx context.Context, _ Snapshot) ([]string, error) 
 // stationAgentsLeft are Station's DaemonSets of every cluster not yet replaced and ready.
 func (r *Run) stationAgentsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
 	return r.daemonSetsLeft(ctx, stationNamespace, StationDaemonSets, func(want ClusterState, container corev1.Container) bool {
-		switch container.Name {
-		case "station-agent":
-			return container.Image == want.StationAgent
-		case "wireguard":
-			return container.Image == want.StationWireguard
-		}
-		return true
+		image := want.stationImage(container.Name)
+		return image == nil || container.Image == *image
 	})
 }
 
@@ -143,8 +137,8 @@ func (r *Run) daemonSetsLeft(ctx context.Context, namespace string, names []stri
 // stationDaemonSet is one of Station's DaemonSets as a cluster has it and as the run makes it; neither where the
 // cluster does not run it. A run with a tree makes it what the tree's station-agent.yaml states, the whole spec but
 // the selector (which a DaemonSet keeps), with the release's images: the template and the binaries it starts are one
-// commit's and are written at once. A run without one (going back, or to a record) sets its images only. Either
-// hands its rollout to the cluster agent (OnDelete, rlark.io/rollout).
+// commit's and are written at once. A run without one (going back, or to a record) sets its images only. The cluster's
+// rollout policy (the annotation rlark.io/rollout, which the DaemonSet was made with) stays as it is.
 func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, made *appsv1.DaemonSet, err error) {
 	has, err = r.Site.Members[cluster].AppsV1().DaemonSets(stationNamespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -164,8 +158,8 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 		made.Spec.Selector = has.Spec.Selector
 	}
 	for i, container := range made.Spec.Template.Spec.Containers {
-		if image, ours := stationContainers[container.Name]; ours {
-			made.Spec.Template.Spec.Containers[i].Image = image(want)
+		if image := want.stationImage(container.Name); image != nil {
+			made.Spec.Template.Spec.Containers[i].Image = *image
 		}
 	}
 	// The cluster's account of the site's registry is the one it pulls with, and no other; none stated leaves it.
@@ -173,16 +167,7 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 	if want.StationPullSecret != "" {
 		made.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: want.StationPullSecret}}
 	}
-	made.Spec.UpdateStrategy = appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType}
-	if _, set := made.Annotations[rlark.RolloutAnnotation]; !set {
-		metav1.SetMetaDataAnnotation(&made.ObjectMeta, rlark.RolloutAnnotation, "{}")
-	}
 	return has, made, nil
-}
-
-// stationDaemonSetView is what a run compares of a Station DaemonSet, as JSON has it.
-func stationDaemonSetView(daemonSet *appsv1.DaemonSet) any {
-	return jsonValue(map[string]any{"metadata": map[string]any{"annotations": map[string]string{rlark.RolloutAnnotation: daemonSet.Annotations[rlark.RolloutAnnotation]}}, "spec": daemonSet.Spec})
 }
 
 // statedStationDaemonSet is the DaemonSet name of the tree's astribot/station/deploy/station-agent.yaml, rendered with the

@@ -30,17 +30,23 @@ const (
 	stationController = "station-controller"
 )
 
-// StationDaemonSets are Station's DaemonSets in every member cluster;
-// stationContainers which image each container of them runs.
-var (
-	StationDaemonSets = []string{"station-agent-network", "station-agent-host"}
-	stationContainers = map[string]func(ClusterState) string{
-		"station-agent": func(c ClusterState) string { return c.StationAgent },
-		"wireguard":     func(c ClusterState) string { return c.StationWireguard },
+// StationDaemonSets are Station's DaemonSets in every member cluster.
+var StationDaemonSets = []string{"station-agent-network", "station-agent-host"}
+
+// stationImage is where the state holds the image of a container of Station's DaemonSets; nil for a container whose
+// image is no component of the release.
+func (c *ClusterState) stationImage(container string) *string {
+	switch container {
+	case "station-agent":
+		return &c.StationAgent
+	case "wireguard":
+		return &c.StationWireguard
+	case "gateway-program":
 		// The host's gateway program, which the wireguard image carries (station-agent-host).
-		"gateway-program": func(c ClusterState) string { return c.GatewayProgram },
+		return &c.GatewayProgram
 	}
-)
+	return nil
+}
 
 // ControlPlane is the management machine's containers: RLark's server,
 // controller-manager, gateway and console, Station's API and controller, one
@@ -180,13 +186,8 @@ func readStationDaemonSets(ctx context.Context, member kubernetes.Interface, cur
 			return err
 		}
 		for _, container := range daemonSet.Spec.Template.Spec.Containers {
-			switch container.Name {
-			case "station-agent":
-				current.StationAgent = agreeing(current.StationAgent, container.Image)
-			case "wireguard":
-				current.StationWireguard = container.Image
-			case "gateway-program":
-				current.GatewayProgram = container.Image
+			if image := current.stationImage(container.Name); image != nil {
+				*image = agreeing(*image, container.Image)
 			}
 		}
 		var names []string

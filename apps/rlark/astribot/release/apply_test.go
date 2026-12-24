@@ -178,7 +178,7 @@ func newFakeSite(t *testing.T) *fakeSite {
 			if name == "station-agent-network" {
 				containers = append(containers, corev1.Container{Name: "wireguard", Image: wg})
 			}
-			daemonSet := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: stationNamespace, Name: name}, Spec: appsv1.DaemonSetSpec{
+			daemonSet := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: stationNamespace, Name: name, Annotations: map[string]string{rlark.RolloutAnnotation: "{}"}}, Spec: appsv1.DaemonSetSpec{
 				Selector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}},
 				UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: appsv1.RollingUpdateDaemonSetStrategyType},
 				Template:       corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: containers}},
