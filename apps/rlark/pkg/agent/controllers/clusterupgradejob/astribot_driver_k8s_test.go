@@ -271,15 +271,17 @@ func TestStockBatchJobSelectsStockTopology(t *testing.T) {
 func TestImageJobWaitsForReplacementAfterFailedPod(t *testing.T) {
 	ctx := t.Context()
 	scheme := runtime.NewScheme()
-	if err := batchv1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
+	for _, register := range []func(*runtime.Scheme) error{batchv1.AddToScheme, corev1.AddToScheme} {
+		if err := register(scheme); err != nil {
+			t.Fatal(err)
+		}
 	}
 	child := &rlarkv1alpha1.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{Name: "upgrade", UID: "child"}}
 	child.Status.JobName = clusterupgrade.JobName(string(child.UID))
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: child.Status.JobName, Namespace: StateStoreNamespace,
 			Labels: map[string]string{clusterupgrade.ChildUIDLabel: string(child.UID)}},
-		Spec: batchv1.JobSpec{PodFailurePolicy: &batchv1.PodFailurePolicy{},
+		Spec: batchv1.JobSpec{PodFailurePolicy: &batchv1.PodFailurePolicy{}, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"job": "upgrade"}},
 			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: clusterupgrade.JobServiceAccount}}},
 		Status: batchv1.JobStatus{Failed: 1},
 	}

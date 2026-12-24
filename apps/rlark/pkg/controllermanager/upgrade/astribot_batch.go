@@ -5,11 +5,11 @@ import (
 	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
 
 // plannedTarget is what one cluster's child is created with. A managed child carries the UID of the cluster it was
@@ -82,9 +82,8 @@ func planTarget(plan clusterupgrade.BatchPlan, cluster rlarkv1alpha1.Cluster) (p
 }
 
 func isOwnedUpgradeChild(parent *rlarkv1alpha1.UpgradeJob, child *rlarkv1alpha1.ClusterUpgradeJob) bool {
-	owner := metav1.GetControllerOf(child)
-	return parent.UID != "" && owner != nil && owner.UID == parent.UID &&
-		owner.Kind == "UpgradeJob" && owner.APIVersion == rlarkv1alpha1.GroupVersion.String()
+	owner := utils.ParentRef{UID: parent.UID, APIVersion: rlarkv1alpha1.GroupVersion.String(), Kind: "UpgradeJob", Name: parent.Name}
+	return owner.Controls(child)
 }
 
 func isManagedRollback(child *rlarkv1alpha1.ClusterUpgradeJob) bool {

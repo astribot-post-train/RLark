@@ -35,7 +35,7 @@ func (d *K8sDriver) VerifyMissingJobSuccess(ctx context.Context, job *rlarkv1alp
 	if err != nil {
 		return false, fmt.Errorf("read upgrade checkpoint: %w", err)
 	}
-	if !found || !checkpoint.Completed || checkpoint.RollingBack || checkpoint.Deployment.UID == "" {
+	if !found || !checkpoint.Completed || checkpoint.RollingBack {
 		return false, nil
 	}
 	if checkpoint.NodeAgent.ClusterUID == "" {
@@ -71,7 +71,7 @@ func (d *K8sDriver) ownsAttempt(child *rlarkv1alpha1.ClusterUpgradeJob, job *bat
 	if d.OwnsStockState() {
 		sa = clusterupgrade.StockJobServiceAccount
 	}
-	return child.UID != "" && job.Name == d.attemptName(child) &&
+	return job.Name == d.attemptName(child) &&
 		job.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID) &&
 		job.Spec.Template.Spec.ServiceAccountName == sa
 }
@@ -90,9 +90,6 @@ func (d *K8sDriver) attemptName(job *rlarkv1alpha1.ClusterUpgradeJob) string {
 func (d *K8sDriver) validateAttempt(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, config string) error {
 	if d.policy == nil {
 		return nil
-	}
-	if job.UID == "" {
-		return fmt.Errorf("cluster upgrade job UID is required")
 	}
 	return d.policy.Validate(ctx, d.client, job.Spec.Image, config)
 }
@@ -177,9 +174,6 @@ func (d *K8sDriver) retriedJobResult(ctx context.Context, job *batchv1.Job) (*Jo
 // failedJobResult reads only the upgrade container of a Pod owned by this Job.
 func (d *K8sDriver) failedJobResult(ctx context.Context, job *batchv1.Job) (*JobResult, error) {
 	result := &JobResult{Status: JobStatusFailed, ExitCode: -1}
-	if job.Spec.Selector == nil {
-		return result, nil
-	}
 	selector, err := metav1.LabelSelectorAsSelector(job.Spec.Selector)
 	if err != nil {
 		return nil, fmt.Errorf("build upgrade job selector: %w", err)

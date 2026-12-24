@@ -212,13 +212,12 @@ func managedNodeDaemonSet(ds *appsv1.DaemonSet) bool {
 	return ds.DeletionTimestamp == nil && ds.Labels[nodeagent.ManagedByLabel] == nodeagent.ManagedBy
 }
 
-// VerifyManagedNodeCompletion checks persisted management and member evidence
-// after the executor is gone. Grant expiry disables writes, but does not
+// VerifyManagedNodeCompletion checks the persisted management and member
+// evidence of a completed checkpoint after the executor is gone. Grant expiry disables writes, but does not
 // invalidate evidence for the same applied attempt.
 func VerifyManagedNodeCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, job *rlark.ClusterUpgradeJob, checkpoint Checkpoint) bool {
 	plan, err := ParseImagePlan(job.Spec.ConfigPatch, ManagedNodeMode)
-	completed := checkpoint.Completed && !checkpoint.RollingBack
-	if err != nil || !completed || plan != checkpoint.ImagePlan {
+	if err != nil || plan != checkpoint.ImagePlan {
 		return false
 	}
 	grant, err := readNodeImageGrant(cluster, job.UID)
