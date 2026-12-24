@@ -164,8 +164,8 @@ func replaceFile(path string, data []byte, mode os.FileMode) error {
 }
 
 func (c Compose) Pull(ctx context.Context, image string) error {
-	if out, err := exec.CommandContext(ctx, "docker", "pull", "--quiet", image).CombinedOutput(); err != nil {
-		return fmt.Errorf("docker pull %s: %w: %s", image, err, strings.TrimSpace(string(out)))
+	if _, err := docker(ctx, "pull", "--quiet", image); err != nil {
+		return fmt.Errorf("docker pull %s: %w", image, err)
 	}
 	return nil
 }
@@ -175,8 +175,7 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 	if err != nil {
 		return err
 	}
-	compose := []string{"compose", "-p", c.Project, "-f", c.File, "--env-file", c.Env}
-	services, err := docker(ctx, append(compose, "config", "--services")...)
+	services, err := c.docker(ctx, "config", "--services")
 	if err != nil {
 		return fmt.Errorf("docker compose config --services: %w", err)
 	}
@@ -192,12 +191,17 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 	if err := replaceFile(c.Env, envFile(variables), 0o600); err != nil {
 		return err
 	}
-	if out, err := exec.CommandContext(ctx, "docker", append(compose, "up", "-d", "--quiet-pull", "--no-deps", service)...).CombinedOutput(); err != nil {
-		return fmt.Errorf("docker compose up %s: %w: %s", service, err, out)
+	if _, err := c.docker(ctx, "up", "-d", "--quiet-pull", "--no-deps", service); err != nil {
+		return fmt.Errorf("docker compose up %s: %w", service, err)
 	}
-	// A service that depends on this one holds the address of the container it replaced (the console's nginx
-	// resolves rlark-gateway once, at its start): compose does not restart it for an up of the dependency alone.
-	rendered, err := docker(ctx, append(compose, "config", "--format", "json")...)
+	return c.restartDependents(ctx, service)
+}
+
+// restartDependents restarts the services that depend on service: each holds the address of the container it replaced
+// (the console's nginx resolves rlark-gateway once, at its start), and compose does not restart them for an up of the
+// dependency alone.
+func (c Compose) restartDependents(ctx context.Context, service string) error {
+	rendered, err := c.docker(ctx, "config", "--format", "json")
 	if err != nil {
 		return fmt.Errorf("docker compose config: %w", err)
 	}
@@ -213,8 +217,8 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 		if _, depends := config.Services[name].DependsOn[service]; !depends {
 			continue
 		}
-		if out, err := exec.CommandContext(ctx, "docker", append(compose, "restart", name)...).CombinedOutput(); err != nil {
-			return fmt.Errorf("docker compose restart %s: %w: %s", name, err, out)
+		if _, err := c.docker(ctx, "restart", name); err != nil {
+			return fmt.Errorf("docker compose restart %s: %w", name, err)
 		}
 	}
 	return nil
@@ -229,10 +233,15 @@ func (c Compose) removeOrphan(ctx context.Context, service string) error {
 	if want := c.Project + " " + service; got != want {
 		return fmt.Errorf("refuse to remove container %s: compose ownership is %q, want %q", service, got, want)
 	}
-	if out, err := exec.CommandContext(ctx, "docker", "rm", "-f", service).CombinedOutput(); err != nil {
-		return fmt.Errorf("docker rm orphan %s: %w: %s", service, err, strings.TrimSpace(string(out)))
+	if _, err := docker(ctx, "rm", "-f", service); err != nil {
+		return fmt.Errorf("docker rm orphan %s: %w", service, err)
 	}
 	return nil
+}
+
+// docker runs a docker compose command on the machine's own project.
+func (c Compose) docker(ctx context.Context, args ...string) (string, error) {
+	return docker(ctx, slices.Concat([]string{"compose", "-p", c.Project, "-f", c.File, "--env-file", c.Env}, args)...)
 }
 
 // inspect is what format reads of the container service, trimmed; found is false when there is no such container.
