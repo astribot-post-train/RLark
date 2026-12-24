@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -123,10 +124,10 @@ func ViewOf(admission *v1alpha1.NodeAdmission, now time.Time) View {
 		NodeClass:     spec.NodeClass,
 		Labels:        spec.Labels,
 		Taints:        spec.Taints,
-		ExpiresAt:     stationidentity.Timestamp(&spec.ExpiresAt),
+		ExpiresAt:     typedobject.Timestamp(&spec.ExpiresAt),
 		IssuedBy:      spec.IssuedBy,
-		IssuedAt:      stationidentity.Timestamp(spec.IssuedAt),
-		RedeemedAt:    stationidentity.Timestamp(spec.RedeemedAt),
+		IssuedAt:      typedobject.Timestamp(spec.IssuedAt),
+		RedeemedAt:    typedobject.Timestamp(spec.RedeemedAt),
 		PublicKey:     spec.PublicKey,
 		TunnelAddress: admission.Status.Address,
 		Public:        spec.JoinKey != "",

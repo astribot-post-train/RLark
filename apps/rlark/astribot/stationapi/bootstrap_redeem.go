@@ -106,7 +106,7 @@ func (b *Bootstrap) withJoinToken(
 // markJoinTokenIssued records where the join stands, for the admission to say where it stopped: the machine has
 // what it joins its cluster with from now on.
 func (b *Bootstrap) markJoinTokenIssued(ctx context.Context, admission *v1alpha1.NodeAdmission) error {
-	if admission.Annotations[v1alpha1.JoinTokenIssuedAnnotation] >= stationidentity.Timestamp(admission.Spec.RedeemedAt) {
+	if admission.Annotations[v1alpha1.JoinTokenIssuedAnnotation] >= typedobject.Timestamp(admission.Spec.RedeemedAt) {
 		return nil
 	}
 	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, v1alpha1.JoinTokenIssuedAnnotation, b.Now().UTC().Format(time.RFC3339))

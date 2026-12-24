@@ -168,9 +168,9 @@ func siteNodeOf(
 	if clock := enrollment.Status.Clock; clock != nil {
 		// Passed on for display as station-controller wrote it; no metric is labelled with it.
 		result.Clock = &SiteNodeClock{
-			State: string(clock.State), Since: stationidentity.Timestamp(&clock.Since), Reason: clock.Reason,
+			State: string(clock.State), Since: typedobject.Timestamp(&clock.Since), Reason: clock.Reason,
 			OffsetMS: float64(clock.OffsetMicroseconds) / 1000, RoundTripMS: float64(clock.RoundTripMicroseconds) / 1000,
-			MaxOffsetMS: int64(clock.MaxOffsetMilliseconds), MeasuredAt: stationidentity.Timestamp(clock.MeasuredAt),
+			MaxOffsetMS: int64(clock.MaxOffsetMilliseconds), MeasuredAt: typedobject.Timestamp(clock.MeasuredAt),
 		}
 	}
 	// A node without a key is not in the tunnel network.
@@ -183,7 +183,7 @@ func siteNodeOf(
 // takeReport fills in what the node's last report says of it.
 func (result *SiteNode) takeReport(report *stationv1alpha1.NetworkEnrollmentNode) {
 	result.Phase, result.Reboots = string(report.State), report.Reboots
-	result.LastSeenTime, result.BootTime = stationidentity.Timestamp(report.LastSeenTime), stationidentity.Timestamp(report.BootTime)
+	result.LastSeenTime, result.BootTime = typedobject.Timestamp(report.LastSeenTime), typedobject.Timestamp(report.BootTime)
 	result.Online = report.State == stationv1alpha1.NodeStateBound
 	for _, condition := range report.Conditions {
 		switch condition.Type {
@@ -204,7 +204,7 @@ func siteNodeNetworkOf(enrollment *stationv1alpha1.NetworkEnrollment) *SiteNodeN
 	for _, link := range status.Links {
 		network.Links = append(network.Links, SiteNodeLink{
 			Hub: link.Hub, State: string(link.State),
-			Since: stationidentity.Timestamp(&link.Since), LatestHandshake: stationidentity.Timestamp(link.LatestHandshake),
+			Since: typedobject.Timestamp(&link.Since), LatestHandshake: typedobject.Timestamp(link.LatestHandshake),
 		})
 	}
 	return network
