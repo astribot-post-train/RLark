@@ -57,7 +57,7 @@ func definitionChanges(ctx context.Context, plane dynamic.Interface, definitions
 		current, err := declared.Client(plane, definition).Get(ctx, definition.GetName(), metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(err):
-			out = append(out, Change{Stage: "crds-rbac", What: what, From: "", To: "as in " + short(commit)})
+			out = append(out, Change{What: what, From: "", To: "as in " + short(commit)})
 			continue
 		case err != nil:
 			return nil, fmt.Errorf("%s: %w", what, err)
@@ -75,7 +75,7 @@ func definitionChanges(ctx context.Context, plane dynamic.Interface, definitions
 			for _, difference := range differs[:min(3, len(differs))] {
 				at = append(at, fmt.Sprintf("%s: %s, %s stated", difference.Path, short(difference.From), short(difference.To)))
 			}
-			out = append(out, Change{Stage: "crds-rbac", What: what, From: "differs at " + strings.Join(at, "; "), To: "as in " + short(commit)})
+			out = append(out, Change{What: what, From: "differs at " + strings.Join(at, "; "), To: "as in " + short(commit)})
 		}
 	}
 	return out, nil

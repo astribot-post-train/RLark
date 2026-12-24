@@ -53,6 +53,7 @@ type ClusterState struct {
 
 // Change is one thing a stage changes: what, from what, to what.
 type Change struct {
+	// Stage is the name of the stage whose change it is (Run.changes).
 	Stage string
 	What  string
 	From  string
@@ -106,8 +107,8 @@ func samePlaneImage(a, b string) bool {
 	return a == b
 }
 
-func changed(stage, what, from, to string, into *[]Change) {
+func changed(what, from, to string, into *[]Change) {
 	if from != to {
-		*into = append(*into, Change{Stage: stage, What: what, From: from, To: to})
+		*into = append(*into, Change{What: what, From: from, To: to})
 	}
 }

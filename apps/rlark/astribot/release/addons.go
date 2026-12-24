@@ -28,12 +28,12 @@ func (r *Run) addonChanges(_ context.Context, current State) ([]Change, error) {
 			want := r.Desired.Clusters[name].Addons[addon]
 			was, installed := now[addon]
 			if !installed {
-				changes = append(changes, Change{Stage: "addons", What: name + "/" + addon, To: "install " + want.Version})
+				changes = append(changes, Change{What: name + "/" + addon, To: "install " + want.Version})
 				continue
 			}
-			changed("addons", name+"/"+addon+" version", was.Version, want.Version, &changes)
+			changed(name+"/"+addon+" version", was.Version, want.Version, &changes)
 			for _, key := range slices.Sorted(maps.Keys(want.Values)) {
-				changed("addons", name+"/"+addon+" "+key, was.Values[key], want.Values[key], &changes)
+				changed(name+"/"+addon+" "+key, was.Values[key], want.Values[key], &changes)
 			}
 		}
 	}

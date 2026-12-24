@@ -66,7 +66,7 @@ func (r *Run) checkRecreated(ctx context.Context, stage Stage, current State, be
 		return err
 	}
 	recreates := slices.Clone(stage.Recreates)
-	if of := stageKinds[stage.Name].recreates; of != nil {
+	if of := stage.kind.recreates; of != nil {
 		recreates = append(recreates, of(current)...)
 	}
 	recreated, replaced := recreatedOwners(before, after)

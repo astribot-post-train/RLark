@@ -20,9 +20,9 @@ func (r *Run) agentChanges(_ context.Context, current State) ([]Change, error) {
 	var changes []Change
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
 		now, want := current.Clusters[name], r.Desired.Clusters[name]
-		changed("cluster-agents", name+" agent", now.Agent, want.Agent, &changes)
-		changed("cluster-agents", name+" agent --image", now.Tools, want.Tools, &changes)
-		changed("cluster-agents", name+" agent shape", now.agentShape, agentShape, &changes)
+		changed(name+" agent", now.Agent, want.Agent, &changes)
+		changed(name+" agent --image", now.Tools, want.Tools, &changes)
+		changed(name+" agent shape", now.agentShape, agentShape, &changes)
 	}
 	return changes, nil
 }

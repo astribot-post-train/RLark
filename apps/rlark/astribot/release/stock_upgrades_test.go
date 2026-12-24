@@ -62,11 +62,11 @@ func TestInitializeStockPolicyFromRelease(t *testing.T) {
 	if err := s.members["lab"].BatchV1().Jobs(agentNamespace).Delete(ctx, job.Name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if changes, err := run.changes(ctx, stockUpgradeStage, State{}); err != nil || len(changes) == 0 {
+	if changes, err := run.changes(ctx, stageNamed(t, stockUpgradeStage), State{}); err != nil || len(changes) == 0 {
 		t.Fatalf("missing dry-run changes: %v %v", changes, err)
 	}
 	for range 2 {
-		if err := run.act(work, stockUpgradeStage, State{}); err != nil {
+		if err := run.act(work, stageNamed(t, stockUpgradeStage).kind, State{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -191,8 +191,8 @@ func TestStockStageDefersOnlyMemberWithActiveUpgrade(t *testing.T) {
 	if _, err := jobs.Create(ctx, pending, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	stage := Stage{Name: stockUpgradeStage}
-	changes, err := run.changes(work, stage.Name, State{})
+	stage := stageNamed(t, stockUpgradeStage)
+	changes, err := run.changes(work, stage, State{})
 	if err != nil || !slices.ContainsFunc(changes, func(change Change) bool {
 		return strings.Contains(change.What, "lab") && strings.Contains(change.DeferredReason, "pending")
 	}) {

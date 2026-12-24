@@ -172,11 +172,11 @@ func TestImagesAreCopiedIntoTheSitesRegistry(t *testing.T) {
 
 	run := &Run{Site: &Site{Registry: reach["source"], SiteRegistry: reach["site"]}, log: logTo{out: io.Discard},
 		Images: []string{"registry.rlark.internal:5443/rlark/agent@" + digest([]byte(index)), "docker.io/library/busybox@sha256:" + strings.Repeat("0", 64)}}
-	changes, err := run.changes(ctx, "images", State{})
+	changes, err := run.changes(ctx, stageNamed(t, "images"), State{})
 	if err != nil || len(changes) != 1 || changes[0].What != "site registry rlark/agent" {
 		t.Fatalf("changes %v %v", changes, err)
 	}
-	if err := run.act(ctx, "images", State{}); err != nil {
+	if err := run.act(ctx, stageNamed(t, "images").kind, State{}); err != nil {
 		t.Fatal(err)
 	}
 	site := registries["site"]
@@ -188,7 +188,7 @@ func TestImagesAreCopiedIntoTheSitesRegistry(t *testing.T) {
 	if !bytes.Equal(site.Data[digest(layer)], layer) || !bytes.Equal(site.Data[digest(config)], config) {
 		t.Errorf("the site's registry lacks the blobs: %v", slices.Collect(maps.Keys(site.Data)))
 	}
-	if changes, err := run.changes(ctx, "images", State{}); err != nil || len(changes) != 0 {
+	if changes, err := run.changes(ctx, stageNamed(t, "images"), State{}); err != nil || len(changes) != 0 {
 		t.Fatalf("after the copy: %v %v", changes, err)
 	}
 	uploaded := len(site.Uploaded)

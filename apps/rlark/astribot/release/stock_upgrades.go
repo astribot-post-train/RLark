@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/stockupgrade"
 )
 
+// stockUpgradeStage is the stage whose deferrals are logged from its act too, outside Run.changes.
 const stockUpgradeStage = "stock-upgrades"
 
 // stockPlan is what the member lacks of its stock upgrade configuration; nil where the run does not configure it: the
@@ -59,7 +60,7 @@ func (r *Run) stockPlanChanges(ctx context.Context, name string) ([]Change, erro
 	}
 	var changes []Change
 	for _, change := range plan.Changes(short(r.Tree.Commit)) {
-		changes = append(changes, Change{Stage: stockUpgradeStage, What: name + " " + change.What, From: change.From, To: change.To})
+		changes = append(changes, Change{What: name + " " + change.What, From: change.From, To: change.To})
 	}
 	if len(changes) == 0 {
 		return nil, nil

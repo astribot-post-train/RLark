@@ -18,7 +18,7 @@ func (r *Run) imageChanges(ctx context.Context, _ State) ([]Change, error) {
 	}
 	var changes []Change
 	for _, image := range missing {
-		changes = append(changes, Change{Stage: "images", What: "site registry " + image.repository, To: image.digest})
+		changes = append(changes, Change{What: "site registry " + image.repository, To: image.digest})
 	}
 	return changes, nil
 }

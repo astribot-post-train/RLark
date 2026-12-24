@@ -40,9 +40,11 @@ type Stage struct {
 	Back bool `json:"back,omitempty"`
 	// TimeoutFactor is how many times the run's timeout the stage may take.
 	TimeoutFactor int `json:"timeoutFactor,omitempty"`
+
+	kind stageKind
 }
 
-// LoadStages reads a stages file: its stages in the file's order.
+// LoadStages reads a stages file: its stages in the file's order, each with what this build does for its name.
 func LoadStages(data []byte) ([]Stage, error) {
 	var file struct {
 		Stages []Stage `json:"stages"`
@@ -51,10 +53,16 @@ func LoadStages(data []byte) ([]Stage, error) {
 		return nil, err
 	}
 	before := map[string]bool{}
-	for _, stage := range file.Stages {
-		if stage.Name == "" || before[stage.Name] {
-			return nil, fmt.Errorf("stage name %q is empty or used twice", stage.Name)
+	for i := range file.Stages {
+		stage := &file.Stages[i]
+		if before[stage.Name] {
+			return nil, fmt.Errorf("stage name %q is used twice", stage.Name)
 		}
+		kind, known := stageKinds[stage.Name]
+		if !known {
+			return nil, fmt.Errorf("stage %q is none this build knows", stage.Name)
+		}
+		stage.kind = kind
 		for _, condition := range slices.Concat(stage.Gate, stage.Check) {
 			if !condition.Known() {
 				return nil, fmt.Errorf("stage %s names %q, which is neither a check nor a check with its level", stage.Name, condition.Check)
@@ -83,23 +91,19 @@ type stageKind struct {
 	always bool
 }
 
-// stageKinds is every stage of stages.yaml by its name. It is made in init: its functions read it in turn.
-var stageKinds map[string]stageKind
-
-func init() {
-	stageKinds = map[string]stageKind{
-		"images":          {changes: (*Run).imageChanges, act: (*Run).copyImages},
-		"prewarm":         {act: (*Run).prewarm, always: true},
-		"crds-rbac":       {changes: (*Run).treeDefinitionChanges, act: (*Run).applyTreeDefinitions},
-		"gateway":         {services: []string{"rlark-gateway"}, changes: (*Run).composeChanges},
-		"station-api":     {services: []string{controlplane.StationAPI}, prepare: (*Run).layInstaller, left: (*Run).stationAPIReady},
-		"controller":      {services: []string{controlplane.StationController}, left: (*Run).controllerReady},
-		"cluster-agents":  {changes: (*Run).agentChanges, act: (*Run).setAgents, recreates: clusterAgentOwners},
-		"node-agents":     {changes: (*Run).nodeAgentChanges, act: (*Run).setNodeAgents, left: (*Run).nodeAgentsLeft},
-		stationAgentStage: {changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},
-		"server":          {services: []string{"rlark-server", "rlark-controller-manager"}},
-		"console":         {services: []string{"astribot-iam", "rlark-ui"}, act: (*Run).operatorPreflight},
-		"addons":          {changes: (*Run).addonChanges, act: (*Run).putAddons, left: (*Run).addonsLeft},
-		stockUpgradeStage: {changes: (*Run).stockUpgradeChanges, act: (*Run).initializeStockMembers},
-	}
+// stageKinds is every stage of stages.yaml by its name.
+var stageKinds = map[string]stageKind{
+	"images":          {changes: (*Run).imageChanges, act: (*Run).copyImages},
+	"prewarm":         {act: (*Run).prewarm, always: true},
+	"crds-rbac":       {changes: (*Run).treeDefinitionChanges, act: (*Run).applyTreeDefinitions},
+	"gateway":         {services: []string{"rlark-gateway"}, changes: (*Run).composeChanges},
+	"station-api":     {services: []string{controlplane.StationAPI}, prepare: (*Run).layInstaller, left: (*Run).stationAPIReady},
+	"controller":      {services: []string{controlplane.StationController}, left: (*Run).controllerReady},
+	"cluster-agents":  {changes: (*Run).agentChanges, act: (*Run).setAgents, recreates: clusterAgentOwners},
+	"node-agents":     {changes: (*Run).nodeAgentChanges, act: (*Run).setNodeAgents, left: (*Run).nodeAgentsLeft},
+	"station-agents":  {changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},
+	"server":          {services: []string{"rlark-server", "rlark-controller-manager"}},
+	"console":         {services: []string{"astribot-iam", "rlark-ui"}, act: (*Run).operatorPreflight},
+	"addons":          {changes: (*Run).addonChanges, act: (*Run).putAddons, left: (*Run).addonsLeft},
+	stockUpgradeStage: {changes: (*Run).stockUpgradeChanges, act: (*Run).initializeStockMembers},
 }

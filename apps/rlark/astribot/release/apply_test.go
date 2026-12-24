@@ -572,7 +572,7 @@ func TestDesired(t *testing.T) {
 		}
 	}
 	run := Run{Desired: environment.Desired(release, map[string][]string{"office": nil})}
-	changes, err := run.changes(t.Context(), "addons", State{Clusters: map[string]ClusterState{"office": {}}})
+	changes, err := run.changes(t.Context(), stageNamed(t, "addons"), State{Clusters: map[string]ClusterState{"office": {}}})
 	if err != nil || len(changes) != 1 || changes[0].What != "office/site-registry" || changes[0].To != "install v0.2.9" {
 		t.Errorf("the plan of an Addon to install: %+v", changes)
 	}
@@ -1270,7 +1270,7 @@ func TestImagesAreTheirDigests(t *testing.T) {
 	current := mustRead(t, s.site(environment))
 	current.ControlPlane["rlark-gateway"] = "10.254.240.1:5443/rlark/agent@" + digest
 	var changes []Change
-	if changedService("gateway", "rlark-gateway", current, desired, &changes); len(changes) != 0 {
+	if changedService("rlark-gateway", current, desired, &changes); len(changes) != 0 {
 		t.Errorf("the same digest by another name: %v", changes)
 	}
 	var out bytes.Buffer
@@ -1402,7 +1402,7 @@ func TestEveryMemberClusterGetsTheTreesMemberDefinitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changes, err := run.changes(context.Background(), "crds-rbac", current); err != nil || len(changes) != 0 {
+	if changes, err := run.changes(context.Background(), stageNamed(t, "crds-rbac"), current); err != nil || len(changes) != 0 {
 		t.Errorf("after the run: %v %v", changes, err)
 	}
 

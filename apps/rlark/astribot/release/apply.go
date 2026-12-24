@@ -102,7 +102,7 @@ func (r *Run) Plan(ctx context.Context, current State) ([]Change, error) {
 	}
 	var all []Change
 	for _, stage := range r.Stages() {
-		changes, err := r.changes(ctx, stage.Name, current)
+		changes, err := r.changes(ctx, stage, current)
 		if err != nil {
 			return nil, err
 		}
@@ -112,20 +112,25 @@ func (r *Run) Plan(ctx context.Context, current State) ([]Change, error) {
 }
 
 // changes are what the stage changes, as act writes it: its own, then the control plane's services it starts anew.
-func (r *Run) changes(ctx context.Context, stage string, current State) ([]Change, error) {
-	kind := stageKinds[stage]
+func (r *Run) changes(ctx context.Context, stage Stage, current State) ([]Change, error) {
 	var changes []Change
-	if kind.changes != nil {
+	if stage.kind.changes != nil {
 		var err error
-		if changes, err = kind.changes(r, ctx, current); err != nil {
+		if changes, err = stage.kind.changes(r, ctx, current); err != nil {
 			return nil, err
 		}
 	}
-	if len(kind.services) == 0 {
-		return changes, nil
+	if len(stage.kind.services) > 0 {
+		services, err := r.serviceChanges(ctx, current, stage.kind.services)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, services...)
 	}
-	services, err := r.serviceChanges(ctx, stage, current, kind.services)
-	return append(changes, services...), err
+	for i := range changes {
+		changes[i].Stage = stage.Name
+	}
+	return changes, nil
 }
 
 // Apply walks the stages. It prints the plan; on a dry run it stops there.
@@ -232,7 +237,7 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline observe.Snapshot)
 	if err != nil {
 		return err
 	}
-	changes, err := r.changes(ctx, stage.Name, current)
+	changes, err := r.changes(ctx, stage, current)
 	if err != nil {
 		return err
 	}
@@ -240,7 +245,7 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline observe.Snapshot)
 	for _, change := range deferred {
 		r.log.printf("%s", change)
 	}
-	if !stageKinds[stage.Name].always && len(changes) == 0 {
+	if !stage.kind.always && len(changes) == 0 {
 		// As stated is not yet done: a run that stopped here left what it wrote, which may not have come up.
 		reading, err := r.settledAsStated(ctx, stage, current, baseline)
 		if err == nil && reading == "" {
@@ -257,7 +262,7 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline observe.Snapshot)
 		return err
 	}
 	r.log.printf("%s: %d changes", stage.Name, len(changes))
-	if err := r.act(ctx, stage.Name, current); err != nil {
+	if err := r.act(ctx, stage.kind, current); err != nil {
 		return err
 	}
 	// A reading that fails (a component this stage started anew is not answering yet) is read again.
@@ -308,8 +313,7 @@ func (r *Run) levelWritten(ctx context.Context, stage string, gate observe.Condi
 
 // act changes what the stage changes, nothing else: what it prepares, its own writes, then the control plane's services
 // it starts anew.
-func (r *Run) act(ctx context.Context, stage string, current State) error {
-	kind := stageKinds[stage]
+func (r *Run) act(ctx context.Context, kind stageKind, current State) error {
 	if kind.prepare != nil {
 		if err := kind.prepare(r, ctx, current); err != nil {
 			return err
@@ -356,7 +360,7 @@ func (r *Run) wait(ctx context.Context, what string, timeout time.Duration, read
 
 // settledAsStated reads back a stage the run finds as stated and does not act on.
 func (r *Run) settledAsStated(ctx context.Context, stage Stage, current State, baseline observe.Snapshot) (string, error) {
-	if prepare := stageKinds[stage.Name].prepare; prepare != nil {
+	if prepare := stage.kind.prepare; prepare != nil {
 		if err := prepare(r, ctx, current); err != nil {
 			return "", err
 		}
@@ -367,14 +371,13 @@ func (r *Run) settledAsStated(ctx context.Context, stage Stage, current State, b
 // settled reads back what the stage changed and runs its checks; it says
 // what is not yet so, nothing when everything is.
 func (r *Run) settled(ctx context.Context, stage Stage, baseline observe.Snapshot) (string, error) {
-	kind := stageKinds[stage.Name]
 	var left []string
-	if !kind.always {
+	if !stage.kind.always {
 		current, err := r.Site.Read(ctx)
 		if err != nil {
 			return "", err
 		}
-		changes, err := r.changes(ctx, stage.Name, current)
+		changes, err := r.changes(ctx, stage, current)
 		if err != nil {
 			return "", err
 		}
@@ -383,8 +386,8 @@ func (r *Run) settled(ctx context.Context, stage Stage, baseline observe.Snapsho
 			left = append(left, "still "+change.String())
 		}
 	}
-	if kind.left != nil {
-		readings, err := kind.left(r, ctx, baseline)
+	if stage.kind.left != nil {
+		readings, err := stage.kind.left(r, ctx, baseline)
 		if err != nil {
 			return "", err
 		}

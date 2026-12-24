@@ -31,34 +31,34 @@ func (r *Run) composeChanges(_ context.Context, current State) ([]Change, error)
 		return nil, nil
 	}
 	var changes []Change
-	changed("gateway", "control plane compose file", registry.Digest([]byte(current.Compose.File)), registry.Digest([]byte(r.Desired.Compose.File)), &changes)
+	changed("control plane compose file", registry.Digest([]byte(current.Compose.File)), registry.Digest([]byte(r.Desired.Compose.File)), &changes)
 	variables := maps.Clone(current.Compose.Variables)
 	maps.Copy(variables, r.Desired.Compose.Variables)
 	for _, key := range slices.Sorted(maps.Keys(variables)) {
-		changed("gateway", "control plane "+key, current.Compose.Variables[key], r.Desired.Compose.Variables[key], &changes)
+		changed("control plane "+key, current.Compose.Variables[key], r.Desired.Compose.Variables[key], &changes)
 	}
 	return changes, nil
 }
 
 // serviceChanges are those of services whose image or definition is not as stated.
-func (r *Run) serviceChanges(ctx context.Context, stage string, current State, services []string) ([]Change, error) {
+func (r *Run) serviceChanges(ctx context.Context, current State, services []string) ([]Change, error) {
 	desired, err := r.planeDesired(ctx, current)
 	if err != nil {
 		return nil, err
 	}
 	var changes []Change
 	for _, service := range services {
-		changedService(stage, service, current, desired, &changes)
+		changedService(service, current, desired, &changes)
 	}
 	return changes, nil
 }
 
 // changedService is a control plane service's image, and its definition where the image is the same.
-func changedService(stage, service string, current, desired State, out *[]Change) {
+func changedService(service string, current, desired State, out *[]Change) {
 	if from, to := current.ControlPlane[service], desired.ControlPlane[service]; !samePlaneImage(from, to) {
-		*out = append(*out, Change{Stage: stage, What: service, From: from, To: to})
+		*out = append(*out, Change{What: service, From: from, To: to})
 	} else if want := desired.ControlPlaneConfig[service]; want != "" {
-		changed(stage, service+" definition", current.ControlPlaneConfig[service], want, out)
+		changed(service+" definition", current.ControlPlaneConfig[service], want, out)
 	}
 }
 

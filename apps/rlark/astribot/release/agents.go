@@ -17,8 +17,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-const stationAgentStage = "station-agents"
-
 // stationAgentChanges are the Station agents' images and pull account, and with a tree every field of a Station
 // DaemonSet that differs from what the tree states.
 func (r *Run) stationAgentChanges(ctx context.Context, current State) ([]Change, error) {
@@ -45,16 +43,16 @@ func stationImageChanges(current, desired State) []Change {
 	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
 		now, want := current.Clusters[name], desired.Clusters[name]
 		if now.StationAgent != "" {
-			changed(stationAgentStage, name+" station-agent", now.StationAgent, want.StationAgent, &changes)
+			changed(name+" station-agent", now.StationAgent, want.StationAgent, &changes)
 		}
 		if now.StationWireguard != "" {
-			changed(stationAgentStage, name+" station-wireguard", now.StationWireguard, want.StationWireguard, &changes)
+			changed(name+" station-wireguard", now.StationWireguard, want.StationWireguard, &changes)
 		}
 		if now.GatewayProgram != "" {
-			changed(stationAgentStage, name+" gateway-program", now.GatewayProgram, want.GatewayProgram, &changes)
+			changed(name+" gateway-program", now.GatewayProgram, want.GatewayProgram, &changes)
 		}
 		if want.StationPullSecret != "" {
-			changed(stationAgentStage, name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &changes)
+			changed(name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &changes)
 		}
 	}
 	return changes
@@ -75,7 +73,7 @@ func (r *Run) stationTemplateChanges(ctx context.Context, cluster, name string) 
 	var changes []Change
 	for _, difference := range declared.Differences(has.Spec, served.Spec, true) {
 		if !strings.HasSuffix(difference.Path, "].image") && !strings.Contains(difference.Path, ".imagePullSecrets") {
-			changes = append(changes, Change{Stage: stationAgentStage, What: cluster + " DaemonSet " + name + " spec." + difference.Path, From: difference.From, To: difference.To})
+			changes = append(changes, Change{What: cluster + " DaemonSet " + name + " spec." + difference.Path, From: difference.From, To: difference.To})
 		}
 	}
 	return changes, nil
@@ -84,7 +82,7 @@ func (r *Run) stationTemplateChanges(ctx context.Context, cluster, name string) 
 func (r *Run) nodeAgentChanges(_ context.Context, current State) ([]Change, error) {
 	var changes []Change
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
-		changed("node-agents", name+" node agents", current.Clusters[name].NodeAgent, r.Desired.Clusters[name].NodeAgent, &changes)
+		changed(name+" node agents", current.Clusters[name].NodeAgent, r.Desired.Clusters[name].NodeAgent, &changes)
 	}
 	return changes, nil
 }
