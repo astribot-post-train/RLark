@@ -2,14 +2,12 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -82,7 +80,9 @@ func (r *KubernetesVersionReporter) reportCluster(ctx context.Context, cluster *
 
 // readMember returns the member API server's version and each member Node's kubelet version, or a short fixed
 // reason for the page and the error behind it.
-func (r *KubernetesVersionReporter) readMember(ctx context.Context, name string) (version string, kubelets map[string]string, reason string, err error) {
+func (r *KubernetesVersionReporter) readMember(
+	ctx context.Context, name string,
+) (version string, kubelets map[string]string, reason string, err error) {
 	member, err := r.Members.Client(ctx, name)
 	if err != nil {
 		return "", nil, "member unreachable", err
@@ -118,8 +118,7 @@ func (r *KubernetesVersionReporter) annotate(ctx context.Context, object *rlarkv
 	if len(changes) == 0 {
 		return nil
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": changes}})
-	if err := r.Writer.Patch(ctx, object, client.RawPatch(types.MergePatchType, patch)); err != nil {
+	if err := r.Writer.Patch(ctx, object, metadataChange{Annotations: changes}.patch()); err != nil {
 		return fmt.Errorf("annotate Node %s: %w", object.Name, err)
 	}
 	return nil

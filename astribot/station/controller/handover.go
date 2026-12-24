@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
@@ -45,7 +43,9 @@ var ErrVendorBusy = errors.New("the vendor's software has the robot")
 
 // runHandover runs before and the named handover scripts as one, and answers the values they print. A script that says
 // what is in the way is an error.
-func (s machineStage) runHandover(ctx context.Context, machine *ssh.Client, sudo []byte, before string, names ...string) (map[string]string, error) {
+func (s machineStage) runHandover(
+	ctx context.Context, machine *ssh.Client, sudo []byte, before string, names ...string,
+) (map[string]string, error) {
 	if s.class.Spec.Uplink == nil {
 		return nil, fmt.Errorf("%w: NodeClass %s names no Addon that hands its robots over", ErrNodeStageUnavailable, s.class.Name)
 	}
@@ -124,8 +124,8 @@ func (s machineStage) resume(ctx context.Context) (done bool, nodeUID string, er
 		}
 		return false, "", fmt.Errorf("%w: the robot no longer has its node's components (%s); take it over again and it is installed anew", ErrInstallerFailed, said["gone"])
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{installSpecOperation: said["install-spec"]}}})
-	if err := s.Writer.Patch(ctx, s.op, client.RawPatch(types.MergePatchType, patch)); err != nil {
+	installed := metadataChange{Annotations: map[string]any{installSpecOperation: said["install-spec"]}}
+	if err := s.Writer.Patch(ctx, s.op, installed.patch()); err != nil {
 		return false, "", fmt.Errorf("record what the robot was installed from: %w", err)
 	}
 	return true, "", nil
@@ -139,9 +139,11 @@ func (d *InstallerJoinDriver) declare(ctx context.Context, op *stationv1alpha1.N
 	if err != nil {
 		return false, "", err
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"uid": op.Status.NodeUID, "annotations": map[string]string{
-		"rlark.io/node-install-spec": op.Annotations[installSpecOperation], "rlark.io/node-install-state": "ok"}}})
-	if _, err := member.CoreV1().Nodes().Patch(ctx, op.Spec.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	installed := metadataChange{UID: op.Status.NodeUID, Annotations: map[string]any{
+		"rlark.io/node-install-spec":  op.Annotations[installSpecOperation],
+		"rlark.io/node-install-state": "ok",
+	}}
+	if _, err := member.CoreV1().Nodes().Patch(ctx, op.Spec.NodeName, types.MergePatchType, installed.data(), metav1.PatchOptions{}); err != nil {
 		return false, "", fmt.Errorf("declare what the node was installed from: %w", err)
 	}
 	return true, op.Status.NodeUID, nil

@@ -9,7 +9,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -62,11 +61,10 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 func robotPowerRequest(desired, by string, at time.Time) (power string, patch client.Patch) {
 	power = fmt.Sprintf("%s.%d", desired, at.UnixMilli())
 	record, _ := json.Marshal(map[string]string{"desired": desired, "by": by, "at": at.Format(time.RFC3339)})
-	data, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-		"labels":      map[string]string{stationv1alpha1.RobotPowerLabel: power},
-		"annotations": map[string]string{stationv1alpha1.RobotPowerSetAnnotation: string(record)},
-	}})
-	return power, client.RawPatch(types.MergePatchType, data)
+	return power, metadataChange{
+		Labels:      map[string]any{stationv1alpha1.RobotPowerLabel: power},
+		Annotations: map[string]any{stationv1alpha1.RobotPowerSetAnnotation: string(record)},
+	}.patch()
 }
 
 // note writes on the operation what its PowerOff stage found.
@@ -74,9 +72,8 @@ func (p RobotPowerOff) note(ctx context.Context, op *stationv1alpha1.NodeOperati
 	if op.Annotations[stationv1alpha1.PowerOffAnnotation] == text {
 		return nil
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{stationv1alpha1.PowerOffAnnotation: text}}})
-	noted := op.DeepCopy()
-	if err := p.Management.Patch(ctx, noted, client.RawPatch(types.MergePatchType, patch)); err != nil {
+	noted, found := op.DeepCopy(), metadataChange{Annotations: map[string]any{stationv1alpha1.PowerOffAnnotation: text}}
+	if err := p.Management.Patch(ctx, noted, found.patch()); err != nil {
 		return fmt.Errorf("record the power off on the operation: %w", err)
 	}
 	// The stage is recorded on top of the note. The rest of op stays: its Node UID may be the one Preflight found.

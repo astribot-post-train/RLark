@@ -122,7 +122,9 @@ func classLabels(class *stationv1alpha1.NodeClass, admission *stationv1alpha1.No
 
 // labelNode brings the admission's labels, and the name the class shows a node
 // under, to its management Node, once the machine has joined.
-func (r *NodeClassReconciler) labelNode(ctx context.Context, class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission) error {
+func (r *NodeClassReconciler) labelNode(
+	ctx context.Context, class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission,
+) error {
 	node := managementNode(admission.Spec.ClusterID, admission.Name)
 	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(node), node); apierrors.IsNotFound(err) {
 		return nil
@@ -139,7 +141,7 @@ func (r *NodeClassReconciler) labelNode(ctx context.Context, class *stationv1alp
 	if len(labels) == 0 && given == declared && shown == "" {
 		return nil
 	}
-	change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
+	change := map[string]any{"metadata": metadataChange{Labels: labels, Annotations: map[string]any{nodeClassLabelsAnnotation: declared}}}
 	if shown != "" {
 		change["spec"] = map[string]any{"displayName": shown}
 	}
@@ -203,7 +205,9 @@ func namedNumber(class *stationv1alpha1.NodeClass, name string) (int, int, bool)
 // first free one. A Station changed since (the Gateway's PUT
 // nodes/{name}/station) stays. One reconcile at a time: two robots never take
 // the same.
-func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.NodeAdmission) error {
+func (r *NodeClassReconciler) giveStations(
+	ctx context.Context, class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.NodeAdmission,
+) error {
 	taken := map[string]bool{}
 	for _, admission := range admissions {
 		if station := admission.Spec.Labels[stationv1alpha1.StationLabel]; station != "" {
