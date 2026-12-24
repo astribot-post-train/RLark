@@ -29,6 +29,10 @@ func (g *Service) admissions(namespace string) dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
 }
 
+func (g *Service) enrollments(namespace string) dynamic.ResourceInterface {
+	return g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+}
+
 func (g *Service) machines() dynamic.ResourceInterface {
 	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
 }
@@ -99,8 +103,7 @@ func (g *Service) takenDeclaration(ctx context.Context, cluster, node string) (s
 
 // networkEnrollment is the network enrollment of a node, nil when it has none.
 func (g *Service) networkEnrollment(ctx context.Context, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
-	enrollments := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
-	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, name)
+	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(namespace), name)
 	if err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}

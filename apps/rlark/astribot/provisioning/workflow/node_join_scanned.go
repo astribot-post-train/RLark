@@ -3,7 +3,6 @@ package workflow
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -89,7 +87,7 @@ func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinR
 }
 
 // claimScannedMachine records the join's admission on the scanned Machine, if it is still the one the login
-// reached, and marks join as its claimant. The patch carries the version read, so a concurrent change refuses it.
+// reached, and marks join as its claimant. A change since it was read refuses the write.
 func (g *Service) claimScannedMachine(
 	ctx context.Context, candidate *stationv1alpha1.Machine, request createNodeJoinRequest, join *rlarkv1alpha1.NodeJoin,
 ) error {
@@ -102,16 +100,12 @@ func (g *Service) claimScannedMachine(
 		return conflict("scanned candidate identity changed; refresh discovery and review before joining")
 	}
 	claim := uuid.NewString()
-	patch, _ := json.Marshal(map[string]any{
-		"metadata": map[string]any{
-			"resourceVersion": latest.ResourceVersion, "annotations": map[string]string{nodeJoinMachineClaim: claim},
-		},
-		"spec": map[string]any{"admit": stationv1alpha1.MachineAdmit{
-			ClusterID: request.ClusterID, Type: stationv1alpha1.MachineCategoryServer, Model: request.MachineModel, Labels: request.Labels,
-			RequestedBy: join.Spec.RequestedBy, RequestedAt: metav1.Now(),
-		}},
-	})
-	if _, err := g.machines().Patch(ctx, latest.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	metav1.SetMetaDataAnnotation(&latest.ObjectMeta, nodeJoinMachineClaim, claim)
+	latest.Spec.Admit = &stationv1alpha1.MachineAdmit{
+		ClusterID: request.ClusterID, Type: stationv1alpha1.MachineCategoryServer, Model: request.MachineModel, Labels: request.Labels,
+		RequestedBy: join.Spec.RequestedBy, RequestedAt: metav1.Now(),
+	}
+	if _, err := typedobject.Update(ctx, g.machines(), latest); err != nil {
 		return changed
 	}
 	join.Labels[stationv1alpha1.MachineLabel] = candidate.Name
@@ -140,12 +134,8 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 	if admit.Type != stationv1alpha1.MachineCategoryServer {
 		return true, fmt.Errorf("machine %s admission changed; it was left in place", name)
 	}
-	patch, _ := json.Marshal(map[string]any{
-		"metadata": map[string]any{
-			"resourceVersion": machine.ResourceVersion, "annotations": map[string]any{nodeJoinMachineClaim: nil},
-		},
-		"spec": map[string]any{"admit": nil},
-	})
-	_, err = g.machines().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	delete(machine.Annotations, nodeJoinMachineClaim)
+	machine.Spec.Admit = nil
+	_, err = typedobject.Update(ctx, g.machines(), machine)
 	return true, err
 }

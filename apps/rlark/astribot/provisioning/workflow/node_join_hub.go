@@ -8,10 +8,8 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // joinTunnelEndpoint is where other sites dial the machine's tunnel. The precheck refuses a join through a tunnel whose
@@ -38,9 +36,8 @@ func (r *nodeJoinRun) retireEarlierRecord(ctx context.Context, node string) erro
 	if err != nil || enrollment == nil || enrollment.Spec.Retired {
 		return err
 	}
-	patch := fmt.Sprintf(`{"metadata":{"resourceVersion":%q},"spec":{"retired":true}}`, enrollment.ResourceVersion)
-	enrollments := r.g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(r.namespace)
-	if _, err := enrollments.Patch(ctx, node, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+	enrollment.Spec.Retired = true
+	if _, err := typedobject.Update(ctx, r.g.enrollments(r.namespace), enrollment); err != nil {
 		return fmt.Errorf("retire the earlier record of %s: %w", node, err)
 	}
 	r.line(ctx, stageDeclare, "retired the earlier record of "+node+" (key "+enrollment.Spec.PublicKey+")")
