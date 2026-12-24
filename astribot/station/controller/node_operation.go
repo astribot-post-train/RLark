@@ -66,15 +66,11 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	if clusterID != op.Spec.ClusterID {
 		return reconcile.Result{}, ErrInvalidRegistration
 	}
-	stages, supported := stagesOfKind[kindOf(op)]
-	if !supported {
-		return reconcile.Result{}, errors.New("unsupported node operation action")
-	}
-	next := 0 // the stage after the last one done
-	if op.Status.Stage != "" {
-		if next = slices.Index(stageNames(kindOf(op)), op.Status.Stage) + 1; next == 0 {
-			return reconcile.Result{}, errors.New("unknown node operation stage")
-		}
+	kind := kindOf(op)
+	stages, next := stagesOfKind[kind], slices.Index(stageNames(kind), op.Status.Stage)+1
+	// A release may drop the stage an operation has just done: the operation is not begun again.
+	if next == 0 && op.Status.Stage != "" {
+		return reconcile.Result{}, errors.New("unknown node operation stage")
 	}
 	if next == len(stages) {
 		return reconcile.Result{}, r.complete(ctx, op)
