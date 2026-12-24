@@ -5,6 +5,7 @@
 # kernel: the modules and settings a node's pod network and its pods need,
 # now and at every boot, whatever container runtime the node has.
 kernel() {
+  local module limit held
   for module in overlay br_netfilter; do modprobe $module || fail "the kernel has no $module module"; done
   printf '%s\n' overlay br_netfilter wireguard > /etc/modules-load.d/rlark.conf
   # inotify instances and watches are counted for the whole machine, all its
@@ -33,12 +34,11 @@ socket_pid() { ss -Hxlp | awk -v s="$(readlink -f "$1")" '$5 == s' | sed -n 's/.
 # machine's containerd need not be in the PATH, nor be the only one.
 ctr_of() { echo "$(dirname "$(readlink "/proc/$(socket_pid "$1")/exe")")/ctr"; }
 
-# runtime_endpoint: the runtime socket this node's kubelet is configured with, or nothing: its flag, which an
-# installation left by kubeadm before 1.34 has alone, or instance-config.yaml, merged into config.yaml.
+# runtime_endpoint: the runtime socket this node's kubelet is configured with, or nothing. kubeadm keeps it in
+# instance-config.yaml and merges that into config.yaml.
 runtime_endpoint() {
-  sed -n -e 's#.*--container-runtime-endpoint=unix://\([^ "]*\).*#\1#p' \
-    -e 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' \
-    /var/lib/kubelet/kubeadm-flags.env /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml 2>/dev/null | head -1
+  sed -n 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' \
+    /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml 2>/dev/null | head -1
 }
 # kubelet_socket: that socket, which is there.
 kubelet_socket() {
@@ -129,10 +129,11 @@ probe_registry() {
 # DIR's, and those of DIR/<os>-<arch> for this machine's platform (the images
 # the installer carries by their names, rlarkctl release archive).
 import_images() {
+  local arch=amd64 archive
   # This machine's platform alone: an archive saved from an image store that
   # keeps an image's index names other platforms and attestations whose
   # content it does not hold, and an import of everything fails for them.
-  case $(uname -m) in aarch64) arch=arm64 ;; *) arch=amd64 ;; esac
+  [ "$(uname -m)" != aarch64 ] || arch=arm64
   # They are pinned: a kubelet under disk pressure removes the images no
   # container uses, and these are what the node cannot do without and, with
   # its registry out of reach, cannot get again.
