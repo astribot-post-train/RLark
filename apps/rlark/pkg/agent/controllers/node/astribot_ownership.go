@@ -12,11 +12,11 @@ import (
 // nodeRobotLabelPrefix: a robot's identity (rlark.io/robot-model, -body, -id) and what people ask of it (call-mute, pose).
 const nodeRobotLabelPrefix = "rlark.io/robot-"
 
-// managementNodeLabels are declared on the management Node besides the robot-* ones: a node's place in a rolling
-// change of its machine and a request that the whole machine restart, its accelerator (the nvidia-gpu Addon selects
-// by it), the robot Station it stands at and that Station's mark of it.
+// managementNodeLabels are declared on the management Node besides the robot-* ones: a request that the whole machine
+// restart, its accelerator (the nvidia-gpu Addon selects by it), the robot Station it stands at and that Station's
+// mark of it.
 var managementNodeLabels = map[string]bool{
-	"rlark.io/rollout-wave": true, "rlark.io/restart-request": true, "rlark.io/accelerator": true,
+	"rlark.io/restart-request": true, "rlark.io/accelerator": true,
 	stations.StationLabel: true, stations.StationMarkLabel: true,
 }
 

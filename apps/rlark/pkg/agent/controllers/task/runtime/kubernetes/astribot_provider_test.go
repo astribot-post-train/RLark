@@ -33,25 +33,20 @@ func TestProviderListInstancesProjectsDaemonSetPodNodeReadinessAndImages(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	conditions := func(name, node string, nodeReady bool, inUse string) []agentruntime.InstanceCondition {
-		result := []agentruntime.InstanceCondition{
-			{Source: "kubernetes", Scope: "image", Subject: "main", Message: "station:v2"},
-			{Source: "kubernetes", Scope: "image", Subject: "sshd", Message: "tools:v1"},
-			{Source: "kubernetes", Scope: "instance", Subject: name, Reason: "Ready"},
-			{Source: "kubernetes", Scope: "node", Subject: node},
+	conditions := func(name string, node kubernetesobjects.InstanceNode) []agentruntime.InstanceCondition {
+		return []agentruntime.InstanceCondition{
+			{Source: "kubernetes", Scope: "node", Subject: node.Name},
+			kubernetesobjects.InstanceState{Node: node, Revision: "4", Image: "station:v2", Ready: true}.Condition(name),
 		}
-		if inUse != "" {
-			result = append(result, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "node", Subject: node, Reason: "InUse", Message: inUse})
-		}
-		if !nodeReady {
-			result = append(result, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "node", Subject: node, Reason: "NotReady"})
-		}
-		return append(result, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "revision", Subject: name, Message: "4"})
 	}
 	if len(snapshot.Instances) != 3 {
 		t.Fatalf("instances=%#v", snapshot.Instances)
 	}
-	for i, want := range [][]agentruntime.InstanceCondition{conditions("task-a", "robot-a", true, ""), conditions("task-b", "robot-b", false, "fleet-station,s1u-robot"), conditions("task-c", "robot-c", false, "")} {
+	for i, want := range [][]agentruntime.InstanceCondition{
+		conditions("task-a", kubernetesobjects.InstanceNode{Name: "robot-a"}),
+		conditions("task-b", kubernetesobjects.InstanceNode{Name: "robot-b", NotReady: true, InUse: true}),
+		conditions("task-c", kubernetesobjects.InstanceNode{Name: "robot-c", NotReady: true}),
+	} {
 		if !reflect.DeepEqual(snapshot.Instances[i].Conditions, want) {
 			t.Fatalf("instance %d conditions=%#v, want %#v", i, snapshot.Instances[i].Conditions, want)
 		}

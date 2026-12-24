@@ -37,15 +37,11 @@ func (p *Provider) instanceNodes(ctx context.Context, object client.Object, pods
 			if !apierrors.IsNotFound(err) {
 				return nil, fault.Wrap(fault.Internal, "get instance node", err)
 			}
-			nodes[name] = kubernetesobjects.InstanceNode{NotReady: true}
+			nodes[name] = kubernetesobjects.InstanceNode{Name: name, NotReady: true}
 			continue
 		}
 		*objectsForRevision = append(*objectsForRevision, &node)
-		inUse, reported := node.Annotations[rlarkv1alpha1.NodeInUseAnnotation]
-		if !reported {
-			inUse = "not reported"
-		}
-		nodes[name] = kubernetesobjects.InstanceNode{NotReady: !rollout.NodeReady(&node), InUse: inUse}
+		nodes[name] = kubernetesobjects.InstanceNode{Name: name, NotReady: !rollout.NodeReady(&node), InUse: !rollout.Idle(&node)}
 	}
 	return nodes, nil
 }

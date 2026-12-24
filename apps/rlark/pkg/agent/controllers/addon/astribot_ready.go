@@ -103,36 +103,38 @@ func (r *pullReconciler) rolledNotReady(ctx context.Context, ds *appsv1.DaemonSe
 	return fmt.Sprintf("DaemonSet %s: waiting on %s", ds.Name, strings.Join(waiting, ", ")), nil
 }
 
-// podState says why a workload is not ready, from its first not-ready Pod that tells: the init container still
-// running and the last line it logged (a prewarm reports its progress there), a container waiting on an image pull
-// or a crash, or the scheduler's reason. Empty when nothing more specific is known.
+// podState says why a workload is not ready, from its first not-ready Pod that tells. Empty when nothing more specific
+// is known.
 func (r *pullReconciler) podState(ctx context.Context, namespace string, selector *metav1.LabelSelector) string {
-	pods, err := r.podsOf(ctx, namespace, selector)
-	if err != nil {
-		return ""
-	}
-	for _, pod := range pods {
-		if rollout.PodReady(&pod) {
+	pods, _ := r.podsOf(ctx, namespace, selector)
+	for i := range pods {
+		if rollout.PodReady(&pods[i]) {
 			continue
 		}
-		for _, s := range pod.Status.InitContainerStatuses {
-			if s.State.Running != nil {
-				return fmt.Sprintf("init container %s running since %s: %s", s.Name, s.State.Running.StartedAt.Format("15:04:05"), r.lastLogLine(ctx, &pod, s.Name))
-			}
-			if s.State.Waiting != nil {
-				return fmt.Sprintf("init container %s %s: %s", s.Name, s.State.Waiting.Reason, s.State.Waiting.Message)
-			}
-		}
-		for _, s := range pod.Status.ContainerStatuses {
-			if s.State.Waiting != nil {
-				return fmt.Sprintf("container %s %s: %s", s.Name, s.State.Waiting.Reason, s.State.Waiting.Message)
-			}
-		}
-		if why := notScheduled(&pod); why != "" {
+		if why := r.whyNotReady(ctx, &pods[i]); why != "" {
 			return why
 		}
 	}
 	return ""
+}
+
+// whyNotReady is the init container still running and the last line it logged (a prewarm reports its progress there), a
+// container waiting on an image pull or a crash, or the scheduler's reason.
+func (r *pullReconciler) whyNotReady(ctx context.Context, pod *corev1.Pod) string {
+	for _, s := range pod.Status.InitContainerStatuses {
+		if s.State.Running != nil {
+			return fmt.Sprintf("init container %s running since %s: %s", s.Name, s.State.Running.StartedAt.Format("15:04:05"), r.lastLogLine(ctx, pod, s.Name))
+		}
+		if s.State.Waiting != nil {
+			return fmt.Sprintf("init container %s %s: %s", s.Name, s.State.Waiting.Reason, s.State.Waiting.Message)
+		}
+	}
+	for _, s := range pod.Status.ContainerStatuses {
+		if s.State.Waiting != nil {
+			return fmt.Sprintf("container %s %s: %s", s.Name, s.State.Waiting.Reason, s.State.Waiting.Message)
+		}
+	}
+	return notScheduled(pod)
 }
 
 func (r *pullReconciler) lastLogLine(ctx context.Context, pod *corev1.Pod, container string) string {

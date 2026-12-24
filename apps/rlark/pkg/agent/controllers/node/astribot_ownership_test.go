@@ -16,7 +16,7 @@ func TestManagementOwnedNodeLabels(t *testing.T) {
 		"rlark.io/node-category": true, "rlark.io/node-category-robot": true,
 		"rlark.io/robot-model": true, "rlark.io/robot-body": true, "rlark.io/robot-id": true,
 		"fleet.astribot/robot-body": true, "site.example/anything": true,
-		"rlark.io/rollout-wave": true, "rlark.io/restart-request": true, "rlark.io/accelerator": true, "rlark.io/station": true,
+		"rlark.io/restart-request": true, "rlark.io/accelerator": true, "rlark.io/station": true,
 		// What a machine reports of its rollout and restarts, and of its cameras, is its own.
 		"rlark.io/rollout-state": false, "rlark.io/node-profile-state": false, "rlark.io/camera-state": false,
 		// What a node says of itself stays the node's.

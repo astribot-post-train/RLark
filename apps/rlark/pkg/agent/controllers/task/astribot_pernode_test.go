@@ -18,6 +18,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/base"
 	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
+	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/compatibility/kubernetes/kubernetesobjects"
 	kubernetesruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/runtime/kubernetes"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/host"
 	agentruntime "github.com/rlinf/rlark/apps/rlark/pkg/agent/execution/runtime"
@@ -235,8 +236,8 @@ func TestPerNodeTaskFollowsItsNodes(t *testing.T) {
 
 func TestPerNodeInstancesAreSortedByNodeAndKeepTheMainImage(t *testing.T) {
 	instances := agentruntime.InstanceSnapshot{Instances: []agentruntime.Instance{
-		{Name: "task-z", Phase: "Pending", Conditions: []agentruntime.InstanceCondition{{Scope: "instance", Subject: "task-z", Reason: "FailedScheduling"}, {Scope: "image", Subject: "main", Message: "station:v2"}}},
-		{Name: "task-y", Phase: "Running", Conditions: []agentruntime.InstanceCondition{{Scope: "node", Subject: "a"}, {Scope: "image", Subject: "sidecar", Message: "tools:v1"}, {Scope: "image", Subject: "main", Message: "station:v1"}, {Scope: "instance", Subject: "task-y", Reason: "Ready"}}},
+		{Name: "task-z", Phase: "Pending", Conditions: []agentruntime.InstanceCondition{{Scope: "instance", Subject: "task-z", Reason: "FailedScheduling"}, kubernetesobjects.InstanceState{Image: "station:v2"}.Condition("task-z")}},
+		{Name: "task-y", Phase: "Running", Conditions: []agentruntime.InstanceCondition{kubernetesobjects.InstanceState{Node: kubernetesobjects.InstanceNode{Name: "a"}, Image: "station:v1", Ready: true}.Condition("task-y")}},
 	}}
 	got := perNodeInstances(instances)
 	want := []rlarkv1alpha1.TaskInstanceStatus{
