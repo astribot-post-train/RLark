@@ -175,6 +175,9 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
   onOverlay: (layer: OverlayLayerName) => void;
 }) {
   const t = bilingual(lang === "zh");
+  // The overview lists the nodes of every cluster, whatever the scope.
+  const { cluster } = state.scope;
+  const scopeNodes = cluster ? nodes.filter((node) => node.clusterId === cluster) : nodes;
   const scopeParts = [clusterName && `${t("集群", "Cluster")} ${clusterName}`, nodeName && `${t("节点", "Node")} ${nodeName}`]
     .filter(Boolean);
   return (
@@ -185,11 +188,11 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
             <span>{t("集群范围", "Cluster")}</span>
             <select
               aria-label={t("集群范围", "Cluster scope")}
-              value={state.scope.cluster}
+              value={cluster}
               onChange={(event) => onScope({ cluster: event.target.value, node: "" })}
             >
               <option value="">{t("全部集群", "All clusters")}</option>
-              {clusters.map((cluster) => <option key={cluster.id} value={cluster.id}>{cluster.name || cluster.id}</option>)}
+              {clusters.map(({ id, name }) => <option key={id} value={id}>{name || id}</option>)}
             </select>
           </label>
           <label className="netobs-field">
@@ -197,11 +200,11 @@ export function ScopeBar({ state, lang, clusters, nodes, clusterName, nodeName, 
             <select
               aria-label={t("节点范围", "Node scope")}
               value={state.scope.node}
-              disabled={nodes.length === 0}
-              onChange={(event) => onScope({ cluster: state.scope.cluster, node: event.target.value })}
+              disabled={scopeNodes.length === 0}
+              onChange={(event) => onScope({ cluster, node: event.target.value })}
             >
               <option value="">{t("全部节点", "All nodes")}</option>
-              <NodeOptions nodes={nodes} />
+              <NodeOptions nodes={scopeNodes} />
             </select>
           </label>
           {backToGlobal}

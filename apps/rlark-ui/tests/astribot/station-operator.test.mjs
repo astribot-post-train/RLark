@@ -218,3 +218,16 @@ test("a hidden diagnostic overlay blanks every column of its probe", async () =>
   assert.match(table(true), /41\.5/);
   assert.doesNotMatch(table(false), /41\.5|12\.5/);
 });
+
+test("the node scope offers only the nodes of the chosen cluster", async () => {
+  const { ScopeBar } = await vite.ssrLoadModule("/src/astribot/network-observability/NetworkObservabilityViews.tsx");
+  const nodes = [{ name: "n1", uid: "u1", clusterId: "a" }, { name: "n2", uid: "u2", clusterId: "b" }];
+  const bar = (cluster) => renderToStaticMarkup(createElement(ScopeBar, {
+    state: { scope: { cluster, node: "" }, overlays: { diagnostic: true, business: true } }, lang: "en", nodes,
+    clusters: [{ id: "a", name: "A" }, { id: "b", name: "B" }], clusterName: "", nodeName: "", backToGlobal: null,
+    onScope: () => {}, onOverlay: () => {},
+  }));
+  assert.match(bar(""), /value="u1"[\s\S]*value="u2"/);
+  assert.match(bar("a"), /value="u1"/);
+  assert.doesNotMatch(bar("a"), /value="u2"/);
+});
