@@ -1693,6 +1693,7 @@ def test_a_tuner_started_while_the_api_server_is_away_still_keeps_a_robot_it_ins
     kept = []
     monkeypatch.setattr(node_tuner, "RESTART_OWNER", str(tmp_path / "restart-owner"))
     monkeypatch.setattr(node_tuner.kube, "node_metadata", node_metadata)
+    monkeypatch.setattr(node_tuner.os, "sched_setaffinity", lambda process, cpus: kept.append((process, cpus)))
     monkeypatch.setattr(node_tuner, "keep_host", lambda: kept.append("host"))
     monkeypatch.setattr(link_restart, "relink", lambda: kept.append("relink") or True)
     monkeypatch.setattr(node_tuner.time, "sleep", slept.append)
@@ -1706,10 +1707,12 @@ def test_a_tuner_started_while_the_api_server_is_away_still_keeps_a_robot_it_ins
 
     assert wait("installed") == [] and slept == [60, 60]  # never installed here: perhaps no robot, not touched
     (tmp_path / "restart-owner").write_text("s1u-robot\n")
-    assert wait("installed") == ["host", "relink"] * 2 and slept == [10, 10]
+    # Off the SDK's and the device layer's CPUs before anything runs on the host.
+    kept_in_order = [(0, {16, 17, 18, 19}), "host", "relink"] * 2
+    assert wait("installed") == kept_in_order and slept == [10, 10]
     assert wait("removed") == []
     cut_off = node_tuner.HTTPException("an answer cut in the middle")
-    assert wait("installed") == ["host", "relink"] * 2
+    assert wait("installed") == kept_in_order
 
 
 HANDOVER = CATALOG / "bootstrap/handover"
