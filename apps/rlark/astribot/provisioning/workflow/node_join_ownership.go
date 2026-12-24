@@ -93,8 +93,9 @@ func (g *Service) verifyNativeJoinUID(ctx context.Context, j *rlarkv1alpha1.Node
 			return false, err
 		}
 		var node corev1.Node
-		if status != http.StatusOK || json.Unmarshal(body, &node) != nil ||
-			node.Name != j.Spec.NodeName || string(node.UID) != uid || node.DeletionTimestamp != nil {
+		answered := status == http.StatusOK && json.Unmarshal(body, &node) == nil
+		original := node.Name == j.Spec.NodeName && string(node.UID) == uid && node.DeletionTimestamp == nil
+		if !answered || !original {
 			return false, fmt.Errorf("the member API did not confirm the SSH join's original Node UID")
 		}
 		return true, nil
