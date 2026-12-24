@@ -201,12 +201,6 @@ func validTaint(taint string) bool {
 		len(validation.IsQualifiedName(key)) == 0 && len(validation.IsValidLabelValue(value)) == 0
 }
 
-// NewJoinCode returns a new join code and its SHA-256 digest.
-func NewJoinCode() (string, string) {
-	code := randomText(JoinCodeLength)
-	return code, hexDigest([]byte(code))
-}
-
 // randomText is a secret of length lower-case letters and digits.
 func randomText(length int) string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"

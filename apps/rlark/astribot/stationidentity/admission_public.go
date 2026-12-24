@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -60,7 +59,11 @@ func (svc AdmissionService) publicCommand(ctx context.Context, written *unstruct
 	if err != nil {
 		return "", err
 	}
-	config, routes := publicPeers(tunnel.Peers)
+	peers := publicPeers(tunnel.Peers)
+	var routes []string
+	for _, peer := range peers {
+		routes = append(routes, peer.AllowedIPs...)
+	}
 	relayed := func(allowed string) bool {
 		prefix, err := netip.ParsePrefix(allowed)
 		return err == nil && prefix.Contains(station)
@@ -68,29 +71,23 @@ func (svc AdmissionService) publicCommand(ctx context.Context, written *unstruct
 	if !slices.ContainsFunc(routes, relayed) {
 		return "", errors.New("no hub with a public endpoint relays to Station API: give one relay in the SiteNetwork")
 	}
-	config = "[Interface]\nPrivateKey = " + join.privateKey + "\n" + config
 	script, err := renderScript("public-join.sh.tmpl", struct {
 		codeValues
-		WireguardConfig, TunnelAddress string
-		MTU                            int
-		Routes                         string
-	}{codeValues{stationAPI, join.caDigest, join.code}, config, tunnel.Address, tunnel.MTU, strings.Join(routes, " ")})
+		PrivateKey, TunnelAddress string
+		MTU                       int
+		Peers                     []tunneldoc.Peer
+		Routes                    []string
+	}{codeValues{stationAPI, join.caDigest, join.code}, join.privateKey, tunnel.Address, tunnel.MTU, peers, routes})
 	if err != nil {
 		return "", err
 	}
 	return "echo " + base64.StdEncoding.EncodeToString([]byte(script)) + " | base64 -d | sudo sh", nil
 }
 
-// publicPeers is the wg configuration of the peers at public endpoints, and the prefixes they relay.
-func publicPeers(peers []tunneldoc.Peer) (config string, routes []string) {
-	for _, peer := range peers {
+// publicPeers are the peers at public endpoints.
+func publicPeers(peers []tunneldoc.Peer) []tunneldoc.Peer {
+	return slices.DeleteFunc(peers, func(peer tunneldoc.Peer) bool {
 		endpoint, err := netip.ParseAddrPort(peer.Endpoint)
-		if err != nil || endpoint.Addr().IsPrivate() {
-			continue
-		}
-		config += fmt.Sprintf("[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s\nPersistentKeepalive = %d\n",
-			peer.PublicKey, peer.Endpoint, strings.Join(peer.AllowedIPs, ", "), peer.KeepaliveSeconds)
-		routes = append(routes, peer.AllowedIPs...)
-	}
-	return config, routes
+		return err != nil || endpoint.Addr().IsPrivate()
+	})
 }

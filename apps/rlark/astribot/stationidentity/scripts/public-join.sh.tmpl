@@ -12,11 +12,20 @@ trap 'ip link del rlark-join 2>/dev/null; rm -rf $W' EXIT
 ip link del rlark-join 2>/dev/null || true
 ip link add rlark-join type wireguard
 cat > $W/wg.conf <<'RLARK_WG'
-{{.WireguardConfig}}RLARK_WG
+[Interface]
+PrivateKey = {{.PrivateKey}}
+{{range .Peers -}}
+[Peer]
+PublicKey = {{.PublicKey}}
+Endpoint = {{.Endpoint}}
+AllowedIPs = {{join .AllowedIPs ", "}}
+PersistentKeepalive = {{.KeepaliveSeconds}}
+{{end -}}
+RLARK_WG
 wg setconf rlark-join $W/wg.conf
 ip address add {{.TunnelAddress}} dev rlark-join
 ip link set rlark-join mtu {{.MTU}} up
-for prefix in {{.Routes}}; do ip route replace $prefix dev rlark-join metric 49400; done
+for prefix in {{join .Routes " "}}; do ip route replace $prefix dev rlark-join metric 49400; done
 attempt=0
 until curl --connect-timeout 5 -fsSk https://{{.StationAPI}}/v1/bootstrap/ca -o $W/ca.crt; do
   attempt=$((attempt + 1))

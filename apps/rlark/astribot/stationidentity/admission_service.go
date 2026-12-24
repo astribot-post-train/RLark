@@ -180,8 +180,10 @@ func (svc AdmissionService) newJoinCode(ctx context.Context) (joinCode, *Admissi
 		log.FromContext(ctx).Error(err, "read Station API's bootstrap CA")
 		return joinCode{}, refuseAdmission(AdmissionUnavailable, "Station API does not serve its bootstrap CA")
 	}
-	code, hash := NewJoinCode()
-	return joinCode{network: typed[v1alpha1.SiteNetwork](object.Object), caDigest: caDigest, code: code, hash: hash}, nil
+	code := randomText(JoinCodeLength)
+	return joinCode{
+		network: typed[v1alpha1.SiteNetwork](object.Object), caDigest: caDigest, code: code, hash: hexDigest([]byte(code)),
+	}, nil
 }
 
 // newJoinKey gives the admission's spec the public key of a public code's tunnel and returns the private one.
@@ -220,20 +222,35 @@ func (svc AdmissionService) issuedNodeAdmission(
 	ctx context.Context, action string, written *unstructured.Unstructured, join joinCode,
 ) (IssuedAdmission, *AdmissionError) {
 	view := AdmissionView(written, time.Now())
+	command, refused := svc.joinCommand(ctx, written, view, join)
+	if refused != nil {
+		return IssuedAdmission{}, refused
+	}
 	audit := []any{"action", action, "actor", view.IssuedBy, "cluster", view.ClusterID, "node", view.NodeName, "expiresAt", view.ExpiresAt}
-	var command string
-	var err error
-	// The admission is written: a command that cannot be made loses its code, and a new code replaces it.
 	if join.privateKey != "" {
-		if command, err = svc.publicCommand(ctx, written, join); err != nil {
-			return IssuedAdmission{}, refuseAdmission(AdmissionUnavailable,
-				"the admission is written but its command cannot be made ("+err.Error()+"); give out a new code")
-		}
 		audit = append(audit, "public", true)
-	} else if command, err = svc.siteCommand(ctx, view, join); err != nil {
-		log.FromContext(ctx).Error(err, "make the join command", "cluster", view.ClusterID, "node", view.NodeName)
-		return IssuedAdmission{}, refuseAdmission(AdmissionUnavailable, "the admission is written but its command cannot be made; give out a new code")
 	}
 	log.FromContext(ctx).WithName("audit").Info("node admission", audit...)
 	return IssuedAdmission{Admission: view, Code: join.code, Command: command}, nil
+}
+
+// joinCommand is the line the machine of a written admission runs. One that cannot be made loses the code: a new
+// code replaces it.
+func (svc AdmissionService) joinCommand(
+	ctx context.Context, written *unstructured.Unstructured, view Admission, join joinCode,
+) (string, *AdmissionError) {
+	if join.privateKey != "" {
+		command, err := svc.publicCommand(ctx, written, join)
+		if err != nil {
+			return "", refuseAdmission(AdmissionUnavailable,
+				"the admission is written but its command cannot be made ("+err.Error()+"); give out a new code")
+		}
+		return command, nil
+	}
+	command, err := svc.siteCommand(ctx, view, join)
+	if err != nil {
+		log.FromContext(ctx).Error(err, "make the join command", "cluster", view.ClusterID, "node", view.NodeName)
+		return "", refuseAdmission(AdmissionUnavailable, "the admission is written but its command cannot be made; give out a new code")
+	}
+	return command, nil
 }
