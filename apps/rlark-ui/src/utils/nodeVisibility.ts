@@ -1,8 +1,14 @@
 import type { CRDNode, NodeCategory } from "../types";
-import { isUnreportedWorkerNode } from "../astribot/lib/nodeRole.js";
 
 export const NODE_CATEGORY_LABEL = "rlark.io/node-category";
 const NODE_CATEGORY_PREFIX = "rlark.io/node-category-";
+export const NODE_CATEGORIES = ["cloud", "edge", "robot", "dev"] as const;
+
+export function isNodeCategory(
+  value: string,
+): value is (typeof NODE_CATEGORIES)[number] {
+  return NODE_CATEGORIES.some((category) => category === value);
+}
 
 // RLark-managed Node marker. The data-plane Agent copies this label from the
 // local Kubernetes Node onto the management Node CR, so its presence is the
@@ -33,17 +39,14 @@ function nodeCategoryValue(node: CRDNode, key: string): string | undefined {
 }
 
 export function getNodeCategories(node: CRDNode): NodeCategory[] {
-  const explicit = (["cloud", "edge", "robot", "dev"] as const).filter(
+  const explicit = NODE_CATEGORIES.filter(
     (category) =>
       nodeCategoryValue(node, `${NODE_CATEGORY_PREFIX}${category}`) === "true",
   );
   const values = (nodeCategoryValue(node, NODE_CATEGORY_LABEL) ?? "")
     .split(",")
     .map((value) => value.trim())
-    .filter(
-      (value): value is Exclude<NodeCategory, "unknown"> =>
-        value === "cloud" || value === "edge" || value === "robot" || value === "dev",
-    );
+    .filter(isNodeCategory);
   if (explicit.length > 0 || values.length > 0) {
     return Array.from(new Set([...explicit, ...values]));
   }
@@ -72,7 +75,7 @@ export function hasNodeCategory(node: CRDNode, category: NodeCategory) {
 // visibility.
 export function isBusinessWorkerNode(node: CRDNode): boolean {
   const labels = getNodeAllLabels(node);
-  return node.status?.observedNodeLabels !== undefined
-    ? (labels[NODE_ENABLED_LABEL] ?? node.metadata.labels?.[NODE_ENABLED_LABEL]) === "true"
-    : isUnreportedWorkerNode(node, getNodeCategory(node) !== "unknown");
+  const enabled =
+    labels[NODE_ENABLED_LABEL] ?? node.metadata.labels?.[NODE_ENABLED_LABEL];
+  return enabled === "true";
 }

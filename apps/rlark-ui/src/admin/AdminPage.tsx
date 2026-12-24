@@ -29,6 +29,7 @@ import {
   getNodeGPUModel,
   getNodeLocation,
 } from "../utils/nodes";
+import { isNodeCategory, NODE_CATEGORIES } from "../utils/nodeVisibility";
 import { buildNodeWorkloads } from "../utils/nodeWorkloads";
 import {
   NODE_CATEGORY_KEYS,
@@ -51,16 +52,10 @@ const NODE_FREE_TEXT_ANNOTATION_KEYS = [
 
 const NODE_MANAGED_ANNOTATION_KEYS = [
   ...NODE_FREE_TEXT_ANNOTATION_KEYS,
-  "rlark.io/node-category-cloud",
-  "rlark.io/node-category-edge",
-  "rlark.io/node-category-robot",
-  "rlark.io/node-category-dev",
+  ...NODE_CATEGORY_KEYS,
 ] as const;
 
-const NODE_MANAGED_KEYS = new Set<string>([
-  ...NODE_MANAGED_ANNOTATION_KEYS,
-  ...NODE_CATEGORY_KEYS,
-]);
+const NODE_MANAGED_KEYS = new Set<string>(NODE_MANAGED_ANNOTATION_KEYS);
 
 type BatchMetadataField = "location" | "categories" | "gpu" | "device";
 
@@ -544,7 +539,7 @@ export function NodeDetailPanel({
               <div className="admin-node-managed-field admin-node-managed-categories">
                 <label>{zh ? "节点分类" : "Node categories"}</label>
                 <div className="admin-node-category-chips">
-                  {(["cloud", "edge", "robot", "dev"] as NodeCategory[]).map(
+                  {NODE_CATEGORIES.map(
                     (category) => {
                       const key = `rlark.io/node-category-${category}`;
                       const selected = ctx.annotationDraft[key] === "true";
@@ -1086,7 +1081,7 @@ export function AdminPage({
       "";
     for (const rawCategory of legacyCategories.split(",")) {
       const category = rawCategory.trim();
-      if (category === "cloud" || category === "edge" || category === "robot" || category === "dev") {
+      if (isNodeCategory(category)) {
         annotationValues[`rlark.io/node-category-${category}`] = "true";
       }
     }
@@ -1403,12 +1398,7 @@ export function AdminPage({
           }
           if (batchFields.has("categories")) {
             const categories = new Set(batchCategories);
-            for (const category of [
-              "cloud",
-              "edge",
-              "robot",
-              "dev",
-            ] as NodeCategory[]) {
+            for (const category of NODE_CATEGORIES) {
               annotations[`rlark.io/node-category-${category}`] =
                 categories.has(category) ? "true" : null;
             }
@@ -1861,7 +1851,7 @@ export function AdminPage({
                     role="group"
                     aria-label={zh ? "节点分类" : "Node category"}
                   >
-                    {(["cloud", "edge", "robot", "dev"] as NodeCategory[]).map(
+                    {NODE_CATEGORIES.map(
                       (category) => (
                         <button
                           type="button"

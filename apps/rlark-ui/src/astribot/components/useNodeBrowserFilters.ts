@@ -3,7 +3,7 @@ import { LayoutGrid } from "lucide-react";
 import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode, NodeCategory } from "../../types";
 import { categoryLabels, getNodeCategories, getNodeLocation, hasNodeCategory } from "../../utils/nodes";
-import { getNodeAllLabels } from "../../utils/nodeVisibility";
+import { getNodeAllLabels, NODE_CATEGORIES } from "../../utils/nodeVisibility";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import { bilingual } from "../i18n";
 import { clusterLabel, nodeLabel } from "../lib/displayName";
@@ -15,7 +15,7 @@ export type CategoryTab = { value: CategoryFilter; label: string; icon: typeof L
 type FilterKey = "type" | "phase" | "cluster" | "location";
 type ColumnFilter = { key: FilterKey; label: string; options: { value: string; label: string }[] };
 
-const categoryOrder: NodeCategory[] = ["cloud", "edge", "robot", "dev", "unknown"];
+const categoryOrder: NodeCategory[] = [...NODE_CATEGORIES, "unknown"];
 export const phaseOf = (node: CRDNode) => node.status?.phase ?? "Offline";
 export const namespaceOf = (node: CRDNode) => node.metadata.namespace ?? node.metadata.labels?.["rlark.io/cluster-id"] ?? "";
 const clusterOf = (clusters: ClusterSummary[], node: CRDNode) =>

@@ -6,17 +6,19 @@ function node(name, labels = {}) {
   return { metadata: { name, labels } };
 }
 
-test("shows explicitly managed control-plane nodes with workload resources", () => {
+test("the enabled marker alone makes a node a worker, whatever its Kubernetes role", () => {
   const controlPlane = node("gpu-control-plane", {
     "node-role.kubernetes.io/control-plane": "",
     "rlark.io/enabled": "true",
   });
   controlPlane.status = { allocatable: { "nvidia.com/gpu": "8" } };
   assert.equal(isBusinessWorkerNode(controlPlane), true);
-  assert.equal(isBusinessWorkerNode(node("management", {
-    "node-role.kubernetes.io/control-plane": "",
-    "rlark.io/enabled": "true",
-  })), false);
+  const unmarked = node("gpu-unmarked", { "rlark.io/node-category": "cloud" });
+  unmarked.status = { allocatable: { "nvidia.com/gpu": "8" }, observedNodeLabels: {} };
+  assert.equal(isBusinessWorkerNode(unmarked), false);
+  unmarked.status.observedNodeLabels = { "rlark.io/enabled": "false" };
+  unmarked.metadata.labels["rlark.io/enabled"] = "true";
+  assert.equal(isBusinessWorkerNode(unmarked), false);
 });
 
 test("a cluster's control plane is the node its Kubernetes role says, with its InternalIP", async () => {
