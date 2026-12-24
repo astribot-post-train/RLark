@@ -219,7 +219,8 @@ step=$(( $(minor "$VERSION") - $(minor "$current") ))
 # NODES limits the run to these nodes ("node/a node/b", control plane first):
 # to go on after a stop, or to leave out a node that cannot be upgraded yet. A
 # kubelet may stay up to three minor versions behind the control plane.
-nodes=${NODES:-$(control_planes) $(workers)}
+# One line, a space between two: the steps look for " node/NAME " in it.
+nodes=$(echo ${NODES:-$(control_planes) $(workers)})
 check_cluster
 stamp "cluster at $current -> $VERSION; order:$(echo $nodes | sed 's#node/# #g')"
 if [[ -n ${ROLLBACK:-} ]]; then
