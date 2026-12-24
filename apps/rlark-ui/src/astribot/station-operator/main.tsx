@@ -82,7 +82,8 @@ function useRobotDetail() {
 }
 
 // The robot operator's (guest) page: the administrator's site-node frame and cards, limited to power, driver, a
-// held home and a whole-machine restart. Every request goes through an allowlist of what the role may call.
+// held home and a whole-machine restart. Unlike the console it is in Chinese only and passes zh to every shared
+// component. Every request goes through an allowlist of what the role may call.
 function StationOperator() {
   const [message, setMessage] = useState("正在确认登录状态…");
   const session = useSession(setMessage);
