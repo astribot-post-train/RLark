@@ -189,15 +189,13 @@ func (q networkPathQuery) matches(path pathhealth.Path) bool {
 func parseNetworkPathQuery(c *gin.Context) (networkPathQuery, error) {
 	q := networkPathQuery{
 		Transport: c.Query("transport"), State: c.Query("state"), Source: c.Query("source"), Destination: c.Query("destination"),
-		Sort: c.DefaultQuery("sort", "state"), Order: c.DefaultQuery("order", "asc"), Limit: 50,
+		Sort: c.DefaultQuery("sort", "state"), Order: c.DefaultQuery("order", "asc"),
 	}
-	if value := c.Query("limit"); value != "" {
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 1 || n > 200 {
-			return q, fmt.Errorf("invalid network path limit")
-		}
-		q.Limit = n
+	limit, ok := queryLimit(c, 50, 200)
+	if !ok {
+		return q, fmt.Errorf("invalid network path limit")
 	}
+	q.Limit = int(limit)
 	validTransport := slices.Contains([]string{"", string(observability.DirectTCP), string(observability.SSHRelay)}, q.Transport)
 	validState := q.State == "" || slices.Contains(pathhealth.ProbeStates, q.State)
 	validOrder := slices.Contains([]string{"asc", "desc"}, q.Order) &&
@@ -263,18 +261,16 @@ func (g *Gateway) getNetworkPaths(c *gin.Context) {
 			paths = append(paths, path)
 		}
 	}
-	// A newer snapshot can hold fewer paths than the one the cursor came from: that page is then empty.
-	offset = min(offset, len(paths))
 	pathhealth.Sort(paths, query.Sort, query.Order == "desc")
-	end := min(offset+query.Limit, len(paths))
-	var next *string
-	if end < len(paths) {
-		b, _ := json.Marshal(networkCursor{Scope: scope, Offset: end})
-		cursor := base64.RawURLEncoding.EncodeToString(b)
-		next = &cursor
+	// A newer snapshot can hold fewer paths than the one the cursor came from: that page is then empty.
+	shown, next := pageOf(offsetPage{offset: offset, limit: query.Limit}, paths)
+	var nextCursor *string
+	if next > 0 {
+		encoded, _ := json.Marshal(networkCursor{Scope: scope, Offset: next})
+		nextCursor = ptr.To(base64.RawURLEncoding.EncodeToString(encoded))
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"snapshotId": snapshot.ID, "items": paths[offset:end], "nextCursor": next, "total": len(paths)})
+	c.JSON(http.StatusOK, gin.H{"snapshotId": snapshot.ID, "items": shown, "nextCursor": nextCursor, "total": len(paths)})
 }
 
 func (g *Gateway) getNetworkSamples(c *gin.Context) {

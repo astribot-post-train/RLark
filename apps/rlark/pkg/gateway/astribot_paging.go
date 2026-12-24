@@ -15,15 +15,22 @@ import (
 // pageOptions is a list request's page: limit (1 to 500, else the default) and continue. On a bad limit it has
 // answered.
 func pageOptions(c *gin.Context, limit int64) (metav1.ListOptions, bool) {
-	if raw := c.Query("limit"); raw != "" {
-		parsed, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || parsed < 1 || parsed > 500 {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "limit must be between 1 and 500")
-			return metav1.ListOptions{}, false
-		}
-		limit = parsed
+	limit, ok := queryLimit(c, limit, 500)
+	if !ok {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "limit must be between 1 and 500")
+		return metav1.ListOptions{}, false
 	}
 	return metav1.ListOptions{Limit: limit, Continue: c.Query("continue")}, true
+}
+
+// queryLimit is the request's limit, else the default; false for one that is not 1 to most.
+func queryLimit(c *gin.Context, byDefault, most int64) (int64, bool) {
+	raw := c.Query("limit")
+	if raw == "" {
+		return byDefault, true
+	}
+	limit, err := strconv.ParseInt(raw, 10, 64)
+	return limit, err == nil && limit >= 1 && limit <= most
 }
 
 // offsetPage is a page of a list that is read whole; its continue is the offset of the next one.
@@ -43,14 +50,23 @@ func offsetPageOf(c *gin.Context, limit int64) (offsetPage, bool) {
 	return offsetPage{offset: offset, limit: int(options.Limit)}, true
 }
 
-func respondOffsetPage[T any](c *gin.Context, page offsetPage, items []T) {
+// pageOf is the page's items, none past the end of the list, and the offset of the next page, 0 when there is none.
+func pageOf[T any](page offsetPage, items []T) (shown []T, next int) {
 	start := min(page.offset, len(items))
 	end := min(start+page.limit, len(items))
-	next := ""
 	if end < len(items) {
-		next = strconv.Itoa(end)
+		next = end
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items[start:end], "continue": next, "totalMatched": len(items)})
+	return items[start:end], next
+}
+
+func respondOffsetPage[T any](c *gin.Context, page offsetPage, items []T) {
+	shown, next := pageOf(page, items)
+	token := ""
+	if next > 0 {
+		token = strconv.Itoa(next)
+	}
+	c.JSON(http.StatusOK, gin.H{"items": shown, "continue": token, "totalMatched": len(items)})
 }
 
 // listAllPages is every object of the resource, read a page at a time.
