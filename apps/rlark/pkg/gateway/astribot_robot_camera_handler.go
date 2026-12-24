@@ -51,10 +51,7 @@ func cameraStreamOwner(c *gin.Context) string {
 			return user
 		}
 	}
-	if subject != "" {
-		return subject
-	}
-	return c.ClientIP()
+	return subject
 }
 
 func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {

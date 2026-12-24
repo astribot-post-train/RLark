@@ -162,10 +162,6 @@ func checkSiteDiscovery(discovery *stationv1alpha1.SiteNetworkDiscovery) error {
 	if discovery.IntervalSeconds < 10 || discovery.IntervalSeconds > 3600 {
 		return errors.New("intervalSeconds must be between 10 and 3600")
 	}
-	from := discovery.From
-	if from.ClusterID == "" || len(from.ClusterID) > 128 || from.NodeName == "" || len(from.NodeName) > 253 {
-		return errors.New(discoveryFromRule)
-	}
 	if len(discovery.SSHPorts) > 4 {
 		return errors.New("sshPorts must have at most 4 ports")
 	}
@@ -177,19 +173,19 @@ func checkSiteDiscovery(discovery *stationv1alpha1.SiteNetworkDiscovery) error {
 	return nil
 }
 
-// decodeSiteDiscovery reads a request's discovery: nil (null) takes the site's discovery away. enabled and from are
-// required, intervalSeconds is 30 unless given.
+// decodeSiteDiscovery reads a request's discovery: nil (null) takes the site's discovery away. enabled is
+// required, intervalSeconds is 30 unless given, and networkWithDiscovery judges from.
 func decodeSiteDiscovery(raw json.RawMessage) (*stationv1alpha1.SiteNetworkDiscovery, *refusal) {
 	if strings.TrimSpace(string(raw)) == "null" {
 		return nil, nil
 	}
 	var value struct {
-		Enabled             *bool                                       `json:"enabled"`
-		Ranges              []string                                    `json:"ranges"`
-		IntervalSeconds     *int32                                      `json:"intervalSeconds"`
-		From                *stationv1alpha1.SiteNetworkDiscoverySource `json:"from"`
-		IncludeUnclassified bool                                        `json:"includeUnclassified,omitempty"`
-		SSHPorts            []int32                                     `json:"sshPorts,omitempty"`
+		Enabled             *bool                                      `json:"enabled"`
+		Ranges              []string                                   `json:"ranges"`
+		IntervalSeconds     *int32                                     `json:"intervalSeconds"`
+		From                stationv1alpha1.SiteNetworkDiscoverySource `json:"from"`
+		IncludeUnclassified bool                                       `json:"includeUnclassified,omitempty"`
+		SSHPorts            []int32                                    `json:"sshPorts,omitempty"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -199,11 +195,8 @@ func decodeSiteDiscovery(raw json.RawMessage) (*stationv1alpha1.SiteNetworkDisco
 	if value.Enabled == nil {
 		return nil, refuseInvalid("discovery.enabled is required")
 	}
-	if value.From == nil {
-		return nil, refuseInvalid(discoveryFromRule)
-	}
 	discovery := &stationv1alpha1.SiteNetworkDiscovery{Enabled: *value.Enabled, Ranges: value.Ranges, IntervalSeconds: *cmp.Or(value.IntervalSeconds, new(int32(30))),
-		From: *value.From, IncludeUnclassified: value.IncludeUnclassified, SSHPorts: value.SSHPorts}
+		From: value.From, IncludeUnclassified: value.IncludeUnclassified, SSHPorts: value.SSHPorts}
 	if err := checkSiteDiscovery(discovery); err != nil {
 		return nil, refuseInvalid(err.Error())
 	}
