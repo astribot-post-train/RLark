@@ -17,7 +17,7 @@ import (
 // chain lists one of this program's chains and the entries into it, as iptables -S does.
 func chain(t *testing.T, table, hook, name string) []string {
 	t.Helper()
-	listed, err := iptables("", "-w", "5", "-t", table, "-S")
+	listed, err := runIptables("iptables", "", "-w", "5", "-t", table, "-S")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +82,10 @@ func TestKernelForwards(t *testing.T) {
 		t.Fatalf("nat:\n%s", strings.Join(got, "\n"))
 	}
 	// What is as stated is not written again: the rules keep their counters.
-	if _, err := iptables("", "-w", "5", "-Z", forwardChain); err != nil {
+	if _, err := runIptables("iptables", "", "-w", "5", "-Z", forwardChain); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := iptables("", "-w", "5", "-A", "FORWARD", "-s", "10.253.0.4", "-d", "198.51.100.7", "-p", "tcp", "--dport", "445",
+	if _, err := runIptables("iptables", "", "-w", "5", "-A", "FORWARD", "-s", "10.253.0.4", "-d", "198.51.100.7", "-p", "tcp", "--dport", "445",
 		"-m", "comment", "--comment", "rlark-station-forwarder-v1", "-j", "ACCEPT"); err != nil {
 		t.Fatal(err)
 	}
