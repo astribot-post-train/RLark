@@ -19,6 +19,7 @@ const snippet = (name) => readFile(new URL(`../../../astribot/release/snippets/$
 const iamSubrequest = await snippet("iam-subrequest");
 const iamLocations = await snippet("iam-locations");
 const pageGate = await snippet("page-gate");
+const signInPage = await snippet("sign-in-page");
 const gatewayCall = await snippet("gateway-call");
 const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
 const portalGateSource = await readFile(new URL("../src/astribot/iam/usePortalGate.tsx", import.meta.url), "utf8");
@@ -192,7 +193,7 @@ test("a request without a session is redirected to the portal, carrying its addr
   assert.match(pageGate, /^auth_request \/_iam_page;$/m);
   assert.match(pageGate, /^error_page 401 = @iam_login;$/m);
   assert.match(pageGate, /^error_page 403 = @iam_home;$/m);
-  assert.match(nginx, /location @iam_login \{\s+return 302 \$rlark_login_path\?next=\$request_uri;\s+\}/);
+  assert.match(iamLocations, /location @iam_login \{\s+return 302 \$rlark_login_path\?next=\$request_uri;\s+\}/);
   assert.match(nginx, /^\s+absolute_redirect off;$/m);
   // A redirect in the body of a 302 without Location keeps the address bar on the page that was refused.
   assert.doesNotMatch(nginx, /error_page \d+ =302 \/login/);
@@ -206,7 +207,10 @@ test("the console shell is always confirmed with the server", () => {
 });
 
 test("page and API authorization use separate internal IAM endpoints", () => {
-  assert.match(nginx, /location = \/login \{[\s\S]*?add_header Set-Cookie "astribot_session=; Path=\/; Max-Age=0; HttpOnly; SameSite=Lax" always;[\s\S]*?try_files \/login\.html =404;/);
+  assert.match(nginx, /^    set \$session_path \/;$/m);
+  assert.match(nginx, /location = \/login \{\s+include snippets\/sign-in-page\.conf;/);
+  assert.match(signInPage, /^add_header Set-Cookie "astribot_session=; Path=\$session_path; Max-Age=0; HttpOnly; SameSite=Lax" always;$/m);
+  assert.match(signInPage, /^try_files \/login\.html =404;$/m);
   assert.match(nginx, /location \/api\/ \{\s+auth_request \/_iam_api;/);
   assert.match(nginx, /^    include snippets\/iam-locations\.conf;$/m);
   assert.match(iamLocations, /location = \/_iam_page \{\s+internal;\s+proxy_pass \$iam\/internal\/admit;\s+include snippets\/iam-subrequest\.conf;/);
@@ -222,7 +226,7 @@ test("the proxy takes the workload submitter assertion from IAM", () => {
 
 test("the portal page is always fetched, so that it can end the browser's session", () => {
   // A copy replayed from the browser's cache carries no Set-Cookie.
-  assert.match(nginx, /location = \/login \{[\s\S]*?add_header Set-Cookie "astribot_session=;[^"]*" always;\s+(?:#[^\n]*\n\s*)?add_header Cache-Control "no-store" always;/);
+  assert.match(signInPage, /^add_header Set-Cookie "astribot_session=;[^"]*" always;\s+(?:#[^\n]*\n\s*)?add_header Cache-Control "no-store" always;/m);
 });
 
 test("every startup state is answered before a native form can be rendered", () => {

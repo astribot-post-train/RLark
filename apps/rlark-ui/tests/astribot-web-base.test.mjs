@@ -14,6 +14,7 @@ const compose = await readFile(new URL("../../../astribot/release/control-plane/
 const iamSubrequest = await readFile(new URL("../../../astribot/release/snippets/iam-subrequest.conf", import.meta.url), "utf8");
 const iamLocations = await readFile(new URL("../../../astribot/release/snippets/iam-locations.conf", import.meta.url), "utf8");
 const pageGate = await readFile(new URL("../../../astribot/release/snippets/page-gate.conf", import.meta.url), "utf8");
+const signInPage = await readFile(new URL("../../../astribot/release/snippets/sign-in-page.conf", import.meta.url), "utf8");
 const streaming = await readFile(new URL("../../../astribot/release/snippets/streaming.conf", import.meta.url), "utf8");
 const dockerfile = await readFile(new URL("../../../astribot/release/rlark-ui.Dockerfile", import.meta.url), "utf8");
 
@@ -51,8 +52,9 @@ test("the page's own mark, not its prefix, makes a console the public edition", 
 });
 
 test("the internal server preserves root and legacy prefix paths", () => {
-  assert.match(rootNginx, /return 302 \$rlark_login_path\?next=\$request_uri;/);
-  assert.match(rootNginx, /Path=\/; Max-Age=0; HttpOnly; SameSite=Lax/);
+  assert.match(iamLocations, /return 302 \$rlark_login_path\?next=\$request_uri;/);
+  assert.match(rootNginx, /^    set \$rlark_login_path \$rlark_prefix\/login;$/m);
+  assert.match(rootNginx, /^    set \$session_path \/;$/m);
   assert.match(vendorNginx, /listen 5141;/);
   assert.match(rootNginx, /location \^~ \/rlark\//);
   assert.match(rootNginx, /listen 80;/);
@@ -61,8 +63,8 @@ test("the internal server preserves root and legacy prefix paths", () => {
 
 test("the public prefix keeps assets, API, WebSocket, login and the cookie under /rlark", () => {
   assert.match(publicNginx, /absolute_redirect off;/);
-  assert.match(publicNginx, /return 302 \/rlark\/login\?next=\$request_uri;/);
-  assert.match(publicNginx, /Path=\/rlark\//);
+  assert.match(publicNginx, /^    set \$rlark_login_path \/rlark\/login;$/m);
+  assert.match(publicNginx, /^    set \$session_path \/rlark\/;$/m);
   assert.match(publicNginx, /location \^~ \/rlark\/assets\//);
   assert.ok(publicNginx.includes("location ~ ^/rlark/api/iam/(?<iam_sign>login|logout)$ {"));
   assert.match(publicNginx, /location = \/rlark\/api\/iam\/session/);
@@ -98,7 +100,9 @@ test("the public login page ends the session the browser keeps under its __Host-
   assert.deepEqual(paths, ["/rlark/login", "/rlark/api/iam/login", "/rlark/api/iam/logout"]);
   const handler = caddyfile.match(/handle @session_change \{([\s\S]*?)\n\t\t\}/)[1];
   const [, pattern, replacement] = handler.match(/header_down Set-Cookie "\(\?i\)(.*?)" "(.*?)"/);
-  const sent = publicNginx.match(/location = \/rlark\/login \{[\s\S]*?add_header Set-Cookie "(.*?)" always;/)[1];
+  assert.match(publicNginx, /location = \/rlark\/login \{\s+include snippets\/sign-in-page\.conf;/);
+  const [, sessionPath] = publicNginx.match(/set \$session_path (.*);/);
+  const sent = signInPage.match(/add_header Set-Cookie "(.*?)" always;/)[1].replace("$session_path", sessionPath);
   assert.equal(
     sent.replace(new RegExp(pattern, "i"), replacement),
     "__Host-Http-astribot_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure",

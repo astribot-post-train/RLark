@@ -178,8 +178,11 @@ class PublicProxyTest(unittest.TestCase):
         self.assertEqual(status, 404)
         status, _, _ = self.request("GET", "/rlark/login")
         self.assertEqual(status, 200)
+        self.assertEqual(
+            self.last_headers["Set-Cookie"],
+            "astribot_session=; Path=/rlark/; Max-Age=0; HttpOnly; SameSite=Lax",
+        )
         public_config = (RELEASE / "rlark-ui.public-server.nginx.conf").read_text()
-        self.assertIn("Path=/rlark/;", public_config)
         self.assertIn("proxy_cookie_path / /rlark/;", public_config)
         self.assertNotIn('Path=/; Max-Age=', public_config)
         self.assertEqual(self.request("GET", "/", Cookie="astribot_session=admin")[0], 404)
