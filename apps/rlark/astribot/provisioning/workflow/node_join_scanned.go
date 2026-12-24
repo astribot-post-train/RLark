@@ -21,10 +21,7 @@ import (
 
 // A join may name a Machine that discovery scanned: it is logged in to as it was scanned, and while the join is there
 // the Machine carries its admission, claimed by the join.
-const (
-	nodeJoinMachineClaim = "station.rlark.io/ssh-join-machine-claim"
-	nodeJoinMachineUID   = "station.rlark.io/ssh-join-machine-uid"
-)
+const nodeJoinMachineClaim = "station.rlark.io/ssh-join-machine-claim"
 
 // readMachine reads the Machine discovery recorded.
 func (g *Service) readMachine(ctx context.Context, name string) (*stationv1alpha1.Machine, error) {
@@ -120,32 +117,32 @@ func (g *Service) claimScannedMachine(
 	}
 	join.Labels[stationv1alpha1.MachineLabel] = candidate.Name
 	join.Annotations[nodeJoinMachineClaim] = claim
-	join.Annotations[nodeJoinMachineUID] = string(candidate.UID)
 	return nil
 }
 
-// clearNodeJoinMachineAdmission takes back the admission the join recorded on its scanned Machine, if it is still there.
-func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1alpha1.NodeJoin) error {
+// clearNodeJoinMachineAdmission takes back the admission the join recorded on its scanned Machine, if it is still there;
+// claimed is whether the join is of a scanned Machine at all.
+func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (claimed bool, err error) {
 	claim := j.Annotations[nodeJoinMachineClaim]
 	if claim == "" {
-		return nil
+		return false, nil
 	}
-	name, uid := j.Labels[stationv1alpha1.MachineLabel], types.UID(j.Annotations[nodeJoinMachineUID])
+	name := j.Labels[stationv1alpha1.MachineLabel]
 	machine, err := g.readMachine(ctx, name)
 	if apierrors.IsNotFound(err) {
-		return nil
+		return true, nil
 	}
 	if err != nil {
-		return err
+		return true, err
 	}
 	admit := machine.Spec.Admit
-	if machine.UID != uid || machine.Annotations[nodeJoinMachineClaim] != claim || admit == nil {
-		return nil
+	if machine.Annotations[nodeJoinMachineClaim] != claim || admit == nil {
+		return true, nil
 	}
 	// A withdrawal in the Machine list takes the admission away and leaves the claim. One given there since is never a
 	// Server's: only a join gives that, with a claim of its own.
 	if admit.Type != stationv1alpha1.MachineCategoryServer {
-		return fmt.Errorf("machine %s admission changed; it was left in place", name)
+		return true, fmt.Errorf("machine %s admission changed; it was left in place", name)
 	}
 	patch, _ := json.Marshal(map[string]any{
 		"metadata": map[string]any{
@@ -154,5 +151,5 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 		"spec": map[string]any{"admit": nil},
 	})
 	_, err = g.machines().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-	return err
+	return true, err
 }

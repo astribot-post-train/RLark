@@ -136,14 +136,14 @@ func (g *Service) recordNodeJoin(
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
 	j, err := client.Create(ctx, join, metav1.CreateOptions{})
 	if err != nil {
-		_ = g.clearNodeJoinMachineAdmission(ctx, join)
+		_, _ = g.clearNodeJoinMachineAdmission(ctx, join)
 		return nil, fmt.Errorf("create node join: %w", err)
 	}
 	j.Status.StagedRunStatus = newStagedRunStatus(joinStages)
 	j.Status.HostKey = hostKey
 	written, err := client.UpdateStatus(ctx, j, metav1.UpdateOptions{})
 	if err != nil {
-		_ = g.clearNodeJoinMachineAdmission(ctx, join)
+		_, _ = g.clearNodeJoinMachineAdmission(ctx, join)
 		_ = client.Delete(ctx, name, deleteAsRead(j))
 		return nil, fmt.Errorf("write the node join's status: %w", err)
 	}

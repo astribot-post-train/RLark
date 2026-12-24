@@ -15,7 +15,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // joinClear takes away what a join left, as far as it got, and then its record. It is the join's run, not started: it
@@ -89,11 +88,14 @@ func (r *joinClear) takeBack(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if plan != preserveAdmission && r.j.Annotations[nodeJoinMachineClaim] != "" {
-		if err := r.g.clearNodeJoinMachineAdmission(ctx, r.j); err != nil {
+	if plan != preserveAdmission {
+		claimed, err := r.g.clearNodeJoinMachineAdmission(ctx, r.j)
+		if err != nil {
 			return err
 		}
-		r.steps.did("cleared the scanned Machine admission")
+		if claimed {
+			r.steps.did("cleared the scanned Machine admission")
+		}
 	}
 	joins := r.g.kubeClient.RlinfV1alpha1().NodeJoins()
 	if err := joins.Delete(ctx, r.j.Name, deleteAsRead(r.j)); err != nil && !apierrors.IsNotFound(err) {
@@ -103,62 +105,48 @@ func (r *joinClear) takeBack(ctx context.Context) error {
 	return nil
 }
 
-// plan reads what the join's attempt came to. For an attempt that may have made an unreported Node it answers the
-// admission of the node's name too, nil when there is none; it never looks a native Node up by name.
+// plan reads what the join's attempt came to, and answers with retireAdmission the admission to retire. For an attempt
+// that may have made an unreported Node it goes by the admission of the node's name and by the one an earlier clear of
+// the join retired; it never looks a native Node up by name.
 func (r *joinClear) plan(ctx context.Context) (clearPlan, *stationv1alpha1.NodeAdmission, error) {
-	j := r.j
+	j, facts := r.j, r.j.Status.Facts
 	switch {
 	case j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 		return leaveNode, nil, nil
 	case !stageBegun(j.Status.Stages, stageInstall):
 		return undoUnredeemed, nil, nil
-	case !lacksNodeUID(j):
+	case j.Annotations[nodeJoinNodeUID] != "":
 		return removeNode, nil, nil
 	}
 	receipt, err := readJoinAdmissionCleanup(j)
 	if err != nil {
 		return 0, nil, err
 	}
-	found, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), j.Spec.NodeName)
-	admission := &found
-	if apierrors.IsNotFound(err) {
-		admission, err = nil, nil
-	}
-	if err != nil {
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), j.Spec.NodeName)
+	missing, retired := apierrors.IsNotFound(err), receipt.AdmissionUID
+	if err != nil && !missing {
 		return 0, nil, err
 	}
-	plan, err := r.planUnreported(admission, receipt.AdmissionUID)
-	return plan, admission, err
-}
-
-// planUnreported is the plan for an attempt that may have made an unreported Node; retired is the UID of the admission
-// an earlier clear of the join retired, if any.
-func (r *joinClear) planUnreported(admission *stationv1alpha1.NodeAdmission, retired types.UID) (clearPlan, error) {
-	if admission == nil {
-		facts := r.j.Status.Facts
-		// Not retired by this join, its code may have been redeemed: with the machine gone too, nothing shows whose the
-		// hub declaration is.
-		mayBeRedeemed := facts.AdmissionIssuedAt != nil && retired == ""
-		if mayBeRedeemed && facts.DeclaredHub && r.machineGone {
-			return 0, admissionCleanupConflict(r.j,
-				"issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
-		}
-		return undoUnredeemed, nil
-	}
-	if r.unusedCode(admission) {
-		if retired != "" && retired != admission.UID {
-			return 0, admissionCleanupConflict(r.j, "the Admission identity does not match the original cleanup")
-		}
-		return retireAdmission, nil
-	}
-	if retired != "" {
-		return 0, admissionCleanupConflict(r.j, "an Admission that replaced or consumed the retired code is still present")
-	}
-	if !r.machineGone {
-		return 0, errors.New("the admission may already belong to a Node; " +
+	// Not retired by this join, the code of a missing admission may have been redeemed: with the machine gone too, nothing
+	// shows whose the hub declaration is.
+	mayBeRedeemed := missing && facts.AdmissionIssuedAt != nil && retired == ""
+	switch {
+	case mayBeRedeemed && facts.DeclaredHub && r.machineGone:
+		return 0, nil, admissionCleanupConflict(j,
+			"issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
+	case missing:
+		return undoUnredeemed, nil, nil
+	case r.unusedCode(&admission) && (retired == "" || retired == admission.UID):
+		return retireAdmission, &admission, nil
+	case r.unusedCode(&admission):
+		return 0, nil, admissionCleanupConflict(j, "the Admission identity does not match the original cleanup")
+	case retired != "":
+		return 0, nil, admissionCleanupConflict(j, "an Admission that replaced or consumed the retired code is still present")
+	case !r.machineGone:
+		return 0, nil, errors.New("the admission may already belong to a Node; " +
 			"use Site Nodes to inspect it or select machine_gone to clear only the SSH attempt")
 	}
-	return preserveAdmission, nil
+	return preserveAdmission, nil, nil
 }
 
 // unusedCode is whether the admission is of this join's own code, which no machine has redeemed.
