@@ -4,6 +4,7 @@ import type { ClusterSummary } from "../../types";
 import { machinesApi, siteNodesApi, type SiteNetworkView } from "../api";
 import { bilingual } from "../i18n";
 import { publishedCameras } from "../lib/cameras";
+import { keepUnread, readByCluster } from "../lib/clusterReads";
 import { siteDisplay } from "../lib/siteNetwork";
 import type { SiteNode } from "../lib/siteNodeDisplay";
 import { type Machine, seenTime } from "../lib/machine.js";
@@ -37,11 +38,14 @@ function machineTone(machine: Machine): ScanEventTone {
   return machine.problem ? "warn" : "ok";
 }
 
+// The Gateway leaves the time out for a machine that no hub has seen.
+const isSeen = (machine: Machine): machine is Machine & { last_seen: string } => Boolean(machine.last_seen);
+
 function discoveryEvents(machines: Machine[], now: number, zh: boolean): ScanEvent[] {
   const t = bilingual(zh);
   return machines
-    .filter((machine) => machine.last_seen)
-    .sort((a, b) => (b.last_seen ?? "").localeCompare(a.last_seen ?? ""))
+    .filter(isSeen)
+    .sort((a, b) => b.last_seen.localeCompare(a.last_seen))
     .slice(0, shownEvents)
     .map((machine) => ({
       at: seenTime(machine.last_seen, now),
@@ -63,36 +67,26 @@ function useSiteReadings(zh: boolean) {
     const t = bilingual(zh);
     const request = ++requestRef.current;
     const clusterIDs = [...new Set(view.sites.flatMap((site) => site.clusters))];
-    const [[machineResult, clusterResult], nodeResults] = await Promise.all([
+    const [[machineResult, clusterResult], nodeRead] = await Promise.all([
       Promise.allSettled([machinesApi.list(), clustersApi.list<ClusterSummary>()]),
-      Promise.allSettled(clusterIDs.map((cluster) => siteNodesApi.list(cluster))),
+      readByCluster(clusterIDs, (cluster) => siteNodesApi.list(cluster)),
     ]);
     if (request !== requestRef.current) return;
     const failures: string[] = [];
-    const failed = (what: string, reason: unknown) => failures.push(`${what}: ${(reason as Error).message}`);
+    const failed = (what: string, message: string) => failures.push(`${what}: ${message}`);
 
     if (machineResult.status === "fulfilled") setMachines(machineResult.value.items);
-    else failed(t("机器列表", "machines"), machineResult.reason);
+    else failed(t("机器列表", "machines"), (machineResult.reason as Error).message);
 
     if (clusterResult.status === "fulfilled") {
       const named = clusterResult.value.filter((cluster) => cluster.name);
       setClusterDisplayNames(Object.fromEntries(named.map(({ id, name }) => [id, name])));
-    } else failed(t("集群名称", "cluster names"), clusterResult.reason);
+    } else failed(t("集群名称", "cluster names"), (clusterResult.reason as Error).message);
 
-    const nodes: Record<string, SiteNode[]> = {};
-    nodeResults.forEach((result, index) => {
-      const id = clusterIDs[index];
-      if (result.status === "fulfilled") nodes[id] = result.value.items;
-      else failed(t(`${id} 的场站节点`, `site nodes of ${id}`), result.reason);
-    });
-    setNodesByCluster((current) =>
-      Object.fromEntries(
-        clusterIDs.flatMap((id) => {
-          const known = nodes[id] ?? current[id];
-          return known ? [[id, known]] : [];
-        }),
-      ),
-    );
+    for (const { clusterID, message } of nodeRead.failures) {
+      failed(t(`${clusterID} 的场站节点`, `site nodes of ${clusterID}`), message);
+    }
+    setNodesByCluster((current) => keepUnread(current, clusterIDs, nodeRead.read));
     setError(failures.join(t("；", "; ")));
   }, [zh]);
 
@@ -107,7 +101,7 @@ export function useSiteInsights(
 ) {
   const { machines: readMachines, nodesByCluster, ...readings } = useSiteReadings(zh);
   const machines = readMachines ?? [];
-  const seenTimes = machines.map((machine) => machine.last_seen).filter(Boolean).sort();
+  const seenTimes = machines.filter(isSeen).map((machine) => machine.last_seen).sort();
   const now = Date.now();
 
   const siteLoad = sites.map((site) => ({

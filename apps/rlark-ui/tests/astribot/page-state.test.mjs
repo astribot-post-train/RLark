@@ -5,6 +5,7 @@ import * as api from "../../dist/test/astribot/api.js";
 import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as clusterProvision from "../../dist/test/astribot/lib/clusterProvision.js";
+import * as clusterReads from "../../dist/test/astribot/lib/clusterReads.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
@@ -282,6 +283,7 @@ test("a cluster whose site nodes cannot be read keeps them and leaves the others
     "../components/useAbortableRead": useAbortableReadOf(react),
     "../components/useNodeEvents": { useNodeEvents: () => {} },
     "../i18n": i18n,
+    "../lib/clusterReads": clusterReads,
     "../lib/stationDisplay": { clusterForStation: (list, namespace) => list.find((cluster) => cluster.agentNamespace === namespace) },
     "../lib/stationKeys": stationKeys,
   };
@@ -490,6 +492,7 @@ test("the site insights keep what was read and name what cannot be", async () =>
     },
     "../i18n": i18n,
     "../lib/cameras": cameras,
+    "../lib/clusterReads": clusterReads,
     "../lib/siteNetwork": siteNetwork,
     "../lib/machine.js": machine,
     "../lib/robotPower.js": { ...robotPower, isRobotNode: () => true },

@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ClusterSummary } from "../../types";
 import { siteNodesApi, type StationItem } from "../api";
+import { keepUnread, readByCluster } from "../lib/clusterReads";
 import type { SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import { clusterNodeKey } from "../lib/stationKeys";
@@ -8,36 +9,32 @@ import { clusterNodeKey } from "../lib/stationKeys";
 export type SiteDataState = "loading" | "ready" | "unavailable";
 
 export function useSiteNodes(clusters: ClusterSummary[], clusterID: string) {
-  const [siteNodes, setSiteNodes] = useState<Record<string, SiteNode>>({});
+  const [nodesByCluster, setNodesByCluster] = useState<Record<string, SiteNode[]>>({});
   const [siteDataState, setSiteDataState] = useState<SiteDataState>("loading");
   // The clusters whose site nodes could not be read last time: they keep the nodes read before.
   const [unreadClusters, setUnreadClusters] = useState<string[]>([]);
 
   const loadSiteNodes = async (latestClusters: ClusterSummary[], signal: AbortSignal) => {
     setSiteDataState((current) => (current === "ready" ? current : "loading"));
-    const targets = latestClusters.filter(
-      (cluster) => (!clusterID || cluster.id === clusterID) && !cluster.agentNamespaceConflict,
-    );
-    const results = await Promise.allSettled(
-      targets.map((cluster) => siteNodesApi.list(cluster.id, signal)),
-    );
+    const clusterIDs = latestClusters
+      .filter((cluster) => (!clusterID || cluster.id === clusterID) && !cluster.agentNamespaceConflict)
+      .map(({ id }) => id);
+    const { read, failures } = await readByCluster(clusterIDs, (id) => siteNodesApi.list(id, signal));
     if (signal.aborted) return;
-    const unread = targets
-      .filter((_, index) => results[index].status === "rejected")
-      .map((cluster) => cluster.id);
-    const read = results.flatMap((result) =>
-      result.status === "fulfilled" ? result.value.items : [],
-    );
-    setSiteNodes((current) => {
-      const kept = Object.values(current).filter((node) => unread.includes(node.cluster_id));
-      return Object.fromEntries(
-        [...kept, ...read].map((node) => [clusterNodeKey(node.cluster_id, node.node_name), node]),
-      );
-    });
-    setUnreadClusters(unread);
+    setNodesByCluster((current) => keepUnread(current, clusterIDs, read));
+    setUnreadClusters(failures.map((failure) => failure.clusterID));
     setSiteDataState("ready");
   };
 
+  const siteNodes = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.values(nodesByCluster)
+          .flat()
+          .map((node) => [clusterNodeKey(node.cluster_id, node.node_name), node]),
+      ),
+    [nodesByCluster],
+  );
   const clusterIDOf = (item: StationItem) =>
     clusterForStation(clusters, item.metadata.namespace)?.id;
   const siteNodeOf = (item: StationItem) =>
