@@ -41,13 +41,14 @@ func (r RobotRoutes) pose(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if request.Action != "home" && request.Action != "stop" {
+	do := r.home
+	switch request.Action {
+	case "home":
+	case "stop":
+		do = r.stop
+	default:
 		r.rollCall(c, request.Action, request.RequestID, request.Robots, allows)
 		return
-	}
-	do := r.home
-	if request.Action == "stop" {
-		do = r.stop
 	}
 	ctx, actor := c.Request.Context(), r.Actor(c)
 	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) robotOutcome {
@@ -125,7 +126,7 @@ type poseAnswer struct {
 	Phase     string          `json:"phase"`
 }
 
-func (r RobotRoutes) askPose(ctx context.Context, robot robotRef, actor string, request map[string]any) (answer poseAnswer) {
+func (r RobotRoutes) askPose(ctx context.Context, robot robotRef, actor string, request any) (answer poseAnswer) {
 	body, _ := json.Marshal(request)
 	response, err := r.ForwardPose(ctx, strings.TrimPrefix(robot.Namespace, apis.RLarkAgentNamespacePrefix), robot.Name, actor, body)
 	if err != nil {
