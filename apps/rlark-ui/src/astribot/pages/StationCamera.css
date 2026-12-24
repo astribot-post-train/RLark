@@ -82,16 +82,12 @@
 .stations-page .station-camera.is-missing .station-camera-state { color: var(--muted); }
 
 .stations-page .station-camera.is-big {
-  display: block;
   width: 100%;
-  padding: 0;
   border: 0;
   background: transparent;
-  cursor: zoom-in;
 }
 
 .stations-page .station-camera.is-big .station-camera-frame { aspect-ratio: 16 / 10; border-radius: 0; }
-.stations-page .station-camera.is-big.is-missing { border: 0; }
 .stations-page .station-camera.is-big.is-empty { cursor: default; }
 .stations-page .station-camera.is-big.is-empty .station-camera-frame { color: rgb(255 255 255 / .4); }
 

@@ -104,11 +104,6 @@
   background: var(--sunken);
 }
 
-.join-form-advanced > summary:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
-
 .join-form-advanced[open] > summary {
   border-radius: 11px 11px 0 0;
 }

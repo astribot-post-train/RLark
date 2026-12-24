@@ -159,9 +159,6 @@
 
 .site-network-toggle-pill {
   margin-left: auto;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
   background: var(--panel);
   color: var(--muted);
   font-size: 11px;
@@ -227,11 +224,6 @@
 
 .site-network-switch input:checked + .site-network-switch-track::after {
   transform: translateX(16px);
-}
-
-.site-network-switch input:focus-visible + .site-network-switch-track {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 
 .site-network-switch input:disabled + .site-network-switch-track {
@@ -361,11 +353,7 @@
 
 .site-network-unsaved {
   padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--amber-bg);
-  color: var(--amber-ink);
   font-size: 11.5px;
-  font-weight: 600;
 }
 
 @media (max-width: 1050px) {

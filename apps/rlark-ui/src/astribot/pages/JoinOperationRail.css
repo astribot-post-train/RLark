@@ -36,7 +36,8 @@
   padding: 10px 14px 0;
 }
 
-.join-node-page .join-rail-chip {
+.join-node-page .join-rail-chip,
+.join-node-page .join-source {
   display: inline-flex;
   align-items: center;
   min-height: 22px;
@@ -172,11 +173,6 @@
   margin-right: auto;
   color: var(--muted);
   font-size: 11px;
-}
-
-.join-node-page .join-operation-actions button:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 
 .join-node-page .join-operation-stages {

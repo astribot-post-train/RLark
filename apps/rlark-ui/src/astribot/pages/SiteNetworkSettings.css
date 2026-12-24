@@ -103,21 +103,30 @@
 
 .site-network-site-dirty {
   padding: 1px 7px;
+  font-size: 11px;
+}
+
+/* ---------- pills and focus rings of the page's sheets ---------- */
+
+.site-network-site-dirty,
+.site-network-unsaved {
   border-radius: 999px;
   background: var(--amber-bg);
   color: var(--amber-ink);
-  font-size: 11px;
   font-weight: 600;
 }
 
-.site-network-page summary:focus-visible,
-.site-network-site-row:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
+.site-network-rules-meta,
+.site-network-cluster-chip,
+.site-network-toggle-pill {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
 }
 
-@media (max-width: 760px) {
-  .site-network-page-head h2 {
-    font-size: 22px;
-  }
+.site-network-page summary:focus-visible,
+.site-network-site-row:focus-visible,
+.site-network-switch input:focus-visible + .site-network-switch-track {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
 }

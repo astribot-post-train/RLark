@@ -205,3 +205,9 @@
 .astribot-disclosure:not([open]) > :not(summary) {
   display: none;
 }
+
+@media (max-width: 760px) {
+  .astribot-page-head h2 {
+    font-size: 22px;
+  }
+}
