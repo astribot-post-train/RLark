@@ -1,19 +1,8 @@
-"""The robot's cameras, a container of the Addon s1u-robot (video): the one reader of the body's cameras (the
-vendor's /astribot_camera/<camera>/color_compress/compressed, received raw) for whoever looks, and their keeper; the
-whole description is astribot/docs/s1u-robot.md. Python 3.8.
-
-Read-only HTTP on the node's address (S1U_NODE_ADDRESS), port PORT, which RLark's Gateway reaches through the API
-server's proxy of this Pod:
-    GET /cameras                       the report: state, each view's state, fps, age and place on the ladder
-    GET /cameras/<view>.jpg            the newest JPEG (X-Age-Seconds)
-    GET /cameras/<view>/stream?fps=N&scale=S&kbps=K    multipart JPEGs, optionally re-encoded at 1/S, capped at K kbit/s
-    GET /cameras/wall.jpg, /cameras/wall/stream        the four views in one image
-    GET /body-state                    the read-only body observer's snapshot (body_observer.py)
-    PUT, DELETE /cameras/<view>/h264-lease/<reader>    the H.264 publisher's lease (camera_rtsp.py)
-
-A camera is ok | slow | stale | absent. Every camera silent at once is a driver that is gone: it is started (revive).
-A camera down for SETTLE_SECONDS climbs a ladder (camera_recovery.Recovery), each step an Event on the Node. The state
-is on the Node: label rlark.io/camera-state ok | recovering | degraded | stuck, annotation rlark.io/cameras the report.
+"""The robot's cameras, a container of the Addon s1u-robot (video): the one reader of the body's cameras (the vendor's
+TOPIC, received raw) for whoever looks, and their keeper. It serves camera_http.py's paths read-only on the node's
+address (S1U_NODE_ADDRESS), port PORT, which RLark's Gateway reaches through the API server's proxy of this Pod. The
+paths, the cameras' states and their ladder (camera_recovery.py) are described in astribot/docs/s1u-robot.md.
+Python 3.8.
 """
 
 import json

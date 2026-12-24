@@ -2,16 +2,8 @@
 astribot/docs/s1u-robot.md. Standard library only (/usr/bin/python3); privileged for the hardware clock's device, in
 the host's PID namespace.
 
-The vendor's time chain (ptp4l, phc2sys) is left as it is; this trims its root, the NIC's hardware clock phc2sys
-reads: every PERIOD_SECONDS it measures the system clock against the site's time source by SNTP
-(S1U_SITE_TIME_SOURCE) and sets that clock's frequency (a PI servo within LIMIT_PPM, its learned rate kept in SERVO).
-A clock more than LOCKED_SECONDS off is jumped, only while the vendor's driver is stopped; an exchange longer than
-ROUND_TRIP_SECONDS steers only by what is proven beyond half its round trip. While more than one phc2sys writes the
-system clock it is contested: nothing is measured, and the surplus copies are ended once a boot (time_chain.py). It
-also answers NTP on the robot's own network for the Orin (ntp.py).
-
-The state is on the Node: label rlark.io/clock-state (locked | slewing | imprecise | contested | no_source |
-unreachable | no_hardware_clock), annotation rlark.io/clock-report, and in /run/rlark/s1u/clock.json on the host.
+The vendor's time chain (time_chain.py) is left as it is; this trims its root, the NIC's hardware clock phc2sys reads,
+by the site's time source (ntp.py), and jumps it only while the vendor's driver is stopped.
 """
 import ctypes
 import json
@@ -125,8 +117,9 @@ class Keeper:
         """One pass: (state, wait, report)."""
         chain = time_chain.copies()
         device = time_chain.hardware_clock([command for _, command in time_chain.processes()])
-        if device and len(time_chain.writers(chain)) > 1:
-            return "contested", PERIOD_SECONDS, self.contested(chain, device)
+        writers = len(time_chain.copies_of(chain, "phc2sys"))
+        if device and writers > 1:
+            return "contested", PERIOD_SECONDS, self.contested(chain, writers, device)
         if not self.source:
             return "no_source", PERIOD_SECONDS, None
         if device is None:  # the vendor's phc2sys is not up (yet)
@@ -141,9 +134,9 @@ class Keeper:
         return state, PERIOD_SECONDS, self.report(device, round(ppm, 2), offset_ms=round(offset * 1e3, 3),
                                                   round_trip_ms=round(round_trip * 1e3, 3))
 
-    def contested(self, chain, device):
-        """More than one phc2sys writes the system clock: the trim zeroed, the surplus copies ended once a boot when
-        idle."""
+    def contested(self, chain, writers, device):
+        """More than one phc2sys (``writers``) writes the system clock: the trim zeroed, the surplus copies ended once a
+        boot when idle."""
         adjust(device, ppm=0.0)
         repaired = os.path.exists(time_chain.REPAIRED)
         ending = [] if repaired else time_chain.surplus(chain, time_chain.monitored())
@@ -152,7 +145,7 @@ class Keeper:
             ending = []
         elif repaired and self.label != "contested":
             print("Clock: contested again after this boot's repair: left to the vendor", flush=True)
-        return self.report(device, 0.0, contested=len(time_chain.writers(chain)), surplus=len(ending))
+        return self.report(device, 0.0, contested=writers, surplus=len(ending))
 
     def steer(self, device, offset, round_trip):
         """(state, the frequency to set in ppm) for one measurement; a clock too far off is jumped while idle."""

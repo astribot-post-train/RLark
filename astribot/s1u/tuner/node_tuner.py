@@ -1,21 +1,8 @@
-"""The node tuner of the Addon s1u-robot, on every S1U robot x86; the whole description is astribot/docs/s1u-robot.md.
-Standard library only (any image with python3, bash and nsenter). Usage: node_tuner.py [--once]
-
-- node_profile.sh install once, then apply and status every minute, in the host's namespaces; the result on the Node:
-  label rlark.io/node-profile-state = ok | drift | kubelet-restart-required, annotation rlark.io/node-profile-report;
-- one maintenance at a time (maintenance.py), under the lease that lowers the robot and keeps sessions off it: the
-  kubelet restart the profile needs (S1U_NODE_REBOOT idle), a restart a person asks for (restart_request.py: labels
-  rlark.io/restart-request and station.rlark.io/operator-command-restart), the Orin container's switch of a payload, the
-  jump of the clock.
-  None waits for a Run; none begins under an emergency stop or a fault, and with S1U_NODE_POWER_OFF attended an
-  operator's restart of a powered robot waits for a person. Where it stands: label rlark.io/maintenance-state,
-  annotations rlark.io/maintenance and rlark.io/node-profile-restart (each restart's attempts); S1U_NODE_ROLLOUT
-  paused holds every maintenance;
-- the robot's restart the host's station-gateway asks for when the site is gone for minutes (link_restart.py);
-- the node's conformance to the S1U specification (node_spec.py), its body, images, ssh keys and self-check
-  (node_report.py), and /run/rlark/s1u/robot.json, which starts the device layer.
-
-With S1U_NODE_WANTED removed it takes the profile back instead (node_profile.sh uninstall)."""
+"""The node tuner of the Addon s1u-robot, on every S1U robot x86: the host follows the node profile (node_profile.sh),
+one maintenance at a time runs under the lease that lowers the robot (maintenance.py, restart_request.py,
+link_restart.py), and the Node says what the host is and where it stands (node_report.py). With S1U_NODE_WANTED removed
+it takes the profile back instead. The whole description is astribot/docs/s1u-robot.md.
+Standard library only (any image with python3, bash and nsenter). Usage: node_tuner.py [--once]"""
 import functools
 import hashlib
 import json

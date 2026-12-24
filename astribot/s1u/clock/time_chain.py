@@ -47,12 +47,8 @@ def copies():
     return found
 
 
-def writers(chain):
-    return [copy for copy in chain if os.path.basename(copy["command"][0]) == "phc2sys"]
-
-
-def servers(chain):
-    return [copy for copy in chain if os.path.basename(copy["command"][0]) == "ptp4l"]
+def copies_of(chain, program):
+    return [copy for copy in chain if os.path.basename(copy["command"][0]) == program]
 
 
 def monitored():
@@ -78,10 +74,10 @@ def surplus(chain, held):
     """The copies of ``chain`` to end: of the phc2sys that follow one NIC's clock, where there are several, and of that
     NIC's ptp4l, all but one each. The one that stays writes to what is in ``held`` (monitored), if that is so of
     exactly one of each, so that the two belong together; else the newest of each."""
-    doubled = []
-    for interface in {tuple(option(copy["command"], "-s")) for copy in writers(chain)}:
-        following = on_interface(writers(chain), "-s", list(interface))
-        serving = on_interface(servers(chain), "-i", list(interface))
+    writers, doubled = copies_of(chain, "phc2sys"), []
+    for interface in {tuple(option(copy["command"], "-s")) for copy in writers}:
+        following = on_interface(writers, "-s", list(interface))
+        serving = on_interface(copies_of(chain, "ptp4l"), "-i", list(interface))
         if len(following) > 1:
             doubled += [group for group in (following, serving) if len(group) > 1]
     read = [[copy for copy in group if copy["stdout"] in held] for group in doubled]

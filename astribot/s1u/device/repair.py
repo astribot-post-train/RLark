@@ -1,19 +1,7 @@
 """The robot's repair pipeline, run inside the power service, which holds the driver and the motors: what the cameras'
 ladder (cameras.py) and the power convergence (convergence.py) did not bring back is repaired step by step, each step
-recorded with what the robot showed at it, and the site called once no step helped; the whole description is
-astribot/docs/s1u-robot.md.
-
-A fault (fault.py): a stuck camera, a failed self-check, the vendor's error codes, its control process gone while the
-robot is wanted home, a driver that does not stay up, or a joint past its limit. The STEPS, each tried once, from the
-driver step: limit (limit_step.py), driver, power, reboot, call; the ones that cannot help against the cause are passed
-over (helping). The same kind of fault (KINDS) back within REPEAT_SECONDS goes on after the step that last repaired it;
-back within REPEAT_CALLED_SECONDS of a pipeline whose steps ended in a call, it is called at once. After each step the
-fault is judged again once the cameras and the self-check had their time (settled). A call names the parts (name_parts)
-and ends once the robot showed no fault for CLEAR_SECONDS (cleared); a joint found past its limit under a call is still
-moved back. The robot is touched only while no maintenance holds it and its emergency stop is not pressed; a Run that
-holds it is taken from it meanwhile. A robot not wanted ready calls at once. What happened is the Node's annotation
-rlark.io/repair and label rlark.io/repair-state (idle | acting | verifying | waiting | repaired | called |
-acknowledged), an Event for each step, and every pipeline that ended a line of the host's log (repair_record.py).
+recorded with what the robot showed at it (repair_record.py), and the site called once no step helped. The faults
+(fault.py), the STEPS, when each is passed over and what ends a call are described in astribot/docs/s1u-robot.md.
 """
 import threading
 import time

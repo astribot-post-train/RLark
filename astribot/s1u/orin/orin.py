@@ -1,28 +1,11 @@
 """Each S1U robot's x86 keeps its own Orin, a container of the Addon s1u-robot: every minute it logs into the Orin
-over the robot's internal network and makes it what the Addon declares; the whole description is
-astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
-
-- the x86's uplink (s1u-orin-uplink.service, also handed to a new Orin as the Addon's bootstrap/orin-uplink.sh), the
-  NTP names the Orin's start script waits for, the cameras' USB rule, people's ssh keys, the site's adb key;
-- the vendor process S1U_ORIN_STOPPED ended and its launcher line commented out;
-- the camera library patched to stamp each frame with when it was taken, the head on color and depth or color only
-  as the Addon's headDepth says, the wrists at 1280x720 color only, the head's stream kept over USB errors (uvckeep.c)
-  unless headStreamKeeper is off,
-  all by camera_timestamps.py, under the node tuner's lease like a payload, since it restarts the camera driver;
-- the declared payloads (orinPayloads) as ~/rl/NAME.<version>, switched only when the node tuner allows it
-  (/run/rlark/s1u/rollout), and each one's service health;
-- the camera service's requests (orin_cameras.py) and VR headset adb probe (orin_vr.py).
+(orin_ssh.py, its host key trusted by orin_trust.py) over the robot's internal network and makes it what the Addon
+declares; the whole description is astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
 
 What the Orin's system must have is orin_host.py's, its account's keys orin_keys.py's, what it switches to under the
-lease orin_payloads.py's; the programs that run on the Orin itself are camera_timestamps.py and those in remote/, which
-the robot's return to its vendor runs there as well (orin_release.py).
-
-The login (orin_ssh.py) is the Addon's secret orinAccessSecret at /orin-access. The Orin's host key (orin_trust.py) is
-trusted on first use and kept on the Node (s1u.rlark.io/orin-host-key); a changed one stops everything until a person
-confirms it
-(s1u.rlark.io/orin-host-key-confirm) or RLark rotated it (rlark.io/entry-host-key). The state is on the Node: label
-s1u.rlark.io/orin-state (ok | updating | no_access | unreachable | login_failed | identity_changed | payload_down |
-time_chain_down | failed | removing | removed), annotation s1u.rlark.io/orin the whole state.
+node tuner's lease orin_payloads.py's (the camera files among it: they restart the camera driver), the camera service's
+requests orin_cameras.py's, the VR headsets orin_vr.py's. The programs that run on the Orin itself are
+camera_timestamps.py and those in remote/, which the robot's return to its vendor runs there as well (orin_release.py).
 """
 import json
 import os
