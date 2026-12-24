@@ -4,15 +4,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
@@ -23,23 +20,6 @@ const (
 	joinSweepEvery = time.Hour
 )
 
-// HandleListNodeJoins answers GET /api/v1/station/node-joins?cluster_id=: the cluster's joins, running ones first,
-// then the newest.
-func (g *Service) HandleListNodeJoins(c *gin.Context) {
-	clusterID := c.Query("cluster_id")
-	if clusterID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id is required"})
-		return
-	}
-	items, err := NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)
-	if err != nil {
-		g.http.RespondKubeError(c, "list node joins: "+err.Error(), err)
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"items": items})
-}
-
 // NodeJoinsOf lists a cluster's joins but the expired ones, running ones first and then the newest.
 func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID string) ([]rlarkv1alpha1.NodeJoin, error) {
 	ofCluster := metav1.ListOptions{LabelSelector: nodeJoinClusterLabel + "=" + clusterID}
@@ -47,12 +27,9 @@ func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID 
 	if err != nil {
 		return nil, err
 	}
-	items := make([]rlarkv1alpha1.NodeJoin, 0, len(joins.Items))
-	for _, j := range joins.Items {
-		if !joinExpired(&j) {
-			items = append(items, j)
-		}
-	}
+	// Never nil: a cluster without joins is answered an empty list.
+	items := append([]rlarkv1alpha1.NodeJoin{}, joins.Items...)
+	items = slices.DeleteFunc(items, func(j rlarkv1alpha1.NodeJoin) bool { return joinExpired(&j) })
 	runningFirst := map[rlarkv1alpha1.ClusterProvisionPhase]int{rlarkv1alpha1.ClusterProvisionRunning: -1}
 	slices.SortStableFunc(items, func(a, b rlarkv1alpha1.NodeJoin) int {
 		return cmp.Or(runningFirst[a.Status.Phase]-runningFirst[b.Status.Phase], b.CreationTimestamp.Compare(a.CreationTimestamp.Time))
@@ -77,11 +54,8 @@ func (g *Service) deleteExpiredJoins(ctx context.Context) error {
 	}
 	var failed []error
 	for _, j := range joins.Items {
-		if !joinExpired(&j) {
-			continue
-		}
-		if err := client.Delete(ctx, j.Name, deleteAsRead(&j)); err != nil && !apierrors.IsNotFound(err) {
-			failed = append(failed, err)
+		if joinExpired(&j) {
+			failed = append(failed, deleteAsRead(ctx, &j, client.Delete))
 		}
 	}
 	return errors.Join(failed...)

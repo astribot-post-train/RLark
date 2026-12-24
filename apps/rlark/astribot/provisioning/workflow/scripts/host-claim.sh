@@ -13,7 +13,7 @@ refuse() {
   exit 1
 }
 
-# lock_host: held until the script ends or unlocks fd 8.
+# lock_host: held until the script ends.
 lock_host() {
   install -d /var/lib/rlark
   exec 8>"$marker.lock"

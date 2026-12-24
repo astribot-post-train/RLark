@@ -3,50 +3,19 @@ package workflow
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
-	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 )
-
-// HandleClearClusterProvision answers POST /api/v1/cluster-provisions/:name/clear: a making that stopped half way,
-// or the record of one whose cluster was deleted, is taken away so that the site, the cluster's name and the machine
-// can be used again. Until then they are held: the SiteNetwork has the site, the control plane's name and the hub by
-// its key, and a new cluster of the name is refused. It answers what it did, a line a step.
-func (g *Service) HandleClearClusterProvision(c *gin.Context) {
-	var req clusterProvisionRequest
-	if !g.http.BindJSON(c, &req) {
-		return
-	}
-	p, found := g.provisionOf(c)
-	if !found {
-		return
-	}
-	clearing, err := g.startProvisionClear(c.Request.Context(), p, req)
-	if err != nil {
-		g.respondProvisionError(c, err)
-		return
-	}
-	defer g.provisions.end(p.Name)
-	defer clearing.discard()
-	if err := clearing.takeBack(c.Request.Context()); err != nil {
-		c.JSON(clearStoppedStatus(err), gin.H{"success": false, "message": err.Error(), "steps": clearing.steps})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "steps": clearing.steps})
-}
 
 // provisionClear takes away what a making left, and then its record. It is the making's run, not started: it logs in to
 // the machine with the request's password, and without one leaves it as it is.
@@ -62,7 +31,7 @@ type provisionClear struct {
 // startProvisionClear holds the making for its clear, which logs in as the request's user when it gives one, or says why
 // it cannot be cleared.
 func (g *Service) startProvisionClear(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req clusterProvisionRequest,
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req stoppedRunRequest,
 ) (*provisionClear, error) {
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -89,12 +58,12 @@ func (g *Service) startProvisionClear(
 // machineUnsettled that it reached the machine, of which the request says nothing.
 func clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, machineUnsettled bool) error {
 	switch {
-	case cluster != nil && !clusterBoundToProvision(cluster, p, types.UID(p.Annotations[provisionClusterReceipt])):
-		return conflict("the live Cluster UID is not bound to this provision")
+	case cluster != nil && !clusterBoundToProvision(cluster, p):
+		return conflict(errClusterNotBound.Error())
 	case cluster != nil && p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 		return conflict("cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared")
 	case machineUnsettled && p.Spec.Machine != nil:
-		return &refusal{status: http.StatusBadRequest, kind: InvalidRequest,
+		return &refusal{kind: InvalidRequest,
 			message: "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
 	}
 	return nil
@@ -105,15 +74,15 @@ func clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Clus
 func (r *provisionClear) takeBack(ctx context.Context) error {
 	g, p := r.g, r.p
 	// Declarations that are not the making's own stop the clear before the machine is touched.
-	declared := false
 	network, err := g.siteNetwork(ctx)
-	if err == nil {
-		declared, err = verifyProvisionNetwork(p, network)
-	}
-	if err != nil && !errors.Is(err, errNoSiteNetwork) {
+	if err != nil {
 		return err
 	}
-	if err := r.putMachineBack(ctx); err != nil {
+	declared, err := verifyProvisionNetwork(p, network)
+	if err != nil {
+		return err
+	}
+	if err := r.first().putBack(ctx, r.reached, &r.steps); err != nil {
 		return err
 	}
 	if err := r.credentials(ctx); err != nil {
@@ -132,7 +101,7 @@ func (r *provisionClear) takeBack(ctx context.Context) error {
 		r.steps.did("deleted the cluster %s this making created", p.Name)
 	}
 	provisions := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
-	if err := provisions.Delete(ctx, p.Name, deleteAsRead(p)); err != nil && !apierrors.IsNotFound(err) {
+	if err := deleteAsRead(ctx, p, provisions.Delete); err != nil {
 		return fmt.Errorf("delete the record of the making: %w", err)
 	}
 	r.steps.did("deleted the record of this making")
@@ -154,42 +123,12 @@ func (r *provisionClear) credentials(ctx context.Context) error {
 			r.steps.did("kept credential %s: it has no matching UID ownership record", credential)
 			continue
 		}
-		if err := client.Delete(ctx, credential.Name, deleteAsRead(secret)); err != nil && !apierrors.IsNotFound(err) {
+		if err := deleteAsRead(ctx, secret, client.Delete); err != nil {
 			return fmt.Errorf("delete the credential %s: %w", credential, err)
 		}
 		r.steps.did("deleted the credential %s this making created", credential)
 	}
 	return nil
-}
-
-// putMachineBack undoes what the stages did on the machine, when its password is given. A making that never reached the
-// control-plane stage has only its installer and RLark's login key there.
-func (r *provisionClear) putMachineBack(ctx context.Context) error {
-	p := r.p
-	if p.Spec.Machine == nil {
-		if err := r.g.withdrawCode(ctx, p); err != nil {
-			return err
-		}
-		r.steps.did("machine %s: its code and what it handed over are deleted; "+
-			"if it already is the control plane, run sudo %s/station-bootstrap control-plane undo on it", p.Spec.NodeName, provisioning.BootstrapDir)
-		return nil
-	}
-	machine := machineClear{
-		address: p.Spec.Machine.Address, dial: r.dial, nothingBegun: "the making had begun no control plane on it",
-		stillThere: "undo its old control plane on it before using it again",
-	}
-	if r.reached {
-		machine.undo = func(machine provisioning.Machine) (string, error) {
-			// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
-			out, err := machine.Run(context.WithoutCancel(ctx), provisionHostScript(p.UID, "clear_host"), nil, nil)
-			if err != nil {
-				return "", fmt.Errorf("put the machine back: %w", err)
-			}
-			return fmt.Sprintf("removed RLark's login key and the control plane and tunnel this making created (%s)",
-				provisioning.LastLine(out, "control plane")), nil
-		}
-	}
-	return machine.run(ctx, len(r.password) == 0 || p.Status.HostKey == "", &r.steps)
 }
 
 // network takes the provision's own declarations out of the SiteNetwork. Station admissions and enrollments belong to
@@ -216,8 +155,8 @@ func (r *provisionClear) network(ctx context.Context) error {
 	return nil
 }
 
-// An incomplete ownership receipt must keep the provisioning record available
-// for recovery. An absent declaration, including one already cleared, is safe.
+// verifyProvisionNetwork says whether there are declarations of the making's to remove. An incomplete ownership receipt must
+// keep the record available for recovery; an absent declaration, including one already cleared, is safe.
 func verifyProvisionNetwork(p *rlarkv1alpha1.ClusterProvision, network *stationv1alpha1.SiteNetwork) (bool, error) {
 	owner, receipt := provisionNetworkReceipt(p, network)
 	present, matches := provisionNetworkDeclared(p, network)

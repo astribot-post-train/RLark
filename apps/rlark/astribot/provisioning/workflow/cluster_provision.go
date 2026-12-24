@@ -8,10 +8,9 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // The stages of a cluster's making from one machine.
@@ -68,35 +67,52 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 			g.newProvisionRun(p.Name, "").start(ctx, p.Status.Stage)
 			continue
 		}
-		if err := g.interruptProvision(ctx, p.Name, p.Status.Stage); err != nil {
+		// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
+		if p.Status.Stage == stageAccept {
+			jobs := g.kubeClient.RlinfV1alpha1().Jobs()
+			if err := client.IgnoreNotFound(jobs.Delete(ctx, checkJobName(p.Name), metav1.DeleteOptions{})); err != nil {
+				return fmt.Errorf("delete the check Job of %s: %w", p.Name, err)
+			}
+		}
+		if err := g.newProvisionRun(p.Name, "").writeStatus(ctx, false, interruptedStage); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (g *Service) interruptProvision(ctx context.Context, name, stage string) error {
-	// The check Job of a making cut off while it ran holds a GPU of the new cluster, and nothing else deletes it.
-	if stage == stageAccept {
-		err := g.kubeClient.RlinfV1alpha1().Jobs().Delete(ctx, checkJobName(name), metav1.DeleteOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("delete the check Job of %s: %w", name, err)
-		}
+// retryProvision lets a making that stopped go on from its stage, or says why it does not.
+func (g *Service) retryProvision(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, request stoppedRunRequest,
+) (*rlarkv1alpha1.ClusterProvision, error) {
+	what := "the making of " + p.Name
+	err := retryRefusal(what, p.Status.Phase, p.Status.Stage, provisionStages)
+	if err == nil && p.Spec.Machine != nil {
+		p, err = changeAccount(ctx, p, &p.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
 	}
-	return g.writeProvisionStatus(ctx, name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-		interruptedStage(&status.StagedRunStatus)
-	})
+	if err == nil && !g.newProvisionRun(p.Name, request.Password).start(ctx, p.Status.Stage) {
+		err = conflict(what + " is running")
+	}
+	return p, err
 }
 
-// writeProvisionStatus changes the status of a ClusterProvision as it is now.
-func (g *Service) writeProvisionStatus(
-	ctx context.Context, name string, change func(*rlarkv1alpha1.ClusterProvisionStatus),
-) error {
-	client := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
-	return changeObject(ctx, name, client.Get, client.UpdateStatus, func(p *rlarkv1alpha1.ClusterProvision) error {
-		change(&p.Status)
-		return nil
-	})
+// firstMachine is what a making does another way when RLark logs in to its machine (sshMachine) than when the machine joins
+// by a code (codeMachine).
+type firstMachine interface {
+	declare(ctx context.Context) (string, error)
+	controlPlane(ctx context.Context) (string, error)
+	// adminConf is the administrator's kubeconfig of the cluster.
+	adminConf(ctx context.Context) ([]byte, error)
+	giveStorage(ctx context.Context) (string, error)
+	// putBack undoes what the stages did on the machine; reached: the control-plane stage had begun there.
+	putBack(ctx context.Context, reached bool, steps *clearSteps) error
+}
+
+func (r *provisionRun) first() firstMachine {
+	if r.p.Spec.Machine == nil {
+		return codeMachine{r}
+	}
+	return sshMachine{r}
 }
 
 type provisionStageFunc = func(*provisionRun, context.Context) (string, error)
@@ -104,7 +120,7 @@ type provisionStageFunc = func(*provisionRun, context.Context) (string, error)
 // onReservedCluster is the work of a stage after agent, which reserved the Cluster: it goes on with that one alone.
 func onReservedCluster(work provisionStageFunc) provisionStageFunc {
 	return func(r *provisionRun, ctx context.Context) (string, error) {
-		if err := r.g.checkProvisionCluster(ctx, r.p, types.UID(r.p.Annotations[provisionClusterReceipt])); err != nil {
+		if err := r.g.checkProvisionCluster(ctx, r.p); err != nil {
 			return "", err
 		}
 		return work(r, ctx)
@@ -116,8 +132,8 @@ func onReservedCluster(work provisionStageFunc) provisionStageFunc {
 var provisionStageFuncs = map[string]provisionStageFunc{
 	stagePrecheck:     (*provisionRun).precheck,
 	stageBundle:       (*provisionRun).bundle,
-	stageDeclare:      (*provisionRun).declare,
-	stageControlPlane: (*provisionRun).controlPlane,
+	stageDeclare:      func(r *provisionRun, ctx context.Context) (string, error) { return r.first().declare(ctx) },
+	stageControlPlane: func(r *provisionRun, ctx context.Context) (string, error) { return r.first().controlPlane(ctx) },
 	stageAgent:        (*provisionRun).agent,
 	stageStation:      onReservedCluster((*provisionRun).station),
 	stageAddons:       onReservedCluster((*provisionRun).addons),
@@ -125,11 +141,13 @@ var provisionStageFuncs = map[string]provisionStageFunc{
 }
 
 func (r *provisionRun) writeStatus(ctx context.Context, withFacts bool, change func(*rlarkv1alpha1.StagedRunStatus)) error {
-	return r.g.writeProvisionStatus(ctx, r.name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
+	client := r.g.kubeClient.RlinfV1alpha1().ClusterProvisions()
+	return changeObject(ctx, r.name, client.Get, client.UpdateStatus, func(p *rlarkv1alpha1.ClusterProvision) error {
 		if withFacts {
-			status.Facts = r.p.Status.Facts
+			p.Status.Facts = r.p.Status.Facts
 		}
-		change(&status.StagedRunStatus)
+		change(&p.Status.StagedRunStatus)
+		return nil
 	})
 }
 
@@ -159,8 +177,8 @@ func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}
 	if p.Status.HostKey == "" {
-		pin := func(status *rlarkv1alpha1.ClusterProvisionStatus) { status.HostKey = hostKey }
-		if err := r.g.writeProvisionStatus(ctx, p.Name, pin); err != nil {
+		pin := func(status *rlarkv1alpha1.StagedRunStatus) { status.HostKey = hostKey }
+		if err := r.writeStatus(ctx, false, pin); err != nil {
 			_ = machine.Close()
 			return nil, err
 		}

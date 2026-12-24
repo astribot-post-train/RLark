@@ -19,9 +19,10 @@ import (
 func (r *nodeJoinRun) nodeReady(ctx context.Context) (string, error) {
 	j := r.j
 	phase, readback := "", ""
-	err := r.g.await(5*time.Minute, func() string {
+	late := func() string {
 		return fmt.Sprintf("node %s is not Ready/Online after 5 min (phase %q): see its kubelet and node-agent", j.Spec.NodeName, phase)
-	}, func() (bool, error) {
+	}
+	err := r.g.await(5*time.Minute, late, func() (bool, error) {
 		node, err := r.g.kubeClient.RlinfV1alpha1().Nodes(j.Spec.ClusterID).Get(ctx, j.Spec.NodeName, metav1.GetOptions{})
 		if err != nil {
 			return false, err
@@ -50,9 +51,10 @@ func (r *nodeJoinRun) station(ctx context.Context) (string, error) {
 	node := r.j.Spec.NodeName
 	var phase stationv1alpha1.NetworkEnrollmentPhase
 	address, state := "", ""
-	if err := r.g.await(3*time.Minute, func() string {
+	late := func() string {
 		return fmt.Sprintf("after 3 min the network enrollment is %q and the admission %q (see station-agent's log on the node)", phase, state)
-	}, func() (bool, error) {
+	}
+	err := r.g.await(3*time.Minute, late, func() (bool, error) {
 		enrollment, err := r.g.networkEnrollment(ctx, r.namespace, node)
 		if err != nil {
 			return false, err
@@ -66,7 +68,8 @@ func (r *nodeJoinRun) station(ctx context.Context) (string, error) {
 		}
 		state = nodeadmission.ViewOf(&admission, time.Now()).State
 		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && state == nodeadmission.StateJoined, nil
-	}); err != nil {
+	})
+	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Enrolled %s; admission Joined", address), nil

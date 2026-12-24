@@ -90,7 +90,7 @@ const fakeInstaller = "installer bytes"
 
 // testProvisionRun is the run of p, logged in to machine, if any.
 func testProvisionRun(g *Service, machine provisioning.Machine, p *rlarkv1alpha1.ClusterProvision) *provisionRun {
-	run := g.newProvisionRun("", "")
+	run := g.newProvisionRun(p.Name, "")
 	run.machine, run.p = machine, p
 	return run
 }

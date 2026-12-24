@@ -34,7 +34,7 @@ func TestANewClustersAddonsAreTheNewest(t *testing.T) {
 				Spec:       rlarkv1alpha1.AddonSpec{AddonName: "nvidia-gpu", Version: c.installed},
 				Status:     rlarkv1alpha1.AddonStatus{Phase: rlarkv1alpha1.AddonPhaseReady},
 			})
-			g.hooks.PublishAddonPackage = func(_ context.Context, _, addon, version string) (addons.ItemMeta, error) {
+			g.hooks.PublishAddonPackage = func(_ context.Context, _, addon, version string, _ map[string]string) (addons.ItemMeta, error) {
 				var meta addons.ItemMeta
 				meta.Name, meta.Version = addon, version
 				return meta, nil

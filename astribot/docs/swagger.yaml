@@ -481,7 +481,6 @@ paths:
                 machine_name: {type: string, description: Scanned Machine name; binds this NodeJoin to the candidate and enables its site's relay fallback}
                 host_key: {type: string, description: Pinned SSH fingerprint read during discovery}
                 host_key_algorithm: {type: string, description: Pinned SSH host-key algorithm read during discovery}
-                machine_type: {type: string, enum: [Server]}
                 machine_model: {type: string, description: Optional server model hint}
                 labels: {type: object, additionalProperties: {type: string}}
                 address: {type: string, description: The machine's IP address or host name}

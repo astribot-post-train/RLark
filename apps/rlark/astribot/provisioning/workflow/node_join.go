@@ -29,8 +29,7 @@ var joinStages = []string{
 // joinDiskFloor is the free space /var/lib needs for the installer and a node's images.
 const joinDiskFloor = 20 << 30
 
-// joinStageFuncs are the stages' work. Each returns what it read back, or skipped with why it had nothing to do; it
-// records what it found or chose in the Status.Facts of the run's NodeJoin, which is written with its stage.
+// joinStageFuncs are the stages' work, as provisionStageFuncs; one that has nothing to do returns skipped with why.
 var joinStageFuncs = map[string]func(*nodeJoinRun, context.Context) (string, error){
 	stagePrecheck:  (*nodeJoinRun).precheck,
 	stageBundle:    (*nodeJoinRun).bundle,
@@ -61,18 +60,6 @@ func (g *Service) newNodeJoinRun(name, namespace, password, sudoPassword string)
 
 func NodeJoinName(cluster, node string) string { return cluster + "." + node }
 
-// writeJoinStatus changes the status of a NodeJoin as it is now.
-func (g *Service) writeJoinStatus(ctx context.Context, name string, change func(*rlarkv1alpha1.NodeJoinStatus)) error {
-	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	return changeObject(ctx, name, client.Get, client.UpdateStatus, func(j *rlarkv1alpha1.NodeJoin) error {
-		if j.Annotations[nodeJoinCleanupAnnotation] != "" {
-			return admissionCleanupConflict(j, "the SSH join is being cleared; retry cleanup")
-		}
-		change(&j.Status)
-		return nil
-	})
-}
-
 // InterruptNodeJoins marks every join that was running when the Gateway stopped: it stopped where it was, and is
 // retried from there. A unit rlark-join still running on the machine is followed again by the retry.
 func (g *Service) InterruptNodeJoins(ctx context.Context) error {
@@ -84,26 +71,44 @@ func (g *Service) InterruptNodeJoins(ctx context.Context) error {
 		if j.Status.Phase != rlarkv1alpha1.ClusterProvisionRunning {
 			continue
 		}
-		interrupt := func(status *rlarkv1alpha1.NodeJoinStatus) { interruptedStage(&status.StagedRunStatus) }
-		if err := g.writeJoinStatus(ctx, j.Name, interrupt); err != nil {
+		if err := g.newNodeJoinRun(j.Name, "", "", "").writeStatus(ctx, false, interruptedStage); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *nodeJoinRun) writeStatus(ctx context.Context, withFacts bool, change func(*rlarkv1alpha1.StagedRunStatus)) error {
-	return r.g.writeJoinStatus(ctx, r.name, func(status *rlarkv1alpha1.NodeJoinStatus) {
-		if withFacts {
-			status.Facts = r.j.Status.Facts
-		}
-		change(&status.StagedRunStatus)
-	})
+// joinRetryRefusal is why the join does not go on from its stage, if it does not.
+func joinRetryRefusal(j *rlarkv1alpha1.NodeJoin) error {
+	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
+		return conflict("the SSH join is being cleared; retry cleanup")
+	}
+	return retryRefusal("the join of "+j.Spec.NodeName, j.Status.Phase, j.Status.Stage, joinStages)
 }
 
-// saveFacts writes the facts of the stage that runs, before its end.
-func (r *nodeJoinRun) saveFacts(ctx context.Context) error {
-	return r.writeStatus(ctx, true, func(*rlarkv1alpha1.StagedRunStatus) {})
+// retryNodeJoin lets a join that joinRetryRefusal does not refuse go on from its stage.
+func (g *Service) retryNodeJoin(
+	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace string, request stoppedRunRequest,
+) (*rlarkv1alpha1.NodeJoin, error) {
+	j, err := changeAccount(ctx, j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	if err == nil && !g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword).start(ctx, j.Status.Stage) {
+		err = conflict("the join of " + j.Spec.NodeName + " is running")
+	}
+	return j, err
+}
+
+func (r *nodeJoinRun) writeStatus(ctx context.Context, withFacts bool, change func(*rlarkv1alpha1.StagedRunStatus)) error {
+	client := r.g.kubeClient.RlinfV1alpha1().NodeJoins()
+	return changeObject(ctx, r.name, client.Get, client.UpdateStatus, func(j *rlarkv1alpha1.NodeJoin) error {
+		if j.Annotations[nodeJoinCleanupAnnotation] != "" {
+			return admissionCleanupConflict(j, "the SSH join is being cleared; retry cleanup")
+		}
+		if withFacts {
+			j.Status.Facts = r.j.Status.Facts
+		}
+		change(&j.Status.StagedRunStatus)
+		return nil
+	})
 }
 
 func (r *nodeJoinRun) read(ctx context.Context) (err error) {

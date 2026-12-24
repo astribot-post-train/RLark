@@ -3,10 +3,8 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // clearSteps are what the clear of a making or a join has done so far, a line a step: they are answered also when it
@@ -29,13 +27,12 @@ type machineClear struct {
 
 // run undoes what the run did on the machine and takes RLark's login key off it. An untouched machine is only told of.
 func (m machineClear) run(ctx context.Context, untouched bool, steps *clearSteps) error {
-	switch {
-	case untouched && m.undo == nil:
-		steps.did("machine %s untouched (no password, or gone): %s; "+
-			"RLark's login key may be in root's authorized_keys", m.address, m.nothingBegun)
-		return nil
-	case untouched:
-		steps.did("machine %s untouched (no password, or gone): %s", m.address, m.stillThere)
+	if untouched {
+		left := m.stillThere
+		if m.undo == nil {
+			left = m.nothingBegun + "; RLark's login key may be in root's authorized_keys"
+		}
+		steps.did("machine %s untouched (no password, or gone): %s", m.address, left)
 		return nil
 	}
 	machine, err := m.dial(ctx)
@@ -55,12 +52,4 @@ func (m machineClear) run(ctx context.Context, untouched bool, steps *clearSteps
 	}
 	steps.did("machine %s: %s", m.address, done)
 	return nil
-}
-
-// clearStoppedStatus is the HTTP status of a clear that err stopped.
-func clearStoppedStatus(err error) int {
-	if apierrors.IsConflict(err) {
-		return http.StatusConflict
-	}
-	return http.StatusBadGateway
 }

@@ -17,7 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
+func TestEarlierTunnelRequiresNativeNodeAbsence(t *testing.T) {
 	const document = `{"publicKey":"original-key"}`
 	for _, tc := range []struct {
 		name, body, publicKey string
@@ -48,7 +48,7 @@ func TestHistoricalTunnelRequiresNativeNodeAbsence(t *testing.T) {
 	}
 }
 
-func TestHistoricalTunnelClaimRefusesChangedMarkerOrDocument(t *testing.T) {
+func TestEarlierTunnelClaimRefusesChangedMarkerOrDocument(t *testing.T) {
 	const oldDocument = `{"publicKey":"original-key"}`
 	j := &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: "new-attempt"}}
 	for _, tc := range []struct {
@@ -91,9 +91,9 @@ func joinOfBox(uid types.UID) *rlark.NodeJoin {
 	return &rlark.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: uid}, Spec: rlark.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box"}}
 }
 
-// inspectedHost is what inspect_takeover prints of a host without a marker, with the worker, if any, and the document.
+// inspectedHost is what inspect_takeover prints of a host without a marker, with the worker, if any, and the tunnel document.
 func inspectedHost(worker, document string) string {
-	return fmt.Sprintf("%smarker_digest=\ndocument_digest=%x\ndocument=%s\n", worker, sha256.Sum256([]byte(document)), base64Std(document))
+	return fmt.Sprintf("%smarker_digest=\ndocument_digest=%x\n", worker, sha256.Sum256([]byte(document)))
 }
 
 // What inspect_takeover prints of a host is what claim_takeover finds there, also for a worker named by its join.yaml.
@@ -179,7 +179,7 @@ func TestAWorkerIsResetWithTheRuntimeItsKubeletHas(t *testing.T) {
 	}
 }
 
-func TestHistoricalWorkerRequiresOriginalMemberAndNode(t *testing.T) {
+func TestEarlierWorkerRequiresOriginalMemberAndNode(t *testing.T) {
 	const server = "https://member-api:6443"
 	const config = `{"metadata":{"name":"cluster-info","namespace":"kube-public"},"data":{"kubeconfig":"apiVersion: v1\nkind: Config\nclusters:\n- name: member\n  cluster:\n    server: https://member-api:6443\n    certificate-authority-data: Y2E=\n"}}`
 	correct := fmt.Sprintf("box/%x/%s", sha256.Sum256([]byte(server+"\nca")), server)

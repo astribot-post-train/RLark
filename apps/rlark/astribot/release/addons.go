@@ -101,16 +101,13 @@ func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonS
 			return err
 		}
 	}
-	meta, err := addons.Publish(ctx, s.Core.CoreV1().ConfigMaps(namespace), namespace, object.Spec.AddonName, stated.Version)
-	if errors.Is(err, addons.ErrNotInCatalog) || errors.Is(err, addons.ErrPublishedOtherwise) {
+	values := Merged(AddonState{Values: object.Spec.Values}, stated).Values
+	meta, err := addons.Publish(ctx, s.Core.CoreV1().ConfigMaps(namespace), namespace, object.Spec.AddonName, stated.Version, values)
+	if errors.Is(err, addons.ErrNotInCatalog) || errors.Is(err, addons.ErrPublishedOtherwise) || errors.Is(err, addons.ErrMissingRequired) {
 		return fmt.Errorf("%s/%s: %w: %w", cluster, name, ErrRefused, err)
 	}
 	if err != nil {
 		return err
-	}
-	values := Merged(AddonState{Values: object.Spec.Values}, stated).Values
-	if missing := addons.MissingRequired(meta, values); len(missing) > 0 {
-		return fmt.Errorf("%s/%s: %w: required parameters are missing: %v", cluster, name, ErrRefused, missing)
 	}
 	object.Spec.Version, object.Spec.Values = meta.Version, values
 	write := typedobject.Update[rlark.Addon]

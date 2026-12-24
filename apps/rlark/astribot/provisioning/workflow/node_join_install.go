@@ -79,13 +79,14 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	if j.Annotations[nodeJoinNodeUID] != "" {
 		return errors.New("this SSH join already recorded a Node UID; refusing to issue a new code")
 	}
-	joinLabels := map[string]string{}
-	_ = json.Unmarshal([]byte(j.Annotations[nodeJoinInstallLabelsAnnotation]), &joinLabels)
 	request := &nodeadmission.IssueRequest{
-		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels,
+		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName,
 		Machine: &stationv1alpha1.NodeMachine{
 			Category: stationv1alpha1.MachineCategoryServer, Model: j.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation],
 		},
+	}
+	if err := json.Unmarshal([]byte(j.Annotations[nodeJoinInstallLabelsAnnotation]), &request.Labels); err != nil {
+		return fmt.Errorf("read the labels asked for with the join: %w", err)
 	}
 	login := joinLoginOf(j)
 	issued, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{

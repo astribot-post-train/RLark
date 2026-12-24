@@ -3,10 +3,8 @@ package workflow
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
@@ -14,9 +12,8 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // A join may name a Machine that discovery scanned: it is logged in to as it was scanned, and while the join is there
@@ -61,25 +58,25 @@ func scannedEntryOf(machine *stationv1alpha1.Machine) scannedEntry {
 	}
 }
 
+// repeatedBy is whether the request asks for the machine as it was scanned; what it leaves out it takes from the scan.
+func (e scannedEntry) repeatedBy(request *createNodeJoinRequest) bool {
+	return request.Address == e.address && cmp.Or(request.Port, e.port) == e.port &&
+		cmp.Or(request.HostKey, e.hostKey) == e.hostKey && cmp.Or(request.HostKeyAlgorithm, e.algorithm) == e.algorithm
+}
+
 // scannedCandidate reads the scanned Machine the request names and takes its address, port and host key, which the
 // request may only repeat.
 func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinRequest) (*stationv1alpha1.Machine, error) {
 	candidate, err := g.readMachine(ctx, request.MachineName)
 	if err != nil {
-		return nil, &refusal{status: http.StatusBadRequest, message: "scanned Machine is unavailable"}
+		return nil, &refusal{kind: InvalidRequest, message: "scanned Machine is unavailable"}
 	}
 	entry := scannedEntryOf(candidate)
-	// What the request leaves out is as it was scanned.
-	asked := entry
-	asked.address = request.Address
-	asked.hostKey = cmp.Or(request.HostKey, entry.hostKey)
-	asked.algorithm = cmp.Or(request.HostKeyAlgorithm, entry.algorithm)
-	asked.port = cmp.Or(request.Port, entry.port)
 	complete := entry.address != "" && entry.hostKey != "" && entry.algorithm != ""
 	switch {
 	case candidate.Status.Phase == "Joined" || candidate.Status.ClusterID != "" || candidate.Status.NodeName != "":
 		return nil, conflict("scanned Machine is already a joined node")
-	case !complete || asked != entry:
+	case !complete || !entry.repeatedBy(request):
 		return nil, conflict("scanned candidate identity changed; refresh discovery and review the host key")
 	case entry.admitted:
 		return nil, conflict("scanned Machine already has an admission")
@@ -90,7 +87,7 @@ func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinR
 }
 
 // claimScannedMachine records the join's admission on the scanned Machine, if it is still the one the login
-// reached, and marks join as its claimant. The patch carries the version read, so a concurrent change refuses it.
+// reached, and marks join as its claimant. A change since it was read refuses the write.
 func (g *Service) claimScannedMachine(
 	ctx context.Context, candidate *stationv1alpha1.Machine, request createNodeJoinRequest, join *rlarkv1alpha1.NodeJoin,
 ) error {
@@ -103,16 +100,12 @@ func (g *Service) claimScannedMachine(
 		return conflict("scanned candidate identity changed; refresh discovery and review before joining")
 	}
 	claim := uuid.NewString()
-	patch, _ := json.Marshal(map[string]any{
-		"metadata": map[string]any{
-			"resourceVersion": latest.ResourceVersion, "annotations": map[string]string{nodeJoinMachineClaim: claim},
-		},
-		"spec": map[string]any{"admit": stationv1alpha1.MachineAdmit{
-			ClusterID: request.ClusterID, Type: stationv1alpha1.MachineCategoryServer, Model: request.MachineModel, Labels: request.Labels,
-			RequestedBy: join.Spec.RequestedBy, RequestedAt: metav1.Now(),
-		}},
-	})
-	if _, err := g.machines().Patch(ctx, latest.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+	metav1.SetMetaDataAnnotation(&latest.ObjectMeta, nodeJoinMachineClaim, claim)
+	latest.Spec.Admit = &stationv1alpha1.MachineAdmit{
+		ClusterID: request.ClusterID, Type: stationv1alpha1.MachineCategoryServer, Model: request.MachineModel, Labels: request.Labels,
+		RequestedBy: join.Spec.RequestedBy, RequestedAt: metav1.Now(),
+	}
+	if _, err := typedobject.Update(ctx, g.machines(), latest); err != nil {
 		return changed
 	}
 	join.Labels[stationv1alpha1.MachineLabel] = candidate.Name
@@ -129,11 +122,8 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 	}
 	name := j.Labels[stationv1alpha1.MachineLabel]
 	machine, err := g.readMachine(ctx, name)
-	if apierrors.IsNotFound(err) {
-		return true, nil
-	}
 	if err != nil {
-		return true, err
+		return true, client.IgnoreNotFound(err)
 	}
 	admit := machine.Spec.Admit
 	if machine.Annotations[nodeJoinMachineClaim] != claim || admit == nil {
@@ -144,12 +134,8 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 	if admit.Type != stationv1alpha1.MachineCategoryServer {
 		return true, fmt.Errorf("machine %s admission changed; it was left in place", name)
 	}
-	patch, _ := json.Marshal(map[string]any{
-		"metadata": map[string]any{
-			"resourceVersion": machine.ResourceVersion, "annotations": map[string]any{nodeJoinMachineClaim: nil},
-		},
-		"spec": map[string]any{"admit": nil},
-	})
-	_, err = g.machines().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	delete(machine.Annotations, nodeJoinMachineClaim)
+	machine.Spec.Admit = nil
+	_, err = typedobject.Update(ctx, g.machines(), machine)
 	return true, err
 }

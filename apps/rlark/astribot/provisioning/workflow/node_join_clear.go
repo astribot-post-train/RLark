@@ -15,6 +15,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // joinClear takes away what a join left, as far as it got, and then its record. It is the join's run, not started: it
@@ -28,7 +29,7 @@ type joinClear struct {
 
 // startJoinClear holds the join for its clear, which logs in as the request's user when it gives one, or says why it
 // cannot be cleared.
-func (g *Service) startJoinClear(j *rlarkv1alpha1.NodeJoin, namespace, actor string, request nodeJoinRequest) (*joinClear, error) {
+func (g *Service) startJoinClear(j *rlarkv1alpha1.NodeJoin, namespace, actor string, request stoppedRunRequest) (*joinClear, error) {
 	if j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.nodeJoins.start(j.Name) {
 		return nil, conflict("the join of " + j.Spec.NodeName + " is running")
 	}
@@ -98,7 +99,7 @@ func (r *joinClear) takeBack(ctx context.Context) error {
 		}
 	}
 	joins := r.g.kubeClient.RlinfV1alpha1().NodeJoins()
-	if err := joins.Delete(ctx, r.j.Name, deleteAsRead(r.j)); err != nil && !apierrors.IsNotFound(err) {
+	if err := deleteAsRead(ctx, r.j, joins.Delete); err != nil {
 		return err
 	}
 	r.steps.did("deleted the record of this SSH join")
@@ -109,7 +110,7 @@ func (r *joinClear) takeBack(ctx context.Context) error {
 // that may have made an unreported Node it goes by the admission of the node's name and by the one an earlier clear of
 // the join retired; it never looks a native Node up by name.
 func (r *joinClear) plan(ctx context.Context) (clearPlan, *stationv1alpha1.NodeAdmission, error) {
-	j, facts := r.j, r.j.Status.Facts
+	j := r.j
 	switch {
 	case j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 		return leaveNode, nil, nil
@@ -123,30 +124,44 @@ func (r *joinClear) plan(ctx context.Context) (clearPlan, *stationv1alpha1.NodeA
 		return 0, nil, err
 	}
 	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, r.g.admissions(r.namespace), j.Spec.NodeName)
-	missing, retired := apierrors.IsNotFound(err), receipt.AdmissionUID
-	if err != nil && !missing {
+	if apierrors.IsNotFound(err) {
+		plan, err := r.planWithoutAdmission(receipt.AdmissionUID)
+		return plan, nil, err
+	}
+	if err != nil {
 		return 0, nil, err
 	}
-	// Not retired by this join, the code of a missing admission may have been redeemed: with the machine gone too, nothing
-	// shows whose the hub declaration is.
-	mayBeRedeemed := missing && facts.AdmissionIssuedAt != nil && retired == ""
-	switch {
-	case mayBeRedeemed && facts.DeclaredHub && r.machineGone:
-		return 0, nil, admissionCleanupConflict(j,
+	plan, err := r.planWithAdmission(&admission, receipt.AdmissionUID)
+	return plan, &admission, err
+}
+
+// planWithoutAdmission is the plan when no admission has the node's name. Not retired by this join, its code may have
+// been redeemed: with the machine gone too, nothing shows whose the hub declaration is.
+func (r *joinClear) planWithoutAdmission(retired types.UID) (clearPlan, error) {
+	facts := r.j.Status.Facts
+	mayBeRedeemed := facts.AdmissionIssuedAt != nil && retired == ""
+	if mayBeRedeemed && facts.DeclaredHub && r.machineGone {
+		return 0, admissionCleanupConflict(r.j,
 			"issued admission is missing, so the SSH join and its Hub declaration require ownership verification")
-	case missing:
-		return undoUnredeemed, nil, nil
-	case r.unusedCode(&admission) && (retired == "" || retired == admission.UID):
-		return retireAdmission, &admission, nil
-	case r.unusedCode(&admission):
-		return 0, nil, admissionCleanupConflict(j, "the Admission identity does not match the original cleanup")
+	}
+	return undoUnredeemed, nil
+}
+
+// planWithAdmission is the plan when an admission has the node's name; an earlier clear of the join retired the one of
+// UID retired, if it is not empty.
+func (r *joinClear) planWithAdmission(admission *stationv1alpha1.NodeAdmission, retired types.UID) (clearPlan, error) {
+	switch unused := r.unusedCode(admission); {
+	case unused && retired != "" && retired != admission.UID:
+		return 0, admissionCleanupConflict(r.j, "the Admission identity does not match the original cleanup")
+	case unused:
+		return retireAdmission, nil
 	case retired != "":
-		return 0, nil, admissionCleanupConflict(j, "an Admission that replaced or consumed the retired code is still present")
+		return 0, admissionCleanupConflict(r.j, "an Admission that replaced or consumed the retired code is still present")
 	case !r.machineGone:
-		return 0, nil, errors.New("the admission may already belong to a Node; " +
+		return 0, errors.New("the admission may already belong to a Node; " +
 			"use Site Nodes to inspect it or select machine_gone to clear only the SSH attempt")
 	}
-	return preserveAdmission, nil, nil
+	return preserveAdmission, nil
 }
 
 // unusedCode is whether the admission is of this join's own code, which no machine has redeemed.
@@ -190,7 +205,10 @@ func (r *joinClear) putMachineBack(ctx context.Context) error {
 			return "removed the tunnel this join built and RLark's login key", nil
 		}
 	}
-	return machine.run(ctx, r.machineGone || len(r.password) == 0, &r.steps)
+	// A join the Gateway stopped in before it wrote its first status has no host key: the password would go to whatever
+	// answers at the address.
+	untouched := r.machineGone || len(r.password) == 0 || r.j.Status.HostKey == ""
+	return machine.run(ctx, untouched, &r.steps)
 }
 
 // removeJoinedNode submits a repeatable removal of the native Node recorded by the installer.
@@ -198,24 +216,18 @@ func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 	j, uid := r.j, r.j.Annotations[nodeJoinNodeUID]
 	requestID := "clear-" + string(j.UID)
 	name := stationv1alpha1.NodeOperationName(j.Spec.ClusterID, requestID)
-	operation, err := typedobject.Encode(&stationv1alpha1.NodeOperation{
+	operation := &stationv1alpha1.NodeOperation{
 		TypeMeta: metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "NodeOperation"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   r.namespace,
-			Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID)},
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.namespace,
+			Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID)}},
 		Spec: stationv1alpha1.NodeOperationSpec{
 			RequestID: requestID, Action: "Remove", ClusterID: j.Spec.ClusterID,
 			NodeName: j.Spec.NodeName, NodeUID: uid, RequestedBy: r.actor,
 		},
-	})
-	if err != nil {
-		return err
 	}
 	resource := r.g.stationClient.Resource(stationresource.NodeOperationGVR).Namespace(r.namespace)
 	// The request ID is the join's own, so an existing removal of it is this one's when it carries the join's UID.
-	if _, err := resource.Create(ctx, operation, metav1.CreateOptions{}); apierrors.IsAlreadyExists(err) {
+	if _, err := typedobject.Create(ctx, resource, operation); apierrors.IsAlreadyExists(err) {
 		current, err := resource.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return err

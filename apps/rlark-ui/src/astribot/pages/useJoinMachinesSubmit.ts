@@ -100,7 +100,6 @@ const serverJoinRequest = (
 ) => ({
   cluster_id: clusterID,
   machine_name: selectedMachine.name,
-  machine_type: "Server" as const,
   ...(selectedMachine.machine_model ? { machine_model: selectedMachine.machine_model } : {}),
   address: selectedMachine.address,
   port: selectedMachine.port ?? 22,

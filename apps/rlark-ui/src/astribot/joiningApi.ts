@@ -43,7 +43,6 @@ export const nodeJoinsApi = {
     machine_name?: string;
     host_key?: string;
     host_key_algorithm?: string;
-    machine_type?: "Robot" | "Server";
     machine_model?: string;
     labels?: Record<string, string>;
     address: string;

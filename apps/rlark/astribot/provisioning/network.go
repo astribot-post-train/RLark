@@ -48,11 +48,10 @@ func HasSite(network *stationv1alpha1.SiteNetwork, site string) bool {
 
 // DeclaredNode is the network's entry for a cluster's node, if it declares one.
 func DeclaredNode(network *stationv1alpha1.SiteNetwork, cluster, node string) (stationv1alpha1.SiteNetworkNode, bool) {
-	i := nodeIndex(network, cluster, node)
-	if i < 0 {
-		return stationv1alpha1.SiteNetworkNode{}, false
+	if i := nodeIndex(network, cluster, node); i >= 0 {
+		return network.Spec.Nodes[i], true
 	}
-	return network.Spec.Nodes[i], true
+	return stationv1alpha1.SiteNetworkNode{}, false
 }
 
 func nodeIndex(network *stationv1alpha1.SiteNetwork, cluster, node string) int {
@@ -85,9 +84,8 @@ func RemoveClusterFromSite(network *stationv1alpha1.SiteNetwork, site, cluster s
 	if i < 0 {
 		return
 	}
-	left := slices.DeleteFunc(network.Spec.Sites[i].Clusters, func(c string) bool { return c == cluster })
-	network.Spec.Sites[i].Clusters = left
-	if len(left) > 0 {
+	clusters := &network.Spec.Sites[i].Clusters
+	if *clusters = slices.DeleteFunc(*clusters, func(c string) bool { return c == cluster }); len(*clusters) > 0 {
 		return
 	}
 	network.Spec.Sites = slices.Delete(network.Spec.Sites, i, i+1)
@@ -181,11 +179,8 @@ func NeighborSites(network *stationv1alpha1.SiteNetwork, subnet netip.Prefix) []
 	for _, node := range network.Spec.Nodes {
 		for _, endpoint := range node.Endpoints {
 			address, _ := netip.ParseAddrPort(endpoint.Address)
-			if endpoint.Scope != "Site" || !subnet.Contains(address.Addr()) {
-				continue
-			}
-			if site := SiteOf(network, node.ClusterID); site != "" && !slices.Contains(sites, site) {
-				sites = append(sites, site)
+			if endpoint.Scope == "Site" && subnet.Contains(address.Addr()) {
+				sites = append(sites, SiteOf(network, node.ClusterID))
 			}
 		}
 	}

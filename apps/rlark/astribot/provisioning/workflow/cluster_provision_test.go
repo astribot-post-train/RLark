@@ -27,7 +27,6 @@ import (
 	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
@@ -152,6 +151,19 @@ func TestChooseSubnetsTakesTheFirstPairFreeOfEveryNetwork(t *testing.T) {
 	}
 }
 
+// A network that cannot be read could be overlapped: no subnets are chosen beside it. A making that has none yet holds none.
+func TestSubnetsAreNotChosenBesideANetworkThatIsNotRead(t *testing.T) {
+	network := &stationv1alpha1.SiteNetwork{}
+	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(provisionTestNetwork().Object, network)
+	for taken, want := range map[string]string{"": "10.200.0.0/16", " 10.200.0.0/16": "10.202.0.0/16", "10.200.0.0": ""} {
+		p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-east-gpu"}}
+		err := allocateProvisionNetwork(network, p, []string{taken}, nil)
+		if got := p.Status.Facts.PodSubnet; got != want || (err == nil) != (want != "") {
+			t.Errorf("beside %q: %q %v, want %q", taken, got, err, want)
+		}
+	}
+}
+
 func TestAllocateTakesTheLowestFreeAddressAfterTheManagementMachine(t *testing.T) {
 	network := &stationv1alpha1.SiteNetwork{}
 	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(provisionTestNetwork().Object, network)
@@ -243,7 +255,7 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
 	run := testProvisionRun(g, nil, p)
-	readback, err := run.declare(context.Background())
+	readback, err := run.first().declare(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +285,7 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 		t.Fatalf("hub = %v", hub)
 	}
 	// Done again, nothing is added twice.
-	if _, err := run.declare(context.Background()); err != nil {
+	if _, err := run.first().declare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	network, _ = g.siteNetwork(context.Background())
@@ -308,7 +320,7 @@ func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T
 		}
 		return true, nil, apierrors.NewConflict(stationresource.SiteNetworkGVR.GroupResource(), "default", errors.New("changed"))
 	})
-	if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
+	if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	network, _ := g.siteNetwork(context.Background())
@@ -336,7 +348,7 @@ func TestDeclareGivesClustersMadeTogetherDifferentNetworks(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
+			if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -372,7 +384,7 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
 	for range 2 {
-		if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
+		if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -410,7 +422,7 @@ func TestDeclareRouterForwardedEndpointReachesTheManagementSite(t *testing.T) {
 			}},
 		}
 		g := provisionGateway(t, fixture, p.DeepCopy())
-		if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
+		if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		network, _ := g.siteNetwork(context.Background())
@@ -427,7 +439,7 @@ func TestDeclareRefusesASiteThatIsTaken(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork())
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-office-gpu"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "office"},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "x", PodSubnet: "10.202.0.0/16"}}}
-	if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err == nil || !strings.Contains(err.Error(), "already has a site office") {
+	if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err == nil || !strings.Contains(err.Error(), "already has a site office") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -876,16 +888,15 @@ func TestReserveProvisionClusterPersistsOriginalUIDBeforeAgentRegistration(t *te
 		cluster.UID = "assigned-cluster"
 		return false, nil, nil
 	})
-	uid, err := g.reserveProvisionCluster(ctx, p)
-	if err != nil || uid != "assigned-cluster" {
-		t.Fatalf("reserve = %s, %v", uid, err)
+	if err := g.reserveProvisionCluster(ctx, p); err != nil || p.Annotations[provisionClusterReceipt] != "assigned-cluster" {
+		t.Fatalf("reserve = %v, %v", p.Annotations, err)
 	}
 	written, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, name, metav1.GetOptions{})
-	if err != nil || written.Annotations[provisionClusterReceipt] != string(uid) {
+	if err != nil || written.Annotations[provisionClusterReceipt] != "assigned-cluster" {
 		t.Fatalf("missing original UID receipt: %v, %v", written, err)
 	}
-	if got, err := g.reserveProvisionCluster(ctx, written); err != nil || got != uid {
-		t.Fatalf("retry changed the binding: %s, %v", got, err)
+	if err := g.reserveProvisionCluster(ctx, written); err != nil || written.Annotations[provisionClusterReceipt] != "assigned-cluster" {
+		t.Fatalf("retry changed the binding: %v, %v", written.Annotations, err)
 	}
 }
 
@@ -960,7 +971,7 @@ func TestTheInstallerIsBoundToItsMakingAlsoWhenItFails(t *testing.T) {
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "making"},
 		Spec:   rlarkv1alpha1.ClusterProvisionSpec{Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4"}, TunnelEndpoint: "1.2.3.4:51820"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6"}}}
-	_, err := testProvisionRun(g, box, p).controlPlane(t.Context())
+	_, err := testProvisionRun(g, box, p).first().controlPlane(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "the manifests were not applied") {
 		t.Fatalf("err = %v", err)
 	}
@@ -985,31 +996,6 @@ func TestClearKeepsProvisionWhenSiteNetworkReceiptLacksPersistedFacts(t *testing
 	}
 	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(t.Context(), name, metav1.GetOptions{}); err != nil {
 		t.Fatalf("lost provisioning record: %v", err)
-	}
-}
-
-func TestClearSucceedsWhenSiteNetworkIsAbsent(t *testing.T) {
-	const name = "rlark-baidu-gpu"
-	p := &rlarkv1alpha1.ClusterProvision{
-		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "attempt", Annotations: map[string]string{provisionClusterReceipt: "original"}},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu"},
-	}
-	cluster := &rlarkv1alpha1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "original", Annotations: map[string]string{ownership.ProvisionUID: "attempt"}},
-	}
-	g := provisionGateway(t, provisionTestNetwork(), p, cluster)
-	if err := g.stationClient.Resource(stationresource.SiteNetworkGVR).Namespace(identity.StationNamespace).Delete(t.Context(), "default", metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)
-	if code != http.StatusOK {
-		t.Fatalf("clear=%d %v", code, out)
-	}
-	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("cluster should be deleted: %v", err)
-	}
-	if _, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(t.Context(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("provision should be deleted: %v", err)
 	}
 }
 

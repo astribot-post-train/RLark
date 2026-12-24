@@ -4,12 +4,10 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"net"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
@@ -22,7 +20,7 @@ import (
 
 // clusterNetworks are the Pod and Service networks of a cluster, as its API shows them: kubeadm's configuration, each
 // node's Pod CIDR, and the /16 around the API's own Service address.
-func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.Prefix, error) {
+func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]string, error) {
 	var kubeadm corev1.ConfigMap
 	var nodes corev1.NodeList
 	var service corev1.Service
@@ -31,7 +29,7 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.
 		"api/v1/nodes": &nodes,
 		"api/v1/namespaces/default/services/kubernetes": &service,
 	} {
-		if _, err := g.memberGet(ctx, cluster, path, into); err != nil {
+		if err := g.memberGet(ctx, cluster, path, into); err != nil {
 			return nil, err
 		}
 	}
@@ -48,10 +46,11 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]netip.
 	for _, node := range nodes.Items {
 		cidrs = append(cidrs, node.Spec.PodCIDRs...)
 	}
-	return appendPrefixes(nil, append(cidrs, service.Spec.ClusterIP+"/16")...), nil
+	return append(cidrs, service.Spec.ClusterIP+"/16"), nil
 }
 
-func (r *provisionRun) declare(ctx context.Context) (string, error) {
+// declareSite declares the new site and its first machine, which as describes, in the SiteNetwork.
+func (r *provisionRun) declareSite(ctx context.Context, as string) (string, error) {
 	p := r.p
 	facts := &p.Status.Facts
 	release, err := r.g.currentRelease(ctx)
@@ -59,43 +58,28 @@ func (r *provisionRun) declare(ctx context.Context) (string, error) {
 		return "", err
 	}
 	facts.Release = release.Name
-	registryHost, _, err := net.SplitHostPort(release.Registry)
-	if err != nil {
-		return "", fmt.Errorf("the release's registry %q is not host:port", release.Registry)
-	}
 	server, err := url.Parse(r.g.serverAddress)
 	if err != nil || server.Hostname() == "" {
 		return "", fmt.Errorf("the Gateway's --server-address %q names no host", r.g.serverAddress)
 	}
-	origin, unread, err := r.g.declareNetworks(ctx, p, registryHost, server.Hostname())
+	origin, unread, err := r.declareNetworks(ctx, release.RegistryHost, server.Hostname())
 	if err != nil {
 		return "", err
 	}
-	as := "leaf"
-	if p.Spec.Machine != nil {
-		as = "hub, endpoint " + p.Spec.Machine.TunnelEndpoint
-	}
 	readback := fmt.Sprintf("site %s; %s → %s; node %s at %s, %s; %s → %s; Pod %s, Service %s",
 		p.Spec.Site, facts.ControlPlaneName, facts.TunnelAddress, facts.NodeName, facts.TunnelAddress, as,
-		registryHost, origin, facts.PodSubnet, facts.ServiceSubnet)
+		release.RegistryHost, origin, facts.PodSubnet, facts.ServiceSubnet)
 	if len(unread) > 0 {
 		readback += "; not read (offline): " + strings.Join(unread, ", ")
 	}
-	if p.Spec.Machine == nil {
-		return readback, nil
-	}
-	if _, err := r.g.declaredDocument(ctx, p.Name, facts.NodeName, 0,
-		"station-controller has published no tunnel document for "+facts.NodeName+" in 2 min (SiteNetwork status.declared)"); err != nil {
-		return readback, err
-	}
-	return readback + "; status.declared holds its tunnel document", nil
+	return readback, nil
 }
 
 // declareNetworks chooses the provision's address and subnets, declares them in the SiteNetwork and records them in the
-// provision. One making at a time: the next one sees what this one chose in its record.
-func (g *Service) declareNetworks(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, registryHost, server string,
-) (origin string, unread []string, err error) {
+// provision. One making at a time: the next one sees what this one chose in its record. server is the name the global
+// names give the management machine, where the Gateway runs.
+func (r *provisionRun) declareNetworks(ctx context.Context, registryHost, server string) (origin string, unread []string, err error) {
+	g, p := r.g, r.p
 	g.declaring.Lock()
 	defer g.declaring.Unlock()
 	taken, otherAddresses, unread, err := g.takenNetworks(ctx, p)
@@ -114,14 +98,19 @@ func (g *Service) declareNetworks(
 		if err := allocateProvisionNetwork(network, p, taken, append(admitted, otherAddresses...)); err != nil {
 			return err
 		}
-		return editProvisionSiteNetwork(network, p, registryHost, origin, server)
+		if err := declareProvisionSite(network, p, registryHost, origin); err != nil {
+			return err
+		}
+		// A machine that joins by a code is declared by its admission.
+		if p.Spec.Machine != nil {
+			declareProvisionHub(network, p, server)
+		}
+		return nil
 	})
 	if err != nil {
 		return "", nil, err
 	}
-	return origin, unread, g.writeProvisionStatus(ctx, p.Name, func(status *rlarkv1alpha1.ClusterProvisionStatus) {
-		status.Facts = p.Status.Facts
-	})
+	return origin, unread, r.saveFacts(ctx)
 }
 
 // checkProvisionSite refuses a site or cluster the SiteNetwork already has elsewhere, and a SiteNetwork without the
@@ -146,7 +135,7 @@ func checkProvisionSite(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.C
 // the clusters that were offline and so not read.
 func (g *Service) takenNetworks(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision,
-) (taken []netip.Prefix, addresses, unread []string, err error) {
+) (taken, addresses, unread []string, err error) {
 	others, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("list cluster provisions: %w", err)
@@ -154,7 +143,7 @@ func (g *Service) takenNetworks(
 	for _, other := range others.Items {
 		if other.Name != p.Name {
 			addresses = append(addresses, other.Status.Facts.TunnelAddress)
-			taken = appendPrefixes(taken, other.Status.Facts.PodSubnet, other.Status.Facts.ServiceSubnet)
+			taken = append(taken, other.Status.Facts.PodSubnet, other.Status.Facts.ServiceSubnet)
 		}
 	}
 	if p.Status.Facts.PodSubnet != "" {
@@ -181,21 +170,28 @@ func (g *Service) takenNetworks(
 	return taken, addresses, unread, nil
 }
 
-// appendPrefixes is taken with every cidr that parses.
-func appendPrefixes(taken []netip.Prefix, cidrs ...string) []netip.Prefix {
+// parsePrefixes reads the networks others hold. An empty one is not chosen yet; one that does not parse stops the
+// choice of subnets, which could overlap it.
+func parsePrefixes(cidrs []string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
 	for _, cidr := range cidrs {
-		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr)); err == nil {
-			taken = append(taken, prefix)
+		if cidr = strings.TrimSpace(cidr); cidr == "" {
+			continue
 		}
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return nil, err
+		}
+		prefixes = append(prefixes, prefix)
 	}
-	return taken
+	return prefixes, nil
 }
 
 // allocateProvisionNetwork names the provision's control plane and gives it its tunnel address (the one the SiteNetwork
 // declares for it, or the lowest free) and, once, Pod and Service subnets free of every network in sight. An address
 // chosen before is held by the SiteNetwork alone: when the update that declared it was refused, another may have it.
 func allocateProvisionNetwork(
-	network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, taken []netip.Prefix, otherAddresses []string,
+	network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, taken, otherAddresses []string,
 ) error {
 	facts := &p.Status.Facts
 	facts.ControlPlaneName = controlPlaneName(p.Name)
@@ -208,24 +204,27 @@ func allocateProvisionNetwork(
 		}
 	}
 	if facts.PodSubnet == "" {
-		taken = appendPrefixes(slices.Clone(taken), append([]string{network.Spec.Pool}, facts.Routes...)...)
+		cidrs := slices.Concat(taken, []string{network.Spec.Pool}, facts.Routes)
 		for _, node := range network.Spec.Nodes {
 			for _, advertised := range node.Advertise {
-				taken = appendPrefixes(taken, advertised.CIDR)
+				cidrs = append(cidrs, advertised.CIDR)
 			}
 		}
-		if facts.PodSubnet, facts.ServiceSubnet, err = provisioning.ChooseSubnets(taken); err != nil {
+		held, err := parsePrefixes(cidrs)
+		if err != nil {
+			return fmt.Errorf("read the networks a new cluster must not overlap: %w", err)
+		}
+		if facts.PodSubnet, facts.ServiceSubnet, err = provisioning.ChooseSubnets(held); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// editProvisionSiteNetwork declares the provision's site, control-plane name and, for a machine RLark logs in to,
-// its hub, under a receipt that proves the declarations are this provision's. management is the name the global
-// names give the management machine, where the Gateway runs.
-func editProvisionSiteNetwork(
-	network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, registryHost, origin, management string,
+// declareProvisionSite declares the provision's site and control-plane name, under a receipt that proves this and its
+// machine's declaration are the provision's.
+func declareProvisionSite(
+	network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, registryHost, origin string,
 ) error {
 	facts := p.Status.Facts
 	owner, receipt := provisionNetworkReceipt(p, network)
@@ -246,75 +245,5 @@ func editProvisionSiteNetwork(
 			Names: []stationv1alpha1.SiteNetworkName{{Name: registryHost, Address: origin}},
 		})
 	}
-	// A machine that joins by a code is a leaf, declared by its admission.
-	if p.Spec.Machine == nil {
-		return nil
-	}
-	if provisioning.PrivateEndpoint(p.Spec.Machine.TunnelEndpoint) {
-		reachNeighbors(network, p, management)
-	}
-	provisioning.DeclareHub(network, provisioning.Hub{
-		Cluster: p.Name, Node: facts.NodeName, TunnelAddress: facts.TunnelAddress, PrivateAddress: facts.PrivateAddress,
-		PublicKey: facts.PublicKey, Endpoint: p.Spec.Machine.TunnelEndpoint,
-	})
 	return nil
-}
-
-// reachNeighbors makes the new site and those on the network of its hub's private endpoint reach each other.
-func reachNeighbors(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, management string) {
-	facts := p.Status.Facts
-	neighbors := provisioning.NeighborSites(network, provisioning.OwnSubnet(facts.PrivateAddress, facts.Routes))
-	// The Gateway logged in from the management machine to the endpoint's address (a router forwarding to a
-	// machine behind it, on a routed LAN): the management machine's site dials the endpoint too.
-	if host, _, _ := net.SplitHostPort(p.Spec.Machine.TunnelEndpoint); host == p.Spec.Machine.Address {
-		address := provisioning.NameAddress(network.Spec.Names, management)
-		for _, node := range network.Spec.Nodes {
-			if node.Address == address {
-				neighbors = append(neighbors, provisioning.SiteOf(network, node.ClusterID))
-			}
-		}
-	}
-	for _, neighbor := range neighbors {
-		if neighbor != "" && neighbor != p.Spec.Site {
-			provisioning.AddReach(network, p.Spec.Site, neighbor)
-		}
-	}
-}
-
-// declareHub declares a machine of a cluster's site as a hub, at a tunnel address of its own (the one it has, or the
-// lowest free), and answers that address and the SiteNetwork's generation that holds the declaration.
-func (g *Service) declareHub(ctx context.Context, hub provisioning.Hub) (string, int64, error) {
-	admitted, err := g.admissionAddresses(ctx)
-	if err != nil {
-		return "", 0, err
-	}
-	generation, err := g.editSiteNetwork(ctx, func(network *stationv1alpha1.SiteNetwork) error {
-		if provisioning.SiteOf(network, hub.Cluster) == "" {
-			return fmt.Errorf("no site of the SiteNetwork has the cluster %s", hub.Cluster)
-		}
-		declared, _ := provisioning.DeclaredNode(network, hub.Cluster, hub.Node)
-		if hub.TunnelAddress = declared.Address; hub.TunnelAddress == "" {
-			if hub.TunnelAddress, err = provisioning.AllocateAddress(network, admitted); err != nil {
-				return err
-			}
-		}
-		provisioning.DeclareHub(network, hub)
-		return nil
-	})
-	return hub.TunnelAddress, generation, err
-}
-
-// declaredDocument waits for the first tunnel document station-controller publishes for a node declared by its key, from
-// a SiteNetwork of generation or later; late says that it did not in 2 min.
-func (g *Service) declaredDocument(ctx context.Context, cluster, node string, generation int64, late string) (string, error) {
-	document := ""
-	err := g.await(2*time.Minute, func() string { return late }, func() (bool, error) {
-		network, err := g.siteNetwork(ctx)
-		if err != nil {
-			return false, err
-		}
-		document = provisioning.Declared(network, cluster, node)
-		return document != "" && network.Status.ObservedGeneration >= generation, nil
-	})
-	return document, err
 }

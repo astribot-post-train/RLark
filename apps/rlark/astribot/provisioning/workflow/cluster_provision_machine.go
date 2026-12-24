@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
+	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
@@ -36,30 +38,6 @@ func (r *provisionRun) precheck(ctx context.Context) (string, error) {
 	return readback, nil
 }
 
-// nodeNameTaken is the cluster that holds the node name already, by a node or a declaration in the SiteNetwork, and how it
-// does; both are empty for a free name.
-func (g *Service) nodeNameTaken(ctx context.Context, name string) (cluster, how string, err error) {
-	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return "", "", fmt.Errorf("list nodes: %w", err)
-	}
-	for _, node := range nodes.Items {
-		if node.Name == name {
-			return node.Namespace, "a node of " + node.Namespace, nil
-		}
-	}
-	network, err := g.siteNetwork(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	for _, node := range network.Spec.Nodes {
-		if node.NodeName == name {
-			return node.ClusterID, "declared in the SiteNetwork for " + node.ClusterID, nil
-		}
-	}
-	return "", "", nil
-}
-
 func (r *provisionRun) bundle(ctx context.Context) (string, error) {
 	facts := &r.p.Status.Facts
 	installed, readback, err := r.sendInstaller(ctx, provisioning.InstalledBundle{
@@ -69,11 +47,57 @@ func (r *provisionRun) bundle(ctx context.Context) (string, error) {
 	return readback, err
 }
 
-func (r *provisionRun) controlPlane(ctx context.Context) (string, error) {
-	p := r.p
-	if p.Spec.Machine == nil {
-		return r.awaitCodeMachine(ctx)
+// sshMachine is the first machine of a making RLark logs in to: the site's first hub.
+type sshMachine struct{ *provisionRun }
+
+func (r sshMachine) declare(ctx context.Context) (string, error) {
+	readback, err := r.declareSite(ctx, "hub, endpoint "+r.p.Spec.Machine.TunnelEndpoint)
+	if err != nil {
+		return "", err
 	}
+	node := r.p.Status.Facts.NodeName
+	if _, err := r.g.declaredDocument(ctx, r.p.Name, node, 0,
+		"station-controller has published no tunnel document for "+node+" in 2 min (SiteNetwork status.declared)"); err != nil {
+		return readback, err
+	}
+	return readback + "; status.declared holds its tunnel document", nil
+}
+
+// declareProvisionHub declares the machine RLark logs in to as the site's hub; management is the management machine's name.
+func declareProvisionHub(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, management string) {
+	facts, endpoint := p.Status.Facts, p.Spec.Machine.TunnelEndpoint
+	if provisioning.PrivateEndpoint(endpoint) {
+		reachNeighbors(network, p, management)
+	}
+	provisioning.DeclareHub(network, provisioning.Hub{
+		Cluster: p.Name, Node: facts.NodeName, TunnelAddress: facts.TunnelAddress, PrivateAddress: facts.PrivateAddress,
+		PublicKey: facts.PublicKey, Endpoint: endpoint,
+	})
+}
+
+// reachNeighbors makes the new site and those on the network of its hub's private endpoint reach each other.
+func reachNeighbors(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, management string) {
+	facts := p.Status.Facts
+	neighbors := provisioning.NeighborSites(network, provisioning.OwnSubnet(facts.PrivateAddress, facts.Routes))
+	// The Gateway logged in from the management machine to the endpoint's address (a router forwarding to a
+	// machine behind it, on a routed LAN): the management machine's site dials the endpoint too.
+	if host, _, _ := net.SplitHostPort(p.Spec.Machine.TunnelEndpoint); host == p.Spec.Machine.Address {
+		address := provisioning.NameAddress(network.Spec.Names, management)
+		for _, node := range network.Spec.Nodes {
+			if node.Address == address {
+				neighbors = append(neighbors, provisioning.SiteOf(network, node.ClusterID))
+			}
+		}
+	}
+	for _, neighbor := range neighbors {
+		if neighbor != "" && neighbor != p.Spec.Site {
+			provisioning.AddReach(network, p.Spec.Site, neighbor)
+		}
+	}
+}
+
+func (r sshMachine) controlPlane(ctx context.Context) (string, error) {
+	p := r.p
 	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return "", err
@@ -99,7 +123,7 @@ func (r *provisionRun) controlPlane(ctx context.Context) (string, error) {
 	if err != nil {
 		return tunnel, err
 	}
-	out, err := r.installControlPlane(ctx, machine, document)
+	out, err := r.installControlPlane(ctx, machine)
 	if err != nil {
 		return tunnel, err
 	}
@@ -117,12 +141,12 @@ func (r *provisionRun) controlPlane(ctx context.Context) (string, error) {
 
 // installControlPlane runs the installer on the machine, bound to this making before it starts and with the UID of the
 // cluster it made recorded after, so that a clear knows both for its own.
-func (r *provisionRun) installControlPlane(ctx context.Context, machine provisioning.Machine, document string) (string, error) {
+func (r sshMachine) installControlPlane(ctx context.Context, machine provisioning.Machine) (string, error) {
 	p := r.p
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "bind_installer"), nil, nil); err != nil {
 		return "", fmt.Errorf("bind the installer to this making: %w", err)
 	}
-	out, err := machine.Run(ctx, provisioning.ControlPlaneScript(p.Status.Facts), strings.NewReader(document),
+	out, err := machine.Run(ctx, provisioning.ControlPlaneScript(p.Status.Facts), nil,
 		func(line string) { r.line(ctx, stageControlPlane, line) })
 	// Recorded also when the installer failed: a cluster it had completed is then this making's to undo.
 	_, recordErr := machine.Run(ctx, provisionHostScript(p.UID, "record_host_cluster"), nil, nil)
@@ -158,7 +182,7 @@ func (r *provisionRun) needAdmin(ctx context.Context) (*rest.Config, error) {
 	if r.admin != nil {
 		return r.admin, nil
 	}
-	kubeconfig, err := r.adminConf(ctx)
+	kubeconfig, err := r.first().adminConf(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the cluster's admin.conf: %w", err)
 	}
@@ -172,19 +196,57 @@ func (r *provisionRun) needAdmin(ctx context.Context) (*rest.Config, error) {
 	return config, nil
 }
 
-// adminConf reads the administrator's kubeconfig from the machine, or from what a machine that joined by a code handed over.
-func (r *provisionRun) adminConf(ctx context.Context) ([]byte, error) {
-	if r.p.Spec.Machine == nil {
-		secret, err := r.g.handedOver(ctx, r.p)
-		if err != nil {
-			return nil, err
-		}
-		return secret.Data[stationresource.ControlPlaneKubeconfig], nil
-	}
+func (r sshMachine) adminConf(ctx context.Context) ([]byte, error) {
 	machine, err := r.needMachine(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out, err := machine.Run(ctx, "cat /etc/kubernetes/admin.conf", nil, nil)
 	return []byte(out), err
+}
+
+// giveStorage gives the new cluster every S3 storage every other cluster has. One that a cloud's clusters mount at an
+// endpoint of their own network is mounted at the Gateway's own, which is reachable from anywhere.
+func (r sshMachine) giveStorage(ctx context.Context) (string, error) {
+	g, cluster := r.g, r.p.Name
+	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", err
+	}
+	var others []string
+	for _, c := range clusters.Items {
+		if c.Name != cluster {
+			others = append(others, c.Name)
+		}
+	}
+	added, err := storageconfig.AddClusterToSiteClasses(ctx, g.rawClient, g.namespace, cluster, others)
+	if err != nil {
+		return "", err
+	}
+	if len(added) == 0 {
+		return "no storage every cluster has", nil
+	}
+	return "storages " + strings.Join(added, ", "), nil
+}
+
+// putBack undoes what the stages did on the machine, when its password is given. A making that never reached the
+// control-plane stage has only its installer and RLark's login key there.
+func (r sshMachine) putBack(ctx context.Context, reached bool, steps *clearSteps) error {
+	p := r.p
+	machine := machineClear{
+		address: p.Spec.Machine.Address, dial: r.dial, nothingBegun: "the making had begun no control plane on it",
+		stillThere: "undo its old control plane on it before using it again",
+	}
+	if reached {
+		machine.undo = func(machine provisioning.Machine) (string, error) {
+			// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
+			out, err := machine.Run(context.WithoutCancel(ctx), provisionHostScript(p.UID, "clear_host"), nil, nil)
+			if err != nil {
+				return "", fmt.Errorf("put the machine back: %w", err)
+			}
+			return fmt.Sprintf("removed RLark's login key and the control plane and tunnel this making created (%s)",
+				provisioning.LastLine(out, "control plane")), nil
+		}
+	}
+	return machine.run(ctx, len(r.password) == 0 || p.Status.HostKey == "", steps)
 }

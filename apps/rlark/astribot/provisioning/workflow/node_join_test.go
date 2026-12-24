@@ -805,6 +805,19 @@ func TestClearingAJoinWithoutATunnelTakesTheLoginKeyOff(t *testing.T) {
 	}
 }
 
+// A join whose status was never written has no host key to hold the machine to: its clear gives no password away.
+func TestClearingAJoinWithoutAHostKeyDoesNotLogIn(t *testing.T) {
+	s := newJoinScene(t, joinNetwork(nil, nil), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
+		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 22, User: "root"}}}})
+	s.g.provisionDial = func(context.Context, provisioning.Login) (provisioning.Machine, string, error) {
+		t.Error("logged in without a host key")
+		return nil, "", errors.New("refused")
+	}
+	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{"password":"`+joinPassword+`"}`); code != http.StatusOK {
+		t.Fatalf("clear = %d %v", code, out)
+	}
+}
+
 // Clearing a join that succeeded takes its record only: the node stays in the cluster.
 func TestClearingASucceededJoinKeepsItsNode(t *testing.T) {
 	status := newJoinStatus("SHA256:box")

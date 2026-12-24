@@ -14,7 +14,6 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -22,26 +21,16 @@ const nodeJoinNodeUID = "rlark.io/ssh-join-node-uid"
 
 // recordJoinedNodeUID records on the join the Node UID its installer wrote into output, once the member's API confirms it.
 func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.NodeJoin, output string) error {
-	uid, err := reportedNodeUID(j, output)
-	if err != nil || uid == "" {
-		return err
+	uid := reportedNodeUID(j, output)
+	if uid == "" {
+		return nil
 	}
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
-	err = changeObject(ctx, j.Name, client.Get, client.Update, func(current *rlarkv1alpha1.NodeJoin) error {
-		if current.UID != j.UID {
-			return fmt.Errorf("the SSH join was replaced")
-		}
-		if saved := current.Annotations[nodeJoinNodeUID]; saved != "" {
-			if saved != uid {
-				return fmt.Errorf("the native Node UID of this SSH join changed")
-			}
-			return errUnchanged
-		}
-		if err := g.verifyNativeJoinUID(ctx, current, uid); err != nil {
+	err := changeObject(ctx, j.Name, client.Get, client.Update, func(current *rlarkv1alpha1.NodeJoin) error {
+		if err := setReceipt(&current.ObjectMeta, j.UID, nodeJoinNodeUID, uid, "the native Node UID of this SSH join changed"); err != nil {
 			return err
 		}
-		metav1.SetMetaDataAnnotation(&current.ObjectMeta, nodeJoinNodeUID, uid)
-		return nil
+		return g.verifyNativeJoinUID(ctx, current, uid)
 	})
 	if err == nil {
 		metav1.SetMetaDataAnnotation(&j.ObjectMeta, nodeJoinNodeUID, uid)
@@ -49,25 +38,19 @@ func (g *Service) recordJoinedNodeUID(ctx context.Context, j *rlarkv1alpha1.Node
 	return err
 }
 
-// reportedNodeUID is the Node UID the installer of this very attempt wrote into output, if it has.
-func reportedNodeUID(j *rlarkv1alpha1.NodeJoin, output string) (string, error) {
+// reportedNodeUID is the last Node UID the installer of this very attempt wrote into output, if it has.
+func reportedNodeUID(j *rlarkv1alpha1.NodeJoin, output string) string {
 	uid, currentAttempt := "", false
-	for _, raw := range strings.Split(output, "\n") {
-		line := strings.TrimSpace(raw)
+	for line := range strings.Lines(output) {
+		line = strings.TrimSpace(line)
 		if owner, ok := strings.CutPrefix(line, joinAttemptLogPrefix); ok {
 			currentAttempt = owner == string(j.UID)
-			continue
 		}
-		found, ok := strings.CutPrefix(line, joinNodeUIDLogPrefix+j.Spec.NodeName+" ")
-		if !ok || !currentAttempt {
-			continue
+		if found, ok := strings.CutPrefix(line, joinNodeUIDLogPrefix+j.Spec.NodeName+" "); ok && currentAttempt {
+			uid = found
 		}
-		if len(validation.IsDNS1123Label(found)) != 0 || uid != "" && uid != found {
-			return "", fmt.Errorf("conflicting or invalid native Node UID receipt")
-		}
-		uid = found
 	}
-	return uid, nil
+	return uid
 }
 
 // memberBusy are the answers of a member's API, or of the way to it, that pass.

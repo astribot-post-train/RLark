@@ -130,7 +130,7 @@ func TestTheCodesLineRunsAsAUnitWithItsOwnLog(t *testing.T) {
 	h := newScriptHost(t)
 	h.write("var/log/rlark-join.log", "RLARK_SSH_JOIN earlier\n", 0600)
 	h.program("bin/systemctl", "exit 3")
-	h.program("bin/systemd-run", `[ "$*" = "$1 --collect --quiet /bin/sh -c $6" ] && [ "$1" = --unit=rlark-join ] && exec "$4" "$5" "$6"`)
+	h.program("bin/systemd-run", `[ "$1 $2 $3 $4 $5" = "--unit=rlark-join --collect --quiet /bin/sh -c" ] && shift 3 && exec "$@"`)
 	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: "join-1"}}
 	h.must(joinUnitScript(j, "start_unit", `echo "it's" '$HOME'; echo 'RLARK_JOIN_NODE_UID box uid-1' | cat; exit 7`))
 	want := "RLARK_SSH_JOIN join-1\nit's $HOME\nRLARK_JOIN_NODE_UID box uid-1\nrlark-join exit 7\n"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,7 +16,7 @@ import (
 // the Addon is pinned to it and a later catalog changes nothing for it, and the values must give every required
 // parameter. It answers the request and returns false when any of that fails.
 func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string, version *string, values map[string]string) bool {
-	meta, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version)
+	meta, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version, values)
 	if err != nil {
 		status := http.StatusInternalServerError
 		switch {
@@ -25,15 +24,13 @@ func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string,
 			status = http.StatusNotFound
 		case errors.Is(err, addons.ErrPublishedOtherwise):
 			status = http.StatusConflict
+		case errors.Is(err, addons.ErrMissingRequired):
+			status = http.StatusBadRequest
 		}
 		respondError(c, status, refusalCodes[status], err.Error())
 		return false
 	}
 	*version = meta.Version
-	if missing := addons.MissingRequired(meta, values); len(missing) > 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "required parameters are missing: "+strings.Join(missing, ", "))
-		return false
-	}
 	return true
 }
 
@@ -47,6 +44,6 @@ func (g *Gateway) deleteAddonPackages(c *gin.Context, clusterID, name string) bo
 	return true
 }
 
-func (g *Gateway) publishAddonPackage(ctx context.Context, clusterID, name, version string) (addons.ItemMeta, error) {
-	return addons.Publish(ctx, g.rawClient.CoreV1().ConfigMaps(clusterID), clusterID, name, version)
+func (g *Gateway) publishAddonPackage(ctx context.Context, clusterID, name, version string, values map[string]string) (addons.ItemMeta, error) {
+	return addons.Publish(ctx, g.rawClient.CoreV1().ConfigMaps(clusterID), clusterID, name, version, values)
 }

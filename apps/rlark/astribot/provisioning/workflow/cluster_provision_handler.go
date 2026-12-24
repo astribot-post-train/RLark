@@ -2,17 +2,15 @@ package workflow
 
 import (
 	"cmp"
-	"context"
-	"fmt"
 	"net"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -44,15 +42,6 @@ func (req *createClusterProvisionRequest) fillIn() {
 	req.TunnelEndpoint = provisioning.TunnelEndpoint(req.TunnelEndpoint, req.Address)
 }
 
-// clusterProvisionRequest retries a making from the stage it stopped at, or clears it. User, when given, is the account
-// to log in to the machine with from now on (the one given first was refused); MachineGone (clear) says the machine is
-// not there to be put back (reinstalled, returned), and only RLark's own records go.
-type clusterProvisionRequest struct {
-	Password    string `json:"password"`
-	User        string `json:"user"`
-	MachineGone bool   `json:"machine_gone"`
-}
-
 func (g *Service) HandleListClusterProvisions(c *gin.Context) {
 	list, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().List(c.Request.Context(), metav1.ListOptions{})
 	if err != nil {
@@ -67,11 +56,9 @@ func (g *Service) provisionOf(c *gin.Context) (*rlarkv1alpha1.ClusterProvision, 
 }
 
 func (g *Service) HandleGetClusterProvision(c *gin.Context) {
-	p, found := g.provisionOf(c)
-	if !found {
-		return
+	if p, found := g.provisionOf(c); found {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": p})
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": p})
 }
 
 func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
@@ -92,93 +79,8 @@ func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": p})
 }
 
-// createProvision records the making a request asks for, when nothing it needs is held, and starts it.
-func (g *Service) createProvision(
-	ctx context.Context, req createClusterProvisionRequest, actor string,
-) (*rlarkv1alpha1.ClusterProvision, error) {
-	if err := g.provisionFree(ctx, req); err != nil {
-		return nil, err
-	}
-	p, first := newProvision(req, actor)
-	client := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
-	created, err := client.Create(ctx, p, metav1.CreateOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("create cluster provision: %w", err)
-	}
-	created.Status = p.Status
-	if created, err = client.UpdateStatus(ctx, created, metav1.UpdateOptions{}); err != nil {
-		return nil, fmt.Errorf("write the cluster provision's status: %w", err)
-	}
-	g.newProvisionRun(created.Name, req.Password).start(ctx, first)
-	return created, nil
-}
-
-// newProvision is the record of the making a request asks for, and the stage it starts at.
-func newProvision(req createClusterProvisionRequest, actor string) (*rlarkv1alpha1.ClusterProvision, string) {
-	p := &rlarkv1alpha1.ClusterProvision{
-		ObjectMeta: metav1.ObjectMeta{Name: req.Cluster, Labels: map[string]string{provisioning.ClusterTypeLabel: req.Type}},
-		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: req.Site, NodeName: req.NodeName, RequestedBy: actor},
-		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: newStagedRunStatus(provisionStages)},
-	}
-	if req.NodeName == "" {
-		p.Spec.Machine = &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: req.SSHMachine, TunnelEndpoint: req.TunnelEndpoint}
-		return p, provisionStages[0]
-	}
-	// The machine that joins by a code checks itself and brings its installer (the code's line).
-	for _, stage := range []string{stagePrecheck, stageBundle} {
-		setStage(&p.Status.StagedRunStatus, stage, rlarkv1alpha1.ClusterProvisionStageSkipped,
-			"done by the line of the code on the machine", "")
-	}
-	p.Status.Facts.NodeName = req.NodeName
-	return p, stageDeclare
-}
-
-// provisionFree refuses a making whose cluster, site or node name is held: by an earlier making, a cluster, a node
-// or the SiteNetwork.
-func (g *Service) provisionFree(ctx context.Context, req createClusterProvisionRequest) error {
-	exists := func(message string) error {
-		return &refusal{status: http.StatusConflict, kind: AlreadyExists, message: message}
-	}
-	unavailable := func(err error) error {
-		return &refusal{status: http.StatusServiceUnavailable, kind: NotConfigured, message: err.Error()}
-	}
-	// What an earlier making of the name left holds the site, the name and the machine until it is cleared.
-	left, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, req.Cluster, metav1.GetOptions{})
-	if err == nil {
-		return exists(fmt.Sprintf("an earlier making of %s is left (%s, at stage %s): "+
-			"retry it, or clear it (POST /api/v1/cluster-provisions/%s/clear) and start over",
-			req.Cluster, left.Status.Phase, left.Status.Stage, req.Cluster))
-	} else if !apierrors.IsNotFound(err) {
-		return err
-	}
-	if _, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, req.Cluster, metav1.GetOptions{}); err == nil {
-		return exists("a cluster " + req.Cluster + " already exists")
-	} else if !apierrors.IsNotFound(err) {
-		return err
-	}
-	network, err := g.siteNetwork(ctx)
-	if err != nil {
-		return unavailable(err)
-	}
-	if provisioning.HasSite(network, req.Site) || provisioning.SiteOf(network, req.Cluster) != "" {
-		return exists("the SiteNetwork already has site " + req.Site + " or cluster " + req.Cluster)
-	}
-	if _, err := g.currentRelease(ctx); err != nil {
-		return unavailable(err)
-	}
-	if req.NodeName == "" {
-		return nil
-	}
-	_, taken, err := g.nodeNameTaken(ctx, req.NodeName)
-	if err == nil && taken != "" {
-		return exists("a node named " + req.NodeName + " is already " + taken)
-	}
-	return err
-}
-
 // clusterProvisionRequestProblem says what of a new cluster's request is invalid, if anything.
 func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
-	byCode := req.NodeName != ""
 	switch {
 	case !provisioning.ValidClusterType(req.Type):
 		return "type must be gpu or robot"
@@ -186,12 +88,17 @@ func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
 		return "site must be lower-case letters, digits and -"
 	case !strings.HasPrefix(req.Cluster, apis.RLarkAgentNamespacePrefix) || len(validation.IsDNS1123Label(req.Cluster)) > 0:
 		return "cluster must start with " + apis.RLarkAgentNamespacePrefix + " and be lower-case letters, digits and -"
-	case byCode && (req.Address != "" || req.User != "" || req.Password != ""):
-		return "give node_name for a machine that joins by a code, or address, user and password for one RLark logs in to"
-	case byCode && len(validation.IsDNS1123Label(req.NodeName)) > 0:
-		return "node_name must be lower-case letters, digits and -"
-	case byCode:
+	}
+	if req.NodeName != "" {
+		switch {
+		case req.Address != "" || req.User != "" || req.Password != "":
+			return "give node_name for a machine that joins by a code, or address, user and password for one RLark logs in to"
+		case len(validation.IsDNS1123Label(req.NodeName)) > 0:
+			return "node_name must be lower-case letters, digits and -"
+		}
 		return ""
+	}
+	switch {
 	case net.ParseIP(req.Address) == nil && (req.Address == "" || strings.ContainsAny(req.Address, " /:@")):
 		return "address must be the machine's IP address or host name"
 	case req.User == "" || req.Password == "":
@@ -205,7 +112,7 @@ func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
 }
 
 func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
-	var req clusterProvisionRequest
+	var req stoppedRunRequest
 	if !g.http.BindJSON(c, &req) {
 		return
 	}
@@ -213,20 +120,59 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 	if !found {
 		return
 	}
-	what := "the making of " + p.Name
-	if err := retryRefusal(what, p.Status.Phase, p.Status.Stage, provisionStages); err != nil {
-		g.respondProvisionError(c, err)
-		return
-	}
-	var account *string
-	if p.Spec.Machine != nil {
-		account = &p.Spec.Machine.User
-	}
-	p, err := resume(c.Request.Context(), g.newProvisionRun(p.Name, req.Password).stagedRun, what, p.Status.Stage,
-		p, account, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
+	p, err := g.retryProvision(c.Request.Context(), p, req)
 	if err != nil {
 		g.respondProvisionError(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"success": true, "data": p})
+}
+
+// HandleClusterProvisionCode answers POST /api/v1/cluster-provisions/:name/code: a code for the machine that becomes
+// the new cluster's control plane, answered once, with the line to run on it. A new code takes the place of the one before.
+func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
+	var req nodeadmission.ReissueRequest
+	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &req, true) {
+		return
+	}
+	p, found := g.provisionOf(c)
+	if !found {
+		return
+	}
+	issued, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
+	if err != nil {
+		g.respondProvisionError(c, err)
+		return
+	}
+	status := http.StatusOK
+	if issued.Created {
+		status = http.StatusCreated
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(status, issued)
+}
+
+// HandleClearClusterProvision answers POST /api/v1/cluster-provisions/:name/clear: a making that stopped half way,
+// or the record of one whose cluster was deleted, is taken away so that the site, the cluster's name and the machine
+// can be used again. It answers what it did, a line a step.
+func (g *Service) HandleClearClusterProvision(c *gin.Context) {
+	var req stoppedRunRequest
+	if !g.http.BindJSON(c, &req) {
+		return
+	}
+	p, found := g.provisionOf(c)
+	if !found {
+		return
+	}
+	clearing, err := g.startProvisionClear(c.Request.Context(), p, req)
+	if err != nil {
+		g.respondProvisionError(c, err)
+		return
+	}
+	defer clearing.end()
+	if err := clearing.takeBack(c.Request.Context()); err != nil {
+		c.JSON(clearStoppedStatus(err), gin.H{"success": false, "message": err.Error(), "steps": clearing.steps})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "steps": clearing.steps})
 }

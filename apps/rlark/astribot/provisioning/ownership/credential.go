@@ -18,8 +18,8 @@ const (
 	credentialUID = "rlark.io/provisioned-credential-uid"
 )
 
-// WriteCredential claims a new Secret on create. Retries can finish the UID
-// receipt on an already claimed Secret, but cannot adopt one from another writer.
+// WriteCredential claims a new Secret on create. Retries can finish the UID receipt on an already claimed Secret, but
+// cannot adopt one from another writer.
 func WriteCredential(ctx context.Context, secrets typedcore.SecretInterface, desired *corev1.Secret, owner types.UID) error {
 	return retry.OnError(retry.DefaultRetry, func(err error) bool {
 		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)

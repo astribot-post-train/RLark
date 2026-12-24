@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,13 +17,17 @@ var (
 	ErrNotInCatalog = errors.New("not in the catalog")
 	// ErrPublishedOtherwise is a version the cluster was given with other content than the catalog now holds.
 	ErrPublishedOtherwise = errors.New("published with other content")
+	// ErrMissingRequired is a set of values that leaves a required parameter empty.
+	ErrMissingRequired = errors.New("required parameters are missing")
 )
 
 // Publish makes the Package of name at version (the catalog's current one when version is empty) available to the
-// cluster whose management namespace packages are in, and returns the item's description. Whoever writes an Addon
-// publishes it first, since the agent renders only from it. A version the catalog no longer holds stays usable
-// where it was published.
-func Publish(ctx context.Context, packages corev1client.ConfigMapInterface, cluster, name, version string) (ItemMeta, error) {
+// cluster whose management namespace packages are in, and returns the item's description, if values
+// give what it requires. Whoever writes an Addon publishes it first, since the agent renders only from it. A version the
+// catalog no longer holds stays usable where it was published.
+func Publish(
+	ctx context.Context, packages corev1client.ConfigMapInterface, cluster, name, version string, values map[string]string,
+) (ItemMeta, error) {
 	item, inCatalog := Catalog.GetVersion(name, version)
 	if !inCatalog {
 		if version == "" {
@@ -38,7 +43,7 @@ func Publish(ctx context.Context, packages corev1client.ConfigMapInterface, clus
 		if item, err = FromPackage(published.Data); err != nil {
 			return ItemMeta{}, fmt.Errorf("package %s of cluster %s: %w", published.Name, cluster, err)
 		}
-		return item.Meta(), nil
+		return item.metaFor(values)
 	}
 	desired := PackageOf(item).ConfigMap(cluster)
 	published, err := packages.Get(ctx, desired.Name, metav1.GetOptions{})
@@ -50,5 +55,13 @@ func Publish(ctx context.Context, packages corev1client.ConfigMapInterface, clus
 	if err != nil {
 		return ItemMeta{}, err
 	}
-	return item.Meta(), nil
+	return item.metaFor(values)
+}
+
+// metaFor is the item's description, for an Addon whose values give every required parameter.
+func (a *Item) metaFor(values map[string]string) (ItemMeta, error) {
+	if missing := MissingRequired(a.meta, values); len(missing) > 0 {
+		return ItemMeta{}, fmt.Errorf("%w: %s", ErrMissingRequired, strings.Join(missing, ", "))
+	}
+	return a.meta, nil
 }

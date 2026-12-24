@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	nodeJoinHostKeyAnnotation          = "station.rlark.io/host-key"
 	nodeJoinHostKeyAlgorithmAnnotation = "station.rlark.io/host-key-algorithm"
 	nodeJoinInstallLabelsAnnotation    = "station.rlark.io/install-labels"
 	nodeJoinRelayUnavailable           = "RelayUnavailable"
@@ -33,7 +32,7 @@ type joinLogin struct {
 func joinLoginOf(j *rlarkv1alpha1.NodeJoin) joinLogin {
 	return joinLogin{scanned: j.Labels[stationv1alpha1.MachineLabel], Login: provisioning.Login{
 		Machine:          j.Spec.Machine.SSHMachine,
-		HostKey:          j.Annotations[nodeJoinHostKeyAnnotation],
+		HostKey:          j.Status.HostKey,
 		HostKeyAlgorithm: j.Annotations[nodeJoinHostKeyAlgorithmAnnotation],
 	}}
 }
@@ -69,11 +68,10 @@ func (g *Service) dialJoinMachine(
 	return provisioning.DialMachineRelay(ctx, login.Login, relay)
 }
 
-func nodeJoinAnnotations(request createNodeJoinRequest, hostKey string) map[string]string {
+func nodeJoinAnnotations(request createNodeJoinRequest) map[string]string {
 	labels, _ := json.Marshal(request.Labels)
 	return map[string]string{
 		rlarkv1alpha1.NodeJoinModelAnnotation: request.MachineModel,
-		nodeJoinHostKeyAnnotation:             hostKey,
 		nodeJoinHostKeyAlgorithmAnnotation:    request.HostKeyAlgorithm,
 		nodeJoinInstallLabelsAnnotation:       string(labels),
 	}

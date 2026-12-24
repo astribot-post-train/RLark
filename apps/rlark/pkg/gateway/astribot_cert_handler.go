@@ -64,7 +64,7 @@ func (g *Gateway) respondAgentCertStored(c *gin.Context, cert signAgentCertRespo
 func (g *Gateway) storeProvisionAgentCertSecret(
 	ctx context.Context, clusterID string, caCert, agentCert, agentKey []byte, provisionUID types.UID,
 ) error {
-	secretName := "rlark-agent-cert-" + clusterID
+	secretName := common.AgentCertSecretPrefix + clusterID
 	namespace := g.managementNamespace()
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{

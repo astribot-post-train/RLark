@@ -122,7 +122,7 @@ test("scanned server NodeJoin carries candidate identity without a relay address
     calls.push({ input: String(input), init });
     return new Response(JSON.stringify({ data: { metadata: { name: "office.box" } } }), { status: 201, headers: { "Content-Type": "application/json" } });
   };
-  const input = { cluster_id: "office", machine_name: "candidate-1", machine_type: "Server", address: "192.168.1.20", port: 2222, host_key: "SHA256:pinned", host_key_algorithm: "ssh-ed25519", user: "ops", password: "login", sudo_password: "sudo" };
+  const input = { cluster_id: "office", machine_name: "candidate-1", address: "192.168.1.20", port: 2222, host_key: "SHA256:pinned", host_key_algorithm: "ssh-ed25519", user: "ops", password: "login", sudo_password: "sudo" };
   await nodeJoinsApi.create(input);
   assert.equal(calls[0].input, "/api/v1/station/node-joins");
   assert.equal(calls[0].init.method, "POST");

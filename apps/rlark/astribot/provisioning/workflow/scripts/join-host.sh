@@ -1,5 +1,10 @@
 # What a join does on its machine, after host-claim.sh. $marker.identity binds the host to the join's cluster and node
 # ($join_identity).
+# The Gateway (node_join_takeover.go) goes on from the reason a function refuses with:
+#   claim_tunnel  installation_artifacts -> inspect_takeover, then start_takeover
+#   clear_tunnel  worker_credentials     -> clear_tunnel again, with may_reset_worker=yes
+#   clear_tunnel  ownership_missing      -> inspect_takeover, then clear_takeover
+# Between the two it asks the member's API whether the join's Node is gone, and whose worker inspect_takeover printed.
 tunnel_document=/etc/rlark/station/bootstrap.json
 
 kubelet_credentials() {
@@ -27,7 +32,7 @@ claim_tunnel() {
 }
 
 require_no_control_plane() {
-  ! control_plane_left || fail 'the historical SSH host still has a Kubernetes installation'
+  ! control_plane_left || fail 'the SSH host still has a Kubernetes installation'
 }
 
 # require_idle_installer MESSAGE: no join runs on the machine.
@@ -63,6 +68,11 @@ reset_worker() {
 # has seen its Node absent ($may_reset_worker is yes).
 clear_tunnel() {
   begin_clear
+  clear_claimed_host
+}
+
+# clear_claimed_host is the clear of a host whose lock is held and which the join owns.
+clear_claimed_host() {
   require_idle_installer 'SSH join is still active on the host'
   require_no_control_plane
   if kubelet_credentials; then
@@ -75,9 +85,7 @@ clear_tunnel() {
 }
 
 # A takeover claims a host that claim_host refuses, for one that joins again: its marker names an earlier attempt, or it
-# has none (joined by a code, or as a scanned robot). The Gateway checks what inspect_takeover prints against the
-# member's API, and claim_takeover finds the same under the lock ($inspected_worker, $inspected_marker,
-# $inspected_document).
+# has none (joined by a code, or as a scanned robot).
 
 # worker_identity prints the node's name, the digest of the worker's API server and public CA, by which the claim sees
 # that neither changed since the inspection, and the server; never its join token or client keys. The installer's
@@ -114,30 +122,30 @@ residual_worker() {
   fi
 }
 
-hold_historical_host() {
+hold_earlier_host() {
   lock_host
   require_no_control_plane
-  require_idle_installer 'the historical SSH host still has an active installer'
+  require_idle_installer 'the SSH host still has an active installer'
 }
 
-# inspect_takeover prints the worker's identity (when a worker is left without a join identity), the digests of the
-# marker and of the tunnel document, and the document in base64.
+# inspect_takeover prints the worker's identity (when a worker is left without a join identity), and the
+# digests of the marker and of the tunnel document.
 inspect_takeover() {
-  hold_historical_host
+  hold_earlier_host
   worker=$(residual_worker)
   [ -z "$worker" ] || printf 'worker=%s\n' "$worker"
   marker_found=$(marker_digest)
   document_found=$(digest_of "$tunnel_document")
-  document=$(base64 -w0 "$tunnel_document")
-  printf '%s\n' "marker_digest=$marker_found" "document_digest=$document_found" "document=$document"
+  printf '%s\n' "marker_digest=$marker_found" "document_digest=$document_found"
 }
 
+# claim_takeover takes the host as inspected ($inspected_worker, $inspected_marker, $inspected_document).
 claim_takeover() {
-  hold_historical_host
+  hold_earlier_host
   worker=$(residual_worker)
-  [ "$worker" = "$inspected_worker" ] || fail 'historical worker identity changed while verifying its ownership'
-  [ "$(marker_digest)" = "$inspected_marker" ] || fail 'historical tunnel owner changed while verifying its identity'
-  [ "$(digest_of "$tunnel_document")" = "$inspected_document" ] || fail 'historical tunnel changed while verifying its identity'
+  [ "$worker" = "$inspected_worker" ] || fail 'the identity of the earlier worker changed while verifying its ownership'
+  [ "$(marker_digest)" = "$inspected_marker" ] || fail 'the owner of the earlier tunnel changed while verifying its identity'
+  [ "$(digest_of "$tunnel_document")" = "$inspected_document" ] || fail 'the earlier tunnel changed while verifying its identity'
   reset_worker
   rm -f "$marker.identity"
   write_marker "$owner"
@@ -149,9 +157,7 @@ start_takeover() {
   start_tunnel
 }
 
-# clear_takeover: clear_tunnel takes the lock again and rechecks the owner, so the claim's lock is released first.
 clear_takeover() {
   claim_takeover
-  flock -u 8
-  clear_tunnel
+  clear_claimed_host
 }

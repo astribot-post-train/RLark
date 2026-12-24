@@ -100,8 +100,5 @@ func megabytes(n int64) string {
 
 // ShortDigest abbreviates a digest for progress readbacks.
 func ShortDigest(digest string) string {
-	if len(digest) > 12 {
-		return digest[:12]
-	}
-	return digest
+	return digest[:min(len(digest), 12)]
 }

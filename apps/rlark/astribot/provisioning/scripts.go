@@ -31,7 +31,7 @@ func makeTunnelKey(registry string) string {
 	return sshlogin.Assign("bootstrap", BootstrapDir, "registry", registry) + tunnelKeyScript
 }
 
-// ControlPlaneScript makes the machine the cluster's control plane, from the node's tunnel document (stdin).
+// ControlPlaneScript makes the machine the cluster's control plane, once its tunnel is up.
 func ControlPlaneScript(facts rlarkv1alpha1.ClusterProvisionFacts) string {
 	settings := []string{"CONTROL_PLANE_NAME", facts.ControlPlaneName, "POD_SUBNET", facts.PodSubnet, "SERVICE_SUBNET", facts.ServiceSubnet,
 		// WORKLOADS: the first machine is the cluster's control plane and its worker too (its GPUs run the site's Jobs).

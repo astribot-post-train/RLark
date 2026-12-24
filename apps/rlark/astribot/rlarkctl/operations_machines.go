@@ -178,7 +178,7 @@ var machineGroups = []group{
 				fields: []parameter{
 					{path: "cluster_id", required: true}, {path: "address", required: true}, {path: "port", kind: numberField},
 					{path: "user", required: true}, {path: "node_name"}, {path: "tunnel_endpoint"}, {path: "machine_name"},
-					{path: "machine_type"}, {path: "machine_model"}, {path: "host_key"}, {path: "host_key_algorithm"},
+					{path: "machine_model"}, {path: "host_key"}, {path: "host_key_algorithm"},
 					{path: "labels", kind: mapField},
 				},
 				secrets: []parameter{{path: "password", required: true}, {path: "sudo_password"}},

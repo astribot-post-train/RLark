@@ -143,8 +143,8 @@ func relayGateway(via string) *Service {
 // scannedJoin is a join of the scanned Machine candidate-1 at addr, pinned to key.
 func scannedJoin(addr *net.TCPAddr, user, key, algorithm string) *rlarkv1alpha1.NodeJoin {
 	labels := map[string]string{stationv1alpha1.MachineLabel: "candidate-1"}
-	annotations := map[string]string{nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm}
-	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}}
+	annotations := map[string]string{nodeJoinHostKeyAlgorithmAnnotation: algorithm}
+	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}, Status: newJoinStatus(key)}
 }
 
 func serveSSHOnConn(conn net.Conn, signer ssh.Signer) {
@@ -390,11 +390,11 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 }
 
 func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
-	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
+	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}})
 	for key, value := range map[string]string{
 		rlarkv1alpha1.NodeJoinModelAnnotation: "x86-v2",
-		nodeJoinHostKeyAnnotation:             "SHA256:pinned", nodeJoinHostKeyAlgorithmAnnotation: "ssh-ed25519",
-		nodeJoinInstallLabelsAnnotation: `{"rlark.io/node-category":"server"}`,
+		nodeJoinHostKeyAlgorithmAnnotation:    "ssh-ed25519",
+		nodeJoinInstallLabelsAnnotation:       `{"rlark.io/node-category":"server"}`,
 	} {
 		if annotations[key] != value {
 			t.Errorf("annotation %s = %q, want %q", key, annotations[key], value)

@@ -1,9 +1,7 @@
-# Puts the tunnel document the SiteNetwork published for the node (stdin) where the installer reads it, and makes the
-# machine the cluster's control plane; run again, the installer goes on where it stopped. The installer's settings are
-# exported before this.
+# Makes the machine the cluster's control plane, over the tunnel that start_tunnel (host-claim.sh) started from the node's
+# document; run again, the installer goes on where it stopped. The installer's settings are exported before this.
 set -eu
 umask 077
-cat > /etc/rlark/station/bootstrap.json
 cd "$bootstrap"
 ./station-bootstrap control-plane 2>&1
 K="$bootstrap/bin/kubectl --kubeconfig /etc/kubernetes/admin.conf"

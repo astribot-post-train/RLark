@@ -65,7 +65,10 @@ func (g *Service) retireJoinAdmission(
 	if err := g.storeJoinAdmissionCleanup(ctx, j, joinAdmissionCleanup{AdmissionUID: admission.UID}); err != nil {
 		return fmt.Errorf("record the original SSH admission cleanup: %w", err)
 	}
-	if err := resource.Delete(ctx, admission.Name, deleteAsRead(&retired)); err != nil && !apierrors.IsNotFound(err) {
+	remove := func(ctx context.Context, name string, options metav1.DeleteOptions) error {
+		return resource.Delete(ctx, name, options)
+	}
+	if err := deleteAsRead(ctx, &retired, remove); err != nil {
 		return fmt.Errorf("delete the retired SSH admission: %w", err)
 	}
 	return nil

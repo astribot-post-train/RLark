@@ -38,16 +38,14 @@ func (l Login) as(user string) nodessh.Host {
 
 // DialMachine logs in with the password and checks the account may use sudo; it answers the host key shown.
 func DialMachine(ctx context.Context, login Login) (Machine, string, error) {
-	user := login.Machine.User
-	client, shown, err := nodessh.DialPinned(ctx, login.as(user), login.Password)
-	return withSudo(ctx, client, shown, err, user, login.SudoPassword)
+	client, shown, err := nodessh.DialPinned(ctx, login.as(login.Machine.User), login.Password)
+	return withSudo(ctx, client, shown, err, login.Machine.User, login.SudoPassword)
 }
 
 // DialMachineRelay reaches the same pinned host through an authorized relay.
 func DialMachineRelay(ctx context.Context, login Login, relay nodessh.Relay) (Machine, string, error) {
-	user := login.Machine.User
-	client, shown, err := nodessh.DialRelay(ctx, relay, login.as(user), login.Password)
-	return withSudo(ctx, client, shown, err, user, login.SudoPassword)
+	client, shown, err := nodessh.DialRelay(ctx, relay, login.as(login.Machine.User), login.Password)
+	return withSudo(ctx, client, shown, err, login.Machine.User, login.SudoPassword)
 }
 
 // DialMachineKey logs in as root with RLark's login key, which a password login put on the machine

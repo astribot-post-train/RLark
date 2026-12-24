@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net"
@@ -13,22 +12,14 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/util/retry"
 )
 
-const (
-	// acceleratorLabel marks a node with NVIDIA GPUs; the nvidia-gpu Addon selects it.
-	acceleratorLabel = "rlark.io/accelerator"
-	// gpuModelAnnotation is the GPU model an administrator may also set in the console's node management.
-	gpuModelAnnotation = "rlark.io/gpu-model"
-	// siteRegistrySecret is RLark's secret object the site registries pull from their upstream with.
-	siteRegistrySecret = "site-registry"
-)
+// siteRegistrySecret is RLark's secret object the site registries pull from their upstream with.
+const siteRegistrySecret = "site-registry"
 
 // provisionAddon is one Addon of a new cluster: the newest version with the release's values, and the values that are
 // the new site's own.
@@ -40,22 +31,17 @@ type provisionAddon struct {
 // installProvisionAddon installs an Addon at the newest version, the catalog's or the release's, or brings an installed
 // one to it, and waits until it is Ready. An installed one that is newer still keeps its own.
 func (g *Service) installProvisionAddon(
-	ctx context.Context, cluster string, release provisionRelease, addon provisionAddon,
+	ctx context.Context, cluster string, rel provisionRelease, addon provisionAddon,
 ) (string, error) {
-	brought, found := release.Addons[addon.name]
+	brought, found := rel.Addons[addon.name]
 	if !found {
-		return "", fmt.Errorf("the release %s has no Addon %s", release.Name, addon.name)
+		return "", fmt.Errorf("the release %s has no Addon %s", rel.Name, addon.name)
 	}
-	values := map[string]string{}
-	maps.Copy(values, brought.Values)
-	maps.Copy(values, addon.sited)
+	values := release.Merged(brought, release.AddonState{Values: addon.sited}).Values
 	version := newestAddonVersion(addon.name, brought.Version)
-	meta, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version)
+	meta, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version, values)
 	if err != nil {
-		return "", fmt.Errorf("publish %s %s: %w", addon.name, version, err)
-	}
-	if missing := addons.MissingRequired(meta, values); len(missing) > 0 {
-		return "", fmt.Errorf("the release %s states no %s of Addon %s", release.Name, strings.Join(missing, ", "), addon.name)
+		return "", fmt.Errorf("publish %s %s with the values of the release %s: %w", addon.name, version, rel.Name, err)
 	}
 	installed, err := g.applyAddon(ctx, cluster, rlarkv1alpha1.AddonSpec{AddonName: addon.name, Version: meta.Version, Values: values})
 	if err != nil {
@@ -83,26 +69,21 @@ func newestAddonVersion(name, released string) string {
 // or a newer one that was there.
 func (g *Service) applyAddon(ctx context.Context, cluster string, spec rlarkv1alpha1.AddonSpec) (string, error) {
 	client := g.kubeClient.RlinfV1alpha1().Addons(cluster)
+	if _, err := client.Get(ctx, spec.AddonName, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		addon := &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: spec.AddonName, Namespace: cluster}, Spec: spec}
+		_, err = client.Create(ctx, addon, metav1.CreateOptions{})
+		return spec.Version, err
+	}
 	installed := spec.Version
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := client.Get(ctx, spec.AddonName, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			addon := &rlarkv1alpha1.Addon{ObjectMeta: metav1.ObjectMeta{Name: spec.AddonName, Namespace: cluster}, Spec: spec}
-			_, err = client.Create(ctx, addon, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
+	err := changeObject(ctx, spec.AddonName, client.Get, client.Update, func(current *rlarkv1alpha1.Addon) error {
 		if installed = spec.Version; addons.VersionLess(installed, current.Spec.Version) {
 			installed = current.Spec.Version
 		}
 		if current.Spec.Version == installed && maps.Equal(current.Spec.Values, spec.Values) {
-			return nil
+			return errUnchanged
 		}
 		current.Spec.Version, current.Spec.Values = installed, spec.Values
-		_, err = client.Update(ctx, current, metav1.UpdateOptions{})
-		return err
+		return nil
 	})
 	return installed, err
 }
@@ -160,13 +141,7 @@ func (r *provisionRun) addons(ctx context.Context) (string, error) {
 	if facts.CacheVolume {
 		steps = append(steps, func() (string, error) { return r.siteCache(ctx, release) })
 	}
-	steps = append(steps, func() (string, error) {
-		// A storage goes to a cluster with its credential: to a machine RLark does not log in to, an administrator gives it.
-		if p.Spec.Machine == nil {
-			return "no storage was given to the cluster: its machine joined by a code", nil
-		}
-		return r.g.addClusterToSiteStorage(ctx, p.Name)
-	})
+	steps = append(steps, func() (string, error) { return r.first().giveStorage(ctx) })
 	var readback []string
 	for _, step := range steps {
 		done, err := step()
@@ -194,44 +169,6 @@ func provisionAddons(release provisionRelease, facts rlarkv1alpha1.ClusterProvis
 	return list
 }
 
-// markGPUNode gives the node the label the nvidia-gpu Addon selects and the GPU model the console shows.
-func (g *Service) markGPUNode(ctx context.Context, cluster, name string, gpus []rlarkv1alpha1.ClusterProvisionGPU) error {
-	models := make([]string, 0, len(gpus))
-	for _, gpu := range gpus {
-		models = append(models, gpu.Model)
-	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-		"labels":      map[string]string{acceleratorLabel: "nvidia"},
-		"annotations": map[string]string{gpuModelAnnotation: strings.Join(models, " / ")},
-	}})
-	nodes := g.kubeClient.RlinfV1alpha1().Nodes(cluster)
-	if _, err := nodes.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		return fmt.Errorf("mark node %s with its GPUs (%s=nvidia): %w", name, acceleratorLabel, err)
-	}
-	return nil
-}
-
-// nodeGPUs waits until the node offers the GPUs the machine has.
-func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rlarkv1alpha1.ClusterProvisionGPU) (int64, error) {
-	var got, want int64
-	for _, gpu := range gpus {
-		want += int64(gpu.Count)
-	}
-	err := g.await(5*time.Minute, func() string {
-		return fmt.Sprintf("node %s offers %d nvidia.com/gpu after 5 min; the machine has %d", name, got, want)
-	}, func() (bool, error) {
-		node, err := g.kubeClient.RlinfV1alpha1().Nodes(cluster).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		if quantity, found := node.Status.Capacity["nvidia.com/gpu"]; found {
-			got = quantity.Value()
-		}
-		return got == want, nil
-	})
-	return got, err
-}
-
 // siteCache makes the new site pull through a cache of its own on the first machine: the cache pulls from the
 // origin registry through the tunnel once, and the site's registry name points to it once it is Ready.
 func (r *provisionRun) siteCache(ctx context.Context, release provisionRelease) (string, error) {
@@ -239,10 +176,7 @@ func (r *provisionRun) siteCache(ctx context.Context, release provisionRelease) 
 	if err := r.g.hooks.DistributeJobSecret(ctx, siteRegistrySecret, p.Name); err != nil {
 		return "", err
 	}
-	host, port, err := net.SplitHostPort(release.Registry)
-	if err != nil {
-		return "", err
-	}
+	host, port := release.RegistryHost, release.RegistryPort
 	done, err := r.g.installProvisionAddon(ctx, p.Name, release, provisionAddon{name: "site-registry", sited: map[string]string{
 		"role": "cache", "listen": net.JoinHostPort(facts.PrivateAddress, port),
 		"nodeSelector": "kubernetes.io/hostname=" + facts.NodeName,
@@ -275,28 +209,4 @@ func (g *Service) pointSiteName(ctx context.Context, site, name, address string)
 		return nil
 	})
 	return err
-}
-
-// addClusterToSiteStorage gives the new cluster every S3 storage every other cluster has. A storage a cloud's
-// clusters mount at an endpoint of their own network is mounted at the Gateway's own endpoint, which is reachable
-// from anywhere.
-func (g *Service) addClusterToSiteStorage(ctx context.Context, cluster string) (string, error) {
-	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return "", err
-	}
-	var others []string
-	for _, c := range clusters.Items {
-		if c.Name != cluster {
-			others = append(others, c.Name)
-		}
-	}
-	added, err := storageconfig.AddClusterToSiteClasses(ctx, g.rawClient, g.namespace, cluster, others)
-	if err != nil {
-		return "", err
-	}
-	if len(added) == 0 {
-		return "no storage every cluster has", nil
-	}
-	return "storages " + strings.Join(added, ", "), nil
 }

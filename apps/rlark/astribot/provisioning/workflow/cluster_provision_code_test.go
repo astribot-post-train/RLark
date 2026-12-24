@@ -71,10 +71,10 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 	g := codeGateway(t)
 	var admin []byte
 	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
-		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
+		stageDeclare: provisionStageFuncs[stageDeclare], stageControlPlane: provisionStageFuncs[stageControlPlane],
 		stageAgent: func(r *provisionRun, ctx context.Context) (string, error) {
 			var err error
-			admin, err = r.adminConf(ctx)
+			admin, err = r.first().adminConf(ctx)
 			return "", err
 		},
 		stageStation: func(r *provisionRun, ctx context.Context) (string, error) {
@@ -147,7 +147,7 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
 	g := codeGateway(t)
 	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
-		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
+		stageDeclare: provisionStageFuncs[stageDeclare], stageControlPlane: provisionStageFuncs[stageControlPlane],
 	})
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
 		t.Fatalf("create: %d %v", status, body)
@@ -170,7 +170,7 @@ func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
 func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	g := codeGateway(t)
 	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
-		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
+		stageDeclare: provisionStageFuncs[stageDeclare], stageControlPlane: provisionStageFuncs[stageControlPlane],
 	})
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
 		t.Fatalf("create: %d %v", status, body)
@@ -202,7 +202,7 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	// Another Gateway starts while the making waits.
 	restarted := &Service{kubeClient: g.kubeClient, rawClient: g.rawClient, stationClient: g.stationClient, hooks: g.hooks, http: g.http, stationBootstrap: g.stationBootstrap, namespace: g.namespace,
 		apiDial: g.apiDial, waitStep: g.waitStep, now: g.now}
-	if err := g.writeProvisionStatus(context.Background(), "rlark-shenzhen-gpu", func(s *rlarkv1alpha1.ClusterProvisionStatus) { s.Phase = rlarkv1alpha1.ClusterProvisionRunning }); err != nil {
+	if err := g.newProvisionRun("rlark-shenzhen-gpu", "").writeStatus(context.Background(), false, func(s *rlarkv1alpha1.StagedRunStatus) { s.Phase = rlarkv1alpha1.ClusterProvisionRunning }); err != nil {
 		t.Fatal(err)
 	}
 	if err := restarted.InterruptProvisions(context.Background()); err != nil {

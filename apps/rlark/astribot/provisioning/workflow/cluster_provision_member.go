@@ -19,26 +19,12 @@ import (
 	rlarkadmtypes "github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 )
 
-// registryOf is the registry a docker config's single entry is for.
-func registryOf(dockerConfigJSON string) string {
-	var config struct {
-		Auths map[string]json.RawMessage `json:"auths"`
-	}
-	_ = json.Unmarshal([]byte(dockerConfigJSON), &config)
-	for registry := range config.Auths {
-		return registry
-	}
-	return ""
-}
-
 func (r *provisionRun) agent(ctx context.Context) (string, error) {
 	p := r.p
-	clusterUID, err := r.g.reserveProvisionCluster(ctx, p)
-	if err != nil {
+	if err := r.g.reserveProvisionCluster(ctx, p); err != nil {
 		return "", err
 	}
 	admin, err := r.needAdmin(ctx)
@@ -62,13 +48,13 @@ func (r *provisionRun) agent(ctx context.Context) (string, error) {
 	if err := r.g.waitCluster(ctx, p.Name, 5*time.Minute, "its agent connected", connected); err != nil {
 		return "the agent is installed", err
 	}
-	readback, err := r.g.bringNodeAgentsOnline(ctx, member, rel, p, clusterUID)
+	readback, err := r.g.bringNodeAgentsOnline(ctx, member, rel, p)
 	if err != nil {
 		return readback, err
 	}
 	// Online took minutes, in which the Cluster can be deleted and its credentials cleared: one issued after that would
 	// stay for a cluster no one has.
-	if err := r.g.checkProvisionCluster(ctx, p, clusterUID); err != nil {
+	if err := r.g.checkProvisionCluster(ctx, p); err != nil {
 		return readback, err
 	}
 	stored, err := r.g.issueReleaseCredential(ctx, member, rel, p)
@@ -78,10 +64,10 @@ func (r *provisionRun) agent(ctx context.Context) (string, error) {
 // bringNodeAgentsOnline declares the node agents of a cluster whose agent reports in: its nodes, and so the Cluster, are
 // online once they run.
 func (g *Service) bringNodeAgentsOnline(
-	ctx context.Context, member *stationmember.Member, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision, clusterUID types.UID,
+	ctx context.Context, member *stationmember.Member, rel provisionRelease, p *rlarkv1alpha1.ClusterProvision,
 ) (string, error) {
 	const reported = "the agent reports in"
-	if err := g.declareNodeAgents(ctx, p, clusterUID, rel.Images["node-agent"]); err != nil {
+	if err := g.declareNodeAgents(ctx, p, rel.Images["node-agent"]); err != nil {
 		return reported, fmt.Errorf("declare the node agents and the cluster's type: %w", err)
 	}
 	nodeAgents, err := member.DaemonSetReady(ctx, "rlark-system", "rlark-agent-node", 5*time.Minute)
@@ -121,7 +107,11 @@ func (g *Service) registryPullSecrets(
 		return nil, "", fmt.Errorf("read the cluster's image registry credentials: %w", err)
 	}
 	for _, s := range pulls {
-		if registryOf(s.DockerConfigJSON) == relRegistry {
+		var config struct {
+			Auths map[string]json.RawMessage `json:"auths"`
+		}
+		_ = json.Unmarshal([]byte(s.DockerConfigJSON), &config)
+		if _, found := config.Auths[relRegistry]; found {
 			return pulls, s.Name, nil
 		}
 	}
@@ -172,13 +162,11 @@ func (g *Service) installAgent(
 
 // declareNodeAgents turns on the provisioned Cluster's node agents and labels its type, if it is still the Cluster
 // this making reserved.
-func (g *Service) declareNodeAgents(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, clusterUID types.UID, image string,
-) error {
+func (g *Service) declareNodeAgents(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, image string) error {
 	clusters := g.kubeClient.RlinfV1alpha1().Clusters()
 	return changeObject(ctx, p.Name, clusters.Get, clusters.Update, func(cluster *rlarkv1alpha1.Cluster) error {
-		if cluster.UID != clusterUID || cluster.DeletionTimestamp != nil {
-			return fmt.Errorf("the provisioned Cluster was replaced")
+		if err := requireReservedCluster(cluster, p); err != nil {
+			return err
 		}
 		cluster.Spec.NodeAgents = &rlarkv1alpha1.ClusterNodeAgents{Enabled: true, Image: image}
 		metav1.SetMetaDataLabel(&cluster.ObjectMeta, provisioning.ClusterTypeLabel, p.Labels[provisioning.ClusterTypeLabel])
@@ -244,17 +232,20 @@ func (r *provisionRun) station(ctx context.Context) (string, error) {
 	if err != nil {
 		return "member credentials stored", err
 	}
-	enrolled, err := r.g.awaitControlPlaneEnrolled(ctx, p.Name, facts.NodeName)
-	return "member credentials stored; " + host + enrolled, err
+	readback := "member credentials stored; " + host
+	if err := r.g.awaitControlPlaneEnrolled(ctx, p.Name, facts.NodeName); err != nil {
+		return readback, err
+	}
+	return readback + "; " + facts.NodeName + " Enrolled", r.g.forgetControlPlane(ctx, p.Name)
 }
 
-// awaitControlPlaneEnrolled waits until the control plane's node has enrolled with the network, and then forgets its
-// bootstrap credential (forgetControlPlane).
-func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node string) (string, error) {
+// awaitControlPlaneEnrolled waits until the control plane's node has enrolled with the network.
+func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node string) error {
 	var phase stationv1alpha1.NetworkEnrollmentPhase
-	if err := g.await(5*time.Minute, func() string {
+	late := func() string {
 		return fmt.Sprintf("the network enrollment of %s is %q after 5 min (station-agent-host's log says why)", node, phase)
-	}, func() (bool, error) {
+	}
+	return g.await(5*time.Minute, late, func() (bool, error) {
 		enrollment, err := g.networkEnrollment(ctx, cluster, node)
 		if err != nil {
 			return false, err
@@ -267,8 +258,5 @@ func (g *Service) awaitControlPlaneEnrolled(ctx context.Context, cluster, node s
 			return false, err
 		}
 		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && provisioning.Declared(network, cluster, node) == "", nil
-	}); err != nil {
-		return "", err
-	}
-	return "; " + node + " Enrolled", g.forgetControlPlane(ctx, cluster)
+	})
 }

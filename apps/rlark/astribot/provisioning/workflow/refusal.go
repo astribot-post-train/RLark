@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -20,13 +21,23 @@ const (
 	AlreadyExists
 	InvalidRequest
 	NotConfigured
+	// Of a node join alone: the machine is not reached, refuses the password, or its account cannot be used.
+	MachineUnreachable
+	LoginRejected
+	LoginUnusable
 )
 
-// refusal is why a request is not done, with the HTTP status that says it. Any other error of a request is the
-// management API's, whose status is that error's own. The envelope of the cluster provisions says the kind, that of the
-// node joins the reason, when there is one.
+// refusalStatus is the HTTP status of each kind. A password the machine refuses is no 401, which would end the console's
+// own login.
+var refusalStatus = map[ErrorKind]int{
+	Conflict: http.StatusConflict, AlreadyExists: http.StatusConflict,
+	InvalidRequest: http.StatusBadRequest, NotConfigured: http.StatusServiceUnavailable,
+	MachineUnreachable: http.StatusBadGateway, LoginRejected: http.StatusUnprocessableEntity, LoginUnusable: http.StatusForbidden,
+}
+
+// refusal is why a request is not done. Any other error of a request is the management API's, whose status is that
+// error's own. The envelope of the cluster provisions says the kind, that of the node joins the reason, when there is one.
 type refusal struct {
-	status          int
 	kind            ErrorKind
 	reason, message string
 }
@@ -35,7 +46,7 @@ func (r *refusal) Error() string { return r.message }
 
 // conflict refuses what the objects as they are now do not allow.
 func conflict(message string) error {
-	return &refusal{status: http.StatusConflict, kind: Conflict, message: message}
+	return &refusal{kind: Conflict, message: message}
 }
 
 // retryRefusal is why a run, which what names, does not go on from the stage it stopped at, if it does not.
@@ -43,7 +54,7 @@ func retryRefusal(what string, phase rlarkv1alpha1.ClusterProvisionPhase, stage 
 	if phase != rlarkv1alpha1.ClusterProvisionFailed {
 		return conflict(what + " is " + string(phase) + ": only a stopped one is retried")
 	}
-	// The record's stage is of the Gateway that wrote it: one this Gateway has no work for cannot be gone on from.
+	// A run from a stage this Gateway does not know would end it.
 	if !slices.Contains(stages, stage) {
 		return conflict("the recorded stage of " + what + " is invalid")
 	}
@@ -68,7 +79,7 @@ func (g *Service) respondProvisionError(c *gin.Context, err error) {
 	var codeRefused *refuse.Refusal
 	switch {
 	case errors.As(err, &refused):
-		g.http.RespondError(c, refused.status, refused.kind, refused.message)
+		g.http.RespondError(c, refusalStatus[refused.kind], refused.kind, refused.message)
 	case errors.As(err, &codeRefused):
 		c.JSON(codeRefused.Status, gin.H{"error": codeRefused.Error()})
 	default:
@@ -87,5 +98,13 @@ func (g *Service) respondJoinError(c *gin.Context, err error) {
 	if refused.reason != "" {
 		body["reason"] = refused.reason
 	}
-	c.JSON(refused.status, body)
+	c.JSON(refusalStatus[refused.kind], body)
+}
+
+// clearStoppedStatus is the HTTP status of a clear that err stopped.
+func clearStoppedStatus(err error) int {
+	if apierrors.IsConflict(err) {
+		return http.StatusConflict
+	}
+	return http.StatusBadGateway
 }
