@@ -1,8 +1,9 @@
 package gateway
 
 import (
+	"cmp"
 	"net/http"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -14,8 +15,6 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
-
-const maxNodeAdmissionRequestBytes = 16 * 1024
 
 // handleListNodeAdmissions answers GET /api/v1/station/node-admissions?cluster_id=:
 // the admissions of a cluster, newest code first, all of them without a limit.
@@ -44,11 +43,8 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 		}
 		items = append(items, view)
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].IssuedAt != items[j].IssuedAt {
-			return items[i].IssuedAt > items[j].IssuedAt
-		}
-		return items[i].NodeName < items[j].NodeName
+	slices.SortStableFunc(items, func(a, b nodeadmission.View) int {
+		return cmp.Or(cmp.Compare(b.IssuedAt, a.IssuedAt), cmp.Compare(a.NodeName, b.NodeName))
 	})
 	page, ok := offsetPageOf(c, int64(len(items)))
 	if !ok {
@@ -63,7 +59,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 // replaces what the admission declares and opens it again.
 func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	var request nodeadmission.IssueRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, false) {
 		return
 	}
 	namespace, ok := g.stationNamespace(c, request.ClusterID)
@@ -94,7 +90,7 @@ func (g *Gateway) admissionService() nodeadmission.Service {
 // a new code for what the admission declares; the earlier code stops working.
 func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 	var request nodeadmission.ReissueRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, true) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, true) {
 		return
 	}
 	ttl, err := nodeadmission.JoinCodeTTL(request.TTLSeconds)

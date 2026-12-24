@@ -12,11 +12,9 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-const maxNodeOperationRequestBytes = 64 << 10
-
 func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 	var request machinerequest.RemovalRequest
-	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxMachinesRequestBytes, &request, false) {
 		return
 	}
 	operation, created, refused := g.machineRequests().Remove(c.Request.Context(), request, actorOf(c))

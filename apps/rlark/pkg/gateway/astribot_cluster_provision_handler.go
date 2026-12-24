@@ -61,7 +61,7 @@ func (g *Gateway) handleRetryClusterProvision(c *gin.Context) {
 // the new cluster's control plane. It is answered once, with the line to run on the machine.
 func (g *Gateway) handleClusterProvisionCode(c *gin.Context) {
 	var request nodeadmission.ReissueRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, true) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, true) {
 		return
 	}
 	p, found := g.provisionOf(c)

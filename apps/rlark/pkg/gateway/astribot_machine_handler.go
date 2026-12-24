@@ -7,14 +7,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/machinerequest"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
-
-// machineNamespace is where the Machines are: with the SiteNetwork.
-const machineNamespace = identity.StationNamespace
 
 func (g *Gateway) machineRequests() machinerequest.Service {
 	return machinerequest.Service{
@@ -27,7 +23,7 @@ func (g *Gateway) machineRequests() machinerequest.Service {
 // handleRejoinMachine answers POST /api/v1/station/machines/:name/rejoin with the rejoin's NodeOperation.
 func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 	var request machinerequest.RejoinRequest
-	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxMachinesRequestBytes, &request, false) {
 		return
 	}
 	operation, refused := g.machineRequests().Rejoin(c.Request.Context(), c.Param("name"), request, actorOf(c))
@@ -64,7 +60,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 // one that cannot be admitted does not hold the others back.
 func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	var request stations.MachineAdmissionRequest
-	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxMachinesRequestBytes, &request, false) {
 		return
 	}
 	if err := request.Validate(); err != nil {

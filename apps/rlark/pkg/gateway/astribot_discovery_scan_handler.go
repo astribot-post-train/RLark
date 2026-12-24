@@ -42,7 +42,7 @@ func (g *Gateway) handleStartDiscoveryScan(c *gin.Context) {
 	var request struct {
 		ID string `json:"id"`
 	}
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, false) {
 		return
 	}
 	if id, err := uuid.Parse(request.ID); err != nil || id.Version() != 4 || id.String() != request.ID {

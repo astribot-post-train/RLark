@@ -8,6 +8,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -16,9 +17,9 @@ import (
 // A Cluster's nodes and site records live in its agent namespace (spec.agentNamespace). The CRD requires it and
 // provisioning names it after the Cluster, so each namespace belongs to exactly one Cluster.
 
-// siteNetworks holds the one SiteNetwork, "default".
+// siteNetworks holds the one SiteNetwork (stationidentity.SiteNetworkName).
 func (g *Gateway) siteNetworks() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace)
+	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace)
 }
 
 func (g *Gateway) clusters() dynamic.ResourceInterface {
@@ -32,7 +33,7 @@ func (g *Gateway) registeredClusters(ctx context.Context) ([]rlarkv1alpha1.Clust
 
 // machines holds every Machine, in the namespace of the SiteNetwork.
 func (g *Gateway) machines() dynamic.ResourceInterface {
-	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	return g.stationClient.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
 }
 
 // rlarkNodes, nodeOperations, nodeAdmissions and enrollments hold a cluster's, in its agent namespace; "" is every

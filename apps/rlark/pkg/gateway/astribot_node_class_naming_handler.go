@@ -17,7 +17,7 @@ import (
 // join from then on are named. The NodeClass schema validates it, and a node that has a name keeps it.
 func (g *Gateway) handleSetNodeClassNaming(c *gin.Context) {
 	var naming map[string]any
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &naming, false) {
+	if !decodeOneJSON(c, maxRequestBytes, &naming, false) {
 		return
 	}
 	ctx, name := c.Request.Context(), c.Param("name")

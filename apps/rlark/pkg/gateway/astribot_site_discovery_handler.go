@@ -22,7 +22,7 @@ import (
 // settings, written on the version of the SiteNetwork the caller read. from must be a Hub of the network.
 func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 	var request discoveryscan.SettingsRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, false) {
 		return
 	}
 	ctx, site := c.Request.Context(), c.Param("site")

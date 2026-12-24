@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 
 	"github.com/gin-gonic/gin"
@@ -314,12 +315,12 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	if serial != "1794925030888" {
 		t.Fatalf("rejoin changed NodeAdmission serial: %s", serial)
 	}
-	storedMachine, _ := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
+	storedMachine, _ := client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
 	_ = unstructured.SetNestedField(storedMachine.Object, "Admitted", "status", "phase")
 	_ = unstructured.SetNestedField(storedMachine.Object, "retry-001", "status", "rejoinRequestID")
 	firstOperationName := stationv1alpha1.RejoinOperationName("s1u-07-x86", "retry-001")
 	_ = unstructured.SetNestedField(storedMachine.Object, firstOperationName, "status", "operation")
-	if _, err := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	active := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation", "metadata": map[string]any{"name": firstOperationName, "namespace": "agent-a"}, "spec": map[string]any{"action": "Join", "nodeName": "s1u-07-x86", "clusterID": "cluster-a"}, "status": map[string]any{"phase": "Running"}}}
@@ -342,10 +343,10 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	if status != http.StatusAccepted || !strings.Contains(string(retry), "join-rejoin-") {
 		t.Fatalf("retry after failed Join status=%d response=%s", status, retry)
 	}
-	storedMachine, _ = client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
+	storedMachine, _ = client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
 	_ = unstructured.SetNestedField(storedMachine.Object, "retry-002", "status", "rejoinRequestID")
 	_ = unstructured.SetNestedField(storedMachine.Object, stationv1alpha1.RejoinOperationName("s1u-07-x86", "retry-002"), "status", "operation")
-	if _, err := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	active = &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation", "metadata": map[string]any{"name": stationv1alpha1.RejoinOperationName("s1u-07-x86", "retry-002"), "namespace": "agent-a"}, "spec": map[string]any{"action": "Join", "nodeName": "s1u-07-x86", "clusterID": "cluster-a"}, "status": map[string]any{"phase": "Running"}}}
@@ -362,11 +363,11 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 		t.Fatal(err)
 	}
 	for _, operation := range []string{active.GetName(), ""} {
-		storedMachine, _ = client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(t.Context(), machine.GetName(), metav1.GetOptions{})
+		storedMachine, _ = client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace).Get(t.Context(), machine.GetName(), metav1.GetOptions{})
 		_ = unstructured.SetNestedField(storedMachine.Object, "Joined", "status", "phase")
 		_ = unstructured.SetNestedField(storedMachine.Object, operation, "status", "operation")
 		_ = unstructured.SetNestedField(storedMachine.Object, "retry-002", "spec", "rejoinRequestID")
-		if _, err := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(t.Context(), storedMachine, metav1.UpdateOptions{}); err != nil {
+		if _, err := client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace).Update(t.Context(), storedMachine, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		status, again = nodeAdmissionCall(t, g.handleRejoinMachine, "POST", "/api/v1/station/machines/lab-88/rejoin", "lab-88", `{"cluster_id":"cluster-a","request_id":"retry-004","robot_model":"s1u"}`)
@@ -461,7 +462,7 @@ func TestOnlyAMachineThatIsNotANodeOrJoiningIsForgotten(t *testing.T) {
 			t.Fatalf("%s: %d %s", name, status, body)
 		}
 	}
-	left, _ := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).List(context.Background(), metav1.ListOptions{})
+	left, _ := client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace).List(context.Background(), metav1.ListOptions{})
 	operations, _ := client.Resource(stationidentity.NodeOperationGVR).Namespace("").List(context.Background(), metav1.ListOptions{})
 	nodeJoins, _ := g.kubeClient.RlinfV1alpha1().NodeJoins().List(context.Background(), metav1.ListOptions{})
 	if len(left.Items) != 3 || len(operations.Items) != 2 || len(nodeJoins.Items) != 0 {
@@ -497,7 +498,7 @@ func TestOnlyAStoppedJoinIsWithdrawnAndTheNodeStays(t *testing.T) {
 			t.Fatalf("%s: %d %s", name, status, body)
 		}
 	}
-	machines := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace)
+	machines := client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
 	running, _ := machines.Get(context.Background(), "lab-02", metav1.GetOptions{})
 	for _, name := range []string{"lab-01", "lab-05"} {
 		withdrawn, _ := machines.Get(context.Background(), name, metav1.GetOptions{})
@@ -564,7 +565,7 @@ func TestAStoppedRejoinIsJudgedAgainAfterAStatusWrite(t *testing.T) {
 				}
 				conflicted = true
 				tc.meanwhile(machine, operation)
-				if err := client.Tracker().Update(stationidentity.MachineGVR, machine, machineNamespace); err != nil {
+				if err := client.Tracker().Update(stationidentity.MachineGVR, machine, identity.StationNamespace); err != nil {
 					t.Fatal(err)
 				}
 				if err := client.Tracker().Update(stationidentity.NodeOperationGVR, operation, "agent-a"); err != nil {

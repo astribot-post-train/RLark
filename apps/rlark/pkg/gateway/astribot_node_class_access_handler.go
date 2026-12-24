@@ -20,7 +20,7 @@ func (g *Gateway) handleGetNodeClassAccess(c *gin.Context) {
 // and, where sudo asks for another, that one.
 func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 	var request classaccess.Request
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, false) {
 		return
 	}
 	access, refused := g.classAccess().Enter(c.Request.Context(), c.Param("name"), request, actorOf(c))

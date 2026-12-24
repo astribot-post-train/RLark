@@ -115,6 +115,9 @@ func postJSON(ctx context.Context, client *http.Client, address string, body io.
 	return client.Do(request)
 }
 
+// What decodeOneJSON reads of a request body at most; a request that may name many machines has more.
+const maxRequestBytes, maxMachinesRequestBytes = 16 << 10, 64 << 10
+
 // decodeOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes (or nothing, when
 // emptyAllowed). On failure it has answered.
 func decodeOneJSON(c *gin.Context, limit int64, into any, emptyAllowed bool) bool {

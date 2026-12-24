@@ -40,7 +40,7 @@ func (g *Gateway) handleGetNodeJoin(c *gin.Context) {
 // handleCreateNodeJoin answers POST /api/v1/station/node-joins.
 func (g *Gateway) handleCreateNodeJoin(c *gin.Context) {
 	var request workflow.CreateNodeJoinRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, false) {
 		return
 	}
 	if answerRefusal(c, request.Validate()) {
@@ -64,7 +64,7 @@ func (g *Gateway) handleCreateNodeJoin(c *gin.Context) {
 func (g *Gateway) joinToChange(c *gin.Context, emptyAllowed bool) (
 	request workflow.NodeJoinRequest, j *rlarkv1alpha1.NodeJoin, namespace string, ok bool,
 ) {
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, emptyAllowed) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, emptyAllowed) {
 		return request, nil, "", false
 	}
 	if j, ok = g.nodeJoinOf(c); !ok {
