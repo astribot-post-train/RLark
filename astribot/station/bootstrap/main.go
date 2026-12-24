@@ -31,7 +31,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 )
 
 const (
@@ -39,39 +38,29 @@ const (
 	stage    = "/var/lib/rlark/bootstrap"
 )
 
-// helper is a command the scripts of the bundle run this program with on the host: with as many arguments as it names
-// and, where it has a name for more, any number of those.
-type helper struct {
-	arguments []string
-	more      string
-	run       func(arguments []string)
-}
-
-var helpers = map[string]helper{
-	"kubelet-overrides":  {arguments: []string{"NODE_FILE", "CLUSTER_FILE"}, run: func(a []string) { kubeletOverrides(a[0], a[1]) }},
-	"cert-addresses":     {arguments: []string{"PKI"}, more: "ADDRESS", run: func(a []string) { certAddresses(a[0], a[1:]) }},
-	"document-address":   {arguments: []string{"DOCUMENT"}, run: func(a []string) { fmt.Println(documentAddress(a[0])) }},
-	"document-interface": {arguments: []string{"DOCUMENT"}, run: func(a []string) { fmt.Println(readDocument(a[0]).Interface) }},
-	"document-name":      {arguments: []string{"DOCUMENT", "NAME"}, run: func(a []string) { fmt.Println(documentName(a[0], a[1])) }},
-	"snapshot-serve":     {arguments: []string{"ADDRESS", "NODE", "DIR", "PKI"}, run: func(a []string) { snapshotServe(a[0], a[1], a[2], a[3]) }},
-	"snapshot-fetch": {arguments: []string{"ADDRESS", "NAME", "DIR"}, run: func(a []string) {
-		if err := snapshotFetch(a[0], a[1], a[2]); err != nil {
+// runHelper is the commands the scripts of the bundle run this program with on the host; false for any other command.
+func runHelper(command string, arguments []string) bool {
+	switch command {
+	case "kubelet-overrides":
+		kubeletOverrides(arguments[0], arguments[1])
+	case "cert-addresses":
+		certAddresses(arguments[0], arguments[1:])
+	case "document-address":
+		fmt.Println(documentAddress(arguments[0]))
+	case "document-interface":
+		fmt.Println(readDocument(arguments[0]).Interface)
+	case "document-name":
+		fmt.Println(documentName(arguments[0], arguments[1]))
+	case "snapshot-serve":
+		snapshotServe(arguments[0], arguments[1], arguments[2], arguments[3])
+	case "snapshot-fetch":
+		if err := snapshotFetch(arguments[0], arguments[1], arguments[2]); err != nil {
 			log.Fatal(err)
 		}
-	}},
-}
-
-// call runs the helper named command, or ends with its usage.
-func (h helper) call(command string, arguments []string) {
-	usage := "station-bootstrap " + command + " " + strings.Join(h.arguments, " ")
-	if h.more != "" {
-		usage += " [" + h.more + "...]"
+	default:
+		return false
 	}
-	tooFew, tooMany := len(arguments) < len(h.arguments), h.more == "" && len(arguments) > len(h.arguments)
-	if tooFew || tooMany {
-		log.Fatal("usage: " + usage)
-	}
-	h.run(arguments)
+	return true
 }
 
 func main() {
@@ -80,8 +69,7 @@ func main() {
 	if len(os.Args) > 1 {
 		command, arguments = os.Args[1], os.Args[2:]
 	}
-	if helper, ok := helpers[command]; ok {
-		helper.call(command, arguments)
+	if runHelper(command, arguments) {
 		return
 	}
 	if os.Geteuid() != 0 {
