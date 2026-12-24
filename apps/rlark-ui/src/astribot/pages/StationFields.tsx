@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
 import { CircleCheck, CircleHelp, CircleX } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
-import { bilingual } from "../i18n";
+import { bilingual, type ZhEn } from "../i18n";
 import {
   stationPhaseLabel, stationStatusClass, type StationNetworkState, type StationPhase,
 } from "../lib/stationDisplay";
 
 const networkBadges: Record<
   StationNetworkState,
-  { icon: typeof CircleCheck; label: readonly [string, string] }
+  { icon: typeof CircleCheck; label: ZhEn }
 > = {
   verified: { icon: CircleCheck, label: ["已验证", "Verified"] },
   failed: { icon: CircleX, label: ["探测失败", "Probe failed"] },

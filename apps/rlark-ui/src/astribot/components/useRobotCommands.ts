@@ -57,13 +57,13 @@ export function useRobotCommands(
 
   const { fromRLark, byItself, repairPhase } = robotCall(annotations);
   const call = useSentValue(`${fromRLark}/${repairPhase}`);
-  const calling = call.sent === undefined ? fromRLark || byItself : call.sent === "true";
+  const reportsCall = fromRLark || byItself;
+  const calling = call.sent === undefined ? reportsCall : call.sent === "true";
   const toggleCall = () => {
+    const endsItsOwnCall = calling && byItself && !fromRLark;
     const write = async () => {
       // Turned on, then off, a call the robot made by itself reads as acknowledged to its power service, which ends it.
-      if (calling && byItself && !fromRLark) {
-        await stationsApi.setRobotCall(name, namespace, true);
-      }
+      if (endsItsOwnCall) await stationsApi.setRobotCall(name, namespace, true);
       await stationsApi.setRobotCall(name, namespace, !calling);
     };
     return send(call, calling ? "" : "true", write, {

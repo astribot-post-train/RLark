@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Camera } from "lucide-react";
 import { NodeName } from "../components/NodeName";
 import type { CRDNode } from "../../types";
-import { bilingual } from "../i18n";
+import { bilingual, type ZhEn } from "../i18n";
 import {
   fleetAlertLabel,
   type FleetStation,
@@ -26,7 +26,7 @@ import "./StationsTableView.css";
 
 const ROW_HEIGHT = 50;
 
-const columns: (readonly [zh: string, en: string])[] = [
+const columns: ZhEn[] = [
   ["", ""],
   ["节点 / 集群", "Node / Cluster"],
   ["型号 / 区域", "Model / Zone"],

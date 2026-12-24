@@ -4,7 +4,7 @@ import { clustersApi } from "../../backend";
 import { siteNetworkApi, type SiteNetworkView } from "../api";
 import type { ClusterSummary } from "../../types";
 import { tabProps } from "../components/tabKeyboard";
-import { bilingual } from "../i18n";
+import { bilingual, type ZhEn } from "../i18n";
 import { siteOfCluster } from "../lib/siteNetwork";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
@@ -92,7 +92,7 @@ function JoinToolbar({ destination, zh, onSelectCluster, onScanSettings }: {
   );
 }
 
-const joinMethods: { id: JoinMethod; icon: ReactNode; title: [zh: string, en: string]; note: [zh: string, en: string] }[] = [
+const joinMethods: { id: JoinMethod; icon: ReactNode; title: ZhEn; note: ZhEn }[] = [
   {
     id: "machines",
     icon: <ListChecks size={15} />,

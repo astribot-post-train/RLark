@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { bilingual } from "../i18n";
+import { bilingual, type ZhEn } from "../i18n";
 import {
   robotPowerActionWait, robotPowerActions, robotPowerCodes, robotPowerStateNote,
   type RobotPowerActionItem,
@@ -9,7 +9,7 @@ import { vendorCodesLabel } from "../lib/vendorCodes";
 import { RobotPowerButton } from "./RobotPowerButton";
 import type { StationPower, TileCard } from "./stationTileCard";
 
-const actionGroups: { key: RobotPowerActionItem["group"]; label: [zh: string, en: string] }[] = [
+const actionGroups: { key: RobotPowerActionItem["group"]; label: ZhEn }[] = [
   { key: "power", label: ["电源", "Power"] },
   { key: "driver", label: ["驱动", "Driver"] },
 ];
