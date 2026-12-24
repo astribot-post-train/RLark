@@ -20,7 +20,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	httpjson.Write(w, http.StatusOK, map[string]any{"users": users, "stationOperatorEnabled": s.isStationOperator(roleRobotOperator)})
+	httpjson.Write(w, http.StatusOK, map[string]any{"users": users, "stationOperatorEnabled": s.stationKey != nil})
 	return nil
 }
 
