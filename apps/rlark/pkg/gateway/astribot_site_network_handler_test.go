@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -98,6 +99,17 @@ func TestGetSiteNetworkReturnsSafeView(t *testing.T) {
 	}
 	if len(view.Status.Declared) != 1 || strings.Contains(string(body), `"config"`) {
 		t.Fatal("status.declared.config was not removed")
+	}
+}
+
+// A cluster on its way from one site to another is listed in both; station-controller places its nodes in the last.
+func TestSiteNetworkMembersOfClusterInTwoSites(t *testing.T) {
+	members := siteNetworkMembersOf(&stationv1alpha1.SiteNetworkSpec{
+		Sites: []stationv1alpha1.SiteNetworkSite{{Name: "old", Clusters: []string{"cluster-a"}}, {Name: "new", Clusters: []string{"cluster-a"}}},
+		Nodes: []stationv1alpha1.SiteNetworkNode{{ClusterID: "cluster-a", NodeName: "hub-a"}},
+	})
+	if members[0].Site != "new" {
+		t.Fatalf("site = %q, want new", members[0].Site)
 	}
 }
 
