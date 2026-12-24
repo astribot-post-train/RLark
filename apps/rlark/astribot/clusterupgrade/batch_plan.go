@@ -37,11 +37,16 @@ type BatchPlan struct {
 	defaultImage, plainDeployConfig string
 	timeout                         int64
 	batch                           *batchConfig
+	managedImages                   ImagePlan
 }
 
+// BatchTarget is what the batch plans for one Cluster. Images and GrantLifetime
+// are set for a managed member only.
 type BatchTarget struct {
 	ExecutorImage, DeployConfig string
 	Managed                     bool
+	Images                      ImagePlan
+	GrantLifetime               time.Duration
 }
 
 // ParseBatchPlan preserves the existing stock input and accepts a versioned
@@ -80,9 +85,11 @@ func ParseBatchPlan(spec rlark.UpgradeJobSpec) (BatchPlan, error) {
 		if ValidatePinnedImage(batch.Managed.ExecutorImage) != nil {
 			return BatchPlan{}, errors.New("managed executorImage must be pinned by sha256 digest")
 		}
-		if _, err := ParseImagePlan(batch.Managed.DeployConfig, ManagedNodeMode); err != nil {
+		images, err := ParseImagePlan(batch.Managed.DeployConfig, ManagedNodeMode)
+		if err != nil {
 			return BatchPlan{}, fmt.Errorf("managed DeployConfig: %w", err)
 		}
+		plan.managedImages = images
 	}
 	plan.batch = &batch
 	return plan, nil
@@ -132,10 +139,14 @@ func (p BatchPlan) managedTarget(cluster rlark.Cluster) (BatchTarget, error) {
 	if ValidatePinnedImage(cluster.Spec.NodeAgents.Image) != nil {
 		return BatchTarget{}, errors.New("the current node Agent image must be pinned by sha256 digest")
 	}
-	if _, err := managedGrantTTL(p.timeout); err != nil {
+	lifetime, err := managedGrantTTL(p.timeout)
+	if err != nil {
 		return BatchTarget{}, err
 	}
-	return BatchTarget{ExecutorImage: p.batch.Managed.ExecutorImage, DeployConfig: p.batch.Managed.DeployConfig, Managed: true}, nil
+	return BatchTarget{
+		ExecutorImage: p.batch.Managed.ExecutorImage, DeployConfig: p.batch.Managed.DeployConfig,
+		Managed: true, Images: p.managedImages, GrantLifetime: lifetime,
+	}, nil
 }
 
 // managedGrantTTL covers the Job and its rollback buffer.
