@@ -22,18 +22,20 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// The tunnel is down when the peer on the way to Station API (else every peer the
-// node dials) has not answered for HandshakeAge; Station API silent over a
-// tunnel that answers is only recorded, or a restarting control plane would
-// restart every robot of the site. A down tunnel is worked up once per
-// outage: the uplink taken up again when it lost its address or route (left
-// alone otherwise, so a GPU node's training does not feel it), the WireGuard
-// device made anew, and last a restart of the machine. The restart is asked
-// for in link.json, never done: what restart-owner beside it names does it
-// safely (s1u-robot's tuner); a machine without an owner is restarted by a
-// person. Each restart that did not bring the tunnel back for good doubles
-// the wait before the next, so a site whose network is gone does not keep
-// its robots restarting.
+// The tunnel is down when the peer on the way to Station API has not answered
+// for HandshakeAge; with no such peer, when none that the node dials has.
+// Station API silent over a tunnel that answers is only recorded: a restarting
+// control plane must not restart every robot of the site.
+//
+// An outage takes these steps, in this order:
+//   - the uplink is taken up again if it lost its address or route, and left
+//     alone otherwise, so that a GPU node's training does not feel it;
+//   - after tunnelAfter the WireGuard device is made anew;
+//   - after restartAfter a restart is asked for in link.json, never done here:
+//     what restart-owner beside it names does it safely (s1u-robot's tuner), a
+//     person where nothing is named. Each restart that did not bring the tunnel
+//     back for good doubles the wait for the next: the robots of a site whose
+//     network is gone do not keep restarting.
 const (
 	tunnelAfter    = time.Minute
 	restartAfter   = 3 * time.Minute
@@ -102,22 +104,22 @@ func tunnelAnswers(d *config.Desired, current *wgtypes.Device, url string, now t
 		if known {
 			watched = p.PublicKey == onTheWay
 		}
-		return watched && now.Sub(p.LastHandshakeTime) < wireguard.HandshakeAge
+		return watched && wireguard.Answers(p, now)
 	})
 }
 
 // perform does the step, or asks for it, and records what came of it.
 // keepUplink, when not "", is why the uplink is not taken up again.
-func (h *Healer) perform(step, device, keepUplink string, now time.Time) {
+func (h *Healer) perform(step repair, device, keepUplink string, now time.Time) {
 	switch step {
 	case stepUplink:
 		result := "skipped: " + keepUplink
 		if keepUplink == "" {
 			result = uplinkAgain(h.Uplink)
 		}
-		h.record(now, step, result)
+		h.record(now, string(step), result)
 	case stepWireguard:
-		h.record(now, step, h.tunnel.Remove(device))
+		h.record(now, string(step), h.tunnel.Remove(device))
 	case stepRestart:
 		if h.RestartOwner == "" {
 			h.record(now, unowned, "nothing on this machine owns its restart (restart-owner); a person restarts it if it needs one")
@@ -125,7 +127,7 @@ func (h *Healer) perform(step, device, keepUplink string, now time.Time) {
 			h.askRestart(now)
 		}
 	}
-	h.Done = append(h.Done, step)
+	h.Done = append(h.Done, string(step))
 }
 
 func (h *Healer) askRestart(now time.Time) {
@@ -136,7 +138,7 @@ func (h *Healer) askRestart(now time.Time) {
 	}
 	since := time.Unix(h.Since, 0).UTC().Format(time.RFC3339)
 	h.Restart = &nodeapi.LinkRestart{ID: id, At: now.Unix(), Why: "the tunnel has not answered since " + since}
-	h.record(now, stepRestart, fmt.Sprintf("restart %d asked of %s (the next no sooner than %s later)",
+	h.record(now, string(stepRestart), fmt.Sprintf("restart %d asked of %s (the next no sooner than %s later)",
 		id, h.RestartOwner, h.restartWait()))
 }
 

@@ -29,7 +29,7 @@ func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 		if step != "" {
 			h.perform(step, "st-test-none", keepUplink, at(d))
 		}
-		return step
+		return string(step)
 	}
 	for _, want := range []struct {
 		at       time.Duration

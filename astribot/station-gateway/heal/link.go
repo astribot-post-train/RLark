@@ -19,12 +19,14 @@ type link struct {
 	nodeapi.Link
 }
 
-// The steps an outage takes, each once except the restart, the states of the
-// tunnel, and what else the record notes.
+// repair is a step an outage takes, each once except the restart.
+type repair string
+
+// The repairs, the states of the tunnel, and what else the record notes.
 const (
-	stepUplink    = "uplink"
-	stepWireguard = "wireguard"
-	stepRestart   = "restart"
+	stepUplink    repair = "uplink"
+	stepWireguard repair = "wireguard"
+	stepRestart   repair = "restart"
 
 	stateUp   = "up"
 	stateDown = "down"
@@ -53,15 +55,15 @@ func (l *link) observe(answered bool, now time.Time) {
 }
 
 // step is what the outage calls for now, "" for nothing.
-func (l *link) step(now time.Time) string {
+func (l *link) step(now time.Time) repair {
 	if l.State != stateDown {
 		return ""
 	}
 	elapsed := now.Sub(time.Unix(l.Since, 0))
 	switch {
-	case !slices.Contains(l.Done, stepUplink):
+	case !l.did(stepUplink):
 		return stepUplink
-	case elapsed >= tunnelAfter && !slices.Contains(l.Done, stepWireguard):
+	case elapsed >= tunnelAfter && !l.did(stepWireguard):
 		return stepWireguard
 	case elapsed >= restartAfter && l.restartDue(now):
 		return stepRestart
@@ -69,11 +71,13 @@ func (l *link) step(now time.Time) string {
 	return ""
 }
 
+func (l *link) did(step repair) bool { return slices.Contains(l.Done, string(step)) }
+
 // restartDue is whether to ask for a restart: of its owner whenever the wait
 // is over, of a machine without one once, for the record.
 func (l *link) restartDue(now time.Time) bool {
 	if l.RestartOwner == "" {
-		return !slices.Contains(l.Done, stepRestart)
+		return !l.did(stepRestart)
 	}
 	return l.Restart == nil || now.Sub(time.Unix(l.Restart.At, 0)) >= l.restartWait()
 }
@@ -106,8 +110,8 @@ func (l *link) restartWait() time.Duration {
 	return restartFirst << min(l.Restarts-1, restartDoubled)
 }
 
-func (l *link) record(now time.Time, step, result string) {
-	log.Printf("link: %s: %s", step, result)
-	l.Actions = append(l.Actions, nodeapi.LinkAction{At: now.Unix(), Step: step, Result: result})
+func (l *link) record(now time.Time, what, result string) {
+	log.Printf("link: %s: %s", what, result)
+	l.Actions = append(l.Actions, nodeapi.LinkAction{At: now.Unix(), Step: what, Result: result})
 	l.Actions = l.Actions[max(0, len(l.Actions)-nodeapi.MaxLinkActions):]
 }

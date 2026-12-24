@@ -83,9 +83,13 @@ const (
 	HandshakeAge = 3 * time.Minute
 )
 
+func Answers(p wgtypes.Peer, now time.Time) bool {
+	return now.Sub(p.LastHandshakeTime) <= HandshakeAge
+}
+
 func (r *redial) due(d *config.Desired, current *wgtypes.Device, now time.Time) bool {
 	unanswered := slices.ContainsFunc(current.Peers, func(p wgtypes.Peer) bool {
-		return d.Dials(p.PublicKey) && now.Sub(p.LastHandshakeTime) > HandshakeAge
+		return d.Dials(p.PublicKey) && !Answers(p, now)
 	})
 	if !unanswered || r.since.IsZero() {
 		r.since, r.wait = now, redialFirst
@@ -133,12 +137,9 @@ func (i *Interface) configureDevice(d *config.Desired) error {
 // learns the node's new port from the next packet it gets; what it sends
 // meanwhile goes to the old.
 func nudge(d *config.Desired, current *wgtypes.Device) {
-	answered := map[wgtypes.Key]bool{}
-	for _, p := range current.Peers {
-		answered[p.PublicKey] = time.Since(p.LastHandshakeTime) <= HandshakeAge
-	}
 	for _, p := range d.Peers {
-		if !answered[p.PublicKey] {
+		answers := func(seen wgtypes.Peer) bool { return seen.PublicKey == p.PublicKey && Answers(seen, time.Now()) }
+		if !slices.ContainsFunc(current.Peers, answers) {
 			continue
 		}
 		if conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: p.AllowedIPs[0].IP, Port: 9}); err == nil {
