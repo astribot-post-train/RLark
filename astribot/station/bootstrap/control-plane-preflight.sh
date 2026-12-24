@@ -17,11 +17,9 @@ fail_unanswered() {
 # tunnel_is_up: the interface is there and holds no other address than ADDRESS, as an
 # earlier membership's would.
 tunnel_is_up() {
-  held=$(tunnel_ip | head -1)
-  ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 && [ "${held:-$ADDRESS}" = "$ADDRESS" ]
+  ip link show dev "$TUNNEL_INTERFACE" >/dev/null 2>&1 || return 1
+  case $(tunnel_ip | head -1) in ""|"$ADDRESS") ;; *) return 1 ;; esac
 }
-# old_api: the API server of the cluster the machine is a node of.
-old_api() { sed -n 's/^ *server: //p' $K/kubelet.conf; }
 
 preflight_settings() {
   [ -n "$name" ] || fail "CONTROL_PLANE_NAME is required: the name every node reaches the control plane at," \
@@ -36,7 +34,7 @@ preflight_settings() {
       "the site may use"
   if [ -e $K/manifests/kube-apiserver.yaml ] && [ ! -e "$S/init-started" ]; then
     fail "this machine is the control plane of a cluster already" \
-      "($(sed -n 's/^ *server: //p' $K/admin.conf 2>/dev/null)): that cluster ends when it leaves, which is not this" \
+      "($(api_server $K/admin.conf)): that cluster ends when it leaves, which is not this" \
       "command's to decide"
   fi
   if [ -e $K/kubelet.conf ]; then
@@ -74,18 +72,15 @@ preflight_tunnel() {
   fi
 }
 
-# preflight_disk: room for the images and etcd, which a small disk may lack with a fifth of it free.
-preflight_disk() { if ! initialized; then disk 20 10; fi; }
-
-# reservation_defaults: SYSTEM_RESERVED_* where they are not given, for a machine of $total Mi.
-# One that runs the control plane alone keeps all but the $need Mi the control plane may use.
+# reservation_defaults TOTAL NEED: SYSTEM_RESERVED_* where they are not given, for a machine of TOTAL Mi.
+# One that runs the control plane alone keeps all but the NEED Mi the control plane may use.
 reservation_defaults() {
   cpus=$(nproc)
   if [ "$WORKLOADS" = yes ]; then
-    : "${SYSTEM_RESERVED_MEMORY:=$(( total > 131072 ? 16384 : total / 8 ))Mi}"
+    : "${SYSTEM_RESERVED_MEMORY:=$(( $1 > 131072 ? 16384 : $1 / 8 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 16 ? 4 : cpus / 4 ))}"
   else
-    : "${SYSTEM_RESERVED_MEMORY:=$(( total > need ? total - need : 0 ))Mi}"
+    : "${SYSTEM_RESERVED_MEMORY:=$(( $1 > $2 ? $1 - $2 : 0 ))Mi}"
     : "${SYSTEM_RESERVED_CPU:=$(( cpus > 8 ? cpus - 4 : cpus / 2 ))}"
   fi
 }
@@ -97,7 +92,7 @@ preflight_resources() {
   total=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
   available=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) / 1024 ))
   need=$(( $(echo "$RESOURCES" | awk '{sum += $5} END {print sum}') + 1024 ))
-  reservation_defaults
+  reservation_defaults "$total" "$need"
   case $SYSTEM_RESERVED_MEMORY in
   *Gi) reserved=$(( ${SYSTEM_RESERVED_MEMORY%Gi} * 1024 )) ;;
   *Mi) reserved=${SYSTEM_RESERVED_MEMORY%Mi} ;;
@@ -124,9 +119,9 @@ preflight_machine() {
     if [ -n "${FROM_SNAPSHOT:-}" ]; then preflight_snapshot; fi
     if [ -n "${FROM_CONTROL_PLANE:-}" ]; then preflight_handed_over; fi
   fi
-  at=$ETCD_SNAPSHOT_DIR
-  until [ -e "$at" ]; do at=$(dirname "$at"); done
-  [ -d "$at" ] && [ -w "$at" ] || fail "ETCD_SNAPSHOT_DIR=$ETCD_SNAPSHOT_DIR cannot be written"
+  existing=$ETCD_SNAPSHOT_DIR
+  until [ -e "$existing" ]; do existing=$(dirname "$existing"); done
+  [ -d "$existing" ] && [ -w "$existing" ] || fail "ETCD_SNAPSHOT_DIR=$ETCD_SNAPSHOT_DIR cannot be written"
 }
 
 # subnet_free SUBNET: the machine has no route into it or around it. The default route is
@@ -192,7 +187,7 @@ preflight_runtime() {
     fail "the container runtime of this node ($SOCKET, ${unit:-not a service}) is not started at boot: after a reboot" \
       "the control plane would not come back. systemctl enable $unit"
   if [ -z "$own_cluster" ] && ! old get node "$node" >/dev/null 2>&1; then
-    fail "the cluster this machine is a node of does not answer its kubelet ($(old_api)): the node cannot be drained" \
+    fail "the cluster this machine is a node of does not answer its kubelet ($(api_server $K/kubelet.conf)): the node cannot be drained" \
       "there. Nothing was changed"
   fi
 }
@@ -207,7 +202,8 @@ checked_only() {
   if initialized; then
     outcome="This machine is the control plane at $name."
   elif [ -e $K/kubelet.conf ]; then
-    outcome="This machine would leave the cluster it is a node of ($(old_api)) and become the control plane at $name."
+    outcome="This machine would leave the cluster it is a node of ($(api_server $K/kubelet.conf)) and become the control"
+    outcome="$outcome plane at $name."
   else
     outcome="This machine can become the control plane at $name."
   fi

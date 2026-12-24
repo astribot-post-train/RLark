@@ -48,7 +48,7 @@ clear_leftover() {
     old=${old#system:node:}
     if [ -n "$old" ] && as_old_node get node "$old" >/dev/null; then
       fail "this machine is still node $old of the cluster at" \
-        "$(sed -n 's/^ *server: *//p' $KUBELET_CONF | head -1); remove that node first"
+        "$(api_server $KUBELET_CONF); remove that node first"
     fi
   fi
   kube_reset "$B"/bin/kubeadm "$(runtime_endpoint)" "$B"/reset.log \

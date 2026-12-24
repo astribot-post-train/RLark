@@ -8,24 +8,24 @@ declared_volumes() { echo "${NODE_VOLUMES:-}" | tr , ' '; }
 # new volumes are made; where the kubelet and its runtime both have volumes it
 # only has to fit them. MIN_FREE_GIB (0) are free now, however large the disk is.
 disk() {
-  need=0 made=
+  new_kib=0 made=
   for volume in $(declared_volumes); do
-    [ -e "$(volume_image "$volume")" ] || need=$((need + $(volume_bytes "$volume") / 1024))
+    [ -e "$(volume_image "$volume")" ] || new_kib=$((new_kib + $(volume_bytes "$volume") / 1024))
     volume_path_is_free "$volume"
     made=" once the node's volumes are made ($NODE_VOLUMES)"
   done
   avail=$(df -P -k /var/lib | awk 'NR == 2 {print $4}')
-  free=$(df -P -k /var/lib | awk -v need=$need 'NR == 2 {print int(($4 - need) * 100 / $2)}')
-  at=$(df -P /var/lib | awk 'NR == 2 {print $6}')
+  free=$(df -P -k /var/lib | awk -v new=$new_kib 'NR == 2 {print int(($4 - new) * 100 / $2)}')
+  filesystem=$(df -P /var/lib | awk 'NR == 2 {print $6}')
   floor=${1:-20}
   if volume_at /var/lib/kubelet && volume_at /var/lib/containerd-fleet; then floor=0; fi
   [ "$free" -ge $floor ] ||
-    fail "the filesystem of /var/lib ($at) has $free % free$made: the installer requires at least $floor % free." \
+    fail "the filesystem of /var/lib ($filesystem) has $free % free$made: the installer requires at least $floor % free." \
       "Free space on it, or give the kubelet's data and its runtime their own volumes (NODE_VOLUMES)"
   [ "$avail" -ge $((${2:-0} * 1024 * 1024)) ] ||
     fail "/var/lib has less than $2 GiB free: etcd and the images need them"
-  if [ $floor != 0 ] && [ "$at" = "$(df -P /home | awk 'NR == 2 {print $6}')" ]; then
-    stamp "note: /var/lib shares its filesystem ($at, $free % free) with /home: files written there also reduce the" \
+  if [ $floor != 0 ] && [ "$filesystem" = "$(df -P /home | awk 'NR == 2 {print $6}')" ]; then
+    stamp "note: /var/lib shares its filesystem ($filesystem, $free % free) with /home: files written there also reduce the" \
       "disk space available to the node"
   fi
 }

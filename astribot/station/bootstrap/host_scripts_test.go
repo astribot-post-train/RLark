@@ -360,6 +360,20 @@ func TestANodeIsNamedAsItsKubeletIs(t *testing.T) {
 	}
 }
 
+// What an upgrade says of a node's installation is said of one the installer made, and of no other.
+func TestOnlyAnInstalledNodeIsAnnotated(t *testing.T) {
+	h := newHost(t)
+	const annotate = `set -eu; . ./lib.sh; NODE_NAME=n1; annotate_install n1 state=back`
+	if output, err := h.run(annotate); err != nil || strings.Contains(h.calls(), "annotate") {
+		t.Fatalf("%v\n%s%s", err, output, h.calls())
+	}
+	h.write("var/lib/rlark/bootstrap/tag", "install-v1-x\n")
+	output, err := h.run(annotate + "; node_install settings ok; cat " + h.path("etc/rlark/node-install"))
+	if err != nil || !strings.Contains(h.calls(), "annotate node n1 rlark.io/node-install-spec=install-v1-x."+strings.TrimSpace(output)+" rlark.io/node-install-state=ok rlark.io/node-volumes= --overwrite\n") {
+		t.Fatalf("%v\n%s%s", err, output, h.calls())
+	}
+}
+
 // The snapshot a control plane takes: etcd's under its time, the keys beside it, and the newest that are to stay.
 func TestTheSnapshotServiceKeepsTheNewest(t *testing.T) {
 	h := newHost(t)

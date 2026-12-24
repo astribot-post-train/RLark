@@ -122,6 +122,8 @@ node_install() {
   install -d /etc/rlark
   digest=$(settings_digest "$1")
   echo "$digest" > /etc/rlark/node-install
-  as_node annotate node "$NODE_NAME" --overwrite "rlark.io/node-install-spec=$(install_spec "$digest")" \
-    "rlark.io/node-install-state=$2" "rlark.io/node-volumes=${NODE_VOLUMES:-}" >/dev/null
+  annotate_install "$NODE_NAME" "rlark.io/node-install-spec=$(install_spec "$digest")" \
+    "rlark.io/node-install-state=$2" "rlark.io/node-volumes=${NODE_VOLUMES:-}"
 }
+# annotate_install NODE ANNOTATION...: a node the installer did not make declares nothing.
+annotate_install() { [ ! -e /etc/rlark/node-install ] || as_node annotate node "$@" --overwrite >/dev/null; }

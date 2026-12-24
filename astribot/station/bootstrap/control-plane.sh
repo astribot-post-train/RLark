@@ -137,7 +137,8 @@ undo|handover|resume) . "$B/control-plane-lifecycle.sh"; "$1"; exit 0 ;;
 esac
 preflight_settings
 preflight_tunnel
-preflight_disk
+# Room for the images and etcd, which a small disk may lack with a fifth of it free.
+initialized || disk 20 10
 preflight_resources
 preflight_machine
 SOCKET=$(runtime_socket)

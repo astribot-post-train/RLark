@@ -11,6 +11,9 @@ kube_reset() {
   rm -rf /etc/cni/net.d/*
 }
 
+# api_server KUBECONFIG: the API server it is for.
+api_server() { sed -n 's/^ *server: *//p' "$1" 2>/dev/null | head -1; }
+
 # keep_old_cluster: what makes this machine a node of the cluster it is in, kept before it
 # leaves (control-plane.sh leave; install.sh, RLARK_MIGRATE).
 keep_old_cluster() {

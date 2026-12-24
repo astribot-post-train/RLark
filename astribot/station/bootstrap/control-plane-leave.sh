@@ -21,8 +21,6 @@ old_pods() {
     grep -v -E ' (DaemonSet|Node)$' || true
 }
 
-# is_a_worker: the machine is a node of a cluster, which is not the one this installer makes on it.
-is_a_worker() { [ -e $K/kubelet.conf ] && [ ! -e "$S/init-started" ]; }
 # prepare_to_leave: what must be done while the machine is still a node: what makes it one is
 # kept, and its pods go. Done once: a run that finds "leaving" goes on from there.
 prepare_to_leave() {
@@ -54,7 +52,8 @@ prepare_to_leave() {
 # control plane (own_cluster).
 leave() {
   if [ ! -e "$S/leaving" ]; then
-    is_a_worker || return 0
+    # A machine that is no node has nothing to leave; one where kubeadm init was started is a node of its own cluster.
+    if [ ! -e $K/kubelet.conf ] || [ -e "$S/init-started" ]; then return 0; fi
     prepare_to_leave
   fi
   kubeadm=$(cat "$S/old-bin")/kubeadm

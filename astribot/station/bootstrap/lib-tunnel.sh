@@ -60,7 +60,7 @@ named_elsewhere() {
 tunnel_of_before() {
   rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
   before=$(tunnel_ip | head -1)
-  [ -n "$before" ] && [ "$before" != "$1" ] || return 0
+  case $before in ""|"$1") return 0 ;; esac
   systemctl stop rlark-station-gateway 2>/dev/null || true
   ip link del "$TUNNEL_INTERFACE" || fail "the tunnel interface $TUNNEL_INTERFACE of an earlier join ($before) cannot be removed"
   stamp "the tunnel interface of an earlier join ($before) is removed: this join's address is $1"

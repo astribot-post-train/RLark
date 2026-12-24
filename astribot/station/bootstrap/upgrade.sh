@@ -38,9 +38,9 @@ find_node() {
 # for it. A kubelet checks for swap only when it starts: on a node where swap was
 # turned on under a running one, no kubelet starts again, the old one included.
 swap_would_stop_a_kubelet() {
-  [ "$(wc -l < /proc/swaps)" -gt 1 ] &&
-    ! grep -rqs -E '^failSwapOn: *false' /var/lib/kubelet/config.yaml /etc/kubernetes/kubelet.conf.d &&
-    ! grep -qs -e '--fail-swap-on=false' /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet
+  [ "$(wc -l < /proc/swaps)" -gt 1 ] || return 1
+  ! grep -rqs -E -e '^failSwapOn: *false' -e '--fail-swap-on=false' /var/lib/kubelet/config.yaml $KUBELET_CONF_D \
+    /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet
 }
 # prepare_node: before every phase but the rollback. Nothing is changed on a node whose
 # kubelet would not start again.
@@ -81,7 +81,8 @@ phase_runtime() {
   done
   # KillMode=process: the shims, and with them the containers, go on.
   systemctl restart containerd-fleet
-  retry 60 2 "containerd-fleet does not answer 2 min after its restart: journalctl -u containerd-fleet" /opt/rlark/bin/ctr -a $OWN_SOCKET version
+  retry 60 2 "containerd-fleet does not answer 2 min after its restart: journalctl -u containerd-fleet" \
+    /opt/rlark/bin/ctr -a $OWN_SOCKET version
   stamp "containerd-fleet $running -> $bundled; its containers went on running"
 }
 
@@ -97,13 +98,9 @@ phase_confirm() {
     if [ -n "$kubelet_changed" ]; then systemctl restart kubelet; fi
     stamp "the kubelet has this bundle's settings"
   fi
-  # The node's install annotations follow it (lib.sh, node_install): the
-  # bundle is this one now, the site settings are the ones the node was
-  # installed from. A node the installer did not make declares nothing.
-  if [ -e /etc/rlark/node-install ]; then
-    as_node annotate node "$node" --overwrite "rlark.io/node-install-spec=$(install_spec "$(cat /etc/rlark/node-install)")" \
-      rlark.io/node-install-state=ok >/dev/null
-  fi
+  # The bundle is this one now, the site settings are the ones the node was installed from.
+  annotate_install "$node" "rlark.io/node-install-spec=$(install_spec "$(cat /etc/rlark/node-install 2>/dev/null)")" \
+    rlark.io/node-install-state=ok
 }
 
 # renew_tunnel_service: a node whose tunnel is a host service gets the bundle's

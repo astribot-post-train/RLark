@@ -142,18 +142,18 @@ cluster_records() {
 # addresses: a refusal to call it done while a certificate, a kubeconfig, etcd or an
 # object of the cluster holds one of them: it would tie the control plane to that network.
 addresses() {
-  held=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
+  found=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
   records=$(cluster_records 2>&1)
   for address in $(machine_addresses); do
     if echo "$records" | grep -q -w -F "$address"; then
-      held="$held
+      found="$found
 a kubeconfig, a static pod, etcd's members or an object of the cluster holds $address"
     fi
   done
-  [ -z "$held" ] ||
+  [ -z "$found" ] ||
     fail "this control plane holds an address of the network the machine stands in, and would not survive the machine's" \
       "move to another:
-$held"
+$found"
 }
 
 # node_field JSONPATH: a field of this control plane's Node.
@@ -161,7 +161,8 @@ node_field() { adm get node "$NODE_NAME" -o jsonpath="$1"; }
 
 # annotations SETTINGS SPEC: what this node was installed from and how that went (lib.sh, node_install).
 annotations() {
-  if [ "$(node_field '{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')" != "$2 ok" ]; then
+  recorded=$(node_field '{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')
+  if [ "$recorded" != "$2 ok" ]; then
     node_install "$1" ok
     changed=annotations
   fi

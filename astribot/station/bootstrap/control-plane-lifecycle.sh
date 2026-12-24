@@ -104,7 +104,7 @@ undo() {
     refuse_while_nodes_need_it
   fi
   install -d -m 700 "$keep"
-  if initialized; then keep_what_is_removed; fi
+  if initialized; then keep_what_is_removed "$keep"; fi
   stop_serving_snapshot
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/rlark-etcd-snapshot.timer /etc/systemd/system/rlark-etcd-snapshot.service /opt/rlark/bin/rlark-etcd-snapshot
@@ -138,20 +138,20 @@ refuse_while_nodes_need_it() {
   [ -z "$others" ] || fail "other nodes are in this cluster ($others): they would be left without a control plane." \
     "Move them to another cluster first"
 }
-# keep_what_is_removed: /etc/kubernetes and, unless the last snapshot is made
-# already, etcd's data, in $keep.
+# keep_what_is_removed DIRECTORY: /etc/kubernetes and, unless the last snapshot is made
+# already, etcd's data.
 keep_what_is_removed() {
   if [ ! -e "$S/handed-over" ]; then
     # etcd writes the snapshot where its pod has a directory of the machine.
-    logged "$keep/etcd-snapshot.log" "etcd snapshot" etcdctl "$NODE_NAME" snapshot save /var/lib/etcd/rlark-snapshot-kept.db
-    mv /var/lib/etcd/rlark-snapshot-kept.db "$keep/etcd-snapshot.db"
+    logged "$1/etcd-snapshot.log" "etcd snapshot" etcdctl "$NODE_NAME" snapshot save /var/lib/etcd/rlark-snapshot-kept.db
+    mv /var/lib/etcd/rlark-snapshot-kept.db "$1/etcd-snapshot.db"
   fi
-  (umask 077 && tar -cpf "$keep/etc-kubernetes.tar" -C / etc/kubernetes)
+  (umask 077 && tar -cpf "$1/etc-kubernetes.tar" -C / etc/kubernetes)
   if [ -e "$S/handed-over" ]; then
     # A machine that was the cluster's control plane has no place to go back to.
     rm -rf "$OLD"
-    stamp "kept in $keep: /etc/kubernetes; the last snapshot is in $(cat "$S/snapshot-dir")"
+    stamp "kept in $1: /etc/kubernetes; the last snapshot is in $(cat "$S/snapshot-dir")"
   else
-    stamp "kept in $keep: /etc/kubernetes and a last snapshot of etcd"
+    stamp "kept in $1: /etc/kubernetes and a last snapshot of etcd"
   fi
 }
