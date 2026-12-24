@@ -8,7 +8,7 @@ set -eu
 home=$(getent passwd "${SUDO_USER:?run through sudo}" | cut -d: -f6)
 kept=$home/rl/camera-timestamps workspace=$home/astribot_workspace
 driver=$workspace/astribot_device_driver/astribot_camera_abs
-scripts=$workspace/astribot_scripts/scripts/debug_scripts
+scripts=$workspace/astribot_scripts/scripts/debug_scripts parameters=$workspace/astribot_scripts/camera_params
 config=$driver/astribot_camera/config/camera_config
 
 remove_payloads() {
@@ -32,30 +32,30 @@ back() {
   chmod --reference="$2" "$2.rlark"
   mv "$2.rlark" "$2"
 }
+# Each file camera_timestamps.py changes (its FILES), by the name of the vendor's original in $kept.
 restore_camera_files() {
-  back libastribot_camera_lib.vendor.so "$driver/astribot_camera/lib/libastribot_camera_lib.so"
-  back camera_config.vendor.yaml "$config/camera_config.yaml"
-  for side in left right; do
-    file=${side}_hand_camera_color.yaml
-    back "per_camera_config.$file" "$config/per_camera_config/$file"
-  done
-  back vendor_camera_config.realsense_D405.yaml "$config/vendor_camera_config/realsense_D405.yaml"
-  for mode in low high; do
-    file=astribot_camera_parameter_$mode.json
-    back "camera_params.$file" "$workspace/astribot_scripts/camera_params/$file"
-    back "debug_${mode}_camera.sh" "$scripts/debug_${mode}_camera.sh"
-  done
+  while read -r name file; do back "$name" "$file"; done <<FILES
+libastribot_camera_lib.vendor.so $driver/astribot_camera/lib/libastribot_camera_lib.so
+camera_config.vendor.yaml $config/camera_config.yaml
+per_camera_config.left_hand_camera_color.yaml $config/per_camera_config/left_hand_camera_color.yaml
+per_camera_config.right_hand_camera_color.yaml $config/per_camera_config/right_hand_camera_color.yaml
+vendor_camera_config.realsense_D405.yaml $config/vendor_camera_config/realsense_D405.yaml
+camera_params.astribot_camera_parameter_low.json $parameters/astribot_camera_parameter_low.json
+debug_low_camera.sh $scripts/debug_low_camera.sh
+camera_params.astribot_camera_parameter_high.json $parameters/astribot_camera_parameter_high.json
+debug_high_camera.sh $scripts/debug_high_camera.sh
+FILES
   rm -f "$config/per_camera_config/rlark_head_color_depth.yaml" "$kept/uvckeep.so"
 }
 stop_camera_driver() {
   sudo -Hu "$SUDO_USER" bash "$scripts/debug_stop_camera.sh" </dev/null >/dev/null 2>&1 || true
 }
-# Started the vendor's way, on its own past this script's end.
+# Started the vendor's way, on its own past this script's end; the account opens the log itself, which is its file.
 start_camera_driver() {
+  start="exec bash '$scripts/debug_low_camera.sh' >/tmp/s1u-camera-start.log 2>&1"
   setsid sudo -Hu "$SUDO_USER" env ASTRIBOT_ROS=1 ASTRIBOT_ROS_INSTALL_PATH=/opt/ros/noetic ROS_IP=192.168.0.11 \
     ROS_MASTER_URI=http://192.168.0.10:11311 ASTRIBOT_CAMERA_INFO_PATH=/etc/config/camera_info.json \
-    ASTRIBOT_CAMERA_INSTALL_PATH="$driver" sh -c 'exec bash "$0" >/tmp/s1u-camera-start.log 2>&1' "$scripts/debug_low_camera.sh" \
-    </dev/null >/dev/null 2>&1 &
+    ASTRIBOT_CAMERA_INSTALL_PATH="$driver" sh -c "$start" </dev/null >/dev/null 2>&1 &
 }
 
 if [ -e "$home/rl/.rlark-payloads" ]; then remove_payloads; fi
