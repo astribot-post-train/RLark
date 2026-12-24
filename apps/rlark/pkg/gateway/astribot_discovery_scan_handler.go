@@ -5,7 +5,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -20,11 +19,7 @@ func (g *Gateway) discoveryScans() discoveryscan.Service {
 // handleGetDiscoveryScan answers GET /api/v1/station/site-network/sites/:site/scan: the site's last scan, null when it
 // has none.
 func (g *Gateway) handleGetDiscoveryScan(c *gin.Context) {
-	site, ok := scannedSite(c)
-	if !ok {
-		return
-	}
-	last, err := g.discoveryScans().Last(c.Request.Context(), site)
+	last, err := g.discoveryScans().Last(c.Request.Context(), c.Param("site"))
 	if err != nil {
 		respondFailure(c, discoveryScanFailed, err)
 		return
@@ -35,10 +30,6 @@ func (g *Gateway) handleGetDiscoveryScan(c *gin.Context) {
 // handleStartDiscoveryScan answers POST /api/v1/station/site-network/sites/:site/scan: it starts a scan under the
 // request's ID, or answers with the one that is running or has the ID.
 func (g *Gateway) handleStartDiscoveryScan(c *gin.Context) {
-	site, ok := scannedSite(c)
-	if !ok {
-		return
-	}
 	var request struct {
 		ID string `json:"id"`
 	}
@@ -49,7 +40,7 @@ func (g *Gateway) handleStartDiscoveryScan(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "id must be a canonical version-4 UUID")
 		return
 	}
-	ctx := c.Request.Context()
+	ctx, site := c.Request.Context(), c.Param("site")
 	result, created, err := g.discoveryScans().Start(ctx, site, request.ID)
 	if err != nil {
 		respondFailure(c, discoveryScanFailed, err)
@@ -64,14 +55,4 @@ func (g *Gateway) handleStartDiscoveryScan(c *gin.Context) {
 		status = http.StatusAccepted
 	}
 	c.JSON(status, result)
-}
-
-// scannedSite is the site the request names. On failure it has answered.
-func scannedSite(c *gin.Context) (string, bool) {
-	site := c.Param("site")
-	if len(validation.IsDNS1123Label(site)) != 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "site must be a DNS label")
-		return "", false
-	}
-	return site, true
 }

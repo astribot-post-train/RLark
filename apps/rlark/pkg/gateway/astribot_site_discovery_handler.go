@@ -26,7 +26,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		return
 	}
 	ctx, site := c.Request.Context(), c.Param("site")
-	discovery, refused := request.Settings(site)
+	discovery, refused := request.Settings()
 	if answerRefusal(c, refused) {
 		return
 	}

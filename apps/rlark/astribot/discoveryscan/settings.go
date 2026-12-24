@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"slices"
 
-	"k8s.io/apimachinery/pkg/util/validation"
-
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
@@ -23,17 +21,15 @@ type SettingsRequest struct {
 	Discovery       json.RawMessage `json:"discovery"`
 }
 
-// Settings are the discovery asked for the site: nil (null) takes the site's discovery away. enabled is required,
+// Settings are the discovery asked for: nil (null) takes the site's discovery away. enabled is required,
 // intervalSeconds is 30 unless given, and each range is written as its network. The other bounds of both
 // and of the ports are the SiteNetwork's schema's to check.
-func (r SettingsRequest) Settings(site string) (*stationv1alpha1.SiteNetworkDiscovery, *refuse.Refusal) {
+func (r SettingsRequest) Settings() (*stationv1alpha1.SiteNetworkDiscovery, *refuse.Refusal) {
 	switch {
 	case r.ResourceVersion == "":
 		return nil, refuse.Invalid("resourceVersion is required")
 	case len(r.Discovery) == 0:
 		return nil, refuse.Invalid("discovery is required")
-	case len(validation.IsDNS1123Label(site)) != 0:
-		return nil, refuse.Invalid("site must be a DNS label of at most 63 characters")
 	case string(r.Discovery) == "null":
 		return nil, nil
 	}
