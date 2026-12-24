@@ -109,11 +109,10 @@ type Result struct {
 // error; an invalid member is skipped and reported in Problems. What the
 // SiteNetwork's schema enforces (ranges, enums, unique site names) is not checked again.
 func Compute(topology Topology, members []Member) (Result, error) {
-	pool, err := netip.ParsePrefix(topology.Pool)
-	if err != nil || !pool.Addr().Is4() {
-		return Result{}, errors.New("pool must be an IPv4 prefix")
+	pool, err := parsePool(topology.Pool)
+	if err != nil {
+		return Result{}, err
 	}
-	pool = pool.Masked()
 	if topology.Interface == "" {
 		return Result{}, errors.New("interface is required")
 	}
@@ -139,6 +138,14 @@ func Compute(topology Topology, members []Member) (Result, error) {
 		}
 	}
 	return result, nil
+}
+
+func parsePool(text string) (netip.Prefix, error) {
+	pool, err := netip.ParsePrefix(text)
+	if err != nil || !pool.Addr().Is4() {
+		return netip.Prefix{}, errors.New("pool must be an IPv4 prefix")
+	}
+	return pool.Masked(), nil
 }
 
 func sitesByName(declared []Site) (map[string]Site, error) {
@@ -284,13 +291,13 @@ func peersOf(
 
 // Allocate returns the lowest free host address of the pool.
 func Allocate(pool string, taken []string) (string, error) {
-	prefix, err := netip.ParsePrefix(pool)
-	if err != nil || !prefix.Addr().Is4() || prefix.Bits() > 30 {
-		return "", fmt.Errorf("pool must be an IPv4 prefix of at most /30")
+	prefix, err := parsePool(pool)
+	if err != nil {
+		return "", err
 	}
-	prefix = prefix.Masked()
 	used := make(map[netip.Addr]bool, len(taken))
 	for _, value := range taken {
+		// Nothing before this has parsed an address the SiteNetwork or an admission pins.
 		address, err := netip.ParseAddr(value)
 		if err != nil {
 			return "", fmt.Errorf("allocated address %q is invalid", value)

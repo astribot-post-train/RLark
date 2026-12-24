@@ -63,14 +63,15 @@ func (s NodeClassAccess) secretValue(ctx context.Context, value stationv1alpha1.
 	} else if err != nil {
 		return nil, fmt.Errorf("read secret %s: %w", value.Secret, err)
 	}
-	var deliveries, delivered []corev1.Secret
-	if err := yaml.Unmarshal(declaration.Data["manifests"], &deliveries); err != nil || len(deliveries) != 1 {
-		return nil, fmt.Errorf("secret %s: its declaration is not one RLark wrote", value.Secret)
+	secret := declaration
+	for range 2 { // the delivery in the declaration, then the Secret in the delivery
+		var manifests []corev1.Secret
+		if err := yaml.Unmarshal(secret.Data["manifests"], &manifests); err != nil || len(manifests) != 1 {
+			return nil, fmt.Errorf("secret %s: its declaration is not one RLark wrote", value.Secret)
+		}
+		secret = &manifests[0]
 	}
-	if err := yaml.Unmarshal(deliveries[0].Data["manifests"], &delivered); err != nil || len(delivered) != 1 {
-		return nil, fmt.Errorf("secret %s: its declaration is not one RLark wrote", value.Secret)
-	}
-	found := delivered[0].StringData[value.Key]
+	found := secret.StringData[value.Key]
 	if found == "" {
 		return nil, fmt.Errorf("%w: secret %s has no %s", ErrClassAccessUnconfigured, value.Secret, value.Key)
 	}
