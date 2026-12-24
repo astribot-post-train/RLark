@@ -111,6 +111,10 @@ test("join credentials are grouped once per NodeClass and validated before admit
   assert.match(joinCredentialProblem(joinCredentialGroups([machine("a")], missingNode), {}, true), /x86 登录口令/);
   assert.equal(joinCredentialProblem(joinCredentialGroups([machine("a")], missingNode), { s1u: { password: "typed", sudo: "" } }, true), "");
 
+  const sudoOnly = { s1u: { password: " ", sudo: "typed" } };
+  assert.match(joinCredentialProblem(groups, sudoOnly, false), /x86 password for NodeClass s1u .*sudo/);
+  assert.equal(joinCredentialProblem(groups, { s1u: { password: "", sudo: " " } }, true), "");
+
   const missingEntry = { s1u: { access: { ...access, entry: { ...access.entry, configured: false } } } };
   assert.match(joinCredentialProblem(joinCredentialGroups([machine("a")], missingEntry), { s1u: { password: "typed", sudo: "" } }, true), /Orin 入口口令/);
 

@@ -220,7 +220,7 @@ export function joinNumberProblem(
 }
 
 // Why the dialog cannot submit yet: a class whose entry device password is missing, or whose x86 password is neither
-// stored nor typed. Empty when every group can be joined.
+// stored nor typed, or whose sudo password is typed alone. Empty when every group can be joined.
 export function joinCredentialProblem(
   groups: JoinCredentialGroup[],
   credentials: Record<string, JoinCredentialInput>,
@@ -235,8 +235,16 @@ export function joinCredentialProblem(
         `机型 ${name} 的 Orin 入口口令还没有配置，请先在密钥里配置。`,
         `The entry-device password of NodeClass ${name} is not configured. Configure it in Secrets first.`,
       );
-    if (!access.node.configured && !credentials[name]?.password.trim())
+    const typed = credentials[name];
+    if (typed?.password.trim()) continue;
+    if (!access.node.configured)
       return t(`请填写机型 ${name} 的 x86 登录口令。`, `Enter the x86 password for NodeClass ${name}.`);
+    // The Gateway stores the two together, so a sudo password alone would be dropped.
+    if (typed?.sudo.trim())
+      return t(
+        `修改机型 ${name} 的 sudo 口令时，请同时填写 x86 登录口令。`,
+        `Enter the x86 password for NodeClass ${name} together with its sudo password.`,
+      );
   }
   return "";
 }
