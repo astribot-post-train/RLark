@@ -46,6 +46,8 @@ func (r *Run) deferStockMember(name, reason string) Change {
 	return Change{Stage: stockUpgradeStage, What: name + " stock upgrade initialization", DeferredReason: reason}
 }
 
+// stockMember is the member's Cluster where this run configures its stock upgrades: the run has a tree and an executor,
+// the member runs the release's agent and its Cluster names the stock driver. nil where it does not.
 func (r *Run) stockMember(ctx context.Context, name string) (*rlark.Cluster, error) {
 	if r.Desired.StockExecutor == "" || r.Tree == nil || r.Desired.Clusters[name].Agent == "" {
 		return nil, nil
@@ -117,23 +119,30 @@ func (r *Run) stockUpgradeChanges(ctx context.Context, _ State) ([]Change, error
 	return changes, nil
 }
 
+// stockChanges are what the stage changes of a member, or that it is deferred, which stays so for the rest of a run.
 func (r *Run) stockChanges(ctx context.Context, name string) ([]Change, error) {
 	if reason := r.stockDeferred[name]; reason != "" {
 		return []Change{r.deferStockMember(name, reason)}, nil
 	}
+	changes, err := r.stockPlanChanges(ctx, name)
+	var deferred *stockDeferredError
+	if errors.As(err, &deferred) {
+		return []Change{r.deferStockMember(name, deferred.Error())}, nil
+	}
+	return changes, err
+}
+
+func (r *Run) stockPlanChanges(ctx context.Context, name string) ([]Change, error) {
 	cluster, err := r.stockMember(ctx, name)
 	if err != nil || cluster == nil {
 		return nil, err
 	}
 	executor := r.Desired.StockExecutor
 	plan, err := r.readStockPlan(ctx, name, cluster)
-	var deferred *stockDeferredError
-	switch {
-	case plan.policyForbidden:
+	if plan.policyForbidden {
 		return []Change{{Stage: stockUpgradeStage, What: name + " stock member upgrade bootstrap", To: executor}}, nil
-	case errors.As(err, &deferred):
-		return []Change{r.deferStockMember(name, deferred.Error())}, nil
-	case err != nil:
+	}
+	if err != nil {
 		return nil, err
 	}
 	var changes []Change
@@ -148,19 +157,16 @@ func (r *Run) stockChanges(ctx context.Context, name string) ([]Change, error) {
 	for _, role := range plan.roles {
 		changes = append(changes, Change{Stage: stockUpgradeStage, What: name + " " + definitionName(role.object), To: "as in " + short(r.Tree.Commit)})
 	}
-	if len(changes) > 0 {
-		if err := checkNoActiveStockJob(ctx, r.Site.Members[name]); errors.As(err, &deferred) {
-			return []Change{r.deferStockMember(name, deferred.Error())}, nil
-		} else if err != nil {
-			return nil, err
-		}
+	if len(changes) == 0 {
+		return nil, nil
 	}
-	return changes, nil
+	return changes, checkNoActiveStockJob(ctx, r.Site.Members[name])
 }
 
 func checkStockPolicy(policy *core.ConfigMap, cluster *rlark.Cluster) error {
 	owner := policy.Annotations[stockPolicyOwner]
-	if policy.Data["mode"] != clusterupgrade.DriverStock || (owner != "" && owner != string(cluster.UID)) || policy.DeletionTimestamp != nil {
+	ofAnother := owner != "" && owner != string(cluster.UID)
+	if ofAnother || policy.Data["mode"] != clusterupgrade.DriverStock || policy.DeletionTimestamp != nil {
 		return fmt.Errorf("member %s has an incompatible or differently owned upgrade policy", cluster.Name)
 	}
 	return clusterupgrade.ValidateExecutorImage(policy.Data["executorImage"])
@@ -226,7 +232,6 @@ func (r *Run) initializeStockMember(ctx context.Context, name string) error {
 
 // writeStockPlan writes what the member lacks, each write only while check holds.
 func (r *Run) writeStockPlan(ctx context.Context, name string, uid types.UID, plan stockPlan, check func(context.Context) error) error {
-	executor := r.Desired.StockExecutor
 	for _, change := range plan.roles {
 		if err := check(ctx); err != nil {
 			return err
@@ -247,10 +252,12 @@ func (r *Run) writeStockPlan(ctx context.Context, name string, uid types.UID, pl
 		if err := check(ctx); err != nil {
 			return err
 		}
-		if _, err := configs.Create(ctx, &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.StockStateName, Namespace: agentNamespace}}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		state := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.StockStateName, Namespace: agentNamespace}}
+		if _, err := configs.Create(ctx, state, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
 		}
 	}
+	executor := r.Desired.StockExecutor
 	if !plan.policyStale(executor) {
 		return nil
 	}
@@ -258,7 +265,11 @@ func (r *Run) writeStockPlan(ctx context.Context, name string, uid types.UID, pl
 		return err
 	}
 	if plan.policy == nil {
-		_, err := configs.Create(ctx, &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.PolicyConfigMap, Namespace: agentNamespace, Annotations: map[string]string{stockPolicyOwner: string(uid)}}, Data: map[string]string{"mode": clusterupgrade.DriverStock, "executorImage": executor}}, metav1.CreateOptions{})
+		policy := &core.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.PolicyConfigMap, Namespace: agentNamespace, Annotations: map[string]string{stockPolicyOwner: string(uid)}},
+			Data:       map[string]string{"mode": clusterupgrade.DriverStock, "executorImage": executor},
+		}
+		_, err := configs.Create(ctx, policy, metav1.CreateOptions{})
 		return err
 	}
 	plan.policy.Data["executorImage"] = executor
@@ -272,9 +283,10 @@ func checkNoActiveStockJob(ctx context.Context, member kubernetes.Interface) err
 		return err
 	}
 	for _, job := range jobs.Items {
-		if !slices.ContainsFunc(job.Status.Conditions, func(c batch.JobCondition) bool {
+		ended := slices.ContainsFunc(job.Status.Conditions, func(c batch.JobCondition) bool {
 			return c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed)
-		}) {
+		})
+		if !ended {
 			return &stockDeferredError{reason: fmt.Sprintf("upgrade Job %s is still active", job.Name)}
 		}
 	}

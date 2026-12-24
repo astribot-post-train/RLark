@@ -63,40 +63,24 @@ func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) 
 	return work, release, nil
 }
 
-// prepareMemberLease runs under the site lock, before any member write: it creates the member Lease, first adding the
-// lease rules to the rlark-release Role of a member whose Role predates them in member-rbac.yaml (the identity may
-// update its own Role by delegation). The member Job never grants itself access.
+// prepareMemberLease creates the member Lease where there is none. It runs under the site lock, before any member write.
 func prepareMemberLease(ctx context.Context, member kubernetes.Interface) error {
-	namespace := clusterupgrade.Namespace
-	leases := member.CoordinationV1().Leases(namespace)
+	leases := member.CoordinationV1().Leases(clusterupgrade.Namespace)
 	_, err := leases.Get(ctx, clusterupgrade.LeaseName, metav1.GetOptions{})
 	exists := err == nil
 	if err != nil && !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err) {
 		return err
 	}
-	roles := member.RbacV1().Roles(namespace)
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		role, err := roles.Get(ctx, "rlark-release", metav1.GetOptions{})
-		if exists && apierrors.IsNotFound(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		before := len(role.Rules)
-		addMemberLeaseRules(role)
-		if before == len(role.Rules) {
-			return nil
-		}
-		_, err = roles.Update(ctx, role, metav1.UpdateOptions{})
-		return err
-	})
-	if err != nil || exists {
+	if err := grantMemberLease(ctx, member); err != nil && !(exists && apierrors.IsNotFound(err)) {
 		return err
 	}
+	if exists {
+		return nil
+	}
+	// A rule just granted takes a moment to count.
 	return wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, 5*time.Second, true, func(ctx context.Context) (bool, error) {
 		_, err := leases.Create(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{
-			Name: clusterupgrade.LeaseName, Namespace: namespace,
+			Name: clusterupgrade.LeaseName, Namespace: clusterupgrade.Namespace,
 		}}, metav1.CreateOptions{})
 		switch {
 		case err == nil || apierrors.IsAlreadyExists(err):
@@ -109,12 +93,28 @@ func prepareMemberLease(ctx context.Context, member kubernetes.Interface) error 
 	})
 }
 
+// grantMemberLease adds the lease rules to the release's Role of a member whose Role predates them in member-rbac.yaml
+// (the identity may update its own Role by delegation). The member Job never grants itself access.
+func grantMemberLease(ctx context.Context, member kubernetes.Interface) error {
+	roles := member.RbacV1().Roles(clusterupgrade.Namespace)
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		role, err := roles.Get(ctx, releaseAccount, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		before := len(role.Rules)
+		addMemberLeaseRules(role)
+		if before == len(role.Rules) {
+			return nil
+		}
+		_, err = roles.Update(ctx, role, metav1.UpdateOptions{})
+		return err
+	})
+}
+
+// checkMemberLease fails once the run no longer holds the lease of a member it writes to (holdMembers took them all).
 func (r *Run) checkMemberLease(ctx context.Context, name string) error {
-	guard := r.memberGuards[name]
-	if guard == nil {
-		return fmt.Errorf("missing member release lease for %s", name)
-	}
-	if err := guard.Check(ctx); err != nil {
+	if err := r.memberGuards[name].Check(ctx); err != nil {
 		return fmt.Errorf("cluster %s: %w", name, err)
 	}
 	return nil
@@ -132,10 +132,12 @@ func addMemberLeaseRules(role *rbacv1.Role) {
 		{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"get"}},
 	}
 	for _, rule := range rules {
-		if !slices.ContainsFunc(role.Rules, func(current rbacv1.PolicyRule) bool {
-			return slices.Equal(current.APIGroups, rule.APIGroups) && slices.Equal(current.Resources, rule.Resources) &&
-				slices.Equal(current.ResourceNames, rule.ResourceNames) && !slices.ContainsFunc(rule.Verbs, func(verb string) bool { return !slices.Contains(current.Verbs, verb) })
-		}) {
+		granted := slices.ContainsFunc(role.Rules, func(current rbacv1.PolicyRule) bool {
+			lacksVerb := slices.ContainsFunc(rule.Verbs, func(verb string) bool { return !slices.Contains(current.Verbs, verb) })
+			return !lacksVerb && slices.Equal(current.APIGroups, rule.APIGroups) &&
+				slices.Equal(current.Resources, rule.Resources) && slices.Equal(current.ResourceNames, rule.ResourceNames)
+		})
+		if !granted {
 			role.Rules = append(role.Rules, rule)
 		}
 	}
