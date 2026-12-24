@@ -42,6 +42,11 @@ type claimRobotRequest struct {
 	LeaseSeconds int    `json:"leaseSeconds"`
 }
 
+func (request claimRobotRequest) valid() bool {
+	return request.Holder != "" && len(request.Holder) <= 40 && len(validation.IsValidLabelValue(request.Holder)) == 0 &&
+		len(request.Job) <= 253 && request.LeaseSeconds >= 5 && request.LeaseSeconds <= 600
+}
+
 // robotClaimOf reads a Node's claim, and whether it has one (over or not).
 func robotClaimOf(node metav1.Object) (claim RobotClaim, held bool) {
 	if node.GetLabels()[RobotClaimLabel] != "" {
@@ -72,8 +77,7 @@ func robotClaimMetadata(claim *RobotClaim) map[string]any {
 // answered 409 with details.current null, and nothing is granted.
 func (r ControlRoutes) claim(c *gin.Context) {
 	request := claimRobotRequest{LeaseSeconds: 60}
-	if err := c.ShouldBindJSON(&request); err != nil || request.Holder == "" || len(request.Holder) > 40 || len(request.Job) > 253 ||
-		len(validation.IsValidLabelValue(request.Holder)) != 0 || request.LeaseSeconds < 5 || request.LeaseSeconds > 600 {
+	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600")
 		return
 	}
@@ -89,9 +93,7 @@ func (r ControlRoutes) claim(c *gin.Context) {
 			return nil
 		}
 		current, held := robotClaimOf(existing)
-		now := time.Now().UTC().Truncate(time.Second)
 		ours := held && current.Holder == request.Holder && current.By == actor
-		claim := RobotClaim{Holder: request.Holder, Job: request.Job, By: actor, GrantedAt: now, Until: now.Add(time.Duration(request.LeaseSeconds) * time.Second)}
 		if held && !ours || renew && !held {
 			var holder any // null: nobody holds the robot
 			if held {
@@ -100,6 +102,8 @@ func (r ControlRoutes) claim(c *gin.Context) {
 			r.RespondErrorWithDetails(c, http.StatusConflict, RobotBusy, "the robot is held by "+cmp.Or(current.Holder, "nobody"), map[string]any{"current": holder})
 			return nil
 		}
+		now := time.Now().UTC().Truncate(time.Second)
+		claim := RobotClaim{Holder: request.Holder, Job: request.Job, By: actor, GrantedAt: now, Until: now.Add(time.Duration(request.LeaseSeconds) * time.Second)}
 		if ours {
 			claim.GrantedAt = current.GrantedAt
 			claim.Job = cmp.Or(claim.Job, current.Job) // a renewal that names no Job keeps the claim's
@@ -172,14 +176,14 @@ func (r ControlRoutes) ExpireClaims(ctx context.Context, end bool) bool {
 	if !end {
 		return true
 	}
-	nodes := list.Items
-	for i := range nodes {
-		claim, _ := robotClaimOf(&nodes[i])
+	for i := range list.Items {
+		node := &list.Items[i]
+		claim, _ := robotClaimOf(node)
 		if time.Now().Before(claim.Until) {
 			continue
 		}
-		_, err := r.PatchNode(ctx, nodes[i].Namespace, nodes[i].Name, patchAt(nodes[i].ResourceVersion, robotClaimMetadata(nil)))
-		log.FromContext(ctx).WithName("audit").Info("robot claim", "action", "expire", "namespace", nodes[i].Namespace, "node", nodes[i].Name,
+		_, err := r.PatchNode(ctx, node.Namespace, node.Name, patchAt(node.ResourceVersion, robotClaimMetadata(nil)))
+		log.FromContext(ctx).WithName("audit").Info("robot claim", "action", "expire", "namespace", node.Namespace, "node", node.Name,
 			"holder", claim.Holder, "by", claim.By, "job", claim.Job, "until", claim.Until, "set", err == nil)
 	}
 	return true

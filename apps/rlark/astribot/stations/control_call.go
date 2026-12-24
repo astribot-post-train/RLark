@@ -1,7 +1,6 @@
 package stations
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
@@ -23,31 +22,68 @@ const RobotCallMuteLabel = "rlark.io/robot-call-mute"
 // cluster-agent as rlark.io/robot-*.
 const RobotPoseLabel = "rlark.io/robot-pose"
 
+// robotSetting is a desired state on a robot's Node: its label or annotation key, and its name in the audit log.
+type robotSetting struct {
+	key     string
+	isLabel bool
+	audit   string
+}
+
+var (
+	robotCall     = robotSetting{key: RobotCallAnnotation, audit: "robot call"}
+	robotCallMute = robotSetting{key: RobotCallMuteLabel, isLabel: true, audit: "robot call mute"}
+	robotPose     = robotSetting{key: RobotPoseLabel, isLabel: true, audit: "robot pose"}
+)
+
+func (setting robotSetting) of(node *rlarkv1alpha1.Node) string {
+	if setting.isLabel {
+		return node.Labels[setting.key]
+	}
+	return node.Annotations[setting.key]
+}
+
+// metadata is the patch that sets the setting to want ("" takes it away), with the record of it in <key>-set.
+func (setting robotSetting) metadata(want, record string) map[string]any {
+	var value any
+	if want != "" {
+		value = want
+	}
+	annotations := map[string]any{setting.key + "-set": record}
+	if setting.isLabel {
+		return map[string]any{"labels": map[string]any{setting.key: value}, "annotations": annotations}
+	}
+	annotations[setting.key] = value
+	return map[string]any{"annotations": annotations}
+}
+
 func (r ControlRoutes) setCall(c *gin.Context) {
 	var request struct {
 		Active *bool `json:"active"`
 	}
-	r.setFlag(c, c.ShouldBindJSON(&request), request.Active, "active", "robot call", RobotCallAnnotation, false)
+	if c.ShouldBindJSON(&request) != nil || request.Active == nil {
+		r.RespondError(c, http.StatusBadRequest, InvalidBody, "active must be true or false")
+		return
+	}
+	r.setRobotNode(c, robotCall, onOff(*request.Active), nil)
 }
 
 func (r ControlRoutes) setCallMute(c *gin.Context) {
 	var request struct {
 		Muted *bool `json:"muted"`
 	}
-	r.setFlag(c, c.ShouldBindJSON(&request), request.Muted, "muted", "robot call mute", RobotCallMuteLabel, true)
-}
-
-// setFlag answers PUT of a robot's on/off setting: true sets key to "true", false takes it away.
-func (r ControlRoutes) setFlag(c *gin.Context, err error, value *bool, field, what, key string, label bool) {
-	if err != nil || value == nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, field+" must be true or false")
+	if c.ShouldBindJSON(&request) != nil || request.Muted == nil {
+		r.RespondError(c, http.StatusBadRequest, InvalidBody, "muted must be true or false")
 		return
 	}
-	want := ""
-	if *value {
-		want = "true"
+	r.setRobotNode(c, robotCallMute, onOff(*request.Muted), nil)
+}
+
+// onOff is the value of an on/off setting: "true", or "" to take it away.
+func onOff(on bool) string {
+	if on {
+		return "true"
 	}
-	r.setRobotNode(c, what, key, label, want, nil)
+	return ""
 }
 
 func (r ControlRoutes) setPose(c *gin.Context) {
@@ -58,36 +94,26 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "desired must be \"home\" or \"\"")
 		return
 	}
+	if *request.Desired == "" {
+		r.setRobotNode(c, robotPose, "", nil)
+		return
+	}
 	// A home desire moves the robot later, whenever it is idle: only a robot RLark drives may carry it.
-	var judge func(*rlarkv1alpha1.Node) (int, string)
-	if *request.Desired != "" {
-		judge = undriven
-	}
-	want := *request.Desired
-	if want != "" {
-		want = fmt.Sprintf("home.%d", time.Now().Unix())
-	}
-	r.setRobotNode(c, "robot pose", RobotPoseLabel, true, want, judge)
+	r.setRobotNode(c, robotPose, fmt.Sprintf("home.%d", time.Now().Unix()), undriven)
 }
 
-// setRobotNode sets a robot Node's label or annotation key to want (removed for ""), with who set it and when in
-// the annotation <key>-set. It judges and writes the same version of the Node, once more on a conflict; judge, when
-// set, may refuse the write. The request goes in the audit log as what, with its actor.
-func (r ControlRoutes) setRobotNode(c *gin.Context, what, key string, label bool, want string, judge func(*rlarkv1alpha1.Node) (int, string)) {
+// setRobotNode sets a robot's setting to want. It judges and writes the same version of the Node, once more on a
+// conflict; judge, when set, may refuse the write. The request goes in the audit log with its actor.
+func (r ControlRoutes) setRobotNode(c *gin.Context, setting robotSetting, want string, judge func(*rlarkv1alpha1.Node) (int, string)) {
 	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, what, func(existing *rlarkv1alpha1.Node) *nodeWrite {
-		if existing.Labels["rlark.io/robot-id"] == "" {
-			r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
+	r.writeNode(c, setting.audit, func(existing *rlarkv1alpha1.Node) *nodeWrite {
+		if !r.requireRobot(c, existing) {
 			return nil
 		}
-		current := existing.Annotations[key]
-		if label {
-			current = existing.Labels[key]
-		}
-		if current == want {
+		if setting.of(existing) == want {
 			c.JSON(http.StatusOK, existing)
 			return nil
 		}
@@ -97,18 +123,6 @@ func (r ControlRoutes) setRobotNode(c *gin.Context, what, key string, label bool
 				return nil
 			}
 		}
-		var value any
-		if want != "" {
-			value = want
-		}
-		record, _ := json.Marshal(map[string]string{"desired": want, "by": actor, "at": time.Now().UTC().Format(time.RFC3339)})
-		annotations := map[string]any{key + "-set": string(record)}
-		metadata := map[string]any{"annotations": annotations}
-		if label {
-			metadata["labels"] = map[string]any{key: value}
-		} else {
-			annotations[key] = value
-		}
-		return &nodeWrite{metadata: metadata, audit: []any{"desired", want}}
+		return &nodeWrite{metadata: setting.metadata(want, desiredRecord(want, actor, time.Now())), audit: []any{"desired", want}}
 	})
 }

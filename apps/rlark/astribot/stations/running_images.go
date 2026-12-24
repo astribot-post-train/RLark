@@ -3,8 +3,6 @@ package stations
 import (
 	"cmp"
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,15 +11,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // ObservationRoutes is assembled by the Gateway after applying admin middleware.
@@ -29,7 +27,7 @@ type ObservationRoutes struct {
 	StationClient         dynamic.Interface
 	Clusters, Enrollments schema.GroupVersionResource
 	ClusterNamespace      func(*gin.Context) (string, string, bool)
-	ReadMember            func(context.Context, string, string) (*http.Response, error)
+	ReadMember            MemberReader
 	RespondError          func(*gin.Context, int, ErrorKind, string)
 	RespondKubeError      func(*gin.Context, string, error)
 }
@@ -142,49 +140,44 @@ func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upst
 		return "", false
 	}
 
-	clusters, err := r.StationClient.Resource(r.Clusters).List(ctx, metav1.ListOptions{})
+	clusters, err := listTyped[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(r.Clusters))
 	if err != nil {
 		upstreamError(err)
 		return "", false
 	}
-	owner, conflicted := "", false
-	for _, cluster := range clusters.Items {
-		if claims, _, _ := unstructured.NestedString(cluster.Object, "spec", "agentNamespace"); claims == namespace {
-			conflicted = owner != "" && owner != cluster.GetName()
-			owner = cluster.GetName()
-			if conflicted {
-				break
-			}
-		}
-	}
-	if conflicted || owner != clusterID {
+	if !ownsNamespaceAlone(clusters, clusterID, namespace) {
 		r.RespondError(c, http.StatusConflict, Conflict, "Cluster namespace ownership could not be verified")
 		return "", false
 	}
 
-	record, err := r.StationClient.Resource(r.Enrollments).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, r.StationClient.Resource(r.Enrollments).Namespace(namespace), name)
 	if err != nil {
 		r.RespondKubeError(c, "Could not read site node record", err)
 		return "", false
 	}
-	boundUID, _, _ := unstructured.NestedString(record.Object, "spec", "nodeUID")
-	recordCluster, _, _ := unstructured.NestedString(record.Object, "spec", "clusterID")
-	retired, _, _ := unstructured.NestedBool(record.Object, "spec", "retired")
-	if retired || boundUID != uid || recordCluster != clusterID {
+	if record.Spec.Retired || record.Spec.NodeUID != uid || record.Spec.ClusterID != clusterID {
 		r.RespondError(c, http.StatusConflict, Conflict, "Site node record no longer matches this node instance")
 		return "", false
 	}
 	return agentID, true
 }
 
+// ownsNamespaceAlone says that the Cluster clusterID has the agent namespace, and no other Cluster claims it.
+func ownsNamespaceAlone(clusters []rlarkv1alpha1.Cluster, clusterID, namespace string) bool {
+	owned := false
+	for _, cluster := range clusters {
+		if cluster.Spec.AgentNamespace != namespace {
+			continue
+		}
+		if cluster.Name != clusterID {
+			return false
+		}
+		owned = true
+	}
+	return owned
+}
+
+// ReadMemberObject decodes the member's object or list at path; the status is 0 when no answer came.
 func (r ObservationRoutes) ReadMemberObject(ctx context.Context, agentID, path string, object any) (int, error) {
-	response, err := r.ReadMember(ctx, agentID, path)
-	if err != nil {
-		return 0, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return response.StatusCode, fmt.Errorf("member Kubernetes API returned HTTP %d", response.StatusCode)
-	}
-	return response.StatusCode, json.NewDecoder(response.Body).Decode(object)
+	return r.ReadMember.readObject(ctx, agentID, path, noReadLimit, object)
 }

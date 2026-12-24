@@ -11,7 +11,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -49,18 +48,13 @@ func (r ControlRoutes) setName(c *gin.Context) {
 		r.RespondKubeError(c, err.Error(), err)
 		return
 	}
-	was := existing.GetLabels()[StationLabel]
-	if existing.GetLabels()["rlark.io/robot-id"] == "" {
-		r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
-		return
-	}
-	if !r.keepStation(c, namespace, name, request.Station) {
+	if !r.requireRobot(c, existing) || !r.keepStation(c, namespace, name, request.Station) {
 		return
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": map[string]string{StationLabel: request.Station}}})
 	result, err := r.PatchNode(ctx, namespace, name, patch)
 	log.FromContext(ctx).WithName("audit").Info("robot station", "actor", r.Actor(c), "namespace", namespace, "node", name,
-		"was", was, "now", request.Station, "set", err == nil)
+		"was", existing.Labels[StationLabel], "now", request.Station, "set", err == nil)
 	if err != nil {
 		r.RespondWriteError(c, err)
 		return
@@ -78,26 +72,22 @@ func (r ControlRoutes) keepStation(c *gin.Context, namespace, name, station stri
 		return false
 	}
 	admissions := r.Admissions(namespace)
-	listed, err := admissions.List(ctx, metav1.ListOptions{})
-	var list stationv1alpha1.NodeAdmissionList
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(listed.UnstructuredContent(), &list)
-	}
+	list, err := listTyped[stationv1alpha1.NodeAdmission](ctx, admissions)
 	if err != nil {
 		r.RespondError(c, http.StatusBadGateway, UpstreamUnavailable, "NodeAdmission request failed")
 		return false
 	}
-	if holder := stationHolder(name, station, others.Items, list.Items); holder != "" {
+	if holder := stationHolder(name, station, others.Items, list); holder != "" {
 		r.RespondError(c, http.StatusConflict, Conflict, station+" is the Station of "+holder)
 		return false
 	}
-	index := slices.IndexFunc(list.Items, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == name })
+	index := slices.IndexFunc(list, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == name })
 	if index < 0 {
 		// The admissions are where the station-controller sees which Stations are taken.
 		r.RespondError(c, http.StatusConflict, Conflict, name+" has no NodeAdmission to keep its Station")
 		return false
 	}
-	if _, err := admissions.Patch(ctx, name, types.MergePatchType, stationAdmissionPatch(list.Items[index], station), metav1.PatchOptions{}); apierrors.IsConflict(err) {
+	if _, err := admissions.Patch(ctx, name, types.MergePatchType, stationAdmissionPatch(list[index], station), metav1.PatchOptions{}); apierrors.IsConflict(err) {
 		r.RespondError(c, http.StatusConflict, Conflict, "the admission changed meanwhile; try again")
 		return false
 	} else if err != nil {

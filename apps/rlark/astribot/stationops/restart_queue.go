@@ -25,6 +25,11 @@ type restartReservation struct {
 	At      time.Time `json:"at"`
 }
 
+func (reservation *restartReservation) record() string {
+	text, _ := json.Marshal(reservation)
+	return string(text)
+}
+
 func (q RestartQueue) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {
 	found, err := q.Commands.recorded(ctx, command)
 	if err != nil || found {
@@ -48,26 +53,9 @@ func (q RestartQueue) Submit(ctx context.Context, command Command, at time.Time)
 func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) error {
 	command := next.Command
 	name := commandName(Request{Target: command.Target}) + "-restart"
-	payload, err := json.Marshal(next)
-	if err != nil {
-		return err
-	}
 	current, err := q.Reservations.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		node, err := q.currentNode(ctx, command)
-		if err != nil {
-			return err
-		}
-		if marker := node.Labels[stationLabelPrefix+"restart"]; marker != "" &&
-			node.Labels[stationLabelPrefix+"restart-uid"] == command.NodeUID &&
-			node.Labels[restartCompletedLabel] != marker && node.Labels[restartExpiredLabel] != marker {
-			return errRestartPending
-		}
-		_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Data:       map[string]string{"reservation": string(payload)},
-		}, metav1.CreateOptions{})
-		return err
+		return q.reserveFirst(ctx, name, next)
 	}
 	if err != nil {
 		return err
@@ -93,8 +81,27 @@ func (q RestartQueue) reserve(ctx context.Context, next *restartReservation) err
 	if !released {
 		return errRestartPending
 	}
-	current.Data["reservation"] = string(payload)
+	current.Data["reservation"] = next.record()
 	_, err = q.Reservations.Update(ctx, current, metav1.UpdateOptions{})
+	return err
+}
+
+// reserveFirst makes the Node's reservation, unless a restart that no reservation tells of is still pending on it.
+func (q RestartQueue) reserveFirst(ctx context.Context, name string, next *restartReservation) error {
+	node, err := q.currentNode(ctx, next.Command)
+	if err != nil {
+		return err
+	}
+	labels := node.Labels
+	marker, markedUID := labels[stationLabelPrefix+"restart"], labels[stationLabelPrefix+"restart-uid"]
+	ended := labels[restartCompletedLabel] == marker || labels[restartExpiredLabel] == marker
+	if marker != "" && markedUID == next.Command.NodeUID && !ended {
+		return errRestartPending
+	}
+	_, err = q.Reservations.Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Data:       map[string]string{"reservation": next.record()},
+	}, metav1.CreateOptions{})
 	return err
 }
 

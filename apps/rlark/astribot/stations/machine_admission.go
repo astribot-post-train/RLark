@@ -12,10 +12,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/utils/ptr"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -46,7 +44,7 @@ type MachineAdmissionResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// Validate checks the batch request before it resolves the selected cluster.
+// Validate checks the batch request before it resolves the selected cluster, and gives it the default holder.
 func (request *MachineAdmissionRequest) Validate() error {
 	if request.ClusterID == "" || len(request.Machines) == 0 || len(request.Machines) > 500 {
 		return errors.New("cluster_id and 1 to 500 machines are required")
@@ -134,7 +132,10 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) str
 	if refusal != "" {
 		return refusal
 	}
-	model, refusal := a.checkAgainstClass(ctx, view, class)
+	if refusal := refusedByClass(view, class); refusal != "" {
+		return refusal
+	}
+	model, refusal := a.model(ctx, class)
 	if refusal != "" {
 		return refusal
 	}
@@ -154,43 +155,53 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) str
 	return ""
 }
 
-// checkAgainstClass checks the Machine against its Robot class (kind, the class it declares, its host key) and answers the
-// model it is admitted as, or why it is refused.
-func (a machineAdmission) checkAgainstClass(ctx context.Context, view Machine, class *stationv1alpha1.NodeClass) (string, string) {
-	classModel := ClassModel(class.Spec.Model, class.Spec.Labels)
-	fingerprints := ptr.Deref(class.Spec.Discovery, stationv1alpha1.NodeClassDiscovery{}).HostKeyFingerprints
-	model := cmp.Or(a.request.MachineModel, classModel)
+// refusedByClass is why the Machine is not of its Robot class (its kind, the class it declares, its host key), or "".
+func refusedByClass(view Machine, class *stationv1alpha1.NodeClass) string {
 	switch {
 	case class.Spec.Kind != "" && class.Spec.Kind != stationv1alpha1.MachineCategoryRobot:
-		return "", "NodeClass " + class.Name + " is not a Robot profile"
+		return "NodeClass " + class.Name + " is not a Robot profile"
 	case view.NodeClass != "" && view.NodeClass != class.Name:
-		return "", "the selected NodeClass does not match this candidate"
-	// A Machine no class recognises is admitted on the administrator's word, for the key it was scanned with.
+		return "the selected NodeClass does not match this candidate"
 	case view.HostKeyFingerprint == "":
-		return "", "the machine has no scanned host key"
-	// station-controller asks a robot's entry device for its ED25519 key only.
-	case view.NodeClass == "" && view.HostKeyAlgorithm != "ssh-ed25519":
-		return "", "the machine's scanned host key is not ED25519; a robot's is"
-	case view.NodeClass != "" && !slices.Contains(fingerprints, view.HostKeyFingerprint):
-		return "", "the candidate host key is not declared by the selected Robot class"
-	case classModel != "" && model != classModel:
-		return "", "the selected model does not match NodeClass " + class.Name
-	case model == "":
-		return "", "machine_model is required for a Robot admission"
-	case classModel != "":
-		return model, ""
+		return "the machine has no scanned host key"
 	}
-	if _, err := a.models.Get(ctx, model, metav1.GetOptions{}); apierrors.IsNotFound(err) {
-		return "", "unknown RobotModel " + model
+	if view.NodeClass == "" {
+		// A Machine no class recognises is admitted on the administrator's word, for the key it was scanned with.
+		// station-controller asks a robot's entry device for its ED25519 key only.
+		if view.HostKeyAlgorithm != "ssh-ed25519" {
+			return "the machine's scanned host key is not ED25519; a robot's is"
+		}
+		return ""
+	}
+	if discovery := class.Spec.Discovery; discovery == nil || !slices.Contains(discovery.HostKeyFingerprints, view.HostKeyFingerprint) {
+		return "the candidate host key is not declared by the selected Robot class"
+	}
+	return ""
+}
+
+// model is the RobotModel the Machine is admitted as, its class's or the request's, or why it is refused.
+func (a machineAdmission) model(ctx context.Context, class *stationv1alpha1.NodeClass) (model, refusal string) {
+	requested, declared := a.request.MachineModel, ClassModel(class.Spec.Model, class.Spec.Labels)
+	if declared != "" {
+		if requested != "" && requested != declared {
+			return "", "the selected model does not match NodeClass " + class.Name
+		}
+		return declared, ""
+	}
+	if requested == "" {
+		return "", "machine_model is required for a Robot admission"
+	}
+	if _, err := a.models.Get(ctx, requested, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		return "", "unknown RobotModel " + requested
 	} else if err != nil {
 		return "", "RobotModel request failed"
 	}
-	return model, ""
+	return requested, ""
 }
 
 // admitSpec is the Machine's spec.admit, or why the request's labels are refused.
-func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass, model string) (map[string]interface{}, string) {
-	admit := map[string]interface{}{"clusterID": a.request.ClusterID, "type": "Robot", "nodeClass": class.Name, "model": model,
+func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class *stationv1alpha1.NodeClass, model string) (map[string]any, string) {
+	admit := map[string]any{"clusterID": a.request.ClusterID, "type": "Robot", "nodeClass": class.Name, "model": model,
 		"holder": a.request.Holder, "requestedBy": a.actor, "requestedAt": a.requestedAt}
 	if view.NodeClass == "" {
 		admit["hostKeyFingerprint"] = view.HostKeyFingerprint
@@ -199,7 +210,7 @@ func (a machineAdmission) admitSpec(target AdmittedMachine, view Machine, class 
 		admit["number"] = *target.Number
 	}
 	if len(a.request.Labels) > 0 {
-		labels := map[string]interface{}{}
+		labels := map[string]any{}
 		for key, value := range a.request.Labels {
 			if _, declared := class.Spec.Labels[key]; !declared {
 				return nil, "label " + key + " is not one NodeClass " + class.Name + " declares"
@@ -216,17 +227,13 @@ func (a machineAdmission) class(ctx context.Context, name string) (*stationv1alp
 	if class := a.classCache[name]; class != nil {
 		return class, ""
 	}
-	object, err := a.classes.Get(ctx, name, metav1.GetOptions{})
+	class, err := getTyped[stationv1alpha1.NodeClass](ctx, a.classes, name)
 	if apierrors.IsNotFound(err) {
 		return nil, "no such NodeClass " + name
-	}
-	class := &stationv1alpha1.NodeClass{}
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, class)
 	}
 	if err != nil {
 		return nil, "NodeClass request failed"
 	}
-	a.classCache[name] = class
-	return class, ""
+	a.classCache[name] = &class
+	return &class, ""
 }

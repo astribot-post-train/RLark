@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -46,6 +47,12 @@ func (r ControlRoutes) Register(nodes gin.IRouter, requireOperator gin.HandlerFu
 	nodes.DELETE("/:name/robot-claim", r.release)
 }
 
+// A robot's Node names the robot by its number and its RobotModel; a node without a number is no robot.
+const (
+	RobotIDLabel    = "rlark.io/robot-id"
+	RobotModelLabel = "rlark.io/robot-model"
+)
+
 // RobotHolderLabel is who drives a robot: its vendor's software or RLark.
 const RobotHolderLabel, RobotHeldVendor, RobotHeldRLark = "rlark.io/robot-holder", "vendor", "rlark"
 
@@ -55,10 +62,19 @@ func HeldByVendor(node *rlarkv1alpha1.Node) bool {
 	return node.Labels[RobotHolderLabel] == RobotHeldVendor && node.Status.KubernetesNodeUID == ""
 }
 
+// requireRobot refuses what only a robot's Node takes.
+func (r ControlRoutes) requireRobot(c *gin.Context, node *rlarkv1alpha1.Node) bool {
+	if node.Labels[RobotIDLabel] == "" {
+		r.RespondError(c, http.StatusBadRequest, InvalidRequest, "the node is not a robot")
+		return false
+	}
+	return true
+}
+
 // notHeld refuses what drives a robot while its vendor holds it.
 func (r ControlRoutes) notHeld(c *gin.Context) {
 	node, err := r.GetNode(c.Request.Context(), c.Query("namespace"), c.Param("name"))
-	if err == nil && node.GetLabels()[RobotHolderLabel] == RobotHeldVendor {
+	if err == nil && node.Labels[RobotHolderLabel] == RobotHeldVendor {
 		r.RespondError(c, http.StatusConflict, InvalidRequest, "the robot is held by its vendor: RLark does not drive it")
 		c.Abort()
 	}
@@ -77,6 +93,12 @@ func patchAt(resourceVersion string, metadata map[string]any) []byte {
 	metadata["resourceVersion"] = resourceVersion
 	patch, _ := json.Marshal(map[string]any{"metadata": metadata})
 	return patch
+}
+
+// desiredRecord is the annotation beside a robot's desired state: what it is, who set it and when.
+func desiredRecord(desired, by string, at time.Time) string {
+	record, _ := json.Marshal(map[string]string{"desired": desired, "by": by, "at": at.UTC().Format(time.RFC3339)})
+	return string(record)
 }
 
 // writeNode judges the Node with decide and writes its metadata at the version decide saw, so of two writers
