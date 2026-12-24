@@ -3,7 +3,6 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-from uuid import UUID
 
 
 def by_name(rows):
@@ -17,7 +16,7 @@ def target(cluster, member, node):
     """name:memberUID:managementUID of a robot whose two records are of the same live amd64 Linux node."""
     name = member["metadata"]["name"]
     info = member["status"]["nodeInfo"]
-    member_uid, management_uid = (str(UUID(record["metadata"]["uid"])) for record in (member, node))
+    member_uid, management_uid = member["metadata"]["uid"], node["metadata"]["uid"]
     runs_exporter = info["architecture"] == "amd64" and info["operatingSystem"] == "linux"
     same_node = node["metadata"]["namespace"] == cluster and node["status"]["kubernetesNodeUID"] == member_uid
     being_deleted = any(record["metadata"].get("deletionTimestamp") for record in (member, node))
