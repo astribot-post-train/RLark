@@ -1,24 +1,25 @@
-"""The home pose as the Node's desired state (pose.py moves the robot): the robot goes home by itself while it is wanted
-there, idle and ready, and otherwise says where it is and why. Every time is this machine's monotonic clock."""
+"""The home pose as the Node's desired state, and what became of it: pose.py looks at the robot, moves it and says what
+it found; this decides whether the robot is to set off. Every time is this machine's monotonic clock."""
 import time
 
 import kube
-from vendor_control import Feed
+from vendor_control import STEERED
 
 # The desired pose is looked at every POSE_CHECK_SECONDS, every POSE_AWAY_SECONDS while home is wanted and the robot is
 # not there (so that it sets off within a second of its driver coming up), and at once at a new press.
 POSE_CHECK_SECONDS, POSE_AWAY_SECONDS, POSE_RETRY_SECONDS = 5.0, 1.0, 30.0
 # What takes a robot over while its home is wanted (external control, a Run, a batch test): the robot leaves its
-# desired home (pose-state released) until a later press, rlark.io/robot-pose "home.<when>" set anew.
-RELEASES = ("control_source", "teleoperation", "claimed", "in_use")
+# desired home (pose-state released) until a later press, rlark.io/robot-pose "home.<when>" set anew. Each is the code
+# of a refusal, "<code>" or "<code>: <detail>".
+RELEASES = (STEERED, "teleoperation", "claimed", "in_use")
 
 
 class DesiredHome:
-    """Whether home is wanted of ``pose`` (pose.Pose), and what became of it: ``state`` (the Node's pose-state; "": not
-    wanted) and ``waiting``, why the robot is not there."""
+    """``state``: the Node's pose-state ("": not wanted), where the robot is: home, moving, waiting (it may not be moved
+    now), away (a movement did not get it there; tried again after POSE_RETRY_SECONDS or at a new press) or released
+    (taken over: RELEASES); ``waiting``: why it is not home."""
 
-    def __init__(self, pose):
-        self.pose = pose
+    def __init__(self):
         self.label = None  # the desired pose's value; None until the Node was read
         self.desired = False
         self.state, self.waiting = "", ""
@@ -28,40 +29,33 @@ class DesiredHome:
         self.taken_for = None
 
     def want(self, label):
-        """The desired pose as the Node says: "home.<when>" (each press a new value), or any. A movement this service
-        started for it stops once it is no longer wanted; a new value takes a released robot up again."""
+        """The desired pose as the Node says: "home.<when>" (each press a new value), or any; a new value takes a
+        released robot up again. Whether it is a new press for home."""
         self.desired = label.split(".")[0] == "home"
-        if label != self.label:
-            if self.label is None:
-                # A press this service finds at its start was pressed before it, not now: it takes no Run's robot,
-                # or every restart of the Addon would move each robot a Run holds home.
-                self.taken_for = label
-            self.label, self.released = label, ""
-            if self.desired:  # a new press: looked at now, not held behind an earlier failure's retry
-                self.retry_after = 0.0
-                self.pose.look.set()
-        if not self.desired and self.pose.moving and self.pose.movement.auto:
-            self.pose.stop("desired_pose_cleared")
+        if label == self.label:
+            return False
+        if self.label is None:
+            # A press this service finds at its start was pressed before it, not now: it takes no Run's robot, or every
+            # restart of the Addon would move each robot a Run holds home.
+            self.taken_for = label
+        self.label, self.released = label, ""
+        if self.desired:  # not held behind an earlier failure's retry
+            self.retry_after = 0.0
+        return self.desired
 
     def look_seconds(self):
         """How long until the next look, unless a press or a start comes first."""
         return POSE_AWAY_SECONDS if self.desired and self.state != "home" else POSE_CHECK_SECONDS
 
-    def reconcile(self):
-        """The robot moved home when it is wanted there, idle and ready; otherwise ``state`` says where it is and
-        ``waiting`` why: waiting (it may not be moved now), away (a movement did not get it there; tried again after
-        POSE_RETRY_SECONDS or at a new press) or released (taken over: RELEASES)."""
+    def sought(self):
+        """Whether the robot is to be home and nothing took it over since the press."""
         if not self.desired:
             self.state = self.waiting = ""
-            return
-        if self.released:
-            return
-        take = self.taken_for != self.label  # a new press takes the robot from its Run, once
-        refused, at_home = self.pose.busy(take=take), False
-        if refused in ("moving", "just_stopped") or (not refused and time.monotonic() < self.retry_after):
-            return
-        if not refused:
-            refused, at_home = self.hear()
+        return self.desired and not self.released
+
+    def found(self, refused, at_home):
+        """The robot sought was looked at: why it may not be moved home (``refused``, "" if it may) and whether it is
+        there. Whether it is to set off."""
         if refused.split(":")[0] in RELEASES:
             self.released, self.state, self.waiting = refused, "released", refused
             kube.say("home: released, %s" % refused)
@@ -69,19 +63,7 @@ class DesiredHome:
             self.state, self.waiting = "waiting", refused
         elif at_home:
             self.state, self.waiting, self.taken_for = "home", "", self.label
-        else:
-            status, answer = self.pose.start(self.pose.permit(), take=take, auto=True)
-            if status != 202:  # nothing was sent: looked at again next time
-                self.state, self.waiting = "waiting", answer["reason"]
-
-    def hear(self):
-        """(why the vendor's control process would not move the robot now or "", whether the robot is at home)."""
-        feed = Feed(self.pose.address)
-        refused, frames = feed.refusal(), feed.frames
-        feed.closed = True
-        if refused or not frames:
-            return refused or "joints_not_read", False
-        return "", frames[-1][2] < 1.0
+        return not refused and not at_home
 
     def set_off(self, take):
         """A home movement starts, for whomever, ``take``: taking the robot from its Run."""

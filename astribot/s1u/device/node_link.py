@@ -228,7 +228,7 @@ def follow_repair(pipeline, seen, was_called):
 
 def follow_pose(pose, seen, operator):
     """The desired pose, and an operator's stop and hold-to-move."""
-    pose.home.want(seen["labels"].get(WANTED_POSE, ""))
+    pose.want(seen["labels"].get(WANTED_POSE, ""))
     try:
         operator_pose(pose, operator)
         operator_hold(pose, operator)

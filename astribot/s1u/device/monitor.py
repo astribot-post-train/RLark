@@ -57,7 +57,7 @@ def robot_state(codes, powered_off_s=None, driver_stop_wait_s=0.0):
 
 
 def refusal(action, state):
-    """Why ``action`` is not sent now, or None: the vendor page's conditions."""
+    """Why ``action`` is not sent now, or "": the vendor page's conditions."""
     if not state["monitor"]:
         return "vendor_monitor_down"
     if action == "power_on" and state["power_wait_s"] > 0:
@@ -68,7 +68,7 @@ def refusal(action, state):
         return "driver_stop_wait"  # the arms are still sinking
     if action == "driver_on" and state["power_level"] not in (0, 1):
         return "not_powered"
-    return None
+    return ""
 
 
 def unusable(state):

@@ -1,7 +1,7 @@
 """The home pose of an S1U (the vendor control centre's 初始姿势 without its page), served by power_service.py: one
 press (check, then start) sends the vendor's control process pose_running, and Pose watches the movement and stops it
-at any refusal, a lost control source, unread joints or MOVE_SECONDS without arriving; desired_home.py starts it while
-the Node wants the robot home. Every time is this machine's monotonic clock."""
+at any refusal, a lost control source, unread joints or MOVE_SECONDS without arriving; it starts one by itself while the
+Node wants the robot home (desired_home.py). Every time is this machine's monotonic clock."""
 import threading
 import time
 
@@ -60,8 +60,7 @@ class Pose:
 
     def __init__(self, robot, restarting, address, roll_call):
         self.robot, self.restarting, self.address = robot, restarting, address
-        robot.before_lowering = self.give_way
-        self.home = DesiredHome(self)
+        self.home = DesiredHome()
         self.roll_call = roll_call(self)
         self.lock = threading.Lock()  # one start at a time
         # A movement a process before this one started may still run: quiet and being stopped until serve says
@@ -128,9 +127,7 @@ class Pose:
         """(HTTP status, body): a permit to start, for PERMIT_SECONDS."""
         refused = self.busy(take=take)
         if not refused:
-            feed = Feed(self.address)
-            refused = feed.refusal()
-            feed.closed = True
+            refused, _ = self.hear()
         if refused:
             return 409, dict(reason=refused, state=self.robot.monitor.state())
         return 200, dict(before=self.permit())
@@ -223,9 +220,41 @@ class Pose:
                 self.run()
             else:
                 published = self.home.state, self.home.waiting
-                self.home.reconcile()
+                self.seek_home()
                 if (self.home.state, self.home.waiting) != published:  # on the Node at once, as tell() does
                     self.robot.changed.set()
+
+    def want(self, label):
+        """The desired pose as the Node says (DesiredHome.want): a new press is looked at now, and a movement this
+        service started for it stops once it is no longer wanted."""
+        if self.home.want(label):
+            self.look.set()
+        if not self.home.desired and self.moving and self.movement.auto:
+            self.stop("desired_pose_cleared")
+
+    def seek_home(self):
+        """The robot moved home when it is wanted there, idle and ready; otherwise ``home`` says why not."""
+        if not self.home.sought():
+            return
+        take = self.home.taken_for != self.home.label  # a new press takes the robot from its Run, once
+        refused, at_home = self.busy(take=take), False
+        if refused in ("moving", "just_stopped") or (not refused and time.monotonic() < self.home.retry_after):
+            return
+        if not refused:
+            refused, at_home = self.hear()
+        if self.home.found(refused, at_home):
+            status, answer = self.start(self.permit(), take=take, auto=True)
+            if status != 202:  # nothing was sent: looked at again next time
+                self.home.state, self.home.waiting = "waiting", answer["reason"]
+
+    def hear(self):
+        """(why the vendor's control process would not move the robot now or "", whether the robot is at home)."""
+        feed = Feed(self.address)
+        refused, frames = feed.refusal(), feed.frames
+        feed.closed = True
+        if refused or not frames:
+            return refused or "joints_not_read", False
+        return "", frames[-1][2] < 1.0
 
     def run(self):
         feed = Feed(self.address)

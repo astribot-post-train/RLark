@@ -46,7 +46,7 @@ def test_the_state_and_the_vendor_pages_refusals():
     assert monitor.refusal("power_on", monitor.robot_state(["12000000"], 3.0)) == "power_off_wait"
     assert monitor.refusal("power_off", on) == "driver_running"
     assert monitor.refusal("driver_on", monitor.robot_state([])) == "not_powered"
-    assert monitor.refusal("restart", on) is None  # a Run that uses the robot refuses nothing (user 12-10)
+    assert monitor.refusal("restart", on) == ""  # a Run that uses the robot refuses nothing (user 12-10)
 
 
 def test_the_codes_are_the_monitors_and_a_button_is_one_service_call(tmp_path):
@@ -330,7 +330,7 @@ def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_t
     monkeypatch.setattr(desired_home, "POSE_CHECK_SECONDS", 0.3)  # a robot at home is looked at as often as one away
     service.robot.changed.clear()
     service.robot.monitor.receive("12000000")  # the driver is down: it may not move, and says so
-    pose.home.want("home.1796300000")
+    pose.want("home.1796300000")
     until(lambda: (pose.home.state, pose.home.waiting) == ("waiting", "driver_not_running"))
     assert service.robot.changed.is_set()  # published at once
     service.robot.monitor.receive("12000000,13000000")
@@ -341,10 +341,10 @@ def test_a_wanted_home_says_why_not_moves_by_itself_and_is_left_when_something_t
     until(lambda: pose.home.state == "released")
     assert pose.home.waiting == "control_source: VR"
     vendor.source, vendor.parts = "WEB", AWAY
-    pose.home.want("home.1796300000")
+    pose.want("home.1796300000")
     time.sleep(1.0)
     assert pose.home.state == "released" and not pose.moving and vendor.parts == AWAY
-    pose.home.want("home.1796300100")  # pressed again
+    pose.want("home.1796300100")  # pressed again
     until(lambda: pose.home.state == "home")
     (tmp_path / "claim").write_text("{}")
     until(lambda: (pose.home.state, pose.home.waiting) == ("released", "claimed"))
@@ -354,10 +354,10 @@ def test_a_press_found_at_the_services_start_takes_no_robot_a_run_holds(home, tm
     service, pose, vendor = home
     vendor.parts = AWAY
     (tmp_path / "claim").write_text('{"holder": "run-1"}')
-    pose.home.want("home.1796300000")  # on the Node before this service started (an Addon rollout)
+    pose.want("home.1796300000")  # on the Node before this service started (an Addon rollout)
     until(lambda: (pose.home.state, pose.home.waiting) == ("released", "claimed"))
     assert "pose_running" not in vendor.sent
-    pose.home.want("home.1796300100")  # a person's press now still takes it
+    pose.want("home.1796300100")  # a person's press now still takes it
     until(lambda: "pose_running" in vendor.sent)
 
 
@@ -365,14 +365,14 @@ def test_a_new_press_is_looked_at_at_once_and_not_held_behind_a_failed_movement(
     service, pose, vendor = home
     monkeypatch.setattr(desired_home, "POSE_CHECK_SECONDS", 1000.0)
     monkeypatch.setattr(desired_home, "POSE_AWAY_SECONDS", 1000.0)
-    pose.home.want("home.1796300000")
+    pose.want("home.1796300000")
     until(lambda: pose.moving, 1.0)
     vendor.step = 0.0  # it does not get there
     assert ended(pose) == ("failed", "not_arrived")
     assert (pose.home.state, pose.home.waiting) == ("away", "not_arrived") and pose.home.retry_after > time.monotonic() + 20
     vendor.step = 0.1
     until(lambda: time.monotonic() > pose.quiet_until)
-    pose.home.want("home.1796300100")
+    pose.want("home.1796300100")
     until(lambda: pose.moving, 1.0)
     assert ended(pose) == ("arrived", "") and pose.home.state == "home"
 
@@ -383,7 +383,7 @@ def test_only_a_movement_that_was_sent_or_a_program_that_keeps_the_control_holds
     monkeypatch.setattr(desired_home, "POSE_AWAY_SECONDS", 1000.0)  # looked at here, once the press is served
     vendor.source = "PC"
     vendor.answers = dict(set_control_source=dict(suc=False))  # refused before anything moved
-    pose.home.want("home.1796300000")
+    pose.want("home.1796300000")
     until(lambda: pose.report["reason"] == "vendor_failed")
     assert ended(pose) == ("stopped", "vendor_failed") and "pose_running" not in vendor.sent
     assert (pose.home.state, pose.home.waiting) == ("waiting", "vendor_failed")
@@ -391,10 +391,10 @@ def test_only_a_movement_that_was_sent_or_a_program_that_keeps_the_control_holds
     pose.home.retry_after = 0.0  # its POSE_CHECK_SECONDS are over
     vendor.answers = {}
     monkeypatch.setattr(vendor, "take", lambda message: None)  # a live SDK program keeps the control
-    pose.home.reconcile()
+    pose.seek_home()
     assert ended(pose) == ("stopped", "control_not_taken") and pose.home.state == "waiting"
     assert pose.home.retry_after > time.monotonic() + 20
-    pose.home.reconcile()
+    pose.seek_home()
     assert not pose.moving and vendor.count("set_control_source") == 2
 
 
@@ -638,7 +638,7 @@ def test_a_press_takes_the_robot_from_its_run_once_and_gives_it_back(home, tmp_p
     monkeypatch.setattr(desired_home, "POSE_CHECK_SECONDS", 0.3)
     device.unlink()
     vendor.parts, vendor.source = AWAY, "PC"
-    pose.home.want("home.1796300000")
+    pose.want("home.1796300000")
     until(lambda: pose.home.state == "home")
     until(lambda: (pose.home.state, pose.home.waiting) == ("released", "claimed"))
 

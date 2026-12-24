@@ -33,7 +33,7 @@ class Robot:
         self.node = {}  # the Node as last watched: {"labels", "annotations"}, empty until it was read (node_link.watch)
         self.desired, self.monitor = DesiredState(record), Monitor(driver_stop_seconds, self.changed)
         self.takers = {}  # what takes the robot from its Run now (take): {LEASE | HOME | REPAIR: its step}
-        self.before_lowering = None  # called with each button that lowers the robot: Pose stops its movement
+        self.before_lowering = None  # called with each button that lowers the robot (power.py: Pose.give_way)
 
     def claim(self):
         """The Run that holds the robot by its Node as last watched, or None."""

@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 HOME = [0.159, -0.022, -1.42, 1.66, -0.345, 0.115, 0.125, -0.159, -0.022, 1.42, 1.66, 0.345, 0.115, -0.125, 0.0, 0.0]
 HOME_RADIANS, STILL_RADIANS = 0.05, 0.01
 HEAD_RADIANS = 0.15  # the head comes to rest further from HOME than the arms
+STEERED = "control_source"  # the code of the refusal while somebody drags, steers or teleoperates the robot
 TOLERANCE = [HOME_RADIANS] * 14 + [HEAD_RADIANS] * 2
 
 
@@ -84,8 +85,8 @@ class Feed:
             time.sleep(0.02)
         if self.source is None:
             return "control_unknown"
-        if self.source not in ("WEB", "PC"):  # somebody drags, steers or teleoperates it
-            return "control_source: %s" % self.source
+        if self.source not in ("WEB", "PC"):
+            return "%s: %s" % (STEERED, self.source)
         return "" if self.frames else "control_not_ready"
 
     def still(self, seconds):

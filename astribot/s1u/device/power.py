@@ -42,6 +42,7 @@ class Power:
         # Stopped before the robot is lowered or brought up for a Run.
         self.pose = Pose(self.robot, self.restart.running, control_address,
                          lambda pose: roll_call(pose, self.roll_call_refusal))
+        self.robot.before_lowering = self.pose.give_way
         self.repair = Repair(self.robot, self.pose, self.convergence, kept, restart_cameras, event, self.repair_refusal)
 
     def act(self, action, sleep=time.sleep):
@@ -83,22 +84,14 @@ class Power:
     def repair_refusal(self):
         """Why the repair pipeline may not touch the robot now, or ""."""
         lease = host.maintenance()
-        refused = unusable(self.robot.monitor.state())
-        if refused:
-            return refused
-        if lease is None:
-            return "the node tuner has not spoken since the boot"
+        unspoken = "the node tuner has not spoken since the boot" if lease is None else ""
         restarting = "restart %s under way" % self.restart.now["id"] if self.restart.running() else ""
-        return host.maintenance_refusal(lease) or restarting
+        return unusable(self.robot.monitor.state()) or unspoken or host.maintenance_refusal(lease) or restarting
 
     def restart_refusal(self):
         """Why the restart a Run asked for may not touch the robot now, or ""."""
-        refused = unusable(self.robot.monitor.state())
-        if refused:
-            return refused
-        if self.robot.repairing:
-            return "repair %s under way" % self.robot.repairing
-        return self.repair.record.driver_refusal()
+        repairing = "repair %s under way" % self.robot.repairing if self.robot.repairing else ""
+        return unusable(self.robot.monitor.state()) or repairing or self.repair.record.driver_refusal()
 
     def roll_call_refusal(self):
         """Why the robot may not answer a roll call beside what is done at its Station now, or ""."""

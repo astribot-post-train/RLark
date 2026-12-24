@@ -17,4 +17,6 @@ def power_of(call, directory, driver_stop_seconds=0.0):
 
 def pose_of(service, address):
     """The pose of ``service``'s robot as its start leaves it, by the vendor's control process at ``address``."""
-    return Pose(service.robot, service.restart.running, address, lambda pose: NoRollCall())
+    pose = Pose(service.robot, service.restart.running, address, lambda pose: NoRollCall())
+    service.robot.before_lowering = pose.give_way
+    return pose
