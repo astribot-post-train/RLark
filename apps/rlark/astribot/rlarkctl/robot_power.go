@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sync"
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -76,25 +75,17 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 		say(cmd, robot.Name, "is "+cmp.Or(labels[stations.RobotPowerStateLabel], "unreported")+", wanted "+robot.desired)
 		byDesired[robot.desired] = append(byDesired[robot.desired], robot)
 	}
-	var group sync.WaitGroup
-	states := slices.Collect(maps.Keys(byDesired))
-	failures := make([]error, len(states))
-	for i, desired := range states {
-		same := byDesired[desired]
-		group.Go(func() {
-			var refs []robotbatch.Ref
-			for _, robot := range same {
-				refs = append(refs, robot.Ref)
-			}
-			var done map[robotbatch.Ref]bool
-			done, failures[i] = c.batch(cmd.Context(), http.MethodPut, "power", object{"desired": desired}, refs)
-			for _, robot := range same {
-				robot.waited = done[robot.Ref]
-			}
-		})
-	}
-	group.Wait()
-	return errors.Join(failures...)
+	return inParallel(slices.Collect(maps.Keys(byDesired)), func(desired string) error {
+		var refs []robotbatch.Ref
+		for _, robot := range byDesired[desired] {
+			refs = append(refs, robot.Ref)
+		}
+		done, err := c.batch(cmd.Context(), http.MethodPut, "power", object{"desired": desired}, refs)
+		for _, robot := range byDesired[desired] {
+			robot.waited = done[robot.Ref]
+		}
+		return err
+	})
 }
 
 // awaitPower polls the Nodes until every accepted robot reports its target power state.
