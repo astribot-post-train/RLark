@@ -1,6 +1,7 @@
 import type { NodeOperation, StationItem } from "../api.js";
 import type { ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
+import { isOperationTerminal, newestOperationFirst, operationCreatedAt } from "./nodeOperation.js";
 
 // The Kubernetes Node UID RLark verified for a node: its record's, unless the
 // node was removed or another Node reports under the name (Conflict). Empty,
@@ -71,7 +72,6 @@ export function removalStagesDone(completed: string | undefined): number {
   return completed ? removalStages.indexOf(completed) + 1 : 0;
 }
 
-const terminalPhases = new Set(["Succeeded", "Failed", "Blocked"]);
 const maxRemovalAgeMs = 24 * 60 * 60 * 1000;
 
 export function removalOutcome(
@@ -82,7 +82,7 @@ export function removalOutcome(
 }
 
 export function removalIsActive(operation: NodeOperation): boolean {
-  return !terminalPhases.has(operation.status?.phase ?? "");
+  return !isOperationTerminal(operation.status?.phase);
 }
 
 export function removalStageProgress(stage: string | undefined): number {
@@ -126,11 +126,7 @@ export function latestRemovalOperation(
         operation.spec.action === "Remove" &&
         operation.spec.nodeName === nodeName,
     )
-    .sort(
-      (left, right) =>
-        (Date.parse(right.metadata.creationTimestamp ?? "") || 0) -
-        (Date.parse(left.metadata.creationTimestamp ?? "") || 0),
-    )[0];
+    .sort(newestOperationFirst)[0];
 }
 
 // Whether an operation of a node's name is about the node listed now: a removal that ended a day ago is history, and
@@ -141,8 +137,8 @@ export function removalAppliesToNode(
   now = Date.now(),
 ): boolean {
   if (removalIsActive(operation)) return true;
-  const createdAt = Date.parse(operation.metadata.creationTimestamp ?? "");
-  if (!Number.isFinite(createdAt) || now - createdAt > maxRemovalAgeMs) return false;
+  const createdAt = operationCreatedAt(operation);
+  if (now - createdAt > maxRemovalAgeMs) return false;
   const nodeIsNewer = Date.parse(nodeCreationTimestamp ?? "") > createdAt;
   return !(operation.status?.phase === "Succeeded" && nodeIsNewer);
 }

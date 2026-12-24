@@ -2,12 +2,12 @@ import type { NodeOperation } from "../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
 import { machineJoinSteps } from "./machineJoin.js";
 import type { Machine } from "./machine.js";
+import { isOperationTerminal, operationCreatedAt } from "./nodeOperation.js";
 
 // A robot rejoin is one NodeOperation, isolated by the cluster, the node and the task id the Gateway returns.
 // The card never invents a phase: it renders this record, and a refresh reads the same record back.
 
 const STORAGE_KEY = "rlark.robot-rejoin.v1";
-const TERMINAL = new Set(["Succeeded", "Failed", "Blocked"]);
 const SHOWN_FOR_MS = 24 * 60 * 60 * 1000;
 
 export interface RobotRejoinTrack {
@@ -16,10 +16,6 @@ export interface RobotRejoinTrack {
   machineName: string;
   requestID: string;
   operationName: string;
-}
-
-export function isRejoinTerminal(phase: string | undefined): boolean {
-  return TERMINAL.has(phase ?? "");
 }
 
 // The stages of a rejoin (operationStages, astribot/station/controller/node_operation.go).
@@ -109,7 +105,7 @@ export interface RobotRejoinCardState {
 export function rejoinBusy(task: RobotRejoinCardState | undefined): boolean {
   if (!task) return false;
   if (task.submitting) return true;
-  const running = task.track !== undefined && !(task.confirmed && isRejoinTerminal(task.operation?.status?.phase));
+  const running = task.track !== undefined && !(task.confirmed && isOperationTerminal(task.operation?.status?.phase));
   // An error frees the button unless the task it is about is confirmed and still running.
   return task.error ? running && Boolean(task.confirmed && task.operation) : running;
 }
@@ -162,24 +158,6 @@ export function rejoinObservation(
   return { phase: "Pending", text, title: text, alert: false };
 }
 
-// Follow a Station list's continue token to its last page.
-export async function readOperationPages(
-  readPage: (pageToken: string | undefined) => Promise<{ items: NodeOperation[]; continue?: string }>,
-): Promise<NodeOperation[]> {
-  const items: NodeOperation[] = [];
-  let pageToken: string | undefined;
-  do {
-    const page = await readPage(pageToken);
-    items.push(...page.items);
-    pageToken = page.continue;
-  } while (pageToken);
-  return items;
-}
-
-function createdAt(operation: NodeOperation): number {
-  return Date.parse(operation.metadata.creationTimestamp ?? "") || 0;
-}
-
 // The task for this cluster and node only. A stored id that still runs wins; otherwise the newest non-terminal rejoin,
 // then the newest terminal one that is still worth showing: one that succeeded says nothing about a robot that is
 // offline again, unless this page waits for it. Another node's operation is never selected.
@@ -191,15 +169,15 @@ export function pickRejoinOperation(
   now: number,
   stored: boolean,
 ): NodeOperation | undefined {
-  const running = (operation: NodeOperation) => !isRejoinTerminal(operation.status?.phase);
+  const running = (operation: NodeOperation) => !isOperationTerminal(operation.status?.phase);
   const mine = operations.filter((operation) => isRobotRejoinOperation(operation, clusterID, nodeName));
   const active = mine.filter(running);
   const named = active.find((operation) => operation.metadata.name === operationName);
   if (named) return named;
   const newest = (candidates: NodeOperation[]) =>
-    [...candidates].sort((a, b) => createdAt(a) - createdAt(b)).at(-1);
+    [...candidates].sort((a, b) => operationCreatedAt(a) - operationCreatedAt(b)).at(-1);
   if (active.length) return newest(active);
-  const ended = newest(mine.filter((operation) => stored || now - createdAt(operation) < SHOWN_FOR_MS));
+  const ended = newest(mine.filter((operation) => stored || now - operationCreatedAt(operation) < SHOWN_FOR_MS));
   return ended?.status?.phase === "Succeeded" && !stored ? undefined : ended;
 }
 

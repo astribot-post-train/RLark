@@ -1,9 +1,8 @@
 import { ApiError } from "../../api.js";
 import { machinesApi, stationsApi, type NodeOperation } from "../api.js";
 import type { bilingual } from "../i18n.js";
-import { listNodeOperations } from "./nodeOperation.js";
+import { isOperationTerminal, listNodeOperations } from "./nodeOperation.js";
 import {
-  isRejoinTerminal,
   isRobotRejoinOperation,
   machinesForRejoin,
   newRejoinRequestID,
@@ -93,7 +92,7 @@ export async function findRejoins(
 async function rejoinUnderWay(robot: RejoinRobot, signal: AbortSignal): Promise<RobotRejoinCardState | undefined> {
   const listed = await listNodeOperations(robot.clusterID, signal);
   const operation = pickRejoinOperation(listed, robot.clusterID, robot.nodeName, undefined, Date.now(), false);
-  return operation && !isRejoinTerminal(operation.status?.phase) ? taskOf(robot, operation) : undefined;
+  return operation && !isOperationTerminal(operation.status?.phase) ? taskOf(robot, operation) : undefined;
 }
 
 // Submits one rejoin for the robot's Machine, or takes up the one that already runs.

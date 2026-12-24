@@ -13,7 +13,6 @@ import {
   machinesForRejoin,
   newRejoinRequestID,
   pickRejoinOperation,
-  readOperationPages,
   readRejoinTracks,
   rejoinBusy,
   rejoinCoarseKey,
@@ -105,17 +104,6 @@ test("an operation that does not name this cluster is not this card's task", () 
   const unnamed = operation("join-rejoin-eeee", "s1u-02-x86", undefined, "Running", { requestID: "rejoin-card9" });
   assert.equal(isRobotRejoinOperation(unnamed, "cluster-a", "s1u-02-x86"), false);
   assert.equal(pickRejoinOperation([unnamed], "cluster-a", "s1u-02-x86", "join-rejoin-eeee", Date.parse("2026-11-27T07:00:00Z"), true), undefined);
-});
-
-test("list pages follow continue to the last page", async () => {
-  const calls = [];
-  const items = await readOperationPages(async (pageToken) => {
-    calls.push(pageToken);
-    if (!pageToken) return { items: [operation("join-rejoin-aaaa", "n", "c", "Running")], continue: "page-2" };
-    return { items: [operation("join-rejoin-bbbb", "n", "c", "Failed")], continue: "" };
-  });
-  assert.deepEqual(calls, [undefined, "page-2"]);
-  assert.deepEqual(items.map((item) => item.metadata.name), ["join-rejoin-aaaa", "join-rejoin-bbbb"]);
 });
 
 test("the accept sketch is not a phase, and a stage change does not change the page state key", () => {

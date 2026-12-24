@@ -4,6 +4,7 @@ import {
   operationStatusClass,
   pollNodeOperation,
   readNodeOperations,
+  readOperationPages,
 } from "../../dist/test/astribot/lib/nodeOperation.js";
 
 globalThis.sessionStorage = { getItem: () => null };
@@ -39,6 +40,17 @@ test("polling outlives a failed read and stops at Blocked", async (t) => {
   assert.deepEqual(seen, ["Running", "error", "Blocked"]);
   assert.equal(last.status.phase, "Blocked");
   assert.equal(urls.length, 3);
+});
+
+test("list pages follow continue to the last page", async () => {
+  const calls = [];
+  const items = await readOperationPages(async (pageToken) => {
+    calls.push(pageToken);
+    if (!pageToken) return { items: [operation("join-rejoin-aaaa", "Running")], continue: "page-2" };
+    return { items: [operation("join-rejoin-bbbb", "Failed")], continue: "" };
+  });
+  assert.deepEqual(calls, [undefined, "page-2"]);
+  assert.deepEqual(items.map((item) => item.metadata.name), ["join-rejoin-aaaa", "join-rejoin-bbbb"]);
 });
 
 test("operations are read to the last page and listed newest first", async (t) => {
