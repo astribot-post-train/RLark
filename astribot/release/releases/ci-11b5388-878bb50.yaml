@@ -85,7 +85,7 @@ images:
   site-registry-relay: registry.rlark.internal:5443/rlark/agent@sha256:073476a2f62ac55df00d76d8bb8fd4dc10df6ef1229b905f2a65dbacd079b71f
   station-agent: registry.rlark.internal:5443/rlark/station-agent@sha256:3543052972c8bbf2233eb0e012489fe54ffbb2d6033927db3174a37ccaaa1b70
   station-api: registry.rlark.internal:5443/rlark/agent@sha256:c5ca7a7611fc2568232f355add671c80fe008879e6098f3f674cbfebfe57bbd8
-  station-controller: localhost:5555/station-controller@sha256:18e5176f086613c25b2190066c88e3c3a87d5c69889108f1074f7e101a1b3c5b
+  station-controller: localhost:5555/station-controller@sha256:f46c22e96b4075df211972d5e6f247346c44c8d3efaf0d61053f990293805c66
   station-wireguard: registry.rlark.internal:5443/rlark/station-wireguard@sha256:df7e18f1f0a308333fde3000177ae14e621698ed22c338c8c5938653bc54c138
   storage-relay: registry.rlark.internal:5443/rlark/storage-relay@sha256:c7ef1e246b07b3f00c65bc40e991e0d17b3573ade77f7e577d48a800920d9b18
   tools: registry.rlark.internal:5443/rlark/agent@sha256:18794643fc1884fc58890eaca06cd65803d88210f6eb47d1afab912d07659b75
