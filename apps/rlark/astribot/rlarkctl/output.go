@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -16,39 +18,45 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// table prints rows by columns ("NAME=path …"); without columns, by the plain fields of the first row.
-func table(w io.Writer, rows []any, columns string) {
-	if columns == "" && len(rows) > 0 {
-		if object, ok := rows[0].(map[string]any); ok {
-			for _, field := range slices.Sorted(maps.Keys(object)) {
-				switch object[field].(type) {
-				case map[string]any, []any:
-				default:
-					columns += " " + strings.ToUpper(field) + "=" + field
-				}
-			}
-		}
+// table prints rows by columns; without columns, by the plain fields of the first row.
+func table(w io.Writer, rows []any, columns []column) {
+	if len(columns) == 0 {
+		columns = plainColumns(rows)
 	}
 	tab := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	defer tab.Flush()
-	var paths []string
-	for _, column := range strings.Fields(columns) {
-		name, path, _ := strings.Cut(column, "=")
-		paths = append(paths, path)
-		fmt.Fprint(tab, name, "\t")
-	}
-	if len(paths) == 0 {
-		paths = []string{""}
+	if len(columns) == 0 { // the rows are plain values
+		columns = []column{{}}
 	} else {
+		for _, column := range columns {
+			fmt.Fprint(tab, column.name, "\t")
+		}
 		fmt.Fprintln(tab)
 	}
 	for _, row := range rows {
-		for _, path := range paths {
-			cell := strings.Join(strings.Fields(text(row, path)), " ")
+		for _, column := range columns {
+			cell := strings.Join(strings.Fields(text(row, column.path)), " ")
 			fmt.Fprint(tab, cmp.Or(cell, "-"), "\t")
 		}
 		fmt.Fprintln(tab)
 	}
+}
+
+// plainColumns are the fields of the first row that hold neither an object nor a list; none when it is no object.
+func plainColumns(rows []any) []column {
+	if len(rows) == 0 {
+		return nil
+	}
+	first, _ := rows[0].(map[string]any)
+	var columns []column
+	for _, field := range slices.Sorted(maps.Keys(first)) {
+		_, isObject := first[field].(map[string]any)
+		_, isList := first[field].([]any)
+		if !isObject && !isList {
+			columns = append(columns, column{name: strings.ToUpper(field), path: field})
+		}
+	}
+	return columns
 }
 
 // printValue prints a value as it came: text as text, the rest as JSON or YAML.
@@ -69,6 +77,46 @@ func printValue(w io.Writer, value any, format string) error {
 	}
 	_, err = fmt.Fprintln(w, strings.TrimRight(string(data), "\n"))
 	return err
+}
+
+func (o *options) printList(cmd *cobra.Command, c *client, list operation, query url.Values) error {
+	selectors, err := parseSelectors(o.selects)
+	if err != nil {
+		return err
+	}
+	listed, err := c.listed(cmd.Context(), list, query)
+	if err != nil {
+		return err
+	}
+	rows := selected(listed, selectors)
+	if o.output != "table" {
+		if rows == nil {
+			rows = []any{}
+		}
+		return printValue(cmd.OutOrStdout(), rows, o.output)
+	}
+	table(cmd.OutOrStdout(), rows, list.answer.columns)
+	return nil
+}
+
+// printAnswer prints what was read, and of what was done the object's name and phase: -o json has the rest.
+func (o *options) printAnswer(cmd *cobra.Command, op operation, answer any) error {
+	if op.method == http.MethodGet || o.output != "table" {
+		return printValue(cmd.OutOrStdout(), answer, o.output)
+	}
+	object, _ := answer.(map[string]any)
+	if inner, ok := object["data"].(map[string]any); ok {
+		answer = inner
+	}
+	if name := text(answer, "metadata.name"); name != "" {
+		fmt.Fprintln(cmd.OutOrStdout(), strings.TrimSpace(op.short+": "+name+" "+text(answer, "status.phase")))
+		return nil
+	}
+	if answer == nil {
+		fmt.Fprintln(cmd.OutOrStdout(), op.short+": done")
+		return nil
+	}
+	return printValue(cmd.OutOrStdout(), answer, o.output)
 }
 
 // answerRoom is more than any answer with a secret takes.

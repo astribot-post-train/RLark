@@ -6,6 +6,20 @@ import (
 	"strings"
 )
 
+// filling makes a body from the arguments after an operation's named ones, which usage shows.
+type filling struct {
+	usage string
+	body  func([]string) (map[string]any, error)
+}
+
+var (
+	labelsFilling      = &filling{"[key=value|key-...]", fillLabels}
+	annotationsFilling = &filling{"[key=value|key-...]", fillAnnotations}
+	taintsFilling      = &filling{"[key=value:effect...|-]", fillTaints}
+	tagsFilling        = &filling{"[key=value[,value]...]", fillTags}
+	machinesFilling    = &filling{"[machine[=number]...]", fillMachines}
+)
+
 // pairs reads key=value and key- (null: take it away).
 func pairs(args []string) (map[string]any, error) {
 	if len(args) == 0 {

@@ -7,10 +7,30 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
+
+const (
+	sshKeys      = "/api/v1/ssh-user-keys"
+	consoleUsers = "/api/iam/users"
+)
+
+type sshKey struct {
+	Index     int    `json:"index"`
+	User      string `json:"user"`
+	PublicKey string `json:"public_key"`
+}
+
+type consoleUser struct {
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+	Role        string `json:"role"`
+}
 
 // sshKeyDelete deletes a key by what it is: the API deletes by a position, which moves when another key goes.
 func (o *options) sshKeyDelete() *cobra.Command {
@@ -33,32 +53,32 @@ func (o *options) sshKeyDelete() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := o.confirm(cmd, "Delete "+args[0]+"'s key "+text(found, "public_key")); err != nil {
+			if err := o.confirm(cmd, "Delete "+args[0]+"'s key "+found.PublicKey); err != nil {
 				return err
 			}
 			// Another key may have gone while the question waited.
 			if found, err = c.sshKey(cmd.Context(), args[0], words); err != nil {
 				return err
 			}
-			_, err = c.call(cmd.Context(), http.MethodDelete, withQuery("/api/v1/ssh-user-keys/"+text(found, "index"), url.Values{"user": {args[0]}}), nil)
+			_, err = c.call(cmd.Context(), http.MethodDelete, withQuery(sshKeys+"/"+strconv.Itoa(found.Index), url.Values{"user": {args[0]}}), nil)
 			return err
 		},
 	}
 }
 
 // sshKey is the user's stored key of the same type and content, whatever its comment.
-func (c *client) sshKey(ctx context.Context, user string, words []string) (any, error) {
-	rows, err := c.list(ctx, "/api/v1/ssh-user-keys", nil)
+func (c *client) sshKey(ctx context.Context, user string, words []string) (sshKey, error) {
+	keys, err := readList[sshKey](ctx, c, sshKeys, nil, items)
 	if err != nil {
-		return nil, err
+		return sshKey{}, err
 	}
-	for _, row := range where(rows, map[string]string{"user": user}) {
-		stored := strings.Fields(text(row, "public_key"))
-		if len(stored) > 1 && stored[0] == words[0] && stored[1] == words[1] {
-			return row, nil
+	for _, key := range keys {
+		stored := strings.Fields(key.PublicKey)
+		if key.User == user && len(stored) > 1 && slices.Equal(stored[:2], words[:2]) {
+			return key, nil
 		}
 	}
-	return nil, fmt.Errorf("%s has no such key", user)
+	return sshKey{}, fmt.Errorf("%s has no such key", user)
 }
 
 // userDisabled keeps the user's name and role, which the API wants with it.
@@ -66,12 +86,12 @@ func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
 	return &cobra.Command{
 		Use: verb + " <username>", Short: strings.ToUpper(verb[:1]) + verb[1:] + " a console user", Args: cobra.ExactArgs(1),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			rows, err := c.list(cmd.Context(), "/api/iam/users", nil)
+			users, err := readList[consoleUser](cmd.Context(), c, consoleUsers, nil, rowsAt("users"))
 			if err != nil {
 				return err
 			}
-			rows = where(rows, map[string]string{"username": args[0]})
-			if len(rows) != 1 {
+			at := slices.IndexFunc(users, func(user consoleUser) bool { return user.Username == args[0] })
+			if at < 0 {
 				return fmt.Errorf("there is no user %s", args[0])
 			}
 			what := "Enable " + args[0] + ": it can sign in again."
@@ -81,8 +101,8 @@ func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
 			if err := o.confirm(cmd, what); err != nil {
 				return err
 			}
-			_, err = c.call(cmd.Context(), http.MethodPut, "/api/iam/users/"+url.PathEscape(text(rows[0], "id")),
-				map[string]any{"displayName": lookup(rows[0], "displayName"), "role": lookup(rows[0], "role"), "disabled": disabled})
+			_, err = c.call(cmd.Context(), http.MethodPut, consoleUsers+"/"+url.PathEscape(users[at].ID),
+				map[string]any{"displayName": users[at].DisplayName, "role": users[at].Role, "disabled": disabled})
 			return err
 		}),
 	}

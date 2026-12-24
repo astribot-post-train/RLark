@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -17,7 +19,8 @@ func (o *options) jobWait(list operation) *cobra.Command {
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use: "wait <name...>", Short: "Wait until Jobs reach a phase",
-		Long: "Wait until Jobs reach a phase; one they are in already ends it at once. What was just asked of a Job is waited for with\n--wait of job create, start, stop and restart.",
+		Long: `Wait until Jobs reach a phase; one they are in already ends it at once. What was just asked of a Job is waited for with
+--wait of job create, start, stop and restart.`,
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			targets, err := o.pick(cmd.Context(), c, list, nil, args)
 			if err != nil {
@@ -55,19 +58,21 @@ func (o *options) jobCleanStart(list operation) *cobra.Command {
 
 func (c *client) cleanStart(cmd *cobra.Command, name string, timeout time.Duration) error {
 	ctx := cmd.Context()
-	stopped, err := c.call(ctx, http.MethodPatch, jobPath(name), decode([]byte(`{"spec":{"suspended":true}}`)))
+	answer, err := c.call(ctx, http.MethodPatch, jobPath(name), map[string]any{"spec": map[string]any{"suspended": true}})
 	if err != nil {
 		return err
 	}
+	stopped, err := typed[rlark.Job](answer)
+	if err != nil {
+		return fmt.Errorf("stopped and not started: %w", err)
+	}
 	err = poll(ctx, timeout, func() (bool, error) {
-		job, err := c.call(ctx, http.MethodGet, jobPath(name), nil)
+		job, err := read[rlark.Job](ctx, c, jobPath(name))
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		tasks, _ := lookup(job, "status.tasks").([]any)
-		running := where(tasks, map[string]string{"phase": "Running"})
-		return text(job, "status.phase") == "Stopped" && len(running) == 0 &&
-			number(job, "status.observedGeneration") >= number(stopped, "metadata.generation"), nil
+		hasWorkers := slices.ContainsFunc(job.Status.Tasks, func(task rlark.JobTaskStatus) bool { return task.Phase == rlark.TaskPhaseRunning })
+		return job.Status.Phase == rlark.JobPhaseStopped && !hasWorkers && job.Status.ObservedGeneration >= stopped.Generation, nil
 	})
 	if err != nil {
 		return fmt.Errorf("stopped and not started: %w", err)

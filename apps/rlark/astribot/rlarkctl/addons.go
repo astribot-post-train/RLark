@@ -9,6 +9,17 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// installedAddon is what a change of an installed add-on starts from.
+type installedAddon struct {
+	Data struct {
+		Spec struct {
+			AddonName string         `json:"addonName"`
+			Version   string         `json:"version"`
+			Values    map[string]any `json:"values"`
+		} `json:"spec"`
+	} `json:"data"`
+}
+
 // addonConfigure changes some of an add-on's values and, with --version, its version; the API replaces them all.
 func (o *options) addonConfigure() *cobra.Command {
 	var version, values string
@@ -16,28 +27,26 @@ func (o *options) addonConfigure() *cobra.Command {
 		Use: "configure <cluster> <name>", Short: "Change an installed add-on's version or some of its values", Args: cobra.ExactArgs(2),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			address := clusters + "/" + url.PathEscape(args[0]) + "/addons/" + url.PathEscape(args[1])
-			installed, err := c.call(cmd.Context(), http.MethodGet, address, nil)
+			installed, err := read[installedAddon](cmd.Context(), c, address)
 			if err != nil {
 				return err
 			}
 			set := map[string]any{}
 			if values != "" {
-				changed, err := fieldValue(mapField, values)
-				if err != nil {
+				if set, err = keyValues(values); err != nil {
 					return err
 				}
-				set = changed.(map[string]any)
 			}
-			was := text(installed, "data.spec.version")
+			was := installed.Data.Spec.Version
 			if err := o.confirm(cmd, fmt.Sprintf("Configure %s of %s: version %s to %s, values %v", args[1], args[0], was, cmp.Or(version, was), values)); err != nil {
 				return err
 			}
 			// Someone else may have configured it while the question waited.
-			if installed, err = c.call(cmd.Context(), http.MethodGet, address, nil); err != nil {
+			if installed, err = read[installedAddon](cmd.Context(), c, address); err != nil {
 				return err
 			}
-			kept, _ := lookup(installed, "data.spec.values").(map[string]any)
-			body := map[string]any{"addonName": text(installed, "data.spec.addonName"), "version": cmp.Or(version, text(installed, "data.spec.version")), "values": merge(kept, set)}
+			spec := installed.Data.Spec
+			body := map[string]any{"addonName": spec.AddonName, "version": cmp.Or(version, spec.Version), "values": merge(spec.Values, set)}
 			_, err = c.call(cmd.Context(), http.MethodPut, address, body)
 			return err
 		}),

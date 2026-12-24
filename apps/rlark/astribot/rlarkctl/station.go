@@ -14,13 +14,12 @@ import (
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 )
 
-// stationCommand registers a cluster the Gateway did not make with the site's Station: one whose control plane the
+// stationRegister registers a cluster the Gateway did not make with the site's Station: one whose control plane the
 // installer made by itself. A cluster made by "new cluster" is registered by the Gateway, with the
 // same code (stationmember).
-func stationCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "station", Short: "A member cluster of the site's Station."}
+func stationRegister() *cobra.Command {
 	var r memberRegistration
-	register := &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "register",
 		Short: "Register a member cluster with Station: its agents and how the management plane reaches its API.",
 		Long: `Install Station's part into the member cluster (--member-kubeconfig, its administrator's) from the release's
@@ -36,7 +35,7 @@ nothing that is as it should be.`,
 			return nil
 		},
 	}
-	flags := register.Flags()
+	flags := cmd.Flags()
 	flags.StringVar(&r.kubeconfig, "kubeconfig", "", "kcp, as an identity that writes Station's member credentials")
 	flags.StringVar(&r.memberKubeconfig, "member-kubeconfig", "", "The member cluster's administrator")
 	flags.StringVar(&r.tree, "tree", "", "The release's tree")
@@ -46,8 +45,7 @@ nothing that is as it should be.`,
 	flags.StringVar(&r.AgentImage, "agent-image", "", "The station agent's image")
 	flags.StringVar(&r.WireguardImage, "wireguard-image", "", "The station wireguard image")
 	flags.StringVar(&r.PullSecret, "pull-secret", "", "The image registry credential RLark delivers into station-system (ir-…)")
-	requireFlags(register, "kubeconfig", "member-kubeconfig", "tree", "station-api-ca", "cluster", "station-api-url", "agent-image", "wireguard-image", "pull-secret")
-	cmd.AddCommand(register)
+	requireFlags(cmd, "kubeconfig", "member-kubeconfig", "tree", "station-api-ca", "cluster", "station-api-url", "agent-image", "wireguard-image", "pull-secret")
 	return cmd
 }
 

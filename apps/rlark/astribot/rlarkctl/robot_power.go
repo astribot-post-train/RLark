@@ -11,11 +11,13 @@ import (
 	"sync"
 	"time"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/spf13/cobra"
 )
 
-const powerStateLabel, powerDesiredLabel = "metadata.labels[rlark.io/power-state]", "metadata.labels[rlark.io/power-desired]"
+const powerDesiredLabel = "rlark.io/power-desired"
 
 // desiredPower returns the power-desired label that the console button for action sets, given the current label
 // ("" means ready).
@@ -39,18 +41,31 @@ type poweredRobot struct {
 	waited                  bool
 }
 
+// report takes over what the robot's Node says of its power, and says what is new and when the robot has arrived.
+func (r *poweredRobot) report(cmd *cobra.Command, node rlark.Node) {
+	var power struct{ Waiting string }
+	_ = json.Unmarshal([]byte(node.Annotations["rlark.io/power"]), &power)
+	if power.Waiting != "" && power.Waiting != r.waiting {
+		say(cmd, r.Name, power.Waiting)
+	}
+	r.state, r.waiting = node.Labels[stations.RobotPowerStateLabel], power.Waiting
+	if r.state == r.desired {
+		say(cmd, r.Name, "is "+r.state)
+	}
+}
+
 // setPower sends the requests for action in parallel, one per target power state, and marks the robots the Gateway
 // accepted as waited for.
 func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRobot) error {
-	rows, err := c.rows(cmd.Context(), nodes)
+	listed, err := c.knownNodes(cmd.Context())
 	if err != nil {
 		return err
 	}
 	byDesired := map[string][]*poweredRobot{}
 	for _, robot := range robots {
-		node := robotNode(rows, robot.Ref)
-		robot.desired = desiredPower(action, text(node, powerDesiredLabel))
-		say(cmd, robot.Name, "is "+cmp.Or(text(node, powerStateLabel), "unreported")+", wanted "+robot.desired)
+		labels := robotNode(listed, robot.Ref).Labels
+		robot.desired = desiredPower(action, labels[powerDesiredLabel])
+		say(cmd, robot.Name, "is "+cmp.Or(labels[stations.RobotPowerStateLabel], "unreported")+", wanted "+robot.desired)
 		byDesired[robot.desired] = append(byDesired[robot.desired], robot)
 	}
 	var group sync.WaitGroup
@@ -82,29 +97,20 @@ func (c *client) awaitPower(cmd *cobra.Command, robots []*poweredRobot, timeout 
 		return nil
 	}
 	ended := pollEvery(cmd.Context(), timeout, handoverPoll, func() (bool, error) {
-		rows, err := c.list(cmd.Context(), nodes, nil)
+		listed, err := readList[rlark.Node](cmd.Context(), c, nodes, nil, items)
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
 		robots = slices.DeleteFunc(robots, func(robot *poweredRobot) bool {
-			node := robotNode(rows, robot.Ref)
-			robot.state = text(node, powerStateLabel)
-			var power struct{ Waiting string }
-			_ = json.Unmarshal([]byte(text(node, "metadata.annotations[rlark.io/power]")), &power)
-			if power.Waiting != "" && power.Waiting != robot.waiting {
-				say(cmd, robot.Name, power.Waiting)
-			}
-			robot.waiting = power.Waiting
-			if robot.state == robot.desired {
-				say(cmd, robot.Name, "is "+robot.state)
-			}
+			robot.report(cmd, robotNode(listed, robot.Ref))
 			return robot.state == robot.desired
 		})
 		return len(robots) == 0, nil
 	})
 	var failed error
 	for _, robot := range robots {
-		failed = errors.Join(failed, fmt.Errorf("%s: unconfirmed, it reports %s (%s): %w", robot.Name, cmp.Or(robot.state, "nothing"), cmp.Or(robot.waiting, "no reason given"), ended))
+		state, reason := cmp.Or(robot.state, "nothing"), cmp.Or(robot.waiting, "no reason given")
+		failed = errors.Join(failed, fmt.Errorf("%s: unconfirmed, it reports %s (%s): %w", robot.Name, state, reason, ended))
 	}
 	return failed
 }

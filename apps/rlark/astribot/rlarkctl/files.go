@@ -78,7 +78,8 @@ func (o *options) storageDownload() *cobra.Command {
 	return &cobra.Command{
 		Use: "download <class> <key> [file]", Short: "Get a file out of a storage", Args: cobra.RangeArgs(2, 3),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			answer, err := c.call(cmd.Context(), http.MethodGet, storagePath(args[0])+fillPath("/object/{key...}?expire=3600", func(string) string { return args[1] }), nil)
+			address := storagePath(args[0]) + fillPath("/object/{key...}?expire=3600", func(string) string { return args[1] })
+			signed, err := read[struct{ URL string }](cmd.Context(), c, address)
 			if err != nil {
 				return err
 			}
@@ -90,7 +91,7 @@ func (o *options) storageDownload() *cobra.Command {
 			defer stop()
 			answered := false
 			err = writeOut(cmd, out, false, func() (io.ReadCloser, error) {
-				response, err := getSigned(ctx, text(answer, "url"))
+				response, err := getSigned(ctx, signed.URL)
 				if err != nil {
 					return nil, err
 				}

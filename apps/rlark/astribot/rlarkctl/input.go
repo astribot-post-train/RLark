@@ -56,7 +56,7 @@ func readSecret(cmd *cobra.Command, p parameter, file string) (string, error) {
 	if !p.required {
 		return "", nil
 	}
-	return askSecret(cmd, p.path, "--"+p.flag())
+	return askSecret(cmd, p.path, "--"+p.fileFlag())
 }
 
 // askSecret reads what is typed without showing it.

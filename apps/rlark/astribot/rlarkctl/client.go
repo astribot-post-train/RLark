@@ -8,15 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
-	"sync"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 )
 
@@ -26,23 +24,8 @@ type client struct {
 	token string
 	http  *http.Client
 
-	reading sync.Mutex
-	read    map[string][]any
-}
-
-// rows are a list's, read once by a command that looks several of its targets up in it.
-func (c *client) rows(ctx context.Context, path string) ([]any, error) {
-	c.reading.Lock()
-	defer c.reading.Unlock()
-	if rows, ok := c.read[path]; ok {
-		return rows, nil
-	}
-	rows, err := c.list(ctx, path, nil)
-	if err != nil {
-		return nil, err
-	}
-	c.read[path] = rows
-	return rows, nil
+	nodes    readOnce[rlark.Node]
+	clusters readOnce[cluster]
 }
 
 func newClient(address, token string) (*client, error) {
@@ -51,7 +34,7 @@ func newClient(address, token string) (*client, error) {
 		return nil, fmt.Errorf("%q is not an http or https address", address)
 	}
 	// A redirect is the console's sign-in page, never an answer.
-	return &client{base: base, token: token, read: map[string][]any{},
+	return &client{base: base, token: token,
 		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
@@ -149,8 +132,8 @@ func poseBody(body io.Reader) (io.Reader, error) {
 	return bytes.NewReader(data), nil
 }
 
-// call sends body as JSON (nil: none) and decodes the answer: JSON, or its text when it is not.
-func (c *client) call(ctx context.Context, method, address string, body any) (any, error) {
+// fetch sends body as JSON (nil: none) and returns the answer.
+func (c *client) fetch(ctx context.Context, method, address string, body any) ([]byte, error) {
 	var reader io.Reader
 	contentType := ""
 	if body != nil {
@@ -165,11 +148,36 @@ func (c *client) call(ctx context.Context, method, address string, body any) (an
 		return nil, err
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
+	return io.ReadAll(response.Body)
+}
+
+// call is fetch with the answer decoded: JSON, or its text when it is not.
+func (c *client) call(ctx context.Context, method, address string, body any) (any, error) {
+	data, err := c.fetch(ctx, method, address, body)
 	if err != nil {
 		return nil, err
 	}
 	return decode(data), nil
+}
+
+// read gets an object of the API.
+func read[T any](ctx context.Context, c *client, address string) (T, error) {
+	var object T
+	data, err := c.fetch(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return object, err
+	}
+	return object, json.Unmarshal(data, &object)
+}
+
+// typed reads a decoded answer, or rows of one, as T.
+func typed[T any](value any) (T, error) {
+	var object T
+	data, err := json.Marshal(value)
+	if err != nil {
+		return object, err
+	}
+	return object, json.Unmarshal(data, &object)
 }
 
 // decode keeps numbers as they are written; what is not JSON stays text, and nothing is nil.
@@ -197,51 +205,4 @@ func withQuery(address string, values url.Values) string {
 		encoded += "&"
 	}
 	return address + "?" + encoded
-}
-
-// pageTokens are the fields in which a list's answer says that there is more, and the query's parameter that asks for
-// it. The answer tells and not the endpoint: the Gateway answers one list from its database or from Kubernetes.
-var pageTokens = []struct{ field, parameter string }{
-	{"continue", "continue"},
-	{"metadata.continue", "continue"},
-	{"next", "last"},          // a registry's repositories and tags
-	{"next_marker", "marker"}, // a storage's files
-	{"nextCursor", "cursor"},  // the measured paths
-}
-
-// nextPage is the query's parameter, and its value, that gets the page after the rows read so far; "" when it was the
-// last. What the database keeps has no token: its answer counts a total, and the offset is what was read.
-func nextPage(answer any, read int) (parameter, value string) {
-	if text(answer, "is_truncated") == "false" {
-		return "", ""
-	}
-	for _, page := range pageTokens {
-		if token := text(answer, page.field); token != "" {
-			return page.parameter, token
-		}
-	}
-	if lookup(answer, "kind") == nil && len(items(answer)) > 0 && number(answer, "total") > read {
-		return "offset", strconv.Itoa(read)
-	}
-	return "", ""
-}
-
-// list reads the rows of every page of a list. A caller who asks for a page gets that page.
-func (c *client) list(ctx context.Context, address string, query url.Values) ([]any, error) {
-	asked := url.Values{}
-	maps.Copy(asked, query)
-	onePage := slices.ContainsFunc([]string{"limit", "offset", "cursor", "maxKeys"}, asked.Has)
-	var rows []any
-	for {
-		answer, err := c.call(ctx, http.MethodGet, withQuery(address, asked), nil)
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, items(answer)...)
-		parameter, value := nextPage(answer, len(rows))
-		if onePage || parameter == "" {
-			return rows, nil
-		}
-		asked.Set(parameter, value)
-	}
 }

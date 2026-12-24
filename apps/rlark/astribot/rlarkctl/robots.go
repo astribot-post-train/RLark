@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 	"github.com/spf13/cobra"
 )
@@ -17,11 +19,10 @@ import (
 // batch sends one request for several robots and returns the robots the Gateway accepted.
 func (c *client) batch(ctx context.Context, method, path string, body map[string]any, robots []robotbatch.Ref) (done map[robotbatch.Ref]bool, failed error) {
 	body["robots"] = robots
-	answer, err := c.call(ctx, method, crds+"robots/"+path, body)
+	data, err := c.fetch(ctx, method, crds+"robots/"+path, body)
 	if err != nil {
 		return nil, err
 	}
-	data, _ := json.Marshal(answer)
 	var results []robotbatch.Result
 	if err := json.Unmarshal(data, &results); err != nil {
 		return nil, fmt.Errorf("the answer is not a list of robots: %w", err)
@@ -37,13 +38,13 @@ func (c *client) batch(ctx context.Context, method, path string, body map[string
 	return done, failed
 }
 
-// robotNode returns the robot's row from a list of Nodes, or nil when it is missing.
-func robotNode(rows []any, robot robotbatch.Ref) any {
-	rows = where(rows, map[string]string{"metadata.name": robot.Name, "metadata.namespace": robot.Namespace})
-	if len(rows) == 0 {
-		return nil
+// robotNode returns the robot's Node from a list of them, or an empty one, which reports nothing, when it is missing.
+func robotNode(listed []rlark.Node, robot robotbatch.Ref) rlark.Node {
+	at := slices.IndexFunc(listed, func(node rlark.Node) bool { return node.Name == robot.Name && node.Namespace == robot.Namespace })
+	if at < 0 {
+		return rlark.Node{}
 	}
-	return rows[0]
+	return listed[at]
 }
 
 func say(cmd *cobra.Command, name, what string) {
@@ -90,17 +91,17 @@ func (c *client) robotRefs(ctx context.Context, targets []picked, namespace stri
 			robots = append(robots, robotbatch.Ref{Namespace: in, Name: target.name})
 			continue
 		}
-		rows, err := c.rows(ctx, nodes)
+		listed, err := c.knownNodes(ctx)
 		if err != nil {
 			failed = append(failed, err)
 			continue
 		}
-		node, err := nodeNamed(rows, target.name, "")
+		node, err := nodeNamed(listed, target.name, "")
 		if err != nil {
 			failed = append(failed, err)
 			continue
 		}
-		robots = append(robots, robotbatch.Ref{Namespace: text(node, "metadata.namespace"), Name: target.name})
+		robots = append(robots, robotbatch.Ref{Namespace: node.Namespace, Name: target.name})
 	}
 	return robots, failed
 }

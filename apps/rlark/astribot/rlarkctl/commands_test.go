@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -442,6 +443,19 @@ func TestWhatIsAskedAboutIsTheCommand(t *testing.T) {
 	}
 }
 
+// everyOperation is each operation by its command, "<group> <verb>".
+func everyOperation() iter.Seq2[string, operation] {
+	return func(yield func(string, operation) bool) {
+		for _, group := range groups() {
+			for _, op := range group.operations {
+				if !yield(group.name+" "+op.verb, op) {
+					return
+				}
+			}
+		}
+	}
+}
+
 // unasked are the operations that act without asking, all of them.
 var unasked = []string{
 	"job start", "workflow start", "robot claim", "provision create-by-code",
@@ -450,20 +464,15 @@ var unasked = []string{
 }
 
 // commandLine is an operation's command with everything it requires.
-func commandLine(op operation, file string) []string {
-	var args []string
-	for _, word := range strings.Fields(op.use) {
-		if !strings.HasPrefix(word, "[") {
-			args = append(args, strings.Trim(word, "<>."))
-		}
-	}
-	if op.fill != nil {
+func commandLine(use string, op operation, file string) []string {
+	args := append(strings.Fields(use), op.arguments.names...)
+	if op.body.filling != nil {
 		args = append(args, "k=1")
-		if strings.HasPrefix(op.use, "node taint") {
+		if use == "node taint" {
 			args[len(args)-1] = "k=1:NoSchedule"
 		}
 	}
-	for _, p := range slices.Concat(op.query, op.fields) {
+	for _, p := range slices.Concat(op.query, op.body.fields) {
 		if p.required {
 			value := "x"
 			if p.kind == boolField {
@@ -472,17 +481,16 @@ func commandLine(op operation, file string) []string {
 			args = append(args, "--"+p.flag(), value)
 		}
 	}
-	for _, p := range op.secrets {
-		p.fromFile = true
-		args = append(args, "--"+p.flag(), file)
+	for _, p := range op.body.secrets {
+		args = append(args, "--"+p.fileFlag(), file)
 	}
-	if op.takesBody {
+	if op.body.whole {
 		args = append(args, "-d", `{"k":1}`)
 	}
-	if op.allOf != "" {
+	if op.body.everyCluster != "" {
 		args = append(args, "--all")
 	}
-	if op.sealed {
+	if op.answer.kind == sealedAnswer {
 		args = append(args, "--out", file+".out")
 	}
 	return args
@@ -494,8 +502,7 @@ func TestEveryOperationThatIsNotAGetAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var exempt []string
-	for _, op := range operations() {
-		use := strings.Join(strings.Fields(op.use)[:2], " ")
+	for use, op := range everyOperation() {
 		if op.unasked != "" {
 			exempt = append(exempt, use)
 		}
@@ -503,7 +510,7 @@ func TestEveryOperationThatIsNotAGetAsks(t *testing.T) {
 			continue
 		}
 		f := console(t, map[string]any{"GET /api/v1/clusters": oneCluster})
-		args := commandLine(op, file)
+		args := commandLine(use, op, file)
 		asked := question(t, args...)
 		if !strings.Contains(asked, op.short) || !strings.Contains(asked, use) || strings.Contains(asked, "hush") {
 			t.Error(args, asked)
@@ -774,10 +781,10 @@ func TestPagesByCursorAndMaxKeys(t *testing.T) {
 
 // The Gateway refuses selectors of the Nodes it puts together from all clusters.
 func TestNodeListsHaveNoSelectorFlags(t *testing.T) {
-	for _, op := range operations() {
+	for use, op := range everyOperation() {
 		selects := func(p parameter) bool { return strings.Contains(p.path, "Selector") }
 		if op.path == nodes && op.method == "GET" && slices.ContainsFunc(op.query, selects) {
-			t.Error(op.use, op.query)
+			t.Error(use, op.query)
 		}
 	}
 }

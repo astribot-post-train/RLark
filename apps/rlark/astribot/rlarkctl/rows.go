@@ -3,9 +3,7 @@ package rlarkctl
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -54,40 +52,6 @@ func text(value any, path string) string {
 func number(value any, path string) int {
 	n, _ := strconv.Atoi(text(value, path))
 	return n
-}
-
-// listFields are where the API's lists keep their rows.
-var listFields = []string{"items", "data", "users", "sessions", "events", "clusters", "machines", "nodes", "objects", "values", "sections"}
-
-// items are the rows of a list: the answer itself, or what is under one of listFields. A storage listing's folders are
-// rows too, and storage classes come as a map by name.
-func items(answer any) []any {
-	if rows, ok := answer.([]any); ok {
-		return rows
-	}
-	object, _ := answer.(map[string]any)
-	for _, field := range listFields {
-		rows, ok := object[field].([]any)
-		if !ok {
-			continue
-		}
-		folders, _ := object["common_prefixes"].([]any)
-		for _, folder := range folders {
-			rows = append(rows, map[string]any{"key": folder})
-		}
-		return rows
-	}
-	byName, _ := object["data"].(map[string]any)
-	var rows []any
-	for _, name := range slices.Sorted(maps.Keys(byName)) {
-		row, ok := byName[name].(map[string]any)
-		if !ok {
-			return nil
-		}
-		row["name"] = name
-		rows = append(rows, row)
-	}
-	return rows
 }
 
 // where are the rows whose fields, by path, are what is given.

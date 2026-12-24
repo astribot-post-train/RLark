@@ -45,23 +45,22 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	if len(rows) == 0 {
 		return nil, errors.New("--select selects nothing")
 	}
-	columns := strings.Fields(list.columns)
+	columns := list.answer.columns
 	if err := knownPaths(selectors, columns, listed); err != nil {
 		return nil, err
 	}
-	_, name, _ := strings.Cut(columns[0], "=")
-	_, label, _ := strings.Cut(columns[1], "=")
 	for _, row := range rows {
-		targets = append(targets, picked{text(row, name), text(row, "metadata.namespace"), strings.TrimSpace(text(row, name) + " " + text(row, label))})
+		name, label := text(row, columns[0].path), text(row, columns[1].path)
+		targets = append(targets, picked{name: name, namespace: text(row, "metadata.namespace"), shown: strings.TrimSpace(name + " " + label)})
 	}
 	return targets, nil
 }
 
 // listed are the rows of an operation's list, and of those with only the ones that have a value there.
 func (c *client) listed(ctx context.Context, list operation, query url.Values) ([]any, error) {
-	rows, err := c.list(ctx, list.path, query)
-	if list.only != "" {
-		rows = slices.DeleteFunc(rows, func(row any) bool { return text(row, list.only) == "" })
+	rows, err := c.pages(ctx, list.path, query, list.answer.rows)
+	if only := list.answer.only; only != "" {
+		rows = slices.DeleteFunc(rows, func(row any) bool { return text(row, only) == "" })
 	}
 	return rows, err
 }
@@ -82,66 +81,6 @@ func shown(targets []picked) string {
 		lines += "\n  " + target.shown
 	}
 	return lines
-}
-
-// clusterNamespace is the management namespace of a cluster's Nodes.
-func (c *client) clusterNamespace(ctx context.Context, cluster string) (string, error) {
-	rows, err := c.rows(ctx, clusters)
-	if err != nil {
-		return "", err
-	}
-	rows = where(rows, map[string]string{"id": cluster})
-	if len(rows) != 1 || text(rows[0], "agentNamespace") == "" {
-		return "", fmt.Errorf("there is no cluster %s with Nodes", cluster)
-	}
-	return text(rows[0], "agentNamespace"), nil
-}
-
-// place is where a Node is: its management namespace, its cluster and the UID of its machine's Node there.
-type place struct{ namespace, cluster, uid string }
-
-// place finds the Node a command names. The namespace or the cluster, if one is given, says which Node of several of
-// the name.
-func (c *client) place(ctx context.Context, name, namespace, cluster string) (place, error) {
-	rows, err := c.rows(ctx, nodes)
-	if err != nil {
-		return place{}, err
-	}
-	if namespace == "" && cluster != "" {
-		if namespace, err = c.clusterNamespace(ctx, cluster); err != nil {
-			return place{}, err
-		}
-	}
-	node, err := nodeNamed(rows, name, namespace)
-	if err != nil {
-		return place{}, err
-	}
-	at := place{namespace: text(node, "metadata.namespace"), uid: text(node, "status.kubernetesNodeUID")}
-	known, err := c.rows(ctx, clusters)
-	if err != nil {
-		return place{}, err
-	}
-	for _, row := range where(known, map[string]string{"agentNamespace": at.namespace}) {
-		at.cluster = text(row, "id")
-	}
-	return at, nil
-}
-
-// nodeNamed is the Node of a name in a list of them, in the namespace given or whichever it is in.
-func nodeNamed(rows []any, name, namespace string) (any, error) {
-	fields := map[string]string{"metadata.name": name}
-	if namespace != "" {
-		fields["metadata.namespace"] = namespace
-	}
-	rows = where(rows, fields)
-	if len(rows) != 1 {
-		var namespaces []string
-		for _, row := range rows {
-			namespaces = append(namespaces, text(row, "metadata.namespace"))
-		}
-		return nil, fmt.Errorf("%d Nodes are named %s %v: give --namespace or --cluster-id, whichever the command has", len(rows), name, namespaces)
-	}
-	return rows[0], nil
 }
 
 // inTurn does one thing for each of several, one after the other: the failures are named, and none keeps the others

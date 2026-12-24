@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -72,26 +73,37 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answer any, 
 		}
 		is := text(object, w.field)
 		if is != last {
-			fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s %s\n", time.Now().Format(time.TimeOnly), strings.SplitN(path, "?", 2)[0], cmp.Or(is, "-"), text(object, "status.stage"))
+			address, _, _ := strings.Cut(path, "?")
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s %s\n", time.Now().Format(time.TimeOnly), address, cmp.Or(is, "-"), text(object, "status.stage"))
 			last = is
 		}
 		if slices.Contains(w.failed, is) {
-			for _, status := range []any{lookup(object, "data.status"), lookup(object, "status"), object} {
-				if status != nil {
-					_ = printValue(cmd.ErrOrStderr(), status, "yaml")
-					break
-				}
-			}
+			_ = printValue(cmd.ErrOrStderr(), statusOf(object), "yaml")
 			return false, fmt.Errorf("it is %s", is)
 		}
 		return slices.Contains(w.done, is), nil
 	})
 }
 
-// ofGeneration: the object is the answer's, and its status of the answer's generation.
+// statusOf is what an object says of itself: its status, also of one that its answer has under data, or all of it when
+// it is a record without a status.
+func statusOf(object any) any {
+	for _, path := range []string{"data.status", "status"} {
+		if status := lookup(object, path); status != nil {
+			return status
+		}
+	}
+	return object
+}
+
+// ofGeneration: the Job read is the answer's, and its status of the answer's generation.
 func ofGeneration(_ context.Context, _ *client, answer, object any) (bool, error) {
-	return text(object, "metadata.uid") == text(answer, "metadata.uid") &&
-		number(object, "status.observedGeneration") >= number(answer, "metadata.generation"), nil
+	asked, err := typed[rlark.Job](answer)
+	if err != nil {
+		return false, err
+	}
+	job, err := typed[rlark.Job](object)
+	return job.UID == asked.UID && job.Status.ObservedGeneration >= asked.Generation, err
 }
 
 // writtenSince: a retry answers with the record as it stopped, and writes to it when it has begun.
@@ -99,23 +111,32 @@ func writtenSince(_ context.Context, _ *client, answer, object any) (bool, error
 	return text(object, "data.metadata.resourceVersion") != text(answer, "data.metadata.resourceVersion"), nil
 }
 
+const restartedAt = "rlark.io/restarted-at"
+
 // ofRestart: every Task of the Job is of its last restart, and the Job's status has the Tasks' phases. A restart of a
 // running Job raises no generation, and the status keeps the ended Tasks' phases until the new ones report.
-func ofRestart(ctx context.Context, c *client, _, job any) (bool, error) {
-	tasks, err := c.list(ctx, crds+"tasks", url.Values{"labelSelector": {"rlinf.io/job=" + text(job, "metadata.name")}})
+func ofRestart(ctx context.Context, c *client, _, object any) (bool, error) {
+	job, err := typed[rlark.Job](object)
 	if err != nil {
 		return false, err
 	}
-	const restarted = "metadata.annotations[rlark.io/restarted-at]"
-	tasks = where(tasks, map[string]string{restarted: text(job, restarted)})
-	roles, _ := lookup(job, "status.tasks").([]any)
-	for _, role := range roles {
-		same := where(tasks, map[string]string{"metadata.name": text(job, "metadata.name") + "-" + text(role, "name"), "status.phase": text(role, "phase")})
-		if len(same) != 1 {
+	tasks, err := readList[rlark.Task](ctx, c, crds+"tasks", url.Values{"labelSelector": {"rlinf.io/job=" + job.Name}}, items)
+	if err != nil {
+		return false, err
+	}
+	for _, role := range job.Status.Tasks {
+		reporting := 0
+		for _, task := range tasks {
+			restarted := task.Annotations[restartedAt] == job.Annotations[restartedAt]
+			if restarted && task.Name == job.Name+"-"+role.Name && task.Status.Phase == role.Phase {
+				reporting++
+			}
+		}
+		if reporting != 1 {
 			return false, nil
 		}
 	}
-	return len(roles) > 0, nil
+	return len(job.Status.Tasks) > 0, nil
 }
 
 // waitCommand waits for any object of the API.

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
 
@@ -60,53 +62,57 @@ type removal struct {
 
 // removalsOf are the removals of the nodes, and a description of them all.
 func (c *client) removalsOf(ctx context.Context, targets []picked, clusterID, namespace string) (removals []removal, described string, err error) {
-	pods, err := c.rows(ctx, crds+"pods")
+	pods, err := readList[rlark.Pod](ctx, c, crds+"pods", nil, items)
 	if err != nil {
 		return nil, "", err
 	}
 	for _, target := range targets {
-		r, said, err := c.removalOf(ctx, target, clusterID, namespace, pods)
-		if err != nil {
+		r := removal{picked: target, cluster: clusterID}
+		if clusterID == "" {
+			at, err := c.place(ctx, target.name, target.namespace, "")
+			if err != nil {
+				return nil, "", err
+			}
+			r.cluster, namespace = at.cluster, at.namespace
+		}
+		if r.uid, err = c.verifiedUID(ctx, r, namespace); err != nil {
 			return nil, "", err
 		}
 		removals = append(removals, r)
-		described += said
+		described += r.describe(pods, namespace)
 	}
 	return removals, described, nil
 }
 
-// removalOf finds the cluster and verified UID of the node to remove, and describes it and the pods its removal stops.
-// clusterID and namespace are used when given; otherwise they are looked up from the Node.
-func (c *client) removalOf(ctx context.Context, target picked, clusterID, namespace string, pods []any) (removal, string, error) {
-	r := removal{picked: target, cluster: clusterID}
-	if clusterID == "" {
-		at, err := c.place(ctx, target.name, target.namespace, "")
-		if err != nil {
-			return r, "", err
-		}
-		r.cluster, namespace = at.cluster, at.namespace
-	}
-	records, err := c.list(ctx, "/api/v1/station/stations", url.Values{"cluster_id": {r.cluster}})
+// verifiedUID is the UID of the one Station record of the node that is neither retired nor in conflict; "" without one.
+func (c *client) verifiedUID(ctx context.Context, r removal, namespace string) (string, error) {
+	records, err := readList[station.NetworkEnrollment](ctx, c, "/api/v1/station/stations", url.Values{"cluster_id": {r.cluster}}, items)
 	if err != nil {
-		return r, "", err
+		return "", err
 	}
-	records = slices.DeleteFunc(where(records, map[string]string{"metadata.name": r.name, "metadata.namespace": namespace}), func(record any) bool {
-		return text(record, "spec.retired") == "true" || text(record, "status.node.state") == "Conflict"
+	records = slices.DeleteFunc(records, func(record station.NetworkEnrollment) bool {
+		inConflict := record.Status.Node != nil && record.Status.Node.State == station.NodeStateConflict
+		return record.Name != r.name || record.Namespace != namespace || record.Spec.Retired || inConflict
 	})
-	if len(records) == 1 {
-		r.uid = text(records[0], "spec.nodeUID")
+	if len(records) != 1 {
+		return "", nil
 	}
+	return records[0].Spec.NodeUID, nil
+}
+
+// describe names the node and the pods that its removal stops.
+func (r removal) describe(pods []rlark.Pod, namespace string) string {
 	said := "\n  " + r.name + " of " + r.cluster
 	if r.uid == "" {
 		said += " (by its name: RLark has no verified instance of it)"
 	}
-	for _, pod := range where(pods, map[string]string{"status.node": r.name, "metadata.namespace": namespace}) {
-		if phase := text(pod, "status.phase"); phase == "Succeeded" || phase == "Failed" {
-			continue
+	for _, pod := range pods {
+		ended := pod.Status.Phase == rlark.PodPhaseSucceeded || pod.Status.Phase == rlark.PodPhaseFailed
+		if pod.Status.Node == r.name && pod.Namespace == namespace && !ended {
+			said += "\n    stops " + cmp.Or(pod.Spec.TaskName, pod.Name)
 		}
-		said += "\n    stops " + cmp.Or(text(pod, "spec.taskName"), text(pod, "metadata.name"))
 	}
-	return r, said, nil
+	return said
 }
 
 // remove asks the station-controller for the removal and, unless noWait, waits until it is done.
@@ -125,5 +131,5 @@ func (c *client) remove(cmd *cobra.Command, r removal, noWait bool, timeout time
 		return nil
 	}
 	path := withQuery("/api/v1/station/node-operations/"+url.PathEscape(name), url.Values{"cluster_id": {r.cluster}})
-	return c.follow(cmd, waitFor{field: "status.phase", done: nodeOpDone, failed: nodeOpBad}, path, nil, timeout)
+	return c.follow(cmd, waitFor{field: "status.phase", done: succeeded, failed: nodeOpFailed}, path, nil, timeout)
 }

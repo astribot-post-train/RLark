@@ -9,30 +9,49 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/spf13/cobra"
 )
 
 // handoverPoll is how often a handover or power change is checked; one robot takes a few seconds.
 const handoverPoll = 500 * time.Millisecond
 
-// handover holds the flags of robot takeover and return.
+// handover is a change of robots' holder: what the command is called and says of it, and its flags.
 type handover struct {
-	holder, namespace string
-	timeout           time.Duration
-	noWait, offline   bool
+	verb, holder       string
+	short, consequence string
+
+	namespace       string
+	timeout         time.Duration
+	noWait, offline bool
 }
 
-// robotHolder takes robots over from their vendor's software, or returns them, and waits until they have changed hands.
-func (o *options) robotHolder(verb, holder string, list operation) *cobra.Command {
-	h := &handover{holder: holder}
-	short, what := "Take robots over from their vendor's software", "Any open vendor teleoperation session is ended and restarted when the robots are returned, so make sure nobody is using them. Motors and driver are left as they are."
-	if holder == "vendor" {
-		short, what = "Return robots to their vendor's software", "RLark stops its node on each robot, and a robot held by a Run is refused. Motors and driver are left as they are, and the vendor teleoperation that was open is restarted."
+func (o *options) robotTakeover(list operation) *cobra.Command {
+	return o.handoverCommand(list, &handover{
+		verb: "takeover", holder: stations.RobotHeldRLark, short: "Take robots over from their vendor's software",
+		consequence: "Any open vendor teleoperation session is ended and restarted when the robots are returned, so make sure " +
+			"nobody is using them. Motors and driver are left as they are.",
+	})
+}
+
+func (o *options) robotReturn(list operation) *cobra.Command {
+	h := &handover{
+		verb: "return", holder: stations.RobotHeldVendor, short: "Return robots to their vendor's software",
+		consequence: "RLark stops its node on each robot, and a robot held by a Run is refused. Motors and driver are left " +
+			"as they are, and the vendor teleoperation that was open is restarted.",
 	}
+	cmd := o.handoverCommand(list, h)
+	cmd.Flags().BoolVar(&h.offline, "offline", false, "Return robots that do not answer now; the on-robot steps of the return run when each answers again")
+	return cmd
+}
+
+// handoverCommand asks for the holder of several robots at once and waits until they have changed hands.
+func (o *options) handoverCommand(list operation, h *handover) *cobra.Command {
+	short := h.short + " and wait until they have changed hands"
 	cmd := &cobra.Command{
-		Use: verb + " <name...>", Short: short + " and wait until they have changed hands", Long: short + " and wait until they have changed hands.\n" + what,
+		Use: h.verb + " <name...>", Short: short, Long: short + ".\n" + h.consequence,
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			targets, err := o.agree(cmd, c, list, url.Values{"namespace": {h.namespace}}, args, short, "\n"+what)
+			targets, err := o.agree(cmd, c, list, url.Values{"namespace": {h.namespace}}, args, h.short, "\n"+h.consequence)
 			if err != nil {
 				return err
 			}
@@ -44,9 +63,6 @@ func (o *options) robotHolder(verb, holder string, list operation) *cobra.Comman
 	namespaceFlag(cmd, &h.namespace)
 	cmd.Flags().DurationVar(&h.timeout, "timeout", 30*time.Minute, "How long a robot may take")
 	cmd.Flags().BoolVar(&h.noWait, "no-wait", false, "Ask for it only")
-	if holder == "vendor" {
-		cmd.Flags().BoolVar(&h.offline, "offline", false, "Return robots that do not answer now; the on-robot steps of the return run when each answers again")
-	}
 	return cmd
 }
 
@@ -63,8 +79,8 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 		return err
 	}
 	stopped := ""
-	if text(before, "problem") != "" {
-		stopped = text(before, "operation")
+	if before.Problem != "" {
+		stopped = before.Operation
 	}
 	body := map[string]any{"holder": h.holder}
 	if h.offline {
@@ -85,31 +101,30 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 // is not of this one.
 func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, name string, at place, stopped string) error {
 	ctx := cmd.Context()
-	path := withQuery(nodes+"/"+url.PathEscape(name), url.Values{"namespace": {at.namespace}})
 	last := ""
 	return pollEvery(ctx, h.timeout, handoverPoll, func() (bool, error) {
 		machine, err := machines.machine(ctx, name, at.cluster)
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		if text(machine, "phase") == "Admitted" {
-			if stopped != "" && text(machine, "operation") == stopped {
+		if machine.Phase == "Admitted" {
+			if stopped != "" && machine.Operation == stopped {
 				return false, nil
 			}
-			if text(machine, "problem") != "" {
-				return false, fmt.Errorf("stopped: %s %s (the same command tries again)", text(machine, "problem"), text(machine, "message"))
+			if machine.Problem != "" {
+				return false, fmt.Errorf("stopped: %s %s (the same command tries again)", machine.Problem, machine.Message)
 			}
-			if stage := cmp.Or(text(machine, "join.stage"), "started"); stage != last {
+			if stage := handoverStage(machine); stage != last {
 				last = stage
 				say(cmd, name, stage)
 			}
 			return false, nil
 		}
-		node, err := c.call(ctx, http.MethodGet, path, nil)
+		node, err := c.node(ctx, name, at.namespace)
 		if err != nil {
 			return false, unlessRetryable(err)
 		}
-		if text(node, "metadata.labels[rlark.io/robot-holder]") != h.holder || text(machine, "holder") != h.holder {
+		if node.Labels[stations.RobotHolderLabel] != h.holder || machine.Holder != h.holder {
 			return false, nil
 		}
 		say(cmd, name, "held by "+h.holder)
@@ -117,30 +132,42 @@ func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, 
 	})
 }
 
+// handoverStage is the last stage the machine's handover completed.
+func handoverStage(machine stations.Machine) string {
+	if machine.Join == nil || machine.Join.Stage == "" {
+		return "started"
+	}
+	return machine.Join.Stage
+}
+
 // machineCache shares one read of the machine list between the robots being waited for. A read is reused for half a
 // poll, so a wait right after a read does not see a change a whole poll late.
 type machineCache struct {
-	c       *client
-	reading sync.Mutex
-	rows    []any
-	readAt  time.Time
+	c        *client
+	reading  sync.Mutex
+	machines []stations.Machine
+	readAt   time.Time
 }
 
 // machine returns the site's machine record for a node in a cluster.
-func (m *machineCache) machine(ctx context.Context, node, cluster string) (any, error) {
+func (m *machineCache) machine(ctx context.Context, node, cluster string) (stations.Machine, error) {
 	m.reading.Lock()
 	defer m.reading.Unlock()
 	if time.Since(m.readAt) >= handoverPoll/2 {
-		answer, err := m.c.call(ctx, http.MethodGet, "/api/v1/station/machines", nil)
+		machines, err := readList[stations.Machine](ctx, m.c, "/api/v1/station/machines", nil, items)
 		if err != nil {
-			return nil, err
+			return stations.Machine{}, err
 		}
-		m.rows = items(answer)
-		m.readAt = time.Now()
+		m.machines, m.readAt = machines, time.Now()
 	}
-	rows := where(m.rows, map[string]string{"node_name": node, "cluster_id": cluster})
-	if len(rows) != 1 {
-		return nil, fmt.Errorf("%d machines are this node", len(rows))
+	var found []stations.Machine
+	for _, machine := range m.machines {
+		if machine.NodeName == node && machine.ClusterID == cluster {
+			found = append(found, machine)
+		}
 	}
-	return rows[0], nil
+	if len(found) != 1 {
+		return stations.Machine{}, fmt.Errorf("%d machines are this node", len(found))
+	}
+	return found[0], nil
 }
