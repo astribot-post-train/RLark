@@ -390,7 +390,7 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 }
 
 func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
-	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
+	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
 	for key, value := range map[string]string{
 		rlarkv1alpha1.NodeJoinModelAnnotation: "x86-v2",
 		nodeJoinHostKeyAnnotation:             "SHA256:pinned", nodeJoinHostKeyAlgorithmAnnotation: "ssh-ed25519",

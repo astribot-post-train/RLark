@@ -8,7 +8,6 @@ import (
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -20,7 +19,6 @@ type createNodeJoinRequest struct {
 	MachineName      string            `json:"machine_name,omitempty"`
 	HostKey          string            `json:"host_key,omitempty"`
 	HostKeyAlgorithm string            `json:"host_key_algorithm,omitempty"`
-	MachineType      string            `json:"machine_type,omitempty"`
 	MachineModel     string            `json:"machine_model,omitempty"`
 	Labels           map[string]string `json:"labels,omitempty"`
 	// The machine's SSH port is 22 when it is not given.
@@ -84,8 +82,6 @@ func nodeJoinRequestProblem(request createNodeJoinRequest) string {
 		return "password is required, and a password is at most 4096 bytes"
 	case request.TunnelEndpoint != "" && !provisioning.ValidTunnelEndpoint(request.TunnelEndpoint):
 		return "tunnel_endpoint must be an IPv4 ip:port"
-	case request.MachineType != "" && request.MachineType != string(stationv1alpha1.MachineCategoryServer):
-		return "NodeJoin only accepts Server machines"
 	}
 	for key, value := range request.Labels {
 		if len(validation.IsQualifiedName(key)) > 0 || len(validation.IsValidLabelValue(value)) > 0 {
