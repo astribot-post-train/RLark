@@ -23,7 +23,7 @@ import (
 // The objects of a member cluster the release deploys by itself: what a
 // cluster is in RLark with (rlarkadm's agent) and Station's own.
 const (
-	agentNamespace   = "rlark-system"
+	agentNamespace   = clusterupgrade.Namespace
 	nodeAgentDaemon  = "rlark-agent-node"
 	stationNamespace = identity.StationNamespace
 )
@@ -61,7 +61,8 @@ type ControlPlane interface {
 	Hashes(ctx context.Context, compose controlplane.ComposeFile, images map[string]string) (map[string]string, error)
 	// Write writes compose's file and values; the services' images in the env file stay, and nothing is started.
 	Write(ctx context.Context, compose controlplane.ComposeFile) error
-	// Set starts the service anew with image; the others are not touched.
+	// Set starts the service anew with image, or removes it where the compose file does not have it; those that depend
+	// on it are restarted, the others not touched.
 	Set(ctx context.Context, service, image string) error
 	// Pull brings an image onto the machine.
 	Pull(ctx context.Context, image string) error

@@ -12,6 +12,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/stationoperator"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/spf13/cobra"
@@ -35,7 +36,7 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 		VerifyStationOperator: func(ctx context.Context) error { return stationoperator.VerifyMembers(ctx, management, core) },
 	}
 	// The clusters are the management plane's, each by the release's credential for it.
-	configs, delisted, err := release.MemberConfigs(ctx, management, core)
+	configs, delisted, err := membercredential.Configs(ctx, management, core)
 	site.Delisted = delisted
 	if err != nil {
 		return nil, err

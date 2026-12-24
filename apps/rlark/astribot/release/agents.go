@@ -52,9 +52,7 @@ func stationImageChanges(current, desired State) []Change {
 		if now.GatewayProgram != "" {
 			changed(name+" gateway-program", now.GatewayProgram, want.GatewayProgram, &changes)
 		}
-		if want.StationPullSecret != "" {
-			changed(name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &changes)
-		}
+		changed(name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &changes)
 	}
 	return changes
 }
@@ -133,7 +131,7 @@ func (r *Run) setStationAgents(ctx context.Context, _ State) error {
 // nodeAgentsLeft are the node agents' DaemonSets of every cluster not yet replaced and ready.
 func (r *Run) nodeAgentsLeft(ctx context.Context, _ observe.Snapshot) ([]string, error) {
 	return r.daemonSetsLeft(ctx, agentNamespace, []string{nodeAgentDaemon}, func(want ClusterState, container corev1.Container) bool {
-		return want.NodeAgent == "" || container.Image == want.NodeAgent
+		return container.Image == want.NodeAgent
 	})
 }
 
@@ -164,10 +162,9 @@ func (r *Run) daemonSetsLeft(ctx context.Context, namespace string, names []stri
 	return left, nil
 }
 
-// stationDaemonSet is one of Station's DaemonSets as a cluster has it and as the run makes it; neither where the
-// cluster does not run it. A run with a tree writes the spec the tree states and the release's images at once, so that
-// a template never starts another commit's binaries; a run without one sets the images only. The selector and the
-// annotation rlark.io/rollout, both the DaemonSet's since it was made, stay.
+// stationDaemonSet is one of Station's DaemonSets as a cluster has it and as the run makes it; both nil where the
+// cluster does not run it. With a tree the spec and the images are written at once, so that a template never starts
+// another commit's binaries; without one only the images are. The selector and the annotation rlark.io/rollout stay.
 func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, made *appsv1.DaemonSet, err error) {
 	has, err = r.Site.Members[cluster].AppsV1().DaemonSets(stationNamespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -191,11 +188,8 @@ func (r *Run) stationDaemonSet(ctx context.Context, cluster, name string) (has, 
 			made.Spec.Template.Spec.Containers[i].Image = *image
 		}
 	}
-	// The cluster's account of the site's registry is the one it pulls with, and no other; none stated leaves it.
-	made.Spec.Template.Spec.ImagePullSecrets = has.Spec.Template.Spec.ImagePullSecrets
-	if want.StationPullSecret != "" {
-		made.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: want.StationPullSecret}}
-	}
+	// The cluster's account of the site's registry is the one it pulls with, and no other.
+	made.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: want.StationPullSecret}}
 	return has, made, nil
 }
 

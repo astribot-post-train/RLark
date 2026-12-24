@@ -2,8 +2,6 @@ package controlplane
 
 import (
 	"archive/tar"
-	"bufio"
-	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -41,8 +39,8 @@ const controllerReadyURL = "http://127.0.0.1:18081/readyz"
 // it writes.
 const controllerDocumentLevelURL = "http://127.0.0.1:18080/document-level"
 
-// StationServices are Station's API and controller on the management machine: Dir is the directory both services mount, URL Station API as a machine
-// that joins reaches it, the CA it is verified with Dir/ca.crt.
+// StationServices are Station's API and controller on the management machine: Dir is the directory both services mount,
+// URL Station API as a machine that joins reaches it, the CA it is verified with Dir/ca.crt.
 type StationServices struct {
 	Dir, URL string
 	Registry *registry.Client
@@ -70,19 +68,16 @@ func (b *StationServices) Put(ctx context.Context, artifact string) (string, err
 	return "", fmt.Errorf("installer %s holds no .bundle.tar", artifact)
 }
 
-// unpack writes the .bundle.tar a layer (gzip-compressed, or a tar as it is) holds, if it holds one, to target and says
-// its SHA-256.
+// unpack lays down the .bundle.tar a layer (a gzip-compressed tar) holds and says its SHA-256; "" where it holds none.
 func (b *StationServices) unpack(ctx context.Context, repository, digest, target string) (string, error) {
 	body, err := b.Registry.Blob(ctx, repository, digest)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = body.Close() }()
-	var layer io.Reader = bufio.NewReader(body)
-	if magic, _ := layer.(*bufio.Reader).Peek(2); bytes.Equal(magic, []byte{0x1f, 0x8b}) {
-		if layer, err = gzip.NewReader(layer); err != nil {
-			return "", err
-		}
+	layer, err := gzip.NewReader(body)
+	if err != nil {
+		return "", err
 	}
 	archive := tar.NewReader(layer)
 	for {
@@ -93,23 +88,24 @@ func (b *StationServices) unpack(ctx context.Context, repository, digest, target
 		if err != nil {
 			return "", err
 		}
-		if header.Typeflag != tar.TypeReg || !strings.HasSuffix(header.Name, ".bundle.tar") {
-			continue
+		if header.Typeflag == tar.TypeReg && strings.HasSuffix(header.Name, ".bundle.tar") {
+			return layDown(archive, target)
 		}
-		temporary, err := os.CreateTemp(filepath.Dir(target), ".installer-*")
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = os.Remove(temporary.Name()) }()
-		sum, err := sha256Of(io.TeeReader(archive, temporary))
-		if closed := temporary.Close(); err == nil {
-			err = closed
-		}
-		if err == nil {
-			err = os.Rename(temporary.Name(), target)
-		}
-		return sum, err
 	}
+}
+
+// layDown writes content to target, which is there only once it is whole, and says its SHA-256.
+func layDown(content io.Reader, target string) (string, error) {
+	temporary, err := os.CreateTemp(filepath.Dir(target), ".installer-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(temporary.Name()) }()
+	sum, err := sha256Of(io.TeeReader(content, temporary))
+	if err := errors.Join(err, temporary.Close()); err != nil {
+		return "", err
+	}
+	return sum, os.Rename(temporary.Name(), target)
 }
 
 func (b *StationServices) Served(ctx context.Context) (string, error) {

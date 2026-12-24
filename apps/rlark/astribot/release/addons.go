@@ -15,12 +15,10 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// addonChanges are the Addons to install, and the versions and values of those installed. Only the values the
-// release states are its; the others stay as whoever installed the Addon set them.
+// addonChanges are the Addons to install, and the versions and values that differ in those installed. Values the
+// release does not state stay as whoever installed the Addon set them.
 func (r *Run) addonChanges(_ context.Context, current State) ([]Change, error) {
 	var changes []Change
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
@@ -87,9 +85,8 @@ func (r *Run) putAddons(ctx context.Context, current State) error {
 	return nil
 }
 
-// PutAddon writes an Addon of a cluster at the version and values stated, over the values it has now, as the Gateway
-// writes one, as the command's own identity in kcp: its Package published first, its required values there
-// (addons.Publish).
+// PutAddon writes an Addon at the version and values stated, over the values it has now. As when the Gateway writes
+// one, its Package is published first and its required values must be there.
 func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonState, install bool) error {
 	managed, err := observe.ReadCluster(ctx, s.Management, cluster)
 	if err != nil {
@@ -116,20 +113,15 @@ func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonS
 		return fmt.Errorf("%s/%s: %w: required parameters are missing: %v", cluster, name, ErrRefused, missing)
 	}
 	object.Spec.Version, object.Spec.Values = meta.Version, values
-	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&object)
-	if err != nil {
-		return err
-	}
+	write := typedobject.Update[rlark.Addon]
 	if install {
-		_, err = client.Create(ctx, &unstructured.Unstructured{Object: content}, metav1.CreateOptions{})
-	} else {
-		_, err = client.Update(ctx, &unstructured.Unstructured{Object: content}, metav1.UpdateOptions{})
+		write = typedobject.Create[rlark.Addon]
 	}
+	_, err = write(ctx, client, &object)
 	return err
 }
 
-// addonOrder is the order Addons are written in: one a release says comes
-// after another is written after it.
+// addonOrder is the order Addons are written in, each after those the release names in AddonsAfter.
 func addonOrder(installed map[string]AddonState, desired State) []string {
 	names := slices.Sorted(maps.Keys(installed))
 	var ordered []string
@@ -150,17 +142,18 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 	return ordered
 }
 
-// keepNotReadyAddons sets the Addons the run does not wait for, those not Ready before it (some sit in Installing on a
-// good day), and keeps them in the file at path until a run is done. A run that goes on from one that stopped takes
-// that one's instead: what the other wrote is not Ready in this run's own baseline, and is waited for.
+// keepNotReadyAddons sets the Addons the run does not wait for: those not Ready before it. They are kept in the file at
+// path until a run is done, and a run after one that stopped reads them there, because an Addon the stopped run wrote
+// must be waited for though it is not Ready now.
 //
-// A run back leaves out what is not Ready before it too, until it writes it: an Addon the new agents broke comes up
-// only once they are taken back, stages after the Addons' own.
+// A run back also skips what is not Ready now, until it writes it: an Addon the new agents broke recovers only once
+// the agents are taken back, which is a later stage.
 func (r *Run) keepNotReadyAddons(path string, baseline observe.Snapshot) error {
-	kept, goesOn, err := r.readNotReadyAddons(path)
+	kept, err := r.keptByStoppedRun(path)
 	if err != nil {
 		return err
 	}
+	goesOn := kept != nil
 	if goesOn && !r.Back {
 		r.progress.notAwaited = kept
 		return nil
@@ -190,18 +183,19 @@ func (r *Run) keepNotReadyAddons(path string, baseline observe.Snapshot) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-// readNotReadyAddons reads the list a run that stopped left at path; goesOn is false where none did.
-func (r *Run) readNotReadyAddons(path string) (kept []string, goesOn bool, err error) {
+// keptByStoppedRun is the list the run before kept at path, nil where that run was done.
+func (r *Run) keptByStoppedRun(path string) ([]string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", data, path)
+	var kept []string
 	err = json.Unmarshal(data, &kept)
-	return kept, true, err
+	return kept, err
 }
 
 // addonsLeft are the stated Addons the run waits for that are not yet ready at their version.

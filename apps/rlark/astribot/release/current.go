@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,7 +18,7 @@ import (
 // a run back writes back the one there was before.
 const (
 	// RecordNamespace and RecordName are where the record is: the Gateway reads it there.
-	RecordNamespace = "rlark-system"
+	RecordNamespace = identity.Namespace
 	RecordName      = "rlark-release-current"
 )
 
@@ -29,17 +30,13 @@ func CurrentRelease(e Environment, r Release, tree Tree) (map[string]string, err
 	if err != nil {
 		return nil, err
 	}
-	type addon struct {
-		Version string            `json:"version"`
-		Values  map[string]string `json:"values,omitempty"`
-	}
-	catalog := map[string]addon{}
+	catalog := map[string]AddonState{}
 	for name, version := range tree.AddonVersions {
 		values, err := r.render(r.Addons[name].Values)
 		if err != nil {
 			return nil, fmt.Errorf("Addon %s: %w", name, err)
 		}
-		catalog[name] = addon{Version: version, Values: values}
+		catalog[name] = AddonState{Version: version, Values: values}
 	}
 	addonVersions, err := json.Marshal(catalog)
 	if err != nil {
@@ -63,7 +60,10 @@ func readRecord(ctx context.Context, core kubernetes.Interface) (map[string]stri
 
 func writeRecord(ctx context.Context, core kubernetes.Interface, record map[string]string) error {
 	current := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: RecordNamespace, Name: RecordName}, Data: record}
-	return createOrUpdate(ctx, core, core.CoreV1().ConfigMaps(RecordNamespace), current)
+	if err := identity.CreateNamespace(ctx, core, RecordNamespace); err != nil {
+		return err
+	}
+	return identity.Upsert(ctx, core.CoreV1().ConfigMaps(RecordNamespace), current, func(current *corev1.ConfigMap) { current.Data = record })
 }
 
 // record writes the record of the release the site now runs (CurrentRelease), which a run without a tree does not

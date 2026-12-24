@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -28,21 +27,12 @@ func identityDefinitions() []*unstructured.Unstructured {
 		data, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
 		out = append(out, &unstructured.Unstructured{Object: data})
 	}
-	for _, c := range identity.RLark() {
-		role := c.ClusterRole
-		if c.Rules != nil {
-			role = c.Name
-			add(&rbacv1.ClusterRole{
-				TypeMeta:   metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRole"},
-				ObjectMeta: metav1.ObjectMeta{Name: role}, Rules: c.Rules,
-			})
+	for _, component := range identity.RLark() {
+		role, binding := component.Permissions()
+		if role != nil {
+			add(role)
 		}
-		add(&rbacv1.ClusterRoleBinding{
-			TypeMeta:   metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "ClusterRoleBinding"},
-			ObjectMeta: metav1.ObjectMeta{Name: c.Name},
-			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
-			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: c.ServiceAccount, Namespace: c.Namespace}},
-		})
+		add(binding)
 	}
 	return out
 }

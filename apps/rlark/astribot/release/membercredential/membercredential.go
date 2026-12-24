@@ -1,4 +1,8 @@
-package release
+// Package membercredential is the release's way into the member clusters: as the ServiceAccount
+// rlark-system/rlark-release there (RBACFile), by a kubeconfig the management plane keeps in the Secret
+// Namespace/release-<cluster>, labelled with the cluster. Station-controller keeps its server at the address the
+// SiteNetwork's names give the cluster's API, so a control plane that moves is followed (ReachedAs).
+package membercredential
 
 import (
 	"cmp"
@@ -9,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
@@ -22,63 +27,69 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
-// The release reaches each member cluster as the ServiceAccount rlark-system/rlark-release there (releaseMemberRBAC),
-// by a kubeconfig the management plane keeps in the Secret CredentialNamespace/release-<cluster>, labelled with the
-// cluster. Station-controller keeps its server at the address the SiteNetwork's names give the cluster's API, so a
-// control plane that moves is followed (ReachedAs).
 const (
-	CredentialNamespace = "rlark-release-member-credentials"
-	credentialKey       = "kubeconfig"
-	clusterLabel        = "rlark.io/cluster-id"
-	releaseAccount      = "rlark-release"
-	releaseToken        = "rlark-release-token"
-	readerAccount       = "rlark-reader"
+	// Namespace is the management plane's namespace of the credentials.
+	Namespace = "rlark-release-member-credentials"
+	// RBACFile is the release's tree's file that states what the release may do in a member cluster.
+	RBACFile = "astribot/release/member-rbac.yaml"
+
+	kubeconfigKey  = "kubeconfig"
+	clusterLabel   = "rlark.io/cluster-id"
+	agentNamespace = clusterupgrade.Namespace
+	releaseAccount = "rlark-release"
+	releaseToken   = "rlark-release-token"
+	readerAccount  = "rlark-reader"
 	// readerHours is how long a token of the reader lasts.
 	readerHours = 1
 )
 
-// CredentialName is the Secret of a cluster's credential in CredentialNamespace.
-func CredentialName(cluster string) string { return "release-" + cluster }
+// SecretName is the Secret of a cluster's credential in Namespace.
+func SecretName(cluster string) string { return "release-" + cluster }
 
-// ReachedMember is a member cluster as its administrator reaches it (Client, Definitions) and as the release's
+// Member is a member cluster as its administrator reaches it (Client, Definitions) and as the release's
 // credential is to: at Server, verified as ServerName (ReachedAs).
-type ReachedMember struct {
+type Member struct {
 	Cluster            string
 	Client             kubernetes.Interface
 	Definitions        dynamic.Interface
 	Server, ServerName string
 }
 
-// IssueMemberCredential gives the release its way into a member cluster (credential) and keeps it in the management
-// plane, over the one there is: rlarkctl release credential, for a cluster the Gateway did not make.
-func IssueMemberCredential(ctx context.Context, management kubernetes.Interface, member ReachedMember, rbac []byte) error {
+// Issue makes the release's credential for a member cluster the Gateway did not make (rlarkctl release credential) and
+// stores it, over the one there is.
+func Issue(ctx context.Context, management kubernetes.Interface, member Member, rbac []byte) error {
 	secret, err := member.credential(ctx, rbac)
 	if err != nil {
 		return err
 	}
-	return createOrUpdate(ctx, management, management.CoreV1().Secrets(CredentialNamespace), secret)
+	if err := identity.CreateNamespace(ctx, management, Namespace); err != nil {
+		return err
+	}
+	return identity.Upsert(ctx, management.CoreV1().Secrets(Namespace), secret, func(current *corev1.Secret) {
+		// An annotation of the provision that wrote it before goes: the credential is no longer that one's.
+		current.Labels, current.Annotations, current.Data = secret.Labels, nil, secret.Data
+	})
 }
 
-// IssueProvisionedCredential does it for a cluster the Gateway makes: the Secret belongs to that provision, and one of
-// another writer is not taken over.
-func IssueProvisionedCredential(ctx context.Context, management kubernetes.Interface, member ReachedMember, rbac []byte, provision types.UID) error {
+// IssueProvisioned makes it for a cluster the Gateway makes: the Secret belongs to that provision, and one of another
+// writer is not taken over.
+func IssueProvisioned(ctx context.Context, management kubernetes.Interface, member Member, rbac []byte, provision types.UID) error {
 	secret, err := member.credential(ctx, rbac)
 	if err != nil {
 		return err
 	}
-	if err := createNamespace(ctx, management, CredentialNamespace); err != nil {
+	if err := identity.CreateNamespace(ctx, management, Namespace); err != nil {
 		return err
 	}
-	return ownership.WriteCredential(ctx, management.CoreV1().Secrets(CredentialNamespace), secret, provision)
+	return ownership.WriteCredential(ctx, management.CoreV1().Secrets(Namespace), secret, provision)
 }
 
-// credential writes what the release may do in the member (rbac, the tree's releaseMemberRBAC) and returns the Secret
+// credential writes what the release may do in the member (rbac, the tree's RBACFile) and returns the Secret
 // that holds the release's token there, as a kubeconfig.
-func (m ReachedMember) credential(ctx context.Context, rbac []byte) (*corev1.Secret, error) {
-	definitions, err := declared.Definitions(releaseMemberRBAC, rbac)
+func (m Member) credential(ctx context.Context, rbac []byte) (*corev1.Secret, error) {
+	definitions, err := declared.Definitions(RBACFile, rbac)
 	if err != nil {
 		return nil, err
 	}
@@ -89,36 +100,26 @@ func (m ReachedMember) credential(ctx context.Context, rbac []byte) (*corev1.Sec
 	if err != nil {
 		return nil, fmt.Errorf("cluster %s: %w", m.Cluster, err)
 	}
-	kubeconfig, err := clientcmd.Write(*Kubeconfig(m.Cluster, m.Server, m.ServerName, token.Data[corev1.ServiceAccountRootCAKey], releaseAccount, string(token.Data[corev1.ServiceAccountTokenKey])))
+	kubeconfig, err := clientcmd.Write(*identity.TokenKubeconfig(m.Cluster, m.Server, m.ServerName, token.Data[corev1.ServiceAccountRootCAKey], releaseAccount, string(token.Data[corev1.ServiceAccountTokenKey])))
 	if err != nil {
 		return nil, err
 	}
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: CredentialNamespace, Name: CredentialName(m.Cluster), Labels: map[string]string{clusterLabel: m.Cluster}},
-		Data:       map[string][]byte{credentialKey: kubeconfig},
+		ObjectMeta: metav1.ObjectMeta{Namespace: Namespace, Name: SecretName(m.Cluster), Labels: map[string]string{clusterLabel: m.Cluster}},
+		Data:       map[string][]byte{kubeconfigKey: kubeconfig},
 	}, nil
 }
 
-// Kubeconfig is a kubeconfig of one cluster at server, verified as serverName by ca, as user by token.
-func Kubeconfig(cluster, server, serverName string, ca []byte, user, token string) *clientcmdapi.Config {
-	config := clientcmdapi.NewConfig()
-	config.Clusters[cluster] = &clientcmdapi.Cluster{Server: server, TLSServerName: serverName, CertificateAuthorityData: ca}
-	config.AuthInfos[user] = &clientcmdapi.AuthInfo{Token: token}
-	config.Contexts[cluster] = &clientcmdapi.Context{Cluster: cluster, AuthInfo: user}
-	config.CurrentContext = cluster
-	return config
-}
-
-// MemberCredential is how the release's credential for a cluster reaches it.
-func MemberCredential(ctx context.Context, management kubernetes.Interface, cluster string) (*rest.Config, error) {
-	secret, err := management.CoreV1().Secrets(CredentialNamespace).Get(ctx, CredentialName(cluster), metav1.GetOptions{})
+// Config is how the release's credential for a cluster reaches it.
+func Config(ctx context.Context, management kubernetes.Interface, cluster string) (*rest.Config, error) {
+	secret, err := management.CoreV1().Secrets(Namespace).Get(ctx, SecretName(cluster), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("cluster %s has no credential of the release (%s/%s): rlarkctl release credential --cluster %s", cluster, CredentialNamespace, CredentialName(cluster), cluster)
+		return nil, fmt.Errorf("cluster %s has no credential of the release (%s/%s): rlarkctl release credential --cluster %s", cluster, Namespace, SecretName(cluster), cluster)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("cluster %s: the release's credential: %w", cluster, err)
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig(secret.Data[credentialKey])
+	config, err := clientcmd.RESTConfigFromKubeConfig(secret.Data[kubeconfigKey])
 	if err != nil {
 		return nil, fmt.Errorf("cluster %s: the release's credential: %w", cluster, err)
 	}
@@ -128,7 +129,7 @@ func MemberCredential(ctx context.Context, management kubernetes.Interface, clus
 // ReaderKubeconfig is a kubeconfig of the cluster's reader (astribot/release/member-rbac.yaml): the way of the release's
 // credential to the cluster, with a token the release asks the cluster for. No token of the reader is kept anywhere.
 func ReaderKubeconfig(ctx context.Context, management kubernetes.Interface, cluster string) ([]byte, error) {
-	release, err := MemberCredential(ctx, management, cluster)
+	release, err := Config(ctx, management, cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +146,7 @@ func ReaderKubeconfig(ctx context.Context, management kubernetes.Interface, clus
 	if err != nil {
 		return nil, fmt.Errorf("cluster %s: a token of the reader: %w", cluster, err)
 	}
-	return clientcmd.Write(*Kubeconfig(cluster, release.Host, release.ServerName, release.CAData, readerAccount, token.Status.Token))
+	return clientcmd.Write(*identity.TokenKubeconfig(cluster, release.Host, release.ServerName, release.CAData, readerAccount, token.Status.Token))
 }
 
 // ReachedAs is how the release's credential reaches a cluster's API, given how its administrator does from here. An API
@@ -169,10 +170,10 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 	return administrator.Host, administrator.ServerName, nil
 }
 
-// MemberConfigs are the clusters of the management plane, each as its credential reaches it, and the delisted ones it
+// Configs are the clusters of the management plane, each as its credential reaches it, and the delisted ones it
 // leaves out. Only an administrator's delisting (machines given back, declaration kept) leaves a cluster out: one that
 // is merely Offline, its heartbeat lost, may be one a release broke and is reached like any other.
-func MemberConfigs(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) (map[string]*rest.Config, []string, error) {
+func Configs(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) (map[string]*rest.Config, []string, error) {
 	clusters, err := observe.Clusters(ctx, management)
 	if err != nil {
 		return nil, nil, err
@@ -184,7 +185,7 @@ func MemberConfigs(ctx context.Context, management dynamic.Interface, core kuber
 			delisted = append(delisted, name)
 			continue
 		}
-		if configs[name], err = MemberCredential(ctx, core, name); err != nil {
+		if configs[name], err = Config(ctx, core, name); err != nil {
 			return nil, nil, err
 		}
 	}

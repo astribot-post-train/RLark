@@ -20,8 +20,6 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 // roles are the station operator's identities in each member, and verifiers what proves each holds
@@ -79,23 +77,20 @@ func scopeMembers(ctx context.Context, management dynamic.Interface, core kubern
 	return active, nil
 }
 
-// verifyCredential checks that the kept credential is the cluster's and the role's, and holds exactly the
-// role's permissions there.
+// verifyCredential checks that the kept credential is the cluster's and holds exactly the role's permissions there.
 func verifyCredential(ctx context.Context, core kubernetes.Interface, cluster, role string) error {
 	secret, err := core.CoreV1().Secrets(credentialNamespace(role)).Get(ctx, memberclient.SecretName(cluster), metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("cluster %s %s: %w", cluster, role, err)
 	}
-	ofTheRole := string(secret.Data["service-account-name"]) == role &&
-		string(secret.Data["service-account-namespace"]) == accountNamespace && len(secret.Data["service-account-uid"]) != 0
-	if !ofTheRole || secret.Annotations[memberclient.ClusterIDAnnotation] != cluster {
-		return fmt.Errorf("cluster %s %s: invalid credential ownership", cluster, role)
+	kubeconfig, err := memberclient.Kubeconfig(secret, cluster)
+	if err != nil {
+		return fmt.Errorf("cluster %s %s: %w", cluster, role, err)
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig(secret.Data["kubeconfig"])
-	if err != nil || !verifiesServer(config) {
-		return fmt.Errorf("cluster %s %s: invalid dedicated kubeconfig", cluster, role)
+	config, err := memberclient.RESTConfig(kubeconfig, 8*time.Second)
+	if err != nil {
+		return fmt.Errorf("cluster %s %s: %w", cluster, role, err)
 	}
-	config.Timeout = 8 * time.Second
 	member, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return err
@@ -104,11 +99,6 @@ func verifyCredential(ctx context.Context, core kubernetes.Interface, cluster, r
 		return fmt.Errorf("cluster %s %s: %w", cluster, role, err)
 	}
 	return nil
-}
-
-// verifiesServer: the config reaches a member over HTTPS and verifies it by the CA it states.
-func verifiesServer(config *rest.Config) bool {
-	return !config.Insecure && strings.HasPrefix(config.Host, "https://") && len(config.CAData) != 0
 }
 
 // verifyWriter shows by dry runs that the policy holds the writer back from a field that is not its own and,

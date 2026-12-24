@@ -65,8 +65,7 @@ type Observation struct {
 	// GatewayLevel is the newest document the node's station-gateway
 	// understands, 0 when it states none.
 	GatewayLevel int32 `json:"gatewayLevel,omitempty"`
-	// Pressures are the pressure conditions of the member Node: empty for a
-	// Node under none, null when the report was stored without them.
+	// Pressures are the pressure conditions of the member Node.
 	Pressures []string `json:"pressures"`
 }
 

@@ -23,8 +23,8 @@ func (r *Run) imageChanges(ctx context.Context, _ State) ([]Change, error) {
 	return changes, nil
 }
 
-// missingImages are the run's Images, of the registry, that the site's registry does not hold. An image of another
-// registry (one only the control plane's machine has, localhost:5555/…) is no business of it.
+// missingImages are the run's Images the site's registry does not hold. Images of another registry (localhost:5555/…,
+// which only the control plane's machine has) are left out.
 func (r *Run) missingImages(ctx context.Context) ([]siteImage, error) {
 	var missing []siteImage
 	for _, image := range r.Images {

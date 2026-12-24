@@ -171,6 +171,7 @@ func (c Compose) Pull(ctx context.Context, image string) error {
 	return nil
 }
 
+// Set starts service with image; one the compose file does not have is removed instead (a run back to before it was added).
 func (c Compose) Set(ctx context.Context, service, image string) error {
 	variables, err := c.env()
 	if err != nil {
@@ -181,12 +182,7 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 		return fmt.Errorf("docker compose config --services: %w", err)
 	}
 	if !slices.Contains(strings.Fields(services), service) {
-		if err := c.removeOrphan(ctx, service); err != nil {
-			return err
-		}
-		// Images reads the line of a service without a container.
-		delete(variables, ImageVariables[service])
-		return atomicfile.Write(c.Env, envFile(variables), 0o600)
+		return c.removeOrphan(ctx, service, variables)
 	}
 	variables[ImageVariables[service]] = image
 	if err := atomicfile.Write(c.Env, envFile(variables), 0o600); err != nil {
@@ -225,19 +221,24 @@ func (c Compose) restartDependents(ctx context.Context, service string) error {
 	return nil
 }
 
-func (c Compose) removeOrphan(ctx context.Context, service string) error {
+// removeOrphan removes the container of a service the compose file does not have, where it is this project's, and the
+// service's line of the env file (variables), which Images would read as the image it runs.
+func (c Compose) removeOrphan(ctx context.Context, service string, variables map[string]string) error {
 	format := `{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}`
 	got, found, err := inspect(ctx, format, service)
-	if err != nil || !found {
+	if err != nil {
 		return err
 	}
-	if want := c.Project + " " + service; got != want {
-		return fmt.Errorf("refuse to remove container %s: compose ownership is %q, want %q", service, got, want)
+	if found {
+		if want := c.Project + " " + service; got != want {
+			return fmt.Errorf("refuse to remove container %s: compose ownership is %q, want %q", service, got, want)
+		}
+		if _, err := docker(ctx, "rm", "-f", service); err != nil {
+			return fmt.Errorf("docker rm orphan %s: %w", service, err)
+		}
 	}
-	if _, err := docker(ctx, "rm", "-f", service); err != nil {
-		return fmt.Errorf("docker rm orphan %s: %w", service, err)
-	}
-	return nil
+	delete(variables, ImageVariables[service])
+	return atomicfile.Write(c.Env, envFile(variables), 0o600)
 }
 
 // docker runs a docker compose command on the machine's own project.

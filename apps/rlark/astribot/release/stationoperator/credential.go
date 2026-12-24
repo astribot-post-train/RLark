@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -31,7 +30,7 @@ func publishCredential(ctx context.Context, member, management kubernetes.Interf
 	if err != nil {
 		return err
 	}
-	config := release.Kubeconfig(cluster, trusted.Host, trusted.ServerName, trusted.CAData, role, string(token.Data[identity.TokenKey]))
+	config := identity.TokenKubeconfig(cluster, trusted.Host, trusted.ServerName, trusted.CAData, role, string(token.Data[identity.TokenKey]))
 	clientConfig, err := clientcmd.NewDefaultClientConfig(*config, nil).ClientConfig()
 	if err != nil {
 		return err
@@ -49,7 +48,7 @@ func publishCredential(ctx context.Context, member, management kubernetes.Interf
 		return err
 	}
 	return writeCredential(ctx, management, cluster, role, map[string][]byte{
-		"kubeconfig": data, "service-account-name": []byte(role), "service-account-namespace": []byte(accountNamespace),
+		memberclient.KubeconfigKey: data, "service-account-name": []byte(role), "service-account-namespace": []byte(accountNamespace),
 		"service-account-uid": []byte(account.UID), "audience": []byte("kubernetes-service-account"),
 	})
 }
@@ -88,9 +87,7 @@ func currentToken(ctx context.Context, member kubernetes.Interface, component id
 	}
 	for i := len(tokens) - 1; i >= 0; i-- {
 		item := &tokens[i]
-		if item.Type == corev1.SecretTypeServiceAccountToken &&
-			item.Annotations[corev1.ServiceAccountNameKey] == component.ServiceAccount &&
-			item.Annotations[corev1.ServiceAccountUIDKey] == string(account.UID) && len(item.Data[identity.TokenKey]) != 0 {
+		if item.Annotations[corev1.ServiceAccountUIDKey] == string(account.UID) && len(item.Data[identity.TokenKey]) != 0 {
 			return item, nil
 		}
 	}

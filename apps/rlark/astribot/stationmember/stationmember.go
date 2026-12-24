@@ -14,7 +14,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -128,8 +127,7 @@ func installAgents(ctx context.Context, m *Member, r Registration) error {
 // putCredential writes a member cluster's credential into kcp, in a namespace of such credentials, owned
 // by the cluster's provisioning when it has one.
 func putCredential(ctx context.Context, management kubernetes.Interface, owner types.UID, secret *corev1.Secret) error {
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: secret.Namespace}}
-	if _, err := management.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := identity.CreateNamespace(ctx, management, secret.Namespace); err != nil {
 		return err
 	}
 	secrets := management.CoreV1().Secrets(secret.Namespace)

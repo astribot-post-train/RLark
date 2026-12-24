@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
 )
 
 // SetScope creates the scope once. Repeating the same request is safe.
@@ -45,7 +46,7 @@ func SetScope(ctx context.Context, management dynamic.Interface, core kubernetes
 	if err != nil {
 		return err
 	}
-	if existing.DeletionTimestamp == nil && existing.Immutable != nil && *existing.Immutable && maps.Equal(existing.Data, record.Data) {
+	if existing.DeletionTimestamp == nil && ptr.Deref(existing.Immutable, false) && maps.Equal(existing.Data, record.Data) {
 		return nil
 	}
 	return errors.New("station operator scope already differs; disable IAM and stop the companion services before replacing it")

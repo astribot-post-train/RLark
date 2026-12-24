@@ -4,13 +4,11 @@ package rollout
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -95,52 +93,6 @@ func NodeReadiness(node *corev1.Node) corev1.ConditionStatus {
 	return ""
 }
 
-// daemonSetWaitsForImage reports whether a Pod of daemonSet on a Ready node cannot pull an image. A Pod that is only starting
-// (its robot was just switched on) or not ready for another reason does not count.
-func daemonSetWaitsForImage(ctx context.Context, reader client.Reader, daemonSet *appsv1.DaemonSet) (bool, error) {
-	var pods corev1.PodList
-	if err := reader.List(ctx, &pods, client.InNamespace(daemonSet.Namespace), client.MatchingLabels(daemonSet.Spec.Selector.MatchLabels)); err != nil {
-		return false, fmt.Errorf("list the DaemonSet's Pods: %w", err)
-	}
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		if !slices.ContainsFunc(slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses), PullFails) {
-			continue
-		}
-		var node corev1.Node
-		if err := reader.Get(ctx, types.NamespacedName{Name: pod.Spec.NodeName}, &node); client.IgnoreNotFound(err) != nil {
-			return false, fmt.Errorf("get node %s: %w", pod.Spec.NodeName, err)
-		}
-		// A node that is gone has no Ready condition.
-		if NodeReady(&node) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// PullFails reports whether the container waits for an image that could not be pulled.
-func PullFails(status corev1.ContainerStatus) bool {
-	waiting := status.State.Waiting
-	return waiting != nil && (waiting.Reason == "ErrImagePull" || waiting.Reason == "ImagePullBackOff")
-}
-
-// podReadySince is when pod became ready, nil while it is not.
-func podReadySince(pod *corev1.Pod) *metav1.Time {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
-			return &condition.LastTransitionTime
-		}
-	}
-	return nil
-}
-
-// podAvailable reports whether pod has been ready for minReadySeconds.
-func podAvailable(pod *corev1.Pod, minReadySeconds int32, now time.Time) bool {
-	since := podReadySince(pod)
-	return pod.DeletionTimestamp == nil && since != nil && !since.Add(time.Duration(minReadySeconds)*time.Second).After(now)
-}
-
 func (u *Updater) daemonSets(ctx context.Context, _ client.Object) []reconcile.Request {
 	var list appsv1.DaemonSetList
 	if err := u.Local.List(ctx, &list); err != nil {
@@ -178,7 +130,6 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 	if err := u.Local.List(ctx, &pods, client.InNamespace(daemonSet.Namespace), client.MatchingLabels(daemonSet.Spec.Selector.MatchLabels)); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list the DaemonSet's Pods: %w", err)
 	}
-	generation := daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
 	c, err := u.census(ctx, &daemonSet, pods.Items, policy)
 	if err != nil {
 		return reconcile.Result{}, err
@@ -200,7 +151,7 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 		return reconcile.Result{}, reconcile.TerminalError(err)
 	}
 	for _, pod := range replace {
-		if err := u.replace(ctx, &daemonSet, pod, c, pulls[pod.Spec.NodeName], generation); err != nil {
+		if err := u.replace(ctx, &daemonSet, pod, c, pulls[pod.Spec.NodeName]); err != nil {
 			return reconcile.Result{}, err
 		}
 	}
@@ -209,7 +160,7 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 
 // replace deletes an outdated Pod, and the Pod that pulled the new template's images on its node, once the node
 // holds them.
-func (u *Updater) replace(ctx context.Context, daemonSet *appsv1.DaemonSet, pod *corev1.Pod, c podCensus, pull *corev1.Pod, generation string) error {
+func (u *Updater) replace(ctx context.Context, daemonSet *appsv1.DaemonSet, pod *corev1.Pod, c podCensus, pull *corev1.Pod) error {
 	logger := log.FromContext(ctx).WithValues("daemonset", client.ObjectKeyFromObject(daemonSet))
 	waiting := ""
 	if pod.Spec.NodeName != "" {
@@ -225,7 +176,7 @@ func (u *Updater) replace(ctx context.Context, daemonSet *appsv1.DaemonSet, pod 
 	if err := u.Local.Delete(ctx, pod, client.Preconditions{UID: &pod.UID}); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete outdated Pod %s: %w", pod.Name, err)
 	}
-	logger.Info("replacing an outdated Pod", "pod", pod.Name, "node", pod.Spec.NodeName, "templateGeneration", generation, "updated", c.updated, "readyNodes", c.readyNodes)
+	logger.Info("replacing an outdated Pod", "pod", pod.Name, "node", pod.Spec.NodeName, "templateGeneration", daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration], "updated", c.updated, "readyNodes", c.readyNodes)
 	if pull == nil {
 		return nil
 	}

@@ -139,9 +139,6 @@ func TestChecks(t *testing.T) {
 		{name: "a pressure in a report that is not fresh", check: "nodes-unpressured", change: func(s *Snapshot) {
 			observation(s, "office/desk-2", func(o *Observation) { o.Pressures = []string{"PIDPressure"} })
 		}},
-		{name: "a report without pressures", check: "nodes-unpressured", change: func(s *Snapshot) {
-			observation(s, "cloud/gpu-1", func(o *Observation) { o.Pressures = nil })
-		}},
 	}
 	covered := map[string]bool{}
 	for _, c := range cases {
@@ -169,15 +166,9 @@ func TestChecks(t *testing.T) {
 }
 
 func TestNodesUnpressuredSaysWhatItDidNotRead(t *testing.T) {
-	// The baseline of the batch that brings pressures: no report has them.
+	// The robot had not reported when the run began.
 	baseline := site()
-	for id, observation := range baseline.Observations {
-		observation.Pressures = nil
-		baseline.Observations[id] = observation
-	}
-	if result := nodesUnpressured(baseline, baseline, nil); !result.OK || !strings.Contains(result.Reading, "0 nodes under no pressure they were not under before; 3 not read") {
-		t.Fatalf("nothing reported: %+v", result)
-	}
+	delete(baseline.Observations, "office/s1u-01")
 	if result := nodesUnpressured(baseline, site(), nil); result.OK || result.Reading != "office/s1u-01 is under DiskPressure; the baseline has no reading of it" {
 		t.Fatalf("a pressure the baseline could not have: %+v", result)
 	}

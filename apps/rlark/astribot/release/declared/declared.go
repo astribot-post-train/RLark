@@ -5,7 +5,6 @@ package declared
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/yaml"
 )
@@ -92,18 +90,13 @@ func Content(definition *unstructured.Unstructured) map[string]any {
 // where); check, where there is one, is to hold before each write.
 func Apply(ctx context.Context, plane dynamic.Interface, definitions []*unstructured.Unstructured, where string, check func(context.Context) error) error {
 	for _, definition := range definitions {
-		data, err := json.Marshal(definition.Object)
-		if err != nil {
-			return err
-		}
 		if check != nil {
 			if err := check(ctx); err != nil {
 				return err
 			}
 		}
-		force := true
-		if _, err := Client(plane, definition).Patch(ctx, definition.GetName(), types.ApplyPatchType, data,
-			metav1.PatchOptions{FieldManager: "rlark-release", Force: &force}); err != nil {
+		if _, err := Client(plane, definition).Apply(ctx, definition.GetName(), definition,
+			metav1.ApplyOptions{FieldManager: "rlark-release", Force: true}); err != nil {
 			return fmt.Errorf("%s: %w", strings.TrimSpace(where+" "+Name(definition)), err)
 		}
 	}

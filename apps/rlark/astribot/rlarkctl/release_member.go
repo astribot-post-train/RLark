@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -35,7 +36,7 @@ its server where the administrator reaches the API: at the address the SiteNetwo
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: the release's credential is %s/%s, its server %s (verified as %q)\n",
-				member.cluster, release.CredentialNamespace, release.CredentialName(member.cluster), server, serverName)
+				member.cluster, membercredential.Namespace, membercredential.SecretName(member.cluster), server, serverName)
 			return nil
 		},
 	}
@@ -81,13 +82,13 @@ func writeCredential(ctx context.Context, m memberInstall) (server, serverName s
 	if err != nil {
 		return "", "", err
 	}
-	server, serverName, err = release.ReachedAs(ctx, opened.management, opened.administrator)
+	server, serverName, err = membercredential.ReachedAs(ctx, opened.management, opened.administrator)
 	if err != nil {
 		return "", "", err
 	}
 	rbac := []byte(opened.tree.Files["release-member-rbac.yaml"])
-	reached := release.ReachedMember{Cluster: m.cluster, Client: member, Definitions: memberDynamic, Server: server, ServerName: serverName}
-	err = release.IssueMemberCredential(ctx, opened.core, reached, rbac)
+	reached := membercredential.Member{Cluster: m.cluster, Client: member, Definitions: memberDynamic, Server: server, ServerName: serverName}
+	err = membercredential.Issue(ctx, opened.core, reached, rbac)
 	return server, serverName, err
 }
 
@@ -107,7 +108,7 @@ ends. No administrator's kubeconfig is kept on the machine for it.`,
 			if err != nil {
 				return err
 			}
-			kubeconfig, err := release.ReaderKubeconfig(cmd.Context(), core, cluster)
+			kubeconfig, err := membercredential.ReaderKubeconfig(cmd.Context(), core, cluster)
 			if err != nil {
 				return err
 			}
