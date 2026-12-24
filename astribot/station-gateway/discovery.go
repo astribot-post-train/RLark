@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
-	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 // discovery is what a hub looks for on its site's own network, and what it
@@ -64,7 +63,7 @@ func (d *discovery) sshPorts() []int {
 
 // discover keeps the management relay available and checks for administrator
 // requests. Network probes run only for an outstanding operation.
-func discover(read func() *desired, directory string, key wgtypes.Key) {
+func discover(read func() *desired, api *stationClient) {
 	var serving *discovery
 	var listener net.Listener
 	var attempt discoveryAttempt
@@ -93,7 +92,7 @@ func discover(read func() *desired, directory string, key wgtypes.Key) {
 			}
 		}
 		if listener != nil {
-			if err := attempt.poll(declared, directory, key); err != nil {
+			if err := attempt.poll(declared, api); err != nil {
 				state = err.Error()
 			}
 		}

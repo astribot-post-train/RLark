@@ -146,7 +146,7 @@ func TestPassAsksTheRestartOfTheDeclaredOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		h := newHealer(filepath.Join(directory, "link.json"), start)
+		h := newHealer(filepath.Join(directory, "link.json"), &stationClient{}, start)
 		for _, after := range []time.Duration{handshakeAge, handshakeAge + healTunnelAfter, handshakeAge + healRestartAfter} {
 			h.pass(d, nil, start.Add(after))
 		}

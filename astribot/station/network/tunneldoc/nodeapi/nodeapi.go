@@ -4,9 +4,45 @@
 // out before the gateways that send it.
 package nodeapi
 
+import (
+	"encoding/json"
+	"time"
+)
+
 // ProofLabel begins what a node's proof of its key is an HMAC of; the
 // challenge follows it.
 const ProofLabel = "rlark station network document v1"
+
+// KeyProof is in every request. The first one without a proof is answered
+// with a Challenge.
+type KeyProof struct {
+	PublicKey string `json:"public_key"`
+	Challenge string `json:"challenge,omitempty"`
+	Proof     string `json:"proof,omitempty"`
+}
+
+// SetKeyProof sets the proof of a request that embeds it.
+func (p *KeyProof) SetKeyProof(proof KeyProof) { *p = proof }
+
+// Challenge is the answer to a request that does not prove its key.
+type Challenge struct {
+	Challenge string `json:"challenge"`
+	ServerKey string `json:"server_key"`
+}
+
+// Document is the node's tunnel document (tunneldoc.NodeConfig) and the sha256 of it.
+type Document struct {
+	Config     json.RawMessage `json:"config"`
+	ConfigHash string          `json:"config_hash"`
+}
+
+// KeyWindow is how long a new node's key takes to reach its peers.
+// station-controller recomputes every peer's document as soon as the
+// SiteNetwork or an admission changes; an enrolled peer's station-agent asks
+// for its document every 30 s, with a request timeout of 10 s; its
+// station-gateway applies the document it has every 10 s. Twice each, so that
+// one missed round is not a failure.
+const KeyWindow = 2*(30+10)*time.Second + 2*10*time.Second
 
 // MaxLinkActions is how many of its last actions a Link keeps.
 const MaxLinkActions = 10
@@ -28,6 +64,12 @@ type Link struct {
 	Restarts     int          `json:"restarts"`
 	Restart      *LinkRestart `json:"restart,omitempty"`
 	Actions      []LinkAction `json:"actions"`
+}
+
+// LinkReport gives Station API the node's Link.
+type LinkReport struct {
+	KeyProof
+	Link Link `json:"link"`
 }
 
 type LinkRestart struct {
@@ -59,4 +101,19 @@ type Host struct {
 	HostKeyAlgorithm string `json:"host_key_algorithm,omitempty"`
 	Banner           string `json:"ssh_banner,omitempty"`
 	Unclassified     bool   `json:"unclassified,omitempty"`
+}
+
+// DiscoveryScan is a scan of its site's networks a hub is asked for.
+type DiscoveryScan struct {
+	ID       string    `json:"id"`
+	Deadline time.Time `json:"deadline"`
+}
+
+// DiscoveryReport is one part of what a scan found, or that it failed.
+type DiscoveryReport struct {
+	KeyProof
+	Hosts  []Host `json:"hosts,omitzero"`
+	ScanID string `json:"scan_id"`
+	Final  bool   `json:"final,omitempty"`
+	Failed bool   `json:"failed,omitempty"`
 }

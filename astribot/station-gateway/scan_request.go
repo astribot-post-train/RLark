@@ -10,13 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
-	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
-
-type discoveryRequest struct {
-	ID       string    `json:"id"`
-	Deadline time.Time `json:"deadline"`
-}
 
 type discoveryAttempt struct {
 	id      string
@@ -24,10 +18,10 @@ type discoveryAttempt struct {
 	scanErr error
 }
 
-type discoveryAPI func(path string, request map[string]any) (int, []byte, error)
+type discoveryAPI func(path string, request provable) (int, []byte, error)
 
-func (attempt *discoveryAttempt) poll(declared *discovery, directory string, key wgtypes.Key) error {
-	url, ca, err := stationAPIOf(directory)
+func (attempt *discoveryAttempt) poll(declared *discovery, api *stationClient) error {
+	url, ca, err := stationAPIOf(api.directory)
 	// A Hub whose tunnel a pod runs uses the address and CA mounted in its pod.
 	if errors.Is(err, errNoStationAPI) && os.Getenv("STATION_API_URL") != "" {
 		url = os.Getenv("STATION_API_URL")
@@ -36,15 +30,15 @@ func (attempt *discoveryAttempt) poll(declared *discovery, directory string, key
 	if err != nil {
 		return err
 	}
-	return attempt.run(func(path string, request map[string]any) (int, []byte, error) {
-		return askStationAPI(url, ca, key, path, request)
+	return attempt.run(func(path string, request provable) (int, []byte, error) {
+		return api.post(url, ca, path, request)
 	}, func(ctx context.Context) ([]nodeapi.Host, error) {
 		return declared.scan(ctx, attached(), neighbour, ownAddresses()...)
 	})
 }
 
 func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Context) ([]nodeapi.Host, error)) error {
-	status, body, err := request("/v1/network/discovery-scan", map[string]any{})
+	status, body, err := request("/v1/network/discovery-scan", &nodeapi.KeyProof{})
 	if err != nil {
 		return err
 	}
@@ -55,7 +49,7 @@ func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Co
 	if status != http.StatusOK {
 		return fmt.Errorf("Station API answered %d to the discovery scan check", status)
 	}
-	var scan discoveryRequest
+	var scan nodeapi.DiscoveryScan
 	if err := json.Unmarshal(body, &scan); err != nil {
 		return fmt.Errorf("read discovery scan request: %w", err)
 	}
@@ -69,28 +63,28 @@ func (attempt *discoveryAttempt) run(request discoveryAPI, probe func(context.Co
 		*attempt = discoveryAttempt{id: scan.ID, hosts: hosts, scanErr: err}
 	}
 	if attempt.scanErr != nil {
-		status, _, err := request("/v1/network/discovered", map[string]any{"scan_id": scan.ID, "final": true, "failed": true})
+		status, _, err := request("/v1/network/discovered", &nodeapi.DiscoveryReport{ScanID: scan.ID, Final: true, Failed: true})
 		if err == nil && status != http.StatusOK && status != http.StatusConflict {
 			err = fmt.Errorf("Station API answered %d to the discovery scan failure", status)
 		}
 		return errors.Join(attempt.scanErr, err)
 	}
-	return reportDiscoveryScan(scan, attempt.hosts, func(body map[string]any) (int, error) {
-		status, _, err := request("/v1/network/discovered", body)
+	return reportDiscoveryScan(scan, attempt.hosts, func(report *nodeapi.DiscoveryReport) (int, error) {
+		status, _, err := request("/v1/network/discovered", report)
 		return status, err
 	})
 }
 
-func reportDiscoveryScan(scan discoveryRequest, found []nodeapi.Host, send func(map[string]any) (int, error)) error {
+func reportDiscoveryScan(scan nodeapi.DiscoveryScan, found []nodeapi.Host, send func(*nodeapi.DiscoveryReport) (int, error)) error {
 	for start := 0; ; start += nodeapi.MaxHosts {
 		end := min(start+nodeapi.MaxHosts, len(found))
 		final := end == len(found)
-		status, err := send(map[string]any{"scan_id": scan.ID, "hosts": found[start:end], "final": final})
+		status, err := send(&nodeapi.DiscoveryReport{ScanID: scan.ID, Hosts: found[start:end], Final: final})
 		if err != nil || status == http.StatusConflict {
 			return err
 		}
 		if status == http.StatusTooManyRequests && !final {
-			_, err := send(map[string]any{"scan_id": scan.ID, "final": true, "failed": true})
+			_, err := send(&nodeapi.DiscoveryReport{ScanID: scan.ID, Final: true, Failed: true})
 			return errors.Join(fmt.Errorf("Station API reached the discovery candidate limit"), err)
 		}
 		if status != http.StatusOK {

@@ -8,19 +8,23 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
-
-// awaitKeyWindow is twice the time peers' agents and gateways take to pick up a new node's key
-// (apps/rlark/astribot/stationidentity PropagationKeyWindow). Without Station API's answer,
-// waiting stops after this window plus two keepalives and 15s.
-const awaitKeyWindow = 2*(30+10)*time.Second + 2*10*time.Second
 
 // propagation is Station API's answer to a node that waits for its peers (/v1/network/propagation).
 type propagation struct {
 	State   json.RawMessage `json:"state"`
 	Message string          `json:"message"`
 	Failure string          `json:"failure"`
+}
+
+// propagationRequest asks for that answer. State is what the last answer gave to send back, the
+// node's own handshakes are by the peer's key.
+type propagationRequest struct {
+	nodeapi.KeyProof
+	State      json.RawMessage      `json:"state,omitempty"`
+	Handshakes map[string]time.Time `json:"handshakes"`
 }
 
 // awaiter waits until a dialled peer completes a tunnel handshake, or fails when Station API's
@@ -38,7 +42,8 @@ func (a awaiter) run(dialled map[string]bool, keepalive time.Duration) error {
 		return nil
 	}
 	start := a.now()
-	fallback := start.Add(awaitKeyWindow + 2*keepalive + 15*time.Second)
+	// Without Station API's answer the wait ends when the propagation has taken as long as it may.
+	fallback := start.Add(nodeapi.KeyWindow + 2*keepalive + 15*time.Second)
 	var state json.RawMessage
 	said := time.Time{}
 	for {
@@ -87,7 +92,7 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 			keepalive = max(keepalive, time.Duration(p.KeepaliveSeconds)*time.Second)
 		}
 	}
-	directory := filepath.Dir(configPath)
+	api := &stationClient{directory: filepath.Dir(configPath), key: key}
 	a := awaiter{
 		handshakes: func() (map[string]time.Time, error) {
 			device, err := readDevice(d.Interface)
@@ -101,11 +106,7 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 			return out, nil
 		},
 		ask: func(state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
-			request := map[string]any{"handshakes": handshakes}
-			if state != nil {
-				request["state"] = state
-			}
-			url, status, data, err := ask(directory, key, "/v1/network/propagation", request)
+			url, status, data, err := api.ask("/v1/network/propagation", &propagationRequest{State: state, Handshakes: handshakes})
 			if err != nil {
 				return propagation{}, err
 			}

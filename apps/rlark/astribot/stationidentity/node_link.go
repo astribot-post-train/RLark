@@ -17,16 +17,11 @@ import (
 // together may not exceed 256 KiB.
 const nodeLinkLimit = 8 << 10
 
-type nodeLinkRequest struct {
-	documentRequest
-	Link nodeapi.Link `json:"link"`
-}
-
 // ServeLink takes an enrolled node's link record for its WireGuard key and keeps it on the node's RLark Node
 // (annotation rlark.io/link), so every node kind's record reaches RLark the one way every node asks Station API.
 func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
-	var request nodeLinkRequest
-	if !decodeBody(w, r, &request) || !d.proven(w, request.documentRequest) {
+	var request nodeapi.LinkReport
+	if !decodeBody(w, r, &request) || !d.proven(w, request.KeyProof) {
 		return
 	}
 	record, _ := json.Marshal(request.Link)

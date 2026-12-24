@@ -111,12 +111,13 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	api := &stationClient{directory: directory, key: key}
 	// Without the file the program asks no one, as before there was one.
-	if state := ownDocument(directory, key, computed); state != "" {
+	if state := ownDocument(api, computed); state != "" {
 		t.Fatalf("without %s: %q", stationAPIFile, state)
 	}
 	server := newDocumentServer(t, directory, `{"interface":"st-wg0","names":[{"name":"cp.farm.rlark.internal","address":"10.254.240.12"}]}`)
-	if state := ownDocument(directory, key, computed); !strings.HasPrefix(state, "took another document") || server.requests != 2 {
+	if state := ownDocument(api, computed); !strings.HasPrefix(state, "took another document") || server.requests != 2 {
 		t.Fatalf("first round: %q after %d requests", state, server.requests)
 	}
 	stored, err := os.ReadFile(computed)
@@ -128,7 +129,7 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	}
 	// The same document again is not written again: the file is the same file.
 	before, _ := os.Stat(computed)
-	if state := ownDocument(directory, key, computed); !strings.HasPrefix(state, "has the document") {
+	if state := ownDocument(api, computed); !strings.HasPrefix(state, "has the document") {
 		t.Fatalf("second round: %q", state)
 	}
 	if after, _ := os.Stat(computed); !os.SameFile(before, after) {
@@ -136,7 +137,7 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	}
 	// What the agent container wrote meanwhile is replaced like any other.
 	server.document = `{"interface":"st-wg0","names":[{"name":"cp.farm.rlark.internal","address":"10.254.240.13"}]}`
-	if state := ownDocument(directory, key, computed); !strings.HasPrefix(state, "took another document") {
+	if state := ownDocument(api, computed); !strings.HasPrefix(state, "took another document") {
 		t.Fatalf("after the document changed: %q", state)
 	}
 	if stored, _ := os.ReadFile(computed); string(stored) != server.document {
@@ -145,23 +146,23 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 
 	// A key Station API has no document for: the node keeps the one it has.
 	server.document = ""
-	if state := ownDocument(directory, key, computed); !strings.Contains(state, "has no document for this node's key") {
+	if state := ownDocument(api, computed); !strings.Contains(state, "has no document for this node's key") {
 		t.Fatalf("no document: %q", state)
 	}
 	// A server whose certificate is not of the CA, Station API away, a file
 	// that names no CA: said, and no more.
 	ca, _ := os.ReadFile(filepath.Join(directory, "ca.crt"))
 	os.WriteFile(filepath.Join(directory, "ca.crt"), []byte("no certificate\n"), 0644)
-	if state := ownDocument(directory, key, computed); !strings.HasPrefix(state, "Station API is not reached") || !strings.Contains(state, "certificate") {
+	if state := ownDocument(api, computed); !strings.HasPrefix(state, "Station API is not reached") || !strings.Contains(state, "certificate") {
 		t.Fatalf("a server of another CA: %q", state)
 	}
 	os.WriteFile(filepath.Join(directory, "ca.crt"), ca, 0644)
 	server.Close()
-	if state := ownDocument(directory, key, computed); !strings.HasPrefix(state, "Station API is not reached") {
+	if state := ownDocument(api, computed); !strings.HasPrefix(state, "Station API is not reached") {
 		t.Fatalf("server away: %q", state)
 	}
 	os.WriteFile(filepath.Join(directory, stationAPIFile), []byte(`{"url":"https://127.0.0.1:1","ca":"missing.crt"}`), 0644)
-	if state := ownDocument(directory, key, computed); !strings.HasPrefix(state, stationAPIFile+" is not usable") {
+	if state := ownDocument(api, computed); !strings.HasPrefix(state, stationAPIFile+" is not usable") {
 		t.Fatalf("no CA: %q", state)
 	}
 	if stored, _ := os.ReadFile(computed); !bytes.Contains(stored, []byte("10.254.240.13")) {
@@ -183,7 +184,8 @@ func TestOwnDocumentProof(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]string{"challenge": vectorChallenge, "server_key": vectorServerKey})
 	})
 	key, _ := wgtypes.ParseKey(vectorNodeKey)
-	if state := ownDocument(directory, key, filepath.Join(directory, "computed.json")); !strings.HasSuffix(state, "did not take the proof of this node's key") {
+	api := &stationClient{directory: directory, key: key}
+	if state := ownDocument(api, filepath.Join(directory, "computed.json")); !strings.HasSuffix(state, "did not take the proof of this node's key") {
 		t.Fatal(state)
 	}
 	if proof != vectorProof {
@@ -197,8 +199,9 @@ func TestReportLinkSendsTheRecordWhenItChanged(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "link.json")
 	key, _ := wgtypes.GeneratePrivateKey()
+	api := &stationClient{directory: directory, key: key}
 	server := newDocumentServer(t, directory, "")
-	if sent, state := reportLink(directory, key, path, nil); sent != nil || state != "" || server.requests != 0 {
+	if sent, state := reportLink(api, path, nil); sent != nil || state != "" || server.requests != 0 {
 		t.Fatalf("without link.json: %q %q after %d requests", sent, state, server.requests)
 	}
 	write := func(record link) {
@@ -208,7 +211,7 @@ func TestReportLinkSendsTheRecordWhenItChanged(t *testing.T) {
 		}
 	}
 	write(link{RLark: 1_800_000_100, Link: nodeapi.Link{State: "up", Since: 1_800_000_000, Actions: []nodeapi.LinkAction{{At: 1_800_000_000, Step: "recovered", Result: "r"}}}})
-	sent, state := reportLink(directory, key, path, nil)
+	sent, state := reportLink(api, path, nil)
 	want := `{"state":"up","since":1800000000,"restarts":0,"actions":[{"at":1800000000,"step":"recovered","result":"r"}]}`
 	if string(sent) != want || len(server.links) != 1 || server.links[0] != want || !strings.Contains(state, "has the link record") {
 		t.Fatalf("first report: %s %q %q", sent, state, server.links)
@@ -216,13 +219,13 @@ func TestReportLinkSendsTheRecordWhenItChanged(t *testing.T) {
 	// Station API answered again: the record is the same and nothing is sent.
 	write(link{RLark: 1_800_000_130, Link: nodeapi.Link{State: "up", Since: 1_800_000_000, Actions: []nodeapi.LinkAction{{At: 1_800_000_000, Step: "recovered", Result: "r"}}}})
 	requests := server.requests
-	if again, state := reportLink(directory, key, path, sent); string(again) != want || state != "" || server.requests != requests {
+	if again, state := reportLink(api, path, sent); string(again) != want || state != "" || server.requests != requests {
 		t.Fatalf("the same record: %s %q after %d requests", again, state, server.requests-requests)
 	}
 	// A record Station API does not take stays to be sent.
 	write(link{Link: nodeapi.Link{State: "down", Since: 1_800_000_200}})
 	server.linkAnswer = http.StatusNotFound
-	if kept, state := reportLink(directory, key, path, sent); string(kept) != want || !strings.HasSuffix(state, "answered 404 to the link record") {
+	if kept, state := reportLink(api, path, sent); string(kept) != want || !strings.HasSuffix(state, "answered 404 to the link record") {
 		t.Fatalf("not taken: %s %q", kept, state)
 	}
 }

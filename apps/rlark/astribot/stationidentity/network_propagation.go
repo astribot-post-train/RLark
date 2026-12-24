@@ -10,18 +10,14 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 )
 
-// How long a new node's key takes to reach its peers (astribot/station: station-controller recomputes every
-// peer's document as soon as the SiteNetwork or an admission changes; an enrolled peer's station-agent asks for
-// its document every 30 s, with a request timeout of 10 s; a peer's station-gateway applies the document it has
-// every 10 s). Twice each, so that one missed round is not a failure.
 const (
-	PropagationKeyWindow = 2*(30+10)*time.Second + 2*10*time.Second
 	// PropagationReportAge is the age of a peer's report beyond which it says nothing of now (station-controller's
 	// linkReportAge).
 	PropagationReportAge = 2 * time.Minute
@@ -121,7 +117,7 @@ type PropagationState struct {
 
 // JudgePropagation takes one round of the peers' reports and the node's own handshakes (by the peer's key) into
 // the state, and says where the wait stands; an error is a wait that the evidence says will not end: a peer whose
-// fresh report still lacks the key after PropagationKeyWindow, peers that all hold it and do not shake hands for two
+// fresh report still lacks the key after nodeapi.KeyWindow, peers that all hold it and do not shake hands for two
 // keepalives and 15 s (UDP to endpoint, where they dial the node, does not reach it; with no endpoint only the node
 // dials, and the peers' endpoints do not answer it), or, when only peers without a fresh report are
 // left, PropagationLongest.
@@ -177,8 +173,8 @@ func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshak
 		message += fmt.Sprintf(msgPeersSilent, strings.Join(silent, ", "))
 	}
 	switch {
-	case len(missing) > 0 && now.Sub(state.Since) > PropagationKeyWindow:
-		return message, fmt.Errorf(msgKeyNotTaken, strings.Join(missing, ", "), PropagationKeyWindow, message)
+	case len(missing) > 0 && now.Sub(state.Since) > nodeapi.KeyWindow:
+		return message, fmt.Errorf(msgKeyNotTaken, strings.Join(missing, ", "), nodeapi.KeyWindow, message)
 	case fresh > 0 && len(missing) == 0 && len(shaken) == 0 && now.Sub(lastKeyed) > 2*keepalive+15*time.Second:
 		if endpoint == "" {
 			return message, fmt.Errorf(msgNoPeerAnswered, strings.Join(dialled, ", "), message)
@@ -191,7 +187,7 @@ func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshak
 }
 
 type propagationRequest struct {
-	documentRequest
+	nodeapi.KeyProof
 	State PropagationState `json:"state"`
 	// Handshakes are the node's own last handshakes, by the peer's key.
 	Handshakes map[string]time.Time `json:"handshakes,omitempty"`
@@ -201,7 +197,7 @@ type propagationRequest struct {
 // own identity: its peers' reports of it and the verdict of JudgePropagation, with the state it sends back next time.
 func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Request) {
 	var request propagationRequest
-	if !decodeBody(w, r, &request) || !d.proven(w, request.documentRequest) {
+	if !decodeBody(w, r, &request) || !d.proven(w, request.KeyProof) {
 		return
 	}
 	holder, err := d.holder(r.Context(), request.PublicKey)

@@ -50,12 +50,13 @@ func runTunnel(from sources) {
 	linkPath := filepath.Join(filepath.Dir(*keyPath), "link.json")
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	t := tunnel{from: from, key: key, links: newHealer(linkPath, time.Now()), program: program}
+	api := &stationClient{directory: filepath.Dir(*configPath), key: key}
+	t := tunnel{from: from, key: key, links: newHealer(linkPath, api, time.Now()), program: program}
 	t.pass() // the first document is there for what follows
 	if *computedPath != "" {
-		go askOwn(key, linkPath)
+		go askOwn(api, *computedPath, linkPath)
 		// A hub of a site that declares discovery looks for machines that have not joined.
-		go discover(t.latest.Load, filepath.Dir(*configPath), key)
+		go discover(t.latest.Load, api)
 	}
 	go timeService(t.latest.Load)
 	go keepClock(t.latest.Load, filepath.Dir(*keyPath))

@@ -300,11 +300,11 @@ func TestGatewayRelayRequiresTokenAndRestrictsTargets(t *testing.T) {
 func TestReportDiscoveryScanSendsFinalBatchIncludingAnEmptyScan(t *testing.T) {
 	for _, size := range []int{0, 257} {
 		batches, total := 0, 0
-		err := reportDiscoveryScan(discoveryRequest{ID: "requested"}, make([]nodeapi.Host, size), func(body map[string]any) (int, error) {
+		err := reportDiscoveryScan(nodeapi.DiscoveryScan{ID: "requested"}, make([]nodeapi.Host, size), func(report *nodeapi.DiscoveryReport) (int, error) {
 			batches++
-			total += len(body["hosts"].([]nodeapi.Host))
-			if body["scan_id"] != "requested" || body["final"] != (total == size) {
-				t.Fatalf("unexpected batch: %d of %d, final %v", total, size, body["final"])
+			total += len(report.Hosts)
+			if report.ScanID != "requested" || report.Final != (total == size) {
+				t.Fatalf("unexpected batch: %d of %d, final %v", total, size, report.Final)
 			}
 			return http.StatusOK, nil
 		})
@@ -332,13 +332,13 @@ func TestDiscoveryAttemptWaitsForARequestAndRetriesTheReportWithoutProbingAgain(
 		return []nodeapi.Host{}, nil
 	}
 	unavailable := errors.New("Station API unavailable")
-	request := func(path string, _ map[string]any) (int, []byte, error) {
+	request := func(path string, _ provable) (int, []byte, error) {
 		switch path {
 		case "/v1/network/discovery-scan":
 			if !pending {
 				return http.StatusNoContent, nil, nil
 			}
-			body, err := json.Marshal(discoveryRequest{ID: "one-shot", Deadline: time.Now().Add(time.Minute)})
+			body, err := json.Marshal(nodeapi.DiscoveryScan{ID: "one-shot", Deadline: time.Now().Add(time.Minute)})
 			return http.StatusOK, body, err
 		case "/v1/network/discovered":
 			reports++

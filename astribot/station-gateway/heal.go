@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
@@ -137,12 +136,13 @@ func (l *link) record(now time.Time, step, result string) {
 // healer keeps the file and takes the steps.
 type healer struct {
 	path    string
+	api     *stationClient
 	started time.Time
 	link
 }
 
-func newHealer(path string, now time.Time) *healer {
-	h := &healer{path: path, started: now, link: link{Link: nodeapi.Link{State: "up", Since: now.Unix()}}}
+func newHealer(path string, api *stationClient, now time.Time) *healer {
+	h := &healer{path: path, api: api, started: now, link: link{Link: nodeapi.Link{State: "up", Since: now.Unix()}}}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &h.link); err != nil {
 			log.Printf("link: %s is unreadable, starting afresh: %v", path, err)
@@ -165,9 +165,7 @@ func (h *healer) pass(d *desired, current *wgtypes.Device, now time.Time) {
 	if len(dialled) == 0 || now.Sub(h.started) < handshakeAge {
 		return // a hub, or too soon after this program started to tell
 	}
-	askedAPI.Lock()
-	url, reached := askedAPI.url, askedAPI.reached
-	askedAPI.Unlock()
+	url, reached := h.api.lastAsked()
 	h.heard(url != "", reached, now, h.started)
 	if peer, ok := peerTo(url, d); ok {
 		watched = map[wgtypes.Key]bool{peer: true}
@@ -230,14 +228,6 @@ func uplinkState(hub net.IP) (keepUplink, whole string) {
 		return "the vendor holds the machine", ""
 	}
 	return "", ""
-}
-
-// askedAPI is what the node's own asking (askStationAPI) last saw: Station
-// API's address and when it last answered, whatever it answered.
-var askedAPI struct {
-	sync.Mutex
-	url     string
-	reached time.Time
 }
 
 // peerTo is the peer whose allowed addresses hold Station API's.

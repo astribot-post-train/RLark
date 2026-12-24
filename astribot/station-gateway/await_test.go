@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 type awaitClock struct{ now time.Time }
@@ -68,7 +70,7 @@ func TestAwaitPeersWithoutStationAPIEndsAtTheLongestPropagation(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "cannot say why") {
 		t.Fatalf("err %v", err)
 	}
-	if waited := clock.now.Sub(start); waited < awaitKeyWindow+65*time.Second || waited > awaitKeyWindow+75*time.Second {
+	if waited := clock.now.Sub(start); waited < nodeapi.KeyWindow+65*time.Second || waited > nodeapi.KeyWindow+75*time.Second {
 		t.Fatalf("waited %s", waited)
 	}
 }
