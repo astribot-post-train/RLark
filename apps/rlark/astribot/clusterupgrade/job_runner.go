@@ -69,15 +69,14 @@ func (a imageAttempt) run(lease *executorLease) error {
 	return executor.Run(lease.work, a.plan, a.request.AutoRollback)
 }
 
-// nodeAgentImages is the mode's node Agent adapter, nil in ClusterOnlyMode. Under the held Lease,
-// topology and grants are rechecked on every recovery.
+// nodeAgentImages is the mode's node Agent adapter. Under the held Lease, topology and grants are rechecked on every recovery.
 func (a imageAttempt) nodeAgentImages(ctx context.Context, checkpoint ConfigMapCheckpoint) (NodeAgentImages, error) {
 	if a.policy.Mode == ClusterOnlyMode {
-		return nil, ValidateClusterOnly(ctx, a.reader)
+		return noNodeAgents{}, ValidateClusterOnly(ctx, a.reader)
 	}
 	broker := &brokerNodeImages{
 		broker: a.policy.broker, cluster: a.request.Cluster, identity: a.request.ExecutorIdentity,
-		plan: a.plan, token: readBrokerToken,
+		plan: a.plan, token: readBrokerToken, checkLease: checkpoint.CheckLease,
 	}
 	return broker, broker.verifyRecovery(ctx, checkpoint)
 }

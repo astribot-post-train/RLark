@@ -1,6 +1,7 @@
 package clusterupgrade
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -105,7 +106,7 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	newClient := func(cluster, token string) *brokerNodeImages {
 		return &brokerNodeImages{broker: connection, cluster: cluster, identity: id, plan: ImagePlan{Target: grant.Deployment, NodeImage: grant.Target},
-			token: func() (string, error) { return token, nil }}
+			token: func() (string, error) { return token, nil }, checkLease: func(context.Context) error { return nil }}
 	}
 
 	_, err = newClient("other", "bound-token").Read(ctx)
@@ -120,6 +121,10 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	unapproved := newClient("lab", "bound-token")
 	unapproved.plan.NodeImage = "unapproved"
 	require.ErrorIs(t, unapproved.Apply(ctx, snap), ErrNodeImageGrant)
+	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
+	fenced := newClient("lab", "bound-token")
+	fenced.checkLease = func(context.Context) error { return ErrLeaseLost }
+	require.ErrorIs(t, fenced.Apply(ctx, snap), ErrLeaseLost)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
 	require.NoError(t, client.Apply(ctx, snap))
 	require.NoError(t, client.Apply(ctx, snap))

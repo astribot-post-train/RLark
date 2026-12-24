@@ -32,7 +32,7 @@ type brokerConnection struct {
 
 func newBrokerConnection(origin, caPEM string) (*brokerConnection, error) {
 	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Hostname() == "" || parsed.String() != (&url.URL{Scheme: "https", Host: parsed.Host}).String() {
+	if err != nil || parsed.Hostname() == "" || *parsed != (url.URL{Scheme: "https", Host: parsed.Host}) {
 		return nil, errors.New("a valid HTTPS origin is required for the node image broker")
 	}
 	roots := x509.NewCertPool()
@@ -52,11 +52,12 @@ func newBrokerConnection(origin, caPEM string) (*brokerConnection, error) {
 // brokerNodeImages binds the executor adapter to one approved image plan and
 // one Pod identity. The token source is read on each call to allow rotation.
 type brokerNodeImages struct {
-	broker   *brokerConnection
-	cluster  string
-	identity ExecutorIdentity
-	plan     ImagePlan
-	token    func() (string, error)
+	broker     *brokerConnection
+	cluster    string
+	identity   ExecutorIdentity
+	plan       ImagePlan
+	token      func() (string, error)
+	checkLease func(context.Context) error
 }
 
 // verifyRecovery makes a replacement Pod prove that the original grant still
@@ -99,6 +100,9 @@ func (a *brokerNodeImages) Restore(ctx context.Context, snap NodeAgentTarget) er
 }
 
 func (a *brokerNodeImages) spendGrant(ctx context.Context, snap NodeAgentTarget, action NodeImageAction) error {
+	if err := a.checkLease(ctx); err != nil {
+		return err
+	}
 	// The broker re-issues on read a grant that an operator removed. Its
 	// baseline must still be this attempt's before the write spends it.
 	if _, err := a.call(ctx, ReadNodeImage, &snap); err != nil {
