@@ -2,9 +2,9 @@ import { useId, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { bilingual } from "../../i18n";
 import type { StationLinkHistory, StationLinkPoint } from "./linkHistory";
-import { StationLinkTracks } from "./StationLinkTracks";
 import { stationDisplayDirection } from "./linkMetrics";
 import { formatByteRate, formatRttMs, linkWords, stationLinkStatuses } from "./linkText";
+import { StationLinkTracks } from "./StationLinkTracks";
 import type { StationLinkRow } from "./stationMap";
 
 /** The first link with samples of both traffic and RTT, else with either, else the first. */
@@ -30,6 +30,7 @@ function LinkReadout({
   zh: boolean;
 }) {
   const t = bilingual(zh);
+  const noSample = t(...linkWords.noSample);
   const maximum = Math.max(reading?.outbound ?? 0, reading?.inbound ?? 0);
   const directions = [
     { key: "outbound", from: first, to: second, Arrow: ArrowRight },
@@ -53,9 +54,7 @@ function LinkReadout({
                   {to}
                 </strong>
               </div>
-              <strong className="station-flow-value">
-                {rate === undefined ? t(...linkWords.noSample) : formatByteRate(rate, zh)}
-              </strong>
+              <strong className="station-flow-value">{formatByteRate(rate, zh, noSample)}</strong>
               <div
                 className="station-flow-track"
                 data-missing={rate === undefined}
@@ -72,11 +71,7 @@ function LinkReadout({
       </div>
       <div className="station-latency-readout">
         <span>{t("最高 HTTP RTT", "Highest HTTP RTT")}</span>
-        <strong>
-          {reading?.maxRttMs === undefined
-            ? t(...linkWords.noSample)
-            : formatRttMs(reading.maxRttMs, zh)}
-        </strong>
+        <strong>{formatRttMs(reading?.maxRttMs, zh, noSample)}</strong>
         <small>{t("丢包率未采集", "Packet loss not measured")}</small>
       </div>
     </div>
