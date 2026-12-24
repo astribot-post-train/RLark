@@ -1681,6 +1681,12 @@ def test_a_robot_is_taken_over_as_it_is_and_the_vendors_teleoperation_is_ended_a
     handover(tmp_path, "idle.sh")
     assert handover(tmp_path, "release.sh") == "busy=\n"
     assert wired.read_text() == "factory" and not (tmp_path / "var/rlark/handover/system-connections").exists()
+    # One that cannot be put back stays kept.
+    handover(tmp_path, "idle.sh")
+    wired.unlink()
+    wired.parent.rmdir()
+    assert handover(tmp_path, "release.sh") == "busy=\n"
+    assert (tmp_path / "var/rlark/handover/system-connections/wired").read_text() == "factory"
 
 
 def test_a_robots_return_waits_for_the_power_service_the_addon_runs():
