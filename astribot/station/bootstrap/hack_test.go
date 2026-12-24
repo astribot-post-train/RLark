@@ -128,3 +128,20 @@ esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")
 		}
 	}
 }
+
+// A listing of the workers that fails ends the run: going on would upgrade the control plane alone and call it done.
+func TestAnUpgradeWithoutTheListOfWorkersStartsNothing(t *testing.T) {
+	output, calls, err := hack(t, `
+case "$*" in
+"version -o json") echo '{"serverVersion":{"gitVersion":"v1.36.5"}}' ;;
+"get nodes -l node-role"*) echo node/cp1 ;;
+"get nodes -l !"*) exit 1 ;;
+"-n rlark-system get daemonset"*) exit 1 ;;
+"get node/"*) echo True ;;
+*"get job"*) echo /1 ;;
+*"apply -f"*) cat >/dev/null ;;
+esac`, "upgrade-cluster.sh", "kubeconfig", "v1.36.6", "image")
+	if err == nil || !strings.Contains(calls, "get nodes -l !") || strings.Contains(calls, "kube-upgrade-") {
+		t.Fatalf("want a failed run that asked for the workers and started no job: %v\n%s\n%s", err, output, calls)
+	}
+}
