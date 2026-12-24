@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -113,7 +112,8 @@ func snapshotFetch(address, name, dir string) error {
 	return unpackSnapshot(response.Body, dir)
 }
 
-// unpackSnapshot writes the two files sendSnapshot sends into dir.
+// unpackSnapshot writes the two files sendSnapshot sends into dir, each under its name once it is whole: a pki.tar that
+// is there says that the snapshot was taken (control-plane-init.sh, handed_over_snapshot).
 func unpackSnapshot(from io.Reader, dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -127,26 +127,12 @@ func unpackSnapshot(from io.Reader, dir string) error {
 		if err != nil {
 			return fmt.Errorf("the snapshot ended early: %w", err)
 		}
-		if err := writeFile(filepath.Join(dir, filepath.Base(header.Name)), archive); err != nil {
-			return err
+		if err := writeWhole(filepath.Join(dir, filepath.Base(header.Name)), archive, 0600); err != nil {
+			return fmt.Errorf("the snapshot ended early: %w", err)
 		}
 	}
 	if files != 2 {
 		return fmt.Errorf("the snapshot ended early: %d of its 2 files", files)
 	}
 	return nil
-}
-
-// writeFile gives the file its name once it is whole: a pki.tar that is there says that the snapshot was taken
-// (control-plane.sh, handed_over_snapshot).
-func writeFile(path string, from io.Reader) error {
-	to, err := os.OpenFile(path+".part", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(to, from)
-	if err := errors.Join(err, to.Close()); err != nil {
-		return fmt.Errorf("the snapshot ended early: %w", err)
-	}
-	return os.Rename(path+".part", path)
 }

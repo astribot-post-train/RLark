@@ -170,35 +170,47 @@ func checkClock(client *http.Client, server string) {
 // minutes, like no answer at all.
 func redeem(client *http.Client, server, code, publicKey string) answer {
 	request, _ := json.Marshal(map[string]string{"code": code, "public_key": publicKey})
-	var granted answer
-	for began, heard, said := time.Now(), time.Now(), ""; ; time.Sleep(2 * time.Second) {
-		response, err := client.Post(server+"/v1/bootstrap/redeem", "application/json", bytes.NewReader(request))
+	began, heard, waitsFor := time.Now(), time.Now(), ""
+	for ; ; time.Sleep(2 * time.Second) {
+		given, err := askAdmission(client, server, request)
+		if given.State == "ready" {
+			return given
+		}
 		if err == nil {
-			body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-			response.Body.Close()
-			_ = json.Unmarshal(body, &granted)
-			reason := granted.Reason
-			switch status := response.StatusCode; {
-			case granted.State == "ready":
-				return granted
-			case status == http.StatusAccepted:
-				heard = time.Now()
-			case status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests:
-				reason = fmt.Sprintf("Station API answers %d: %s", status, bytes.TrimSpace(body))
-				err = errors.New(reason)
-			default:
-				log.Fatalf("the code was refused (%d): %s", status, body)
-			}
-			if reason != said {
-				said = reason
-				log.Printf("waiting: %s", said)
-			}
+			heard = time.Now()
+		}
+		if given.Reason != "" && given.Reason != waitsFor {
+			waitsFor = given.Reason
+			log.Printf("waiting: %s", waitsFor)
 		}
 		if time.Since(heard) > 2*time.Minute {
 			log.Fatalf("Station API has not been able to answer for two minutes: %v", err)
 		}
 		if time.Since(began) > time.Hour {
-			log.Fatalf("not admitted after an hour: %s", granted.Reason)
+			log.Fatalf("not admitted after an hour: %s", waitsFor)
 		}
 	}
+}
+
+// askAdmission asks Station API once. The answer is the admission or what the
+// machine waits for (Reason), with an error when Station API could not say; a
+// code that is refused ends the run.
+func askAdmission(client *http.Client, server string, request []byte) (answer, error) {
+	response, err := client.Post(server+"/v1/bootstrap/redeem", "application/json", bytes.NewReader(request))
+	if err != nil {
+		return answer{}, err
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	var given answer
+	_ = json.Unmarshal(body, &given)
+	switch status := response.StatusCode; {
+	case given.State == "ready" || status == http.StatusAccepted:
+		return given, nil
+	case status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests:
+		given.Reason = fmt.Sprintf("Station API answers %d: %s", status, bytes.TrimSpace(body))
+	default:
+		log.Fatalf("the code was refused (%d): %s", status, body)
+	}
+	return given, errors.New(given.Reason)
 }

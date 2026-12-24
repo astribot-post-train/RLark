@@ -95,9 +95,9 @@ func copyTree(from, to string) error {
 	})
 }
 
-// replaceFile puts a copy of the file from in the place of to by a rename: the
-// file there may be running (the snapshot service of a control plane that was
-// handed over).
+// replaceFile puts a copy of the file from in the place of to, never writing
+// into the file there: it may be running (the snapshot service of a control
+// plane that was handed over).
 func replaceFile(from, to string) error {
 	source, err := os.Open(from)
 	if err != nil {
@@ -108,15 +108,20 @@ func replaceFile(from, to string) error {
 	if err != nil {
 		return err
 	}
-	copied, err := os.OpenFile(to+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	return writeWhole(to, source, info.Mode().Perm())
+}
+
+// writeWhole gives the file its name once it is whole, by a rename.
+func writeWhole(path string, from io.Reader, mode fs.FileMode) error {
+	to, err := os.OpenFile(path+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(copied, source)
-	if err := errors.Join(err, copied.Close()); err != nil {
+	_, err = io.Copy(to, from)
+	if err := errors.Join(err, to.Close()); err != nil {
 		return err
 	}
-	return os.Rename(to+".new", to)
+	return os.Rename(path+".new", path)
 }
 
 // onHost is the other use of the image: a script of the bundle that needs
