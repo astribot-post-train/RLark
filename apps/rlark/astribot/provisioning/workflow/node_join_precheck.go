@@ -19,7 +19,7 @@ func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (
 	facts.OS, facts.Kernel, facts.GPUs = read.OS, read.Kernel, read.GPUs
 	facts.DiskFree, facts.PrivateAddress = read.DiskFree, read.PrivateAddress
 	facts.BundleSHA256, facts.PublicKey = read.BundleSHA256, read.PublicKey
-	login := fmt.Sprintf("%s, host key %s; node %s", joinLogin(j), j.Status.HostKey, j.Spec.NodeName)
+	login := fmt.Sprintf("%s, host key %s; node %s", joinLoginOf(j), j.Status.HostKey, j.Spec.NodeName)
 	if err != nil {
 		return login + "; " + readback, err
 	}

@@ -112,7 +112,7 @@ func TestNodeJoinDialUsesDirectBeforeRelayAndFallsBackOnlyWhenUnreachable(t *tes
 		_ = conn.Close()
 	}()
 	addr := direct.Addr().(*net.TCPAddr)
-	connected, _, err := relayGateway(relay.Addr().String()).dialNodeJoinMachine(context.Background(), scannedJoin(addr, "root", key, signer.PublicKey().Type()), []byte("login-password"), []byte("sudo-password"))
+	connected, _, err := relayGateway(relay.Addr().String()).dialJoinMachine(context.Background(), joinLoginOf(scannedJoin(addr, "root", key, signer.PublicKey().Type())), []byte("login-password"), []byte("sudo-password"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestHandEnteredMachineSudoReadsItsOwnPassword(t *testing.T) {
 		}()
 		addr := listener.Addr().(*net.TCPAddr)
 		join := &rlarkv1alpha1.NodeJoin{Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: "ops"}}}
-		connected, _, err := (&Service{provisionDial: provisioning.DialMachine}).dialNodeJoinMachine(context.Background(), join, []byte("login-password"), []byte(given))
+		connected, _, err := (&Service{provisionDial: provisioning.DialMachine}).dialJoinMachine(context.Background(), joinLoginOf(join), []byte("login-password"), []byte(given))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -245,7 +245,7 @@ func TestNodeJoinHostKeyMismatchDoesNotFallBack(t *testing.T) {
 		}
 	}()
 	addr := target.Addr().(*net.TCPAddr)
-	_, _, err = relayGateway(relay.Addr().String()).dialNodeJoinMachine(context.Background(), scannedJoin(addr, "root", "SHA256:wrong", ""), []byte("login"), []byte("sudo"))
+	_, _, err = relayGateway(relay.Addr().String()).dialJoinMachine(context.Background(), joinLoginOf(scannedJoin(addr, "root", "SHA256:wrong", "")), []byte("login"), []byte("sudo"))
 	var failure *nodessh.Error
 	if !errors.As(err, &failure) || failure.Reason != nodessh.HostKeyChanged {
 		t.Fatalf("expected pinned host-key refusal, got %v", err)
@@ -285,7 +285,7 @@ func TestScannedNodeJoinReadsItsSiteRelayAndRunsCommandsOverIt(t *testing.T) {
 	target := closedTarget.Addr().(*net.TCPAddr)
 	address, port := target.IP.String(), int32(target.Port)
 	_ = closedTarget.Close()
-	connected, _, err := relayGateway(listener.Addr().String()).dialNodeJoinMachine(context.Background(), scannedJoin(target, "root", ssh.FingerprintSHA256(signer.PublicKey()), signer.PublicKey().Type()), []byte("login-password"), []byte("sudo-password"))
+	connected, _, err := relayGateway(listener.Addr().String()).dialJoinMachine(context.Background(), joinLoginOf(scannedJoin(target, "root", ssh.FingerprintSHA256(signer.PublicKey()), signer.PublicKey().Type())), []byte("login-password"), []byte("sudo-password"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 				}
 			}()
 			addr := listener.Addr().(*net.TCPAddr)
-			_, _, err = relayGateway(relay.Addr().String()).dialNodeJoinMachine(context.Background(), scannedJoin(addr, "ops", ssh.FingerprintSHA256(signer.PublicKey()), signer.PublicKey().Type()), []byte("login"), []byte("wrong-sudo"))
+			_, _, err = relayGateway(relay.Addr().String()).dialJoinMachine(context.Background(), joinLoginOf(scannedJoin(addr, "ops", ssh.FingerprintSHA256(signer.PublicKey()), signer.PublicKey().Type())), []byte("login"), []byte("wrong-sudo"))
 			var failure *nodessh.Error
 			if !errors.As(err, &failure) || failure.Reason != test.expectedReason {
 				t.Fatalf("expected %s, got %v", test.expectedReason, err)
@@ -388,7 +388,7 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
 	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineName: "candidate-1", MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
 	for key, value := range map[string]string{
-		nodeJoinMachineAnnotation: "candidate-1", NodeJoinModelAnnotation: "x86-v2",
+		nodeJoinMachineAnnotation: "candidate-1", rlarkv1alpha1.NodeJoinModelAnnotation: "x86-v2",
 		nodeJoinHostKeyAnnotation: "SHA256:pinned", nodeJoinHostKeyAlgorithmAnnotation: "ssh-ed25519",
 		nodeJoinInstallLabelsAnnotation: `{"rlark.io/node-category":"server"}`,
 	} {

@@ -109,7 +109,7 @@ func MachineJoinFromNodeJoin(join *rlark.NodeJoin) *MachineJoin {
 	return &MachineJoin{
 		Operation: join.Name, Phase: string(join.Status.Phase), Stage: join.Status.Stage,
 		Reason: "SSH", MachineType: string(stationv1alpha1.MachineCategoryServer),
-		MachineModel: join.Annotations["station.rlark.io/machine-model"],
+		MachineModel: join.Annotations[rlark.NodeJoinModelAnnotation],
 	}
 }
 

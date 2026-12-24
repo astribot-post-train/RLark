@@ -162,13 +162,10 @@ func (g *Service) loginNodeJoin(
 ) (provisioning.Machine, string, error) {
 	login, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	probe := &rlarkv1alpha1.NodeJoin{
-		ObjectMeta: metav1.ObjectMeta{Annotations: nodeJoinAnnotations(*request, request.HostKey)},
-		Spec: rlarkv1alpha1.NodeJoinSpec{
-			Machine: rlarkv1alpha1.NodeJoinMachine{Address: request.Address, Port: request.Port, User: request.User},
-		},
-	}
-	machine, hostKey, err := g.dialNodeJoinMachine(login, probe, password, sudoPassword)
+	machine, hostKey, err := g.dialJoinMachine(login, joinLogin{
+		machine: rlarkv1alpha1.ClusterProvisionMachine{Address: request.Address, Port: request.Port, User: request.User},
+		scanned: request.MachineName, hostKey: request.HostKey, algorithm: request.HostKeyAlgorithm,
+	}, password, sudoPassword)
 	var failure *nodessh.Error
 	switch {
 	case errors.As(err, &failure):

@@ -141,7 +141,7 @@ func (r *joinClear) machine(ctx context.Context) error {
 		r.did("machine %s untouched (no password, or gone): the join had built no tunnel on it; RLark's login key may be in root's authorized_keys", address)
 		return nil
 	}
-	machine, _, err := r.g.dialNodeJoinMachine(ctx, r.j, r.password, r.sudoPassword)
+	machine, _, err := r.g.dialJoinMachine(ctx, joinLoginOf(r.j), r.password, r.sudoPassword)
 	if err != nil {
 		return fmt.Errorf("log in to %s@%s: %w", r.j.Spec.Machine.User, address, err)
 	}

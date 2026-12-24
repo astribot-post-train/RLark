@@ -12,6 +12,10 @@ func init() {
 	})
 }
 
+// NodeJoinModelAnnotation is, on a NodeJoin, the server model the join was
+// asked with, if any.
+const NodeJoinModelAnnotation = "station.rlark.io/machine-model"
+
 // NodeJoinRoute is how a machine reaches Station API for its code.
 // +kubebuilder:validation:Enum=direct;tunnel;tunnel-up
 type NodeJoinRoute string

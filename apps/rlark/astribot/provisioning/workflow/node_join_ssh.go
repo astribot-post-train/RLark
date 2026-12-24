@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
@@ -14,7 +16,6 @@ import (
 
 const (
 	nodeJoinMachineAnnotation          = "station.rlark.io/machine"
-	NodeJoinModelAnnotation            = "station.rlark.io/machine-model"
 	nodeJoinHostKeyAnnotation          = "station.rlark.io/host-key"
 	nodeJoinHostKeyAlgorithmAnnotation = "station.rlark.io/host-key-algorithm"
 	nodeJoinInstallLabelsAnnotation    = "station.rlark.io/install-labels"
@@ -23,47 +24,62 @@ const (
 	nodeJoinServer = "Server"
 )
 
-// dialNodeJoinMachine logs in to the join's machine, which must show the host key it was scanned with, or the one the
-// request gave, or the one its first login showed. A scanned machine is reached through its site's relay when the
-// management plane cannot dial it directly.
-func (g *Service) dialNodeJoinMachine(
-	ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte,
-) (provisioning.Machine, string, error) {
+// joinLogin is the machine of a join as it is logged in to.
+type joinLogin struct {
+	machine rlarkv1alpha1.ClusterProvisionMachine
+	// scanned names the Machine discovery recorded, for one that was scanned.
+	scanned string
+	// hostKey and algorithm are what the machine must show, where they are known.
+	hostKey, algorithm string
+}
+
+// joinLoginOf is the login of a recorded join. Its machine must show the host key it showed first, or before that the
+// one it was scanned with or the request gave.
+func joinLoginOf(j *rlarkv1alpha1.NodeJoin) joinLogin {
+	machine := j.Spec.Machine
+	return joinLogin{
+		machine:   rlarkv1alpha1.ClusterProvisionMachine{Address: machine.Address, Port: machine.Port, User: machine.User},
+		scanned:   j.Annotations[nodeJoinMachineAnnotation],
+		hostKey:   cmp.Or(j.Status.HostKey, j.Annotations[nodeJoinHostKeyAnnotation]),
+		algorithm: j.Annotations[nodeJoinHostKeyAlgorithmAnnotation],
+	}
+}
+
+// String is the account and address logged in to.
+func (l joinLogin) String() string {
+	return l.machine.User + "@" + net.JoinHostPort(l.machine.Address, strconv.Itoa(int(l.machine.Port)))
+}
+
+// dialJoinMachine logs in to a join's machine, and answers the host key it showed. A scanned machine is reached through
+// its site's relay when the management plane cannot dial it directly.
+func (g *Service) dialJoinMachine(ctx context.Context, login joinLogin, password, sudoPassword []byte) (provisioning.Machine, string, error) {
 	if len(sudoPassword) == 0 {
 		sudoPassword = password
 	}
-	machine, name := joinMachine(j), j.Annotations[nodeJoinMachineAnnotation]
-	hostKey, algorithm := joinHostKey(j), j.Annotations[nodeJoinHostKeyAlgorithmAnnotation]
-	connected, shown, err := g.provisionDial(ctx, machine, password, sudoPassword, hostKey, algorithm)
+	connected, shown, err := g.provisionDial(ctx, login.machine, password, sudoPassword, login.hostKey, login.algorithm)
 	var failure *nodessh.Error
-	if name == "" || !errors.As(err, &failure) || failure.Reason != nodessh.Unreachable {
+	if login.scanned == "" || !errors.As(err, &failure) || failure.Reason != nodessh.Unreachable {
 		return connected, shown, err
 	}
 	// A cancelled login must say so, not that the relay is unavailable.
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()
 	}
-	endpoint, token, err := g.machineRelay(ctx, name)
+	endpoint, token, err := g.machineRelay(ctx, login.scanned)
 	if err != nil {
 		return nil, "", &nodessh.Error{Reason: nodeJoinRelayUnavailable,
 			Err: fmt.Errorf("the machine is unreachable directly, and its site relay is unavailable: %v", err)}
 	}
-	return provisioning.DialMachineRelay(ctx, machine, password, sudoPassword, hostKey, algorithm, endpoint, token)
-}
-
-// joinHostKey is the host key the join's machine must show: the one it showed first, or before that the one it was
-// scanned with or the request gave.
-func joinHostKey(j *rlarkv1alpha1.NodeJoin) string {
-	return cmp.Or(j.Status.HostKey, j.Annotations[nodeJoinHostKeyAnnotation])
+	return provisioning.DialMachineRelay(ctx, login.machine, password, sudoPassword, login.hostKey, login.algorithm, endpoint, token)
 }
 
 func nodeJoinAnnotations(request createNodeJoinRequest, hostKey string) map[string]string {
 	labels, _ := json.Marshal(request.Labels)
 	return map[string]string{
-		nodeJoinMachineAnnotation:          request.MachineName,
-		NodeJoinModelAnnotation:            request.MachineModel,
-		nodeJoinHostKeyAnnotation:          hostKey,
-		nodeJoinHostKeyAlgorithmAnnotation: request.HostKeyAlgorithm,
-		nodeJoinInstallLabelsAnnotation:    string(labels),
+		nodeJoinMachineAnnotation:             request.MachineName,
+		rlarkv1alpha1.NodeJoinModelAnnotation: request.MachineModel,
+		nodeJoinHostKeyAnnotation:             hostKey,
+		nodeJoinHostKeyAlgorithmAnnotation:    request.HostKeyAlgorithm,
+		nodeJoinInstallLabelsAnnotation:       string(labels),
 	}
 }

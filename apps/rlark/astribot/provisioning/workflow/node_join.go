@@ -3,9 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"net"
 	"slices"
-	"strconv"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -134,7 +132,7 @@ func (r *nodeJoinRun) runStage(ctx context.Context, stage string) (string, error
 }
 
 func (r *nodeJoinRun) dial(ctx context.Context) (provisioning.Machine, error) {
-	machine, _, err := r.g.dialNodeJoinMachine(ctx, r.j, r.password, r.sudoPassword)
+	machine, _, err := r.g.dialJoinMachine(ctx, joinLoginOf(r.j), r.password, r.sudoPassword)
 	if err != nil {
 		return nil, fmt.Errorf("log in to %s@%s: %w", r.j.Spec.Machine.User, r.j.Spec.Machine.Address, err)
 	}
@@ -142,23 +140,14 @@ func (r *nodeJoinRun) dial(ctx context.Context) (provisioning.Machine, error) {
 }
 
 func (r *nodeJoinRun) dialKey(ctx context.Context, key ssh.Signer) (provisioning.Machine, error) {
-	return r.g.keyDial(ctx, joinMachine(r.j), joinHostKey(r.j), key)
+	login := joinLoginOf(r.j)
+	return r.g.keyDial(ctx, login.machine, login.hostKey, key)
 }
 
 func (r *nodeJoinRun) audit(ctx context.Context, stage, state string) {
 	j := r.j
 	log.FromContext(ctx).WithName("audit").Info("node admission", "action", "ssh-join", "actor", j.Spec.RequestedBy,
 		"cluster", j.Spec.ClusterID, "node", j.Spec.NodeName, "stage", stage, "state", state)
-}
-
-// joinMachine is the NodeJoin's machine as a login takes it.
-func joinMachine(j *rlarkv1alpha1.NodeJoin) rlarkv1alpha1.ClusterProvisionMachine {
-	return rlarkv1alpha1.ClusterProvisionMachine{Address: j.Spec.Machine.Address, Port: j.Spec.Machine.Port, User: j.Spec.Machine.User}
-}
-
-// joinLogin is the account and address the join logs in to.
-func joinLogin(j *rlarkv1alpha1.NodeJoin) string {
-	return j.Spec.Machine.User + "@" + net.JoinHostPort(j.Spec.Machine.Address, strconv.Itoa(int(j.Spec.Machine.Port)))
 }
 
 // addTiming records when one step of the join was seen, once.

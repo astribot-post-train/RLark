@@ -5,7 +5,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -24,7 +24,7 @@ func (g *Gateway) registerRobotModelRoutes(admin *gin.RouterGroup) {
 		}
 		models := make([]string, 0, len(joins.Items))
 		for _, join := range joins.Items {
-			models = append(models, join.Annotations[workflow.NodeJoinModelAnnotation])
+			models = append(models, join.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation])
 		}
 		return models, nil
 	}

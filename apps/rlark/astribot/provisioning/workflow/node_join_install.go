@@ -74,14 +74,14 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	joinLabels := map[string]string{}
 	_ = json.Unmarshal([]byte(j.Annotations[nodeJoinInstallLabelsAnnotation]), &joinLabels)
 	machineIntent := map[string]any{"category": nodeJoinServer}
-	if model := j.Annotations[NodeJoinModelAnnotation]; model != "" {
+	if model := j.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation]; model != "" {
 		machineIntent["model"] = model
 	}
 	request := &stationidentity.IssueAdmissionRequest{
 		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels, Machine: machineIntent,
 	}
 	issued, _, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
-		stationidentity.AdmissionSSHLoginAnnotation:   joinLogin(j),
+		stationidentity.AdmissionSSHLoginAnnotation:   joinLoginOf(j).String(),
 		stationidentity.AdmissionSSHHostKeyAnnotation: j.Status.HostKey,
 		stationidentity.SSHJoinUIDAnnotation:          string(j.UID),
 	})
