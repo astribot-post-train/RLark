@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	corev1 "k8s.io/api/core/v1"
@@ -19,7 +20,7 @@ import (
 
 func registryDynamic(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		rlarkClusterGVR:      "ClusterList",
+		RLarkClusterGVR:      "ClusterList",
 		NetworkEnrollmentGVR: "NetworkEnrollmentList",
 	}, objects...)
 }
@@ -131,19 +132,19 @@ func TestKubernetesClusterRegistryRefreshesClientAfterSecretRotation(t *testing.
 	}
 }
 
-func TestSecureMemberRESTConfigRequiresVerifiedHTTPSAndInlineCredentials(t *testing.T) {
+func TestMemberRESTConfigRequiresVerifiedHTTPSAndInlineCredentials(t *testing.T) {
 	for _, kubeconfig := range []string{
 		"clusters: [{name: c, cluster: {server: http://member.example}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\nusers: [{name: u, user: {token: token}}]\n",
 		"clusters: [{name: c, cluster: {server: https://member.example, insecure-skip-tls-verify: true}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\nusers: [{name: u, user: {token: token}}]\n",
 		"clusters: [{name: c, cluster: {server: https://member.example}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\nusers: [{name: u, user: {exec: {command: plugin}}}]\n",
 		"clusters: [{name: c, cluster: {server: https://member.example}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\nusers: [{name: u, user: {client-certificate: /host/cert, client-key: /host/key}}]\n",
 	} {
-		if _, err := secureMemberRESTConfig([]byte(kubeconfig)); err == nil {
+		if _, err := memberclient.RESTConfig([]byte(kubeconfig), time.Second, "invalid"); err == nil {
 			t.Fatal("accepted unsupported member kubeconfig")
 		}
 	}
 	valid := "clusters: [{name: c, cluster: {server: https://member.example, certificate-authority-data: Y2E=}}]\ncontexts: [{name: x, context: {cluster: c, user: u}}]\ncurrent-context: x\nusers: [{name: u, user: {token: token}}]\n"
-	config, err := secureMemberRESTConfig([]byte(valid))
+	config, err := memberclient.RESTConfig([]byte(valid), time.Second, "invalid")
 	if err != nil || config.Host != "https://member.example" {
 		t.Fatalf("config=%v err=%v", config, err)
 	}

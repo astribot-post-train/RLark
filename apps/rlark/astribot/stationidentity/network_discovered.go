@@ -386,22 +386,3 @@ func validDiscoverySSH(host nodeapi.Host) bool {
 		return false
 	}
 }
-
-// ReadSiteNetwork reads the SiteNetwork; an empty one when none is declared.
-func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*unstructured.Unstructured, error) {
-	network, err := station.Resource(SiteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return &unstructured.Unstructured{Object: map[string]interface{}{}}, nil
-	}
-	return network, err
-}
-
-// siteDiscovery is the discovery the SiteNetwork declares for the site; a disabled one when it declares none.
-func siteDiscovery(network *v1alpha1.SiteNetwork, site string) v1alpha1.SiteNetworkDiscovery {
-	for _, entry := range network.Spec.Sites {
-		if entry.Name == site && entry.Discovery != nil {
-			return *entry.Discovery
-		}
-	}
-	return v1alpha1.SiteNetworkDiscovery{}
-}

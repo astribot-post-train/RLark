@@ -12,7 +12,6 @@ import (
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -28,11 +27,6 @@ const (
 	// PropagationLongest is how long a wait goes on that only peers without a fresh report hold up.
 	PropagationLongest = 15 * time.Minute
 )
-
-// memberName is how a node is named among its peers' observations: "<cluster>/<name>" of its enrollment or admission.
-func memberName(object *unstructured.Unstructured) string {
-	return nestedString(object, "spec", "clusterID") + "/" + object.GetName()
-}
 
 // PeerPropagation is what one peer a new node dials reports of the node: whether the peer's tunnel holds the node's
 // key (its observation names the node, which it does only for a key in its kernel), and its last handshake with it.

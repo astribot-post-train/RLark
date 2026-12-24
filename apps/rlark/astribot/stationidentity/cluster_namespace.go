@@ -1,0 +1,42 @@
+package stationidentity
+
+import (
+	"context"
+	"fmt"
+
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
+)
+
+// ObservationNamespaceResolver maps a trusted RLark cluster ID to its
+// management-plane agentNamespace.
+type ObservationNamespaceResolver interface {
+	ResolveObservationNamespace(context.Context, string) (string, error)
+}
+
+// KubernetesClusterNamespaceResolver reads the current RLark Cluster objects
+// on every call; labels are not used to establish membership.
+type KubernetesClusterNamespaceResolver struct{ Client dynamic.Interface }
+
+func (r KubernetesClusterNamespaceResolver) ResolveObservationNamespace(ctx context.Context, clusterID string) (string, error) {
+	list, err := r.Client.Resource(RLarkClusterGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", fmt.Errorf("list registered RLark Clusters: %w", err)
+	}
+	// The namespace of the Cluster of that name, which no other Cluster may claim.
+	namespace, claims := "", map[string]int{}
+	for _, cluster := range typed[rlarkv1alpha1.ClusterList](list.UnstructuredContent()).Items {
+		claims[cluster.Spec.AgentNamespace]++
+		if cluster.Name == clusterID {
+			namespace = cluster.Spec.AgentNamespace
+		}
+	}
+	if namespace == "" {
+		return "", ErrClusterNotRegistered
+	}
+	if claims[namespace] > 1 {
+		return "", fmt.Errorf("multiple RLark Clusters claim agent namespace %q", namespace)
+	}
+	return namespace, nil
+}

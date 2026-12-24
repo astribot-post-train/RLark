@@ -28,7 +28,7 @@ func (m observationNamespaceMap) ResolveObservationNamespace(_ context.Context, 
 
 func testDynamicClient(objects ...runtime.Object) *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		rlarkClusterGVR:      "ClusterList",
+		RLarkClusterGVR:      "ClusterList",
 		NetworkEnrollmentGVR: "NetworkEnrollmentList",
 		NodeAdmissionGVR:     "NodeAdmissionList",
 		SiteNetworkGVR:       "SiteNetworkList",

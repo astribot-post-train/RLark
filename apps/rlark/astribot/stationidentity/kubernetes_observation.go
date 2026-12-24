@@ -11,89 +11,9 @@ import (
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 )
-
-const (
-	stationGroup   = "station.rlark.io"
-	stationVersion = "v1alpha1"
-)
-
-// nestedString is the string at fields of object, "" when there is none.
-func nestedString(object *unstructured.Unstructured, fields ...string) string {
-	value, _, _ := unstructured.NestedString(object.Object, fields...)
-	return value
-}
-
-// typed reads one of our own objects (or lists) into its API type. The API server has checked the object against
-// the schema made from that type, so it converts.
-func typed[T any](object map[string]interface{}) *T {
-	var value T
-	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(object, &value)
-	return &value
-}
-
-// untyped is a typed object as the dynamic client writes it.
-func untyped(object any) *unstructured.Unstructured {
-	content, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
-	return &unstructured.Unstructured{Object: content}
-}
-
-// timestamp is t as the API writes it, "" when there is none.
-func timestamp(t *metav1.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
-}
-
-func setAnnotation(object metav1.Object, key, value string) {
-	annotations := object.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[key] = value
-	object.SetAnnotations(annotations)
-}
-
-var rlarkClusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
-
-// ObservationNamespaceResolver maps a trusted RLark cluster ID to its
-// management-plane agentNamespace.
-type ObservationNamespaceResolver interface {
-	ResolveObservationNamespace(context.Context, string) (string, error)
-}
-
-// KubernetesClusterNamespaceResolver reads the current RLark Cluster objects
-// on every call; labels are not used to establish membership.
-type KubernetesClusterNamespaceResolver struct{ Client dynamic.Interface }
-
-func (r KubernetesClusterNamespaceResolver) ResolveObservationNamespace(ctx context.Context, clusterID string) (string, error) {
-	clusters, err := r.Client.Resource(rlarkClusterGVR).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return "", fmt.Errorf("list registered RLark Clusters: %w", err)
-	}
-	// The namespace of the Cluster of that name, which no other Cluster may claim.
-	namespace, claims := "", map[string]int{}
-	for i := range clusters.Items {
-		agentNamespace, _, _ := unstructured.NestedString(clusters.Items[i].Object, "spec", "agentNamespace")
-		claims[agentNamespace]++
-		if clusters.Items[i].GetName() == clusterID {
-			namespace = agentNamespace
-		}
-	}
-	if namespace == "" {
-		return "", ErrClusterNotRegistered
-	}
-	if claims[namespace] > 1 {
-		return "", fmt.Errorf("multiple RLark Clusters claim agent namespace %q", namespace)
-	}
-	return namespace, nil
-}
 
 // KubernetesObservationSink stores the latest validated report of a node in
 // status.observation of its NetworkEnrollment, which the node's first report
@@ -130,11 +50,11 @@ func (s *KubernetesObservationSink) Store(ctx context.Context, evidence Evidence
 	_, err = resource.Patch(ctx, evidence.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
 	if apierrors.IsNotFound(err) {
 		// The node's first report: the record is of the Node that was verified.
-		_, err = resource.Create(ctx, &unstructured.Unstructured{Object: map[string]interface{}{
-			"apiVersion": stationGroup + "/" + stationVersion, "kind": "NetworkEnrollment",
-			"metadata": map[string]interface{}{"name": evidence.NodeName, "namespace": namespace},
-			"spec":     map[string]interface{}{"clusterID": evidence.ClusterID, "nodeUID": evidence.NodeUID, "systemUUID": evidence.SystemUUID},
-		}}, metav1.CreateOptions{})
+		_, err = resource.Create(ctx, untyped(&v1alpha1.NetworkEnrollment{
+			TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "NetworkEnrollment"},
+			ObjectMeta: metav1.ObjectMeta{Name: evidence.NodeName, Namespace: namespace},
+			Spec:       v1alpha1.NetworkEnrollmentSpec{ClusterID: evidence.ClusterID, NodeUID: evidence.NodeUID, SystemUUID: evidence.SystemUUID},
+		}), metav1.CreateOptions{})
 		if err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create NetworkEnrollment: %w", err)
 		}
@@ -159,40 +79,34 @@ func (s *KubernetesObservationSink) peerMembers(ctx context.Context, wireguard *
 		keys[i] = peer.PublicKey
 	}
 	// Each index is asked only for the keys the ones before it do not have: one it lacks makes it list again.
-	enrolled, err := s.Enrolled.Lookup(ctx, keys...)
+	keys, err := nameKeys(ctx, s.Enrolled, keys, members, memberName)
 	if err != nil {
 		return nil, fmt.Errorf("list NetworkEnrollments: %w", err)
 	}
-	var notEnrolled []string
-	for _, key := range keys {
-		if enrolled[key] != nil {
-			members[key] = memberName(enrolled[key])
-		} else {
-			notEnrolled = append(notEnrolled, key)
-		}
-	}
-	admitted, err := s.Admitted.Lookup(ctx, notEnrolled...)
-	if err != nil {
+	if keys, err = nameKeys(ctx, s.Admitted, keys, members, memberName); err != nil {
 		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
-	var notAdmitted []string
-	for _, key := range notEnrolled {
-		if admitted[key] != nil {
-			members[key] = memberName(admitted[key])
-		} else {
-			notAdmitted = append(notAdmitted, key)
-		}
-	}
-	declared, err := s.Declared.Lookup(ctx, notAdmitted...)
-	if err != nil {
+	if _, err = nameKeys(ctx, s.Declared, keys, members, func(name string) string { return name }); err != nil {
 		return nil, fmt.Errorf("read the SiteNetwork: %w", err)
 	}
-	for _, key := range notAdmitted {
-		if declared[key] != "" {
-			members[key] = declared[key]
+	return members, nil
+}
+
+// nameKeys names in members each of keys the index has, and returns the others.
+func nameKeys[V any](ctx context.Context, index *keyCache[V], keys []string, members map[string]string, name func(V) string) ([]string, error) {
+	byKey, err := index.Lookup(ctx, keys...)
+	if err != nil {
+		return nil, err
+	}
+	var others []string
+	for _, key := range keys {
+		if holder, found := byKey[key]; found {
+			members[key] = name(holder)
+		} else {
+			others = append(others, key)
 		}
 	}
-	return members, nil
+	return others, nil
 }
 
 func observationStatus(evidence Evidence, observation Observation, wireguard *wireguardObservation, members map[string]string, receivedAt time.Time) map[string]interface{} {

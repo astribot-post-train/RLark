@@ -16,7 +16,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
@@ -83,7 +82,7 @@ func run(ctx context.Context, kubeConfig configs.KubernetesClientConfig, address
 		},
 		EnrollmentLimiter: &stationidentity.NodeLimiter{Rate: 1, Burst: 5},
 		Ready: func(readyCtx context.Context) error {
-			_, err := management.Resource(rlarkClusterGVR).List(readyCtx, metav1.ListOptions{Limit: 1})
+			_, err := management.Resource(stationidentity.RLarkClusterGVR).List(readyCtx, metav1.ListOptions{Limit: 1})
 			return err
 		},
 	}
@@ -130,5 +129,3 @@ func run(ctx context.Context, kubeConfig configs.KubernetesClientConfig, address
 	<-drained
 	return nil
 }
-
-var rlarkClusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}

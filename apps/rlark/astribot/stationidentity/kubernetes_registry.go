@@ -8,11 +8,10 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 )
 
@@ -23,15 +22,13 @@ const (
 	memberAudience          = "audience"
 )
 
-type MemberClientFactory func([]byte) (kubernetes.Interface, error)
-
 // KubernetesClusterRegistry resolves a requested cluster ID only through the
 // management API's Cluster object and its dedicated credential Secret.
 type KubernetesClusterRegistry struct {
 	Management      dynamic.Interface
 	Core            kubernetes.Interface
 	CredentialsNS   string
-	NewMemberClient MemberClientFactory
+	NewMemberClient func(kubeconfig []byte) (kubernetes.Interface, error)
 
 	clients memberclient.Cache
 }
@@ -59,14 +56,14 @@ func (r *KubernetesClusterRegistry) MemberClient(ctx context.Context, clusterID 
 
 // registered is the cluster's registration and the client its credential Secret makes.
 func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID string) (registeredReader, error) {
-	cluster, err := r.Management.Resource(rlarkClusterGVR).Get(ctx, clusterID, metav1.GetOptions{})
+	object, err := r.Management.Resource(RLarkClusterGVR).Get(ctx, clusterID, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return registeredReader{}, ErrClusterNotRegistered
 	}
 	if err != nil {
 		return registeredReader{}, fmt.Errorf("read registered Cluster: %w", err)
 	}
-	if delisted, _, _ := unstructured.NestedBool(cluster.Object, "spec", "delisted"); delisted {
+	if typed[rlarkv1alpha1.Cluster](object.Object).Spec.Delisted {
 		return registeredReader{}, ErrClusterNotRegistered
 	}
 
@@ -99,13 +96,9 @@ func (r *KubernetesClusterRegistry) registered(ctx context.Context, clusterID st
 }
 
 func newMemberKubernetesClient(kubeconfig []byte) (kubernetes.Interface, error) {
-	config, err := secureMemberRESTConfig(kubeconfig)
+	config, err := memberclient.RESTConfig(kubeconfig, 10*time.Second, "invalid member kubeconfig")
 	if err != nil {
 		return nil, err
 	}
 	return kubernetes.NewForConfig(config)
-}
-
-func secureMemberRESTConfig(kubeconfig []byte) (*rest.Config, error) {
-	return memberclient.RESTConfig(kubeconfig, 10*time.Second, "invalid member kubeconfig")
 }
