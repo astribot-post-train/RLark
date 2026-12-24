@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // A node join and a cluster provision are refused alike, in the Gateway's own envelope with the status of the workflow's
@@ -55,5 +57,16 @@ func TestJoinsAndProvisionsAnswerTheWorkflowsRefusals(t *testing.T) {
 		if status, body := nodeAdmissionCall(t, test.handler, http.MethodPost, "/", test.name, test.body); status != test.status || !strings.Contains(string(body), test.answer) {
 			t.Errorf("%s: %d %s, want %d with %s", test.what, status, body, test.status, test.answer)
 		}
+	}
+}
+
+// The console tells the refusals of a login apart by their reason.
+func TestALoginsRefusalKeepsItsReason(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	respondFailure(c, "", &refuse.Refusal{Status: http.StatusUnprocessableEntity, AnswerReason: "LoginRejected", Message: "no"})
+	if body := recorder.Body.String(); recorder.Code != 422 || !strings.HasPrefix(body, `{"code":"INVALID_REQUEST","message":"no","reason":"LoginRejected"`) {
+		t.Fatalf("%d %s", recorder.Code, body)
 	}
 }

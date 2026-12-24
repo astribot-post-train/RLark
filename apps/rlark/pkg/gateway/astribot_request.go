@@ -21,6 +21,7 @@ var refusalCodes = map[int]string{
 	http.StatusForbidden:           CodeForbidden,
 	http.StatusNotFound:            CodeResourceNotFound,
 	http.StatusConflict:            CodeResourceConflict,
+	http.StatusUnprocessableEntity: CodeInvalidRequest,
 	http.StatusBadGateway:          CodeUpstreamUnavailable,
 	http.StatusServiceUnavailable:  CodeUpstreamUnavailable,
 	http.StatusInternalServerError: CodeInternalError,
