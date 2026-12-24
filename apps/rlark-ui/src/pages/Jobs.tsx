@@ -1,6 +1,6 @@
 import { storageMountLabel } from "../astribot/lib/storageVolume";
-import { RealName } from "../astribot/components/NodeName";
-import { clusterIDsLabel, clusterLabel, workerNodeLabel } from "../astribot/lib/displayName";
+import { WorkerClusterChip, WorkerNodeChip } from "../astribot/components/WorkerChips";
+import { clusterIDsLabel, clusterLabel } from "../astribot/lib/displayName";
 import { useClusters } from "../astribot/components/useClusters";
 import { bilingual } from "../astribot/i18n";
 import { JobActionCell, jobListColumns, JobListDescription, JobListName } from "../astribot/components/PublicJobList";
@@ -49,7 +49,7 @@ import {
 } from "../data";
 import { storageClassesApi } from "../backend";
 import type { Copy as CopyType } from "../i18n";
-import type { CRDNode, NodeEventEntry } from "../types";
+import type { ClusterSummary, CRDNode, NodeEventEntry } from "../types";
 import type { CRDTask } from "../crdModels";
 import { useAutoRefresh } from "../hooks";
 import { copyText } from "../utils/clipboard";
@@ -2985,8 +2985,8 @@ export function JobDetailPage({
                           )}
                           onSelectNode={onSelectNode}
                           onSelectCluster={onSelectCluster}
-                          clusterName={clusterLabel(clusters, worker.cluster ?? "")}
-                          nodeName={workerNodeLabel(networkNodes, worker)}
+                          clusters={clusters}
+                          nodes={networkNodes}
                           diskWarning={
                             detailNodeDiskWarningMap[worker.node] ?? false
                           }
@@ -5114,8 +5114,8 @@ function WorkerTableRow({
   createdAt,
   onSelectNode,
   onSelectCluster,
-  clusterName,
-  nodeName,
+  clusters,
+  nodes,
   diskWarning,
   tasks,
 }: {
@@ -5128,9 +5128,8 @@ function WorkerTableRow({
   createdAt: string;
   onSelectNode?: (name: string) => void;
   onSelectCluster?: (id: string) => void;
-  // What the worker's cluster and node are shown as.
-  clusterName: string;
-  nodeName: string;
+  clusters: ClusterSummary[];
+  nodes: CRDNode[];
   diskWarning: boolean;
   tasks: CRDTask[];
 }) {
@@ -5266,9 +5265,9 @@ function WorkerTableRow({
           </div>
         </td>
         <td>
-          <WorkerClusterLink
+          <WorkerClusterChip
             cluster={worker.cluster}
-            label={clusterName}
+            clusters={clusters}
             onSelectCluster={onSelectCluster}
           />
         </td>
@@ -5276,11 +5275,7 @@ function WorkerTableRow({
           <span
             className={`worker-node-with-warning${diskWarning ? " is-warning" : ""}`}
           >
-            <WorkerNodeLink
-              node={worker.node}
-              label={nodeName}
-              onSelectNode={onSelectNode}
-            />
+            <WorkerNodeChip worker={worker} nodes={nodes} onSelectNode={onSelectNode} />
             {diskWarning && (
               <PullProgressInfo
                 progress={[]}
@@ -5391,64 +5386,6 @@ function WorkerTableRow({
         </td>
       </tr>
     </>
-  );
-}
-
-// cluster and node are the keys a link opens; label is what the chip shows,
-// the key itself as its title.
-function WorkerClusterLink({
-  cluster,
-  label,
-  onSelectCluster,
-}: {
-  cluster?: string;
-  label: string;
-  onSelectCluster?: (id: string) => void;
-}) {
-  if (!onSelectCluster || !cluster || cluster === "—") {
-    return (
-      <span className="worker-chip" title={cluster || "—"}>
-        <span className="worker-link-label">{label ? <RealName label={label} name={cluster} /> : "—"}</span>
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className="worker-chip worker-chip-link"
-      onClick={() => onSelectCluster(cluster)}
-      title={cluster}
-    >
-      <span className="worker-link-label"><RealName label={label} name={cluster} /></span>
-    </button>
-  );
-}
-
-function WorkerNodeLink({
-  node,
-  label,
-  onSelectNode,
-}: {
-  node: string;
-  label: string;
-  onSelectNode?: (name: string) => void;
-}) {
-  if (!onSelectNode || !node || node === "—" || node.includes(",")) {
-    return (
-      <span className="worker-chip" title={node || "—"}>
-        <span className="worker-link-label">{label || "—"}</span>
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className="worker-chip worker-chip-link"
-      onClick={() => onSelectNode(node)}
-      title={node}
-    >
-      <span className="worker-link-label">{label}</span>
-    </button>
   );
 }
 import {
