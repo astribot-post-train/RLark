@@ -22,9 +22,11 @@ type parameter struct {
 	required, fromFile bool
 }
 
+var wordStart = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+
 func (p parameter) flag() string {
 	parts := segments(p.path)
-	name := regexp.MustCompile(`([a-z0-9])([A-Z])`).ReplaceAllString(parts[len(parts)-1], "$1-$2")
+	name := wordStart.ReplaceAllString(parts[len(parts)-1], "$1-$2")
 	if p.fromFile {
 		name += "-file"
 	}
@@ -34,7 +36,7 @@ func (p parameter) flag() string {
 func parameters(spec string) []parameter {
 	var list []parameter
 	for _, entry := range strings.Fields(spec) {
-		p := parameter{kind: "string"}
+		var p parameter
 		entry, p.value, _ = strings.Cut(entry, "=")
 		entry, p.required = strings.CutSuffix(entry, "!")
 		p.path, p.kind, _ = strings.Cut(entry, ":")
@@ -50,6 +52,14 @@ type commandFlags struct {
 	data, file, out                     string
 	all, follow                         bool
 	timeout                             time.Duration
+}
+
+// given is a flag's value; "" of a flag the operation does not have.
+func (f *commandFlags) given(flag string) string {
+	if value, ok := f.values[flag]; ok {
+		return *value
+	}
+	return ""
 }
 
 func defineFlags(cmd *cobra.Command, op operation) *commandFlags {
@@ -69,19 +79,7 @@ func defineFlags(cmd *cobra.Command, op operation) *commandFlags {
 		}
 	}
 	for _, p := range f.fieldFlags {
-		usage := "Body field " + p.path
-		switch p.kind {
-		case "list":
-			usage += " (a,b,…)"
-		case "map":
-			usage += " (key=value,…)"
-		case "number", "bool":
-			usage += " (" + p.kind + ")"
-		}
-		if p.required {
-			usage += ", required here or in the body"
-		}
-		define(p, usage)
+		define(p, fieldUsage(p))
 	}
 	for i, p := range f.secretFlags {
 		p.path, p.required = strings.CutSuffix(p.path, "?")
@@ -93,6 +91,30 @@ func defineFlags(cmd *cobra.Command, op operation) *commandFlags {
 		}
 		define(p, usage)
 	}
+	f.defineShared(cmd, op)
+	return f
+}
+
+func fieldUsage(p parameter) string {
+	usage := "Body field " + p.path
+	switch p.kind {
+	case "list":
+		usage += " (a,b,…)"
+	case "map":
+		usage += " (key=value,…)"
+	case "number", "bool":
+		usage += " (" + p.kind + ")"
+	}
+	if p.required {
+		usage += ", required here or in the body"
+	}
+	return usage
+}
+
+// defineShared defines the flags that operations of one kind share: the whole body, where the answer goes, every
+// cluster, and the waiting.
+func (f *commandFlags) defineShared(cmd *cobra.Command, op operation) {
+	flags := cmd.Flags()
 	if op.fields != "" || op.takesBody {
 		flags.StringVarP(&f.data, "data", "d", "", "The body, JSON or YAML; the flags' fields are put into it")
 		flags.StringVarP(&f.file, "file", "f", "", "A file with the body, JSON or YAML (-: standard input)")
@@ -114,7 +136,6 @@ func defineFlags(cmd *cobra.Command, op operation) *commandFlags {
 		flags.BoolVar(&f.follow, "wait", false, "Wait until it is done")
 		flags.DurationVar(&f.timeout, "timeout", 30*time.Minute, "How long to wait")
 	}
-	return f
 }
 
 // body is what the command sends: --data or --file, with what fill makes of filling, the fields' flags and the
@@ -132,7 +153,7 @@ func (f *commandFlags) body(cmd *cobra.Command, c *client, op operation, filling
 		body = merge(body, filled)
 	}
 	for _, p := range f.fieldFlags {
-		given := *f.values[p.flag()]
+		given := f.given(p.flag())
 		if cmd.Flags().Changed(p.flag()) || given != "" && lookup(body, p.path) == nil {
 			value, err := fieldValue(p.kind, given)
 			if err != nil {
@@ -148,7 +169,7 @@ func (f *commandFlags) body(cmd *cobra.Command, c *client, op operation, filling
 		if lookup(body, p.path) != nil {
 			continue
 		}
-		value, err := readSecret(cmd, p, *f.values[p.flag()])
+		value, err := readSecret(cmd, p, f.given(p.flag()))
 		if err != nil {
 			return nil, err
 		}

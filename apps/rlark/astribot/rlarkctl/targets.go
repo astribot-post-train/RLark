@@ -44,21 +44,29 @@ func (o *options) pick(ctx context.Context, c *client, list operation, query url
 	if len(rows) == 0 {
 		return nil, errors.New("--select selects nothing")
 	}
-	// A mistyped path is in no row: != would act on all of them. A column of the list may be empty in all.
-	for _, s := range o.selects {
-		path := s[:strings.IndexAny(s, "=!~")]
-		known := slices.ContainsFunc(strings.Fields(list.columns), func(column string) bool { return strings.HasSuffix(column, "="+path) })
-		if !known && !slices.ContainsFunc(listed, func(row any) bool { return lookup(row, path) != nil }) {
-			return nil, fmt.Errorf("--select %q: nothing listed has %s", s, path)
-		}
-	}
 	columns := strings.Fields(list.columns)
+	if err := knownPaths(o.selects, columns, listed); err != nil {
+		return nil, err
+	}
 	_, name, _ := strings.Cut(columns[0], "=")
 	_, label, _ := strings.Cut(columns[1], "=")
 	for _, row := range rows {
 		targets = append(targets, picked{text(row, name), text(row, "metadata.namespace"), strings.TrimSpace(text(row, name) + " " + text(row, label))})
 	}
 	return targets, nil
+}
+
+// knownPaths refuses a mistyped path, which is in no row: != would act on all of them. A column of the list may be empty
+// in all.
+func knownPaths(selects, columns []string, listed []any) error {
+	for _, s := range selects {
+		path := s[:strings.IndexAny(s, "=!~")]
+		isColumn := slices.ContainsFunc(columns, func(column string) bool { return strings.HasSuffix(column, "="+path) })
+		if !isColumn && !slices.ContainsFunc(listed, func(row any) bool { return lookup(row, path) != nil }) {
+			return fmt.Errorf("--select %q: nothing listed has %s", s, path)
+		}
+	}
+	return nil
 }
 
 // rows are those --select selects, and all of the list.

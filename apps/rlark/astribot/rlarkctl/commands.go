@@ -51,6 +51,16 @@ func apiCommands() []*cobra.Command {
 		group := strings.Fields(op.use)[0]
 		byGroup[group].AddCommand(o.command(op, lists[group]))
 	}
+	o.addComposites(byGroup, lists)
+	commands = append(commands, loginCommand(&o.target), logoutCommand(), o.apiCommand(), o.waitCommand())
+	for _, cmd := range commands {
+		quiet(cmd)
+	}
+	return commands
+}
+
+// addComposites adds the commands that take more than one request, or none of the table's kind, to their groups.
+func (o *options) addComposites(byGroup map[string]*cobra.Command, lists map[string]operation) {
 	byGroup["job"].AddCommand(o.jobWait(lists["job"]), o.jobCleanStart(lists["job"]), o.jobLogs())
 	byGroup["pod"].AddCommand(o.podTerminal(), o.podUpload(), o.podDownload())
 	byGroup["node"].AddCommand(o.nodeRemove(lists["node"]))
@@ -61,11 +71,6 @@ func apiCommands() []*cobra.Command {
 	byGroup["storage"].AddCommand(o.storageUpload(), o.storageDownload())
 	byGroup["sshkey"].AddCommand(o.sshKeyDelete())
 	byGroup["user"].AddCommand(o.userDisabled("disable", true), o.userDisabled("enable", false))
-	commands = append(commands, loginCommand(&o.target), logoutCommand(), o.apiCommand(), o.waitCommand())
-	for _, cmd := range commands {
-		quiet(cmd)
-	}
-	return commands
 }
 
 // quiet: what the server refuses is not a mistake in the command line, whose usage would hide it.
@@ -81,6 +86,17 @@ func (o *options) flags(cmd *cobra.Command) {
 	o.target.flags(flags)
 	flags.StringVarP(&o.output, "output", "o", "table", "table, json or yaml")
 	flags.BoolVarP(&o.yes, "yes", "y", false, "Do it without asking")
+}
+
+// api makes a command's RunE of what it does with the client of the API.
+func (o *options) api(do func(cmd *cobra.Command, c *client, args []string) error) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, args []string) error {
+		c, err := o.client()
+		if err != nil {
+			return err
+		}
+		return do(cmd, c, args)
+	}
 }
 
 // confirm says what is about to happen and goes on at yes; nothing is asked of a program, which must say --yes.
