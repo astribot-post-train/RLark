@@ -3,10 +3,14 @@
 # whose address changed since its cluster was made. It serves a control plane
 # made by hand with kubeadm init (the cloud GPU cluster's); one control-plane.sh
 # made names its addresses. Sourced by upgrade.sh.
+#
+# phase_certs says for the other functions where the node's API server ($endpoint) and
+# its etcd ($client, $peer) are and which certificates lack a name of theirs ($lacking);
+# keep_before_reissue where the old ones are kept ($dir) and how they come back ($undo).
 
 phase_certs() {
   M=/etc/kubernetes/manifests P=/etc/kubernetes/pki
-  [ -e $M/kube-apiserver.yaml ] || { stamp "not a control-plane node: no certificates to look at"; exit 0; }
+  [ -e $M/kube-apiserver.yaml ] || { stamp "not a control-plane node: no certificates to look at"; return 0; }
   # What the node is reached at: where its API server and its etcd say they
   # are (the manifests are what an address change is made in), and its
   # address in the station's tunnel, which no kubeadm configuration names.

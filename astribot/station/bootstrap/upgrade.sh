@@ -14,16 +14,6 @@ set -eu
 . "$B/lib-tunnel.sh"
 . "$B/lib-runtime.sh"
 . "$B/lib-kubelet.sh"
-BIN=$(dirname "$(systemctl show kubelet -p ExecStart --value | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p')")
-[ -x "$BIN/kubelet" ] || fail "cannot find the kubelet binary of kubelet.service"
-SOCKET=$(kubelet_socket)
-[ -x "$(ctr_of "$SOCKET")" ] || fail "cannot find ctr beside the containerd of $SOCKET"
-from=$("$BIN/kubelet" --version | awk '{print $2}')
-keep=/var/backups/rlark-kube-upgrade/$from
-[ "$PHASE" = rollback ] || install -d "$keep"
-# kubectl and kubeadm are the node's own where it has them; a node joined by
-# the installer has the kubelet alone, and uses the bundle's.
-export PATH="$BIN:$PATH:$B/bin"
 admin() { kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system "$@"; }
 as_node() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf "$@"; }
 WATCHDOG=rlark-kube-upgrade-watchdog
@@ -33,6 +23,23 @@ disarm() {
   rm -f /etc/systemd/system/$WATCHDOG.timer /etc/systemd/system/$WATCHDOG.service "$WATCH/restore.sh"
   systemctl daemon-reload
 }
+
+# find_node: what every phase works on: the directory of the node's kubelet (BIN), its
+# runtime (SOCKET), its version ($from), where what an upgrade replaces is kept ($keep)
+# and its name ($node), which upgrade-cluster.sh gives.
+find_node() {
+  BIN=$(dirname "$(systemctl show kubelet -p ExecStart --value | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p')")
+  [ -x "$BIN/kubelet" ] || fail "cannot find the kubelet binary of kubelet.service"
+  SOCKET=$(kubelet_socket)
+  [ -x "$(ctr_of "$SOCKET")" ] || fail "cannot find ctr beside the containerd of $SOCKET"
+  from=$("$BIN/kubelet" --version | awk '{print $2}')
+  keep=/var/backups/rlark-kube-upgrade/$from
+  node=${NODE_NAME:-$(node_name)}
+  # kubectl and kubeadm are the node's own where it has them; a node joined by
+  # the installer has the kubelet alone, and uses the bundle's.
+  export PATH="$BIN:$PATH:$B/bin"
+}
+
 # swap_would_stop_a_kubelet: swap is on, and this node's kubelet is not configured
 # for it. A kubelet checks for swap only when it starts: on a node where swap was
 # turned on under a running one, no kubelet starts again, the old one included.
@@ -41,43 +48,44 @@ swap_would_stop_a_kubelet() {
     ! grep -rqs -E '^failSwapOn: *false' /var/lib/kubelet/config.yaml /etc/kubernetes/kubelet.conf.d &&
     ! grep -qs -e '--fail-swap-on=false' /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet
 }
-# Nothing is changed on such a node.
-if [ "$PHASE" != rollback ] && swap_would_stop_a_kubelet; then
-  fail "swap is on ($(sed -n 2p /proc/swaps | cut -d' ' -f1)) and this node's kubelet is not configured for it (failSwapOn: false): a restarted kubelet would exit at once. Turn the swap off or declare failSwapOn: false for the node, then upgrade it"
-fi
-
-# The node's name: upgrade-cluster.sh names it; run by hand, lib.sh's node_name.
-node=${NODE_NAME:-$(node_name)}
+# prepare_node: before every phase but the rollback. Nothing is changed on a node whose
+# kubelet would not start again.
+prepare_node() {
+  install -d "$keep"
+  ! swap_would_stop_a_kubelet ||
+    fail "swap is on ($(sed -n 2p /proc/swaps | cut -d' ' -f1)) and this node's kubelet is not configured for it (failSwapOn: false): a restarted kubelet would exit at once. Turn the swap off or declare failSwapOn: false for the node, then upgrade it"
+}
 
 phase_images() {
   # The control plane's images on every node: CoreDNS, which the control
   # plane's upgrade replaces, may be placed on any of them, and a node may
   # reach no registry that has it (a robot).
   import_images "$B/images"
-  [ ! -d "$B/images/control-plane" ] || import_images "$B/images/control-plane"
+  import_images "$B/images/control-plane"
   stamp "images of $KUBE_VERSION imported and pinned"
 }
 
 phase_control() {
   phase_images
   keep_before_upgrade
+  options=
   # kubeadm writes the kubelet's configuration anew from the cluster's.
-  patches=
   if [ -s "$keep/kubelet-overrides.yaml" ]; then
     install -d "$keep/patches"
     cp "$keep/kubelet-overrides.yaml" "$keep/patches/kubeletconfiguration+merge.yaml"
-    patches="--patches $keep/patches"
+    options="--patches $keep/patches"
     stamp "kept from this node's kubelet configuration: $(grep -v -E '^(apiVersion|kind):' "$keep/kubelet-overrides.yaml" | grep -E '^[a-zA-Z]' | cut -d: -f1 | tr '\n' ' ')"
   fi
   install -m 755 "$B/bin/kubeadm" "$BIN/kubeadm"
   preflight=$(cgroup_v1)
+  [ -z "$preflight" ] || options="$options --ignore-preflight-errors=$preflight"
   if [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
-    upgrade_node_configuration
+    upgrade_node_configuration $options
   elif [ "$(control_plane_versions)" = "$KUBE_VERSION" ]; then
     rewrite_controller_manager
   else
     logged "$keep/upgrade-apply.log" "kubeadm upgrade apply" \
-      kubeadm upgrade apply "$KUBE_VERSION" --yes $patches ${preflight:+--ignore-preflight-errors=$preflight}
+      kubeadm upgrade apply "$KUBE_VERSION" --yes $options
     stamp "control plane at $KUBE_VERSION"
   fi
 }
@@ -134,13 +142,14 @@ rewrite_controller_manager() {
   stamp "control plane at $KUBE_VERSION already: the controller manager's manifest written from the cluster's configuration"
 }
 
+# upgrade_node_configuration OPTION...: kubeadm upgrade node with the options.
 upgrade_node_configuration() {
   # kubeadm reads the node's runtime socket from an annotation of the Node,
   # which a node that was not joined by kubeadm join alone may lack.
   [ -n "$(as_node get node "$node" -o jsonpath='{.metadata.annotations.kubeadm\.alpha\.kubernetes\.io/cri-socket}')" ] ||
     as_node annotate node "$node" "kubeadm.alpha.kubernetes.io/cri-socket=unix://$SOCKET" >/dev/null
   logged "$keep/upgrade-node.log" "kubeadm upgrade node" \
-    kubeadm upgrade node $patches ${preflight:+--ignore-preflight-errors=$preflight}
+    kubeadm upgrade node "$@"
   stamp "node configuration at $KUBE_VERSION"
 }
 
@@ -150,12 +159,14 @@ phase_runtime() {
   running=$("/proc/$(socket_pid "$SOCKET")/exe" --version | awk '{print $3}' | sed 's/^v//')
   # A runtime as new as the bundle's or newer is not replaced by it.
   if [ "$bundled" = "$running" ] || [ "$(printf '%s\n%s\n' "$bundled" "$running" | sort -V | tail -1)" != "$bundled" ]; then
-    stamp "the kubelet runs on containerd $running ($SOCKET), not older than the bundle's $bundled: kept"; exit 0
+    stamp "the kubelet runs on containerd $running ($SOCKET), not older than the bundle's $bundled: kept"
+    return 0
   fi
   # A machine's own containerd stays: it may hold what the machine needs of
   # it (the NVIDIA runtime of a GPU node), and the kubelet runs on it.
   if [ "$SOCKET" != $fleet ]; then
-    stamp "the kubelet runs on the machine's containerd $running ($SOCKET): kept"; exit 0
+    stamp "the kubelet runs on the machine's containerd $running ($SOCKET): kept"
+    return 0
   fi
   install -d /opt/rlark/bin
   for binary in containerd containerd-shim-runc-v2 ctr runc; do
@@ -168,7 +179,7 @@ phase_runtime() {
 }
 
 phase_kubelet() {
-  [ "$from" != "$KUBE_VERSION" ] || { stamp "the kubelet is already $KUBE_VERSION"; exit 0; }
+  [ "$from" != "$KUBE_VERSION" ] || { stamp "the kubelet is already $KUBE_VERSION"; return 0; }
   # kubectl is replaced where the node has one; none is given to a node without.
   if [ ! -e "$keep/bin/kubelet" ]; then
     install -d "$keep/bin"
@@ -236,18 +247,12 @@ phase_confirm() {
   [ "$from" = "$KUBE_VERSION" ] || fail "the node runs $from, not $KUBE_VERSION: $(cat "$WATCH/restored" 2>/dev/null)"
   disarm
   stamp "watchdog removed: the node stays on $KUBE_VERSION"
-  # A node whose tunnel is a host service gets the bundle's station-gateway
-  # here: no DaemonSet brings it one. The interface stays up across the restart.
-  if systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 && ! cmp -s "$B/bin/station-gateway" /opt/rlark/bin/station-gateway; then
-    (TUNNEL_INTERFACE=$(sed -n 's/.*addr show dev \([^ ]*\) .*/\1/p' /etc/systemd/system/rlark-station-gateway.service)
-     install -m 755 "$B/bin/station-gateway" /opt/rlark/bin/station-gateway
-     tunnel_service
-     [ "${changed:-}" = tunnel ] || systemctl restart rlark-station-gateway)
-    stamp "the tunnel service runs the station-gateway of this bundle"
-  fi
+  renew_tunnel_service
   # The kubelet's settings of this bundle, on a node the installer made.
   if [ -e /etc/kubernetes/kubelet.conf.d/10-rlark.conf ]; then
-    (changed=; kubelet_settings; [ -z "$changed" ] || systemctl restart kubelet)
+    changed=
+    kubelet_settings
+    [ -z "$changed" ] || systemctl restart kubelet
     stamp "the kubelet has this bundle's settings"
   fi
   # The node's install annotations follow it (lib.sh, node_install): the
@@ -257,10 +262,24 @@ phase_confirm() {
     "rlark.io/node-install-spec=$(cat "$B/tag").$(cat /etc/rlark/node-install)" rlark.io/node-install-state=ok >/dev/null
 }
 
+# renew_tunnel_service: a node whose tunnel is a host service gets the bundle's
+# station-gateway and its unit. The program is station-agent-host's to keep after that,
+# at its image's version; the unit is nobody else's. The interface stays up across the restart.
+renew_tunnel_service() {
+  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || return 0
+  ! cmp -s "$B/bin/station-gateway" /opt/rlark/bin/station-gateway || return 0
+  TUNNEL_INTERFACE=$(sed -n 's/.*addr show dev \([^ ]*\) .*/\1/p' /etc/systemd/system/rlark-station-gateway.service)
+  install -m 755 "$B/bin/station-gateway" /opt/rlark/bin/station-gateway
+  changed=
+  tunnel_service
+  [ "$changed" = tunnel ] || systemctl restart rlark-station-gateway
+  stamp "the tunnel service runs the station-gateway of this bundle"
+}
+
 phase_rollback() {
   disarm
   keep=/var/backups/rlark-kube-upgrade/$KUBE_VERSION
-  [ -d "$keep/etc-kubernetes" ] || { stamp "nothing of $KUBE_VERSION is kept under $keep: this node was not upgraded from it"; exit 0; }
+  [ -d "$keep/etc-kubernetes" ] || { stamp "nothing of $KUBE_VERSION is kept under $keep: this node was not upgraded from it"; return 0; }
   if [ -e "$keep/etc-kubernetes/manifests/kube-apiserver.yaml" ]; then
     roll_back_control_plane
   else
@@ -299,6 +318,8 @@ roll_back_control_plane() {
   install -m 755 "$keep/kubeadm" "$BIN/kubeadm"
 }
 
+find_node
+[ "$PHASE" = rollback ] || prepare_node
 case $PHASE in
 certs) . "$B/upgrade-certs.sh"; phase_certs ;;
 images) phase_images ;;
