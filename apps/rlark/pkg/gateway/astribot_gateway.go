@@ -13,10 +13,12 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 
+	rlarkclient "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/typed/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -247,7 +249,10 @@ func (g *Gateway) registerStationRoutes(adminAPI *gin.RouterGroup) {
 	adminAPI.PUT("/station/site-network/sites/:site/discovery", g.handleUpdateSiteDiscovery)
 	adminAPI.GET("/station/site-network/sites/:site/scan", g.handleGetDiscoveryScan)
 	adminAPI.POST("/station/site-network/sites/:site/scan", g.handleStartDiscoveryScan)
-	g.registerRobotModelRoutes(adminAPI)
+	stations.RobotModelRoutes{
+		Station:   g.stationClient,
+		NodeJoins: func() rlarkclient.NodeJoinInterface { return g.kubeClient.RlinfV1alpha1().NodeJoins() },
+	}.Register(adminAPI)
 }
 
 // registerJoinRoutes registers the administrator's routes by which machines become nodes and clusters are provisioned.

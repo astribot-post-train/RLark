@@ -1,7 +1,6 @@
 package stations
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 
@@ -10,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 
+	rlarkclient "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/typed/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -18,8 +18,8 @@ var RobotModelsResource = stationv1alpha1.GroupVersion.WithResource("robotmodels
 
 // RobotModelRoutes holds the data readers for the administrator model catalog.
 type RobotModelRoutes struct {
-	Station        dynamic.Interface
-	NodeJoinModels func(context.Context) ([]string, error)
+	Station   dynamic.Interface
+	NodeJoins func() rlarkclient.NodeJoinInterface
 }
 
 func (r RobotModelRoutes) Register(admin *gin.RouterGroup) {

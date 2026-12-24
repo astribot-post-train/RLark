@@ -7,6 +7,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -102,9 +103,12 @@ func (r RobotModelRoutes) countNodeAdmissions(ctx context.Context, references ro
 }
 
 func (r RobotModelRoutes) countNodeJoins(ctx context.Context, references robotModelReferences) error {
-	models, err := r.NodeJoinModels(ctx)
-	for _, model := range models {
-		references.of(model).NodeJoins++
+	joins, err := r.NodeJoins().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
 	}
-	return err
+	for _, join := range joins.Items {
+		references.of(join.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation]).NodeJoins++
+	}
+	return nil
 }
