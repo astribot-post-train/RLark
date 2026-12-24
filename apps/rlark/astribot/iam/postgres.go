@@ -3,19 +3,14 @@ package iam
 import (
 	"context"
 	"database/sql"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"time"
 
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/driver/pgdriver"
 )
-
-//go:embed migrations/*.sql
-var migrationFiles embed.FS
 
 type PostgresStore struct{ db *bun.DB }
 
@@ -25,92 +20,6 @@ func rollbackIAMTransaction(tx bun.Tx, result *error) {
 	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 		*result = errors.Join(*result, fmt.Errorf("roll back IAM transaction: %w", err))
 	}
-}
-
-func (s *PostgresStore) MigrateAndBootstrap(ctx context.Context) (result error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin IAM migration transaction: %w", err)
-	}
-	defer rollbackIAMTransaction(tx, &result)
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(731942816)`); err != nil {
-		return fmt.Errorf("lock IAM migrations: %w", err)
-	}
-	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS astribot_iam_schema_migrations (
-		version BIGINT PRIMARY KEY,
-		applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
-		return fmt.Errorf("create IAM migration table: %w", err)
-	}
-	entries, err := fs.ReadDir(migrationFiles, "migrations")
-	if err != nil {
-		return fmt.Errorf("read IAM migrations: %w", err)
-	}
-	for _, entry := range entries {
-		if err := applyMigration(ctx, tx, entry.Name()); err != nil {
-			return err
-		}
-	}
-	if err := bootstrapUsers(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit IAM migrations: %w", err)
-	}
-	return nil
-}
-
-// applyMigration applies the migration file (<version>_<name>.sql) unless the database already has its version.
-func applyMigration(ctx context.Context, tx bun.Tx, file string) error {
-	var version int64
-	if _, err := fmt.Sscanf(file, "%d_", &version); err != nil {
-		return fmt.Errorf("invalid migration filename %q", file)
-	}
-	var applied bool
-	query := `SELECT EXISTS (SELECT 1 FROM astribot_iam_schema_migrations WHERE version=?)`
-	if err := tx.QueryRowContext(ctx, query, version).Scan(&applied); err != nil {
-		return fmt.Errorf("check IAM migration %d: %w", version, err)
-	}
-	if applied {
-		return nil
-	}
-	statements, err := migrationFiles.ReadFile("migrations/" + file)
-	if err != nil {
-		return fmt.Errorf("read IAM migration %d: %w", version, err)
-	}
-	if _, err := tx.ExecContext(ctx, string(statements)); err != nil {
-		return fmt.Errorf("apply IAM migration %d: %w", version, err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO astribot_iam_schema_migrations(version) VALUES (?)`, version); err != nil {
-		return fmt.Errorf("record IAM migration %d: %w", version, err)
-	}
-	return nil
-}
-
-// bootstrapUsers creates the first accounts of an installation that has none. Once any account exists the built-in
-// ones are an administrator's to delete, and a restart must not bring them back with their documented passwords.
-func bootstrapUsers(ctx context.Context, tx bun.Tx) error {
-	var hasUsers bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM astribot_iam_users)`).Scan(&hasUsers); err != nil {
-		return fmt.Errorf("check IAM users: %w", err)
-	}
-	if hasUsers {
-		return nil
-	}
-	for _, account := range []struct {
-		id, username, display string
-		role                  Role
-		password              string
-	}{
-		{"u_admin", "admin", "Administrator", RoleAdmin, "astribot"},
-		{"u_user", "user", "Operator", RoleOperator, "123"},
-	} {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO astribot_iam_users(id,username,display_name,role,password_hash)
-			VALUES(?,?,?,?,?)`,
-			account.id, account.username, account.display, account.role, hashPassword(account.password)); err != nil {
-			return fmt.Errorf("bootstrap IAM user %s: %w", account.username, err)
-		}
-	}
-	return nil
 }
 
 var (
@@ -134,6 +43,23 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	return u, err
 }
 
+// scanAll reads every row of a query; no rows are an empty list, never nil.
+func scanAll[T any](rows *sql.Rows, err error, scan func(*sql.Rows) (T, error)) ([]T, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := []T{}
+	for rows.Next() {
+		one, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, one)
+	}
+	return all, rows.Err()
+}
+
 // updatedOne is the outcome of a statement about one row, which must exist.
 func updatedOne(result sql.Result, err error) error {
 	if err != nil {
@@ -155,19 +81,7 @@ func (s *PostgresStore) GetUser(ctx context.Context, id string) (User, error) {
 
 func (s *PostgresStore) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+userColumns+` FROM astribot_iam_users u ORDER BY u.username`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	users := []User{}
-	for rows.Next() {
-		u, err := scanUser(rows)
-		if err != nil {
-			return nil, err
-		}
-		users = append(users, u)
-	}
-	return users, rows.Err()
+	return scanAll(rows, err, func(row *sql.Rows) (User, error) { return scanUser(row) })
 }
 
 func (s *PostgresStore) CreateUser(ctx context.Context, u User) error {
@@ -260,22 +174,13 @@ func (s *PostgresStore) DeleteSession(ctx context.Context, id string) error {
 }
 
 func (s *PostgresStore) ListSessions(ctx context.Context, userID, currentID string) ([]SessionView, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,created_at,last_seen_at,expires_at,user_agent,ip,revoked_at
+	rows, err := s.db.QueryContext(ctx, `SELECT id,created_at,last_seen_at,expires_at,user_agent,ip
 		FROM astribot_iam_sessions WHERE user_id=? ORDER BY created_at DESC`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []SessionView{}
-	for rows.Next() {
-		var v SessionView
-		if err := rows.Scan(&v.ID, &v.CreatedAt, &v.LastSeenAt, &v.ExpiresAt, &v.UserAgent, &v.IP, &v.RevokedAt); err != nil {
-			return nil, err
-		}
+	return scanAll(rows, err, func(row *sql.Rows) (v SessionView, err error) {
+		err = row.Scan(&v.ID, &v.CreatedAt, &v.LastSeenAt, &v.ExpiresAt, &v.UserAgent, &v.IP)
 		v.Current = v.ID == currentID
-		out = append(out, v)
-	}
-	return out, rows.Err()
+		return v, err
+	})
 }
 
 func (s *PostgresStore) DeleteOtherSessions(ctx context.Context, userID, currentID string) error {
@@ -306,19 +211,12 @@ func (s *PostgresStore) ListAudit(ctx context.Context, actor, action, result str
 		WHERE (?='' OR actor=?) AND (?='' OR action=?) AND (?='' OR result=?)
 		ORDER BY ts DESC,id DESC LIMIT ?`,
 		actor, actor, action, action, result, result, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []AuditEvent{}
-	for rows.Next() {
-		var e AuditEvent
+	return scanAll(rows, err, func(row *sql.Rows) (e AuditEvent, err error) {
 		var detail []byte
-		if err := rows.Scan(&e.ID, &e.Time, &e.Actor, &e.ActorID, &e.Action, &e.Target, &e.Result, &e.IP, &detail); err != nil {
-			return nil, err
+		if err := row.Scan(&e.ID, &e.Time, &e.Actor, &e.ActorID, &e.Action, &e.Target, &e.Result, &e.IP, &detail); err != nil {
+			return e, err
 		}
 		_ = json.Unmarshal(detail, &e.Detail)
-		out = append(out, e)
-	}
-	return out, rows.Err()
+		return e, nil
+	})
 }

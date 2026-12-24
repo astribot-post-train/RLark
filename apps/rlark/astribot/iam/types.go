@@ -66,12 +66,11 @@ type Store interface {
 }
 
 type SessionView struct {
-	ID         string     `json:"id"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	LastSeenAt time.Time  `json:"lastSeenAt"`
-	ExpiresAt  time.Time  `json:"expiresAt"`
-	UserAgent  string     `json:"userAgent"`
-	IP         string     `json:"ip"`
-	Current    bool       `json:"current"`
-	RevokedAt  *time.Time `json:"revokedAt"`
+	ID         string    `json:"id"`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastSeenAt time.Time `json:"lastSeenAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	UserAgent  string    `json:"userAgent"`
+	IP         string    `json:"ip"`
+	Current    bool      `json:"current"`
 }
