@@ -895,7 +895,7 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
     2 minutes."""
     robot = Robot(tmp_path)
     robot.recovery.stuck.add("head")
-    robot.recovery.records["head"]["last_result"] = camera_reasons.STUCK.text
+    robot.recovery.note("head", last_result=camera_reasons.STUCK.text)
     robot.sending.discard("head")
     robot.recovery.retried_at = 0.0
     robot.run(200)

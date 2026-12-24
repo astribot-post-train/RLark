@@ -28,7 +28,7 @@ def report(cameras, recovery, now, wall):
     else:
         overall = "degraded" if "slow" in states.values() or recovery.stops >= LINK_STOPS else "ok"
     return dict(state=overall, updated_at=round(wall(), 1), cameras={
-        view: dict(recovery.records[view], state=states[view],
+        view: dict(vars(recovery.records[view]), state=states[view],
                    fps=cameras.fps(view), age_seconds=cameras.age(view, now))
         for view in cameras.views})
 
