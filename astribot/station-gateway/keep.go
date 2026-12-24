@@ -200,26 +200,16 @@ func (k *keeper) pass() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, _ := os.ReadFile(k.target + trialMark)
-	trial, _, _ := strings.Cut(strings.TrimSpace(string(data)), " ")
-	if trial == own {
+	switch trial := k.trial(); {
+	case trial == own:
 		// A trial this program began and did not see the end of.
 		if _, err = k.endOutdated(); err != nil {
 			return "", err
 		}
 		return k.judge(own)
-	}
-	if trial != "" {
-		// A trial of another version: the program before it is the known one.
-		if err = k.replaceProgram(k.target + previousProgram); err != nil {
-			return "", err
-		}
-		if err = os.Remove(k.target + trialMark); err != nil {
-			return "", err
-		}
-		return "took back an unfinished trial", nil
-	}
-	if k.rejected(own) {
+	case trial != "":
+		return k.takeBack()
+	case k.rejected(own):
 		return "rejected", nil
 	}
 	theirs, err := digest(k.target)
@@ -240,6 +230,24 @@ func (k *keeper) pass() (string, error) {
 		return "replaced; the program before it was not running, so this one was not judged", nil
 	}
 	return k.judge(own)
+}
+
+// trial is the digest of the program on trial, "" for none.
+func (k *keeper) trial() string {
+	mark, _ := os.ReadFile(k.target + trialMark)
+	digest, _, _ := strings.Cut(strings.TrimSpace(string(mark)), " ")
+	return digest
+}
+
+// takeBack ends the trial of another version: the program before it is the known one.
+func (k *keeper) takeBack() (string, error) {
+	if err := k.replaceProgram(k.target + previousProgram); err != nil {
+		return "", err
+	}
+	if err := os.Remove(k.target + trialMark); err != nil {
+		return "", err
+	}
+	return "took back an unfinished trial", nil
 }
 
 // judge ends the trial of this program: it stays, or the one before it comes back and this version is not tried again.
