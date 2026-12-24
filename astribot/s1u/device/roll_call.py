@@ -208,9 +208,9 @@ class RollCall:
             if stopped and not self.pose.mover.moving:
                 self.update(operation, "closed" if reason == "stop" else "failed", reason)
                 return
-            if not stopped or self.pose.mover.report["reason"] == "not_stopped":
-                if self.under_way.current["phase"] != "stop_unconfirmed":
-                    self.update(operation, "stop_unconfirmed", reason)
+            unconfirmed = not stopped or self.pose.mover.report["reason"] == "not_stopped"
+            if unconfirmed and self.under_way.current["phase"] != "stop_unconfirmed":
+                self.update(operation, "stop_unconfirmed", reason)
             time.sleep(1.0)
 
     def serve(self):

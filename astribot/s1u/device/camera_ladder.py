@@ -4,8 +4,6 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import Optional
 
-from camera_reasons import STUCK_STEP
-
 RESTART_SECONDS = (45.0, 900.0)  # the pause after a camera's first step, doubled after each up to the second
 
 
@@ -78,8 +76,3 @@ class Ladder:
             else:
                 place.next_at = now + RESTART_SECONDS[0]
         self.mark(views, now, last_action="driver_restart", last_result=result)
-
-    def give_up(self, view, reason):
-        """``view`` stuck for ``reason`` (camera_reasons.Reason)."""
-        self.note(view, step=STUCK_STEP, attempts=self.places[view].attempts, next_attempt_at=None,
-                  last_action="stuck", last_result=reason.text, reason=reason.code, diagnosis=None)

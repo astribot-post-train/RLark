@@ -155,12 +155,6 @@ def install():
         owner.write("s1u-robot\n")
 
 
-def leave_the_robots_cpus():
-    """What this container runs on the host every minute stays with it. Only on a robot: another node need not have
-    these CPUs."""
-    kube.leave_the_robots_cpus(kube.profile(f"{SOURCE}/node_profile.env"))
-
-
 def keep_host():
     """What needs no API server: a robot cut off from the site still follows its profile."""
     kube.replace(f"{node_host.HOST}/operator_keys", open(SSH_KEYS).read() if os.path.exists(SSH_KEYS) else "")
@@ -177,7 +171,7 @@ def node_category():
             print("the Node is not reached, again in a minute: %s" % error, flush=True)
         installed = os.environ["S1U_NODE_WANTED"] != "removed" and os.path.exists(RESTART_OWNER)
         if installed:
-            leave_the_robots_cpus()
+            kube.leave_the_robots_cpus(kube.profile(f"{SOURCE}/node_profile.env"))
             keep_host()
         time.sleep(10 if installed and link_restart.relink() else 60)
 
@@ -200,7 +194,8 @@ def main():
         *HOST_FILES, "node_spec.py"))).hexdigest()[:16]
     # The Addon's timeSource: declared, the clock must be locked to it. An empty one comes as no variable at all.
     source = os.environ.get("S1U_SITE_TIME_SOURCE", "")
-    leave_the_robots_cpus()
+    # What this container runs on the host every minute stays with it. Only a robot is sure to have these CPUs.
+    kube.leave_the_robots_cpus(kube.profile(f"{SOURCE}/node_profile.env"))
     requested = threading.Event()
     threading.Thread(target=watch, args=(requested,), daemon=True).start()
     while True:

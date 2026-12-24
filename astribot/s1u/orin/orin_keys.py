@@ -39,9 +39,8 @@ def place_adb_key(login, key):
 
 def place_operator_keys(login, key):
     """People's keys as the account's: (the steps taken, what the Orin is known by for the Node)."""
-    wanted = []
-    if os.path.exists(SSH_KEYS):
-        wanted = sorted(line for line in Path(SSH_KEYS).read_text().splitlines() if line.strip())
+    page = Path(SSH_KEYS).read_text().splitlines() if os.path.exists(SSH_KEYS) else []
+    wanted = sorted(line for line in page if line.strip())
     read = login.read(key, dict(
         placed=LISTED,
         host="cut -d' ' -f1,2 /etc/ssh/ssh_host_*_key.pub | tr '\\n' ','",

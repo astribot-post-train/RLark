@@ -75,10 +75,8 @@ def surplus(chain, held):
         if len(following) > 1:
             doubled += [group for group in (following, serving) if len(group) > 1]
     read = [[copy for copy in group if copy["stdout"] in held] for group in doubled]
-    if all(len(group) == 1 for group in read):
-        kept = [copy for group in read for copy in group]
-    else:
-        kept = [max(group, key=lambda copy: copy["start"]) for group in doubled]
+    one_each = all(len(group) == 1 for group in read)
+    kept = sum(read, []) if one_each else [max(group, key=lambda copy: copy["start"]) for group in doubled]
     return [copy for group in doubled for copy in group if not any(copy is one for one in kept)]
 
 

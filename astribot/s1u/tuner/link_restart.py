@@ -19,11 +19,6 @@ def asked_restart():
     return asked if link.get("state") == "down" and asked and asked["at"] >= booted else None
 
 
-def record():
-    """The file of what became of the last request this boot."""
-    return f"{node_host.HOST}/link-restart.json"
-
-
 def refusal(tried, held, mine):
     """Why the robot is not held for the restart now, or "": ``tried`` is what became of it, ``held`` the lease, which
     is ``mine`` when it was taken for it."""
@@ -41,7 +36,8 @@ def relink():
     asked = asked_restart()
     if not asked:
         return False
-    tried, held = node_host.read_json(record()), node_host.read_json(f"{node_host.HOST}/maintenance")
+    record = f"{node_host.HOST}/link-restart.json"  # what became of the last request this boot
+    tried, held = node_host.read_json(record), node_host.read_json(f"{node_host.HOST}/maintenance")
     if tried.get("id") != asked["id"]:
         tried = {}
     of, now = "link restart %d" % asked["id"], time.time()
@@ -53,7 +49,7 @@ def relink():
     since = held["since"] if mine else now
     if now - tried.get("restarted_at", since) > LOWER_SECONDS:
         print("%s: not restarted within %d s; the lease is given up" % (of, LOWER_SECONDS), flush=True)
-        kube.replace(record(), json.dumps(dict(id=asked["id"], given_up=True)))
+        kube.replace(record, json.dumps(dict(id=asked["id"], given_up=True)))
         lease()
         return False
     lease(kind="host", of=of, power=CEILING["host"], why="restarting the robot: %s" % asked["why"], since=since,
@@ -62,5 +58,5 @@ def relink():
     if up:
         print("%s: lowering the robot: %s" % (of, up), flush=True)
     elif not tried and node_host.host("reboot")[0] == 0:
-        kube.replace(record(), json.dumps(dict(id=asked["id"], restarted_at=now)))
+        kube.replace(record, json.dumps(dict(id=asked["id"], restarted_at=now)))
     return True

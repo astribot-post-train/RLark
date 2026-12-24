@@ -229,10 +229,9 @@ def failed_already(work, seen, attempt):
     if attempt.over:
         return Step("failed", attempt.over)
     before = kube.noted(seen.annotations, MAINTENANCE)
-    failed_before = before.get("of") == work.of and before.get("state") == "failed"
+    failed_before = (before.get("of"), before.get("state")) == (work.of, "failed")
     if failed_before and seen.now < before.get("retry", 0):
         return Step("failed", before["why"], retry=before["retry"])
-    return None
 
 
 def under_lease(work, held, now):

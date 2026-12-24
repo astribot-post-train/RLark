@@ -7,7 +7,7 @@ from camera_driver import DriverRestarts
 from camera_ladder import RESTART_SECONDS, Ladder
 from camera_orin import VENDOR, VIEWS, OrinRequest, usb_devices
 from camera_reasons import (ALL_SILENT, HEAD_CHECKS, MISWIRED, NO_DEVICE, NO_DIAGNOSIS, NO_SERVICE, OFF_BUS,
-                            RESET_FAILED, STUCK, SUSPECT, UNANSWERING, Reason)
+                            RESET_FAILED, STUCK, STUCK_STEP, SUSPECT, UNANSWERING, Reason)
 from camera_wiring import MEAN_SECONDS, Wiring
 
 SLOW_FPS, SLOW_SECONDS, SLOW_RESTART_SECONDS = 10.0, 30.0, 3600.0
@@ -74,7 +74,8 @@ class Recovery:
         """The cameras of ``reasons`` stuck, each for its Reason, and their facts asked of the orin container."""
         self.retried_at = now
         for view, reason in reasons.items():
-            self.ladder.give_up(view, reason)
+            self.ladder.note(view, step=STUCK_STEP, attempts=self.ladder.places[view].attempts, next_attempt_at=None,
+                             last_action="stuck", last_result=reason.text, reason=reason.code, diagnosis=None)
         self.diagnosis.ask(self.diagnosis.views + list(reasons), now)
 
     def tick(self, now):

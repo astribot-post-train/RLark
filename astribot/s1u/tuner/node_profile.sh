@@ -110,14 +110,13 @@ ssh_file() {  # ssh_file ACCOUNT NAME: the path of a file of the account's .ssh
 }
 
 accounts_without_orin() {  # the client accounts that do not know the Orin by its host keys ($STATE/orin_host_keys)
-  local account known have wanted
-  wanted=$(sort "$STATE/orin_host_keys")
+  local account known have
   for account in $S1U_ORIN_CLIENTS; do
     known=$(ssh_file "$account" known_hosts)
     # Both fail where the account does not know the Orin yet (no known_hosts, or a line with its address and no key).
     have=$(ssh-keygen -F "$S1U_ORIN_IP_ADDRESS" -f "$known" 2> /dev/null | grep -v '^#' \
       | awk '{print $2, $3}' | sort || true)
-    [[ $have == "$wanted" ]] || echo "$account"
+    [[ $have == "$(sort "$STATE/orin_host_keys")" ]] || echo "$account"
   done
 }
 
