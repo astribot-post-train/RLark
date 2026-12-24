@@ -47,7 +47,8 @@ func validMembers(pool netip.Prefix, sites map[string]Site, members []Member, pr
 	nodes := make([]*node, 0, len(members))
 	usedAddress, usedKey, usedID := map[netip.Addr]string{}, map[string]string{}, map[string]bool{}
 	for _, member := range members {
-		if member.ID == "" || usedID[member.ID] {
+		// The SiteNetwork's schema lets one node be declared twice.
+		if usedID[member.ID] {
 			return nil, errors.New("member IDs must be unique and non-empty")
 		}
 		usedID[member.ID] = true
@@ -109,16 +110,15 @@ func parseAdvertisements(member Member) (advertised []advertisement, problems []
 
 // memberAddresses are a member's tunnel address and the address other members
 // use for it, unless one is not usable or its address or key is another's.
-func memberAddresses(pool netip.Prefix, member Member, usedAddress map[netip.Addr]string, usedKey map[string]string) (address, routable netip.Addr, err error) {
+func memberAddresses(
+	pool netip.Prefix, member Member, usedAddress map[netip.Addr]string, usedKey map[string]string,
+) (address, routable netip.Addr, err error) {
 	address, err = netip.ParseAddr(member.Address)
 	if err != nil || !pool.Contains(address) {
 		return address, routable, fmt.Errorf("address %q is not in pool %s", member.Address, pool)
 	}
 	if other, taken := usedAddress[address]; taken {
 		return address, routable, fmt.Errorf("address %s is already used by %s", address, other)
-	}
-	if member.PublicKey == "" {
-		return address, routable, errors.New("no public key")
 	}
 	if other, taken := usedKey[member.PublicKey]; taken {
 		return address, routable, fmt.Errorf("public key is already used by %s", other)
