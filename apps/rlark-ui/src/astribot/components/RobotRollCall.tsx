@@ -1,21 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { stationsApi, type RobotRollCallPhase, type RobotRollCallResult } from "../api.js";
 import { bilingual } from "../i18n.js";
 import { randomUUID } from "../lib/randomUUID.js";
 import { robotPowerNote } from "../lib/robotPower.js";
 import { requestRollCall, rollCallActive, rollCallBlockReason, rollCallStatus } from "../lib/robotRollCall.js";
 
-function useRollCallPoller(
-  node: string,
-  namespace: string,
-  uid: string,
-  track: string | undefined,
-  busy: "start" | "stop" | undefined,
-  phase: RobotRollCallPhase | undefined,
-  setResult: (reply: RobotRollCallResult) => void,
-  setUnreachable: (v: boolean) => void,
-) {
-  // Watch direct receipts while the local operation is outstanding. Other consoles read the same phase via Node updates.
+interface RollCallRobot { node: string; namespace: string; uid: string; powerNote?: string; zh: boolean }
+type Busy = "start" | "stop" | undefined;
+
+// Watches direct receipts while the local operation is outstanding; other consoles read the same phase via Node updates.
+// onReply gets the robot's receipt, or nothing when the robot could not be asked.
+function useRollCallPoller({ node, namespace, uid }: RollCallRobot, { track, busy, phase, onReply }: {
+  track?: string; busy: Busy; phase?: RobotRollCallPhase; onReply: (reply?: RobotRollCallResult) => void;
+}) {
   useEffect(() => {
     if (!track || busy || phase === "closed" || phase === "failed") return;
     const controller = new AbortController();
@@ -29,42 +26,51 @@ function useRollCallPoller(
           AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         );
         if (controller.signal.aborted) return;
-        setUnreachable(!reply.phase);
-        if (reply.phase) setResult(reply);
+        onReply(reply);
         if (reply.phase === "closed" || reply.phase === "failed") return;
       } catch {
         if (controller.signal.aborted) return;
-        setUnreachable(true);
+        onReply();
       }
       timer = setTimeout(poll, 2500);
     };
     timer = setTimeout(poll, 800);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [node, namespace, uid, track, busy, phase, setResult, setUnreachable]);
+  }, [node, namespace, uid, track, busy, phase, onReply]);
 }
 
-interface RollCallRobot { node: string; namespace: string; uid: string; powerNote?: string; zh: boolean }
+type Report = NonNullable<ReturnType<typeof robotPowerNote>["roll_call"]>;
+
+// The roll call to show, from the robot's own report, this page's last receipt and the request it follows (track). A
+// completed receipt wins over older reports of that operation; a newer active operation remains visible.
+function currentRollCall(report?: Report, result?: RobotRollCallResult, track?: string) {
+  const ownIsOver = !track || (!rollCallActive(result?.phase) && report?.request_id !== track);
+  if (rollCallActive(report?.phase) && ownIsOver) return { ...report, running: true };
+  const { phase, reason, request_id } = result ?? report ?? {};
+  const unanswered = Boolean(track && !result?.phase);
+  return { phase, reason, request_id: track ?? request_id, running: rollCallActive(phase) || unanswered };
+}
 
 // The roll call of one robot: where it stands, from this page's receipts and the robot's own report, and the press
 // that starts or stops it.
-function useRollCall({ node, namespace, uid, powerNote, zh }: RollCallRobot, startBlock: string) {
+function useRollCall(robot: RollCallRobot, startBlock: string) {
+  const { node, namespace, uid, powerNote, zh } = robot;
   const observed = robotPowerNote(powerNote).roll_call;
   const report = observed?.node_uid === uid ? observed : undefined;
   const [result, setResult] = useState<RobotRollCallResult>();
   const [track, setTrack] = useState<string>();
-  const [busy, setBusy] = useState<"start" | "stop">();
+  const [busy, setBusy] = useState<Busy>();
   const [closing, setClosing] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
   const click = useRef(false);
 
-  useRollCallPoller(node, namespace, uid, track, busy, result?.phase, setResult, setUnreachable);
+  const onReply = useCallback((reply?: RobotRollCallResult) => {
+    setUnreachable(!reply?.phase);
+    if (reply?.phase) setResult(reply);
+  }, []);
+  useRollCallPoller(robot, { track, busy, phase: result?.phase, onReply });
 
-  // A completed local receipt wins over older reports of that operation. A newer active operation remains visible.
-  const showReport = rollCallActive(report?.phase) && (!track || (!rollCallActive(result?.phase) && report!.request_id !== track));
-  const current = showReport ? report : (result ?? report);
-  const currentID = showReport ? report?.request_id : (track ?? current?.request_id);
-  const phase = current?.phase;
-  const running = rollCallActive(phase) || Boolean(track && !result?.phase);
+  const { phase, reason, request_id: currentID, running } = currentRollCall(report, result, track);
 
   const change = async () => {
     if (click.current || (!running && startBlock)) return;
@@ -93,7 +99,7 @@ function useRollCall({ node, namespace, uid, powerNote, zh }: RollCallRobot, sta
   };
 
   const unconfirmed = running && (unreachable || (closing && phase !== "stopping"));
-  const status = rollCallStatus({ phase, reason: current?.reason, busy, unconfirmed, closing, zh });
+  const status = rollCallStatus({ phase, reason, busy, unconfirmed, closing, zh });
   return { running, busy, status, alert: unreachable || phase === "failed", change };
 }
 
