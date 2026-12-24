@@ -24,16 +24,20 @@ func nextTransferMessage(connection *websocket.Conn, content io.Writer) (termina
 		if err != nil {
 			return terminalMessage{}, err
 		}
-		var message terminalMessage
-		switch {
-		case kind == websocket.BinaryMessage:
+		if kind == websocket.BinaryMessage {
 			if _, err := content.Write(data); err != nil {
-				return message, err
+				return terminalMessage{}, err
 			}
-		case json.Unmarshal(data, &message) != nil:
-		case message.Type == "error" || message.Error != "":
+			continue
+		}
+		var message terminalMessage
+		if json.Unmarshal(data, &message) != nil { // the shell's own text
+			continue
+		}
+		if message.Type == "error" || message.Error != "" {
 			return message, errors.New(cmp.Or(message.Error, message.Message))
-		case message.Type != "":
+		}
+		if message.Type != "" {
 			return message, nil
 		}
 	}

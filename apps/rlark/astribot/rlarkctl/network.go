@@ -35,7 +35,8 @@ func (o *options) networkRelay() *cobra.Command {
 				return err
 			}
 			found[0].(map[string]any)["relay"] = args[2] == "on"
-			_, err = c.call(cmd.Context(), http.MethodPut, siteNetwork+"/spec", map[string]any{"resourceVersion": lookup(spec, "resourceVersion"), "nodes": declared})
+			body := map[string]any{"resourceVersion": lookup(spec, "resourceVersion"), "nodes": declared}
+			_, err = c.call(cmd.Context(), http.MethodPut, siteNetwork+"/spec", body)
 			return err
 		}),
 	}
@@ -53,8 +54,10 @@ func (o *options) networkDiscovery() *cobra.Command {
 	var data, file string
 	var off bool
 	cmd := &cobra.Command{
-		Use: "discovery <site>", Short: "Replace a site's discovery settings with JSON from --data or --file (shaped as in network get), or remove them with --off", Args: cobra.ExactArgs(1),
-		Example: `  rlarkctl network discovery <site> -d '{"enabled":true,"ranges":["10.0.0.0/24"],"intervalSeconds":60,"from":{"clusterID":"<cluster>","nodeName":"<hub>"}}'`,
+		Use: "discovery <site>", Args: cobra.ExactArgs(1),
+		Short: "Replace a site's discovery settings with JSON from --data or --file (shaped as in network get), or remove them with --off",
+		Example: `  rlarkctl network discovery <site> -d '` +
+			`{"enabled":true,"ranges":["10.0.0.0/24"],"intervalSeconds":60,"from":{"clusterID":"<cluster>","nodeName":"<hub>"}}'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			settings, err := readBody(cmd, data, file)
 			if err != nil {

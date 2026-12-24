@@ -53,7 +53,9 @@ func shellEnd(err error) error {
 func (c *client) terminal(cmd *cobra.Command, pod string, query url.Values) (*websocket.Conn, error) {
 	address := *c.base
 	address.Scheme = map[string]string{"http": "ws", "https": "wss"}[address.Scheme]
-	connection, response, err := websocket.DefaultDialer.DialContext(cmd.Context(), withQuery(address.String()+crds+"pods/"+url.PathEscape(pod)+"/terminal", query), http.Header{"Authorization": {"Bearer " + c.token}})
+	terminal := withQuery(address.String()+crds+"pods/"+url.PathEscape(pod)+"/terminal", query)
+	header := http.Header{"Authorization": {"Bearer " + c.token}}
+	connection, response, err := websocket.DefaultDialer.DialContext(cmd.Context(), terminal, header)
 	if err != nil && response != nil {
 		data, _ := io.ReadAll(response.Body)
 		return nil, &apiError{response.StatusCode, string(data)}
