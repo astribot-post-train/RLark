@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotbatch"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,11 +29,7 @@ const (
 // desired state. Each reaches the robot's power service on the robot's Unix socket through the server and that node's
 // own Agent. Every robot is in the audit log with the actor.
 func (r RobotRoutes) pose(c *gin.Context) {
-	var request struct {
-		Action    string     `json:"action" binding:"oneof=home stop roll_call roll_call_stop roll_call_status"`
-		Robots    []robotRef `json:"robots" binding:"required,dive"`
-		RequestID string     `json:"request_id"`
-	}
+	var request robotbatch.Pose
 	if err := c.ShouldBindJSON(&request); err != nil {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "a supported pose action and a list of robots are required")
 		return
