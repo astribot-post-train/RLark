@@ -14,8 +14,7 @@ phase_rollback() {
   else
     systemctl stop kubelet
   fi
-  cp -a "$keep/kubelet/config.yaml" "$keep/kubelet/kubeadm-flags.env" /var/lib/kubelet/
-  if [ -e "$keep/bin/kubelet" ]; then restore_kubelet_binaries "$keep" "$BIN"; fi
+  restore_kubelet "$keep" "$BIN"
   systemctl start kubelet
   retry 90 2 "the kubelet is not healthy 3 min after the rollback: journalctl -u kubelet" kubelet_healthy
   rm -f "$keep/upgrading"

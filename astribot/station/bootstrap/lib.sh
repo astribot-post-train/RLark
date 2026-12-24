@@ -38,10 +38,13 @@ update_units() {
 }
 # replace_binary SRC DST: atomically install SRC over DST so a running binary is not overwritten in place.
 replace_binary() { install -m 755 "$1" "$2.new" && mv "$2.new" "$2"; }
-# restore_kubelet_binaries KEEP BIN: put back kubelet (and kubectl, if kept) from KEEP/bin into BIN.
-restore_kubelet_binaries() {
-  replace_binary "$1/bin/kubelet" "$2/kubelet"
-  if [ -e "$1/bin/kubectl" ]; then replace_binary "$1/bin/kubectl" "$2/kubectl"; fi
+# restore_kubelet KEEP BIN: the programs an upgrade kept in KEEP (none before its kubelet phase, no kubectl
+# of a node without one) are in BIN again, and the kubelet has its configuration of then.
+restore_kubelet() {
+  for program in kubelet kubectl; do
+    if [ -e "$1/bin/$program" ]; then replace_binary "$1/bin/$program" "$2/$program"; fi
+  done
+  cp -a "$1/kubelet/config.yaml" "$1/kubelet/kubeadm-flags.env" /var/lib/kubelet/
 }
 # install_programs: the bundle's programs and the CNI plugins, on the machine.
 install_programs() {
