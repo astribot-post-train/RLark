@@ -13,6 +13,10 @@ const jobsSource = await readFile(
   new URL("../src/pages/Jobs.tsx", import.meta.url),
   "utf8",
 );
+const publicListSource = await readFile(
+  new URL("../src/astribot/components/PublicJobList.tsx", import.meta.url),
+  "utf8",
+);
 
 function roleResource(role) {
   return {
@@ -71,10 +75,10 @@ test("任务列表显示提交人并兼容无个人身份的历史任务", () =>
   assert.equal(job({ "rlark.io/created-by": "bob" }).submittedBy, "bob");
   assert.equal(job({ "rlark.io/created-by": "service-account:astribot-iam-operator" }).submittedBy, undefined);
   assert.equal(job(undefined).submittedBy, undefined);
-  assert.match(jobsSource, /<th>\{zh \? "用户" : "Submitted by"\}<\/th>/);
+  assert.match(jobsSource, /<th>\{bilingual\(zh\)\("用户", "Submitted by"\)\}<\/th>/);
   assert.match(jobsSource, /<td className="job-table-submitter">\{job\.submittedBy \|\| "—"\}<\/td>\s*<td>\{formatTaskTime\(job\.submittedAt\)\}<\/td>/);
 
-  const submittedByHeader = '<th>{zh ? "用户" : "Submitted by"}</th>';
+  const submittedByHeader = '<th>{bilingual(zh)("用户", "Submitted by")}</th>';
   const headerAt = jobsSource.indexOf(submittedByHeader);
   assert.ok(headerAt >= 0, "未找到任务列表提交人表头");
   const theadStart = jobsSource.lastIndexOf("<thead>", headerAt);
@@ -82,7 +86,7 @@ test("任务列表显示提交人并兼容无个人身份的历史任务", () =>
   assert.ok(theadStart >= 0 && theadEnd > headerAt, "未找到桌面任务表头");
   const thead = jobsSource.slice(theadStart, theadEnd);
   const actionHeader =
-    '{!publicSummary && <th>{zh ? "操作" : "Actions"}</th>}';
+    '<JobActionCell as="th">{zh ? "操作" : "Actions"}</JobActionCell>';
   assert.ok(
     thead.includes(actionHeader),
     "内网原始列表必须渲染操作列，公网摘要模式必须跳过它",
@@ -91,7 +95,7 @@ test("任务列表显示提交人并兼容无个人身份的历史任务", () =>
   assert.equal(publicThead.includes("操作"), false);
   const countHeaders = (markup) => [...markup.matchAll(/<th\b/g)].length;
   const publicColumns = countHeaders(publicThead);
-  const intranetColumns = countHeaders(thead);
+  const intranetColumns = publicColumns + 1;
   assert.equal(publicColumns, 9);
   assert.equal(intranetColumns, 10);
 
@@ -104,13 +108,9 @@ test("任务列表显示提交人并兼容无个人身份的历史任务", () =>
     jobsSource.lastIndexOf("<td", emptyAt),
     emptyAt,
   );
-  const emptySpan = emptyCell.match(/colSpan=\{([^}]+)\}/);
-  assert.ok(emptySpan, "任务列表空态必须声明 colSpan");
-  const spanArms = emptySpan[1].trim().match(/^publicSummary \? (\d+) : (\d+)$/);
-  assert.ok(
-    spanArms,
-    `空态 colSpan 必须按公网摘要和内网列表分别给出，实际是 ${emptySpan[1].trim()}`,
-  );
+  assert.match(emptyCell, /colSpan=\{jobListColumns\(\)\}/, "任务列表空态必须声明 colSpan");
+  const spanArms = publicListSource.match(/jobListColumns = \(\) => \(publicEdition\(\) \? (\d+) : (\d+)\)/);
+  assert.ok(spanArms, "空态 colSpan 必须按公网摘要和内网列表分别给出");
   assert.equal(Number(spanArms[1]), publicColumns);
   assert.equal(Number(spanArms[2]), intranetColumns);
 });

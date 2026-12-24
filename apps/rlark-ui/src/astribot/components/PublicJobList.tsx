@@ -3,7 +3,7 @@ import type { Job } from "../../data";
 import { bilingual } from "../i18n";
 import { publicEdition } from "../lib/webBase";
 
-// What the Job list says in the public edition, which serves summaries only; children are the full console's own.
+// What the Job list shows in the public edition, which serves summaries only; children are the full console's own.
 
 export function JobListDescription({ zh, children }: { zh: boolean; children: ReactNode }) {
   if (!publicEdition()) return children;
@@ -25,3 +25,10 @@ export function JobListName({ job, children }: { job: Job; children: ReactNode }
     </strong>
   );
 }
+
+// The list's last column. The public edition has no actions on a Job, so it has no such column.
+export function JobActionCell({ as: Cell = "td", children }: { as?: "th" | "td"; children: ReactNode }) {
+  return publicEdition() ? null : <Cell>{children}</Cell>;
+}
+
+export const jobListColumns = () => (publicEdition() ? 9 : 10);

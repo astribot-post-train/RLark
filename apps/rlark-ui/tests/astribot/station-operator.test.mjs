@@ -154,14 +154,33 @@ test("a group row of the roles matrix spans every role column", async () => {
   assert.match(page, /colspan="5"/i);
 });
 
-test("the GPU quick filter is shown only where the Jobs say their GPUs", async () => {
+// Runs check on a page the public server marked as its own.
+function inPublicEdition(t, check) {
+  const before = globalThis.document;
+  t.after(() => { globalThis.document = before; });
+  globalThis.document = { querySelector: (selector) => (selector.includes("rlark-edition") ? { content: "public" } : null) };
+  check();
+}
+
+test("the GPU quick filter is shown only where the Jobs say their GPUs", async (t) => {
   const { JobQuickFilters } = await vite.ssrLoadModule("/src/astribot/components/JobQuickFilters.tsx");
   const nothing = () => {};
-  const filters = (onGPUOnly) => renderToStaticMarkup(createElement(JobQuickFilters, {
-    jobs: [], phases: [], onPhases: nothing, gpuOnly: false, onGPUOnly, zh: false,
+  const filters = () => renderToStaticMarkup(createElement(JobQuickFilters, {
+    jobs: [], phases: [], onPhases: nothing, gpuOnly: false, onGPUOnly: nothing, zh: false,
   }));
-  assert.match(filters(nothing), /GPU jobs/);
-  assert.doesNotMatch(filters(undefined), /GPU jobs/);
+  assert.match(filters(), /GPU jobs/);
+  inPublicEdition(t, () => assert.doesNotMatch(filters(), /GPU jobs/));
+});
+
+test("the public Job list has no action column", async (t) => {
+  const { JobActionCell, jobListColumns } = await vite.ssrLoadModule("/src/astribot/components/PublicJobList.tsx");
+  const cells = () => ["th", "td"].map((as) => renderToStaticMarkup(createElement(JobActionCell, { as }, "Actions")));
+  assert.deepEqual(cells(), ["<th>Actions</th>", "<td>Actions</td>"]);
+  assert.equal(jobListColumns(), 10);
+  inPublicEdition(t, () => {
+    assert.deepEqual(cells(), ["", ""]);
+    assert.equal(jobListColumns(), 9);
+  });
 });
 
 test("a hidden diagnostic overlay blanks every column of its probe", async () => {

@@ -2,7 +2,8 @@ import { storageMountLabel } from "../astribot/lib/storageVolume";
 import { RealName } from "../astribot/components/NodeName";
 import { clusterIDsLabel, clusterLabel, workerNodeLabel } from "../astribot/lib/displayName";
 import { useClusters } from "../astribot/components/useClusters";
-import { JobListDescription, JobListName } from "../astribot/components/PublicJobList";
+import { bilingual } from "../astribot/i18n";
+import { JobActionCell, jobListColumns, JobListDescription, JobListName } from "../astribot/components/PublicJobList";
 import { JobQuickFilters } from "../astribot/components/JobQuickFilters";
 import { isActiveGPUJob } from "../astribot/lib/jobQuickFilters";
 import type {
@@ -184,7 +185,6 @@ export function JobsPage({
   adminMode?: boolean;
 }) {
   const zh = c.nav.overview === "总览";
-  const publicSummary = publicEdition();
   const [query, setQuery] = useState("");
   // 表头列多选筛选；空数组 = 全部
   const [phaseFilter, setPhaseFilter] = useState<string[]>([]);
@@ -485,7 +485,7 @@ export function JobsPage({
   }, [actionNotice]);
 
   const selected =
-    !publicSummary && selectedName && allJobs.length > 0
+    !publicEdition() && selectedName && allJobs.length > 0
       ? (allJobs.find((j) => j.name === selectedName) ?? null)
       : null;
 
@@ -627,7 +627,7 @@ export function JobsPage({
           phases={phaseFilter}
           onPhases={setPhaseFilter}
           gpuOnly={gpuOnly}
-          onGPUOnly={publicSummary ? undefined : setGPUOnly}
+          onGPUOnly={setGPUOnly}
           zh={zh}
         />
       </PageToolbar>
@@ -676,7 +676,7 @@ export function JobsPage({
               </th>
               <th>Worker</th>
               <th>{zh ? "角色数量" : "Roles"}</th>
-              <th>{zh ? "用户" : "Submitted by"}</th>
+              <th>{bilingual(zh)("用户", "Submitted by")}</th>
               <th>
                 <SortButton
                   label={zh ? "创建时间" : "Created"}
@@ -693,13 +693,13 @@ export function JobsPage({
                   onClick={() => toggleSort("stoppedAt")}
                 />
               </th>
-              {!publicSummary && <th>{zh ? "操作" : "Actions"}</th>}
+              <JobActionCell as="th">{zh ? "操作" : "Actions"}</JobActionCell>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 && !loading && (
               <tr>
-                <td colSpan={publicSummary ? 9 : 10}>
+                <td colSpan={jobListColumns()}>
                   <div className="table-empty-state">
                     <span>
                       <Workflow size={22} />
@@ -819,8 +819,7 @@ export function JobsPage({
                   <td className="job-table-submitter">{job.submittedBy || "—"}</td>
                   <td>{formatTaskTime(job.submittedAt)}</td>
                   <td>{formatTaskTime(job.stoppedAt)}</td>
-                  {!publicSummary && (
-                  <td>
+                  <JobActionCell>
                     {adminMode ? (
                       <AdminJobActions
                         job={job}
@@ -853,8 +852,7 @@ export function JobsPage({
                         onRestart={() => setRestartTarget(job)}
                       />
                     )}
-                  </td>
-                  )}
+                  </JobActionCell>
                 </tr>
               );
             })}
@@ -4171,7 +4169,7 @@ function RoleRuntimeConfig({
               headers={[
                 zh ? "挂载类型" : "Mount type",
                 zh ? "来源" : "Source",
-                zh ? "挂载档位" : "Mount profile",
+                bilingual(zh)("挂载档位", "Mount profile"),
                 zh ? "挂载到 Worker" : "Mount in worker",
               ]}
               rows={resource.mounts.map((mount) => {
