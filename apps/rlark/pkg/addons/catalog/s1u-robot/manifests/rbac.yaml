@@ -13,10 +13,8 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [nodes]
-    # watch: the tuner and the power container follow their own Node (kube.py watch_node). list: images up to v1.10.3
-    # list the robots' Nodes under rollout=staged, and a robot switched off since then starts its old Pod first; refused,
-    # it would not power on. The verb can go once no robot can still start such a Pod.
-    verbs: [get, list, watch, patch]
+    # watch: the tuner and the power container follow their own Node (kube.py watch_node).
+    verbs: [get, watch, patch]
   - apiGroups: [""]
     resources: [events]
     verbs: [create]
