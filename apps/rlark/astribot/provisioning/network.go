@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
 )
 
 // OriginName is the global name of the registry every site's registry is a copy of: a new site pulls from it
@@ -89,28 +90,24 @@ func RemoveClusterFromSite(network *stationv1alpha1.SiteNetwork, site, cluster s
 // AllocateAddress is the lowest free tunnel address of the pool that neither the SiteNetwork nor others (the node
 // admissions', other makings') hold. The pool's first address is the management machine's.
 func AllocateAddress(network *stationv1alpha1.SiteNetwork, others []string) (string, error) {
-	prefix, err := netip.ParsePrefix(network.Spec.Pool)
+	pool, err := netip.ParsePrefix(network.Spec.Pool)
 	if err != nil {
 		return "", fmt.Errorf("the SiteNetwork's pool %q: %w", network.Spec.Pool, err)
 	}
-	taken := map[string]bool{}
+	taken := append([]string{pool.Masked().Addr().Next().String()}, others...)
 	for _, node := range network.Spec.Nodes {
-		taken[node.Address] = true
+		taken = append(taken, node.Address)
 	}
 	for _, name := range network.Spec.Names {
-		taken[name.Address] = true
+		taken = append(taken, name.Address)
 	}
-	for _, address := range others {
-		taken[address] = true
+	// A node or a making that has no address yet takes none.
+	taken = slices.DeleteFunc(taken, func(address string) bool { return address == "" })
+	address, err := stationnetwork.Allocate(network.Spec.Pool, taken)
+	if err != nil {
+		return "", fmt.Errorf("the SiteNetwork has no free tunnel address: %w", err)
 	}
-	prefix = prefix.Masked()
-	address := prefix.Addr().Next().Next()
-	for ; prefix.Contains(address) && prefix.Contains(address.Next()); address = address.Next() {
-		if !taken[address.String()] {
-			return address.String(), nil
-		}
-	}
-	return "", fmt.Errorf("the SiteNetwork's pool %s has no free address", network.Spec.Pool)
+	return address, nil
 }
 
 // ChooseSubnets is the first pair of /16 Pod and Service subnets, from 10.200.0.0 on, that overlaps none of taken.
