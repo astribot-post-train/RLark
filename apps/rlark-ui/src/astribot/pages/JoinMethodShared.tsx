@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Check, ChevronDown, SlidersHorizontal, TerminalSquare } from "lucide-react";
+import { formatChinaDateTime } from "../../utils/time.js";
 import { CopyButton } from "../components/CopyButton";
 import { OptionSelect } from "../components/OptionSelect";
 import { StatusPill } from "../components/StatusPill";
@@ -74,7 +75,7 @@ function Block({ title, value, zh }: { title: string; value: string; zh: boolean
 export function IssuedJoinCode({ issued, zh }: { issued: IssuedNodeAdmission; zh: boolean }) {
   const t = bilingual(zh);
   const node = issued.admission.node_name;
-  const expires = new Date(issued.admission.expires_at).toLocaleString();
+  const expires = formatChinaDateTime(issued.admission.expires_at);
   return (
     <Result
       title={t(`${node} 的入网码`, `Join code for ${node}`)}

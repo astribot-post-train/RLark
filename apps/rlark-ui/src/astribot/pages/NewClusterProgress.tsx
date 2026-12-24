@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Server } from "lucide-react";
 import type { Lang } from "../../i18n";
+import { formatChinaDateTime } from "../../utils/time.js";
 import { clusterProvisionsApi, selfHealApi } from "../api";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
@@ -278,9 +279,7 @@ function HistoryRow({
         {selected && <small>{status?.stage ?? "—"}</small>}
       </span>
       <ProvisionPhase phase={status?.phase} zh={zh} />
-      <time>
-        {new Date(metadata.creationTimestamp).toLocaleString(bilingual(zh)("zh-CN", "en-US"))}
-      </time>
+      <time>{formatChinaDateTime(metadata.creationTimestamp)}</time>
     </button>
   );
 }

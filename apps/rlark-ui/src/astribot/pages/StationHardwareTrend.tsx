@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { HostHistory, HostMetric } from "../api";
 import { bilingual } from "../i18n";
+import { clockTime } from "../lib/stationFormat";
 
 const VIEW_WIDTH = 1000;
 const VIEW_HEIGHT = 180;
@@ -100,13 +101,6 @@ function TimeScrubber({
   );
 }
 
-const clockTime = (seconds: number, zh: boolean) =>
-  new Date(seconds * 1000).toLocaleTimeString(zh ? "zh-CN" : "en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-
 function Scale({ top, unit }: { top: number; unit: string }) {
   return (
     <div className="host-scale">
@@ -139,7 +133,7 @@ export function StationHardwareTrend({
     return <p>{t("此时段暂无样本", "No samples in this period")}</p>;
   }
 
-  const time = (i: number) => clockTime(start + step * i, zh);
+  const time = (i: number) => clockTime(start + step * i, zh, "short");
   const top = scaleTop(values, metric);
   const index = Math.min(point ?? last, last);
   const reading = formatMetric(values[index], metric);

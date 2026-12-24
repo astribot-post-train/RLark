@@ -1,3 +1,4 @@
+import { formatChinaDateTime } from "../../utils/time.js";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { admissionStateClass, admissionStateLabel, type NodeAdmission } from "../lib/siteNodeDisplay";
@@ -13,7 +14,7 @@ function JoinCodeRecord({ admission, zh }: { admission: NodeAdmission; zh: boole
           {stuck ? bilingual(zh)("入网停住", "Join stopped") : admissionStateLabel(state, zh)}
         </StatusPill>
       </span>
-      <small>{new Date(admission.expires_at).toLocaleString()}</small>
+      <small>{formatChinaDateTime(admission.expires_at)}</small>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { Cpu, HardDrive, MemoryStick, Thermometer } from "lucide-react";
 import { readHost, readTrend, type HostMetric, type HostSummary, type StationItem } from "../api";
 import { useRepeatedRead, type Reading } from "../components/useRepeatedRead";
 import { bilingual } from "../i18n";
+import { clockTime } from "../lib/stationFormat";
 import { formatMetric, StationHardwareTrend } from "./StationHardwareTrend";
 import "./StationHardware.css";
 
@@ -154,7 +155,7 @@ export function StationHardware({ station, zh }: { station: StationItem; zh: boo
         {host && (
           <>
             · {t("采样时间", "Sampled at")}{" "}
-            {new Date(host.observed_at * 1000).toLocaleTimeString()}
+            {clockTime(host.observed_at, zh)}
             {Date.now() / 1000 - host.observed_at > STALE_AFTER_SECONDS &&
               t("（已过期）", " (stale)")}
           </>
