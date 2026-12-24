@@ -64,7 +64,7 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	clusterA := &v1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: nodeA.ClusterID, UID: clusterAUID}, Spec: v1alpha1.ClusterSpec{AgentNamespace: "agents-a"}}
 	clusterB := &v1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: nodeOtherCluster.ClusterID, UID: clusterBUID}, Spec: v1alpha1.ClusterSpec{AgentNamespace: "agents-b"}}
 	newNode := func(ref observability.NodeRef) *v1alpha1.Node {
-		return &v1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: map[string]string{"cluster-a": "agents-a", "cluster-b": "agents-b"}[ref.ClusterID], Name: ref.Name, UID: typesUID(ref.UID)}}
+		return &v1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: agentNamespaces[ref.ClusterID], Name: ref.Name, UID: typesUID(ref.UID)}}
 	}
 	kube := fake.NewSimpleClientset(clusterA, clusterB, newNode(nodeA), newNode(nodeB), newNode(nodeOtherCluster))
 	srv := NewServer(Config{NetworkObservability: true})
@@ -407,11 +407,16 @@ func TestNetworkTelemetryHandlersWithoutDatabase(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, call(srv.handleNetworkBatch, meta, makeTelemetryBatch(unknown, uuid.NewString(), windows)).Code)
 
 	accepted, receipt := splitWindows(makeTelemetryBatch(node, uuid.NewString(), []observability.Window{
-		makeBusinessWindowWithNamespace(node, "agents-a", 1, 1), makeBusinessWindowWithNamespace(node, "agents-b", 2, 2), makeBusinessWindow(node, 3, 3),
+		makeBusinessWindowWithNamespace(node, "agents-a", 1, 1), makeBusinessWindowWithNamespace(node, "agents-b", 2, 2), makeBusinessWindowWithNamespace(node, "", 3, 3),
 	}), map[observability.NodeRef]networkClusterRegistration{node: {namespace: "agents-a"}})
-	require.Len(t, accepted.Windows, 2)
-	require.Equal(t, []observability.RejectedWindow{{Index: 1, Reason: observability.DestinationUnregistered}}, receipt.RejectedWindows)
+	require.Len(t, accepted.Windows, 1)
+	require.Equal(t, []observability.RejectedWindow{
+		{Index: 1, Reason: observability.DestinationUnregistered}, {Index: 2, Reason: observability.DestinationUnregistered},
+	}, receipt.RejectedWindows)
 }
+
+// agentNamespaces are the management namespaces of the test's clusters, which every window names with its destination.
+var agentNamespaces = map[string]string{"cluster-a": "agents-a", "cluster-b": "agents-b"}
 
 func newTelemetryCSR() (string, []byte, error) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -428,8 +433,8 @@ func newTelemetryCSR() (string, []byte, error) {
 func makeBatch(source, destination observability.NodeRef, business observability.BusinessWindow, probe observability.ProbeWindow) observability.Batch {
 	now := time.Now().UTC().Truncate(time.Second)
 	return observability.Batch{Version: observability.BatchVersion, Source: source, Epoch: "f4df3c02-0460-4ee6-a40d-42294950ed05", Windows: []observability.Window{
-		{Sequence: 1, Destination: destination, Transport: observability.DirectTCP, RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second), Business: &business},
-		{Sequence: 2, Destination: destination, Transport: observability.DirectTCP, RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second), Probe: &probe},
+		{Sequence: 1, Destination: destination, DestinationNamespace: agentNamespaces[destination.ClusterID], Transport: observability.DirectTCP, RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second), Business: &business},
+		{Sequence: 2, Destination: destination, DestinationNamespace: agentNamespaces[destination.ClusterID], Transport: observability.DirectTCP, RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second), Probe: &probe},
 	}}
 }
 
@@ -438,7 +443,7 @@ func makeTelemetryBatch(source observability.NodeRef, epoch string, windows []ob
 }
 
 func makeBusinessWindow(destination observability.NodeRef, sequence int64, upBytes int64) observability.Window {
-	return makeBusinessWindowWithNamespace(destination, "", sequence, upBytes)
+	return makeBusinessWindowWithNamespace(destination, agentNamespaces[destination.ClusterID], sequence, upBytes)
 }
 
 func makeBusinessWindowWithNamespace(destination observability.NodeRef, namespace string, sequence int64, upBytes int64) observability.Window {
@@ -453,7 +458,7 @@ func makeBusinessWindowWithNamespace(destination observability.NodeRef, namespac
 func makeProbeWindow(destination observability.NodeRef, sequence int64) observability.Window {
 	now := time.Now().UTC().Truncate(time.Second)
 	return observability.Window{
-		Sequence: sequence, Destination: destination, Transport: observability.DirectTCP,
+		Sequence: sequence, Destination: destination, DestinationNamespace: agentNamespaces[destination.ClusterID], Transport: observability.DirectTCP,
 		RouteID: "test-route", Start: now.Add(-2 * time.Second), End: now.Add(-time.Second),
 		Probe: &observability.ProbeWindow{TimeoutCount: 1},
 	}
@@ -464,7 +469,7 @@ func makeQuotaBatch(source, destination observability.NodeRef, epoch string, fir
 	windows := make([]observability.Window, 0, count)
 	for sequence := firstSequence; sequence < firstSequence+int64(count); sequence++ {
 		windows = append(windows, observability.Window{
-			Sequence: sequence, Destination: destination, Transport: observability.SSHRelay, RouteID: routeID,
+			Sequence: sequence, Destination: destination, DestinationNamespace: agentNamespaces[destination.ClusterID], Transport: observability.SSHRelay, RouteID: routeID,
 			Start: now.Add(-2 * time.Second), End: now.Add(-time.Second), Business: &observability.BusinessWindow{},
 		})
 	}
