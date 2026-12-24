@@ -73,18 +73,25 @@ func (s Secrets) Put(ctx context.Context, c Component, cred *Credential) error {
 		Type:       corev1.SecretTypeOpaque,
 		Data:       map[string][]byte{KubeconfigKey: cred.Kubeconfig, TokenKey: cred.Token},
 	}
-	secrets := s.Client.CoreV1().Secrets(s.Namespace)
+	return PutSecret(ctx, s.Client, desired)
+}
+
+// PutSecret creates desired, or gives the Secret of its name desired's type, data and labels and leaves the rest of it.
+func PutSecret(ctx context.Context, client kubernetes.Interface, desired *corev1.Secret) error {
+	secrets := client.CoreV1().Secrets(desired.Namespace)
 	current, err := secrets.Get(ctx, desired.Name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
 		_, err = secrets.Create(ctx, desired, metav1.CreateOptions{})
 	case err == nil:
-		current.Data = desired.Data
-		metav1.SetMetaDataLabel(&current.ObjectMeta, LabelIdentity, c.Name)
+		current.Type, current.Data = desired.Type, desired.Data
+		for key, value := range desired.Labels {
+			metav1.SetMetaDataLabel(&current.ObjectMeta, key, value)
+		}
 		_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
 	}
 	if err != nil {
-		return fmt.Errorf("secret %s/%s: %w", s.Namespace, desired.Name, err)
+		return fmt.Errorf("secret %s/%s: %w", desired.Namespace, desired.Name, err)
 	}
 	return nil
 }
