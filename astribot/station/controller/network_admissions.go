@@ -268,21 +268,34 @@ func joinStep(admission *stationv1alpha1.NodeAdmission, enrollment *stationv1alp
 			" and no node reported under this name: kubeadm join failed, " +
 			"or the node's station-agent did not start (see the install output; an SSH join logs to /var/log/rlark-join.log on the machine)"
 	}
+	return enrollmentStep(enrollment)
+}
+
+// enrollmentStep is the join's step once the node has reported: what keeps its record from passing to it, or its
+// tunnel from being enrolled.
+func enrollmentStep(enrollment *stationv1alpha1.NetworkEnrollment) string {
 	reportedUID, status := enrollment.Status.Observation.NodeUID, &enrollment.Status
 	switch {
 	case reportedUID != enrollment.Spec.NodeUID:
-		step := "NodeRecordOfEarlierNode: the node reported (UID " + reportedUID + "); the station node record is still of the name's earlier Node"
-		if status.Node != nil {
-			if matched := apimeta.FindStatusCondition(status.Node.Conditions, "IdentityMatched"); matched != nil && matched.Status == metav1.ConditionFalse {
-				step += ": " + matched.Message
-			}
-		}
-		return step
+		return "NodeRecordOfEarlierNode: the node reported (UID " + reportedUID + "); " +
+			"the station node record is still of the name's earlier Node" + identityRefusal(status.Node)
 	case enrollment.Spec.Retired:
-		return "NodeRecordRetired: the node reported, but it was removed and its station node record is retired: a new admission restores the record"
+		return "NodeRecordRetired: the node reported, but it was removed and its station node record is retired: " +
+			"a new admission restores the record"
 	case status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled && status.Reason != "":
 		return "TunnelNotEnrolled: the node reported; its tunnel enrollment has not passed: " + status.Reason
-	default:
-		return "TunnelEnrolling: the node reported; it is to enroll its tunnel under its own identity"
 	}
+	return "TunnelEnrolling: the node reported; it is to enroll its tunnel under its own identity"
+}
+
+// identityRefusal ends a step with why the node reconciler does not let the reporting Node in, if it said so.
+func identityRefusal(node *stationv1alpha1.NetworkEnrollmentNode) string {
+	if node == nil {
+		return ""
+	}
+	matched := apimeta.FindStatusCondition(node.Conditions, "IdentityMatched")
+	if matched == nil || matched.Status != metav1.ConditionFalse {
+		return ""
+	}
+	return ": " + matched.Message
 }
