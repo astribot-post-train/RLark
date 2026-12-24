@@ -4,14 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"strconv"
 	"strings"
 	"time"
 
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/crypto/ssh"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // entryHeadStart is how long the login through the entry device is waited for before the tunnel is tried beside it: an
@@ -38,15 +34,20 @@ func (l robotLogin) close() {
 // dialRobot logs in to a robot's computer for a change of hands, and says how its entry device is reached. A robot
 // whose entry device no longer answers on the site's network (it took another address there) is reached through its
 // tunnel, which it keeps in either hands, and the entry device through the computer, whose default route it is.
-func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (robotLogin, error) {
+func (s machineStage) dialRobot(ctx context.Context) (robotLogin, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // the login that is still under way sends no password any more
 	logins, pending := make(chan robotLogin, 2), 2
-	go func(login robotLogin) {
-		login.entry = entryConfig(class, login.accounts, at)
-		login.node, login.sudo, _, login.err = dialNode(ctx, class, login.accounts, at)
-		logins <- login
-	}(robotLogin{accounts: accounts.clone()})
+	begin := func(dial func(context.Context, classMachine) robotLogin) {
+		robot := s.classMachine
+		robot.accounts = robot.accounts.clone()
+		go func() {
+			login := dial(ctx, robot)
+			login.accounts = robot.accounts
+			logins <- login
+		}()
+	}
+	begin(dialThroughEntry)
 	var failed error
 	select {
 	case login := <-logins:
@@ -61,11 +62,7 @@ func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1
 		failed, pending = login.err, 1
 	case <-time.After(entryHeadStart):
 	}
-	go func(login robotLogin) {
-		login.entry = entryConfig(class, login.accounts, at)
-		login.node, login.sudo, login.err = d.dialNodeTunnel(ctx, op, class, login.accounts, at, &login.entry)
-		logins <- login
-	}(robotLogin{accounts: accounts.clone()})
+	begin(s.dialThroughTunnel)
 	for ; pending > 0; pending-- {
 		login := <-logins
 		if login.err == nil {
@@ -83,18 +80,22 @@ func (d *InstallerJoinDriver) dialRobot(ctx context.Context, op *stationv1alpha1
 	return robotLogin{}, failed
 }
 
-// dialNodeTunnel logs in to the computer at its tunnel address and points entry at the entry device behind it.
-func (d *InstallerJoinDriver) dialNodeTunnel(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress, entry *NodeSSHConfig) (*ssh.Client, []byte, error) {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := d.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, admission); err != nil {
-		return nil, nil, fmt.Errorf("read NodeAdmission %s: %w", op.Spec.Admission, err)
+// dialThroughEntry logs in to the computer behind the entry device.
+func dialThroughEntry(ctx context.Context, robot classMachine) robotLogin {
+	node, sudo, _, err := robot.dialNode(ctx)
+	return robotLogin{node: node, sudo: sudo, entry: robot.entryConfig(), err: err}
+}
+
+// dialThroughTunnel logs in to the computer at its tunnel address, behind which the entry device is reached.
+func (s machineStage) dialThroughTunnel(ctx context.Context, robot classMachine) robotLogin {
+	admission, err := s.admission(ctx)
+	if err != nil {
+		return robotLogin{err: err}
 	}
 	if admission.Status.Address == "" {
-		return nil, nil, fmt.Errorf("%w: and the robot has no tunnel address", ErrSSHJumpUnreachable)
+		return robotLogin{err: fmt.Errorf("%w: and the robot has no tunnel address", ErrSSHJumpUnreachable)}
 	}
-	host := class.Spec.Access.Node
-	tunnel := NodeSSHConfig{Address: net.JoinHostPort(admission.Status.Address, strconv.Itoa(int(host.Port))), User: host.User,
-		HostKeyFingerprint: at.NodeHostKey, Password: accounts.node, HostKeyAlgorithms: classHostKeyAlgorithms}
+	tunnel := robot.nodeConfig(admission.Status.Address)
 	node, err := DialNodeSSH(ctx, tunnel)
 	if err != nil {
 		// Neither way in answers: the robot is not there (off, unplugged), which a return can go on without.
@@ -102,14 +103,15 @@ func (d *InstallerJoinDriver) dialNodeTunnel(ctx context.Context, op *stationv1a
 		if !errors.Is(err, ErrSSHCredentialRejected) && !errors.As(err, &mismatch) {
 			err = fmt.Errorf("%w: %v", ErrSSHJumpUnreachable, err)
 		}
-		return nil, nil, fmt.Errorf("the entry device does not answer and neither does the tunnel: %w", err)
+		return robotLogin{err: fmt.Errorf("the entry device does not answer and neither does the tunnel: %w", err)}
 	}
 	route, err := RunNodeSSHStream(ctx, node, "ip -4 route show default", nil)
 	fields := strings.Fields(string(route))
 	if err != nil || len(fields) < 3 || fields[1] != "via" {
 		node.Close()
-		return nil, nil, fmt.Errorf("read the computer's default route to its entry device: %q %v", route, err)
+		return robotLogin{err: fmt.Errorf("read the computer's default route to its entry device: %q %v", route, err)}
 	}
-	entry.Address, entry.Via, entry.Jump = net.JoinHostPort(fields[2], strconv.Itoa(int(class.Spec.Access.Entry.Port))), "", &tunnel
-	return node, sudoPassword(ctx, node, accounts.sudo), nil
+	entry := robot.entryConfig()
+	entry.Address, entry.Via, entry.Jump = hostPort(fields[2], robot.class.Spec.Access.Entry.Port), "", &tunnel
+	return robotLogin{node: node, sudo: sudoPassword(ctx, node, robot.accounts.sudo), entry: entry}
 }

@@ -56,7 +56,8 @@ func (a classAccounts) clear() {
 // job secrets).
 func (s NodeClassAccess) secretValue(ctx context.Context, value stationv1alpha1.SecretValue) ([]byte, error) {
 	declaration := &corev1.Secret{}
-	if err := s.Reader.Get(ctx, types.NamespacedName{Namespace: s.Namespace, Name: "js-" + value.Secret + "-replication"}, declaration); apierrors.IsNotFound(err) {
+	name := types.NamespacedName{Namespace: s.Namespace, Name: "js-" + value.Secret + "-replication"}
+	if err := s.Reader.Get(ctx, name, declaration); apierrors.IsNotFound(err) {
 		return nil, fmt.Errorf("%w: secret %s", ErrClassAccessUnconfigured, value.Secret)
 	} else if err != nil {
 		return nil, fmt.Errorf("read secret %s: %w", value.Secret, err)
@@ -75,33 +76,6 @@ func (s NodeClassAccess) secretValue(ctx context.Context, value stationv1alpha1.
 	return []byte(found), nil
 }
 
-func (s NodeClassAccess) class(ctx context.Context, name string) (*stationv1alpha1.NodeClass, classAccounts, error) {
-	class := &stationv1alpha1.NodeClass{}
-	if err := s.Reader.Get(ctx, types.NamespacedName{Name: name}, class); err != nil {
-		return nil, classAccounts{}, fmt.Errorf("read NodeClass %s: %w", name, err)
-	}
-	if class.Spec.Access == nil {
-		return nil, classAccounts{}, fmt.Errorf("NodeClass %s declares no access", name)
-	}
-	access := class.Spec.Access
-	sudoValue := access.Node.Password
-	if access.Node.SudoPassword != nil {
-		sudoValue = *access.Node.SudoPassword
-	}
-	var accounts classAccounts
-	var err error
-	if accounts.entry, err = s.secretValue(ctx, access.Entry.Password); err == nil {
-		if accounts.node, err = s.secretValue(ctx, access.Node.Password); err == nil {
-			accounts.sudo, err = s.secretValue(ctx, sudoValue)
-		}
-	}
-	if err != nil {
-		accounts.clear()
-		return nil, classAccounts{}, fmt.Errorf("the accounts of NodeClass %s: %w", name, err)
-	}
-	return class, accounts, nil
-}
-
 // MachineAddress is where and by which keys one machine of a class is dialed.
 type MachineAddress struct {
 	// Entry is the entry device's address on its site's network.
@@ -113,33 +87,92 @@ type MachineAddress struct {
 	NodeHostKey string
 }
 
-func entryConfig(class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) NodeSSHConfig {
-	entry := class.Spec.Access.Entry
-	return NodeSSHConfig{Address: net.JoinHostPort(at.Entry, strconv.Itoa(int(entry.Port))), User: entry.User, HostKeyFingerprint: at.EntryHostKey,
-		Password: accounts.entry, HostKeyAlgorithms: classHostKeyAlgorithms, Via: at.Via}
+// classMachine is one machine of a class, with the accounts it is logged in to with.
+type classMachine struct {
+	class    *stationv1alpha1.NodeClass
+	accounts classAccounts
+	at       MachineAddress
 }
+
+// machine reads the class and its accounts, which the caller clears.
+func (s NodeClassAccess) machine(ctx context.Context, className string, at MachineAddress) (classMachine, error) {
+	class := &stationv1alpha1.NodeClass{}
+	if err := s.Reader.Get(ctx, types.NamespacedName{Name: className}, class); err != nil {
+		return classMachine{}, fmt.Errorf("read NodeClass %s: %w", className, err)
+	}
+	if class.Spec.Access == nil {
+		return classMachine{}, fmt.Errorf("NodeClass %s declares no access", className)
+	}
+	accounts, err := s.accounts(ctx, class.Spec.Access)
+	if err != nil {
+		accounts.clear()
+		return classMachine{}, fmt.Errorf("the accounts of NodeClass %s: %w", className, err)
+	}
+	return classMachine{class: class, accounts: accounts, at: at}, nil
+}
+
+// accounts are the passwords of a class; an error comes with those read before it.
+func (s NodeClassAccess) accounts(ctx context.Context, access *stationv1alpha1.NodeClassAccess) (accounts classAccounts, err error) {
+	if accounts.entry, err = s.secretValue(ctx, access.Entry.Password); err != nil {
+		return accounts, err
+	}
+	if accounts.node, err = s.secretValue(ctx, access.Node.Password); err != nil {
+		return accounts, err
+	}
+	sudo := access.Node.Password
+	if access.Node.SudoPassword != nil {
+		sudo = *access.Node.SudoPassword
+	}
+	accounts.sudo, err = s.secretValue(ctx, sudo)
+	return accounts, err
+}
+
+func (m classMachine) entryConfig() NodeSSHConfig {
+	entry := m.class.Spec.Access.Entry
+	return NodeSSHConfig{
+		Address:            hostPort(m.at.Entry, entry.Port),
+		User:               entry.User,
+		Password:           m.accounts.entry,
+		HostKeyFingerprint: m.at.EntryHostKey,
+		HostKeyAlgorithms:  classHostKeyAlgorithms,
+		Via:                m.at.Via,
+	}
+}
+
+// nodeConfig is the login to the computer at an address of its own: behind the entry device, or in the tunnel.
+func (m classMachine) nodeConfig(address string) NodeSSHConfig {
+	node := m.class.Spec.Access.Node
+	return NodeSSHConfig{
+		Address:            hostPort(address, node.Port),
+		User:               node.User,
+		Password:           m.accounts.node,
+		HostKeyFingerprint: m.at.NodeHostKey,
+		HostKeyAlgorithms:  classHostKeyAlgorithms,
+	}
+}
+
+func hostPort(host string, port int32) string { return net.JoinHostPort(host, strconv.Itoa(int(port))) }
 
 // dialEntry logs in to the entry device of a machine. The returned sudo
 // password is nil where the account's sudo asks for none.
-func dialEntry(ctx context.Context, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (*ssh.Client, []byte, error) {
-	client, err := DialNodeSSH(ctx, entryConfig(class, accounts, at))
+func (m classMachine) dialEntry(ctx context.Context) (client *ssh.Client, sudo []byte, err error) {
+	client, err = DialNodeSSH(ctx, m.entryConfig())
 	if err != nil {
 		return nil, nil, err
 	}
-	return client, sudoPassword(ctx, client, accounts.entry), nil
+	return client, sudoPassword(ctx, client, m.accounts.entry), nil
 }
 
 // dialNode logs in to the computer behind the entry device.
-func dialNode(ctx context.Context, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (client *ssh.Client, sudo []byte, hostKey string, err error) {
-	jump := entryConfig(class, accounts, at)
-	node := class.Spec.Access.Node
-	hostKey = at.NodeHostKey
-	client, err = DialNodeSSH(ctx, NodeSSHConfig{Address: net.JoinHostPort(node.Address, strconv.Itoa(int(node.Port))), User: node.User, HostKeyFingerprint: at.NodeHostKey,
-		Password: accounts.node, HostKeyAlgorithms: classHostKeyAlgorithms, Jump: &jump, LearnedHostKey: &hostKey})
+func (m classMachine) dialNode(ctx context.Context) (client *ssh.Client, sudo []byte, hostKey string, err error) {
+	jump, node := m.entryConfig(), m.nodeConfig(m.class.Spec.Access.Node.Address)
+	hostKey = m.at.NodeHostKey
+	node.Jump, node.LearnedHostKey = &jump, &hostKey
+	client, err = DialNodeSSH(ctx, node)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	return client, sudoPassword(ctx, client, accounts.sudo), hostKey, nil
+	return client, sudoPassword(ctx, client, m.accounts.sudo), hostKey, nil
 }
 
 // sudoPassword is nil for an account whose sudo asks for no password: sudo

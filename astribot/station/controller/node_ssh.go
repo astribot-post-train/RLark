@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,6 +89,15 @@ func RunNodeSudoStream(ctx context.Context, client *ssh.Client, command string, 
 
 func shellQuote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
+// withVariables is an embedded script with what it reads as shell variables set ahead of it: a name, its value, and so on.
+func withVariables(script string, namesAndValues ...string) string {
+	var assignments strings.Builder
+	for pair := range slices.Chunk(namesAndValues, 2) {
+		assignments.WriteString(pair[0] + "=" + shellQuote(pair[1]) + "\n")
+	}
+	return assignments.String() + script
 }
 
 // RunNodeSSHStream runs a command of trusted code without exposing remote

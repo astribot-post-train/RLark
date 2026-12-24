@@ -81,7 +81,7 @@ func newInstallRobot(t *testing.T) *installRobot {
 			return "Rpk1Y6lpJXIGOdNcgLMYs0J6mBG+67d85HVJs+upaR4=\n", 0
 		case strings.Contains(command, "cat > $B/installer.tar.new"):
 			robot.received = []byte(text)
-		case strings.Contains(text, "sha256sum $B/installer.tar"):
+		case strings.HasPrefix(text, "WITH_INSTALLER="):
 			if robot.received == nil {
 				return robot.observation + "installer=\n", 0
 			}
