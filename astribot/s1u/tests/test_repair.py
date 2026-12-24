@@ -17,7 +17,6 @@ import host  # noqa: E402
 import limit_step  # noqa: E402
 import monitor  # noqa: E402
 import motors  # noqa: E402
-import power  # noqa: E402
 import power_service  # noqa: E402
 import repair  # noqa: E402
 import repair_record  # noqa: E402
