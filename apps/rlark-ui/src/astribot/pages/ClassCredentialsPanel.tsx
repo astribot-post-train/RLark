@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronDown, KeyRound } from "lucide-react";
 import { machinesApi } from "../api";
 import { useAction } from "../components/useAction";
-import { bilingual } from "../i18n";
+import { bilingual, type ZhEn } from "../i18n";
 import { classPasswordLabel, type NodeClassAccess, type NodeClassPassword } from "../lib/machine.js";
 import { nodeClassLabel } from "../lib/nodeClass";
 
@@ -40,16 +40,8 @@ function PasswordState({ label, password, zh }: { label: string; password: NodeC
   );
 }
 
-function ClassPasswords({
-  zh,
-  name,
-  access: { entry, node },
-  onSaved,
-}: ScanClass & {
-  zh: boolean;
-  onSaved: () => Promise<unknown>;
-}) {
-  const t = bilingual(zh);
+// The x86 passwords being typed for a class. Closing the form forgets them.
+function useClassPassword(name: string, onSaved: () => Promise<unknown>) {
   const [editing, setEditing] = useState(false);
   const [password, setPassword] = useState("");
   const [sudo, setSudo] = useState("");
@@ -69,15 +61,75 @@ function ClassPasswords({
       close();
       await onSaved();
     });
+  return { editing, setEditing, password, setPassword, sudo, setSudo, pending, error, close, save };
+}
 
+function ClassPasswordForm({ form, zh }: { form: ReturnType<typeof useClassPassword>; zh: boolean }) {
+  const t = bilingual(zh);
+  const { editing, password, sudo, pending, error } = form;
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void form.save();
+      }}
+    >
+      <div className="form-grid astribot-input-group">
+        <PasswordInput
+          label={t("x86 登录口令", "Computer login password")}
+          value={password}
+          onChange={form.setPassword}
+        />
+        <PasswordInput
+          label={t("sudo 口令（和登录口令相同就不填）", "sudo password (empty: the login password)")}
+          value={sudo}
+          onChange={form.setSudo}
+        />
+      </div>
+      <small className="muted">
+        {t(
+          "每个机型填一次，存进 RLark 的密钥，之后只显示有没有、不显示内容。没填之前 RLark 不登录这个机型的机器，它们也不能勾选。",
+          "Entered once for the class and kept as an RLark secret; afterwards only whether it is there is shown. Until then RLark logs in to no machine of the class and none can be ticked.",
+        )}
+      </small>
+      {error && (
+        <div className="cert-error" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="join-node-actions">
+        {editing && (
+          <button type="button" className="secondary-button" onClick={form.close} disabled={pending}>
+            {t("取消", "Cancel")}
+          </button>
+        )}
+        <button type="submit" className="primary-button" disabled={pending || !password}>
+          {pending ? t("保存中…", "Saving…") : t("保存", "Save")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ClassPasswords({
+  zh,
+  name,
+  access: { entry, node },
+  onSaved,
+}: ScanClass & {
+  zh: boolean;
+  onSaved: () => Promise<unknown>;
+}) {
+  const t = bilingual(zh);
+  const form = useClassPassword(name, onSaved);
   return (
     <div className="join-class-access">
       <div className="join-class-access-state">
         <strong>{t(`机型 ${name}`, `Class ${name}`)}</strong>
         <PasswordState label={t("Orin 口令：", "Entry device password: ")} password={entry} zh={zh} />
         <PasswordState label={t("x86 口令：", "Computer password: ")} password={node} zh={zh} />
-        {node.configured && !editing && (
-          <button type="button" className="secondary-button" onClick={() => setEditing(true)}>
+        {node.configured && !form.editing && (
+          <button type="button" className="secondary-button" onClick={() => form.setEditing(true)}>
             {t("更改", "Change")}
           </button>
         )}
@@ -90,46 +142,22 @@ function ClassPasswords({
           )}
         </small>
       )}
-      {(editing || !node.configured) && (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <div className="form-grid astribot-input-group">
-            <PasswordInput label={t("x86 登录口令", "Computer login password")} value={password} onChange={setPassword} />
-            <PasswordInput
-              label={t("sudo 口令（和登录口令相同就不填）", "sudo password (empty: the login password)")}
-              value={sudo}
-              onChange={setSudo}
-            />
-          </div>
-          <small className="muted">
-            {t(
-              "每个机型填一次，存进 RLark 的密钥，之后只显示有没有、不显示内容。没填之前 RLark 不登录这个机型的机器，它们也不能勾选。",
-              "Entered once for the class and kept as an RLark secret; afterwards only whether it is there is shown. Until then RLark logs in to no machine of the class and none can be ticked.",
-            )}
-          </small>
-          {error && (
-            <div className="cert-error" role="alert">
-              {error}
-            </div>
-          )}
-          <div className="join-node-actions">
-            {editing && (
-              <button type="button" className="secondary-button" onClick={close} disabled={pending}>
-                {t("取消", "Cancel")}
-              </button>
-            )}
-            <button type="submit" className="primary-button" disabled={pending || !password}>
-              {pending ? t("保存中…", "Saving…") : t("保存", "Save")}
-            </button>
-          </div>
-        </form>
-      )}
+      {(form.editing || !node.configured) && <ClassPasswordForm form={form} zh={zh} />}
     </div>
   );
+}
+
+type Credentials = "none" | "missing" | "ready";
+
+const credentialViews: Record<Credentials, { tone: string; status: string; label: ZhEn }> = {
+  none: { tone: "", status: "status-pending", label: ["无凭据", "No credentials"] },
+  missing: { tone: " is-warn", status: "status-pending", label: ["有未配置", "Needs setup"] },
+  ready: { tone: " is-ready", status: "status-online", label: ["凭据已配置", "Credentials configured"] },
+};
+
+function credentialsOf(scanClasses: ScanClass[]): Credentials {
+  if (scanClasses.length === 0) return "none";
+  return scanClasses.every(({ access }) => access.node.configured) ? "ready" : "missing";
 }
 
 export function ClassCredentialsPanel({
@@ -143,11 +171,10 @@ export function ClassCredentialsPanel({
 }) {
   const t = bilingual(zh);
   const [accessOpen, setAccessOpen] = useState<boolean>();
-  const allClassesConfigured =
-    scanClasses.length > 0 && scanClasses.every(({ access }) => access.node.configured);
-  const open = accessOpen ?? (scanClasses.length > 0 && !allClassesConfigured);
-  const setupText = scanClasses.length ? t("有未配置", "Needs setup") : t("无凭据", "No credentials");
-  const tone = allClassesConfigured ? " is-ready" : scanClasses.length ? " is-warn" : "";
+  const credentials = credentialsOf(scanClasses);
+  const { tone, status, label } = credentialViews[credentials];
+  // Until the operator chooses, the panel is open while a password is missing.
+  const open = accessOpen ?? credentials === "missing";
   const classState = ({ name, access }: ScanClass) =>
     `${nodeClassLabel(name)} ${access.node.configured ? t("已配置", "configured") : t("未配置", "missing")}`;
 
@@ -169,9 +196,9 @@ export function ClassCredentialsPanel({
             t("没有声明登录方式的机型", "No NodeClass declares access")}
         </span>
         <span className="join-class-access-state">
-          <span className={`status ${allClassesConfigured ? "status-online" : "status-pending"}`}>
+          <span className={`status ${status}`}>
             <i />
-            {allClassesConfigured ? t("凭据已配置", "Credentials configured") : setupText}
+            {t(...label)}
           </span>
           <ChevronDown className="astribot-disclosure-chevron" size={14} aria-hidden="true" />
         </span>

@@ -28,7 +28,8 @@ test("machines of a multi-select take one class and a number each", async () => 
     await read("../src/astribot/pages/useJoinMachinesForm.ts"),
     await read("../src/astribot/pages/useJoinMachinesSubmit.ts"),
   ].join("\n");
-  assert.match(dialog, /machineType === "Robot" && \(unclassified \|\| machines\.length === 1\)/);
+  assert.match(dialog, /machineType === "Robot" && <RobotJoinFields/);
+  assert.match(dialog, /\(form\.unclassified \|\| machines\.length === 1\) && \(\s*<RobotProfileFields/);
   assert.match(dialog, /number: Number\(numbers\[name\]\)/);
   assert.match(dialog, /\.\.\.\(nodeClass \? \{ node_class: nodeClass \} : \{\}\)/);
   assert.match(dialog, /\{machine\.mac \|\| machine\.host_key \|\| "—"\}/);

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { bilingual } from "../dist/test/astribot/i18n.js";
+import { robotIDOfNode } from "../dist/test/astribot/lib/joinForm.js";
 import { joinCodeRequest, newJoinCodeForm, readJoinCodeForm } from "../dist/test/astribot/lib/joinCodeForm.js";
+import { findAll, hookRuntime, jsxRuntime, loadPage, withParts } from "./astribot/hooks.mjs";
 
 const joinFiles = [
   "JoinNode.tsx",
@@ -55,7 +58,7 @@ test("the join page is a compact toolbar and one full-width workspace", () => {
   assert.match(page, /<DiscoveryScanControl/);
   assert.doesNotMatch(page, /siteDiscovery\.intervalSeconds/);
   assert.match(page, /Unknown: t\("类型待确认", "Unclassified"\)/);
-  assert.match(page, /open = accessOpen \?\? \(scanClasses.length > 0 && !allClassesConfigured\)/);
+  assert.match(page, /open = accessOpen \?\? credentials === "missing"/);
   assert.match(page, /className="join-body"/);
   assert.match(page, /className="join-main"/);
   assert.match(page, /className="join-rail-wrap"/);
@@ -158,17 +161,33 @@ test("join code shows required robot fields in the main form and keeps optional 
   assert.match(advanced, /<legend>[\s\S]*网络[\s\S]*<legend>[\s\S]*节点调度/);
   assert.match(code, /schedulingInvalid && advanced.current\) advanced.current.open = true/);
   assert.match(code, /发码前请选择机器人型号和配置/);
-  for (const field of ["labels", "taints"]) {
-    assert.ok(advanced.includes("aria-invalid={!!" + field + ".error}"));
-    assert.ok(advanced.includes('role="alert"'));
-    assert.ok(advanced.includes(field + "-error"));
-  }
   assert.match(styles, /\.join-code-advanced-fields textarea\s*\{[^}]*resize: vertical/);
   assert.match(styles, /@media \(max-width: 760px\)\s*\{[\s\S]*\.join-form-advanced \.join-code-advanced-fields[\s\S]*grid-template-columns: minmax\(0, 1fr\)/);
 });
 
+test("a label or taint that cannot be read is named beside its field, which points to the help and the error", () => {
+  const { react, render } = hookRuntime();
+  const { JoinCodeAdvanced } = loadPage("JoinCodeAdvanced.tsx", {
+    react, "react/jsx-runtime": jsxRuntime, "../i18n": { bilingual }, "../lib/joinForm": { robotIDOfNode },
+    "./JoinMethodShared": { JoinAdvancedSummary: "summary" },
+  });
+  const changes = [];
+  const form = { ...newJoinCodeForm, kind: "Server", labels: "zone=lab\nbroken", taints: "key=value:NoSchedule" };
+  const tree = render(() => withParts(JoinCodeAdvanced({
+    form, facts: readJoinCodeForm(form, {}), zh: false, onChange: (patch) => changes.push(patch),
+  })));
+  const [labels, taints] = findAll(tree, ({ type }) => type === "textarea").map(({ props }) => props);
+  assert.deepEqual([labels["aria-invalid"], labels["aria-describedby"]], [true, "id-labels-help id-labels-error"]);
+  assert.deepEqual([taints["aria-invalid"], taints["aria-describedby"]], [false, "id-taints-help"]);
+  const alerts = findAll(tree, ({ props }) => props.role === "alert").map(({ props }) => [props.id, props.children]);
+  assert.deepEqual(alerts, [["id-labels-error", "Invalid label: broken"]]);
+  labels.onChange({ target: { value: "a=b" } });
+  taints.onChange({ target: { value: "" } });
+  assert.deepEqual(changes.map((patch) => JSON.stringify(patch)), ['{"labels":"a=b"}', '{"taints":""}']);
+});
+
 test("ordinary servers can issue a code without robot configuration", () => {
-  const code = page.slice(page.indexOf("export function JoinCode("));
+  const code = page.slice(page.indexOf("function useJoinCode("));
   assert.match(code, /<option value="Server">[\s\S]*普通服务器/);
   assert.match(code, /const robotProfileMissing = robot &&/);
   assert.match(code, /!robotProfileMissing/);

@@ -31,16 +31,8 @@ function useRobotProfiles() {
   return { models, classes, error };
 }
 
-export function JoinCode({
-  zh,
-  clusterID,
-  reissued,
-}: {
-  zh: boolean;
-  clusterID: string;
-  reissued?: IssuedNodeAdmission;
-}) {
-  const t = bilingual(zh);
+// The form with what is still missing from it, the code it issued and the cluster's recent codes.
+function useJoinCode(clusterID: string, reissued?: IssuedNodeAdmission) {
   const [form, setForm] = useState(newJoinCodeForm);
   const { pending, error, run } = useAction();
   const [issued, setIssued] = useState(reissued);
@@ -53,21 +45,41 @@ export function JoinCode({
   }, [clusterID]);
   useAutoRefresh(refreshAdmissions, 10000, [clusterID]);
 
-  const update = (patch: Partial<JoinCodeForm>) => setForm((current) => ({ ...current, ...patch }));
   const facts = readJoinCodeForm(form, profiles.classes);
   const { robot, model, labels, taints } = facts;
   const named = Boolean(form.nodeName.trim());
   const robotProfileMissing = robot && (!model || !form.nodeClass);
-  const ready = clusterID && named && !robotProfileMissing && !labels.error && !taints.error;
-
-  const submit = () => {
-    if (pending || !ready) return;
-    void run(async () => {
-      setIssued(await nodeAdmissionsApi.issue(joinCodeRequest(clusterID, form, facts)));
-      await refreshAdmissions();
-    });
+  return {
+    form,
+    update: (patch: Partial<JoinCodeForm>) => setForm((current) => ({ ...current, ...patch })),
+    facts,
+    profiles,
+    pending,
+    error,
+    issued,
+    admissions,
+    askForProfile: robotProfileMissing && named,
+    ready: Boolean(clusterID) && named && !robotProfileMissing && !labels.error && !taints.error,
+    submit: () =>
+      run(async () => {
+        setIssued(await nodeAdmissionsApi.issue(joinCodeRequest(clusterID, form, facts)));
+        await refreshAdmissions();
+      }),
   };
+}
 
+export function JoinCode({
+  zh,
+  clusterID,
+  reissued,
+}: {
+  zh: boolean;
+  clusterID: string;
+  reissued?: IssuedNodeAdmission;
+}) {
+  const t = bilingual(zh);
+  const joinCode = useJoinCode(clusterID, reissued);
+  const { admissions, facts } = joinCode;
   return (
     <section className="join-method-panel astribot-panel-card">
       <header className="join-method-head">
@@ -83,48 +95,56 @@ export function JoinCode({
       </header>
       <div className="join-method-body">
         <div className="join-method-layout">
-          <form
-            className="join-method-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submit();
-            }}
-          >
-            <JoinCodeFields
-              form={form}
-              facts={facts}
-              models={profiles.models}
-              classes={profiles.classes}
-              zh={zh}
-              onChange={update}
-            />
-            <JoinCodeAdvanced form={form} facts={facts} zh={zh} onChange={update} />
-            {error && <div className="cert-error" role="alert">{error}</div>}
-            {robot && profiles.error && (
-              <div className="cert-error" role="alert">
-                {t(
-                  `机器人型号和配置读取失败：${profiles.error}`,
-                  `Could not load robot models and profiles: ${profiles.error}`,
-                )}
-              </div>
-            )}
-            <div className="join-method-actions">
-              {robotProfileMissing && named && (
-                <span className="join-method-submit-hint">
-                  {t("发码前请选择机器人型号和配置", "Choose a robot model and profile before issuing a code")}
-                </span>
-              )}
-              <button type="submit" className="primary-button" disabled={pending || !ready}>
-                {pending ? t("发码中…", "Issuing…") : t("发入网码", "Issue code")}
-              </button>
-            </div>
-            {issued && <IssuedJoinCode key={issued.code} issued={issued} zh={zh} />}
-          </form>
-          <JoinCodeGuide robot={robot} zh={zh} />
+          <IssueForm joinCode={joinCode} zh={zh} />
+          <JoinCodeGuide robot={facts.robot} zh={zh} />
         </div>
         {admissions.length > 0 && <JoinCodeRecords admissions={admissions} zh={zh} />}
       </div>
     </section>
+  );
+}
+
+function IssueForm({ joinCode, zh }: { joinCode: ReturnType<typeof useJoinCode>; zh: boolean }) {
+  const t = bilingual(zh);
+  const { form, facts, profiles, update, pending, error, issued } = joinCode;
+  return (
+    <form
+      className="join-method-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void joinCode.submit();
+      }}
+    >
+      <JoinCodeFields
+        form={form}
+        facts={facts}
+        models={profiles.models}
+        classes={profiles.classes}
+        zh={zh}
+        onChange={update}
+      />
+      <JoinCodeAdvanced form={form} facts={facts} zh={zh} onChange={update} />
+      {error && <div className="cert-error" role="alert">{error}</div>}
+      {facts.robot && profiles.error && (
+        <div className="cert-error" role="alert">
+          {t(
+            `机器人型号和配置读取失败：${profiles.error}`,
+            `Could not load robot models and profiles: ${profiles.error}`,
+          )}
+        </div>
+      )}
+      <div className="join-method-actions">
+        {joinCode.askForProfile && (
+          <span className="join-method-submit-hint">
+            {t("发码前请选择机器人型号和配置", "Choose a robot model and profile before issuing a code")}
+          </span>
+        )}
+        <button type="submit" className="primary-button" disabled={pending || !joinCode.ready}>
+          {pending ? t("发码中…", "Issuing…") : t("发入网码", "Issue code")}
+        </button>
+      </div>
+      {issued && <IssuedJoinCode key={issued.code} issued={issued} zh={zh} />}
+    </form>
   );
 }
 

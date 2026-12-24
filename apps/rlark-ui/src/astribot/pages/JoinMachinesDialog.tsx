@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { KeyRound, X } from "lucide-react";
 import { overlayContainer } from "../../utils/overlayContainer";
@@ -91,23 +91,47 @@ function MachineTypeSelect({
   );
 }
 
-function DialogBody({
-  form,
-  submission,
-  machines,
-  classes,
-  zh,
-  onUseCode,
-}: {
+type JoinPartProps = {
   form: JoinMachinesForm;
   submission: ReturnType<typeof useJoinMachinesSubmit>;
   machines: Machine[];
   classes: NodeClasses;
   zh: boolean;
-  onUseCode: () => void;
-}) {
-  const { machineType, unclassified, selectedMachine } = form;
-  const { pending, setProblem, setError } = submission;
+};
+
+function RobotJoinFields({
+  form,
+  submission: { pending, setProblem, setError },
+  machines,
+  classes,
+  passwordRef,
+  zh,
+}: JoinPartProps & { passwordRef: RefObject<HTMLInputElement | null> }) {
+  return (
+    <>
+      {(form.unclassified || machines.length === 1) && (
+        <RobotProfileFields form={form} classes={classes} pending={pending} zh={zh} />
+      )}
+      <RobotClassCredentials
+        groups={form.groups}
+        credentials={form.credentials}
+        pending={pending}
+        passwordRef={passwordRef}
+        zh={zh}
+        onUpdate={(name, patch) => {
+          form.setCredential(name, patch);
+          setProblem("");
+          setError("");
+        }}
+      />
+    </>
+  );
+}
+
+function DialogBody({ onUseCode, ...part }: JoinPartProps & { onUseCode: () => void }) {
+  const { form, submission, machines, zh } = part;
+  const { machineType, selectedMachine } = form;
+  const { pending, setProblem } = submission;
   const passwordRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     passwordRef.current?.focus();
@@ -135,9 +159,7 @@ function DialogBody({
           setProblem("");
         }}
       />
-      {machineType === "Robot" && (unclassified || machines.length === 1) && (
-        <RobotProfileFields form={form} classes={classes} pending={pending} zh={zh} />
-      )}
+      {machineType === "Robot" && <RobotJoinFields {...part} passwordRef={passwordRef} />}
       {machineType === "Server" && selectedMachine && (
         <ServerJoinFields
           machine={selectedMachine}
@@ -146,20 +168,6 @@ function DialogBody({
           relayRetrying={submission.relayRetrying}
           zh={zh}
           onChange={(patch) => form.setServer((current) => ({ ...current, ...patch }))}
-        />
-      )}
-      {machineType === "Robot" && (
-        <RobotClassCredentials
-          groups={form.groups}
-          credentials={form.credentials}
-          pending={pending}
-          passwordRef={passwordRef}
-          zh={zh}
-          onUpdate={(name, patch) => {
-            form.setCredential(name, patch);
-            setProblem("");
-            setError("");
-          }}
         />
       )}
       <JoinMachinesFeedback
