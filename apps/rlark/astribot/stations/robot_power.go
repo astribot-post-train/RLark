@@ -12,7 +12,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // The names a robot's power goes by, as station-controller reads and writes them too.
@@ -50,26 +49,28 @@ func (r RobotRoutes) setPower(c *gin.Context) {
 			"desired must be off, powered or ready, and robots a list of {namespace, name}")
 		return
 	}
-	allows, ok := r.TenantScope(c)
+	caller, ok := r.caller(c)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), powerTimeout)
 	defer cancel()
-	actor := r.Actor(c)
 	c.JSON(http.StatusOK, batch(request.Robots, func(robot robotRef) robotOutcome {
-		outcome, was := r.setRobotPower(ctx, robot, allows, request.Desired, actor, received)
-		log.FromContext(ctx).WithName("audit").Info("robot power", "action", "set", "actor", actor,
-			"namespace", robot.Namespace, "node", robot.Name, "desired", request.Desired, "was", was, "status", outcome.Status, "reason", outcome.Reason)
+		outcome, was := r.setRobotPower(ctx, caller, robot, request.Desired, received)
+		log.FromContext(ctx).WithName("audit").Info("robot power", "action", "set", "actor", caller.actor,
+			"namespace", robot.Namespace, "node", robot.Name, "desired", request.Desired, "was", was,
+			"status", outcome.Status, "reason", outcome.Reason)
 		return outcome
 	}))
 }
 
 // setRobotPower writes the label on the version of the Node it judged, so that a request that came earlier but is
 // written late is refused and does not undo a later one. was is the label it found.
-func (r RobotRoutes) setRobotPower(ctx context.Context, robot robotRef, allows func(metav1.Object) bool, desired, actor string, received time.Time) (outcome robotOutcome, was string) {
+func (r RobotRoutes) setRobotPower(
+	ctx context.Context, caller robotCaller, robot robotRef, desired string, received time.Time,
+) (outcome robotOutcome, was string) {
 	for { // the robot's own reports are written to the same Node: a conflict is judged anew until ctx ends
-		node, refused := r.robotNode(ctx, robot, allows)
+		node, refused := r.robotNode(ctx, caller, robot)
 		if refused == nil {
 			refused = unpowerable(node)
 		}
@@ -81,7 +82,7 @@ func (r RobotRoutes) setRobotPower(ctx context.Context, robot robotRef, allows f
 		if set, _ := strconv.ParseInt(at, 10, 64); set > received.UnixMilli() {
 			return robotOutcome{http.StatusConflict, "superseded"}, was
 		}
-		press := stationv1alpha1.NewRobotPowerRequest(desired, actor, received)
+		press := stationv1alpha1.NewRobotPowerRequest(desired, caller.actor, received)
 		_, err := r.PatchNode(ctx, robot.Namespace, robot.Name, patchAt(node.ResourceVersion, map[string]any{
 			"labels":      map[string]string{RobotPowerLabel: press.Label},
 			"annotations": map[string]string{RobotPowerSetAnnotation: press.Record},

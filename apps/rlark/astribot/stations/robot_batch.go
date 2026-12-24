@@ -48,6 +48,18 @@ func (r RobotRoutes) Register(robots gin.IRouter, requireOperator gin.HandlerFun
 	robots.POST("/pose", requireOperator, r.pose)
 }
 
+// robotCaller is who asks something of robots, and which of their Nodes it may act on (nil: any).
+type robotCaller struct {
+	actor  string
+	allows func(metav1.Object) bool
+}
+
+// caller reads who asks, or answers the request itself and says not ok.
+func (r RobotRoutes) caller(c *gin.Context) (robotCaller, bool) {
+	allows, ok := r.TenantScope(c)
+	return robotCaller{actor: r.Actor(c), allows: allows}, ok
+}
+
 // batch does one thing to every robot, all started together: one that fails or hangs delays no other.
 func batch(robots []robotRef, do func(robotRef) robotOutcome) []robotResult {
 	results := make([]robotResult, len(robots))
@@ -62,10 +74,10 @@ func batch(robots []robotRef, do func(robotRef) robotOutcome) []robotResult {
 	return results
 }
 
-// robotNode reads a robot's Node, or says why the caller may not act on it (allows nil: on any).
-func (r RobotRoutes) robotNode(ctx context.Context, robot robotRef, allows func(metav1.Object) bool) (*rlarkv1alpha1.Node, *refusal) {
+// robotNode reads a robot's Node, or says why the caller may not act on it.
+func (r RobotRoutes) robotNode(ctx context.Context, caller robotCaller, robot robotRef) (*rlarkv1alpha1.Node, *refusal) {
 	node, err := r.GetNode(ctx, robot.Namespace, robot.Name)
-	if apierrors.IsNotFound(err) || err == nil && allows != nil && !allows(node) {
+	if apierrors.IsNotFound(err) || err == nil && caller.allows != nil && !caller.allows(node) {
 		return nil, refuse(http.StatusNotFound, NotFound, "not_found")
 	}
 	if err != nil {

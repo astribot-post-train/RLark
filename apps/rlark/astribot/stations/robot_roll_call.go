@@ -8,7 +8,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -21,9 +20,9 @@ type rollCallResult struct {
 }
 
 // rollCallRequest is what the robot's power service is asked. RobotID is what its speaker says, Before the permit a
-// roll_call_check gave.
+// check gave.
 type rollCallRequest struct {
-	Action    string          `json:"action"`
+	Action    poseAction      `json:"action"`
 	RequestID string          `json:"request_id"`
 	NodeUID   string          `json:"node_uid"`
 	RobotID   string          `json:"robot_id,omitempty"`
@@ -35,25 +34,24 @@ func isUUIDv4(id string) bool {
 	return err == nil && parsed.Version() == 4 && parsed.Variant() == uuid.RFC4122 && parsed.String() == id
 }
 
-func (r RobotRoutes) rollCall(c *gin.Context, action, id string, robots []robotRef, allows func(metav1.Object) bool) {
-	onlyReads := action == "roll_call_status"
+func (r RobotRoutes) rollCall(c *gin.Context, caller robotCaller, action poseAction, id string, robots []robotRef) {
+	onlyReads := action == rollCallStatus
 	identified := isUUIDv4(id) || onlyReads && id == ""
 	if len(robots) != 1 || robots[0].NodeUID == "" || !identified {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody,
 			"roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)")
 		return
 	}
-	robot, actor := robots[0], r.Actor(c)
-	ctx := c.Request.Context()
-	if action == "roll_call_stop" {
+	robot, ctx := robots[0], c.Request.Context()
+	if action == rollCallStop { // it reaches the robot even if the caller goes away
 		ctx = context.WithoutCancel(ctx)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	answer := r.runRollCall(ctx, action, id, robot, allows, actor)
+	answer := r.runRollCall(ctx, caller, robot, rollCallRequest{Action: action, RequestID: id, NodeUID: robot.NodeUID})
 	if !onlyReads {
-		log.FromContext(ctx).WithName("audit").Info("robot roll call", "action", action, "actor", actor,
+		log.FromContext(ctx).WithName("audit").Info("robot roll call", "action", action, "actor", caller.actor,
 			"namespace", robot.Namespace, "node", robot.Name, "nodeUID", robot.NodeUID, "requestID", id,
 			"status", answer.status, "reason", answer.Reason)
 	}
@@ -64,23 +62,24 @@ func (r RobotRoutes) rollCall(c *gin.Context, action, id string, robots []robotR
 	}})
 }
 
-func (r RobotRoutes) runRollCall(ctx context.Context, action, id string, robot robotRef, allows func(metav1.Object) bool, actor string) poseAnswer {
-	node, refused := r.robotNode(ctx, robot, allows)
+func (r RobotRoutes) runRollCall(ctx context.Context, caller robotCaller, robot robotRef, request rollCallRequest) poseAnswer {
+	node, refused := r.robotNode(ctx, caller, robot)
 	if refused != nil {
 		return refused.answer()
 	}
 	if err := r.ValidateRobot(ctx, node, robot.NodeUID); err != nil {
 		return kubeFailure(err).answer()
 	}
-	request := rollCallRequest{Action: action, RequestID: id, NodeUID: robot.NodeUID}
-	if action == "roll_call" {
-		return r.startRollCall(ctx, node, robot, actor, request)
+	if request.Action == rollCallStart {
+		return r.startRollCall(ctx, caller, robot, node, request)
 	}
-	return rollCallAnswer(r.askRollCall(ctx, robot, actor, request), http.StatusBadGateway, "unconfirmed")
+	return rollCallAnswer(r.askRollCall(ctx, caller, robot, request), http.StatusBadGateway, "unconfirmed")
 }
 
 // startRollCall has the robot permit the roll call and then starts it on the permit.
-func (r RobotRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.Node, robot robotRef, actor string, request rollCallRequest) poseAnswer {
+func (r RobotRoutes) startRollCall(
+	ctx context.Context, caller robotCaller, robot robotRef, node *rlarkv1alpha1.Node, request rollCallRequest,
+) poseAnswer {
 	if refused := undriven(node); refused != nil {
 		return refused.answer()
 	}
@@ -89,8 +88,8 @@ func (r RobotRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.Node
 		return refuse(http.StatusConflict, Conflict, "missing_robot_id").answer()
 	}
 	check := request
-	check.Action = "roll_call_check"
-	permit := r.askRollCall(ctx, robot, actor, check)
+	check.Action = rollCallCheck
+	permit := r.askRollCall(ctx, caller, robot, check)
 	if permit.status != http.StatusOK || permit.Phase != "" {
 		return rollCallAnswer(permit, http.StatusBadGateway, "not_started")
 	}
@@ -98,14 +97,14 @@ func (r RobotRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.Node
 		return poseAnswer{status: http.StatusBadGateway, Reason: "not_started"}
 	}
 	request.Before = permit.Before
-	return rollCallAnswer(r.askRollCall(ctx, robot, actor, request), http.StatusGatewayTimeout, "unknown")
+	return rollCallAnswer(r.askRollCall(ctx, caller, robot, request), http.StatusGatewayTimeout, "unknown")
 }
 
-func (r RobotRoutes) askRollCall(ctx context.Context, robot robotRef, actor string, request rollCallRequest) poseAnswer {
+func (r RobotRoutes) askRollCall(ctx context.Context, caller robotCaller, robot robotRef, request rollCallRequest) poseAnswer {
 	if err := r.ValidateMemberRobot(ctx, robot.Namespace, robot.Name, robot.NodeUID); err != nil {
 		return kubeFailure(err).answer()
 	}
-	return r.askPose(ctx, robot, actor, request)
+	return r.askPose(ctx, caller, robot, request)
 }
 
 // answer is the refusal in the form of the robot's own.
