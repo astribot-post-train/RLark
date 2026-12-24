@@ -51,7 +51,7 @@ func (r *provisionRun) bundle(ctx context.Context) (string, error) {
 type sshMachine struct{ *provisionRun }
 
 func (r sshMachine) declare(ctx context.Context) (string, error) {
-	readback, err := r.declareSite(ctx, "hub, endpoint "+r.p.Spec.Machine.TunnelEndpoint, r.declareHub)
+	readback, err := r.declareSite(ctx, "hub, endpoint "+r.p.Spec.Machine.TunnelEndpoint)
 	if err != nil {
 		return "", err
 	}
@@ -63,13 +63,14 @@ func (r sshMachine) declare(ctx context.Context) (string, error) {
 	return readback + "; status.declared holds its tunnel document", nil
 }
 
-func (r sshMachine) declareHub(network *stationv1alpha1.SiteNetwork, management string) {
-	facts, endpoint := r.p.Status.Facts, r.p.Spec.Machine.TunnelEndpoint
+// declareProvisionHub declares the machine RLark logs in to as the site's hub; management is the management machine's name.
+func declareProvisionHub(network *stationv1alpha1.SiteNetwork, p *rlarkv1alpha1.ClusterProvision, management string) {
+	facts, endpoint := p.Status.Facts, p.Spec.Machine.TunnelEndpoint
 	if provisioning.PrivateEndpoint(endpoint) {
-		reachNeighbors(network, r.p, management)
+		reachNeighbors(network, p, management)
 	}
 	provisioning.DeclareHub(network, provisioning.Hub{
-		Cluster: r.p.Name, Node: facts.NodeName, TunnelAddress: facts.TunnelAddress, PrivateAddress: facts.PrivateAddress,
+		Cluster: p.Name, Node: facts.NodeName, TunnelAddress: facts.TunnelAddress, PrivateAddress: facts.PrivateAddress,
 		PublicKey: facts.PublicKey, Endpoint: endpoint,
 	})
 }

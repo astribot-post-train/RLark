@@ -49,11 +49,8 @@ func (g *Service) clusterNetworks(ctx context.Context, cluster string) ([]string
 	return append(cidrs, service.Spec.ClusterIP+"/16"), nil
 }
 
-// declareSite declares the new site in the SiteNetwork, and by declareMachine its first machine, which as describes.
-// management is the name the global names give the management machine, where the Gateway runs.
-func (r *provisionRun) declareSite(
-	ctx context.Context, as string, declareMachine func(network *stationv1alpha1.SiteNetwork, management string),
-) (string, error) {
+// declareSite declares the new site and its first machine, which as describes, in the SiteNetwork.
+func (r *provisionRun) declareSite(ctx context.Context, as string) (string, error) {
 	p := r.p
 	facts := &p.Status.Facts
 	release, err := r.g.currentRelease(ctx)
@@ -65,7 +62,7 @@ func (r *provisionRun) declareSite(
 	if err != nil || server.Hostname() == "" {
 		return "", fmt.Errorf("the Gateway's --server-address %q names no host", r.g.serverAddress)
 	}
-	origin, unread, err := r.declareNetworks(ctx, release.RegistryHost, server.Hostname(), declareMachine)
+	origin, unread, err := r.declareNetworks(ctx, release.RegistryHost, server.Hostname())
 	if err != nil {
 		return "", err
 	}
@@ -79,10 +76,9 @@ func (r *provisionRun) declareSite(
 }
 
 // declareNetworks chooses the provision's address and subnets, declares them in the SiteNetwork and records them in the
-// provision. One making at a time: the next one sees what this one chose in its record.
-func (r *provisionRun) declareNetworks(
-	ctx context.Context, registryHost, server string, declareMachine func(*stationv1alpha1.SiteNetwork, string),
-) (origin string, unread []string, err error) {
+// provision. One making at a time: the next one sees what this one chose in its record. server is the name the global
+// names give the management machine, where the Gateway runs.
+func (r *provisionRun) declareNetworks(ctx context.Context, registryHost, server string) (origin string, unread []string, err error) {
 	g, p := r.g, r.p
 	g.declaring.Lock()
 	defer g.declaring.Unlock()
@@ -105,7 +101,10 @@ func (r *provisionRun) declareNetworks(
 		if err := declareProvisionSite(network, p, registryHost, origin); err != nil {
 			return err
 		}
-		declareMachine(network, server)
+		// A machine that joins by a code is declared by its admission.
+		if p.Spec.Machine != nil {
+			declareProvisionHub(network, p, server)
+		}
 		return nil
 	})
 	if err != nil {

@@ -60,9 +60,7 @@ func (g *Service) handedOver(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 // codeMachine is the first machine of a making that joins by a code: a leaf, declared by its admission.
 type codeMachine struct{ *provisionRun }
 
-func (r codeMachine) declare(ctx context.Context) (string, error) {
-	return r.declareSite(ctx, "leaf", func(*stationv1alpha1.SiteNetwork, string) {})
-}
+func (r codeMachine) declare(ctx context.Context) (string, error) { return r.declareSite(ctx, "leaf") }
 
 func (r codeMachine) adminConf(ctx context.Context) ([]byte, error) {
 	secret, err := r.g.handedOver(ctx, r.p)
