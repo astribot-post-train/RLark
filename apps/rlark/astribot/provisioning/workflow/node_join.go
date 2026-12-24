@@ -145,6 +145,11 @@ func (r *nodeJoinRun) writeStatus(ctx context.Context, withFacts bool, change fu
 	})
 }
 
+// saveFacts writes the facts of the stage that runs, before its end.
+func (r *nodeJoinRun) saveFacts(ctx context.Context) error {
+	return r.writeStatus(ctx, true, func(stageBook) {})
+}
+
 func (r *nodeJoinRun) read(ctx context.Context) (err error) {
 	r.j, err = r.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, r.name, metav1.GetOptions{})
 	return err
@@ -333,6 +338,10 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 	declaredAt := time.Now()
 	facts.TunnelAddress, facts.DeclaredHub, facts.DeclaredGeneration = address, true, generation
 	addTiming(facts, "hub declared", declaredAt)
+	// Written before the wait: a join cut off there and cleared takes its declaration out again.
+	if err := r.saveFacts(ctx); err != nil {
+		return "", fmt.Errorf("record the hub declaration: %w", err)
+	}
 	network, err := r.g.siteNetwork(ctx)
 	if err != nil {
 		return "", err
@@ -417,10 +426,7 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	addTiming(&j.Status.Facts, "code issued", now.Time)
 	// Written before the line starts: a retry after a Gateway restart finds the code issued and reads the unit's
 	// end instead of issuing another code and joining the machine a second time.
-	if err := r.g.writeJoinStatus(ctx, r.name, func(status *rlarkv1alpha1.NodeJoinStatus) {
-		status.Facts.AdmissionIssuedAt = &now
-		addTiming(&status.Facts, "code issued", now.Time)
-	}); err != nil {
+	if err := r.saveFacts(ctx); err != nil {
 		return fmt.Errorf("record the issued code: %w", err)
 	}
 	// The log of an earlier join goes first: what is followed is this one's.

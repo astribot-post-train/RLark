@@ -367,6 +367,22 @@ func TestAJoinWithATunnelEndpointBuildsTheTunnelThoughStationAPIIsReached(t *tes
 	}
 }
 
+// The hub declaration is in the join's record while the document is still waited for: a join cut off in that wait and
+// cleared takes the declaration out again.
+func TestAHubDeclarationIsRecordedBeforeItsDocumentIsWaitedFor(t *testing.T) {
+	s := newJoinScene(t, joinNetwork(nil, nil))
+	s.create()
+	var j *rlarkv1alpha1.NodeJoin
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if j, _ = s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(t.Context(), "cluster-a.box", metav1.GetOptions{}); j.Status.Facts.DeclaredHub {
+			break
+		}
+	}
+	if j.Status.Facts.TunnelAddress == "" || j.Status.Facts.PublicKey != joinKey || joinStageOf(j, stageDeclare).State != rlarkv1alpha1.ClusterProvisionStageRunning {
+		t.Fatalf("status %+v", j.Status)
+	}
+}
+
 // A machine joined under the name of one that never left (its cluster was deleted with it, the same machine or
 // another) retires that record when it is declared: still enrolled, the record would take the declared document.
 func TestAJoinRetiresTheRecordOfTheMachineItReplaces(t *testing.T) {
