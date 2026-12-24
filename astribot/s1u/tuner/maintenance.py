@@ -208,17 +208,12 @@ def take_or_renew(work, seen):
     """One step of ``work``: failed already, waiting to begin, or under its lease, taken here if it is not held yet."""
     attempt = Attempt()
     if work.record:
-        # The robot is not lowered for a restart that happened and did not help, or did not happen three times.
         attempt = restart(work.kind, seen.records[work.record], work.key, running(work.kind), seen.now)
-        if attempt.over:
-            return Step("failed", attempt.over)
-    before = kube.noted(seen.annotations, MAINTENANCE)
-    failed_before = before.get("of") == work.of and before.get("state") == "failed"
-    if failed_before and seen.now < before.get("retry", 0):
-        return Step("failed", before["why"], retry=before["retry"])
+    over = failed_already(work, seen, attempt)
+    if over:
+        return over
     held = node_host.read_json(f"{node_host.HOST}/maintenance")
-    under_way = held.get("of") == work.of and held.get("held")
-    if not under_way:
+    if held.get("of") != work.of or not held.get("held"):
         why = waiting_reason(work, seen)
         if why:
             return Step("waiting", why)
@@ -228,22 +223,31 @@ def take_or_renew(work, seen):
     return step._replace(attempt=attempt.record) if step.where == "acting" else step
 
 
+def failed_already(work, seen, attempt):
+    """The Step of a failed ``work``, for which the robot is not lowered now, or None: its restart happened and did not
+    help or did not happen three times, or it is not begun again yet."""
+    if attempt.over:
+        return Step("failed", attempt.over)
+    before = kube.noted(seen.annotations, MAINTENANCE)
+    failed_before = before.get("of") == work.of and before.get("state") == "failed"
+    if failed_before and seen.now < before.get("retry", 0):
+        return Step("failed", before["why"], retry=before["retry"])
+    return None
+
+
 def under_lease(work, held, now):
     """The lease ``held`` for ``work`` taken or renewed, and how far the robot is under it."""
-    def failed(why):
-        return Step("failed", why, retry=now + FAILED_SECONDS)
-
     lease(**{key: held[key] for key in ("kind", "of", "power", "why", "since")}, held=True)
     elapsed = now - held["since"]
-    if work.kind == "payload":
-        if elapsed > PAYLOAD_SECONDS:
-            return failed("the Orin did not switch within %d s" % PAYLOAD_SECONDS)
-        return Step("acting", work.why)
-    up = lowered(work.kind)
-    if up and elapsed > LOWER_SECONDS:
-        return failed("the robot did not come down within %d s: %s" % (LOWER_SECONDS, up))
-    if up:
+    up = lowered(work.kind) if work.kind != "payload" else ""  # whose CEILING lowers nothing
+    if up and elapsed <= LOWER_SECONDS:
         return Step("lowering", up)
-    if work.kind == "clock" and elapsed > CLOCK_SECONDS:
-        return failed("%s: not within %d s of the driver's stop" % (work.why, CLOCK_SECONDS))
-    return Step("acting", work.why)
+    if up:
+        late = "the robot did not come down within %d s: %s" % (LOWER_SECONDS, up)
+    elif work.kind == "payload" and elapsed > PAYLOAD_SECONDS:
+        late = "the Orin did not switch within %d s" % PAYLOAD_SECONDS
+    elif work.kind == "clock" and elapsed > CLOCK_SECONDS:
+        late = "%s: not within %d s of the driver's stop" % (work.why, CLOCK_SECONDS)
+    else:
+        return Step("acting", work.why)
+    return Step("failed", late, retry=now + FAILED_SECONDS)

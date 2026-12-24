@@ -76,14 +76,11 @@ class Convergence:
         if not state["monitor"]:
             self.waiting = unusable(state)
             return
-        held = bool(lease and lease.get("held"))
-        lowered = held and DESIRED.index(lease["power"]) < DESIRED.index(desired)
-        if lowered != (LEASE in self.robot.takers):
-            (self.robot.take if lowered else self.robot.give_back)(LEASE)
-        target = lease["power"] if lowered else desired
+        target = self.lowered_for(lease) or desired
         down = lowering_step(state, target)
         # A held lease lowers the robot also when it was lowered to its desired state before and started at the
         # vendor's page since: left alone, it would keep the maintenance waiting for good.
+        held = lease and lease.get("held")
         if down and (target != self.robot.desired.applied or held):
             self.waiting = self.step_down(down, state, target, now, lease)
             return
@@ -92,6 +89,17 @@ class Convergence:
             self.robot.desired.keep(desired, target)
             self.converged = False
         self.waiting = self.step_up(state, target, now, lease)
+
+    def lowered_for(self, lease):
+        """What a held ``lease`` lowers the robot to, which takes it from its Run, or "" where it is wanted no
+        higher."""
+        lowered = (lease and lease.get("held")
+                   and DESIRED.index(lease["power"]) < DESIRED.index(self.robot.desired.state))
+        if lowered and LEASE not in self.robot.takers:
+            self.robot.take(LEASE)
+        elif not lowered and LEASE in self.robot.takers:
+            self.robot.give_back(LEASE)
+        return lease["power"] if lowered else ""
 
     def step_up(self, state, target, now, lease):
         """A step up towards ``target``: why none is sent, or ""."""
