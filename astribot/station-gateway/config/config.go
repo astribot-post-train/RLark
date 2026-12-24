@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
@@ -52,15 +51,6 @@ func Parse(data []byte) (*Desired, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return nil, err
-	}
-	// The schema bounds the name's length alone. A document refused here leaves
-	// the node on the one before, and its tunnel up.
-	if c.Interface == "" || strings.ContainsAny(c.Interface, "/ \t\n") {
-		return nil, errors.New("invalid interface name")
-	}
-	// Station API puts the site's Secret into the document whatever it holds.
-	if c.Discovery != nil && c.Discovery.RelayToken != "" && !tunneldoc.ValidRelayToken(c.Discovery.RelayToken) {
-		return nil, errors.New("invalid discovery relay token")
 	}
 	d := &Desired{Interface: c.Interface, ListenPort: c.ListenPort, MTU: c.MTU,
 		Names: c.Names, DNS: c.DNS, Discovery: c.Discovery}

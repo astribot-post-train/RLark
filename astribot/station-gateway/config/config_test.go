@@ -19,7 +19,7 @@ func TestConfigValidation(t *testing.T) {
 	if _, err := Parse([]byte(valid)); err != nil {
 		t.Fatal(err)
 	}
-	tests := []string{`{}`, `{"interface":"wg site","address":"10.253.0.1/32","listenPort":51820,"mtu":1420}`, `{"interface":"wg-site","address":"bad","listenPort":51820,"mtu":1420}`, `{"interface":"wg-site","address":"10.253.0.1/32","listenPort":51820,"mtu":1420,"routes":["0.0.0.0/0"]}`, `{"interface":"wg-site","address":"10.253.0.1/32","listenPort":51820,"mtu":1420,"unknown":1}`}
+	tests := []string{`{}`, `{"interface":"wg-site","address":"bad","listenPort":51820,"mtu":1420}`, `{"interface":"wg-site","address":"10.253.0.1/32","listenPort":51820,"mtu":1420,"routes":["0.0.0.0/0"]}`, `{"interface":"wg-site","address":"10.253.0.1/32","listenPort":51820,"mtu":1420,"unknown":1}`}
 	for _, input := range tests {
 		if _, err := Parse([]byte(input)); err == nil {
 			t.Errorf("accepted invalid config %s", input)

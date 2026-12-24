@@ -35,6 +35,7 @@ type SiteNetworkSpec struct {
 	MTU int32 `json:"mtu,omitempty"`
 	// +kubebuilder:default=st-wg0
 	// +kubebuilder:validation:MaxLength=15
+	// +kubebuilder:validation:Pattern=`^[^/\s]+$`
 	Interface string `json:"interface,omitempty"`
 	// +kubebuilder:default=51820
 	// +kubebuilder:validation:Minimum=1
@@ -167,6 +168,7 @@ type SiteNetworkNode struct {
 	// +kubebuilder:validation:MaxLength=15
 	NodeAddress string `json:"nodeAddress,omitempty"`
 	// +kubebuilder:validation:MaxLength=15
+	// +kubebuilder:validation:Pattern=`^[^/\s]*$`
 	Interface string `json:"interface,omitempty"`
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535

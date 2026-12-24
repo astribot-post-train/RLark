@@ -10,6 +10,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/keyindex"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	corev1 "k8s.io/api/core/v1"
@@ -65,9 +66,9 @@ func documentWithRelayToken(
 	return string(data), digest.Hex(data), nil
 }
 
-// relayToken is the relay token of a site, "" when its Secret is not there or its Role does not name it: the Hub keeps
-// its tunnel without one, and station-controller, which reads the Secrets by the same Role, names what is missing in
-// the SiteNetwork's condition GatewayRelayReady.
+// relayToken is the relay token of a site, "" when its Secret is not there, its Role does not name it or it holds no
+// valid one: the Hub keeps its tunnel without one, and station-controller, which reads the Secrets by the same Role,
+// names what is wrong in the SiteNetwork's condition GatewayRelayReady.
 func relayToken(ctx context.Context, client dynamic.Interface, site string) (string, error) {
 	secrets := client.Resource(corev1.SchemeGroupVersion.WithResource("secrets")).Namespace(v1alpha1.RelayTokenNamespace)
 	secret, err := typedobject.Get[corev1.Secret](ctx, secrets, v1alpha1.RelayTokenSecretName(site))
@@ -77,5 +78,8 @@ func relayToken(ctx context.Context, client dynamic.Interface, site string) (str
 	if err != nil {
 		return "", errors.New("could not read the Hub's relay token")
 	}
-	return string(secret.Data["token"]), nil
+	if token := string(secret.Data["token"]); tunneldoc.ValidRelayToken(token) {
+		return token, nil
+	}
+	return "", nil
 }

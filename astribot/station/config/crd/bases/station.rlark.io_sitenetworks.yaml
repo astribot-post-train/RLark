@@ -80,6 +80,7 @@ spec:
               interface:
                 default: st-wg0
                 maxLength: 15
+                pattern: ^[^/\s]+$
                 type: string
               keepaliveSeconds:
                 default: 25
@@ -197,6 +198,7 @@ spec:
                       type: array
                     interface:
                       maxLength: 15
+                      pattern: ^[^/\s]*$
                       type: string
                     listenPort:
                       format: int32
