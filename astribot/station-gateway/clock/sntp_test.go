@@ -60,3 +60,20 @@ func TestTheTimeIsServedOnTheTunnelAddress(t *testing.T) {
 		t.Fatalf("answer: %d bytes, %v, served %s", n, err, served)
 	}
 }
+
+// The same address keeps its socket; none, or another one, closes it.
+func TestTheServedTimeFollowsTheAddress(t *testing.T) {
+	service := timeService{contested: &atomic.Bool{}}
+	service.follow("127.0.0.1:0")
+	first := service.conn
+	at := first.LocalAddr().String()
+	if said := service.follow(at); service.conn != first || said != "serving the time at "+at {
+		t.Fatalf("the same address: %q", said)
+	}
+	if service.follow("127.0.0.2:0"); service.conn == first || first.Close() == nil {
+		t.Fatal("another address left the first socket open")
+	}
+	if said := service.follow(""); service.conn != nil || said != "no tunnel address yet" {
+		t.Fatalf("no address: %q", said)
+	}
+}
