@@ -6,8 +6,11 @@
 }
 
 .stations-table-scroll {
+  width: 100%;
+  min-width: 0;
   max-height: clamp(300px, calc(100dvh - 290px), 790px);
   overflow: auto;
+  overscroll-behavior-inline: contain;
   scrollbar-gutter: stable;
   overflow-anchor: none;
 }
