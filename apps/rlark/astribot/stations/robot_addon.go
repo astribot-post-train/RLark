@@ -16,11 +16,10 @@ import (
 // the node's address, read-only; the Gateway reaches them through the member cluster's API server, as a proxy of that
 // Pod, and decides who may look.
 const (
-	RobotAddonNamespace = "rlark-system"
-	RobotAddonName      = "s1u-robot"
-	RobotAddonSelector  = "app.kubernetes.io/name=" + RobotAddonName
+	RobotAddonSelector = "app.kubernetes.io/name=s1u-robot"
 
-	robotAddonPods = "/api/v1/namespaces/" + RobotAddonNamespace + "/pods"
+	robotAddonDaemonSet = "/apis/apps/v1/namespaces/rlark-system/daemonsets/s1u-robot"
+	robotAddonPods      = "/api/v1/namespaces/rlark-system/pods"
 )
 
 // RobotCameraAddress is the API server's path to what the camera service of a robot Addon Pod answers at path.
@@ -57,11 +56,12 @@ func (r CameraRoutes) robotAddonPod(ctx context.Context, agent, node string) (st
 	return running[0].Name, nil
 }
 
-// InstalledRobotAddonPod is the running Pod on the node that the robot Addon's DaemonSet made, the only source of body
-// state; "" while the Addon or such a Pod is absent.
+// InstalledRobotAddonPod is the running Pod on the node that the robot Addon's DaemonSet made, and no other with its
+// labels: the only source of body state. "" while the Addon or such a Pod is absent. The DaemonSet replaces its Pod only
+// once it is deleted, so a node has at most one.
 func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node string) (string, error) {
 	var addon appsv1.DaemonSet
-	status, err := read.readObject(ctx, agent, "/apis/apps/v1/namespaces/"+RobotAddonNamespace+"/daemonsets/"+RobotAddonName, noReadLimit, &addon)
+	status, err := read.readObject(ctx, agent, robotAddonDaemonSet, noReadLimit, &addon)
 	if status == http.StatusNotFound {
 		return "", nil
 	}
@@ -72,7 +72,12 @@ func (read MemberReader) InstalledRobotAddonPod(ctx context.Context, agent, node
 	if err != nil {
 		return "", err
 	}
-	return RobotAddonPod(&addon, pods), nil
+	for _, pod := range runningPods(pods) {
+		if metav1.IsControlledBy(&pod, &addon) {
+			return pod.Name, nil
+		}
+	}
+	return "", nil
 }
 
 // robotAddonPodsOn lists the robot Addon's Pods on a node; the status is 0 when no answer came.
@@ -88,17 +93,6 @@ func runningPods(pods []corev1.Pod) []corev1.Pod {
 	return slices.DeleteFunc(pods, func(pod corev1.Pod) bool {
 		return pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning
 	})
-}
-
-// RobotAddonPod is, among a node's Pods, the running one that the robot Addon's DaemonSet made, and no other with its
-// labels; "" without one. The DaemonSet replaces its Pod only once it is deleted, so a node has at most one.
-func RobotAddonPod(addon *appsv1.DaemonSet, onNode []corev1.Pod) string {
-	for _, pod := range runningPods(onNode) {
-		if metav1.IsControlledBy(&pod, addon) {
-			return pod.Name
-		}
-	}
-	return ""
 }
 
 // BodySnapshotLimit bounds, in bytes, what the robot Addon answers at BodySnapshotPath.

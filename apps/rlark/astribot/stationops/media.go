@@ -12,30 +12,17 @@ import (
 	"strconv"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
-// robotPod is the robot Addon's Pod on the node, through which a robot's body state and cameras are read.
-func robotPod(ctx context.Context, client kubernetes.Interface, node string) (string, error) {
-	addon, err := client.AppsV1().DaemonSets(stations.RobotAddonNamespace).Get(ctx, stations.RobotAddonName, metav1.GetOptions{})
+// readMember reads the station's cluster with the client the station was verified by.
+func (s Station) readMember(ctx context.Context, _, path string) (*http.Response, error) {
+	body, err := s.Client.CoreV1().RESTClient().Get().RequestURI(path).Stream(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	pods, err := client.CoreV1().Pods(stations.RobotAddonNamespace).List(ctx, metav1.ListOptions{
-		LabelSelector: stations.RobotAddonSelector, FieldSelector: "spec.nodeName=" + node,
-	})
-	if err != nil {
-		return "", err
-	}
-	pod := stations.RobotAddonPod(addon, pods.Items)
-	if pod == "" {
-		return "", errors.New("robot add-on is unavailable")
-	}
-	return pod, nil
+	return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 }
 
 func (h ReadRoutes) body(w http.ResponseWriter, r *http.Request) {
@@ -144,9 +131,12 @@ func (h ReadRoutes) media(r *http.Request, path string, streaming bool) (station
 	if err != nil {
 		return Station{}, nil, err
 	}
-	pod, err := robotPod(ctx, station.Client, station.Name)
+	pod, err := stations.MemberReader(station.readMember).InstalledRobotAddonPod(ctx, station.ClusterID, station.Name)
 	if err != nil {
 		return Station{}, nil, err
+	}
+	if pod == "" {
+		return Station{}, nil, errors.New("robot add-on is unavailable")
 	}
 	// The member credential only needs get on pods/proxy in the designated
 	// Addon namespace. The caller cannot supply any part of this proxy path.
