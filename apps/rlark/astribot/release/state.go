@@ -2,11 +2,8 @@ package release
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -117,106 +114,5 @@ func samePlaneImage(a, b string) bool {
 func changed(stage, what, from, to string, into *[]Change) {
 	if from != to {
 		*into = append(*into, Change{Stage: stage, What: what, From: from, To: to})
-	}
-}
-
-// Changes is what the named stage changes to bring current to desired.
-func Changes(stage string, current, desired State) []Change {
-	kind := stageKinds[stage]
-	var out []Change
-	if kind.diff != nil {
-		kind.diff(stage, current, desired, &out)
-	}
-	for _, service := range kind.services {
-		changedService(stage, service, current, desired, &out)
-	}
-	return out
-}
-
-// composeChanges are the compose file and values, which the gateway's stage writes whichever service of it a run
-// starts first.
-func composeChanges(stage string, current, desired State, out *[]Change) {
-	if desired.Compose == nil {
-		return
-	}
-	changed(stage, "control plane compose file", registry.Digest([]byte(current.Compose.File)), registry.Digest([]byte(desired.Compose.File)), out)
-	variables := maps.Clone(current.Compose.Variables)
-	maps.Copy(variables, desired.Compose.Variables)
-	for _, key := range slices.Sorted(maps.Keys(variables)) {
-		changed(stage, "control plane "+key, current.Compose.Variables[key], desired.Compose.Variables[key], out)
-	}
-}
-
-func agentChanges(stage string, current, desired State, out *[]Change) {
-	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
-		now, want := current.Clusters[name], desired.Clusters[name]
-		changed(stage, name+" agent", now.Agent, want.Agent, out)
-		changed(stage, name+" agent --image", now.Tools, want.Tools, out)
-		changed(stage, name+" agent shape", now.agentShape, agentShape, out)
-	}
-}
-
-func nodeAgentChanges(stage string, current, desired State, out *[]Change) {
-	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
-		changed(stage, name+" node agents", current.Clusters[name].NodeAgent, desired.Clusters[name].NodeAgent, out)
-	}
-}
-
-// stationAgentDiff are the Station agents' images and pull account. A container the cluster's DaemonSets do not have
-// is not compared: the cluster runs none of it.
-func stationAgentDiff(stage string, current, desired State, out *[]Change) {
-	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
-		now, want := current.Clusters[name], desired.Clusters[name]
-		if now.StationAgent != "" {
-			changed(stage, name+" station-agent", now.StationAgent, want.StationAgent, out)
-		}
-		if now.StationWireguard != "" {
-			changed(stage, name+" station-wireguard", now.StationWireguard, want.StationWireguard, out)
-		}
-		if now.GatewayProgram != "" {
-			changed(stage, name+" gateway-program", now.GatewayProgram, want.GatewayProgram, out)
-		}
-		if want.StationPullSecret != "" {
-			changed(stage, name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, out)
-		}
-	}
-}
-
-// addonChanges are the Addons to install, and the versions and values of those installed. Only the values the
-// release states are its; the others stay as whoever installed the Addon set them.
-func addonChanges(stage string, current, desired State, out *[]Change) {
-	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
-		now := current.Clusters[name].Addons
-		for _, addon := range slices.Sorted(maps.Keys(desired.Clusters[name].Addons)) {
-			want := desired.Clusters[name].Addons[addon]
-			was, installed := now[addon]
-			if !installed {
-				*out = append(*out, Change{Stage: stage, What: name + "/" + addon, To: "install " + want.Version})
-				continue
-			}
-			changed(stage, name+"/"+addon+" version", was.Version, want.Version, out)
-			for _, key := range slices.Sorted(maps.Keys(want.Values)) {
-				changed(stage, name+"/"+addon+" "+key, was.Values[key], want.Values[key], out)
-			}
-		}
-	}
-}
-
-// Merged is the Addon as it is to be written: its values as they are, with those stated taking their stated value.
-func Merged(current, stated AddonState) AddonState {
-	values := maps.Clone(current.Values)
-	if values == nil {
-		values = map[string]string{}
-	}
-	maps.Copy(values, stated.Values)
-	return AddonState{Version: stated.Version, Values: values}
-}
-
-// changedService is a control plane service's image, and its definition where the image is the same.
-func changedService(stage, service string, current, desired State, out *[]Change) {
-	if from, to := current.ControlPlane[service], desired.ControlPlane[service]; !samePlaneImage(from, to) {
-		*out = append(*out, Change{Stage: stage, What: service, From: from, To: to})
-	} else if want := desired.ControlPlaneConfig[service]; want != "" {
-		changed(stage, service+" definition", current.ControlPlaneConfig[service], want, out)
 	}
 }

@@ -567,8 +567,9 @@ func TestDesired(t *testing.T) {
 			t.Errorf("an Addon the environment states (installed %v): %+v", installed, stated)
 		}
 	}
-	changes := Changes("addons", State{Clusters: map[string]ClusterState{"office": {}}}, environment.Desired(release, map[string][]string{"office": nil}))
-	if len(changes) != 1 || changes[0].What != "office/site-registry" || changes[0].To != "install v0.2.9" {
+	run := Run{Desired: environment.Desired(release, map[string][]string{"office": nil})}
+	changes, err := run.changes(t.Context(), "addons", State{Clusters: map[string]ClusterState{"office": {}}})
+	if err != nil || len(changes) != 1 || changes[0].What != "office/site-registry" || changes[0].To != "install v0.2.9" {
 		t.Errorf("the plan of an Addon to install: %+v", changes)
 	}
 }
@@ -1234,12 +1235,12 @@ func TestAGatewayProgramOfTheClustersOwn(t *testing.T) {
 		host.Spec.Template.Spec.Containers[len(host.Spec.Template.Spec.Containers)-1].Image = image
 		_ = member.Tracker().Update(daemonSets, host, stationNamespace)
 		environment.Station.GatewayPrograms = nil
-		if changes := Changes("station-agents", mustRead(t, s.site(environment)), environment.Desired(release, testClusters)); !slices.ContainsFunc(changes, gatewayChanged) {
+		if changes := stationImageChanges(mustRead(t, s.site(environment)), environment.Desired(release, testClusters)); !slices.ContainsFunc(changes, gatewayChanged) {
 			t.Errorf("%s in place of the release's: %v", image, changes)
 		}
 		environment.Station.GatewayPrograms = map[string]string{"lab": image}
 		run := newRun(t, s, environment, environment.Desired(release, testClusters), &bytes.Buffer{})
-		if changes := Changes("station-agents", mustRead(t, s.site(environment)), run.Desired); slices.ContainsFunc(changes, gatewayChanged) {
+		if changes := stationImageChanges(mustRead(t, s.site(environment)), run.Desired); slices.ContainsFunc(changes, gatewayChanged) {
 			t.Errorf("%s as the environment states: %v", image, changes)
 		}
 		_, made, err := run.stationDaemonSet(context.Background(), "lab", "station-agent-host")
@@ -1264,7 +1265,8 @@ func TestImagesAreTheirDigests(t *testing.T) {
 	}
 	current := mustRead(t, s.site(environment))
 	current.ControlPlane["rlark-gateway"] = "10.254.240.1:5443/rlark/agent@" + digest
-	if changes := Changes("gateway", current, desired); len(changes) != 0 {
+	var changes []Change
+	if changedService("gateway", "rlark-gateway", current, desired, &changes); len(changes) != 0 {
 		t.Errorf("the same digest by another name: %v", changes)
 	}
 	var out bytes.Buffer

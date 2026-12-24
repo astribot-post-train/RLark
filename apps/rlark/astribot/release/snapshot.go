@@ -16,7 +16,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 )
@@ -26,9 +25,9 @@ import (
 const ObservationFresh = 2 * time.Minute
 
 var (
-	clusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
-	nodeGVR    = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "nodes"}
-	addonGVR   = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "addons"}
+	clusterGVR = rlark.GroupVersion.WithResource("clusters")
+	nodeGVR    = rlark.GroupVersion.WithResource("nodes")
+	addonGVR   = rlark.GroupVersion.WithResource("addons")
 )
 
 // Snapshot is everything the checks read. A site is never all green, so a

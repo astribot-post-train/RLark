@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 )
 
 // planeDesired is the desired state with the control plane's definitions: the hash of each service's definition by
@@ -18,6 +20,44 @@ func (r *Run) planeDesired(ctx context.Context, current State) (State, error) {
 	}
 	desired.ControlPlaneConfig = hashes
 	return desired, nil
+}
+
+// composeChanges are the compose file and values, which the gateway's stage writes whichever service of it a run
+// starts first.
+func (r *Run) composeChanges(_ context.Context, current State) ([]Change, error) {
+	if r.Desired.Compose == nil {
+		return nil, nil
+	}
+	var changes []Change
+	changed("gateway", "control plane compose file", registry.Digest([]byte(current.Compose.File)), registry.Digest([]byte(r.Desired.Compose.File)), &changes)
+	variables := maps.Clone(current.Compose.Variables)
+	maps.Copy(variables, r.Desired.Compose.Variables)
+	for _, key := range slices.Sorted(maps.Keys(variables)) {
+		changed("gateway", "control plane "+key, current.Compose.Variables[key], r.Desired.Compose.Variables[key], &changes)
+	}
+	return changes, nil
+}
+
+// serviceChanges are those of services whose image or definition is not as stated.
+func (r *Run) serviceChanges(ctx context.Context, stage string, current State, services []string) ([]Change, error) {
+	desired, err := r.planeDesired(ctx, current)
+	if err != nil {
+		return nil, err
+	}
+	var changes []Change
+	for _, service := range services {
+		changedService(stage, service, current, desired, &changes)
+	}
+	return changes, nil
+}
+
+// changedService is a control plane service's image, and its definition where the image is the same.
+func changedService(stage, service string, current, desired State, out *[]Change) {
+	if from, to := current.ControlPlane[service], desired.ControlPlane[service]; !samePlaneImage(from, to) {
+		*out = append(*out, Change{Stage: stage, What: service, From: from, To: to})
+	} else if want := desired.ControlPlaneConfig[service]; want != "" {
+		changed(stage, service+" definition", current.ControlPlaneConfig[service], want, out)
+	}
 }
 
 // setPlane writes the stated compose file and values where the machine's differ (whichever of the control plane's
@@ -85,20 +125,10 @@ func (r *Run) layInstaller(ctx context.Context, current State) error {
 	return nil
 }
 
-// stationAPIReady is what keeps Station API from being ready and from serving the stated installer, which a run that
-// finds the service as stated has not laid down itself.
+// stationAPIReady is what keeps Station API from being ready and from serving the installer laid down.
 func (r *Run) stationAPIReady(ctx context.Context, _ Snapshot) ([]string, error) {
 	if err := r.Site.Station.Ready(ctx, stationAPI); err != nil {
 		return []string{stationAPI + ": " + err.Error()}, nil
-	}
-	if r.progress.installerSum == "" {
-		compose, err := r.Site.Plane.Compose(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if err := r.layInstaller(ctx, State{Compose: compose}); err != nil {
-			return nil, err
-		}
 	}
 	served, err := r.Site.Station.Served(ctx)
 	if err != nil {

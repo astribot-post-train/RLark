@@ -28,12 +28,12 @@ import (
 // <tag>.bundle.tar at its root, astribot/station/bootstrap/Dockerfile.installer) per site.
 const installerVariable = "STATION_INSTALLER"
 
-// controllerReady is where the compose file has station-controller answer its probes.
-const controllerReady = "http://127.0.0.1:18081/readyz"
+// controllerReadyURL is where the compose file has station-controller answer its probes.
+const controllerReadyURL = "http://127.0.0.1:18081/readyz"
 
-// controllerDocumentLevel is where station-controller, on its metrics address there, says the level of the documents
+// controllerDocumentLevelURL is where station-controller, on its metrics address there, says the level of the documents
 // it writes.
-const controllerDocumentLevel = "http://127.0.0.1:18080/document-level"
+const controllerDocumentLevelURL = "http://127.0.0.1:18080/document-level"
 
 // StationHost is Station's API and controller on the management machine, which the command runs on.
 type StationHost interface {
@@ -129,7 +129,7 @@ func (b *StationServices) Served(ctx context.Context) (string, error) {
 }
 
 func (b *StationServices) Ready(ctx context.Context, service string) error {
-	url := controllerReady
+	url := controllerReadyURL
 	if service == stationAPI {
 		url = b.stationURL("/readyz")
 	}
@@ -141,7 +141,7 @@ func (b *StationServices) Ready(ctx context.Context, service string) error {
 }
 
 func (b *StationServices) DocumentLevel(ctx context.Context) (int32, error) {
-	body, err := b.get(ctx, controllerDocumentLevel)
+	body, err := b.get(ctx, controllerDocumentLevelURL)
 	if err != nil {
 		return 0, err
 	}

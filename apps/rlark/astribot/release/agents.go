@@ -19,7 +19,7 @@ const stationAgentStage = "station-agents"
 // stationAgentChanges are the Station agents' images and pull account, and with a tree every field of a Station
 // DaemonSet that differs from what the tree states.
 func (r *Run) stationAgentChanges(ctx context.Context, current State) ([]Change, error) {
-	changes := Changes(stationAgentStage, current, r.Desired)
+	changes := stationImageChanges(current, r.Desired)
 	if r.Tree == nil {
 		return changes, nil
 	}
@@ -35,8 +35,30 @@ func (r *Run) stationAgentChanges(ctx context.Context, current State) ([]Change,
 	return changes, nil
 }
 
+// stationImageChanges are the Station agents' images and pull account. A container the cluster's DaemonSets do not have
+// is not compared: the cluster runs none of it.
+func stationImageChanges(current, desired State) []Change {
+	var changes []Change
+	for _, name := range slices.Sorted(maps.Keys(desired.Clusters)) {
+		now, want := current.Clusters[name], desired.Clusters[name]
+		if now.StationAgent != "" {
+			changed(stationAgentStage, name+" station-agent", now.StationAgent, want.StationAgent, &changes)
+		}
+		if now.StationWireguard != "" {
+			changed(stationAgentStage, name+" station-wireguard", now.StationWireguard, want.StationWireguard, &changes)
+		}
+		if now.GatewayProgram != "" {
+			changed(stationAgentStage, name+" gateway-program", now.GatewayProgram, want.GatewayProgram, &changes)
+		}
+		if want.StationPullSecret != "" {
+			changed(stationAgentStage, name+" Station DaemonSets' pull secret", now.StationPullSecret, want.StationPullSecret, &changes)
+		}
+	}
+	return changes
+}
+
 // stationTemplateChanges are the fields of a cluster's Station DaemonSet the run changes, but its images and pull
-// account, which stationAgentDiff names.
+// account, which stationImageChanges names.
 func (r *Run) stationTemplateChanges(ctx context.Context, cluster, name string) ([]Change, error) {
 	has, made, err := r.stationDaemonSet(ctx, cluster, name)
 	if err != nil || has == nil {
@@ -52,6 +74,14 @@ func (r *Run) stationTemplateChanges(ctx context.Context, cluster, name string) 
 		if !strings.HasSuffix(differs.path, "].image") && !strings.Contains(differs.path, ".imagePullSecrets") {
 			changes = append(changes, Change{Stage: stationAgentStage, What: cluster + " DaemonSet " + name + " spec." + differs.path, From: differs.from, To: differs.to})
 		}
+	}
+	return changes, nil
+}
+
+func (r *Run) nodeAgentChanges(_ context.Context, current State) ([]Change, error) {
+	var changes []Change
+	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
+		changed("node-agents", name+" node agents", current.Clusters[name].NodeAgent, r.Desired.Clusters[name].NodeAgent, &changes)
 	}
 	return changes, nil
 }

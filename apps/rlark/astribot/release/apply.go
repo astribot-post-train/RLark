@@ -13,9 +13,6 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
-
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // Run is one convergence of a site to a desired state.
@@ -110,20 +107,21 @@ func (r *Run) Plan(ctx context.Context, current State) ([]Change, error) {
 	return all, nil
 }
 
-// changes are what the stage changes: read from the site, or the difference of the state with the desired one.
+// changes are what the stage changes, as act writes it: its own, then the control plane's services it starts anew.
 func (r *Run) changes(ctx context.Context, stage string, current State) ([]Change, error) {
 	kind := stageKinds[stage]
+	var changes []Change
 	if kind.changes != nil {
-		return kind.changes(r, ctx, current)
-	}
-	desired := r.Desired
-	if len(kind.services) > 0 {
 		var err error
-		if desired, err = r.planeDesired(ctx, current); err != nil {
+		if changes, err = kind.changes(r, ctx, current); err != nil {
 			return nil, err
 		}
 	}
-	return Changes(stage, current, desired), nil
+	if len(kind.services) == 0 {
+		return changes, nil
+	}
+	services, err := r.serviceChanges(ctx, stage, current, kind.services)
+	return append(changes, services...), err
 }
 
 // Apply walks the stages. It prints the plan; on a dry run it stops there.
@@ -240,7 +238,7 @@ func (r *Run) stage(ctx context.Context, stage Stage, baseline Snapshot) error {
 	}
 	if !stageKinds[stage.Name].always && len(changes) == 0 {
 		// As stated is not yet done: a run that stopped here left what it wrote, which may not have come up.
-		reading, err := r.settled(ctx, stage, baseline)
+		reading, err := r.settledAsStated(ctx, stage, current, baseline)
 		if err == nil && reading == "" {
 			r.log.printf("%s: as the release states, nothing to do", stage.Name)
 			return nil
@@ -304,9 +302,15 @@ func (r *Run) levelWritten(ctx context.Context, stage string, gate Condition) bo
 	return true
 }
 
-// act changes what the stage changes, nothing else: its own writes, then the control plane's services it starts anew.
+// act changes what the stage changes, nothing else: what it prepares, its own writes, then the control plane's services
+// it starts anew.
 func (r *Run) act(ctx context.Context, stage string, current State) error {
 	kind := stageKinds[stage]
+	if kind.prepare != nil {
+		if err := kind.prepare(r, ctx, current); err != nil {
+			return err
+		}
+	}
 	if kind.act != nil {
 		if err := kind.act(r, ctx, current); err != nil {
 			return err
@@ -316,24 +320,6 @@ func (r *Run) act(ctx context.Context, stage string, current State) error {
 		return nil
 	}
 	return r.setPlane(ctx, current, kind.services...)
-}
-
-// retryWrite writes until the management plane takes it: a write that conflicts with another (the object
-// changed meanwhile) or meets the plane busy or unreachable is asked again until the stage's time is up; one it
-// refuses (ErrRefused, forbidden, invalid, absent) is not.
-func (r *Run) retryWrite(ctx context.Context, write func() error) error {
-	return r.wait(ctx, "a write", r.Timeout, func() (string, error) {
-		err := write()
-		switch {
-		case err == nil:
-			return "", nil
-		case errors.Is(err, ErrRefused), errors.Is(err, nodeagent.ErrImageDeclarationChanged),
-			apierrors.IsForbidden(err), apierrors.IsInvalid(err), apierrors.IsNotFound(err),
-			apierrors.IsBadRequest(err), apierrors.IsUnauthorized(err), apierrors.IsAlreadyExists(err):
-			return "", err
-		}
-		return err.Error(), nil
-	})
 }
 
 // wait reads until reading says nothing is left or the time is up, saying what it waits for (what: …) each time that
@@ -362,6 +348,16 @@ func (r *Run) wait(ctx context.Context, what string, timeout time.Duration, read
 		case <-time.After(r.Poll):
 		}
 	}
+}
+
+// settledAsStated reads back a stage the run finds as stated and does not act on.
+func (r *Run) settledAsStated(ctx context.Context, stage Stage, current State, baseline Snapshot) (string, error) {
+	if prepare := stageKinds[stage.Name].prepare; prepare != nil {
+		if err := prepare(r, ctx, current); err != nil {
+			return "", err
+		}
+	}
+	return r.settled(ctx, stage, baseline)
 }
 
 // settled reads back what the stage changed and runs its checks; it says

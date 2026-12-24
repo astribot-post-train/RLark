@@ -15,6 +15,17 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+func (r *Run) agentChanges(_ context.Context, current State) ([]Change, error) {
+	var changes []Change
+	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {
+		now, want := current.Clusters[name], r.Desired.Clusters[name]
+		changed("cluster-agents", name+" agent", now.Agent, want.Agent, &changes)
+		changed("cluster-agents", name+" agent --image", now.Tools, want.Tools, &changes)
+		changed("cluster-agents", name+" agent shape", now.agentShape, agentShape, &changes)
+	}
+	return changes, nil
+}
+
 // setAgents writes each cluster's agent, one cluster at a time: the next only once this one's agent is ready.
 func (r *Run) setAgents(ctx context.Context, _ State) error {
 	for _, name := range slices.Sorted(maps.Keys(r.Desired.Clusters)) {

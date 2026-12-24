@@ -102,9 +102,11 @@ func LoadStages(data []byte) ([]Stage, error) {
 type stageKind struct {
 	// services are the control plane's services the stage starts anew, after act, where they are not as stated.
 	services []string
-	// diff are the stage's changes between two states (Changes); changes, where set, reads them from the site instead.
-	diff    func(stage string, current, desired State, out *[]Change)
+	// changes are what act would change; the services' are added to them (Run.changes).
 	changes func(r *Run, ctx context.Context, current State) ([]Change, error)
+	// prepare is done before act, and before the reading back of a stage that is as stated: it brings what left
+	// compares with onto the machine and changes nothing that runs.
+	prepare func(r *Run, ctx context.Context, current State) error
 	act     func(r *Run, ctx context.Context, current State) error
 	// left is what keeps what the stage changed from being ready, beside its changes still to make.
 	left func(r *Run, ctx context.Context, baseline Snapshot) ([]string, error)
@@ -122,15 +124,15 @@ func init() {
 		"images":          {changes: (*Run).imageChanges, act: (*Run).copyImages},
 		"prewarm":         {act: (*Run).prewarm, always: true},
 		"crds-rbac":       {changes: (*Run).treeDefinitionChanges, act: (*Run).applyTreeDefinitions},
-		"gateway":         {services: []string{"rlark-gateway"}, diff: composeChanges},
-		"station-api":     {services: []string{stationAPI}, act: (*Run).layInstaller, left: (*Run).stationAPIReady},
+		"gateway":         {services: []string{"rlark-gateway"}, changes: (*Run).composeChanges},
+		"station-api":     {services: []string{stationAPI}, prepare: (*Run).layInstaller, left: (*Run).stationAPIReady},
 		"controller":      {services: []string{stationController}, left: (*Run).controllerReady},
-		"cluster-agents":  {diff: agentChanges, act: (*Run).setAgents, recreates: clusterAgentOwners},
-		"node-agents":     {diff: nodeAgentChanges, act: (*Run).setNodeAgents, left: (*Run).nodeAgentsLeft},
-		stationAgentStage: {diff: stationAgentDiff, changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},
+		"cluster-agents":  {changes: (*Run).agentChanges, act: (*Run).setAgents, recreates: clusterAgentOwners},
+		"node-agents":     {changes: (*Run).nodeAgentChanges, act: (*Run).setNodeAgents, left: (*Run).nodeAgentsLeft},
+		stationAgentStage: {changes: (*Run).stationAgentChanges, act: (*Run).setStationAgents, left: (*Run).stationAgentsLeft},
 		"server":          {services: []string{"rlark-server", "rlark-controller-manager"}},
 		"console":         {services: []string{"astribot-iam", "rlark-ui"}, act: (*Run).operatorPreflight},
-		"addons":          {diff: addonChanges, act: (*Run).putAddons, left: (*Run).addonsLeft},
+		"addons":          {changes: (*Run).addonChanges, act: (*Run).putAddons, left: (*Run).addonsLeft},
 		stockUpgradeStage: {changes: (*Run).stockUpgradeChanges, act: (*Run).initializeStockMembers},
 	}
 }
