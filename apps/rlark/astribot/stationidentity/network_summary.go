@@ -37,14 +37,13 @@ func ReadNodeNetwork(
 	if enrollment.Spec.Retired || enrollment.Spec.NodeUID != nodeUID || obs == nil || obs.NodeUID != nodeUID {
 		return NodeNetworkSummary{State: "unreported"}, nil
 	}
-	reportedAt := obs.ReportedAt.Time
-	// The summary shows no peers.
+	summary := NodeNetworkSummary{State: "unreported", ReportedAt: &obs.ReportedAt.Time}
 	if obs.Wireguard == nil {
-		return NodeNetworkSummary{State: "unreported", ReportedAt: &reportedAt}, nil
+		return summary, nil
 	}
-	state := "current"
-	if now.Sub(reportedAt) > 90*time.Second {
-		state = "stale"
+	summary.State, summary.Interface, summary.Addresses = "current", obs.Wireguard.Interface, obs.Wireguard.Addresses
+	if now.Sub(obs.ReportedAt.Time) > 90*time.Second {
+		summary.State = "stale"
 	}
-	return NodeNetworkSummary{State: state, Interface: obs.Wireguard.Interface, Addresses: obs.Wireguard.Addresses, ReportedAt: &reportedAt}, nil
+	return summary, nil
 }

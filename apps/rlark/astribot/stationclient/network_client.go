@@ -44,7 +44,8 @@ func NewNetworkClient(address, caFile, credentialFile string) (*NetworkClient, e
 	if err != nil {
 		return nil, err
 	}
-	return &NetworkClient{endpoint: strings.TrimRight(address, "/") + "/v1/internal/node-network", credentialFile: credentialFile, http: client}, nil
+	endpoint := strings.TrimRight(address, "/") + "/v1/internal/node-network"
+	return &NetworkClient{endpoint: endpoint, credentialFile: credentialFile, http: client}, nil
 }
 
 // Read fetches one node’s network observation.

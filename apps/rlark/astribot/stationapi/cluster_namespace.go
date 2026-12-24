@@ -14,7 +14,8 @@ import (
 // agentNamespace is the management namespace of a registered cluster's node records, by the RLark Cluster objects as they
 // are now; labels are not used to establish membership.
 func agentNamespace(ctx context.Context, management dynamic.Interface, clusterID string) (string, error) {
-	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, management.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
+	resource := management.Resource(stationidentity.RLarkClusterGVR)
+	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, resource, metav1.ListOptions{})
 	if err != nil {
 		return "", fmt.Errorf("list registered RLark Clusters: %w", err)
 	}

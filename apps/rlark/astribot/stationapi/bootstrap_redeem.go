@@ -60,9 +60,10 @@ func (b *Bootstrap) answerRedeemed(ctx context.Context, admission *v1alpha1.Node
 	if status.Config == "" || status.PublicKey != spec.PublicKey {
 		return nodeapi.RedeemAnswer{State: nodeapi.RedeemPending, Reason: cmp.Or(status.Reason, awaitingController.Reason)}, nil
 	}
-	ready := nodeapi.RedeemAnswer{State: nodeapi.RedeemReady, Config: json.RawMessage(status.Config), AdmittedNode: nodeapi.AdmittedNode{
-		ClusterID: spec.ClusterID, NodeName: admission.Name, TunnelAddress: status.Address,
-	}}
+	ready := nodeapi.RedeemAnswer{
+		State: nodeapi.RedeemReady, Config: json.RawMessage(status.Config),
+		AdmittedNode: nodeapi.AdmittedNode{ClusterID: spec.ClusterID, NodeName: admission.Name, TunnelAddress: status.Address},
+	}
 	if spec.ControlPlane != nil {
 		controlPlane := nodeapi.NewControlPlane(*spec.ControlPlane)
 		ready.ControlPlane = &controlPlane
@@ -73,7 +74,9 @@ func (b *Bootstrap) answerRedeemed(ctx context.Context, admission *v1alpha1.Node
 
 // withJoinToken completes the answer of a node that joins a cluster already there, once its site's registry cache
 // is ready: a fresh join token, and the labels it declares.
-func (b *Bootstrap) withJoinToken(ctx context.Context, admission *v1alpha1.NodeAdmission, ready nodeapi.RedeemAnswer) (nodeapi.RedeemAnswer, error) {
+func (b *Bootstrap) withJoinToken(
+	ctx context.Context, admission *v1alpha1.NodeAdmission, ready nodeapi.RedeemAnswer,
+) (nodeapi.RedeemAnswer, error) {
 	clusterID := ready.ClusterID
 	message, err := b.registryCachePending(ctx, clusterID)
 	if err != nil {
@@ -142,7 +145,8 @@ func (b *Bootstrap) bind(
 		return nodeapi.RedeemAnswer{}, err
 	}
 	if len(cleared) > 0 {
-		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, v1alpha1.SelfHealedAnnotation, fmt.Sprintf(msgSelfHealed, strings.Join(cleared, "、")))
+		healed := fmt.Sprintf(msgSelfHealed, strings.Join(cleared, "、"))
+		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, v1alpha1.SelfHealedAnnotation, healed)
 	}
 	admission.Spec.PublicKey, admission.Spec.RedeemedAt = publicKey, &now
 	if err := b.updateAdmission(ctx, admission); err != nil {
@@ -160,8 +164,8 @@ func (b *Bootstrap) reclaim(
 	var cleared []string
 	for _, other := range all {
 		itself := other.Namespace == redeeming.Namespace && other.Name == redeeming.Name
-		leftBehind := other.Spec.Serial == "" && other.Status.Phase != v1alpha1.NodeAdmissionJoined && other.Status.RejoinsNodeUID == ""
-		if itself || other.Spec.PublicKey != publicKey || !leftBehind {
+		joined := other.Status.Phase == v1alpha1.NodeAdmissionJoined || other.Status.RejoinsNodeUID != ""
+		if itself || other.Spec.PublicKey != publicKey || joined || other.Spec.Serial != "" {
 			continue
 		}
 		options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &other.UID}}
@@ -177,7 +181,8 @@ func (b *Bootstrap) reclaim(
 // registryCachePending says why a node of a site whose registry cache is still being filled waits: it would pull through
 // the uplink what the cache is there to spare it. A cluster with no cache waits for none.
 func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) (string, error) {
-	addons, err := typedobject.List[rlarkv1alpha1.Addon](ctx, b.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(clusterID), metav1.ListOptions{})
+	resource := b.Management.Resource(stationidentity.RLarkAddonGVR).Namespace(clusterID)
+	addons, err := typedobject.List[rlarkv1alpha1.Addon](ctx, resource, metav1.ListOptions{})
 	if err != nil {
 		return "", fmt.Errorf("list the Addons of %s: %w", clusterID, err)
 	}
@@ -209,7 +214,8 @@ func (b *Bootstrap) declareLabels(ctx context.Context, admission *v1alpha1.NodeA
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": labels}})
 	// The admission stands in the cluster's agent namespace, where its management Nodes are.
 	nodes := b.Management.Resource(stationidentity.RLarkNodeGVR).Namespace(admission.Namespace)
-	if _, err := nodes.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil && !apierrors.IsNotFound(err) {
+	_, err := nodes.Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("declare the labels on management Node %s/%s: %w", admission.Namespace, admission.Name, err)
 	}
 	pairs := make([]string, 0, len(labels))

@@ -69,7 +69,8 @@ func (r registeredReader) Authenticate(ctx context.Context, token string) (Evide
 		return Evidence{}, fmt.Errorf("%w: TokenReview request failed: %w", ErrIdentityUnavailable, err)
 	}
 	user, authenticated := review.Status.User, review.Status.Authenticated && review.Status.Error == ""
-	ofAgent := user.Username == "system:serviceaccount:"+reg.Namespace+":"+reg.ServiceAccount && user.UID == reg.ServiceAccountUID
+	agent := "system:serviceaccount:" + reg.Namespace + ":" + reg.ServiceAccount
+	ofAgent := user.Username == agent && user.UID == reg.ServiceAccountUID
 	forStation := slices.Contains(review.Status.Audiences, reg.Audience)
 	if !authenticated || !ofAgent || !forStation {
 		return Evidence{}, errors.New("token review rejected identity")

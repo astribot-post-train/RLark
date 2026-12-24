@@ -33,7 +33,9 @@ func NewBootstrapClient(bootstrapURL, origin, caFile string) (*BootstrapClient, 
 	if err != nil {
 		return nil, err
 	}
-	return &BootstrapClient{address: machines.Host, tunnel: stationAPI.Host, origin: strings.TrimRight(origin, "/"), http: client}, nil
+	return &BootstrapClient{
+		address: machines.Host, tunnel: stationAPI.Host, origin: strings.TrimRight(origin, "/"), http: client,
+	}, nil
 }
 
 // Address is the host and port advertised to a joining machine.

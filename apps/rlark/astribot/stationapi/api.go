@@ -129,7 +129,9 @@ func (a *API) nodeNetwork(w http.ResponseWriter, r *http.Request, token string) 
 }
 
 // identified authenticates the caller of the cluster it names by its token; if it cannot, it has answered the request.
-func (a *API) identified(w http.ResponseWriter, r *http.Request, clusterID, token string) (evidence stationidentity.Evidence, ok bool) {
+func (a *API) identified(
+	w http.ResponseWriter, r *http.Request, clusterID, token string,
+) (evidence stationidentity.Evidence, ok bool) {
 	evidence, err := a.authenticate(r.Context(), clusterID, token)
 	if err == nil {
 		return evidence, true
@@ -144,7 +146,9 @@ func (a *API) identified(w http.ResponseWriter, r *http.Request, clusterID, toke
 }
 
 // withinRate counts a request of the node for what against its limit; if it is over, it has answered the request.
-func (a *API) withinRate(w http.ResponseWriter, r *http.Request, limiter *NodeLimiter, evidence stationidentity.Evidence, what string) bool {
+func (a *API) withinRate(
+	w http.ResponseWriter, r *http.Request, limiter *NodeLimiter, evidence stationidentity.Evidence, what string,
+) bool {
 	if limiter.Allow(evidence, a.Now()) {
 		return true
 	}
@@ -189,5 +193,7 @@ func (a *API) observe(w http.ResponseWriter, r *http.Request, token string) {
 		unavailable(w, r, "observation of "+req.ClusterID+"/"+e.NodeName, err, "observation storage unavailable")
 		return
 	}
-	httpjson.Write(w, http.StatusAccepted, map[string]any{"accepted": true, "node_uid": e.NodeUID, "reported_at": a.Now().UTC()})
+	httpjson.Write(w, http.StatusAccepted, map[string]any{
+		"accepted": true, "node_uid": e.NodeUID, "reported_at": a.Now().UTC(),
+	})
 }
