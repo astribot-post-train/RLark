@@ -9,6 +9,8 @@ import (
 	"github.com/go-logr/logr"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/imageupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/base"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -94,7 +96,7 @@ func TestImageOnlyJobUseIsolatedIdentityAndImmutableConfiguration(t *testing.T) 
 	if !slices.Contains(template.Containers[0].Env, corev1.EnvVar{Name: "AUTO_ROLLBACK", Value: "true"}) {
 		t.Fatal("the first upgrade lost its rollback")
 	}
-	if template.ServiceAccountName != clusterupgrade.JobServiceAccount || len(template.Volumes) != 1 ||
+	if template.ServiceAccountName != memberlease.JobServiceAccount || len(template.Volumes) != 1 ||
 		!template.Containers[0].VolumeMounts[0].ReadOnly {
 		t.Fatalf("upgrade Job used unsafe identity or mounts: %+v", template)
 	}
@@ -102,7 +104,7 @@ func TestImageOnlyJobUseIsolatedIdentityAndImmutableConfiguration(t *testing.T) 
 	if err := kube.Get(t.Context(), client.ObjectKey{Namespace: StateStoreNamespace, Name: configRef}, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.Immutable == nil || !*saved.Immutable || saved.Labels[clusterupgrade.ChildUIDLabel] != string(child.UID) {
+	if saved.Immutable == nil || !*saved.Immutable || saved.Labels[memberlease.ChildUIDLabel] != string(child.UID) {
 		t.Fatalf("upgrade configuration was not bound to its child UID: %+v", saved)
 	}
 }
@@ -141,8 +143,8 @@ func TestVerifyMissingImageOnlyJobRequiresCompletedAttemptAndLiveTarget(t *testi
 		{name: "confirmed", receiptUID: job.UID, liveUID: deployment.UID, completed: true, ready: true, want: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			checkpoint := clusterupgrade.Checkpoint{
-				Deployment: clusterupgrade.DeploymentTarget{Name: deployment.Name, UID: deployment.UID, Container: "agent"},
+			checkpoint := imageupgrade.Checkpoint{
+				Deployment: imageupgrade.DeploymentTarget{Name: deployment.Name, UID: deployment.UID, Container: "agent"},
 				ImagePlan:  clusterupgrade.ImagePlan{Target: clusterupgrade.Images{Agent: image, Tools: image}}, Completed: tt.completed,
 			}
 			payload, err := json.Marshal(checkpoint)
@@ -150,7 +152,7 @@ func TestVerifyMissingImageOnlyJobRequiresCompletedAttemptAndLiveTarget(t *testi
 				t.Fatal(err)
 			}
 			receipt := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Namespace: StateStoreNamespace, Name: clusterupgrade.CheckpointConfigMap},
+				ObjectMeta: metav1.ObjectMeta{Namespace: StateStoreNamespace, Name: imageupgrade.CheckpointConfigMap},
 				Data:       map[string]string{"jobUID": string(tt.receiptUID), "snapshot.json": string(payload)},
 			}
 			live := deployment.DeepCopy()
@@ -160,7 +162,7 @@ func TestVerifyMissingImageOnlyJobRequiresCompletedAttemptAndLiveTarget(t *testi
 			}
 			kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(live, receipt).Build()
 			driver := driverUnder(&clusterupgrade.JobPolicy{}, NewK8sDriver(kube, "member"), nil, job)
-			result, err := driver.CheckJobResult(t.Context(), clusterupgrade.JobName(string(job.UID)))
+			result, err := driver.CheckJobResult(t.Context(), memberlease.JobName(string(job.UID)))
 			if err != nil || (result.Status == JobStatusSucceeded) != tt.want {
 				t.Fatalf("expected verified=%v, got %+v, %v", tt.want, result, err)
 			}
@@ -237,11 +239,11 @@ func TestManagedUpgradeJobProjectsOnlyTheBrokerAudience(t *testing.T) {
 	}
 	pod := job.Spec.Template.Spec
 	if len(pod.Volumes) != 2 || pod.Volumes[0].ConfigMap == nil || pod.Volumes[1].Projected == nil ||
-		pod.ServiceAccountName != clusterupgrade.JobServiceAccount {
+		pod.ServiceAccountName != memberlease.JobServiceAccount {
 		t.Fatalf("unexpected managed executor volumes or identity: %+v", pod)
 	}
 	sources := pod.Volumes[1].Projected.Sources
-	if len(sources) != 1 || sources[0].ServiceAccountToken == nil || sources[0].ServiceAccountToken.Audience != clusterupgrade.BrokerAudience {
+	if len(sources) != 1 || sources[0].ServiceAccountToken == nil || sources[0].ServiceAccountToken.Audience != memberlease.BrokerAudience {
 		t.Fatalf("executor did not receive an audience-bound token: %+v", sources)
 	}
 	mount := pod.Containers[0].VolumeMounts[1]
@@ -331,12 +333,12 @@ func TestImageJobWaitsForReplacementAfterFailedPod(t *testing.T) {
 		}
 	}
 	child := &rlarkv1alpha1.ClusterUpgradeJob{ObjectMeta: metav1.ObjectMeta{Name: "upgrade", UID: "child"}}
-	child.Status.JobName = clusterupgrade.JobName(string(child.UID))
+	child.Status.JobName = memberlease.JobName(string(child.UID))
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: child.Status.JobName, Namespace: StateStoreNamespace,
-			Labels: map[string]string{clusterupgrade.ChildUIDLabel: string(child.UID)}},
+			Labels: map[string]string{memberlease.ChildUIDLabel: string(child.UID)}},
 		Spec: batchv1.JobSpec{PodFailurePolicy: &batchv1.PodFailurePolicy{}, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"job": "upgrade"}},
-			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: clusterupgrade.JobServiceAccount}}},
+			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: memberlease.JobServiceAccount}}},
 		Status: batchv1.JobStatus{Failed: 1},
 	}
 	kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(job).WithObjects(job).Build()
@@ -388,7 +390,7 @@ func TestLockedStockKeepsUpstreamPolicyAndBindsJobIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !driver.(lockedStockDriver).owns(&job) || job.Spec.PodFailurePolicy == nil || *job.Spec.BackoffLimit != 2 ||
-		*job.Spec.PodReplacementPolicy != batchv1.Failed || *job.Spec.ActiveDeadlineSeconds != 1080 || job.Spec.Template.Spec.ServiceAccountName != clusterupgrade.StockJobServiceAccount {
+		*job.Spec.PodReplacementPolicy != batchv1.Failed || *job.Spec.ActiveDeadlineSeconds != 1080 || job.Spec.Template.Spec.ServiceAccountName != memberlease.StockJobServiceAccount {
 		t.Fatalf("invalid stock Job: %+v", job.Spec)
 	}
 	flags := map[string]string{}

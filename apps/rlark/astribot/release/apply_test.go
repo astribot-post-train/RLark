@@ -18,7 +18,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/leaserenewal"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry/registrytest"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
@@ -1794,7 +1794,7 @@ func TestSiteLeaseRenewalRetriesUntilOwnershipChanges(t *testing.T) {
 			return errSiteLeaseReplaced
 		}
 	}
-	renewal := clusterupgrade.LeaseRenewal{Duration: time.Second, RetryDelay: time.Millisecond, Renew: renew, Lost: siteLeaseLost}
+	renewal := leaserenewal.Renewal{Duration: time.Second, RetryDelay: time.Millisecond, Renew: renew, Lost: siteLeaseLost}
 	err := renewal.Keep(t.Context(), time.Now())
 	if attempts != 3 || !errors.Is(err, errSiteLeaseReplaced) {
 		t.Fatalf("renewal attempts: %d, error: %v", attempts, err)

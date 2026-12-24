@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,7 +21,7 @@ import (
 func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) {
 	work, stop := context.WithCancelCause(ctx)
 	runID := uuid.NewString()
-	r.memberGuards = map[string]*clusterupgrade.Guard{}
+	r.memberGuards = map[string]*memberlease.Guard{}
 	release := func() {
 		stop(context.Canceled)
 		defer clear(r.memberGuards)
@@ -39,9 +40,9 @@ func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) 
 			release()
 			return ctx, nil, fmt.Errorf("cluster %s: prepare member release lease: %w", name, err)
 		}
-		leases := member.CoordinationV1().Leases(clusterupgrade.Namespace)
-		guard, held, err := clusterupgrade.Acquire(work, leases, clusterupgrade.ReleaseHolder+runID, runID, func(ctx context.Context, holder, executor string) (bool, error) {
-			return clusterupgrade.ExecutorExited(ctx, member, holder, executor, nil)
+		leases := member.CoordinationV1().Leases(apis.Namespace)
+		guard, held, err := memberlease.Acquire(work, leases, memberlease.ReleaseHolder+runID, runID, func(ctx context.Context, holder, executor string) (bool, error) {
+			return memberlease.ExecutorExited(ctx, member, holder, executor, "")
 		})
 		if err != nil {
 			release()
@@ -55,8 +56,8 @@ func (r *Run) holdMembers(ctx context.Context) (context.Context, func(), error) 
 
 // createMemberLease makes the member Lease where there is none. It runs under the site lock, before any member write.
 func createMemberLease(ctx context.Context, member kubernetes.Interface) error {
-	_, err := member.CoordinationV1().Leases(clusterupgrade.Namespace).Create(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{
-		Name: clusterupgrade.LeaseName, Namespace: clusterupgrade.Namespace,
+	_, err := member.CoordinationV1().Leases(apis.Namespace).Create(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{
+		Name: memberlease.LeaseName, Namespace: apis.Namespace,
 	}}, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		return nil

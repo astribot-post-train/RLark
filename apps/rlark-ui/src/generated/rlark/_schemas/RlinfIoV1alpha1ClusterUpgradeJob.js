@@ -2,7 +2,7 @@
 
 import { formats } from "@kubernetes-models/validate";
 export const validate = validate3;
-const schema3 = {"type":"object","properties":{"apiVersion":{"$ref":"rgSv5V2hoWAdXQ_XErlwxUiy6phhz4ZEBCjtqeXtVec"},"kind":{"$ref":"IfnbQRgi2QnK_7PgDiY3aW4KM-T26dpKkcfVRRArS20"},"metadata":{"$ref":"P3srTZpWadQH4s4N9KfJR0iCqydQo9YAz7xMB2qf0GQ"},"spec":{"$ref":"Rz5eCSN_VEaGKWU6i4rl88xrZE_RcmEst_mHGhFobq0"},"status":{"$ref":"NBjDew10Nlxxd8CDNfZh-0OizEcmEVSd74hyBdizaAI"}},"required":["apiVersion","kind"],"$id":"rlinf.io.v1alpha1.ClusterUpgradeJob"};
+const schema3 = {"type":"object","properties":{"apiVersion":{"$ref":"rgSv5V2hoWAdXQ_XErlwxUiy6phhz4ZEBCjtqeXtVec"},"kind":{"$ref":"IfnbQRgi2QnK_7PgDiY3aW4KM-T26dpKkcfVRRArS20"},"metadata":{"$ref":"P3srTZpWadQH4s4N9KfJR0iCqydQo9YAz7xMB2qf0GQ"},"spec":{"$ref":"v8Hg4sY9Jz09ee6k-FvH8CcpIcuyvDJF4aOMDcM8wPk"},"status":{"$ref":"NBjDew10Nlxxd8CDNfZh-0OizEcmEVSd74hyBdizaAI"}},"required":["apiVersion","kind"],"$id":"rlinf.io.v1alpha1.ClusterUpgradeJob"};
 const schema4 = {"type":"string","enum":["rlinf.io/v1alpha1"]};
 
 function validate4(data, {instancePath="", parentData, parentDataProperty, rootData=data}={}){
@@ -86,7 +86,7 @@ validate8.errors = vErrors;
 return errors === 0;
 }
 
-const schema8 = {"properties":{"autoRollback":{"$ref":"T0Hl533a9RV1hA-Qx85Y73S_iGPPfeQ9VzNZRfuh_Aw"},"configPatch":{"$ref":"ldoCEsh0ARg8F2aeji6S38NFl7aLPSuz1hGlgX2tjuQ"},"image":{"$ref":"2tG51vkrD8fXpcnHZtqV2HvjVdK98owFTjt5N5f3XEo"},"timeoutSeconds":{"$ref":"KCYwyNzbuJGnsj9oXSlrMEbuYJfGM4aPji8q_xuR5ac"},"upgradeJobName":{"$ref":"2tG51vkrD8fXpcnHZtqV2HvjVdK98owFTjt5N5f3XEo"}},"required":["image","upgradeJobName"],"type":"object","nullable":true};
+const schema8 = {"properties":{"autoRollback":{"$ref":"T0Hl533a9RV1hA-Qx85Y73S_iGPPfeQ9VzNZRfuh_Aw"},"configPatch":{"$ref":"ldoCEsh0ARg8F2aeji6S38NFl7aLPSuz1hGlgX2tjuQ"},"image":{"$ref":"2tG51vkrD8fXpcnHZtqV2HvjVdK98owFTjt5N5f3XEo"},"timeoutSeconds":{"$ref":"dp8N4nbRyzgDLDJ74vI0HaJu-7VtfbcWClfeV63PDnk"},"upgradeJobName":{"$ref":"2tG51vkrD8fXpcnHZtqV2HvjVdK98owFTjt5N5f3XEo"}},"required":["image","upgradeJobName"],"type":"object","nullable":true};
 const schema9 = {"default":true,"type":"boolean","nullable":true};
 
 function validate13(data, {instancePath="", parentData, parentDataProperty, rootData=data}={}){
@@ -162,7 +162,7 @@ validate0.errors = vErrors;
 return errors === 0;
 }
 
-const schema10 = {"default":600,"format":"int64","type":"integer","nullable":true};
+const schema10 = {"default":600,"format":"int64","type":"integer","minimum":60,"nullable":true};
 const formats2 = formats.int64;
 
 function validate17(data, {instancePath="", parentData, parentDataProperty, rootData=data}={}){
@@ -181,13 +181,23 @@ errors++;
 const _errs0 = errors;
 const _errs1 = errors;
 if((typeof data == "number") && (isFinite(data))){
-if(!(formats2.validate(data))){
-const err1 = {instancePath,schemaPath:"#/format",keyword:"format",params:{format: "int64"}};
+if(data < 60 || isNaN(data)){
+const err1 = {instancePath,schemaPath:"#/minimum",keyword:"minimum",params:{comparison: ">=", limit: 60}};
 if(vErrors === null){
 vErrors = [err1];
 }
 else {
 vErrors.push(err1);
+}
+errors++;
+}
+if(!(formats2.validate(data))){
+const err2 = {instancePath,schemaPath:"#/format",keyword:"format",params:{format: "int64"}};
+if(vErrors === null){
+vErrors = [err2];
+}
+else {
+vErrors.push(err2);
 }
 errors++;
 }

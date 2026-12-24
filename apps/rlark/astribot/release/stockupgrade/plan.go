@@ -8,9 +8,11 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -59,7 +61,7 @@ func (m Member) Read(ctx context.Context, executor string) (*Plan, error) {
 		return nil, err
 	}
 	plan := &Plan{member: m, clusterUID: cluster.UID, executor: executor}
-	configs := m.Core.CoreV1().ConfigMaps(clusterupgrade.Namespace)
+	configs := m.Core.CoreV1().ConfigMaps(apis.Namespace)
 	policy, err := configs.Get(ctx, clusterupgrade.PolicyConfigMap, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
@@ -153,12 +155,12 @@ func (p *Plan) Write(ctx context.Context, held func(context.Context) error) erro
 			return err
 		}
 	}
-	configs := p.member.Core.CoreV1().ConfigMaps(clusterupgrade.Namespace)
+	configs := p.member.Core.CoreV1().ConfigMaps(apis.Namespace)
 	if p.stateMissing {
 		if err := held(ctx); err != nil {
 			return err
 		}
-		state := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.StockStateName, Namespace: clusterupgrade.Namespace}}
+		state := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.StockStateName, Namespace: apis.Namespace}}
 		if _, err := configs.Create(ctx, state, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
 		}
@@ -173,14 +175,14 @@ func (p *Plan) Write(ctx context.Context, held func(context.Context) error) erro
 }
 
 func (p *Plan) writePolicy(ctx context.Context) error {
-	configs := p.member.Core.CoreV1().ConfigMaps(clusterupgrade.Namespace)
+	configs := p.member.Core.CoreV1().ConfigMaps(apis.Namespace)
 	if p.policy != nil {
 		p.policy.Data["executorImage"] = p.executor
 		_, err := configs.Update(ctx, p.policy, metav1.UpdateOptions{})
 		return err
 	}
 	policy := &core.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.PolicyConfigMap, Namespace: clusterupgrade.Namespace, Annotations: map[string]string{policyOwner: string(p.clusterUID)}},
+		ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.PolicyConfigMap, Namespace: apis.Namespace, Annotations: map[string]string{policyOwner: string(p.clusterUID)}},
 		Data:       map[string]string{"mode": clusterupgrade.DriverStock, "executorImage": p.executor},
 	}
 	_, err := configs.Create(ctx, policy, metav1.CreateOptions{})
@@ -189,12 +191,12 @@ func (p *Plan) writePolicy(ctx context.Context) error {
 
 // CheckNoActiveJob defers a member whose upgrade Job still runs.
 func CheckNoActiveJob(ctx context.Context, member kubernetes.Interface) error {
-	jobs, err := member.BatchV1().Jobs(clusterupgrade.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "rlark.io/cluster-upgrade-job"})
+	jobs, err := member.BatchV1().Jobs(apis.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "rlark.io/cluster-upgrade-job"})
 	if err != nil {
 		return err
 	}
 	for _, job := range jobs.Items {
-		if !clusterupgrade.JobTerminal(&job) {
+		if !memberlease.JobTerminal(&job) {
 			return &Deferred{Reason: fmt.Sprintf("upgrade Job %s is still active", job.Name)}
 		}
 	}

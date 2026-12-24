@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 )
 
 // FindsOwnBaseline is false: the upstream installer goes back to what this agent recorded.
@@ -42,7 +43,7 @@ func (d *K8sDriver) failedJobResult(ctx context.Context, job *batchv1.Job) (*Job
 		}
 		for _, status := range pod.Status.ContainerStatuses {
 			terminated := status.State.Terminated
-			if status.Name == clusterupgrade.ExecutorContainer && terminated != nil && (last == nil || terminated.FinishedAt.After(last.FinishedAt.Time)) {
+			if status.Name == memberlease.ExecutorContainer && terminated != nil && (last == nil || terminated.FinishedAt.After(last.FinishedAt.Time)) {
 				last = terminated
 			}
 		}

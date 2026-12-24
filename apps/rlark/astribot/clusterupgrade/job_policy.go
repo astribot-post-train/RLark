@@ -4,10 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"slices"
+	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/pinnedhttp"
 
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -18,14 +24,14 @@ import (
 )
 
 const (
-	PolicyConfigMap        = "rlark-agent-upgrade-policy"
-	ClusterOnlyMode        = "astribot-cluster-only"
-	ManagedNodeMode        = "astribot-managed-node"
-	JobServiceAccount      = "rlark-upgrade"
-	StockJobServiceAccount = "rlark-agent"
-)
+	PolicyConfigMap = "rlark-agent-upgrade-policy"
+	ClusterOnlyMode = "astribot-cluster-only"
+	ManagedNodeMode = "astribot-managed-node"
 
-var errUntrustedImage = errors.New("upgrade image does not match the trusted member upgrade executor")
+	// StockStateName is the ConfigMap that records the installed stock release, and StockAttemptKey its attempt.
+	StockStateName  = "rlark-state"
+	StockAttemptKey = "upgrade-attempt-uid"
+)
 
 // JobPolicy is provisioned by a member cluster administrator. UpgradeJob
 // callers cannot select the policy or grant an image the executor's identity.
@@ -33,17 +39,46 @@ type JobPolicy struct {
 	ExecutorImage string
 	Deployment    string
 	Mode          string
-	broker        *brokerConnection
+	// Broker is set in ManagedNodeMode only.
+	Broker BrokerTrust
+}
+
+// BrokerTrust is where the node image broker listens; HTTP trusts only its CA.
+type BrokerTrust struct {
+	Origin *url.URL
+	HTTP   *http.Client
+}
+
+// Executor is what may run the attempt of childUID.
+func (p JobPolicy) Executor(childUID string) memberlease.ApprovedExecutor {
+	if p.Mode == DriverStock {
+		return memberlease.LockedStockExecutor(p.ExecutorImage, childUID)
+	}
+	return memberlease.ImageOnlyExecutor(p.ExecutorImage, childUID)
+}
+
+func parseBrokerTrust(origin, caPEM string) (BrokerTrust, error) {
+	parsed, err := url.Parse(origin)
+	bareHTTPS := err == nil && parsed.Hostname() != "" && *parsed == url.URL{Scheme: "https", Host: parsed.Host}
+	if !bareHTTPS {
+		return BrokerTrust{}, errors.New("a valid HTTPS origin is required for the node image broker")
+	}
+	client, err := pinnedhttp.Client([]byte(caPEM), 15*time.Second)
+	if err != nil {
+		return BrokerTrust{}, errors.New("a trusted CA is required for the node image broker")
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return BrokerTrust{Origin: parsed, HTTP: client}, nil
 }
 
 // ResolveJobPolicy returns a nil policy when the member has neither the Astribot
 // lease nor an executor policy. The caller still has to check stock eligibility.
 func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, error) {
 	var config corev1.ConfigMap
-	err := kube.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: PolicyConfigMap}, &config)
+	err := kube.Get(ctx, client.ObjectKey{Namespace: apis.Namespace, Name: PolicyConfigMap}, &config)
 	if apierrors.IsNotFound(err) {
 		var lease coordinationv1.Lease
-		err = kube.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: LeaseName}, &lease)
+		err = kube.Get(ctx, client.ObjectKey{Namespace: apis.Namespace, Name: memberlease.LeaseName}, &lease)
 		if apierrors.IsNotFound(err) {
 			return nil, nil
 		}
@@ -67,7 +102,7 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 	}
 	policy := &JobPolicy{ExecutorImage: image, Deployment: config.Data["deployment"], Mode: mode}
 	if mode == ManagedNodeMode {
-		if policy.broker, err = newBrokerConnection(config.Data["brokerOrigin"], config.Data["brokerCA"]); err != nil {
+		if policy.Broker, err = parseBrokerTrust(config.Data["brokerOrigin"], config.Data["brokerCA"]); err != nil {
 			return nil, err
 		}
 	}
@@ -77,10 +112,10 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 // Validate is what the Agent requires of an attempt before it creates the Job.
 func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, config string) error {
 	if image != p.ExecutorImage {
-		return errUntrustedImage
+		return memberlease.ErrUntrustedImage
 	}
 	if p.Mode == DriverStock {
-		return validateStockConfig(config, "locked stock upgrade")
+		return ValidateStockConfig(config, "locked stock upgrade")
 	}
 	if _, err := ParseImagePlan(config, p.Mode); err != nil {
 		return err
@@ -93,15 +128,12 @@ func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, conf
 
 func ValidateClusterOnly(ctx context.Context, kube client.Reader) error {
 	var workloads appsv1.DaemonSetList
-	if err := kube.List(ctx, &workloads, client.InNamespace(Namespace)); err != nil {
+	if err := kube.List(ctx, &workloads, client.InNamespace(apis.Namespace)); err != nil {
 		return err
 	}
 	for _, ds := range workloads.Items {
-		// "rlark-node-agent" is the former DaemonSet name, kept while a member
-		// may still run it without a --mode node argument.
-		named := ds.Name == nodeagent.Name || ds.Name == "rlark-node-agent"
 		runsNodeMode := func(container corev1.Container) bool { return clusteragent.RunsMode(container, "node") }
-		if named || slices.ContainsFunc(ds.Spec.Template.Spec.Containers, runsNodeMode) {
+		if ds.Name == nodeagent.Name || slices.ContainsFunc(ds.Spec.Template.Spec.Containers, runsNodeMode) {
 			return errors.New("cluster-only upgrade cannot change a member with node Agents")
 		}
 	}

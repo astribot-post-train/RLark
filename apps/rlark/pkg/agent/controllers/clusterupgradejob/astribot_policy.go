@@ -10,6 +10,8 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 )
 
 // attemptDriver is the driver of one attempt, chosen by the policy it runs under.
@@ -26,12 +28,10 @@ func driverUnder(policy *clusterupgrade.JobPolicy, upstream *K8sDriver, manageme
 	if policy == nil {
 		return upstream
 	}
-	attempt := &policyDriver{K8sDriver: upstream, policy: *policy, child: child}
+	attempt := &policyDriver{K8sDriver: upstream, policy: *policy, child: child, executor: policy.Executor(string(child.UID))}
 	if policy.Mode == clusterupgrade.DriverStock {
-		attempt.jobName, attempt.serviceAccount = clusterupgrade.LockedStockJobName(string(child.UID)), clusterupgrade.StockJobServiceAccount
 		return lockedStockDriver{attempt}
 	}
-	attempt.jobName, attempt.serviceAccount = clusterupgrade.JobName(string(child.UID)), clusterupgrade.JobServiceAccount
 	return &imagesDriver{policyDriver: attempt, management: management}
 }
 
@@ -51,9 +51,9 @@ func (r *pullReconciler) jobPolicy(ctx context.Context, job *rlarkv1alpha1.Clust
 // even when the member's policy was changed or is temporarily unavailable.
 func startedPolicy(job *rlarkv1alpha1.ClusterUpgradeJob) *clusterupgrade.JobPolicy {
 	switch job.Status.JobName {
-	case clusterupgrade.JobName(string(job.UID)):
+	case memberlease.JobName(string(job.UID)):
 		return &clusterupgrade.JobPolicy{}
-	case clusterupgrade.LockedStockJobName(string(job.UID)):
+	case memberlease.LockedStockJobName(string(job.UID)):
 		return &clusterupgrade.JobPolicy{Mode: clusterupgrade.DriverStock}
 	default:
 		return nil
@@ -64,7 +64,7 @@ func startedPolicy(job *rlarkv1alpha1.ClusterUpgradeJob) *clusterupgrade.JobPoli
 // approved cluster is no longer this one.
 func (r *pullReconciler) verifyTarget(ctx context.Context, job *rlarkv1alpha1.ClusterUpgradeJob, policy *clusterupgrade.JobPolicy) error {
 	stock := policy == nil || policy.Mode == clusterupgrade.DriverStock
-	approvedUID := job.Annotations[clusterupgrade.ChildClusterUIDAnnotation]
+	approvedUID := job.Annotations[batchplan.ChildClusterUIDAnnotation]
 	if !stock && approvedUID == "" {
 		return nil
 	}
@@ -81,7 +81,7 @@ func (r *pullReconciler) verifyTarget(ctx context.Context, job *rlarkv1alpha1.Cl
 		return nil
 	}
 	managed := policy != nil && policy.Mode == clusterupgrade.ManagedNodeMode
-	optedIn := cluster.Annotations[clusterupgrade.ManagedBatchAnnotation] == "enabled"
+	optedIn := cluster.Annotations[batchplan.ManagedBatchAnnotation] == "enabled"
 	if !managed || !optedIn || approvedUID != string(cluster.UID) {
 		return fmt.Errorf("managed upgrade policy or cluster identity does not match the approved child")
 	}
@@ -91,5 +91,5 @@ func (r *pullReconciler) verifyTarget(ctx context.Context, job *rlarkv1alpha1.Cl
 // policyUnreadable reports an error that says nothing about the policy itself: the API server is unreachable, this pass
 // is being stopped, or the agent's permissions are not in place yet.
 func policyUnreadable(err error) bool {
-	return clusterupgrade.TemporaryAPIError(err) || apierrors.IsForbidden(err) || errors.Is(err, context.Canceled)
+	return memberlease.TemporaryAPIError(err) || apierrors.IsForbidden(err) || errors.Is(err, context.Canceled)
 }

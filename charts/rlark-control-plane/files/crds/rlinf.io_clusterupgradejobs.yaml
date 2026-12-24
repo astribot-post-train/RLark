@@ -68,6 +68,7 @@ spec:
                 default: 600
                 description: TimeoutSeconds is the timeout for the upgrade.
                 format: int64
+                minimum: 60
                 type: integer
               upgradeJobName:
                 description: UpgradeJobName is the name of the parent UpgradeJob.

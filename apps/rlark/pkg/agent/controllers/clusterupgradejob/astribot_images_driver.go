@@ -2,7 +2,6 @@ package clusterupgradejob
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -11,6 +10,8 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/imageupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/nodeimage"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
@@ -53,49 +54,50 @@ func (d *imagesDriver) CheckJobResult(ctx context.Context, jobName string) (*Job
 // completedByCheckpoint checks the checkpoint the Job left against the live objects.
 func (d *imagesDriver) completedByCheckpoint(ctx context.Context) (bool, error) {
 	var object corev1.ConfigMap
-	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: clusterupgrade.CheckpointConfigMap}, &object); err != nil {
+	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: imageupgrade.CheckpointConfigMap}, &object); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	checkpoint, found, err := clusterupgrade.ReadCheckpoint(&object, string(d.child.UID))
+	checkpoint, err := imageupgrade.ReadCheckpoint(&object, string(d.child.UID))
 	if err != nil {
 		return false, fmt.Errorf("read upgrade checkpoint: %w", err)
 	}
-	if !found || !recordsCompletion(checkpoint, d.child) {
+	if checkpoint == nil || !recordsCompletion(checkpoint, d.child) {
 		return false, nil
 	}
 	var deployment appsv1.Deployment
 	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: checkpoint.Deployment.Name}, &deployment); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	ready, err := clusterupgrade.DeploymentAtTarget(&deployment, checkpoint.Deployment, checkpoint.Target)
-	if errors.Is(err, clusterupgrade.ErrTargetChanged) {
+	ready, err := imageupgrade.DeploymentAtTarget(&deployment, checkpoint.Deployment, checkpoint.Target)
+	if err != nil || !ready {
 		return false, nil
 	}
-	if !ready || err != nil || !changedNodeAgents(checkpoint) {
-		return ready, err
+	if !changedNodeAgents(checkpoint) {
+		return true, nil
 	}
 	return d.nodeAgentsCompleted(ctx, checkpoint)
 }
 
 // changedNodeAgents reports whether the attempt also changed the managed node Agents' image.
-func changedNodeAgents(checkpoint clusterupgrade.Checkpoint) bool {
+func changedNodeAgents(checkpoint *imageupgrade.Checkpoint) bool {
 	return checkpoint.NodeAgent.ClusterUID != ""
 }
 
-// recordsCompletion reports whether the attempt's checkpoint says that it finished without rolling back and, when it
-// changed the cluster Agent alone, that it installed the requested images.
-func recordsCompletion(checkpoint clusterupgrade.Checkpoint, child *rlarkv1alpha1.ClusterUpgradeJob) bool {
+// recordsCompletion reports whether the attempt's checkpoint says that it installed the requested images and did not
+// roll back.
+func recordsCompletion(checkpoint *imageupgrade.Checkpoint, child *rlarkv1alpha1.ClusterUpgradeJob) bool {
 	if !checkpoint.Completed || checkpoint.RollingBack {
 		return false
 	}
+	mode := clusterupgrade.ClusterOnlyMode
 	if changedNodeAgents(checkpoint) {
-		return true
+		mode = clusterupgrade.ManagedNodeMode
 	}
-	plan, err := clusterupgrade.ParseImagePlan(child.Spec.ConfigPatch, clusterupgrade.ClusterOnlyMode)
+	plan, err := clusterupgrade.ParseImagePlan(child.Spec.ConfigPatch, mode)
 	return err == nil && checkpoint.ImagePlan == plan
 }
 
-func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint clusterupgrade.Checkpoint) (bool, error) {
+func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint *imageupgrade.Checkpoint) (bool, error) {
 	var cluster rlarkv1alpha1.Cluster
 	if err := d.management.Get(ctx, client.ObjectKey{Name: d.managementCluster}, &cluster); err != nil {
 		return false, client.IgnoreNotFound(err)
@@ -104,7 +106,7 @@ func (d *imagesDriver) nodeAgentsCompleted(ctx context.Context, checkpoint clust
 	if err := d.client.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: nodeagent.Name}, &daemonSet); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	return clusterupgrade.VerifyManagedNodeCompletion(&cluster, &daemonSet, d.child, checkpoint), nil
+	return nodeimage.VerifyCompletion(&cluster, &daemonSet, d.child, checkpoint.ImagePlan, checkpoint.NodeAgent), nil
 }
 
 // noState stands for an rlark-state that an attempt has no part in.

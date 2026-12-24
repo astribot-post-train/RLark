@@ -1,0 +1,196 @@
+// Package memberlease holds a member cluster's upgrade Lease for one release or for one verified upgrade executor.
+package memberlease
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/leaserenewal"
+	coordinationv1 "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
+)
+
+const (
+	LeaseName            = "rlark-agent-upgrade"
+	leaseDurationSeconds = 300
+	// ExecutorHandoff is how long a Job's next Pod waits for the Lease of the one before.
+	ExecutorHandoff  = (leaseDurationSeconds + 60) * time.Second
+	UpgradeJobHolder = "upgrade-job/"
+	// ReleaseHolder and the run ID of an rlarkctl release name its Lease holder.
+	ReleaseHolder = "rlarkctl-release/"
+)
+
+// ErrLeaseLost stops this executor before another holder can write.
+var ErrLeaseLost = errors.New("member upgrade lease lost")
+
+const executorAnnotation = "rlark.io/upgrade-executor"
+
+// LeaseConflict describes who must release the member cluster before it can be
+// changed. Job executors require independent termination evidence.
+type LeaseConflict struct {
+	Holder string
+}
+
+func (e *LeaseConflict) Error() string {
+	return fmt.Sprintf("member upgrade lease held by %q", e.Holder)
+}
+
+// Guard owns a provisioned member-cluster Lease for exactly one executor.
+type Guard struct {
+	leases       coordination.LeaseInterface
+	holder       string
+	executor     string
+	stopRenewing func()
+	// Annotations are those of the Lease when it was claimed.
+	Annotations map[string]string
+}
+
+// exitProof independently proves that the executor of a Lease holder terminated.
+type exitProof func(ctx context.Context, holder, executor string) (bool, error)
+
+// Acquire claims the provisioned Lease with an optimistic concurrency check.
+func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, executor string,
+	confirmExited exitProof) (*Guard, context.Context, error) {
+	current, err := leases.Get(ctx, LeaseName, metav1.GetOptions{})
+	if err != nil {
+		return nil, ctx, fmt.Errorf("read member upgrade lease: %w", err)
+	}
+	now := time.Now()
+	previous := ptr.Deref(current.Spec.HolderIdentity, "")
+	free := previous == "" || (previous == holder && current.Annotations[executorAnnotation] == executor)
+	if !free {
+		if err := verifyLapsedHolder(ctx, current, now, confirmExited); err != nil {
+			return nil, ctx, err
+		}
+	}
+	metav1.SetMetaDataAnnotation(&current.ObjectMeta, executorAnnotation, executor)
+	current.Spec.HolderIdentity = ptr.To(holder)
+	current.Spec.AcquireTime = ptr.To(metav1.NewMicroTime(now))
+	current.Spec.RenewTime = ptr.To(metav1.NewMicroTime(now))
+	current.Spec.LeaseDurationSeconds = ptr.To(int32(leaseDurationSeconds))
+	if _, err := leases.Update(ctx, current, metav1.UpdateOptions{}); err != nil {
+		return nil, ctx, fmt.Errorf("claim member upgrade lease: %w", err)
+	}
+	guard := &Guard{leases: leases, holder: holder, executor: executor, Annotations: current.Annotations}
+	work, stop := leaserenewal.Renewal{
+		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
+		Renew: guard.extend, Lost: heldByAnother, Stopped: ErrLeaseLost,
+	}.Start(ctx, now)
+	guard.stopRenewing = stop
+	return guard, work, nil
+}
+
+// verifyLapsedHolder lets the Lease be taken from another holder once it lapsed.
+// An expired release CLI is fenced by the renewed Lease; a Job executor must
+// also be proven to have terminated.
+func verifyLapsedHolder(ctx context.Context, lease *coordinationv1.Lease, now time.Time,
+	confirmExited exitProof) error {
+	holder, executor := *lease.Spec.HolderIdentity, lease.Annotations[executorAnnotation]
+	if !leaseLapsed(lease, now) {
+		return &LeaseConflict{Holder: holder}
+	}
+	releaseCLI := executor != "" && holder == ReleaseHolder+executor
+	if releaseCLI {
+		return nil
+	}
+	exited, err := confirmExited(ctx, holder, executor)
+	if err != nil {
+		return fmt.Errorf("cannot verify that %q exited: %w", holder, err)
+	}
+	if !exited {
+		return &LeaseConflict{Holder: holder}
+	}
+	return nil
+}
+
+// Check fences each workload write against the current Lease holder.
+func (g *Guard) Check(ctx context.Context) error {
+	_, err := g.checkedLease(ctx)
+	return err
+}
+
+func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error) {
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	current, err := g.ownedLease(ctx)
+	if apierrors.IsNotFound(err) || heldByAnother(err) {
+		return nil, errors.Join(ErrLeaseLost, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if leaseLapsed(current, time.Now()) {
+		return nil, fmt.Errorf("%w: expired", ErrLeaseLost)
+	}
+	return current, nil
+}
+
+// Annotate names this executor in an annotation of the Lease that it holds.
+func (g *Guard) Annotate(ctx context.Context, annotation string) error {
+	return RetryMemberAPI(ctx, func(call context.Context) error {
+		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			current, err := g.checkedLease(call)
+			if err != nil || current.Annotations[annotation] == g.executor {
+				return err
+			}
+			current.Annotations[annotation] = g.executor
+			_, err = g.leases.Update(call, current, metav1.UpdateOptions{})
+			return err
+		})
+	})
+}
+
+// ownedLease reads the Lease, with a LeaseConflict once it names another holder or executor.
+func (g *Guard) ownedLease(ctx context.Context) (*coordinationv1.Lease, error) {
+	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	holder := ptr.Deref(current.Spec.HolderIdentity, "")
+	if holder != g.holder || current.Annotations[executorAnnotation] != g.executor {
+		return nil, &LeaseConflict{Holder: holder}
+	}
+	return current, nil
+}
+
+func heldByAnother(err error) bool {
+	var conflict *LeaseConflict
+	return errors.As(err, &conflict)
+}
+
+func (g *Guard) extend(ctx context.Context) error {
+	current, err := g.checkedLease(ctx)
+	if err != nil {
+		return err
+	}
+	current.Spec.RenewTime = ptr.To(metav1.NowMicro())
+	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
+	return err
+}
+
+// leaseLapsed reports renewal data that is present and past due. Another
+// holder without renewal data is never presumed to have expired.
+func leaseLapsed(lease *coordinationv1.Lease, now time.Time) bool {
+	return lease.Spec.RenewTime != nil && lease.Spec.LeaseDurationSeconds != nil &&
+		!now.Before(lease.Spec.RenewTime.Add(time.Duration(*lease.Spec.LeaseDurationSeconds)*time.Second))
+}
+
+// Release stops renewal and clears the Lease if the same executor still owns it.
+func (g *Guard) Release(ctx context.Context) error {
+	g.stopRenewing()
+	current, err := g.ownedLease(ctx)
+	if err != nil {
+		return err
+	}
+	current.Spec.HolderIdentity = nil
+	delete(current.Annotations, executorAnnotation)
+	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
+	return err
+}

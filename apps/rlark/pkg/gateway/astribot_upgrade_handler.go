@@ -8,7 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
 )
 
 // upgradeTargetsAllowed refuses an UpgradeJob none of whose target clusters can be upgraded the way it asks. body is
@@ -21,7 +21,7 @@ func (g *Gateway) upgradeTargetsAllowed(c *gin.Context, body []byte) bool {
 		respondKubeError(c, "could not verify upgrade target clusters: "+err.Error(), err)
 		return false
 	}
-	if err := clusterupgrade.Preflight(job.Spec, clusters.Items); err != nil {
+	if err := batchplan.Preflight(job.Spec, clusters.Items); err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
 		return false
 	}

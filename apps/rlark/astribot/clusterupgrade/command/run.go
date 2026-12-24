@@ -8,6 +8,10 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/imageupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/lockedstock"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/nodeimage"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/upgrade"
 	"k8s.io/client-go/kubernetes"
@@ -26,11 +30,15 @@ const (
 
 // Run handles an Astribot execution mode and returns whether it selected one.
 func Run(ctx context.Context, mode string, config *upgrade.Config) (bool, int) {
-	brokerConfig := os.Getenv(clusterupgrade.BrokerConfigEnv)
+	brokerConfig := os.Getenv(nodeimage.BrokerConfigEnv)
 	locked := os.Getenv(clusterupgrade.StockLockEnv) == "1"
 	switch {
 	case brokerConfig != "":
-		return true, serveBroker(ctx, brokerConfig)
+		if err := nodeimage.Serve(ctx, brokerConfig); err != nil {
+			log.GetLogger().Error(err, "node image broker stopped")
+			return true, ExitPrecheckFailed
+		}
+		return true, ExitSuccess
 	case mode == clusterupgrade.DriverStock && locked:
 		return true, runLockedStock(ctx, config, executorIdentity())
 	case mode == "", mode == clusterupgrade.DriverStock:
@@ -42,29 +50,21 @@ func Run(ctx context.Context, mode string, config *upgrade.Config) (bool, int) {
 	return true, ExitPrecheckFailed
 }
 
-func serveBroker(ctx context.Context, configPath string) int {
-	if err := clusterupgrade.ServeNodeImageBroker(ctx, configPath); err != nil {
-		log.GetLogger().Error(err, "node image broker stopped")
-		return ExitPrecheckFailed
-	}
-	return ExitSuccess
-}
-
-func executorIdentity() clusterupgrade.ExecutorIdentity {
-	return clusterupgrade.ExecutorIdentity{
+func executorIdentity() memberlease.ExecutorIdentity {
+	return memberlease.ExecutorIdentity{
 		ChildUID: os.Getenv(clusterupgrade.ChildUIDEnv), ChildName: os.Getenv(clusterupgrade.ChildNameEnv),
 		PodName: os.Getenv(clusterupgrade.PodNameEnv), PodUID: os.Getenv(clusterupgrade.PodUIDEnv),
 	}
 }
 
-func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {
-	logger := log.GetLogger()
+func runImageOnly(ctx context.Context, mode string, config *upgrade.Config,
+	identity memberlease.ExecutorIdentity) int {
 	data, err := os.ReadFile(config.DeployConfigPath)
 	if err != nil {
-		logger.Error(err, "read image-only upgrade config")
+		log.GetLogger().Error(err, "read image-only upgrade config")
 		return ExitPrecheckFailed
 	}
-	request := clusterupgrade.JobRequest{
+	request := imageupgrade.Request{
 		ExecutorIdentity: identity,
 		Mode:             mode,
 		Cluster:          os.Getenv(clusterupgrade.ClusterEnv),
@@ -75,7 +75,7 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 	}
 	member, reader, err := inClusterClients()
 	if err == nil {
-		err = clusterupgrade.RunImageJob(ctx, member, reader, request)
+		err = imageupgrade.Run(ctx, member, reader, request)
 	}
 	if err != nil {
 		return fail(ctx, err, "image-only upgrade completed with an error", exitCode(err))
@@ -83,34 +83,35 @@ func runImageOnly(ctx context.Context, mode string, config *upgrade.Config, iden
 	return ExitSuccess
 }
 
-func runLockedStock(ctx context.Context, config *upgrade.Config, identity clusterupgrade.ExecutorIdentity) int {
+func runLockedStock(ctx context.Context, config *upgrade.Config, identity memberlease.ExecutorIdentity) int {
 	logger := log.GetLogger()
 	fromState := os.Getenv(clusterupgrade.ConfigFromStateEnv) == "1"
 	var requested []byte
+	var err error
 	if !fromState {
-		var err error
-		requested, err = os.ReadFile(config.DeployConfigPath)
-		if err != nil {
+		if requested, err = os.ReadFile(config.DeployConfigPath); err != nil {
 			logger.Error(err, "read locked stock deploy config")
 			return ExitPrecheckFailed
 		}
 	}
-	var stock *clusterupgrade.LockedStock
+	var stock *lockedstock.LockedStock
 	member, reader, err := inClusterClients()
 	if err == nil {
-		stock, err = clusterupgrade.HoldStock(ctx, member, reader, identity)
+		stock, err = lockedstock.Hold(ctx, member, reader, identity)
 	}
 	if err != nil {
 		return fail(ctx, err, "acquire stock upgrade lease", ExitPrecheckFailed)
 	}
-	request := clusterupgrade.StockRequest{DeployConfig: string(requested), ConfigFromState: fromState, AutoRollback: config.AutoRollback}
-	err = stock.Run(request, func(effective, baseline string) (clusterupgrade.StockOperations, error) {
+	request := lockedstock.Request{
+		DeployConfig: string(requested), ConfigFromState: fromState, AutoRollback: config.AutoRollback,
+	}
+	err = stock.Finish(stock.Run(request, func(effective, baseline string) (lockedstock.Operations, error) {
 		config.StockDeployConfig = &effective
 		config.StockRollbackConfig = &baseline
 		config.CheckStockWrite = stock.Check
 		return upgrade.NewUpgrader(config)
-	})
-	if stock.Finish(ctx, err, "release stock member upgrade lease") {
+	}), "release stock member upgrade lease")
+	if errors.Is(err, memberlease.ErrExecutorInterrupted) {
 		return ExitExecutorInterrupted
 	}
 	if err != nil {
@@ -139,7 +140,7 @@ func inClusterClients() (kubernetes.Interface, client.Reader, error) {
 func fail(ctx context.Context, err error, message string, code int) int {
 	log.GetLogger().Error(err, message)
 	clusterupgrade.WriteJobDiagnostic(err)
-	if clusterupgrade.Interrupted(ctx, err) {
+	if memberlease.Interrupted(ctx, err) {
 		return ExitExecutorInterrupted
 	}
 	return code

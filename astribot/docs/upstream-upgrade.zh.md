@@ -48,9 +48,9 @@ Gateway、管理面控制器和升级后的成员 Agent 都要求集群明确设
 
 托管模式的管理面授权和成员滚动必须能在集群 Agent 重启或故障时继续。继续用 UpgradeJob 和 ClusterUpgradeJob 作为运维入口。管理面授权绑定 Cluster UID、子任务 UID 和已批准的目标镜像摘要，并在首次写入前由管理面记录回滚基线。成员 Job 使用绑定本轮任务的凭据。管理面独立核验成员 Job 和当前成员租约，仅开放受限的镜像操作，授权和凭据留在成员不可写的位置。成员 Job 不挂载通用 Cluster 写权限或全站发布凭据。节点 Agent DaemonSet 仍由集群 Agent 独占调谐。声明变更后，必须核验同一工作负载实例、目标镜像和本轮滚动，包括替换后的 Pod，才能判定成功。节点 Agent 镜像独立于集群 Agent 和工具镜像。
 
-独立代理和 Job 适配器已可用于托管模式的隔离验证。在一次性成员集群中安装现有的执行器 ServiceAccount、检查点和租约，并应用 `astribot/release/isolated-upgrade/member-upgrade-verifier.yaml`。验证身份能发起 TokenReview，并读取成员的执行器 Pod、Job、Lease 和节点 Agent DaemonSet。凭据只挂载给代理。运行 `rlark-upgrade` 时，把 `RLARK_NODE_IMAGE_BROKER_CONFIG` 指向一份 JSON 配置，其中包含 `listen`、`tlsCert`、`tlsKey`、`managementKubeconfig` 和 `members`。后者按管理面 Cluster 名称索引，每项填写 `clusterUID` 和该成员验证身份的 `kubeconfig`。代理的管理面身份只授予已批准的 Cluster 名称上的读取和更新权限。代理监听指定的内网地址并要求直连 TLS。
+独立代理和 Job 适配器已可用于托管模式的隔离验证。在一次性成员集群中安装现有的执行器 ServiceAccount、检查点和租约，并应用 `astribot/release/isolated-upgrade/member-upgrade-verifier.yaml`。验证身份能发起 TokenReview，并读取成员的执行器 Pod、Job、Lease 和节点 Agent DaemonSet。凭据只挂载给代理。运行 `rlark-upgrade` 时，把 `RLARK_NODE_IMAGE_BROKER_CONFIG` 指向一份 JSON 配置，其中包含 `listen`、`tlsCert`、`tlsKey`、`managementKubeconfig` 和 `members`。后者按管理面 Cluster 名称索引，每项填写 `clusterUID`、为该成员批准的 `executorImage`（按摘要固定）和该成员验证身份的 `kubeconfig`。代理的管理面身份只授予已批准的 Cluster 名称上的读取和更新权限。代理监听指定的内网地址并要求直连 TLS。
 
-托管 DeployConfig 要求 `kubernetes.agent-image`、`kubernetes.image` 和 `kubernetes.node-agent-image` 按摘要固定。本地可信策略配置 `mode=astribot-managed-node`、`deployment`、`executorImage`、`brokerOrigin` 和 `brokerCA`，并按下文启用自动授权。Job 使用轮转的 Pod 绑定令牌。代理在同一次 Cluster 资源版本更新中写入镜像和授权阶段，限制过期请求，并核对原 DaemonSet UID、目标镜像和符合条件节点的滚动状态。
+托管 DeployConfig 要求 `kubernetes.agent-image`、`kubernetes.image` 和 `kubernetes.node-agent-image` 按摘要固定。本地可信策略配置 `mode=astribot-managed-node`、`deployment`、`executorImage`、`brokerOrigin` 和 `brokerCA`。授权由代理自己签发，见下文。Job 使用轮转的 Pod 绑定令牌。代理在同一次 Cluster 资源版本更新中写入镜像和授权阶段，限制过期请求，并核对原 DaemonSet UID、目标镜像和符合条件节点的滚动状态。
 
 托管 Job 被清理后，恢复流程会核验本轮子任务的完成检查点、实际集群 Agent Deployment、托管节点 DaemonSet 和 Cluster 上已应用的授权。过期授权仍可作为本轮只读证据。证据缺失或发生变化时，报告结果无法核验。开放批量升级前，用标准与托管成员完成混合批次验收，覆盖授权过期、资源替换、成员租约冲突、部分滚动和回滚，并确认成员无法变更其他 Cluster 或已批准镜像以外的字段。
 
@@ -60,7 +60,7 @@ Gateway、管理面控制器和升级后的成员 Agent 都要求集群明确设
 
 混合批次继续用共享的 `UpgradeJob`，在 `spec.configPatch` 中填写 Astribot `BatchDeployConfig` YAML，`apiVersion` 为 `astribot.rlark.io/v1alpha1`，`kind` 为 `BatchDeployConfig`。将 `stockDeployConfig` 设为上游 Kubernetes DeployConfig 全文，或显式设为空字符串以复用标准成员保存的配置。标准成员使用 `spec.image`。`managed` 下填写 `executorImage` 和 `deployConfig`，后者为包含三个已批准镜像的 YAML 字符串。控制器为每个集群创建上游子资源，子任务只收到自己驱动的配置和镜像。已回滚的升级也计入失败阈值。只含标准成员的批次也可以直接填写普通 DeployConfig 或留空，控制台提交的就是这种形式。
 
-托管批量调度要求可信 Cluster 声明 `rlark.io/upgrade-driver: astribot-image-only` 和 `rlark.io/managed-upgrade-batch: enabled`。声明前先升级成员 Agent、配置托管策略、重新接入并确认可访问代理。代理配置设置 `autoIssueBatchGrants: true`，并在每个成员条目固定 `executorImage` 摘要。代理管理面身份还需要读取 UpgradeJob 和已选成员的 ClusterUpgradeJob，并能创建 SubjectAccessReview。首次收到持有成员租约的已认证请求时，代理核验成员有效权限、父子任务归属、配置及目标 Cluster UID，再根据实际已收敛的节点 Agent 基线签发授权。同一个子任务无法重新领授权。成员 Agent 只读子任务 Spec，可写状态；若旧 Role 仍可修改子任务 Spec，自动授权会被拦截。
+托管批量调度要求可信 Cluster 声明 `rlark.io/upgrade-driver: astribot-image-only` 和 `rlark.io/managed-upgrade-batch: enabled`。声明前先升级成员 Agent、配置托管策略、重新接入并确认可访问代理。代理管理面身份还需要读取 UpgradeJob 和已选成员的 ClusterUpgradeJob，并能创建 SubjectAccessReview。首次收到持有成员租约的已认证请求时，代理核验成员有效权限、父子任务归属、配置及目标 Cluster UID，再根据实际已收敛的节点 Agent 基线签发授权。同一个子任务无法重新领授权。成员 Agent 只读子任务 Spec，可写状态；若旧 Role 仍可修改子任务 Spec，自动授权会被拦截。
 
 本次变更没有为生产集群自动开启批量入口。生产启用前仍需核对目标 workspace 和成员 Agent 版本。
 
