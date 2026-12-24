@@ -3,7 +3,6 @@ package rlarkctl
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,14 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
-
-// operationCommand is an operation as its command knows it: group and list are its group's.
-type operationCommand struct {
-	group     string
-	operation operation
-	list      operation
-	flags     *commandFlags
-}
 
 // command is an operation of a group as a cobra command; list is the group's.
 func (o *options) command(group string, op, list operation) *cobra.Command {
@@ -42,8 +33,11 @@ func (o *options) command(group string, op, list operation) *cobra.Command {
 	if op.answer.kind == listAnswer {
 		o.selectFlag(cmd)
 	}
-	oc := operationCommand{group: group, operation: op, list: list, flags: defineFlags(cmd, op)}
-	cmd.RunE = o.api(func(cmd *cobra.Command, c *client, args []string) error { return o.perform(cmd, c, oc, args) })
+	flags := defineFlags(cmd, op)
+	cmd.RunE = o.api(func(cmd *cobra.Command, c *client, args []string) error {
+		in := &invocation{options: o, cmd: cmd, client: c, group: group, operation: op, list: list, flags: flags}
+		return in.perform(args)
+	})
 	return cmd
 }
 
@@ -62,83 +56,98 @@ func (op operation) use() string {
 	return use
 }
 
-// perform does an operation for every target of the command line, once it is agreed to.
-func (o *options) perform(cmd *cobra.Command, c *client, oc operationCommand, args []string) error {
-	op := oc.operation
+// invocation is an operation as its command line runs it: group and list are its group's, given is what the command line
+// puts into the body.
+type invocation struct {
+	options   *options
+	cmd       *cobra.Command
+	client    *client
+	group     string
+	operation operation
+	list      operation
+	flags     *commandFlags
+	given     object
+}
+
+// aimed is one request of an operation: the target it is asked about by, and all the operation's arguments.
+type aimed struct {
+	picked
+	args []string
+}
+
+// perform does the operation for every target of the command line, once it is agreed to.
+func (in *invocation) perform(args []string) error {
+	op := in.operation
 	var filling []string
 	if op.body.filling != nil {
 		named := len(op.arguments.names)
 		args, filling = args[:named], args[named:]
 	}
-	given, err := oc.flags.givenBody(cmd, c, op.body, filling)
+	var err error
+	if in.given, err = in.flags.givenBody(in.cmd, in.client, op.body, filling); err != nil {
+		return err
+	}
+	requests, err := in.requests(args)
 	if err != nil {
 		return err
 	}
-	targets, fixed, err := o.targetsOf(cmd.Context(), c, oc, args)
-	if err != nil {
-		return err
-	}
-	in := invocation{command: oc, cmd: cmd, client: c, fixed: fixed, given: given}
 	if op.body.own != nil {
-		if field := disagreement(op.body.own(in.argsOf(targets[0])), given); field != "" {
+		if field := disagreement(op.body.own(requests[0].args), in.given); field != "" {
 			return fmt.Errorf("the body's %s is not what the command says", field)
 		}
 	}
 	if op.method != http.MethodGet && op.unasked == "" {
-		if err := o.confirm(cmd, in.question(targets)); err != nil {
+		if err := in.options.confirm(in.cmd, in.question(requests)); err != nil {
 			return err
 		}
 	}
-	do := func(target picked) error { return o.request(in, target) }
 	if op.together {
-		return atOnce(cmd, targets, do)
+		return atOnce(in.cmd, requests, in.request)
 	}
-	return inTurn(targets, do)
+	return inTurn(requests, in.request)
 }
 
-// targetsOf splits the arguments into those fixed for every target and the targets: with <name...> the last
-// arguments or the rows --select picks, otherwise one target. The list is asked for with what the two commands have in
-// common, such as the cluster.
-func (o *options) targetsOf(ctx context.Context, c *client, oc operationCommand, args []string) (targets []picked, fixed []string, err error) {
-	if !oc.operation.arguments.each {
-		return []picked{{}}, args, nil
+// requests are what the command line asks for: one request with all the arguments, or with <name...> one for each name,
+// or for each row that --select picks.
+func (in *invocation) requests(args []string) ([]aimed, error) {
+	if !in.operation.arguments.each {
+		return []aimed{{picked: picked{shown: strings.Join(args, " ")}, args: args}}, nil
 	}
-	listed := url.Values{}
-	for _, p := range oc.list.query {
-		shared := slices.ContainsFunc(oc.operation.query, func(own parameter) bool { return own.path == p.path })
-		if value := oc.flags.value(p.flag()); value != "" && shared {
-			listed.Set(p.path, value)
+	last := len(in.operation.arguments.names) - 1
+	shared, names := args[:last], args[last:]
+	targets, err := in.options.pick(in.cmd.Context(), in.client, in.list, in.listQuery(), names)
+	if err != nil {
+		return nil, err
+	}
+	requests := make([]aimed, len(targets))
+	for i, target := range targets {
+		requests[i].args = append(slices.Clone(shared), target.name)
+		target.shown = strings.Join(append(slices.Clone(shared), target.shown), " ")
+		requests[i].picked = target
+	}
+	return requests, nil
+}
+
+// listQuery asks the group's list with what the two commands have in common, such as the cluster.
+func (in *invocation) listQuery() url.Values {
+	query := url.Values{}
+	for _, p := range in.list.query {
+		shared := slices.ContainsFunc(in.operation.query, func(own parameter) bool { return own.path == p.path })
+		if value := in.flags.value(p.flag()); value != "" && shared {
+			query.Set(p.path, value)
 		}
 	}
-	last := len(oc.operation.arguments.names) - 1
-	targets, err = o.pick(ctx, c, oc.list, listed, args[last:])
-	return targets, args[:last], err
-}
-
-// invocation is an operation with what its command line says: fixed are the arguments that all its targets share, given
-// is what is put into the body of the operation's own.
-type invocation struct {
-	command operationCommand
-	cmd     *cobra.Command
-	client  *client
-	fixed   []string
-	given   object
-}
-
-// argsOf are the arguments for a target: the fixed ones, then its name ("" for the one target of an operation without each).
-func (in invocation) argsOf(target picked) []string {
-	return append(slices.Clone(in.fixed), target.name)
+	return query
 }
 
 // question is what is asked before the operation is done: what it does, to what, with which body.
-func (in invocation) question(targets []picked) string {
-	op, flags := in.command.operation, in.command.flags
-	command := strings.Join(append([]string{in.command.group, op.verb}, in.fixed...), " ")
+func (in *invocation) question(requests []aimed) string {
+	op := in.operation
 	what := op.short
-	for _, target := range targets {
-		what += "\n  " + strings.TrimSpace(command+" "+target.shown)
+	for _, one := range requests {
+		what += "\n  " + strings.TrimSpace(in.group+" "+op.verb+" "+one.shown)
 		for _, p := range op.query {
-			if value := flags.value(p.flag()); value != "" {
+			if value := in.flags.value(p.flag()); value != "" {
 				what += " --" + p.flag() + " " + value
 			}
 		}
@@ -151,9 +160,9 @@ func (in invocation) question(targets []picked) string {
 }
 
 // shownBody is the given body without the values of its secrets.
-func (in invocation) shownBody() object {
-	hidden := slices.Clone(in.command.operation.body.private)
-	for _, secret := range in.command.operation.body.secrets {
+func (in *invocation) shownBody() object {
+	hidden := slices.Clone(in.operation.body.private)
+	for _, secret := range in.operation.body.secrets {
 		hidden = append(hidden, secret.path)
 	}
 	body := in.given
@@ -165,19 +174,19 @@ func (in invocation) shownBody() object {
 	return body
 }
 
-// request does an operation once.
-func (o *options) request(in invocation, target picked) error {
-	op, args := in.command.operation, in.argsOf(target)
-	address := op.address(args)
-	query, err := in.queryOf(args[0], target.namespace)
+// request makes one request of the operation, prints its answer and, with --wait, follows what it started.
+func (in *invocation) request(one aimed) error {
+	op := in.operation
+	address := op.address(one.args)
+	query, err := in.queryOf(one)
 	if err != nil {
 		return err
 	}
 	if op.answer.kind == listAnswer {
-		return o.printList(in.cmd, in.client, address, op.answer, query)
+		return in.options.printList(in.cmd, in.client, address, op.answer, query)
 	}
 	address = withQuery(address, query)
-	body := in.bodyOf(args)
+	body := in.bodyOf(one.args)
 	switch op.answer.kind {
 	case rawAnswer:
 		return in.writeRaw(address)
@@ -188,27 +197,26 @@ func (o *options) request(in invocation, target picked) error {
 	if err != nil {
 		return err
 	}
-	if err := o.printAnswer(in.cmd, op, answer); err != nil || !in.command.flags.follow {
+	if err := in.options.printAnswer(in.cmd, op, answer); err != nil || !in.flags.follow {
 		return err
 	}
 	answered, err := recordOf(answer)
 	if err != nil {
 		return err
 	}
-	path := op.wait.path(started{args: args, given: in.given, answered: answered})
-	return in.client.follow(in.cmd, *op.wait, path, answered, in.command.flags.timeout)
+	path := op.wait.path(started{args: one.args, given: in.given, answered: answered})
+	return in.client.follow(in.cmd, *op.wait, path, answered, in.flags.timeout)
 }
 
-// queryOf is the query by the flags, where one that is not given may default to what the Node of the name is;
-// namespace is that of the row --select found.
-func (in invocation) queryOf(name, namespace string) (url.Values, error) {
-	op, flags := in.command.operation, in.command.flags
+// queryOf is the query by the flags, where one that is not given may default to what the Node of the first argument is.
+func (in *invocation) queryOf(one aimed) (url.Values, error) {
+	op, flags := in.operation, in.flags
 	fromNode := func(p parameter) bool { return p.ofNode != nil && flags.value(p.flag()) == "" }
 	var at place
 	if slices.ContainsFunc(op.query, fromNode) {
 		var err error
-		namespace = cmp.Or(flags.value("namespace"), namespace)
-		if at, err = in.client.place(in.cmd.Context(), name, namespace, flags.value("cluster-id")); err != nil {
+		namespace := cmp.Or(flags.value("namespace"), one.namespace)
+		if at, err = in.client.place(in.cmd.Context(), one.args[0], namespace, flags.value("cluster-id")); err != nil {
 			return nil, err
 		}
 	}
@@ -226,8 +234,8 @@ func (in invocation) queryOf(name, namespace string) (url.Values, error) {
 }
 
 // bodyOf is the operation's own body with what the command line gives put into it; nil when there is neither.
-func (in invocation) bodyOf(args []string) any {
-	form, body := in.command.operation.body, in.given
+func (in *invocation) bodyOf(args []string) any {
+	form, body := in.operation.body, in.given
 	if form.own != nil {
 		body = merge(form.own(args), body)
 	}
@@ -240,9 +248,9 @@ func (in invocation) bodyOf(args []string) any {
 	return body
 }
 
-func (in invocation) writeRaw(address string) error {
-	return writeOut(in.cmd, in.command.flags.out, false, func() (io.ReadCloser, error) {
-		response, err := in.client.send(in.cmd.Context(), in.command.operation.method, address, "", nil)
+func (in *invocation) writeRaw(address string) error {
+	return writeOut(in.cmd, in.flags.out, false, func() (io.ReadCloser, error) {
+		response, err := in.client.send(in.cmd.Context(), in.operation.method, address, "", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -250,9 +258,9 @@ func (in invocation) writeRaw(address string) error {
 	})
 }
 
-func (in invocation) writeSealed(address string, body any) error {
-	return writeOut(in.cmd, in.command.flags.out, true, func() (io.ReadCloser, error) {
-		answer, err := in.client.call(in.cmd.Context(), in.command.operation.method, address, body)
+func (in *invocation) writeSealed(address string, body any) error {
+	return writeOut(in.cmd, in.flags.out, true, func() (io.ReadCloser, error) {
+		answer, err := in.client.call(in.cmd.Context(), in.operation.method, address, body)
 		if err != nil {
 			return nil, err
 		}
