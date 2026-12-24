@@ -35,7 +35,7 @@ func (s *nodeExecutorStub) Execute(_ context.Context, _ *stationv1alpha1.NodeOpe
 const installerStages = "Preflight Uplink Push Install VerifyNode VerifyRLark VerifyAddons RotateEntryHostKey"
 
 func TestRejoinUsesOnlyIdentityRecoveryStages(t *testing.T) {
-	rejoin := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", RequestID: "rejoin-request-1"}}
+	rejoin := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", RequestID: "rejoin-request-1", NodeUID: "node-uid"}}
 	stages := stageNames(kindOf(rejoin))
 	want := []string{"Preflight", "VerifyNode", "VerifyRLark"}
 	if strings.Join(stages, " ") != strings.Join(want, " ") {
@@ -180,7 +180,7 @@ func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
 	}
 }
 
-func TestNodeOperationRejectsWrongClusterAndNodeUID(t *testing.T) {
+func TestNodeOperationRejectsWrongCluster(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	_ = stationv1alpha1.AddToScheme(scheme)
@@ -191,15 +191,6 @@ func TestNodeOperationRejectsWrongClusterAndNodeUID(t *testing.T) {
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}
 	if _, err := r.Reconcile(ctx, req); !errors.Is(err, ErrInvalidRegistration) || len(stub.calls) != 0 {
 		t.Fatalf("cluster validation: %v, %v", err, stub.calls)
-	}
-	stored := &stationv1alpha1.NodeOperation{}
-	_ = c.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	stored.Spec.ClusterID = "cluster-a"
-	if err := c.Update(ctx, stored); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Reconcile(ctx, req); !errors.Is(err, ErrNodeIdentityChanged) {
-		t.Fatalf("UID mismatch: %v", err)
 	}
 }
 

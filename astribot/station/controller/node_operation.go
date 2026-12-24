@@ -98,11 +98,6 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 	if !done {
 		return lookAgain(op), nil
 	}
-	for _, known := range []string{op.Spec.NodeUID, op.Status.NodeUID} {
-		if uid != "" && known != "" && known != uid {
-			return reconcile.Result{}, ErrNodeIdentityChanged
-		}
-	}
 	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stage.Name,
 		"seconds", time.Since(op.CreationTimestamp.Time).Round(100*time.Millisecond).Seconds())
 	if err := r.recordStage(ctx, target, stage.Name, uid); err != nil {

@@ -18,21 +18,21 @@ import (
 const addonNameLabel = "rlark.io/addon-name"
 
 // verifyAddons is done when every Addon the class names has a ready pod on the node.
-func (s machineStage) verifyAddons(ctx context.Context) (done bool, nodeUID string, err error) {
+func (s machineStage) verifyAddons(ctx context.Context) (done bool, err error) {
 	addons := s.class.Spec.Addons
 	if len(addons) == 0 {
-		return true, s.op.Status.NodeUID, nil
+		return true, nil
 	}
 	member, err := memberClient(ctx, s.Members, s.op)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	for _, addon := range addons {
 		if ready, err := addonReady(ctx, member, addon, s.op.Spec.NodeName); !ready || err != nil {
-			return false, "", err
+			return false, err
 		}
 	}
-	return true, s.op.Status.NodeUID, nil
+	return true, nil
 }
 
 // addonReady says whether one of an Addon's DaemonSets has a ready pod on the node.

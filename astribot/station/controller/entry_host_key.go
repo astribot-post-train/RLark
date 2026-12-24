@@ -23,49 +23,49 @@ var (
 // key is written down (on the NodeAdmission and the member Node) before the
 // device shows it, so a device that no longer shows the factory's key shows
 // one that is known.
-func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, nodeUID string, err error) {
+func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, err error) {
 	if !s.class.Spec.Access.Entry.RotateHostKey {
-		return true, s.op.Status.NodeUID, nil
+		return true, nil
 	}
 	admission, err := s.admission(ctx)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	entry, sudo, err := s.dialEntry(ctx)
 	var mismatch *sshlogin.HostKeyMismatchError
 	if errors.As(err, &mismatch) && mismatch.Received == admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation] {
-		return true, s.op.Status.NodeUID, nil
+		return true, nil
 	}
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	defer entry.Close()
 	output, err := RunNodeSudoScript(ctx, entry, entryHostKeyScript, sudo)
 	if err != nil {
-		return false, "", fmt.Errorf("make the entry device's host keys: %w", err)
+		return false, fmt.Errorf("make the entry device's host keys: %w", err)
 	}
 	next := strings.TrimSpace(string(output))
 	if !strings.HasPrefix(next, "SHA256:") {
-		return false, "", errors.New("the entry device did not name its new host key")
+		return false, errors.New("the entry device did not name its new host key")
 	}
 	if admission.Annotations[stationv1alpha1.EntryHostKeyAnnotation] != next {
 		if err := patchRecord(ctx, s.Management, "record the entry device's host key", admission, func() {
 			metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationv1alpha1.EntryHostKeyAnnotation, next)
 		}); err != nil {
-			return false, "", err
+			return false, err
 		}
 	}
 	member, err := memberClient(ctx, s.Members, s.op)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	recorded := metadataChange{Annotations: map[string]any{stationv1alpha1.EntryHostKeyAnnotation: next}}
 	if err := recorded.patchMemberNode(ctx, member, s.op.Spec.NodeName); err != nil {
-		return false, "", fmt.Errorf("record the entry device's host key on the node: %w", err)
+		return false, fmt.Errorf("record the entry device's host key on the node: %w", err)
 	}
 	if _, err := RunNodeSudoScript(ctx, entry, entryHostKeyActivateScript, sudo); err != nil {
-		return false, "", fmt.Errorf("put the entry device's host keys in place: %w", err)
+		return false, fmt.Errorf("put the entry device's host keys in place: %w", err)
 	}
 	// The next pass sees the device show the key that was written down.
-	return false, s.op.Status.NodeUID, nil
+	return false, nil
 }

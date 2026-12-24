@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -82,13 +83,13 @@ func (e *NodeLifecycleExecutor) Execute(
 	return stage.run(e, ctx, op)
 }
 
-// nodeWork is what a stage does that leaves the operation with the Node it is of (ofNode).
+// nodeWork is what a stage does that finds no Node: the operation stays of the one it is of (ofNode).
 type nodeWork func(*NodeLifecycleExecutor, context.Context, *stationv1alpha1.NodeOperation) (done bool, err error)
 
 func ofNode(work nodeWork) stageRun {
 	return func(e *NodeLifecycleExecutor, ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
 		done, err = work(e, ctx, op)
-		return done, op.Spec.NodeUID, err
+		return done, cmp.Or(op.Spec.NodeUID, op.Status.NodeUID), err
 	}
 }
 
@@ -163,28 +164,28 @@ func (e *NodeLifecycleExecutor) verifyNode(ctx context.Context, op *stationv1alp
 }
 
 // verifyRLark is done when RLark has the joined Node, that very instance, as Ready.
-func (e *NodeLifecycleExecutor) verifyRLark(ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
+func (e *NodeLifecycleExecutor) verifyRLark(ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, err error) {
 	_, node, err := findNode(ctx, e.Members, op)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	if node == nil || !isInstance(node, op.Status.NodeUID) {
-		return false, "", ErrNodeIdentityChanged
+		return false, ErrNodeIdentityChanged
 	}
 	ready, err := joinedNodeReady(ctx, e.Reader, op.Namespace, op.Spec.NodeName, op.Status.NodeUID)
 	if err != nil {
-		return false, "", fmt.Errorf("verify RLark node: %w", err)
+		return false, fmt.Errorf("verify RLark node: %w", err)
 	}
-	return ready, op.Status.NodeUID, nil
+	return ready, nil
 }
 
 // schedulable opens a robot RLark has taken over to its work: held by its
 // vendor it took none.
-func (e *NodeLifecycleExecutor) schedulable(ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
+func (e *NodeLifecycleExecutor) schedulable(ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, err error) {
 	node := managementNode(op.Namespace, op.Spec.NodeName)
 	node.Spec.Unschedulable = true // as HeldRobotReconciler made it: the patch takes this off and says nothing else
 	err = patchRecord(ctx, e.Management, "open the node to work", node, func() { node.Spec.Unschedulable = false })
-	return err == nil, op.Status.NodeUID, err
+	return err == nil, err
 }
 
 // deleteNode deletes the member Node of the operation's UID, then the
