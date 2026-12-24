@@ -24,7 +24,7 @@ from camera_reasons import BEYOND_DRIVER, HANDS
 from fault import (CAMERAS_DARK, CHECK_FAILED, CONTROL_GONE, DRIVER_DOWN, DRIVER_FELL, HARDWARE, ROBOT_FAILED, Fault,
                    all_stuck_for, camera_parts, fault_of, hardware_fault, self_checked_at)
 from motors import joint_name, motor_of
-from repair_record import CALL, CALLED, DRIVER, LIMIT, POWER, STEPS, evidence
+from repair_record import CALL, CALLED, DRIVER, LIMIT, POWER, REBOOT, STEPS, evidence
 
 FAULT_PERSIST_SECONDS = 15.0  # hardware and self-check faults must stay this long: a blip is none
 MIN_VERIFY_SECONDS = 45.0  # a camera driver restart blanks the cameras for about 25 s
@@ -68,17 +68,23 @@ class Repair:
         """Whether the robot is wanted ready and has no driver: a silent motor shows only seconds after its start."""
         return self.robot.desired.state == "ready" and not self.robot.monitor.state()["driver"]
 
-    def cleared(self, fault, labels):
-        """Whether the robot has shown no ``fault`` for CLEAR_SECONDS: while its monitor spoke, no camera was still on
-        the way back and, after hardware errors, the driver ran, under which alone some of them show."""
-        state, now = self.robot.monitor.state(), self.wall()
+    def would_show(self, labels):
+        """Whether a fault would show now: the monitor speaks, no camera is still on the way back and, after hardware
+        errors, the driver runs, under which alone some of them show."""
+        state = self.robot.monitor.state()
+        if not state["monitor"] or self.driver_missing() or labels.get("rlark.io/camera-state") == "recovering":
+            return False
         shows_under_driver = self.now["silent"] or HARDWARE in self.record.fault.kinds
-        recovering = labels.get("rlark.io/camera-state") == "recovering"
-        looked_at = (state["monitor"] and not self.driver_missing() and not recovering
-                     and (state["driver"] or not shows_under_driver))
-        clean = not fault and looked_at
-        self.clear_since = (self.clear_since or now) if clean else None
-        return clean and now - self.clear_since >= CLEAR_SECONDS
+        return state["driver"] or not shows_under_driver
+
+    def cleared(self, fault, labels):
+        """Whether the robot has shown no ``fault`` for CLEAR_SECONDS in which one would have shown."""
+        if fault or not self.would_show(labels):
+            self.clear_since = None
+            return False
+        now = self.wall()
+        self.clear_since = self.clear_since or now
+        return now - self.clear_since >= CLEAR_SECONDS
 
     def tick(self, labels, annotations):
         """One look; the steps themselves run on a thread of their own."""
@@ -135,20 +141,18 @@ class Repair:
             return CALL
         if fault.only_cameras and all_stuck_for(annotations, HANDS):
             return CALL
-        useless = set()
-        if not self.robot.monitor.past_limit:  # the joint was moved back by hand
-            useless.add(LIMIT)
-        if fault.kinds == {DRIVER_DOWN}:
-            useless.add(DRIVER)
-        if fault.only_cameras:
+        # Of what is beyond the driver, stopping it and the motors brings nothing back and takes the cameras that work
+        # away.
+        beyond_driver = all_stuck_for(annotations, BEYOND_DRIVER) or fault.kinds == {CONTROL_GONE}
+        only_reboot = beyond_driver and fault.kinds.isdisjoint((HARDWARE, ROBOT_FAILED))
+        useless = {
+            LIMIT: not self.robot.monitor.past_limit,  # the joint was moved back by hand
+            DRIVER: only_reboot or fault.kinds == {DRIVER_DOWN},
             # The motors' power is not the cameras': cutting it brings none back, and sinks the arms, at times past a
             # limit.
-            useless.add(POWER)
-        beyond_driver = all_stuck_for(annotations, BEYOND_DRIVER) or fault.kinds == {CONTROL_GONE}
-        if beyond_driver and fault.kinds.isdisjoint((HARDWARE, ROBOT_FAILED)):
-            # Stopping the driver and the motors takes the cameras that work away and brings back nothing beyond them.
-            useless.update((DRIVER, POWER))
-        return next((step for step in range(first, CALL) if step not in useless), CALL)
+            POWER: only_reboot or fault.only_cameras,
+            REBOOT: False}
+        return next((step for step in range(first, CALL) if not useless[step]), CALL)
 
     def judge(self, fault, labels, annotations):
         """The last step's effect, once it can be told (settled): the robot repaired, or the next step."""
