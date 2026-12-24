@@ -14,7 +14,7 @@ import (
 
 const siteNetwork = "/api/v1/station/site-network"
 
-func (o *options) networkRelay() *cobra.Command {
+func (o *options) networkRelay(operation) *cobra.Command {
 	return &cobra.Command{
 		Use: "relay <cluster> <node> <on|off>", Short: "Turn a public hub's relaying on or off",
 		Args: cobra.MatchAll(cobra.ExactArgs(3), endsOnOrOff),
@@ -24,8 +24,8 @@ func (o *options) networkRelay() *cobra.Command {
 	}
 }
 
-// setRelay turns relaying on or off for a public hub. It writes the whole declared node list back as it was answered, so
-// that what a newer Gateway declares and this program does not know stays, and the write fails if someone else changed the list after it was read.
+// setRelay turns relaying on or off for a public hub. The write replaces the whole declared list, so the nodes go back as
+// they were answered, with the fields this program does not know, and it fails if the list was changed since it was read.
 func (o *options) setRelay(cmd *cobra.Command, c *client, cluster, node, state string) error {
 	spec, err := c.call(cmd.Context(), http.MethodGet, siteNetwork+"/spec", nil)
 	if err != nil {
@@ -74,12 +74,13 @@ func endsOnOrOff(_ *cobra.Command, args []string) error {
 	return nil
 }
 
-func (o *options) networkDiscovery() *cobra.Command {
+func (o *options) networkDiscovery(operation) *cobra.Command {
 	var data, file string
 	var off bool
 	cmd := &cobra.Command{
 		Use: "discovery <site>", Args: cobra.ExactArgs(1),
-		Short: "Replace a site's discovery settings with JSON from --data or --file (shaped as in network get), or remove them with --off",
+		Short: "Replace a site's discovery settings with JSON from --data or --file (shaped as in network get), " +
+			"or remove them with --off",
 		Example: `  rlarkctl network discovery <site> -d '` +
 			`{"enabled":true,"ranges":["10.0.0.0/24"],"intervalSeconds":60,"from":{"clusterID":"<cluster>","nodeName":"<hub>"}}'`,
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
@@ -93,8 +94,7 @@ func (o *options) networkDiscovery() *cobra.Command {
 			return o.setDiscovery(cmd, c, args[0], settings)
 		}),
 	}
-	cmd.Flags().StringVarP(&data, "data", "d", "", "The settings, JSON or YAML")
-	cmd.Flags().StringVarP(&file, "file", "f", "", "A file with the settings (-: standard input)")
+	bodyFlags(cmd, &data, &file, "The settings, JSON or YAML", "A file with the settings (-: standard input)")
 	cmd.Flags().BoolVar(&off, "off", false, "Take the settings away")
 	cmd.MarkFlagsMutuallyExclusive("data", "file", "off")
 	cmd.MarkFlagsOneRequired("data", "file", "off")

@@ -4,8 +4,10 @@ import "net/http"
 
 const dataPlaneNodes = "/api/v1/data-plane-nodes"
 
+var managementNode = wholeObject("management Node", nodes+"/{name}", inNodeNamespace, patched)
+
 var nodeGroups = []group{
-	{name: "node", short: "Nodes", operations: append(wholeObject("management Node", nodes+"/{name}", inNodeNamespace, patched), []operation{
+	{name: "node", short: "Nodes", operations: append(managementNode, []operation{
 		{verb: "list", method: http.MethodGet, path: nodes, short: "List Nodes",
 			query: optional("namespace", "limit", "continue"),
 			answer: listOf([]column{
@@ -73,5 +75,5 @@ var nodeGroups = []group{
 		{verb: "unmanage", arguments: takes("agent_id", "node"), method: http.MethodPost,
 			path: dataPlaneNodes + "/{agent_id}/nodes/{node}/unmanage", short: "Stop managing a Node of a cluster",
 			note: "RLark no longer schedules on it."},
-	}...)},
+	}...), composites: []composite{(*options).nodeRemove}},
 }

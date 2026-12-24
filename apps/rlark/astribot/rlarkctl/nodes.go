@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// nodeRemoval is what the flags of node remove say.
 type nodeRemoval struct {
 	cluster string
 	noWait  bool
@@ -26,13 +25,15 @@ type nodeRemoval struct {
 func (o *options) nodeRemove(list operation) *cobra.Command {
 	var flags nodeRemoval
 	cmd := &cobra.Command{
-		Use: "remove <name...>", Short: "Remove nodes from their clusters and wait: power off (a robot), drain, leave the tunnel, reset, delete",
+		Use:   "remove <name...>",
+		Short: "Remove nodes from their clusters and wait: power off (a robot), drain, leave the tunnel, reset, delete",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			return o.removeNodes(cmd, c, list, flags, args)
 		}),
 	}
 	o.selectFlag(cmd)
-	cmd.Flags().StringVar(&flags.cluster, "cluster-id", "", "The nodes' cluster (default: the Node's; needed for a name RLark has no Node of)")
+	cmd.Flags().StringVar(&flags.cluster, "cluster-id", "",
+		"The nodes' cluster (default: the Node's; needed for a name RLark has no Node of)")
 	cmd.Flags().BoolVar(&flags.noWait, "no-wait", false, "Ask for it only")
 	cmd.Flags().DurationVar(&flags.timeout, "timeout", 30*time.Minute, "How long each may take")
 	return cmd
@@ -133,7 +134,8 @@ func (r removal) describe(pods []rlark.Pod) string {
 // remove asks the station-controller for the removal and, unless noWait, waits until it is done.
 func (c *client) remove(cmd *cobra.Command, r removal, flags nodeRemoval) error {
 	body := object{
-		"action": station.NodeOperationRemove, "request_id": "remove-" + uuid.NewString(), "cluster_id": r.cluster, "node_name": r.name,
+		"action": station.NodeOperationRemove, "request_id": "remove-" + uuid.NewString(),
+		"cluster_id": r.cluster, "node_name": r.name,
 	}
 	if r.uid != "" {
 		body["node_uid"] = r.uid

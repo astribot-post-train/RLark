@@ -82,7 +82,8 @@ type target struct{ url, tokenFile string }
 
 func (t *target) flags(fs *pflag.FlagSet) {
 	fs.StringVar(&t.url, "url", "", "The console's or the Gateway's address (or RLARKCTL_URL; default the one logged in to)")
-	fs.StringVar(&t.tokenFile, "token-file", "", "A file with the token, e.g. a service account's (or RLARKCTL_TOKEN; default the login's)")
+	fs.StringVar(&t.tokenFile, "token-file", "",
+		"A file with the token, e.g. a service account's (or RLARKCTL_TOKEN; default the login's)")
 }
 
 func (t *target) address(stored config) string {

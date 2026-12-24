@@ -9,10 +9,10 @@ import (
 
 var (
 	jobRuns      = ending{"status.phase", []string{"Running", "Succeeded"}, []string{"Failed", "Stopped"}}
-	jobSettled   = &waitFor{path: namedJob, ending: jobRuns, fresh: ofGeneration}
-	jobCreated   = &waitFor{path: answeredIn(crds + "jobs"), ending: jobRuns, fresh: ofGeneration}
-	jobRestarted = &waitFor{path: namedJob, ending: jobRuns, fresh: ofRestart}
-	jobStopped   = &waitFor{path: namedJob, fresh: ofGeneration,
+	jobSettled   = &waitFor{path: namedJob, ending: jobRuns, current: ofGeneration}
+	jobCreated   = &waitFor{path: answeredIn(crds + "jobs"), ending: jobRuns, current: ofGeneration}
+	jobRestarted = &waitFor{path: namedJob, ending: jobRuns, current: ofRestart}
+	jobStopped   = &waitFor{path: namedJob, current: ofGeneration,
 		ending: ending{field: "status.phase", done: []string{"Stopped", "Succeeded", "Failed"}}}
 )
 
@@ -35,7 +35,8 @@ var (
 	}}
 	workflowResource = resource{name: "workflow", note: "The Workflow and its Jobs go.",
 		createNote: "An archived workflow of the same name is replaced.", columns: []column{
-			{"NAME", "metadata.name"}, {"PHASE", "status.phase"}, {"SUSPENDED", "spec.suspended"}, {"CREATED", "metadata.creationTimestamp"},
+			{"NAME", "metadata.name"}, {"PHASE", "status.phase"}, {"SUSPENDED", "spec.suspended"},
+			{"CREATED", "metadata.creationTimestamp"},
 		}}
 	domainResource = resource{name: "domain", note: "Jobs can no longer use it.", noCreate: true, columns: []column{
 		{"NAME", "metadata.name"}, {"CIDR", "spec.cidr"}, {"PHASE", "status.phase"}, {"CREATED", "metadata.creationTimestamp"},
@@ -48,7 +49,8 @@ var jobGroups = []group{
 			query: optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order"),
 			answer: listOf([]column{
 				{"NAME", "metadata.name"}, {"DISPLAY", "metadata.annotations[rlark.io/display-name]"}, {"PHASE", "status.phase"},
-				{"SUSPENDED", "spec.suspended"}, {"BY", "metadata.annotations[rlark.io/submitted-by]"}, {"CREATED", "metadata.creationTimestamp"},
+				{"SUSPENDED", "spec.suspended"}, {"BY", "metadata.annotations[rlark.io/submitted-by]"},
+				{"CREATED", "metadata.creationTimestamp"},
 			})},
 		{verb: "summaries", method: http.MethodGet, path: crds + "job-summaries", short: "List administrator job summaries",
 			query:  optional("tagSelector", "labelSelector", "fieldSelector", "tenant", "limit", "offset", "order"),
@@ -73,7 +75,7 @@ var jobGroups = []group{
 			short:  "The workers (or another label's values) a Job's stored logs have",
 			query:  []parameter{{path: "label", value: "pod"}, {path: "from"}, {path: "to"}, {path: "task"}, {path: "pod"}},
 			answer: listAt("values", nil)},
-	}...)},
+	}...), composites: []composite{(*options).jobWait, (*options).jobCleanStart, (*options).jobLogs}},
 	{name: "task", short: "Tasks of Jobs", operations: taskResource.operations()},
 	{name: "workflow", short: "Workflows", operations: append(workflowResource.operations(), []operation{
 		{verb: "stop", arguments: takesEach("name"), method: http.MethodPatch, path: crds + "workflows/{name}",
@@ -95,7 +97,7 @@ var jobGroups = []group{
 			short: "Patch a worker (--data)", query: required("namespace"), body: bodyForm{whole: true}, note: patched},
 		{verb: "events", arguments: takes("name"), method: http.MethodGet, path: crds + "pods/{name}/events",
 			short: "A worker's events"},
-	}},
+	}, composites: []composite{(*options).podTerminal, (*options).podUpload, (*options).podDownload}},
 	{name: "domain", short: "Network domains", operations: append(domainResource.operations(), []operation{
 		{verb: "create", arguments: takes("name"), method: http.MethodPost, path: crds + "domains",
 			short: "Create a network domain",

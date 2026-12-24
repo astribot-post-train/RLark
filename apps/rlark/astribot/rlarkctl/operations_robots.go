@@ -104,5 +104,7 @@ var robotGroups = []group{
 			path: nodes + "/{name}/cameras/{view}/stream", short: "A camera's MJPEG stream to --out until interrupted",
 			query:  []parameter{nodeNamespace, {path: "cluster_id"}, {path: "node_uid"}, {path: "fps", value: "5"}},
 			answer: answerForm{kind: rawAnswer}},
+	}, composites: []composite{
+		(*options).robotPower, (*options).robotStopMove, (*options).robotTakeover, (*options).robotReturn, (*options).robotReboot,
 	}},
 }

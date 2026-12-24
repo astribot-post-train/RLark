@@ -69,14 +69,15 @@ var clusterGroups = []group{
 			short: "The nodes' network as observability measured it (the Gateway's --network-observability)",
 			query: optional("cluster", "node")},
 		{verb: "paths", method: http.MethodGet, path: "/api/v1/network/paths", short: "The measured paths between nodes",
-			query:  optional("snapshotId", "cluster", "node", "cursor", "limit", "transport", "state", "source", "destination", "sort", "order"),
+			query: optional("snapshotId", "cluster", "node", "cursor", "limit", "transport", "state", "source",
+				"destination", "sort", "order"),
 			answer: listOf(nil)},
 		{verb: "path-samples", arguments: takes("id"), method: http.MethodGet, path: "/api/v1/network/paths/{id}/samples",
 			short: "A path's samples over time", query: optional("snapshotId", "rangeSeconds"),
 			answer: listAt("points", []column{
 				{"START", "windowStart"}, {"END", "windowEnd"}, {"BUSINESS", "business"}, {"PROBE", "probe"},
 			})},
-	}},
+	}, composites: []composite{(*options).networkRelay, (*options).networkDiscovery}},
 	{name: "addon", short: "Add-ons", operations: []operation{
 		{verb: "catalog", method: http.MethodGet, path: "/api/v1/addons", short: "The add-ons there are",
 			answer: listOf([]column{{"NAME", "name"}, {"VERSION", "version"}, {"DESCRIPTION", "description"}})},
@@ -104,7 +105,7 @@ var clusterGroups = []group{
 		{verb: "remove", arguments: takesEach("cluster", "name"), method: http.MethodDelete,
 			path: clusters + "/{cluster}/addons/{name}", short: "Uninstall an add-on",
 			note: "What it runs on the cluster's nodes goes."},
-	}},
+	}, composites: []composite{(*options).addonConfigure}},
 	{name: "upgrade", short: "Agent upgrades", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: upgradeJobs, short: "List upgrades",
 			answer: listOf([]column{

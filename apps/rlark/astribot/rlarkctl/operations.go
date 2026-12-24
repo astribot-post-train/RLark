@@ -5,13 +5,19 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+
+	"github.com/spf13/cobra"
 )
 
 // group is a group of commands, as the console's pages and the resources behind them.
 type group struct {
 	name, short string
 	operations  []operation
+	composites  []composite
 }
+
+// composite makes a command that takes more than one request, or none of the table's kind; list is its group's.
+type composite func(o *options, list operation) *cobra.Command
 
 // groups are all of them, by the tables of operations_*.go.
 func groups() []group {
@@ -79,7 +85,6 @@ type bodyForm struct {
 	private []string
 }
 
-// object is a JSON object.
 type object = map[string]any
 
 // always is a body that no argument changes.
@@ -172,8 +177,8 @@ func required(paths ...string) []parameter {
 type waitFor struct {
 	path func(started) string
 	ending
-	// fresh says that the object read is of what the request started: what was there before does not end the wait.
-	fresh func(ctx context.Context, c *client, answered record, answer any) (bool, error)
+	// current says that the object read is of what the request started: what was there before does not end the wait.
+	current func(ctx context.Context, c *client, answered record, answer any) (bool, error)
 }
 
 // ending is where a wait ends: the object's field has one of done, or of failed.

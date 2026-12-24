@@ -14,7 +14,6 @@ import (
 
 func jobPath(name string) string { return crds + "jobs/" + url.PathEscape(name) }
 
-// jobWait waits for Jobs to reach a phase.
 func (o *options) jobWait(list operation) *cobra.Command {
 	until := waitFor{ending: ending{field: "status.phase"}}
 	var timeout time.Duration

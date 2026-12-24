@@ -135,7 +135,8 @@ func (o *options) robotPower(list operation) *cobra.Command {
 	var namespace string
 	var timeout time.Duration
 	cmd := &cobra.Command{
-		Use: "power <on|driver-on|driver-off|off> <name...>", Short: "Power robots on or off, start or stop their driver, and wait until they report it",
+		Use:   "power <on|driver-on|driver-off|off> <name...>",
+		Short: "Power robots on or off, start or stop their driver, and wait until they report it",
 		Long: `Power robots on or off, start or stop their driver, and wait until they report it. off stops the driver first, under
 which the arms sink slowly, and takes the power once they have sunk (the node profile's S1U_DRIVER_STOP_SECONDS, 15 s
 on an S1U; the robot's power service does both). Nothing moves the robot otherwise.`,

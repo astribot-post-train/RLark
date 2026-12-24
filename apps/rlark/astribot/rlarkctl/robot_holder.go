@@ -42,7 +42,8 @@ func (o *options) robotReturn(list operation) *cobra.Command {
 			"as they are, and the vendor teleoperation that was open is restarted.",
 	}
 	cmd := o.handoverCommand(list, h)
-	cmd.Flags().BoolVar(&h.offline, "offline", false, "Return robots that do not answer now; the on-robot steps of the return run when each answers again")
+	cmd.Flags().BoolVar(&h.offline, "offline", false,
+		"Return robots that do not answer now; the on-robot steps of the return run when each answers again")
 	return cmd
 }
 
@@ -100,7 +101,9 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 
 // await waits until the machine and the Node have the holder; stopped is an earlier operation, whose problem
 // is not of this one.
-func (h *handover) await(cmd *cobra.Command, c *client, machines *machineCache, name string, at place, stopped string) error {
+func (h *handover) await(
+	cmd *cobra.Command, c *client, machines *machineCache, name string, at place, stopped string,
+) error {
 	ctx := cmd.Context()
 	last := ""
 	return poll(ctx, h.timeout, handoverPoll, func() (bool, error) {

@@ -15,7 +15,7 @@ import (
 )
 
 // jobLogs prints a Job's logs: the stored ones of a time range, or where no log store answers, its Pods' own.
-func (o *options) jobLogs() *cobra.Command {
+func (o *options) jobLogs(operation) *cobra.Command {
 	var task, pod, query, from, to string
 	var since time.Duration
 	var follow, asCSV bool

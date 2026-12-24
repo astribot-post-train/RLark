@@ -27,7 +27,7 @@ func retryAndClear(collection, noun, clearable string, otherSecrets ...string) [
 			short: "Go on from the stage a " + noun + " stopped at",
 			body:  bodyForm{fields: required("user"), secrets: append(required("password"), optional(otherSecrets...)...)},
 			note:  "RLark logs in to the machine and goes on changing it.",
-			wait:  &waitFor{path: answeredIn(collection), ending: recordEnds, fresh: writtenSince}},
+			wait:  &waitFor{path: answeredIn(collection), ending: recordEnds, current: writtenSince}},
 		{verb: "clear", arguments: takes("name"), method: http.MethodPost, path: collection + "/{name}/clear",
 			short: "Take away a " + noun + " " + clearable + ", with what it left",
 			body: bodyForm{
@@ -41,7 +41,8 @@ func retryAndClear(collection, noun, clearable string, otherSecrets ...string) [
 var machineGroups = []group{
 	{name: "station", short: "Site node records", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: siteRecords, short: "List site node records",
-			query: optional("cluster_id", "q", "phase", "model", "zone", "power_state", "occupancy", "alert_only", "sort", "limit", "continue"),
+			query: optional("cluster_id", "q", "phase", "model", "zone", "power_state", "occupancy",
+				"alert_only", "sort", "limit", "continue"),
 			answer: listOf([]column{
 				{"NAME", "metadata.name"}, {"NAMESPACE", "metadata.namespace"}, {"STATE", "status.node.state"},
 				{"RETIRED", "spec.retired"}, {"SEEN", "status.node.lastSeenTime"},
@@ -64,7 +65,7 @@ var machineGroups = []group{
 		{verb: "images", arguments: takes("name"), method: http.MethodGet, path: siteRecords + "/{name}/running-images",
 			short: "The images that run on a node", query: []parameter{nodeCluster, nodeUID},
 			answer: listOf([]column{{"NAMESPACE", "namespace"}, {"POD", "pod"}, {"CONTAINER", "container"}, {"IMAGE", "image"}})},
-	}},
+	}, composites: []composite{stationRegister}},
 	{name: "provision", short: "Making a new cluster from its first machine", operations: append([]operation{
 		{verb: "list", method: http.MethodGet, path: clusterProvisions, short: "List the clusters made from a machine",
 			answer: listOf([]column{
@@ -202,7 +203,9 @@ var machineGroups = []group{
 	}},
 	{name: "robotmodel", short: "Robot models", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: "/api/v1/station/robot-models", short: "List robot models",
-			answer: listOf([]column{{"NAME", "name"}, {"DISPLAY", "displayName"}, {"VENDOR", "vendor"}, {"REFERENCES", "references"}})},
+			answer: listOf([]column{
+				{"NAME", "name"}, {"DISPLAY", "displayName"}, {"VENDOR", "vendor"}, {"REFERENCES", "references"},
+			})},
 		{verb: "delete", arguments: takesEach("name"), method: http.MethodDelete, path: "/api/v1/station/robot-models/{name}",
 			short: "Delete a model nothing refers to", together: true},
 	}},

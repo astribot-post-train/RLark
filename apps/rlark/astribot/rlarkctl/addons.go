@@ -10,15 +10,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// installedAddon is what a change of an installed add-on starts from.
-type installedAddon struct {
-	Data rlark.Addon `json:"data"`
-}
-
-func (o *options) addonConfigure() *cobra.Command {
+func (o *options) addonConfigure(operation) *cobra.Command {
 	var version, values string
 	cmd := &cobra.Command{
-		Use: "configure <cluster> <name>", Short: "Change an installed add-on's version or some of its values", Args: cobra.ExactArgs(2),
+		Use: "configure <cluster> <name>", Args: cobra.ExactArgs(2),
+		Short: "Change an installed add-on's version or some of its values",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			return o.configureAddon(cmd, c, args[0], args[1], version, values)
 		}),
@@ -31,7 +27,7 @@ func (o *options) addonConfigure() *cobra.Command {
 // configureAddon changes some of an add-on's values and, with a version, its version; the API replaces them all.
 func (o *options) configureAddon(cmd *cobra.Command, c *client, cluster, name, version, values string) error {
 	address := clusters + "/" + url.PathEscape(cluster) + "/addons/" + url.PathEscape(name)
-	installed, err := read[installedAddon](cmd.Context(), c, address)
+	installed, err := read[struct{ Data rlark.Addon }](cmd.Context(), c, address)
 	if err != nil {
 		return err
 	}
@@ -47,7 +43,7 @@ func (o *options) configureAddon(cmd *cobra.Command, c *client, cluster, name, v
 		return err
 	}
 	// Someone else may have configured it while the question waited.
-	if installed, err = read[installedAddon](cmd.Context(), c, address); err != nil {
+	if installed, err = read[struct{ Data rlark.Addon }](cmd.Context(), c, address); err != nil {
 		return err
 	}
 	spec := installed.Data.Spec

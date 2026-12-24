@@ -10,15 +10,17 @@ const (
 var accountGroups = []group{
 	{name: "sshkey", short: "SSH public keys", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: sshKeys, short: "List SSH public keys",
-			query:  optional("user"),
-			answer: listOf([]column{{"USER", "user"}, {"INDEX", "index"}, {"KEY", "public_key"}, {"ADDED", "added_at"}, {"NOTES", "notes"}})},
+			query: optional("user"),
+			answer: listOf([]column{
+				{"USER", "user"}, {"INDEX", "index"}, {"KEY", "public_key"}, {"ADDED", "added_at"}, {"NOTES", "notes"},
+			})},
 		{verb: "add", arguments: takes("user"), method: http.MethodPost, path: sshKeys, short: "Add a public key",
 			body: bodyForm{
 				own:    func(args []string) object { return object{"user": args[0]} },
 				fields: []parameter{{path: "public_key", required: true}, {path: "notes"}},
 			},
 			unasked: "it is new: the user's other keys stay"},
-	}},
+	}, composites: []composite{(*options).sshKeyDelete}},
 	{name: "secret", short: "Job secrets", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: jobSecrets, short: "List Job secrets; never their values",
 			answer: listOf([]column{
@@ -94,7 +96,7 @@ var accountGroups = []group{
 				{"TIME", "time"}, {"ACTOR", "actor"}, {"ACTION", "action"}, {"TARGET", "target"}, {"RESULT", "result"},
 				{"IP", "ip"},
 			})},
-	}},
+	}, composites: []composite{userDisabled("disable", true), userDisabled("enable", false)}},
 	{name: "tenant", short: "Tenants and the Gateway's users", operations: []operation{
 		{verb: "list", method: http.MethodGet, path: "/api/v1/tenants", short: "List tenants", answer: listOf(nil)},
 		{verb: "get", arguments: takes("id"), method: http.MethodGet, path: "/api/v1/tenants/{id}", short: "Read a tenant"},

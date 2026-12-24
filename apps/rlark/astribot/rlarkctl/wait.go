@@ -48,7 +48,7 @@ func unlessRetryable(err error) error {
 	return nil
 }
 
-// follow reads path until w's field is one of done, or of failed; answered is of what started it, for w's fresh. A read
+// follow reads path until w's field is one of done, or of failed; answered is of what started it, for w's current. A read
 // that fails ten times in a row ends it: a mistyped path of the wait command is not found for as long as it is asked for.
 func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered record, timeout time.Duration) error {
 	last, failures := "", 0
@@ -61,23 +61,23 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered rec
 			return false, err
 		}
 		failures = 0
-		if w.fresh != nil {
-			if fresh, err := w.fresh(cmd.Context(), c, answered, answer); err != nil || !fresh {
+		if w.current != nil {
+			if current, err := w.current(cmd.Context(), c, answered, answer); err != nil || !current {
 				return false, unlessRetryable(err)
 			}
 		}
-		is := text(answer, w.field)
-		if is != last {
+		value := text(answer, w.field)
+		if value != last {
 			address, _, _ := strings.Cut(path, "?")
 			fmt.Fprintln(cmd.ErrOrStderr(),
-				time.Now().Format(time.TimeOnly), address, cmp.Or(is, "-"), text(answer, "status.stage"))
-			last = is
+				time.Now().Format(time.TimeOnly), address, cmp.Or(value, "-"), text(answer, "status.stage"))
+			last = value
 		}
-		if slices.Contains(w.failed, is) {
+		if slices.Contains(w.failed, value) {
 			_ = printValue(cmd.ErrOrStderr(), statusOf(answer), "yaml")
-			return false, fmt.Errorf("it is %s", is)
+			return false, fmt.Errorf("it is %s", value)
 		}
-		return slices.Contains(w.done, is), nil
+		return slices.Contains(w.done, value), nil
 	})
 }
 
@@ -142,7 +142,6 @@ func ofRestart(ctx context.Context, c *client, _ record, answer any) (bool, erro
 	return len(job.Status.Tasks) > 0, nil
 }
 
-// waitCommand waits for any object of the API.
 func (o *options) waitCommand() *cobra.Command {
 	var until waitFor
 	var timeout time.Duration

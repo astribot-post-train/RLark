@@ -98,5 +98,5 @@ var storageGroups = []group{
 		{verb: "rm", arguments: takesEach("class", "key"), method: http.MethodDelete,
 			path: storageClasses + "/{class}/object/{key...}", short: "Delete a file",
 			note: "The file is deleted; it cannot be brought back."},
-	}},
+	}, composites: []composite{(*options).storageUpload, (*options).storageDownload}},
 }

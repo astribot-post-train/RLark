@@ -41,9 +41,10 @@ func nextTransferMessage(connection *websocket.Conn, content io.Writer) (termina
 	}
 }
 
-func (o *options) podUpload() *cobra.Command {
+func (o *options) podUpload(operation) *cobra.Command {
 	return &cobra.Command{
-		Use: "upload <pod> <file> [path]", Short: "Put a file into a worker (default: the shell's directory)", Args: cobra.RangeArgs(2, 3),
+		Use: "upload <pod> <file> [path]", Args: cobra.RangeArgs(2, 3),
+		Short: "Put a file into a worker (default: the shell's directory)",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			return o.uploadToPod(cmd, c, args[0], args[1], thirdArgument(args, "./"+filepath.Base(args[1])))
 		}),
@@ -103,7 +104,7 @@ func sendFile(connection *websocket.Conn, file io.Reader, size int64, into strin
 	return err
 }
 
-func (o *options) podDownload() *cobra.Command {
+func (o *options) podDownload(operation) *cobra.Command {
 	return &cobra.Command{
 		Use: "download <pod> <path> [file]", Short: "Get a file out of a worker", Args: cobra.RangeArgs(2, 3),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {

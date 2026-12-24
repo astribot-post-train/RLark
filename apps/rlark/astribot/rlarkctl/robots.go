@@ -54,7 +54,8 @@ func (o *options) robotStopMove(list operation) *cobra.Command {
 	var namespace string
 	cmd := &cobra.Command{
 		Use: "stop-move <name...>", Short: "Stop home movements under way",
-		Long: "Stop home movements under way.\n\nPOST " + crds + "robots/pose\nIt does not ask first: it only ends a movement, and at once.",
+		Long: "Stop home movements under way.\n\nPOST " + crds + "robots/pose\n" +
+			"It does not ask first: it only ends a movement, and at once.",
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
 			targets, err := o.pick(cmd.Context(), c, list, url.Values{"namespace": {namespace}}, args)
 			if err != nil {
@@ -112,5 +113,6 @@ func robotRefs(targets []picked, namespaceOf func(picked) (string, error)) (robo
 }
 
 func namespaceFlag(cmd *cobra.Command, namespace *string) {
-	cmd.Flags().StringVar(namespace, "namespace", "", "The namespace of the Nodes (default: the Node's; needed for a name two clusters have)")
+	cmd.Flags().StringVar(namespace, "namespace", "",
+		"The namespace of the Nodes (default: the Node's; needed for a name two clusters have)")
 }

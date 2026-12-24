@@ -26,7 +26,7 @@ type sshKey struct {
 	PublicKey string `json:"public_key"`
 }
 
-func (o *options) sshKeyDelete() *cobra.Command {
+func (o *options) sshKeyDelete(operation) *cobra.Command {
 	return &cobra.Command{
 		Use: "delete <user> <public key or its file>", Short: "Delete a user's public key", Args: cobra.ExactArgs(2),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
@@ -76,12 +76,14 @@ func (c *client) sshKey(ctx context.Context, user string, words []string) (sshKe
 	return sshKey{}, fmt.Errorf("%s has no such key", user)
 }
 
-func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
-	return &cobra.Command{
-		Use: verb + " <username>", Short: strings.ToUpper(verb[:1]) + verb[1:] + " a console user", Args: cobra.ExactArgs(1),
-		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
-			return o.setDisabled(cmd, c, args[0], disabled)
-		}),
+func userDisabled(verb string, disabled bool) composite {
+	return func(o *options, _ operation) *cobra.Command {
+		return &cobra.Command{
+			Use: verb + " <username>", Short: strings.ToUpper(verb[:1]) + verb[1:] + " a console user", Args: cobra.ExactArgs(1),
+			RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {
+				return o.setDisabled(cmd, c, args[0], disabled)
+			}),
+		}
 	}
 }
 

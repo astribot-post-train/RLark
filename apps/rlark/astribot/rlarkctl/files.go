@@ -17,7 +17,7 @@ import (
 
 func storagePath(class string) string { return storageClasses + "/" + url.PathEscape(class) }
 
-func (o *options) storageUpload() *cobra.Command {
+func (o *options) storageUpload(operation) *cobra.Command {
 	var prefix string
 	cmd := &cobra.Command{
 		Use: "upload <class> <file>...", Args: cobra.MinimumNArgs(2),
@@ -76,7 +76,7 @@ func (c *client) uploadFile(cmd *cobra.Command, class, name, key string) error {
 	return nil
 }
 
-func (o *options) storageDownload() *cobra.Command {
+func (o *options) storageDownload(operation) *cobra.Command {
 	return &cobra.Command{
 		Use: "download <class> <key> [file]", Short: "Get a file out of a storage", Args: cobra.RangeArgs(2, 3),
 		RunE: o.api(func(cmd *cobra.Command, c *client, args []string) error {

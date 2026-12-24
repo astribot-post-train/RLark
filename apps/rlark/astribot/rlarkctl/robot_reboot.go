@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func (o *options) robotReboot() *cobra.Command {
+func (o *options) robotReboot(operation) *cobra.Command {
 	var namespace string
 	var timeout time.Duration
 	cmd := &cobra.Command{

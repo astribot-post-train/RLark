@@ -62,7 +62,7 @@ func (c *client) terminal(cmd *cobra.Command, pod string, query url.Values) (*we
 	return connection, err
 }
 
-func (o *options) podTerminal() *cobra.Command {
+func (o *options) podTerminal(operation) *cobra.Command {
 	var container, command string
 	cmd := &cobra.Command{
 		Use: "terminal <pod>", Short: "A shell in a worker", Args: cobra.ExactArgs(1),
