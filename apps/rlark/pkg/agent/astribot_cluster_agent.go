@@ -44,30 +44,9 @@ func (c *clusterAgent) prepareAstribot(ctx context.Context, mm, localManager ctr
 	Start(ctx context.Context) error
 	Add(manager.Runnable) error
 }, mclient, local client.Client, clusterID, agentType string) (func(context.Context) error, error) {
-	// Node Agents connect as this agent does; without its own SSH address they take the Server's
-	// SSH port on the host of --server-address, as rlarkadm renders it.
-	serverURL, err := url.Parse(c.a.config.ClientConfig.ServerAddress)
+	nodeAgents, err := c.nodeAgentReconciler(mclient, local, clusterID, agentType)
 	if err != nil {
-		return nil, fmt.Errorf("parse server address: %w", err)
-	}
-	sshAddress := cmp.Or(c.a.config.RLarkServerSSHAddress, fmt.Sprintf("client@%s:%d", serverURL.Hostname(), constants.ServerSSHPort))
-	nodeAgents := &nodeagent.Reconciler{
-		Management:  mclient,
-		ClusterName: clusterID,
-		Local:       local,
-		Namespace:   os.Getenv("POD_NAMESPACE"),
-		PodName:     os.Getenv("POD_NAME"),
-		Connection: nodeagent.Connection{
-			AgentType:             agentType,
-			ServerAddress:         c.a.config.ClientConfig.ServerAddress,
-			ServerHostname:        c.a.config.ClientConfig.ServerHostname,
-			CACert:                c.a.config.ClientConfig.CAPath,
-			ClientCert:            c.a.config.ClientConfig.ClientCertPath,
-			ClientKey:             c.a.config.ClientConfig.ClientKeyPath,
-			InsecureSkipTLSVerify: c.a.config.ClientConfig.InsecureSkipTLSVerify,
-			SSHAddress:            sshAddress,
-			SSHHostKey:            c.a.config.RLarkServerSSHHostKey,
-		},
+		return nil, err
 	}
 	if err := nodeAgents.Setup(mm, localManager); err != nil {
 		return nil, fmt.Errorf("setup node Agent controller: %w", err)
@@ -94,6 +73,34 @@ func (c *clusterAgent) prepareAstribot(ctx context.Context, mm, localManager ctr
 			<-ctx.Done()
 			return nil
 		})
+	}, nil
+}
+
+// nodeAgentReconciler keeps the cluster's node Agents. They connect as this agent does; without its own SSH address
+// they take the Server's SSH port on the host of --server-address, as rlarkadm renders it.
+func (c *clusterAgent) nodeAgentReconciler(management, local client.Client, clusterID, agentType string) (*nodeagent.Reconciler, error) {
+	serverURL, err := url.Parse(c.a.config.ClientConfig.ServerAddress)
+	if err != nil {
+		return nil, fmt.Errorf("parse server address: %w", err)
+	}
+	sshAddress := cmp.Or(c.a.config.RLarkServerSSHAddress, fmt.Sprintf("client@%s:%d", serverURL.Hostname(), constants.ServerSSHPort))
+	return &nodeagent.Reconciler{
+		Management:  management,
+		ClusterName: clusterID,
+		Local:       local,
+		Namespace:   os.Getenv("POD_NAMESPACE"),
+		PodName:     os.Getenv("POD_NAME"),
+		Connection: nodeagent.Connection{
+			AgentType:             agentType,
+			ServerAddress:         c.a.config.ClientConfig.ServerAddress,
+			ServerHostname:        c.a.config.ClientConfig.ServerHostname,
+			CACert:                c.a.config.ClientConfig.CAPath,
+			ClientCert:            c.a.config.ClientConfig.ClientCertPath,
+			ClientKey:             c.a.config.ClientConfig.ClientKeyPath,
+			InsecureSkipTLSVerify: c.a.config.ClientConfig.InsecureSkipTLSVerify,
+			SSHAddress:            sshAddress,
+			SSHHostKey:            c.a.config.RLarkServerSSHHostKey,
+		},
 	}, nil
 }
 
