@@ -108,8 +108,6 @@ func (g *gpus) load() error {
 	return json.Unmarshal(data, &g.held)
 }
 
-func (g *gpus) count() int { return len(g.all) }
-
 // free lists the GPUs no container holds; g.mu is held.
 func (g *gpus) free() []int {
 	return slices.DeleteFunc(slices.Clone(g.all), func(index int) bool {
@@ -129,10 +127,7 @@ func (g *gpus) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(g.file+".tmp", data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(g.file+".tmp", g.file)
+	return replaceFile(g.file, data, 0o644)
 }
 
 // assign gives a container n GPUs, or the ones it already holds, and returns
@@ -198,32 +193,9 @@ func (g *gpus) keepalive(ctx context.Context) error {
 	for {
 		g.mu.Lock()
 		for _, index := range g.free() {
-			if g.keepers[index] != nil {
-				continue
+			if g.keepers[index] == nil {
+				g.startKeeper(index)
 			}
-			args := make([]string, len(g.cfg.Keepalive))
-			for i, arg := range g.cfg.Keepalive {
-				args[i] = strings.ReplaceAll(arg, "{gpu}", strconv.Itoa(index))
-			}
-			cmd := exec.Command(args[0], args[1:]...)
-			// Its own process group so stop reaches its children; the marker lets
-			// a restarted agent find and kill keepers it left behind.
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			cmd.Env = append(os.Environ(), markerVariable+"=keepalive/"+strconv.Itoa(index))
-			if err := cmd.Start(); err != nil {
-				slog.Warn("start GPU keepalive", "gpu", index, "err", err)
-				continue
-			}
-			k := &keeper{cmd: cmd, done: make(chan struct{})}
-			g.keepers[index] = k
-			go func() {
-				err := cmd.Wait()
-				slog.Info("GPU keepalive exited", "gpu", index, "err", err)
-				close(k.done)
-				g.mu.Lock()
-				delete(g.keepers, index)
-				g.mu.Unlock()
-			}()
 		}
 		g.mu.Unlock()
 		select {
@@ -238,6 +210,33 @@ func (g *gpus) keepalive(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// startKeeper starts the keepalive process of one GPU; g.mu is held.
+func (g *gpus) startKeeper(index int) {
+	args := make([]string, len(g.cfg.Keepalive))
+	for i, arg := range g.cfg.Keepalive {
+		args[i] = strings.ReplaceAll(arg, "{gpu}", strconv.Itoa(index))
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	// Its own process group so stop reaches its children; the marker lets
+	// a restarted agent find and kill keepers it left behind.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = append(os.Environ(), markerVariable+"=keepalive/"+strconv.Itoa(index))
+	if err := cmd.Start(); err != nil {
+		slog.Warn("start GPU keepalive", "gpu", index, "err", err)
+		return
+	}
+	k := &keeper{cmd: cmd, done: make(chan struct{})}
+	g.keepers[index] = k
+	go func() {
+		err := cmd.Wait()
+		slog.Info("GPU keepalive exited", "gpu", index, "err", err)
+		close(k.done)
+		g.mu.Lock()
+		delete(g.keepers, index)
+		g.mu.Unlock()
+	}()
 }
 
 func (k *keeper) stop() {

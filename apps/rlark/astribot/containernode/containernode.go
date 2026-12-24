@@ -101,16 +101,22 @@ func localProot(cfg Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// A new file renamed over the old one: a proot still running keeps its own.
+	// A new file in the old one's place: a proot still running keeps its own.
 	local := filepath.Join(cfg.WorkDirectory, "proot")
-	if err := os.WriteFile(local+".new", data, 0o755); err != nil {
-		return "", err
+	return local, replaceFile(local, data, 0o755)
+}
+
+// replaceFile writes path by a rename, so that a reader, or an agent started
+// after a crash, finds the old file or the new one whole.
+func replaceFile(path string, data []byte, mode os.FileMode) error {
+	if err := os.WriteFile(path+".new", data, mode); err != nil {
+		return err
 	}
 	// The umask or a leftover .new file can keep WriteFile's mode from applying.
-	if err := os.Chmod(local+".new", 0o755); err != nil {
-		return "", err
+	if err := os.Chmod(path+".new", mode); err != nil {
+		return err
 	}
-	return local, os.Rename(local+".new", local)
+	return os.Rename(path+".new", path)
 }
 
 // Run joins the machine and serves the node until ctx ends.
