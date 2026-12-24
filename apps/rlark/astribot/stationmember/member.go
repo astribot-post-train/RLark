@@ -2,7 +2,6 @@ package stationmember
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
@@ -27,7 +25,6 @@ import (
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
-	"k8s.io/utils/ptr"
 )
 
 // Member is a member cluster, reached as its administrator.
@@ -79,12 +76,7 @@ func (m *Member) Apply(ctx context.Context, manifest string) error {
 		if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
 			client = resource.Namespace(object.GetNamespace())
 		}
-		data, err := json.Marshal(object.Object)
-		if err != nil {
-			return err
-		}
-		options := metav1.PatchOptions{FieldManager: "rlark-gateway", Force: ptr.To(true)}
-		if _, err := client.Patch(ctx, object.GetName(), types.ApplyPatchType, data, options); err != nil {
+		if _, err := client.Apply(ctx, object.GetName(), object, metav1.ApplyOptions{FieldManager: "rlark-gateway", Force: true}); err != nil {
 			return fmt.Errorf("%s %s: %w", gvk.Kind, object.GetName(), err)
 		}
 	}

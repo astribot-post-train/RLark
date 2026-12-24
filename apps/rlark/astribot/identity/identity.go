@@ -56,8 +56,7 @@ type Credential struct {
 
 // Ensure makes the component's ServiceAccount and permissions what they should be.
 func Ensure(ctx context.Context, kcp kubernetes.Interface, c Component) error {
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: c.Namespace}}
-	if _, err := kcp.CoreV1().Namespaces().Create(ctx, namespace, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := CreateNamespace(ctx, kcp, c.Namespace); err != nil {
 		return fmt.Errorf("namespace %s: %w", c.Namespace, err)
 	}
 	account := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: c.ServiceAccount, Namespace: c.Namespace}}
@@ -80,6 +79,15 @@ func Ensure(ctx context.Context, kcp kubernetes.Interface, c Component) error {
 		return fmt.Errorf("cluster role binding %s: %w", c.Name, err)
 	}
 	return nil
+}
+
+// CreateNamespace makes the namespace where there is none.
+func CreateNamespace(ctx context.Context, cluster kubernetes.Interface, name string) error {
+	_, err := cluster.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
+	return err
 }
 
 // bind gives the component the ClusterRole through the binding of the component's name.
