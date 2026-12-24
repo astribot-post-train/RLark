@@ -76,38 +76,43 @@ func templateWithRDMA(t rlarkv1alpha1.JobTaskTemplate, values map[string]string)
 		environment = "NCCL_NET=IB"
 	}
 	t = *t.DeepCopy()
+	spec := &t.Workload.Template.Spec
 	// A RoCE card's addresses are the node's: a Pod's own network has none of them.
-	t.Workload.Template.Spec.HostNetwork = true
-	t.Workload.Template.Spec.DNSPolicy = corev1.DNSClusterFirstWithHostNet
-	for i := range t.Workload.Template.Spec.Containers {
-		container := &t.Workload.Template.Spec.Containers[i]
-		if !requestsGPUs(*container) {
-			continue
-		}
-		for _, resources := range []*corev1.ResourceList{&container.Resources.Requests, &container.Resources.Limits} {
-			if *resources == nil {
-				*resources = corev1.ResourceList{}
-			}
-			if _, ok := (*resources)[hca]; !ok {
-				(*resources)[hca] = resource.MustParse("1")
-			}
-		}
-		if container.SecurityContext == nil {
-			container.SecurityContext = &corev1.SecurityContext{}
-		}
-		if container.SecurityContext.Capabilities == nil {
-			container.SecurityContext.Capabilities = &corev1.Capabilities{}
-		}
-		capabilities := container.SecurityContext.Capabilities
-		if !slices.Contains(capabilities.Add, "IPC_LOCK") {
-			capabilities.Add = append(capabilities.Add, "IPC_LOCK")
-		}
-		for _, variable := range strings.Fields(environment) {
-			key, value, _ := strings.Cut(variable, "=")
-			if !slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool { return env.Name == key }) {
-				container.Env = append(container.Env, corev1.EnvVar{Name: key, Value: value})
-			}
+	spec.HostNetwork = true
+	spec.DNSPolicy = corev1.DNSClusterFirstWithHostNet
+	for i := range spec.Containers {
+		if requestsGPUs(spec.Containers[i]) {
+			giveRDMA(&spec.Containers[i], hca, strings.Fields(environment))
 		}
 	}
 	return t
+}
+
+// giveRDMA adds to container what it does not declare itself: one of the RDMA resource, the IPC_LOCK capability and
+// the environment's name=value entries.
+func giveRDMA(container *corev1.Container, hca corev1.ResourceName, environment []string) {
+	for _, resources := range []*corev1.ResourceList{&container.Resources.Requests, &container.Resources.Limits} {
+		if *resources == nil {
+			*resources = corev1.ResourceList{}
+		}
+		if _, declared := (*resources)[hca]; !declared {
+			(*resources)[hca] = resource.MustParse("1")
+		}
+	}
+	if container.SecurityContext == nil {
+		container.SecurityContext = &corev1.SecurityContext{}
+	}
+	if container.SecurityContext.Capabilities == nil {
+		container.SecurityContext.Capabilities = &corev1.Capabilities{}
+	}
+	capabilities := container.SecurityContext.Capabilities
+	if !slices.Contains(capabilities.Add, "IPC_LOCK") {
+		capabilities.Add = append(capabilities.Add, "IPC_LOCK")
+	}
+	for _, variable := range environment {
+		key, value, _ := strings.Cut(variable, "=")
+		if !slices.ContainsFunc(container.Env, func(env corev1.EnvVar) bool { return env.Name == key }) {
+			container.Env = append(container.Env, corev1.EnvVar{Name: key, Value: value})
+		}
+	}
 }
