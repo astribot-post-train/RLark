@@ -11,7 +11,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	taskapi "github.com/rlinf/rlark/apps/rlark/pkg/agent/controllers/task/api"
 )
 
 const (
@@ -21,10 +20,12 @@ const (
 
 // resolveTemplate returns the template as the Task's cluster (namespace) runs
 // it: its storages resolved, and its GPUs given the cluster's RDMA cards when
-// the Job has GPUs in several instances.
+// the Job has GPUs in several instances. A Job with a domain has RLark's
+// cross-cluster network: its Tasks talk to each other through their sidecars,
+// which no RDMA card reaches.
 func (r *Reconciler) resolveTemplate(ctx context.Context, job *rlarkv1alpha1.Job, t rlarkv1alpha1.JobTaskTemplate, namespace string) (rlarkv1alpha1.JobTaskTemplate, error) {
 	t, err := r.resolveTemplateStorage(ctx, t, namespace)
-	if err != nil || !templateHasGPUs(t) || gpuInstances(job) < 2 || crossesClusters(t) {
+	if err != nil || !templateHasGPUs(t) || gpuInstances(job) < 2 || job.Spec.Domain != "" {
 		return t, err
 	}
 	var addons rlarkv1alpha1.AddonList
@@ -37,14 +38,6 @@ func (r *Reconciler) resolveTemplate(ctx context.Context, job *rlarkv1alpha1.Job
 		}
 	}
 	return t, nil
-}
-
-// crossesClusters: a Task with RLark's cross-domain network talks to other
-// clusters through its sidecar, which no RDMA card reaches.
-func crossesClusters(t rlarkv1alpha1.JobTaskTemplate) bool {
-	return slices.ContainsFunc(t.Environments, func(e rlarkv1alpha1.TaskEnvironment) bool {
-		return e.Type == taskapi.EnvironmentTypeNetwork
-	})
 }
 
 func requestsGPUs(container corev1.Container) bool {
