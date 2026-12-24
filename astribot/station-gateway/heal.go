@@ -37,8 +37,7 @@ const (
 	healRestartAfter = 3 * time.Minute
 	healRestartFirst = 15 * time.Minute // the wait after the first restart, doubled after each
 	healRestartLast  = 4 * time.Hour
-	healSettled      = 30 * time.Minute           // up this long: the restarts before are forgotten
-	vendorMark       = "/run/rlark/in-use/vendor" // there while the vendor holds the machine
+	healSettled      = 30 * time.Minute // up this long: the restarts before are forgotten
 )
 
 // healer keeps link.json and takes its steps.
@@ -100,16 +99,6 @@ func tunnelAnswers(d *desired, current *wgtypes.Device, url string, now time.Tim
 	})
 }
 
-// robotOwner is the Addon that restarts an S1U: a machine it owns is a robot.
-const robotOwner = "s1u-robot"
-
-// restartOwner is what restarts this machine, as the file beside the node's
-// key names it; "" is a person.
-func restartOwner(directory string) string {
-	declared, _ := os.ReadFile(filepath.Join(directory, "restart-owner"))
-	return string(bytes.TrimSpace(declared))
-}
-
 // take does the step, or asks for it, and records what came of it.
 // keepUplink, when not "", is why the uplink is not taken up again.
 func (h *healer) take(step, device, keepUplink string, now time.Time) {
@@ -162,7 +151,7 @@ func uplinkKept(whole string, hub net.IP) string {
 	if whole != "" {
 		return fmt.Sprintf("%s has its address and a route to %s", whole, hub)
 	}
-	if _, err := os.Stat(vendorMark); err == nil {
+	if vendorHolds() {
 		// Taking the uplink down and up moves the machine's own network (a
 		// robot's x86 and its Orin talk over it): not under its vendor. A Run
 		// that uses the machine is no reason: RLark's repairs wait for no Run.

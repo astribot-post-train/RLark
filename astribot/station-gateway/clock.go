@@ -152,8 +152,7 @@ func keepClock(read func() *desired, directory string, contested *atomic.Bool) {
 }
 
 func (k *clockKeeper) round(server netip.Addr, device string, writers int) {
-	_, err := os.Stat(vendorMark)
-	regime := clockRegimeOf(device, err == nil, writers > 1, restartOwner(k.directory) == robotOwner)
+	regime := clockRegimeOf(device, vendorHolds(), writers > 1, restartOwner(k.directory) == robotOwner)
 	if k.servo != nil && device == "" {
 		if err := setRate(k.trimmed, k.servo.rate(0)); err != nil {
 			log.Printf("clock: leave %s at its learned rate: %v", k.trimmed, err)
