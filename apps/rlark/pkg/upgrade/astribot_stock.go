@@ -30,15 +30,19 @@ func loadDeployConfig(config *Config) (*types.DeployConfig, error) {
 }
 
 // loadRollbackConfig reads what a failed upgrade returns to. The snapshot read under the member Lease is the only
-// source when there is one, and an empty snapshot leaves nothing to return to (nil).
+// source when there is one. An empty snapshot, or a mounted file that the stock installer cannot apply, leaves nothing to
+// return to (nil).
 func loadRollbackConfig(config *Config, deployConfig *types.DeployConfig) (*types.DeployConfig, error) {
 	if config.StockRollbackConfig == nil {
 		rollbackConfig, err := rlarkadm.LoadDeployConfig(config.RollbackConfigPath)
 		if err != nil {
 			// Rollback config is optional for the upstream installer.
-			logger := log.GetLogger()
-			logger.Info("rollback config not found, using deploy config as fallback")
+			log.GetLogger().Info("rollback config not found, using deploy config as fallback")
 			return deployConfig, nil
+		}
+		if config.StockDataPlane && !rollbackConfig.IsKubernetesDataPlane() {
+			log.GetLogger().Info("rollback config is not a Kubernetes data-plane DeployConfig, a failed upgrade cannot be rolled back")
+			return nil, nil
 		}
 		return rollbackConfig, nil
 	}
