@@ -44,8 +44,8 @@ func (o *options) jobLogs() *cobra.Command {
 	return cmd
 }
 
-// logPrinter prints what it has not printed: of the stored entries of one time, worker and text as many as told does not
-// count yet, of a Pod's own log what follows its end.
+// logPrinter prints each line once, however often it is read. told counts the stored entries printed of one time, worker
+// and text, which may repeat; pods has what was last printed of each Pod's own log.
 type logPrinter struct {
 	cmd   *cobra.Command
 	told  map[string]int

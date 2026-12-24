@@ -98,15 +98,17 @@ func (t *target) client() (*client, error) {
 	if address == "" {
 		return nil, errors.New("no address: rlarkctl login --url http://<console>, or --url")
 	}
-	var token string
-	if t.tokenFile != "" {
+	token := os.Getenv("RLARKCTL_TOKEN")
+	// The login's token is for the address logged in to only.
+	ofLogin := address == strings.TrimRight(stored.URL, "/")
+	switch {
+	case t.tokenFile != "":
 		data, err := os.ReadFile(t.tokenFile)
 		if err != nil {
 			return nil, err
 		}
 		token = strings.TrimSpace(string(data))
-	} else if token = os.Getenv("RLARKCTL_TOKEN"); token == "" && address == strings.TrimRight(stored.URL, "/") {
-		// The login's token is for the address logged in to only.
+	case token == "" && ofLogin:
 		token = stored.Token
 	}
 	return newClient(address, token)

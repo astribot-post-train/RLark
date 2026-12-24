@@ -75,8 +75,8 @@ func (f *commandFlags) putSecrets(cmd *cobra.Command, secrets []parameter, body 
 	return body, nil
 }
 
-// disagreement is a field of what the command itself sends that body has otherwise: the object asked about would not be
-// the one acted on.
+// disagreement is a field that the command itself sends and to which body gives another value: the object asked about
+// would not be the one acted on.
 func disagreement(own, body object) string {
 	for key, value := range own {
 		given, isGiven := body[key]
@@ -84,25 +84,20 @@ func disagreement(own, body object) string {
 			continue
 		}
 		inner, isObject := value.(object)
-		if !isObject {
-			if given != value {
-				return key
+		givenInner, givenObject := given.(object)
+		if isObject && givenObject {
+			if field := disagreement(inner, givenInner); field != "" {
+				return key + "." + field
 			}
-			continue
-		}
-		givenInner, ok := given.(object)
-		if !ok {
+		} else if isObject || given != value {
 			return key
-		}
-		if field := disagreement(inner, givenInner); field != "" {
-			return key + "." + field
 		}
 	}
 	return ""
 }
 
-// everyCluster keeps an empty list of clusters, which the server takes for all of them, from being sent: all names
-// them, so that they are asked about and no others are meant.
+// everyCluster never sends an empty list of clusters, which the server takes for all of them: with all it names each
+// cluster there is, so that the question shows them.
 func (c *client) everyCluster(ctx context.Context, body object, path string, all bool) (object, error) {
 	named, _ := lookup(body, path).([]any)
 	if all == (len(named) > 0) {

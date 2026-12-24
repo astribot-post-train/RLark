@@ -58,9 +58,8 @@ var pageTokens = []struct{ field, parameter string }{
 	{"nextCursor", "cursor"},  // the measured paths
 }
 
-// nextPage is the query's parameter, and its value, that gets the page after an answer of page rows, the last of the
-// read ones so far; "" when it was the last page. What the database keeps has no token: its answer counts a total, and
-// the offset is what was read.
+// nextPage is the query's parameter and its value for the page after answer; "" when that was the last one. page is how
+// many rows answer has, read how many all pages had so far. An answer of the database has a total in place of a token.
 func nextPage(answer any, page, read int) (parameter, value string) {
 	for _, next := range pageTokens {
 		if token := text(answer, next.field); token != "" {
