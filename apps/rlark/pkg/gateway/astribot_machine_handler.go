@@ -24,8 +24,8 @@ const machineNamespace = identity.StationNamespace
 func (g *Gateway) machineRequests() machinerequest.Service {
 	return machinerequest.Service{
 		Machines: g.machines(), NodeClasses: g.nodeClasses(), RobotModels: g.stationClient.Resource(stations.RobotModelsResource),
-		Operations: g.nodeOperations, Admissions: g.nodeAdmissions, NodeJoins: g.kubeClient.RlinfV1alpha1().NodeJoins(),
-		AgentNamespace: g.agentNamespace,
+		Operations: g.nodeOperations, Admissions: g.nodeAdmissions, Enrollments: g.enrollments, Nodes: g.rlarkNodes,
+		NodeJoins: g.kubeClient.RlinfV1alpha1().NodeJoins(), AgentNamespace: g.agentNamespace,
 	}
 }
 
@@ -69,12 +69,12 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 	ctx := c.Request.Context()
 	list, err := g.machines().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
+		respondUnavailable(c, "Machine request failed")
 		return
 	}
 	typedClasses, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
+		respondUnavailable(c, nodeClassRequestFailed)
 		return
 	}
 	classes := map[string]stations.MachineClass{}
@@ -82,14 +82,14 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		nc := &typedClasses[i]
 		class := machineClass(nc)
 		if class.Access, err = g.nodeClassAccessOf(ctx, nc); err != nil {
-			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass access status request failed")
+			respondUnavailable(c, "NodeClass access status request failed")
 			return
 		}
 		classes[nc.Name] = class
 	}
 	joins, err := g.machineRequests().Joins(ctx)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeOperation request failed")
+		respondUnavailable(c, "NodeOperation request failed")
 		return
 	}
 	site, phase := c.Query("site"), c.Query("phase")
@@ -141,7 +141,7 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	}
 	joins, err := g.machineRequests().Joins(ctx)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeOperation request failed")
+		respondUnavailable(c, "NodeOperation request failed")
 		return
 	}
 	answers := stations.AdmitMachines(ctx, request, joins,

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"github.com/rlinf/rlark/apps/rlark/astribot/machinerequest"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"net/http"
 	"net/http/httptest"
@@ -15,11 +16,11 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-func nodeOperationTestRequest() nodeOperationCreateRequest {
-	return nodeOperationCreateRequest{ClusterID: "cluster-a", RequestID: "request-001", Action: "Remove", NodeName: "worker-a", NodeUID: "node-uid"}
+func nodeOperationTestRequest() machinerequest.RemovalRequest {
+	return machinerequest.RemovalRequest{ClusterID: "cluster-a", RequestID: "request-001", Action: "Remove", NodeName: "worker-a", NodeUID: "node-uid"}
 }
 
-func nodeOperationCall(g *Gateway, request nodeOperationCreateRequest) *httptest.ResponseRecorder {
+func nodeOperationCall(g *Gateway, request machinerequest.RemovalRequest) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	body, _ := json.Marshal(request)
 	recorder := httptest.NewRecorder()
@@ -160,7 +161,7 @@ func TestNodeOperationRouteRequiresAdministratorJWT(t *testing.T) {
 func TestARemovalLogsInNowhere(t *testing.T) {
 	client := stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"))
 	gateway := &Gateway{astribotState: astribotState{stationClient: client}, kubeClient: rlarkfake.NewSimpleClientset()}
-	request := nodeOperationCreateRequest{ClusterID: "cluster-a", RequestID: "remove-nb260706069", Action: "Remove", NodeName: "nb260706069", NodeUID: "node-uid"}
+	request := machinerequest.RemovalRequest{ClusterID: "cluster-a", RequestID: "remove-nb260706069", Action: "Remove", NodeName: "nb260706069", NodeUID: "node-uid"}
 	recorder := nodeOperationCall(gateway, request)
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())

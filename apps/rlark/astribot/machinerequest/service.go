@@ -1,5 +1,6 @@
-// Package machinerequest judges what people ask of one Machine and writes what is granted: that a robot rejoins or
-// changes hands, that a stopped join is withdrawn, that the machine is forgotten. station-controller acts on it.
+// Package machinerequest judges what people ask of one machine and writes what is granted: that a robot rejoins or
+// changes hands, that a stopped join is withdrawn, that the machine is forgotten, that a node is removed.
+// station-controller acts on it.
 package machinerequest
 
 import (
@@ -21,13 +22,13 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-// Service has the objects a request is judged by. Operations and Admissions hold a cluster's, in its agent namespace;
-// the Operations of "" are every cluster's.
+// Service has the objects a request is judged by. Those by namespace hold a cluster's, in its agent namespace; the
+// Operations of "" are every cluster's.
 type Service struct {
-	Machines, NodeClasses, RobotModels dynamic.ResourceInterface
-	Operations, Admissions             func(namespace string) dynamic.ResourceInterface
-	NodeJoins                          rlarkclient.NodeJoinInterface
-	AgentNamespace                     func(ctx context.Context, clusterID string) (string, *refuse.Refusal)
+	Machines, NodeClasses, RobotModels         dynamic.ResourceInterface
+	Operations, Admissions, Enrollments, Nodes func(namespace string) dynamic.ResourceInterface
+	NodeJoins                                  rlarkclient.NodeJoinInterface
+	AgentNamespace                             func(ctx context.Context, clusterID string) (string, *refuse.Refusal)
 }
 
 var (

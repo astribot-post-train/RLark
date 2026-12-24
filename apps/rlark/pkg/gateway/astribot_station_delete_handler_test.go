@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	rlarkfake "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -67,7 +68,7 @@ func TestForgetConflictDeletesOnlySelectedEnrollment(t *testing.T) {
 	replacement := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "rlinf.io/v1alpha1", "kind": "Node",
 		"metadata": map[string]any{"name": "box", "namespace": "agent-a", "uid": "new-node"}}}
 	client := stationHandlerClient(stationHandlerCluster("cluster-a", "agent-a"), old, replacement)
-	g := &Gateway{astribotState: astribotState{stationClient: client}}
+	g := &Gateway{astribotState: astribotState{stationClient: client}, kubeClient: rlarkfake.NewSimpleClientset()}
 	call := func(uid string, legacy bool) int {
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
