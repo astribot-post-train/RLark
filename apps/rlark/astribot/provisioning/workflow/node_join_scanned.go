@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	"github.com/google/uuid"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -63,10 +63,10 @@ func scannedEntryOf(machine *stationv1alpha1.Machine) scannedEntry {
 
 // scannedCandidate reads the scanned Machine the request names and takes its address, port and host key, which the
 // request may only repeat.
-func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinRequest) (*stationv1alpha1.Machine, error) {
+func (g *Service) scannedCandidate(ctx context.Context, request *CreateNodeJoinRequest) (*stationv1alpha1.Machine, error) {
 	candidate, err := g.readMachine(ctx, request.MachineName)
 	if err != nil {
-		return nil, &refusal{status: http.StatusBadRequest, message: "scanned Machine is unavailable"}
+		return nil, refuse.Invalid("scanned Machine is unavailable")
 	}
 	entry := scannedEntryOf(candidate)
 	// What the request leaves out is as it was scanned.
@@ -78,11 +78,11 @@ func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinR
 	complete := entry.address != "" && entry.hostKey != "" && entry.algorithm != ""
 	switch {
 	case candidate.Status.Phase == "Joined" || candidate.Status.ClusterID != "" || candidate.Status.NodeName != "":
-		return nil, conflict("scanned Machine is already a joined node")
+		return nil, refuse.Conflict("scanned Machine is already a joined node")
 	case !complete || asked != entry:
-		return nil, conflict("scanned candidate identity changed; refresh discovery and review the host key")
+		return nil, refuse.Conflict("scanned candidate identity changed; refresh discovery and review the host key")
 	case entry.admitted:
-		return nil, conflict("scanned Machine already has an admission")
+		return nil, refuse.Conflict("scanned Machine already has an admission")
 	}
 	request.Address, request.Port = entry.address, entry.port
 	request.HostKey, request.HostKeyAlgorithm = entry.hostKey, entry.algorithm
@@ -92,15 +92,15 @@ func (g *Service) scannedCandidate(ctx context.Context, request *createNodeJoinR
 // claimScannedMachine records the join's admission on the scanned Machine, if it is still the one the login
 // reached, and marks join as its claimant. The patch carries the version read, so a concurrent change refuses it.
 func (g *Service) claimScannedMachine(
-	ctx context.Context, candidate *stationv1alpha1.Machine, request createNodeJoinRequest, join *rlarkv1alpha1.NodeJoin,
+	ctx context.Context, candidate *stationv1alpha1.Machine, request CreateNodeJoinRequest, join *rlarkv1alpha1.NodeJoin,
 ) error {
-	changed := conflict("scanned Machine changed before its admission was recorded; refresh and retry")
+	changed := refuse.Conflict("scanned Machine changed before its admission was recorded; refresh and retry")
 	latest, err := g.readMachine(ctx, candidate.Name)
 	if err != nil {
 		return changed
 	}
 	if latest.UID != candidate.UID || scannedEntryOf(latest) != scannedEntryOf(candidate) {
-		return conflict("scanned candidate identity changed; refresh discovery and review before joining")
+		return refuse.Conflict("scanned candidate identity changed; refresh discovery and review before joining")
 	}
 	claim := uuid.NewString()
 	patch, _ := json.Marshal(map[string]any{

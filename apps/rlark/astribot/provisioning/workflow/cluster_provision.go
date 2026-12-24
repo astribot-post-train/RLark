@@ -47,6 +47,27 @@ func (g *Service) newProvisionRun(name, password string) *provisionRun {
 	return r
 }
 
+// ClusterProvisionRequest retries a making from the stage it stopped at, or clears it. User, when given, is the account
+// to log in to the machine with from now on (the one given first was refused); MachineGone (clear) says the machine is
+// not there to be put back (reinstalled, returned), and only RLark's own records go.
+type ClusterProvisionRequest struct {
+	Password    string `json:"password"`
+	User        string `json:"user"`
+	MachineGone bool   `json:"machine_gone"`
+}
+
+// RetryClusterProvision goes on with a making that stopped, from its stage.
+func (g *Service) RetryClusterProvision(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req ClusterProvisionRequest,
+) (*rlarkv1alpha1.ClusterProvision, error) {
+	var account *string
+	if p.Spec.Machine != nil {
+		account = &p.Spec.Machine.User
+	}
+	return resume(ctx, g.newProvisionRun(p.Name, req.Password).stagedRun, "the making of "+p.Name, p.Status.StagedRunStatus,
+		p, account, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
+}
+
 // provisionAgentID is the agent's id of a cluster: its name without the namespace prefix.
 func provisionAgentID(cluster string) string {
 	return strings.TrimPrefix(cluster, apis.RLarkAgentNamespacePrefix)

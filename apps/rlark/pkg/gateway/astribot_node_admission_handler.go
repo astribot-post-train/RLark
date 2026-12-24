@@ -71,9 +71,13 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 		return
 	}
 	issued, refused := g.admissionService().Issue(c.Request.Context(), actorOf(c), namespace, &request, nil)
-	if answerRefusal(c, refused) {
-		return
+	if !answerRefusal(c, refused) {
+		respondIssued(c, issued)
 	}
+}
+
+// respondIssued answers a code that was given out, 201 for a new admission's.
+func respondIssued(c *gin.Context, issued nodeadmission.Issued) {
 	status := http.StatusOK
 	if issued.Created {
 		status = http.StatusCreated
@@ -103,11 +107,9 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 		return
 	}
 	issued, refused := g.admissionService().Reissue(c.Request.Context(), actorOf(c), admission, ttl)
-	if answerRefusal(c, refused) {
-		return
+	if !answerRefusal(c, refused) {
+		respondIssued(c, issued)
 	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, issued)
 }
 
 // handleRevokeNodeAdmission answers POST /api/v1/station/node-admissions/:name/revoke: the code expires now. One a

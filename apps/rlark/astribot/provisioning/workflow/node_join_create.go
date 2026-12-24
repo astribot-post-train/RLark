@@ -11,12 +11,11 @@ import (
 	"strings"
 	"time"
 
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-
-	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -25,7 +24,7 @@ import (
 // nodeJoinClusterLabel holds a NodeJoin's cluster, by which a cluster's joins are listed.
 const nodeJoinClusterLabel = "rlark.io/cluster"
 
-type createNodeJoinRequest struct {
+type CreateNodeJoinRequest struct {
 	ClusterID        string            `json:"cluster_id"`
 	MachineName      string            `json:"machine_name,omitempty"`
 	HostKey          string            `json:"host_key,omitempty"`
@@ -44,43 +43,37 @@ type createNodeJoinRequest struct {
 	TunnelEndpoint string `json:"tunnel_endpoint,omitempty"`
 }
 
-// nodeJoinRequest retries a join from the stage it stopped at, or clears it. User, when given, is the account to log
-// in with from now on; MachineGone (clear) says the machine is not there to be put back.
-type nodeJoinRequest struct {
-	Password     string `json:"password"`
-	SudoPassword string `json:"sudo_password,omitempty"`
-	User         string `json:"user"`
-	MachineGone  bool   `json:"machine_gone"`
-}
-
-// HandleCreateNodeJoin answers POST /api/v1/station/node-joins: it logs in to the machine once, at once, so that a
-// password the machine refuses is said on the form and the node's name is known; then it records the join and runs
-// its stages in the background, from the login it made.
-func (g *Service) HandleCreateNodeJoin(c *gin.Context) {
-	var request createNodeJoinRequest
-	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
-		return
-	}
+// Validate trims the tunnel's endpoint and refuses what is invalid.
+func (request *CreateNodeJoinRequest) Validate() *refuse.Refusal {
 	request.TunnelEndpoint = strings.TrimSpace(request.TunnelEndpoint)
-	if problem := nodeJoinRequestProblem(request); problem != "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": problem})
-		return
+	switch {
+	case request.ClusterID == "":
+		return refuse.Invalid("cluster_id is required")
+	case net.ParseIP(request.Address) == nil && len(validation.IsDNS1123Subdomain(request.Address)) > 0:
+		return refuse.Invalid("address must be an IP address or host name")
+	case request.Port < 0 || request.Port > 65535:
+		return refuse.Invalid("port must be 1-65535")
+	case request.User == "" || len(request.User) > 64 || strings.ContainsAny(request.User, " \t\r\n\x00'\"\\$`"):
+		return refuse.Invalid("user is required: at most 64 characters, without blanks, quotes, \\, $ or `")
+	case request.Password == "" || len(request.Password) > 4096 || len(request.SudoPassword) > 4096:
+		return refuse.Invalid("password is required, and a password is at most 4096 bytes")
+	case request.TunnelEndpoint != "" && !provisioning.ValidTunnelEndpoint(request.TunnelEndpoint):
+		return refuse.Invalid("tunnel_endpoint must be an IPv4 ip:port")
+	case request.MachineType != "" && request.MachineType != string(stationv1alpha1.MachineCategoryServer):
+		return refuse.Invalid("NodeJoin only accepts Server machines")
 	}
-	namespace, err := g.http.StationNamespace(c, request.ClusterID)
-	if err != nil {
-		return
+	for key, value := range request.Labels {
+		if len(validation.IsQualifiedName(key)) > 0 || len(validation.IsValidLabelValue(value)) > 0 {
+			return refuse.Invalid("labels must be valid Kubernetes labels")
+		}
 	}
-	j, err := g.createNodeJoin(c.Request.Context(), request, g.http.Actor(c), namespace)
-	if err != nil {
-		g.respondJoinError(c, err)
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusCreated, gin.H{"data": j})
+	return nil
 }
 
-func (g *Service) createNodeJoin(
-	ctx context.Context, request createNodeJoinRequest, actor, namespace string,
+// CreateNodeJoin logs in to the machine once, at once, so that a password the machine refuses is said on the form and the
+// node's name is known; then it records the join and runs its stages in the background, from the login it made.
+func (g *Service) CreateNodeJoin(
+	ctx context.Context, request CreateNodeJoinRequest, actor, namespace string,
 ) (j *rlarkv1alpha1.NodeJoin, err error) {
 	var candidate *stationv1alpha1.Machine
 	if request.MachineName != "" {
@@ -109,11 +102,11 @@ func (g *Service) createNodeJoin(
 
 // recordNodeJoin writes the NodeJoin of the request, with every stage pending, and claims its scanned Machine.
 func (g *Service) recordNodeJoin(
-	ctx context.Context, actor string, request createNodeJoinRequest, candidate *stationv1alpha1.Machine, hostKey string,
+	ctx context.Context, actor string, request CreateNodeJoinRequest, candidate *stationv1alpha1.Machine, hostKey string,
 ) (*rlarkv1alpha1.NodeJoin, error) {
 	name := NodeJoinName(request.ClusterID, request.NodeName)
 	if len(validation.IsDNS1123Subdomain(request.NodeName)) > 0 || len(validation.IsDNS1123Subdomain(name)) > 0 {
-		return nil, &refusal{status: http.StatusBadRequest, reason: "NodeName", message: "node_name must be a DNS subdomain"}
+		return nil, &refuse.Refusal{Status: http.StatusBadRequest, AnswerReason: "NodeName", Message: "node_name must be a DNS subdomain"}
 	}
 	if err := g.replaceEarlierJoin(ctx, name, request); err != nil {
 		return nil, err
@@ -153,7 +146,7 @@ func (g *Service) recordNodeJoin(
 // loginNodeJoin logs in to the request's machine, within a minute, and names its node after its host when the
 // request names none. It answers the host key the machine showed.
 func (g *Service) loginNodeJoin(
-	ctx context.Context, request *createNodeJoinRequest, password, sudoPassword []byte,
+	ctx context.Context, request *CreateNodeJoinRequest, password, sudoPassword []byte,
 ) (provisioning.Machine, string, error) {
 	login, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -163,17 +156,17 @@ func (g *Service) loginNodeJoin(
 	var failure *nodessh.Error
 	switch {
 	case errors.As(err, &failure):
-		return nil, "", &refusal{status: loginRefusedStatus(failure.Reason), reason: failure.Reason, message: failure.Err.Error()}
+		return nil, "", &refuse.Refusal{Status: loginRefusedStatus(failure.Reason), AnswerReason: failure.Reason, Message: failure.Err.Error()}
 	case err != nil:
-		return nil, "", &refusal{status: http.StatusBadGateway, message: err.Error()}
+		return nil, "", refuse.Unavailable(err.Error())
 	case request.NodeName != "":
 		return machine, hostKey, nil
 	}
 	name, err := machine.Run(login, "hostname", nil, nil)
 	if request.NodeName = nodeNameOfHost(name); err != nil || request.NodeName == "" {
 		_ = machine.Close()
-		return nil, "", &refusal{status: http.StatusBadRequest, reason: "NodeName",
-			message: fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
+		return nil, "", &refuse.Refusal{Status: http.StatusBadRequest, AnswerReason: "NodeName",
+			Message: fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
 	}
 	return machine, hostKey, nil
 }
@@ -199,7 +192,7 @@ func nodeNameOfHost(hostname string) string {
 
 // replaceEarlierJoin deletes an earlier join of the node that succeeded, and refuses one that is left or another
 // join running on the same machine.
-func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request createNodeJoinRequest) error {
+func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request CreateNodeJoinRequest) error {
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
 	joins, err := client.List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -213,113 +206,11 @@ func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request c
 				return fmt.Errorf("delete the earlier join: %w", err)
 			}
 		case other.Name == name:
-			return conflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over",
+			return refuse.Conflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over",
 				request.NodeName, other.Status.Phase, other.Status.Stage))
 		case other.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning && sameMachine:
-			return conflict(fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port))
+			return refuse.Conflict(fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port))
 		}
 	}
 	return nil
-}
-
-// nodeJoinRequestProblem says what of a join request is invalid, if anything.
-func nodeJoinRequestProblem(request createNodeJoinRequest) string {
-	switch {
-	case request.ClusterID == "":
-		return "cluster_id is required"
-	case net.ParseIP(request.Address) == nil && len(validation.IsDNS1123Subdomain(request.Address)) > 0:
-		return "address must be an IP address or host name"
-	case request.Port < 0 || request.Port > 65535:
-		return "port must be 1-65535"
-	case request.User == "" || len(request.User) > 64 || strings.ContainsAny(request.User, " \t\r\n\x00'\"\\$`"):
-		return "user is required: at most 64 characters, without blanks, quotes, \\, $ or `"
-	case request.Password == "" || len(request.Password) > 4096 || len(request.SudoPassword) > 4096:
-		return "password is required, and a password is at most 4096 bytes"
-	case request.TunnelEndpoint != "" && !provisioning.ValidTunnelEndpoint(request.TunnelEndpoint):
-		return "tunnel_endpoint must be an IPv4 ip:port"
-	case request.MachineType != "" && request.MachineType != string(stationv1alpha1.MachineCategoryServer):
-		return "NodeJoin only accepts Server machines"
-	}
-	for key, value := range request.Labels {
-		if len(validation.IsQualifiedName(key)) > 0 || len(validation.IsValidLabelValue(value)) > 0 {
-			return "labels must be valid Kubernetes labels"
-		}
-	}
-	return ""
-}
-
-func (g *Service) nodeJoinOf(c *gin.Context) (*rlarkv1alpha1.NodeJoin, bool) {
-	return readNamed(g, c, "node join", g.kubeClient.RlinfV1alpha1().NodeJoins().Get)
-}
-
-func (g *Service) HandleGetNodeJoin(c *gin.Context) {
-	j, found := g.nodeJoinOf(c)
-	if !found {
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"data": j})
-}
-
-// HandleRetryNodeJoin answers POST /api/v1/station/node-joins/:name/retry: a join that stopped goes on from its stage.
-func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
-	var request nodeJoinRequest
-	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
-		return
-	}
-	j, found := g.nodeJoinOf(c)
-	if !found {
-		return
-	}
-	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
-		g.http.RespondError(c, http.StatusConflict, Conflict, "the SSH join is being cleared; retry cleanup")
-		return
-	}
-	what := "the join of " + j.Spec.NodeName
-	if err := retryRefusal(what, j.Status.Phase, j.Status.Stage, joinStages); err != nil {
-		g.respondJoinError(c, err)
-		return
-	}
-	namespace, err := g.http.StationNamespace(c, j.Spec.ClusterID)
-	if err != nil {
-		return
-	}
-	run := g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword)
-	j, err = resume(c.Request.Context(), run.stagedRun, what, j.Status.Stage,
-		j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
-	if err != nil {
-		g.respondJoinError(c, err)
-		return
-	}
-	c.JSON(http.StatusAccepted, gin.H{"data": j})
-}
-
-// HandleClearNodeJoin clears owned tunnel state before installation, or
-// submits a UID-bound removal for an interrupted installation. Successful
-// joins can be removed from history without removing their nodes.
-func (g *Service) HandleClearNodeJoin(c *gin.Context) {
-	var request nodeJoinRequest
-	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, true) {
-		return
-	}
-	j, found := g.nodeJoinOf(c)
-	if !found {
-		return
-	}
-	namespace, err := g.http.StationNamespace(c, j.Spec.ClusterID)
-	if err != nil {
-		return
-	}
-	clearing, err := g.startJoinClear(j, namespace, g.http.Actor(c), request)
-	if err != nil {
-		g.respondJoinError(c, err)
-		return
-	}
-	defer g.nodeJoins.end(j.Name)
-	defer clearing.discard()
-	if err := clearing.takeBack(c.Request.Context()); err != nil {
-		c.JSON(clearStoppedStatus(err), gin.H{"error": err.Error(), "steps": clearing.steps})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"steps": clearing.steps})
 }

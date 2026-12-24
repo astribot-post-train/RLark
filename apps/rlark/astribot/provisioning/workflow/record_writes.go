@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 )
@@ -36,12 +39,20 @@ func changeObject[T any](
 	return err
 }
 
-// resume goes on with the stopped run of record, which what names, from its stage. user, when the request gives one, is
-// the account its machine is logged in to with from now on; account is nil for a machine that joins by a code.
+// resume goes on with the run of record, which what names, from the stage it stopped at, or refuses to. user, when the
+// request gives one, is the account its machine is logged in to with from now on; account is nil for a machine that
+// joins by a code.
 func resume[T any](
-	ctx context.Context, run *stagedRun, what, stage string,
+	ctx context.Context, run *stagedRun, what string, status rlarkv1alpha1.StagedRunStatus,
 	record T, account *string, user string, update func(context.Context, T, metav1.UpdateOptions) (T, error),
 ) (T, error) {
+	if status.Phase != rlarkv1alpha1.ClusterProvisionFailed {
+		return record, refuse.Conflict(what + " is " + string(status.Phase) + ": only a stopped one is retried")
+	}
+	// The record's stage is of the Gateway that wrote it: one this Gateway has no work for cannot be gone on from.
+	if !slices.Contains(run.stages, status.Stage) {
+		return record, refuse.Conflict("the recorded stage of " + what + " is invalid")
+	}
 	if user = strings.TrimSpace(user); account != nil && user != "" && user != *account {
 		*account = user
 		var err error
@@ -50,8 +61,8 @@ func resume[T any](
 			return record, fmt.Errorf("change the machine's account: %w", err)
 		}
 	}
-	if !run.start(ctx, stage) {
-		return record, conflict(what + " is running")
+	if !run.start(ctx, status.Stage) {
+		return record, refuse.Conflict(what + " is running")
 	}
 	return record, nil
 }

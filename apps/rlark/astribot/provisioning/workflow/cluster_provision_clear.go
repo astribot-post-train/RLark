@@ -5,48 +5,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
-	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
-
-// HandleClearClusterProvision answers POST /api/v1/cluster-provisions/:name/clear: a making that stopped half way,
-// or the record of one whose cluster was deleted, is taken away so that the site, the cluster's name and the machine
-// can be used again. Until then they are held: the SiteNetwork has the site, the control plane's name and the hub by
-// its key, and a new cluster of the name is refused. It answers what it did, a line a step.
-func (g *Service) HandleClearClusterProvision(c *gin.Context) {
-	var req clusterProvisionRequest
-	if !g.http.BindJSON(c, &req) {
-		return
-	}
-	p, found := g.provisionOf(c)
-	if !found {
-		return
-	}
-	clearing, err := g.startProvisionClear(c.Request.Context(), p, req)
-	if err != nil {
-		g.respondProvisionError(c, err)
-		return
-	}
-	defer g.provisions.end(p.Name)
-	defer clearing.discard()
-	if err := clearing.takeBack(c.Request.Context()); err != nil {
-		c.JSON(clearStoppedStatus(err), gin.H{"success": false, "message": err.Error(), "steps": clearing.steps})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "steps": clearing.steps})
-}
 
 // provisionClear takes away what a making left, and then its record. It is the making's run, not started: it logs in to
 // the machine with the request's password, and without one leaves it as it is.
@@ -59,10 +31,26 @@ type provisionClear struct {
 	steps   clearSteps
 }
 
+// ClearClusterProvision takes a making that stopped half way, or the record of one whose cluster was deleted, away so
+// that the site, the cluster's name and the machine can be used again. Until then they are held: the SiteNetwork has the
+// site, the control plane's name and the hub by its key, and a new cluster of the name is refused.
+func (g *Service) ClearClusterProvision(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req ClusterProvisionRequest,
+) (Cleared, error) {
+	clearing, err := g.startProvisionClear(ctx, p, req)
+	if err != nil {
+		return Cleared{}, err
+	}
+	defer g.provisions.end(p.Name)
+	defer clearing.discard()
+	stopped := clearing.takeBack(ctx)
+	return Cleared{Steps: clearing.steps, Stopped: stopped}, nil
+}
+
 // startProvisionClear holds the making for its clear, which logs in as the request's user when it gives one, or says why
 // it cannot be cleared.
 func (g *Service) startProvisionClear(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req clusterProvisionRequest,
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req ClusterProvisionRequest,
 ) (*provisionClear, error) {
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -75,7 +63,7 @@ func (g *Service) startProvisionClear(
 		return nil, err
 	}
 	if p.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.provisions.start(p.Name) {
-		return nil, conflict("the making of " + p.Name + " is running")
+		return nil, refuse.Conflict("the making of " + p.Name + " is running")
 	}
 	if p.Spec.Machine != nil {
 		p.Spec.Machine.User = cmp.Or(strings.TrimSpace(req.User), p.Spec.Machine.User)
@@ -90,12 +78,11 @@ func (g *Service) startProvisionClear(
 func clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, machineUnsettled bool) error {
 	switch {
 	case cluster != nil && !clusterBoundToProvision(cluster, p, types.UID(p.Annotations[provisionClusterReceipt])):
-		return conflict("the live Cluster UID is not bound to this provision")
+		return refuse.Conflict("the live Cluster UID is not bound to this provision")
 	case cluster != nil && p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
-		return conflict("cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared")
+		return refuse.Conflict("cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared")
 	case machineUnsettled && p.Spec.Machine != nil:
-		return &refusal{status: http.StatusBadRequest, kind: InvalidRequest,
-			message: "the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more"}
+		return refuse.Invalid("the making reached the machine: give its SSH password so that the machine is put back too, or machine_gone when it is not there any more")
 	}
 	return nil
 }

@@ -16,8 +16,6 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-const maxNodeAdmissionRequestBytes = 16 * 1024
-
 func (g *Service) admissionService() nodeadmission.Service {
 	return nodeadmission.Service{Client: g.stationClient, Bootstrap: g.stationBootstrap}
 }

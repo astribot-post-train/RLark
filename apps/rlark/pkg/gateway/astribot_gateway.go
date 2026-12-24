@@ -138,23 +138,7 @@ func (g *Gateway) setupProvisioningWorkflow() {
 		DistributeJobSecret: func(ctx context.Context, name, cluster string) error {
 			return g.jobSecrets().Distribute(ctx, name, cluster)
 		},
-	}, workflow.HTTP{
-		RespondError:     respondProvisioningError,
-		RespondKubeError: respondKubeError,
-		BindJSON:         bindJSON,
-		DecodeOneJSON:    decodeOneJSON,
-		Actor:            actorOf,
-		StationNamespace: g.stationNamespace,
 	})
-}
-
-func respondProvisioningError(c *gin.Context, status int, kind workflow.ErrorKind, message string) {
-	respondError(c, status, [...]string{
-		workflow.Conflict:       CodeResourceConflict,
-		workflow.AlreadyExists:  CodeResourceAlreadyExists,
-		workflow.InvalidRequest: CodeInvalidRequest,
-		workflow.NotConfigured:  CodeNotConfigured,
-	}[kind], message)
 }
 
 // startAstribot is Run's part once init is done, before the HTTP server starts.
@@ -277,11 +261,11 @@ func (g *Gateway) registerJoinRoutes(adminAPI *gin.RouterGroup) {
 	}
 	nodeJoins := adminAPI.Group("/station/node-joins")
 	{
-		nodeJoins.GET("", g.provisioningWorkflow.HandleListNodeJoins)
-		nodeJoins.POST("", g.provisioningWorkflow.HandleCreateNodeJoin)
-		nodeJoins.GET("/:name", g.provisioningWorkflow.HandleGetNodeJoin)
-		nodeJoins.POST("/:name/retry", g.provisioningWorkflow.HandleRetryNodeJoin)
-		nodeJoins.POST("/:name/clear", g.provisioningWorkflow.HandleClearNodeJoin)
+		nodeJoins.GET("", g.handleListNodeJoins)
+		nodeJoins.POST("", g.handleCreateNodeJoin)
+		nodeJoins.GET("/:name", g.handleGetNodeJoin)
+		nodeJoins.POST("/:name/retry", g.handleRetryNodeJoin)
+		nodeJoins.POST("/:name/clear", g.handleClearNodeJoin)
 	}
 	adminAPI.GET("/station/machines", g.handleListMachines)
 	adminAPI.POST("/station/machines/:name/rejoin", g.handleRejoinMachine)
@@ -293,11 +277,11 @@ func (g *Gateway) registerJoinRoutes(adminAPI *gin.RouterGroup) {
 	adminAPI.PUT("/station/node-classes/:name/naming", g.handleSetNodeClassNaming)
 	clusterProvisions := adminAPI.Group("/cluster-provisions")
 	{
-		clusterProvisions.GET("", g.provisioningWorkflow.HandleListClusterProvisions)
-		clusterProvisions.POST("", g.provisioningWorkflow.HandleCreateClusterProvision)
-		clusterProvisions.GET("/:name", g.provisioningWorkflow.HandleGetClusterProvision)
-		clusterProvisions.POST("/:name/retry", g.provisioningWorkflow.HandleRetryClusterProvision)
-		clusterProvisions.POST("/:name/code", g.provisioningWorkflow.HandleClusterProvisionCode)
-		clusterProvisions.POST("/:name/clear", g.provisioningWorkflow.HandleClearClusterProvision)
+		clusterProvisions.GET("", g.handleListClusterProvisions)
+		clusterProvisions.POST("", g.handleCreateClusterProvision)
+		clusterProvisions.GET("/:name", g.handleGetClusterProvision)
+		clusterProvisions.POST("/:name/retry", g.handleRetryClusterProvision)
+		clusterProvisions.POST("/:name/code", g.handleClusterProvisionCode)
+		clusterProvisions.POST("/:name/clear", g.handleClearClusterProvision)
 	}
 }

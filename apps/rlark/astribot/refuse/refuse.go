@@ -13,6 +13,8 @@ const (
 	InvalidQuery   = "INVALID_QUERY_PARAMETER"
 	InvalidBody    = "INVALID_REQUEST_BODY"
 	InvalidRequest = "INVALID_REQUEST"
+	AlreadyExists  = "RESOURCE_ALREADY_EXISTS"
+	NotConfigured  = "NOT_CONFIGURED"
 	RobotClaimBusy = "ROBOT_CLAIM_BUSY"
 )
 

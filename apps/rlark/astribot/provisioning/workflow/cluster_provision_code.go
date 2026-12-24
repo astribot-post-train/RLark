@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -25,56 +24,28 @@ import (
 // codeMachineWithin is how long a machine has to become the control plane once it redeemed its code.
 const codeMachineWithin = 2 * time.Hour
 
-// HandleClusterProvisionCode answers POST /api/v1/cluster-provisions/:name/code: a code for the machine that becomes
-// the new cluster's control plane, once its site is declared. A new code takes the place of the one before. It is
-// answered once, with the line to run on the machine.
-func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
-	var req nodeadmission.ReissueRequest
-	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &req, true) {
-		return
-	}
-	p, found := g.provisionOf(c)
-	if !found {
-		return
-	}
-	issued, err := g.issueProvisionCode(c.Request.Context(), p, g.http.Actor(c), req.TTLSeconds)
-	if err != nil {
-		g.respondProvisionError(c, err)
-		return
-	}
-	status := http.StatusOK
-	if issued.Created {
-		status = http.StatusCreated
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(status, issued)
-}
-
-// issueProvisionCode gives out the code of a making that waits for its machine.
-func (g *Service) issueProvisionCode(
+// IssueProvisionCode gives out the code of a making that waits for its machine, once its site is declared. A new code
+// takes the place of the one before. refused is why the machine's admission is not given.
+func (g *Service) IssueProvisionCode(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, actor string, ttlSeconds int64,
-) (nodeadmission.Issued, error) {
-	var none nodeadmission.Issued
+) (issued nodeadmission.Issued, refused *refuse.Refusal, err error) {
 	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
 	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
-		return none, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
+		return issued, nil, refuse.Conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
 			stageControlPlane + "): this is " + p.Status.Stage)
 	}
 	// The admission stands where the cluster's agent will be.
 	if err := identity.CreateNamespace(ctx, g.rawClient, p.Name); err != nil {
-		return none, fmt.Errorf("make the cluster's namespace: %w", err)
+		return issued, nil, fmt.Errorf("make the cluster's namespace: %w", err)
 	}
 	facts := p.Status.Facts
-	issued, refused := g.admissionService().Issue(ctx, actor, p.Name, &nodeadmission.IssueRequest{
+	issued, refused = g.admissionService().Issue(ctx, actor, p.Name, &nodeadmission.IssueRequest{
 		ClusterID: p.Name, NodeName: p.Spec.NodeName, Address: facts.TunnelAddress, TTLSeconds: ttlSeconds, Public: true,
 		ControlPlane: &stationv1alpha1.NodeAdmissionControlPlane{
 			Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet,
 		},
 	}, map[string]string{ownership.ProvisionUID: string(p.UID)})
-	if refused != nil {
-		return none, refused
-	}
-	return issued, nil
+	return issued, refused, nil
 }
 
 // handedOver is what the machine that became the control plane by its code handed over.

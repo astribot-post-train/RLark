@@ -69,7 +69,7 @@ func (g *Service) dialJoinMachine(
 	return provisioning.DialMachineRelay(ctx, login.Login, relay)
 }
 
-func nodeJoinAnnotations(request createNodeJoinRequest, hostKey string) map[string]string {
+func nodeJoinAnnotations(request CreateNodeJoinRequest, hostKey string) map[string]string {
 	labels, _ := json.Marshal(request.Labels)
 	return map[string]string{
 		rlarkv1alpha1.NodeJoinModelAnnotation: request.MachineModel,

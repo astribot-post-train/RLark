@@ -8,6 +8,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -57,6 +58,27 @@ func (g *Service) newNodeJoinRun(name, namespace, password, sudoPassword string)
 	}}
 	r.record = r
 	return r
+}
+
+// NodeJoinRequest retries a join from the stage it stopped at, or clears it. User, when given, is the account to log
+// in with from now on; MachineGone (clear) says the machine is not there to be put back.
+type NodeJoinRequest struct {
+	Password     string `json:"password"`
+	SudoPassword string `json:"sudo_password,omitempty"`
+	User         string `json:"user"`
+	MachineGone  bool   `json:"machine_gone"`
+}
+
+// RetryNodeJoin goes on with a join that stopped, from its stage.
+func (g *Service) RetryNodeJoin(
+	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace string, request NodeJoinRequest,
+) (*rlarkv1alpha1.NodeJoin, error) {
+	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
+		return nil, refuse.Conflict("the SSH join is being cleared; retry cleanup")
+	}
+	run := g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword)
+	return resume(ctx, run.stagedRun, "the join of "+j.Spec.NodeName, j.Status.StagedRunStatus,
+		j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
 }
 
 func NodeJoinName(cluster, node string) string { return cluster + "." + node }

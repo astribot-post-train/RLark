@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -11,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -24,7 +22,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
-	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
@@ -136,7 +133,6 @@ func provisionGateway(t *testing.T, network *unstructured.Unstructured, objects 
 	// The Gateway's own namespace is not the record's (live runs it in default).
 	g.namespace = "default"
 	g.serverAddress = "https://rlark-server:8443"
-	g.http = testHTTP()
 	g.waitStep, g.now = time.Millisecond, time.Now
 	return g
 }
@@ -440,21 +436,38 @@ func withProvisionStages(t *testing.T, stages map[string]func(*provisionRun, con
 	t.Cleanup(func() { provisionStageFuncs = saved })
 }
 
-func provisionCall(t *testing.T, g *Service, method, path, name, body string) (int, map[string]any) {
+// createProvision asks for a new cluster as alice.
+func createProvision(t *testing.T, g *Service, body string) (int, map[string]any) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set(authSubjectKey, "alice"); c.Next() })
-	router.GET("/cluster-provisions/:name", g.HandleGetClusterProvision)
-	router.POST("/cluster-provisions", g.HandleCreateClusterProvision)
-	router.POST("/cluster-provisions/:name/retry", g.HandleRetryClusterProvision)
-	router.POST("/cluster-provisions/:name/code", g.HandleClusterProvisionCode)
-	router.POST("/cluster-provisions/:name/clear", g.HandleClearClusterProvision)
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(method, path, bytes.NewBufferString(body)))
-	var out map[string]any
-	_ = json.Unmarshal(recorder.Body.Bytes(), &out)
-	return recorder.Code, out
+	var request CreateClusterProvisionRequest
+	decodeRequest(t, body, &request)
+	p, err := g.CreateClusterProvision(context.Background(), request, "alice")
+	return answered(t, http.StatusCreated, p, err)
+}
+
+func readProvision(t *testing.T, g *Service, name string) *rlarkv1alpha1.ClusterProvision {
+	t.Helper()
+	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func retryProvision(t *testing.T, g *Service, name, body string) (int, map[string]any) {
+	t.Helper()
+	var request ClusterProvisionRequest
+	decodeRequest(t, body, &request)
+	p, err := g.RetryClusterProvision(context.Background(), readProvision(t, g, name), request)
+	return answered(t, http.StatusAccepted, p, err)
+}
+
+func clearProvision(t *testing.T, g *Service, name, body string) (int, map[string]any) {
+	t.Helper()
+	var request ClusterProvisionRequest
+	decodeRequest(t, body, &request)
+	cleared, err := g.ClearClusterProvision(context.Background(), readProvision(t, g, name), request)
+	return clearAnswered(t, cleared, err)
 }
 
 func waitProvision(t *testing.T, g *Service, name string) *rlarkv1alpha1.ClusterProvision {
@@ -499,11 +512,11 @@ func TestAMakingStopsAtTheStageThatFailsAndARetryGoesOnFromIt(t *testing.T) {
 		`{"type":"gpu","site":"baidu","address":"1.2.3.4","user":"root","password":"s3cret","tunnel_endpoint":"1.2.3.4"}`,
 		`{"type":"gpu","site":"baidu","address":"gpu-1.example","user":"root","password":"s3cret"}`,
 	} {
-		if code, body := provisionCall(t, g, http.MethodPost, "/cluster-provisions", "", refused); code != http.StatusBadRequest {
+		if code, body := createProvision(t, g, refused); code != http.StatusBadRequest {
 			t.Fatalf("create %s = %d %v, want 400: a tunnel endpoint is an IPv4 ip:port", refused, code, body)
 		}
 	}
-	code, body := provisionCall(t, g, http.MethodPost, "/cluster-provisions", "", `{"type":"gpu","site":"baidu","address":"1.2.3.4","user":"root","password":"s3cret"}`)
+	code, body := createProvision(t, g, `{"type":"gpu","site":"baidu","address":"1.2.3.4","user":"root","password":"s3cret"}`)
 	if code != http.StatusCreated {
 		t.Fatalf("create = %d %v", code, body)
 	}
@@ -524,7 +537,7 @@ func TestAMakingStopsAtTheStageThatFailsAndARetryGoesOnFromIt(t *testing.T) {
 	}
 
 	failAt, ran, passwords = "", nil, nil
-	if code, body := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/retry", "", `{"password":"s3cret","user":"ops"}`); code != http.StatusAccepted {
+	if code, body := retryProvision(t, g, "rlark-baidu-gpu", `{"password":"s3cret","user":"ops"}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, body)
 	}
 	p = waitProvision(t, g, "rlark-baidu-gpu")
@@ -539,7 +552,7 @@ func TestAMakingStopsAtTheStageThatFailsAndARetryGoesOnFromIt(t *testing.T) {
 			t.Fatalf("stage %+v", stage)
 		}
 	}
-	if code, _ := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/retry", "", `{"password":"x"}`); code != http.StatusConflict {
+	if code, _ := retryProvision(t, g, "rlark-baidu-gpu", `{"password":"x"}`); code != http.StatusConflict {
 		t.Fatalf("a retry of a finished making = %d, want 409", code)
 	}
 }
@@ -580,12 +593,12 @@ func TestCreateRefusesATakenSiteOrClusterAndAMissingRelease(t *testing.T) {
 		`{"type":"gpu","site":"Baidu","address":"1.2.3.4","user":"root","password":"p"}`:                   http.StatusBadRequest,
 		`{"type":"gpu","site":"baidu","address":"root@1.2.3.4","user":"root","password":"p"}`:              http.StatusBadRequest,
 	} {
-		if code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions", "", body); code != want {
+		if code, out := createProvision(t, g, body); code != want {
 			t.Errorf("%s = %d %v, want %d", body, code, out, want)
 		}
 	}
 	_ = g.rawClient.CoreV1().ConfigMaps(release.RecordNamespace).Delete(context.Background(), release.RecordName, metav1.DeleteOptions{})
-	if code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions", "", `{"type":"gpu","site":"baidu","address":"1.2.3.4","user":"root","password":"p"}`); code != http.StatusServiceUnavailable || !strings.Contains(out["message"].(string), "release record") {
+	if code, out := createProvision(t, g, `{"type":"gpu","site":"baidu","address":"1.2.3.4","user":"root","password":"p"}`); code != http.StatusServiceUnavailable || !strings.Contains(out["message"].(string), "release record") {
 		t.Fatalf("without a release record = %d %v", code, out)
 	}
 }
@@ -680,13 +693,13 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 		return machine, login.HostKey, nil
 	}
 
-	if code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions", "", `{"type":"gpu","site":"baidu","address":"1.2.3.4","user":"root","password":"p"}`); code != http.StatusConflict || !strings.Contains(out["message"].(string), "clear it") {
+	if code, out := createProvision(t, g, `{"type":"gpu","site":"baidu","address":"1.2.3.4","user":"root","password":"p"}`); code != http.StatusConflict || !strings.Contains(out["message"].(string), "clear it") {
 		t.Fatalf("a new making over one that is left = %d %v", code, out)
 	}
-	if code, _ := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/clear", "", `{}`); code != http.StatusBadRequest {
+	if code, _ := clearProvision(t, g, "rlark-baidu-gpu", `{}`); code != http.StatusBadRequest {
 		t.Fatalf("clearing a making that reached the machine, without its password = %d, want 400", code)
 	}
-	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/clear", "", `{"password":"p"}`)
+	code, out := clearProvision(t, g, "rlark-baidu-gpu", `{"password":"p"}`)
 	if code != http.StatusOK || len(out["steps"].([]interface{})) != 5 {
 		t.Fatalf("clear = %d %v", code, out)
 	}
@@ -735,7 +748,7 @@ func TestClearingAMakingWithoutAControlPlaneTakesTheLoginKeyOff(t *testing.T) {
 	g.provisionDial = func(_ context.Context, login provisioning.Login) (provisioning.Machine, string, error) {
 		return machine, login.HostKey, nil
 	}
-	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/clear", "", `{"password":"p"}`)
+	code, out := clearProvision(t, g, "rlark-baidu-gpu", `{"password":"p"}`)
 	if code != http.StatusOK || len(machine.ran) != 0 || len(machine.keys) != 1 || !strings.Contains(out["steps"].([]interface{})[0].(string), "no control plane") {
 		t.Fatalf("clear = %d %v; ran %q, login key %q", code, out, machine.ran, machine.keys)
 	}
@@ -760,11 +773,11 @@ func TestClearingLeavesAListedClusterAndAMachineThatIsGone(t *testing.T) {
 		t.Fatal("a machine that is gone is not logged in to")
 		return nil, "", nil
 	}
-	if code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/clear", "", `{"machine_gone":true}`); code != http.StatusConflict {
+	if code, out := clearProvision(t, g, "rlark-baidu-gpu", `{"machine_gone":true}`); code != http.StatusConflict {
 		t.Fatalf("clearing a listed cluster's making = %d %v, want 409", code, out)
 	}
 	_ = g.kubeClient.RlinfV1alpha1().Clusters().Delete(context.Background(), "rlark-baidu-gpu", metav1.DeleteOptions{})
-	if code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/clear", "", `{"machine_gone":true}`); code != http.StatusOK {
+	if code, out := clearProvision(t, g, "rlark-baidu-gpu", `{"machine_gone":true}`); code != http.StatusOK {
 		t.Fatalf("clearing what a deleted cluster's making left = %d %v", code, out)
 	}
 }
@@ -775,7 +788,7 @@ func TestRetryRejectsUnknownProvisioningStage(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Status:     rlarkv1alpha1.ClusterProvisionStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: "unknown"}},
 	})
-	if code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/retry", name, `{"password":"fixture"}`); code != http.StatusConflict {
+	if code, out := retryProvision(t, g, name, `{"password":"fixture"}`); code != http.StatusConflict {
 		t.Fatalf("retry = %d %v", code, out)
 	}
 }
@@ -791,7 +804,7 @@ func TestClearClusterRejectsReplacementAndLegacyRecord(t *testing.T) {
 			// Even copied ownership annotations cannot turn a replacement into the original.
 			cluster := &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "replacement", Annotations: map[string]string{ownership.ProvisionUID: "attempt"}}}
 			g := provisionGateway(t, provisionTestNetwork(), p, cluster)
-			code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)
+			code, out := clearProvision(t, g, name, `{"machine_gone":true}`)
 			if code != http.StatusConflict {
 				t.Fatalf("clear=%d %v", code, out)
 			}
@@ -831,7 +844,7 @@ func TestClearClusterKeepsReplacementCredentialAfterOriginalClusterIsGone(t *tes
 	if _, err := secrets.Create(ctx, claimed, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)
+	code, out := clearProvision(t, g, name, `{"machine_gone":true}`)
 	if code != http.StatusOK {
 		t.Fatalf("clear=%d %v", code, out)
 	}
@@ -857,7 +870,7 @@ func TestClearClusterSendsOriginalUIDAsDeletePrecondition(t *testing.T) {
 		}
 		return true, nil, apierrors.NewConflict(rlarkv1alpha1.Resource("clusters"), name, fmt.Errorf("UID precondition failed after replacement"))
 	})
-	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)
+	code, out := clearProvision(t, g, name, `{"machine_gone":true}`)
 	if !attempted || code != http.StatusConflict {
 		t.Fatalf("clear = %d %v, delete attempted = %v", code, out, attempted)
 	}
@@ -979,7 +992,7 @@ func TestClearKeepsProvisionWhenSiteNetworkReceiptLacksPersistedFacts(t *testing
 		Spec:       rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu"},
 	}
 	g := provisionGateway(t, network, p)
-	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)
+	code, out := clearProvision(t, g, name, `{"machine_gone":true}`)
 	if code != http.StatusConflict {
 		t.Fatalf("clear=%d %v", code, out)
 	}
@@ -1001,7 +1014,7 @@ func TestClearSucceedsWhenSiteNetworkIsAbsent(t *testing.T) {
 	if err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(identity.StationNamespace).Delete(t.Context(), "default", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/"+name+"/clear", name, `{"machine_gone":true}`)
+	code, out := clearProvision(t, g, name, `{"machine_gone":true}`)
 	if code != http.StatusOK {
 		t.Fatalf("clear=%d %v", code, out)
 	}

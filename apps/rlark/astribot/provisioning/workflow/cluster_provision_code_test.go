@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/base64"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -83,10 +84,10 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 		stageAddons: func(*provisionRun, context.Context) (string, error) { return "", nil },
 		stageAccept: func(*provisionRun, context.Context) (string, error) { return "", nil },
 	})
-	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", `{"site":"shenzhen","type":"gpu","node_name":"desk","address":"1.2.3.4","user":"root","password":"x"}`); status != 400 {
+	if status, body := createProvision(t, g, `{"site":"shenzhen","type":"gpu","node_name":"desk","address":"1.2.3.4","user":"root","password":"x"}`); status != 400 {
 		t.Fatalf("a machine both by code and by SSH: %d %v", status, body)
 	}
-	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
+	if status, body := createProvision(t, g, createByCode); status != 201 {
 		t.Fatalf("create: %d %v", status, body)
 	}
 	p := provisionAt(t, g, stageControlPlane)
@@ -100,7 +101,7 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 		}
 	}
 
-	status, issued := provisionCall(t, g, "POST", "/cluster-provisions/rlark-shenzhen-gpu/code", "", `{"ttl_seconds":86400}`)
+	status, issued := issueCode(t, g, "rlark-shenzhen-gpu", 86400)
 	if status != 201 {
 		t.Fatalf("code: %d %v", status, issued)
 	}
@@ -149,7 +150,7 @@ func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
 	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
 		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
 	})
-	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
+	if status, body := createProvision(t, g, createByCode); status != 201 {
 		t.Fatalf("create: %d %v", status, body)
 	}
 	provisionAt(t, g, stageControlPlane)
@@ -172,11 +173,11 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
 		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
 	})
-	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
+	if status, body := createProvision(t, g, createByCode); status != 201 {
 		t.Fatalf("create: %d %v", status, body)
 	}
 	provisionAt(t, g, stageControlPlane)
-	if status, body := provisionCall(t, g, "POST", "/cluster-provisions/rlark-shenzhen-gpu/code", "", ``); status != 201 {
+	if status, body := issueCode(t, g, "rlark-shenzhen-gpu", 0); status != 201 {
 		t.Fatalf("code: %d %v", status, body)
 	}
 	admissions := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("rlark-shenzhen-gpu")
@@ -191,16 +192,16 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	if p := waitProvision(t, g, "rlark-shenzhen-gpu"); p.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed || p.Status.Stage != stageControlPlane {
 		t.Fatalf("expired: %+v", p.Status)
 	}
-	if status, body := provisionCall(t, g, "POST", "/cluster-provisions/rlark-shenzhen-gpu/code", "", ``); status != 200 {
+	if status, body := issueCode(t, g, "rlark-shenzhen-gpu", 0); status != 200 {
 		t.Fatalf("another code: %d %v", status, body)
 	}
-	if status, body := provisionCall(t, g, "POST", "/cluster-provisions/rlark-shenzhen-gpu/retry", "", `{}`); status != 202 {
+	if status, body := retryProvision(t, g, "rlark-shenzhen-gpu", `{}`); status != 202 {
 		t.Fatalf("retry without a password: %d %v", status, body)
 	}
 	provisionAt(t, g, stageControlPlane)
 
 	// Another Gateway starts while the making waits.
-	restarted := &Service{kubeClient: g.kubeClient, rawClient: g.rawClient, stationClient: g.stationClient, hooks: g.hooks, http: g.http, stationBootstrap: g.stationBootstrap, namespace: g.namespace,
+	restarted := &Service{kubeClient: g.kubeClient, rawClient: g.rawClient, stationClient: g.stationClient, hooks: g.hooks, stationBootstrap: g.stationBootstrap, namespace: g.namespace,
 		apiDial: g.apiDial, waitStep: g.waitStep, now: g.now}
 	if err := g.writeProvisionStatus(context.Background(), "rlark-shenzhen-gpu", func(s *rlarkv1alpha1.ClusterProvisionStatus) { s.Phase = rlarkv1alpha1.ClusterProvisionRunning }); err != nil {
 		t.Fatal(err)
@@ -214,4 +215,18 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	expire()
 	waitProvision(t, restarted, "rlark-shenzhen-gpu")
 	waitProvision(t, g, "rlark-shenzhen-gpu")
+}
+
+// issueCode asks for a code as alice; its status is 201 for the first.
+func issueCode(t *testing.T, g *Service, name string, ttlSeconds int64) (int, map[string]any) {
+	t.Helper()
+	issued, refused, err := g.IssueProvisionCode(context.Background(), readProvision(t, g, name), "alice", ttlSeconds)
+	if refused != nil {
+		err = refused
+	}
+	status := http.StatusOK
+	if issued.Created {
+		status = http.StatusCreated
+	}
+	return answered(t, status, issued, err)
 }
