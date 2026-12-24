@@ -2,8 +2,10 @@ package rlarkctl
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
@@ -49,16 +51,17 @@ nothing that is as it should be.`,
 			if r.StationAPICA, err = os.ReadFile(caPath); err != nil {
 				return err
 			}
-			var agentContainer string
 			deploy := filepath.Join(tree, "astribot/station/deploy")
-			for file, into := range map[string]*string{"member-rbac.yaml": &r.Manifests.MemberRBAC, "node-operation-member-rbac.yaml": &r.Manifests.OperationRBAC, "station-agent.yaml": &r.Manifests.StationAgent, "station-agent-container.yaml": &agentContainer} {
+			files := map[string]string{}
+			for _, file := range append(slices.Collect(maps.Keys(release.StationAgentParts)), "member-rbac.yaml", "node-operation-member-rbac.yaml", "station-agent.yaml") {
 				data, err := os.ReadFile(filepath.Join(deploy, file))
 				if err != nil {
 					return err
 				}
-				*into = string(data)
+				files[file] = string(data)
 			}
-			r.Manifests.StationAgent = release.StationAgentManifest(r.Manifests.StationAgent, agentContainer)
+			r.Manifests.MemberRBAC, r.Manifests.OperationRBAC = files["member-rbac.yaml"], files["node-operation-member-rbac.yaml"]
+			r.Manifests.StationAgent = release.StationAgentManifest(files["station-agent.yaml"], files)
 			m, err := stationmember.New(memberConfig)
 			if err != nil {
 				return err

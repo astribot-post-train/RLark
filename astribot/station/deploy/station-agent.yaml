@@ -1,6 +1,7 @@
 # Replace the images, endpoint, cluster ID and registry credentials, and first
-# the station-agent container, which is the same in both DaemonSets
-# (station-agent-container.yaml).
+# what is the same in both DaemonSets: the station-agent container
+# (station-agent-container.yaml) and the volumes it reads its token and Station
+# API's CA from (station-agent-volumes.yaml).
 # A node runs the agent its label station.rlark.io/network calls for: enabled
 # (station-agent-network, the gateway in the Pod) or host (station-agent-host,
 # the gateway a service of the host, as the installer leaves it).
@@ -116,19 +117,7 @@ spec:
           periodSeconds: 10
           failureThreshold: 1
       volumes:
-      - name: token
-        projected:
-          sources:
-          - serviceAccountToken:
-              path: token
-              audience: station.rlark.io
-              expirationSeconds: 600
-      - name: station-api-ca
-        secret:
-          secretName: station-api-ca
-          items:
-          - key: ca.crt
-            path: ca.crt
+      - REPLACE_STATION_AGENT_VOLUMES
       - name: wireguard-key
         hostPath:
           path: /var/lib/station/wg
@@ -286,19 +275,7 @@ spec:
         hostPath:
           path: /etc/rlark/station
           type: Directory
-      - name: token
-        projected:
-          sources:
-          - serviceAccountToken:
-              path: token
-              audience: station.rlark.io
-              expirationSeconds: 600
-      - name: station-api-ca
-        secret:
-          secretName: station-api-ca
-          items:
-          - key: ca.crt
-            path: ca.crt
+      - REPLACE_STATION_AGENT_VOLUMES
       - name: wireguard-observation
         hostPath:
           path: /run/station-observation

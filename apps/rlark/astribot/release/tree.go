@@ -62,12 +62,22 @@ var recordedFiles = map[string]string{
 	releaseMemberRBAC: "release-member-rbac.yaml",
 }
 
-// stationAgentContainerFile is the container both DaemonSets of station-agent.yaml run.
-const stationAgentContainerFile = "astribot/station/deploy/station-agent-container.yaml"
+const stationDeployDirectory = "astribot/station/deploy/"
 
-// StationAgentManifest is the tree's station-agent.yaml with that container in its places.
-func StationAgentManifest(manifest, container string) string {
-	return strings.ReplaceAll(manifest, "      - REPLACE_STATION_AGENT_CONTAINER\n", container)
+// StationAgentParts are the files beside station-agent.yaml that hold what both its DaemonSets have, each with the
+// line that stands for it there.
+var StationAgentParts = map[string]string{
+	"station-agent-container.yaml": "      - REPLACE_STATION_AGENT_CONTAINER\n",
+	"station-agent-volumes.yaml":   "      - REPLACE_STATION_AGENT_VOLUMES\n",
+}
+
+// StationAgentManifest is the tree's station-agent.yaml with StationAgentParts, whose content is in files, in their
+// places.
+func StationAgentManifest(manifest string, files map[string]string) string {
+	for file, line := range StationAgentParts {
+		manifest = strings.ReplaceAll(manifest, line, files[file])
+	}
+	return manifest
 }
 
 // definitionKinds is where each kind of definition is written.
@@ -105,7 +115,7 @@ type Tree struct {
 	Compose string
 	// Environments are the names of the tree's environments (astribot/release/environments/<name>.yaml).
 	Environments          []string
-	stationAgentContainer string
+	stationAgentParts     map[string]string
 	stockUpgradeBootstrap bool
 }
 
@@ -133,7 +143,7 @@ func ReadTree(file string) (Tree, error) {
 		return Tree{}, err
 	}
 	defer func() { _ = f.Close() }()
-	tree := Tree{AddonVersions: map[string]string{}, Files: map[string]string{}}
+	tree := Tree{AddonVersions: map[string]string{}, Files: map[string]string{}, stationAgentParts: map[string]string{}}
 	reader := tar.NewReader(f)
 	for {
 		header, err := reader.Next()
@@ -163,9 +173,9 @@ func ReadTree(file string) (Tree, error) {
 	if tree.Commit == "" {
 		return Tree{}, fmt.Errorf("%s has no commit in its header: it is not what `git archive <commit>` writes", file)
 	}
-	// A tree from before the container had a file of its own states it in the manifest.
-	if tree.stationAgentContainer != "" {
-		tree.Files["station-agent.yaml"] = StationAgentManifest(tree.Files["station-agent.yaml"], tree.stationAgentContainer)
+	// A tree from before the parts had files of their own states them in the manifest.
+	if len(tree.stationAgentParts) > 0 {
+		tree.Files["station-agent.yaml"] = StationAgentManifest(tree.Files["station-agent.yaml"], tree.stationAgentParts)
 	}
 	tree.Definitions = append(tree.Definitions, identityDefinitions()...)
 	return tree, nil
@@ -174,13 +184,14 @@ func ReadTree(file string) (Tree, error) {
 func matched(pattern, name string) bool { ok, _ := path.Match(pattern, name); return ok }
 
 // read takes what the tree's file name is to the release: its catalog item, pinned images, compose file, the
-// station-agent container, definitions, or a recorded file as it is; other files are skipped.
+// parts of station-agent.yaml, definitions, or a recorded file as it is; other files are skipped.
 func (tree *Tree) read(name string, file io.Reader) error {
 	matches := func(pattern string) bool { return matched(pattern, name) }
 	catalog := matches(catalogFiles) || matches(extensionCatalogFiles)
 	definitions, memberDefinitions := slices.ContainsFunc(definitionFiles, matches), slices.ContainsFunc(memberDefinitionFiles, matches)
 	recorded, isRecorded := recordedFiles[name]
-	if !catalog && !definitions && !memberDefinitions && !isRecorded && !slices.Contains([]string{pinnedFile, composeFile, stationAgentContainerFile}, name) {
+	_, isAgentPart := StationAgentParts[strings.TrimPrefix(name, stationDeployDirectory)]
+	if !catalog && !definitions && !memberDefinitions && !isRecorded && !isAgentPart && name != pinnedFile && name != composeFile {
 		return nil
 	}
 	data, err := io.ReadAll(file)
@@ -193,8 +204,8 @@ func (tree *Tree) read(name string, file io.Reader) error {
 	switch {
 	case name == composeFile:
 		tree.Compose = string(data)
-	case name == stationAgentContainerFile:
-		tree.stationAgentContainer = string(data)
+	case isAgentPart:
+		tree.stationAgentParts[path.Base(name)] = string(data)
 	case catalog:
 		var item struct {
 			Name    string `json:"name"`

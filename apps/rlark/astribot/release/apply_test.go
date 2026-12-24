@@ -523,7 +523,7 @@ func writeFiles(t *testing.T) (string, Environment, Release) {
 func stationAgents(t *testing.T) string {
 	t.Helper()
 	files := map[string]string{}
-	for _, name := range []string{"station-agent.yaml", "station-agent-container.yaml"} {
+	for _, name := range []string{"station-agent.yaml", "station-agent-container.yaml", "station-agent-volumes.yaml"} {
 		data, err := os.ReadFile("../../../../astribot/station/deploy/" + name)
 		if err != nil {
 			t.Fatal(err)

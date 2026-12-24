@@ -105,8 +105,10 @@ EOF
 
 # agents installs the repository's DaemonSets with the images and endpoint filled in.
 agents() { # cluster [id]
-  sed -e "/REPLACE_STATION_AGENT_CONTAINER/{r $REPO/astribot/station/deploy/station-agent-container.yaml" -e 'd}' \
-      "${AGENT_MANIFEST:-$REPO/astribot/station/deploy/station-agent.yaml}" |
+  local deploy=$REPO/astribot/station/deploy
+  sed -e "/REPLACE_STATION_AGENT_CONTAINER/{r $deploy/station-agent-container.yaml" -e 'd}' \
+      -e "/REPLACE_STATION_AGENT_VOLUMES/{r $deploy/station-agent-volumes.yaml" -e 'd}' \
+      "${AGENT_MANIFEST:-$deploy/station-agent.yaml}" |
     sed -e "s#REPLACE_STATION_API_ENDPOINT#${STATION_API_ENDPOINT:-$X-station-api:18443}#" -e "s#REPLACE_REGISTERED_CLUSTER_ID#${2:-$1}#" \
       -e "s#REPLACE_RLARK_IMAGE#$AGENT_IMAGE#" -e "s#REPLACE_PRIVATE_WIREGUARD_IMAGE#$WIREGUARD_IMAGE#" -e "s#REPLACE_IMAGE_PULL_SECRET#station-registry#" |
     member "$1" apply -f - >/dev/null
