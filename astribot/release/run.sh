@@ -19,32 +19,33 @@ MEMORY=${BUILD_MEMORY:-6} RESERVE=${BUILD_RESERVE:-3} CPUS=${BUILD_CPUS:-4} PARA
 LOCAL=127.0.0.1:5443 REGISTRY=registry.rlark.internal:5443
 TREE=$WORK/rlark RELEASE=$WORK/rlark/astribot/release
 RLARKCTL=$WORK/rlarkctl
-# Where Go modules and npm packages come from; a Dockerfile without the argument takes no notice.
-PACKAGE_MIRRORS=(--opt build-arg:GOPROXY=https://goproxy.cn --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/)
+# Where Go modules and npm packages come from, and the console's camera options; a Dockerfile without the argument
+# takes no notice.
+BUILD_ARGUMENTS=(
+  --opt build-arg:GOPROXY=https://goproxy.cn
+  --opt build-arg:NPM_REGISTRY=https://registry.npmmirror.com/
+  --opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP"
+  --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES"
+)
 # What the build has made so far: the release's components (--image component=reference …), and every reference pushed.
 images=() built=()
-
-check_camera_options() {
-  local label='[a-z0-9]([-a-z0-9]*[a-z0-9])?'
-  local node="$label(\.$label)*"
-  case $VITE_STATION_WHEP in
-    0) VITE_STATION_WHEP_NODES= ;;
-    1) [[ $VITE_STATION_WHEP_NODES =~ ^$node(,$node)*$ ]] || {
-      echo "VITE_STATION_WHEP=1 requires comma-separated Kubernetes node names in VITE_STATION_WHEP_NODES" >&2
-      exit 1
-    } ;;
-    *) echo "VITE_STATION_WHEP must be 0 or 1" >&2; exit 1 ;;
-  esac
-}
 
 failed() { tail -50 "$WORK/$1"; echo "FAILED: $2 ($WORK/$1)"; exit 1; }
 
 # yaml_value <file> <section> <key>: the plain value of a key directly in a top-level section.
-yaml_value() { awk -v section="$2:" -v key="$3:" '/^[^ #]/ {inside = $1 == section; next} inside && $1 == key {print $2; exit}' "$1"; }
+yaml_value() {
+  awk -v section="$2:" -v key="$3:" '
+    /^[^ #]/ {inside = $1 == section; next}
+    inside && $1 == key {print $2; exit}
+  ' "$1"
+}
 
 # mirrored <name, or its repository alone>: that image of the file mirror, as repository@digest.
 mirrored() {
-  awk -v name="$1" '{split($1, image, ":"); split($2, source, "@")} $1 == name || image[1] == name {print image[1] "@" source[2]; exit}' "$RELEASE/mirror"
+  awk -v name="$1" '
+    {split($1, image, ":"); split($2, source, "@")}
+    $1 == name || image[1] == name {print image[1] "@" source[2]; exit}
+  ' "$RELEASE/mirror"
 }
 # base_image <the Dockerfile's argument> <name in the file mirror>: BuildKit's option for an image a build starts from.
 base_image() { echo "--opt=build-arg:$1=$REGISTRY/$(mirrored "$2")"; }
@@ -129,7 +130,7 @@ build_base() {
 run_tests() {
   build astribot/release/Dockerfile.test \
     "$(base_image GO_IMAGE mirror/golang:1.26)" "$(base_image NODE_IMAGE mirror/node)" \
-    "${PACKAGE_MIRRORS[@]}" --opt "build-arg:GOFLAGS=-p=$PARALLELISM" \
+    "${BUILD_ARGUMENTS[@]}" --opt "build-arg:GOFLAGS=-p=$PARALLELISM" \
     --output "type=local,dest=$WORK/tests" > "$WORK/tests.log" 2>&1 || failed tests.log "RLark's tests"
   build astribot/s1u/Dockerfile --opt target=test > "$WORK/tests-s1u.log" 2>&1 || failed tests-s1u.log "s1u-robot's tests"
   echo "tests passed: $(grep -c '^ok' "$WORK/tests/go-tests.log") Go packages, the console's, s1u-robot's ($(grep -o '[0-9]* passed' "$WORK/tests-s1u.log" | tail -1))"
@@ -141,11 +142,8 @@ build_images() {
   local repository dockerfile components bases base options component reference log
   while read -r repository dockerfile components bases; do
     [[ -n $repository && $repository != \#* ]] || continue
-    options=("${PACKAGE_MIRRORS[@]}")
+    options=("${BUILD_ARGUMENTS[@]}")
     for base in $bases; do options+=("$(base_image "${base%%=*}" "${base#*=}")"); done
-    if [[ $repository == rlark/rlark-ui ]]; then
-      options+=(--opt "build-arg:VITE_STATION_WHEP=$VITE_STATION_WHEP" --opt "build-arg:VITE_STATION_WHEP_NODES=$VITE_STATION_WHEP_NODES")
-    fi
     log=build-${repository#*/}.log
     build "$dockerfile" "${options[@]}" --output "$(push "$repository:$TAG")" > "$WORK/$log" 2>&1 || failed "$log" "the image $repository"
     reference=$REGISTRY/$repository@$(digest "$repository:$TAG")
@@ -210,7 +208,6 @@ copy_fleet_image() {
   echo "Fleet's robot of $fleet: $reference"
 }
 
-check_camera_options
 exec > >(tee -a "$WORK/build.log") 2>&1
 mirror_base_images
 start_buildkit
