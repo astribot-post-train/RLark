@@ -16,7 +16,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
@@ -142,11 +141,7 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 		return "", "", err
 	}
 	name := cmp.Or(administrator.ServerName, api.Hostname())
-	object, err := management.Resource(siteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
-	var network siteNetworkObject
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &network)
-	}
+	network, err := readSiteNetwork(ctx, management)
 	if err != nil {
 		return "", "", fmt.Errorf("SiteNetwork station-system/default: %w", err)
 	}

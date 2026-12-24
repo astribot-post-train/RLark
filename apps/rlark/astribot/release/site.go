@@ -13,7 +13,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
@@ -96,12 +95,7 @@ type Site struct {
 
 // readCluster is the management plane's Cluster name.
 func readCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
-	var cluster rlark.Cluster
-	object, err := management.Resource(clusterGVR).Get(ctx, name, metav1.GetOptions{})
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &cluster)
-	}
-	return cluster, err
+	return get[rlark.Cluster](ctx, management.Resource(clusterGVR), name)
 }
 
 func (s *Site) addons(ctx context.Context, namespace string) (map[string]rlark.Addon, error) {

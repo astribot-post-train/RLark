@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -25,7 +26,7 @@ func TestReadSnapshot(t *testing.T) {
 	cluster.Object["spec"] = map[string]any{"agentNamespace": "rlark-office"}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		clusterGVR: "ClusterList", nodeGVR: "NodeList", addonGVR: "AddonList",
-		siteNetworkGVR: "SiteNetworkList", enrollmentGVR: "NetworkEnrollmentList",
+		stationidentity.SiteNetworkGVR: "SiteNetworkList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList",
 	},
 		cluster,
 		node,

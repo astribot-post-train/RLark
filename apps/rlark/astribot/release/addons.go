@@ -10,8 +10,6 @@ import (
 	"slices"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 )
 
 func (r *Run) putAddons(ctx context.Context, current State) error {
@@ -128,12 +126,8 @@ func (r *Run) addonSettled(ctx context.Context, cluster, name string) (string, e
 	if err != nil {
 		return "", err
 	}
-	object, err := r.Site.Management.Resource(addonGVR).Namespace(managed.Spec.AgentNamespace).Get(ctx, name, metav1.GetOptions{})
+	addon, err := get[rlark.Addon](ctx, r.Site.Management.Resource(addonGVR).Namespace(managed.Spec.AgentNamespace), name)
 	if err != nil {
-		return "", err
-	}
-	var addon rlark.Addon
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &addon); err != nil {
 		return "", err
 	}
 	switch {

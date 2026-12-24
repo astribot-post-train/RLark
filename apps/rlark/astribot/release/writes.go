@@ -30,11 +30,7 @@ func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonS
 	object := rlark.Addon{TypeMeta: metav1.TypeMeta{APIVersion: addonGVR.GroupVersion().String(), Kind: "Addon"},
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}, Spec: rlark.AddonSpec{AddonName: name}}
 	if !install {
-		current, err := client.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(current.Object, &object); err != nil {
+		if object, err = get[rlark.Addon](ctx, client, name); err != nil {
 			return err
 		}
 	}
