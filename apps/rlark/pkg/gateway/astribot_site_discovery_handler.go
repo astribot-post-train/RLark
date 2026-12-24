@@ -39,11 +39,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		return
 	}
 	updated, err := typedobject.Update(ctx, g.siteNetworks(), network)
-	if answerRefusal(c, refuse.Write(err, siteNetworkChanged)) {
-		return
-	}
-	if err != nil {
-		respondKubeError(c, siteNetworkUpdateFailed, err)
+	if answerRefusal(c, siteNetworkWriteRefusal(err)) {
 		return
 	}
 	log.FromContext(ctx).WithName("audit").WithValues("action", "update", "actor", actorOf(c), "site", site).
@@ -72,23 +68,23 @@ func discoveryChange(previous, discovery *stationv1alpha1.SiteNetworkDiscovery) 
 func (g *Gateway) networkWithDiscovery(
 	ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery,
 ) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refuse.Refusal) {
-	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
-	if err != nil {
-		return nil, nil, refuseKubeError(siteNetworkRequestFailed, err)
+	_, network, refused := g.siteNetwork(ctx)
+	if refused != nil {
+		return nil, nil, refused
 	}
 	if network.ResourceVersion != version {
 		return nil, nil, refuse.Conflict(siteNetworkChanged)
 	}
-	previous, refused := discoveryscan.Configure(&network, site, discovery)
+	previous, refused := discoveryscan.Configure(network, site, discovery)
 	if refused != nil || discovery == nil {
-		return &network, previous, refused
+		return network, previous, refused
 	}
-	_, err = g.clusters().Get(ctx, discovery.From.ClusterID, metav1.GetOptions{})
+	_, err := g.clusters().Get(ctx, discovery.From.ClusterID, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil, nil, refuse.Invalid(discoveryscan.SourceRule)
 	}
 	if err != nil {
 		return nil, nil, refuseKubeError("Cluster request failed", err)
 	}
-	return &network, previous, nil
+	return network, previous, nil
 }

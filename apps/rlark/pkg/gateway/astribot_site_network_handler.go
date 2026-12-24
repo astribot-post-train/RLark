@@ -2,10 +2,12 @@ package gateway
 
 import (
 	"cmp"
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
@@ -107,9 +109,8 @@ func siteNetworkStatusOf(status *stationv1alpha1.SiteNetworkStatus) siteNetworkS
 }
 
 func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
-	network, err := typedobject.Get[stationv1alpha1.SiteNetwork](c.Request.Context(), g.siteNetworks(), "default")
-	if err != nil {
-		respondKubeError(c, siteNetworkRequestFailed, err)
+	_, network, refused := g.siteNetwork(c.Request.Context())
+	if answerRefusal(c, refused) {
 		return
 	}
 	classes, err := typedobject.List[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), metav1.ListOptions{})
@@ -117,12 +118,28 @@ func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
 		respondKubeError(c, refuse.NodeClassRequestFailed, err)
 		return
 	}
-	c.JSON(http.StatusOK, siteNetworkViewOf(&network, classes))
+	c.JSON(http.StatusOK, siteNetworkViewOf(network, classes))
 }
 
-// Messages more than one rule or handler answers with.
-const (
-	siteNetworkRequestFailed = "SiteNetwork request failed"
-	siteNetworkChanged       = "the SiteNetwork changed meanwhile; reload and try again"
-	siteNetworkUpdateFailed  = "SiteNetwork update failed"
-)
+const siteNetworkChanged = "the SiteNetwork changed meanwhile; reload and try again"
+
+// siteNetwork reads the one SiteNetwork, as it is stored and as its type.
+func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, *stationv1alpha1.SiteNetwork, *refuse.Refusal) {
+	stored, err := g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
+	if err != nil {
+		return nil, nil, refuseKubeError("SiteNetwork request failed", err)
+	}
+	network, err := typedobject.Decode[stationv1alpha1.SiteNetwork](stored)
+	if err != nil {
+		return nil, nil, refuseKubeError("SiteNetwork request failed", err)
+	}
+	return stored, &network, nil
+}
+
+// siteNetworkWriteRefusal is why the SiteNetwork was not written, nil when it was.
+func siteNetworkWriteRefusal(err error) *refuse.Refusal {
+	if refused := refuse.Write(err, siteNetworkChanged); refused != nil || err == nil {
+		return refused
+	}
+	return refuseKubeError("SiteNetwork update failed", err)
+}

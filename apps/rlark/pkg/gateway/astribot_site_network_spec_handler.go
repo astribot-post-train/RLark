@@ -54,12 +54,10 @@ func (lists siteNetworkLists) replaceIn(network *unstructured.Unstructured) (cha
 
 // handleGetSiteNetworkSpec answers GET /api/v1/station/site-network/spec.
 func (g *Gateway) handleGetSiteNetworkSpec(c *gin.Context) {
-	network, err := g.siteNetworks().Get(c.Request.Context(), "default", metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, siteNetworkRequestFailed, err)
-		return
+	network, _, refused := g.siteNetwork(c.Request.Context())
+	if !answerRefusal(c, refused) {
+		c.JSON(http.StatusOK, siteNetworkListsOf(network))
 	}
-	c.JSON(http.StatusOK, siteNetworkListsOf(network))
 }
 
 // handleUpdateSiteNetworkSpec answers PUT /api/v1/station/site-network/spec: each list given takes the place of the
@@ -74,9 +72,8 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	network, err := g.siteNetworks().Get(ctx, "default", metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, siteNetworkRequestFailed, err)
+	network, _, refused := g.siteNetwork(ctx)
+	if answerRefusal(c, refused) {
 		return
 	}
 	changed, refused := request.replaceIn(network)
@@ -87,11 +84,7 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 	// refused rather than dropped.
 	network.SetResourceVersion(request.ResourceVersion)
 	updated, err := g.siteNetworks().Update(ctx, network, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
-	if answerRefusal(c, refuse.Write(err, siteNetworkChanged)) {
-		return
-	}
-	if err != nil {
-		respondKubeError(c, siteNetworkUpdateFailed, err)
+	if answerRefusal(c, siteNetworkWriteRefusal(err)) {
 		return
 	}
 	log.FromContext(ctx).WithName("audit").Info("site network spec", "action", "update", "actor", actorOf(c),
