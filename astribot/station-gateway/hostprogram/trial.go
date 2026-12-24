@@ -31,6 +31,7 @@ const (
 	interruptedMark = ".interrupted" // the digest of the trial a restart cut short
 	rejectedMark    = ".rejected"    // the digest that is not tried again
 	failureMark     = ".failure"     // why the last pass failed
+	guardScript     = ".trial-guard.sh"
 )
 
 // trialMarks is what the marks say.
@@ -57,21 +58,18 @@ func (k *Keeper) readMarks() trialMarks {
 	return marks
 }
 
-// trialGuard is the unit's drop-in, read by systemd at boot: a trial of an
-// earlier boot gives way to the program before it. The first trial a restart
-// cuts short is tried again (interrupted), the second is the version's last
-// (rejected). This boot's trials are the keeper's.
-//
 //go:embed trial-guard.sh
 var trialGuard string
 
-// guard writes the drop-in with the script on one line, as a container node
-// reads it: each of its lines is a command of its own, with no single quote
-// and no comment. systemd's "$$" is a "$".
+// guard lays the script beside the program, before the unit's drop-in that
+// runs it: a start whose script is not there would fail. A container node
+// reads the drop-in line by line, so its command stays on one.
 func (k *Keeper) guard() error {
-	script := strings.NewReplacer("PROGRAM", k.name, "\n", "; ", "$", "$$").Replace(strings.TrimSpace(trialGuard))
+	if _, err := nodefile.Store(k.target+guardScript, []byte(trialGuard), 0755); err != nil {
+		return err
+	}
 	content := "# Written by station-gateway --keep-host-program (station-agent-host).\n" +
-		"[Service]\nExecStartPre=/bin/sh -c '" + script + "'\n"
+		"[Service]\nExecStartPre=/bin/sh " + k.name + guardScript + " " + k.name + "\n"
 	_, err := nodefile.Store(filepath.Join(k.dropIn, "10-trial.conf"), []byte(content), 0644)
 	return err
 }

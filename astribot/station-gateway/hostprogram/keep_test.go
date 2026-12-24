@@ -191,10 +191,9 @@ func TestGuardTakesATrialBackAfterARestartOfTheMachine(t *testing.T) {
 	}
 	unit, _ := os.ReadFile(filepath.Join(m.k.dropIn, "10-trial.conf"))
 	// Up to the line's end: a container node reads the drop-in line by line.
-	line, _, _ := strings.Cut(strings.SplitN(string(unit), "ExecStartPre=/bin/sh -c '", 2)[1], "\n")
-	line = strings.TrimSuffix(line, "'")
+	line, _, _ := strings.Cut(strings.SplitN(string(unit), "ExecStartPre=", 2)[1], "\n")
 	run := func() {
-		if out, err := exec.Command("/bin/sh", "-c", strings.ReplaceAll(line, "$$", "$")).CombinedOutput(); err != nil {
+		if out, err := exec.Command("/bin/sh", "-c", line).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
 	}
