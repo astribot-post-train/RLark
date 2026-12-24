@@ -43,6 +43,12 @@ type StockOperations interface {
 	Rollback(context.Context) error
 }
 
+// stockBaseline is the installed release that the state records. It is empty
+// before the first upgrade.
+type stockBaseline struct{ image, config string }
+
+func (b stockBaseline) restorable() bool { return b.image != "" && b.config != "" }
+
 func stockHash(values ...string) string {
 	data, _ := json.Marshal(values)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
@@ -60,37 +66,42 @@ func (s *LockedStock) Run(requested string, fromState, autoRollback bool, prepar
 	if err != nil {
 		return executorInterrupted(ctx, err)
 	}
-	baseline, oldImage := state.Data["deploy-config"], state.Data["image"]
+	baseline := stockBaseline{image: state.Data["image"], config: state.Data["deploy-config"]}
 	effective := requested
 	if fromState {
-		effective = baseline
+		effective = baseline.config
 	}
 	checkpoint := stockCheckpoint{
 		StateUID: string(state.UID), ChildUID: s.childUID, JobUID: string(s.job.UID), PodUID: s.podUID, Image: s.image,
-		TargetHash: stockHash(effective), BaselineHash: stockHash(oldImage, baseline),
-		Rollback: autoRollback && oldImage != "" && baseline != "", Phase: stockApplying,
+		TargetHash: stockHash(effective), BaselineHash: stockHash(baseline.image, baseline.config),
+		Rollback: autoRollback && baseline.restorable(), Phase: stockApplying,
 	}
 	saved, err := s.savedCheckpoint(state)
 	if err != nil {
 		return err
 	}
-	resume := saved != nil && saved.ChildUID == s.childUID
-	if resume {
-		if err := verifyResume(state, *saved, checkpoint); err != nil || saved.Phase == stockCompleted {
-			return err
-		}
-		checkpoint = *saved
-	} else if saved != nil {
-		if err := s.verifySuccession(ctx, state, *saved, checkpoint); err != nil {
-			return err
-		}
+	resume := false
+	switch {
+	case saved == nil:
+	case saved.ChildUID != s.childUID:
+		err = s.verifySuccession(ctx, baseline, *saved, checkpoint)
+	case saved.JobUID != checkpoint.JobUID || saved.Image != checkpoint.Image || saved.TargetHash != checkpoint.TargetHash:
+		err = ErrStockRecoveryUnverified
+	case saved.Phase == stockCompleted:
+		return verifyStockCompletion(state.Data[StockAttemptKey], baseline, *saved)
+	default:
+		resume, err = true, verifyStockResume(baseline, *saved, checkpoint)
 	}
-	runner, err := prepare(effective, baseline)
+	if err != nil {
+		return err
+	}
+	runner, err := prepare(effective, baseline.config)
 	if err != nil {
 		return err
 	}
 	attempt := &stockAttempt{LockedStock: s, current: state, saved: checkpoint, effective: effective}
 	if resume {
+		attempt.saved = *saved
 		return attempt.rollBack(ctx, runner, nil)
 	}
 	return attempt.upgrade(ctx, runner)
@@ -113,27 +124,24 @@ func (s *LockedStock) savedCheckpoint(state *corev1.ConfigMap) (*stockCheckpoint
 	return &saved, nil
 }
 
-// verifyResume checks this Job's own checkpoint against the request. What it
-// lets through is either completed or an interrupted attempt to roll back.
-func verifyResume(state *corev1.ConfigMap, saved, requested stockCheckpoint) error {
-	if saved.JobUID != requested.JobUID || saved.Image != requested.Image || saved.TargetHash != requested.TargetHash {
+// verifyStockCompletion checks a completed attempt, which replaced the
+// baseline with its own release.
+func verifyStockCompletion(attemptUID string, installed stockBaseline, saved stockCheckpoint) error {
+	if attemptUID != saved.ChildUID || installed.image != saved.Image || stockHash(installed.config) != saved.TargetHash {
 		return ErrStockRecoveryUnverified
 	}
-	baseline, oldImage := state.Data["deploy-config"], state.Data["image"]
-	if saved.Phase == stockCompleted {
-		// A completed attempt replaced the baseline with its own release.
-		if state.Data[StockAttemptKey] != saved.ChildUID || oldImage != saved.Image || stockHash(baseline) != saved.TargetHash {
-			return ErrStockRecoveryUnverified
-		}
-		return nil
-	}
+	return nil
+}
+
+// verifyStockResume lets this Job's own interrupted attempt roll back.
+func verifyStockResume(baseline stockBaseline, saved, requested stockCheckpoint) error {
 	if saved.BaselineHash != requested.BaselineHash || saved.Phase == stockFailed {
 		return ErrStockRecoveryUnverified
 	}
 	if saved.Phase == stockRolledBack {
 		return ErrRolledBack
 	}
-	if !saved.Rollback || oldImage == "" || baseline == "" {
+	if !saved.Rollback || !baseline.restorable() {
 		return ErrStockRecoveryUnverified
 	}
 	return nil
@@ -141,13 +149,12 @@ func verifyResume(state *corev1.ConfigMap, saved, requested stockCheckpoint) err
 
 // verifySuccession admits a new attempt after another one's checkpoint. An
 // interrupted one must agree on the target or baseline, and its Job must have stopped.
-func (s *LockedStock) verifySuccession(ctx context.Context, state *corev1.ConfigMap, saved, requested stockCheckpoint) error {
+func (s *LockedStock) verifySuccession(ctx context.Context, baseline stockBaseline, saved, requested stockCheckpoint) error {
 	if saved.Phase != stockApplying && saved.Phase != stockRollingBack {
 		return nil
 	}
-	baseline, oldImage := state.Data["deploy-config"], state.Data["image"]
 	sameTarget := saved.TargetHash == requested.TargetHash
-	restoresBaseline := oldImage != "" && baseline != "" && requested.TargetHash == stockHash(baseline)
+	restoresBaseline := baseline.restorable() && requested.TargetHash == stockHash(baseline.config)
 	if saved.BaselineHash != requested.BaselineHash || (!sameTarget && !restoresBaseline) {
 		return ErrStockRecoveryUnverified
 	}
