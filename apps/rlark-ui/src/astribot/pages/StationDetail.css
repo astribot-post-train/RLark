@@ -145,11 +145,6 @@
 .stations-page .station-detail-column h4 svg { color: var(--muted); }
 .stations-page .station-detail-fields { display: grid; gap: 10px; margin: 0; }
 
-.stations-page .station-detail-column .station-detail-fields.is-network {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
-}
-
 .stations-page .station-detail-field { display: grid; gap: 3px; min-width: 0; }
 .stations-page .station-detail-field.is-wide { grid-column: 1 / -1; }
 .stations-page .station-detail-field dt { color: var(--muted); font-size: 11px; line-height: 16px; }
@@ -240,8 +235,7 @@
 
 @container (width < 640px) {
   .stations-page .station-detail-columns,
-  .stations-page .station-detail-conflict-ids,
-  .stations-page .station-detail-column .station-detail-fields.is-network { grid-template-columns: minmax(0, 1fr); }
+  .stations-page .station-detail-conflict-ids { grid-template-columns: minmax(0, 1fr); }
   .stations-page .station-detail-head { flex-direction: column; }
   .stations-page .station-detail-actions { justify-items: start; }
   .stations-page .station-detail-actions .station-detail-reason { text-align: left; }
@@ -249,7 +243,7 @@
 
 /* On a wide panel the identity fields run two-up so the column does not strand whitespace. */
 @container (width > 1500px) {
-  .stations-page .station-detail-column .station-detail-fields:not(.is-network) {
+  .stations-page .station-detail-column .station-detail-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 11px 26px;
   }
