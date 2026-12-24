@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -49,21 +48,17 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	if strings.Contains(wanted.GetAnnotations()[stationv1alpha1.RobotPowerSetAnnotation], `"by":"removal `+op.Name+` (`) {
 		return false, nil
 	}
-	_, off := robotPowerRequest("off", "removal "+op.Name+" ("+op.Spec.RequestedBy+")", p.Now().UTC())
-	if err := p.Management.Patch(ctx, wanted, off); err != nil {
+	off := stationv1alpha1.NewRobotPowerRequest("off", "removal "+op.Name+" ("+op.Spec.RequestedBy+")", p.Now())
+	if err := p.Management.Patch(ctx, wanted, robotPowerPatch(off)); err != nil {
 		return false, fmt.Errorf("set the robot's wanted power to off: %w", err)
 	}
 	return false, p.note(ctx, op, "power off asked of the robot (was "+state+")")
 }
 
-// robotPowerRequest is a press of a robot's power for its management Node, as the Gateway's robot-power API writes it:
-// the power wanted with the time of the press, and who set it.
-func robotPowerRequest(desired, by string, at time.Time) (power string, patch client.Patch) {
-	power = fmt.Sprintf("%s.%d", desired, at.UnixMilli())
-	record, _ := json.Marshal(map[string]string{"desired": desired, "by": by, "at": at.Format(time.RFC3339)})
-	return power, metadataChange{
-		Labels:      map[string]any{stationv1alpha1.RobotPowerLabel: power},
-		Annotations: map[string]any{stationv1alpha1.RobotPowerSetAnnotation: string(record)},
+func robotPowerPatch(request stationv1alpha1.RobotPowerRequest) client.Patch {
+	return metadataChange{
+		Labels:      map[string]any{stationv1alpha1.RobotPowerLabel: request.Label},
+		Annotations: map[string]any{stationv1alpha1.RobotPowerSetAnnotation: request.Record},
 	}.patch()
 }
 

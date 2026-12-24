@@ -160,11 +160,11 @@ func (r ControlRoutes) setRobotPower(ctx context.Context, robot robotRef, allows
 		if set, _ := strconv.ParseInt(at, 10, 64); set > received.UnixMilli() {
 			return http.StatusConflict, "superseded", was
 		}
-		record, _ := json.Marshal(map[string]string{"desired": desired, "by": actor, "at": received.Format(time.RFC3339)})
+		wanted := stationv1alpha1.NewRobotPowerRequest(desired, actor, received)
 		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
 			"resourceVersion": node.ResourceVersion,
-			"labels":          map[string]string{RobotPowerLabel: fmt.Sprintf("%s.%d", desired, received.UnixMilli())},
-			"annotations":     map[string]string{RobotPowerSetAnnotation: string(record)},
+			"labels":          map[string]string{RobotPowerLabel: wanted.Label},
+			"annotations":     map[string]string{RobotPowerSetAnnotation: wanted.Record},
 		}})
 		_, err := r.PatchNode(ctx, robot.Namespace, robot.Name, patch)
 		if err == nil {
