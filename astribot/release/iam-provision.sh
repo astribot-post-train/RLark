@@ -78,10 +78,6 @@ generate_tokens() {
 		token="rlsa.$name.$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
 		digest=$(printf '%s' "$token" | sha256sum | cut -d ' ' -f1)
 		printf '%s' "$token" >"$work_dir/token-$role"
-		if [[ -s $work_dir/$role.old.json ]]; then
-			jq --arg digest "$digest" '.data["token-sha256"] = ($digest | @base64)' "$work_dir/$role.old.json" >"$work_dir/$role.json"
-			continue
-		fi
 		jq -n --arg name "$name" --arg role "$role" --arg digest "$digest" --arg namespace "$namespace" '{
 			apiVersion: "v1",
 			kind: "Secret",
