@@ -2,7 +2,6 @@ package stations
 
 import (
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -65,7 +64,7 @@ func (r ControlRoutes) setSwitch(field string, setting robotSetting) gin.Handler
 		_ = c.ShouldBindJSON(&request)
 		on, given := request[field].(bool)
 		if !given {
-			r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, field+" must be true or false"))
+			r.fail(c, refuse.Malformed(field+" must be true or false"))
 			return
 		}
 		want := ""
@@ -82,7 +81,7 @@ func (r ControlRoutes) setPose(c *gin.Context) {
 	}
 	valid := c.ShouldBindJSON(&request) == nil && request.Desired != nil && (*request.Desired == "" || *request.Desired == "home")
 	if !valid {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "desired must be \"home\" or \"\""))
+		r.fail(c, refuse.Malformed("desired must be \"home\" or \"\""))
 		return
 	}
 	if *request.Desired == "" {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"net/http"
 	"slices"
 
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -46,7 +45,7 @@ func (r SettingsRequest) Settings(site string) (*stationv1alpha1.SiteNetworkDisc
 	decoder := json.NewDecoder(bytes.NewReader(r.Discovery))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&value); err != nil {
-		return nil, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "the request must be one JSON object of the documented fields")
+		return nil, refuse.Malformed("the request must be one JSON object of the documented fields")
 	}
 	if value.Enabled == nil {
 		return nil, refuse.Invalid("discovery.enabled is required")

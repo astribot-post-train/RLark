@@ -2,7 +2,6 @@ package stations
 
 import (
 	"encoding/json"
-	"net/http"
 	"strings"
 	"time"
 
@@ -24,6 +23,12 @@ type StationMark struct {
 	At     time.Time `json:"at"`
 }
 
+// valid says whether a station may get the mark: "" takes it away, the others need a reason.
+func (mark StationMark) valid() bool {
+	given := (mark.Mark == "repair" || mark.Mark == "disabled") && mark.Reason != ""
+	return (mark.Mark == "" || given) && len(mark.Reason) <= 1000
+}
+
 // marked refuses a robot whose station is marked.
 func marked(node *rlarkv1alpha1.Node) *refuse.Refusal {
 	if mark := node.Labels[StationMarkLabel]; mark != "" {
@@ -39,20 +44,17 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 		Holder string  `json:"holder"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Mark == nil {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "mark must be repair, disabled or an empty string"))
+		r.fail(c, refuse.Malformed("mark must be repair, disabled or an empty string"))
 		return
 	}
-	mark, reason := *request.Mark, strings.TrimSpace(request.Reason)
-	known := mark == "" || (mark == "repair" || mark == "disabled") && reason != ""
-	if !known || len(reason) > 1000 {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
-			"repair and disabled require a reason of up to 1000 bytes"))
+	next := StationMark{Mark: *request.Mark, Reason: strings.TrimSpace(request.Reason), By: r.Actor(c)}
+	if !next.valid() {
+		r.fail(c, refuse.Malformed("repair and disabled require a reason of up to 1000 bytes"))
 		return
 	}
 	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
-	next := StationMark{Mark: mark, Reason: reason, By: r.Actor(c)}
 	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
 		next.At = time.Now().UTC()
 		return next.on(node, request.Holder)

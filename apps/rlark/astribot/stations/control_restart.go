@@ -2,7 +2,6 @@ package stations
 
 import (
 	"encoding/json"
-	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -48,8 +47,7 @@ func (request robotRestartRequest) valid() bool {
 func (r ControlRoutes) restart(c *gin.Context) {
 	var request robotRestartRequest
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
-			"level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters"))
+		r.fail(c, refuse.Malformed("level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters"))
 		return
 	}
 	actor := r.Actor(c)

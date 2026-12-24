@@ -89,8 +89,7 @@ func robotClaimMetadata(claim *RobotClaim) map[string]any {
 func (r ControlRoutes) claim(c *gin.Context) {
 	request := claimRobotRequest{LeaseSeconds: 60}
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
-		r.fail(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
-			"holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600"))
+		r.fail(c, refuse.Malformed("holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600"))
 		return
 	}
 	renew, err := strconv.ParseBool(c.DefaultQuery("renew", "false"))

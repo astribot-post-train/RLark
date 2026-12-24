@@ -39,8 +39,7 @@ func (r RobotRoutes) rollCall(c *gin.Context, caller robotCaller, action poseAct
 	onlyReads := action == rollCallStatus
 	identified := isUUIDv4(id) || onlyReads && id == ""
 	if len(robots) != 1 || robots[0].NodeUID == "" || !identified {
-		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
-			"roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)"))
+		r.RespondRefusal(c, refuse.Malformed("roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)"))
 		return
 	}
 	robot, ctx := robots[0], c.Request.Context()
