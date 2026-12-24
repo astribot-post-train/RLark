@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // Result is one check's verdict and what it read, in one line: the objects
@@ -201,7 +203,7 @@ func observationsFresh(baseline, current Snapshot, _ map[string]string) Result {
 			faults = append(faults, fmt.Sprintf("%s last reported %s ago", id, current.TakenAt.Sub(now.ReportedAt).Round(time.Second)))
 		}
 	}
-	return result(faults, fmt.Sprintf("%d of %d nodes reported in the last %s as before", fresh, len(baseline.Observations), ObservationFresh))
+	return result(faults, fmt.Sprintf("%d of %d nodes reported in the last %s as before", fresh, len(baseline.Observations), stationv1alpha1.ObservationFresh))
 }
 
 func nodesUnpressured(baseline, current Snapshot, _ map[string]string) Result {

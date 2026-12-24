@@ -1,6 +1,14 @@
 package v1alpha1
 
-import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+import (
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// ObservationFresh is how old a node's last report may be and still speak of now: station-agent reports every 30 s,
+// so it is four reports missed.
+const ObservationFresh = 2 * time.Minute
 
 // NodeObservation is the latest report of a node's station-agent, as
 // station-api verified and stored it (status.observation).

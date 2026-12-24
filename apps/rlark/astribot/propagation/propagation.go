@@ -18,13 +18,8 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-const (
-	// reportAge is the age of a peer's report beyond which it says nothing of now (station-controller's
-	// linkReportAge).
-	reportAge = 2 * time.Minute
-	// Longest is how long a wait goes on that only peers without a fresh report hold up.
-	Longest = 15 * time.Minute
-)
+// Longest is how long a wait goes on that only peers without a fresh report hold up.
+const Longest = 15 * time.Minute
 
 // Peer is what one peer a new node dials reports of the node: whether the peer's tunnel holds the node's
 // key (its observation names the node, which it does only for a key in its kernel), and its last handshake with it.
@@ -126,7 +121,7 @@ func (s *State) round(peers []Peer, handshakes map[string]time.Time, now time.Ti
 	round := peerRound{lastKeyed: s.Since}
 	for _, peer := range peers {
 		round.endpoints = append(round.endpoints, peer.Endpoint)
-		reported := peer.ObservedAt != nil && now.Sub(*peer.ObservedAt) <= reportAge
+		reported := peer.ObservedAt != nil && now.Sub(*peer.ObservedAt) <= v1alpha1.ObservationFresh
 		// The node's own handshake counts always; a peer's report of one only when the report is fresh and the
 		// handshake is not older than the wait (an earlier machine of the same name).
 		handshake, shaken := handshakes[peer.PublicKey]

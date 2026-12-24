@@ -17,10 +17,6 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// ObservationFresh is how old a node's last report may be: station-agent
-// reports every 30 s, so two minutes is four reports missed.
-const ObservationFresh = 2 * time.Minute
-
 // Snapshot is everything the checks read. A site is never all green, so a
 // snapshot taken before a batch is the baseline a later one is compared
 // with. Objects of a cluster are keyed "<clusterID>/<name>", which for an
@@ -150,7 +146,7 @@ func (snapshot *Snapshot) readEnrollments(ctx context.Context, resource dynamic.
 		if observation := status.Observation; observation != nil {
 			slices.Sort(observation.Pressures)
 			snapshot.Observations[id] = Observation{
-				ReportedAt: observation.ReportedAt.UTC(), Fresh: now.Sub(observation.ReportedAt.Time) <= ObservationFresh,
+				ReportedAt: observation.ReportedAt.UTC(), Fresh: now.Sub(observation.ReportedAt.Time) <= stationv1alpha1.ObservationFresh,
 				GatewayLevel: ptr.Deref(observation.Gateway, stationv1alpha1.GatewayProgram{}).DocumentLevel, Pressures: observation.Pressures,
 			}
 		}
