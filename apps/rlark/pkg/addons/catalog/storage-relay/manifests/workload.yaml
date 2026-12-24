@@ -21,12 +21,8 @@ spec:
       labels:
         app: {{ .AddonName }}
     spec:
-      hostNetwork: true
-      dnsPolicy: ClusterFirstWithHostNet
-      automountServiceAccountToken: false
       @shared node-selector.yaml
-      tolerations:
-        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      @shared on-node-network.yaml
       @shared image-pull-secret.yaml
       terminationGracePeriodSeconds: 5
       containers:
