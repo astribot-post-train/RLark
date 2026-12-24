@@ -55,6 +55,9 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	}
 	wanted := &rlarkv1alpha1.Node{}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
+	if record := wanted.Annotations[stationv1alpha1.RobotPowerSetAnnotation]; record != `{"at":"2026-11-16T11:53:20Z","by":"removal remove-s1u-03 (alice)","desired":"off"}` {
+		t.Fatalf("the record of the press: %s", record)
+	}
 	if wanted.GetLabels()[stationv1alpha1.RobotPowerLabel] != "off.1794830000000" || !strings.Contains(wanted.GetAnnotations()[stationv1alpha1.RobotPowerSetAnnotation], `"by":"removal remove-s1u-03 (alice)"`) {
 		t.Fatalf("wanted power: %v %v", wanted.GetLabels(), wanted.GetAnnotations())
 	}

@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -45,10 +44,11 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 	}
 	// One press of its own per removal: a robot wanted off before may have been started at the vendor's page since,
 	// and its power service lowers it again only on a new press.
-	if strings.Contains(wanted.GetAnnotations()[stationv1alpha1.RobotPowerSetAnnotation], `"by":"removal `+op.Name+` (`) {
+	by := "removal " + op.Name + " (" + op.Spec.RequestedBy + ")"
+	if stationv1alpha1.ParseRobotPowerRecord(wanted.Annotations[stationv1alpha1.RobotPowerSetAnnotation]).By == by {
 		return false, nil
 	}
-	off := stationv1alpha1.NewRobotPowerRequest("off", "removal "+op.Name+" ("+op.Spec.RequestedBy+")", p.Now())
+	off := stationv1alpha1.NewRobotPowerRequest("off", by, p.Now())
 	if err := p.Management.Patch(ctx, wanted, robotPowerPatch(off)); err != nil {
 		return false, fmt.Errorf("set the robot's wanted power to off: %w", err)
 	}

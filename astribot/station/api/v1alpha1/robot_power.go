@@ -18,6 +18,21 @@ type RobotPowerRequest struct {
 
 // NewRobotPowerRequest asks for the power desired (off, powered or ready) in the name of by.
 func NewRobotPowerRequest(desired, by string, at time.Time) RobotPowerRequest {
-	record, _ := json.Marshal(map[string]string{"desired": desired, "by": by, "at": at.UTC().Format(time.RFC3339)})
+	record, _ := json.Marshal(RobotPowerRecord{At: at.UTC().Format(time.RFC3339), By: by, Desired: desired})
 	return RobotPowerRequest{Label: fmt.Sprintf("%s.%d", desired, at.UnixMilli()), Record: string(record)}
+}
+
+// RobotPowerRecord is what RobotPowerSetAnnotation says of the last press.
+// +kubebuilder:object:generate=false
+type RobotPowerRecord struct {
+	At      string `json:"at"`
+	By      string `json:"by"`
+	Desired string `json:"desired"`
+}
+
+// ParseRobotPowerRecord reads a RobotPowerSetAnnotation; one that is missing or not a record is of nobody.
+func ParseRobotPowerRecord(annotation string) RobotPowerRecord {
+	var record RobotPowerRecord
+	_ = json.Unmarshal([]byte(annotation), &record)
+	return record
 }
