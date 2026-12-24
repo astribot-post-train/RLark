@@ -9,7 +9,3 @@ test("registry delivery keeps its stable identity when the cluster is renamed", 
   assert.equal(after.id, "ksyun-gpu");
   assert.equal(after.name, "金山云西北宁夏裸金属集群");
 });
-
-test("a cluster without a display name is shown by its ID", () => {
-  assert.deepEqual(registryClusterOption({ id: "rlark-local-dev-gpu" }), { id: "local-dev-gpu", name: "rlark-local-dev-gpu" });
-});

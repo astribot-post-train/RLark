@@ -19,7 +19,6 @@ import {
   isRobotRejoinOperation,
   machinesForRejoin,
   pickRejoinOperation,
-  robotModelForRejoin,
 } from "../dist/test/astribot/lib/robotRejoinRequest.js";
 import { readRejoinTracks, writeRejoinTrack } from "../dist/test/astribot/lib/robotRejoinTracks.js";
 
@@ -86,8 +85,6 @@ test("the remembered task is per cluster and node, and a request id is a DNS lab
   const id = newRequestID("card", 1_700_000_000_000, () => 0.5);
   assert.match(id, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
   assert.ok(id.length <= 63);
-  assert.equal(robotModelForRejoin("S1U"), "s1u");
-  assert.equal(robotModelForRejoin("not a model"), undefined);
 });
 
 test("only one joined machine of this cluster and node is eligible", () => {

@@ -30,7 +30,7 @@ function gateway(t, { machines, operations = [], reply }) {
   return posts;
 }
 
-const submit = () => submitRejoin(robot, "S1U", english, new AbortController().signal);
+const submit = () => submitRejoin(robot, "s1u", english, new AbortController().signal);
 const refused = (code) => ({ status: 409, body: { code, error: "the Gateway refused" } });
 
 test("one joined machine is asked for once, and the accepted operation is followed", async (t) => {

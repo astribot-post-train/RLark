@@ -1,7 +1,6 @@
 import { stationsApi, type NodeOperation } from "../api.js";
 import type { bilingual, ZhEn } from "../i18n.js";
 import { machinesApi } from "../joiningApi.js";
-import { dnsLabel } from "./dnsLabel.js";
 import { errorBody } from "./errorBody.js";
 import { DAY_MS } from "./format.js";
 import type { Machine } from "./machine.js";
@@ -60,12 +59,6 @@ export function machinesForRejoin(machines: Machine[], clusterID: string, nodeNa
       ofCluster(machine, clusterID) &&
       rejoinable(machine),
   );
-}
-
-// The robot's model label as the rejoin request takes it; left out when it is no name a model can have.
-export function robotModelForRejoin(label = ""): string | undefined {
-  const model = label.toLowerCase();
-  return dnsLabel.test(model) ? model : undefined;
 }
 
 // The refusals that mean a rejoin of this robot may be under way already.
@@ -128,11 +121,10 @@ async function postRejoin(
   signal: AbortSignal,
 ): Promise<RobotRejoinCardState> {
   const { clusterID, nodeName } = robot;
-  const model = robotModelForRejoin(modelLabel);
   try {
     const accepted = await machinesApi.rejoin(
       machine.name,
-      { cluster_id: clusterID, request_id: newRequestID("card"), ...(model ? { robot_model: model } : {}) },
+      { cluster_id: clusterID, request_id: newRequestID("card"), robot_model: modelLabel },
       signal,
     );
     // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
@@ -174,6 +166,6 @@ export async function submitRejoin(
     const underWay = await rejoinUnderWay(robot, signal);
     return underWay ?? notSubmitted(t(...noMachine));
   } catch (reason) {
-    return notSubmitted((reason as Error).message || t("重接请求失败", "The rejoin request failed"));
+    return notSubmitted((reason as Error).message);
   }
 }
