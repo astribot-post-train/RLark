@@ -83,31 +83,19 @@ func (r RobotRoutes) home(ctx context.Context, caller robotCaller, robot robotRe
 	if refused := r.homeRefused(ctx, caller, robot); refused != nil {
 		return refusedOutcome(refused)
 	}
-	answer, started := startPermitted(ctx, func(permit json.RawMessage) poseAnswer {
-		if permit == nil {
-			return r.askPose(ctx, caller, robot, map[string]any{"action": "check"})
-		}
-		return r.askPose(ctx, caller, robot, map[string]any{"action": "start", "before": permit})
-	})
-	switch {
-	case answer.status == http.StatusConflict, started && answer.status == http.StatusAccepted:
-		return robotOutcome{answer.status, answer.Reason}
-	case started:
-		return robotOutcome{http.StatusGatewayTimeout, "unknown: " + answer.failure}
+	check := r.askPose(ctx, caller, robot, map[string]any{"action": "check"})
+	if check.status == http.StatusConflict {
+		return robotOutcome{check.status, check.Reason}
 	}
-	return robotOutcome{http.StatusBadGateway, "not_started: " + answer.failure}
-}
-
-// startPermitted asks the robot for a permit (ask without one) and starts the movement on it. Without a permit in time
-// it answers what the robot said to the check. A movement that started is one the robot was told to start: it may have
-// taken that although its answer did not come back.
-func startPermitted(ctx context.Context, ask func(permit json.RawMessage) poseAnswer) (answer poseAnswer, started bool) {
-	check := ask(nil)
-	permitted := check.status == http.StatusOK && check.Phase == "" && len(check.Before) > 0
-	if !permitted || ctx.Err() != nil {
-		return check, false
+	if !check.permits() || ctx.Err() != nil {
+		return robotOutcome{http.StatusBadGateway, "not_started: " + check.failure}
 	}
-	return ask(check.Before), true
+	started := r.askPose(ctx, caller, robot, map[string]any{"action": "start", "before": check.Before})
+	if started.status == http.StatusConflict || started.status == http.StatusAccepted {
+		return robotOutcome{started.status, started.Reason}
+	}
+	// The robot was told to start: it may have taken that although its answer did not come back.
+	return robotOutcome{http.StatusGatewayTimeout, "unknown: " + started.failure}
 }
 
 // homeRefused says why the robot may not be sent home, by its Node alone.
@@ -157,6 +145,11 @@ type poseAnswer struct {
 	Reason    string          `json:"reason"`
 	RequestID string          `json:"request_id"`
 	Phase     string          `json:"phase"`
+}
+
+// permits says whether the answer to a check holds the permit to start a movement.
+func (answer poseAnswer) permits() bool {
+	return answer.status == http.StatusOK && answer.Phase == "" && len(answer.Before) > 0
 }
 
 func (r RobotRoutes) askPose(ctx context.Context, caller robotCaller, robot robotRef, request any) (answer poseAnswer) {

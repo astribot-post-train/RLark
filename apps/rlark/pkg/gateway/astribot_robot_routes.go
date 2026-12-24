@@ -97,11 +97,15 @@ func (g *Gateway) robotsRoutes() stations.RobotRoutes {
 			}
 			return func(node metav1.Object) bool { return scope.allows(tenant.IDOf(node)) }, true
 		},
-		Actor:               actorOf,
-		RespondError:        respondErr,
-		ValidateRobot:       g.validateRollCallRobot,
-		ValidateMemberRobot: g.validateRollCallMember,
-		ForwardPose:         g.forwardRobotPose,
+		Actor:        actorOf,
+		RespondError: respondErr,
+		ValidateRobot: func(ctx context.Context, node *rlarkv1alpha1.Node, uid string) error {
+			if err := g.validateRollCallRobot(ctx, node, uid); err != nil {
+				return err
+			}
+			return g.validateRollCallMember(ctx, node.Namespace, node.Name, uid)
+		},
+		ForwardPose: g.forwardRobotPose,
 	}
 }
 

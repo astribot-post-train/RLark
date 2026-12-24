@@ -73,10 +73,11 @@ func (r RobotRoutes) runRollCall(ctx context.Context, caller robotCaller, robot 
 	if request.Action == rollCallStart {
 		return r.startRollCall(ctx, caller, robot, node, request)
 	}
-	return rollCallAnswer(r.askRollCall(ctx, caller, robot, request), http.StatusBadGateway, "unconfirmed")
+	return rollCallAnswer(r.askPose(ctx, caller, robot, request), http.StatusBadGateway, "unconfirmed")
 }
 
-// startRollCall has the robot permit the roll call and then starts it on the permit.
+// startRollCall has the robot permit the roll call and then starts it on the permit. The robot checks at both that it is
+// still the Node instance and the robot number of the request (astribot/s1u/device/roll_call.py).
 func (r RobotRoutes) startRollCall(
 	ctx context.Context, caller robotCaller, robot robotRef, node *rlarkv1alpha1.Node, request rollCallRequest,
 ) poseAnswer {
@@ -87,27 +88,16 @@ func (r RobotRoutes) startRollCall(
 	if request.RobotID = node.Labels[RobotIDLabel]; request.RobotID == "" {
 		return refusedAnswer(refuse.Conflict("missing_robot_id"))
 	}
-	answer, started := startPermitted(ctx, func(permit json.RawMessage) poseAnswer {
-		asked := request
-		if asked.Before = permit; permit == nil {
-			asked.Action = rollCallCheck
+	request.Action = rollCallCheck
+	check := r.askPose(ctx, caller, robot, request)
+	if !check.permits() || ctx.Err() != nil {
+		if check.status == http.StatusOK && check.Phase == "" { // no permit, or one too late
+			return poseAnswer{status: http.StatusBadGateway, Reason: "not_started"}
 		}
-		return r.askRollCall(ctx, caller, robot, asked)
-	})
-	switch {
-	case started:
-		return rollCallAnswer(answer, http.StatusGatewayTimeout, "unknown")
-	case answer.status == http.StatusOK && answer.Phase == "": // no permit, or one too late
-		return poseAnswer{status: http.StatusBadGateway, Reason: "not_started"}
+		return rollCallAnswer(check, http.StatusBadGateway, "not_started")
 	}
-	return rollCallAnswer(answer, http.StatusBadGateway, "not_started")
-}
-
-func (r RobotRoutes) askRollCall(ctx context.Context, caller robotCaller, robot robotRef, request rollCallRequest) poseAnswer {
-	if err := r.ValidateMemberRobot(ctx, robot.Namespace, robot.Name, robot.NodeUID); err != nil {
-		return refusedAnswer(kubeFailure(err))
-	}
-	return r.askPose(ctx, caller, robot, request)
+	request.Action, request.Before = rollCallStart, check.Before
+	return rollCallAnswer(r.askPose(ctx, caller, robot, request), http.StatusGatewayTimeout, "unknown")
 }
 
 // refusedAnswer is the refusal in the form of the robot's own.

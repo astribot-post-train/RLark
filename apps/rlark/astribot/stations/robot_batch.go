@@ -36,12 +36,12 @@ func refusedOutcome(refused *refuse.Refusal) robotOutcome {
 type RobotRoutes struct {
 	NodeStore
 	// TenantScope says which Nodes the caller may act on (nil: any), or answers the request itself and says not ok.
-	TenantScope         func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
-	Actor               func(*gin.Context) string
-	RespondError        func(*gin.Context, error)
-	ValidateRobot       func(context.Context, *rlarkv1alpha1.Node, string) error
-	ValidateMemberRobot func(context.Context, string, string, string) error
-	ForwardPose         func(context.Context, string, string, string, []byte) (*http.Response, error)
+	TenantScope  func(*gin.Context) (allows func(metav1.Object) bool, ok bool)
+	Actor        func(*gin.Context) string
+	RespondError func(*gin.Context, error)
+	// ValidateRobot refuses a Node that is not the robot of that Node UID, on the management plane and in its cluster.
+	ValidateRobot func(context.Context, *rlarkv1alpha1.Node, string) error
+	ForwardPose   func(context.Context, string, string, string, []byte) (*http.Response, error)
 }
 
 // Register mounts the robots' routes with the caller's shared operator middleware.
