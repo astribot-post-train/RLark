@@ -9,7 +9,7 @@ import (
 // filling makes a body from the arguments after an operation's named ones, which usage shows.
 type filling struct {
 	usage string
-	body  func([]string) (map[string]any, error)
+	body  func([]string) (object, error)
 }
 
 var (
@@ -21,11 +21,11 @@ var (
 )
 
 // pairs reads key=value and key- (null: take it away).
-func pairs(args []string) (map[string]any, error) {
+func pairs(args []string) (object, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("give key=value, or key- to take a key away")
 	}
-	set := map[string]any{}
+	set := object{}
 	for _, arg := range args {
 		if key, value, ok := strings.Cut(arg, "="); ok {
 			set[key] = value
@@ -38,13 +38,13 @@ func pairs(args []string) (map[string]any, error) {
 	return set, nil
 }
 
-func fillLabels(args []string) (map[string]any, error) {
+func fillLabels(args []string) (object, error) {
 	set, err := pairs(args)
-	return map[string]any{"labels": set}, err
+	return object{"labels": set}, err
 }
 
 // fillTaints: the named taints are all the Node has afterwards, "-" none.
-func fillTaints(args []string) (map[string]any, error) {
+func fillTaints(args []string) (object, error) {
 	taints := []any{}
 	for _, arg := range args {
 		if arg == "-" {
@@ -55,36 +55,36 @@ func fillTaints(args []string) (map[string]any, error) {
 		if !ok || key == "" {
 			return nil, fmt.Errorf("%q is not key[=value]:effect", arg)
 		}
-		taints = append(taints, map[string]any{"key": key, "value": value, "effect": effect})
+		taints = append(taints, object{"key": key, "value": value, "effect": effect})
 	}
 	if len(args) == 0 {
 		return nil, fmt.Errorf("give key[=value]:effect, or - to take every taint away")
 	}
-	return map[string]any{"taints": taints}, nil
+	return object{"taints": taints}, nil
 }
 
-func fillAnnotations(args []string) (map[string]any, error) {
+func fillAnnotations(args []string) (object, error) {
 	set, err := pairs(args)
-	return map[string]any{"metadata": map[string]any{"annotations": set}}, err
+	return object{"metadata": object{"annotations": set}}, err
 }
 
-func fillTags(args []string) (map[string]any, error) {
+func fillTags(args []string) (object, error) {
 	tags := []any{}
 	for _, arg := range args {
 		key, values, ok := strings.Cut(arg, "=")
 		if !ok {
 			return nil, fmt.Errorf("%q is not key=value[,value]", arg)
 		}
-		tags = append(tags, map[string]any{"key": key, "values": strings.Split(values, ",")})
+		tags = append(tags, object{"key": key, "values": strings.Split(values, ",")})
 	}
-	return map[string]any{"spec": map[string]any{"tags": tags}}, nil
+	return object{"spec": object{"tags": tags}}, nil
 }
 
-func fillMachines(args []string) (map[string]any, error) {
+func fillMachines(args []string) (object, error) {
 	machines := []any{}
 	for _, arg := range args {
 		name, number, numbered := strings.Cut(arg, "=")
-		machine := map[string]any{"name": name}
+		machine := object{"name": name}
 		if numbered {
 			n, err := strconv.Atoi(number)
 			if err != nil {
@@ -97,5 +97,5 @@ func fillMachines(args []string) (map[string]any, error) {
 	if len(machines) == 0 {
 		return nil, fmt.Errorf("name the machines to join")
 	}
-	return map[string]any{"machines": machines}, nil
+	return object{"machines": machines}, nil
 }

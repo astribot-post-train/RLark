@@ -15,7 +15,7 @@ import (
 
 // givenBody is what the command line gives of the body: --data or --file, with what form's filling makes of the
 // arguments, the fields' flags and the secrets put into it.
-func (f *commandFlags) givenBody(cmd *cobra.Command, c *client, form bodyForm, arguments []string) (map[string]any, error) {
+func (f *commandFlags) givenBody(cmd *cobra.Command, c *client, form bodyForm, arguments []string) (object, error) {
 	body, err := readBody(cmd, f.data, f.file)
 	if err != nil {
 		return nil, err
@@ -40,7 +40,7 @@ func (f *commandFlags) givenBody(cmd *cobra.Command, c *client, form bodyForm, a
 }
 
 // putFields puts the fields' flags into the body. A default gives way to what the body has already.
-func (f *commandFlags) putFields(cmd *cobra.Command, fields []parameter, body map[string]any) (map[string]any, error) {
+func (f *commandFlags) putFields(cmd *cobra.Command, fields []parameter, body object) (object, error) {
 	for _, p := range fields {
 		given := f.value(p.flag())
 		isDefault := given != "" && lookup(body, p.path) == nil
@@ -59,7 +59,7 @@ func (f *commandFlags) putFields(cmd *cobra.Command, fields []parameter, body ma
 }
 
 // putSecrets puts in the secrets that the body does not have.
-func (f *commandFlags) putSecrets(cmd *cobra.Command, secrets []parameter, body map[string]any) (map[string]any, error) {
+func (f *commandFlags) putSecrets(cmd *cobra.Command, secrets []parameter, body object) (object, error) {
 	for _, p := range secrets {
 		if lookup(body, p.path) != nil {
 			continue
@@ -103,7 +103,7 @@ func disagreement(own, body object) string {
 
 // everyCluster keeps an empty list of clusters, which the server takes for all of them, from being sent: all names
 // them, so that they are asked about and no others are meant.
-func (c *client) everyCluster(ctx context.Context, body map[string]any, path string, all bool) (map[string]any, error) {
+func (c *client) everyCluster(ctx context.Context, body object, path string, all bool) (object, error) {
 	named, _ := lookup(body, path).([]any)
 	if all == (len(named) > 0) {
 		return nil, errors.New("name the clusters, or give --all")
@@ -125,14 +125,14 @@ func (c *client) everyCluster(ctx context.Context, body map[string]any, path str
 }
 
 // merge puts over's members into base, object by object.
-func merge(base, over map[string]any) map[string]any {
+func merge(base, over object) object {
 	if base == nil {
 		return over
 	}
 	merged := maps.Clone(base)
 	for key, value := range over {
-		inner, isObject := value.(map[string]any)
-		into, both := merged[key].(map[string]any)
+		inner, isObject := value.(object)
+		into, both := merged[key].(object)
 		if isObject && both {
 			value = merge(into, inner)
 		}
@@ -141,12 +141,12 @@ func merge(base, over map[string]any) map[string]any {
 	return merged
 }
 
-func put(body map[string]any, path string, value any) map[string]any {
+func put(body object, path string, value any) object {
 	parts := segments(path)
 	for _, part := range slices.Backward(parts) {
-		value = map[string]any{part: value}
+		value = object{part: value}
 	}
-	return merge(body, value.(map[string]any))
+	return merge(body, value.(object))
 }
 
 func fieldValue(kind fieldKind, value string) (any, error) {
@@ -173,8 +173,8 @@ func fieldValue(kind fieldKind, value string) (any, error) {
 }
 
 // keyValues reads key=value,… or a JSON object.
-func keyValues(value string) (map[string]any, error) {
-	set := map[string]any{}
+func keyValues(value string) (object, error) {
+	set := object{}
 	if strings.HasPrefix(value, "{") {
 		return set, json.Unmarshal([]byte(value), &set)
 	}

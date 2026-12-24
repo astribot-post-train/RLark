@@ -13,9 +13,9 @@ import (
 type installedAddon struct {
 	Data struct {
 		Spec struct {
-			AddonName string         `json:"addonName"`
-			Version   string         `json:"version"`
-			Values    map[string]any `json:"values"`
+			AddonName string `json:"addonName"`
+			Version   string `json:"version"`
+			Values    object `json:"values"`
 		} `json:"spec"`
 	} `json:"data"`
 }

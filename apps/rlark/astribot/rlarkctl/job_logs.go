@@ -28,22 +28,7 @@ func (o *options) jobLogs() *cobra.Command {
 			}
 			parameters.Set("from", cmp.Or(from, time.Now().Add(-since).UTC().Format(time.RFC3339)))
 			printer := newLogPrinter(cmd, asCSV)
-			if asCSV {
-				_ = printer.csv.Write([]string{"timestamp", "worker", "role", "message"})
-			}
-			for {
-				if err := printer.read(c, jobPath(args[0])+"/logs", parameters); err != nil {
-					return err
-				}
-				if !follow {
-					return nil
-				}
-				select {
-				case <-cmd.Context().Done():
-					return nil
-				case <-time.After(pollInterval):
-				}
-			}
+			return printer.print(c, jobPath(args[0])+"/logs", parameters, follow)
 		}),
 	}
 	flags := cmd.Flags()
@@ -136,6 +121,23 @@ type logEntry struct {
 		Pod  string `json:"pod"`
 		Task string `json:"task"`
 	} `json:"labels"`
+}
+
+// print prints the log, and with follow goes on until interrupted.
+func (p *logPrinter) print(c *client, path string, parameters url.Values, follow bool) error {
+	if p.asCSV {
+		_ = p.csv.Write([]string{"timestamp", "worker", "role", "message"})
+	}
+	for {
+		if err := p.read(c, path, parameters); err != nil || !follow {
+			return err
+		}
+		select {
+		case <-p.cmd.Context().Done():
+			return nil
+		case <-time.After(pollInterval):
+		}
+	}
 }
 
 // read prints every page from parameters' from on, and moves from forward to shortly before the last entry: lines

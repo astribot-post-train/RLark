@@ -17,7 +17,7 @@ import (
 )
 
 // batch sends one request for several robots and returns the robots the Gateway accepted.
-func (c *client) batch(ctx context.Context, method, path string, body map[string]any, robots []robotbatch.Ref) (done map[robotbatch.Ref]bool, failed error) {
+func (c *client) batch(ctx context.Context, method, path string, body object, robots []robotbatch.Ref) (done map[robotbatch.Ref]bool, failed error) {
 	body["robots"] = robots
 	data, err := c.fetch(ctx, method, crds+"robots/"+path, body)
 	if err != nil {

@@ -170,7 +170,7 @@ type waitFor struct {
 	field        string
 	done, failed []string
 	// fresh says that the object read is of what the request started: what was there before does not end the wait.
-	fresh func(ctx context.Context, c *client, answered record, read any) (bool, error)
+	fresh func(ctx context.Context, c *client, answered record, answer any) (bool, error)
 }
 
 // started is a request that was answered: its arguments, what the command line gave of its body, and the object answered.

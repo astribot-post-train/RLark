@@ -59,7 +59,7 @@ func unlessRetryable(err error) error {
 func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered record, timeout time.Duration) error {
 	last, failures := "", 0
 	return poll(cmd.Context(), timeout, func() (bool, error) {
-		object, err := c.call(cmd.Context(), http.MethodGet, path, nil)
+		answer, err := c.call(cmd.Context(), http.MethodGet, path, nil)
 		if err != nil {
 			if failures++; failures >= 10 || !retryable(err) {
 				return false, err
@@ -68,31 +68,30 @@ func (c *client) follow(cmd *cobra.Command, w waitFor, path string, answered rec
 		}
 		failures = 0
 		if w.fresh != nil {
-			if fresh, err := w.fresh(cmd.Context(), c, answered, object); err != nil || !fresh {
+			if fresh, err := w.fresh(cmd.Context(), c, answered, answer); err != nil || !fresh {
 				return false, unlessRetryable(err)
 			}
 		}
-		is := text(object, w.field)
+		is := text(answer, w.field)
 		if is != last {
 			address, _, _ := strings.Cut(path, "?")
-			fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s %s\n", time.Now().Format(time.TimeOnly), address, cmp.Or(is, "-"), text(object, "status.stage"))
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s %s\n", time.Now().Format(time.TimeOnly), address, cmp.Or(is, "-"), text(answer, "status.stage"))
 			last = is
 		}
 		if slices.Contains(w.failed, is) {
-			_ = printValue(cmd.ErrOrStderr(), statusOf(object), "yaml")
+			_ = printValue(cmd.ErrOrStderr(), statusOf(answer), "yaml")
 			return false, fmt.Errorf("it is %s", is)
 		}
 		return slices.Contains(w.done, is), nil
 	})
 }
 
-// statusOf is what an object says of itself: its status, also of one that its answer has under data, or all of it when
-// it is a record without a status.
-func statusOf(object any) any {
-	if status := lookup(objectOf(object), "status"); status != nil {
+// statusOf is what the object in an answer says of itself: its status, or the whole answer when it has none.
+func statusOf(answer any) any {
+	if status := lookup(objectOf(answer), "status"); status != nil {
 		return status
 	}
-	return object
+	return answer
 }
 
 // objectOf is the object in an answer, which some routes put under data.
@@ -103,7 +102,7 @@ func objectOf(answer any) any {
 	return answer
 }
 
-// record is what tells an object of the API, and what became of it, from another.
+// record is an object of the API by its metadata: its name, and what tells one version of it from another.
 type record struct {
 	metav1.ObjectMeta `json:"metadata"`
 }
@@ -111,14 +110,14 @@ type record struct {
 func recordOf(answer any) (record, error) { return typed[record](objectOf(answer)) }
 
 // ofGeneration: the Job read is the answer's, and its status of the answer's generation.
-func ofGeneration(_ context.Context, _ *client, answered record, read any) (bool, error) {
-	job, err := typed[rlark.Job](read)
+func ofGeneration(_ context.Context, _ *client, answered record, answer any) (bool, error) {
+	job, err := typed[rlark.Job](answer)
 	return job.UID == answered.UID && job.Status.ObservedGeneration >= answered.Generation, err
 }
 
 // writtenSince: a retry answers with the record as it stopped, and writes to it when it has begun.
-func writtenSince(_ context.Context, _ *client, answered record, read any) (bool, error) {
-	now, err := recordOf(read)
+func writtenSince(_ context.Context, _ *client, answered record, answer any) (bool, error) {
+	now, err := recordOf(answer)
 	return now.ResourceVersion != answered.ResourceVersion, err
 }
 
@@ -126,8 +125,8 @@ const restartedAt = "rlark.io/restarted-at"
 
 // ofRestart: every Task of the Job is of its last restart, and the Job's status has the Tasks' phases. A restart of a
 // running Job raises no generation, and the status keeps the ended Tasks' phases until the new ones report.
-func ofRestart(ctx context.Context, c *client, _ record, read any) (bool, error) {
-	job, err := typed[rlark.Job](read)
+func ofRestart(ctx context.Context, c *client, _ record, answer any) (bool, error) {
+	job, err := typed[rlark.Job](answer)
 	if err != nil {
 		return false, err
 	}

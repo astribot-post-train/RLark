@@ -82,7 +82,7 @@ func (h *handover) hold(cmd *cobra.Command, c *client, machines *machineCache, t
 	if before.Problem != "" {
 		stopped = before.Operation
 	}
-	body := map[string]any{"holder": h.holder}
+	body := object{"holder": h.holder}
 	if h.offline {
 		body["offline"] = true
 	}

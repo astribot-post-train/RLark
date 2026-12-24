@@ -21,11 +21,11 @@ func segments(path string) []string {
 
 func lookup(value any, path string) any {
 	for _, segment := range segments(path) {
-		object, ok := value.(map[string]any)
+		fields, ok := value.(object)
 		if !ok {
 			return nil
 		}
-		value = object[segment]
+		value = fields[segment]
 	}
 	return value
 }
@@ -41,7 +41,7 @@ func text(value any, path string) string {
 			cells[i] = text(cell, "")
 		}
 		return strings.Join(cells, ",")
-	case map[string]any:
+	case object:
 		data, _ := json.Marshal(at)
 		return string(data)
 	default:

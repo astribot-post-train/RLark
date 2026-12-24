@@ -27,7 +27,7 @@ func readRaw(cmd *cobra.Command, data, file string) ([]byte, error) {
 	return readFile(cmd, file)
 }
 
-func readBody(cmd *cobra.Command, data, file string) (map[string]any, error) {
+func readBody(cmd *cobra.Command, data, file string) (object, error) {
 	if data == "" && file == "" {
 		if cmd.Flags().Changed("data") || cmd.Flags().Changed("file") {
 			return nil, errors.New("the body is empty")
@@ -41,7 +41,7 @@ func readBody(cmd *cobra.Command, data, file string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, ok := decode(raw).(map[string]any)
+	body, ok := decode(raw).(object)
 	if !ok {
 		return nil, errors.New("the body is not an object")
 	}

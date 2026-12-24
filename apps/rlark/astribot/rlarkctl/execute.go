@@ -122,7 +122,7 @@ type invocation struct {
 	cmd     *cobra.Command
 	client  *client
 	fixed   []string
-	given   map[string]any
+	given   object
 }
 
 // argsOf are the arguments for a target: the fixed ones, then its name ("" for the one target of an operation without each).
@@ -151,7 +151,7 @@ func (in invocation) question(targets []picked) string {
 }
 
 // shownBody is the given body without the values of its secrets.
-func (in invocation) shownBody() map[string]any {
+func (in invocation) shownBody() object {
 	hidden := slices.Clone(in.command.operation.body.private)
 	for _, secret := range in.command.operation.body.secrets {
 		hidden = append(hidden, secret.path)

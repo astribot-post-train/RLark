@@ -77,7 +77,7 @@ func (c *client) setPower(cmd *cobra.Command, action string, robots []*poweredRo
 			refs = append(refs, robot.Ref)
 		}
 		group.Go(func() {
-			done, err := c.batch(cmd.Context(), http.MethodPut, "power", map[string]any{"desired": desired}, refs)
+			done, err := c.batch(cmd.Context(), http.MethodPut, "power", object{"desired": desired}, refs)
 			for _, robot := range same {
 				robot.waited = done[robot.Ref]
 			}

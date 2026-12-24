@@ -70,7 +70,9 @@ var clusterGroups = []group{
 			answer: listOf(nil)},
 		{verb: "path-samples", arguments: takes("id"), method: http.MethodGet, path: "/api/v1/network/paths/{id}/samples",
 			short: "A path's samples over time", query: optional("snapshotId", "rangeSeconds"),
-			answer: answerForm{kind: listAnswer, rows: rowsAt("points")}},
+			answer: answerForm{kind: listAnswer, columns: []column{
+				{"START", "windowStart"}, {"END", "windowEnd"}, {"BUSINESS", "business"}, {"PROBE", "probe"},
+			}, rows: rowsAt("points")}},
 	}},
 	{name: "addon", short: "Add-ons", operations: []operation{
 		{verb: "catalog", method: http.MethodGet, path: "/api/v1/addons", short: "The add-ons there are",

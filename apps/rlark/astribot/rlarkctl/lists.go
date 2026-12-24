@@ -30,11 +30,11 @@ func rowsAt(field string) func(any) []any {
 
 // classesByName are the storage classes, which come as a map by name.
 func classesByName(answer any) []any {
-	byName, _ := lookup(answer, "data").(map[string]any)
+	byName, _ := lookup(answer, "data").(object)
 	rows := make([]any, 0, len(byName))
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
-		class, _ := byName[name].(map[string]any)
-		rows = append(rows, merge(class, map[string]any{"name": name}))
+		class, _ := byName[name].(object)
+		rows = append(rows, merge(class, object{"name": name}))
 	}
 	return rows
 }
@@ -43,7 +43,7 @@ func classesByName(answer any) []any {
 func filesAndFolders(answer any) []any {
 	rows := rowsAt("objects")(answer)
 	for _, folder := range rowsAt("common_prefixes")(answer) {
-		rows = append(rows, map[string]any{"key": folder})
+		rows = append(rows, object{"key": folder})
 	}
 	return rows
 }

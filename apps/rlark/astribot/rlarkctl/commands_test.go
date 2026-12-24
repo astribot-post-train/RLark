@@ -766,9 +766,11 @@ func TestPagesByCursorAndMaxKeys(t *testing.T) {
 			return
 		}
 		_, _ = io.WriteString(w, `{"items":[{"id":"p3"}],"nextCursor":null,"total":3}`)
-	}, "GET /api/v1/storage/storageclass/s/list": `{"objects":[{"key":"a"}],"is_truncated":true,"next_marker":"a"}`})
+	}, "GET /api/v1/storage/storageclass/s/list": `{"objects":[{"key":"a"}],"is_truncated":true,"next_marker":"a"}`,
+		"GET /api/v1/network/paths/p1/samples": `{"pathId":"p1","points":[{"windowStart":"t1","windowEnd":"t2","business":null,"probe":{"rttMs":3}}]}`})
 	for _, asked := range []struct{ command, rows string }{
 		{"network paths", "ID p1 p2 p3"}, {"network paths --cursor c", "ID p3"}, {"storage ls s --max-keys 1", "KEY SIZE MODIFIED a - -"},
+		{"network path-samples p1", `START END BUSINESS PROBE t1 t2 - {"rttMs":3}`},
 	} {
 		out, err := run(strings.Fields(asked.command)...)
 		if err != nil {
@@ -776,7 +778,19 @@ func TestPagesByCursorAndMaxKeys(t *testing.T) {
 		}
 		want(t, strings.Join(strings.Fields(out), " "), asked.rows)
 	}
-	want(t, len(f.asked), 4)
+	want(t, len(f.asked), 5)
+}
+
+// A hole of a path or an argument of a body that the command line does not name would only show when the command runs.
+func TestEveryOperationNamesItsArguments(t *testing.T) {
+	for use, op := range everyOperation() {
+		if address := op.address(op.arguments.names); strings.ContainsAny(address, "{}") {
+			t.Error(use, address)
+		}
+		if op.body.own != nil {
+			op.body.own(op.arguments.names)
+		}
+	}
 }
 
 // The Gateway refuses selectors of the Nodes it puts together from all clusters.
@@ -1523,14 +1537,16 @@ func TestAnInterruptedKubectlLeavesNoToken(t *testing.T) {
 	}
 }
 
-// A mistake in a release command's line shows its usage; a failure of its work does not, which would hide it.
-func TestReleaseCommandsShowTheirUsageForTheirFlagsOnly(t *testing.T) {
+// A mistake in a command's line shows its usage; a failure of its work does not, which would hide it.
+func TestCommandsShowTheirUsageForTheirFlagsOnly(t *testing.T) {
 	for _, test := range []struct {
 		args  []string
 		shows bool
 	}{
 		{[]string{"release", "state"}, true},
 		{[]string{"release", "state", "-e", filepath.Join(t.TempDir(), "absent.yaml")}, false},
+		{[]string{"job", "get"}, true},
+		{[]string{"job", "get", "j", "--url", "nowhere"}, false},
 	} {
 		out, err := run(test.args...)
 		if err == nil {

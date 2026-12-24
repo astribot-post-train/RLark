@@ -84,7 +84,7 @@ func answerError(response *http.Response) error {
 	defer response.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
 	message := strings.TrimSpace(string(data))
-	var said map[string]any
+	var said object
 	if json.Unmarshal(data, &said) == nil {
 		for _, field := range []string{"error", "message"} {
 			if text, ok := said[field].(string); ok && text != "" {
