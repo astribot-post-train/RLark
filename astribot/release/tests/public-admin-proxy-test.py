@@ -140,6 +140,7 @@ class PublicProxyTest(unittest.TestCase):
             '<link rel="stylesheet" href="/assets/console.css">'
         )
         (directory / "login.html").write_text('login')
+        shutil.copy(RELEASE / "no-public-page.html", directory)
         start_nginx(directory, console_servers(values, listeners, prefix), [cls.public_port], stack)
 
     def request(self, method, path, *, internal=False, **headers):
@@ -205,6 +206,7 @@ class PublicProxyTest(unittest.TestCase):
                     status, body, _ = self.request("GET", path, Cookie=f"astribot_session={role}")
                     self.assertEqual(status, 403)
                     self.assertIn(b"no access to the public console", body)
+                    self.assertEqual(self.last_headers.get("Content-Type"), "text/html; charset=utf-8")
             status, _, _ = self.request("GET", path, Cookie="astribot_session=unadmitted-guest")
             self.assertEqual((status, self.last_headers.get("Location")), (302, "/rlark/login"))
 

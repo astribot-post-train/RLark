@@ -28,6 +28,7 @@ COPY astribot/release/rlark-ui.nginx.conf /etc/nginx/templates/default.conf.temp
 COPY astribot/release/rlark-ui.vendor-pages.nginx.conf /etc/nginx/templates/rlark-vendor-pages.conf.template
 COPY astribot/release/rlark-ui.public-server.nginx.conf /etc/nginx/templates/99-rlark-public-server.conf.template
 COPY astribot/release/snippets/ /etc/nginx/snippets/
+COPY astribot/release/no-public-page.html /usr/share/nginx/html/
 # The sign-in page's pictures, copied out of dist to the names without a hash that login.html refers to.
 COPY --from=build /src/apps/rlark-ui/dist/assets/astribot-login-hero-*.jpg /usr/share/nginx/html/login-hero.jpg
 COPY --from=build /src/apps/rlark-ui/dist/assets/astribot-logo-light-*.png /usr/share/nginx/html/astribot-logo-light.png
