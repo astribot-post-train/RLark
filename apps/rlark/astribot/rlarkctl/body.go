@@ -131,7 +131,21 @@ func (f *commandFlags) body(cmd *cobra.Command, c *client, op operation, filling
 		}
 		body = merge(body, filled)
 	}
-	for _, p := range op.fields {
+	if body, err = f.putFields(cmd, op.fields, body); err != nil {
+		return nil, err
+	}
+	if body, err = f.putSecrets(cmd, body); err != nil {
+		return nil, err
+	}
+	if op.allOf == "" {
+		return body, nil
+	}
+	return c.everyCluster(cmd.Context(), body, op.allOf, f.all)
+}
+
+// putFields puts the fields' flags into the body. A default gives way to what the body has already.
+func (f *commandFlags) putFields(cmd *cobra.Command, fields []parameter, body map[string]any) (map[string]any, error) {
+	for _, p := range fields {
 		given := f.given(p.flag())
 		if cmd.Flags().Changed(p.flag()) || given != "" && lookup(body, p.path) == nil {
 			value, err := fieldValue(p.kind, given)
@@ -144,6 +158,11 @@ func (f *commandFlags) body(cmd *cobra.Command, c *client, op operation, filling
 			return nil, fmt.Errorf("--%s is required", p.flag())
 		}
 	}
+	return body, nil
+}
+
+// putSecrets puts in the secrets that the body does not have.
+func (f *commandFlags) putSecrets(cmd *cobra.Command, body map[string]any) (map[string]any, error) {
 	for _, p := range f.secretFlags {
 		if lookup(body, p.path) != nil {
 			continue
@@ -156,10 +175,7 @@ func (f *commandFlags) body(cmd *cobra.Command, c *client, op operation, filling
 			body = put(body, p.path, value)
 		}
 	}
-	if op.allOf == "" {
-		return body, nil
-	}
-	return c.everyCluster(cmd.Context(), body, op.allOf, f.all)
+	return body, nil
 }
 
 // disagreement is a field of what the command itself sends (an id it makes up excepted) that body has otherwise: the

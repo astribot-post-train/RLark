@@ -1515,3 +1515,20 @@ func TestAnInterruptedKubectlLeavesNoToken(t *testing.T) {
 		t.Fatal(left)
 	}
 }
+
+// A mistake in a release command's line shows its usage; a failure of its work does not, which would hide it.
+func TestReleaseCommandsShowTheirUsageForTheirFlagsOnly(t *testing.T) {
+	for _, test := range []struct {
+		args  []string
+		shows bool
+	}{
+		{[]string{"release", "state"}, true},
+		{[]string{"release", "state", "-e", filepath.Join(t.TempDir(), "absent.yaml")}, false},
+	} {
+		out, err := run(test.args...)
+		if err == nil {
+			t.Fatal(test.args)
+		}
+		want(t, strings.Contains(out, "Usage:"), test.shows)
+	}
+}
