@@ -28,7 +28,8 @@ func AdmissionNodeRemoved(admission *stationv1alpha1.NodeAdmission) bool {
 	return admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] != ""
 }
 
-// checkUndeclared refuses a node the SiteNetwork declares with its key.
+// checkUndeclared refuses a node the SiteNetwork declares with its key. Each stage that takes something from the node
+// asks again: an administrator may declare it while its robot lowers its arms or its pods leave it.
 func (e *NodeLifecycleExecutor) checkUndeclared(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
 	network, err := orNone(readSiteNetwork(ctx, e.Reader, e.Network))
 	if network == nil || err != nil {

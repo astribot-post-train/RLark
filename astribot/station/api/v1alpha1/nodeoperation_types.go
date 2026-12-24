@@ -37,11 +37,11 @@ type NodeOperationSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	NodeName string `json:"nodeName"`
-	// NodeUID is the Node instance a removal is of. A removal without it is
-	// of whatever is under the name: the Node its cluster has when the
-	// removal starts (status.nodeUID), or, when its cluster has none, what
-	// RLark keeps of the name (a join that never finished, a node reset by
-	// hand).
+	// NodeUID is the Node instance a removal or a rejoin is of: a Join with it
+	// brings that node back and installs nothing. A removal without it is of
+	// whatever is under the name: the Node its cluster has when the removal
+	// starts (status.nodeUID), or, when its cluster has none, what RLark keeps
+	// of the name (a join that never finished, a node reset by hand).
 	// +kubebuilder:validation:MaxLength=128
 	NodeUID string             `json:"nodeUID,omitempty"`
 	SSH     *NodeSSHConnection `json:"ssh,omitempty"`
@@ -68,6 +68,9 @@ const (
 	NodeOperationReturn = "Return"
 )
 
+// NodeSSHConnection records how the machine was reached when the operation was asked for. Its stages dial the addresses
+// and check the keys recorded here; the ports, the users and the computer's address behind the entry device they take
+// from the NodeClass as it is when they run.
 type NodeSSHConnection struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -112,7 +115,8 @@ const (
 	// Blocked: a stage stopped with a recorded reason; the operation is not taken further.
 	NodeOperationBlocked   = "Blocked"
 	NodeOperationSucceeded = "Succeeded"
-	NodeOperationFailed    = "Failed"
+	// Failed is a NodeJoin's, which the Gateway shows as a Machine's join beside operations; no operation has it.
+	NodeOperationFailed = "Failed"
 )
 
 // NodeOperationStopped is whether an operation of the phase ended without having succeeded.
