@@ -1,6 +1,7 @@
 """What the Orin's own system must have (orin.py): the x86's uplink, the vendor's time chain and accessory monitor running,
-the NTP names, the cameras' USB rule. Each is read in one probe (remote/orin_facts.sh) and set only where it differs."""
+the NTP names, the cameras' USB rule. Each is read in one probe (remote/orin_facts.py) and set only where it differs."""
 import hashlib
+import json
 from pathlib import Path
 
 import camera_timestamps
@@ -44,11 +45,10 @@ systemctl enable --quiet {name}
 
 def keep_host(orin, key, result):
     """The Orin's facts into ``result`` and onto the host, and its system set where it differs: the steps taken."""
-    done = orin.login.run(key, "remote/orin_facts.sh", UPLINK, CAMERA_RULE, orin.robot_address)
+    done = orin.login.run(key, "remote/orin_facts.py", UPLINK, CAMERA_RULE, orin.robot_address)
     if done.returncode:
         raise RuntimeError("the Orin's facts are not read: %s" % said(done))
-    lines = done.stdout.decode(errors="replace").splitlines()
-    read = dict(line.split("=", 1) for line in lines if "=" in line)
+    read = json.loads(done.stdout)
     tell_host(read)
     result.update(facts(read, orin.head, orin.uvckeep))
     return [*start_time_chain(orin, key, result["time_chain_down"].split()),

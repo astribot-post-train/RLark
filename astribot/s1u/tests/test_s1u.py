@@ -933,10 +933,11 @@ def make_orin(tmp_path, monkeypatch, payloads=(), head="rlark_head_color_depth.y
 
 
 def orin_facts(**there):
-    """remote/orin_facts.sh's answer: every key, those of an Orin with nothing there but ``there``."""
-    keys = re.findall(r"^emit (\w+) ", (ORIN / "remote/orin_facts.sh").read_text(), re.M)
+    """remote/orin_facts.py's answer: every key, those of an Orin with nothing there but ``there``."""
+    program = (ORIN / "remote/orin_facts.py").read_text()
+    keys = re.findall(r"^    (\w+)=", program.partition("\nfacts = dict(")[2], re.M)
     answers = {**dict.fromkeys(keys, ""), "accessory_monitor": "unreached -1 0", **there}
-    return "".join("%s=%s\n" % item for item in answers.items()).encode()
+    return json.dumps(answers).encode()
 
 
 def test_a_stopped_clock_leaves_no_trim_behind(tmp_path, monkeypatch):
@@ -1158,7 +1159,7 @@ def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, mon
 
     def ssh(key, remote, data=b"", password=False):
         sent.append(remote)
-        if remote.startswith("sh -s "):
+        if remote.startswith("python3 - "):
             return done(orin_facts(**there))
         return done(b"1000\n" if remote == "id -u" else b"")
 
@@ -1178,11 +1179,11 @@ def test_the_uplink_is_one_file_and_its_setup_script_is_the_addons(tmp_path, mon
     sent.clear()
     orin.orin_host.keep_host(robot, "KEY", {})
     assert not [line for line in sent if line.startswith("sudo")]
-    # What is asked, run by a real shell on a machine without any of it: every answer under its own name.
-    probe = next(line for line in sent if line.startswith("sh -s "))
-    asked = subprocess.run(probe.split(), input=(ORIN / "remote/orin_facts.sh").read_text(),
-                           capture_output=True, text=True).stdout.splitlines()
-    assert [line.split("=")[0] for line in asked] == ["unit", "active", "forwarding", "addresses", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library", "accessory_monitor"]
+    # What is asked, run by a real python3 on a machine without any of it: every answer under its own name.
+    probe = next(line for line in sent if line.startswith("python3 - "))
+    asked = subprocess.run(probe.split(), input=(ORIN / "remote/orin_facts.py").read_text(),
+                           capture_output=True, text=True).stdout
+    assert list(json.loads(asked)) == ["unit", "active", "forwarding", "addresses", "camera", "ntp_hosts", "host_keys", "time_chain", "time_chain_log", "time_chain_ntp", "time_chain_running", "camera_driver", "head_firmware", "vendor_ros", "power_mode", "camera_library", "accessory_monitor"]
 
 
 def test_removing_takes_back_what_the_orin_got_and_sends_nothing_to_one_never_trusted(tmp_path, monkeypatch):
@@ -2001,7 +2002,7 @@ def test_a_stopped_time_chain_on_the_orin_is_started_as_the_vendor_starts_it(tmp
                  time_chain="ptp4l phc2sys")
     sent = []
     monkeypatch.setattr(robot.login, "ssh", lambda key, remote, *a, **k: sent.append(remote) or done(
-        orin_facts(**there) if remote.startswith("sh -s ") else b"1000\n"))
+        orin_facts(**there) if remote.startswith("python3 - ") else b"1000\n"))
     monkeypatch.setattr(robot.login, "sudo", lambda key, remote: sent.append("sudo " + remote) or done())
     orin.orin_host.keep_host(robot, "KEY", {})
     started = [line[len("sudo "):] for line in sent if "setsid nohup" in line]
@@ -2239,7 +2240,7 @@ def test_the_orin_says_which_camera_library_it_runs(tmp_path, monkeypatch, head,
     robot = make_orin(tmp_path, monkeypatch, head=head)
     there = dict(unit="", active="", forwarding="", addresses="", camera="", camera_library=fact)
     monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", password=False: done(
-        orin_facts(**there) if remote.startswith("sh -s ") else b""))
+        orin_facts(**there) if remote.startswith("python3 - ") else b""))
     monkeypatch.setattr(robot.login, "sudo", lambda key, remote: done())
     result = {}
     orin.orin_host.keep_host(robot, "KEY", result)
@@ -2266,7 +2267,7 @@ def test_the_vendors_accessory_monitor_is_started_again_when_the_master_does_not
     there = dict(unit="", active="", forwarding="", addresses="", camera="", accessory_monitor=fact)
     sent = []
     monkeypatch.setattr(robot.login, "ssh", lambda key, remote, data=b"", password=False: sent.append(remote) or done(
-        orin_facts(**there) if remote.startswith("sh -s ") else b""))
+        orin_facts(**there) if remote.startswith("python3 - ") else b""))
     monkeypatch.setattr(robot.login, "sudo", lambda key, remote: done())
     orin.orin_host.keep_host(robot, "KEY", {})
     started = [remote for remote in sent if remote == "sh -s 192.168.0.11 192.168.0.10"]
