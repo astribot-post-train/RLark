@@ -49,7 +49,9 @@ func CredentialName(cluster string) string { return "release-" + cluster }
 // whoever administers the cluster; then the token as a kubeconfig whose server is server, verified as serverName
 // (ReachedAs: the address the site's names give the API's name, and that name), kept in the management plane. The
 // Gateway does it for a cluster it makes; rlarkctl release credential for one it did not.
-func IssueMemberCredential(ctx context.Context, member kubernetes.Interface, memberDefinitions dynamic.Interface, management kubernetes.Interface, cluster, server, serverName string, rbac []byte, provisionUID types.UID) error {
+func IssueMemberCredential(ctx context.Context, member kubernetes.Interface, memberDefinitions dynamic.Interface, management kubernetes.Interface,
+	cluster, server, serverName string, rbac []byte, provisionUID types.UID,
+) error {
 	definitions, err := ParseDefinitions(releaseMemberRBAC, rbac)
 	if err != nil {
 		return err
@@ -57,14 +59,8 @@ func IssueMemberCredential(ctx context.Context, member kubernetes.Interface, mem
 	if err := applyDefinitions(ctx, memberDefinitions, definitions, cluster, nil); err != nil {
 		return err
 	}
-	var token *corev1.Secret
-	if err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
-		token, err = member.CoreV1().Secrets(agentNamespace).Get(ctx, releaseToken, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		return len(token.Data["token"]) > 0 && len(token.Data["ca.crt"]) > 0, nil
-	}); err != nil {
+	token, err := waitForReleaseToken(ctx, member)
+	if err != nil {
 		return fmt.Errorf("cluster %s: the token of %s/%s: %w", cluster, agentNamespace, releaseAccount, err)
 	}
 	kubeconfig, err := clientcmd.Write(*kubeconfigFor(cluster, server, serverName, token.Data["ca.crt"], releaseAccount, string(token.Data["token"])))
@@ -83,6 +79,18 @@ func IssueMemberCredential(ctx context.Context, member kubernetes.Interface, mem
 		return err
 	}
 	return ownership.WriteCredential(ctx, secrets, secret, provisionUID)
+}
+
+// waitForReleaseToken waits until the member has filled in the Secret of the release's token.
+func waitForReleaseToken(ctx context.Context, member kubernetes.Interface) (token *corev1.Secret, err error) {
+	err = wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
+		token, err = member.CoreV1().Secrets(agentNamespace).Get(ctx, releaseToken, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		return len(token.Data["token"]) > 0 && len(token.Data["ca.crt"]) > 0, nil
+	})
+	return token, err
 }
 
 // kubeconfigFor is a kubeconfig of one cluster at server, verified as serverName by ca, as user by token.

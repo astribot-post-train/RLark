@@ -64,7 +64,7 @@ func (r *Run) prewarm(ctx context.Context, current State) error {
 // operatorPreflight verifies, before the console starts with a station operator signing key, that every member
 // authorizes the station operator.
 func (r *Run) operatorPreflight(ctx context.Context, current State) error {
-	if compose := cmp.Or(r.Desired.Compose, current.Compose); compose == nil || compose.Variables["STATION_OPERATOR_SIGNING_KEY"] == "" {
+	if cmp.Or(r.Desired.Compose, current.Compose).Variables["STATION_OPERATOR_SIGNING_KEY"] == "" {
 		return nil
 	}
 	if err := verifyStationOperatorMembers(ctx, r.Site.Management, r.Site.Core); err != nil {
