@@ -19,3 +19,14 @@ func TestMergeNodeKeepsTheOrderOfConditionsAndTakesTheNodes(t *testing.T) {
 	require.Equal(t, []metav1.Condition{{Type: "NetworkVerified", Status: "True"}, {Type: "RLarkLinked", Status: "True"}, {Type: "Ready", Status: "True"}},
 		record.Status.Node.Conditions)
 }
+
+func TestAlertSeverityTakesAFailedSelfCheckFromLabelOrCondition(t *testing.T) {
+	selfCheck := func(status metav1.ConditionStatus) *stationv1alpha1.NetworkEnrollment {
+		return &stationv1alpha1.NetworkEnrollment{Status: stationv1alpha1.NetworkEnrollmentStatus{Node: &stationv1alpha1.NetworkEnrollmentNode{
+			State: stationv1alpha1.NodeStateBound, Conditions: []metav1.Condition{{Type: "SelfCheck", Status: status}}}}}
+	}
+	require.Equal(t, 3, AlertSeverity(selfCheck(metav1.ConditionFalse)))
+	require.Equal(t, 0, AlertSeverity(selfCheck(metav1.ConditionTrue)))
+	labelled := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"rlark.io/self-check-state": "failed"}}}
+	require.Equal(t, 3, AlertSeverity(labelled))
+}

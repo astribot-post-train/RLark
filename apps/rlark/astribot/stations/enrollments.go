@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -78,9 +79,11 @@ func enrollmentState(record *stationv1alpha1.NetworkEnrollment) stationv1alpha1.
 // conflict, 1 for a camera fault or maintenance, else 0.
 func AlertSeverity(record *stationv1alpha1.NetworkEnrollment) int {
 	power, state := record.Labels[RobotPowerStateLabel], enrollmentState(record)
+	selfCheckFailed := record.Labels["rlark.io/self-check-state"] == "failed" ||
+		record.Status.Node != nil && apimeta.IsStatusConditionFalse(record.Status.Node.Conditions, "SelfCheck")
 	maintenance := cmp.Or(record.Labels["rlark.io/maintenance-state"], "none")
 	switch {
-	case power == "fault", power == "estop", record.Labels["rlark.io/self-check-state"] == "failed":
+	case power == "fault", power == "estop", selfCheckFailed:
 		return 3
 	case state == stationv1alpha1.NodeStateConflict, state == stationv1alpha1.NodeStateOffline:
 		return 2
