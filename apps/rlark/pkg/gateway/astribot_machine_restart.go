@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
 // handleMachineRestart records a single tuner request against the physical Node
@@ -45,9 +46,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
-	const label = "rlark.io/restart-request"
-	previous := node.Labels[label]
-	if previous == input.ID {
+	if node.Labels[stations.RestartRequestLabel] == input.ID {
 		c.Status(http.StatusAccepted)
 		return
 	}
@@ -56,19 +55,15 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "node changed, is not an S1U, or is held by its vendor")
 		return
 	}
-	if previous != "" {
-		var record struct{ Profile, Done, Failed string }
-		_ = json.Unmarshal([]byte(node.Annotations["rlark.io/restart-request-state"]), &record)
-		if record.Profile != previous || record.Done == "" && record.Failed == "" {
-			respondError(c, http.StatusConflict, CodeResourceConflict, "a machine restart is still outstanding")
-			return
-		}
+	if outstanding, _, _ := stations.OutstandingRestart(node); outstanding != "" {
+		respondError(c, http.StatusConflict, CodeResourceConflict, "a machine restart is still outstanding")
+		return
 	}
 	if err := g.validateRollCallMember(ctx, ns, name, input.UID); err != nil {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
-	patch, _ := json.Marshal(gin.H{"metadata": gin.H{"resourceVersion": input.Version, "labels": map[string]string{label: input.ID}}})
+	patch, _ := json.Marshal(gin.H{"metadata": gin.H{"resourceVersion": input.Version, "labels": map[string]string{stations.RestartRequestLabel: input.ID}}})
 	if _, err := nodes.patch(ctx, ns, name, patch); err != nil {
 		respondCreateError(c, err)
 		return

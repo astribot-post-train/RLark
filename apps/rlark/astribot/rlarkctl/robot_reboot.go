@@ -1,9 +1,7 @@
 package rlarkctl
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,13 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/types"
 )
-
-const restartRequestLabel = "rlark.io/restart-request"
 
 func (o *options) robotReboot() *cobra.Command {
 	var namespace string
@@ -48,7 +44,7 @@ func (o *options) reboot(cmd *cobra.Command, c *client, name, namespace string, 
 	}
 	request := "ctl-" + uuid.NewString()[:13]
 	// With the version that was checked: another change of the Node meanwhile makes it 409.
-	body := object{"metadata": object{"labels": object{restartRequestLabel: request}, "resourceVersion": robot.version}}
+	body := object{"metadata": object{"labels": object{stations.RestartRequestLabel: request}, "resourceVersion": robot.version}}
 	if _, err := c.call(cmd.Context(), http.MethodPatch, nodeAddress(name, robot.namespace), body); err != nil {
 		return err
 	}
@@ -81,10 +77,8 @@ func (c *client) rebootable(ctx context.Context, name, namespace string) (checke
 	if uid == "" || record.Spec.NodeUID != string(uid) {
 		return checkedRobot{}, errors.New("the Node of that name is not the machine of the site's record: nothing was asked for")
 	}
-	if request := node.Labels[restartRequestLabel]; request != "" {
-		if phase, why := restartPhase(node, request); phase != "done" && phase != "failed" {
-			return checkedRobot{}, fmt.Errorf("restart %s is not over (%s %s)", request, phase, why)
-		}
+	if request, phase, why := stations.OutstandingRestart(&node); request != "" {
+		return checkedRobot{}, fmt.Errorf("restart %s is not over (%s %s)", request, phase, why)
 	}
 	return checkedRobot{name: name, namespace: at.namespace, uid: uid, version: node.ResourceVersion}, nil
 }
@@ -100,7 +94,7 @@ func (c *client) watchRestart(cmd *cobra.Command, robot checkedRobot, request st
 		if node.Status.KubernetesNodeUID != robot.uid {
 			return false, errors.New("the Node of that name is another machine now")
 		}
-		phase, why := restartPhase(node, request)
+		phase, why := stations.RestartPhase(&node, request)
 		if said := strings.TrimSpace(phase + " " + why); said != last {
 			last = said
 			fmt.Fprintln(cmd.OutOrStdout(), time.Now().Format(time.TimeOnly), request, said)
@@ -110,31 +104,4 @@ func (c *client) watchRestart(cmd *cobra.Command, robot checkedRobot, request st
 		}
 		return phase == "done", nil
 	})
-}
-
-// restartPhase reads a restart's phase from what the node tuner wrote on the Node (submitted, waiting, acting, done or
-// failed) and why.
-func restartPhase(node rlark.Node, request string) (phase, why string) {
-	var record struct{ Profile, Said, Done, Failed string }
-	_ = json.Unmarshal([]byte(node.Annotations["rlark.io/restart-request-state"]), &record)
-	if record.Profile == request {
-		switch {
-		case record.Done != "":
-			return "done", "booted " + record.Done
-		case record.Failed != "":
-			return "failed", record.Failed
-		}
-	}
-	var maintenance struct{ Of, State, Why string }
-	_ = json.Unmarshal([]byte(node.Annotations["rlark.io/maintenance"]), &maintenance)
-	if maintenance.Of != "request "+request { // it is of other work
-		maintenance.State, maintenance.Why = "", ""
-	}
-	switch {
-	case record.Profile == request, maintenance.State == "lowering", maintenance.State == "acting":
-		return "acting", cmp.Or(maintenance.Why, record.Said)
-	case maintenance.State == "waiting", maintenance.State == "queued":
-		return "waiting", maintenance.Why
-	}
-	return "submitted", ""
 }
