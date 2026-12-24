@@ -35,40 +35,52 @@ func (r *RegistryClient) Archive(ctx context.Context, w io.Writer, images []stri
 	}{SchemaVersion: 2, MediaType: registry.MediaTypeOCIIndex, Manifests: []registry.Descriptor{}}
 	var held []string
 	for _, image := range images {
-		name, digest, _ := strings.Cut(image, "@")
-		_, repository, _ := strings.Cut(name, "/")
-		top, topType, err := r.manifest(ctx, repository, digest)
+		entry, ofPlatform, err := archive.image(ctx, image, platform)
 		if err != nil {
 			return nil, err
 		}
-		data, of, parts, err := r.platformManifest(ctx, repository, top, topType, platform)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", image, err)
+		if ofPlatform {
+			index.Manifests = append(index.Manifests, entry)
+			held = append(held, image)
 		}
-		if data == nil {
-			continue
-		}
-		for _, part := range append(parts.Layers, parts.Config) {
-			if err := archive.blob(ctx, repository, part.Digest, part.Size, nil); err != nil {
-				return nil, err
-			}
-		}
-		if of != "" {
-			if err := archive.blob(ctx, repository, of, int64(len(data)), data); err != nil {
-				return nil, err
-			}
-		}
-		if err := archive.blob(ctx, repository, digest, int64(len(top)), top); err != nil {
-			return nil, err
-		}
-		index.Manifests = append(index.Manifests, registry.Descriptor{MediaType: topType, Digest: digest, Size: int64(len(top)), Annotations: map[string]string{ociImageName: image}})
-		held = append(held, image)
 	}
 	data, _ := json.Marshal(index)
 	if err := archive.write("index.json", int64(len(data)), bytes.NewReader(data)); err != nil {
 		return nil, err
 	}
 	return held, archive.out.Close()
+}
+
+// image writes the blobs and manifests an image has of platform and returns its entry in the layout's index; nothing
+// where it has none of the platform.
+func (a *ociArchive) image(ctx context.Context, image, platform string) (entry registry.Descriptor, ofPlatform bool, err error) {
+	name, digest, _ := strings.Cut(image, "@")
+	_, repository, _ := strings.Cut(name, "/")
+	top, topType, err := a.registry.manifest(ctx, repository, digest)
+	if err != nil {
+		return entry, false, err
+	}
+	data, of, parts, err := a.registry.platformManifest(ctx, repository, top, topType, platform)
+	if err != nil {
+		return entry, false, fmt.Errorf("%s: %w", image, err)
+	}
+	if data == nil {
+		return entry, false, nil
+	}
+	for _, part := range append(parts.Layers, parts.Config) {
+		if err := a.blob(ctx, repository, part.Digest, part.Size, nil); err != nil {
+			return entry, false, err
+		}
+	}
+	if of != "" {
+		if err := a.blob(ctx, repository, of, int64(len(data)), data); err != nil {
+			return entry, false, err
+		}
+	}
+	if err := a.blob(ctx, repository, digest, int64(len(top)), top); err != nil {
+		return entry, false, err
+	}
+	return registry.Descriptor{MediaType: topType, Digest: digest, Size: int64(len(top)), Annotations: map[string]string{ociImageName: image}}, true, nil
 }
 
 // platformManifest is the manifest of platform of an image whose top manifest is top: of an index, its manifest of

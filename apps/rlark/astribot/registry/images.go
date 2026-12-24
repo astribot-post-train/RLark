@@ -130,18 +130,20 @@ func indexPlatforms(manifests []Descriptor) ([]string, *Descriptor) {
 		if entry.Platform == nil || entry.Platform.OS == "unknown" || entry.Annotations[attestationReferenceType] == attestationManifestType || !ValidDigest(entry.Digest) {
 			continue
 		}
-		platforms = append(platforms, platformName(entry.Platform.OS, entry.Platform.Architecture, entry.Platform.Variant))
-		if chosen == nil || (entry.Platform.OS == "linux" && entry.Platform.Architecture == "amd64" && !(chosen.Platform.OS == "linux" && chosen.Platform.Architecture == "amd64")) {
+		platforms = append(platforms, entry.Platform.name())
+		if chosen == nil || entry.Platform.linuxAMD64() && !chosen.Platform.linuxAMD64() {
 			chosen = entry
 		}
 	}
 	return platforms, chosen
 }
 
-func platformName(os, architecture, variant string) string {
-	name := os + "/" + architecture
-	if variant != "" {
-		name += "/" + variant
+func (p Platform) linuxAMD64() bool { return p.OS == "linux" && p.Architecture == "amd64" }
+
+func (p Platform) name() string {
+	name := p.OS + "/" + p.Architecture
+	if p.Variant != "" {
+		name += "/" + p.Variant
 	}
 	return name
 }
@@ -170,17 +172,15 @@ func imageInfoFromManifest(ctx context.Context, read Read, repository string, ma
 		return ImageInfo{}, errRegistryImageUnavailable
 	}
 	var config struct {
-		Created      *time.Time `json:"created"`
-		OS           string     `json:"os"`
-		Architecture string     `json:"architecture"`
-		Variant      string     `json:"variant"`
+		Created *time.Time `json:"created"`
+		Platform
 	}
 	if err := json.Unmarshal(body, &config); err != nil {
 		return ImageInfo{}, errRegistryImageUnavailable
 	}
 	info := ImageInfo{Created: config.Created, Size: size}
 	if config.OS != "" && config.Architecture != "" {
-		info.Platforms = []string{platformName(config.OS, config.Architecture, config.Variant)}
+		info.Platforms = []string{config.Platform.name()}
 	}
 	return info, nil
 }

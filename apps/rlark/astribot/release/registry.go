@@ -206,15 +206,8 @@ func (r *RegistryClient) Copy(ctx context.Context, target *RegistryClient, from,
 		}
 	case registry.MediaTypeOCIManifest, registry.MediaTypeDockerManifest:
 		for _, blob := range append(parts.Layers, parts.Config) {
-			held, err := target.has(ctx, "/v2/"+to+"/blobs/"+blob.Digest)
-			if err != nil {
+			if err := r.copyBlob(ctx, target, from, to, blob); err != nil {
 				return "", err
-			}
-			for attempt := 0; !held; attempt++ {
-				err = r.sendBlob(ctx, target, from, to, blob.Digest, blob.Size)
-				if held = err == nil; !held && (attempt == blobRetries || ctx.Err() != nil) {
-					return "", err
-				}
 			}
 		}
 	default:
@@ -229,6 +222,19 @@ func (r *RegistryClient) Copy(ctx context.Context, target *RegistryClient, from,
 		}
 	}
 	return digest, nil
+}
+
+// copyBlob sends a blob of r into target unless it holds it, again up to blobRetries times when a send fails.
+func (r *RegistryClient) copyBlob(ctx context.Context, target *RegistryClient, from, to string, blob registry.Descriptor) error {
+	if held, err := target.has(ctx, "/v2/"+to+"/blobs/"+blob.Digest); err != nil || held {
+		return err
+	}
+	for attempt := 0; ; attempt++ {
+		err := r.sendBlob(ctx, target, from, to, blob.Digest, blob.Size)
+		if err == nil || attempt == blobRetries || ctx.Err() != nil {
+			return err
+		}
+	}
 }
 
 // sendBlob streams a blob of r into target, whole.
@@ -276,19 +282,26 @@ func (r *RegistryClient) pushBlob(ctx context.Context, repository string, data [
 		if failures++; failures > uploadRetries || ctx.Err() != nil {
 			return "", err
 		}
-		// How far the upload has come: Range 0-<last byte it has>. A registry says 0-0 of an upload that has nothing
-		// yet (distribution's), as of one byte: no chunk is one byte but a blob of one, so 0-0 is nothing.
-		state, err := r.do(ctx, http.MethodGet, location, nil, 0, http.StatusNoContent)
-		if err != nil {
+		if location, start, err = r.uploaded(ctx, location); err != nil {
 			return "", err
-		}
-		_ = state.Body.Close()
-		_, last, _ := strings.Cut(state.Header.Get("Range"), "-")
-		have, _ := strconv.Atoi(last)
-		location, start = r.resolve(state.Header.Get("Location")), 0
-		if have > 0 {
-			start = have + 1
 		}
 	}
 	return blob, r.finish(ctx, location, blob, nil, 0)
+}
+
+// uploaded asks how far the upload at location has come: where it goes on, and how many bytes the registry has.
+func (r *RegistryClient) uploaded(ctx context.Context, location string) (string, int, error) {
+	state, err := r.do(ctx, http.MethodGet, location, nil, 0, http.StatusNoContent)
+	if err != nil {
+		return "", 0, err
+	}
+	_ = state.Body.Close()
+	next := r.resolve(state.Header.Get("Location"))
+	// Range is 0-<last byte it has>. A registry says 0-0 of an upload that has nothing yet (distribution's), as of
+	// one byte: no chunk is one byte but a blob of one, so 0-0 is nothing.
+	_, last, _ := strings.Cut(state.Header.Get("Range"), "-")
+	if have, _ := strconv.Atoi(last); have > 0 {
+		return next, have + 1, nil
+	}
+	return next, 0, nil
 }
