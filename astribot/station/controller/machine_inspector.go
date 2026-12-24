@@ -66,11 +66,11 @@ func (i SSHMachineInspector) Inspect(ctx context.Context, name string, at Machin
 		return seen, err
 	}
 	defer node.Close()
-	output, err := RunNodeSudoScript(ctx, node, installObservationScript, sudo)
+	installed, err := observeInstall(ctx, node, sudo, false)
 	if err != nil {
 		return seen, fmt.Errorf("read whether the machine is a node: %w", err)
 	}
-	seen.NodeHostKey, seen.NodeName = hostKey, parseInstallObservation(output).Node
+	seen.NodeHostKey, seen.NodeName = hostKey, installed.Node
 	if naming := machine.class.Spec.Naming; naming != nil && naming.BodySerial != nil {
 		line, err := runNodeScript(ctx, node, sshlogin.Assign("KEY", naming.BodySerial.Key, "FILE", naming.BodySerial.File)+readBodySerialScript)
 		if err != nil {

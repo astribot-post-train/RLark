@@ -108,6 +108,6 @@ func (s machineStage) observedNode(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer node.Close()
-	output, err := RunNodeSudoScript(ctx, node, installObservationScript, sudo)
-	return parseInstallObservation(output).Node, err
+	seen, err := observeInstall(ctx, node, sudo, false)
+	return seen.Node, err
 }

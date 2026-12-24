@@ -165,11 +165,10 @@ func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err 
 		return false, "", err
 	}
 	defer node.Close()
-	have, err := RunNodeSudoScript(ctx, node, sshlogin.Assign("WITH_INSTALLER", "true")+installObservationScript, sudo)
+	seen, err := observeInstall(ctx, node, sudo, true)
 	if err != nil {
 		return false, "", fmt.Errorf("read the installer on the machine: %w", err)
 	}
-	seen := parseInstallObservation(have)
 	if seen.Installer == digest {
 		return true, "", nil
 	}
@@ -194,15 +193,14 @@ func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err 
 // install runs the installer once. What the machine says of an installer
 // that has run is read; a run whose end is unknown is never started again.
 func (s machineStage) install(ctx context.Context, node *ssh.Client, sudo []byte) (done bool, nodeUID string, err error) {
-	output, err := RunNodeSudoScript(ctx, node, installObservationScript, sudo)
+	seen, err := observeInstall(ctx, node, sudo, false)
 	if err != nil {
 		return false, "", fmt.Errorf("read the machine's installation: %w", err)
 	}
-	seen := parseInstallObservation(output)
-	ranHere := seen.Operation == string(s.op.UID)
+	ranHere, isNode := seen.Operation == string(s.op.UID), seen.Node == s.op.Spec.NodeName
 	succeeded := ranHere && seen.Result == "0"
+	stopped := ranHere && !succeeded                                    // or it is not known how it ended
 	staysVendors := s.op.Spec.Holder == stationv1alpha1.RobotHeldVendor // it becomes no node: its installer's end is the stage's
-	isNode := seen.Node == s.op.Spec.NodeName
 	switch {
 	case seen.Running:
 		return false, "", nil
@@ -210,7 +208,7 @@ func (s machineStage) install(ctx context.Context, node *ssh.Client, sudo []byte
 		return true, "", nil
 	case seen.Node != "" && !isNode:
 		return false, "", fmt.Errorf("%w: it is node %s", ErrNodeAlreadyConfigured, seen.Node)
-	case isNode && !staysVendors && (succeeded || !ranHere):
+	case isNode && !staysVendors && !stopped:
 		return s.existingNode(ctx, node, sudo, seen)
 	case ranHere && seen.Result != "":
 		return false, "", fmt.Errorf("%w: %s", ErrInstallerFailed, seen.Failed)

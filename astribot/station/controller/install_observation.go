@@ -3,11 +3,15 @@ package controller
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/x509"
 	_ "embed"
 	"encoding/base64"
 	"encoding/pem"
 	"strings"
+
+	"github.com/rlinf/rlark/astribot/station/sshlogin"
+	"golang.org/x/crypto/ssh"
 )
 
 //go:embed scripts/install-observation.sh
@@ -26,6 +30,16 @@ type installObservation struct {
 	Failed string
 	// Installer is the digest of the installer the machine holds, where it was asked for.
 	Installer string
+}
+
+// observeInstall reads on the machine what it says of its installation, with the digest of its installer if asked.
+func observeInstall(ctx context.Context, node *ssh.Client, sudo []byte, withInstaller bool) (installObservation, error) {
+	script := installObservationScript
+	if withInstaller {
+		script = sshlogin.Assign("WITH_INSTALLER", "true") + script
+	}
+	output, err := RunNodeSudoScript(ctx, node, script, sudo)
+	return parseInstallObservation(output), err
 }
 
 func parseInstallObservation(output []byte) installObservation {

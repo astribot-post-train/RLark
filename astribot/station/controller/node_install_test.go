@@ -285,6 +285,10 @@ func TestInstallerJoinRunsTheInstallerOnceWithACodeOfItsOwn(t *testing.T) {
 	if _, _, err := stage(stageInstall); !errors.Is(err, ErrInstallerFailed) || !strings.Contains(err.Error(), "no peer has answered") {
 		t.Fatalf("a failed installer says why: %v", err)
 	}
+	robot.observation = "operation=op-uid\nunit=inactive\nresult=0\ncertificate=\nfailed=\n"
+	if _, _, err := stage(stageInstall); !errors.Is(err, ErrInstallerFailed) {
+		t.Fatalf("an installer that ended well and left no node is not started again: %v", err)
+	}
 	robot.observation = "operation=op-uid\nunit=inactive\nresult=0\ncertificate=" + kubeletCertificate(t, "s1u-03-x86") + "\nfailed=\n"
 	if done, uid, err := stage(stageInstall); !done || uid != "node-uid" || err != nil || len(robot.nodeScripts) != 2 {
 		t.Fatalf("a finished installer: %v %q %v, %d scripts", done, uid, err, len(robot.nodeScripts))
