@@ -29,8 +29,7 @@ var joinStages = []string{
 // joinDiskFloor is the free space /var/lib needs for the installer and a node's images.
 const joinDiskFloor = 20 << 30
 
-// joinStageFuncs are the stages' work. Each returns what it read back, or skipped with why it had nothing to do; it
-// records what it found or chose in the Status.Facts of the run's NodeJoin, which is written with its stage.
+// joinStageFuncs are the stages' work, as provisionStageFuncs; one that has nothing to do returns skipped with why.
 var joinStageFuncs = map[string]func(*nodeJoinRun, context.Context) (string, error){
 	stagePrecheck:  (*nodeJoinRun).precheck,
 	stageBundle:    (*nodeJoinRun).bundle,

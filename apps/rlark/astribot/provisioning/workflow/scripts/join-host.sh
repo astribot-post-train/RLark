@@ -1,12 +1,10 @@
 # What a join does on its machine, after host-claim.sh. $marker.identity binds the host to the join's cluster and node
 # ($join_identity).
-#
 # The Gateway (node_join_takeover.go) goes on from the reason a function refuses with:
 #   claim_tunnel  installation_artifacts -> inspect_takeover, then start_takeover
 #   clear_tunnel  worker_credentials     -> clear_tunnel again, with may_reset_worker=yes
 #   clear_tunnel  ownership_missing      -> inspect_takeover, then clear_takeover
-# Before each second step it asks the member's API whether the join's Node is gone, and before a takeover also whose
-# worker inspect_takeover printed. The claim of a takeover finds the host as it was inspected, or fails.
+# Between the two it asks the member's API whether the join's Node is gone, and whose worker inspect_takeover printed.
 tunnel_document=/etc/rlark/station/bootstrap.json
 
 kubelet_credentials() {

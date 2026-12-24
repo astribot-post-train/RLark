@@ -27,13 +27,12 @@ type machineClear struct {
 
 // run undoes what the run did on the machine and takes RLark's login key off it. An untouched machine is only told of.
 func (m machineClear) run(ctx context.Context, untouched bool, steps *clearSteps) error {
-	switch {
-	case untouched && m.undo == nil:
-		steps.did("machine %s untouched (no password, or gone): %s; "+
-			"RLark's login key may be in root's authorized_keys", m.address, m.nothingBegun)
-		return nil
-	case untouched:
-		steps.did("machine %s untouched (no password, or gone): %s", m.address, m.stillThere)
+	if untouched {
+		left := m.stillThere
+		if m.undo == nil {
+			left = m.nothingBegun + "; RLark's login key may be in root's authorized_keys"
+		}
+		steps.did("machine %s untouched (no password, or gone): %s", m.address, left)
 		return nil
 	}
 	machine, err := m.dial(ctx)

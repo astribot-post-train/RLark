@@ -42,15 +42,6 @@ func (req *createClusterProvisionRequest) fillIn() {
 	req.TunnelEndpoint = provisioning.TunnelEndpoint(req.TunnelEndpoint, req.Address)
 }
 
-// clusterProvisionRequest retries a making from the stage it stopped at, or clears it. User, when given, is the account
-// to log in to the machine with from now on (the one given first was refused); MachineGone (clear) says the machine is
-// not there to be put back (reinstalled, returned), and only RLark's own records go.
-type clusterProvisionRequest struct {
-	Password    string `json:"password"`
-	User        string `json:"user"`
-	MachineGone bool   `json:"machine_gone"`
-}
-
 func (g *Service) HandleListClusterProvisions(c *gin.Context) {
 	list, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().List(c.Request.Context(), metav1.ListOptions{})
 	if err != nil {
@@ -65,11 +56,9 @@ func (g *Service) provisionOf(c *gin.Context) (*rlarkv1alpha1.ClusterProvision, 
 }
 
 func (g *Service) HandleGetClusterProvision(c *gin.Context) {
-	p, found := g.provisionOf(c)
-	if !found {
-		return
+	if p, found := g.provisionOf(c); found {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": p})
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": p})
 }
 
 func (g *Service) HandleCreateClusterProvision(c *gin.Context) {
@@ -123,7 +112,7 @@ func clusterProvisionRequestProblem(req createClusterProvisionRequest) string {
 }
 
 func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
-	var req clusterProvisionRequest
+	var req stoppedRunRequest
 	if !g.http.BindJSON(c, &req) {
 		return
 	}
@@ -131,19 +120,14 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 	if !found {
 		return
 	}
-	what := "the making of " + p.Name
+	ctx, what := c.Request.Context(), "the making of "+p.Name
 	err := retryRefusal(what, p.Status.Phase, p.Status.Stage, provisionStages)
+	if err == nil && p.Spec.Machine != nil {
+		p, err = changeAccount(ctx, p, &p.Spec.Machine.User, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
+	}
 	if err != nil {
 		g.respondProvisionError(c, err)
 		return
-	}
-	ctx := c.Request.Context()
-	if p.Spec.Machine != nil {
-		p, err = changeAccount(ctx, p, &p.Spec.Machine.User, req.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
-		if err != nil {
-			g.respondProvisionError(c, err)
-			return
-		}
 	}
 	if !g.newProvisionRun(p.Name, req.Password).start(ctx, p.Status.Stage) {
 		g.respondProvisionError(c, conflict(what+" is running"))
@@ -153,8 +137,7 @@ func (g *Service) HandleRetryClusterProvision(c *gin.Context) {
 }
 
 // HandleClusterProvisionCode answers POST /api/v1/cluster-provisions/:name/code: a code for the machine that becomes
-// the new cluster's control plane, once its site is declared. A new code takes the place of the one before. It is
-// answered once, with the line to run on the machine.
+// the new cluster's control plane, answered once, with the line to run on it. A new code takes the place of the one before.
 func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 	var req nodeadmission.ReissueRequest
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &req, true) {
@@ -179,10 +162,9 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 
 // HandleClearClusterProvision answers POST /api/v1/cluster-provisions/:name/clear: a making that stopped half way,
 // or the record of one whose cluster was deleted, is taken away so that the site, the cluster's name and the machine
-// can be used again. Until then they are held: the SiteNetwork has the site, the control plane's name and the hub by
-// its key, and a new cluster of the name is refused. It answers what it did, a line a step.
+// can be used again. It answers what it did, a line a step.
 func (g *Service) HandleClearClusterProvision(c *gin.Context) {
-	var req clusterProvisionRequest
+	var req stoppedRunRequest
 	if !g.http.BindJSON(c, &req) {
 		return
 	}

@@ -38,6 +38,16 @@ type stagedRecord interface {
 	audit(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState)
 }
 
+// stoppedRunRequest retries a run from the stage it stopped at, or clears it. User, when given, is the account to log in
+// to the machine with from now on; MachineGone (clear) says the machine is not there to be put back.
+type stoppedRunRequest struct {
+	Password string `json:"password"`
+	// SudoPassword is a join's alone.
+	SudoPassword string `json:"sudo_password"`
+	User         string `json:"user"`
+	MachineGone  bool   `json:"machine_gone"`
+}
+
 // skipped is a stage that had nothing to do, and why.
 type skipped string
 

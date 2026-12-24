@@ -54,8 +54,7 @@ func retryRefusal(what string, phase rlarkv1alpha1.ClusterProvisionPhase, stage 
 	if phase != rlarkv1alpha1.ClusterProvisionFailed {
 		return conflict(what + " is " + string(phase) + ": only a stopped one is retried")
 	}
-	// The record may be of a Gateway of another version, as after a rollback: a run from a stage this one does not know
-	// would end the whole Gateway.
+	// A run from a stage this Gateway does not know would end it.
 	if !slices.Contains(stages, stage) {
 		return conflict("the recorded stage of " + what + " is invalid")
 	}

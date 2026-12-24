@@ -31,7 +31,7 @@ type provisionClear struct {
 // startProvisionClear holds the making for its clear, which logs in as the request's user when it gives one, or says why
 // it cannot be cleared.
 func (g *Service) startProvisionClear(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req clusterProvisionRequest,
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, req stoppedRunRequest,
 ) (*provisionClear, error) {
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {

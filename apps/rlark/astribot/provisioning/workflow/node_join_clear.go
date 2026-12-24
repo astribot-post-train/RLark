@@ -29,7 +29,7 @@ type joinClear struct {
 
 // startJoinClear holds the join for its clear, which logs in as the request's user when it gives one, or says why it
 // cannot be cleared.
-func (g *Service) startJoinClear(j *rlarkv1alpha1.NodeJoin, namespace, actor string, request nodeJoinRequest) (*joinClear, error) {
+func (g *Service) startJoinClear(j *rlarkv1alpha1.NodeJoin, namespace, actor string, request stoppedRunRequest) (*joinClear, error) {
 	if j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.nodeJoins.start(j.Name) {
 		return nil, conflict("the join of " + j.Spec.NodeName + " is running")
 	}
@@ -218,11 +218,8 @@ func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 	name := stationv1alpha1.NodeOperationName(j.Spec.ClusterID, requestID)
 	operation := &stationv1alpha1.NodeOperation{
 		TypeMeta: metav1.TypeMeta{APIVersion: stationv1alpha1.GroupVersion.String(), Kind: "NodeOperation"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   r.namespace,
-			Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID)},
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.namespace,
+			Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID)}},
 		Spec: stationv1alpha1.NodeOperationSpec{
 			RequestID: requestID, Action: "Remove", ClusterID: j.Spec.ClusterID,
 			NodeName: j.Spec.NodeName, NodeUID: uid, RequestedBy: r.actor,

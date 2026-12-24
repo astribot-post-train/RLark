@@ -180,11 +180,8 @@ func NeighborSites(network *stationv1alpha1.SiteNetwork, subnet netip.Prefix) []
 	for _, node := range network.Spec.Nodes {
 		for _, endpoint := range node.Endpoints {
 			address, _ := netip.ParseAddrPort(endpoint.Address)
-			if endpoint.Scope != "Site" || !subnet.Contains(address.Addr()) {
-				continue
-			}
-			if site := SiteOf(network, node.ClusterID); site != "" && !slices.Contains(sites, site) {
-				sites = append(sites, site)
+			if endpoint.Scope == "Site" && subnet.Contains(address.Addr()) {
+				sites = append(sites, SiteOf(network, node.ClusterID))
 			}
 		}
 	}

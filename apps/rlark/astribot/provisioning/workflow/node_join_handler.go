@@ -32,15 +32,6 @@ type createNodeJoinRequest struct {
 	TunnelEndpoint string `json:"tunnel_endpoint,omitempty"`
 }
 
-// nodeJoinRequest retries a join from the stage it stopped at, or clears it. User, when given, is the account to log
-// in with from now on; MachineGone (clear) says the machine is not there to be put back.
-type nodeJoinRequest struct {
-	Password     string `json:"password"`
-	SudoPassword string `json:"sudo_password,omitempty"`
-	User         string `json:"user"`
-	MachineGone  bool   `json:"machine_gone"`
-}
-
 // HandleCreateNodeJoin answers POST /api/v1/station/node-joins: it logs in to the machine once, at once, so that a
 // password the machine refuses is said on the form and the node's name is known; then it records the join and runs
 // its stages in the background, from the login it made.
@@ -113,17 +104,15 @@ func (g *Service) nodeJoinOf(c *gin.Context) (*rlarkv1alpha1.NodeJoin, bool) {
 }
 
 func (g *Service) HandleGetNodeJoin(c *gin.Context) {
-	j, found := g.nodeJoinOf(c)
-	if !found {
-		return
+	if j, found := g.nodeJoinOf(c); found {
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, gin.H{"data": j})
 	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"data": j})
 }
 
 // HandleRetryNodeJoin answers POST /api/v1/station/node-joins/:name/retry: a join that stopped goes on from its stage.
 func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
-	var request nodeJoinRequest
+	var request stoppedRunRequest
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
 		return
 	}
@@ -161,7 +150,7 @@ func (g *Service) HandleRetryNodeJoin(c *gin.Context) {
 // submits a UID-bound removal for an interrupted installation. Successful
 // joins can be removed from history without removing their nodes.
 func (g *Service) HandleClearNodeJoin(c *gin.Context) {
-	var request nodeJoinRequest
+	var request stoppedRunRequest
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, true) {
 		return
 	}

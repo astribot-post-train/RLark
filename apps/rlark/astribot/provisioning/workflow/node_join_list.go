@@ -27,12 +27,9 @@ func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID 
 	if err != nil {
 		return nil, err
 	}
-	items := make([]rlarkv1alpha1.NodeJoin, 0, len(joins.Items))
-	for _, j := range joins.Items {
-		if !joinExpired(&j) {
-			items = append(items, j)
-		}
-	}
+	// Never nil: a cluster without joins is answered an empty list.
+	items := append([]rlarkv1alpha1.NodeJoin{}, joins.Items...)
+	items = slices.DeleteFunc(items, func(j rlarkv1alpha1.NodeJoin) bool { return joinExpired(&j) })
 	runningFirst := map[rlarkv1alpha1.ClusterProvisionPhase]int{rlarkv1alpha1.ClusterProvisionRunning: -1}
 	slices.SortStableFunc(items, func(a, b rlarkv1alpha1.NodeJoin) int {
 		return cmp.Or(runningFirst[a.Status.Phase]-runningFirst[b.Status.Phase], b.CreationTimestamp.Compare(a.CreationTimestamp.Time))
@@ -57,11 +54,8 @@ func (g *Service) deleteExpiredJoins(ctx context.Context) error {
 	}
 	var failed []error
 	for _, j := range joins.Items {
-		if !joinExpired(&j) {
-			continue
-		}
-		if err := deleteAsRead(ctx, &j, client.Delete); err != nil {
-			failed = append(failed, err)
+		if joinExpired(&j) {
+			failed = append(failed, deleteAsRead(ctx, &j, client.Delete))
 		}
 	}
 	return errors.Join(failed...)
