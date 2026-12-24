@@ -92,7 +92,7 @@ export function readNodeRestart(
   annotations?: Record<string, string>,
 ): NodeRestartObservation {
   return {
-    request: labels?.[RESTART_REQUEST_LABEL] || undefined,
+    request: labels?.[RESTART_REQUEST_LABEL],
     record: parseJSON<NodeRestartRecord | undefined>(annotations?.[RESTART_STATE_ANNOTATION], undefined),
     maintenance: parseJSON<NodeRestartMaintenance | undefined>(annotations?.[MAINTENANCE_ANNOTATION], undefined),
   };

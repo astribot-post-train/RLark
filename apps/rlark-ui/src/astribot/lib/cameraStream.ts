@@ -79,7 +79,7 @@ export function parseCameraFrame(message: ArrayBuffer): CameraFrame {
   const headers = text.slice(0, end);
   return {
     jpeg: new Uint8Array(message, end + 4),
-    capturedAtMs: numericHeader(headers, "x-camera-capture-ms") || undefined,
+    capturedAtMs: numericHeader(headers, "x-camera-capture-ms"),
     ageSeconds: numericHeader(headers, "x-age-seconds"),
   };
 }

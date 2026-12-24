@@ -220,9 +220,8 @@ export function cameraStreamPath(
 }
 
 export function readCameraAge(header: string | null): number | undefined {
-  if (!header?.trim()) return undefined;
-  const seconds = Number(header);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+  const seconds = Number.parseFloat(header ?? "");
+  return seconds >= 0 ? seconds : undefined;
 }
 
 export function formatCameraMilliseconds(ms: number | undefined): string {

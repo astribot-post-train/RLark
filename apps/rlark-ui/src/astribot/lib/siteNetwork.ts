@@ -72,8 +72,5 @@ export function siteOfCluster(
   view: SiteNetworkView | undefined,
   clusterID: string,
 ) {
-  if (!clusterID) return "";
-  return (
-    view?.sites.find((site) => site.clusters.includes(clusterID))?.name ?? ""
-  );
+  return view?.sites.find((site) => site.clusters.includes(clusterID))?.name ?? "";
 }
