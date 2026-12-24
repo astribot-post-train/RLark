@@ -420,7 +420,7 @@ test("the card stream pauses in a hidden tab, falls back to a still and cleans u
   assert.match(card, /window\.clearInterval\(tick\)/);
   assert.match(card, /window\.cancelAnimationFrame\(painting\)/);
   // The last picture stays (lastShots): its object URL is released when the next one replaces it.
-  assert.match(card, /if \(url\) \{\s*keepShot\(streamView, \{\s*url/);
+  assert.match(card, /if \(url\) keepShot\(streamView, lastShot\(url, last\)\)/);
   assert.match(card, /if \(previous\) window\.setTimeout\(\(\) => URL\.revokeObjectURL\(previous\.url\), 1000\)/);
   assert.doesNotMatch(card, /setFrames\(\{\}\)/);
   assert.match(card, /if \(previousUrl\) URL\.revokeObjectURL\(previousUrl\)/);

@@ -93,6 +93,14 @@ function liveCaption(target: RefObject<HTMLSpanElement | null>, describe: (shot:
   };
 }
 
+// The frame shown last, as a still. A hidden tab has let go of its times.
+const lastShot = (url: string, last?: FrameTimes): CameraSnapshot => ({
+  url,
+  age: last?.ageSeconds,
+  fetchMs: last?.fetchMs ?? 0,
+  receivedAt: last?.receivedAt ?? performance.now(),
+});
+
 type CameraStream = {
   streaming: boolean;
   node: string;
@@ -113,20 +121,7 @@ type CameraStream = {
 // Main camera MJPEG stream. Frames paint straight onto the <img> and metrics/rate straight onto their
 // DOM nodes, throttled by requestAnimationFrame and a 1s tick, so a 30 FPS preview never re-renders React.
 export function useCameraMjpegStream({
-  streaming,
-  node,
-  namespace,
-  streamView,
-  bigName,
-  fps,
-  zh,
-  nodeUID,
-  load,
-  bigImage,
-  metrics,
-  measuredFps,
-  cameraClock,
-  keepShot,
+  streaming, node, namespace, streamView, bigName, fps, zh, nodeUID, load, bigImage, metrics, measuredFps, cameraClock, keepShot,
 }: CameraStream) {
   const [hasLiveFrame, setHasLiveFrame] = useState(false);
 
@@ -173,15 +168,7 @@ export function useCameraMjpegStream({
       window.clearInterval(tick);
       const last = caption.stop();
       const url = urls.release();
-      if (url) {
-        keepShot(streamView, {
-          url,
-          // A hidden tab has let go of the frame's times.
-          age: last?.ageSeconds,
-          fetchMs: last?.fetchMs ?? 0,
-          receivedAt: last?.receivedAt ?? performance.now(),
-        });
-      }
+      if (url) keepShot(streamView, lastShot(url, last));
     };
     // bigName follows streamView and zh, and the refs keep their identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
