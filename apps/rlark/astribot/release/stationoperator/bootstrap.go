@@ -16,7 +16,6 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 const accountNamespace = "station-operator"
@@ -85,16 +84,12 @@ func verifyMemberIdentity(ctx context.Context, inventory dynamic.Interface, mana
 	if registered.Spec.Delisted || registered.DeletionTimestamp != nil {
 		return nil, errors.New("station operator credentials require an active registered member")
 	}
-	reg, err := management.CoreV1().Secrets(release.CredentialNamespace).Get(ctx, release.CredentialName(cluster), metav1.GetOptions{})
+	credential, trusted, err := release.MemberCredential(ctx, management, cluster)
 	if err != nil {
 		return nil, err
 	}
-	if reg.Labels[release.ClusterLabel] != cluster {
+	if credential.Labels[release.ClusterLabel] != cluster {
 		return nil, errors.New("member release credential ownership does not match the requested cluster")
-	}
-	trusted, err := clientcmd.RESTConfigFromKubeConfig(reg.Data[release.CredentialKey])
-	if err != nil {
-		return nil, err
 	}
 	if !verifiesServer(trusted) {
 		return nil, errors.New("registered member credential requires HTTPS with an explicit CA")
