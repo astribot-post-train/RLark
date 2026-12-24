@@ -127,8 +127,12 @@ func addControllers(manager ctrl.Manager, o options) {
 	readiness := controller.ManagementNodeReadiness{Reader: reader}
 	access := controller.NodeClassAccess{Reader: reader, Namespace: o.secretsNamespace}
 
-	nodes := controller.NewNodeReconciler(writer, reader, readiness, controller.DefaultOfflineAfter, time.Now)
-	must(nodes.SetupWithManager(manager), "register node reconciler")
+	must((&controller.NodeReconciler{
+		Client:    writer,
+		Reader:    reader,
+		Readiness: readiness,
+		Now:       time.Now,
+	}).SetupWithManager(manager), "register node reconciler")
 	// The Kubernetes version of each member and of its nodes' kubelets, on its RLark Nodes (the console's 集群管理).
 	must(manager.Add(&controller.KubernetesVersionReporter{
 		Reader:  reader,
