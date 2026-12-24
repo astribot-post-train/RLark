@@ -15,6 +15,9 @@ import (
 
 const stockCheckpointKey = "stock-upgrade-checkpoint"
 
+// stockRecordKeys are the state entries that this executor writes.
+var stockRecordKeys = []string{stockCheckpointKey, "image", "deploy-config", StockAttemptKey}
+
 type stockPhase string
 
 const (
@@ -230,10 +233,8 @@ func (a *stockAttempt) write(ctx context.Context, phase stockPhase) error {
 			if readErr != nil {
 				return errors.Join(err, readErr)
 			}
-			sameCheckpoint := current.UID == next.UID && current.Data[stockCheckpointKey] == next.Data[stockCheckpointKey]
-			sameRelease := current.Data["image"] == next.Data["image"] && current.Data["deploy-config"] == next.Data["deploy-config"] &&
-				current.Data[StockAttemptKey] == next.Data[StockAttemptKey]
-			if !sameCheckpoint || !sameRelease {
+			differs := func(key string) bool { return current.Data[key] != next.Data[key] }
+			if current.UID != next.UID || slices.ContainsFunc(stockRecordKeys, differs) {
 				return err
 			}
 			updated = current
