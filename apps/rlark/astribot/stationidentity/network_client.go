@@ -96,11 +96,6 @@ func (s *NetworkClient) Read(ctx context.Context, cluster, node string) (NodeNet
 	if resp.StatusCode != http.StatusOK {
 		return result, errors.New("Station network query failed")
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16385)).Decode(&result); err != nil {
-		return result, err
-	}
-	if result.State != "current" && result.State != "stale" && result.State != "unreported" {
-		return result, errors.New("invalid Station network response")
-	}
-	return result, nil
+	err = json.NewDecoder(io.LimitReader(resp.Body, 16385)).Decode(&result)
+	return result, err
 }

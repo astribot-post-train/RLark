@@ -179,9 +179,6 @@ func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshak
 	if state.Keyed == nil {
 		state.Keyed = map[string]time.Time{}
 	}
-	if keepalive == 0 {
-		keepalive = 25 * time.Second
-	}
 	round := state.round(peers, handshakes, now)
 	message, waited := round.message(), now.Sub(state.Since)
 	allKeyed := len(round.keyed) > 0 && len(round.missing) == 0
