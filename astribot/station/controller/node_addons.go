@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -21,34 +20,39 @@ import (
 // through the DaemonSet's selector.
 const addonNameLabel = "rlark.io/addon-name"
 
-// addonsReady says whether every Addon the class names has a ready pod of
-// one of its DaemonSets on the node.
-func (d *InstallerJoinDriver) addonsReady(ctx context.Context, op *stationv1alpha1.NodeOperation, addons []string) (bool, error) {
+// verifyAddons is done when every Addon the class names has a ready pod on the node.
+func (s machineStage) verifyAddons(ctx context.Context) (done bool, nodeUID string, err error) {
+	addons := s.class.Spec.Addons
 	if len(addons) == 0 {
-		return true, nil
+		return true, s.op.Status.NodeUID, nil
 	}
-	member, err := memberClient(ctx, d.Members, op)
+	member, err := memberClient(ctx, s.Members, s.op)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	for _, addon := range addons {
-		sets, err := member.AppsV1().DaemonSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: addonNameLabel + "=" + addon})
-		if err != nil {
-			return false, fmt.Errorf("list the DaemonSets of Addon %s: %w", addon, err)
-		}
-		ready := false
-		for _, set := range sets.Items {
-			setReady, err := readyOn(ctx, member, set, op.Spec.NodeName)
-			if err != nil {
-				return false, fmt.Errorf("list the pods of Addon %s: %w", addon, err)
-			}
-			ready = ready || setReady
-		}
-		if !ready {
-			return false, nil
+		if ready, err := addonReady(ctx, member, addon, s.op.Spec.NodeName); !ready || err != nil {
+			return false, "", err
 		}
 	}
-	return true, nil
+	return true, s.op.Status.NodeUID, nil
+}
+
+// addonReady says whether one of an Addon's DaemonSets has a ready pod on the node.
+func addonReady(ctx context.Context, member kubernetes.Interface, addon, nodeName string) (bool, error) {
+	sets, err := member.AppsV1().DaemonSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: addonNameLabel + "=" + addon})
+	if err != nil {
+		return false, fmt.Errorf("list the DaemonSets of Addon %s: %w", addon, err)
+	}
+	ready := false
+	for _, set := range sets.Items {
+		setReady, err := readyOn(ctx, member, set, nodeName)
+		if err != nil {
+			return false, fmt.Errorf("list the pods of Addon %s: %w", addon, err)
+		}
+		ready = ready || setReady
+	}
+	return ready, nil
 }
 
 // readyOn says whether the DaemonSet has a ready pod on the node.

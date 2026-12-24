@@ -135,8 +135,9 @@ func (s machineStage) resume(ctx context.Context) (done bool, nodeUID string, er
 // declare says on the Node a resumed robot registered what it was installed from (resume.sh), as the installer does
 // (bootstrap/lib.sh, node_install): its return deleted the Node that said so, and nothing was installed since. The uid
 // makes the patch conditional: it lands on the Node VerifyNode found, or fails.
-func (d *InstallerJoinDriver) declare(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
-	member, err := memberClient(ctx, d.Members, op)
+func (s machineStage) declare(ctx context.Context) (done bool, nodeUID string, err error) {
+	op := s.op
+	member, err := memberClient(ctx, s.Members, op)
 	if err != nil {
 		return false, "", err
 	}

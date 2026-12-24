@@ -67,12 +67,31 @@ type machineStage struct {
 	op *stationv1alpha1.NodeOperation
 }
 
+// machineStages are the stages that log in to the operation's machine or need its class.
+var machineStages = map[string]func(machineStage, context.Context) (done bool, nodeUID string, err error){
+	stagePreflight:          machineStage.preflight,
+	stageUplink:             machineStage.uplink,
+	stagePush:               machineStage.push,
+	stageInstall:            machineStage.install,
+	stageVerifyAddons:       machineStage.verifyAddons,
+	stageRotateEntryHostKey: machineStage.rotateEntryHostKey,
+	stageIdle:               machineStage.idle,
+	stageResume:             machineStage.resume,
+	stageDeclare:            machineStage.declare,
+	stageSettle:             machineStage.settle,
+	stagePark:               machineStage.park,
+}
+
 func (d *InstallerJoinDriver) Execute(
 	ctx context.Context, op *stationv1alpha1.NodeOperation, stage string,
 ) (done bool, nodeUID string, err error) {
 	// Hold only writes the NodeAdmission: it reads neither the class nor its passwords.
 	if stage == stageHold {
 		return d.hold(ctx, op)
+	}
+	run, known := machineStages[stage]
+	if !known {
+		return false, "", fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
 	}
 	machine, err := d.Access.machine(ctx, op.Spec.NodeClass, MachineAddress{
 		Entry:        op.Spec.SSH.Jump.Address,
@@ -84,36 +103,7 @@ func (d *InstallerJoinDriver) Execute(
 		return false, "", err
 	}
 	defer machine.accounts.clear()
-	s := machineStage{InstallerJoinDriver: d, classMachine: machine, op: op}
-	switch stage {
-	case stagePreflight:
-		if isRejoin(op) {
-			return s.rejoin(ctx)
-		}
-		return s.preflight(ctx)
-	case stageUplink:
-		return s.uplink(ctx)
-	case stagePush:
-		return s.push(ctx)
-	case stageInstall:
-		return s.install(ctx)
-	case stageVerifyAddons:
-		done, err = d.addonsReady(ctx, op, machine.class.Spec.Addons)
-		return done, op.Status.NodeUID, err
-	case stageRotateEntryHostKey:
-		return s.rotateEntryHostKey(ctx)
-	case stageIdle:
-		return s.idle(ctx)
-	case stageResume:
-		return s.resume(ctx)
-	case stageDeclare:
-		return d.declare(ctx, op)
-	case stageSettle:
-		return s.settle(ctx)
-	case stagePark:
-		return s.park(ctx)
-	}
-	return false, "", fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
+	return run(machineStage{InstallerJoinDriver: d, classMachine: machine, op: op}, ctx)
 }
 
 func (s machineStage) admissionName() types.NamespacedName {
@@ -124,8 +114,11 @@ func (s machineStage) admission(ctx context.Context) (*stationv1alpha1.NodeAdmis
 	return readAdmission(ctx, s.Reader, s.op.Namespace, s.op.Spec.Admission)
 }
 
-// preflight checks that the installer can run on the machine.
+// preflight checks that the installer can run on the machine; of a rejoin it is the whole operation.
 func (s machineStage) preflight(ctx context.Context) (done bool, nodeUID string, err error) {
+	if isRejoin(s.op) {
+		return s.rejoin(ctx)
+	}
 	node, sudo, _, err := s.dialNode(ctx)
 	if err != nil {
 		return false, "", err
