@@ -87,23 +87,7 @@ func (v *cameraViewer) refuse(_ *gin.Context, status int, _ ErrorKind, message s
 // the newest one, so none is queued for it.
 func (v *cameraViewer) relay(stream io.Reader) {
 	v.dial.Stop()
-	latest := make(chan []byte, 1)
-	go func() {
-		defer close(latest)
-		parts := textproto.NewReader(bufio.NewReaderSize(stream, 64<<10))
-		for {
-			frame, err := nextCameraFrame(parts)
-			if err != nil {
-				return
-			}
-			select {
-			case <-latest:
-			default:
-			}
-			latest <- frame
-		}
-	}()
-
+	latest := latestCameraFrames(stream)
 	for {
 		select {
 		case <-v.gone:
@@ -123,6 +107,27 @@ func (v *cameraViewer) relay(stream io.Reader) {
 			}
 		}
 	}
+}
+
+// latestCameraFrames holds the newest frame of the stream not taken yet, and is closed when the stream ends.
+func latestCameraFrames(stream io.Reader) <-chan []byte {
+	latest := make(chan []byte, 1)
+	go func() {
+		defer close(latest)
+		parts := textproto.NewReader(bufio.NewReaderSize(stream, 64<<10))
+		for {
+			frame, err := nextCameraFrame(parts)
+			if err != nil {
+				return
+			}
+			select {
+			case <-latest:
+			default:
+			}
+			latest <- frame
+		}
+	}()
+	return latest
 }
 
 // nextCameraFrame reads one part of the camera service's multipart stream by its Content-Length, without waiting for

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -18,11 +19,14 @@ type rollCallResult struct {
 	Phase     string `json:"phase,omitempty"`
 }
 
-func (r ControlRoutes) rollCall(c *gin.Context, action, id string, robots []robotRef, allows func(metav1.Object) bool) {
+func isUUIDv4(id string) bool {
 	parsed, err := uuid.Parse(id)
-	validID := err == nil && parsed.Version() == 4 && parsed.Variant() == uuid.RFC4122 && parsed.String() == id
-	validRequest := validID || action == "roll_call_status" && id == ""
-	if len(robots) != 1 || robots[0].NodeUID == "" || !validRequest {
+	return err == nil && parsed.Version() == 4 && parsed.Variant() == uuid.RFC4122 && parsed.String() == id
+}
+
+func (r ControlRoutes) rollCall(c *gin.Context, action, id string, robots []robotRef, allows func(metav1.Object) bool) {
+	identified := isUUIDv4(id) || action == "roll_call_status" && id == ""
+	if len(robots) != 1 || robots[0].NodeUID == "" || !identified {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "roll call requires one robot with its site node_uid and a UUID v4 request_id (optional for status)")
 		return
 	}
@@ -58,33 +62,34 @@ func (r ControlRoutes) runRollCall(ctx context.Context, action, id string, robot
 	}
 	request := map[string]any{"action": action, "request_id": id, "node_uid": robot.NodeUID}
 	if action == "roll_call" {
-		if status, reason := undriven(node); reason != "" {
-			return poseAnswer{status: status, Reason: reason}
-		}
-		// Use the registered robot number. A caller cannot choose text for the speaker.
-		number := node.Labels[RobotIDLabel]
-		if number == "" {
-			return poseAnswer{status: http.StatusConflict, Reason: "missing_robot_id"}
-		}
-		request["robot_id"] = number
-		request["action"] = "roll_call_check"
-		check := r.askRollCall(ctx, robot, actor, request)
-		if check.status == http.StatusBadRequest && check.Reason == "" {
-			return poseAnswer{status: http.StatusConflict, Reason: "roll_call_unavailable"}
-		}
-		if check.status != http.StatusOK || check.Phase != "" {
-			return rollCallAnswer(check, http.StatusBadGateway, "not_started")
-		}
-		if len(check.Before) == 0 || ctx.Err() != nil {
-			return poseAnswer{status: http.StatusBadGateway, Reason: "not_started"}
-		}
-		request["action"], request["before"] = action, check.Before
+		return r.startRollCall(ctx, node, robot, actor, request)
 	}
-	answer := r.askRollCall(ctx, robot, actor, request)
-	if action == "roll_call" {
-		return rollCallAnswer(answer, http.StatusGatewayTimeout, "unknown")
+	return rollCallAnswer(r.askRollCall(ctx, robot, actor, request), http.StatusBadGateway, "unconfirmed")
+}
+
+// startRollCall has the robot permit the roll call and then starts it on the permit.
+func (r ControlRoutes) startRollCall(ctx context.Context, node *rlarkv1alpha1.Node, robot robotRef, actor string, request map[string]any) poseAnswer {
+	if status, reason := undriven(node); reason != "" {
+		return poseAnswer{status: status, Reason: reason}
 	}
-	return rollCallAnswer(answer, http.StatusBadGateway, "unconfirmed")
+	// Use the registered robot number. A caller cannot choose text for the speaker.
+	number := node.Labels[RobotIDLabel]
+	if number == "" {
+		return poseAnswer{status: http.StatusConflict, Reason: "missing_robot_id"}
+	}
+	request["robot_id"], request["action"] = number, "roll_call_check"
+	check := r.askRollCall(ctx, robot, actor, request)
+	if check.status == http.StatusBadRequest && check.Reason == "" {
+		return poseAnswer{status: http.StatusConflict, Reason: "roll_call_unavailable"}
+	}
+	if check.status != http.StatusOK || check.Phase != "" {
+		return rollCallAnswer(check, http.StatusBadGateway, "not_started")
+	}
+	if len(check.Before) == 0 || ctx.Err() != nil {
+		return poseAnswer{status: http.StatusBadGateway, Reason: "not_started"}
+	}
+	request["action"], request["before"] = "roll_call", check.Before
+	return rollCallAnswer(r.askRollCall(ctx, robot, actor, request), http.StatusGatewayTimeout, "unknown")
 }
 
 func (r ControlRoutes) askRollCall(ctx context.Context, robot robotRef, actor string, request map[string]any) poseAnswer {

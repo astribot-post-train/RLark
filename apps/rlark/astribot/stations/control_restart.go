@@ -27,6 +27,17 @@ type RobotRestart struct {
 	At     time.Time `json:"at"`
 }
 
+type robotRestartRequest struct {
+	Level     string `json:"level"`
+	Holder    string `json:"holder"`
+	RequestID string `json:"request_id"`
+}
+
+func (request robotRestartRequest) valid() bool {
+	return (request.Level == "driver" || request.Level == "power") && request.Holder != "" &&
+		request.RequestID != "" && len(validation.IsValidLabelValue(request.RequestID)) == 0
+}
+
 // restart answers POST /api/v1/rlinf.io/v1alpha1/nodes/{name}/robot-restart:
 // the Run that holds the robot asks it to restart its driver (level driver:
 // the driver stopped, the arms let sink, the driver started) or also its
@@ -36,13 +47,8 @@ type RobotRestart struct {
 // station is not marked. The same request_id asked again is
 // answered with the request it already is.
 func (r ControlRoutes) restart(c *gin.Context) {
-	var request struct {
-		Level     string `json:"level"`
-		Holder    string `json:"holder"`
-		RequestID string `json:"request_id"`
-	}
-	if err := c.ShouldBindJSON(&request); err != nil || request.Level != "driver" && request.Level != "power" || request.Holder == "" ||
-		request.RequestID == "" || len(validation.IsValidLabelValue(request.RequestID)) != 0 {
+	var request robotRestartRequest
+	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
 		r.RespondError(c, http.StatusBadRequest, InvalidBody, "level must be driver or power, holder the claim's holder and request_id a label value of 1 to 63 characters")
 		return
 	}
