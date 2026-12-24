@@ -553,6 +553,18 @@ func TestCalicoIsSetToTheCluster(t *testing.T) {
 	}
 }
 
+// Swap turned on since the images phase is refused before the kubelet is replaced.
+func TestSwapIsRefusedBeforeTheKubeletIsReplaced(t *testing.T) {
+	h := newHost(t)
+	h.write("node/kubelet", "old")
+	output, err := h.run(`set -eu; . ./lib.sh; . ./lib-kubelet.sh; . ./upgrade-kubelet.sh; refuse_swap() { fail "swap is on"; }; phase_kubelet`,
+		"KUBE_VERSION=v1.37.0", "from=v1.36.6", "keep="+h.path("keep"), "BIN="+h.path("node"))
+	kept, _ := os.ReadFile(h.path("node/kubelet"))
+	if err == nil || !strings.Contains(output, "swap is on") || string(kept) != "old" || strings.Contains(h.calls(), "systemctl") {
+		t.Fatalf("%v, the kubelet is %q\n%s%s", err, kept, output, h.calls())
+	}
+}
+
 // The watchdog of an upgrade puts the node's old kubelet and its configuration back by itself, and says how that went.
 func TestTheWatchdogPutsTheOldKubeletBack(t *testing.T) {
 	for healthy, want := range map[string]struct {

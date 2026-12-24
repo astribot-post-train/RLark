@@ -3,9 +3,9 @@
 # it as a host process from a Job that upgrade-cluster.sh pins to the node.
 #   PHASE=images    import and pin this version's images (phase_images)
 #   PHASE=control   run kubeadm upgrade apply/node (upgrade-control.sh)
-#   PHASE=runtime   bring containerd-fleet to the bundle's version (phase_runtime)
+#   PHASE=runtime   bring containerd-fleet to the bundle's version (upgrade-runtime.sh)
 #   PHASE=kubelet   replace kubelet/kubectl behind a rollback watchdog (upgrade-kubelet.sh)
-#   PHASE=confirm   disarm watchdog and apply bundle settings/annotations (phase_confirm)
+#   PHASE=confirm   disarm watchdog and apply bundle settings/annotations (upgrade-confirm.sh)
 #   PHASE=rollback  restore previous binaries, config, and etcd snapshot (upgrade-rollback.sh)
 # Replaced files are kept under /var/backups/rlark-kube-upgrade.
 set -eu
@@ -14,7 +14,7 @@ set -eu
 . "$B/lib-runtime.sh"
 . "$B/lib-kubelet.sh"
 . "$B/lib-etcd.sh"
-for part in control kubelet rollback; do . "$B/upgrade-$part.sh"; done
+for part in control runtime kubelet confirm rollback; do . "$B/upgrade-$part.sh"; done
 # What the watchdog of the kubelet phase works with on the node.
 WATCH=/var/lib/rlark/kube-upgrade
 
@@ -39,8 +39,9 @@ kubelet_takes_swap() {
   grep -rqs '^failSwapOn: *false' /var/lib/kubelet/config.yaml $KUBELET_CONF_D || [ "$(kubelet_flag fail-swap-on)" = false ]
 }
 # refuse_swap: a kubelet checks for swap only when it starts: where swap was turned on under a running one, no kubelet
-# starts again, the old one included. Asked by every phase: the images phase, the first on every node, refuses
-# before the cluster's control plane is upgraded, and swap may be turned on between two phases.
+# starts again, the old one included. Asked with the images, before the cluster's control plane is upgraded, and again
+# before the kubelet is replaced: swap may be turned on in between. Not asked to confirm: a refusal there would leave
+# the watchdog to restart a kubelet that runs.
 refuse_swap() {
   if [ "$(wc -l < /proc/swaps)" -gt 1 ] && ! kubelet_takes_swap; then
     fail "swap is on ($(sed -n 2p /proc/swaps | cut -d' ' -f1)) and this node's kubelet is not configured for it" \
@@ -50,6 +51,7 @@ refuse_swap() {
 }
 
 phase_images() {
+  refuse_swap
   # The control plane's images on every node: CoreDNS, which the control
   # plane's upgrade replaces, may be placed on any of them, and a node may
   # reach no registry that has it (a robot).
@@ -58,67 +60,8 @@ phase_images() {
   stamp "images of $KUBE_VERSION imported and pinned"
 }
 
-phase_runtime() {
-  bundled=$("$B/bin/containerd" --version | awk '{print $3}' | sed 's/^v//')
-  running=$("/proc/$(socket_pid "$SOCKET")/exe" --version | awk '{print $3}' | sed 's/^v//')
-  newest=$(printf '%s\n%s\n' "$bundled" "$running" | sort -V | tail -1)
-  if [ "$running" = "$newest" ]; then
-    stamp "the kubelet runs on containerd $running ($SOCKET), not older than the bundle's $bundled: kept"
-    return 0
-  fi
-  # A machine's own containerd stays: it may hold what the machine needs of
-  # it (the NVIDIA runtime of a GPU node), and the kubelet runs on it.
-  if [ "$SOCKET" != $OWN_SOCKET ]; then
-    stamp "the kubelet runs on the machine's containerd $running ($SOCKET): kept"
-    return 0
-  fi
-  install -d /opt/rlark/bin
-  for binary in containerd containerd-shim-runc-v2 ctr runc; do
-    replace_binary "$B/bin/$binary" "/opt/rlark/bin/$binary"
-  done
-  # KillMode=process: the shims, and with them the containers, go on.
-  systemctl restart containerd-fleet
-  retry 60 2 "containerd-fleet does not answer 2 min after its restart: journalctl -u containerd-fleet" \
-    /opt/rlark/bin/ctr -a $OWN_SOCKET version
-  stamp "containerd-fleet $running -> $bundled; its containers went on running"
-}
-
-phase_confirm() {
-  [ "$from" = "$KUBE_VERSION" ] || fail "the node runs $from, not $KUBE_VERSION: $(cat "$WATCH/restored" 2>/dev/null)"
-  disarm
-  stamp "watchdog removed: the node stays on $KUBE_VERSION"
-  renew_tunnel_service
-  # The kubelet's settings of this bundle, on a node the installer made.
-  if [ -e $KUBELET_CONF_D/10-rlark.conf ]; then
-    kubelet_changed=
-    kubelet_settings
-    if [ -n "$kubelet_changed" ]; then systemctl restart kubelet; fi
-    stamp "the kubelet has this bundle's settings"
-  fi
-  # The bundle is this one now, the site settings are the ones the node was installed from.
-  annotate_install "$node" "rlark.io/node-install-spec=$(install_spec "$(cat /etc/rlark/node-install 2>/dev/null)")" \
-    rlark.io/node-install-state=ok
-}
-
-# renew_tunnel_service: a node whose tunnel is a host service gets the bundle's
-# station-gateway and its unit. The program is station-agent-host's to keep after that,
-# at its image's version; the unit is nobody else's. The interface stays up across the restart.
-renew_tunnel_service() {
-  systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 || return 0
-  ! cmp -s "$B/bin/station-gateway" /opt/rlark/bin/station-gateway || return 0
-  TUNNEL_INTERFACE=$("$B/station-bootstrap" document-interface "$(tunnel_document)")
-  install -m 755 "$B/bin/station-gateway" /opt/rlark/bin/station-gateway
-  changed=
-  tunnel_service
-  [ "$changed" = tunnel ] || systemctl restart rlark-station-gateway
-  stamp "the tunnel service runs the station-gateway of this bundle"
-}
-
 find_node
-if [ "$PHASE" != rollback ]; then
-  install -d "$keep"
-  refuse_swap
-fi
+[ "$PHASE" = rollback ] || install -d "$keep"
 case $PHASE in
 images) phase_images ;;
 control) phase_control ;;

@@ -5,28 +5,32 @@
 phase_control() {
   phase_images
   keep_before_upgrade
-  options=
-  # kubeadm writes the kubelet's configuration anew from the cluster's.
+  set --
   if [ -s "$keep/kubelet-overrides.yaml" ]; then
-    install -d "$keep/patches"
-    cp "$keep/kubelet-overrides.yaml" "$keep/patches/kubeletconfiguration+merge.yaml"
-    options="--patches $keep/patches"
-    stamp "kept from this node's kubelet configuration:" \
-      "$(grep -v -E '^(apiVersion|kind):' "$keep/kubelet-overrides.yaml" | grep -E '^[a-zA-Z]' | cut -d: -f1 | tr '\n' ' ')"
+    patch_own_kubelet_settings
+    set -- --patches "$keep/patches"
   fi
   install -m 755 "$B/bin/kubeadm" "$BIN/kubeadm"
   preflight=$(cgroup_v1)
-  if [ -n "$preflight" ]; then options="$options --ignore-preflight-errors=$preflight"; fi
+  if [ -n "$preflight" ]; then set -- "$@" "--ignore-preflight-errors=$preflight"; fi
   if [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
-    logged "$keep/upgrade-node.log" "kubeadm upgrade node" kubeadm upgrade node $options
+    logged "$keep/upgrade-node.log" "kubeadm upgrade node" kubeadm upgrade node "$@"
     stamp "node configuration at $KUBE_VERSION"
   elif [ "$(control_plane_versions)" = "$KUBE_VERSION" ]; then
     rewrite_controller_manager
   else
-    logged "$keep/upgrade-apply.log" "kubeadm upgrade apply" \
-      kubeadm upgrade apply "$KUBE_VERSION" --yes $options
+    logged "$keep/upgrade-apply.log" "kubeadm upgrade apply" kubeadm upgrade apply "$KUBE_VERSION" --yes "$@"
     stamp "control plane at $KUBE_VERSION"
   fi
+}
+
+# patch_own_kubelet_settings: kubeadm, which writes the kubelet's configuration anew from the
+# cluster's, is given this node's own settings as a patch.
+patch_own_kubelet_settings() {
+  install -d "$keep/patches"
+  cp "$keep/kubelet-overrides.yaml" "$keep/patches/kubeletconfiguration+merge.yaml"
+  stamp "kept from this node's kubelet configuration:" \
+    "$(grep -v -E '^(apiVersion|kind):' "$keep/kubelet-overrides.yaml" | grep -E '^[a-zA-Z]' | cut -d: -f1 | tr '\n' ' ')"
 }
 
 # control_plane_versions: the versions this node's control-plane components run, one a line.

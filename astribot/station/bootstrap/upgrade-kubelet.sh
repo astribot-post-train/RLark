@@ -11,6 +11,7 @@ disarm() {
 }
 
 phase_kubelet() {
+  refuse_swap
   if [ "$from" = "$KUBE_VERSION" ]; then
     stamp "the kubelet is already $KUBE_VERSION"
     return 0
