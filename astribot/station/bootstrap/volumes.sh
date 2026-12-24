@@ -20,7 +20,6 @@ CTR=$(ctr_of "$SOCKET")
 RUNTIME=$(ps -o unit= -p "$(socket_pid "$SOCKET")")
 # Where a new volume is mounted while its data is copied in.
 COPY=/var/lib/rlark/volumes/.copy
-declared_volumes() { echo "$NODE_VOLUMES" | tr , ' '; }
 annotate() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf annotate node "$NODE" --overwrite "rlark.io/node-volumes=$1" >/dev/null 2>&1 || true; }
 # The Job that started this has ended: the node says how it went.
 trap '[ $? = 0 ] || annotate failed' EXIT

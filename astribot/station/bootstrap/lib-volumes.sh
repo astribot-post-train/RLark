@@ -2,12 +2,13 @@
 # The room a node needs on the machine's disk, and its volumes there (NODE_VOLUMES).
 # Sourced after lib.sh by install.sh, control-plane.sh and volumes.sh.
 
+declared_volumes() { echo "${NODE_VOLUMES:-}" | tr , ' '; }
 # disk [MIN_FREE_PERCENT]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
 # new volumes are made; where the kubelet and its runtime both have volumes it
 # only has to fit them.
 disk() {
   need=0
-  for volume in $(echo "${NODE_VOLUMES:-}" | tr , ' '); do
+  for volume in $(declared_volumes); do
     [ -e "$(volume_image "$volume")" ] || need=$((need + $(volume_bytes "$volume") / 1024))
     path=$(volume_path "$volume")
     mountpoint -q "$path" || [ -z "$(ls -A "$path" 2>/dev/null)" ] ||
@@ -30,7 +31,7 @@ disk() {
 # every boot. Its blocks are taken when it is made, so what fills the machine's
 # disk later does not fill it. A volume is never resized nor removed: a person's call.
 volumes() {
-  for volume in $(echo "${NODE_VOLUMES:-}" | tr , ' '); do
+  for volume in $(declared_volumes); do
     volume_make "$volume"
     volume_mount "$volume"
   done
