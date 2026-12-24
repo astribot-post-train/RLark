@@ -100,8 +100,8 @@ func (s Service) SetHolder(
 }
 
 // holder is who holds the robot, and whether its last change of hands stopped; refused while one is under way or when
-// nobody ever held it. A Machine without an admission (its change of hands was withdrawn, or it joined before robots
-// could change hands) is held as its NodeAdmission says, as station-controller reads it too.
+// nobody ever held it. Withdraw takes the Machine's admission back: its robot is held as its NodeAdmission says, as
+// station-controller reads it too.
 func (s Service) holder(
 	ctx context.Context, machine *stationv1alpha1.Machine, namespace string,
 ) (holder string, stopped bool, refused *refuse.Refusal) {
