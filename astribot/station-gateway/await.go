@@ -13,19 +13,7 @@ import (
 )
 
 // propagation is Station API's answer to a node that waits for its peers (/v1/network/propagation).
-type propagation struct {
-	State   json.RawMessage `json:"state"`
-	Message string          `json:"message"`
-	Failure string          `json:"failure"`
-}
-
-// propagationRequest asks for that answer. State is what the last answer gave to send back, the
-// node's own handshakes are by the peer's key.
-type propagationRequest struct {
-	nodeapi.KeyProof
-	State      json.RawMessage      `json:"state,omitempty"`
-	Handshakes map[string]time.Time `json:"handshakes"`
-}
+type propagation = nodeapi.PropagationAnswer[json.RawMessage]
 
 // awaiter waits until a dialled peer completes a tunnel handshake, or fails when Station API's
 // verdict on peer reports says none will.
@@ -106,7 +94,7 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 			return out, nil
 		},
 		ask: func(state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
-			url, status, data, err := api.ask("/v1/network/propagation", &propagationRequest{State: state, Handshakes: handshakes})
+			url, status, data, err := api.ask("/v1/network/propagation", &nodeapi.PropagationRequest[json.RawMessage]{State: state, Handshakes: handshakes})
 			if err != nil {
 				return propagation{}, err
 			}

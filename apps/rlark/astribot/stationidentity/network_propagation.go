@@ -186,17 +186,10 @@ func JudgePropagation(state *PropagationState, peers []PeerPropagation, handshak
 	return message, nil
 }
 
-type propagationRequest struct {
-	nodeapi.KeyProof
-	State PropagationState `json:"state"`
-	// Handshakes are the node's own last handshakes, by the peer's key.
-	Handshakes map[string]time.Time `json:"handshakes,omitempty"`
-}
-
 // ServePropagation answers a node that waits for its peers to take its key (station-gateway --await-peers), for its
 // own identity: its peers' reports of it and the verdict of JudgePropagation, with the state it sends back next time.
 func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Request) {
-	var request propagationRequest
+	var request nodeapi.PropagationRequest[PropagationState]
 	if !decodeBody(w, r, &request) || !d.proven(w, request.KeyProof) {
 		return
 	}
@@ -221,9 +214,12 @@ func (d *NetworkDocuments) ServePropagation(w http.ResponseWriter, r *http.Reque
 		request.State.Since = now
 	}
 	message, verdict := JudgePropagation(&request.State, peers, request.Handshakes, keepalive, "", now)
-	answer := map[string]any{"peers": peers, "state": request.State, "message": message}
+	answer := struct {
+		nodeapi.PropagationAnswer[PropagationState]
+		Peers []PeerPropagation `json:"peers"`
+	}{nodeapi.PropagationAnswer[PropagationState]{State: request.State, Message: message}, peers}
 	if verdict != nil {
-		answer["failure"] = verdict.Error()
+		answer.Failure = verdict.Error()
 	}
 	writeJSON(w, http.StatusOK, answer)
 }

@@ -16,6 +16,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 func TestStatusOmitsSecretsAndShowsHandshake(t *testing.T) {
@@ -80,7 +81,7 @@ func TestObservedPeersCarryKeyHandshakeAndCountersOnly(t *testing.T) {
 // file its test reads (TestAgentForwardsWhatTheGatewayStates in
 // apps/rlark/astribot/stationidentity).
 func TestObservationStatesTheProgram(t *testing.T) {
-	observed := observation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC), Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []peerObservation{}}
+	observed := observation{ObservedAt: time.Date(2026, 11, 14, 1, 2, 3, 0, time.UTC), Interface: "st-wg0", Addresses: []string{"10.254.240.9/32"}, Peers: []nodeapi.WireguardPeer{}}
 	observed.Gateway.DocumentLevel, observed.Gateway.Digest = tunneldoc.DocumentLevel, strings.Repeat("ab", 32)
 	data, err := json.Marshal(observed)
 	if err != nil {

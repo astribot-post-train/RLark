@@ -84,6 +84,39 @@ type LinkAction struct {
 	Result string `json:"result"`
 }
 
+// PropagationRequest asks how far the node's key has come to the peers it
+// dials. State is what the last answer gave: only Station API reads it, so
+// the node holds it as raw JSON and sends it back as it came.
+type PropagationRequest[State any] struct {
+	KeyProof
+	State State `json:"state,omitempty"`
+	// Handshakes are the node's own last handshakes, by the peer's key.
+	Handshakes map[string]time.Time `json:"handshakes"`
+}
+
+// PropagationAnswer says where the wait for the peers stands; Failure is why
+// it will not end.
+type PropagationAnswer[State any] struct {
+	State   State  `json:"state"`
+	Message string `json:"message"`
+	Failure string `json:"failure,omitempty"`
+}
+
+// WireguardPeer is what a node knows of one peer of its tunnel, in the
+// observation the gateway leaves for station-agent to report.
+type WireguardPeer struct {
+	PublicKey string `json:"publicKey"`
+	WireguardTraffic
+}
+
+// WireguardTraffic tells of a peer that has dropped off whether a session
+// formed and whether anything still arrives. Station API stores it as it is.
+type WireguardTraffic struct {
+	LatestHandshake *time.Time `json:"latestHandshake,omitempty"`
+	ReceivedBytes   int64      `json:"receivedBytes,omitempty"`
+	SentBytes       int64      `json:"sentBytes,omitempty"`
+}
+
 // MaxHosts is how many hosts one report of a discovery scan holds.
 const MaxHosts = 256
 

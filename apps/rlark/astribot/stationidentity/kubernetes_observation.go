@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -218,12 +219,12 @@ func observationStatus(evidence Evidence, observation Observation, wireguard *wi
 		// The peers are stored by member name, and always written: a merge patch keeps what it does not name.
 		type namedPeer struct {
 			Name string `json:"name"`
-			wireguardTraffic
+			nodeapi.WireguardTraffic
 		}
 		peers := make([]namedPeer, 0, len(wireguard.Peers))
 		for _, peer := range wireguard.Peers {
 			if name := members[peer.PublicKey]; name != "" {
-				peers = append(peers, namedPeer{name, peer.wireguardTraffic})
+				peers = append(peers, namedPeer{name, peer.WireguardTraffic})
 			}
 		}
 		status["wireguard"] = struct {
