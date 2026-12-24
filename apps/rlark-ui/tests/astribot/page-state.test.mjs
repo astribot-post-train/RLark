@@ -267,15 +267,35 @@ test("a failed trend read is tried again soon, a good one at the period's own pa
   for (const [answer, delay] of [[() => refused("503"), 15_000], [async () => ({ member_uid: "uid" }), 300_000]]) {
     const { react, render } = hookRuntime();
     const delays = [];
+    const window = { setTimeout: (_, ms) => delays.push(ms), clearTimeout() {} };
+    const repeatedRead = loadPage("../components/useRepeatedRead.ts", { react, "../../api": { ApiError } }, { window });
     const { StationHardware } = loadPage("StationHardware.tsx", {
-      react, "react/jsx-runtime": jsxRuntime, "../../api": { ApiError }, "../i18n": i18n,
+      react, "react/jsx-runtime": jsxRuntime, "../components/useRepeatedRead": repeatedRead, "../i18n": i18n,
       "../api": { readHost: () => new Promise(() => {}), readTrend: answer },
       "./StationHardwareTrend": { formatMetric: () => "", StationHardwareTrend: "Trend" },
-    }, { window: { setTimeout: (_, ms) => delays.push(ms), clearTimeout() {} } });
+    });
     render(() => withParts(StationHardware({ zh: false, station: { metadata: { name: "robot", namespace: "ns" }, spec: { nodeUID: "uid" } } })));
     await settle();
     assert.deepEqual(delays, [delay]);
   }
+});
+
+test("a read that pauses with the tab reads nothing while it is hidden and at once when it is shown", async () => {
+  const { react, render } = hookRuntime();
+  let reads = 0, scheduled = 0, visibilityChanged;
+  const document = { hidden: true, addEventListener: (_, listener) => { visibilityChanged = listener; } };
+  const window = { setTimeout: () => ++scheduled, clearTimeout() {} };
+  const { useRepeatedRead } = loadPage("../components/useRepeatedRead.ts", { react, "../../api": { ApiError } }, { document, window });
+  const read = async () => ++reads;
+  const reading = () => render(() => useRepeatedRead(read, { refreshMs: 1000, retryMs: 1000, pauseWhenHidden: true }));
+  reading();
+  assert.equal(reads, 0);
+  document.hidden = false;
+  visibilityChanged();
+  visibilityChanged();
+  document.hidden = true;
+  await settle();
+  assert.deepEqual([reads, scheduled, reading().data], [1, 0, 1], "one read at a time, none planned while hidden");
 });
 
 test("a repair that waits for its first step shows its cause and what it waits for", () => {

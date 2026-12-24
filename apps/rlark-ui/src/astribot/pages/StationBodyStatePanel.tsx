@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useId } from "react";
 import { Activity } from "lucide-react";
 import { stationsApi } from "../api";
+import { useRepeatedRead } from "../components/useRepeatedRead";
 import { bilingual } from "../i18n";
 import { partLabel, type BodyCapabilities, type StationBodyState } from "../lib/bodyCapabilities";
 import "./StationBodyStatePanel.css";
@@ -17,6 +18,8 @@ const BODY_STATE_MESSAGES: Record<string, [string, string]> = {
   ],
   unavailable: ["本体采集器未就绪", "Body observer is not ready"],
 };
+
+const REFRESH_MS = 1000;
 
 const positionAxes = ["X", "Y", "Z"];
 const orientationAxes = [...positionAxes, "W"];
@@ -51,49 +54,6 @@ function PoseValues({ axes, values }: { axes: string[]; values?: number[] }) {
       ))}
     </span>
   );
-}
-
-function useStationBodyState(name: string, clusterID: string, uid: string) {
-  const [data, setData] = useState<StationBodyState>();
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setData(undefined);
-    setFailed(false);
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let busy = false;
-    const poll = async () => {
-      if (busy || document.hidden || controller.signal.aborted) return;
-      busy = true;
-      try {
-        const result = await stationsApi.bodyState(name, clusterID, uid, controller.signal);
-        if (controller.signal.aborted) return;
-        setData(result);
-        setFailed(false);
-      } catch {
-        if (controller.signal.aborted) return;
-        setData(undefined);
-        setFailed(true);
-      } finally {
-        busy = false;
-        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(poll, 1000);
-      }
-    };
-    const visibility = () => {
-      clearTimeout(timer);
-      if (!document.hidden) void poll();
-    };
-    document.addEventListener("visibilitychange", visibility);
-    void poll();
-    return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [name, clusterID, uid]);
-
-  return { data, failed };
 }
 
 function EndpointPosesTable({
@@ -295,13 +255,21 @@ export function StationBodyStatePanel({
 }) {
   const t = bilingual(zh);
   const headingId = useId();
-  const { data, failed } = useStationBodyState(name, clusterID, uid);
+  const readBodyState = useCallback(
+    (signal: AbortSignal) => stationsApi.bodyState(name, clusterID, uid, signal),
+    [name, clusterID, uid],
+  );
+  const { data, failure } = useRepeatedRead(readBodyState, {
+    refreshMs: REFRESH_MS,
+    retryMs: REFRESH_MS,
+    pauseWhenHidden: true,
+  });
   const variant = data?.capabilities?.variants.find((item) => item.id === data?.body);
   const [zhStateMsg, enStateMsg] = BODY_STATE_MESSAGES[data?.state ?? ""] ?? [
     "正在读取本体状态…",
     "Reading body state…",
   ];
-  const unavailableText = failed
+  const unavailableText = failure
     ? t("暂时无法读取本体状态", "Body state is temporarily unavailable")
     : t(zhStateMsg, enStateMsg);
 
