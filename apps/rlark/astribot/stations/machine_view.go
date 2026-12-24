@@ -103,12 +103,12 @@ func presentJoin(joins []*MachineJoin, operation string, generation int64) *Mach
 	return nil
 }
 
-// MachineJoinFromNodeJoin projects the join details exposed in the station API.
+// MachineJoinFromNodeJoin projects the join details exposed in the station API. A NodeJoin is always a server's, joined
+// over SSH.
 func MachineJoinFromNodeJoin(join *rlark.NodeJoin) *MachineJoin {
 	return &MachineJoin{
 		Operation: join.Name, Phase: string(join.Status.Phase), Stage: join.Status.Stage,
-		Reason:       join.Annotations["station.rlark.io/join-reason"],
-		MachineType:  join.Annotations["station.rlark.io/machine-type"],
+		Reason: "SSH", MachineType: string(stationv1alpha1.MachineCategoryServer),
 		MachineModel: join.Annotations["station.rlark.io/machine-model"],
 	}
 }

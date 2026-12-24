@@ -139,7 +139,7 @@ func relayGateway(via string) *Service {
 
 // scannedJoin is a join of the scanned Machine candidate-1 at addr, pinned to key.
 func scannedJoin(addr *net.TCPAddr, user, key, algorithm string) *rlarkv1alpha1.NodeJoin {
-	annotations := map[string]string{nodeJoinMachineAnnotation: "candidate-1", nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm, nodeJoinTypeAnnotation: "Server"}
+	annotations := map[string]string{nodeJoinMachineAnnotation: "candidate-1", nodeJoinHostKeyAnnotation: key, nodeJoinHostKeyAlgorithmAnnotation: algorithm}
 	return &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Annotations: annotations}, Spec: rlarkv1alpha1.NodeJoinSpec{Machine: rlarkv1alpha1.NodeJoinMachine{Address: addr.IP.String(), Port: int32(addr.Port), User: user}}}
 }
 
@@ -388,9 +388,9 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
 	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineName: "candidate-1", MachineType: "Server", MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}}, "SHA256:pinned")
 	for key, value := range map[string]string{
-		nodeJoinMachineAnnotation: "candidate-1", nodeJoinTypeAnnotation: "Server", NodeJoinModelAnnotation: "x86-v2",
+		nodeJoinMachineAnnotation: "candidate-1", NodeJoinModelAnnotation: "x86-v2",
 		nodeJoinHostKeyAnnotation: "SHA256:pinned", nodeJoinHostKeyAlgorithmAnnotation: "ssh-ed25519",
-		nodeJoinInstallLabelsAnnotation: `{"rlark.io/node-category":"server"}`, nodeJoinReasonAnnotation: "SSH",
+		nodeJoinInstallLabelsAnnotation: `{"rlark.io/node-category":"server"}`,
 	} {
 		if annotations[key] != value {
 			t.Errorf("annotation %s = %q, want %q", key, annotations[key], value)

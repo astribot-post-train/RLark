@@ -69,7 +69,7 @@ function SSHJoinProgress({
         user={join.spec.machine.user}
         pending={pending}
         run={run}
-        showSudo={join.metadata?.annotations?.["station.rlark.io/machine-type"] === "Server"}
+        showSudo
         retry={async (user, password, sudoPassword) => {
           await nodeJoinsApi.retry(name, password, user, sudoPassword);
           await onRefresh();

@@ -14,12 +14,10 @@ import (
 
 const (
 	nodeJoinMachineAnnotation          = "station.rlark.io/machine"
-	nodeJoinTypeAnnotation             = "station.rlark.io/machine-type"
 	NodeJoinModelAnnotation            = "station.rlark.io/machine-model"
 	nodeJoinHostKeyAnnotation          = "station.rlark.io/host-key"
 	nodeJoinHostKeyAlgorithmAnnotation = "station.rlark.io/host-key-algorithm"
 	nodeJoinInstallLabelsAnnotation    = "station.rlark.io/install-labels"
-	nodeJoinReasonAnnotation           = "station.rlark.io/join-reason"
 	nodeJoinRelayUnavailable           = "RelayUnavailable"
 	// nodeJoinServer is the one type of machine joined over SSH.
 	nodeJoinServer = "Server"
@@ -61,11 +59,9 @@ func nodeJoinAnnotations(request createNodeJoinRequest, hostKey string) map[stri
 	labels, _ := json.Marshal(request.Labels)
 	return map[string]string{
 		nodeJoinMachineAnnotation:          request.MachineName,
-		nodeJoinTypeAnnotation:             nodeJoinServer,
 		NodeJoinModelAnnotation:            request.MachineModel,
 		nodeJoinHostKeyAnnotation:          hostKey,
 		nodeJoinHostKeyAlgorithmAnnotation: request.HostKeyAlgorithm,
 		nodeJoinInstallLabelsAnnotation:    string(labels),
-		nodeJoinReasonAnnotation:           "SSH",
 	}
 }

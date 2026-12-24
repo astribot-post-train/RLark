@@ -1624,13 +1624,11 @@
           <thead><tr><th>Key</th><th>值</th></tr></thead>
           <tbody>
             <tr><td><code>station.rlark.io/machine</code></td><td>Machine 候选名，只作引用；同时写 label 供 controller watch</td></tr>
-            <tr><td><code>station.rlark.io/machine-type</code></td><td><code>Server</code>；v1 的 NodeJoin 不支持 Robot</td></tr>
             <tr><td><code>station.rlark.io/machine-model</code></td><td>普通服务器型号，可选</td></tr>
             <tr><td><code>station.rlark.io/host-key</code></td><td>扫描到的 SHA256 指纹；首次连接必须匹配</td></tr>
             <tr><td><code>station.rlark.io/host-key-algorithm</code></td><td><code>ssh-ed25519</code> / <code>ecdsa-sha2-nistp256</code> / <code>rsa-sha2-512</code></td></tr>
             <tr><td><code>station.rlark.io/install-labels</code></td><td>安装标签 JSON；服务端校验，禁止 <code>rlark.io/robot-*</code></td></tr>
             <tr><td><code>station.rlark.io/network-role</code></td><td>v1 仅 <code>Hub</code>；Leaf 后续</td></tr>
-            <tr><td><code>station.rlark.io/join-reason</code></td><td>失败原因，例如 <code>HostKeyChanged</code>、<code>LoginRejected</code>、<code>SudoRejected</code></td></tr>
           </tbody>
         </table>
       </div>
