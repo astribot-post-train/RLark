@@ -124,8 +124,8 @@ spec:
                 maxProperties: 32
                 type: object
               machine:
-                description: Machine records the selected identity for new typed onboarding
-                  flows.
+                description: Machine is what the machine was admitted as; the control
+                  plane of a new cluster declares none.
                 properties:
                   body:
                     maxLength: 63

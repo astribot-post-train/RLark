@@ -11,40 +11,35 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func TestAnAdmissionsIdentityIsItsOwnThenItsClasssThenItsLabels(t *testing.T) {
+func TestANodesIdentityIsComparedWithWhatItsAdmissionDeclares(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	class := func(name string, spec stationv1alpha1.NodeClassSpec) *stationv1alpha1.NodeClass {
-		return &stationv1alpha1.NodeClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
+	reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&stationv1alpha1.RobotModel{ObjectMeta: metav1.ObjectMeta{Name: "s1u"}}).Build()
+	declares := func(category stationv1alpha1.MachineCategory, model string) *stationv1alpha1.NodeAdmission {
+		return &stationv1alpha1.NodeAdmission{Spec: stationv1alpha1.NodeAdmissionSpec{Machine: &stationv1alpha1.NodeMachine{Category: category, Model: model}}}
 	}
-	modelLabel := func(model string) map[string]string { return map[string]string{stationv1alpha1.RobotModelLabel: model} }
-	reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-		&stationv1alpha1.RobotModel{ObjectMeta: metav1.ObjectMeta{Name: "s1u"}},
-		class("named", stationv1alpha1.NodeClassSpec{Model: "s1u"}),
-		class("unknown", stationv1alpha1.NodeClassSpec{Model: "other"}),
-		class("labelled", stationv1alpha1.NodeClassSpec{Labels: modelLabel("unregistered")}),
-		class("plain", stationv1alpha1.NodeClassSpec{}),
-	).Build()
 	robot, server := stationv1alpha1.MachineCategoryRobot, stationv1alpha1.MachineCategoryServer
 	for name, test := range map[string]struct {
-		spec stationv1alpha1.NodeAdmissionSpec
-		want declaredIdentity
+		admission       *stationv1alpha1.NodeAdmission
+		category, model string
+		reason          string
 	}{
-		"its own":                   {stationv1alpha1.NodeAdmissionSpec{Machine: &stationv1alpha1.NodeMachine{Category: robot, Model: "s1u"}, NodeClass: "unknown"}, declaredIdentity{kind: "Robot", model: "s1u"}},
-		"its own, unregistered":     {stationv1alpha1.NodeAdmissionSpec{Machine: &stationv1alpha1.NodeMachine{Category: robot, Model: "other"}}, declaredIdentity{"Robot", "other", "UnknownModel"}},
-		"a server's model":          {stationv1alpha1.NodeAdmissionSpec{Machine: &stationv1alpha1.NodeMachine{Category: server, Model: "gpu"}}, declaredIdentity{kind: "Server", model: "gpu"}},
-		"its class's":               {stationv1alpha1.NodeAdmissionSpec{NodeClass: "named", Labels: modelLabel("other")}, declaredIdentity{kind: "Robot", model: "s1u"}},
-		"its class's, unregistered": {stationv1alpha1.NodeAdmissionSpec{NodeClass: "unknown"}, declaredIdentity{"Robot", "other", "UnknownModel"}},
-		"its class's labels":        {stationv1alpha1.NodeAdmissionSpec{NodeClass: "labelled"}, declaredIdentity{kind: "Robot", model: "unregistered"}},
-		"a class that is gone":      {stationv1alpha1.NodeAdmissionSpec{NodeClass: "gone"}, declaredIdentity{problem: "DesiredUnknown"}},
-		"its labels":                {stationv1alpha1.NodeAdmissionSpec{NodeClass: "plain", Labels: map[string]string{rlarkv1alpha1.LabelNodeCategory: "gpu"}}, declaredIdentity{kind: "Server"}},
-		"nothing":                   {stationv1alpha1.NodeAdmissionSpec{}, declaredIdentity{}},
+		"its own":               {declares(robot, "s1u"), "Robot", "s1u", "Matched"},
+		"another category":      {declares(robot, "s1u"), "Server", "s1u", "Mismatch"},
+		"another model":         {declares(robot, "s1u"), "Robot", "other", "Mismatch"},
+		"an unregistered model": {declares(robot, "other"), "Robot", "other", "UnknownModel"},
+		"a server's model":      {declares(server, "gpu"), "Server", "gpu", "Matched"},
+		"a server of any model": {declares(server, ""), "Server", "gpu", "Matched"},
+		"labels and a class alone": {&stationv1alpha1.NodeAdmission{Spec: stationv1alpha1.NodeAdmissionSpec{
+			NodeClass: "s1u", Labels: map[string]string{rlarkv1alpha1.LabelNodeCategory: "robot"}}}, "Robot", "s1u", "DesiredUnknown"},
+		"no admission": {nil, "Robot", "s1u", "DesiredUnknown"},
 	} {
-		got, err := declaredMachineIdentity(context.Background(), reader, &stationv1alpha1.NodeAdmission{Spec: test.spec})
-		if err != nil || got != test.want {
-			t.Errorf("%s: %+v, %v, want %+v", name, got, err, test.want)
+		observation := &stationv1alpha1.NodeObservation{Identity: &stationv1alpha1.NodeIdentityObservation{Category: test.category, Model: test.model}}
+		got, err := machineIdentityCondition(context.Background(), reader, test.admission, observation, true)
+		if err != nil || got.Reason != test.reason {
+			t.Errorf("%s: %+v, %v, want %s", name, got, err, test.reason)
 		}
 	}
 }

@@ -1,11 +1,6 @@
 package v1alpha1
 
-import (
-	"cmp"
-
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // NodeClass is everything RLark knows of one kind of machine: a robot model,
 // a GPU server. How one is recognised before it is a node, how it is reached,
@@ -20,22 +15,12 @@ type NodeClass struct {
 	Spec              NodeClassSpec `json:"spec"`
 }
 
-// Identity is the class's kind and model, inferred from its labels where its spec leaves them empty; an empty kind is
-// one that nothing tells.
-func (c *NodeClass) Identity() (kind MachineCategory, model string) {
-	kind, model = c.Spec.Kind, cmp.Or(c.Spec.Model, c.Spec.Labels[RobotModelLabel])
-	if kind == "" && (model != "" || c.Spec.Labels[rlarkv1alpha1.LabelNodeCategory] == "robot") {
-		kind = MachineCategoryRobot
-	}
-	return kind, model
-}
-
+// +kubebuilder:validation:XValidation:rule="self.kind != 'Robot' || has(self.model)",message="a Robot class names its RobotModel"
 type NodeClassSpec struct {
-	// Kind is the onboarding category. Empty is inferred from the class's
-	// rlark.io/node-category and rlark.io/robot-model labels.
-	Kind MachineCategory `json:"kind,omitempty"`
-	// Model references RobotModel.metadata.name. Empty is inferred from the
-	// rlark.io/robot-model label.
+	// Kind is the onboarding category.
+	Kind MachineCategory `json:"kind"`
+	// Model references RobotModel.metadata.name.
+	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	Model string `json:"model,omitempty"`
 	// Labels and Taints (key=value:effect) are what a node of the class

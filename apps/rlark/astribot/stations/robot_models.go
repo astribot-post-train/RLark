@@ -69,8 +69,7 @@ func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferenc
 		return nil, err
 	}
 	for _, class := range classes {
-		_, model := class.Identity()
-		references.of(model).NodeClasses++
+		references.of(class.Spec.Model).NodeClasses++
 	}
 	if err := r.countNodes(ctx, references); err != nil {
 		return nil, err

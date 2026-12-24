@@ -56,7 +56,7 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	if err := r.Reader.List(ctx, &admissions); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list the NodeAdmissions of NodeClass %s: %w", class.Name, err)
 	}
-	if kind, _ := class.Identity(); kind == stationv1alpha1.MachineCategoryRobot {
+	if class.Spec.Kind == stationv1alpha1.MachineCategoryRobot {
 		if err := r.giveStations(ctx, class, admissions.Items); err != nil {
 			return reconcile.Result{}, err
 		}

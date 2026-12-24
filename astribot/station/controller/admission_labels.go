@@ -10,20 +10,18 @@ import (
 )
 
 // admissionLabels are a new node's labels: its class's, those it was admitted
-// with, and its class's numbered ones; own lists those its machine has values
-// of its own for.
+// with, and its class's numbered ones; own is their MachineOwnLabelsAnnotation.
 func admissionLabels(
 	class *stationv1alpha1.NodeClass, admitted map[string]string, number nodeNumber,
-) (map[string]string, []string) {
-	labels, own := map[string]string{}, slices.Collect(maps.Keys(admitted))
+) (labels map[string]string, own string) {
+	labels, keys := map[string]string{}, slices.Collect(maps.Keys(admitted))
 	maps.Copy(labels, class.Spec.Labels)
 	maps.Copy(labels, admitted)
 	for key, value := range class.Spec.Naming.Labels {
 		labels[key] = number.format(value, "-")
-		own = append(own, key)
+		keys = append(keys, key)
 	}
-	slices.Sort(own)
-	return labels, own
+	return labels, joinOwnLabels(keys)
 }
 
 // ownLabels are the keys of the labels the machine has values of its own for:
@@ -38,9 +36,14 @@ func setOwnLabel(admission *stationv1alpha1.NodeAdmission, key, value string) {
 		admission.Spec.Labels = map[string]string{}
 	}
 	admission.Spec.Labels[key] = value
-	own := append(ownLabels(admission), key)
-	slices.Sort(own)
-	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationv1alpha1.MachineOwnLabelsAnnotation, strings.Join(slices.Compact(own), ","))
+	own := joinOwnLabels(append(ownLabels(admission), key))
+	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationv1alpha1.MachineOwnLabelsAnnotation, own)
+}
+
+// joinOwnLabels writes the keys as ownLabels reads them.
+func joinOwnLabels(keys []string) string {
+	slices.Sort(keys)
+	return strings.Join(slices.Compact(keys), ",")
 }
 
 // classLabels are the class's labels with the machine's own over them.

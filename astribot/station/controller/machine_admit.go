@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -139,14 +138,13 @@ func numberTaken(class *stationv1alpha1.NodeClass, admissions []stationv1alpha1.
 // newAdmission is the NodeAdmission that gives a machine the node name candidate.
 func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber) *stationv1alpha1.NodeAdmission {
 	admit := p.machine.Spec.Admit
-	_, model := p.class.Identity()
 	labels, own := admissionLabels(p.class, admit.Labels, number)
 	// Nobody holds the code of this hash: the join gives the admission its code when it runs the installer.
 	digest := sha256.Sum256([]byte(rand.Text()))
 	return &stationv1alpha1.NodeAdmission{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace, Name: candidate,
-			Annotations: map[string]string{stationv1alpha1.MachineOwnLabelsAnnotation: strings.Join(own, ",")},
+			Annotations: map[string]string{stationv1alpha1.MachineOwnLabelsAnnotation: own},
 		},
 		Spec: stationv1alpha1.NodeAdmissionSpec{
 			ClusterID: admit.ClusterID,
@@ -159,7 +157,7 @@ func (p machinePass) newAdmission(namespace, candidate string, number nodeNumber
 			Serial:    p.machine.Status.Serial,
 			IssuedBy:  admit.RequestedBy,
 			Machine: &stationv1alpha1.NodeMachine{
-				Category: stationv1alpha1.MachineCategoryRobot, Model: model, Body: admit.Labels["rlark.io/robot-body"],
+				Category: stationv1alpha1.MachineCategoryRobot, Model: p.class.Spec.Model, Body: admit.Labels["rlark.io/robot-body"],
 			},
 		},
 	}

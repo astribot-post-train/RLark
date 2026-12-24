@@ -48,8 +48,7 @@ func (r *MachineReconciler) ofRobotModel(ctx context.Context, object client.Obje
 	}
 	named := map[string]bool{}
 	for i := range classes.Items {
-		_, model := classes.Items[i].Identity()
-		named[classes.Items[i].Name] = model == object.GetName()
+		named[classes.Items[i].Name] = classes.Items[i].Spec.Model == object.GetName()
 	}
 	return r.machinesWhere(ctx, func(machine *stationv1alpha1.Machine) bool { return named[machineClassName(machine)] })
 }

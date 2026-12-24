@@ -249,17 +249,11 @@ func (r *MachineReconciler) readClass(
 
 // classRefusal is why a class admits no Machine, or not the one admitted so; nil when it does.
 func classRefusal(admit *stationv1alpha1.MachineAdmit, class *stationv1alpha1.NodeClass) *machineRefusal {
-	kind, model := class.Identity()
-	if kind == stationv1alpha1.MachineCategoryServer {
+	if class.Spec.Kind == stationv1alpha1.MachineCategoryServer {
 		return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "Server classes are not joined through Machine admission"}
 	}
-	if admit != nil {
-		if admit.Type == stationv1alpha1.MachineCategoryRobot && kind != stationv1alpha1.MachineCategoryRobot {
-			return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "the selected NodeClass is not a Robot class"}
-		}
-		if admit.Model != "" && model != "" && admit.Model != model {
-			return &machineRefusal{stationv1alpha1.MachineUnknownModel, "the selected model does not match the NodeClass model"}
-		}
+	if admit != nil && admit.Model != "" && admit.Model != class.Spec.Model {
+		return &machineRefusal{stationv1alpha1.MachineUnknownModel, "the selected model does not match the NodeClass model"}
 	}
 	if class.Spec.Access == nil || class.Spec.Discovery == nil {
 		return &machineRefusal{stationv1alpha1.MachineClassIncomplete, "NodeClass " + class.Name + " declares no access or no discovery"}
