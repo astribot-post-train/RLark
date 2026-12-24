@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { TextField } from "../components/TextField";
 import { bilingual } from "../i18n";
 import type { JoinCodeFacts, JoinCodeForm } from "../lib/joinCodeForm";
@@ -38,51 +38,54 @@ export function JoinCodeAdvanced(props: AdvancedProps) {
   );
 }
 
+function AdvancedGroup({ legend, children }: { legend: string; children: ReactNode }) {
+  return (
+    <fieldset className="join-code-advanced-group">
+      <legend>{legend}</legend>
+      <div className="join-method-fields astribot-input-group join-code-advanced-fields">{children}</div>
+    </fieldset>
+  );
+}
+
 function RobotIdentity({ form, zh, onChange }: AdvancedProps) {
   const t = bilingual(zh);
   return (
-    <fieldset className="join-code-advanced-group">
-      <legend>{t("机器人标识", "Robot identity")}</legend>
-      <div className="join-method-fields astribot-input-group join-code-advanced-fields">
-        <TextField
-          label={t("机器人编号", "Robot ID")}
-          hint={t("留空时从节点名推导。", "Derived from the node name when left blank.")}
-          value={form.robotID}
-          onChange={(event) => onChange({ robotID: event.target.value, labels: undefined })}
-          maxLength={63}
-          autoComplete="off"
-          placeholder={robotIDOfNode(form.nodeName) || "robot-01"}
-        />
-      </div>
-    </fieldset>
+    <AdvancedGroup legend={t("机器人标识", "Robot identity")}>
+      <TextField
+        label={t("机器人编号", "Robot ID")}
+        hint={t("留空时从节点名推导。", "Derived from the node name when left blank.")}
+        value={form.robotID}
+        onChange={(event) => onChange({ robotID: event.target.value, labels: undefined })}
+        maxLength={63}
+        autoComplete="off"
+        placeholder={robotIDOfNode(form.nodeName) || "robot-01"}
+      />
+    </AdvancedGroup>
   );
 }
 
 function NetworkFields({ form, zh, onChange }: AdvancedProps) {
   const t = bilingual(zh);
   return (
-    <fieldset className="join-code-advanced-group">
-      <legend>{t("网络", "Network")}</legend>
-      <div className="join-method-fields astribot-input-group join-code-advanced-fields">
-        <TextField
-          label={t("固定隧道地址", "Pinned tunnel address")}
-          value={form.address}
-          onChange={(event) => onChange({ address: event.target.value })}
-          maxLength={15}
-          autoComplete="off"
-          placeholder={t("自动分配", "Automatically assigned")}
-        />
-        <TextField
-          label={t("上联网关", "Uplink gateway")}
-          hint={t("默认路由无法接入时填写。", "Enter a gateway when the default route cannot reach the site.")}
-          value={form.uplink}
-          onChange={(event) => onChange({ uplink: event.target.value })}
-          maxLength={15}
-          autoComplete="off"
-          placeholder={t("使用默认路由", "Use the default route")}
-        />
-      </div>
-    </fieldset>
+    <AdvancedGroup legend={t("网络", "Network")}>
+      <TextField
+        label={t("固定隧道地址", "Pinned tunnel address")}
+        value={form.address}
+        onChange={(event) => onChange({ address: event.target.value })}
+        maxLength={15}
+        autoComplete="off"
+        placeholder={t("自动分配", "Automatically assigned")}
+      />
+      <TextField
+        label={t("上联网关", "Uplink gateway")}
+        hint={t("默认路由无法接入时填写。", "Enter a gateway when the default route cannot reach the site.")}
+        value={form.uplink}
+        onChange={(event) => onChange({ uplink: event.target.value })}
+        maxLength={15}
+        autoComplete="off"
+        placeholder={t("使用默认路由", "Use the default route")}
+      />
+    </AdvancedGroup>
   );
 }
 
@@ -90,44 +93,41 @@ function SchedulingFields({ facts: { labelText, taintText, labels, taints }, zh,
   const t = bilingual(zh);
   const advancedID = useId();
   return (
-    <fieldset className="join-code-advanced-group">
-      <legend>{t("节点调度", "Scheduling")}</legend>
-      <div className="join-method-fields astribot-input-group join-code-advanced-fields">
-        <AdvancedField
-          id={`${advancedID}-labels`}
-          label={t("节点标签", "Node labels")}
-          help={t("每行一个 key=value。", "One key=value per line.")}
-          problem={labels.error && t(`标签格式有误：${labels.error}`, `Invalid label: ${labels.error}`)}
-        >
-          {(tied) => (
-            <textarea
-              {...tied}
-              aria-invalid={!!labels.error}
-              value={labelText}
-              onChange={(event) => onChange({ labels: event.target.value })}
-              rows={3}
-              spellCheck={false}
-            />
-          )}
-        </AdvancedField>
-        <AdvancedField
-          id={`${advancedID}-taints`}
-          label={t("污点", "Taints")}
-          help={t("每行一个 key=value:Effect。", "One key=value:Effect per line.")}
-          problem={taints.error && t(`污点格式有误：${taints.error}`, `Invalid taint: ${taints.error}`)}
-        >
-          {(tied) => (
-            <textarea
-              {...tied}
-              aria-invalid={!!taints.error}
-              value={taintText}
-              onChange={(event) => onChange({ taints: event.target.value })}
-              rows={3}
-              spellCheck={false}
-            />
-          )}
-        </AdvancedField>
-      </div>
-    </fieldset>
+    <AdvancedGroup legend={t("节点调度", "Scheduling")}>
+      <AdvancedField
+        id={`${advancedID}-labels`}
+        label={t("节点标签", "Node labels")}
+        help={t("每行一个 key=value。", "One key=value per line.")}
+        problem={labels.error && t(`标签格式有误：${labels.error}`, `Invalid label: ${labels.error}`)}
+      >
+        {(tied) => (
+          <textarea
+            {...tied}
+            aria-invalid={!!labels.error}
+            value={labelText}
+            onChange={(event) => onChange({ labels: event.target.value })}
+            rows={3}
+            spellCheck={false}
+          />
+        )}
+      </AdvancedField>
+      <AdvancedField
+        id={`${advancedID}-taints`}
+        label={t("污点", "Taints")}
+        help={t("每行一个 key=value:Effect。", "One key=value:Effect per line.")}
+        problem={taints.error && t(`污点格式有误：${taints.error}`, `Invalid taint: ${taints.error}`)}
+      >
+        {(tied) => (
+          <textarea
+            {...tied}
+            aria-invalid={!!taints.error}
+            value={taintText}
+            onChange={(event) => onChange({ taints: event.target.value })}
+            rows={3}
+            spellCheck={false}
+          />
+        )}
+      </AdvancedField>
+    </AdvancedGroup>
   );
 }

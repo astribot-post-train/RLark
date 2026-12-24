@@ -1,5 +1,6 @@
 import { Database, HardDrive, Link2 } from "lucide-react";
 import type { Copy } from "../../i18n";
+import { StorageEyebrow } from "../components/StorageEyebrow";
 import { storageCopy } from "../i18n";
 import { smbLocation, storageLocation, storageProviderLabel } from "../lib/smbStorage";
 import { storageVolumeExample, type StorageClass } from "../lib/storageClass";
@@ -90,10 +91,7 @@ export function StorageClassDetailPage({
           <button type="button" className="plain-button back-button" onClick={onBack}>
             ← {s.backToStorage}
           </button>
-          <span className="eyebrow">
-            <HardDrive size={13} />
-            {s.eyebrow}
-          </span>
+          <StorageEyebrow text={s.eyebrow} />
           <h2>{storageClass.name}</h2>
           <p>
             {storageProviderLabel(storageClass)} · {storageLocation(storageClass)}

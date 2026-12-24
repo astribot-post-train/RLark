@@ -12,6 +12,7 @@ import {
 import type { Copy } from "../../i18n";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { StorageEyebrow } from "../components/StorageEyebrow";
 import { useAbortableRead } from "../components/useAbortableRead";
 import { useAction } from "../components/useAction";
 import { isZh, storageCopy } from "../i18n";
@@ -30,10 +31,7 @@ function StorageHeading({ s, onCreate }: { s: StorageStrings; onCreate: () => vo
   return (
     <div className="section-heading">
       <div>
-        <span className="eyebrow">
-          <HardDrive size={13} />
-          {s.eyebrow}
-        </span>
+        <StorageEyebrow text={s.eyebrow} />
         <h2>{s.title}</h2>
         <p>{s.desc}</p>
       </div>

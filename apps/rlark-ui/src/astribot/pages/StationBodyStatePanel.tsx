@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useId } from "react";
+import { Fragment, useCallback, useId, type ReactNode } from "react";
 import { Activity } from "lucide-react";
 import { stationsApi } from "../api";
 import { useRepeatedRead } from "../components/useRepeatedRead";
@@ -56,6 +56,30 @@ function PoseValues({ axes, values }: { axes: string[]; values?: number[] }) {
   );
 }
 
+// A titled table that scrolls sideways by itself, so it takes the keyboard's focus.
+function BodyTable({
+  id,
+  title,
+  className,
+  children,
+}: {
+  id: string;
+  title: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <h5 id={id}>{title}</h5>
+      <div className="station-body-table-wrap" role="region" aria-labelledby={id} tabIndex={0}>
+        <table className={`station-body-table ${className}`} aria-labelledby={id}>
+          {children}
+        </table>
+      </div>
+    </>
+  );
+}
+
 type BodySnapshot = NonNullable<StationBodyState["snapshot"]>;
 
 function EndpointRow({
@@ -100,47 +124,34 @@ function EndpointPosesTable({
 }) {
   const t = bilingual(zh);
   return (
-    <>
-      <h5 id={`${headingId}-poses`}>{t("末端位姿", "Endpoint poses")}</h5>
-      <div
-        className="station-body-table-wrap"
-        role="region"
-        aria-labelledby={`${headingId}-poses`}
-        tabIndex={0}
-      >
-        <table
-          className="station-body-table station-body-poses"
-          aria-labelledby={`${headingId}-poses`}
-        >
-          <colgroup>
-            <col className="station-body-label-col" />
-            <col className="station-body-position-col" />
-            <col />
-            <col className="station-body-frame-col" />
-            <col className="station-body-status-col" />
-          </colgroup>
-          <thead>
-            <tr>
-              <th scope="col">{t("部件", "Component")}</th>
-              <th scope="col">{t("位置", "Position")}</th>
-              <th scope="col">{t("四元数", "Quaternion")}</th>
-              <th scope="col">{t("坐标系", "Frame")}</th>
-              <th scope="col">{t("状态", "Status")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {endpoints.map((id) => (
-              <EndpointRow
-                key={id}
-                id={id}
-                sample={samples.find((item) => item.id === id)}
-                zh={zh}
-              />
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+    <BodyTable id={`${headingId}-poses`} title={t("末端位姿", "Endpoint poses")} className="station-body-poses">
+      <colgroup>
+        <col className="station-body-label-col" />
+        <col className="station-body-position-col" />
+        <col />
+        <col className="station-body-frame-col" />
+        <col className="station-body-status-col" />
+      </colgroup>
+      <thead>
+        <tr>
+          <th scope="col">{t("部件", "Component")}</th>
+          <th scope="col">{t("位置", "Position")}</th>
+          <th scope="col">{t("四元数", "Quaternion")}</th>
+          <th scope="col">{t("坐标系", "Frame")}</th>
+          <th scope="col">{t("状态", "Status")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {endpoints.map((id) => (
+          <EndpointRow
+            key={id}
+            id={id}
+            sample={samples.find((item) => item.id === id)}
+            zh={zh}
+          />
+        ))}
+      </tbody>
+    </BodyTable>
   );
 }
 
@@ -225,38 +236,29 @@ function JointsTable({
   }));
   const jointRows = Math.max(0, ...groups.map((group) => group.dimensions));
   return (
-    <>
-      <h5 id={`${headingId}-joints`}>{t("关节位置与速度", "Joint position and velocity")}</h5>
-      <div
-        className="station-body-table-wrap"
-        role="region"
-        aria-labelledby={`${headingId}-joints`}
-        tabIndex={0}
-      >
-        <table
-          className="station-body-table station-body-joints"
-          aria-labelledby={`${headingId}-joints`}
-        >
-          <colgroup>
-            <col className="station-body-label-col" />
-          </colgroup>
-          {groups.map((group) => (
-            <colgroup key={group.id} span={2} />
-          ))}
-          <JointsHead groups={groups} zh={zh} />
-          <tbody>
-            {Array.from({ length: jointRows }, (_, joint) => (
-              <tr key={joint}>
-                <th scope="row">{joint + 1}</th>
-                {groups.map((group) => (
-                  <JointCells key={group.id} group={group} joint={joint} zh={zh} />
-                ))}
-              </tr>
+    <BodyTable
+      id={`${headingId}-joints`}
+      title={t("关节位置与速度", "Joint position and velocity")}
+      className="station-body-joints"
+    >
+      <colgroup>
+        <col className="station-body-label-col" />
+      </colgroup>
+      {groups.map((group) => (
+        <colgroup key={group.id} span={2} />
+      ))}
+      <JointsHead groups={groups} zh={zh} />
+      <tbody>
+        {Array.from({ length: jointRows }, (_, joint) => (
+          <tr key={joint}>
+            <th scope="row">{joint + 1}</th>
+            {groups.map((group) => (
+              <JointCells key={group.id} group={group} joint={joint} zh={zh} />
             ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+          </tr>
+        ))}
+      </tbody>
+    </BodyTable>
   );
 }
 

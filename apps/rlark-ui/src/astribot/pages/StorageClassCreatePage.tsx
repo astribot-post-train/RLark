@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertCircle, HardDrive, Plus, X } from "lucide-react";
+import { AlertCircle, Plus, X } from "lucide-react";
 import type { StorageProvider } from "../../data";
 import type { Copy } from "../../i18n";
 import { useEscape } from "../components/dialogKeyboard";
@@ -9,6 +9,7 @@ import { Modal, ModalHead } from "../components/Modal";
 import { S3StorageFields } from "../components/S3StorageFields";
 import { SmbStorageFields } from "../components/SmbStorageFields";
 import { StorageClusterSelect } from "../components/StorageClusterSelect";
+import { StorageEyebrow } from "../components/StorageEyebrow";
 import { TextField } from "../components/TextField";
 import { isZh, storageCopy } from "../i18n";
 import type { StorageClass, StorageClassFormState, StorageType } from "../lib/storageClass";
@@ -45,10 +46,7 @@ function StorageFormHead({
       onClose={onClose}
     >
       <div>
-        <span className="eyebrow">
-          <HardDrive size={13} />
-          {s.eyebrow}
-        </span>
+        <StorageEyebrow text={s.eyebrow} />
         <h2>{isEdit ? s.editStorageClass : s.createTitle}</h2>
         <p>{isEdit ? s.editDesc : s.desc}</p>
       </div>

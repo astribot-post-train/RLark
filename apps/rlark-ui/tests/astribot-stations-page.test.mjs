@@ -453,7 +453,8 @@ test("robot telemetry starts visible and metadata shares one closed disclosure",
   assert.match(panel, /function StationMetadata\([\s\S]*?return \(\s*<details className="station-detail-metadata">[\s\S]*?<StationMetadataColumns[\s\S]*?<NodeLinks[\s\S]*?<\/details>/);
   assert.match(body, /<section className="station-body"/);
   assert.doesNotMatch(body, /<details|onToggle/);
-  assert.match(body, /<table\s+className="station-body-table station-body-poses"[\s\S]*?<table\s+className="station-body-table station-body-joints"/);
+  assert.match(body, /<table\s+className=\{`station-body-table \$\{className\}`\}/);
+  assert.match(body, /<BodyTable[^<]*className="station-body-poses"[\s\S]*?<BodyTable[^<]*className="station-body-joints"/);
   assert.match(body, /<PoseValues\s+axes=\{positionAxes\}[\s\S]*?<PoseValues\s+axes=\{orientationAxes\}/);
   assert.match(models, /<article className="robot-model-card"[\s\S]*?<header className="robot-model-header">[\s\S]*?<div className="robot-model-capabilities">[\s\S]*?<\/article>/);
 });

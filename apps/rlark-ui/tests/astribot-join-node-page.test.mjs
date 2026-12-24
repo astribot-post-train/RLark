@@ -155,8 +155,9 @@ test("join code shows required robot fields in the main form and keeps optional 
   assert.match(mainForm, /机器人配置（NodeClass）\*/);
   assert.match(details, /<JoinAdvancedSummary zh=\{zh\} hint=\{advancedHint\}/);
   assert.match(details, /\{robot && <RobotIdentity [\s\S]*<NetworkFields [\s\S]*<SchedulingFields /);
-  assert.match(advanced, /function RobotIdentity\([\s\S]*<fieldset[\s\S]*<legend>[\s\S]*机器人标识/);
-  assert.match(advanced, /<legend>[\s\S]*网络[\s\S]*<legend>[\s\S]*节点调度/);
+  assert.match(advanced, /function AdvancedGroup\([\s\S]*?<fieldset[\s\S]*?<legend>\{legend\}<\/legend>/);
+  assert.match(advanced, /function RobotIdentity\([\s\S]*?<AdvancedGroup legend=\{t\("机器人标识"/);
+  assert.match(advanced, /<AdvancedGroup legend=\{t\("网络"[\s\S]*<AdvancedGroup legend=\{t\("节点调度"/);
   assert.match(code, /schedulingInvalid && advanced.current\) advanced.current.open = true/);
   assert.match(code, /发码前请选择机器人型号和配置/);
   assert.match(styles, /\.join-code-advanced-fields textarea\s*\{[^}]*resize: vertical/);
