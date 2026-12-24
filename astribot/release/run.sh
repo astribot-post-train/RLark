@@ -1,15 +1,12 @@
 #!/bin/bash
-# A build on the management machine, as root, of the tree build.sh sent into WORK
-# (/var/lib/rlark/release/builds/<name>: rlark.tar, the git archive of RLARK_COMMIT, unpacked into rlark/). build.sh
-# holds /var/lib/rlark/release/builds/lock from before it lays WORK down until this ends: one build at a time.
+# A build on the management machine, as root, of the tree build.sh sent into WORK (receive.sh, which holds the lock):
+# rlark.tar, the git archive of RLARK_COMMIT, unpacked into rlark/. The log is WORK/build.log.
 #   run.sh release WORK RLARK_COMMIT FLEET_COMMIT   the release ci-<r7>-<f7>: WORK/rlark/astribot/release/releases/<name>.yaml
 #   run.sh base WORK RLARK_COMMIT                   the installer's base of the tree's Kubernetes version
-# The numbered steps below are a release's, in the order the end of this file runs them. The log is WORK/build.log.
 # From the environment, as build.sh passes them:
 #   BUILD_MEMORY (6 GB), BUILD_CPUS (4)   what BuildKit's container may use
 #   BUILD_PARALLELISM (2)                 steps, and Go packages, built at once
-#   BUILD_RESERVE (3 GB)                  what must be available beside BUILD_MEMORY before a build step starts: the
-#                                         machine also runs the control plane and a cluster's node
+#   BUILD_RESERVE (3 GB)                  what must be available beside BUILD_MEMORY before a build step starts
 #   BUILD_WAIT (120 minutes)              how long a step waits for that
 #   VITE_STATION_WHEP, VITE_STATION_WHEP_NODES   the console's camera options
 # Fleet's own BuildKit on this machine is not bounded by these: the two are not run at once.

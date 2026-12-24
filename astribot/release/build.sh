@@ -2,14 +2,10 @@
 # Builds a release, or the installer's base, on the management machine from this clone of RLark:
 #   astribot/release/build.sh RLARK_COMMIT FLEET_COMMIT   the release ci-<r7>-<f7>; its file comes back into astribot/release/releases/
 #   astribot/release/build.sh base RLARK_COMMIT            the installer's base of the commit's Dockerfile.base
-# The commit's tree (git archive) goes to the machine (ENTRY, its ssh destination, whose user runs sudo) into
-# /var/lib/rlark/release/builds/<name>, and the tree's own run.sh builds it there (see run.sh for what a build is and
-# how it goes live). One build at a time: the machine's lock (/var/lib/rlark/release/builds/lock) is taken before the
-# build's directory is laid down and held until run.sh ends, so a build started again while one runs leaves that one
-# alone. FLEET_COMMIT is Fleet's commit in full, whose images Fleet's build Jobs made; a release of RLark alone names
-# the live release's (its source.fleet). BUILD_MEMORY, BUILD_RESERVE, BUILD_CPUS, BUILD_PARALLELISM, BUILD_WAIT and
-# VITE_STATION_WHEP(_NODES) set here are checked here and passed to run.sh. A build takes long: run it where the ssh
-# session is not lost (tmux); its log stays in the build's directory either way.
+# The commit's tree goes to the machine ENTRY (its ssh destination, whose user runs sudo), whose run.sh builds it, one
+# build at a time; run.sh says what the BUILD_… and VITE_… variables do that are set here. FLEET_COMMIT is Fleet's
+# commit in full, whose images Fleet's build Jobs made; a release of RLark alone names the live release's (its
+# source.fleet). A build takes long: run it where the ssh session is not lost (tmux).
 set -euo pipefail
 entry=${ENTRY:-5090}
 cd "$(dirname "$0")/../.."
