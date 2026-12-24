@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -102,23 +103,18 @@ func (r *KubernetesVersionReporter) readMember(
 	return server.GitVersion, kubelets, "", nil
 }
 
-// annotate writes the values that differ from object's annotations in one merge patch; "" removes an annotation.
-func (r *KubernetesVersionReporter) annotate(ctx context.Context, object *rlarkv1alpha1.Node, values map[string]string) error {
-	changes := map[string]any{}
+// annotate brings the Node's annotations to values; "" removes one.
+func (r *KubernetesVersionReporter) annotate(ctx context.Context, node *rlarkv1alpha1.Node, values map[string]string) error {
+	annotations := map[string]string{}
+	maps.Copy(annotations, node.Annotations)
 	for key, value := range values {
-		existing, ok := object.Annotations[key]
-		switch {
-		case value == "" && ok:
-			changes[key] = nil
-		case value != "" && existing != value:
-			changes[key] = value
+		annotations[key] = value
+		if value == "" {
+			delete(annotations, key)
 		}
 	}
-	if len(changes) == 0 {
+	if maps.Equal(annotations, node.Annotations) {
 		return nil
 	}
-	if err := r.Writer.Patch(ctx, object, metadataChange{Annotations: changes}.patch()); err != nil {
-		return fmt.Errorf("annotate Node %s: %w", object.Name, err)
-	}
-	return nil
+	return patchRecord(ctx, r.Writer, "annotate Node "+node.Name, node, func() { node.Annotations = annotations })
 }
