@@ -28,9 +28,8 @@ var (
 			"as the container sees it, in which to keep station-api.json and the CA")
 )
 
-func keepHostProgram() {
-	k, err := hostprogram.New(*keepPath, *keepName, *observationPath, *dropIn,
-		stationapi.Source{Directory: *apiDirectory, URL: *apiURL, CAFile: *apiCA})
+func keepHostProgram(observation string, api stationapi.Source) {
+	k, err := hostprogram.New(*keepPath, *keepName, observation, *dropIn, api)
 	if err != nil {
 		log.Fatalf("keep host program: %v", err)
 	}

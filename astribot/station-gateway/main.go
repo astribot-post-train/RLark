@@ -60,7 +60,7 @@ func main() {
 	}
 	switch {
 	case *keepPath != "":
-		keepHostProgram()
+		keepHostProgram(*observationPath, stationapi.Source{Directory: *apiDirectory, URL: *apiURL, CAFile: *apiCA})
 	case *publicKey:
 		fmt.Println(loadKey(*keyPath).PublicKey())
 	case *awaitPeers:
@@ -79,9 +79,11 @@ func main() {
 			os.Exit(1)
 		}
 	default:
+		remove(*observationPath, "interface observation", log.Fatalf)
+		remove(report.ReadinessPath, "readiness", log.Fatalf)
 		runTunnel(from, nodeFiles{key: *keyPath, identity: *identityPath, observation: *observationPath,
 			hosts: *hostsPath, resolv: *resolvPath, machineResolv: strings.Split(machineResolv, ",")},
-			&stationapi.Client{Directory: filepath.Dir(*configPath), HubURL: *apiURL, HubCAFile: *apiCA})
+			&stationapi.Client{Directory: filepath.Dir(*configPath), Key: loadKey(*keyPath), HubURL: *apiURL, HubCAFile: *apiCA})
 	}
 }
 

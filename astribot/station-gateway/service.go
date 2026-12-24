@@ -44,11 +44,9 @@ func remove(path, what string, report func(string, ...any)) {
 	}
 }
 
-// runTunnel is the service: api is without the key, which is read here.
+// runTunnel is the service: it reconciles the node with its document until it is told to end.
 func runTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) {
-	remove(files.observation, "interface observation", log.Fatalf)
 	defer os.Remove(files.observation)
-	remove(report.ReadinessPath, "readiness", log.Fatalf)
 	t := newTunnel(from, files, api)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
@@ -82,18 +80,16 @@ type tunnel struct {
 	origin  statelog.Last
 }
 
-// newTunnel reads the node's key, for api too, and publishes the public one.
+// newTunnel publishes the node's public key, whose private one api holds.
 func newTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) *tunnel {
-	key := loadKey(files.key)
-	api.Key = key
 	directory := filepath.Dir(files.key)
 	// The directory may have been created by the kubelet with a wider mode.
 	if err := os.Chmod(directory, 0700); err != nil {
 		log.Fatalf("protect identity directory: %v", err)
 	}
-	log.Printf("wireguard public key: %s", key.PublicKey())
+	log.Printf("wireguard public key: %s", api.Key.PublicKey())
 	if files.identity != "" {
-		if err := identity.Publish(files.identity, key); err != nil {
+		if err := identity.Publish(files.identity, api.Key); err != nil {
 			log.Fatalf("publish identity: %v", err)
 		}
 	}
@@ -102,7 +98,7 @@ func newTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) *tu
 	if err != nil {
 		log.Fatalf("read this program: %v", err)
 	}
-	device := &wireguard.Interface{Key: key}
+	device := &wireguard.Interface{Key: api.Key}
 	links := heal.New(filepath.Join(directory, "link.json"), api, device, time.Now())
 	return &tunnel{from: from, files: files, device: device, links: links, program: program}
 }
