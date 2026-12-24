@@ -1,7 +1,7 @@
 import type { NodeOperation, StationItem } from "../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
 import type { CRDPod } from "../../types.js";
-import { isOperationTerminal, newestOperationFirst, operationCreatedAt } from "./nodeOperation.js";
+import { isOperationTerminal, newestOperation, operationCreatedAt } from "./nodeOperation.js";
 
 // The Kubernetes Node UID RLark verified for a node: its record's, unless the
 // node was removed or another Node reports under the name (Conflict). Empty,
@@ -120,13 +120,9 @@ export function latestRemovalOperation(
   operations: NodeOperation[],
   nodeName: string,
 ): NodeOperation | undefined {
-  return operations
-    .filter(
-      (operation) =>
-        operation.spec.action === "Remove" &&
-        operation.spec.nodeName === nodeName,
-    )
-    .sort(newestOperationFirst)[0];
+  return newestOperation(
+    operations.filter(({ spec }) => spec.action === "Remove" && spec.nodeName === nodeName),
+  );
 }
 
 // Whether an operation of a node's name is about the node listed now: a removal that ended a day ago is history, and

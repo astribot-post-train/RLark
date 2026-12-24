@@ -7,6 +7,7 @@ import * as nodeRestart from "../dist/test/astribot/lib/nodeRestart.js";
 import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
+import * as requestID from "../dist/test/astribot/lib/requestID.js";
 import * as stationKeys from "../dist/test/astribot/lib/stationKeys.js";
 import { ApiError } from "../dist/test/api.js";
 import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
@@ -46,7 +47,7 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../i18n": { bilingual },
     "../lib/robotRejoinRequest": loadModule("lib/robotRejoinRequest.ts", {
       "../../api.js": { ApiError }, "../api.js": api, "./robotRejoinTask.js": robotRejoinTask,
-      "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api }),
+      "./requestID.js": requestID, "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api }),
     }),
     "../lib/stationKeys": stationKeys,
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
@@ -124,7 +125,7 @@ test("the receipt of a takeover gives way to the robot's own state", async () =>
   };
   const mounted = mountHook("components/RobotHolderSwitch.tsx", {
     "../api": { stationsApi: { setRobotHolder: async () => undefined } },
-    "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork, "../lib/stationKeys": stationKeys, "../lib/robotHolder": robotHolder, "../i18n": { bilingual },
+    "../lib/displayName": displayName, "../lib/stationKeys": stationKeys, "../lib/robotHolder": robotHolder, "../i18n": { bilingual },
   }, (module) => module.RobotHolderSwitch({ ...props, zh: false }));
   const children = () => mounted.current.props.children;
   const line = () => children()[1].props.children;
@@ -233,6 +234,7 @@ function mountRestart(node) {
     "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
   }), (module) => module.useNodeRestart(false, () => reloads.push(1)), { performance: { now: () => 0 } });
   const tick = async () => {
+    "../lib/requestID": requestID,
     for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); }
     await settled();
   };

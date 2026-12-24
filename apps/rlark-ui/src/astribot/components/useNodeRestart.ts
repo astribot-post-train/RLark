@@ -6,7 +6,6 @@ import { stationsApi } from "../api";
 import { bilingual } from "../i18n";
 import { useTrackedRequests } from "./useTrackedRequests";
 import {
-  newRestartRequestID,
   outstandingRestart,
   readNodeRestart,
   restartPhaseOf,
@@ -15,6 +14,7 @@ import {
   type NodeRestartObservation,
   type NodeRestartProgress,
 } from "../lib/nodeRestart";
+import { newRequestID } from "../lib/requestID";
 
 // The request is a one-shot Node label, not a command: the Gateway writes it, the robot's agent syncs it down and the
 // tuner acts on it once under its own guards. The console follows the Node's own records (rlark.io/restart-request-state
@@ -161,7 +161,7 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
       fail(refusal);
       return;
     }
-    const requestID = newRestartRequestID();
+    const requestID = newRequestID("ui");
     // The read that passed the outstanding-request check pins the object: a 409 is reported, not retried.
     const resourceVersion = node.metadata.resourceVersion;
     generations.current.set(target.key, requestID);

@@ -2,10 +2,9 @@ import { ApiError } from "../../api.js";
 import { machinesApi, stationsApi, type NodeOperation } from "../api.js";
 import type { bilingual } from "../i18n.js";
 import { isOperationTerminal, listNodeOperations } from "./nodeOperation.js";
+import { newRequestID } from "./requestID.js";
 import {
-  isRobotRejoinOperation,
   machinesForRejoin,
-  newRejoinRequestID,
   pickRejoinOperation,
   robotModelForRejoin,
   type RobotRejoinCardState,
@@ -108,23 +107,12 @@ export async function submitRejoin(
           t("没有找到与此集群和节点匹配的已入网 Machine。", "No joined Machine matches this cluster and node."),
         )
       );
-    const requestID = newRejoinRequestID();
     const model = robotModelForRejoin(modelLabel);
     const accepted = await machinesApi.rejoin(
       machines[0].name,
-      { cluster_id: clusterID, request_id: requestID, ...(model ? { robot_model: model } : {}) },
+      { cluster_id: clusterID, request_id: newRequestID("card"), ...(model ? { robot_model: model } : {}) },
       signal,
     );
-    if (!isRobotRejoinOperation(accepted, clusterID, nodeName))
-      return (
-        (await rejoinUnderWay(robot, signal)) ??
-        notSubmitted(
-          t(
-            "重接响应与此集群或节点不符，没有采用。",
-            "The rejoin response does not match this cluster or node, so it was not used.",
-          ),
-        )
-      );
     // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
     return { track: { clusterID, nodeName, operationName: accepted.metadata.name } };
   } catch (reason) {

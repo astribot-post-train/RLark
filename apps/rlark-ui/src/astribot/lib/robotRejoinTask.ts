@@ -1,8 +1,9 @@
 import type { NodeOperation } from "../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
+import { dnsLabel } from "./dnsLabel.js";
 import { machineJoinSteps } from "./machineJoin.js";
 import type { Machine } from "./machine.js";
-import { isOperationTerminal, operationCreatedAt } from "./nodeOperation.js";
+import { isOperationTerminal, newestOperation, operationCreatedAt } from "./nodeOperation.js";
 
 // A robot rejoin is one NodeOperation, isolated by the cluster, the node and the task id the Gateway returns.
 // The card never invents a phase: it renders this record, and a refresh reads the same record back.
@@ -159,10 +160,8 @@ export function pickRejoinOperation(
   const active = mine.filter(running);
   const named = active.find((operation) => operation.metadata.name === operationName);
   if (named) return named;
-  const newest = (candidates: NodeOperation[]) =>
-    [...candidates].sort((a, b) => operationCreatedAt(a) - operationCreatedAt(b)).at(-1);
-  if (active.length) return newest(active);
-  const ended = newest(mine.filter((operation) => stored || now - operationCreatedAt(operation) < SHOWN_FOR_MS));
+  if (active.length) return newestOperation(active);
+  const ended = newestOperation(mine.filter((operation) => stored || now - operationCreatedAt(operation) < SHOWN_FOR_MS));
   return ended?.status?.phase === "Succeeded" && !stored ? undefined : ended;
 }
 
@@ -184,26 +183,14 @@ export function machinesForRejoin(
   );
 }
 
-const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-
 export function robotModelForRejoin(
   model: string | undefined,
 ): string | undefined {
   const value = (model ?? "").trim().toLowerCase();
-  return DNS_LABEL.test(value) ? value : undefined;
+  return dnsLabel.test(value) ? value : undefined;
 }
 
-// A DNS label the rejoin API accepts as request_id. The clock and the random nibble keep two clicks apart.
-export function newRejoinRequestID(
-  now = Date.now(),
-  rand = Math.random(),
-): string {
-  const nibble = Math.floor(rand * 36).toString(36);
-  return `card${now.toString(36)}${nibble}`;
-}
-
-// The page alone writes these records, each from an operation isRobotRejoinOperation accepted; an unreadable value
-// starts afresh.
+// The page alone writes these records, each for a rejoin the Gateway accepted; an unreadable value starts afresh.
 export function readRejoinTracks(storage: Pick<Storage, "getItem">): RobotRejoinTrack[] {
   try {
     return JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");

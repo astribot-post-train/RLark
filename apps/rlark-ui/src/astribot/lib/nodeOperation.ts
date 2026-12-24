@@ -14,6 +14,9 @@ export function operationCreatedAt(operation: NodeOperation): number {
 export const newestOperationFirst = (a: NodeOperation, b: NodeOperation) =>
   operationCreatedAt(b) - operationCreatedAt(a);
 
+export const newestOperation = (operations: NodeOperation[]): NodeOperation | undefined =>
+  [...operations].sort(newestOperationFirst)[0];
+
 export function operationStatusClass(phase?: string): string {
   if (phase === "Succeeded") return "status-online";
   return isOperationTerminal(phase) ? "status-failed" : "status-pending";

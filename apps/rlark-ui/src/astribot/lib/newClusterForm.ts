@@ -7,12 +7,11 @@ import {
   type Lang,
   type NewClusterForm,
 } from "./clusterProvision.js";
+import { dnsLabel } from "./dnsLabel.js";
 
 export type NewClusterField = keyof NewClusterForm;
 export type NewClusterProblems = Partial<Record<NewClusterField, string>>;
 type Bilingual = ReturnType<typeof bilingual>;
-
-const label = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
 // The cluster's name: the one given, or the default of its site and type; "" before both are there.
 function clusterNameOf(form: NewClusterForm, site: string): string {
@@ -25,10 +24,10 @@ export function newClusterFieldProblems(form: NewClusterForm, lang: Lang): NewCl
   const t = bilingual(lang === "zh");
   if (!form.clusterType) problems.clusterType = t("选择集群类型：GPU 集群或机器人集群", "Choose the cluster type: GPU or robot");
   const site = form.site.trim();
-  if (!label.test(site)) problems.site = t("场地名只能用小写字母、数字和 -", "The site is lower-case letters, digits and -");
+  if (!dnsLabel.test(site)) problems.site = t("场地名只能用小写字母、数字和 -", "The site is lower-case letters, digits and -");
   // A default name is judged once its site is valid (a long site makes it too long).
   const cluster = clusterNameOf(form, problems.site ? "" : site);
-  if (cluster && (!cluster.startsWith("rlark-") || !label.test(cluster)))
+  if (cluster && (!cluster.startsWith("rlark-") || !dnsLabel.test(cluster)))
     problems.cluster = t(
       "集群名以 rlark- 开头，只用小写字母、数字和 -",
       "The cluster starts with rlark- and is lower-case letters, digits and -",
@@ -37,7 +36,7 @@ export function newClusterFieldProblems(form: NewClusterForm, lang: Lang): NewCl
 }
 
 function codeJoinProblems(form: NewClusterForm, t: Bilingual): NewClusterProblems {
-  return label.test(form.nodeName.trim())
+  return dnsLabel.test(form.nodeName.trim())
     ? {}
     : { nodeName: t("节点名只能用小写字母、数字和 -", "The node name is lower-case letters, digits and -") };
 }
