@@ -14,7 +14,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"golang.org/x/crypto/ssh"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
@@ -27,14 +26,13 @@ type Bootstrap interface {
 
 // Hooks are the cross-feature infrastructure needed by the provisioning stages.
 type Hooks struct {
-	GetKCPAdminCerts              func() (certPEM, keyPEM, caPEM []byte, err error)
-	SignCertViaServer             func(agentID string) (certPEM, keyPEM string, err error)
-	StoreProvisionAgentCertSecret func(ctx context.Context, agentID string, caPEM, certPEM, keyPEM []byte, provisionUID types.UID) error
-	ImagePullSecretsOf            func(ctx context.Context, agentID string) ([]registry.ImagePullSecret, error)
-	ProxyKubeRequest              func(ctx context.Context, method, agentID, path string, body []byte) (*http.Response, error)
-	PublishAddonPackage           func(ctx context.Context, cluster, addon, version string) (addons.ItemMeta, error)
-	FetchPodLogs                  func(ctx context.Context, agentID, podNamespace, podName string) (string, error)
-	DistributeJobSecret           func(ctx context.Context, secret, cluster string) error
+	GetKCPAdminCerts    func() (certPEM, keyPEM, caPEM []byte, err error)
+	SignCertViaServer   func(agentID string) (certPEM, keyPEM string, err error)
+	ImagePullSecretsOf  func(ctx context.Context, agentID string) ([]registry.ImagePullSecret, error)
+	ProxyKubeRequest    func(ctx context.Context, method, agentID, path string, body []byte) (*http.Response, error)
+	PublishAddonPackage func(ctx context.Context, cluster, addon, version string) (addons.ItemMeta, error)
+	FetchPodLogs        func(ctx context.Context, agentID, podNamespace, podName string) (string, error)
+	DistributeJobSecret func(ctx context.Context, secret, cluster string) error
 }
 
 // HTTP keeps the Gateway's existing API envelopes, actor identity and cluster namespace mapping. BindJSON, DecodeOneJSON
