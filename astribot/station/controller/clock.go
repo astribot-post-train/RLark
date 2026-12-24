@@ -138,14 +138,10 @@ func clockOf(
 		return clock
 	}
 	clock.Since = before.Since
-	if measured.failure != nil {
-		// A node may go from one failure to another, as from no answer to Contested: its reason follows.
-		if clock.Reason == before.Reason {
-			return nil
-		}
-		return clock
-	}
-	if before.MeasuredAt != nil && now.Sub(before.MeasuredAt.Time) < clockRefresh {
+	// A node may go from one failure to another, as from no answer to Contested: its reason follows.
+	sameFailure := measured.failure != nil && clock.Reason == before.Reason
+	measuredLately := measured.failure == nil && before.MeasuredAt != nil && now.Sub(before.MeasuredAt.Time) < clockRefresh
+	if sameFailure || measuredLately {
 		return nil
 	}
 	return clock

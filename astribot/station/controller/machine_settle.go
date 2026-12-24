@@ -129,8 +129,7 @@ func (p machinePass) settleNode(ctx context.Context, seen MachineInspection) (re
 		}
 		// A node whose entry device still shows the factory's key: the join
 		// finds it joined and gives the device keys of its own.
-		err := p.startJoin(ctx, admission.Namespace, "station-controller")
-		return reconcile.Result{}, err
+		return reconcile.Result{}, p.startJoin(ctx, admission.Namespace, "station-controller")
 	}
 	status.Phase, status.Problem = stationv1alpha1.MachineDiscovered, stationv1alpha1.MachineAlreadyNode
 	status.Message = "the machine is node " + seen.NodeName + ", which has no admission for this serial"

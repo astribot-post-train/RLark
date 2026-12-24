@@ -104,10 +104,9 @@ func (r *KubernetesVersionReporter) readMember(
 
 // annotate writes the values that differ from object's annotations in one merge patch; "" removes an annotation.
 func (r *KubernetesVersionReporter) annotate(ctx context.Context, object *rlarkv1alpha1.Node, values map[string]string) error {
-	current := object.Annotations
 	changes := map[string]any{}
 	for key, value := range values {
-		existing, ok := current[key]
+		existing, ok := object.Annotations[key]
 		switch {
 		case value == "" && ok:
 			changes[key] = nil
