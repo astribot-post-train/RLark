@@ -150,8 +150,7 @@ func (g *Guard) renew(ctx context.Context, claimed time.Time) {
 	defer close(g.done)
 	renewal := LeaseRenewal{
 		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
-		Renew: func(call context.Context) error { return g.update(call, extendLease) },
-		Lost:  heldByAnother,
+		Renew: g.extend, Lost: heldByAnother,
 	}
 	if err := renewal.Keep(ctx, claimed); err != nil {
 		g.cancel(errors.Join(ErrLeaseLost, err))
@@ -176,32 +175,18 @@ func heldByAnother(err error) bool {
 	return errors.As(err, &conflict)
 }
 
-// update writes a change to the Lease while the same executor still owns it.
-func (g *Guard) update(ctx context.Context, change func(*coordinationv1.Lease) error) error {
+func (g *Guard) extend(ctx context.Context) error {
 	current, err := g.ownedLease(ctx)
 	if err != nil {
 		return err
 	}
-	if err := change(current); err != nil {
-		return err
-	}
-	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
-	return err
-}
-
-func extendLease(lease *coordinationv1.Lease) error {
 	now := time.Now()
-	if leaseExpired(lease, now) {
+	if leaseExpired(current, now) {
 		return errors.New("member upgrade lease expired")
 	}
-	lease.Spec.RenewTime = ptr.To(metav1.NewMicroTime(now))
-	return nil
-}
-
-func clearLease(lease *coordinationv1.Lease) error {
-	lease.Spec.HolderIdentity = nil
-	delete(lease.Annotations, executorAnnotation)
-	return nil
+	current.Spec.RenewTime = ptr.To(metav1.NewMicroTime(now))
+	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
+	return err
 }
 
 // leaseLapsed reports renewal data that is present and past due. Another
@@ -224,5 +209,12 @@ func (g *Guard) stopRenewing() {
 // Release stops renewal and clears the Lease if the same executor still owns it.
 func (g *Guard) Release(ctx context.Context) error {
 	g.stopRenewing()
-	return g.update(ctx, clearLease)
+	current, err := g.ownedLease(ctx)
+	if err != nil {
+		return err
+	}
+	current.Spec.HolderIdentity = nil
+	delete(current.Annotations, executorAnnotation)
+	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
+	return err
 }
