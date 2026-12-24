@@ -85,7 +85,6 @@ the command that takes the site back. --dry-run prints what each stage would cha
 			if err := setDesired(cmd.Context(), run, environment, rel, toPath, treePath); err != nil {
 				return err
 			}
-			cmd.SilenceUsage = true
 			return run.Apply(cmd.Context())
 		},
 	}
@@ -161,7 +160,6 @@ leaves whatever was put in place outside a release as it is.`,
 			if err != nil {
 				return err
 			}
-			cmd.SilenceUsage = true
 			encoder := json.NewEncoder(cmd.OutOrStdout())
 			encoder.SetIndent("", "  ")
 			return encoder.Encode(state)

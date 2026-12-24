@@ -35,21 +35,11 @@ func (o *options) nodeRemove(list operation) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			pods, err := c.rows(ctx, crds+"pods")
+			removals, described, err := c.removalsOf(ctx, targets, clusterID, listed.Get("namespace"))
 			if err != nil {
 				return err
 			}
-			var removals []removal
-			what := "Remove:"
-			for _, target := range targets {
-				r, said, err := c.removalOf(ctx, target, clusterID, listed.Get("namespace"), pods)
-				if err != nil {
-					return err
-				}
-				removals = append(removals, r)
-				what += said
-			}
-			if err := o.confirm(cmd, what+"\nA robot is powered off first (the arms come down); the machines are reset."); err != nil {
+			if err := o.confirm(cmd, "Remove:"+described+"\nA robot is powered off first (the arms come down); the machines are reset."); err != nil {
 				return err
 			}
 			return inTurn(removals, func(r removal) error { return c.remove(cmd, r, noWait, timeout) })
@@ -66,6 +56,23 @@ func (o *options) nodeRemove(list operation) *cobra.Command {
 type removal struct {
 	picked
 	cluster, uid string
+}
+
+// removalsOf are the removals of the nodes, and a description of them all.
+func (c *client) removalsOf(ctx context.Context, targets []picked, clusterID, namespace string) (removals []removal, described string, err error) {
+	pods, err := c.rows(ctx, crds+"pods")
+	if err != nil {
+		return nil, "", err
+	}
+	for _, target := range targets {
+		r, said, err := c.removalOf(ctx, target, clusterID, namespace, pods)
+		if err != nil {
+			return nil, "", err
+		}
+		removals = append(removals, r)
+		described += said
+	}
+	return removals, described, nil
 }
 
 // removalOf finds the cluster and verified UID of the node to remove, and describes it and the pods its removal stops.

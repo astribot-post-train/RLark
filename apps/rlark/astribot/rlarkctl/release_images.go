@@ -23,29 +23,13 @@ func candidateCommand() *cobra.Command {
 		Short: "Write the release of a tree: a base release with what the tree pins, the images built from it and its Addon versions.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			base, err := release.LoadRelease(basePath)
-			if err != nil {
-				return err
-			}
-			tree, err := release.ReadTree(treePath)
-			if err != nil {
-				return err
-			}
 			built := map[string]string{}
 			for _, image := range images {
 				component, reference, _ := strings.Cut(image, "=")
 				built[component] = reference
 			}
-			candidate, err := release.Candidate(base, tree, name, fleet, built)
+			path, err := writeCandidate(basePath, treePath, name, fleet, built)
 			if err != nil {
-				return err
-			}
-			path, err := candidate.Write()
-			if err != nil {
-				return err
-			}
-			// Read back as apply reads it: every component by its digest, every image its Addons name.
-			if _, err := release.LoadRelease(path); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), path)
@@ -59,6 +43,29 @@ func candidateCommand() *cobra.Command {
 	cmd.Flags().StringArrayVar(&images, "image", nil, "<component>=<image by digest>, built from the candidate's commits")
 	requireFlags(cmd, "base", "tree", "name")
 	return cmd
+}
+
+// writeCandidate writes the release of a tree beside its base and returns its path.
+func writeCandidate(basePath, treePath, name, fleet string, built map[string]string) (string, error) {
+	base, err := release.LoadRelease(basePath)
+	if err != nil {
+		return "", err
+	}
+	tree, err := release.ReadTree(treePath)
+	if err != nil {
+		return "", err
+	}
+	candidate, err := release.Candidate(base, tree, name, fleet, built)
+	if err != nil {
+		return "", err
+	}
+	path, err := candidate.Write()
+	if err != nil {
+		return "", err
+	}
+	// Read back as apply reads it: every component by its digest, every image its Addons name.
+	_, err = release.LoadRelease(path)
+	return path, err
 }
 
 // registryAccess is a registry as flags name it: where this machine reaches it, the CA it is trusted by and the image
@@ -156,22 +163,26 @@ other way (--to site), which finds its digest.`,
 			if to == "source" {
 				from, into = into, from
 			}
-			cmd.SilenceUsage = true
-			for _, image := range images {
-				repository, reference, tag := parseImage(strings.TrimPrefix(image, name+"/"))
-				digest, err := from.Copy(cmd.Context(), into, repository, reference, repository, tag)
-				if err != nil {
-					return fmt.Errorf("%s: %w", image, err)
-				}
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s/%s@%s\n", name, repository, digest)
-			}
-			return nil
+			return copyImages(cmd, from, into, name, images)
 		},
 	}
 	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", "The environment file whose registries these are")
 	cmd.Flags().StringVar(&to, "to", "", "The registry the images go into: source or site")
 	requireFlags(cmd, "environment", "to")
 	return cmd
+}
+
+// copyImages copies the images of the registry's name one by one and prints each by its digest.
+func copyImages(cmd *cobra.Command, from, into *release.RegistryClient, name string, images []string) error {
+	for _, image := range images {
+		repository, reference, tag := parseImage(strings.TrimPrefix(image, name+"/"))
+		digest, err := from.Copy(cmd.Context(), into, repository, reference, repository, tag)
+		if err != nil {
+			return fmt.Errorf("%s: %w", image, err)
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s/%s@%s\n", name, repository, digest)
+	}
+	return nil
 }
 
 // parseImage splits REPOSITORY@DIGEST or REPOSITORY:TAG: reference is the one it has, tag is empty for a digest.
@@ -207,17 +218,8 @@ before it pulls anything. An image that is not of the platform is not in the arc
 			for _, component := range tree.Pinned.Installer {
 				images = append(images, tree.Pinned.Images[component])
 			}
-			// An interrupt ends the copy, and the unfinished archive is removed.
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			file, err := os.Create(output)
+			held, err := writeArchive(cmd.Context(), client, output, images, platform)
 			if err != nil {
-				return err
-			}
-			cmd.SilenceUsage = true
-			held, err := client.Archive(ctx, file, images, platform)
-			if err = errors.Join(err, file.Close()); err != nil {
-				_ = os.Remove(output)
 				return err
 			}
 			for _, image := range held {
@@ -232,4 +234,20 @@ before it pulls anything. An image that is not of the platform is not in the arc
 	cmd.Flags().StringVar(&output, "output", "", "The archive to write")
 	requireFlags(cmd, "tree", "platform", "output")
 	return cmd
+}
+
+// writeArchive writes the platform's images to the file output and returns them. An interrupt ends the copy, and an
+// unfinished archive is removed.
+func writeArchive(ctx context.Context, client *release.RegistryClient, output string, images []string, platform string) ([]string, error) {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	file, err := os.Create(output)
+	if err != nil {
+		return nil, err
+	}
+	held, err := client.Archive(ctx, file, images, platform)
+	if err = errors.Join(err, file.Close()); err != nil {
+		_ = os.Remove(output)
+	}
+	return held, err
 }

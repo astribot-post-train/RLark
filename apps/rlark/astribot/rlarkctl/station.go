@@ -1,6 +1,7 @@
 package rlarkctl
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,8 +19,7 @@ import (
 // same code (stationmember).
 func stationCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "station", Short: "A member cluster of the site's Station."}
-	var management, memberPath, tree, caPath string
-	var r stationmember.Registration
+	var r memberRegistration
 	register := &cobra.Command{
 		Use:   "register",
 		Short: "Register a member cluster with Station: its agents and how the management plane reaches its API.",
@@ -29,30 +29,7 @@ its API: at the address the SiteNetwork's names give the name the administrator 
 nothing that is as it should be.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			memberConfig, err := clientcmd.BuildConfigFromFlags("", memberPath)
-			if err != nil {
-				return err
-			}
-			managementClient, managementDynamic, err := kubeconfigClients(management)
-			if err != nil {
-				return err
-			}
-			// The member is reached, and its credentials point, at the address the site's names give its API's name.
-			if memberConfig.Host, r.APIName, err = release.ReachedAs(cmd.Context(), managementDynamic, memberConfig); err != nil {
-				return err
-			}
-			memberConfig.TLSClientConfig.ServerName = r.APIName
-			if r.StationAPICA, err = os.ReadFile(caPath); err != nil {
-				return err
-			}
-			if r.Manifests, err = stationManifests(tree); err != nil {
-				return err
-			}
-			m, err := stationmember.New(memberConfig)
-			if err != nil {
-				return err
-			}
-			if err := stationmember.Register(cmd.Context(), m, managementClient, r); err != nil {
+			if err := r.register(cmd.Context()); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s is a member of Station; its credentials are %s\n", r.Cluster, memberclient.SecretName(r.Cluster))
@@ -60,10 +37,10 @@ nothing that is as it should be.`,
 		},
 	}
 	flags := register.Flags()
-	flags.StringVar(&management, "kubeconfig", "", "kcp, as an identity that writes Station's member credentials")
-	flags.StringVar(&memberPath, "member-kubeconfig", "", "The member cluster's administrator")
-	flags.StringVar(&tree, "tree", "", "The release's tree")
-	flags.StringVar(&caPath, "station-api-ca", "", "Station API's CA")
+	flags.StringVar(&r.kubeconfig, "kubeconfig", "", "kcp, as an identity that writes Station's member credentials")
+	flags.StringVar(&r.memberKubeconfig, "member-kubeconfig", "", "The member cluster's administrator")
+	flags.StringVar(&r.tree, "tree", "", "The release's tree")
+	flags.StringVar(&r.stationAPICAFile, "station-api-ca", "", "Station API's CA")
 	flags.StringVar(&r.Cluster, "cluster", "", "The cluster's name")
 	flags.StringVar(&r.StationAPIURL, "station-api-url", "", "Station API as the cluster's agents reach it (https://host:port)")
 	flags.StringVar(&r.AgentImage, "agent-image", "", "The station agent's image")
@@ -72,6 +49,40 @@ nothing that is as it should be.`,
 	requireFlags(register, "kubeconfig", "member-kubeconfig", "tree", "station-api-ca", "cluster", "station-api-url", "agent-image", "wireguard-image", "pull-secret")
 	cmd.AddCommand(register)
 	return cmd
+}
+
+// memberRegistration is a registration as its flags give it: the files that the rest of it is read from, by their paths.
+type memberRegistration struct {
+	stationmember.Registration
+	kubeconfig, memberKubeconfig, tree, stationAPICAFile string
+}
+
+// register reads what the paths name and registers the member. Station reaches the member at the address the site's
+// names give the name of its API, and so do the credentials.
+func (r memberRegistration) register(ctx context.Context) error {
+	memberConfig, err := clientcmd.BuildConfigFromFlags("", r.memberKubeconfig)
+	if err != nil {
+		return err
+	}
+	managementClient, managementDynamic, err := kubeconfigClients(r.kubeconfig)
+	if err != nil {
+		return err
+	}
+	if memberConfig.Host, r.APIName, err = release.ReachedAs(ctx, managementDynamic, memberConfig); err != nil {
+		return err
+	}
+	memberConfig.TLSClientConfig.ServerName = r.APIName
+	if r.StationAPICA, err = os.ReadFile(r.stationAPICAFile); err != nil {
+		return err
+	}
+	if r.Manifests, err = stationManifests(r.tree); err != nil {
+		return err
+	}
+	member, err := stationmember.New(memberConfig)
+	if err != nil {
+		return err
+	}
+	return stationmember.Register(ctx, member, managementClient, r.Registration)
 }
 
 // stationManifests reads what a member cluster is given from the release's tree.
