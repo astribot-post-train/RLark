@@ -149,16 +149,11 @@ func addonOrder(installed map[string]AddonState, desired State) []string {
 // A run back also skips what is not Ready now, until it writes it: an Addon the new agents broke recovers only once
 // the agents are taken back, which is a later stage.
 func (r *Run) keepNotReadyAddons(path string, baseline observe.Snapshot) error {
-	var kept []string
-	data, err := os.ReadFile(path)
-	goesOn := err == nil
-	if goesOn {
-		r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", data, path)
-		err = json.Unmarshal(data, &kept)
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	kept, err := r.keptByStoppedRun(path)
+	if err != nil {
 		return err
 	}
+	goesOn := kept != nil
 	if goesOn && !r.Back {
 		r.progress.notAwaited = kept
 		return nil
@@ -181,10 +176,26 @@ func (r *Run) keepNotReadyAddons(path string, baseline observe.Snapshot) error {
 	if goesOn {
 		return nil
 	}
-	if data, err = json.Marshal(notReady); err != nil {
+	data, err := json.Marshal(notReady)
+	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+// keptByStoppedRun is the list the run before kept at path, nil where that run was done.
+func (r *Run) keptByStoppedRun(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.log.printf("a run before this one was not done; not Ready before it: %s (%s)", data, path)
+	var kept []string
+	err = json.Unmarshal(data, &kept)
+	return kept, err
 }
 
 // addonsLeft are the stated Addons the run waits for that are not yet ready at their version.
