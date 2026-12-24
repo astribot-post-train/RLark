@@ -7,12 +7,19 @@ export type WallFit = {
   gridW: number;
 };
 
-// The scrollport is the stations page, not the window. The picture is a real
-// 16:9 box; leftover content width stays page background.
-export function pageScrollport(wall: HTMLElement): HTMLElement {
-  return wall.closest<HTMLElement>(".page-content") ?? document.documentElement;
-}
+// What the wall is measured by: itself, its grid and the line under a tile's picture, and what bounds it on the page.
+export type WallElements = {
+  wall: HTMLElement;
+  grid: HTMLElement;
+  tileFooter: HTMLElement;
+  // What scrolls the wall: the stations page, not the window.
+  scrollport: HTMLElement;
+  // The page's filters above the wall and the console's footer below it.
+  filters: Element;
+  pageFooter: Element;
+};
 
+// The picture is a real 16:9 box; leftover content width stays page background.
 // videoWidth = min(widthFit, heightFit * 16/9), with the grid centered on that width.
 function wallFrameSize({
   contentWidth,
@@ -36,16 +43,11 @@ function wallFrameSize({
   return Math.max(1, Math.floor(Math.min(widthFit, (Math.max(1, heightFit) * 16) / 9)));
 }
 
-// Null while the wall has no tile, or the page's filters and footer are not drawn.
-export function measureWall(wall: HTMLElement): WallFit | null {
-  const grid = wall.querySelector<HTMLElement>(".stations-wall-grid");
-  const status = grid?.querySelector<HTMLElement>(".stations-wall-tile footer");
-  const filters = wall.closest(".stations-frame")?.querySelector(".stations-fleet-filters");
-  const footer = document.querySelector(".platform-footer");
-  if (!grid || !status || !filters || !footer) return null;
-  const scrollport = pageScrollport(wall);
+export function measureWall({
+  wall, grid, tileFooter, scrollport, filters, pageFooter,
+}: WallElements): WallFit {
   const portStyle = getComputedStyle(scrollport);
-  const contentBottom = Math.min(footer.getBoundingClientRect().top, scrollport.getBoundingClientRect().bottom);
+  const contentBottom = Math.min(pageFooter.getBoundingClientRect().top, scrollport.getBoundingClientRect().bottom);
   const contentTop = Math.max(filters.getBoundingClientRect().bottom, wall.getBoundingClientRect().top);
   const padBottom = Number.parseFloat(portStyle.paddingBottom);
   const gap = Number.parseFloat(getComputedStyle(grid).columnGap);
@@ -53,7 +55,7 @@ export function measureWall(wall: HTMLElement): WallFit | null {
     contentWidth: scrollport.clientWidth,
     contentHeight: Math.max(0, contentBottom - contentTop - padBottom),
     padX: Number.parseFloat(portStyle.paddingLeft) + Number.parseFloat(portStyle.paddingRight),
-    statusH: status.offsetHeight,
+    statusH: tileFooter.offsetHeight,
     gap,
     columns: WALL_COLUMNS,
     rows: WALL_ROWS,
