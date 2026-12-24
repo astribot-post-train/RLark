@@ -53,6 +53,26 @@ def iam_stub(calls, stack):
     return serve(Handler, stack)
 
 
+def robot_stub(calls, stack):
+    """A robot's vendor page, its WebSocket's port and the Gateway: records what each request brings along."""
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def handle_call(self):
+            calls.put((self.command, self.path, self.headers))
+            body = b'fetch("/status")'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = handle_call
+
+    return serve(Handler, stack)
+
+
 class InternalPrefixProxyTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -80,14 +100,18 @@ class InternalPrefixProxyTest(unittest.TestCase):
             '<script type="module" src="/assets/operator.js"></script>'
         )
         shutil.copytree(RELEASE / "snippets", directory / "snippets")
+        cls.robot_calls = queue.Queue()
+        robot = robot_stub(cls.robot_calls, stack)
         values = {
             "ASTRIBOT_IAM_URL": iam,
-            "RLARK_GATEWAY_URL": "http://127.0.0.1:9",
+            "RLARK_GATEWAY_URL": robot,
             "STATION_OPERATOR_URL": "http://127.0.0.1:9",
             "NGINX_LOCAL_RESOLVERS": "127.0.0.1",
         }
         listeners = {80: cls.console_port, 5141: cls.vendor_port, 18081: cls.public_port}
-        start_nginx(directory, console_servers(values, listeners, f"{prefix}/html"), listeners.values(), stack)
+        servers = console_servers(values, listeners, f"{prefix}/html")
+        servers = servers.replace("http://$robot:5141", "$gateway").replace("http://$robot:5143", "$gateway")
+        start_nginx(directory, servers, listeners.values(), stack)
 
     def request(self, path, *, port=None, cookie="", method="GET"):
         connection = HTTPConnection("127.0.0.1", port or self.console_port, timeout=3)
@@ -171,6 +195,26 @@ class InternalPrefixProxyTest(unittest.TestCase):
             "/rlark/", port=self.vendor_port, cookie="astribot_session=fixture-admin"
         )
         self.assertEqual(status, 404)
+
+    def test_a_vendor_page_reaches_its_robot_without_the_session(self):
+        for method, path, seen, body in (
+            ("GET", "/10.254.1.8/app.js?v=1", "/app.js?v=1", b'fetch("status")'),
+            ("GET", "/10.254.1.8/sub/ws", "/sub/ws", b'fetch("status")'),
+            ("GET", "/10.254.1.8/ws", "/ws", b'fetch("/status")'),
+            ("POST", "/10.254.1.8/offer", "/api/v1/vendor-pages/10.254.1.8/offer", b'fetch("/status")'),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path, port=self.vendor_port, method=method)[0], 302)
+                self.assertTrue(self.robot_calls.empty())
+                status, _, _, answer, _ = self.request(
+                    path, port=self.vendor_port, method=method, cookie="astribot_session=fixture-admin"
+                )
+                self.assertEqual((status, answer), (200, body))
+                command, asked, headers = self.robot_calls.get_nowait()
+                self.assertEqual((command, asked, headers.get("Cookie")), (method, seen, None))
+        for path in ("/10.254.1.8x/", "/10.253.1.8/"):
+            status, _, _, _, _ = self.request(path, port=self.vendor_port, cookie="astribot_session=fixture-admin")
+            self.assertEqual(status, 404)
 
 
 if __name__ == "__main__":
