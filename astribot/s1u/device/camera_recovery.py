@@ -3,7 +3,7 @@
 import time
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from camera_orin import VENDOR, VIEWS, OrinRequests
 from camera_reasons import (ALL_SILENT, HEAD_CHECKS, MISWIRED, NO_DEVICE, NO_DIAGNOSIS, NO_SERVICE, OFF_BUS,
@@ -52,6 +52,22 @@ class Record:
     usb_advice: Optional[str] = None
 
 
+class Since(NamedTuple):
+    """Whether a camera is down, else sends, and since when."""
+    down: bool
+    at: float
+
+
+def after_reset(views, result):
+    """The cameras of ``views`` by the orin container's ``result`` of their USB reset: those reset, and those lost, not
+    on the bus or refused, each with its Reason."""
+    reset, missing = ([view for view in views if VENDOR[view] in result.get(how, ())] for how in ("reset", "missing"))
+    ports, failures = result.get("unanswering", ()), result.get("failed", {})
+    absent = UNANSWERING.of("、".join(ports)) if len(ports) >= len(missing) else NO_DEVICE
+    failed = {view: RESET_FAILED.of(failures[VENDOR[view]]) for view in views if VENDOR[view] in failures}
+    return reset, dict(dict.fromkeys(missing, absent), **failed)
+
+
 class Recovery:
     """The ladder that brings stale and absent cameras back, each camera on its own place of it. ``restart`` restarts
     the vendor's camera driver (it raises when the vendor's service is away); ``event(reason, message, kind)`` tells
@@ -63,11 +79,10 @@ class Recovery:
         self.started = cameras.clock()
         self.records = dict.fromkeys(cameras.views, Record())
         self.slow_at = None  # when the driver was last restarted for a slow camera
-        self.since = {view: (False, self.started) for view in cameras.views}  # (down, since when) of each camera
+        self.since = {view: Since(False, self.started) for view in cameras.views}
         # Each camera's place on the ladder, from its first step until it has sent for HEALTHY_SECONDS.
         self.ladder = defaultdict(Place)
-        self.stuck = set()  # the cameras the ladder gave up on
-        self.miswired = set()  # those of them that lose frames to the head on their root port (wiring_advice)
+        self.miswired = set()  # the stuck cameras that lose frames to the head on their root port (wiring_advice)
         self.restarted_at = -float("inf")  # when the ladder last restarted the driver: its blank is not revive's
         self.unrestarted_since = None  # since when no restart of the driver could be made, or brought frames back
         self.unanswered = False  # the vendor's service failed the last restart
@@ -77,6 +92,11 @@ class Recovery:
         self.usb = {}  # each camera's USB device as the orin container last found it, by the vendor's name
         self.paths = {}  # each camera's USB path as last found on the bus
         self.stops = 0  # how often the head's stream stopped in the last hour and was brought back
+
+    @property
+    def stuck(self):
+        """The cameras the ladder gave up on."""
+        return {view for view, record in self.records.items() if record.reason}
 
     def note(self, view, **fields):
         self.records[view] = replace(self.records[view], **fields)
@@ -124,7 +144,6 @@ class Recovery:
         if view in self.stuck:
             self.event("CameraBack", "%s is no longer stuck: %s" % (view, why), "Normal")
         self.ladder.pop(view, None)
-        self.stuck.discard(view)
         self.miswired.discard(view)
         self.note(view, step=0, attempts=0, next_attempt_at=None, reason=None, diagnosis=None)
 
@@ -145,7 +164,6 @@ class Recovery:
         """The cameras of ``reasons`` stuck, each for its Reason, and their facts asked of the orin container."""
         self.retried_at = now
         for view, reason in reasons.items():
-            self.stuck.add(view)
             self.note(view, step=3, attempts=self.ladder[view].attempts, next_attempt_at=None, last_action="stuck",
                       last_result=reason.text, reason=reason.code, diagnosis=None)
         awaited = self.diagnosing.views if self.diagnosing else []
@@ -173,7 +191,7 @@ class Recovery:
         states = self.cameras.states(now)
         self.track(states, now)
         # Back before the Orin reset them.
-        if self.request and not any(self.since[view][0] for view in self.request.views):
+        if self.request and not any(self.since[view].down for view in self.request.views):
             self.orin.withdraw("reset")
             self.request = None
         if now - self.started >= GRACE_SECONDS:
@@ -183,9 +201,9 @@ class Recovery:
         """At most one step, for the first of these that has one: the reset under way, a wrist's wiring, the stuck
         cameras, those down, the slow ones."""
         live = [view for view in self.cameras.views if view not in self.stuck]
-        down = [view for view in live if self.since[view][0]]
+        down = [view for view in live if self.since[view].down]
         # Down for 30 s, each camera by its own stall: a driver restart's blank of another's is no step.
-        active = [view for view in down if now - self.since[view][1] >= SETTLE_SECONDS]
+        active = [view for view in down if now - self.since[view].at >= SETTLE_SECONDS]
         together = self.silent_together(live, down)
         restart = active if together else [view for view in active if self.ladder[view].attempts < RESTARTS]
         if self.request:
@@ -201,9 +219,9 @@ class Recovery:
         """Since when each camera is down or sends; one that has sent for HEALTHY_SECONDS starts its ladder over."""
         for view, state in states.items():
             down = state in ("stale", "absent")
-            if down != self.since[view][0]:
-                self.since[view] = (down, now)
-            sent_long = not down and now - self.since[view][1] >= HEALTHY_SECONDS
+            if down != self.since[view].down:
+                self.since[view] = Since(down, now)
+            sent_long = not down and now - self.since[view].at >= HEALTHY_SECONDS
             if sent_long and view in self.ladder and view not in self.miswired:
                 self.start_over(view, "it has sent for %d s" % HEALTHY_SECONDS)
             elif state == "ok" and view not in self.ladder:  # one on its ladder says where it is until it starts over
@@ -213,7 +231,7 @@ class Recovery:
         """Whether every camera that is not stuck fell silent within TOGETHER_SECONDS: they lost their driver."""
         if len(live) < 2 or len(down) < len(live):
             return False
-        fell_at = [self.since[view][1] for view in down]
+        fell_at = [self.since[view].at for view in down]
         return max(fell_at) - min(fell_at) <= TOGETHER_SECONDS
 
     def find_miswired(self, now):
@@ -302,26 +320,22 @@ class Recovery:
         self.diagnosing = None
 
     def reset_answered(self, restart, now):
-        """The USB reset asked for, once the orin container answered: the cameras not on the bus or refused are stuck,
-        those reset get the driver once more, and those it did not run for are asked for again."""
+        """The USB reset asked for, once the orin container answered: the cameras lost under it are stuck, those reset
+        get the driver once more, and those it did not run for are asked for again."""
         result = self.orin.answer("reset", self.request, now)
         if result is None:
             return
         views, self.request = self.request.views, None
-        detail, failures = result.get("detail", "the orin container did not answer"), result.get("failed", {})
+        detail = result.get("detail", "the orin container did not answer")
         self.event("CameraUsbReset", "USB reset of %s: %s" % (", ".join(views), detail),
                    "Normal" if result.get("ok") else "Warning")
-        reset = [view for view in views if VENDOR[view] in result.get("reset", ())]
-        missing = [view for view in views if VENDOR[view] in result.get("missing", ())]
-        failed = {view: RESET_FAILED.of(failures[VENDOR[view]]) for view in views if VENDOR[view] in failures}
-        unrun = [view for view in views if view not in reset + missing and view not in failed]
+        reset, lost = after_reset(views, result)
+        unrun = [view for view in views if view not in reset and view not in lost]
         for view in unrun:  # ssh, the Orin or the orin container away: nothing blanked
             self.ladder[view].back_off(now)
         self.mark(unrun, now, last_action="usb_reset", last_result=detail)
-        if missing or failed:
-            ports = result.get("unanswering", ())
-            absent = UNANSWERING.of("、".join(ports)) if len(ports) >= len(missing) else NO_DEVICE
-            self.give_up(dict(dict.fromkeys(missing, absent), **failed), now)
+        if lost:
+            self.give_up(lost, now)
         if reset:
             self.restart_reset(reset, [view for view in restart if view not in views], detail, now)
 

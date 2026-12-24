@@ -866,7 +866,7 @@ def test_cameras_that_go_silent_together_lost_their_driver_and_none_is_reset(tmp
     and the three cameras that worked went with them, twice: no stall of theirs."""
     robot = Robot(tmp_path)
     robot.sending = {"torso", "wrist_left", "wrist_right"}
-    robot.recovery.stuck.add("head")
+    robot.recovery.note("head", reason="stuck")
     robot.recovery.retried_at = 0.0  # given up an hour after this test's 400 s
     robot.run(200)
     robot.sending, robot.fails = set(), None
@@ -894,7 +894,7 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
     time, their restart for silence shortened the hourly one to 45 s, and the two restarted the driver 6 times in
     2 minutes."""
     robot = Robot(tmp_path)
-    robot.recovery.stuck.add("head")
+    robot.recovery.note("head", reason="stuck")
     robot.recovery.note("head", last_result=camera_reasons.STUCK.text)
     robot.sending.discard("head")
     robot.recovery.retried_at = 0.0
