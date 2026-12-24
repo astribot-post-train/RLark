@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -71,7 +70,7 @@ func (s ConfigMapInventoryStore) Save(ctx context.Context, declaration *corev1.S
 		}
 	} else if err != nil {
 		return err
-	} else if !equality.Semantic.DeepEqual(existing.Labels, status.Labels) || !equality.Semantic.DeepEqual(existing.OwnerReferences, status.OwnerReferences) || !equality.Semantic.DeepEqual(existing.Data, status.Data) {
+	} else if !sameStatus(&existing, status) {
 		status.ResourceVersion = existing.ResourceVersion
 		if err := s.Client.Update(ctx, status); err != nil {
 			return err

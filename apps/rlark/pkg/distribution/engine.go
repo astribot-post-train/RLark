@@ -241,7 +241,9 @@ func (e *Engine) apply(ctx context.Context, declaration *corev1.Secret, desired 
 	force := desired.config.Apply.ConflictPolicy == "Force"
 	options := metav1.PatchOptions{FieldManager: e.Mode.FieldManagerPrefix + shortHash(string(declaration.UID)), Force: &force}
 	applied, err := targetResource.Patch(ctx, object.GetName(), types.ApplyPatchType, data, options)
-	applied, err = replaceStorageClass(ctx, targetResource, existing, object, data, options, applied, err)
+	if refusesStorageClassChange(err, existing, object) {
+		applied, err = replaceStorageClass(ctx, targetResource, object.GetName(), data, options)
+	}
 	if err != nil {
 		return InventoryItem{}, err
 	}
