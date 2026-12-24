@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -53,12 +55,12 @@ func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		// Until this join's line starts, the log on the machine may be an earlier join's.
 		succeeded = state["last"] == sshJoinExit+"0" && strings.Contains(receipt, joinAttemptLogPrefix+string(j.UID)+"\n")
 	}
-	switch {
-	case state["active"] == "yes":
-		// Follow the original unit after a Gateway restart.
-	case succeeded:
+	// A unit that still runs, after a Gateway restart, is followed as it is.
+	running := state["active"] == "yes"
+	if !running && succeeded {
 		return r.installReadback(ctx, admission, sshJoinExit+"0"), nil
-	default:
+	}
+	if !running {
 		if err := r.startInstall(ctx, machine, j); err != nil {
 			return "", err
 		}
@@ -73,12 +75,11 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	}
 	joinLabels := map[string]string{}
 	_ = json.Unmarshal([]byte(j.Annotations[nodeJoinInstallLabelsAnnotation]), &joinLabels)
-	machineIntent := map[string]any{"category": nodeJoinServer}
-	if model := j.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation]; model != "" {
-		machineIntent["model"] = model
-	}
 	request := &stationidentity.IssueAdmissionRequest{
-		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels, Machine: machineIntent,
+		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels,
+		Machine: map[string]any{
+			"category": string(stationv1alpha1.MachineCategoryServer), "model": j.Annotations[rlarkv1alpha1.NodeJoinModelAnnotation],
+		},
 	}
 	issued, _, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
 		stationidentity.AdmissionSSHLoginAnnotation:   joinLoginOf(j).String(),

@@ -101,15 +101,8 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 			return fmt.Sprintf("%s; Station API %s answered through the tunnel; %s; took %s",
 				message, address, describeTimings(w.facts.Timings), waited.Round(time.Second)), nil
 		}
-		switch {
-		case verdict != nil:
-		case !shaken.IsZero() && seen.at.Sub(shaken) > tunnelAnswerWithin:
-			verdict = fmt.Errorf("the tunnel has shaken hands, but Station API %s did not answer through it within %s: %s",
-				address, tunnelAnswerWithin, message)
-		// The longest the evidence allows, whatever it says: the wait does not hold its stage Running.
-		case waited > stationidentity.PropagationLongest+tunnelAnswerWithin:
-			verdict = fmt.Errorf("station API %s did not answer through the tunnel within %s: %s",
-				address, stationidentity.PropagationLongest+tunnelAnswerWithin, message)
+		if verdict == nil {
+			verdict = w.overdue(address, message, seen.at, shaken)
 		}
 		if verdict != nil {
 			return describeTimings(w.facts.Timings), verdict
@@ -117,6 +110,21 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 		w.say(message)
 		time.Sleep(joinWaitStep)
 	}
+}
+
+// overdue ends a wait in which Station API has stayed silent too long, at a time when the evidence (message) names no
+// fault: since a peer first shook hands (shaken, zero before that), or in all.
+func (w tunnelWait) overdue(address, message string, at, shaken time.Time) error {
+	// The longest the evidence allows, whatever it says: the wait does not hold its stage Running.
+	const longest = stationidentity.PropagationLongest + tunnelAnswerWithin
+	if !shaken.IsZero() && at.Sub(shaken) > tunnelAnswerWithin {
+		return fmt.Errorf("the tunnel has shaken hands, but Station API %s did not answer through it within %s: %s",
+			address, tunnelAnswerWithin, message)
+	}
+	if at.Sub(w.since) > longest {
+		return fmt.Errorf("station API %s did not answer through the tunnel within %s: %s", address, longest, message)
+	}
+	return nil
 }
 
 // tunnelEvidence is what one round of the wait saw.
