@@ -1,17 +1,12 @@
 import { bilingual } from "../i18n";
-import { admissionStateClass, admissionStateLabel, type NodeAdmission } from "../lib/siteNodeDisplay";
+import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { AdmissionStatus } from "./AdmissionStatus";
 
 function JoinCodeRecord({ admission, zh }: { admission: NodeAdmission; zh: boolean }) {
-  const { stuck, state } = admission;
   return (
     <div className="join-code-record">
       <strong>{admission.node_name}</strong>
-      <span title={admission.reason}>
-        <span className={`status ${stuck ? "status-failed" : admissionStateClass(state)}`}>
-          <i />
-          {stuck ? bilingual(zh)("入网停住", "Join stopped") : admissionStateLabel(state, zh)}
-        </span>
-      </span>
+      <AdmissionStatus admission={admission} stuckLabel={["入网停住", "Join stopped"]} zh={zh} />
       <small>{new Date(admission.expires_at).toLocaleString()}</small>
     </div>
   );

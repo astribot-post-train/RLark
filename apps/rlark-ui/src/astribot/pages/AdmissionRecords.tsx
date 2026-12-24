@@ -3,12 +3,8 @@ import type { ClusterSummary } from "../../types";
 import { formatChinaDateTime } from "../../utils/time.js";
 import { bilingual } from "../i18n";
 import { joinStageLabel } from "../lib/nodeJoin";
-import {
-  admissionStateClass,
-  admissionStateLabel,
-  keyFingerprint,
-  type NodeAdmission,
-} from "../lib/siteNodeDisplay";
+import { keyFingerprint, type NodeAdmission } from "../lib/siteNodeDisplay";
+import { AdmissionStatus } from "./AdmissionStatus";
 import { useAdmissionActions } from "./useAdmissionActions";
 import type { OpenJoin } from "./useStationsPage";
 
@@ -46,13 +42,10 @@ function AdmissionNode({ admission, zh, onJoin }: { admission: NodeAdmission; zh
 
 function AdmissionState({ admission, zh }: { admission: NodeAdmission; zh: boolean }) {
   const t = bilingual(zh);
-  const { state, stuck, reason } = admission;
+  const { state, reason } = admission;
   return (
     <td>
-      <span className={`status ${stuck ? "status-failed" : admissionStateClass(state)}`} title={reason}>
-        <i />
-        {stuck ? t("卡住", "Stuck") : admissionStateLabel(state, zh)}
-      </span>
+      <AdmissionStatus admission={admission} stuckLabel={["卡住", "Stuck"]} zh={zh} />
       {state !== "Joined" && reason && <small className="muted station-admission-step">{reason}</small>}
       {admission.self_healed && (
         <small className="station-admission-healed">
