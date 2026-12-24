@@ -23,14 +23,6 @@ import (
 // machineNamespace is where the Machines are: with the SiteNetwork.
 const machineNamespace = "station-system"
 
-// machineOperationLabel is on the NodeOperation that joins a Machine and names
-// it, machineRequestAnnotation the Machine's generation it was started for
-// (station-controller, MachineLabel and machineRequestAnnotation).
-const (
-	machineOperationLabel    = "station.rlark.io/machine"
-	machineRequestAnnotation = "station.rlark.io/machine-generation"
-)
-
 func respondMachineLookupError(c *gin.Context, err error) {
 	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, "MACHINE_NOT_FOUND", "machine not found")
@@ -70,16 +62,16 @@ func (g *Gateway) changeMachineSpec(ctx context.Context, machine *stationv1alpha
 // machineJoins are the NodeOperations and NodeJoins that join Machines, by the
 // Machine: it keeps those of its earlier requests too.
 func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
-	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(""), metav1.ListOptions{LabelSelector: machineOperationLabel})
+	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(""), metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel})
 	if err != nil {
 		return nil, err
 	}
 	joinOf := map[string][]*stations.MachineJoin{}
 	for i := range joins {
 		op := &joins[i]
-		machineName := op.Labels[machineOperationLabel]
+		machineName := op.Labels[stationv1alpha1.MachineLabel]
 		joinOf[machineName] = append(joinOf[machineName], &stations.MachineJoin{
-			Operation: op.Name, Generation: op.Annotations[machineRequestAnnotation], Phase: op.Status.Phase, Stage: op.Status.Stage,
+			Operation: op.Name, Generation: op.Annotations[stationv1alpha1.MachineGenerationAnnotation], Phase: op.Status.Phase, Stage: op.Status.Stage,
 			Action: op.Spec.Action, Holder: op.Spec.Holder,
 		})
 	}
@@ -89,7 +81,7 @@ func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.Mach
 	}
 	for i := range nodeJoins.Items {
 		join := &nodeJoins.Items[i]
-		machineName := join.Labels[machineOperationLabel]
+		machineName := join.Labels[stationv1alpha1.MachineLabel]
 		if machineName == "" {
 			continue
 		}
@@ -138,7 +130,7 @@ func (g *Gateway) handleForgetMachine(c *gin.Context) {
 
 // deleteMachineJoins deletes the NodeOperations and NodeJoins that joined the Machine and counts them.
 func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (operations, nodeJoins int, refused *refusal) {
-	selector := metav1.ListOptions{LabelSelector: machineOperationLabel + "=" + machineName}
+	selector := metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel + "=" + machineName}
 	operationClient := g.stationClient.Resource(stationidentity.NodeOperationGVR)
 	operationList, err := operationClient.Namespace("").List(ctx, selector)
 	if err != nil {

@@ -3,8 +3,6 @@ package controller
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"strconv"
@@ -48,11 +46,10 @@ func (r *MachineReconciler) rejoin(ctx context.Context, machine *stationv1alpha1
 	if enrollment.Spec.NodeUID == "" {
 		return refuse("the existing node's record names no Node UID")
 	}
-	digest := sha256.Sum256([]byte(status.NodeName + "\x00" + requestID))
 	status.Entry.HostKeyFingerprint = entryLoginKey(machine, node.ownKey)
 	// It names no holder: the robot keeps the one it has.
 	if err := r.startJoinRequest(ctx, machine, class, node.namespace, joinRequest{
-		id: rejoinRequestPrefix + requestID, operation: "join-" + rejoinRequestPrefix + hex.EncodeToString(digest[:8]),
+		id: stationv1alpha1.RejoinRequestPrefix + requestID, operation: stationv1alpha1.RejoinOperationName(status.NodeName, requestID),
 		by: cmp.Or(machine.Spec.RejoinRequestedBy, "station-controller"), nodeUID: enrollment.Spec.NodeUID,
 	}); err != nil {
 		return err
@@ -117,7 +114,7 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 	if err := r.Reader.Get(ctx, name, admission); err != nil {
 		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
 	}
-	action, annotations := "Join", map[string]string{machineRequestAnnotation: strconv.FormatInt(machine.Generation, 10)}
+	action, annotations := "Join", map[string]string{stationv1alpha1.MachineGenerationAnnotation: strconv.FormatInt(machine.Generation, 10)}
 	owed := admission.Annotations[HandoverOwedAnnotation] != ""
 	switch {
 	case request.holder == "":
@@ -138,7 +135,7 @@ func (r *MachineReconciler) startJoinRequest(ctx context.Context, machine *stati
 		}
 	}
 	operation := &stationv1alpha1.NodeOperation{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: request.operation, Labels: map[string]string{MachineLabel: machine.Name}, Annotations: annotations},
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: request.operation, Labels: map[string]string{stationv1alpha1.MachineLabel: machine.Name}, Annotations: annotations},
 		Spec: stationv1alpha1.NodeOperationSpec{RequestID: request.id, Action: action, ClusterID: status.ClusterID, NodeName: status.NodeName, NodeUID: request.nodeUID,
 			Admission: status.NodeName, NodeClass: class.Name, RequestedBy: request.by, Holder: request.holder,
 			SSH: &stationv1alpha1.NodeSSHConnection{Address: access.Node.Address, Port: access.Node.Port, User: access.Node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
@@ -245,7 +242,7 @@ func (r *MachineReconciler) follow(ctx context.Context, machine *stationv1alpha1
 	case "Blocked", "Failed":
 		// Asked for again since: the stopped join gives way to a new one. A rejoin's operation is of the
 		// generation it was asked at too, so a change of hands asked after it stopped replaces it.
-		if machine.Spec.Admit != nil && operation.Annotations[machineRequestAnnotation] != strconv.FormatInt(machine.Generation, 10) {
+		if machine.Spec.Admit != nil && operation.Annotations[stationv1alpha1.MachineGenerationAnnotation] != strconv.FormatInt(machine.Generation, 10) {
 			if err := r.Client.Delete(ctx, operation); err != nil && !apierrors.IsNotFound(err) {
 				return reconcile.Result{}, fmt.Errorf("remove the stopped NodeOperation %s: %w", operation.Name, err)
 			}

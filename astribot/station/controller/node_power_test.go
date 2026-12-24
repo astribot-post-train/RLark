@@ -69,7 +69,7 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	}
 	stored := &stationv1alpha1.NodeOperation{}
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	if stored.Annotations[PowerOffAnnotation] != "powered off" {
+	if stored.Annotations[stationv1alpha1.PowerOffAnnotation] != "powered off" {
 		t.Fatalf("the operation's record: %v", stored.Annotations)
 	}
 }
@@ -94,7 +94,7 @@ func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
 	}
 	stored := &stationv1alpha1.NodeOperation{}
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	if stored.Status.Stage != stagePowerOff || stored.Annotations[PowerOffAnnotation] != "powered off" {
+	if stored.Status.Stage != stagePowerOff || stored.Annotations[stationv1alpha1.PowerOffAnnotation] != "powered off" {
 		t.Fatalf("stage %s, note %v", stored.Status.Stage, stored.Annotations)
 	}
 }
@@ -124,7 +124,7 @@ func TestAnUnreachableRobotIsRemovedWithANote(t *testing.T) {
 	}
 	stored := &stationv1alpha1.NodeOperation{}
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	if !strings.Contains(stored.Annotations[PowerOffAnnotation], "no longer reports") {
+	if !strings.Contains(stored.Annotations[stationv1alpha1.PowerOffAnnotation], "no longer reports") {
 		t.Fatalf("the operation's record: %v", stored.Annotations)
 	}
 }

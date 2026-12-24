@@ -23,8 +23,6 @@ const (
 	// the Gateway's robot-power API writes.
 	robotPowerLabel         = "rlark.io/robot-power"
 	robotPowerSetAnnotation = "rlark.io/robot-power-set"
-	// PowerOffAnnotation is, on a removal, what its PowerOff stage found.
-	PowerOffAnnotation = "station.rlark.io/power-off"
 )
 
 // RobotPowerOff powers a robot off before it is removed, the robot's own way:
@@ -78,10 +76,10 @@ func (p RobotPowerOff) PowerOff(ctx context.Context, op *stationv1alpha1.NodeOpe
 
 // note writes on the operation what its PowerOff stage found.
 func (p RobotPowerOff) note(ctx context.Context, op *stationv1alpha1.NodeOperation, text string) error {
-	if op.Annotations[PowerOffAnnotation] == text {
+	if op.Annotations[stationv1alpha1.PowerOffAnnotation] == text {
 		return nil
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{PowerOffAnnotation: text}}})
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{stationv1alpha1.PowerOffAnnotation: text}}})
 	noted := op.DeepCopy()
 	if err := p.Management.Patch(ctx, noted, client.RawPatch(types.MergePatchType, patch)); err != nil {
 		return fmt.Errorf("record the power off on the operation: %w", err)

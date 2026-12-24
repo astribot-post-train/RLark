@@ -3,8 +3,6 @@ package gateway
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -260,15 +258,10 @@ func rejoinModelRefusal(admitted, requested, classModel string) *refusal {
 	return refuse(http.StatusBadRequest, "ROBOT_MODEL_REQUIRED", "a registered RobotModel matching the NodeClass is required")
 }
 
-func rejoinOperationName(nodeName, requestID string) string {
-	digest := sha256.Sum256([]byte(nodeName + "\x00" + requestID))
-	return "join-rejoin-" + hex.EncodeToString(digest[:8])
-}
-
 // respondRejoinPending answers 202 with the rejoin's NodeOperation, or what it will be while station-controller has
 // not made it yet.
 func (g *Gateway) respondRejoinPending(c *gin.Context, rejoin machineRejoin) {
-	name := rejoinOperationName(rejoin.nodeName, rejoin.RequestID)
+	name := stationv1alpha1.RejoinOperationName(rejoin.nodeName, rejoin.RequestID)
 	var data map[string]any
 	operation, err := g.stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoin.namespace).Get(c.Request.Context(), name, metav1.GetOptions{})
 	switch {
@@ -276,7 +269,7 @@ func (g *Gateway) respondRejoinPending(c *gin.Context, rejoin machineRejoin) {
 		data = safeNodeOperation(operation)
 	case apierrors.IsNotFound(err):
 		data = map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation", "metadata": map[string]any{"name": name, "namespace": rejoin.namespace},
-			"spec": map[string]any{"requestID": "rejoin-" + rejoin.RequestID, "action": "Join", "nodeName": rejoin.nodeName, "clusterID": rejoin.machine.Status.ClusterID,
+			"spec": map[string]any{"requestID": stationv1alpha1.RejoinRequestPrefix + rejoin.RequestID, "action": "Join", "nodeName": rejoin.nodeName, "clusterID": rejoin.machine.Status.ClusterID,
 				"admission": rejoin.nodeName, "nodeClass": rejoin.className, "requestedBy": rejoin.machine.Spec.RejoinRequestedBy},
 			"status": map[string]any{"phase": "Pending"}}
 	default:

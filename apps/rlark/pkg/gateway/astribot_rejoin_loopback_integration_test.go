@@ -332,7 +332,7 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 			}
 		}
 	}
-	current, err := stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoinFixtureNamespace).Get(ctx, rejoinOperationName(rejoinFixtureNode, rejoinRequestID), metav1.GetOptions{})
+	current, err := stationClient.Resource(stationidentity.NodeOperationGVR).Namespace(rejoinFixtureNamespace).Get(ctx, stationv1alpha1.RejoinOperationName(rejoinFixtureNode, rejoinRequestID), metav1.GetOptions{})
 	if err == nil {
 		phase, _, _ := unstructured.NestedString(current.Object, "status", "phase")
 		if phase == "Succeeded" || phase == "Failed" || phase == "Blocked" {

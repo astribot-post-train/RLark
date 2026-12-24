@@ -22,7 +22,6 @@ import (
 )
 
 const maxNodeOperationRequestBytes = 64 << 10
-const nodeOperationPowerOffAnnotation = "station.rlark.io/power-off"
 
 // nodeOperationCreateRequest asks for a node to be removed. Joins are not
 // asked for here: station-controller makes them for the machines an
@@ -158,8 +157,8 @@ func (g *Gateway) createRemoval(ctx context.Context, namespace, name string, req
 func safeNodeOperation(op *unstructured.Unstructured) map[string]any {
 	metadata := map[string]any{"name": op.GetName(), "namespace": op.GetNamespace(), "uid": op.GetUID(), "creationTimestamp": op.GetCreationTimestamp()}
 	// What a removal's PowerOff stage found (station-controller, RobotPowerOff).
-	if note := op.GetAnnotations()[nodeOperationPowerOffAnnotation]; note != "" {
-		metadata["annotations"] = map[string]string{nodeOperationPowerOffAnnotation: note}
+	if note := op.GetAnnotations()[stationv1alpha1.PowerOffAnnotation]; note != "" {
+		metadata["annotations"] = map[string]string{stationv1alpha1.PowerOffAnnotation: note}
 	}
 	return map[string]any{"apiVersion": op.GetAPIVersion(), "kind": op.GetKind(), "metadata": metadata, "spec": op.Object["spec"], "status": op.Object["status"]}
 }
