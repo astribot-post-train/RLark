@@ -1,5 +1,5 @@
-import type { MouseEvent } from "react";
 import { useEscape } from "../components/dialogKeyboard";
+import { Modal, ModalHead } from "../components/Modal";
 import { bilingual } from "../i18n";
 import { clusterActions, type ClusterAction } from "../lib/clusterActions";
 import type { ClusterSummary } from "../lib/clusterDisplay";
@@ -71,48 +71,45 @@ export function ClusterActionConfirmDialog({
   const t = bilingual(zh);
   const { danger, description } = clusterActions[action];
   const text = confirmText(danger, zh);
-  const pressBackdrop = (event: MouseEvent) => {
-    if (event.target === event.currentTarget && !pending) onClose();
-  };
 
   return (
-    <div className="modal-backdrop job-lifecycle-backdrop" onMouseDown={pressBackdrop}>
-      <section
-        className="modal job-lifecycle-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cluster-action-title"
+    <Modal
+      backdropClass="job-lifecycle-backdrop"
+      className="job-lifecycle-modal"
+      aria-labelledby="cluster-action-title"
+      onBackdropPress={pending ? undefined : onClose}
+    >
+      <ModalHead
+        className="job-lifecycle-head cluster-action-confirm-head"
+        pending={pending}
+        zh={zh}
+        onClose={onClose}
       >
-        <div className="job-lifecycle-head cluster-action-confirm-head">
-          <div>
-            <span className="eyebrow">{text.eyebrow}</span>
-            <h2 id="cluster-action-title">{text.title}</h2>
-          </div>
-          <button className="icon-button" onClick={onClose} disabled={pending} aria-label={t("关闭", "Close")}>
-            ×
-          </button>
+        <div>
+          <span className="eyebrow">{text.eyebrow}</span>
+          <h2 id="cluster-action-title">{text.title}</h2>
         </div>
-        <div className="job-lifecycle-body">
-          <p>{t(...description)}</p>
-          <div className="delete-job-target">
-            <span>{t("目标集群", "Target cluster")}</span>
-            <strong>{cluster.name}</strong>
-          </div>
-          {error && (
-            <div className="delete-job-error" role="alert">
-              {error}
-            </div>
-          )}
+      </ModalHead>
+      <div className="job-lifecycle-body">
+        <p>{t(...description)}</p>
+        <div className="delete-job-target">
+          <span>{t("目标集群", "Target cluster")}</span>
+          <strong>{cluster.name}</strong>
         </div>
-        <ConfirmActions
-          danger={danger}
-          text={text}
-          pending={pending}
-          zh={zh}
-          onClose={onClose}
-          onConfirm={onConfirm}
-        />
-      </section>
-    </div>
+        {error && (
+          <div className="delete-job-error" role="alert">
+            {error}
+          </div>
+        )}
+      </div>
+      <ConfirmActions
+        danger={danger}
+        text={text}
+        pending={pending}
+        zh={zh}
+        onClose={onClose}
+        onConfirm={onConfirm}
+      />
+    </Modal>
   );
 }

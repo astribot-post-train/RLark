@@ -1,6 +1,6 @@
 import type { storageCopy } from "../i18n";
 import type { StorageClassFormState } from "../lib/storageClass";
-import { StorageTextField } from "./StorageTextField";
+import { TextField } from "./TextField";
 
 type HostPathFormFields = Pick<StorageClassFormState, "path" | "fs_type">;
 
@@ -18,21 +18,23 @@ export function HostPathStorageFields({
     <div className="form-section">
       <strong>{s.connection}</strong>
       <div className="form-grid">
-        <StorageTextField
+        <TextField
           label={`${s.hostPath} *`}
-          hint={s.hostPathHint}
           required
           value={value.path}
-          onChange={(path) => onChange({ path })}
+          onChange={(e) => onChange({ path: e.target.value })}
           placeholder="/mnt/xc_kpfs/regular/post_train"
-        />
-        <StorageTextField
+        >
+          <span className="muted">{s.hostPathHint}</span>
+        </TextField>
+        <TextField
           label={s.fsType}
-          hint={s.fsTypeHint}
           value={value.fs_type}
-          onChange={(fs_type) => onChange({ fs_type })}
+          onChange={(e) => onChange({ fs_type: e.target.value })}
           placeholder="kingstorage"
-        />
+        >
+          <span className="muted">{s.fsTypeHint}</span>
+        </TextField>
       </div>
     </div>
   );

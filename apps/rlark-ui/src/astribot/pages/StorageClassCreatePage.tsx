@@ -5,10 +5,11 @@ import type { Copy } from "../../i18n";
 import { useEscape } from "../components/dialogKeyboard";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { HostPathStorageFields } from "../components/HostPathStorageFields";
+import { Modal, ModalHead } from "../components/Modal";
 import { S3StorageFields } from "../components/S3StorageFields";
 import { SmbStorageFields } from "../components/SmbStorageFields";
 import { StorageClusterSelect } from "../components/StorageClusterSelect";
-import { StorageTextField } from "../components/StorageTextField";
+import { TextField } from "../components/TextField";
 import { isZh, storageCopy } from "../i18n";
 import type { StorageClass, StorageClassFormState, StorageType } from "../lib/storageClass";
 import { useStorageForm, useStorageFormOptions, type ProviderOption } from "./useStorageForm";
@@ -27,14 +28,22 @@ function submitButtonLabel(
 function StorageFormHead({
   isEdit,
   s,
+  zh,
   onClose,
 }: {
   isEdit: boolean;
   s: StorageStrings;
+  zh: boolean;
   onClose: () => void;
 }) {
   return (
-    <div className="modal-head storage-create-head">
+    <ModalHead
+      className="modal-head storage-create-head"
+      closeClass="storage-create-close"
+      closeIcon={<X size={18} />}
+      zh={zh}
+      onClose={onClose}
+    >
       <div>
         <span className="eyebrow">
           <HardDrive size={13} />
@@ -43,15 +52,7 @@ function StorageFormHead({
         <h2>{isEdit ? s.editStorageClass : s.createTitle}</h2>
         <p>{isEdit ? s.editDesc : s.desc}</p>
       </div>
-      <button
-        type="button"
-        className="icon-button storage-create-close"
-        aria-label={s.close}
-        onClick={onClose}
-      >
-        <X size={18} />
-      </button>
-    </div>
+    </ModalHead>
   );
 }
 
@@ -100,14 +101,15 @@ function StorageBasicFields({
     <div className="form-section">
       <strong>{s.basicInfo}</strong>
       <div className="form-grid">
-        <StorageTextField
+        <TextField
           label={`${s.name} *`}
-          hint={isEdit ? s.renameHint : undefined}
           required
           value={value.name}
-          onChange={(name) => onChange({ name })}
+          onChange={(e) => onChange({ name: e.target.value })}
           placeholder="ks3"
-        />
+        >
+          {isEdit && <span className="muted">{s.renameHint}</span>}
+        </TextField>
         <label>
           {s.type} *
           <select
@@ -279,21 +281,19 @@ export function StorageClassCreatePage({
 
   return (
     // Keep backdrop clicks from discarding unsaved form input; close via button or Escape.
-    <div className="modal-backdrop storage-create-backdrop">
-      <div className="modal storage-create-modal" role="dialog" aria-modal="true">
-        <StorageFormHead isEdit={isEdit} s={s} onClose={onBack} />
-        <form onSubmit={submit} className="storage-create-form">
-          <StorageFields
-            copy={c}
-            isEdit={isEdit}
-            form={form}
-            clustersMenu={{ open: clustersMenuOpen, setOpen: setClustersMenuOpen }}
-            onChange={patchForm}
-          />
-          {error && <StorageFormError message={error} s={s} onDismiss={dismissError} />}
-          <StorageFormActions isEdit={isEdit} submitting={submitting} s={s} onCancel={onBack} />
-        </form>
-      </div>
-    </div>
+    <Modal backdropClass="storage-create-backdrop" className="storage-create-modal">
+      <StorageFormHead isEdit={isEdit} s={s} zh={isZh(c)} onClose={onBack} />
+      <form onSubmit={submit} className="storage-create-form">
+        <StorageFields
+          copy={c}
+          isEdit={isEdit}
+          form={form}
+          clustersMenu={{ open: clustersMenuOpen, setOpen: setClustersMenuOpen }}
+          onChange={patchForm}
+        />
+        {error && <StorageFormError message={error} s={s} onDismiss={dismissError} />}
+        <StorageFormActions isEdit={isEdit} submitting={submitting} s={s} onCancel={onBack} />
+      </form>
+    </Modal>
   );
 }

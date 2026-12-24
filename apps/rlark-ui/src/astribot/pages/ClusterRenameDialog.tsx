@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { putClusterField } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { Modal, ModalHead } from "../components/Modal";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { ClusterSummary } from "../lib/clusterDisplay";
@@ -44,21 +45,6 @@ function ClusterTextField({
       <small className="muted" style={{ display: "block", marginTop: 4 }}>
         {hint}
       </small>
-    </div>
-  );
-}
-
-function RenameHead({ pending, zh, onClose }: { pending: boolean; zh: boolean; onClose: () => void }) {
-  const t = bilingual(zh);
-  return (
-    <div className="modal-head">
-      <div>
-        <span className="eyebrow">{t("集群显示名与物理位置", "Cluster display name and place")}</span>
-        <h2 id="cluster-rename-title">{t("名称与位置", "Name and place")}</h2>
-      </div>
-      <button className="icon-button" disabled={pending} onClick={onClose} aria-label={t("关闭", "Close")}>
-        ×
-      </button>
     </div>
   );
 }
@@ -151,28 +137,29 @@ export function ClusterRenameDialog(props: ClusterRenameDialogProps) {
   const rename = useClusterRename(props);
   const { pending, error } = rename;
   return (
-    <div className="modal-backdrop cluster-rename-backdrop">
-      <div
-        className="modal"
-        style={{ maxWidth: 480 }}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cluster-rename-title"
-      >
-        <RenameHead pending={pending} zh={zh} onClose={onClose} />
-        <div className="modal-body">
-          <RenameFields clusterID={cluster.id} rename={rename} zh={zh} />
-          <ErrorNotice message={error} spaced />
-          <div className="step-actions">
-            <button className="secondary-button" disabled={pending} onClick={onClose}>
-              {t("取消", "Cancel")}
-            </button>
-            <button className="primary-button" disabled={pending} onClick={rename.save}>
-              {pending ? t("保存中…", "Saving…") : t("保存", "Save")}
-            </button>
-          </div>
+    <Modal
+      backdropClass="cluster-rename-backdrop"
+      style={{ maxWidth: 480 }}
+      aria-labelledby="cluster-rename-title"
+    >
+      <ModalHead className="modal-head" pending={pending} zh={zh} onClose={onClose}>
+        <div>
+          <span className="eyebrow">{t("集群显示名与物理位置", "Cluster display name and place")}</span>
+          <h2 id="cluster-rename-title">{t("名称与位置", "Name and place")}</h2>
+        </div>
+      </ModalHead>
+      <div className="modal-body">
+        <RenameFields clusterID={cluster.id} rename={rename} zh={zh} />
+        <ErrorNotice message={error} spaced />
+        <div className="step-actions">
+          <button className="secondary-button" disabled={pending} onClick={onClose}>
+            {t("取消", "Cancel")}
+          </button>
+          <button className="primary-button" disabled={pending} onClick={rename.save}>
+            {pending ? t("保存中…", "Saving…") : t("保存", "Save")}
+          </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

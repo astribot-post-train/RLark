@@ -44,6 +44,7 @@ const styles = [
 const dialog = (await Promise.all([
   readFile(new URL("../src/astribot/pages/JoinMachinesDialog.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/components/NodeDialog.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/components/Modal.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/JoinMachinesFields.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/JoinMachinesCredentials.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/JoinMachinesFeedback.tsx", import.meta.url), "utf8"),
