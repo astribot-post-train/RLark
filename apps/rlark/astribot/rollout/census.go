@@ -65,8 +65,8 @@ type podCensus struct {
 	nodes map[string]*corev1.Node
 }
 
-// census counts the Pods daemonSet controls; generation is that of its current template.
-func (u *Updater) census(ctx context.Context, daemonSet *appsv1.DaemonSet, pods []corev1.Pod, policy rlarkv1alpha1.RolloutPolicy, generation string) (podCensus, error) {
+// census counts the Pods daemonSet controls.
+func (u *Updater) census(ctx context.Context, daemonSet *appsv1.DaemonSet, pods []corev1.Pod, policy rlarkv1alpha1.RolloutPolicy) (podCensus, error) {
 	c := podCensus{nodes: map[string]*corev1.Node{}}
 	now := u.Now()
 	for i := range pods {
@@ -75,7 +75,7 @@ func (u *Updater) census(ctx context.Context, daemonSet *appsv1.DaemonSet, pods 
 			continue
 		}
 		c.owned++
-		outdated := pod.Labels[TemplateGenerationLabel] != generation
+		outdated := Outdated(pod, daemonSet)
 		if outdated {
 			c.outdated++
 		}

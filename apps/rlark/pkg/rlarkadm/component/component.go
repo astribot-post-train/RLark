@@ -954,7 +954,7 @@ func rlarkImage(cfg *types.DeployConfig) string {
 
 // ComponentsForPlane returns the components for the given plane.
 func ComponentsForPlane(cfg *types.DeployConfig) []types.Component {
-	return componentsForPlane(cfg, components)
+	return componentsForPlane(cfg, siteComponents)
 }
 
 func componentsForPlane(cfg *types.DeployConfig, available []types.Component) []types.Component {

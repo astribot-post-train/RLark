@@ -13,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -132,5 +133,63 @@ func TestNodesOfOneTaskDrainedTogetherDoNotOverwriteEachOther(t *testing.T) {
 	var task rlarkv1alpha1.Task
 	if err := stored.Get(t.Context(), key, &task); err != nil || len(task.Spec.DrainRequests) != 2 {
 		t.Fatalf("%v, %v", task.Spec.DrainRequests, err)
+	}
+}
+
+func TestTheRestartAskedForReachesTheNodeAndGoesWithIt(t *testing.T) {
+	management := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+		"rlark.io/robot-restart": `{"id":"20"}`, "rlark.io/robot-claim-set": `{"holder":"run_a"}`}}}
+	local := &corev1.Node{}
+	if !pullManagementAnnotations(management, local) || local.Annotations["rlark.io/robot-restart"] != `{"id":"20"}` || len(local.Annotations) != 1 {
+		t.Fatalf("the restart alone goes down: %v", local.Annotations)
+	}
+	if pullManagementAnnotations(management, local) {
+		t.Fatal("an unchanged annotation was written again")
+	}
+	delete(management.Annotations, "rlark.io/robot-restart")
+	if !pullManagementAnnotations(management, local) || len(local.Annotations) != 0 {
+		t.Fatalf("the restart taken away stays: %v", local.Annotations)
+	}
+}
+
+func TestTheStationMarkReachesTheRobotAndGoesWithIt(t *testing.T) {
+	mark := `{"mark":"repair","reason":"换夹爪","by":"op","at":"2026-11-26T10:00:00Z"}`
+	management := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"rlark.io/station-mark-set": mark}}}
+	local := &corev1.Node{}
+	if !pullManagementAnnotations(management, local) || local.Annotations["rlark.io/station-mark-set"] != mark {
+		t.Fatalf("the mark did not go down: %v", local.Annotations)
+	}
+	if merged := mergeManagementAnnotations(map[string]string{}, local.Annotations); len(merged) != 0 {
+		t.Fatalf("the mark went back up: %v", merged)
+	}
+	delete(management.Annotations, "rlark.io/station-mark-set")
+	if !pullManagementAnnotations(management, local) || len(local.Annotations) != 0 {
+		t.Fatalf("the cleared mark stays: %v", local.Annotations)
+	}
+}
+
+func TestDrainDoesNotStopTasksWhosePodsFinished(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = rlarkv1alpha1.AddToScheme(scheme)
+	management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&rlarkv1alpha1.Task{ObjectMeta: metav1.ObjectMeta{Name: "task", Namespace: "cluster", UID: "task-uid"}},
+	).Build()
+	local := fake.NewClientBuilder().WithScheme(scheme).
+		WithIndex(&corev1.Pod{}, podNodeNameField, func(object client.Object) []string { return []string{object.(*corev1.Pod).Spec.NodeName} }).
+		WithObjects(&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "task-0-abcde", Namespace: "runtime", Annotations: map[string]string{
+				"rlark.io/management-task-namespace": "cluster", "rlark.io/management-task-name": "task", "rlark.io/management-task-uid": "task-uid",
+			}},
+			Spec: corev1.PodSpec{NodeName: "node"}, Status: corev1.PodStatus{Phase: corev1.PodSucceeded},
+		}).Build()
+	r := &pullNodeReconciler{c: &Controller{Controller: base.Controller{LocalKubeClient: local, ManagementClient: management}}}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node-uid"}}
+	if err := r.recordDrainRequests(context.Background(), node, &rlarkv1alpha1.NodeOperationRequest{ID: "drain-1"}); err != nil {
+		t.Fatal(err)
+	}
+	var task rlarkv1alpha1.Task
+	if err := management.Get(context.Background(), types.NamespacedName{Namespace: "cluster", Name: "task"}, &task); err != nil || len(task.Spec.DrainRequests) != 0 {
+		t.Fatalf("drain requests=%#v, %v", task.Spec.DrainRequests, err)
 	}
 }

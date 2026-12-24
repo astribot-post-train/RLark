@@ -2,11 +2,12 @@ package stationapi
 
 import (
 	"encoding/json"
-	"io"
 	"log"
 	"mime"
 	"net/http"
 	"regexp"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 )
 
 // decodeBody reads the one JSON object of a request into dst; if it cannot, it has answered the request.
@@ -16,15 +17,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 		writeError(w, r, http.StatusUnsupportedMediaType, "application/json required")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid request body")
-		return false
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if httpjson.Decode(w, r, 1<<20, dst) != nil {
 		writeError(w, r, http.StatusBadRequest, "invalid request body")
 		return false
 	}

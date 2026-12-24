@@ -34,8 +34,8 @@ func PackageName(name, version string) string {
 // PackageOf returns the Package of a catalog item.
 func PackageOf(item *Item) Package {
 	files := map[string]string{packageMetaFile: string(item.metaRaw)}
-	for _, manifest := range item.templates {
-		files[manifest.name] = string(manifest.raw)
+	for name, template := range item.templates {
+		files[name] = string(template)
 	}
 	return Package{Name: item.meta.Name, Version: item.meta.Version, Files: files}
 }
@@ -60,31 +60,24 @@ func FromPackage(files map[string]string) (*Item, error) {
 	if err != nil || meta.Name == "" {
 		return nil, fmt.Errorf("the package's %s is not a catalog item: %v", packageMetaFile, err)
 	}
-	a := &Item{meta: meta, metaRaw: []byte(raw)}
+	templates := map[string][]byte{}
 	for name, content := range files {
 		if name != packageMetaFile {
-			a.templates = append(a.templates, manifestTemplate{name: name, raw: []byte(content)})
+			templates[name] = []byte(content)
 		}
 	}
-	sortTemplates(a.templates)
-	return a, nil
+	return &Item{meta: meta, metaRaw: []byte(raw), templates: templates}, nil
 }
 
 // MissingRequired names the parameters of the item that are required, or
 // required with another that has a value, and that values and the defaults
 // leave empty.
 func MissingRequired(meta ItemMeta, values map[string]string) []string {
-	value := map[string]string{}
-	for _, parameter := range meta.Parameters {
-		given, ok := values[parameter.Name]
-		if !ok {
-			given = parameter.Default
-		}
-		value[parameter.Name] = given
-	}
+	value := meta.WithDefaults(values)
 	var missing []string
 	for _, parameter := range meta.Parameters {
-		if value[parameter.Name] == "" && (parameter.Required || parameter.RequiredWith != "" && value[parameter.RequiredWith] != "") {
+		requiredWithOther := parameter.RequiredWith != "" && value[parameter.RequiredWith] != ""
+		if value[parameter.Name] == "" && (parameter.Required || requiredWithOther) {
 			missing = append(missing, parameter.Name)
 		}
 	}

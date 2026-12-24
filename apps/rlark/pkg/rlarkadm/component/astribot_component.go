@@ -1,8 +1,6 @@
 package component
 
 import (
-	"slices"
-
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
@@ -11,55 +9,78 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-// Capture the upstream profile before Astribot replaces selected descriptors.
-var stockComponents = slices.Clone(components)
-
 // StockDataPlaneComponents retains the separate cluster and node Agent
 // workloads for the explicitly opted-in stock installer.
 func StockDataPlaneComponents(cfg *types.DeployConfig) []types.Component {
-	return componentsForPlane(cfg, stockComponents)
+	return componentsForPlane(cfg, components)
 }
 
-// The site's components are the official ones (component.go, as upstream has it) with these differences:
+// siteComponents are the official ones (component.go, as upstream has it) with these differences:
 // no node agent DaemonSet (the node agents are the Cluster's declaration, spec.nodeAgents, which the cluster
 // agent keeps as its DaemonSet); the cluster agent on its own ports with a readiness probe; and each
 // control-plane component reaching kcp with its own credential instead of kcp's administrator kubeconfig.
-func init() {
-	for i := range components {
-		c := &components[i]
+var siteComponents = customize(components)
+
+func customize(official []types.Component) []types.Component {
+	var result []types.Component
+	for _, c := range official {
 		switch c.Name {
 		case constants.ComponentAgentNode:
-			c.EnabledFn = func(*types.DeployConfig) bool { return false }
+			continue
 		case constants.ComponentAgent:
 			c.Port, c.MetricsPort = constants.AgentProbePort, constants.AgentMetricsPort
-			// Ready once the agent's first watches of the management plane and of its cluster have synced.
-			c.ProbeFn = func(cfg *types.DeployConfig) (*corev1.Probe, *corev1.Probe) {
-				return nil, &corev1.Probe{
-					ProbeHandler:     corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(constants.AgentProbePort)}},
-					PeriodSeconds:    5,
-					TimeoutSeconds:   3,
-					FailureThreshold: 3,
-				}
-			}
+			c.ProbeFn = clusterAgentProbes
 		case constants.ComponentGateway, constants.ComponentControllerManager, constants.ComponentServer:
-			name, args, volumes := c.Name, c.ArgsFn, c.VolumeFn
-			c.ArgsFn = func(cfg *types.DeployConfig) []string {
-				args := args(cfg)
-				if i := slices.Index(args, constants.KCPKubeconfigPath); i >= 0 {
-					args[i] = constants.KCPCredentialDir + "/" + identity.KubeconfigKey
-				}
-				return args
-			}
-			c.VolumeFn = func(cfg *types.DeployConfig) ([]corev1.Volume, []corev1.VolumeMount) {
-				vols, mounts := volumes(cfg)
-				if i := slices.IndexFunc(vols, func(v corev1.Volume) bool { return v.Name == "kcp-kubeconfig" }); i >= 0 {
-					vols[i], mounts[i] = kcpCredentialVolume(name)
-				}
-				return vols, mounts
-			}
+			c = withOwnKCPCredential(c)
 		}
+		result = append(result, c)
+	}
+	return result
+}
+
+// clusterAgentProbes: ready once the agent's first watches of the management plane and of its cluster have synced.
+func clusterAgentProbes(*types.DeployConfig) (liveness, readiness *corev1.Probe) {
+	return nil, &corev1.Probe{
+		ProbeHandler:     corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/readyz", Port: intstr.FromInt32(constants.AgentProbePort)}},
+		PeriodSeconds:    5,
+		TimeoutSeconds:   3,
+		FailureThreshold: 3,
 	}
 }
+
+// withOwnKCPCredential puts c's own kcp credential in the place of kcp's administrator kubeconfig, which c has
+// only when the management API is kcp's.
+func withOwnKCPCredential(c types.Component) types.Component {
+	officialArgs, officialVolumes := c.ArgsFn, c.VolumeFn
+	c.ArgsFn = func(cfg *types.DeployConfig) []string {
+		args := officialArgs(cfg)
+		for i := range args {
+			if args[i] == constants.KCPKubeconfigPath {
+				args[i] = constants.KCPCredentialDir + "/" + identity.KubeconfigKey
+			}
+		}
+		return args
+	}
+	volume, mount := kcpCredentialVolume(c.Name)
+	c.VolumeFn = func(cfg *types.DeployConfig) ([]corev1.Volume, []corev1.VolumeMount) {
+		volumes, mounts := officialVolumes(cfg)
+		for i := range volumes {
+			if volumes[i].Name == adminKubeconfigVolume {
+				volumes[i] = volume
+			}
+		}
+		for i := range mounts {
+			if mounts[i].Name == adminKubeconfigVolume {
+				mounts[i] = mount
+			}
+		}
+		return volumes, mounts
+	}
+	return c
+}
+
+// adminKubeconfigVolume is the official volume of kcp's administrator kubeconfig (kubeconfigVolume).
+const adminKubeconfigVolume = "kcp-kubeconfig"
 
 // kcpCredentialVolume mounts the component's own kcp credential (rlarkadm identity), whole and not by
 // subPath, so a rotated token reaches the running Pod.
@@ -92,8 +113,13 @@ func placeClusterAgent(dep *appsv1.Deployment, c *types.Component) {
 	dep.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	spec := &dep.Spec.Template.Spec
 	spec.HostNetwork, spec.DNSPolicy = true, corev1.DNSClusterFirstWithHostNet
-	spec.Tolerations = []corev1.Toleration{{Key: constants.ControlPlaneNodeRole, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
-	spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{
-		Weight: 100, Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: constants.ControlPlaneNodeRole, Operator: corev1.NodeSelectorOpExists}}},
-	}}}}
+	spec.Tolerations = []corev1.Toleration{{
+		Key: constants.ControlPlaneNodeRole, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule,
+	}}
+	onControlPlane := corev1.NodeSelectorTerm{
+		MatchExpressions: []corev1.NodeSelectorRequirement{{Key: constants.ControlPlaneNodeRole, Operator: corev1.NodeSelectorOpExists}},
+	}
+	spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{Weight: 100, Preference: onControlPlane}},
+	}}
 }

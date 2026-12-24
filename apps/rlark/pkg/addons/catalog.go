@@ -121,6 +121,7 @@ func (r *registry) load() error {
 			meta:          meta,
 			dir:           entry.Name(),
 			manifestFiles: manifestFiles,
+			readFile:      manifestsFS.ReadFile,
 		}
 		r.addons[meta.Name] = a
 	}
@@ -147,6 +148,7 @@ type embeddedAddon struct {
 	meta          AddonMeta
 	dir           string
 	manifestFiles []string
+	readFile      func(name string) ([]byte, error)
 }
 
 // Meta is an exported method.
@@ -190,7 +192,7 @@ func (a *embeddedAddon) Render(values map[string]string, namespace string, addon
 	var result []Manifest
 	for _, fname := range a.manifestFiles {
 		manifestPath := path.Join("catalog", a.dir, "manifests", fname)
-		raw, err := manifestsFS.ReadFile(manifestPath)
+		raw, err := a.readFile(manifestPath)
 		if err != nil {
 			return nil, fmt.Errorf("read manifest %s: %w", manifestPath, err)
 		}

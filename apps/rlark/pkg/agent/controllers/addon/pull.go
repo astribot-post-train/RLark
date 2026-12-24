@@ -249,29 +249,11 @@ func (r *pullReconciler) applyObject(ctx context.Context, obj *unstructured.Unst
 }
 
 func (r *pullReconciler) cleanupAddon(ctx context.Context, mgmtAddon *rlarkv1alpha1.Addon) error {
-	labelSelector := client.MatchingLabels{
-		addons.LabelAddonName: mgmtAddon.Name,
-		addons.LabelAddonUID:  string(mgmtAddon.UID),
+	deleting, err := r.deleteOwned(ctx, mgmtAddon, func(client.Object) bool { return true })
+	if err == nil && deleting {
+		return errAddonCleanupPending
 	}
-
-	// Delete all resources with the addon label
-	var pending error
-	for _, list := range ownedResourceLists() {
-		if err := r.c.LocalKubeClient.List(ctx, list, labelSelector); err != nil {
-			return fmt.Errorf("list addon resources %T: %w", list, err)
-		}
-		items := extractItems(list)
-		if items == nil {
-			continue
-		}
-		for _, item := range items {
-			if err := r.deleteOwned(ctx, item, &pending); err != nil {
-				return err
-			}
-		}
-	}
-
-	return pending
+	return err
 }
 
 func (r *pullReconciler) checkReady(ctx context.Context, mgmtAddon *rlarkv1alpha1.Addon) (bool, string, error) {

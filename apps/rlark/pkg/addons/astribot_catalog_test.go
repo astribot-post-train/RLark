@@ -103,9 +103,9 @@ func TestRcloneControllerFollowsItsSelector(t *testing.T) {
 	}
 }
 
-// Item.Render repeats the official embeddedAddon.Render (parameter defaults, template data and functions). Every
-// built-in item must come out of both the same (the bytes, or the error of a value a template cannot take), so a change
-// official RLark makes to its own shows here. The official one knows no @shared lines: they are filled in after it.
+// An Item is rendered by the official Render from its own templates. Every built-in item must come out as the official
+// Registry's does (the bytes, or the error of a value a template cannot take). The official one knows no @shared lines:
+// they are filled in after it.
 func TestItemsRenderAsTheOfficialRegistryDoes(t *testing.T) {
 	for name, item := range Catalog.builtIn {
 		values := map[string]string{}

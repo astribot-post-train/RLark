@@ -192,11 +192,10 @@ func (c *clusterAgent) Build(ctx context.Context) error {
 		return fmt.Errorf("setup delivery controller: %w", err)
 	}
 
-	start, err := c.prepareAstribot(ctx, mm, localManager, lm, mclient, bc.LocalKubeClient, clusterID, agentType)
-	if err != nil {
+	if err := c.prepareAstribot(ctx, mm, localManager, bc); err != nil {
 		return err
 	}
-	c.start = start
+	c.start = func(ctx context.Context) error { return c.startManagers(ctx, mm, localManager) }
 	return nil
 }
 

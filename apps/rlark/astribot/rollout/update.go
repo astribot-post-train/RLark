@@ -23,10 +23,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-// TemplateGenerationLabel is the label the DaemonSet controller gives each Pod: the template generation it was made
-// from. The DaemonSet's own is its appsv1.DeprecatedTemplateGeneration annotation.
-const TemplateGenerationLabel = "pod-template-generation"
-
 // A node's in-use annotation is reported on a change and may be a few seconds
 // behind its machine, a Pod becoming available after its minReadySeconds is no
 // event, and a missed event must not leave a Pod outdated: while any is, the
@@ -99,11 +95,9 @@ func NodeReadiness(node *corev1.Node) corev1.ConditionStatus {
 	return ""
 }
 
-func PodReady(pod *corev1.Pod) bool { return podReadySince(pod) != nil }
-
-// WaitsForImage reports whether a Pod of daemonSet on a Ready node cannot pull an image. A Pod that is only starting
+// daemonSetWaitsForImage reports whether a Pod of daemonSet on a Ready node cannot pull an image. A Pod that is only starting
 // (its robot was just switched on) or not ready for another reason does not count.
-func WaitsForImage(ctx context.Context, reader client.Reader, daemonSet *appsv1.DaemonSet) (bool, error) {
+func daemonSetWaitsForImage(ctx context.Context, reader client.Reader, daemonSet *appsv1.DaemonSet) (bool, error) {
 	var pods corev1.PodList
 	if err := reader.List(ctx, &pods, client.InNamespace(daemonSet.Namespace), client.MatchingLabels(daemonSet.Spec.Selector.MatchLabels)); err != nil {
 		return false, fmt.Errorf("list the DaemonSet's Pods: %w", err)
@@ -185,7 +179,7 @@ func (u *Updater) Reconcile(ctx context.Context, request reconcile.Request) (rec
 		return reconcile.Result{}, fmt.Errorf("list the DaemonSet's Pods: %w", err)
 	}
 	generation := daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration]
-	c, err := u.census(ctx, &daemonSet, pods.Items, policy, generation)
+	c, err := u.census(ctx, &daemonSet, pods.Items, policy)
 	if err != nil {
 		return reconcile.Result{}, err
 	}

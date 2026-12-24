@@ -9,8 +9,8 @@ import (
 )
 
 // DecodeKubernetesDaemonSetCarrierParameters strictly decodes the DaemonSet
-// carrier's parameters and fills in MaxUnavailable. Unlike the replicated
-// carriers, absent parameters are valid: every field has a default. The Job
+// carrier's parameters. Unlike the replicated carriers, absent parameters are
+// valid: the rollout has a default for every field left out. The Job
 // Controller calls it to reject a bad per-node Task before dispatch, and the
 // Agent to render the DaemonSet.
 func DecodeKubernetesDaemonSetCarrierParameters(parameters apiextensionsv1.JSON) (KubernetesDaemonSetCarrierParametersV1, error) {

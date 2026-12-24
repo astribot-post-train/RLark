@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -21,13 +22,11 @@ func (r *Reconciler) releaseDelistedTask(ctx context.Context, task *rlarkv1alpha
 	if err := r.List(ctx, &clusters); err != nil {
 		return false, fmt.Errorf("list Clusters for Task %s/%s: %w", task.Namespace, task.Name, err)
 	}
-	gone := false
-	for i := range clusters.Items {
-		cluster := &clusters.Items[i]
-		gone = gone || (cluster.Spec.AgentNamespace == task.Namespace && cluster.Spec.Delisted &&
-			!apimeta.IsStatusConditionTrue(cluster.Status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected))
-	}
-	if !gone {
+	agentGone := slices.ContainsFunc(clusters.Items, func(cluster rlarkv1alpha1.Cluster) bool {
+		return cluster.Spec.AgentNamespace == task.Namespace && cluster.Spec.Delisted &&
+			!apimeta.IsStatusConditionTrue(cluster.Status.Conditions, rlarkv1alpha1.ConditionTypeAgentConnected)
+	})
+	if !agentGone {
 		return false, nil
 	}
 	before := task.DeepCopy()

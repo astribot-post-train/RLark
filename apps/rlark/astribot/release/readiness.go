@@ -124,7 +124,7 @@ func podNode(pod corev1.Pod) (name string, placed bool) {
 // controller's own marks, which the cluster agent's rollout replaces Pods by.
 func podCurrent(pod corev1.Pod, daemonSet *appsv1.DaemonSet, asStated func(corev1.Container) bool) bool {
 	return rollout.PodReady(&pod) &&
-		pod.Labels[rollout.TemplateGenerationLabel] == daemonSet.Annotations[appsv1.DeprecatedTemplateGeneration] &&
+		!rollout.Outdated(&pod, daemonSet) &&
 		!slices.ContainsFunc(pod.Spec.Containers, func(container corev1.Container) bool { return !asStated(container) })
 }
 

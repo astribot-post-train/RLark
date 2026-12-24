@@ -4,12 +4,15 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"net/http/httputil"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth"
+	"github.com/rlinf/rlark/apps/rlark/pkg/utils"
 )
+
+// agentLocalServer is the address by which a node Agent's tunnel reaches its own local server (GetDial).
+const agentLocalServer = "0.0.0.0:1"
 
 // handleNodeProxy answers /api/nodeproxy/:target/:node/*path: the request to one node Agent's local server, through
 // that node's own tunnel (agent ID target, Node node) and no other Agent's, so that what is on a node (its services,
@@ -26,18 +29,9 @@ func (s *Server) handleNodeProxy(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadGateway, gin.H{"error": "the node agent of " + node + " is not connected: " + err.Error()})
 		return
 	}
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			// The local server's address by convention (GetDial).
-			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.URL.Path, r.Out.URL.RawPath = "http", "0.0.0.0:1", ctx.Param("path"), ""
-		},
-		Transport: &http.Transport{
-			DialContext: func(c context.Context, network, _ string) (net.Conn, error) {
-				return dial(c, network, "0.0.0.0:1")
-			},
-			DisableKeepAlives: true,
-		},
-	}
+	proxy := utils.ProxyThrough(agentLocalServer, ctx.Param("path"), func(c context.Context) (net.Conn, error) {
+		return dial(c, "tcp", agentLocalServer)
+	})
 	proxy.ServeHTTP(ctx.Writer, ctx.Request)
 	metrics.IncProxyRequest(target, "ok")
 }

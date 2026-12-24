@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -36,7 +37,7 @@ func (r machineRestartRequest) valid(namespace, name string) bool {
 func (g *Gateway) handleMachineRestart(c *gin.Context) {
 	var request machineRestartRequest
 	name, namespace := c.Param("name"), c.Query("namespace")
-	if readOneJSON(c, 4096, &request) != nil || !request.valid(namespace, name) {
+	if httpjson.Decode(c.Writer, c.Request, 4096, &request) != nil || !request.valid(namespace, name) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "namespace, node, request_id, node_uid and resource_version are required")
 		return
 	}

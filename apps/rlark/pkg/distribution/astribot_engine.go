@@ -21,11 +21,13 @@ func declarationDigest(declaration *corev1.Secret) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// replaceStorageClass takes the result of applying object. A StorageClass cannot be changed in place (parameters,
-// reclaim policy), so one that exists and refuses the change is deleted and applied anew. It is only read when a
-// volume is provisioned, so replacing it leaves existing volumes as they are.
-func replaceStorageClass(ctx context.Context, target dynamic.ResourceInterface, existing, object *unstructured.Unstructured, data []byte, options metav1.PatchOptions, applied *unstructured.Unstructured, err error) (*unstructured.Unstructured, error) {
-	if !apierrors.IsInvalid(err) || existing == nil || object.GetKind() != "StorageClass" {
+// applyObject applies object (data is its JSON) over existing, nil when there is none. A StorageClass cannot be
+// changed in place (parameters, reclaim policy), so one that exists and refuses the change is deleted and applied
+// anew. It is only read when a volume is provisioned, so replacing it leaves existing volumes as they are.
+func applyObject(ctx context.Context, target dynamic.ResourceInterface, existing, object *unstructured.Unstructured, data []byte, options metav1.PatchOptions) (*unstructured.Unstructured, error) {
+	applied, err := target.Patch(ctx, object.GetName(), types.ApplyPatchType, data, options)
+	refused := apierrors.IsInvalid(err) && existing != nil
+	if !refused || object.GetKind() != "StorageClass" {
 		return applied, err
 	}
 	if err := target.Delete(ctx, object.GetName(), metav1.DeleteOptions{}); err != nil {

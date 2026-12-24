@@ -355,7 +355,67 @@ func TestNetworkObservabilityHTTPSRegression(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, status)
 }
 
-// agentNamespaces are the namespaces the clusters register.
+// What the two handlers decide before the database: whose certificate is signed, and which windows of a batch are
+// taken.
+func TestNetworkTelemetryHandlersWithoutDatabase(t *testing.T) {
+	ca, err := cert.GenerateCA(cert.GenerateTemplateCA())
+	require.NoError(t, err)
+	node := observability.NodeRef{ClusterID: "cluster-a", Name: "node-a", UID: uuid.NewString()}
+	srv := NewServer(Config{NetworkObservability: true})
+	srv.ca = []cert.Data{*ca}
+	srv.rlarkClient = fake.NewSimpleClientset(
+		&v1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: node.ClusterID, UID: "cluster-uid"}, Spec: v1alpha1.ClusterSpec{AgentNamespace: "agents-a"}},
+		&v1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: "agents-a", Name: node.Name, UID: typesUID(node.UID)}},
+	)
+	call := func(handler gin.HandlerFunc, meta map[string]string, body any) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(response)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(mustJSON(t, body)))
+		c.Set(ContextKeyCertMeta, meta)
+		handler(c)
+		c.Writer.WriteHeaderNow()
+		return response
+	}
+
+	admin := map[string]string{apis.MetaPermissionAdmin: "true"}
+	csr, _, err := newTelemetryCSR()
+	require.NoError(t, err)
+	unknown := node
+	unknown.UID = uuid.NewString()
+	require.Equal(t, http.StatusBadRequest, call(srv.handleIssueNetworkCertificate, admin, map[string]any{"node": node, "csrPem": csr + csr}).Code)
+	require.Equal(t, http.StatusForbidden, call(srv.handleIssueNetworkCertificate, admin, map[string]any{"node": unknown, "csrPem": csr}).Code)
+	response := call(srv.handleIssueNetworkCertificate, admin, map[string]any{"node": node, "csrPem": csr})
+	require.Equal(t, http.StatusCreated, response.Code)
+	var issued struct {
+		CertPEM string `json:"certPem"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &issued))
+	leaf, err := cert.DecodeCertificateFromPEM([]byte(issued.CertPEM))
+	require.NoError(t, err)
+	meta, _ := cert.GetX509CertMeta(leaf)
+	require.Equal(t, map[string]string{
+		apis.MetaCertRole: observability.CertificateRole, observability.CertMetaCluster: node.ClusterID,
+		observability.CertMetaClusterUID: "cluster-uid", observability.CertMetaNode: node.Name, observability.CertMetaNodeUID: node.UID,
+	}, meta)
+
+	windows := []observability.Window{makeBusinessWindow(unknown, 1, 19), makeProbeWindow(unknown, 2)}
+	response = call(srv.handleNetworkBatch, meta, makeTelemetryBatch(node, uuid.NewString(), windows))
+	require.Equal(t, http.StatusOK, response.Code)
+	require.JSONEq(t, string(mustJSON(t, observability.BatchReceipt{RejectedWindows: []observability.RejectedWindow{
+		{Index: 0, Reason: observability.DestinationUnregistered}, {Index: 1, Reason: observability.DestinationUnregistered},
+	}})), response.Body.String())
+	require.Equal(t, http.StatusForbidden, call(srv.handleNetworkBatch, meta, makeTelemetryBatch(unknown, uuid.NewString(), windows)).Code)
+
+	accepted, receipt := splitWindows(makeTelemetryBatch(node, uuid.NewString(), []observability.Window{
+		makeBusinessWindowWithNamespace(node, "agents-a", 1, 1), makeBusinessWindowWithNamespace(node, "agents-b", 2, 2), makeBusinessWindowWithNamespace(node, "", 3, 3),
+	}), map[observability.NodeRef]networkClusterRegistration{node: {namespace: "agents-a"}})
+	require.Len(t, accepted.Windows, 1)
+	require.Equal(t, []observability.RejectedWindow{
+		{Index: 1, Reason: observability.DestinationUnregistered}, {Index: 2, Reason: observability.DestinationUnregistered},
+	}, receipt.RejectedWindows)
+}
+
+// agentNamespaces are the management namespaces of the test's clusters, which every window names with its destination.
 var agentNamespaces = map[string]string{"cluster-a": "agents-a", "cluster-b": "agents-b"}
 
 func newTelemetryCSR() (string, []byte, error) {

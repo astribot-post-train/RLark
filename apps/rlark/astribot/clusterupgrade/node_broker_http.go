@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -42,10 +42,8 @@ func (b NodeImageBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upgrade executor authentication required", http.StatusUnauthorized)
 		return
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	decoder.DisallowUnknownFields()
 	var request nodeImageRequest
-	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF || !request.valid() {
+	if httpjson.Decode(w, r, 4096, &request) != nil || !request.valid() {
 		http.Error(w, "invalid node image operation", http.StatusBadRequest)
 		return
 	}

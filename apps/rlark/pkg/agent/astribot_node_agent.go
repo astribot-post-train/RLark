@@ -29,7 +29,8 @@ func (n *nodeAgent) runtimeSocket(ctx context.Context, agentType rlarkv1alpha1.A
 	runtime := imagepull.RuntimeFor(agentType)
 	pull := n.a.config.ImagePullEnabled && runtime != imagepull.RuntimeNone
 	socket := n.a.config.ContainerdSocket
-	if !pull || runtime != imagepull.RuntimeContainerd || socket != "" {
+	readsNodeSocket := pull && runtime == imagepull.RuntimeContainerd && socket == ""
+	if !readsNodeSocket {
 		return socket, pull, nil
 	}
 	// On a Node that has just joined the agent can start before the Pod network reaches the

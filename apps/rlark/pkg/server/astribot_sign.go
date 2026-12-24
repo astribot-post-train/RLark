@@ -21,23 +21,32 @@ type certificateRevocationStore interface {
 // as the identity the certificate check looks up (decimal serial, lowercase hex subject key ID for x509), so one
 // written any other way would never match the certificate it names.
 func invalidRevocation(req RevokeCertRequest) string {
-	if (req.CertType != "x509" && req.CertType != "ssh") || req.SerialNumber == "" || req.SubjectKeyID == "" || len(req.SubjectKeyID) > 512 || len(req.Reason) > 1024 || strings.TrimSpace(req.SubjectKeyID) != req.SubjectKeyID {
+	named := req.SerialNumber != "" && req.SubjectKeyID != ""
+	padded := strings.TrimSpace(req.SubjectKeyID) != req.SubjectKeyID
+	tooLong := len(req.SubjectKeyID) > 512 || len(req.Reason) > 1024
+	if !named || padded || tooLong {
 		return "invalid certificate identity"
 	}
-	if req.CertType == "ssh" {
+	switch req.CertType {
+	case "ssh":
 		serial, err := strconv.ParseUint(req.SerialNumber, 10, 64)
-		if err != nil || strconv.FormatUint(serial, 10) != req.SerialNumber {
+		canonicalSerial := err == nil && strconv.FormatUint(serial, 10) == req.SerialNumber
+		if !canonicalSerial {
 			return "invalid certificate serial"
 		}
-		return ""
-	}
-	serial, ok := new(big.Int).SetString(req.SerialNumber, 10)
-	if !ok || serial.Sign() <= 0 || serial.BitLen() > 160 || serial.String() != req.SerialNumber {
-		return "invalid certificate serial"
-	}
-	decoded, err := hex.DecodeString(req.SubjectKeyID)
-	if err != nil || len(decoded) == 0 || hex.EncodeToString(decoded) != req.SubjectKeyID {
-		return "invalid certificate subject key ID"
+	case "x509":
+		serial, isNumber := new(big.Int).SetString(req.SerialNumber, 10)
+		canonicalSerial := isNumber && serial.String() == req.SerialNumber
+		if !canonicalSerial || serial.Sign() <= 0 || serial.BitLen() > 160 {
+			return "invalid certificate serial"
+		}
+		keyID, err := hex.DecodeString(req.SubjectKeyID)
+		canonicalKeyID := err == nil && hex.EncodeToString(keyID) == req.SubjectKeyID
+		if !canonicalKeyID {
+			return "invalid certificate subject key ID"
+		}
+	default:
+		return "invalid certificate identity"
 	}
 	return ""
 }

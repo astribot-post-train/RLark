@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/types"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -22,15 +22,7 @@ func putImagePullCredentials(ctx context.Context, clientset kubernetes.Interface
 			Type:       corev1.SecretTypeDockerConfigJson,
 			Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(credential.DockerConfigJSON)},
 		}
-		existing, err := clientset.CoreV1().Secrets(constants.Namespace).Get(ctx, secret.Name, metav1.GetOptions{})
-		switch {
-		case errors.IsNotFound(err):
-			_, err = clientset.CoreV1().Secrets(constants.Namespace).Create(ctx, secret, metav1.CreateOptions{})
-		case err == nil:
-			existing.Data, existing.Type = secret.Data, secret.Type
-			_, err = clientset.CoreV1().Secrets(constants.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
-		}
-		if err != nil {
+		if err := identity.PutSecret(ctx, clientset, secret); err != nil {
 			return fmt.Errorf("put image pull credential %s: %w", credential.Name, err)
 		}
 	}

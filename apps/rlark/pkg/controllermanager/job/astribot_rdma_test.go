@@ -43,14 +43,18 @@ func TestGPUsInSeveralInstancesGetTheClustersRDMA(t *testing.T) {
 	r := &Reconciler{Client: jobTestClientBuilder(scheme).WithObjects(addon).Build(), Scheme: scheme}
 	for _, test := range []struct {
 		cluster string
+		domain  string
 		tasks   []string
 		rdma    bool
 	}{
-		{storageTestCluster, []string{"head", "worker"}, true},
-		{storageTestCluster, []string{"head"}, false},
-		{"rlark-local-dev-gpu", []string{"head", "worker"}, false},
+		{storageTestCluster, "", []string{"head", "worker"}, true},
+		{storageTestCluster, "", []string{"head"}, false},
+		{"rlark-local-dev-gpu", "", []string{"head", "worker"}, false},
+		// Its Tasks talk through the network sidecar, which no RDMA card reaches.
+		{storageTestCluster, "training", []string{"head", "worker"}, false},
 	} {
 		job := rdmaJob(t, test.tasks...)
+		job.Spec.Domain = test.domain
 		task, err := r.reconcileTaskInNamespace(context.Background(), job, job.Spec.Tasks[0], test.cluster, logr.Discard())
 		if err != nil {
 			t.Fatal(err)
