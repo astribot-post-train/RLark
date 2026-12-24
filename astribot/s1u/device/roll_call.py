@@ -57,18 +57,15 @@ class Adapter:
             return False
 
     def __call__(self, action, operation, **fields):
-        if not self.available():
-            raise RuntimeError("roll_call_unavailable")
         connection = UnixConnection(self.path)
         try:
             connection.request("POST", "/roll-call/v1", json.dumps(dict(
                 action=action, request_id=operation["request_id"], node_uid=operation["node_uid"], **fields)),
                 {"Content-Type": "application/json"})
             response = connection.getresponse()
-            payload = json.loads(response.read(4097))
-            if response.status != 200 or not isinstance(payload, dict) or payload.get("ok") is not True:
+            if response.status != 200:
                 raise RuntimeError("roll_call_adapter_refused")
-            return payload
+            return json.loads(response.read())
         finally:
             connection.close()
 
@@ -187,7 +184,7 @@ class RollCall:
         if refused:
             return 409, dict(reason=refused)
         try:
-            ready = self.adapter("check", operation, text=robot_id + "，我在").get("ready") is True
+            ready = self.adapter.available() and self.adapter("check", operation, text=robot_id + "，我在")["ready"]
         except ADAPTER_ERRORS:
             ready = False
         if not ready:
@@ -250,7 +247,7 @@ class RollCall:
 
     def alive(self, operation):
         state = self.adapter("status", operation)
-        if state.get("nodding") is not True:
+        if not state["nodding"]:
             raise RuntimeError("roll call lost its nod")
         return state
 
@@ -264,7 +261,7 @@ class RollCall:
         until = time.monotonic() + HOME_TIMEOUT
         while self.pose.moving:
             self.wait(operation, until, "roll_call_home_timeout")
-        if not self.pose.report or self.pose.report["phase"] != "arrived":
+        if self.pose.report["phase"] != "arrived":
             raise Interrupted("roll_call_home_failed")
         # Home, the robot nods without end (down to the lowest its head goes and back) until it is closed; the lamp
         # flashes and the robot's number is said meanwhile. Each poll renews the adapter's lease on all of it.
@@ -273,7 +270,7 @@ class RollCall:
         self.adapter("nod", operation)
         self.adapter("signal", operation)
         until = time.monotonic() + LAMP_TIMEOUT
-        while not self.alive(operation).get("signaling"):
+        while not self.alive(operation)["signaling"]:
             self.wait(operation, until, "roll_call_adapter_failed")
         self.phase(operation, "answering")
         self.answer(operation)
@@ -284,11 +281,11 @@ class RollCall:
         while True:
             self.watch(operation)
             state = self.alive(operation)
-            if state.get("signaling") is not True or type(state.get("speaking")) is not bool:
-                raise RuntimeError("roll call lost the lamp or speaker")
+            if not state["signaling"]:
+                raise RuntimeError("roll call lost the lamp")
             now = time.monotonic()
             if now >= due:
-                if state.get("speaking") is False:
+                if not state["speaking"]:
                     self.watch(operation)
                     self.adapter("speak", operation, text=operation["robot_id"] + "，我在")
                 due = now + SPEAK_INTERVAL
@@ -300,7 +297,7 @@ class RollCall:
             self.pose.stop(reason, cancel_roll_call=False)
         while True:
             try:
-                stopped = self.adapter("stop", operation).get("stopped") is True
+                stopped = self.adapter("stop", operation)["stopped"]
             except ADAPTER_ERRORS:
                 stopped = False
             if stopped and not self.pose.moving:
