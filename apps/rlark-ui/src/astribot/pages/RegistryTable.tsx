@@ -5,8 +5,8 @@ import { CopyButton } from "../components/CopyButton";
 import { bilingual } from "../i18n";
 import { pullCommand } from "../lib/registryCommands";
 import type { RepositoryRow } from "../lib/registryRows";
-import { formatBytes, isRecent, type RegistryVersion } from "../lib/registryVersions";
-import { formatRelativeTime } from "../lib/stationDisplay";
+import { isRecent, type RegistryVersion } from "../lib/registryVersions";
+import { formatImageSize, formatRelativeTime } from "../lib/format";
 import { TagChips } from "./RegistryParts";
 
 function RepositoryLatestCell({
@@ -70,6 +70,44 @@ function UpdatedCell({ latest, now, zh }: { latest?: RegistryVersion; now: numbe
   );
 }
 
+function RepositoryActions({
+  row: { name, latest },
+  registry,
+  zh,
+  onOpen,
+}: {
+  row: RepositoryRow;
+  registry: string;
+  zh: boolean;
+  onOpen: () => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div className="row-actions">
+      {latest && (
+        <CopyButton
+          value={pullCommand(`${registry}/${name}:${latest.tags[0]}`)}
+          label={t("复制 Pull", "Copy pull")}
+          zh={zh}
+          className="table-action-button"
+        />
+      )}
+      <button
+        className="table-action-button"
+        type="button"
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpen();
+        }}
+      >
+        {t("详情", "Details")}
+        <ChevronRight size={14} />
+      </button>
+    </div>
+  );
+}
+
 function RepositoryTableRow({
   row,
   registry,
@@ -85,7 +123,6 @@ function RepositoryTableRow({
   zh: boolean;
   onOpen: () => void;
 }) {
-  const t = bilingual(zh);
   const { latest } = row;
   return (
     <tr
@@ -108,31 +145,10 @@ function RepositoryTableRow({
       <td>
         <UpdatedCell latest={latest} now={now} zh={zh} />
       </td>
-      <td className="registry-num">{formatBytes(latest?.size)}</td>
+      <td className="registry-num">{formatImageSize(latest?.size)}</td>
       <td className="registry-platform">{latest?.platforms.join(" · ") || "—"}</td>
       <td className="table-actions-col">
-        <div className="row-actions">
-          {latest && (
-            <CopyButton
-              value={pullCommand(`${registry}/${row.name}:${latest.tags[0]}`)}
-              label={t("复制 Pull", "Copy pull")}
-              zh={zh}
-              className="table-action-button"
-            />
-          )}
-          <button
-            className="table-action-button"
-            type="button"
-            aria-haspopup="dialog"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen();
-            }}
-          >
-            {t("详情", "Details")}
-            <ChevronRight size={14} />
-          </button>
-        </div>
+        <RepositoryActions row={row} registry={registry} zh={zh} onOpen={onOpen} />
       </td>
     </tr>
   );

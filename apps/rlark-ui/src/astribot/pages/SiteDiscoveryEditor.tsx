@@ -1,4 +1,4 @@
-import type { SiteNetworkDiscovery, SiteNetworkMember, SiteNetworkSite } from "../api";
+import type { SiteNetworkDiscovery, SiteNetworkMember, SiteNetworkSite } from "../siteNetworkApi";
 import { DiscoveryScanControl, useDiscoveryScan } from "../components/DiscoveryScan";
 import { bilingual } from "../i18n";
 import { SiteManagementRelay } from "./SiteManagementRelay";
@@ -110,7 +110,7 @@ export function SiteDiscoveryEditor(props: SiteDiscoveryEditorProps) {
       role="tabpanel"
       aria-labelledby={`site-network-tab-${site.name}`}
     >
-      <header className="site-network-editor-head">
+      <header className="astribot-panel-head site-network-editor-head">
         <div>
           <h3>{t("扫描配置", "Scan configuration")}</h3>
           <p>

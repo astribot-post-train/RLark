@@ -1,4 +1,4 @@
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // The robot's repair pipeline as its power service reports it (annotation rlark.io/repair, repair.py): the steps
@@ -36,6 +36,16 @@ export function robotRepair(annotation?: string): RobotRepair | null {
   return parseAnnotation<RobotRepair | null>(annotation, null);
 }
 
+// Who has a robot call for people: RLark, or the robot itself once its repair gave up.
+export function robotCall(annotations?: Record<string, string>) {
+  const repairPhase = robotRepair(annotations?.["rlark.io/repair"])?.phase;
+  return {
+    fromRLark: annotations?.["rlark.io/robot-call"] === "true",
+    byItself: repairPhase === "called",
+    repairPhase,
+  };
+}
+
 const repairSteps: Record<string, ZhEn> = {
   driver: ["重启驱动", "Driver restart"],
   power: ["下电再上电", "Power cycle"],
@@ -44,7 +54,7 @@ const repairSteps: Record<string, ZhEn> = {
 };
 
 export function robotRepairStepLabel(step: string, zh: boolean): string {
-  return repairSteps[step]?.[zh ? 0 : 1] ?? step;
+  return labelOf(repairSteps, step, zh);
 }
 
 const repairTags: Record<string, { text: ZhEn; tone: "warning" | "alert"; showsStep?: boolean }> = {

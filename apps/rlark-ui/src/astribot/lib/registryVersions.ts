@@ -14,18 +14,12 @@ export interface RegistryVersion {
 
 const timestampedTag = /^\d{8}-\d{4}-/;
 
+// The main tag is the first timestamped one, else the longest.
 function mainTagFirst(tags: string[]): string[] {
-  const sorted = [...tags];
-  const index = sorted.findIndex((tag) => timestampedTag.test(tag));
   const main =
-    index >= 0
-      ? index
-      : sorted.reduce(
-          (best, tag, i) => (tag.length > sorted[best].length ? i : best),
-          0,
-        );
-  const [picked] = sorted.splice(main, 1);
-  return [picked, ...sorted];
+    tags.find((tag) => timestampedTag.test(tag)) ??
+    tags.reduce((longest, tag) => (tag.length > longest.length ? tag : longest));
+  return [main, ...tags.filter((tag) => tag !== main)];
 }
 
 function createdTime(version: RegistryVersion): number {
@@ -33,50 +27,34 @@ function createdTime(version: RegistryVersion): number {
   return Number.isNaN(value) ? -Infinity : value;
 }
 
+// An unreadable tag is a version of its own, whatever digest it reports.
+function versionOf(detail: RegistryTagDetail): RegistryVersion {
+  const { tag, digest, created, size } = detail;
+  if (detail.error) return { key: `tag:${tag}`, digest, tags: [tag], platforms: [], unavailable: true };
+  return { key: digest!, digest, tags: [tag], created, size, platforms: detail.platforms ?? [], unavailable: false };
+}
+
+// Newest first, unknown times last; at the same time a timestamped tag goes before others.
+function byNewest(a: RegistryVersion, b: RegistryVersion): number {
+  const timestamped = (version: RegistryVersion) => Number(timestampedTag.test(version.tags[0]));
+  return createdTime(b) - createdTime(a) || timestamped(b) - timestamped(a) || b.tags[0].localeCompare(a.tags[0]);
+}
+
 /** Groups tag details by digest and sorts versions newest first; unknown times go last. */
-export function groupRegistryVersions(
-  details: RegistryTagDetail[],
-): RegistryVersion[] {
-  const byDigest = new Map<string, RegistryVersion>();
-  const versions: RegistryVersion[] = [];
+export function groupRegistryVersions(details: RegistryTagDetail[]): RegistryVersion[] {
+  const versions = new Map<string, RegistryVersion>();
   for (const detail of details) {
-    const digest = detail.digest!;
-    if (detail.error) {
-      versions.push({
-        key: `tag:${detail.tag}`,
-        digest: detail.digest,
-        tags: [detail.tag],
-        platforms: [],
-        unavailable: true,
-      });
-      continue;
-    }
-    const existing = byDigest.get(digest);
-    if (existing) {
-      existing.tags.push(detail.tag);
-      continue;
-    }
-    const version: RegistryVersion = {
-      key: digest,
-      digest,
-      tags: [detail.tag],
-      created: detail.created,
-      size: detail.size,
-      platforms: detail.platforms ?? [],
-      unavailable: false,
-    };
-    byDigest.set(digest, version);
-    versions.push(version);
+    const version = versionOf(detail);
+    const known = versions.get(version.key);
+    if (known) known.tags.push(detail.tag);
+    else versions.set(version.key, version);
   }
-  for (const version of versions) version.tags = mainTagFirst(version.tags);
-  const timestamped = (version: RegistryVersion) =>
-    timestampedTag.test(version.tags[0]) ? 1 : 0;
-  return versions.sort(
-    (a, b) =>
-      createdTime(b) - createdTime(a) ||
-      timestamped(b) - timestamped(a) ||
-      b.tags[0].localeCompare(a.tags[0]),
-  );
+  return [...versions.values()].map((version) => ({ ...version, tags: mainTagFirst(version.tags) })).sort(byNewest);
+}
+
+/** The newest version a page shows. The registry pages tags by name, so no page of several can tell which it is. */
+export function newestVersion(versions: RegistryVersion[], onlyPage: boolean): RegistryVersion | undefined {
+  return onlyPage ? versions.find((version) => !version.unavailable) : undefined;
 }
 
 export function splitRepository(name: string): {
@@ -87,14 +65,6 @@ export function splitRepository(name: string): {
   return index < 0
     ? { namespace: "", short: name }
     : { namespace: name.slice(0, index), short: name.slice(index + 1) };
-}
-
-export function formatBytes(bytes: number | undefined): string {
-  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
 export function isRecent(value: string | undefined, now: number): boolean {

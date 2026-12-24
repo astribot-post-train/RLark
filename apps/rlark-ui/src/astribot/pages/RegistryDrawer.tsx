@@ -1,21 +1,72 @@
-import { X } from "lucide-react";
 import type { ImageRegistryItem } from "../../backend";
 import { formatChinaDateTime } from "../../utils/time.js";
+import { StatusPill } from "../components/StatusPill";
 import type { RegistryTagDetailPage } from "../registryApi";
 import { CopyButton } from "../components/CopyButton";
-import { useEscape } from "../components/dialogKeyboard";
+import { Drawer } from "../components/Drawer";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { bilingual } from "../i18n";
 import { pullCommand } from "../lib/registryCommands";
 import type { RepositoryPreview } from "../lib/registryRows";
 import {
-  formatBytes,
   groupRegistryVersions,
+  newestVersion,
   splitRepository,
   type RegistryVersion,
 } from "../lib/registryVersions";
-import { formatRelativeTime } from "../lib/stationDisplay";
+import { formatImageSize, formatRelativeTime } from "../lib/format";
 import { RegistryPager, TagChips } from "./RegistryParts";
 import { useRepositoryTags } from "./useRepositoryTags";
+
+function VersionMeta({
+  version: { created, size, platforms },
+  now,
+  zh,
+}: {
+  version: RegistryVersion;
+  now: number;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  if (!created && size === undefined && platforms.length === 0) return null;
+  return (
+    <div className="registry-version-meta">
+      <span>
+        {t("构建", "Built")} <strong>{formatChinaDateTime(created)}</strong>
+      </span>
+      <span>{formatRelativeTime(created, now, zh)}</span>
+      <span>
+        {t("大小", "Size")} <strong>{formatImageSize(size)}</strong>
+      </span>
+      <span>{platforms.join(" · ") || "—"}</span>
+    </div>
+  );
+}
+
+function VersionActions({ version, base, zh }: { version: RegistryVersion; base: string; zh: boolean }) {
+  const t = bilingual(zh);
+  const { digest, tags } = version;
+  const reference = `${base}:${tags[0]}`;
+  const button = { zh, className: "table-action-button" };
+  return (
+    <div className="registry-version-actions">
+      {digest && (
+        <code className="registry-digest" title={digest}>
+          {digest.slice(0, 19)}…
+        </code>
+      )}
+      <CopyButton {...button} value={reference} label={t("复制地址", "Copy reference")} />
+      <CopyButton {...button} value={pullCommand(reference)} label={t("复制 Pull", "Copy pull")} />
+      {digest && (
+        <CopyButton
+          {...button}
+          value={pullCommand(`${base}@${digest}`)}
+          label={t("按 digest Pull", "Pull by digest")}
+        />
+      )}
+    </div>
+  );
+}
 
 function RegistryVersionCard({
   version,
@@ -31,19 +82,11 @@ function RegistryVersionCard({
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const reference = `${base}:${version.tags[0]}`;
-  const hasMeta =
-    Boolean(version.created) || version.size !== undefined || version.platforms.length > 0;
   return (
     <article className={`registry-version${isLatest ? " is-latest" : ""}`}>
       <div className="registry-version-top">
         <TagChips tags={version.tags} max={4} />
-        {isLatest && (
-          <span className="status status-online">
-            <i />
-            {t("最新", "Latest")}
-          </span>
-        )}
+        {isLatest && <StatusPill tone="status-online">{t("最新", "Latest")}</StatusPill>}
       </div>
       {version.unavailable ? (
         <small className="muted">
@@ -52,88 +95,30 @@ function RegistryVersionCard({
             "Image metadata unavailable (unsupported format or registry redirect)",
           )}
         </small>
-      ) : hasMeta ? (
-        <div className="registry-version-meta">
-          <span>
-            {t("构建", "Built")} <strong>{formatChinaDateTime(version.created)}</strong>
-          </span>
-          <span>{formatRelativeTime(version.created, now, zh)}</span>
-          <span>
-            {t("大小", "Size")} <strong>{formatBytes(version.size)}</strong>
-          </span>
-          <span>{version.platforms.join(" · ") || "—"}</span>
-        </div>
-      ) : null}
-      <div className="registry-version-actions">
-        {version.digest && (
-          <code className="registry-digest" title={version.digest}>
-            {version.digest.slice(0, 19)}…
-          </code>
-        )}
-        <CopyButton
-          value={reference}
-          label={t("复制地址", "Copy reference")}
-          zh={zh}
-          className="table-action-button"
-        />
-        <CopyButton
-          value={pullCommand(reference)}
-          label={t("复制 Pull", "Copy pull")}
-          zh={zh}
-          className="table-action-button"
-        />
-        {version.digest && (
-          <CopyButton
-            value={pullCommand(`${base}@${version.digest}`)}
-            label={t("按 digest Pull", "Pull by digest")}
-            zh={zh}
-            className="table-action-button"
-          />
-        )}
-      </div>
+      ) : (
+        <VersionMeta version={version} now={now} zh={zh} />
+      )}
+      <VersionActions version={version} base={base} zh={zh} />
     </article>
   );
 }
 
-function RepositoryHeader({
-  repository,
-  reference,
-  zh,
-  onClose,
-}: {
-  repository: string;
-  reference: string;
-  zh: boolean;
-  onClose: () => void;
-}) {
-  const t = bilingual(zh);
+function RepositoryHeading({ repository, reference, zh }: { repository: string; reference: string; zh: boolean }) {
   const { namespace } = splitRepository(repository);
-  const closeLabel = t("关闭", "Close");
   return (
-    <div className="addon-drawer-header registry-drawer-header">
-      <div>
-        {namespace && <span className="eyebrow">{namespace}</span>}
-        <h3 id="registry-drawer-title">{repository}</h3>
-        <div className="registry-drawer-ref">
-          <code>{reference}</code>
-          <CopyButton
-            value={reference}
-            label={t("复制仓库地址", "Copy repository")}
-            zh={zh}
-            iconOnly
-          />
-        </div>
+    <>
+      {namespace && <span className="eyebrow">{namespace}</span>}
+      <h3 id="registry-drawer-title">{repository}</h3>
+      <div className="registry-drawer-ref">
+        <code>{reference}</code>
+        <CopyButton
+          value={reference}
+          label={bilingual(zh)("复制仓库地址", "Copy repository")}
+          zh={zh}
+          iconOnly
+        />
       </div>
-      <button
-        type="button"
-        className="icon-button"
-        onClick={onClose}
-        aria-label={closeLabel}
-        title={closeLabel}
-      >
-        <X size={16} />
-      </button>
-    </div>
+    </>
   );
 }
 
@@ -144,7 +129,7 @@ function RepositoryFacts({
   now,
   zh,
 }: {
-  page: RegistryTagDetailPage | null;
+  page?: RegistryTagDetailPage;
   versions: RegistryVersion[];
   latest?: RegistryVersion;
   now: number;
@@ -172,7 +157,7 @@ function RepositoryFacts({
       </div>
       <div>
         <span>{t("最新大小", "Latest size")}</span>
-        <strong>{formatBytes(latest?.size)}</strong>
+        <strong>{formatImageSize(latest?.size)}</strong>
         <small className="muted">{t("config + 压缩层", "config + compressed layers")}</small>
       </div>
     </div>
@@ -201,19 +186,22 @@ function VersionList({
   const t = bilingual(zh);
   return (
     <>
+      <div className="registry-section-title">
+        <span>{t("版本（按构建时间倒序）", "Versions (newest build first)")}</span>
+        <small className="muted">
+          {t("同一 digest 的标签合并显示", "Tags with the same digest are merged")}
+        </small>
+      </div>
       {loading && (
         <p className="muted" role="status">
           {t("加载中…", "Loading…")}
         </p>
       )}
-      {error && (
-        <div className="cert-error" role="alert">
-          <p>{error}</p>
-          <button type="button" className="secondary-button" onClick={onRetry}>
-            {t("重试", "Retry")}
-          </button>
-        </div>
-      )}
+      <ErrorNotice
+        message={error}
+        className="registry-versions-error"
+        retry={{ label: t("重试", "Retry"), onRetry }}
+      />
       {!loading && !error && versions.length === 0 && (
         <p className="muted">{t("没有标签", "No tags")}</p>
       )}
@@ -232,6 +220,27 @@ function VersionList({
   );
 }
 
+function SourceNote({ zh }: { zh: boolean }) {
+  return (
+    <p className="registry-source-note muted">
+      {bilingual(zh)(
+        "构建时间、大小和平台由 Gateway 读取镜像 manifest 与 config 得到，并按 digest 缓存。多平台镜像显示全部平台，时间和大小取 linux/amd64。",
+        "Build time, size and platforms come from the image manifest and config read by the Gateway and are cached by digest. Multi-platform images list every platform; time and size describe linux/amd64.",
+      )}
+    </p>
+  );
+}
+
+type RegistryDrawerProps = {
+  item: ImageRegistryItem;
+  repository: string;
+  initial?: RegistryTagDetailPage;
+  zh: boolean;
+  now: number;
+  onFirstPage: (repository: string, preview: RepositoryPreview) => void;
+  onClose: () => void;
+};
+
 export function RegistryDrawer({
   item,
   repository,
@@ -240,80 +249,51 @@ export function RegistryDrawer({
   now,
   onFirstPage,
   onClose,
-}: {
-  item: ImageRegistryItem;
-  repository: string;
-  initial?: RegistryTagDetailPage;
-  zh: boolean;
-  now: number;
-  onFirstPage: (repository: string, preview: RepositoryPreview) => void;
-  onClose: () => void;
-}) {
-  const t = bilingual(zh);
-  const { cursor, setCursor, page, error, loading, reload } = useRepositoryTags({
+}: RegistryDrawerProps) {
+  const { cursor, setCursor, openFirstPage, page, onlyPage, error, loading, reload } = useRepositoryTags({
     registryID: item.id,
     repository,
     initial,
     zh,
     onFirstPage,
   });
-  useEscape(onClose, false);
 
   const versions = page ? groupRegistryVersions(page.items) : [];
-  // The registry pages tags by name: no single page of several tells which version is the newest.
-  const latest =
-    cursor || page?.next ? undefined : versions.find((version) => !version.unavailable);
+  const latest = newestVersion(versions, onlyPage);
   const base = `${item.registry}/${repository}`;
 
   return (
-    <>
-      <div className="addon-drawer-overlay" onClick={onClose} />
-      <aside
-        className="addon-drawer registry-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="registry-drawer-title"
-      >
-        <RepositoryHeader repository={repository} reference={base} zh={zh} onClose={onClose} />
-        <div className="addon-drawer-body registry-drawer-body">
-          <RepositoryFacts page={page} versions={versions} latest={latest} now={now} zh={zh} />
-
-          <div className="registry-section-title">
-            <span>{t("版本（按构建时间倒序）", "Versions (newest build first)")}</span>
-            <small className="muted">
-              {t("同一 digest 的标签合并显示", "Tags with the same digest are merged")}
-            </small>
-          </div>
-          <VersionList
-            versions={versions}
-            latest={latest}
-            base={base}
-            loading={loading}
-            error={error}
-            now={now}
-            zh={zh}
-            onRetry={reload}
-          />
-          <RegistryPager
-            cursor={cursor}
-            next={error ? undefined : page?.next}
-            loading={loading}
-            nextLabel={t("下一页标签", "Next tags")}
-            zh={zh}
-            onFirst={() => {
-              setCursor("");
-              reload();
-            }}
-            onNext={setCursor}
-          />
-          <p className="registry-source-note muted">
-            {t(
-              "构建时间、大小和平台由 Gateway 读取镜像 manifest 与 config 得到，并按 digest 缓存。多平台镜像显示全部平台，时间和大小取 linux/amd64。",
-              "Build time, size and platforms come from the image manifest and config read by the Gateway and are cached by digest. Multi-platform images list every platform; time and size describe linux/amd64.",
-            )}
-          </p>
-        </div>
-      </aside>
-    </>
+    <Drawer
+      className="registry-drawer"
+      headerClassName="registry-drawer-header"
+      titleID="registry-drawer-title"
+      heading={<RepositoryHeading repository={repository} reference={base} zh={zh} />}
+      zh={zh}
+      onClose={onClose}
+    >
+      <div className="addon-drawer-body registry-drawer-body">
+        <RepositoryFacts page={page} versions={versions} latest={latest} now={now} zh={zh} />
+        <VersionList
+          versions={versions}
+          latest={latest}
+          base={base}
+          loading={loading}
+          error={error}
+          now={now}
+          zh={zh}
+          onRetry={reload}
+        />
+        <RegistryPager
+          cursor={cursor}
+          next={error ? undefined : page?.next}
+          loading={loading}
+          nextLabel={bilingual(zh)("下一页标签", "Next tags")}
+          zh={zh}
+          onFirst={openFirstPage}
+          onNext={setCursor}
+        />
+        <SourceNote zh={zh} />
+      </div>
+    </Drawer>
   );
 }

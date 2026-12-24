@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { stationTelemetryPaths, stationTelemetrySample } from "../../dist/test/astribot/lib/stationTelemetry.js";
 import { buildStationOverview, stationClusterLabels, stationNodeRoutes } from "../../dist/test/astribot/lib/stationOverview.js";
-import { recordStationTrends, stationSegmentTrend, stationTrendPlot } from "../../dist/test/astribot/lib/stationTrends.js";
+import { recentTrendSamples, recordStationTrends, stationSegmentTrend, stationTrendPlot } from "../../dist/test/astribot/lib/stationTrends.js";
 
-import { buildStationRouteGraph, stationGraphLink } from "../../dist/test/astribot/lib/stationRouteGraph.js";
+import { stationGraphLink } from "../../dist/test/astribot/lib/stationRouteGraph.js";
 
 const now = Date.parse("2026-12-03T12:00:00Z");
 const time = new Date(now).toISOString();
@@ -23,12 +23,12 @@ test("joins Station RTT and tunnel bytes only on an unambiguous enrolled peer", 
   const rows = stationTelemetryPaths([from, hub, local], now);
   assert.equal(rows.length, 2);
   assert.equal(rows[0].destination, "b/hub");
-  assert.equal(rows[0].scope, "cross");
+  assert.deepEqual([rows[0].sourceSite, rows[0].destinationSite], ["local", "remote"]);
   assert.equal(rows[0].responseUs, 418);
   assert.equal(rows[0].connectMs, 0);
   assert.equal(rows[0].receivedBytes, 256);
   assert.equal(rows[0].sentBytes, 0);
-  assert.equal(rows[1].scope, "same");
+  assert.deepEqual([rows[1].sourceSite, rows[1].destinationSite], ["local", "local"]);
   assert.equal(rows[1].connected, false);
   assert.equal(rows[1].responseUs, undefined);
   const ambiguous = stationTelemetryPaths([from, hub, local, enrolled("duplicate", "c", "remote", "10.0.0.2")], now + 121_000);
@@ -137,17 +137,14 @@ test("does not pick an arbitrary route when two declared relays have both peer r
   assert.equal(routes.get("baidu/baidu-01").segments.length, 0);
 });
 
-test("topology shares one gateway hop across direct and relayed destinations", () => {
+test("a relayed route goes through the gateway, and a segment nobody reported has no tone", () => {
   const { members } = routeFixture();
-  const model = buildStationOverview(members, stationTelemetryPaths(members, now));
-  const source = model.members.get("robots/robot");
   const byTarget = routesFromRobot(members);
-  const routes = ["robots/hub", "baidu/baidu-01", "robots/robot-2"].map((id) => byTarget.get(id));
-  const graph = buildStationRouteGraph(routes);
-  assert.deepEqual(graph.relays.map(({ id }) => id), ["robots/hub"]);
-  assert.equal(graph.edges.size, 3);
-  const firstHop = graph.edges.get(JSON.stringify([source.id, "robots/hub"]));
-  assert.deepEqual([...firstHop.destinations], routes.map(({ target }) => target.id));
+  const hops = (id) => byTarget.get(id).segments.map(({ source, target }) => [source.id, target.id]);
+  assert.deepEqual(hops("robots/hub"), [["robots/robot", "robots/hub"]]);
+  for (const id of ["baidu/baidu-01", "robots/robot-2"]) {
+    assert.deepEqual(hops(id), [["robots/robot", "robots/hub"], ["robots/hub", id]]);
+  }
   const unseen = byTarget.get("sz/sz-01").segments[1];
   assert.equal(stationGraphLink(unseen, false).tone, "unknown");
   assert.equal(stationGraphLink(unseen, false).movingOut, false);
@@ -191,6 +188,11 @@ test("keeps real time-stamped segment samples for five minutes without duplicati
   const restarted = { ...update, counterIdentity: "different boot", observedAt: new Date(now + 60_000).toISOString(), sentDelta: undefined, receivedDelta: undefined };
   assert.deepEqual(points(recordStationTrends(sampled, [restarted], now + 60_000)),
     [{ time: now + 60_000, rtt: 2.75, upload: undefined, download: undefined }]);
+});
+
+test("a sample older than five minutes or later than now is not plotted", () => {
+  const samples = [-300_001, -300_000, 0, 1].map((offset) => ({ time: now + offset, rtt: 2 }));
+  assert.deepEqual(recentTrendSamples(samples, now).map(({ time }) => time - now), [-300_000, 0]);
 });
 
 test("leaves gaps for missing segment metrics and discontinuous report times", () => {

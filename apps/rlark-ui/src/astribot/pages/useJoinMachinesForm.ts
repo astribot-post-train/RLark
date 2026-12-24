@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { robotModelsApi, type RobotModelItem } from "../api";
+import { useState } from "react";
+import { robotModelsApi, type RobotModelItem } from "../joiningApi";
+import { useAbortableRead } from "../components/useAbortableRead";
 import type { Machine } from "../lib/machine";
-import { joinCredentialGroups, type JoinCredentialInput } from "../lib/machineJoin";
+import { joinCredentialGroups, type JoinCredentialInput } from "../lib/joinMachinesInput";
 import { nodeClassModel, type NodeClasses } from "../lib/nodeClass";
 
 export type MachineKindChoice = "Robot" | "Server" | "Unknown";
@@ -21,12 +22,9 @@ export function useJoinMachinesForm(machines: Machine[], classes: NodeClasses) {
   const [credentials, setCredentials] = useState<Record<string, JoinCredentialInput>>({});
   const [server, setServer] = useState<ServerForm>({ user: "", password: "", sudo: "", nodeName: "" });
   const [models, setModels] = useState<RobotModelItem[]>();
-  const [modelsError, setModelsError] = useState("");
-  useEffect(() => {
-    robotModelsApi.list().then(
-      (result) => setModels(result.items),
-      (reason: unknown) => setModelsError((reason as Error).message),
-    );
+  const { error: modelsError } = useAbortableRead(async (signal) => {
+    const { items } = await robotModelsApi.list(signal);
+    if (!signal.aborted) setModels(items);
   }, []);
 
   const selectedMachine = machines.length === 1 ? machines[0] : undefined;

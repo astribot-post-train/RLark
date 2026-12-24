@@ -1,6 +1,6 @@
 import type { StationTelemetryPath } from "../../lib/stationTelemetry.js";
-import { stationTrendWindowMs } from "../../lib/stationTrends.js";
-import { stationLinkMetrics, stationPathLink } from "./stationMap.js";
+import { stationTrendWindowMs, traceSamples } from "../../lib/stationTrends.js";
+import { groupPathsByLink, stationLinkMetrics, type LinkPaths } from "./linkMetrics.js";
 
 export type StationLinkPoint = ReturnType<typeof stationLinkMetrics> & {
   time: number;
@@ -12,9 +12,6 @@ type StationLinkHistoryEntry = {
   trafficPendingSince?: number;
 };
 export type StationLinkHistory = ReadonlyMap<string, StationLinkHistoryEntry>;
-
-// Two readings further apart than this have a missed poll between them, so no line joins them.
-const traceGapMs = 65_000;
 
 export function stationLinkTrendMetrics(
   samples: StationLinkPoint[],
@@ -41,22 +38,10 @@ export function stationLinkTrace(
   maximum: number,
   x: (time: number) => number,
 ) {
-  let line = "";
-  let last: number | undefined;
-  const points = [];
-  for (const { time, [metric]: value } of samples) {
-    if (value === undefined) {
-      last = undefined;
-      continue;
-    }
-    const cx = x(time);
-    const cy = maximum ? 100 - (value / maximum) * 100 : 100;
-    const joined = last !== undefined && time - last <= traceGapMs;
-    line += `${joined ? "L" : "M"} ${cx} ${cy} `;
-    points.push({ cx, cy, value, time });
-    last = time;
-  }
-  return { line, points };
+  return traceSamples(samples, (sample) => sample[metric], {
+    x,
+    y: (value) => (maximum ? 100 - (value / maximum) * 100 : 100),
+  });
 }
 
 export function stationLinkTrafficPending(
@@ -67,22 +52,6 @@ export function stationLinkTrafficPending(
     link?.trafficPendingSince !== undefined &&
     now - link.trafficPendingSince < 90_000
   );
-}
-
-/** The paths between two sites, by link. */
-function groupPathsByLink(paths: StationTelemetryPath[]) {
-  const groups = new Map<
-    string,
-    { reference: string; paths: StationTelemetryPath[] }
-  >();
-  for (const path of paths) {
-    if (path.sourceSite === path.destinationSite) continue;
-    const { id, from } = stationPathLink(path);
-    const group = groups.get(id) ?? { reference: from, paths: [] };
-    group.paths.push(path);
-    groups.set(id, group);
-  }
-  return groups;
 }
 
 function reportsKey(paths: StationTelemetryPath[]): string {
@@ -109,11 +78,11 @@ const hasFreshCounters = (path: StationTelemetryPath) =>
 function reportedLink(
   last: StationLinkHistoryEntry | undefined,
   points: StationLinkPoint[],
-  { reference, paths }: { reference: string; paths: StationTelemetryPath[] },
+  { from, paths }: LinkPaths,
   now: number,
 ): StationLinkHistoryEntry {
   const reports = reportsKey(paths);
-  const metrics = stationLinkMetrics(paths, reference);
+  const metrics = stationLinkMetrics(paths, from);
   if (!points.length || reports !== last?.reports)
     points.push({ time: now, ...metrics });
   const pending =
@@ -150,13 +119,13 @@ export function recordStationLinkHistory(
   now: number,
 ): StationLinkHistory {
   const cutoff = now - stationTrendWindowMs;
-  const groups = groupPathsByLink(paths);
+  const links = groupPathsByLink(paths);
   const history = new Map<string, StationLinkHistoryEntry>();
-  for (const id of new Set([...(previous?.keys() ?? []), ...groups.keys()])) {
+  for (const id of new Set([...(previous?.keys() ?? []), ...links.keys()])) {
     const last = previous?.get(id);
     const points = last?.points.filter(({ time }) => time >= cutoff) ?? [];
-    const group = groups.get(id);
-    if (group) history.set(id, reportedLink(last, points, group, now));
+    const link = links.get(id);
+    if (link) history.set(id, reportedLink(last, points, link, now));
     else if (last && points.length)
       history.set(id, unreportedLink(last, points, now));
   }

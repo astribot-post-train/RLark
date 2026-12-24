@@ -1,54 +1,21 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { AlertCircle, HardDrive, Plus, X } from "lucide-react";
-import { ApiError, errorMessage } from "../../api";
-import { clustersApi, storageClassesApi } from "../../backend";
+import { useState } from "react";
+import { AlertCircle, Plus, X } from "lucide-react";
 import type { StorageProvider } from "../../data";
-import { copy, type Copy } from "../../i18n";
-import type { ClusterSummary } from "../../types";
+import type { Copy } from "../../i18n";
 import { useEscape } from "../components/dialogKeyboard";
+import { ErrorNotice } from "../components/ErrorNotice";
 import { HostPathStorageFields } from "../components/HostPathStorageFields";
+import { Modal, ModalHead } from "../components/Modal";
 import { S3StorageFields } from "../components/S3StorageFields";
 import { SmbStorageFields } from "../components/SmbStorageFields";
 import { StorageClusterSelect } from "../components/StorageClusterSelect";
-import { storageCopy } from "../i18n";
-import {
-  storageClassPayload,
-  storageClassToForm,
-  type StorageClass,
-  type StorageClassFormState,
-  type StorageType,
-} from "../lib/storageClass";
+import { StorageEyebrow } from "../components/StorageEyebrow";
+import { TextField } from "../components/TextField";
+import { isZh, storageCopy } from "../i18n";
+import type { StorageClass, StorageClassFormState, StorageType } from "../lib/storageClass";
+import { useStorageForm, useStorageFormOptions, type ProviderOption } from "./useStorageForm";
 
 type StorageStrings = ReturnType<typeof storageCopy>;
-type ProviderOption = { name: string; value: string };
-type GatewayErrorBody = { code?: string; details?: { fields?: string[] } };
-
-function storageClassSubmissionError(
-  error: unknown,
-  s: StorageStrings,
-  fallback: string,
-) {
-  if (!(error instanceof ApiError)) return fallback;
-
-  const body = error.body as GatewayErrorBody | undefined;
-  if (body?.code === "STORAGE_CLASS_REQUIRED_FIELDS") {
-    const labelMap: Record<string, string> = {
-      name: s.name,
-      bucket: s.bucket,
-      access_key_secret: s.accessKeySecret,
-      host: s.host,
-      share: s.share,
-      username: s.username,
-      password: s.password,
-    };
-    const labels = (body.details?.fields ?? [])
-      .filter((field) => field in labelMap)
-      .map((field) => labelMap[field]);
-    if (labels.length > 0) return s.requiredFields(labels);
-  }
-
-  return errorMessage(error.body) || error.message || fallback;
-}
 
 function submitButtonLabel(
   submitting: boolean,
@@ -62,31 +29,56 @@ function submitButtonLabel(
 function StorageFormHead({
   isEdit,
   s,
+  zh,
   onClose,
 }: {
   isEdit: boolean;
   s: StorageStrings;
+  zh: boolean;
   onClose: () => void;
 }) {
   return (
-    <div className="modal-head storage-create-head">
+    <ModalHead
+      className="modal-head storage-create-head"
+      closeClass="storage-create-close"
+      closeIcon={<X size={18} />}
+      zh={zh}
+      onClose={onClose}
+    >
       <div>
-        <span className="eyebrow">
-          <HardDrive size={13} />
-          {s.eyebrow}
-        </span>
+        <StorageEyebrow text={s.eyebrow} />
         <h2>{isEdit ? s.editStorageClass : s.createTitle}</h2>
         <p>{isEdit ? s.editDesc : s.desc}</p>
       </div>
-      <button
-        type="button"
-        className="icon-button storage-create-close"
-        aria-label={s.close}
-        onClick={onClose}
-      >
-        <X size={18} />
-      </button>
-    </div>
+    </ModalHead>
+  );
+}
+
+function ProviderSelect({
+  value,
+  providers,
+  s,
+  onChange,
+}: {
+  value: StorageProvider | "";
+  providers: ProviderOption[];
+  s: StorageStrings;
+  onChange: (provider: StorageProvider) => void;
+}) {
+  const unlisted = value && !providers.some((provider) => provider.value === value);
+  return (
+    <label>
+      {s.provider} *
+      <select required value={value} onChange={(e) => onChange(e.target.value as StorageProvider)}>
+        <option value="">{s.selectPlaceholder}</option>
+        {providers.map((provider, index) => (
+          <option key={`${provider.value}-${index}`} value={provider.value}>
+            {provider.name}
+          </option>
+        ))}
+        {unlisted && <option value={value}>{value}</option>}
+      </select>
+    </label>
   );
 }
 
@@ -103,22 +95,19 @@ function StorageBasicFields({
   providers: ProviderOption[];
   onChange: (patch: Partial<StorageClassFormState>) => void;
 }) {
-  const unlistedProvider =
-    value.provider && !providers.some((provider) => provider.value === value.provider);
   return (
     <div className="form-section">
       <strong>{s.basicInfo}</strong>
       <div className="form-grid">
-        <label>
-          {s.name} *
-          <input
-            required
-            value={value.name}
-            onChange={(e) => onChange({ name: e.target.value })}
-            placeholder="ks3"
-          />
+        <TextField
+          label={`${s.name} *`}
+          required
+          value={value.name}
+          onChange={(e) => onChange({ name: e.target.value })}
+          placeholder="ks3"
+        >
           {isEdit && <span className="muted">{s.renameHint}</span>}
-        </label>
+        </TextField>
         <label>
           {s.type} *
           <select
@@ -133,22 +122,12 @@ function StorageBasicFields({
           </select>
         </label>
         {value.type === "s3" && (
-          <label>
-            {s.provider} *
-            <select
-              required
-              value={value.provider}
-              onChange={(e) => onChange({ provider: e.target.value as StorageProvider })}
-            >
-              <option value="">{s.selectPlaceholder}</option>
-              {providers.map((provider, index) => (
-                <option key={`${provider.value}-${index}`} value={provider.value}>
-                  {provider.name}
-                </option>
-              ))}
-              {unlistedProvider && <option value={value.provider}>{value.provider}</option>}
-            </select>
-          </label>
+          <ProviderSelect
+            value={value.provider}
+            providers={providers}
+            s={s}
+            onChange={(provider) => onChange({ provider })}
+          />
         )}
       </div>
     </div>
@@ -166,12 +145,20 @@ function StorageConnectionFields({
   value: StorageClassFormState;
   onChange: (patch: Partial<StorageClassFormState>) => void;
 }) {
-  if (value.type === "hostpath") {
-    return <HostPathStorageFields s={storageCopy(c)} value={value} onChange={onChange} />;
-  }
+  const s = storageCopy(c);
   const Fields = value.type === "smb" ? SmbStorageFields : S3StorageFields;
   return (
-    <Fields copy={c} zh={c === copy.zh} isEdit={isEdit} value={value} onChange={onChange} />
+    <div className="form-section">
+      <strong>{s.connection}</strong>
+      <div className="form-grid">
+        {value.type === "hostpath" ? (
+          <HostPathStorageFields s={s} value={value} onChange={onChange} />
+        ) : (
+          <Fields copy={c} zh={isZh(c)} isEdit={isEdit} value={value} onChange={onChange} />
+        )}
+      </div>
+      {value.type === "smb" && <p className="muted">{s.smbHint}</p>}
+    </div>
   );
 }
 
@@ -200,25 +187,74 @@ function StorageFormError({
   );
 }
 
-function useStorageFormOptions() {
-  const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [clusters, setClusters] = useState<ClusterSummary[]>([]);
-  // Providers must use the backend canonical names so rclone recognizes them.
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([
-      storageClassesApi.providers().catch(() => []),
-      clustersApi.list<ClusterSummary>().catch(() => []),
-    ]).then(([listedProviders, listedClusters]) => {
-      if (cancelled) return;
-      setProviders(listedProviders);
-      setClusters(listedClusters);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return { providers, clusters };
+function StorageFormActions({
+  isEdit,
+  submitting,
+  s,
+  onCancel,
+}: {
+  isEdit: boolean;
+  submitting: boolean;
+  s: StorageStrings;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="form-actions">
+      <button type="button" className="secondary-button" onClick={onCancel}>
+        {s.cancel}
+      </button>
+      <button type="submit" className="primary-button" disabled={submitting}>
+        <Plus size={17} />
+        {submitButtonLabel(submitting, isEdit, s)}
+      </button>
+    </div>
+  );
+}
+
+function StorageFields({
+  copy: c,
+  isEdit,
+  form,
+  clustersMenu,
+  onChange,
+}: {
+  copy: Copy;
+  isEdit: boolean;
+  form: StorageClassFormState;
+  clustersMenu: { open: boolean; setOpen: (open: boolean) => void };
+  onChange: (patch: Partial<StorageClassFormState>) => void;
+}) {
+  const s = storageCopy(c);
+  const { providers, clusters, errors } = useStorageFormOptions();
+  return (
+    <>
+      <StorageBasicFields isEdit={isEdit} s={s} value={form} providers={providers} onChange={onChange} />
+      <StorageClusterSelect
+        selected={form.clusters}
+        options={clusters}
+        open={clustersMenu.open}
+        s={s}
+        onToggleOpen={() => clustersMenu.setOpen(!clustersMenu.open)}
+        onClose={() => clustersMenu.setOpen(false)}
+        onChange={(selected) => onChange({ clusters: selected })}
+      />
+      {errors.map((error) => (
+        <ErrorNotice key={error} message={error} />
+      ))}
+      <StorageConnectionFields copy={c} isEdit={isEdit} value={form} onChange={onChange} />
+      <div className="form-section">
+        <label>
+          {s.description}
+          <textarea
+            value={form.description}
+            onChange={(e) => onChange({ description: e.target.value })}
+            placeholder={s.descriptionPlaceholder}
+            rows={3}
+          />
+        </label>
+      </div>
+    </>
+  );
 }
 
 export function StorageClassCreatePage({
@@ -234,88 +270,36 @@ export function StorageClassCreatePage({
 }) {
   const s = storageCopy(c);
   const isEdit = Boolean(initialStorageClass);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const [form, setForm] = useState<StorageClassFormState>(() =>
-    storageClassToForm(initialStorageClass),
+  const { form, patchForm, submitting, error, dismissError, submit } = useStorageForm(
+    initialStorageClass,
+    s,
+    () => {
+      onCreated?.();
+      onBack();
+    },
   );
-  const { providers, clusters } = useStorageFormOptions();
   const [clustersMenuOpen, setClustersMenuOpen] = useState(false);
-  const patchForm = (patch: Partial<StorageClassFormState>) => setForm({ ...form, ...patch });
-
-  // The list can switch to another storage while the dialog stays mounted.
-  useEffect(() => {
-    setForm(storageClassToForm(initialStorageClass));
-  }, [initialStorageClass]);
 
   useEscape(() => {
     if (clustersMenuOpen) setClustersMenuOpen(false);
     else if (!submitting) onBack();
   }, false);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setError("");
-    const payload = storageClassPayload(form);
-    try {
-      if (isEdit) await storageClassesApi.update(initialStorageClass!.name, payload);
-      else await storageClassesApi.create(payload);
-      onCreated?.();
-      onBack();
-    } catch (err) {
-      setError(storageClassSubmissionError(err, s, isEdit ? s.saveFailed : s.createFailed));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
     // Keep backdrop clicks from discarding unsaved form input; close via button or Escape.
-    <div className="modal-backdrop storage-create-backdrop">
-      <div className="modal storage-create-modal" role="dialog" aria-modal="true">
-        <StorageFormHead isEdit={isEdit} s={s} onClose={onBack} />
-        <form onSubmit={handleSubmit} className="storage-create-form">
-          <StorageBasicFields
-            isEdit={isEdit}
-            s={s}
-            value={form}
-            providers={providers}
-            onChange={patchForm}
-          />
-          <StorageClusterSelect
-            selected={form.clusters}
-            options={clusters}
-            open={clustersMenuOpen}
-            s={s}
-            onToggleOpen={() => setClustersMenuOpen((open) => !open)}
-            onClose={() => setClustersMenuOpen(false)}
-            onChange={(selected) => patchForm({ clusters: selected })}
-          />
-          <StorageConnectionFields copy={c} isEdit={isEdit} value={form} onChange={patchForm} />
-          <div className="form-section">
-            <label>
-              {s.description}
-              <textarea
-                value={form.description}
-                onChange={(e) => patchForm({ description: e.target.value })}
-                placeholder={s.descriptionPlaceholder}
-                rows={3}
-              />
-            </label>
-          </div>
-          {error && <StorageFormError message={error} s={s} onDismiss={() => setError("")} />}
-          <div className="form-actions">
-            <button type="button" className="secondary-button" onClick={onBack}>
-              {s.cancel}
-            </button>
-            <button type="submit" className="primary-button" disabled={submitting}>
-              <Plus size={17} />
-              {submitButtonLabel(submitting, isEdit, s)}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <Modal backdropClass="storage-create-backdrop" className="storage-create-modal">
+      <StorageFormHead isEdit={isEdit} s={s} zh={isZh(c)} onClose={onBack} />
+      <form onSubmit={submit} className="storage-create-form">
+        <StorageFields
+          copy={c}
+          isEdit={isEdit}
+          form={form}
+          clustersMenu={{ open: clustersMenuOpen, setOpen: setClustersMenuOpen }}
+          onChange={patchForm}
+        />
+        {error && <StorageFormError message={error} s={s} onDismiss={dismissError} />}
+        <StorageFormActions isEdit={isEdit} submitting={submitting} s={s} onCancel={onBack} />
+      </form>
+    </Modal>
   );
 }

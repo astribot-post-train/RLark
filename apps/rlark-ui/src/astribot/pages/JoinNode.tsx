@@ -1,10 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, KeyRound, ListChecks, Terminal } from "lucide-react";
 import { clustersApi } from "../../backend";
-import { siteNetworkApi, type SiteNetworkView } from "../api";
+import { siteNetworkApi, type SiteNetworkView } from "../siteNetworkApi";
 import type { ClusterSummary } from "../../types";
-import { onTabKeyDown } from "../components/tabKeyboard";
-import { bilingual } from "../i18n";
+import { ErrorNotice } from "../components/ErrorNotice";
+import { OptionSelect } from "../components/OptionSelect";
+import { tabProps } from "../components/tabKeyboard";
+import { useAbortableRead } from "../components/useAbortableRead";
+import { bilingual, type ZhEn } from "../i18n";
 import { siteOfCluster } from "../lib/siteNetwork";
 import type { NodeJoinTarget } from "../lib/nodeJoin";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
@@ -20,26 +23,22 @@ import "./UnjoinedMachineRows.css";
 import "./ClassCredentialsPanel.css";
 import "./JoinOperationRail.css";
 import "./JoinMethods.css";
-import "./IssuedJoinCode.css";
 
 // The clusters a node can join, the one it is to join, and the sites that say where a cluster can scan.
 function useJoinDestination(initialClusterID: string) {
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [siteNetwork, setSiteNetwork] = useState<SiteNetworkView>();
   const [clusterID, setClusterID] = useState(initialClusterID);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    clustersApi.list<ClusterSummary>().then(
-      (list) => {
-        const usable = list.filter((cluster) => !cluster.agentNamespaceConflict);
-        setClusters(usable);
-        setClusterID((current) => current || usable[0]?.id || "");
-      },
-      (reason) => setError((reason as Error).message),
-    );
+  const clustersRead = useAbortableRead(async (signal) => {
+    const list = await clustersApi.list<ClusterSummary>();
+    if (signal.aborted) return;
+    const usable = list.filter((cluster) => !cluster.agentNamespaceConflict);
+    setClusters(usable);
+    setClusterID((current) => current || usable[0]?.id || "");
   }, []);
-  useEffect(() => {
-    siteNetworkApi.get().then(setSiteNetwork, (reason) => setError((reason as Error).message));
+  const networkRead = useAbortableRead(async (signal) => {
+    const view = await siteNetworkApi.get();
+    if (!signal.aborted) setSiteNetwork(view);
   }, []);
 
   const site = siteOfCluster(siteNetwork, clusterID);
@@ -51,7 +50,7 @@ function useJoinDestination(initialClusterID: string) {
     siteNetwork,
     site,
     scanEnabled: Boolean(siteNetwork?.sites.find((item) => item.name === site)?.discovery?.enabled),
-    error,
+    error: clustersRead.error || networkRead.error,
   };
 }
 
@@ -71,14 +70,15 @@ function JoinToolbar({ destination, zh, onSelectCluster, onScanSettings }: {
     <div className="join-toolbar">
       <label className="join-toolbar-field astribot-input-group">
         <span>{t("目标集群", "Target cluster")}</span>
-        <select value={clusterID} onChange={(event) => onSelectCluster(event.target.value)}>
-          {!clusters.length && <option value="">{t("暂无可用集群", "No available clusters")}</option>}
-          {clusters.map((cluster) => (
-            <option key={cluster.id} value={cluster.id}>
-              {cluster.name} ({cluster.agentNamespace})
-            </option>
-          ))}
-        </select>
+        <OptionSelect
+          value={clusterID}
+          options={
+            clusters.length
+              ? clusters.map((cluster) => [cluster.id, `${cluster.name} (${cluster.agentNamespace})`])
+              : [["", t("暂无可用集群", "No available clusters")]]
+          }
+          onChange={onSelectCluster}
+        />
       </label>
       <div className="join-toolbar-context">
         {siteNetwork && <span className={`astribot-status-pill join-site-hint${hint.tone}`}>{hint.text}</span>}
@@ -92,7 +92,7 @@ function JoinToolbar({ destination, zh, onSelectCluster, onScanSettings }: {
   );
 }
 
-const joinMethods: { id: JoinMethod; icon: ReactNode; title: [zh: string, en: string]; note: [zh: string, en: string] }[] = [
+const joinMethods: { id: JoinMethod; icon: ReactNode; title: ZhEn; note: ZhEn }[] = [
   {
     id: "machines",
     icon: <ListChecks size={15} />,
@@ -120,15 +120,13 @@ function JoinMethodTabs({ method, zh, onSelect }: { method: JoinMethod; zh: bool
       {joinMethods.map(({ id, icon, title, note }) => (
         <button
           key={id}
-          type="button"
-          role="tab"
-          id={`join-method-${id}`}
-          aria-controls={`join-panel-${id}`}
-          aria-selected={method === id}
-          tabIndex={method === id ? 0 : -1}
+          {...tabProps({
+            id: `join-method-${id}`,
+            panelID: `join-panel-${id}`,
+            active: method === id,
+            onSelect: () => onSelect(id),
+          })}
           className={`astribot-select-card${method === id ? " is-active" : ""}`}
-          onKeyDown={onTabKeyDown}
-          onClick={() => onSelect(id)}
         >
           <span className="astribot-select-card-icon join-method-icon">{icon}</span>
           <span className="astribot-select-card-copy join-method-copy">
@@ -167,20 +165,82 @@ function JoinHeader({ zh, onBack, onScanSettings }: { zh: boolean; onBack: () =>
   );
 }
 
-// The SSH form for the machine the page was opened for: the join it already has, or its address to start one with.
-// Another cluster chosen since then takes neither.
-function sshFormStart(sshJoin: NodeJoinTarget | undefined, clusterID: string) {
-  const sshJoinOnCluster = sshJoin?.clusterID !== undefined && clusterID === sshJoin.clusterID;
-  const sshInitial = sshJoinOnCluster ? sshJoin?.name : undefined;
-  const sshPrefill =
-    sshJoin && !sshJoin.name && (!sshJoin.clusterID || sshJoinOnCluster)
-      ? { nodeName: sshJoin.nodeName, address: sshJoin.address, user: sshJoin.user, port: sshJoin.port }
-      : undefined;
-  return { sshInitial, sshPrefill };
+// The chosen method's panel. Each is keyed by the cluster: choosing another one starts it afresh.
+function JoinPanel({ destination, choices, initialSSH, reissued, zh, onViewProgress }: {
+  destination: ReturnType<typeof useJoinDestination>;
+  choices: ReturnType<typeof useJoinChoices>;
+  // The SSH join the page was opened for; choices has the one opened from the lists since.
+  initialSSH?: string;
+  reissued?: IssuedNodeAdmission;
+  zh: boolean;
+  onViewProgress: () => void;
+}) {
+  const t = bilingual(zh);
+  const { clusterID, clusterName, siteNetwork, site, scanEnabled } = destination;
+  const { method } = choices;
+  if (method === "ssh") {
+    return <SSHJoin key={clusterID} zh={zh} clusterID={clusterID} initial={initialSSH} selectedOperation={choices.selectedSSH} />;
+  }
+  if (method === "code") {
+    return <JoinCode key={`${clusterID}:${reissued?.code ?? ""}`} zh={zh} clusterID={clusterID} reissued={reissued} />;
+  }
+  const scanSetupNeeded = scanEnabled ? undefined : t("请先配置站点扫描", "Configure site discovery first");
+  return (
+    <UnjoinedMachines
+      key={`${clusterID}:${site}`}
+      zh={zh}
+      clusterID={clusterID}
+      clusterName={clusterName}
+      site={site}
+      scanDisabledReason={siteNetwork ? scanSetupNeeded : t("还没读到站点网络", "Site network not read yet")}
+      ticked={choices.ticked}
+      setTicked={choices.setTicked}
+      onViewProgress={onViewProgress}
+      onUseMethod={choices.setMethod}
+      onOpenSSHJoin={choices.openSSHRecord}
+    />
+  );
 }
 
-function showJoinOperations() {
-  document.querySelector(".join-rail")?.scrollIntoView({ behavior: "smooth", block: "start" });
+function initialMethod(reissued?: IssuedNodeAdmission, sshJoin?: NodeJoinTarget): JoinMethod {
+  if (reissued) return "code";
+  if (sshJoin) return sshJoin.method ?? "ssh";
+  return "machines";
+}
+
+// How the machine joins, and what was opened or ticked for it on this page since; another cluster starts it afresh.
+function useJoinChoices(
+  destination: ReturnType<typeof useJoinDestination>,
+  reissued?: IssuedNodeAdmission,
+  sshJoin?: NodeJoinTarget,
+) {
+  const [method, setMethod] = useState(() => initialMethod(reissued, sshJoin));
+  const [selectedSSH, setSelectedSSH] = useState<{ record: string }>();
+  const [railReissued, setRailReissued] = useState<IssuedNodeAdmission>();
+  const [ticked, setTicked] = useState<string[]>([]);
+  return {
+    method,
+    setMethod,
+    selectedSSH,
+    railReissued,
+    ticked,
+    setTicked,
+    // In one update with the cluster: the panels remount for it and must not start from another cluster's record.
+    selectCluster: (id: string) => {
+      destination.setClusterID(id);
+      setTicked([]);
+      setSelectedSSH(undefined);
+      setRailReissued(undefined);
+    },
+    openSSHRecord: (record: string) => {
+      setSelectedSSH({ record });
+      setMethod("ssh");
+    },
+    openReissued: (issued: IssuedNodeAdmission) => {
+      setRailReissued(issued);
+      setMethod("code");
+    },
+  };
 }
 
 export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: {
@@ -190,39 +250,17 @@ export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: 
   onBack: () => void;
   onScanSettings: () => void;
 }) {
-  const t = bilingual(zh);
   const destination = useJoinDestination(reissued?.admission.cluster_id ?? sshJoin?.clusterID ?? "");
-  const { clusterID, clusterName, siteNetwork, site, scanEnabled, error } = destination;
-  const [method, setMethod] = useState<JoinMethod>(
-    reissued ? "code" : sshJoin?.method ?? (sshJoin ? "ssh" : "machines"),
-  );
-  const [selectedSSH, setSelectedSSH] = useState<{ record: string }>();
-  const [railReissued, setRailReissued] = useState<IssuedNodeAdmission>();
-  const [machineSelection, setMachineSelection] = useState<string[]>([]);
-
-  // In one update with the cluster: the panels remount for it and must not start from another cluster's record.
-  const selectCluster = (id: string) => {
-    destination.setClusterID(id);
-    setMachineSelection([]);
-    setSelectedSSH(undefined);
-    setRailReissued(undefined);
-  };
-
-  const openSSHRecord = (record: string) => {
-    setSelectedSSH({ record });
-    setMethod("ssh");
-  };
-
-  const scanSetupNeeded = scanEnabled ? undefined : t("请先配置站点扫描", "Configure site discovery first");
-  const scanDisabledReason = siteNetwork ? scanSetupNeeded : t("还没读到站点网络", "Site network not read yet");
-  const { sshInitial, sshPrefill } = sshFormStart(sshJoin, clusterID);
-
+  const { clusterID, error } = destination;
+  const choices = useJoinChoices(destination, reissued, sshJoin);
+  const { method, setMethod } = choices;
+  const rail = useRef<HTMLElement>(null);
   return (
     <div className="page-content resource-page create-cluster-page astribot-form-page join-node-page">
       <JoinHeader zh={zh} onBack={onBack} onScanSettings={onScanSettings} />
-      <JoinToolbar destination={destination} zh={zh} onSelectCluster={selectCluster} onScanSettings={onScanSettings} />
+      <JoinToolbar destination={destination} zh={zh} onSelectCluster={choices.selectCluster} onScanSettings={onScanSettings} />
       <JoinMethodTabs method={method} zh={zh} onSelect={setMethod} />
-      {error && <div className="cert-error" role="alert">{error}</div>}
+      <ErrorNotice message={error} />
 
       <div className="join-body">
         <main className="join-main">
@@ -232,50 +270,24 @@ export function JoinNodePage({ zh, reissued, sshJoin, onBack, onScanSettings }: 
             id={`join-panel-${method}`}
             aria-labelledby={`join-method-${method}`}
           >
-            {method === "machines" ? (
-              <UnjoinedMachines
-                key={`${clusterID}:${site}`}
-                zh={zh}
-                clusterID={clusterID}
-                clusterName={clusterName}
-                site={site}
-                scanDisabledReason={scanDisabledReason}
-                ticked={machineSelection}
-                setTicked={setMachineSelection}
-                onViewProgress={showJoinOperations}
-                onUseMethod={setMethod}
-                onOpenSSHJoin={openSSHRecord}
-              />
-            ) : method === "ssh" ? (
-              <SSHJoin
-                key={clusterID}
-                zh={zh}
-                clusterID={clusterID}
-                initial={sshInitial}
-                prefill={sshPrefill}
-                selectedOperation={selectedSSH}
-              />
-            ) : (
-              <JoinCode
-                key={`${clusterID}:${railReissued?.code ?? ""}`}
-                zh={zh}
-                clusterID={clusterID}
-                reissued={railReissued ?? (clusterID === reissued?.admission.cluster_id ? reissued : undefined)}
-              />
-            )}
+            <JoinPanel
+              destination={destination}
+              choices={choices}
+              initialSSH={sshJoin?.clusterID === clusterID ? sshJoin.name : undefined}
+              reissued={choices.railReissued ?? (reissued?.admission.cluster_id === clusterID ? reissued : undefined)}
+              zh={zh}
+              onViewProgress={() => rail.current!.scrollIntoView({ behavior: "smooth", block: "start" })}
+            />
           </section>
         </main>
-        <aside className="join-rail-wrap">
+        <aside ref={rail} className="join-rail-wrap">
           <JoinOperationRail
             key={clusterID}
             zh={zh}
             clusterID={clusterID}
-            onOpenSSH={openSSHRecord}
+            onOpenSSH={choices.openSSHRecord}
             onOpenMachines={() => setMethod("machines")}
-            onReissue={(issued) => {
-              setRailReissued(issued);
-              setMethod("code");
-            }}
+            onReissue={choices.openReissued}
           />
         </aside>
       </div>

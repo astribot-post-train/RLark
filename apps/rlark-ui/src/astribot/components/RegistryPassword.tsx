@@ -5,46 +5,46 @@ import { copyText } from "../../utils/clipboard";
 import { bilingual } from "../i18n";
 import "./RegistryPassword.css";
 
-// A registry's password on its detail page: masked until asked for, read from the Gateway only then.
-export function RegistryPassword({
-  registryID,
-  zh,
-}: {
-  registryID: string;
-  zh: boolean;
-}) {
-  const t = bilingual(zh);
+// The password once it is asked for, and what became of the last press; another registry starts masked again.
+function useRegistryPassword(registryID: string, zh: boolean) {
   const [password, setPassword] = useState<string | null>(null);
-  const [passwordStatus, setPasswordStatus] = useState("");
-  const [passwordLoading, setPasswordLoading] = useState(false);
-  const passwordRequest = useRef<AbortController | null>(null);
+  const [status, setStatus] = useState("");
+  const [loading, setLoading] = useState(false);
+  const request = useRef<AbortController | null>(null);
   useEffect(() => {
     setPassword(null);
-    setPasswordStatus("");
-    setPasswordLoading(false);
-    return () => passwordRequest.current?.abort();
+    setStatus("");
+    setLoading(false);
+    return () => request.current?.abort();
   }, [registryID]);
-  const revealPassword = async () => {
+  const toggle = async () => {
     if (password !== null) {
       setPassword(null);
-      setPasswordStatus("");
+      setStatus("");
       return;
     }
-    setPasswordLoading(true);
+    setLoading(true);
     const controller = new AbortController();
-    passwordRequest.current = controller;
+    request.current = controller;
     try {
       const result = await registryBrowseApi.password(registryID, controller.signal);
       if (!controller.signal.aborted) {
         setPassword(result.password);
-        setPasswordStatus("");
+        setStatus("");
       }
     } catch {
-      if (!controller.signal.aborted) setPasswordStatus(t("无法读取密码", "Unable to read password"));
+      if (!controller.signal.aborted) setStatus(bilingual(zh)("无法读取密码", "Unable to read password"));
     } finally {
-      if (!controller.signal.aborted) setPasswordLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
+  return { password, status, setStatus, loading, toggle };
+}
+
+// A registry's password on its detail page: masked until asked for, read from the Gateway only then.
+export function RegistryPassword({ registryID, zh }: { registryID: string; zh: boolean }) {
+  const t = bilingual(zh);
+  const { password, status, setStatus, loading, toggle } = useRegistryPassword(registryID, zh);
   const toggleLabel = password !== null ? t("隐藏密码", "Hide password") : t("显示密码", "Show password");
   const copyLabel = t("复制密码", "Copy password");
   return (
@@ -52,20 +52,20 @@ export function RegistryPassword({
       <div className="registry-password-row">
         <strong>{password ?? "••••••••"}</strong>
         <div className="registry-password-actions">
-          <button type="button" className="registry-password-button" disabled={passwordLoading}
-            onClick={() => void revealPassword()} aria-label={toggleLabel} title={toggleLabel}>
+          <button type="button" className="registry-password-button" disabled={loading}
+            onClick={() => void toggle()} aria-label={toggleLabel} title={toggleLabel}>
             {password !== null ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
           {password !== null && (
             <button type="button" className="registry-password-button" aria-label={copyLabel} title={copyLabel}
               onClick={() => void copyText(password)
-                .then((ok) => setPasswordStatus(ok ? t("已复制", "Copied") : t("复制失败", "Copy failed")))}>
+                .then((ok) => setStatus(ok ? t("已复制", "Copied") : t("复制失败", "Copy failed")))}>
               <CopyIcon size={16} />
             </button>
           )}
         </div>
       </div>
-      {passwordStatus && <span role="status">{passwordStatus}</span>}
+      {status && <span role="status">{status}</span>}
     </>
   );
 }

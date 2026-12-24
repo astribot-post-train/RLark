@@ -3,7 +3,10 @@ import test from "node:test";
 
 import { AUTH_TOKEN_KEY, ApiError, storeAuthSession } from "../dist/test/api.js";
 import { imageRegistriesApi, storageObjectsApi } from "../dist/test/backend.js";
-import { clusterProvisionsApi, machinesApi, nodeJoinsApi, robotModelsApi, siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
+import { stationsApi } from "../dist/test/astribot/api.js";
+import { clusterProvisionsApi } from "../dist/test/astribot/clustersApi.js";
+import { machinesApi, nodeJoinsApi, robotModelsApi } from "../dist/test/astribot/joiningApi.js";
+import { siteNetworkApi } from "../dist/test/astribot/siteNetworkApi.js";
 import { registryBrowseApi } from "../dist/test/astribot/registryApi.js";
 
 test("Station APIs encode Cluster IDs, names, and pagination parameters", async () => {
@@ -25,6 +28,18 @@ test("Station APIs encode Cluster IDs, names, and pagination parameters", async 
   assert.equal(calls[1].input, "/api/v1/station/node-operations?cluster_id=cluster%2Fa&limit=100");
   assert.equal(calls[2].input, "/api/v1/station/node-operations/node-op%2Fa?cluster_id=cluster%2Fa");
   assert.ok(calls.filter((call) => call.init.signal).every((call) => call.init.signal === controller.signal));
+});
+
+test("a class's passwords are written with a sudo password only when one is typed", async () => {
+  const bodies = [];
+  globalThis.fetch = async (input, init) => {
+    assert.equal(String(input), "/api/v1/station/node-classes/s1u/access");
+    bodies.push(JSON.parse(init.body));
+    return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  await machinesApi.setClassAccess("s1u", { password: "login", sudo: " " });
+  await machinesApi.setClassAccess("s1u", { password: "login", sudo: "other" });
+  assert.deepEqual(bodies, [{ node_password: "login" }, { node_password: "login", sudo_password: "other" }]);
 });
 
 test("site network reads and updates only the selected site's discovery route", async () => {

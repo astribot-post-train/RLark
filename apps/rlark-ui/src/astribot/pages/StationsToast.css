@@ -92,10 +92,10 @@
   z-index: 4;
 }
 
+.stations-page .station-camera-dialog .station-toast-host { bottom: 52px; }
+
 .stations-page .stations-power-toast-in-dialog {
   position: static;
   width: min(460px, 100%);
   pointer-events: auto;
 }
-
-.stations-page .station-camera-dialog .station-toast-host { right: 14px; bottom: 52px; }

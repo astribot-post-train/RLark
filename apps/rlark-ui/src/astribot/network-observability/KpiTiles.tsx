@@ -19,18 +19,9 @@ function Tile({ label, value, shown = true, children }: {
   );
 }
 
-// What the snapshot covers: nodes, fresh probes and business readings, anomalies and the forwarded rate.
-export function KpiTiles({ state, lang, clusterCount, onLocateAnomaly }: {
-  state: NetworkObservabilityState;
-  lang: Lang;
-  clusterCount: number;
-  onLocateAnomaly: () => void;
-}) {
-  const t = bilingual(lang === "zh");
-  const coverage = state.overview?.coverage;
-  const anomalies = coverage?.anomalies ?? 0;
-  const { diagnostic, business } = state.overlays;
-
+// The small print of the probe, business and rate tiles.
+function kpiNotes({ overview, overlays: { diagnostic, business } }: NetworkObservabilityState, t: ReturnType<typeof bilingual>) {
+  const coverage = overview?.coverage;
   const probeNote = () => {
     if (!diagnostic) return t("诊断覆盖层已隐藏", "Diagnostic overlay hidden");
     if (!coverage?.probeUpdatedAt) return t("暂无新鲜探测", "No fresh probe yet");
@@ -49,6 +40,21 @@ export function KpiTiles({ state, lang, clusterCount, onLocateAnomaly }: {
       `${coverage.freshBusinessPaths} valid paths · complete window sum`,
     );
   };
+  return { probe: probeNote(), business: businessNote(), rate: rateNote() };
+}
+
+// What the snapshot covers: nodes, fresh probes and business readings, anomalies and the forwarded rate.
+export function KpiTiles({ state, lang, clusterCount, onLocateAnomaly }: {
+  state: NetworkObservabilityState;
+  lang: Lang;
+  clusterCount: number;
+  onLocateAnomaly: () => void;
+}) {
+  const t = bilingual(lang === "zh");
+  const coverage = state.overview?.coverage;
+  const anomalies = coverage?.anomalies ?? 0;
+  const { diagnostic, business } = state.overlays;
+  const notes = kpiNotes(state, t);
 
   return (
     <section className="netobs-kpis" aria-label={t("观测摘要", "Observability Summary")}>
@@ -62,7 +68,7 @@ export function KpiTiles({ state, lang, clusterCount, onLocateAnomaly }: {
         value={coverage ? `${coverage.freshProbes} / ${coverage.configuredProbes}` : "—"}
         shown={diagnostic}
       >
-        <small>{probeNote()}</small>
+        <small>{notes.probe}</small>
       </Tile>
       <Tile
         label={t("业务采集覆盖", "Business Coverage")}
@@ -70,7 +76,7 @@ export function KpiTiles({ state, lang, clusterCount, onLocateAnomaly }: {
         shown={business}
       >
         <small>{t("业务覆盖仅包含已配置路径", "Business coverage includes only configured paths")}</small>
-        <small>{businessNote()}</small>
+        <small>{notes.business}</small>
       </Tile>
       <button type="button" className="netobs-tile netobs-tile-button" disabled={anomalies === 0} onClick={onLocateAnomaly}>
         <span className="netobs-tile-label">{t("异常路径", "Anomalous Paths")}</span>
@@ -82,7 +88,7 @@ export function KpiTiles({ state, lang, clusterCount, onLocateAnomaly }: {
         value={business && coverage ? `${formatRateMbps(coverage.businessRateBps)} Mbps` : "—"}
         shown={business}
       >
-        <small>{rateNote()}</small>
+        <small>{notes.rate}</small>
       </Tile>
     </section>
   );

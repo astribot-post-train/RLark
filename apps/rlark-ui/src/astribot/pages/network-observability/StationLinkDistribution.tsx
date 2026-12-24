@@ -1,33 +1,9 @@
 import { bilingual } from "../../i18n";
 import type { StationMember } from "../../lib/stationOverview";
-import {
-  formatByteRate,
-  linkWords,
-  stationLinkDistribution,
-  type StationLinkRow,
-} from "./stationMap";
-
-export function LinkMetricBar({
-  value,
-  max,
-  text,
-  zh,
-}: {
-  value: number | undefined;
-  max: number;
-  text: string;
-  zh: boolean;
-}) {
-  const missing = value === undefined;
-  return (
-    <div className="station-stat-metric">
-      <span className="station-stat-track" data-missing={missing} aria-hidden="true">
-        {!missing && <i style={{ width: `${max > 0 ? (value / max) * 100 : 0}%` }} />}
-      </span>
-      <strong>{missing ? bilingual(zh)(...linkWords.noSample) : text}</strong>
-    </div>
-  );
-}
+import { stationLinkDistribution } from "./linkMetrics";
+import { LinkMetricBar } from "./LinkMetricBar";
+import { linkFormatters, linkWords } from "./linkText";
+import type { StationLinkRow } from "./stationMap";
 
 type SiteTraffic = ReturnType<typeof stationLinkDistribution>[number];
 
@@ -43,6 +19,7 @@ function SiteTrafficTable({
   zh: boolean;
 }) {
   const t = bilingual(zh);
+  const { rate } = linkFormatters(zh);
   const measured = nodes.filter(
     (node) => node.outbound !== undefined || node.inbound !== undefined,
   ).length;
@@ -73,12 +50,11 @@ function SiteTrafficTable({
                   {node.name}
                 </th>
                 {(["outbound", "inbound"] as const).map((direction) => (
-                  <td key={direction}>
+                  <td key={direction} data-direction={direction}>
                     <LinkMetricBar
                       value={node[direction]}
                       max={maximum}
-                      text={formatByteRate(node[direction], zh)}
-                      zh={zh}
+                      text={rate(node[direction], t(...linkWords.noSample))}
                     />
                   </td>
                 ))}

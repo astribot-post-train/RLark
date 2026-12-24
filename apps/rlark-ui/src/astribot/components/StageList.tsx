@@ -1,6 +1,6 @@
 import { Check, CircleAlert, LoaderCircle, Minus } from "lucide-react";
 import { bilingual } from "../i18n";
-import type { StageView } from "../lib/clusterProvision";
+import type { StageView } from "../lib/stages";
 import "./provision.css";
 
 // StageList is the stages of a making or a join as they stand: each one's state, what it read back, and the

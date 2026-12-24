@@ -8,9 +8,11 @@ import { readStationCard } from "./read-station-card.mjs";
 const page = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationView.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationCardControls.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
@@ -20,7 +22,7 @@ const rejoinHook = (await Promise.all([
   readFile(new URL("../src/astribot/components/useRobotRejoin.ts", import.meta.url), "utf8"),
 ])).join("\n");
 const card = await readStationCard();
-const api = await readFile(new URL("../src/astribot/api.ts", import.meta.url), "utf8");
+const api = await readFile(new URL("../src/astribot/joiningApi.ts", import.meta.url), "utf8");
 const joinNode = await readFile(new URL("../src/astribot/pages/JoinNode.tsx", import.meta.url), "utf8");
 
 const assess = (admission, extra = {}) => assessRobotRejoin({
@@ -105,6 +107,6 @@ test("the card's Rejoin submits a joined robot and never navigates; the manual e
 
 test("the add-node page honours the machine-workspace target without pre-filling SSH", () => {
   // A target with method "machines" opens the scan/machine workspace and still selects its cluster.
-  assert.match(joinNode, /sshJoin\?\.method \?\? \(sshJoin \? "ssh" : "machines"\)/);
+  assert.match(joinNode, /if \(sshJoin\) return sshJoin\.method \?\? "ssh";\s*return "machines";/);
   assert.match(joinNode, /useJoinDestination\(reissued\?\.admission\.cluster_id \?\? sshJoin\?\.clusterID \?\? ""\)/);
 });

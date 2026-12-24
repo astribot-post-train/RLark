@@ -1,7 +1,10 @@
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
-import { machineStateLabel, machineUnseen, seenTime, unseenFor, type Machine, type MachineList } from "../lib/machine.js";
+import {
+  joiningCluster, machineStateLabel, machineUnseen, seenTime, unseenFor, type Machine, type MachineList,
+} from "../lib/machine.js";
 import { hasRegisteredRobotClass, machineNotTickable, machineReach, reachLabel, type Reach } from "../lib/machineReach.js";
-import { joiningCluster, machineKindLabel, type ManualJoinRow } from "../lib/machineSelection";
+import { machineKindLabel, type ManualJoinRow } from "../lib/machineSelection";
 
 const reachPills = {
   ok: "status-online",
@@ -9,15 +12,6 @@ const reachPills = {
   checking: "status-pending",
   unknown: "",
 };
-
-function StatusPill({ tone, children }: { tone: string; children: string }) {
-  return (
-    <span className={`status ${tone}`}>
-      <i />
-      {children}
-    </span>
-  );
-}
 
 function ReachCell({
   zh,
@@ -163,13 +157,13 @@ function StateColumn({
   blocker: string;
 }) {
   const t = bilingual(zh);
-  const state = inProgress ? "joining" : machine.admissible ? "ready" : "blocked";
+  const idleState = machine.admissible ? "ready" : "blocked";
   const pills = {
     joining: ["status-pending", t("已在入网中", "Joining")],
     ready: ["status-online", t("可加入", "Ready to join")],
     blocked: ["status-failed", t("暂不可加入", "Cannot join yet")],
   };
-  const [tone, label] = pills[state];
+  const [tone, label] = pills[inProgress ? "joining" : idleState];
   return (
     <div className="join-machine-state">
       <StatusPill tone={tone}>{label}</StatusPill>
@@ -180,6 +174,61 @@ function StateColumn({
     </div>
   );
 }
+
+function JoinAction({
+  zh,
+  machine,
+  inProgress,
+  joinDisabled,
+  onJoin,
+  onViewProgress,
+}: {
+  zh: boolean;
+  machine: Machine;
+  inProgress: boolean;
+  joinDisabled: boolean;
+  onJoin: () => void;
+  onViewProgress: () => void;
+}) {
+  const t = bilingual(zh);
+  if (inProgress) {
+    return (
+      <button type="button" className="table-action-button" onClick={onViewProgress}>
+        {t("查看进度", "View progress")}
+      </button>
+    );
+  }
+  if (!machine.admissible) return <span className="muted">—</span>;
+  return (
+    <button
+      type="button"
+      className="table-action-button is-primary"
+      disabled={joinDisabled}
+      onClick={onJoin}
+    >
+      {t("加入", "Join")}
+    </button>
+  );
+}
+
+// What keeps the machine from being joined, or did last time; a machine of no known class says nothing of itself.
+function joinBlocker(machine: Machine, knownClass: boolean, zh: boolean) {
+  if (machine.admissible && machine.problem) return machineStateLabel(machine, zh);
+  return knownClass ? machineNotTickable(machine, zh) : "";
+}
+
+type ScannedMachineCardProps = {
+  zh: boolean;
+  machine: Machine;
+  classes: MachineList["classes"];
+  clusterID: string;
+  now: number;
+  selectable: boolean;
+  checked: boolean;
+  onToggle: () => void;
+  onJoin: () => void;
+  onViewProgress: () => void;
+};
 
 export function ScannedMachineCard({
   zh,
@@ -192,25 +241,10 @@ export function ScannedMachineCard({
   onToggle,
   onJoin,
   onViewProgress,
-}: {
-  zh: boolean;
-  machine: Machine;
-  classes: MachineList["classes"];
-  clusterID: string;
-  now: number;
-  selectable: boolean;
-  checked: boolean;
-  onToggle: () => void;
-  onJoin: () => void;
-  onViewProgress: () => void;
-}) {
-  const t = bilingual(zh);
+}: ScannedMachineCardProps) {
   const reach = hasRegisteredRobotClass(machine, classes) ? machineReach(machine, zh) : undefined;
   const inProgress = joiningCluster(machine, clusterID);
-  let blocker = "";
-  if (machine.admissible && machine.problem) blocker = machineStateLabel(machine, zh);
-  else if (reach) blocker = machineNotTickable(machine, zh);
-
+  const blocker = joinBlocker(machine, Boolean(reach), zh);
   const className = [
     "join-machine-card",
     !machine.admissible && "is-disabled",
@@ -243,22 +277,14 @@ export function ScannedMachineCard({
       />
       <StateColumn zh={zh} machine={machine} inProgress={inProgress} blocker={blocker} />
       <div className="join-machine-action">
-        {inProgress && (
-          <button type="button" className="table-action-button" onClick={onViewProgress}>
-            {t("查看进度", "View progress")}
-          </button>
-        )}
-        {!inProgress && machine.admissible && (
-          <button
-            type="button"
-            className="table-action-button is-primary"
-            disabled={!clusterID}
-            onClick={onJoin}
-          >
-            {t("加入", "Join")}
-          </button>
-        )}
-        {!inProgress && !machine.admissible && <span className="muted">—</span>}
+        <JoinAction
+          zh={zh}
+          machine={machine}
+          inProgress={inProgress}
+          joinDisabled={!clusterID}
+          onJoin={onJoin}
+          onViewProgress={onViewProgress}
+        />
       </div>
     </article>
   );

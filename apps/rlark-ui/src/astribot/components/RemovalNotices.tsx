@@ -1,13 +1,10 @@
 import { ChevronDown, ChevronUp, CircleX, LoaderCircle, X } from "lucide-react";
 import { bilingual } from "../i18n";
-import { durationLabel, removalIsActive, removalStageProgress, removalStages, removalStuckState } from "../lib/nodeRemoval";
+import { removalStageProgress, removalStages, removalStuckState } from "../lib/nodeRemoval";
+import { formatDuration } from "../lib/format";
+import { entryOutcome } from "./removalEntries";
 import { RemovalStageStepper } from "./RemovalOperationDrawer";
 import type { RemovalEntry, RemovalNotification } from "./removalProgressContext";
-
-function elapsed(startedAt: number): string {
-  const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s`;
-}
 
 // How a removal ended, or why one was not submitted.
 export function RemovalToast({ toast, hasTaskCard, zh, onView, onRetry, onDismiss }: {
@@ -41,7 +38,9 @@ export function RemovalTaskCard({ entry, collapsed, onToggle, onOpen, zh }: {
   const t = bilingual(zh);
   const { operation, nodeName } = entry;
   const { stage, currentLabel, completedLabel, done, stuck, noProgressMs } = removalStuckState(operation, zh);
-  const failed = operation !== undefined && !removalIsActive(operation);
+  const failed = entryOutcome(entry) !== "active";
+  const elapsed = formatDuration(Math.max(0, Date.now() - entry.startedAt) / 1000, zh, 2);
+  const noProgress = formatDuration(noProgressMs / 1000, zh, 2);
   return (
     <section className={`removal-task-card${collapsed ? " is-collapsed" : ""}`} aria-label={t("节点删除任务", "Node removal task")}>
       <header>
@@ -50,12 +49,12 @@ export function RemovalTaskCard({ entry, collapsed, onToggle, onOpen, zh }: {
         </span>
         <div>
           <strong>{failed ? t(`${nodeName} 删除失败`, `${nodeName} removal failed`) : t(`正在删除 ${nodeName}`, `Removing ${nodeName}`)}</strong>
-          <small>{currentLabel} · {t("已用", "Elapsed")} {elapsed(entry.startedAt)}</small>
+          <small>{currentLabel} · {t("已用", "Elapsed")} {elapsed}</small>
           {stuck && (
             <small className="removal-stuck-inline">
               {t(
-                `长时间无进展 · 已用 ${durationLabel(noProgressMs, true)} · 最后完成阶段：${completedLabel}`,
-                `No progress for ${durationLabel(noProgressMs, false)} · Last completed stage: ${completedLabel}`,
+                `长时间无进展 · 已用 ${noProgress} · 最后完成阶段：${completedLabel}`,
+                `No progress for ${noProgress} · Last completed stage: ${completedLabel}`,
               )}
             </small>
           )}

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { cameraDisplayLatency, type CameraClock } from "../lib/cameraLatency";
-import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
-import { fetchCameraSnapshot } from "../lib/cameraPreview";
+import { nextSnapshotDelayMs } from "../lib/cameraMediaScheduler";
+import { fetchCameraSnapshot, playCameraStream } from "../lib/cameraPreview";
 import {
   cameraFramePath,
   cameraStreamPath,
@@ -9,194 +9,34 @@ import {
   type CameraMediaClient,
   type CameraView,
 } from "../lib/cameras";
-import { cameraFrames, type CameraFrame } from "../lib/cameraStream";
+import { frameRate, frameURLs } from "../lib/liveFrames";
+import { pollSnapshots } from "./useCameraSnapshots";
 
 export type PreviewShot = { url: string; capturedAtMs?: number };
 
-type StreamEvents = {
-  onFrame: (frame: CameraFrame) => void;
-  // The different frames per second, once a second from the first frame on.
-  onRate: (fps: number) => void;
-  // The stream ended, with the reason it gave; it is opened again by itself.
-  onLost: (reason: string) => void;
-  onHidden: () => void;
+type DialogCamera = { node: string; namespace: string; view: CameraView; nodeUID?: string };
+
+// Where the stream and the still frames both put their picture.
+type Picture = {
+  setFrame: (frame?: PreviewShot) => void;
+  setReconnecting: (reconnecting: boolean) => void;
 };
 
-// Plays the stream until stopped: opened again 1.5 s after it ends, and closed while the page is hidden.
-function playCameraStream(path: string, { onFrame, onRate, onLost, onHidden }: StreamEvents) {
-  let connection: AbortController | undefined;
-  let retry = 0;
-  let sample = 0;
-
-  const connect = async () => {
-    if (document.hidden || connection) return;
-    const controller = new AbortController();
-    connection = controller;
-    let distinct = 0;
-    let measuredAt = 0;
-    let reason = "";
-    sample = window.setInterval(() => {
-      if (!measuredAt) return;
-      const now = performance.now();
-      onRate((distinct * 1000) / (now - measuredAt));
-      distinct = 0;
-      measuredAt = now;
-    }, 1000);
-    try {
-      for await (const frame of cameraFrames(path, controller.signal)) {
-        if (connection !== controller || controller.signal.aborted) break;
-        if (measuredAt) distinct++;
-        else measuredAt = performance.now();
-        onFrame(frame);
-      }
-    } catch (error) {
-      reason = (error as Error).message;
-    } finally {
-      controller.abort();
-      if (connection === controller) {
-        window.clearInterval(sample);
-        connection = undefined;
-        onLost(reason);
-        if (!document.hidden) retry = window.setTimeout(() => void connect(), 1500);
-      }
-    }
-  };
-  const disconnect = () => {
-    window.clearTimeout(retry);
-    window.clearInterval(sample);
-    const active = connection;
-    connection = undefined;
-    active?.abort();
-  };
-  const visibility = () => {
-    if (!document.hidden) return void connect();
-    disconnect();
-    onHidden();
-  };
-
-  document.addEventListener("visibilitychange", visibility);
-  // Give the background stream time to close before opening the dialog stream.
-  retry = window.setTimeout(() => void connect(), 100);
-  return () => {
-    document.removeEventListener("visibilitychange", visibility);
-    disconnect();
-  };
-}
-
-// Asks for one still frame after another until stopped. A failed one keeps the last picture.
-function pollCameraStills(load: CameraMediaClient["request"], framePath: string, onStill: (url: string) => void) {
-  const closing = new AbortController();
-  let timer = 0;
-  const ask = async () => {
-    try {
-      const still = await fetchCameraSnapshot(load, framePath, closing.signal);
-      if (still) onStill(still.url);
-    } catch {
-      // The next one is asked for all the same.
-    }
-    if (!closing.signal.aborted) {
-      timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
-    }
-  };
-  timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs(1800, 300));
-  return () => {
-    closing.abort();
-    window.clearTimeout(timer);
-  };
-}
-
-type DialogMediaOptions = {
-  node: string;
-  namespace: string;
-  view: CameraView;
-  fps: CameraFps;
-  nodeUID?: string;
-  fetchable: boolean;
-  requestMjpeg: boolean;
-  liveGranted: boolean;
-  wantsStills: boolean;
-  load: CameraMediaClient["request"];
-  cameraClock: RefObject<CameraClock | undefined>;
-};
-
-// The dialog's picture and what its footer says of it: the MJPEG stream's measured rate and latency, or still frames.
-export function useCameraDialogMedia({
-  node,
-  namespace,
-  view,
-  fps,
-  nodeUID,
-  fetchable,
-  requestMjpeg,
-  liveGranted,
-  wantsStills,
-  load,
-  cameraClock,
-}: DialogMediaOptions) {
-  const [frame, setFrame] = useState<PreviewShot>();
+// The stream's measured rate, and the latency of the frame last painted.
+function useStreamMeasures(cameraClock: RefObject<CameraClock | undefined>) {
   const [actualFps, setActualFps] = useState<number | null>(null);
   const [latency, setLatency] = useState<ReturnType<typeof cameraDisplayLatency>>();
-  const [reconnecting, setReconnecting] = useState(false);
-  const [refusal, setRefusal] = useState("");
   const paint = useRef(0);
 
-  useEffect(() => {
-    const clearMeasures = () => {
-      setActualFps(null);
-      setLatency(undefined);
-    };
-    setFrame(undefined);
-    clearMeasures();
-    setReconnecting(false);
-    if (!fetchable || !liveGranted || !requestMjpeg) return;
-    let url = "";
-    let previousUrl = "";
-    const stop = playCameraStream(cameraStreamPath(node, namespace, view, fps, nodeUID), {
-      onFrame: ({ jpeg, capturedAtMs }) => {
-        setReconnecting(false);
-        // Keep the last URL alive while the browser decodes the replacement.
-        if (previousUrl) URL.revokeObjectURL(previousUrl);
-        previousUrl = url;
-        url = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
-        setFrame({ url, capturedAtMs });
-      },
-      onRate: (rate) => {
-        setActualFps(rate);
-        setLatency((value) => (value && performance.now() - value.displayAt < 2000 ? value : undefined));
-      },
-      onLost: (reason) => {
-        clearMeasures();
-        setReconnecting(true);
-        setRefusal(reason);
-      },
-      onHidden: () => {
-        window.cancelAnimationFrame(paint.current);
-        clearMeasures();
-      },
-    });
-    return () => {
-      stop();
-      window.cancelAnimationFrame(paint.current);
-      if (url) URL.revokeObjectURL(url);
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
-    };
-  }, [node, namespace, view, fetchable, fps, liveGranted, requestMjpeg, nodeUID]);
-
-  useEffect(() => {
-    if (!wantsStills) return;
-    let url = "";
-    const stop = pollCameraStills(load, cameraFramePath(node, namespace, view, nodeUID), (still) => {
-      if (url) URL.revokeObjectURL(url);
-      url = still;
-      setFrame({ url });
-      setReconnecting(false);
-    });
-    return () => {
-      stop();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [wantsStills, node, namespace, view, nodeUID, load]);
-
+  const clear = useCallback(() => {
+    window.cancelAnimationFrame(paint.current);
+    setActualFps(null);
+    setLatency(undefined);
+  }, []);
+  const measureRate = useCallback((rate: number) => {
+    setActualFps(rate);
+    setLatency((value) => (value && performance.now() - value.displayAt < 2000 ? value : undefined));
+  }, []);
   const measurePaint = (image: HTMLImageElement, shown: PreviewShot) => {
     window.cancelAnimationFrame(paint.current);
     paint.current = window.requestAnimationFrame(() => {
@@ -204,6 +44,104 @@ export function useCameraDialogMedia({
       setLatency(cameraDisplayLatency(shown.capturedAtMs, performance.now(), cameraClock.current));
     });
   };
+  return { actualFps, latency, clear, measureRate, measurePaint };
+}
 
+// Plays the MJPEG stream while streaming, and returns the reason it last ended with.
+function useDialogStream(
+  { node, namespace, view, nodeUID }: DialogCamera,
+  fps: CameraFps,
+  streaming: boolean,
+  { setFrame, setReconnecting }: Picture,
+  { clear, measureRate }: ReturnType<typeof useStreamMeasures>,
+) {
+  const [refusal, setRefusal] = useState("");
+  useEffect(() => {
+    setFrame(undefined);
+    clear();
+    setReconnecting(false);
+    if (!streaming) return;
+    const urls = frameURLs();
+    const rate = frameRate();
+    const stop = playCameraStream(cameraStreamPath(node, namespace, view, fps, nodeUID), {
+      onFrame: (url, { capturedAtMs, receivedAt }) => {
+        rate.count(receivedAt);
+        setReconnecting(false);
+        urls.show(url);
+        setFrame({ url, capturedAtMs });
+      },
+      onDisconnected: (reason) => {
+        rate.reset();
+        clear();
+        setReconnecting(true);
+        setRefusal(reason);
+      },
+      onStopped: rate.reset,
+      onHidden: clear,
+    });
+    const tick = window.setInterval(() => {
+      const measured = rate.take();
+      if (measured !== null) measureRate(measured);
+    }, 1000);
+    return () => {
+      stop();
+      window.clearInterval(tick);
+      URL.revokeObjectURL(urls.release());
+    };
+  }, [node, namespace, view, nodeUID, fps, streaming, setFrame, setReconnecting, clear, measureRate]);
+  return refusal;
+}
+
+// Shows one still frame after another while wanted.
+function useDialogStills(
+  { node, namespace, view, nodeUID }: DialogCamera,
+  wanted: boolean,
+  load: CameraMediaClient["request"],
+  { setFrame, setReconnecting }: Picture,
+) {
+  useEffect(() => {
+    if (!wanted) return;
+    const urls = frameURLs();
+    const stop = pollSnapshots(
+      [view],
+      nextSnapshotDelayMs(1800, 300),
+      (_view, signal) => fetchCameraSnapshot(load, cameraFramePath(node, namespace, view, nodeUID), signal),
+      (_view, { url }) => {
+        urls.show(url);
+        setFrame({ url });
+        setReconnecting(false);
+      },
+    );
+    return () => {
+      stop();
+      URL.revokeObjectURL(urls.release());
+    };
+  }, [node, namespace, view, nodeUID, wanted, load, setFrame, setReconnecting]);
+}
+
+// The dialog's picture and what its footer says of it: the MJPEG stream's measured rate and latency, or still frames.
+export function useCameraDialogMedia(
+  camera: DialogCamera,
+  {
+    fps,
+    streaming,
+    wantsStills,
+    load,
+    cameraClock,
+  }: {
+    fps: CameraFps;
+    streaming: boolean;
+    wantsStills: boolean;
+    load: CameraMediaClient["request"];
+    cameraClock: RefObject<CameraClock | undefined>;
+  },
+) {
+  const [frame, setFrame] = useState<PreviewShot>();
+  const [reconnecting, setReconnecting] = useState(false);
+  const picture = { setFrame, setReconnecting };
+  const measures = useStreamMeasures(cameraClock);
+  const refusal = useDialogStream(camera, fps, streaming, picture, measures);
+  useDialogStills(camera, wantsStills, load, picture);
+  const { actualFps, latency, measurePaint } = measures;
   return { frame, actualFps, latency, reconnecting, refusal, measurePaint };
 }

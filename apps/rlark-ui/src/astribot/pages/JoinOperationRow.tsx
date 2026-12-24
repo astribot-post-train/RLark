@@ -1,13 +1,14 @@
 import { ChevronDown } from "lucide-react";
-import { nodeAdmissionsApi } from "../api";
+import { nodeAdmissionsApi } from "../joiningApi";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual, type ZhEn } from "../i18n";
-import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import {
   operationStatusLabels,
   type JoinOperation,
   type OperationStatus,
   type StageState,
-} from "./joinOperations";
+} from "../lib/joinOperations";
+import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 
 const statusTones: Record<OperationStatus, string> = {
   success: "status-online",
@@ -52,7 +53,8 @@ function OperationButtons({
   const t = bilingual(zh);
   const { name, source, status, sshRecord, clear } = item;
   const failed = status === "failed";
-  const waitingCode = source === "code" && status === "waiting";
+  const byCode = source === "code";
+  const waiting = status === "waiting";
   const button = "table-action-button";
   return (
     <>
@@ -66,7 +68,7 @@ function OperationButtons({
           {t("打开重试记录", "Open retry record")}
         </button>
       )}
-      {(waitingCode || (source === "code" && failed)) && (
+      {byCode && (waiting || failed) && (
         <button
           type="button"
           className={button}
@@ -86,7 +88,7 @@ function OperationButtons({
           {t("清除记录", "Clear record")}
         </button>
       )}
-      {waitingCode && (
+      {byCode && waiting && (
         <button
           type="button"
           className={`${button} danger`}
@@ -97,6 +99,20 @@ function OperationButtons({
         </button>
       )}
     </>
+  );
+}
+
+function OperationStages({ stages, zh }: { stages: JoinOperation["detail"]; zh: boolean }) {
+  return (
+    <ol className="join-operation-stages">
+      {stages.map((stage, index) => (
+        <li className={`is-${stage.state}`} key={`${stage.label}-${index}`}>
+          <span>{stageMeta[stage.state].icon}</span>
+          <strong>{stage.label}</strong>
+          <small>{bilingual(zh)(...stageMeta[stage.state].label)}</small>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -120,10 +136,7 @@ export function JoinOperationRow({
     <article className={`join-operation is-${item.status}`}>
       <div className="join-operation-title">
         <strong title={item.name}>{item.name}</strong>
-        <span className={`status ${statusTones[item.status]}`}>
-          <i />
-          {t(...operationStatusLabels[item.status])}
-        </span>
+        <StatusPill tone={statusTones[item.status]}>{t(...operationStatusLabels[item.status])}</StatusPill>
       </div>
       <div className="join-operation-meta">
         <span className="join-source">{t(...sourceLabels[item.source])}</span>
@@ -146,17 +159,7 @@ export function JoinOperationRow({
           </button>
         )}
       </div>
-      {open && (
-        <ol className="join-operation-stages">
-          {item.detail.map((stage, index) => (
-            <li className={`is-${stage.state}`} key={`${stage.label}-${index}`}>
-              <span>{stageMeta[stage.state].icon}</span>
-              <strong>{stage.label}</strong>
-              <small>{t(...stageMeta[stage.state].label)}</small>
-            </li>
-          ))}
-        </ol>
-      )}
+      {open && <OperationStages stages={item.detail} zh={zh} />}
     </article>
   );
 }

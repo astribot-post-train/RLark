@@ -1,22 +1,25 @@
 import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
-import { nodeJoinsApi } from "../api";
+import { nodeJoinsApi } from "../joiningApi";
+import { TextField } from "../components/TextField";
+import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
-import type { NodeJoinTarget } from "../lib/nodeJoin";
+import { isPort } from "../lib/networkInput";
 import { sshJoinFailure, sshJoinFailureReason } from "../lib/joinForm";
+import { AdvancedField } from "./AdvancedField";
 import { JoinAdvancedSummary } from "./JoinMethodShared";
 
-const emptyForm = (prefill?: NodeJoinTarget) => ({
-  address: prefill?.address ?? "",
-  user: prefill?.user ?? "",
+const emptyForm = {
+  address: "",
+  user: "",
   password: "",
   sudoPassword: "",
-  port: prefill?.port ?? "22",
-  nodeName: prefill?.nodeName ?? "",
+  port: "22",
+  nodeName: "",
   tunnelEndpoint: "",
-});
+};
 
-type SSHJoinFormState = ReturnType<typeof emptyForm>;
+type SSHJoinFormState = typeof emptyForm;
 
 // One field's value, change handler and disabled state, spread into its input.
 type FieldBinding = (field: keyof SSHJoinFormState) => {
@@ -24,8 +27,6 @@ type FieldBinding = (field: keyof SSHJoinFormState) => {
   disabled: boolean;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
 };
-
-const isPort = (port: number) => Number.isInteger(port) && port >= 1 && port <= 65535;
 
 // The request of a filled form: what was left empty or at its default is not sent.
 function joinRequest(clusterID: string, form: SSHJoinFormState) {
@@ -44,30 +45,89 @@ function joinRequest(clusterID: string, form: SSHJoinFormState) {
   };
 }
 
+const secretInput = { type: "password", maxLength: 4096, autoComplete: "new-password" };
+
 function LoginFields({ field, zh }: { field: FieldBinding; zh: boolean }) {
   const t = bilingual(zh);
   return (
     <div className="join-method-fields astribot-input-group">
-      <label>
-        {t("IP 地址", "IP address")} *
-        <input {...field("address")} maxLength={253} autoComplete="off" placeholder="10.11.107.154" />
-      </label>
-      <label>
-        {t("账号", "Account")} *
-        <input {...field("user")} maxLength={64} autoComplete="off" />
-      </label>
-      <label>
-        {t("密码", "Password")} *
-        <input {...field("password")} type="password" maxLength={4096} autoComplete="new-password" />
-      </label>
-      <label>
-        {t("sudo 密码（可选）", "sudo password (optional)")}
-        <input {...field("sudoPassword")} type="password" maxLength={4096} autoComplete="new-password" />
-        <small>
-          {t("和 SSH 密码不同才填写。", "Only enter when it differs from the SSH password.")}
-        </small>
-      </label>
+      <TextField
+        {...field("address")}
+        label={`${t("IP 地址", "IP address")} *`}
+        maxLength={253}
+        autoComplete="off"
+        placeholder="10.11.107.154"
+      />
+      <TextField {...field("user")} label={`${t("账号", "Account")} *`} maxLength={64} autoComplete="off" />
+      <TextField {...field("password")} {...secretInput} label={`${t("密码", "Password")} *`} />
+      <TextField
+        {...field("sudoPassword")}
+        {...secretInput}
+        label={t("sudo 密码（可选）", "sudo password (optional)")}
+        hint={t("和 SSH 密码不同才填写。", "Only enter when it differs from the SSH password.")}
+      />
     </div>
+  );
+}
+
+function NodeNameField({ id, field, zh }: { id: string; field: FieldBinding; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <AdvancedField
+      id={id}
+      label={t("节点名", "Node name")}
+      help={t(
+        "用于 Kubernetes 调度，入网后只能修改显示名。",
+        "Used for Kubernetes scheduling. After joining, you can edit the display name.",
+      )}
+    >
+      {(tied) => (
+        <input
+          {...tied}
+          {...field("nodeName")}
+          maxLength={253}
+          autoComplete="off"
+          placeholder={t("默认使用机器主机名", "Defaults to the machine hostname")}
+        />
+      )}
+    </AdvancedField>
+  );
+}
+
+function TunnelField({
+  id,
+  field,
+  problem,
+  zh,
+}: {
+  id: string;
+  field: FieldBinding;
+  problem: string;
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  return (
+    <AdvancedField
+      id={id}
+      className="join-ssh-tunnel-field"
+      label={t("隧道公网端点（UDP）", "Public tunnel endpoint (UDP)")}
+      help={t(
+        "若机器需要先建隧道，通过公网端口转发接入，请填写分配给它的端点。留空使用机器 IP 和端口 51820。",
+        "For machines that need a tunnel first through a public port forward, enter the assigned endpoint. Leave blank to use the machine IP and port 51820.",
+      )}
+      problem={problem}
+    >
+      {(tied) => (
+        <input
+          {...tied}
+          {...field("tunnelEndpoint")}
+          aria-invalid={!!problem}
+          maxLength={21}
+          autoComplete="off"
+          placeholder={t("公网 IP:UDP 端口", "Public IP:UDP port")}
+        />
+      )}
+    </AdvancedField>
   );
 }
 
@@ -81,7 +141,7 @@ function AdvancedFields({
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const advancedID = useId();
+  const id = useId();
   return (
     <details className="join-node-advanced join-form-advanced astribot-disclosure">
       <JoinAdvancedSummary
@@ -93,87 +153,42 @@ function AdvancedFields({
         }
       />
       <div className="join-method-fields astribot-input-group join-advanced-body join-ssh-advanced-fields">
-        <div className="join-advanced-field">
-          <label htmlFor={`${advancedID}-name`}>{t("节点名", "Node name")}</label>
-          <input
-            {...field("nodeName")}
-            id={`${advancedID}-name`}
-            aria-describedby={`${advancedID}-name-help`}
-            maxLength={253}
-            autoComplete="off"
-            placeholder={t("默认使用机器主机名", "Defaults to the machine hostname")}
-          />
-          <small id={`${advancedID}-name-help`}>
-            {t(
-              "用于 Kubernetes 调度，入网后只能修改显示名。",
-              "Used for Kubernetes scheduling. After joining, you can edit the display name.",
-            )}
-          </small>
-        </div>
-        <div className="join-advanced-field">
-          <label htmlFor={`${advancedID}-port`}>{t("SSH 端口", "SSH port")}</label>
-          <input
-            {...field("port")}
-            id={`${advancedID}-port`}
-            aria-describedby={`${advancedID}-port-help`}
-            type="number"
-            min={1}
-            max={65535}
-          />
-          <small id={`${advancedID}-port-help`}>{t("默认使用 22。", "Defaults to 22.")}</small>
-        </div>
-        <div className="join-advanced-field join-ssh-tunnel-field">
-          <label htmlFor={`${advancedID}-endpoint`}>
-            {t("隧道公网端点（UDP）", "Public tunnel endpoint (UDP)")}
-          </label>
-          <input
-            {...field("tunnelEndpoint")}
-            id={`${advancedID}-endpoint`}
-            aria-invalid={!!endpointProblem}
-            aria-describedby={`${advancedID}-endpoint-help${endpointProblem ? ` ${advancedID}-endpoint-error` : ""}`}
-            maxLength={21}
-            autoComplete="off"
-            placeholder={t("公网 IP:UDP 端口", "Public IP:UDP port")}
-          />
-          <small id={`${advancedID}-endpoint-help`}>
-            {t(
-              "若机器需要先建隧道，通过公网端口转发接入，请填写分配给它的端点。留空使用机器 IP 和端口 51820。",
-              "For machines that need a tunnel first through a public port forward, enter the assigned endpoint. Leave blank to use the machine IP and port 51820.",
-            )}
-          </small>
-          {endpointProblem && (
-            <small className="join-advanced-error" id={`${advancedID}-endpoint-error`} role="alert">
-              {endpointProblem}
-            </small>
-          )}
-        </div>
+        <NodeNameField id={`${id}-name`} field={field} zh={zh} />
+        <AdvancedField
+          id={`${id}-port`}
+          label={t("SSH 端口", "SSH port")}
+          help={t("默认使用 22。", "Defaults to 22.")}
+        >
+          {(tied) => <input {...tied} {...field("port")} type="number" min={1} max={65535} />}
+        </AdvancedField>
+        <TunnelField id={`${id}-tunnel`} field={field} problem={endpointProblem} zh={zh} />
       </div>
     </details>
   );
 }
 
+type SSHJoinFormProps = {
+  zh: boolean;
+  clusterID: string;
+  pending: boolean;
+  run: ReturnType<typeof useAction>["run"];
+  onSubmit: () => void;
+  onStarted: (record: string) => Promise<void>;
+  // The page's messages, above the submit button.
+  children: ReactNode;
+};
+
 export function SSHJoinForm({
   zh,
   clusterID,
-  prefill,
   pending,
   run,
   onSubmit,
   onStarted,
   children,
-}: {
-  zh: boolean;
-  clusterID: string;
-  prefill?: NodeJoinTarget;
-  pending: boolean;
-  run: (work: () => Promise<unknown>) => Promise<void>;
-  onSubmit: () => void;
-  onStarted: (record: string) => Promise<void>;
-  // The page's messages, above the submit button.
-  children: ReactNode;
-}) {
+}: SSHJoinFormProps) {
   const t = bilingual(zh);
-  const [form, setForm] = useState(() => emptyForm(prefill));
+  const [form, setForm] = useState(emptyForm);
   const update = (patch: Partial<SSHJoinFormState>) => setForm((cur) => ({ ...cur, ...patch }));
   const field: FieldBinding = (name) => ({
     value: form[name],
@@ -187,12 +202,11 @@ export function SSHJoinForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!canSubmit) return;
     onSubmit();
     void run(async () => {
       try {
         const made = await nodeJoinsApi.create(joinRequest(clusterID, form));
-        await onStarted(made.metadata?.name ?? "");
+        await onStarted(made.metadata.name);
       } catch (reason) {
         const said = (reason as Error).message;
         throw new Error(sshJoinFailure(sshJoinFailureReason(reason), said, zh));

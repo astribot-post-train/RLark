@@ -1,33 +1,46 @@
+import type { ComponentProps } from "react";
 import { House } from "lucide-react";
+import type { StationItem } from "../api";
 import { homeCaution, RobotControls } from "../components/RobotControls";
 import { RobotHolderBar } from "../components/RobotHolderSwitch";
+import type { RobotPower } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
 import { StationGroupToggle } from "./StationsSharedView";
 import { keyOf, selectionKey } from "../lib/stationKeys";
-import { holderNodeOf, type StationsPageModel } from "./useStationsPage";
+import type { StationView } from "./stationView";
+import type { useRobotFleetToggles } from "./useRobotFleetToggles";
+import type { StationFleet } from "./useStationFleet";
+import type { StationSelection } from "./useStationsViewState";
+
+type FleetToggles = ReturnType<typeof useRobotFleetToggles>;
 
 // The desired pose of the chosen robots, and which of them are not there yet.
-function DesiredPoseControl({ page }: { page: StationsPageModel }) {
-  const { fleet, toggles, zh } = page;
-  const { chosenEntries } = fleet;
-  const { poseDesiredHome, poseDesiredPending, notHome } = toggles;
+function DesiredPoseControl({
+  chosenCount,
+  toggles: { poseDesiredHome, poseDesiredPending, notHome, toggleDesiredPose },
+  zh,
+}: {
+  chosenCount: number;
+  toggles: FleetToggles;
+  zh: boolean;
+}) {
   const t = bilingual(zh);
   const poseTitle = t(
     `把选中的机器人设为期望回位：空闲且驱动在跑时自动回位，没到位会重试；外部控制或 Run 接手后退出，再按一次恢复（Run 占用中时打断它回位一次）。点亮时再点取消。${homeCaution(zh)}`,
     `Want the chosen robots home: each homes by itself whenever idle and ready, and tries again until there; external control or a Run takes it out, a press takes it back (interrupting a Run to home it once). Press again while lit to allow any pose. ${homeCaution(zh)}`,
   );
   const poseLabel = poseDesiredHome
-    ? t(`期望回位中（${chosenEntries.length} 台）`, `Wanted home (${chosenEntries.length})`)
-    : t(`期望回位（${chosenEntries.length} 台）`, `Want home (${chosenEntries.length})`);
+    ? t(`期望回位中（${chosenCount} 台）`, `Wanted home (${chosenCount})`)
+    : t(`期望回位（${chosenCount} 台）`, `Want home (${chosenCount})`);
   return (
     <>
       <button
         type="button"
         className={poseDesiredHome ? "primary-button" : "secondary-button"}
         aria-pressed={poseDesiredHome}
-        disabled={poseDesiredPending || !chosenEntries.length}
+        disabled={poseDesiredPending || !chosenCount}
         title={poseTitle}
-        onClick={() => void toggles.toggleDesiredPose()}
+        onClick={() => void toggleDesiredPose()}
       >
         <House size={14} />
         {poseLabel}
@@ -41,22 +54,23 @@ function DesiredPoseControl({ page }: { page: StationsPageModel }) {
   );
 }
 
+type SelectionProps = {
+  fleet: StationFleet;
+  selection: StationSelection;
+  toggles: FleetToggles;
+  power: RobotPower;
+  zh: boolean;
+  onAddToWall: (robotKeys: string[]) => void;
+};
+
 // What can be done with the robots chosen among those the filters leave.
-function ChosenRobotControls({ page }: { page: StationsPageModel }) {
-  const { fleet, selection, viewState, actions, zh } = page;
+function ChosenRobotControls({ fleet, selection, toggles, power, zh, onAddToWall }: SelectionProps) {
   const { entries, chosenEntries, holderItems } = fleet;
-  const { power } = actions;
   const t = bilingual(zh);
   const selectVisible = () =>
     selection.setChosen(
       (current) => new Set([...current, ...fleet.visibleRobots.map(selectionKey)]),
     );
-  const addToWall = () => {
-    viewState.setWallKeys(
-      (current) => new Set([...current, ...fleet.chosenItems.map(selectionKey)]),
-    );
-    viewState.changeView("wall");
-  };
   return (
     <>
       <button
@@ -79,7 +93,7 @@ function ChosenRobotControls({ page }: { page: StationsPageModel }) {
         type="button"
         className="secondary-button"
         disabled={!chosenEntries.length}
-        onClick={addToWall}
+        onClick={() => onAddToWall(fleet.chosenItems.map(selectionKey))}
       >
         {t("加入监控墙", "Add to camera wall")}
       </button>
@@ -93,22 +107,48 @@ function ChosenRobotControls({ page }: { page: StationsPageModel }) {
         showStop={false}
         showHome={false}
       />
-      <DesiredPoseControl page={page} />
+      <DesiredPoseControl chosenCount={chosenEntries.length} toggles={toggles} zh={zh} />
     </>
   );
 }
 
-export function StationsSelectionBar({ page }: { page: StationsPageModel }) {
-  const { fleet, selection, toggles, zh } = page;
-  const { holderItems, heldRobots, groups } = fleet;
+function MuteCallsButton({ toggles, disabled, zh }: { toggles: FleetToggles; disabled: boolean; zh: boolean }) {
   const { callsMuted, muting } = toggles;
   const t = bilingual(zh);
+  return (
+    <button
+      type="button"
+      className={callsMuted ? "primary-button" : "secondary-button"}
+      aria-pressed={callsMuted}
+      disabled={muting || disabled}
+      title={t(
+        "期望状态：点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复红灯+播报（无需选中）",
+        "Desired mute: when lit, all robot calls show red lamp without voice; press again to restore voice (no selection needed)",
+      )}
+      onClick={() => void toggles.muteCalls()}
+    >
+      {callsMuted ? t("呼叫已静音", "Calls muted") : t("呼叫静音", "Mute calls")}
+    </button>
+  );
+}
+
+export function StationsSelectionBar({
+  clusterHeadings,
+  stationOf,
+  ...robotProps
+}: SelectionProps & {
+  // The clusters' folding headings, where the view shows none itself.
+  clusterHeadings: ({ id: string } & ComponentProps<typeof StationGroupToggle>)[];
+  stationOf: (item: StationItem) => StationView;
+}) {
+  const { fleet, selection, toggles, zh } = robotProps;
+  const { holderItems } = fleet;
   const chosenHolders = holderItems.filter((item) => selection.chosen.has(selectionKey(item)));
   return (
     <>
       <div className="stations-selection">
         <RobotHolderBar
-          nodes={holderItems.map((item) => holderNodeOf(page, item))}
+          nodes={holderItems.map((item) => stationOf(item).holder!.node)}
           chosen={new Set(chosenHolders.map(keyOf))}
           zh={zh}
           onChoose={(keys, on) =>
@@ -117,29 +157,17 @@ export function StationsSelectionBar({ page }: { page: StationsPageModel }) {
               .forEach((item) => selection.choose(item, on))
           }
         />
-        {fleet.entries.length > 0 && <ChosenRobotControls page={page} />}
-        <button
-          type="button"
-          className={callsMuted ? "primary-button" : "secondary-button"}
-          aria-pressed={callsMuted}
-          disabled={muting || !heldRobots.length}
-          title={t(
-            "期望状态：点亮后所有机器人的呼叫只亮红灯不播报，再点一次恢复红灯+播报（无需选中）",
-            "Desired mute: when lit, all robot calls show red lamp without voice; press again to restore voice (no selection needed)",
-          )}
-          onClick={() => void toggles.muteCalls()}
-        >
-          {callsMuted ? t("呼叫已静音", "Calls muted") : t("呼叫静音", "Mute calls")}
-        </button>
+        {fleet.entries.length > 0 && <ChosenRobotControls {...robotProps} />}
+        <MuteCallsButton toggles={toggles} disabled={!fleet.heldRobots.length} zh={zh} />
       </div>
-      {page.view === "table" && groups.size > 0 && (
+      {clusterHeadings.length > 0 && (
         <div
           className="stations-table-clusters"
           role="group"
-          aria-label={t("折叠集群", "Collapse clusters")}
+          aria-label={bilingual(zh)("折叠集群", "Collapse clusters")}
         >
-          {[...groups.values()].map((group) => (
-            <StationGroupToggle key={group.id} {...page.groupToggle(group)} />
+          {clusterHeadings.map(({ id, ...heading }) => (
+            <StationGroupToggle key={id} {...heading} />
           ))}
         </div>
       )}

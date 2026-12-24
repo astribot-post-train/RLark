@@ -8,6 +8,8 @@ test("scanned onboarding selects Robot or Server and uses the scanned identity f
   const dialog = [
     await read("../src/astribot/pages/JoinMachinesDialog.tsx"),
     await read("../src/astribot/pages/JoinMachinesFields.tsx"),
+    await read("../src/astribot/pages/JoinMachinesCredentials.tsx"),
+    await read("../src/astribot/pages/JoinMachinesFeedback.tsx"),
     await read("../src/astribot/pages/useJoinMachinesForm.ts"),
     await read("../src/astribot/pages/useJoinMachinesSubmit.ts"),
   ].join("\n");
@@ -25,10 +27,13 @@ test("machines of a multi-select take one class and a number each", async () => 
   const dialog = [
     await read("../src/astribot/pages/JoinMachinesDialog.tsx"),
     await read("../src/astribot/pages/JoinMachinesFields.tsx"),
+    await read("../src/astribot/pages/JoinMachinesCredentials.tsx"),
+    await read("../src/astribot/pages/JoinMachinesFeedback.tsx"),
     await read("../src/astribot/pages/useJoinMachinesForm.ts"),
     await read("../src/astribot/pages/useJoinMachinesSubmit.ts"),
   ].join("\n");
-  assert.match(dialog, /machineType === "Robot" && \(unclassified \|\| machines\.length === 1\)/);
+  assert.match(dialog, /machineType === "Robot" && <RobotJoinFields/);
+  assert.match(dialog, /\(form\.unclassified \|\| machines\.length === 1\) && \(\s*<RobotProfileFields/);
   assert.match(dialog, /number: Number\(numbers\[name\]\)/);
   assert.match(dialog, /\.\.\.\(nodeClass \? \{ node_class: nodeClass \} : \{\}\)/);
   assert.match(dialog, /\{machine\.mac \|\| machine\.host_key \|\| "—"\}/);
@@ -39,6 +44,7 @@ test("join-code robot model choices are loaded from the RobotModel API", async (
     await read("../src/astribot/pages/JoinCode.tsx"),
     await read("../src/astribot/pages/JoinCodeFields.tsx"),
     await read("../src/astribot/lib/joinCodeForm.ts"),
+    await read("../src/astribot/lib/nodeClass.ts"),
   ].join("\n");
   assert.match(page, /robotModelsApi\.list\(\)/);
   assert.match(page, /robotModels\.map/);

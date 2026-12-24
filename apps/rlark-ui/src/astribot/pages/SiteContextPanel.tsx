@@ -1,5 +1,5 @@
 import { CircleCheck, Layers3, Radar } from "lucide-react";
-import type { SiteNetworkMember, SiteNetworkNodeClass, SiteNetworkSite } from "../api";
+import type { SiteNetworkMember, SiteNetworkNodeClass, SiteNetworkSite } from "../siteNetworkApi";
 import { DisclosureSummary } from "../components/DisclosureSummary";
 import { bilingual } from "../i18n";
 import { nodeClassLabel } from "../lib/nodeClass";
@@ -10,7 +10,7 @@ function SiteDetails({
   clusterTitle,
   zh,
 }: {
-  site?: SiteNetworkSite;
+  site: SiteNetworkSite;
   hubs: SiteNetworkMember[];
   clusterTitle: (id: string) => string;
   zh: boolean;
@@ -20,7 +20,7 @@ function SiteDetails({
     <section className="site-network-detail-section">
       <h4><Layers3 size={14} />{t("站点信息", "Site details")}</h4>
       <div className="site-network-chip-list">
-        {site?.clusters.map((cluster) => (
+        {site.clusters.map((cluster) => (
           <span className="site-network-cluster-chip" key={cluster}>{clusterTitle(cluster)}</span>
         ))}
       </div>
@@ -115,7 +115,7 @@ export function SiteContextPanel({
   zh,
   onToggle,
 }: {
-  site?: SiteNetworkSite;
+  site: SiteNetworkSite;
   hubs: SiteNetworkMember[];
   nodeClasses: SiteNetworkNodeClass[];
   clusterTitle: (id: string) => string;

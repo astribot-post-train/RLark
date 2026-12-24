@@ -2,6 +2,7 @@ import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
 import {
   enrolledStations,
+  memberID,
   type StationTelemetryPath,
 } from "./stationTelemetry.js";
 
@@ -47,11 +48,10 @@ export function stationClusterLabels(
 
 function stationMember(station: StationItem): StationMember {
   const cluster = station.spec.clusterID!;
-  const node = station.metadata.name;
   const observation = station.status?.observation;
   return {
-    id: `${cluster}/${node}`,
-    node,
+    id: memberID(station),
+    node: station.metadata.name,
     cluster,
     site: station.status?.site || cluster,
     robot:

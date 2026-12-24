@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { mock } from "node:test";
 import { ApiError } from "../dist/test/api.js";
-import { createCameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
+import { CameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
 import { cameraStreamPath } from "../dist/test/astribot/lib/cameras.js";
+import { cameraWhepPath, resolveWhepSession } from "../dist/test/astribot/lib/cameraWhepAddress.js";
 import { cameraTransportPlan, phaseAfterWhepFailure, stationWhepEnabled } from "../dist/test/astribot/lib/cameraWhepPlan.js";
 import {
   StationWhepPreview,
@@ -11,8 +12,6 @@ import {
   WHEP_FIRST_FRAME_BUDGET_MS,
   WHEP_ICE_GATHERING_TIMEOUT_MS,
   WHEP_RENEW_INTERVAL_MS,
-  cameraWhepPath,
-  resolveWhepSession,
   startScheduledStationWhepPreview,
 } from "../dist/test/astribot/lib/cameraWhepSession.js";
 
@@ -514,7 +513,7 @@ test("timeout, ICE failure, and other technical errors snapshot first and use MJ
   assert.equal(timedOut.pc.closed, true);
   assert.equal(timedOut.playing, false);
 
-  const full = createCameraMediaScheduler({ maxLiveStreams: 1 });
+  const full = new CameraMediaScheduler(1);
   let busy = false;
   full.acquire("busy", "card", (active) => { busy = active; });
   assert.equal(busy, true);
@@ -529,7 +528,7 @@ test("timeout, ICE failure, and other technical errors snapshot first and use MJ
   assert.equal(waiting.requestMjpeg, true);
   assert.equal(waiting.postWhep, false);
 
-  const open = createCameraMediaScheduler({ maxLiveStreams: 1 });
+  const open = new CameraMediaScheduler(1);
   let granted = false;
   open.acquire("camera", "dialog", (active) => { granted = active; });
   assert.equal(granted, true);
@@ -874,13 +873,17 @@ test("unmute and metadata dimensions are not a frame until current video data is
 test("the card and dialog gate WHEP on the flag and keep the JPEG stream path", async () => {
   const card = (await Promise.all([
     readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCardMedia.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
-    readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCameraMjpegStream.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCameraSnapshots.ts", import.meta.url), "utf8"),
   ])).join("\n");
   const dialog = (await Promise.all([
     readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraDialogMedia.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/lib/cameraPreview.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useModalDialog.ts", import.meta.url), "utf8"),
   ])).join("\n");
   const hook = await readFile(new URL("../src/astribot/components/useStationWhep.ts", import.meta.url), "utf8");
   for (const surface of [card, dialog]) assert.match(surface, /= useCameraTransport\(whepVideo/);

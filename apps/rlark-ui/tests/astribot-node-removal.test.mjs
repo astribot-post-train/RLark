@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { podsToStop, removalStagesDone, stationDeletable, stationsOfPhase, verifiedNodeUID } from "../dist/test/astribot/lib/nodeRemoval.js";
+import { podsToStop, removalStagesDone, verifiedNodeUID } from "../dist/test/astribot/lib/nodeRemoval.js";
+import { stationDeletable, stationsOfPhase } from "../dist/test/astribot/lib/stationRecord.js";
 
 const station = (namespace, name, nodeUID, retired, state) => ({ metadata: { name, namespace }, spec: { nodeUID, retired }, status: { node: { state } } });
 

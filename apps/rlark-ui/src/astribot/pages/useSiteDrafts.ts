@@ -1,17 +1,16 @@
 import { useState } from "react";
 import { ApiError } from "../../api";
 import { useAutoRefresh } from "../../hooks";
-import { siteNetworkApi, type SiteNetworkDiscovery, type SiteNetworkSite, type SiteNetworkView } from "../api";
+import { siteNetworkApi, type SiteNetworkDiscovery, type SiteNetworkSite, type SiteNetworkView } from "../siteNetworkApi";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
-import { validateDiscovery } from "../lib/siteNetwork";
+import { sampleClock } from "../lib/stationFormat";
 import type { SiteNotice } from "./SiteDiscoveryEditor";
 import type { ScanEvent } from "./useSiteInsights";
 
 const blankDiscovery: SiteNetworkDiscovery = {
   enabled: false,
   ranges: [""],
-  intervalSeconds: 30,
   from: { clusterID: "", nodeName: "" },
   includeUnclassified: false,
   sshPorts: [],
@@ -53,88 +52,105 @@ function useSiteNetwork(zh: boolean) {
 // A site's typed discovery, with the settings and the version it was started from.
 type Draft = { typed: SiteNetworkDiscovery; startedFrom?: SiteNetworkDiscovery; resourceVersion: string };
 
-// The site network with what has been typed over each site's discovery and not saved yet.
-export function useSiteDrafts(zh: boolean) {
-  const t = bilingual(zh);
-  const { setData, setReadOnly, ...network } = useSiteNetwork(zh);
-  const { data, readOnly, load } = network;
+// Sends the settings typed for a site. The controller's status writes move the resourceVersion too: only settings
+// other than those the draft started from are another administrator's, and those keep the draft's version, which the
+// Gateway refuses.
+async function sendDraft(site: string, { typed, startedFrom, resourceVersion }: Draft) {
+  const latest = await siteNetworkApi.get();
+  const latestSite = latest.sites.find((item) => item.name === site);
+  const unchanged = JSON.stringify(latestSite?.discovery) === JSON.stringify(startedFrom);
+  const ranges = typed.ranges.map((item) => item.trim()).filter(Boolean);
+  return siteNetworkApi.updateDiscovery(site, {
+    resourceVersion: unchanged ? latest.resourceVersion : resourceVersion,
+    discovery: { ...typed, enabled: true, ranges },
+  });
+}
+
+// What has been typed over each site's discovery and not saved yet.
+function useUnsavedDrafts(data: SiteNetworkView | undefined) {
   const [unsaved, setUnsaved] = useState<Record<string, Draft | undefined>>({});
+
+  // What is typed over a site, or a draft started from the settings shown.
+  const draftFrom = (drafts: typeof unsaved, site: SiteNetworkSite): Draft =>
+    drafts[site.name] ?? {
+      typed: site.discovery ?? blankDiscovery,
+      startedFrom: site.discovery,
+      resourceVersion: data!.resourceVersion,
+    };
+
+  return {
+    draftOf: (site: SiteNetworkSite) => draftFrom(unsaved, site),
+    isDirty: (site: string) => Boolean(unsaved[site]),
+    typeOver: (site: SiteNetworkSite, update: (current: SiteNetworkDiscovery) => SiteNetworkDiscovery) =>
+      setUnsaved((current) => {
+        const draft = draftFrom(current, site);
+        return { ...current, [site.name]: { ...draft, typed: update(draft.typed) } };
+      }),
+    dropDraft: (site: string) => setUnsaved((current) => ({ ...current, [site]: undefined })),
+  };
+}
+
+// What the last save of each site came to, said beside it, and the saves of this visit for the activity panel.
+function useSaveReports(zh: boolean) {
+  const t = bilingual(zh);
   const [notices, setNotices] = useState<Record<string, SiteNotice | undefined>>({});
   const [savedEvents, setSavedEvents] = useState<ScanEvent[]>([]);
-  const { pending, error: actionError, setError, run } = useAction();
-
-  const draftOf = (site: SiteNetworkSite) => unsaved[site.name]?.typed ?? site.discovery ?? blankDiscovery;
-  const dropDraft = (site: string) => setUnsaved((current) => ({ ...current, [site]: undefined }));
   const setNotice = (site: string, notice?: SiteNotice) =>
     setNotices((current) => ({ ...current, [site]: notice }));
 
-  const updateDraft = (site: SiteNetworkSite, update: (current: SiteNetworkDiscovery) => SiteNetworkDiscovery) => {
-    setUnsaved((current) => {
-      const draft = current[site.name] ?? {
-        typed: site.discovery ?? blankDiscovery,
-        startedFrom: site.discovery,
-        resourceVersion: data!.resourceVersion,
-      };
-      return { ...current, [site.name]: { ...draft, typed: update(draft.typed) } };
-    });
-    setNotice(site.name);
-  };
-
-  const discard = (site: SiteNetworkSite) => {
-    dropDraft(site.name);
-    setNotice(site.name);
-    setError("");
-  };
-
-  const showSaved = (site: string, saved: SiteNetworkView) => {
-    setData(saved);
-    dropDraft(site);
+  const reportSaved = (site: string) => {
     setNotice(site, { text: t("设置已保存。", "Settings saved."), tone: "success" });
     const event: ScanEvent = {
-      at: new Date().toLocaleTimeString(zh ? "zh-CN" : "en-GB", { hour12: false }),
+      at: sampleClock(zh).format(new Date()),
       text: t(`${site} 扫描设置已保存`, `${site} discovery settings saved`),
       tone: "ok",
     };
     setSavedEvents((current) => [event, ...current].slice(0, 4));
   };
+  const reportConflict = (site: string) =>
+    setNotice(site, {
+      text: t(
+        "设置刚被其他管理员修改，已重新加载最新配置。请核对后再保存。",
+        "Another administrator changed these settings. The latest configuration was reloaded. Review it before saving.",
+      ),
+      tone: "warning",
+    });
+  return { notices, savedEvents, clearNotice: (site: string) => setNotice(site), reportSaved, reportConflict };
+}
+
+// The site network with what has been typed over each site's discovery and not saved yet.
+export function useSiteDrafts(zh: boolean) {
+  const { setData, setReadOnly, ...network } = useSiteNetwork(zh);
+  const { data, load } = network;
+  const { draftOf, isDirty, typeOver, dropDraft } = useUnsavedDrafts(data);
+  const { notices, savedEvents, clearNotice, reportSaved, reportConflict } = useSaveReports(zh);
+  const { pending, error: actionError, setError, run } = useAction();
+
+  const updateDraft = (site: SiteNetworkSite, update: (current: SiteNetworkDiscovery) => SiteNetworkDiscovery) => {
+    typeOver(site, update);
+    clearNotice(site.name);
+  };
+
+  const discard = (site: SiteNetworkSite) => {
+    dropDraft(site.name);
+    clearNotice(site.name);
+    setError("");
+  };
 
   const save = (site: SiteNetworkSite) => {
-    const draft = draftOf(site);
-    const problem = validateDiscovery(draft, zh);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    if (readOnly) return;
-    // A blank site is saved without a draft: from the settings shown.
-    const { startedFrom, resourceVersion } =
-      unsaved[site.name] ?? { startedFrom: site.discovery, resourceVersion: data!.resourceVersion };
+    const { name } = site;
     void run(async () => {
-      setNotice(site.name);
-      const ranges = draft.ranges.map((item) => item.trim()).filter(Boolean);
+      clearNotice(name);
       try {
-        // The controller's status writes move the resourceVersion too: only settings other than those the draft started
-        // from are another administrator's, and those keep the draft's version, which the Gateway refuses.
-        const latest = await siteNetworkApi.get();
-        const latestSite = latest.sites.find((item) => item.name === site.name);
-        const unchanged = JSON.stringify(latestSite?.discovery) === JSON.stringify(startedFrom);
-        const saved = await siteNetworkApi.updateDiscovery(site.name, {
-          resourceVersion: unchanged ? latest.resourceVersion : resourceVersion,
-          discovery: { ...draft, enabled: true, ranges },
-        });
-        showSaved(site.name, saved);
+        setData(await sendDraft(name, draftOf(site)));
+        dropDraft(name);
+        reportSaved(name);
         await load(true);
       } catch (reason) {
         if (reason instanceof ApiError && reason.status === 409) {
-          setNotice(site.name, {
-            text: t(
-              "设置刚被其他管理员修改，已重新加载最新配置。请核对后再保存。",
-              "Another administrator changed these settings. The latest configuration was reloaded. Review it before saving.",
-            ),
-            tone: "warning",
-          });
+          reportConflict(name);
           await load(true);
-          dropDraft(site.name);
+          dropDraft(name);
           return;
         }
         if (reason instanceof ApiError && reason.status === 403) setReadOnly(true);
@@ -149,8 +165,8 @@ export function useSiteDrafts(zh: boolean) {
     notices,
     pending,
     actionError,
-    draftOf,
-    isDirty: (site: string) => Boolean(unsaved[site]),
+    draftOf: (site: SiteNetworkSite) => draftOf(site).typed,
+    isDirty,
     updateDraft,
     discard,
     save,

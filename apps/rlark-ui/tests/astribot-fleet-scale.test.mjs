@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
-import { defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
+import * as robotPowerNote from "../dist/test/astribot/lib/robotPowerNote.js";
+import * as robotReasons from "../dist/test/astribot/lib/robotReasons.js";
+import { extractStationMeta, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
+import { defaultViewModeForCount, filterAndSortFleetItems } from "../dist/test/astribot/lib/stationFleetFilters.js";
 import { computeFleetSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationSummary.js";
 import { computeVirtualWindow } from "../dist/test/astribot/lib/virtualWindow.js";
 
@@ -145,7 +147,8 @@ function loadPower(setRobotPower, refreshAll) {
       if (name === "../i18n") return { bilingual: (zh) => (zhText, enText) => (zh ? zhText : enText) };
       if (name === "./ConfirmDialog") return { confirmInPage: async () => true };
       if (name === "../lib/robotPower") return robotPower;
-      if (name === "../lib/robotPose") return robotPose;
+      if (name === "../lib/robotPowerNote") return robotPowerNote;
+      if (name === "../lib/robotReasons") return robotReasons;
       throw new Error(`Unexpected module ${name}`);
     },
   });
@@ -236,6 +239,20 @@ test("a power-off goes out while the power-on before it is unanswered, and stand
   assert.equal(batch.value.label, "Off");
   assert.equal(batch.value.succeeded, 1);
   assert.equal(pending.value, false);
+});
+
+test("a robot a newer request took over is no longer followed for the older one", async () => {
+  const { power, timers, reads, requests } = loadPower(async (robots) => robots.map((robot) => ({ ...robot, status: 200, reason: "" })));
+  const targets = powerTargets(2);
+  await power.set(targets, start);
+  await power.set(targets.slice(0, 1), { desired: "off", action: "power_off", label: "Off" });
+  const first = [...timers.values()];
+  assert.equal(first.length, 2);
+  for (const { callback } of first) await callback();
+  // The older request reads the robot it still owns, the newer one the other.
+  assert.equal(reads.individual, 2);
+  assert.equal(requests.value[targets[0].key].label, "Off");
+  assert.equal(requests.value[targets[1].key].label, "Start drivers");
 });
 
 test("fleet summaries use canonical phases and per-cluster counts", () => {

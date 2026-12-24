@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Check, KeyRound, ShieldCheck } from "lucide-react";
 import { iamText as text } from "./i18n";
 import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
-import { dateLabel, eventLabel, initials, PageHeading } from "./parts";
+import { AccountStatus, dateLabel, eventLabel, initials, PageHeading } from "./parts";
+import { TextField } from "../components/TextField";
 
 export type PasswordChange = { current: string; next: string; confirm: string };
 
@@ -11,14 +12,14 @@ function ProfileHero({ zh, user, activeCount }: { zh: boolean; user: IAMUser; ac
     <section className="iam-profile-hero" aria-label={text(zh, "accountInfo")}>
       <div className="iam-profile-hero-main">
         <span className="iam-profile-hero-avatar" aria-hidden="true">
-          {initials(user.displayName || user.username)}
+          {initials(user.displayName)}
         </span>
         <div className="iam-profile-hero-copy">
           <h2>{user.displayName}</h2>
           <span className="iam-profile-username">@{user.username}</span>
           <div className="iam-profile-badges">
             <span className={`iam-profile-role ${user.role}`}>{text(zh, user.role)}</span>
-            <span className={`iam-profile-status ${user.status}`}><i />{text(zh, user.status)}</span>
+            <AccountStatus zh={zh} user={user} pill />
           </div>
         </div>
       </div>
@@ -28,7 +29,7 @@ function ProfileHero({ zh, user, activeCount }: { zh: boolean; user: IAMUser; ac
         <div><dt>{text(zh, "activeSessionCount")}</dt><dd className="iam-profile-fact-number">{activeCount}</dd></div>
         <div>
           <dt>{text(zh, "status")}</dt>
-          <dd><span className={`iam-profile-status ${user.status}`}><i />{text(zh, user.status)}</span></dd>
+          <dd><AccountStatus zh={zh} user={user} pill /></dd>
         </div>
       </dl>
     </section>
@@ -54,15 +55,11 @@ function PasswordCard({
   };
 
   const passwordField = (key: keyof PasswordChange, label: "currentPassword" | "newPassword" | "confirmPassword") => (
-    <label className="iam-field">
-      <span>{text(zh, label)}</span>
-      <input
-        type={showPasswords ? "text" : "password"}
-        autoComplete={key === "current" ? "current-password" : "new-password"}
-        value={change[key]}
-        onChange={(event) => setChange({ ...change, [key]: event.target.value })}
-      />
-    </label>
+    <TextField
+      className="iam-field" label={text(zh, label)} type={showPasswords ? "text" : "password"}
+      autoComplete={key === "current" ? "current-password" : "new-password"}
+      value={change[key]} onChange={(e) => setChange({ ...change, [key]: e.target.value })}
+    />
   );
 
   return (
@@ -98,6 +95,26 @@ function PasswordCard({
   );
 }
 
+function SessionRow({ zh, session, current }: { zh: boolean; session: IAMSessionView; current: boolean }) {
+  const revokedClass = session.revokedAt ? "is-revoked" : "";
+  return (
+    <div className={`iam-profile-session-row ${current ? "is-current" : ""}`}>
+      <span className={`iam-session-dot ${revokedClass}`} />
+      <span className="iam-profile-session-copy">
+        <strong>
+          {session.userAgent || text(zh, "browserSession")}
+          {current && <em>{text(zh, "currentSession")}</em>}
+        </strong>
+        <small>{text(zh, "lastSeen")} · {dateLabel(session.lastSeenAt, zh)}</small>
+        <small>IP · {session.ip}</small>
+      </span>
+      <span className={`iam-session-state ${revokedClass}`}>
+        {text(zh, session.revokedAt ? "revokedSession" : "activeSession")}
+      </span>
+    </div>
+  );
+}
+
 function SessionsCard({
   zh, user, sessions, currentSessionId, activeCount, busy, onRevokeOthers,
 }: {
@@ -111,9 +128,7 @@ function SessionsCard({
         <div><h2>{text(zh, "securitySessions")}</h2></div>
       </div>
       <div className="iam-security-status-row">
-        <span className={`iam-profile-status ${user.status}`}>
-          <i />{text(zh, user.status === "active" ? "protectedAccount" : "disabled")}
-        </span>
+        <AccountStatus zh={zh} user={user} pill label={user.disabled ? "disabled" : "protectedAccount"} />
         <span>{activeCount} {text(zh, "activeSession")}</span>
       </div>
       <div className="iam-session-heading">
@@ -126,25 +141,9 @@ function SessionsCard({
         {sessions.length === 0 ? (
           <p>{text(zh, "noSessions")}</p>
         ) : (
-          sessions.map((session) => {
-            const current = session.id === currentSessionId;
-            return (
-              <div className={`iam-profile-session-row ${current ? "is-current" : ""}`} key={session.id}>
-                <span className={`iam-session-dot ${session.revokedAt ? "is-revoked" : ""}`} />
-                <span className="iam-profile-session-copy">
-                  <strong>
-                    {session.userAgent || text(zh, "browserSession")}
-                    {current && <em>{text(zh, "currentSession")}</em>}
-                  </strong>
-                  <small>{text(zh, "lastSeen")} · {dateLabel(session.lastSeenAt, zh)}</small>
-                  <small>IP · {session.ip}</small>
-                </span>
-                <span className={`iam-session-state ${session.revokedAt ? "is-revoked" : ""}`}>
-                  {text(zh, session.revokedAt ? "revokedSession" : "activeSession")}
-                </span>
-              </div>
-            );
-          })
+          sessions.map((session) => (
+            <SessionRow key={session.id} zh={zh} session={session} current={session.id === currentSessionId} />
+          ))
         )}
       </div>
     </section>

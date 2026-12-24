@@ -10,15 +10,6 @@ import { requestRollCall, rollCallBlockReason } from "../dist/test/astribot/lib/
 import { readStationCard } from "./read-station-card.mjs";
 
 const card = await readStationCard();
-const stations = (await Promise.all([
-  readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
-  readFile(new URL("../src/astribot/pages/useStationFleet.ts", import.meta.url), "utf8"),
-])).join("\n");
 
 const readyNote = JSON.stringify({ roll_call: { available: true, node_uid: "uid-1" } });
 
@@ -91,8 +82,7 @@ test("the roll call button stays disabled and shows that reason", () => {
   assert.match(card, /<RobotRollCall/);
   assert.match(card, /uid=\{station\.spec\.nodeUID\}/);
   assert.match(card, /number=\{labels\?\.\["rlark\.io\/robot-id"\]\}/);
-  assert.match(card, /powerNow !== "ready" \? t\("驱动未就绪"/);
-  assert.match(stations, /nodesByKey\[key\]\?\.metadata\.annotations\?\.\["rlark\.io\/power"\]\s*\?\?\s*fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
+  assert.match(card, /tile\.power !== "ready" \? t\("驱动未就绪"/);
 });
 
 test("a ready roll call posts start and stop, and an authorization denial is not success", async () => {

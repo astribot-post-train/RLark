@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { nodeAdmissionsApi, selfHealApi, type NodeOperation } from "../api";
+import { nodeAdmissionsApi } from "../joiningApi";
+import { stationsApi, type NodeOperation } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
+import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
-import { pollNodeOperation } from "../lib/nodeOperation";
-import { isRejoinTerminal } from "../lib/robotRejoinTask";
+import { isOperationTerminal, pollNodeOperation } from "../lib/nodeOperation";
 import type { IssuedNodeAdmission, NodeAdmission } from "../lib/siteNodeDisplay";
 
 // Why a clearing did not succeed, or has not been seen to; "" for one that did.
@@ -12,7 +13,7 @@ function clearingProblem(operation: NodeOperation, zh: boolean): string {
   const phase = operation.status?.phase;
   if (phase === "Succeeded") return "";
   const condition = operation.status?.conditions?.find((item) => item.type === "Progressing");
-  const outcome = isRejoinTerminal(phase)
+  const outcome = isOperationTerminal(phase)
     ? t("清理停下：", "Clearing stopped: ")
     : t("还没看到清理结束，进展见节点操作记录：", "Clearing not seen to finish yet; follow it in Node operations: ");
   return `${outcome}${condition?.reason ?? ""} ${condition?.message ?? ""}`;
@@ -25,19 +26,12 @@ export function useAdmissionActions({ zh, onReissued, onChanged }: {
   onChanged: () => Promise<void>;
 }) {
   const t = bilingual(zh);
-  const [pending, setPending] = useState("");
-  const [error, setError] = useState("");
+  const [actedOn, setActedOn] = useState("");
+  const { pending, error, setError, run } = useAction();
 
-  const act = async (nodeName: string, work: () => Promise<unknown>) => {
-    setPending(nodeName);
-    setError("");
-    try {
-      await work();
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setPending("");
-    }
+  const act = (nodeName: string, work: () => Promise<unknown>) => {
+    setActedOn(nodeName);
+    return run(work);
   };
 
   const reissue = ({ node_name, cluster_id }: NodeAdmission) =>
@@ -62,7 +56,7 @@ export function useAdmissionActions({ zh, onReissued, onChanged }: {
     if (!(await confirmInPage(question, t("清掉", "Clear"), zh))) return;
     await act(node_name, async () => {
       const requestID = `restart-${node_name}-${Date.now().toString(36)}`;
-      const started = await selfHealApi.removeNode(cluster_id, node_name, requestID);
+      const started = await stationsApi.removeNode(cluster_id, node_name, requestID);
       const followed = await pollNodeOperation(started.metadata.name, cluster_id, {
         intervalMs: 2000,
         maxAttempts: 90,
@@ -75,5 +69,5 @@ export function useAdmissionActions({ zh, onReissued, onChanged }: {
     });
   };
 
-  return { pending, error, reissue, revoke, restart };
+  return { pending: pending ? actedOn : "", error, reissue, revoke, restart };
 }

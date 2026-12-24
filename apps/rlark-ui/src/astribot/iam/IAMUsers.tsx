@@ -1,30 +1,24 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronDown, Search, ShieldCheck, UserRoundPlus, UsersRound, X } from "lucide-react";
-import { iamText as text, type IAMMessage } from "./i18n";
+import { iamText as text } from "./i18n";
 import type { IAMRole, IAMUser } from "./api";
-import { dateLabel, FilterSelect, initials, PageHeading, SearchField, Stats } from "./parts";
+import { AccountStatus, dateLabel, FilterSelect, initials, PageHeading, SearchField, Stats, userStatus } from "./parts";
 
 export type UserAction = "edit" | "reset" | "disable" | "enable" | "delete";
-export type UserFilters = { query: string; role: "" | IAMRole; status: "" | IAMUser["status"] };
+export type OnUserAction = (kind: UserAction, user: IAMUser, trigger: HTMLElement) => void;
+export type UserFilters = { query: string; role: "" | IAMRole; status: "" | ReturnType<typeof userStatus> };
 export const noUserFilters: UserFilters = { query: "", role: "", status: "" };
 
 const columns = ["userColumn", "role", "status", "lastLogin", "created", "actions"] as const;
 
 // The actions an administrator can take on another account, in menu order.
-export function userActions(user: IAMUser): Array<{ kind: UserAction; label: IAMMessage }> {
-  const toggle = user.status === "active" ? "disable" : "enable";
-  return [
-    { kind: "edit", label: "edit" },
-    { kind: "reset", label: "reset" },
-    { kind: toggle, label: toggle },
-    { kind: "delete", label: "delete" },
-  ];
-}
+export const userActions = ({ disabled }: IAMUser): UserAction[] =>
+  ["edit", "reset", disabled ? "enable" : "disable", "delete"];
 
 function matches(user: IAMUser, filters: UserFilters) {
   const query = filters.query.trim().toLowerCase();
   const named = user.username.toLowerCase().includes(query) || user.displayName.toLowerCase().includes(query);
-  return named && (!filters.role || user.role === filters.role) && (!filters.status || user.status === filters.status);
+  return named && (!filters.role || user.role === filters.role) && (!filters.status || userStatus(user) === filters.status);
 }
 
 function ActionMenu({ zh, user, open, setOpen, onAction }: {
@@ -32,7 +26,7 @@ function ActionMenu({ zh, user, open, setOpen, onAction }: {
   user: IAMUser;
   open: boolean;
   setOpen: (open: boolean) => void;
-  onAction: (kind: UserAction, user: IAMUser, trigger: HTMLElement) => void;
+  onAction: OnUserAction;
 }) {
   const choose = (kind: UserAction, item: HTMLElement) => {
     setOpen(false);
@@ -46,7 +40,7 @@ function ActionMenu({ zh, user, open, setOpen, onAction }: {
       </button>
       {open && (
         <div className="iam-action-popover" role="menu">
-          {userActions(user).map(({ kind, label }) => (
+          {userActions(user).map((kind) => (
             <button
               key={kind}
               type="button"
@@ -54,7 +48,7 @@ function ActionMenu({ zh, user, open, setOpen, onAction }: {
               className={kind === "delete" ? "is-danger" : undefined}
               onClick={(event) => choose(kind, event.currentTarget)}
             >
-              {text(zh, label)}
+              {text(zh, kind)}
             </button>
           ))}
         </div>
@@ -69,7 +63,7 @@ function UserRow({ zh, user, self, menuOpen, setMenuOpen, onAction, onSelect }: 
   self: boolean;
   menuOpen: boolean;
   setMenuOpen: (open: boolean) => void;
-  onAction: (kind: UserAction, user: IAMUser, trigger: HTMLElement) => void;
+  onAction: OnUserAction;
   onSelect: (userId: string, trigger: HTMLElement) => void;
 }) {
   const adminClass = user.role === "admin" ? "is-admin" : "";
@@ -89,13 +83,13 @@ function UserRow({ zh, user, self, menuOpen, setMenuOpen, onAction, onSelect }: 
     >
       <td data-label={text(zh, "userColumn")}>
         <span className={`iam-user-cell ${adminClass}`}>
-          <span className="iam-avatar">{initials(user.displayName || user.username)}</span>
+          <span className="iam-avatar">{initials(user.displayName)}</span>
           <span><strong>{user.username}</strong><small>{user.displayName}</small></span>
         </span>
       </td>
       <td data-label={text(zh, "role")}><span className={`iam-pill ${adminClass}`}>{text(zh, user.role)}</span></td>
       <td data-label={text(zh, "status")}>
-        <span className={`iam-status ${user.status}`}><i />{text(zh, user.status)}</span>
+        <AccountStatus zh={zh} user={user} />
       </td>
       <td data-label={text(zh, "lastLogin")}>{dateLabel(user.lastLoginAt, zh)}</td>
       <td data-label={text(zh, "created")}>{dateLabel(user.createdAt, zh)}</td>
@@ -110,6 +104,38 @@ function UserRow({ zh, user, self, menuOpen, setMenuOpen, onAction, onSelect }: 
   );
 }
 
+function UserStats({ zh, users }: { zh: boolean; users: IAMUser[] }) {
+  const count = (match: (user: IAMUser) => boolean) => users.filter(match).length;
+  return (
+    <Stats items={[
+      { label: text(zh, "totalUsers"), value: users.length, icon: UsersRound },
+      { label: text(zh, "enabledUsers"), value: count((user) => !user.disabled), icon: Check, tone: "success" },
+      { label: text(zh, "adminCount"), value: count((user) => user.role === "admin"), icon: ShieldCheck, tone: "accent" },
+      { label: text(zh, "disabledUsers"), value: count((user) => user.disabled), icon: X, tone: "muted" },
+    ]} />
+  );
+}
+
+function UserToolbar({ zh, roleOrder, filters, setFilters }: {
+  zh: boolean; roleOrder: IAMRole[]; filters: UserFilters; setFilters: (filters: UserFilters) => void;
+}) {
+  const filter = (patch: Partial<UserFilters>) => setFilters({ ...filters, ...patch });
+  return (
+    <div className="iam-toolbar">
+      <SearchField label={text(zh, "searchUsers")} value={filters.query} onChange={(query) => filter({ query })} />
+      <FilterSelect
+        label={text(zh, "role")} all={text(zh, "allRoles")} value={filters.role}
+        options={roleOrder.map((role) => [role, text(zh, role)])} onChange={(role) => filter({ role })}
+      />
+      <FilterSelect
+        label={text(zh, "status")} all={text(zh, "allStatuses")} value={filters.status}
+        options={[["active", text(zh, "active")], ["disabled", text(zh, "disabled")]]}
+        onChange={(status) => filter({ status })}
+      />
+    </div>
+  );
+}
+
 // The account list with its filters; a row opens the account in the page's drawer.
 export function IAMUsers({ zh, users, currentUserId, roleOrder, filters, setFilters, onCreate, onAction, onSelect }: {
   zh: boolean;
@@ -119,13 +145,11 @@ export function IAMUsers({ zh, users, currentUserId, roleOrder, filters, setFilt
   filters: UserFilters;
   setFilters: (filters: UserFilters) => void;
   onCreate: (trigger: HTMLElement) => void;
-  onAction: (kind: UserAction, user: IAMUser, trigger: HTMLElement) => void;
+  onAction: OnUserAction;
   onSelect: (userId: string, trigger: HTMLElement) => void;
 }) {
   const [menuUserId, setMenuUserId] = useState<string | null>(null);
-  const filter = (patch: Partial<UserFilters>) => setFilters({ ...filters, ...patch });
   const shown = useMemo(() => users.filter((user) => matches(user, filters)), [users, filters]);
-  const count = (match: (user: IAMUser) => boolean) => users.filter(match).length;
   return (
     <div className="iam-content">
       <PageHeading
@@ -137,24 +161,8 @@ export function IAMUsers({ zh, users, currentUserId, roleOrder, filters, setFilt
           <UserRoundPlus size={16} />{text(zh, "createUser")}
         </button>
       </PageHeading>
-      <Stats items={[
-        { label: text(zh, "totalUsers"), value: users.length, icon: UsersRound },
-        { label: text(zh, "enabledUsers"), value: count((user) => user.status === "active"), icon: Check, tone: "success" },
-        { label: text(zh, "adminCount"), value: count((user) => user.role === "admin"), icon: ShieldCheck, tone: "accent" },
-        { label: text(zh, "disabledUsers"), value: count((user) => user.status === "disabled"), icon: X, tone: "muted" },
-      ]} />
-      <div className="iam-toolbar">
-        <SearchField label={text(zh, "searchUsers")} value={filters.query} onChange={(query) => filter({ query })} />
-        <FilterSelect
-          label={text(zh, "role")} all={text(zh, "allRoles")} value={filters.role}
-          options={roleOrder.map((role) => [role, text(zh, role)])} onChange={(role) => filter({ role })}
-        />
-        <FilterSelect
-          label={text(zh, "status")} all={text(zh, "allStatuses")} value={filters.status}
-          options={[["active", text(zh, "active")], ["disabled", text(zh, "disabled")]]}
-          onChange={(status) => filter({ status })}
-        />
-      </div>
+      <UserStats zh={zh} users={users} />
+      <UserToolbar zh={zh} roleOrder={roleOrder} filters={filters} setFilters={setFilters} />
       <section className="iam-panel iam-users-panel" aria-live="polite">
         <div className="iam-panel-heading">
           <div><strong>{text(zh, "users")}</strong><small>{text(zh, "rowClickHint")}</small></div>
@@ -164,7 +172,7 @@ export function IAMUsers({ zh, users, currentUserId, roleOrder, filters, setFilt
           <div className="iam-state">
             <Search size={26} />
             <strong>{text(zh, "noMatch")}</strong>
-            <button type="button" onClick={() => setFilters(noUserFilters)}>{text(zh, "cancel")}</button>
+            <button type="button" onClick={() => setFilters(noUserFilters)}>{text(zh, "clearFilters")}</button>
           </div>
         ) : (
           <div className="iam-table-wrap">

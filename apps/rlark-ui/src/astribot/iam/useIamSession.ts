@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ApiError, AUTH_TOKEN_KEY, clearAuthSession } from "../../api";
-import { userFromDto, type AuditEvent, type IAMSessionView, type IAMUser } from "./api";
+import { ApiError, clearAuthSession } from "../../api";
+import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
 import { iamClient } from "./client";
-import { iamText as text } from "./i18n";
 import { addressPath, iamPortalEnabled, returnToPortal, signOutOfConsole } from "./portal";
-import { endServerSession, useLoginForm, useNativeSignOutGuard } from "./useStandaloneSignIn";
+import type { PageSignIn } from "./useLoginForm";
+import { useStandaloneSession, type PageSession } from "./useStandaloneSignIn";
 
 async function fetchAccount(user: IAMUser) {
   const admin = user.role === "admin";
@@ -59,41 +59,17 @@ function useAccountData() {
   };
 }
 
-// Who is signed in, how the page learns it and how it ends.
-export function useIamSession(
-  zh: boolean,
-  { onSignedIn, onSignedOut }: { onSignedIn: (user: IAMUser) => void; onSignedOut: () => void },
-) {
-  const { enter, ...account } = useAccountData();
-  const [apiLoading, setApiLoading] = useState(false);
+interface SessionCheck {
+  enter: (user: IAMUser, isCurrent: () => boolean) => Promise<void>;
+  handleApiError: (error: unknown) => void;
+  setApiLoading: (loading: boolean) => void;
+  setApiError: (error: string) => void;
+}
+
+// Reads who is signed in when the page opens and again on a retry.
+function useSessionCheck({ enter, handleApiError, setApiLoading, setApiError }: SessionCheck) {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [sessionAttempt, setSessionAttempt] = useState(0);
-  const [apiError, setApiError] = useState("");
-
-  const login = useLoginForm(zh, async (user) => {
-    onSignedIn(user);
-    await enter(user).catch(handleApiError);
-  });
-
-  const forgetSession = () => {
-    clearAuthSession();
-    account.setCurrentUserId(null);
-    account.setCurrentSessionId(null);
-  };
-
-  const handleApiError = (error: unknown) => {
-    if (!(error instanceof ApiError && error.status === 401)) {
-      setApiError((error as Error).message);
-      return;
-    }
-    if (iamPortalEnabled()) {
-      void returnToPortal(addressPath(window.location));
-      return;
-    }
-    const hadSession = Boolean(sessionStorage.getItem(AUTH_TOKEN_KEY));
-    forgetSession();
-    if (hadSession) login.setError(text(zh, "loginExpired"));
-  };
 
   const retrySession = () => {
     setApiError("");
@@ -108,7 +84,7 @@ export function useIamSession(
       setApiError("");
       try {
         const { user } = await iamClient.me();
-        if (!cancelled) await enter(userFromDto(user), () => !cancelled);
+        if (!cancelled) await enter(user, () => !cancelled);
       } catch (error) {
         if (!cancelled) handleApiError(error);
       }
@@ -124,33 +100,84 @@ export function useIamSession(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionAttempt]);
 
-  const signOut = async () => {
-    if (iamPortalEnabled()) {
-      await signOutOfConsole(addressPath(window.location));
-      return;
-    }
+  return { sessionChecked, retrySession };
+}
+
+// The page's requests: whether one is running and what the last one was refused with.
+function useRequests(onSessionEnded: () => void) {
+  const [apiLoading, setApiLoading] = useState(false);
+  const [apiError, setApiError] = useState("");
+
+  const handleApiError = (error: unknown, onRefused: (message: string) => void = setApiError) => {
+    if (error instanceof ApiError && error.status === 401) onSessionEnded();
+    else onRefused((error as Error).message);
+  };
+  // Gives what went wrong, "" when nothing did.
+  const run = async (work: () => Promise<unknown>, onRefused?: (message: string) => void): Promise<string> => {
     setApiLoading(true);
     setApiError("");
-    const error = await endServerSession();
-    if (error) setApiError(error);
-    forgetSession();
-    login.clearCredentials();
-    onSignedOut();
-    setApiLoading(false);
+    try {
+      await work();
+      return "";
+    } catch (error) {
+      handleApiError(error, onRefused);
+      return (error as Error).message;
+    } finally {
+      setApiLoading(false);
+    }
   };
-  useNativeSignOutGuard(signOut);
+  return { apiLoading, setApiLoading, apiError, setApiError, handleApiError, run };
+}
+
+// A published console leaves for the portal when its session ends, so it never shows a sign-in form of its own.
+const portalSession: ReturnType<typeof useStandaloneSession> = {
+  name: "",
+  error: "",
+  signedIn: () => undefined,
+  expired: () => void returnToPortal(addressPath(window.location)),
+  passwordChanged: () => void signOutOfConsole("/admin/iam"),
+  signOut: () => signOutOfConsole(addressPath(window.location)),
+};
+const usePageSession = iamPortalEnabled() ? () => portalSession : useStandaloneSession;
+
+export type IamSession = ReturnType<typeof useIamSession>;
+
+// Who is signed in, how the page learns it and how it ends.
+export function useIamSession(
+  zh: boolean,
+  { onSignedIn, ...events }: Pick<PageSession, "onSignedOut" | "onPasswordChanged"> & { onSignedIn: (user: IAMUser) => void },
+) {
+  const { enter, ...account } = useAccountData();
+  const requests = useRequests(() => pageSession.expired());
+  const { handleApiError, setApiLoading, setApiError, run } = requests;
+
+  const forgetSession = () => {
+    clearAuthSession();
+    account.setCurrentUserId(null);
+    account.setCurrentSessionId(null);
+  };
+  const pageSession = usePageSession({ zh, forgetSession, run, setApiError, ...events });
+  const { sessionChecked, retrySession } = useSessionCheck({ enter, handleApiError, setApiLoading, setApiError });
+
+  const signIn: PageSignIn = {
+    name: pageSession.name,
+    error: pageSession.error,
+    onSignedIn: async (user) => {
+      pageSession.signedIn(user);
+      onSignedIn(user);
+      await enter(user).catch(handleApiError);
+    },
+  };
 
   return {
     ...account,
-    login,
-    setLoginName: login.setName,
-    apiLoading,
-    setApiLoading,
+    signIn,
+    apiLoading: requests.apiLoading,
     sessionChecked,
-    apiError,
-    setApiError,
-    handleApiError,
+    apiError: requests.apiError,
+    run,
     retrySession,
-    signOut,
+    passwordChanged: pageSession.passwordChanged,
+    signOut: pageSession.signOut,
   };
 }

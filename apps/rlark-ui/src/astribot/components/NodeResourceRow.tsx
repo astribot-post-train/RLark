@@ -1,36 +1,115 @@
-import type { MouseEvent } from "react";
-import { Ban, Info, LockOpen, Trash2 } from "lucide-react";
-import { AdminNodeRowMenu } from "../../components/NodeResourceBrowser";
+import { ChevronRight, Info } from "lucide-react";
 import { StatusBadge } from "../../components/shared";
 import type { Phase } from "../../data";
 import type { Copy } from "../../i18n";
-import type { CRDNode } from "../../types";
+import type { ClusterSummary, CRDNode } from "../../types";
 import { categoryLabels, getNodeCategories, getNodeResourceSummary } from "../../utils/nodes";
-import { nodeSchedulingState } from "../../utils/nodeState";
+import { getNodeAllLabels } from "../../utils/nodeVisibility";
+import { nodeWorkloadKey, type NodeWorkload } from "../../utils/nodeWorkloads";
 import { bilingual } from "../i18n";
+import { nodeLabel } from "../lib/displayName";
 import type { Machine } from "../lib/machine";
-import type { NodeNetworkDisplay } from "../lib/nodeNetwork";
-import { removalStageLabel } from "../lib/nodeRemoval";
-import { NodeLinkState } from "./NodeNetworkAddresses";
+import { machineLANKey } from "../lib/machineLAN";
+import { nodeLinkHealth, type NodeNetworkDisplay } from "../lib/nodeNetwork";
+import { removalStageLabel, removalStageProgress } from "../lib/nodeRemoval";
+import { isControlPlaneLabels } from "../lib/nodeRole";
+import { vendorHolds } from "../lib/robotHolder";
+import { keyOf } from "../lib/stationKeys";
+import { ClusterName } from "./ClusterName";
+import { NodeAdminActions, type AdminActions } from "./NodeAdminActions";
+import { NodeName } from "./NodeName";
+import { NodeLinkState, NodeNetworkAddresses } from "./NodeNetworkAddresses";
+import { entryOutcome, type RemovalOutcome } from "./removalEntries";
 import { useRemovalProgress } from "./removalProgressContext";
 import { RobotHolderSwitch } from "./RobotHolderSwitch";
+import { namespaceOf, phaseOf } from "./useNodeBrowserFilters";
 
-export interface AdminActions {
-  onToggleScheduling?: (node: CRDNode) => void;
-  updatingNode?: string | null;
-  onUnmanageNode?: (node: CRDNode) => void;
-  onDrainNode?: (node: CRDNode) => void;
-  onUndrainNode?: (node: CRDNode) => void;
-  // Each row can remove its node; the list is refreshed once it is gone.
-  removable?: boolean;
+// What every row of a node table is drawn from.
+export interface NodeRowSources {
+  c: Copy;
+  zh: boolean;
+  clusters: ClusterSummary[];
+  // By namespace/name; machines and lan are the robots' Machines by node name and their addresses by machineLANKey.
+  networks: Record<string, NodeNetworkDisplay>;
+  workloads: Record<string, NodeWorkload>;
+  machines: Record<string, Machine>;
+  lan: Record<string, string>;
+  // The nodes chosen, by namespace/name, where the page selects them.
+  selection?: { keys: Set<string>; choose: (keys: string[], on: boolean) => void };
+  // What an administrator may do with a node, on the page that offers it.
+  admin?: AdminActions;
+  onSelectNode: (name: string) => void;
+  onRemove: (node: CRDNode) => void;
 }
 
-const stopping = (action: () => void) => (event: MouseEvent) => {
-  event.stopPropagation();
-  action();
-};
+export function NodeRow({ node, clusterID, location, columnsClass, sources, offlineInfoOpen, onToggleOfflineInfo }: {
+  node: CRDNode; clusterID: string; location: string; columnsClass: string; sources: NodeRowSources;
+  offlineInfoOpen: boolean; onToggleOfflineInfo: () => void;
+}) {
+  const { c, zh, clusters, selection, admin } = sources;
+  const t = bilingual(zh);
+  const { entryFor } = useRemovalProgress();
+  const name = node.metadata.name;
+  const key = keyOf(node);
+  const network = sources.networks[key];
+  const selected = selection?.keys.has(key) ?? false;
+  const removalEntry = entryFor(clusterID, name);
+  const removal = removalEntry && entryOutcome(removalEntry);
+  const removalStage = removalEntry?.operation?.status?.stage;
+  const controlPlane = isControlPlaneLabels(getNodeAllLabels(node));
+  const linkDown = network?.site && nodeLinkHealth(network.site) === "down";
+  return (
+    <div className={`node-resource-row${columnsClass}${selected ? " selected" : ""}${linkDown ? " link-down" : ""}`}>
+      {selection && (
+        <span className="node-batch-checkbox">
+          <input
+            type="checkbox" checked={selected} aria-label={`${t("选择节点", "Select node")} ${nodeLabel(node)}`}
+            onClick={(event) => event.stopPropagation()} onChange={() => selection.choose([key], !selected)}
+          />
+        </span>
+      )}
+      <NodeNameCell node={node} controlPlane={controlPlane} onSelect={() => sources.onSelectNode(name)} zh={zh} />
+      <NodeTypeList node={node} zh={zh} />
+      <NodeStatusCell
+        node={node} c={c} zh={zh} machine={sources.machines[name]} network={network}
+        removal={removal} removalStage={removalStage} offlineInfoOpen={offlineInfoOpen} onToggleOfflineInfo={onToggleOfflineInfo}
+      />
+      <span className="node-row-meta" title={namespaceOf(node)}>
+        <ClusterName clusters={clusters} namespace={namespaceOf(node)} stacked />
+      </span>
+      <span className="node-row-location" title={location}>{location}</span>
+      <NodeNetworkAddresses node={node} network={network} lan={sources.lan[machineLANKey(clusterID, name)]} zh={zh} />
+      <NodeResourceLines node={node} zh={zh} />
+      <NodeTaskCell workload={sources.workloads[nodeWorkloadKey(node)]} zh={zh} />
+      <NodeRowActions
+        node={node} clusterID={clusterID} removal={removal} controlPlane={controlPlane}
+        admin={admin} onRemove={() => sources.onRemove(node)} zh={zh}
+      />
+      {removal === "active" && (
+        <span className="node-row-removal-progress" aria-label={t("删除进度", "Removal progress")}>
+          <i style={{ width: `${removalStageProgress(removalStage)}%` }} />
+        </span>
+      )}
+    </div>
+  );
+}
 
-export function NodeTypeList({ node, zh }: { node: CRDNode; zh: boolean }) {
+function NodeNameCell({ node, controlPlane, onSelect, zh }: { node: CRDNode; controlPlane: boolean; onSelect: () => void; zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <button type="button" className="node-row-primary node-detail-link" aria-label={`${t("查看节点", "View node")} ${nodeLabel(node)}`} onClick={onSelect}>
+      <span className={`node-status-ring ${phaseOf(node).toLowerCase()}`} />
+      <strong className="node-row-name"><NodeName node={node} /></strong>
+      {controlPlane && (
+        <span className="control-plane-badge" title={t("这台是所在集群的控制面", "This node is its cluster's control plane")}>
+          {t("控制面", "Control plane")}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function NodeTypeList({ node, zh }: { node: CRDNode; zh: boolean }) {
   return (
     <span className="node-type-list">
       {getNodeCategories(node).map((category) => {
@@ -41,7 +120,7 @@ export function NodeTypeList({ node, zh }: { node: CRDNode; zh: boolean }) {
   );
 }
 
-export function NodeResourceLines({ node, zh }: { node: CRDNode; zh: boolean }) {
+function NodeResourceLines({ node, zh }: { node: CRDNode; zh: boolean }) {
   const resource = getNodeResourceSummary(node, zh);
   const unlabeled = bilingual(zh)("未标注", "Unlabeled");
   return (
@@ -58,13 +137,14 @@ export function NodeResourceLines({ node, zh }: { node: CRDNode; zh: boolean }) 
   );
 }
 
-export function NodeStatusCell({
-  node, c, zh, phase, machine, network, removal, removalStage, offlineInfoOpen, onToggleOfflineInfo,
+function NodeStatusCell({
+  node, c, zh, machine, network, removal, removalStage, offlineInfoOpen, onToggleOfflineInfo,
 }: {
-  node: CRDNode; c: Copy; zh: boolean; phase: Phase; machine?: Machine; network?: NodeNetworkDisplay;
-  removal?: "active" | "failed" | "succeeded"; removalStage?: string; offlineInfoOpen: boolean; onToggleOfflineInfo: () => void;
+  node: CRDNode; c: Copy; zh: boolean; machine?: Machine; network?: NodeNetworkDisplay;
+  removal?: RemovalOutcome; removalStage?: string; offlineInfoOpen: boolean; onToggleOfflineInfo: () => void;
 }) {
   const t = bilingual(zh);
+  const phase = phaseOf(node) as Phase;
   const lastHeartbeat = node.status?.lastHeartbeatTime;
   const offlineTitle = lastHeartbeat
     ? `${t("上次在线：", "Last online: ")}${new Date(lastHeartbeat).toLocaleString(t("zh-CN", "en-US"))}`
@@ -83,7 +163,13 @@ export function NodeStatusCell({
         {removal && <span className={`node-removal-pill ${removal}`} title={removalTitle[removal]}>{removalLabel[removal]}</span>}
         {phase === "Offline" && (
           <span className="node-offline-info-wrap">
-            <button type="button" className="node-offline-info" aria-label={offlineTitle} aria-expanded={offlineInfoOpen} onClick={stopping(onToggleOfflineInfo)}>
+            <button
+              type="button" className="node-offline-info" aria-label={offlineTitle} aria-expanded={offlineInfoOpen}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleOfflineInfo();
+              }}
+            >
               <Info size={13} />
             </button>
             {offlineInfoOpen && <span className="node-offline-info-tooltip" role="status">{offlineTitle}</span>}
@@ -95,52 +181,24 @@ export function NodeStatusCell({
   );
 }
 
-// An administrator's row actions: cordon or the full scheduling menu, and the node's removal or its progress.
-export function NodeAdminActions({ node, zh, clusterID, removal, controlPlane, onRemove, admin, onToggleScheduling }: {
-  node: CRDNode; zh: boolean; clusterID: string; removal?: "active" | "failed" | "succeeded";
-  controlPlane: boolean; onRemove: () => void; admin: AdminActions; onToggleScheduling: (node: CRDNode) => void;
-}) {
+function NodeTaskCell({ workload, zh }: { workload?: NodeWorkload; zh: boolean }) {
   const t = bilingual(zh);
-  const { openDrawer, retry } = useRemovalProgress();
-  const { updatingNode, onUnmanageNode, onDrainNode, onUndrainNode, removable } = admin;
-  const name = node.metadata.name;
-  const cordoned = node.spec.unschedulable;
-  const updating = updatingNode === name || removal === "active";
-  // Its cluster ends with its control plane: that is not a node's removal.
-  const removeRefused = t("控制面不能删：删了整个集群就没了", "A control plane cannot be removed: its cluster would end with it");
-  const button = "secondary-button node-scheduling-button";
+  const { jobs, workers } = workload ?? { jobs: [], workers: 0 };
   return (
-    <span className="node-scheduling-actions">
-      <span className={`node-scheduling-state${cordoned ? " cordoned" : ""}`}>
-        {cordoned ? t("已封锁", "Cordoned") : t("可调度", "Schedulable")}
-      </span>
-      {onUnmanageNode && onDrainNode && onUndrainNode ? (
-        <AdminNodeRowMenu
-          node={node} schedulingKind={nodeSchedulingState(node).kind} updating={updating} zh={zh}
-          runningJobs={node.status?.activeWorkloads?.rlarkManaged ?? 0}
-          onToggleScheduling={() => onToggleScheduling(node)} onDrain={() => onDrainNode(node)}
-          onUndrain={() => onUndrainNode(node)} onUnmanage={() => onUnmanageNode(node)}
-        />
-      ) : (
-        <button type="button" className={`secondary-button${cordoned ? "" : " danger"} node-scheduling-button`} disabled={updating} onClick={stopping(() => onToggleScheduling(node))}>
-          {cordoned ? <LockOpen size={14} /> : <Ban size={14} />}
-          {updatingNode === name ? t("处理中", "Updating") : cordoned ? t("解封", "Uncordon") : t("封锁", "Cordon")}
-        </button>
-      )}
-      {removable && (removal === "active" || removal === "failed") && (
-        <span className="node-removal-actions">
-          <button type="button" className={button} onClick={stopping(() => openDrawer(clusterID, name))}>{t("查看进度", "View progress")}</button>
-          {removal === "failed" && (
-            <button type="button" className={`${button} danger`} onClick={stopping(() => void retry(clusterID, name))}>{t("重试", "Retry")}</button>
-          )}
-        </span>
-      )}
-      {removable && !removal && (
-        <button type="button" className={`${button} danger`} disabled={controlPlane} title={controlPlane ? removeRefused : undefined} onClick={stopping(onRemove)}>
-          <Trash2 size={14} />{t("删除", "Remove")}
-        </button>
-      )}
-      {removable && controlPlane && <small className="node-remove-refused">{removeRefused}</small>}
+    <span className="node-row-task" title={jobs.join(t("、", ", "))}>
+      <i className={`embodied-task-dot ${jobs.length ? "active" : "idle"}`} />
+      {jobs.length ? t(`${jobs.length} 个任务 · ${workers} 个 Worker`, `${jobs.length} jobs · ${workers} workers`) : t("无", "None")}
     </span>
   );
+}
+
+// The row's last cell: what an administrator may do with the node, or the way to its details.
+function NodeRowActions({ node, clusterID, removal, controlPlane, admin, onRemove, zh }: {
+  node: CRDNode; clusterID: string; removal?: RemovalOutcome; controlPlane: boolean; admin?: AdminActions; onRemove: () => void; zh: boolean;
+}) {
+  if (!admin) return <ChevronRight size={15} className="node-row-chevron" />;
+  if (vendorHolds(node.metadata.labels)) {
+    return <span className="node-scheduling-actions"><span className="node-scheduling-state">{bilingual(zh)("归厂商使用", "Vendor's")}</span></span>;
+  }
+  return <NodeAdminActions node={node} zh={zh} clusterID={clusterID} removal={removal} controlPlane={controlPlane} onRemove={onRemove} admin={admin} />;
 }

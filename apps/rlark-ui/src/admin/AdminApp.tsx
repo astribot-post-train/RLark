@@ -50,6 +50,7 @@ import {
   returnToPortal,
   signOutOfConsole,
 } from "../astribot/iam/portal";
+import { signOutOfOpenIamPage } from "../astribot/iam/useStandaloneSignIn";
 
 export function AdminLogin({
   lang,
@@ -411,6 +412,7 @@ export function AdminApp({ portalRole, portalUserName }: { portalRole?: AuthRole
               void signOutOfConsole(addressPath(window.location));
               return;
             }
+            if (signOutOfOpenIamPage()) return;
             clearAuthSession();
             setLoggedIn(false);
           }}

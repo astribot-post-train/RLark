@@ -1,5 +1,6 @@
-import { bilingual, type ZhEn } from "../i18n.js";
-import { formatDuration } from "./stationDisplay.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
+import { formatDuration } from "./format.js";
+import type { RobotHolder } from "./robotHolder.js";
 
 // A machine RLark knows of (Gateway, /api/v1/station/machines): seen on its
 // site's network by a hub, a node or not.
@@ -15,7 +16,7 @@ export interface Machine {
   serial?: string;
   body_serial?: string;
   // Who is to hold the robot; its Node's label says who does now.
-  holder?: "vendor" | "rlark";
+  holder?: RobotHolder;
   // Its return goes on without the robot, which does not answer.
   offline?: boolean;
   // When RLark last logged in to its entry device (the Orin) and reached the computer behind it (the x86), whose
@@ -46,8 +47,7 @@ export interface Machine {
   admit_cluster_id?: string;
   // Where the NodeOperation of the present request stands: its phase and the last stage it completed; and what it does:
   // Return gives a robot back to its vendor, a Join with a holder is for the one who is to hold it.
-  join?: { phase?: string; stage?: string; action?: string; holder?: "vendor" | "rlark" };
-  node_join?: { phase?: string; stage?: string; reason?: string };
+  join?: { phase?: string; stage?: string; action?: string; holder?: RobotHolder };
   observed_identity?: { category?: string; model?: string; source?: string };
   identity_verified?: "True" | "False" | "Unknown";
   identity_reason?: string;
@@ -113,6 +113,8 @@ const machineProblems: Record<string, ZhEn> = {
   ],
   NumberTaken: ["号已被占用", "Number is taken"],
   BodySerialUnreadable: ["读不到本体 SN", "Body SN could not be read"],
+  UnknownModel: ["机型未登记或与声明不符", "Robot model not registered or not the class's"],
+  JoinNotStarted: ["入网还没开始", "Join not started"],
   JoinBlocked: ["入网停住了", "Join stopped"],
 };
 
@@ -128,12 +130,12 @@ export function machineStateLabel(
   machine: Pick<Machine, "phase" | "problem">,
   zh: boolean,
 ): string {
-  if (machine.problem) {
-    const known = machineProblems[machine.problem];
-    return known ? known[zh ? 0 : 1] : machine.problem;
-  }
-  return machinePhases[machine.phase][zh ? 0 : 1];
+  const { phase, problem } = machine;
+  return problem ? labelOf(machineProblems, problem, zh) : labelOf(machinePhases, phase, zh);
 }
+
+export const joiningCluster = (machine: Machine, clusterID: string) =>
+  machine.joining && machine.admit_cluster_id === clusterID;
 
 // The machines the "add node" list of a cluster shows: every one that is not a node yet and is not being joined to
 // this cluster (those are in its join progress), the ones that can be ticked first, and among them the newest
@@ -145,8 +147,7 @@ export function unjoinedMachines(
   return machines
     .filter(
       (machine) =>
-        machine.phase !== "Joined" &&
-        !(machine.joining && machine.admit_cluster_id === clusterID),
+        machine.phase !== "Joined" && !joiningCluster(machine, clusterID),
     )
     .sort(
       (a, b) =>
@@ -168,9 +169,7 @@ export function scanJoinMachines(
         machine.discovery_scan_id === scanID &&
         !machineUnseen(machine, now),
     ),
-    ...machines.filter(
-      (machine) => machine.joining && machine.admit_cluster_id === clusterID,
-    ),
+    ...machines.filter((machine) => joiningCluster(machine, clusterID)),
   ];
 }
 

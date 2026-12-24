@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { HostHistory, HostMetric } from "../api";
 import { bilingual } from "../i18n";
+import { sampleClock } from "../lib/stationFormat";
 
 const VIEW_WIDTH = 1000;
 const VIEW_HEIGHT = 180;
@@ -68,6 +69,51 @@ function TrendPlot({
   );
 }
 
+// Lies over the plot: the sample under the pointer, or the one the keyboard moved to, is picked.
+function TimeScrubber({
+  label,
+  valueText,
+  last,
+  index,
+  onPick,
+}: {
+  label: string;
+  valueText: string;
+  last: number;
+  index: number;
+  onPick: (index: number) => void;
+}) {
+  return (
+    <input
+      type="range"
+      aria-label={label}
+      aria-valuetext={valueText}
+      min={0}
+      max={last}
+      value={index}
+      onChange={(event) => onPick(Number(event.target.value))}
+      onPointerMove={(event) => {
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const share = (event.clientX - bounds.left) / bounds.width;
+        onPick(Math.max(0, Math.round(last * share)));
+      }}
+    />
+  );
+}
+
+function Scale({ top, unit }: { top: number; unit: string }) {
+  return (
+    <div className="host-scale">
+      {[4, 3, 2, 1, 0].map((i) => (
+        <span key={i}>
+          {(top * i) / 4}
+          {unit}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function StationHardwareTrend({
   series,
   metric,
@@ -87,25 +133,13 @@ export function StationHardwareTrend({
     return <p>{t("此时段暂无样本", "No samples in this period")}</p>;
   }
 
-  const time = (i: number) =>
-    new Date((start + step * i) * 1000).toLocaleTimeString(zh ? "zh-CN" : "en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
+  const time = (i: number) => sampleClock(zh, "short").format((start + step * i) * 1000);
   const top = scaleTop(values, metric);
   const index = Math.min(point ?? last, last);
   const reading = formatMetric(values[index], metric);
   return (
     <div className="host-plot">
-      <div className="host-scale">
-        {[4, 3, 2, 1, 0].map((i) => (
-          <span key={i}>
-            {(top * i) / 4}
-            {metric === "temperature" ? "°" : "%"}
-          </span>
-        ))}
-      </div>
+      <Scale top={top} unit={metric === "temperature" ? "°" : "%"} />
       <div>
         <output>
           {time(index)} · {reading}
@@ -117,19 +151,12 @@ export function StationHardwareTrend({
           color={color}
           label={t("历史趋势", "Historical trend")}
         />
-        <input
-          type="range"
-          aria-label={t("查看时间点", "Inspect time")}
-          aria-valuetext={`${time(index)} ${reading}`}
-          min={0}
-          max={last}
-          value={index}
-          onChange={(event) => setPoint(Number(event.target.value))}
-          onPointerMove={(event) => {
-            const bounds = event.currentTarget.getBoundingClientRect();
-            const share = (event.clientX - bounds.left) / bounds.width;
-            setPoint(Math.max(0, Math.round(last * share)));
-          }}
+        <TimeScrubber
+          label={t("查看时间点", "Inspect time")}
+          valueText={`${time(index)} ${reading}`}
+          last={last}
+          index={index}
+          onPick={setPoint}
         />
         <div className="host-ticks">
           {[0, 1, 2, 3, 4].map((i) => (

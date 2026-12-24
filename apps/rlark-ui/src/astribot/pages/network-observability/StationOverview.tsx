@@ -1,15 +1,19 @@
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { FleetPagination } from "../../components/FleetPagination";
+import { OptionSelect, type Option } from "../../components/OptionSelect";
 import { bilingual } from "../../i18n";
+import { pageOf } from "../../lib/paging";
 import {
   buildStationOverview,
   stationNodeRoutes,
   type stationClusterLabels,
+  type StationMember,
   type StationNodeRoute,
 } from "../../lib/stationOverview";
 import type { StationTrends } from "../../lib/stationTrends";
 import { ProbeReading } from "./ProbeReading";
-import type { StationNodeSelection } from "./StationMap";
+import type { StationNodeSelection } from "./stationMap";
 import { RouteDirectionDetail } from "./StationRouteDetail";
 import "./station-overview.css";
 
@@ -17,7 +21,7 @@ const pageSize = 12;
 
 type OverviewData = ReturnType<typeof buildStationOverview>;
 type ClusterLabels = ReturnType<typeof stationClusterLabels>;
-type OverviewMember = OverviewData["scoped"][number];
+type RouteChoice = { site: string; sourceID: string; clusterID: string; query: string };
 
 type Props = {
   data: OverviewData;
@@ -30,74 +34,55 @@ type Props = {
   paused: boolean;
 };
 
-function RouteFiltersBar({
-  sourceSites,
-  activeSite,
-  source,
-  sourceOptions,
-  clusters,
-  activeCluster,
-  query,
-  labels,
-  zh,
-  onSiteChange,
-  onSourceChange,
-  onClusterChange,
-  onQueryChange,
-}: {
-  sourceSites: string[];
-  activeSite: string;
-  source?: OverviewMember;
-  sourceOptions: OverviewMember[];
-  clusters: string[];
-  activeCluster: string;
-  query: string;
+type RouteFiltersBarProps = {
+  filters: ReturnType<typeof useRouteFilters>;
   labels: ClusterLabels;
   zh: boolean;
-  onSiteChange: (site: string) => void;
-  onSourceChange: (id: string) => void;
-  onClusterChange: (id: string) => void;
-  onQueryChange: (value: string) => void;
-}) {
+  onChange: (change: Partial<RouteChoice>) => void;
+};
+
+function RouteFiltersBar({
+  filters: { sourceSites, activeSite, source, sourceOptions, clusters, activeCluster, query },
+  labels,
+  zh,
+  onChange,
+}: RouteFiltersBarProps) {
   const t = bilingual(zh);
+  const nameOf = (member: StationMember) => `${member.node} (${labels.cluster(member.cluster)})`;
   return (
     <div className="station-route-filters">
       <label>
         {t("来源站点", "Source site")}
-        <select value={activeSite} onChange={(event) => onSiteChange(event.target.value)}>
-          <option value="">{t("全部站点", "All sites")}</option>
-          {sourceSites.map((site) => (
-            <option key={site} value={site}>
-              {labels.site(site)}
-            </option>
-          ))}
-        </select>
+        <OptionSelect
+          value={activeSite}
+          options={[
+            ["", t("全部站点", "All sites")],
+            ...sourceSites.map((site): Option<string> => [site, labels.site(site)]),
+          ]}
+          onChange={(site) => onChange({ site, sourceID: "" })}
+        />
       </label>
       <label>
         {t("来源节点", "Source node")}
-        <select
+        <OptionSelect
           value={source?.id ?? ""}
           disabled={!source}
-          onChange={(event) => onSourceChange(event.target.value)}
-        >
-          {!source && <option value="">—</option>}
-          {sourceOptions.map((member) => (
-            <option key={member.id} value={member.id}>
-              {member.node} ({labels.cluster(member.cluster)})
-            </option>
-          ))}
-        </select>
+          options={
+            source ? sourceOptions.map((member) => [member.id, nameOf(member)]) : [["", "—"]]
+          }
+          onChange={(sourceID) => onChange({ sourceID })}
+        />
       </label>
       <label>
         {t("目标集群", "Destination cluster")}
-        <select value={activeCluster} onChange={(event) => onClusterChange(event.target.value)}>
-          <option value="">{t("全部集群", "All clusters")}</option>
-          {clusters.map((id) => (
-            <option key={id} value={id}>
-              {labels.cluster(id)}
-            </option>
-          ))}
-        </select>
+        <OptionSelect
+          value={activeCluster}
+          options={[
+            ["", t("全部集群", "All clusters")],
+            ...clusters.map((id): Option<string> => [id, labels.cluster(id)]),
+          ]}
+          onChange={(clusterID) => onChange({ clusterID })}
+        />
       </label>
       <label>
         {t("目标节点", "Destination node")}
@@ -107,7 +92,7 @@ function RouteFiltersBar({
             type="search"
             value={query}
             placeholder={t("搜索节点或集群", "Search nodes or clusters")}
-            onChange={(event) => onQueryChange(event.target.value)}
+            onChange={(event) => onChange({ query: event.target.value })}
           />
         </span>
       </label>
@@ -116,22 +101,18 @@ function RouteFiltersBar({
 }
 
 function DestinationList({
-  visible,
+  shown,
   selected,
   labels,
   loading,
-  currentPage,
-  lastPage,
   zh,
   onPick,
   onPage,
 }: {
-  visible: StationNodeRoute[];
+  shown: ReturnType<typeof pageOf<StationNodeRoute>>;
   selected?: StationNodeRoute;
   labels: ClusterLabels;
   loading: boolean;
-  currentPage: number;
-  lastPage: number;
   zh: boolean;
   onPick: (id: string) => void;
   onPage: (page: number) => void;
@@ -146,7 +127,7 @@ function DestinationList({
         <strong>{t("目标节点", "Destinations")}</strong>
         <small>HTTP RTT</small>
       </header>
-      {visible.map(({ target, probe: path }) => (
+      {shown.items.map(({ target, probe: path }) => (
         <button
           type="button"
           key={target.id}
@@ -160,128 +141,102 @@ function DestinationList({
           <ProbeReading path={path} zh={zh} />
         </button>
       ))}
-      {!visible.length && (
+      {!shown.items.length && (
         <p className="station-empty-row" role="status">
           {emptyText}
         </p>
       )}
-      {lastPage > 0 && (
-        <div className="netobs-pagination">
-          <button
-            type="button"
-            className="netobs-btn"
-            disabled={!currentPage}
-            onClick={() => onPage(currentPage - 1)}
-          >
-            {t("上一页", "Previous")}
-          </button>
-          <span>
-            {currentPage + 1} / {lastPage + 1}
-          </span>
-          <button
-            type="button"
-            className="netobs-btn"
-            disabled={currentPage >= lastPage}
-            onClick={() => onPage(currentPage + 1)}
-          >
-            {t("下一页", "Next")}
-          </button>
-        </div>
+      {shown.pages > 1 && (
+        <FleetPagination page={shown.page} pageCount={shown.pages} look="words" zh={zh} onPage={onPage} />
       )}
     </section>
   );
 }
 
-// The pair of nodes shown and the lists it is picked from. A choice that the data or another filter no longer holds
-// falls back to the first that fits.
-function useRouteSelection(data: OverviewData, labels: ClusterLabels, entry: StationNodeSelection) {
-  const [sourceID, setSourceID] = useState(entry.source ?? "");
-  const [sourceSite, setSourceSite] = useState(entry.site ?? "");
-  const [clusterID, setClusterID] = useState("");
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState<number>();
-  const [targetID, setTargetID] = useState(entry.target ?? "");
-  const [reversed, setReversed] = useState(entry.reverse ?? false);
+// The source node and the filters, and the routes they leave. A choice that the data or another filter no longer
+// holds falls back to the first that fits.
+function useRouteFilters(data: OverviewData, labels: ClusterLabels, entry: StationNodeSelection) {
+  const [choice, setChoice] = useState<RouteChoice>({
+    site: entry.site ?? "",
+    sourceID: entry.source ?? "",
+    clusterID: "",
+    query: "",
+  });
 
   const sourceSites = [...new Set(data.scoped.map(({ site }) => site))];
-  const activeSite = sourceSites.includes(sourceSite) ? sourceSite : "";
-  const inSite = (member: OverviewMember) => !activeSite || member.site === activeSite;
+  const activeSite = sourceSites.includes(choice.site) ? choice.site : "";
+  const inSite = (member: StationMember) => !activeSite || member.site === activeSite;
   const sourceOptions = data.scoped.filter(inSite);
   const source =
-    sourceOptions.find((member) => member.id === sourceID) ??
+    sourceOptions.find((member) => member.id === choice.sourceID) ??
     data.sources.find(inSite) ??
     sourceOptions[0];
 
   const routes = useMemo(() => (source ? stationNodeRoutes(data, source) : []), [data, source]);
   const clusters = [...new Set(routes.map(({ target }) => target.cluster))];
-  const activeCluster = clusters.includes(clusterID) ? clusterID : "";
-  const search = query.trim().toLowerCase();
+  const activeCluster = clusters.includes(choice.clusterID) ? choice.clusterID : "";
+  const search = choice.query.trim().toLowerCase();
   const matching = routes.filter(
     ({ target }) =>
       (!activeCluster || target.cluster === activeCluster) &&
       `${target.id} ${labels.cluster(target.cluster)}`.toLowerCase().includes(search),
   );
+  return {
+    sourceSites,
+    activeSite,
+    sourceOptions,
+    source,
+    clusters,
+    activeCluster,
+    query: choice.query,
+    matching,
+    change: (change: Partial<RouteChoice>) => setChoice((current) => ({ ...current, ...change })),
+  };
+}
+
+// The destination chosen among the matching routes, or the first with something to show, and the page it is on.
+function useDestinations(matching: StationNodeRoute[], entry: StationNodeSelection) {
+  const [targetID, setTargetID] = useState(entry.target ?? "");
+  const [reversed, setReversed] = useState(entry.reverse ?? false);
+  const [page, setPage] = useState<number>();
   const selected =
     matching.find(({ target }) => target.id === targetID) ??
     matching.find(({ probe, kind }) => probe || kind === "relay" || kind === "direct") ??
     matching[0];
 
   // A map drill-down may select a pair beyond the first page of the peer list.
-  const selectedPage = selected ? Math.floor(matching.indexOf(selected) / pageSize) : 0;
-  const lastPage = Math.max(0, Math.ceil(matching.length / pageSize) - 1);
-  const currentPage = Math.min(page ?? selectedPage, lastPage);
+  const selectedPage = selected ? Math.floor(matching.indexOf(selected) / pageSize) + 1 : 1;
 
-  const directionSource = reversed ? selected?.target : source;
+  const pick = (id: string) => {
+    setTargetID(id);
+    setReversed(false);
+  };
+  return {
+    selected,
+    shown: pageOf(matching, pageSize, page ?? selectedPage),
+    setPage,
+    pick,
+    reset: () => {
+      pick("");
+      setPage(1);
+    },
+    reversed,
+    toggleReverse: () => setReversed(!reversed),
+  };
+}
+
+// The chosen pair in the direction shown.
+function useDirection(
+  data: OverviewData,
+  source: StationMember | undefined,
+  selected: StationNodeRoute | undefined,
+  reversed: boolean,
+) {
   const direction = useMemo(() => {
     if (!reversed || !selected || !source) return selected;
     return stationNodeRoutes(data, selected.target).find(({ target }) => target.id === source.id);
   }, [data, reversed, selected, source]);
-
-  const pickTarget = (id: string) => {
-    setTargetID(id);
-    setReversed(false);
-  };
-  const resetTarget = () => {
-    pickTarget("");
-    setPage(0);
-  };
-  const thenResetTarget =
-    (change: (value: string) => void) =>
-    (value: string) => {
-      change(value);
-      resetTarget();
-    };
-
-  return {
-    filters: {
-      sourceSites,
-      activeSite,
-      source,
-      sourceOptions,
-      clusters,
-      activeCluster,
-      query,
-      onSiteChange: thenResetTarget((site) => {
-        setSourceSite(site);
-        setSourceID("");
-      }),
-      onSourceChange: thenResetTarget(setSourceID),
-      onClusterChange: thenResetTarget(setClusterID),
-      onQueryChange: thenResetTarget(setQuery),
-    },
-    destinations: {
-      visible: matching.slice(currentPage * pageSize, (currentPage + 1) * pageSize),
-      selected,
-      currentPage,
-      lastPage,
-      onPick: pickTarget,
-      onPage: setPage,
-    },
-    reversed,
-    toggleReverse: () => setReversed(!reversed),
-    directionSource,
-    direction,
-  };
+  return { directionSource: reversed ? selected?.target : source, direction };
 }
 
 export function StationOverview({
@@ -294,13 +249,27 @@ export function StationOverview({
   loading,
   paused,
 }: Props) {
-  const { filters, destinations, reversed, toggleReverse, directionSource, direction } =
-    useRouteSelection(data, labels, entry);
+  const filters = useRouteFilters(data, labels, entry);
+  const destinations = useDestinations(filters.matching, entry);
+  const { selected, reversed } = destinations;
+  const { directionSource, direction } = useDirection(data, filters.source, selected, reversed);
+  const changeFilters = (change: Partial<RouteChoice>) => {
+    filters.change(change);
+    destinations.reset();
+  };
   return (
     <div className="station-overview">
-      <RouteFiltersBar {...filters} labels={labels} zh={zh} />
+      <RouteFiltersBar filters={filters} labels={labels} zh={zh} onChange={changeFilters} />
       <div className="station-node-workspace">
-        <DestinationList {...destinations} labels={labels} loading={loading} zh={zh} />
+        <DestinationList
+          shown={destinations.shown}
+          selected={selected}
+          labels={labels}
+          loading={loading}
+          zh={zh}
+          onPick={destinations.pick}
+          onPage={destinations.setPage}
+        />
         {directionSource && direction && (
           <RouteDirectionDetail
             directionSource={directionSource}
@@ -311,7 +280,7 @@ export function StationOverview({
             trendNow={trendNow}
             paused={paused}
             zh={zh}
-            onToggleReverse={toggleReverse}
+            onToggleReverse={destinations.toggleReverse}
           />
         )}
       </div>

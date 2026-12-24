@@ -1,15 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-// The request bookkeeping shared by robot power and machine restart: the page's message for the latest press, each
-// robot's request by key, and timers that die with the page. A key's generation is the request that owns it now, so an
-// older observation stops touching a key a newer request took over; a finished request lingers, then goes.
-export function useTrackedRequests<R, G>(lingerMs: number) {
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState("");
-  const [activeLabel, setActiveLabel] = useState("");
-  const [failed, setFailed] = useState(false);
-  const [requests, setRequests] = useState<Record<string, R>>({});
-  const generations = useRef(new Map<string, G>());
+// Timers that end with the page, and whether it is still open.
+function usePageTimers() {
   const mounted = useRef(true);
   const timers = useRef(new Set<number>());
 
@@ -23,7 +15,6 @@ export function useTrackedRequests<R, G>(lingerMs: number) {
     };
   }, []);
 
-  const current = (key: string, generation: G) => mounted.current && generations.current.get(key) === generation;
   const schedule = (callback: () => void, delay: number) => {
     const timer = window.setTimeout(() => {
       timers.current.delete(timer);
@@ -31,6 +22,22 @@ export function useTrackedRequests<R, G>(lingerMs: number) {
     }, delay);
     timers.current.add(timer);
   };
+  return { mounted, schedule };
+}
+
+// The request bookkeeping shared by robot power and machine restart: the page's message for the latest press, each
+// robot's request by key, and timers that die with the page. A key's generation is the request that owns it now, so an
+// older observation stops touching a key a newer request took over; a finished request lingers, then goes.
+export function useTrackedRequests<R, G>(lingerMs: number) {
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  const [activeLabel, setActiveLabel] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [requests, setRequests] = useState<Record<string, R>>({});
+  const generations = useRef(new Map<string, G>());
+  const { mounted, schedule } = usePageTimers();
+
+  const current = (key: string, generation: G) => mounted.current && generations.current.get(key) === generation;
   const update = (key: string, generation: G, patch: Partial<R>) => {
     if (!current(key, generation)) return;
     setRequests((all) => (all[key] ? { ...all, [key]: { ...all[key], ...patch } } : all));

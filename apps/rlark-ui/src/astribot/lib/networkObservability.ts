@@ -3,9 +3,10 @@ import type {
   NetworkPathSummary,
   NetworkProbeSample,
   NetworkSourceState,
+  NetworkTransport,
 } from "../network-observability/api.js";
-import type { ZhEn } from "../i18n.js";
-import { formatAgo } from "./stationDisplay.js";
+import { bilingual, type ZhEn } from "../i18n.js";
+import { formatAgo } from "./format.js";
 
 // Shared vocabulary of the network observability page: path status, tones and value formatters.
 export type NetworkTone = "good" | "warn" | "bad" | "muted";
@@ -34,13 +35,13 @@ export function toggleOverlayLayer(
   };
 }
 
+const noReplies = (probe: NetworkProbeSample) => probe.timeoutCount + probe.disconnectCount;
+
 export function calculateNoReplyRate(
   probe: NetworkProbeSample | null | undefined,
 ): number | null {
   if (!probe || probe.settledCount <= 0) return null;
-  return (
-    (probe.timeoutCount + (probe.disconnectCount ?? 0)) / probe.settledCount
-  );
+  return noReplies(probe) / probe.settledCount;
 }
 
 export function isAnomalousPath(path: NetworkPathSummary): boolean {
@@ -100,28 +101,28 @@ function pathStatusRow(path: NetworkPathSummary): PathStatusRow {
 
 export function classifyPathStatus(path: NetworkPathSummary, lang: "zh" | "en"): PathStatusInfo {
   const [key, tone, label, hint] = pathStatusRow(path);
-  const index = lang === "zh" ? 0 : 1;
-  return { key, label: label[index], tone, hint: hint[index] };
+  const t = bilingual(lang === "zh");
+  return { key, label: t(...label), tone, hint: t(...hint) };
 }
 
-const SOURCE_STATES: Record<string, [NetworkTone, string, string]> = {
-  fresh: ["good", "新鲜", "Fresh"],
-  stale: ["muted", "过期", "Stale"],
-  unavailable: ["warn", "不可用", "Unavailable"],
-  unsupported: ["muted", "不支持", "Unsupported"],
-  missing: ["muted", "缺失", "Missing"],
+const SOURCE_STATES: Record<NetworkSourceState, [NetworkTone, ZhEn]> = {
+  fresh: ["good", ["新鲜", "Fresh"]],
+  stale: ["muted", ["过期", "Stale"]],
+  unavailable: ["warn", ["不可用", "Unavailable"]],
+  unsupported: ["muted", ["不支持", "Unsupported"]],
+  missing: ["muted", ["缺失", "Missing"]],
 };
 
 export function describeSourceState(
   state: NetworkSourceState | null | undefined,
   lang: "zh" | "en",
 ): { label: string; tone: NetworkTone } {
-  const [tone, zh, en] = SOURCE_STATES[state ?? "missing"] ?? SOURCE_STATES.missing;
-  return { label: lang === "zh" ? zh : en, tone };
+  const [tone, label] = SOURCE_STATES[state ?? "missing"];
+  return { label: bilingual(lang === "zh")(...label), tone };
 }
 
 export function formatRateMbps(bps: number | null | undefined): string {
-  if (bps == null || !Number.isFinite(bps)) return "—";
+  if (bps == null) return "—";
   const mbps = bps / 1_000_000;
   if (mbps === 0) return "0";
   if (mbps >= 100) return mbps.toFixed(0);
@@ -132,14 +133,12 @@ export function formatRateMbps(bps: number | null | undefined): string {
 export function formatDirectionalRate(
   business: NetworkBusinessSample | null | undefined,
 ): string {
-  if (!business || (business.upBps == null && business.downBps == null)) {
-    return "—";
-  }
+  if (!business) return "—";
   return `${formatRateMbps(business.upBps)} / ${formatRateMbps(business.downBps)} Mbps`;
 }
 
 export function formatRttMs(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms)) return "—";
+  if (ms == null) return "—";
   return `${ms >= 100 ? ms.toFixed(0) : ms.toFixed(1)} ms`;
 }
 
@@ -151,22 +150,19 @@ export function formatNoReplyRate(
   if (ratio == null || !probe) return "—";
   const percent = formatPercent(ratio);
   return includeCount
-    ? `${percent} (${probe.timeoutCount + (probe.disconnectCount ?? 0)}/${probe.settledCount})`
+    ? `${percent} (${noReplies(probe)}/${probe.settledCount})`
     : percent;
 }
 
 export function formatUtcClock(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return iso;
-  return new Date(parsed).toISOString().slice(11, 19) + "Z";
+  return iso ? `${new Date(iso).toISOString().slice(11, 19)}Z` : "—";
 }
 
 export function formatWindowRange(
   sample:
     { windowStart: string | null; windowEnd: string | null } | null | undefined,
 ): string {
-  if (!sample?.windowStart || !sample?.windowEnd) return "—";
+  if (!sample) return "—";
   return `${formatUtcClock(sample.windowStart)} – ${formatUtcClock(sample.windowEnd)}`;
 }
 
@@ -176,11 +172,14 @@ export function formatAge(
   lang: "zh" | "en",
 ): string {
   if (!updatedAt) return "—";
-  const updatedMs = Date.parse(updatedAt);
-  const referenceMs = serverTime ? Date.parse(serverTime) : Date.now();
-  if (!Number.isFinite(updatedMs) || !Number.isFinite(referenceMs)) return "—";
-  const seconds = Math.max(0, Math.round((referenceMs - updatedMs) / 1000));
+  const reference = serverTime ? Date.parse(serverTime) : Date.now();
+  const seconds = Math.max(0, Math.round((reference - Date.parse(updatedAt)) / 1000));
   return formatAgo(seconds, lang === "zh", 2);
 }
 
 export const formatPercent = (ratio: number) => `${(ratio * 100).toFixed(ratio === 0 || ratio === 1 ? 0 : 1)}%`;
+
+export const transportLabels: Record<NetworkTransport, ZhEn> = {
+  ssh_relay: ["SSH 中继", "SSH Relay"],
+  direct_tcp: ["TCP 直连", "Direct TCP"],
+};

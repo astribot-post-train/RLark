@@ -11,8 +11,8 @@ import {
   formatNoReplyRate,
   formatRttMs,
   formatUtcClock,
+  transportLabels,
 } from "../lib/networkObservability";
-import { recordedTransportLabel } from "../pages/network-observability/model";
 
 interface PathTableProps {
   items: NetworkPathSummary[];
@@ -60,7 +60,7 @@ function PathRow({ item, state, lang, clusterNameById, onSelect }: PathRowProps)
           <small>{clusterName(item.source.clusterId)} → {clusterName(item.destination.clusterId)}</small>
         </div>
       </td>
-      <td><span className="netobs-pill">{recordedTransportLabel(item.transport, lang === "zh")}</span></td>
+      <td><span className="netobs-pill">{bilingual(lang === "zh")(...transportLabels[item.transport])}</span></td>
       <td><span className={`netobs-chip netobs-chip-${status.tone}`} title={status.hint}>{status.label}</span></td>
       <td><FreshnessDot item={item} source="diagnostic" state={state} lang={lang} /></td>
       <td><FreshnessDot item={item} source="business" state={state} lang={lang} /></td>

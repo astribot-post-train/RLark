@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { cameraCells, cameraFramePath, guestSnapshotCells } from "../dist/test/astribot/lib/cameras.js";
+import { stationTileState } from "../dist/test/astribot/lib/stationTile.js";
 import { readStationCard } from "./read-station-card.mjs";
 
 const jpeg = await readFile(new URL("./astribot/fixtures/guest-frame-320x240.jpg", import.meta.url));
@@ -10,9 +11,11 @@ const card = await readStationCard();
 const operator = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/GuestStationCards.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const wall = await readFile(new URL("../src/astribot/pages/CameraWallView.tsx", import.meta.url), "utf8");
+const cardMedia = await readFile(new URL("../src/astribot/components/useCardMedia.ts", import.meta.url), "utf8");
 
 const camera = (fields) => ({
   state: "ok", fps: 30, age_seconds: 0.03, step: 0, attempts: 0, next_attempt_at: null, last_action: null, last_result: null,
@@ -86,13 +89,14 @@ async function fetchFrame(port, path, role) {
 test("the guest card is wired to snapshots and the administrator card is not narrowed", () => {
   assert.equal(operator.match(/liveEnabled=\{false\}/g).length, 2);
   assert.match(operator, /allowWhep=\{false\}/);
-  assert.match(
-    card,
-    /guestSnapshotCells\(\s*published,\s*zh,\s*fetchPictures && phase === "Bound" && !held,?\s*\)/,
-  );
-  assert.match(card, /mediaActive=\{fetchPictures\}/);
-  assert.match(card, /allowWhep=\{admin\}/);
-  assert.doesNotMatch(card, /mediaActive=\{admin\}/);
+  assert.match(card, /cells=\{guestSnapshotCells\(undefined, zh, tile\.online\)\}/);
+  const online = (state, labels) => stationTileState({ spec: {}, status: { node: { state } } }, labels).online;
+  assert.deepEqual([online("Bound"), online("Offline"), online("Bound", { "rlark.io/robot-holder": "vendor" })], [true, false, false]);
+  // Neither page switches the wall's pictures off: they are on unless a caller says otherwise.
+  assert.doesNotMatch(card, /mediaActive=/);
+  assert.match(cardMedia, /mediaActive = true/);
+  assert.match(card, /media=\{\{ allowWhep: true \}\}/);
+  assert.match(card, /media=\{\{ allowWhep: false, mediaClient, nodeUID \}\}/);
   assert.match(wall, /liveEnabled=\{liveEnabled\}/);
   assert.match(operator, /return fetch\(withWebBase\(path\)/);
 });

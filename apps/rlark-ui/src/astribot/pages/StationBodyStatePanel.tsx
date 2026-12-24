@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useId, type ReactNode } from "react";
 import { Activity } from "lucide-react";
 import { stationsApi } from "../api";
+import { useRepeatedRead } from "../components/useRepeatedRead";
 import { bilingual } from "../i18n";
 import { partLabel, type BodyCapabilities, type StationBodyState } from "../lib/bodyCapabilities";
 import "./StationBodyStatePanel.css";
@@ -17,6 +18,8 @@ const BODY_STATE_MESSAGES: Record<string, [string, string]> = {
   ],
   unavailable: ["本体采集器未就绪", "Body observer is not ready"],
 };
+
+const REFRESH_MS = 1000;
 
 const positionAxes = ["X", "Y", "Z"];
 const orientationAxes = [...positionAxes, "W"];
@@ -53,123 +56,107 @@ function PoseValues({ axes, values }: { axes: string[]; values?: number[] }) {
   );
 }
 
-function useStationBodyState(name: string, clusterID: string, uid: string) {
-  const [data, setData] = useState<StationBodyState>();
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setData(undefined);
-    setFailed(false);
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let busy = false;
-    const poll = async () => {
-      if (busy || document.hidden || controller.signal.aborted) return;
-      busy = true;
-      try {
-        const result = await stationsApi.bodyState(name, clusterID, uid, controller.signal);
-        if (controller.signal.aborted) return;
-        setData(result);
-        setFailed(false);
-      } catch {
-        if (controller.signal.aborted) return;
-        setData(undefined);
-        setFailed(true);
-      } finally {
-        busy = false;
-        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(poll, 1000);
-      }
-    };
-    const visibility = () => {
-      clearTimeout(timer);
-      if (!document.hidden) void poll();
-    };
-    document.addEventListener("visibilitychange", visibility);
-    void poll();
-    return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [name, clusterID, uid]);
-
-  return { data, failed };
-}
-
-function EndpointPosesTable({
-  headingId,
-  data,
-  zh,
+// A titled table that scrolls sideways by itself, so it takes the keyboard's focus.
+function BodyTable({
+  id,
+  title,
+  className,
+  children,
 }: {
-  headingId: string;
-  data: StationBodyState;
-  zh: boolean;
+  id: string;
+  title: string;
+  className: string;
+  children: ReactNode;
 }) {
-  const t = bilingual(zh);
-  const endpoints = data.capabilities?.endpoints ?? [];
   return (
     <>
-      <h5 id={`${headingId}-poses`}>{t("末端位姿", "Endpoint poses")}</h5>
-      <div
-        className="station-body-table-wrap"
-        role="region"
-        aria-labelledby={`${headingId}-poses`}
-        tabIndex={0}
-      >
-        <table
-          className="station-body-table station-body-poses"
-          aria-labelledby={`${headingId}-poses`}
-        >
-          <colgroup>
-            <col className="station-body-label-col" />
-            <col className="station-body-position-col" />
-            <col />
-            <col className="station-body-frame-col" />
-            <col className="station-body-status-col" />
-          </colgroup>
-          <thead>
-            <tr>
-              <th scope="col">{t("部件", "Component")}</th>
-              <th scope="col">{t("位置", "Position")}</th>
-              <th scope="col">{t("四元数", "Quaternion")}</th>
-              <th scope="col">{t("坐标系", "Frame")}</th>
-              <th scope="col">{t("状态", "Status")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {endpoints.map((id) => {
-              const sample = data.snapshot?.endpoints.find((item) => item.id === id);
-              const live = sample?.state === "live";
-              return (
-                <tr key={id}>
-                  <th scope="row">{partLabel(id, zh)}</th>
-                  <td>
-                    <PoseValues axes={positionAxes} values={live ? sample.position : undefined} />
-                  </td>
-                  <td>
-                    <PoseValues
-                      axes={orientationAxes}
-                      values={live ? sample.quaternion : undefined}
-                    />
-                  </td>
-                  <td className="station-body-frame">
-                    {live ? sample.frame || t("未提供", "Not provided") : "—"}
-                  </td>
-                  <td>
-                    <SampleStatus state={sample?.state} age={sample?.ageSeconds} zh={zh} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
+      <h5 id={id}>{title}</h5>
+      <div className="station-body-table-wrap" role="region" aria-labelledby={id} tabIndex={0}>
+        <table className={`station-body-table ${className}`} aria-labelledby={id}>
+          {children}
         </table>
       </div>
     </>
   );
 }
 
+type BodySnapshot = NonNullable<StationBodyState["snapshot"]>;
+
+function EndpointRow({
+  id,
+  sample,
+  zh,
+}: {
+  id: string;
+  sample?: BodySnapshot["endpoints"][number];
+  zh: boolean;
+}) {
+  const live = sample?.state === "live" ? sample : undefined;
+  return (
+    <tr>
+      <th scope="row">{partLabel(id, zh)}</th>
+      <td>
+        <PoseValues axes={positionAxes} values={live?.position} />
+      </td>
+      <td>
+        <PoseValues axes={orientationAxes} values={live?.quaternion} />
+      </td>
+      <td className="station-body-frame">
+        {live ? live.frame || bilingual(zh)("未提供", "Not provided") : "—"}
+      </td>
+      <td>
+        <SampleStatus state={sample?.state} age={sample?.ageSeconds} zh={zh} />
+      </td>
+    </tr>
+  );
+}
+
+function EndpointPosesTable({
+  headingId,
+  endpoints,
+  samples,
+  zh,
+}: {
+  headingId: string;
+  endpoints: BodyCapabilities["endpoints"];
+  samples: BodySnapshot["endpoints"];
+  zh: boolean;
+}) {
+  const t = bilingual(zh);
+  return (
+    <BodyTable id={`${headingId}-poses`} title={t("末端位姿", "Endpoint poses")} className="station-body-poses">
+      <colgroup>
+        <col className="station-body-label-col" />
+        <col className="station-body-position-col" />
+        <col />
+        <col className="station-body-frame-col" />
+        <col className="station-body-status-col" />
+      </colgroup>
+      <thead>
+        <tr>
+          <th scope="col">{t("部件", "Component")}</th>
+          <th scope="col">{t("位置", "Position")}</th>
+          <th scope="col">{t("四元数", "Quaternion")}</th>
+          <th scope="col">{t("坐标系", "Frame")}</th>
+          <th scope="col">{t("状态", "Status")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {endpoints.map((id) => (
+          <EndpointRow
+            key={id}
+            id={id}
+            sample={samples.find((item) => item.id === id)}
+            zh={zh}
+          />
+        ))}
+      </tbody>
+    </BodyTable>
+  );
+}
+
 type JointGroup = BodyCapabilities["jointGroups"][number] & {
-  sample?: NonNullable<StationBodyState["snapshot"]>["joints"][number];
+  sample?: BodySnapshot["joints"][number];
 };
 
 function JointsHead({ groups, zh }: { groups: JointGroup[]; zh: boolean }) {
@@ -233,53 +220,65 @@ function JointCells({ group, joint, zh }: { group: JointGroup; joint: number; zh
 
 function JointsTable({
   headingId,
-  data,
+  jointGroups,
+  samples,
   zh,
 }: {
   headingId: string;
-  data: StationBodyState;
+  jointGroups: BodyCapabilities["jointGroups"];
+  samples: BodySnapshot["joints"];
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const groups: JointGroup[] = (data.capabilities?.jointGroups ?? []).map((group) => ({
+  const groups: JointGroup[] = jointGroups.map((group) => ({
     ...group,
-    sample: data.snapshot?.joints.find((item) => item.id === group.id),
+    sample: samples.find((item) => item.id === group.id),
   }));
   const jointRows = Math.max(0, ...groups.map((group) => group.dimensions));
   return (
-    <>
-      <h5 id={`${headingId}-joints`}>{t("关节位置与速度", "Joint position and velocity")}</h5>
-      <div
-        className="station-body-table-wrap"
-        role="region"
-        aria-labelledby={`${headingId}-joints`}
-        tabIndex={0}
-      >
-        <table
-          className="station-body-table station-body-joints"
-          aria-labelledby={`${headingId}-joints`}
-        >
-          <colgroup>
-            <col className="station-body-label-col" />
-          </colgroup>
-          {groups.map((group) => (
-            <colgroup key={group.id} span={2} />
-          ))}
-          <JointsHead groups={groups} zh={zh} />
-          <tbody>
-            {Array.from({ length: jointRows }, (_, joint) => (
-              <tr key={joint}>
-                <th scope="row">{joint + 1}</th>
-                {groups.map((group) => (
-                  <JointCells key={group.id} group={group} joint={joint} zh={zh} />
-                ))}
-              </tr>
+    <BodyTable
+      id={`${headingId}-joints`}
+      title={t("关节位置与速度", "Joint position and velocity")}
+      className="station-body-joints"
+    >
+      <colgroup>
+        <col className="station-body-label-col" />
+      </colgroup>
+      {groups.map((group) => (
+        <colgroup key={group.id} span={2} />
+      ))}
+      <JointsHead groups={groups} zh={zh} />
+      <tbody>
+        {Array.from({ length: jointRows }, (_, joint) => (
+          <tr key={joint}>
+            <th scope="row">{joint + 1}</th>
+            {groups.map((group) => (
+              <JointCells key={group.id} group={group} joint={joint} zh={zh} />
             ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+          </tr>
+        ))}
+      </tbody>
+    </BodyTable>
   );
+}
+
+// The hardware the robot declares, with the cameras that come with it.
+function VariantLine({ variant, zh }: { variant: BodyCapabilities["variants"][number]; zh: boolean }) {
+  return (
+    <p>
+      <code>{variant.id}</code>
+      <span>
+        {bilingual(zh)("配置相机", "Configured cameras")} ·{" "}
+        {variant.cameras.map((camera) => partLabel(camera, zh)).join(" / ")}
+      </span>
+    </p>
+  );
+}
+
+function noBodyStateText(state: string | undefined, failed: boolean, zh: boolean) {
+  const t = bilingual(zh);
+  if (failed) return t("暂时无法读取本体状态", "Body state is temporarily unavailable");
+  return t(...(BODY_STATE_MESSAGES[state ?? ""] ?? ["正在读取本体状态…", "Reading body state…"]));
 }
 
 export function StationBodyStatePanel({
@@ -293,45 +292,41 @@ export function StationBodyStatePanel({
   uid: string;
   zh: boolean;
 }) {
-  const t = bilingual(zh);
   const headingId = useId();
-  const { data, failed } = useStationBodyState(name, clusterID, uid);
-  const variant = data?.capabilities?.variants.find((item) => item.id === data?.body);
-  const [zhStateMsg, enStateMsg] = BODY_STATE_MESSAGES[data?.state ?? ""] ?? [
-    "正在读取本体状态…",
-    "Reading body state…",
-  ];
-  const unavailableText = failed
-    ? t("暂时无法读取本体状态", "Body state is temporarily unavailable")
-    : t(zhStateMsg, enStateMsg);
+  const readBodyState = useCallback(
+    (signal: AbortSignal) => stationsApi.bodyState(name, clusterID, uid, signal),
+    [name, clusterID, uid],
+  );
+  const { data, failure } = useRepeatedRead(readBodyState, {
+    refreshMs: REFRESH_MS,
+    retryMs: REFRESH_MS,
+    pauseWhenHidden: true,
+  });
+  const capabilities = data?.capabilities;
+  // Only an available state has a snapshot, and always its capabilities with it.
+  const snapshot = data?.snapshot;
+  const variant = capabilities?.variants.find((item) => item.id === data?.body);
+  const tables = { headingId, zh };
 
   return (
     <section className="station-body" aria-labelledby={headingId}>
       <header className="station-body-heading">
         <h4 id={headingId}>
           <Activity size={16} aria-hidden="true" />
-          {t("本体状态", "Body state")}
+          {bilingual(zh)("本体状态", "Body state")}
         </h4>
-        {variant && (
-          <p>
-            <code>{variant.id}</code>
-            <span>
-              {t("配置相机", "Configured cameras")} ·{" "}
-              {variant.cameras.map((camera) => partLabel(camera, zh)).join(" / ")}
-            </span>
-          </p>
-        )}
+        {variant && <VariantLine variant={variant} zh={zh} />}
       </header>
       <div className="station-body-content">
-        {data?.state !== "available" ? (
-          <p className="muted" role="status">
-            {unavailableText}
-          </p>
-        ) : (
+        {capabilities && snapshot ? (
           <>
-            <EndpointPosesTable headingId={headingId} data={data} zh={zh} />
-            <JointsTable headingId={headingId} data={data} zh={zh} />
+            <EndpointPosesTable {...tables} endpoints={capabilities.endpoints} samples={snapshot.endpoints} />
+            <JointsTable {...tables} jointGroups={capabilities.jointGroups} samples={snapshot.joints} />
           </>
+        ) : (
+          <p className="muted" role="status">
+            {noBodyStateText(data?.state, Boolean(failure), zh)}
+          </p>
         )}
       </div>
     </section>

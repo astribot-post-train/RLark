@@ -1,8 +1,9 @@
 import { Camera } from "lucide-react";
 import { bilingual } from "../i18n";
 import { cameraAge, cameraCells, publishedCameras, type CameraCell, type CameraView } from "../lib/cameras";
+import type { CameraSnapshot } from "../lib/cameraPreview";
 import { isRobotNode } from "../lib/robotPower";
-import { useNodeCameras, type CameraFrame } from "./useNodeCameras";
+import { useNodeCameras } from "./useNodeCameras";
 import "./NodeCameras.css";
 
 type OpenCamera = (view: CameraView, trigger: HTMLElement) => void;
@@ -49,7 +50,7 @@ export function NodeCameras({ node, namespace, labels, published, zh, heading, o
 
 function NodeCamera({ cell, frame, missed, reported, zh, onOpen }: {
   cell: CameraCell;
-  frame?: CameraFrame;
+  frame?: CameraSnapshot;
   // Why the last read of its frame failed.
   missed?: string;
   reported: boolean;
@@ -75,7 +76,7 @@ function NodeCamera({ cell, frame, missed, reported, zh, onOpen }: {
       <figcaption>
         <strong>{cell.name}</strong>
         {cell.present && <span className={`status status-${cell.tone}`}><i />{cell.badge}</span>}
-        {frame && <small className="muted">{cameraAge(frame.age + (performance.now() - frame.at) / 1000, zh)}</small>}
+        {frame && <small className="muted">{cameraAge((frame.age ?? 0) + (performance.now() - frame.receivedAt) / 1000, zh)}</small>}
         {!frame && cell.present && reported && <small className="muted">{cell.age}</small>}
       </figcaption>
       {cell.note && <small className="node-camera-note">{cell.note}</small>}

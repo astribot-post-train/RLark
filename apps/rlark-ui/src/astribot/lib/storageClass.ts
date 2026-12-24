@@ -1,9 +1,6 @@
-import type {
-  StorageClass as OfficialStorageClass,
-  StorageProvider,
-} from "../../data";
+import type { StorageClass as OfficialStorageClass } from "../../data";
 
-/** "s3" 为 S3 兼容对象存储；"smb" 为 SMB/CIFS 共享（NAS）。 */
+/** "s3": S3-compatible object storage; "smb": an SMB/CIFS share (NAS); "hostpath": a directory nodes have mounted. */
 export type StorageType = "s3" | "smb" | "hostpath";
 
 /** A storage as our Gateway lists it: the official fields and ours. */
@@ -21,6 +18,7 @@ export interface StorageClass extends OfficialStorageClass {
   default_profile: string;
   /** Host-path storage: the directory the selected nodes have mounted. */
   path: string;
+  /** The file system type the directory must be on, as /proc/mounts lists it. */
   fs_type: string;
   effective_mount_options: string[];
   effective_backend_options: Record<string, string>;
@@ -31,33 +29,21 @@ export interface StorageClass extends OfficialStorageClass {
   domain: string;
 }
 
-export type StorageClassFormState = {
-  name: string;
-  clusters: string[];
-  type: StorageType;
-  provider: StorageProvider;
-  endpoint: string;
-  mount_endpoint: string;
-  cluster_mount_endpoints: Record<string, string>;
-  prefix: string;
-  vfs_cache_mode: "off" | "writes";
-  mount_profile: "default" | "read" | "archive";
-  mount_options: string[];
-  region: string;
-  bucket: string;
+// The form edits these under the names the Gateway lists them by; it takes the rest under other names, and the
+// secrets are only ever sent.
+type ListedFormField =
+  | "name" | "clusters" | "type" | "description"
+  | "provider" | "endpoint" | "mount_endpoint" | "cluster_mount_endpoints" | "region" | "bucket" | "prefix"
+  | "vfs_cache_mode" | "mount_profile" | "mount_options"
+  | "host" | "share" | "username" | "domain"
+  | "path" | "fs_type";
+
+export type StorageClassFormState = Pick<StorageClass, ListedFormField> & {
   access_key_id: string;
   access_key_secret: string;
   path_style: boolean;
-  host: string;
-  share: string;
   sub_path: string;
-  username: string;
   password: string;
-  domain: string;
-  path: string;
-  /** The file system type the directory must be on, as /proc/mounts lists it. */
-  fs_type: string;
-  description: string;
 };
 
 /** The request body the form submits: only the fields of its type. */
@@ -161,32 +147,33 @@ export function storageClassToForm(
   storageClass: StorageClass = blankStorageClass,
 ): StorageClassFormState {
   return {
-    name: storageClass.name,
-    clusters: storageClass.clusters,
-    type: storageClass.type,
-    provider: storageClass.provider,
-    endpoint: storageClass.endpoint,
-    mount_endpoint: storageClass.mount_endpoint,
+    ...storageClass,
     cluster_mount_endpoints: { ...storageClass.cluster_mount_endpoints },
-    prefix: storageClass.prefix,
-    vfs_cache_mode: storageClass.vfs_cache_mode,
-    mount_profile: storageClass.mount_profile,
     mount_options: [...storageClass.mount_options],
-    region: storageClass.region,
-    bucket: storageClass.bucket,
     access_key_id: storageClass.accessKeyId,
     access_key_secret: "",
     path_style: storageClass.pathStyle,
-    host: storageClass.host,
-    share: storageClass.share,
     sub_path: storageClass.subPath,
-    username: storageClass.username,
     password: "",
-    domain: storageClass.domain,
-    path: storageClass.path,
-    fs_type: storageClass.fs_type,
-    description: storageClass.description,
   };
+}
+
+/** The "provider" of a list or detail row: an SMB share has none of its own and says SMB. */
+export function storageProviderLabel(storageClass: Pick<StorageClass, "type" | "provider">): string {
+  if (storageClass.type === "hostpath") return "Host path";
+  return storageClass.type === "smb" ? "SMB" : storageClass.provider;
+}
+
+/** An SMB storage as //host/share/subPath. */
+export function smbLocation({ host, share, subPath }: Pick<StorageClass, "host" | "share" | "subPath">): string {
+  return `//${[host, share, subPath].filter(Boolean).join("/")}`;
+}
+
+/** The "location" of a list or detail row: the directory, the share's path, or the bucket and its prefix. */
+export function storageLocation(storageClass: StorageClass): string {
+  if (storageClass.type === "hostpath") return storageClass.path;
+  if (storageClass.type === "smb") return smbLocation(storageClass);
+  return [storageClass.bucket, storageClass.prefix].filter(Boolean).join("/");
 }
 
 /** The volume a Job or Addon declares to mount the storage. */

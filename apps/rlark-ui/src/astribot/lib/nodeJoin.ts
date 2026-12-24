@@ -1,24 +1,22 @@
 import type { INodeJoin } from "../../generated/rlark/rlinf.io/v1alpha1/NodeJoin.js";
-import { stagesView, stageUpTo, type Lang } from "./clusterProvision.js";
+import type { Lang } from "../../i18n.js";
+import { stageState, stagesView, stageUpTo, type Stage } from "./stages.js";
 
-export type NodeJoin = INodeJoin;
+// As the Gateway lists it: a stored join always has its name.
+export type NodeJoin = INodeJoin & { metadata: { name: string } };
 
-// A join page opened for one known machine: the cluster, an SSH join to show when one already exists, and the
-// values the SSH form starts with when none does. Nothing here submits a join; the operator still does that.
+// A join page opened for one known machine: its cluster, and the SSH join to show or the method to open. Nothing
+// here submits a join; the operator still does that.
 export interface NodeJoinTarget {
   clusterID?: string;
-  // The method to open: an SSH join (the default when the target carries SSH fields), or the machine workspace a
-  // robot's manual rejoin opens. An existing NodeJoin's metadata.name (cluster.node) opens instead of a blank form.
-  method?: "machines" | "code";
+  // An existing NodeJoin's metadata.name (cluster.node), opened instead of a blank SSH form.
   name?: string;
-  nodeName?: string;
-  address?: string;
-  user?: string;
-  port?: string;
+  // The machine workspace, which a robot's manual rejoin opens; without it, SSH.
+  method?: "machines";
 }
 
-// The stages the Gateway joins a machine over SSH in, in order (astribot_node_join.go).
-export const joinStages: { name: string; zh: string; en: string }[] = [
+// The stages the Gateway joins a machine over SSH in, in order (astribot/provisioning/workflow/node_join.go).
+export const joinStages: Stage[] = [
   { name: "precheck", zh: "登录和预检", en: "Login and pre-check" },
   { name: "bundle", zh: "安装包和隧道密钥", en: "Installer and tunnel key" },
   { name: "declare", zh: "声明 Hub", en: "Declare the hub" },
@@ -40,21 +38,13 @@ export function joinStageLabel(stage: string, lang: Lang): string {
 }
 
 export function nodeJoinView(j: NodeJoin, lang: Lang) {
-  const stages = stagesView(joinStages, j.status?.stages, lang);
-  const phase = j.status?.phase ?? "Running";
-  const state = (name: string) =>
-    stages.find((s) => s.name === name)?.state ?? "Pending";
+  const view = stagesView(joinStages, j.status, lang);
   return {
-    phase,
-    stages,
-    canRetry: phase === "Failed",
-    retryNeedsPassword:
-      phase === "Failed" && joinStageNeedsPassword(j.status?.stage ?? ""),
-    // A join that does not run can be cleared.
-    canClear: phase !== "Running",
+    ...view,
+    retryNeedsPassword: view.canRetry && joinStageNeedsPassword(j.status?.stage ?? ""),
     // It started the machine's own tunnel and its code's line has not run: clearing logs in to take the tunnel away.
     clearReachesMachine:
-      !["Pending", "Skipped"].includes(state("tunnel")) &&
-      state("install") === "Pending",
+      !["Pending", "Skipped"].includes(stageState(view.stages, "tunnel")) &&
+      stageState(view.stages, "install") === "Pending",
   };
 }

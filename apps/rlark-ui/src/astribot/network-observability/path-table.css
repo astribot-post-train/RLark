@@ -1,0 +1,46 @@
+/* The console theme (theme-surfaces.css) styles the table itself. */
+.network-observability-page .netobs-table-scroll {
+  overflow-x: auto;
+}
+
+.network-observability-page .netobs-table tbody tr {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.network-observability-page .netobs-table tbody tr.selected {
+  background: var(--blue-bg);
+}
+
+.network-observability-page .netobs-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-weight: inherit;
+}
+
+.network-observability-page .netobs-path-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.network-observability-page .netobs-path-cell small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.network-observability-page .netobs-path-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}

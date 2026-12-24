@@ -1,12 +1,15 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type Ref } from "react";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
 import { cameraMediaScheduler } from "../lib/cameraMediaScheduler";
 import type { CameraCell, CameraFps, CameraMediaClient, CameraView } from "../lib/cameras";
-import { WALL_PAGE_SIZE, measureWall, pageScrollport, type WallFit } from "../lib/cameraWallLayout";
+import { WALL_PAGE_SIZE, measureWall, type WallFit } from "../lib/cameraWallLayout";
+import { pageOf } from "../lib/paging";
 import { stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
-import { fleetAlertLabel, stationCameraCells, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
-import { CameraWall } from "./CameraWall";
+import { stationCameraCells } from "../lib/stationCameras";
+import { fleetAlertLabel, type FleetStation, type StationFleetMeta } from "../lib/stationFleet";
 import { keyOf } from "../lib/stationKeys";
+import { CameraWall } from "./CameraWall";
 // The alert badge on a tile is the table's.
 import "./StationsTableView.css";
 
@@ -26,6 +29,7 @@ type WallTileOptions = {
 function WallTile({
   item,
   meta,
+  footerRef,
   zh,
   fps,
   onPreview,
@@ -33,8 +37,11 @@ function WallTile({
   mediaClient,
   cellsFor,
   liveEnabled,
-}: WallTileOptions & { item: FleetStation; meta: StationFleetMeta }) {
-  const measuredFps = useRef<HTMLSpanElement>(null);
+}: WallTileOptions & {
+  item: FleetStation;
+  meta: StationFleetMeta;
+  footerRef?: Ref<HTMLElement>;
+}) {
   const phase = stationPhase(item);
   const cells = cellsFor?.(item) ?? stationCameraCells(item, zh);
   const alert = fleetAlertLabel(meta, zh);
@@ -47,7 +54,6 @@ function WallTile({
         zh={zh}
         online={phase === "Bound" || cells.some((cell) => cell.frames)}
         fps={fps}
-        measuredFps={measuredFps}
         onZoom={(view, trigger) => onPreview(item, view, trigger)}
         monitor
         allowWhep={allowWhep}
@@ -55,12 +61,9 @@ function WallTile({
         nodeUID={mediaClient ? item.spec.nodeUID : undefined}
         liveEnabled={liveEnabled}
       />
-      <footer>
+      <footer ref={footerRef}>
         <strong title={item.metadata.name}>{item.metadata.name}</strong>
-        <span className={`status ${stationStatusClass(phase)}`}>
-          <i />
-          {stationPhaseLabel(phase, zh)}
-        </span>
+        <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
         {alert && <span className="stations-table-alert">{alert}</span>}
       </footer>
     </article>
@@ -68,14 +71,22 @@ function WallTile({
 }
 
 // The tile size that fits the whole page of the wall on screen, measured again when the page or the wall resizes.
-function useWallFit(wallRef: RefObject<HTMLElement | null>, itemCount: number, page: number) {
+function useWallFit(itemCount: number, page: number) {
   const [fit, setFit] = useState<WallFit>();
+  const wallRef = useRef<HTMLElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const tileFooterRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const wall = wallRef.current!;
+    const scrollport = wall.closest<HTMLElement>(".page-content")!;
     let frame = 0;
     const apply = () => {
-      const next = measureWall(wall);
-      if (!next) return;
+      const [grid, tileFooter] = [gridRef.current, tileFooterRef.current];
+      const filters = scrollport.querySelector(".stations-fleet-filters")!;
+      // The robot operator's page has no console footer: its wall keeps the size of the stylesheet.
+      const pageFooter = document.querySelector(".platform-footer");
+      if (!grid || !tileFooter || !pageFooter) return;
+      const next = measureWall({ wall, grid, tileFooter, scrollport, filters, pageFooter });
       setFit((current) =>
         current?.videoW === next.videoW && current.gridW === next.gridW ? current : next,
       );
@@ -85,14 +96,14 @@ function useWallFit(wallRef: RefObject<HTMLElement | null>, itemCount: number, p
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(apply);
     });
-    observer.observe(pageScrollport(wall));
+    observer.observe(scrollport);
     observer.observe(wall);
     return () => {
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [wallRef, itemCount, page]);
-  return fit;
+  }, [itemCount, page]);
+  return { fit, wallRef, gridRef, tileFooterRef };
 }
 
 export function CameraWallView({
@@ -106,10 +117,8 @@ export function CameraWallView({
   page: number;
 }) {
   const t = bilingual(tile.zh);
-  const wallRef = useRef<HTMLElement>(null);
-  const pageCount = Math.max(1, Math.ceil(items.length / WALL_PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const fit = useWallFit(wallRef, items.length, currentPage);
+  const shown = pageOf(items, WALL_PAGE_SIZE, page);
+  const { fit, wallRef, gridRef, tileFooterRef } = useWallFit(items.length, shown.page);
   // Every cell streams; the page sets the other views' maximum.
   useLayoutEffect(() => cameraMediaScheduler.setMaxLiveStreams(WALL_PAGE_SIZE), []);
 
@@ -121,10 +130,11 @@ export function CameraWallView({
       style={fit && { ["--wall-video" as string]: `${fit.videoW}px` }}
     >
       {items.length ? (
-        <div className="stations-wall-grid" style={fit && { width: fit.gridW }}>
-          {items.slice((currentPage - 1) * WALL_PAGE_SIZE, currentPage * WALL_PAGE_SIZE).map((item) => {
+        <div ref={gridRef} className="stations-wall-grid" style={fit && { width: fit.gridW }}>
+          {shown.items.map((item, index) => {
             const key = keyOf(item);
-            return <WallTile key={key} item={item} meta={metaByKey.get(key)!} {...tile} />;
+            const footerRef = index === 0 ? tileFooterRef : undefined;
+            return <WallTile key={key} item={item} meta={metaByKey.get(key)!} footerRef={footerRef} {...tile} />;
           })}
         </div>
       ) : (

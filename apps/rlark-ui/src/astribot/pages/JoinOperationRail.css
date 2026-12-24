@@ -7,24 +7,16 @@
 }
 
 .join-node-page .join-rail-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   gap: 10px;
   padding: 15px 16px 12px;
-  border-bottom: 1px solid var(--line);
 }
 
 .join-node-page .join-rail-head h2 {
-  margin: 0;
-  color: var(--ink);
   font-size: 15px;
-  font-weight: 700;
 }
 
 .join-node-page .join-rail-head p {
-  margin: 3px 0 0;
-  color: var(--muted);
+  margin-top: 3px;
   font-size: 12px;
   line-height: 1.45;
 }
@@ -36,7 +28,8 @@
   padding: 10px 14px 0;
 }
 
-.join-node-page .join-rail-chip {
+.join-node-page .join-rail-chip,
+.join-node-page .join-source {
   display: inline-flex;
   align-items: center;
   min-height: 22px;
@@ -172,11 +165,6 @@
   margin-right: auto;
   color: var(--muted);
   font-size: 11px;
-}
-
-.join-node-page .join-operation-actions button:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 
 .join-node-page .join-operation-stages {

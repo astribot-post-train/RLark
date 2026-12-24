@@ -22,15 +22,12 @@ export function CopyButton({
   const text = label ?? t("复制", "Copy");
   const [copied, setCopied] = useState(false);
   const shown = copied ? t("已复制", "Copied") : text;
+  const Icon = copied ? Check : CopyIcon;
+  const ownClass = iconOnly ? `icon-button${copied ? " copy-confirmed" : ""}` : "secondary-button";
   return (
     <button
       type="button"
-      className={
-        className ??
-        (iconOnly
-          ? `icon-button${copied ? " copy-confirmed" : ""}`
-          : "secondary-button")
-      }
+      className={className ?? ownClass}
       aria-label={iconOnly ? text : undefined}
       title={iconOnly ? shown : undefined}
       onClick={(event) => {
@@ -41,7 +38,7 @@ export function CopyButton({
         });
       }}
     >
-      {iconOnly ? copied ? <Check size={14} /> : <CopyIcon size={14} /> : shown}
+      {iconOnly ? <Icon size={14} /> : shown}
     </button>
   );
 }

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { requestJson, withQuery } from "../../api";
 import { clustersApi } from "../../backend";
-import { siteNodesApi } from "../api";
+import { siteNodesApi } from "../siteNetworkApi";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { forEachLimited } from "../lib/forEachLimited";
-import { nodeNetworkKey, nodeSelfLink, type NodeNetworkDisplay, type SiteNodeLinks } from "../lib/nodeNetwork";
+import type { NodeNetworkDisplay, SiteNodeLinks } from "../lib/nodeNetwork";
+import { nodeSelfLink } from "../lib/nodeSelfLink";
+import { pollSerially } from "../lib/pollSerially";
 import { clusterForStation } from "../lib/stationDisplay";
+import { keyOf } from "../lib/stationKeys";
 
 type Summary = Omit<NonNullable<NodeNetworkDisplay["wireguard"]>, "state"> & {
   state: "current" | "stale" | "unreported";
@@ -48,13 +51,13 @@ async function readNetworks(targets: [namespace: string, name: string][], signal
   const networks: Record<string, NodeNetworkDisplay> = {};
   const sites: Record<string, SiteNodeLinks> = {};
   const readNode = async ([namespace, name]: [string, string]) => {
-    networks[nodeNetworkKey({ metadata: { namespace, name } })] = await readNetwork(clusterOf(namespace), name, signal);
+    networks[keyOf({ metadata: { namespace, name } })] = await readNetwork(clusterOf(namespace), name, signal);
   };
   const readNamespace = async (namespace: string) => {
     const clusterID = clusterOf(namespace);
     if (!clusterID) return;
     for (const [name, site] of await readSites(clusterID, signal))
-      sites[nodeNetworkKey({ metadata: { namespace, name } })] = site;
+      sites[keyOf({ metadata: { namespace, name } })] = site;
   };
   await Promise.all([
     forEachLimited(targets, 6, signal, readNode),
@@ -71,25 +74,17 @@ export function useNodeNetworks(nodes: CRDNode[]) {
   const [networks, setNetworks] = useState<Record<string, NodeNetworkDisplay>>({});
   // The same nodes in another order or with other states keep what was read.
   const targetsKey = useMemo(
-    () => JSON.stringify(nodes.map(({ metadata }) => [metadata.namespace ?? "", metadata.name]).sort()),
+    () => JSON.stringify(nodes.map(({ metadata }) => [metadata.namespace, metadata.name]).sort()),
     [nodes],
   );
   useEffect(() => {
     const targets: [string, string][] = JSON.parse(targetsKey);
-    const controller = new AbortController();
-    let timer = 0;
-    const refresh = async () => {
-      const next = await readNetworks(targets, controller.signal);
-      if (controller.signal.aborted) return;
-      setNetworks(next);
-      timer = window.setTimeout(refresh, 30000);
-    };
     setNetworks({});
-    void refresh();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
+    return pollSerially(async (signal) => {
+      const next = await readNetworks(targets, signal);
+      if (!signal.aborted) setNetworks(next);
+      return 30_000;
+    });
   }, [targetsKey]);
   return networks;
 }

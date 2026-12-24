@@ -9,11 +9,20 @@ import {
   RefreshOverlay,
   useColumnFilter,
 } from "../../components/shared";
-import { copy, type Copy } from "../../i18n";
+import type { Copy } from "../../i18n";
 import { confirmInPage } from "../components/ConfirmDialog";
-import { storageCopy } from "../i18n";
-import { storageLocation, storageProviderLabel } from "../lib/smbStorage";
-import { normalizeStorageClass, type StorageClass } from "../lib/storageClass";
+import { ErrorNotice } from "../components/ErrorNotice";
+import { StorageEyebrow } from "../components/StorageEyebrow";
+import { useAbortableRead } from "../components/useAbortableRead";
+import { useAction } from "../components/useAction";
+import { isZh, storageCopy } from "../i18n";
+import { pageOf } from "../lib/paging";
+import {
+  normalizeStorageClass,
+  storageLocation,
+  storageProviderLabel,
+  type StorageClass,
+} from "../lib/storageClass";
 import { StorageClassCreatePage } from "./StorageClassCreatePage";
 import { StorageClassDetailPage } from "./StorageClassDetailPage";
 
@@ -26,10 +35,7 @@ function StorageHeading({ s, onCreate }: { s: StorageStrings; onCreate: () => vo
   return (
     <div className="section-heading">
       <div>
-        <span className="eyebrow">
-          <HardDrive size={13} />
-          {s.eyebrow}
-        </span>
+        <StorageEyebrow text={s.eyebrow} />
         <h2>{s.title}</h2>
         <p>{s.desc}</p>
       </div>
@@ -78,29 +84,54 @@ function StorageOverview({
   );
 }
 
-function StorageClassRow({
-  storage,
-  s,
-  browseLabel,
-  onSelect,
-  onBrowseFiles,
-  onEdit,
-  onDelete,
-}: {
+type StorageAction = (storage: StorageClass) => void;
+type StorageActions = {
+  onSelect: StorageAction;
+  onBrowseFiles: StorageAction;
+  onEdit: StorageAction;
+  onDelete: StorageAction;
+};
+
+type StorageRowProps = {
   storage: StorageClass;
   s: StorageStrings;
   browseLabel: string;
-  onSelect: () => void;
-  onBrowseFiles: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
+  actions: StorageActions;
+};
+
+function StorageRowActions({ storage, s, browseLabel, actions }: StorageRowProps) {
+  return (
+    <div className="row-actions">
+      {storage.type === "s3" && (
+        <button
+          className="icon-button"
+          title={browseLabel}
+          onClick={() => actions.onBrowseFiles(storage)}
+        >
+          <FolderOpen size={14} />
+        </button>
+      )}
+      <button
+        className="icon-button"
+        title={s.editStorageClass}
+        onClick={() => actions.onEdit(storage)}
+      >
+        <Pencil size={14} />
+      </button>
+      <button className="icon-button danger" onClick={() => actions.onDelete(storage)}>
+        <Trash2 size={14} />
+      </button>
+    </div>
+  );
+}
+
+function StorageClassRow({ storage, s, browseLabel, actions }: StorageRowProps) {
   return (
     <tr>
       <td>
         <button
           className="storage-name-cell"
-          onClick={onSelect}
+          onClick={() => actions.onSelect(storage)}
           aria-label={`${s.viewStorageClass} ${storage.name}`}
         >
           <span>
@@ -121,51 +152,58 @@ function StorageClassRow({
         <span className="storage-description">{storage.description || "—"}</span>
       </td>
       <td className="storage-actions-col">
-        <div className="row-actions">
-          {storage.type === "s3" && (
-            <button className="icon-button" title={browseLabel} onClick={onBrowseFiles}>
-              <FolderOpen size={14} />
-            </button>
-          )}
-          <button className="icon-button" title={s.editStorageClass} onClick={onEdit}>
-            <Pencil size={14} />
-          </button>
-          <button className="icon-button danger" onClick={onDelete}>
-            <Trash2 size={14} />
-          </button>
-        </div>
+        <StorageRowActions storage={storage} s={s} browseLabel={browseLabel} actions={actions} />
       </td>
     </tr>
   );
 }
 
+function StorageTableHead({
+  s,
+  selectedProviders,
+  onOpenProviderFilter,
+}: {
+  s: StorageStrings;
+  selectedProviders: number;
+  onOpenProviderFilter: (event: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <thead>
+      <tr>
+        <th>{s.name}</th>
+        <th>
+          <ColumnFilterButton
+            label={s.provider}
+            selectedCount={selectedProviders}
+            onClick={onOpenProviderFilter}
+          />
+        </th>
+        <th>{s.bucket}</th>
+        <th>{s.description}</th>
+        <th className="storage-actions-col">{s.actions}</th>
+      </tr>
+    </thead>
+  );
+}
+
 function StorageClassTable({
-  rows,
-  total,
+  listing: { rows, pagination, providerFilter },
   loading,
   failed,
   s,
   browseLabel,
-  providerFilterCount,
   onOpenProviderFilter,
-  onSelect,
-  onBrowseFiles,
-  onEdit,
-  onDelete,
+  actions,
 }: {
-  rows: StorageClass[];
-  total: number;
+  listing: StorageListing;
   loading: boolean;
   failed: boolean;
   s: StorageStrings;
   browseLabel: string;
-  providerFilterCount: number;
   onOpenProviderFilter: (event: MouseEvent<HTMLButtonElement>) => void;
-  onSelect: (id: string) => void;
-  onBrowseFiles: (id: string) => void;
-  onEdit: (storage: StorageClass) => void;
-  onDelete: (storage: StorageClass) => void;
+  actions: StorageActions;
 }) {
+  const { total } = pagination;
   return (
     <section
       className={`table-panel storage-class-table-panel refreshable-region${loading ? " is-refreshing" : ""}`}
@@ -179,21 +217,11 @@ function StorageClassTable({
         <span>{s.itemsCount(total)}</span>
       </div>
       <table>
-        <thead>
-          <tr>
-            <th>{s.name}</th>
-            <th>
-              <ColumnFilterButton
-                label={s.provider}
-                selectedCount={providerFilterCount}
-                onClick={onOpenProviderFilter}
-              />
-            </th>
-            <th>{s.bucket}</th>
-            <th>{s.description}</th>
-            <th className="storage-actions-col">{s.actions}</th>
-          </tr>
-        </thead>
+        <StorageTableHead
+          s={s}
+          selectedProviders={providerFilter.length}
+          onOpenProviderFilter={onOpenProviderFilter}
+        />
         <tbody>
           {total === 0 && (loading || !failed) && (
             <tr>
@@ -208,10 +236,7 @@ function StorageClassTable({
               storage={storage}
               s={s}
               browseLabel={browseLabel}
-              onSelect={() => onSelect(storage.id)}
-              onBrowseFiles={() => onBrowseFiles(storage.id)}
-              onEdit={() => onEdit(storage)}
-              onDelete={() => onDelete(storage)}
+              actions={actions}
             />
           ))}
         </tbody>
@@ -235,39 +260,25 @@ function matchesStorage(storage: StorageClass, search: string, providers: string
 
 function useStorageClasses(refreshKey: number) {
   const [classes, setClasses] = useState<StorageClass[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  const refresh = async () => {
-    if (loading) return;
-    setLoading(true);
-    try {
+  const removal = useAction();
+  const { loading, error: readError, reload } = useAbortableRead(
+    async (signal) => {
+      removal.setError("");
       const data = await storageClassesApi.list<StorageClass>();
-      setClasses(Object.values(data).map(normalizeStorageClass));
-      setError("");
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void refresh();
-  }, [refreshKey]);
-
-  const remove = async (storage: StorageClass) => {
-    setError("");
-    try {
+      if (!signal.aborted) setClasses(Object.values(data).map(normalizeStorageClass));
+    },
+    [refreshKey],
+  );
+  const remove = (storage: StorageClass) =>
+    removal.run(async () => {
       await storageClassesApi.remove(storage.id);
-      void refresh();
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-  };
+      reload();
+    });
 
-  return { classes, loading, error, refresh, remove };
+  return { classes, loading, error: removal.error || readError, refresh: reload, remove };
 }
+
+type StorageListing = ReturnType<typeof useStorageListing>;
 
 // What the search, the provider filter and the page size leave of the storages, one page at a time.
 function useStorageListing(classes: StorageClass[], zh: boolean) {
@@ -281,21 +292,72 @@ function useStorageListing(classes: StorageClass[], zh: boolean) {
   const matching = classes
     .filter((sc) => matchesStorage(sc, search, providerFilter))
     .sort((a, b) => a.name.localeCompare(b.name, zh ? "zh-CN" : "en", { numeric: true }));
-  const totalPages = Math.max(1, Math.ceil(matching.length / pageSize));
-  const currentPage = Math.min(page, totalPages);
+  const shown = pageOf(matching, pageSize, page);
   return {
     search,
     setSearch,
     providers,
     providerFilter,
     setProviderFilter,
-    total: matching.length,
-    rows: matching.slice((currentPage - 1) * pageSize, currentPage * pageSize),
-    currentPage,
-    setPage,
-    pageSize,
-    setPageSize,
+    rows: shown.items,
+    pagination: {
+      page: shown.page,
+      pageSize,
+      total: matching.length,
+      onPageChange: setPage,
+      onPageSizeChange: setPageSize,
+    },
   };
+}
+
+function StorageClassList({
+  copy: c,
+  storages: { loading, error, refresh },
+  listing,
+  actions,
+}: {
+  copy: Copy;
+  storages: ReturnType<typeof useStorageClasses>;
+  listing: StorageListing;
+  actions: StorageActions;
+}) {
+  const s = storageCopy(c);
+  const zh = isZh(c);
+  const columnFilter = useColumnFilter();
+  return (
+    <>
+      <PageToolbar
+        placeholder={s.search}
+        value={listing.search}
+        onChange={listing.setSearch}
+        count={listing.pagination.total}
+        copy={c}
+        onRefresh={refresh}
+        refreshing={loading}
+      />
+      <StorageClassTable
+        listing={listing}
+        loading={loading}
+        failed={Boolean(error)}
+        s={s}
+        browseLabel={c.files.eyebrow}
+        onOpenProviderFilter={columnFilter.openFor("provider")}
+        actions={actions}
+      />
+      <Pagination {...listing.pagination} zh={zh} />
+      {columnFilter.openKey === "provider" && (
+        <ColumnFilterPopover
+          label={s.provider}
+          options={listing.providers.map((p) => ({ value: p, label: p }))}
+          selected={listing.providerFilter}
+          onChange={listing.setProviderFilter}
+          anchorRect={columnFilter.anchorRect}
+          onClose={columnFilter.close}
+          zh={zh}
+        />
+      )}
+    </>
+  );
 }
 
 export function StorageClassesPage({
@@ -314,16 +376,22 @@ export function StorageClassesPage({
   refreshKey?: number;
 }) {
   const s = storageCopy(c);
-  const zh = c === copy.zh;
-  const { classes, loading, error, refresh, remove } = useStorageClasses(refreshKey);
+  const zh = isZh(c);
+  const storages = useStorageClasses(refreshKey);
+  const { classes, error, refresh, remove } = storages;
   const listing = useStorageListing(classes, zh);
-  const columnFilter = useColumnFilter();
   const [editingClass, setEditingClass] = useState<StorageClass | null>(null);
 
   const selected = classes.find((sc) => sc.id === selectedName);
 
-  const handleDelete = async (storage: StorageClass) => {
-    if (await confirmInPage(s.deleteConfirm(storage.name), s.deleteLabel, zh)) await remove(storage);
+  const actions: StorageActions = {
+    onSelect: ({ id }) => onSelect(id),
+    onBrowseFiles: ({ id }) => onBrowseFiles(id),
+    onEdit: setEditingClass,
+    onDelete: async (storage) => {
+      const confirmed = await confirmInPage(s.deleteConfirm(storage.name), s.deleteLabel, zh);
+      if (confirmed) await remove(storage);
+    },
   };
 
   if (selected) {
@@ -335,62 +403,14 @@ export function StorageClassesPage({
   return (
     <div className="page-content resource-page storage-class-page">
       <StorageHeading s={s} onCreate={onCreate} />
-      {error && (
-        <div className="cert-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorNotice message={error} />
       <StorageOverview classCount={classes.length} providers={listing.providers} s={s} />
-      <PageToolbar
-        placeholder={s.search}
-        value={listing.search}
-        onChange={listing.setSearch}
-        count={listing.total}
-        copy={c}
-        onRefresh={refresh}
-        refreshing={loading}
-      />
-      <StorageClassTable
-        rows={listing.rows}
-        total={listing.total}
-        loading={loading}
-        failed={Boolean(error)}
-        s={s}
-        browseLabel={c.files.eyebrow}
-        providerFilterCount={listing.providerFilter.length}
-        onOpenProviderFilter={columnFilter.openFor("provider")}
-        onSelect={onSelect}
-        onBrowseFiles={onBrowseFiles}
-        onEdit={setEditingClass}
-        onDelete={(storage) => void handleDelete(storage)}
-      />
-      <Pagination
-        page={listing.currentPage}
-        pageSize={listing.pageSize}
-        total={listing.total}
-        onPageChange={listing.setPage}
-        onPageSizeChange={listing.setPageSize}
-        zh={zh}
-      />
-      {columnFilter.openKey === "provider" && (
-        <ColumnFilterPopover
-          label={s.provider}
-          options={listing.providers.map((p) => ({ value: p, label: p }))}
-          selected={listing.providerFilter}
-          onChange={listing.setProviderFilter}
-          anchorRect={columnFilter.anchorRect}
-          onClose={columnFilter.close}
-          zh={zh}
-        />
-      )}
+      <StorageClassList copy={c} storages={storages} listing={listing} actions={actions} />
       {editingClass && (
         <StorageClassCreatePage
           copy={c}
           initialStorageClass={editingClass}
-          onCreated={() => {
-            setEditingClass(null);
-            void refresh();
-          }}
+          onCreated={refresh}
           onBack={() => setEditingClass(null)}
         />
       )}

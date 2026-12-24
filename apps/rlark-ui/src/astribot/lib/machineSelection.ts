@@ -1,5 +1,5 @@
 import { bilingual } from "../i18n.js";
-import { machineUnseen, type Machine } from "./machine.js";
+import { joiningCluster, machineUnseen, type Machine } from "./machine.js";
 import { joinStageLabel, type NodeJoin } from "./nodeJoin.js";
 
 export type MachineSource = "all" | "scanned" | "manual";
@@ -28,9 +28,6 @@ export function machineKindLabel(kind: Machine["machine_type"], zh: boolean) {
   }[kind];
 }
 
-export const joiningCluster = (machine: Machine, clusterID: string) =>
-  machine.joining && machine.admit_cluster_id === clusterID;
-
 export const canJoinCluster = (machine: Machine, clusterID: string) =>
   machine.admissible && !joiningCluster(machine, clusterID);
 
@@ -54,11 +51,22 @@ export function stillJoinable(
   );
 }
 
-export const manualJoinRows = (joins: NodeJoin[], zh: boolean): ManualJoinRow[] =>
+// A scanned server joins over SSH too: its operation is then its NodeJoin's name.
+export const isJoinOf = (join: NodeJoin, machine: Machine) =>
+  join.metadata.name === machine.operation;
+
+// The unfinished SSH joins, but for those a scanned machine shows as its own. Once a join stops, only its own row
+// tells the stage and opens the record.
+export const manualJoinRows = (
+  joins: NodeJoin[],
+  scanned: Machine[],
+  zh: boolean,
+): ManualJoinRow[] =>
   joins
     .filter((join) => join.status?.phase !== "Succeeded")
+    .filter((join) => !scanned.some((machine) => machine.joining && isJoinOf(join, machine)))
     .map((join) => ({
-      record: join.metadata?.name ?? "",
+      record: join.metadata.name,
       name: join.spec.nodeName || join.spec.machine.address,
       address: join.spec.machine.address,
       user: join.spec.machine.user,

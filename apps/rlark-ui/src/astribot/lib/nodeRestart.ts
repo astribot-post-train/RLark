@@ -3,7 +3,7 @@
 // of it is the annotation rlark.io/restart-request-state. The console only writes that label and reads the records.
 import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
-import { formatRelativeTime } from "./stationDisplay.js";
+import { formatRelativeTime } from "./format.js";
 
 export const RESTART_REQUEST_LABEL = "rlark.io/restart-request";
 export const RESTART_STATE_ANNOTATION = "rlark.io/restart-request-state";
@@ -61,6 +61,31 @@ export interface NodeRestartProgress {
   doneAt?: string;
 }
 
+// The whole-machine restart of a station as its card shows and starts it.
+export interface StationRestart {
+  available: boolean;
+  pending: boolean;
+  blocked?: string;
+  request?: NodeRestartProgress;
+  outstanding?: NodeRestartOutstanding;
+  observation?: NodeRestartObservation;
+  start: () => void;
+}
+
+// The request made from this page has not come to an end.
+export const restartUnfinished = ({ request }: StationRestart) =>
+  request !== undefined && request.phase !== "done" && request.phase !== "failed";
+
+// Why another restart cannot be asked for now; "" when it can.
+export function restartBlockedReason(restart: StationRestart, zh: boolean): string {
+  if (restart.blocked) return restart.blocked;
+  if (!restartUnfinished(restart)) return "";
+  return bilingual(zh)(
+    "这次重启还没有结束，等它结束或失败后再提交新的请求",
+    "This restart has not finished; wait for it to end or fail before asking again",
+  );
+}
+
 // The restart records of a Node as its GET returns them, from labels and annotations only.
 export function readNodeRestart(
   labels?: Record<string, string>,
@@ -85,7 +110,7 @@ export function restartPhaseOf(
   if (recorded && record.done) return "done";
   if (recorded && record.failed) return "failed";
   if (recorded || state === "lowering" || state === "acting") return "acting";
-  if (state === "waiting" || state === "queued") return "waiting";
+  if (state === "waiting") return "waiting";
   return "";
 }
 
@@ -120,32 +145,6 @@ export function outstandingRestart(
   };
 }
 
-const restartPhases: Record<NodeRestartPhase, ZhEn> = {
-  submitted: ["已提交", "Submitted"],
-  waiting: ["等待中", "Waiting"],
-  acting: ["重启中", "Restarting"],
-  done: ["已重启", "Restarted"],
-  failed: ["失败", "Failed"],
-};
-
-export function restartPhaseLabel(phase: NodeRestartPhase, zh: boolean): string {
-  return restartPhases[phase][zh ? 0 : 1];
-}
-
-// A new request id every time: the tuner does a label value once, so a second click must not reuse the first one's
-// completed value. It is a Kubernetes label value: lowercase alphanumerics and dashes, well under 63 characters.
-export function newRestartRequestID(
-  now = Date.now(),
-  random = Math.random,
-): string {
-  const stamp = Math.floor(now / 1000).toString(36);
-  const suffix = Math.floor(random() * 0x1000000)
-    .toString(36)
-    .padStart(4, "0")
-    .slice(-4);
-  return `ui-${stamp}-${suffix}`;
-}
-
 // The identity binding the request needs before it writes anything: the Node the name resolves to now must be the
 // machine the station record is bound to (its UID reported by the agent), not a node of the same name that replaced it.
 export function restartUIDMatches(
@@ -155,14 +154,20 @@ export function restartUIDMatches(
   return Boolean(recorded) && recorded === observed;
 }
 
-// What the tile says of a request in each phase, and the explanation its tooltip carries. The done explanation ends
-// with when it finished.
-const requestPhases: Record<NodeRestartRequestPhase, { chip: ZhEn; explanation: ZhEn }> = {
+interface RequestPhaseText {
+  // What the tile says of a request made on this page, and the explanation its tooltip carries.
+  chip: ZhEn;
+  explanation: ZhEn;
+}
+// label: what a line says of a request read from the Node. The done explanation ends with when it finished.
+const requestPhases: Record<NodeRestartPhase, RequestPhaseText & { label: ZhEn }> &
+  Record<"sending" | "unconfirmed", RequestPhaseText> = {
   sending: {
     chip: ["请求中…", "sending…"],
     explanation: ["正在写入一次性重启请求标签", "Writing the one-shot restart request label"],
   },
   submitted: {
+    label: ["已提交", "Submitted"],
     chip: ["已提交", "submitted"],
     explanation: [
       "已写入节点标签 rlark.io/restart-request，等待 robot tuner 接手。节点配置不成立时它会拒绝，原因写在 rlark.io/restart-request-state。",
@@ -170,6 +175,7 @@ const requestPhases: Record<NodeRestartRequestPhase, { chip: ZhEn; explanation: 
     ],
   },
   waiting: {
+    label: ["等待中", "Waiting"],
     chip: ["等待中", "waiting"],
     explanation: [
       "Tuner 已排上这次重启，但被轮次、急停、故障或人员值守的条件挡住",
@@ -177,6 +183,7 @@ const requestPhases: Record<NodeRestartRequestPhase, { chip: ZhEn; explanation: 
     ],
   },
   acting: {
+    label: ["重启中", "Restarting"],
     chip: ["正在重启", "restarting"],
     explanation: [
       "Tuner 正在执行：停驱动、降下、下电并重启整机（节点只差 kubelet 重启时只重启 kubelet，不下电）",
@@ -184,6 +191,7 @@ const requestPhases: Record<NodeRestartRequestPhase, { chip: ZhEn; explanation: 
     ],
   },
   done: {
+    label: ["已重启", "Restarted"],
     chip: ["已重启", "restarted"],
     explanation: [
       "已重启（整机或只 kubelet，见 rlark.io/restart-request-state 的 kind），完成于",
@@ -191,6 +199,7 @@ const requestPhases: Record<NodeRestartRequestPhase, { chip: ZhEn; explanation: 
     ],
   },
   failed: {
+    label: ["失败", "Failed"],
     chip: ["失败", "failed"],
     explanation: ["这次重启失败，原因见节点记录", "The restart failed; see the Node's records"],
   },
@@ -202,6 +211,10 @@ const requestPhases: Record<NodeRestartRequestPhase, { chip: ZhEn; explanation: 
     ],
   },
 };
+
+export function restartPhaseLabel(phase: NodeRestartPhase, zh: boolean): string {
+  return bilingual(zh)(...requestPhases[phase].label);
+}
 
 // The long explanation of a request's state, for the tile's tooltip.
 function restartTooltip(

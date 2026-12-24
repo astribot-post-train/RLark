@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { IAMRole, IAMUser } from "./api";
 import type { UserAction } from "./IAMUsers";
 
-export type DialogKind = "create" | UserAction;
+type DialogKind = "create" | UserAction;
 export type DialogState = { kind: DialogKind; userId?: string } | null;
 export type UserForm = { username: string; displayName: string; role: IAMRole; password: string };
 export type IamOverlays = ReturnType<typeof useIamOverlays>;

@@ -1,8 +1,7 @@
 import { LoaderCircle } from "lucide-react";
-import type { Lang } from "../../i18n";
-import { clusterTypes } from "../api";
+import { Fact } from "../components/Fact";
+import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
-import type { NewClusterForm } from "../lib/clusterProvision";
 import type { newClusterSummary } from "../lib/newClusterForm";
 
 export function NewClusterActionButtons({
@@ -45,21 +44,18 @@ export function NewClusterActionButtons({
 }
 
 export function NewClusterSummaryCard({
-  form,
-  lang,
+  zh,
   submitted,
   summary,
   busy,
   onReset,
 }: {
-  form: NewClusterForm;
-  lang: Lang;
+  zh: boolean;
   submitted: boolean;
   summary: ReturnType<typeof newClusterSummary>;
   busy: boolean;
   onReset: () => void;
 }) {
-  const zh = lang === "zh";
   const t = bilingual(zh);
   const incomplete = summary.remaining > 0;
   return (
@@ -69,10 +65,9 @@ export function NewClusterSummaryCard({
           <small>{t("创建摘要", "Creation summary")}</small>
           <h3>{t("集群信息", "Cluster details")}</h3>
         </div>
-        <span className={`status ${incomplete ? "status-pending" : "status-online"}`}>
-          <i />
+        <StatusPill tone={incomplete ? "status-pending" : "status-online"}>
           {incomplete ? t("待完善", "Incomplete") : t("已就绪", "Ready")}
-        </span>
+        </StatusPill>
       </div>
       {submitted && incomplete && (
         <p className="new-cluster-summary-alert" role="status">
@@ -80,37 +75,18 @@ export function NewClusterSummaryCard({
         </p>
       )}
       <dl>
-        <div>
-          <dt>{t("类型", "Type")}</dt>
-          <dd>
-            {form.clusterType
-              ? clusterTypes.find((type) => type.value === form.clusterType)?.[lang]
-              : summary.clusterType}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("场地", "Site")}</dt>
-          <dd>{summary.site}</dd>
-        </div>
-        <div>
-          <dt>{t("集群名", "Cluster")}</dt>
-          <dd>
-            <code>{summary.cluster}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{t("首台机器", "First machine")}</dt>
-          <dd>
-            {summary.machine}
-            {summary.port && <small>:{summary.port}</small>}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("隧道端点", "Tunnel endpoint")}</dt>
-          <dd>
-            <code>{summary.tunnelEndpoint}</code>
-          </dd>
-        </div>
+        <Fact label={t("类型", "Type")}>{summary.clusterType}</Fact>
+        <Fact label={t("场地", "Site")}>{summary.site}</Fact>
+        <Fact label={t("集群名", "Cluster")}>
+          <code>{summary.cluster}</code>
+        </Fact>
+        <Fact label={t("首台机器", "First machine")}>
+          {summary.machine}
+          {summary.port && <small>:{summary.port}</small>}
+        </Fact>
+        <Fact label={t("隧道端点", "Tunnel endpoint")}>
+          <code>{summary.tunnelEndpoint}</code>
+        </Fact>
       </dl>
       <NewClusterActionButtons
         busy={busy}

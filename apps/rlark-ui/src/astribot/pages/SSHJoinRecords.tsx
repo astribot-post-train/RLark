@@ -1,9 +1,11 @@
 import { Server } from "lucide-react";
-import { nodeJoinsApi } from "../api";
+import { nodeJoinsApi } from "../joiningApi";
 import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
+import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { joinStageLabel, nodeJoinView, type NodeJoin } from "../lib/nodeJoin";
+import { MethodRecords } from "./JoinMethodShared";
 
 function joinPhaseText(join: NodeJoin, zh: boolean): string {
   const t = bilingual(zh);
@@ -34,25 +36,20 @@ function clearTexts(succeeded: boolean, zh: boolean) {
   };
 }
 
-type Run = (work: () => Promise<unknown>) => Promise<void>;
+type Run = ReturnType<typeof useAction>["run"];
 
-function SSHJoinProgress({
-  join,
-  pending,
-  zh,
-  run,
-  onCleared,
-  onRefresh,
-}: {
+type JoinRowProps = {
   join: NodeJoin;
   pending: boolean;
   zh: boolean;
   run: Run;
   onCleared: (steps: string[]) => void;
   onRefresh: () => Promise<void>;
-}) {
+};
+
+function SSHJoinProgress({ join, pending, zh, run, onCleared, onRefresh }: JoinRowProps) {
   const t = bilingual(zh);
-  const name = join.metadata!.name!;
+  const { name } = join.metadata;
   const view = nodeJoinView(join, zh ? "zh" : "en");
   const hostKey = join.status?.hostKey ?? "";
   const requestedBy = join.spec.requestedBy ?? "";
@@ -84,74 +81,58 @@ function SSHJoinProgress({
   );
 }
 
+function SSHJoinRow({ open, onToggle, ...row }: JoinRowProps & { open: boolean; onToggle: () => void }) {
+  const { join, zh } = row;
+  return (
+    <div className="cert-list-item">
+      <div className={"cert-list-row" + (open ? " expanded" : "")} onClick={onToggle}>
+        <span className="cert-list-icon">
+          <Server size={15} />
+        </span>
+        <span className="cert-list-name">
+          {join.spec.nodeName} · {join.spec.machine.address}
+        </span>
+        <small className={"cert-list-date" + (join.status?.phase === "Failed" ? " cert-error" : "")}>
+          {joinPhaseText(join, zh)}
+        </small>
+      </div>
+      {open && <SSHJoinProgress {...row} />}
+    </div>
+  );
+}
+
 // The cluster's SSH joins; the selected one is open under its row.
 export function SSHJoinRecords({
   joins,
   selected,
-  pending,
-  zh,
-  run,
   onSelect,
-  onCleared,
-  onRefresh,
-}: {
+  ...shared
+}: Omit<JoinRowProps, "join"> & {
   joins: NodeJoin[];
   selected: string;
-  pending: boolean;
-  zh: boolean;
-  run: Run;
   onSelect: (record: string) => void;
-  onCleared: (steps: string[]) => void;
-  onRefresh: () => Promise<void>;
 }) {
-  const t = bilingual(zh);
+  const { zh } = shared;
   if (joins.length === 0) return null;
   return (
-    <section className="join-method-records">
-      <header className="join-method-records-head">
-        <h4>{t("最近 SSH 入网", "Recent SSH joins")}</h4>
-        <span>{t(`${joins.length} 条记录`, `${joins.length} records`)}</span>
-      </header>
+    <MethodRecords title={bilingual(zh)("最近 SSH 入网", "Recent SSH joins")} count={joins.length} zh={zh}>
       <div className="join-ssh-records">
         <div className="cert-list">
           {joins.map((join) => {
-            const name = join.metadata!.name!;
+            const { name } = join.metadata;
             const open = name === selected;
             return (
-              <div key={name} className="cert-list-item">
-                <div
-                  className={"cert-list-row" + (open ? " expanded" : "")}
-                  onClick={() => onSelect(open ? "" : name)}
-                >
-                  <span className="cert-list-icon">
-                    <Server size={15} />
-                  </span>
-                  <span className="cert-list-name">
-                    {join.spec.nodeName} · {join.spec.machine.address}
-                  </span>
-                  <small
-                    className={
-                      "cert-list-date" + (join.status?.phase === "Failed" ? " cert-error" : "")
-                    }
-                  >
-                    {joinPhaseText(join, zh)}
-                  </small>
-                </div>
-                {open && (
-                  <SSHJoinProgress
-                    join={join}
-                    pending={pending}
-                    zh={zh}
-                    run={run}
-                    onCleared={onCleared}
-                    onRefresh={onRefresh}
-                  />
-                )}
-              </div>
+              <SSHJoinRow
+                key={name}
+                {...shared}
+                join={join}
+                open={open}
+                onToggle={() => onSelect(open ? "" : name)}
+              />
             );
           })}
         </div>
       </div>
-    </section>
+    </MethodRecords>
   );
 }

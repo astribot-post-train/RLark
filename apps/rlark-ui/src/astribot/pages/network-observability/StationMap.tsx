@@ -1,84 +1,29 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { bilingual } from "../../i18n";
 import type { stationClusterLabels, StationMember } from "../../lib/stationOverview";
 import type { StationTelemetryPath } from "../../lib/stationTelemetry";
 import type { StationLinkHistory } from "./linkHistory";
+import { stationLinkNeedsAttention } from "./linkMetrics";
 import {
   buildStationMap,
   rankStationLinks,
-  stationLinkNeedsAttention,
-  stationLinkPriority,
   stationLinkRows,
-  type StationLinkRow,
+  type StationNodeSelection,
 } from "./stationMap";
-import { StationLinkTrends } from "./StationLinkCharts";
-import { StationLinkDistribution } from "./StationLinkDistribution";
-import { StationLinkStatsTable } from "./StationLinkStatsTable";
+import { StationLinkAnalysis } from "./StationLinkAnalysis";
 import { StationMapCanvas } from "./StationMapCanvas";
+import { stationMapIDs } from "./stationMapIDs";
 import { StationMapInspector } from "./StationMapInspector";
 import { StationMapLegend, StationMapToolbar } from "./StationMapToolbar";
 import { StationSiteNetwork } from "./StationSiteNetwork";
+import { useStationMapScale } from "./useStationMapScale";
+import { useStationMapSelection } from "./useStationMapSelection";
 import "./station-map.css";
 import "./station-map-canvas.css";
 import "./station-map-inspector.css";
 import "./station-link-stats.css";
 import "./station-link-charts.css";
 import "./station-link-distribution.css";
-
-export type StationNodeSelection = {
-  source?: string;
-  reverse?: boolean;
-  target?: string;
-  site?: string;
-};
-
-// path is the node pair chosen on a link; without one the first pair is shown.
-type Selection = { kind: "link" | "site"; id: string; path?: string };
-
-function useElementWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const element = ref.current!;
-    const measure = () => setWidth(element.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  return { ref, width };
-}
-
-/** The links the overview lists: the worst of those with issues, or of all when none has any. */
-function linksToWatch(ranked: StationLinkRow[]) {
-  const attention = ranked.filter(({ edge }) => stationLinkNeedsAttention(edge.tone));
-  const observed = (attention.length ? attention : [...ranked])
-    .sort((a, b) => stationLinkPriority(a.edge.tone) - stationLinkPriority(b.edge.tone))
-    .slice(0, 3);
-  return { observed, hasAttention: attention.length > 0 };
-}
-
-/** What is open on the map, and moving the view and the focus with it. */
-function useMapSelection(id: string) {
-  const inspectorRef = useRef<HTMLElement>(null);
-  const [selection, setSelection] = useState<Selection>();
-  // On a narrow page the inspector is under the map, out of sight.
-  const revealInspector = () => {
-    if (window.matchMedia("(max-width: 1100px)").matches) {
-      requestAnimationFrame(() => inspectorRef.current?.scrollIntoView({ block: "nearest" }));
-    }
-  };
-  const selectLink = (linkID: string) => {
-    setSelection({ kind: "link", id: linkID });
-    revealInspector();
-  };
-  // Focus goes to what was open on the map: the list button that may have opened a link is gone by then.
-  const close = () => {
-    setSelection(undefined);
-    requestAnimationFrame(() => document.getElementById(`${id}-${selection?.kind}-${selection?.id}`)?.focus());
-  };
-  return { inspectorRef, selection, setSelection, selectLink, close };
-}
 
 function useStationLinks(
   paths: StationTelemetryPath[],
@@ -90,6 +35,17 @@ function useStationLinks(
   const all = useMemo(() => stationLinkRows(scene, siteLabel), [scene, siteLabel]);
   const links = alerts ? all.filter(({ edge }) => stationLinkNeedsAttention(edge.tone)) : all;
   return { scene, links, ranked: rankStationLinks(links) };
+}
+
+function MapCaption({ zh }: { zh: boolean }) {
+  return (
+    <footer className="station-map-caption">
+      {bilingual(zh)(
+        "出站从左侧站点发出，入站流回左侧站点。纵向链路以上方站点为准。Station 未采集丢包率。",
+        "Outbound starts at the site on the left (or above for vertical links). Inbound flows back to that site. Station does not measure packet loss.",
+      )}
+    </footer>
+  );
 }
 
 type Props = {
@@ -108,19 +64,13 @@ type Props = {
 export function StationMap({
   paths, stationPaths, members, history, now, inventory, labels, zh, paused, onInspect,
 }: Props) {
-  const id = useId();
-  const distributionID = `${id}-node-distribution`;
-  const siteNetworkID = `${id}-site-network`;
+  const ids = stationMapIDs(useId());
   const mapRef = useRef<HTMLDivElement>(null);
-  const canvas = useElementWidth();
-  const { inspectorRef, selection, setSelection, selectLink, close } = useMapSelection(id);
   const [alerts, setAlerts] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [zoom, setZoom] = useState(100);
-
   const { scene, links, ranked } = useStationLinks(paths, inventory, labels.site, alerts);
-  const selected = selection?.kind === "link" ? links.find(({ edge }) => edge.id === selection.id) : undefined;
-  const selectedSite = selection?.kind === "site" ? scene.cards.find((card) => card.id === selection.id) : undefined;
+  const selection = useStationMapSelection(ids, links, scene.cards);
+  const scale = useStationMapScale(scene.width);
 
   const inspect = (target: StationNodeSelection) => {
     const open = () => onInspect(target);
@@ -128,76 +78,40 @@ export function StationMap({
     else open();
   };
 
-  const fitScale = canvas.width ? Math.min(1.2, Math.max(0.85, canvas.width / scene.width)) : 1;
-  const renderScale = (fitScale * zoom) / 100;
-  const textScale = Math.min(1, 1.2 / renderScale);
-
   return (
     <div
       className="station-map"
       ref={mapRef}
       data-paused={paused}
-      style={{ "--station-map-ui-scale": textScale } as CSSProperties}
+      style={{ "--station-map-ui-scale": scale.textScale } as CSSProperties}
     >
       <StationMapToolbar
         mapRef={mapRef} zh={zh} siteCount={scene.cards.length} linkCount={links.length}
-        alerts={alerts} onAlerts={setAlerts} zoom={zoom} onZoom={setZoom}
+        alerts={alerts} onAlerts={setAlerts} zoom={scale.zoom} onZoom={scale.setZoom}
       />
       <StationMapLegend zh={zh} />
       <div className="station-map-body">
         <StationMapCanvas
-          id={id} canvasRef={canvas.ref} zh={zh} paused={paused} renderScale={renderScale}
-          scene={scene} links={links} history={history} now={now} siteLabel={labels.site}
-          selectedLinkID={selected?.edge.id} selectedSiteID={selectedSite?.id}
-          onSelectLink={selectLink}
-          onSelectSite={(site) => setSelection({ kind: "site", id: site })}
+          ids={ids} scene={scene} links={links} selection={selection} scale={scale}
+          history={history} now={now} siteLabel={labels.site} zh={zh} paused={paused}
         />
         <StationMapInspector
-          id={id} inspectorRef={inspectorRef} zh={zh}
-          distributionID={distributionID} siteNetworkID={siteNetworkID}
-          alerts={alerts} links={links} {...linksToWatch(ranked)} siteLabel={labels.site}
-          selected={selected} selectedSite={selectedSite} pathKey={selection?.path}
-          onPathKey={(path) => setSelection({ ...selection!, path })}
-          onSelectLink={selectLink} onClose={close} onInspect={inspect}
-          onExpandAll={() => setExpanded(true)}
+          ids={ids} links={ranked} alerts={alerts} selection={selection} siteLabel={labels.site} zh={zh}
+          onInspect={inspect} onExpandAll={() => setExpanded(true)}
         />
       </div>
-      <footer className="station-map-caption">
-        {bilingual(zh)(
-          "出站从左侧站点发出，入站流回左侧站点。纵向链路以上方站点为准。Station 未采集丢包率。",
-          "Outbound starts at the site on the left (or above for vertical links). Inbound flows back to that site. Station does not measure packet loss.",
-        )}
-      </footer>
-      {selectedSite && (
+      <MapCaption zh={zh} />
+      {selection.site && (
         <StationSiteNetwork
-          key={selectedSite.id} site={selectedSite.id} headingID={siteNetworkID}
+          key={selection.site.id} site={selection.site.id} headingID={ids.siteNetwork}
           inventory={members} scope={inventory} paths={stationPaths} labels={labels} zh={zh}
-          back={close} inspect={inspect}
+          back={selection.close} inspect={inspect}
         />
       )}
-      <div className="station-link-analysis">
-        {!selectedSite && (
-          <StationLinkTrends
-            links={ranked} selected={selected?.edge.id} history={history} now={now} zh={zh}
-            onSelect={(linkID) => setSelection({ kind: "link", id: linkID })}
-          >
-            {selected && (
-              <StationLinkDistribution
-                id={distributionID} link={selected} inventory={inventory}
-                labelSite={labels.site} zh={zh}
-              />
-            )}
-          </StationLinkTrends>
-        )}
-        <StationLinkStatsTable
-          id={id} links={ranked} selectedLinkID={selected?.edge.id} zh={zh}
-          expanded={expanded} onToggleExpand={() => setExpanded(!expanded)}
-          onSelectLink={(linkID) => {
-            selectLink(linkID);
-            requestAnimationFrame(() => inspectorRef.current?.focus());
-          }}
-        />
-      </div>
+      <StationLinkAnalysis
+        ids={ids} links={ranked} selection={selection} history={history} now={now}
+        inventory={inventory} siteLabel={labels.site} expanded={expanded} zh={zh} onExpand={setExpanded}
+      />
     </div>
   );
 }

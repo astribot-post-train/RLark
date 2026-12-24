@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  listNodeOperations,
   operationStatusClass,
   pollNodeOperation,
   readNodeOperations,
@@ -48,4 +49,14 @@ test("operations are read to the last page and listed newest first", async (t) =
   ]);
   assert.deepEqual((await readNodeOperations("c1")).map((item) => item.metadata.name), ["b", "c", "a"]);
   assert.match(urls[1], /continue=next/);
+});
+
+test("list pages follow continue to the last page", async (t) => {
+  const urls = serve(t, [
+    { items: [operation("join-rejoin-aaaa", "Running")], continue: "page-2" },
+    { items: [operation("join-rejoin-bbbb", "Failed")], continue: "" },
+  ]);
+  const items = await listNodeOperations("c1");
+  assert.deepEqual(urls.map((url) => new URL(url, "http://console.test").searchParams.get("continue")), [null, "page-2"]);
+  assert.deepEqual(items.map((item) => item.metadata.name), ["join-rejoin-aaaa", "join-rejoin-bbbb"]);
 });

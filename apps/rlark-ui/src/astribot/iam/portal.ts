@@ -3,38 +3,19 @@ import {
   clearAuthSession,
   currentLanguage,
   storeAuthSession,
-  UNAUTHORIZED_EVENT,
 } from "../../api.js";
 import { stripWebBase, withWebBase } from "../lib/webBase.js";
 import { bilingual } from "../i18n.js";
+import { browserHost, type PortalHost } from "./portalHost.js";
 
 const sessionPath = "/api/iam/session";
 const logoutPath = "/api/iam/logout";
 const requestTimeoutMs = 5000;
-const broadcastName = "astribot-iam";
 
 interface PortalSession {
   token?: string;
   role?: string;
   user?: { username?: string };
-}
-
-export interface PortalHost {
-  location: {
-    pathname: string;
-    search: string;
-    hash?: string;
-    replace(url: string): void;
-    reload(): void;
-  };
-  fetch(input: string, init: RequestInit): Promise<Response>;
-  onUnauthorized(
-    listener: (event: { stopImmediatePropagation(): void }) => void,
-  ): void;
-  cover(message: string): void;
-  onPageShow(callback: (persisted: boolean) => void): void;
-  onBroadcast(callback: (message: "login" | "logout") => void): void;
-  broadcastLogout(): void;
 }
 
 // What the console renders from. The server session alone decides: a timeout,
@@ -215,45 +196,6 @@ export function createIamPortal(host: PortalHost) {
   }
 
   return { signOut, returnToPortal: leave, enter, retry: refresh };
-}
-
-function coverPage(message: string): void {
-  let cover = document.getElementById("iam-portal-leaving");
-  if (!cover) {
-    cover = document.createElement("div");
-    cover.id = "iam-portal-leaving";
-    cover.setAttribute("role", "status");
-    Object.assign(cover.style, {
-      position: "fixed",
-      inset: "0",
-      zIndex: "2147483647",
-      display: "grid",
-      placeItems: "center",
-      background: "#f6f4fc",
-      color: "#403773",
-      font: "500 15px/1.5 system-ui, sans-serif",
-      pointerEvents: "auto",
-    });
-    document.body.append(cover);
-  }
-  cover.textContent = message;
-}
-
-function browserHost(): PortalHost {
-  const channel = new BroadcastChannel(broadcastName);
-  return {
-    location: window.location,
-    fetch: (input, init) => fetch(input, init),
-    onUnauthorized: (listener) =>
-      window.addEventListener(UNAUTHORIZED_EVENT, listener, true),
-    cover: coverPage,
-    onPageShow: (callback) =>
-      window.addEventListener("pageshow", (event) => callback(event.persisted)),
-    onBroadcast: (callback) => {
-      channel.onmessage = (event) => callback(event.data);
-    },
-    broadcastLogout: () => channel.postMessage("logout"),
-  };
 }
 
 // A built console that talks to a backend is only ever served behind Astribot IAM

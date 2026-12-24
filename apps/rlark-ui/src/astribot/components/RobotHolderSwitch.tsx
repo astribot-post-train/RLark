@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import type { CRDNode } from "../../types";
 import { stationsApi } from "../api";
 import { nodeLabel } from "../lib/displayName";
 import {
+  hasHolder,
   returnsOffline,
   robotHolderConfirm,
   robotHolderRefusal,
   robotHolderState,
   robotOfflineReturnConfirm,
+  type HolderNode,
   type RobotHolder,
 } from "../lib/robotHolder";
 import type { Machine } from "../lib/machine";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { bilingual } from "../i18n";
-import { nodeNetworkKey } from "../lib/nodeNetwork";
+import { keyOf } from "../lib/stationKeys";
 import "./robotHolder.css";
 
 // Asks every node's holder change at once and keeps the press's receipt: the refusals, or what was sent.
@@ -22,12 +23,12 @@ function useHolderChange(zh: boolean) {
   const [error, setError] = useState("");
   const [sent, setSent] = useState("");
   const [asking, setAsking] = useState<RobotHolder>();
-  const press = async (nodes: CRDNode[], holder: RobotHolder, sentText: string, offline = false) => {
+  const press = async (nodes: HolderNode[], holder: RobotHolder, sentText: string, offline = false) => {
     setAsking(undefined);
     setPending(true);
     setSent("");
     const results = await Promise.allSettled(
-      nodes.map((node) => stationsApi.setRobotHolder(node.metadata.name, node.metadata.namespace ?? "", holder, offline)),
+      nodes.map((node) => stationsApi.setRobotHolder(node.metadata.name, node.metadata.namespace!, holder, offline)),
     );
     const failed = results
       .flatMap((result, i) =>
@@ -45,7 +46,7 @@ function useHolderChange(zh: boolean) {
 }
 
 function HolderConfirm({ nodes, holder, zh, onAnswer }: {
-  nodes: CRDNode[];
+  nodes: HolderNode[];
   holder: RobotHolder;
   zh: boolean;
   onAnswer: (yes: boolean) => void;
@@ -62,7 +63,7 @@ function HolderConfirm({ nodes, holder, zh, onAnswer }: {
 }
 
 // One robot's slider: to the right RLark holds it, to the left its vendor does.
-export function RobotHolderSwitch({ node, machine, zh }: { node: CRDNode; machine?: Machine; zh: boolean }) {
+export function RobotHolderSwitch({ node, machine, zh }: { node: HolderNode; machine?: Machine; zh: boolean }) {
   const { pending, error, receipt, asking, setAsking, press, clear } = useHolderChange(zh);
   const [askingOffline, setAskingOffline] = useState(false);
   const state = robotHolderState(node, machine, zh);
@@ -121,14 +122,14 @@ export function RobotHolderSwitch({ node, machine, zh }: { node: CRDNode; machin
 // The robots of a list that pass between their vendor and RLark, all or the chosen ones at once: the same bar on every
 // page that lists nodes. nodes are those the page shows, chosen their keys (namespace/name).
 export function RobotHolderBar({ nodes, chosen, onChoose, zh }: {
-  nodes: CRDNode[];
+  nodes: HolderNode[];
   chosen: ReadonlySet<string>;
   onChoose: (keys: string[], on: boolean) => void;
   zh: boolean;
 }) {
   const { pending, error, receipt, asking, setAsking, press } = useHolderChange(zh);
-  const robots = nodes.filter((node) => node.metadata.labels?.["rlark.io/robot-holder"]);
-  const picked = robots.filter((node) => chosen.has(nodeNetworkKey(node)));
+  const robots = nodes.filter((node) => hasHolder(node.metadata.labels));
+  const picked = robots.filter((node) => chosen.has(keyOf(node)));
   if (!robots.length) return null;
   const t = bilingual(zh);
   const all = picked.length === robots.length;
@@ -139,7 +140,7 @@ export function RobotHolderBar({ nodes, chosen, onChoose, zh }: {
   return (
     <div className="robot-controls" role="group" aria-label={t("机器人归属", "Who holds the robots")}>
       <span>{t(`归属：已选 ${picked.length} / ${robots.length} 台`, `Robots' holder: ${picked.length} of ${robots.length} chosen`)}</span>
-      <button type="button" className="secondary-button" onClick={() => onChoose(robots.map(nodeNetworkKey), !all)}>
+      <button type="button" className="secondary-button" onClick={() => onChoose(robots.map(keyOf), !all)}>
         {all ? t("取消全选", "Choose none") : t("全选机器人", "Choose all robots")}
       </button>
       <button type="button" className="secondary-button" disabled={pending || !picked.length} onClick={() => setAsking("rlark")}>

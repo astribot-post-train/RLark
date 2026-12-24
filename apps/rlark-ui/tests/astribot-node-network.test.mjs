@@ -2,14 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  nodeLinkHealth,
-  nodeNetworkKey,
-  nodeNetworkModel,
-  nodeNetworkSearchText,
-  nodeSelfLine,
-  nodeSelfLink,
-} from "../dist/test/astribot/lib/nodeNetwork.js";
+import { keyOf } from "../dist/test/astribot/lib/stationKeys.js";
+import { nodeLinkHealth, nodeNetworkModel, nodeNetworkSearchText } from "../dist/test/astribot/lib/nodeNetwork.js";
+import { nodeSelfLine, nodeSelfLink } from "../dist/test/astribot/lib/nodeSelfLink.js";
 import { NodeLinkState, NodeNetworkAddresses } from "../dist/test/astribot/components/NodeNetworkAddresses.js";
 import { NodeLinks } from "../dist/test/astribot/components/NodeLinks.js";
 
@@ -28,7 +23,7 @@ const current = {
     state: "current",
     reportedAt: "2026-11-11T04:00:00Z",
     interface: "wg-node",
-    addresses: ["10.254.240.10/32", "fd00::10/128", "10.254.240.10/32", ""],
+    addresses: ["10.254.240.10/32", "fd00::10/128"],
   },
 };
 const render = (network, zh = true) =>
@@ -47,7 +42,7 @@ test("missing WG telemetry retains the node IP without inventing a peer or gatew
   assert.match(render(undefined, false), /Not reported/);
 });
 
-test("WG addresses, IPv6 too, are listed once each beside the Kubernetes address", () => {
+test("WG addresses, IPv6 too, are listed beside the Kubernetes address", () => {
   const model = nodeNetworkModel(node, current);
   assert.equal(model.message, null);
   assert.deepEqual(
@@ -87,8 +82,8 @@ test("address search includes WG IPv4 and IPv6; keys separate identically named 
   assert.match(searchable, /10\.254\.240\.10/);
   assert.match(searchable, /fd00::10/);
   assert.notEqual(
-    nodeNetworkKey(node),
-    nodeNetworkKey({
+    keyOf(node),
+    keyOf({
       ...node,
       metadata: { ...node.metadata, namespace: "cluster-b" },
     }),

@@ -1,5 +1,5 @@
 import { cameraViewNames } from "./cameras.js";
-import type { ZhEn } from "../i18n.js";
+import { labelOf, type ZhEn } from "../i18n.js";
 
 export interface BodyCapabilities {
   version: number;
@@ -41,5 +41,5 @@ const partNames: Record<string, ZhEn> = {
 };
 
 export function partLabel(id: string, zh: boolean): string {
-  return partNames[id]?.[zh ? 0 : 1] ?? id;
+  return labelOf(partNames, id, zh);
 }

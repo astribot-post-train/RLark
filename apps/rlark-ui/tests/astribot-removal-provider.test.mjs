@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as nodeRemoval from "../dist/test/astribot/lib/nodeRemoval.js";
-import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
+import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
 import { randomUUID } from "../dist/test/astribot/lib/randomUUID.js";
-import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
+import { fakeWindow, loadModule, mountHook, pollingOn, settled } from "./react-hooks.mjs";
 
 const removal = (name, phase, { ageHours = 1, nodeName = "worker-1" } = {}) => ({
   metadata: { name, creationTimestamp: new Date(Date.now() - ageHours * 3600_000).toISOString() },
@@ -16,19 +16,25 @@ async function mountProvider({ pages, removeNode }) {
   const browser = fakeWindow();
   const requestIDs = [];
   const api = {
-    stationsApi: { listNodeOperations: async (_cluster, _signal, token) => pages()[token ?? 0] },
-    selfHealApi: { removeNode: (_cluster, _node, requestID) => (requestIDs.push(requestID), removeNode()) },
+    stationsApi: {
+      listNodeOperations: async (_cluster, _signal, token) => pages()[token ?? 0],
+      removeNode: (_cluster, _node, requestID) => (requestIDs.push(requestID), removeNode()),
+    },
   };
-  const mounted = mountHook("components/RemovalProgress.tsx", {
+  const globals = { window: browser.window, sessionStorage: browser.sessionStorage, document: { hidden: false } };
+  const shared = {
     "../api": api,
     "../lib/nodeRemoval": nodeRemoval,
-    "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./robotRejoinTask.js": robotRejoinTask }),
+    "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
+    "../lib/pollSerially": pollingOn(browser),
     "../lib/randomUUID": { randomUUID },
     "../i18n": { bilingual: (zh) => (chinese, english) => (zh ? chinese : english) },
     "./removalProgressContext": { RemovalProgressContext: { Provider: "Provider" } },
-  }, (module) => module.RemovalProgressProvider({ zh: false, children: null }), {
-    window: browser.window, sessionStorage: browser.sessionStorage, document: { hidden: false },
-  });
+  };
+  shared["./removalEntries"] = loadModule("components/removalEntries.ts", shared, globals);
+  const mounted = mountHook("components/RemovalProgress.tsx", (react) => ({
+    ...shared, "./useRemovalStore": loadModule("components/useRemovalStore.ts", { react, ...shared }, globals),
+  }), (module) => module.RemovalProgressProvider({ zh: false, children: null }), globals);
   const progress = () => mounted.current.props.value;
   progress().registerClusters(["cluster"]);
   await settled();

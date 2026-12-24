@@ -1,5 +1,5 @@
 // The mock console's site network: three sites, their hubs, and a discovery scan that runs on a clock.
-import type { SiteDiscoveryScan } from "./api";
+import type { SiteDiscoveryScan } from "./siteNetworkApi";
 import { conflict, json, notFound, type Route } from "./mockResponses.js";
 
 const mockSiteNetwork = {

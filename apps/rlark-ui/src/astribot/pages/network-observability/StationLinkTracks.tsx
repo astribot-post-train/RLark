@@ -6,7 +6,7 @@ import {
   type StationLinkMetric,
   type StationLinkPoint,
 } from "./linkHistory";
-import { formatByteRate, formatRttMs, linkWords } from "./stationMap";
+import { linkFormatters, linkWords } from "./linkText";
 
 type Plot = {
   start: number;
@@ -23,6 +23,7 @@ type Track = {
 
 function linkTracks(samples: StationLinkPoint[], zh: boolean): Track[] {
   const t = bilingual(zh);
+  const { rate, rtt } = linkFormatters(zh);
   const drawn = stationLinkTrendMetrics(samples);
   const tracks: Track[] = [
     {
@@ -31,12 +32,12 @@ function linkTracks(samples: StationLinkPoint[], zh: boolean): Track[] {
         { key: "outbound", label: t(...linkWords.outbound) },
         { key: "inbound", label: t(...linkWords.inbound) },
       ],
-      format: (rate) => formatByteRate(rate, zh),
+      format: rate,
     },
     {
       title: "HTTP RTT",
       series: [{ key: "maxRttMs", label: "HTTP RTT" }],
-      format: (ms) => formatRttMs(ms, zh),
+      format: rtt,
     },
   ];
   return tracks.filter(({ series }) => series.some(({ key }) => drawn.includes(key)));
@@ -71,13 +72,13 @@ function TrackPlot({ track, plot }: { track: Track; plot: Plot }) {
           ))}
         </svg>
         {traces.flatMap(({ key, label, points }) =>
-          points.map(({ cx, cy, time, value }) => (
+          points.map(({ x: left, y: top, time, value }) => (
             <i
               key={`${key}/${time}`}
               data-direction={key}
               className="station-chart-point"
               data-active={reading?.time === time}
-              style={{ left: `${cx}%`, top: `${cy}%` }}
+              style={{ left: `${left}%`, top: `${top}%` }}
               title={`${label} · ${clock.format(time)} · ${format(value)}`}
             />
           )),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { machinesApi } from "../api";
+import { machinesApi } from "../joiningApi";
 import { machineLANAddresses } from "../lib/machineLAN";
 import type { Machine } from "../lib/machine";
 

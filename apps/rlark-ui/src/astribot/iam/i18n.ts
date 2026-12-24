@@ -125,6 +125,7 @@ const messages = {
   allRoles: ["全部角色", "All roles"],
   allStatuses: ["全部状态", "All statuses"],
   noMatch: ["没有匹配的结果", "No matching results"],
+  clearFilters: ["清除筛选条件", "Clear filters"],
   loading: ["正在加载…", "Loading…"],
   retry: ["重试", "Retry"],
   edit: ["编辑", "Edit"],
@@ -213,14 +214,12 @@ const messages = {
   ],
   showPassword: ["显示密码", "Show password"],
   hidePassword: ["隐藏密码", "Hide password"],
-  logout: ["退出登录", "Sign out"],
   count: ["位用户", "users"],
   eventCountSuffix: ["条记录", "events"],
   loginExpired: [
     "登录状态已失效，请重新登录。",
     "Your session has expired. Sign in again.",
   ],
-  requestFailed: ["请求失败，请稍后重试。", "The request failed. Try again."],
   invalidLoginResponse: [
     "登录服务返回了无效响应。",
     "The sign-in service returned an invalid response.",

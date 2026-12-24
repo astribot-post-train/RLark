@@ -98,33 +98,48 @@
   font-size: 9px;
 }
 
+/* The pills of every tab: their shape and tones. The profile's and the matrix's own sizes are with their tabs. */
 .iam-pill,
-.iam-self-pill {
+.iam-self-pill,
+.iam-profile-role,
+.iam-profile-status,
+.iam-access-chip {
   display: inline-flex;
   align-items: center;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.iam-pill,
+.iam-self-pill {
   min-height: 23px;
   width: max-content;
   max-width: 100%;
   padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--muted);
   font-size: 11px;
   font-weight: 650;
-  white-space: nowrap;
 }
 
-.iam-pill.is-admin {
+.iam-pill.is-admin,
+.iam-profile-role.admin,
+.iam-access-chip.full {
   background: var(--blue-bg);
   color: var(--blue);
 }
 
-.iam-pill.is-active {
+.iam-pill.is-active,
+.iam-profile-status,
+.iam-profile-result,
+.iam-access-chip.write {
   background: var(--green-soft);
   color: var(--green-ink);
 }
 
-.iam-pill.is-disabled {
+.iam-pill.is-disabled,
+.iam-profile-status.disabled,
+.iam-profile-result.failure {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -139,7 +154,9 @@
   white-space: nowrap;
 }
 
-.iam-status i {
+.iam-status i,
+.iam-profile-status i,
+.iam-session-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -150,7 +167,8 @@
   background: var(--green);
 }
 
-.iam-status.disabled i {
+.iam-status.disabled i,
+.iam-profile-status.disabled i {
   background: var(--danger);
 }
 
@@ -175,7 +193,6 @@
   font-size: 12px;
 }
 
-.iam-iam-card-icon,
 .iam-card-icon {
   width: 34px;
   height: 34px;
@@ -315,19 +332,20 @@
   font-size: 11px;
 }
 
-.iam-session-row {
+.iam-session-row,
+.iam-profile-session-row {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  padding: 8px 0;
   border-top: 1px solid var(--line);
 }
 
+.iam-session-row {
+  gap: 9px;
+  padding: 8px 0;
+}
+
 .iam-session-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
   background: var(--green);
 }
 

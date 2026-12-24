@@ -1,40 +1,33 @@
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Camera } from "lucide-react";
 import { NodeName } from "../components/NodeName";
 import type { CRDNode } from "../../types";
-import { bilingual } from "../i18n";
+import { bilingual, type ZhEn } from "../i18n";
 import {
   fleetAlertLabel,
   type FleetStation,
   type StationFleetMeta,
 } from "../lib/stationFleet";
+import { cameraReportOf } from "../lib/stationCameras";
 import { computeVirtualWindow } from "../lib/virtualWindow";
-import {
-  stationPhaseLabel,
-  stationStatusClass,
-  stationUptime,
-} from "../lib/stationDisplay";
+import { stationUptime } from "../lib/stationDisplay";
+import { hasHolder } from "../lib/robotHolder";
 import {
   isRobotNode,
-  robotPowerActionBlocked,
   robotPowerActions,
-  robotPowerShortLabel,
-  robotPowerState,
   type RobotPowerAction,
 } from "../lib/robotPower";
 import { stationExpanderID } from "../lib/stationElementIDs";
+import { sampleClock } from "../lib/stationFormat";
 import { keyOf } from "../lib/stationKeys";
-import { stationTileState } from "../lib/stationTile";
+import { actualPowerPill, stationTileState, type StationTileState } from "../lib/stationTile";
+import { RobotPowerButton } from "./RobotPowerButton";
+import { PhaseStatus } from "./StationFields";
 import "./StationsTableView.css";
 
 const ROW_HEIGHT = 50;
 
-const columns: (readonly [zh: string, en: string])[] = [
+const columns: ZhEn[] = [
   ["", ""],
   ["节点 / 集群", "Node / Cluster"],
   ["型号 / 区域", "Model / Zone"],
@@ -71,26 +64,10 @@ type RowProps = RowActions & {
   rechecking: boolean;
 };
 
-function PowerPill({
-  item,
-  powerBucket,
-  offline,
-  zh,
-}: {
-  item: FleetStation;
-  powerBucket: StationFleetMeta["powerBucket"];
-  offline: boolean;
-  zh: boolean;
-}) {
-  const t = bilingual(zh);
-  if (offline) {
-    return <span className="station-tile-pill is-actual is-offline">{t("离线", "Offline")}</span>;
-  }
-  return (
-    <span className={`station-tile-pill is-actual is-${powerBucket === "running" ? "ready" : powerBucket}`}>
-      {robotPowerShortLabel(robotPowerState(item.labels), zh) || t("未上报", "No report")}
-    </span>
-  );
+function PowerPill({ tile, zh }: { tile: StationTileState; zh: boolean }) {
+  const { tone, text } = actualPowerPill(tile, zh);
+  // A row marks a robot that has not reported like one that cannot be read.
+  return <span className={`station-tile-pill is-actual is-${tone === "none" ? "unknown" : tone}`}>{text}</span>;
 }
 
 function CameraButton({
@@ -110,8 +87,7 @@ function CameraButton({
   const label = () => {
     if (offline) return t("离线", "Offline");
     if (cameraFault) return t("异常", "Fault");
-    const reported = item.annotations?.["rlark.io/cameras"] || item.site?.cameras;
-    return reported ? t("预览", "Preview") : t("未上报", "No report");
+    return cameraReportOf(item) ? t("预览", "Preview") : t("未上报", "No report");
   };
   return (
     <button
@@ -124,25 +100,6 @@ function CameraButton({
       {label()}
     </button>
   );
-}
-
-function PowerButtons({ item, busy, zh, onPower }: Pick<RowProps, "item" | "busy" | "zh" | "onPower">) {
-  const power = robotPowerState(item.labels);
-  return robotPowerActions.map(({ action, zh: zhLabel, en }) => {
-    const blocked = robotPowerActionBlocked(action, power, zh);
-    const label = bilingual(zh)(zhLabel, en);
-    return (
-      <button
-        key={action}
-        type="button"
-        disabled={busy || Boolean(blocked)}
-        title={blocked || label}
-        onClick={() => onPower(item, action, label)}
-      >
-        {label}
-      </button>
-    );
-  });
 }
 
 function RecoveryButtons({
@@ -163,37 +120,23 @@ function RecoveryButtons({
 
 function LastReport({ heartbeatMs, zh }: { heartbeatMs: number; zh: boolean }) {
   if (!heartbeatMs) return <small>—</small>;
-  const lastSeen = new Date(heartbeatMs);
   return (
-    <small title={lastSeen.toLocaleString()}>
-      {lastSeen.toLocaleTimeString(zh ? "zh-CN" : "en-GB")}
-    </small>
+    <small title={new Date(heartbeatMs).toLocaleString()}>{sampleClock(zh).format(heartbeatMs)}</small>
   );
 }
 
-function StationRow({
-  item, meta, node, rowIndex, chosen, now, zh, busy, rechecking,
-  onChoose, onPower, onPreview, holder, onDetails, onRecheck, onRejoin,
-}: RowProps) {
-  const t = bilingual(zh);
+function IdentityCells({ item, node, robot, chosen, zh, onChoose, holder }: Pick<
+  RowProps, "item" | "node" | "chosen" | "zh" | "onChoose" | "holder"
+> & { robot: boolean }) {
   const { namespace, name } = item.metadata;
-  // The card's rule: power and camera states of a robot the plane does not see are only its last report.
-  const { phase, offline } = stationTileState(item, item.labels);
-  const robot = isRobotNode(item.labels) && phase !== "Retired";
-  const alertLabel = fleetAlertLabel(meta, zh);
   return (
-    <div
-      role="row"
-      aria-rowindex={rowIndex}
-      className="stations-table-row stations-table-columns"
-      data-severity={meta.alertSeverity}
-    >
+    <>
       <span role="cell">
-        {(robot || item.labels?.["rlark.io/robot-holder"]) && (
+        {(robot || hasHolder(item.labels)) && (
           <input
             type="checkbox"
             checked={chosen}
-            aria-label={t(`选中 ${name}`, `Select ${name}`)}
+            aria-label={bilingual(zh)(`选中 ${name}`, `Select ${name}`)}
             onChange={(event) => onChoose(item, event.target.checked)}
           />
         )}
@@ -205,37 +148,75 @@ function StationRow({
         <small>{item.clusterName || namespace}</small>
         {holder?.(item)}
       </span>
+    </>
+  );
+}
+
+function ActionsCell({
+  item, tile, robot, busy, rechecking, zh, onPower, onRecheck, onRejoin, onDetails,
+}: Pick<
+  RowProps, "item" | "busy" | "rechecking" | "zh" | "onPower" | "onRecheck" | "onRejoin" | "onDetails"
+> & { tile: StationTileState; robot: boolean }) {
+  return (
+    <span role="cell" className="stations-table-actions">
+      {robot && tile.phase === "Bound" && robotPowerActions.map((action) => (
+        <RobotPowerButton
+          key={action.action}
+          item={action}
+          powerNow={tile.power}
+          disabled={busy}
+          zh={zh}
+          onPress={(pressed, label) => onPower(item, pressed, label)}
+        />
+      ))}
+      {tile.phase === "Offline" && (
+        <RecoveryButtons item={item} rechecking={rechecking} zh={zh} onRecheck={onRecheck} onRejoin={onRejoin} />
+      )}
+      <button
+        id={stationExpanderID(item)}
+        type="button"
+        className="stations-table-details"
+        aria-haspopup="dialog"
+        onClick={() => onDetails(item)}
+      >
+        {bilingual(zh)("详情", "Details")}
+      </button>
+    </span>
+  );
+}
+
+function StationRow(row: RowProps) {
+  const { item, meta, now, zh } = row;
+  const t = bilingual(zh);
+  // The card's rule: power and camera states of a robot the plane does not see are only its last report.
+  const tile = stationTileState(item, item.labels);
+  const { phase, offline } = tile;
+  const robot = isRobotNode(item.labels) && phase !== "Retired";
+  const alertLabel = fleetAlertLabel(meta, zh);
+  return (
+    <div
+      role="row"
+      aria-rowindex={row.rowIndex}
+      className="stations-table-row stations-table-columns"
+      data-severity={meta.alertSeverity}
+    >
+      <IdentityCells {...row} robot={robot} />
       <span role="cell">
         <strong>{meta.model || "—"}</strong>
         <small>{meta.zone || "—"}</small>
       </span>
       <span role="cell">
-        <span className={`status ${stationStatusClass(phase)}`}>
-          <i />
-          {stationPhaseLabel(phase, zh)}
-        </span>
+        <PhaseStatus phase={phase} zh={zh} />
         {alertLabel && (
           <small className="stations-table-alert" title={alertLabel}>
             {alertLabel}
           </small>
         )}
       </span>
+      <span role="cell">{robot ? <PowerPill tile={tile} zh={zh} /> : "—"}</span>
       <span role="cell">
         {robot ? (
-          <PowerPill item={item} powerBucket={meta.powerBucket} offline={offline} zh={zh} />
-        ) : (
-          "—"
-        )}
-      </span>
-      <span role="cell">
-        {robot ? (
-          <CameraButton
-            item={item}
-            cameraFault={meta.cameraFault}
-            offline={offline}
-            zh={zh}
-            onPreview={onPreview}
-          />
+          <CameraButton item={item} cameraFault={meta.cameraFault} offline={offline} zh={zh} onPreview={row.onPreview} />
         ) : (
           "—"
         )}
@@ -246,28 +227,13 @@ function StationRow({
         </strong>
         <LastReport heartbeatMs={meta.heartbeatMs} zh={zh} />
       </span>
-      <span role="cell" className="stations-table-actions">
-        {robot && phase === "Bound" && (
-          <PowerButtons item={item} busy={busy} zh={zh} onPower={onPower} />
-        )}
-        {phase === "Offline" && (
-          <RecoveryButtons item={item} rechecking={rechecking} zh={zh} onRecheck={onRecheck} onRejoin={onRejoin} />
-        )}
-        <button
-          id={stationExpanderID(item)}
-          type="button"
-          className="stations-table-details"
-          aria-haspopup="dialog"
-          onClick={() => onDetails(item)}
-        >
-          {t("详情", "Details")}
-        </button>
-      </span>
+      <ActionsCell {...row} tile={tile} robot={robot} />
     </div>
   );
 }
 
-function useScrollViewport() {
+// The scroll area and the rows of a list of rowCount in view in it.
+function useVisibleRows(rowCount: number) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(650);
   const [scrollTop, setScrollTop] = useState(0);
@@ -282,19 +248,32 @@ function useScrollViewport() {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return { ref, height, scrollTop, setScrollTop };
+  // A filter can shorten the list under the scroll position before the browser reports the new one.
+  const boundedTop = Math.min(scrollTop, Math.max(0, rowCount * ROW_HEIGHT - height));
+  const visible = computeVirtualWindow({
+    totalCount: rowCount,
+    scrollTop: boundedTop,
+    viewportHeight: height,
+    rowHeight: ROW_HEIGHT,
+    overscan: 8,
+  });
+  return { ref, setScrollTop, ...visible };
+}
+
+function TableHead({ zh }: { zh: boolean }) {
+  return (
+    <div className="stations-table-head stations-table-columns" role="row" aria-rowindex={1}>
+      {columns.map((column) => (
+        <span key={column[1]} role="columnheader">
+          {bilingual(zh)(...column)}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 export function StationsTableView({
-  items,
-  metaByKey,
-  nodesByKey,
-  chosen,
-  now,
-  zh,
-  restartBusy,
-  recheckKey,
-  ...actions
+  items, metaByKey, nodesByKey, chosen, now, zh, restartBusy, recheckKey, ...actions
 }: RowActions & {
   items: FleetStation[];
   metaByKey: ReadonlyMap<string, StationFleetMeta>;
@@ -305,28 +284,30 @@ export function StationsTableView({
   restartBusy: (item: FleetStation) => boolean;
   recheckKey: string;
 }) {
-  const t = bilingual(zh);
-  const { ref, height, scrollTop, setScrollTop } = useScrollViewport();
-  // A filter can shorten the list under the scroll position before the browser reports the new one.
-  const boundedTop = Math.min(
-    scrollTop,
-    Math.max(0, items.length * ROW_HEIGHT - height),
-  );
-  const { startIndex, endIndex, offsetTop, totalHeight } = computeVirtualWindow(
-    {
-      totalCount: items.length,
-      scrollTop: boundedTop,
-      viewportHeight: height,
-      rowHeight: ROW_HEIGHT,
-      overscan: 8,
-    },
-  );
-
+  const { ref, setScrollTop, startIndex, endIndex, offsetTop, totalHeight } = useVisibleRows(items.length);
+  const row = (item: FleetStation, index: number) => {
+    const key = keyOf(item);
+    return (
+      <StationRow
+        key={key}
+        item={item}
+        meta={metaByKey.get(key)!}
+        node={nodesByKey[key]}
+        rowIndex={startIndex + index + 2}
+        chosen={chosen.has(key)}
+        now={now}
+        zh={zh}
+        busy={restartBusy(item)}
+        rechecking={recheckKey === key}
+        {...actions}
+      />
+    );
+  };
   return (
     <div
       className="stations-fleet-table"
       role="table"
-      aria-label={t("场站列表", "Station list")}
+      aria-label={bilingual(zh)("场站列表", "Station list")}
       aria-rowcount={items.length + 1}
     >
       <div
@@ -335,44 +316,10 @@ export function StationsTableView({
         tabIndex={0}
         onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
       >
-        <div
-          className="stations-table-head stations-table-columns"
-          role="row"
-          aria-rowindex={1}
-        >
-          {columns.map((column) => (
-            <span key={column[1]} role="columnheader">
-              {t(...column)}
-            </span>
-          ))}
-        </div>
-        <div
-          className="stations-table-spacer"
-          style={{ height: totalHeight }}
-          role="rowgroup"
-        >
-          <div
-            style={{ transform: `translateY(${offsetTop}px)` }}
-            role="presentation"
-          >
-            {items.slice(startIndex, endIndex).map((item, index) => {
-              const key = keyOf(item);
-              return (
-                <StationRow
-                  key={key}
-                  item={item}
-                  meta={metaByKey.get(key)!}
-                  node={nodesByKey[key]}
-                  rowIndex={startIndex + index + 2}
-                  chosen={chosen.has(key)}
-                  now={now}
-                  zh={zh}
-                  busy={restartBusy(item)}
-                  rechecking={recheckKey === key}
-                  {...actions}
-                />
-              );
-            })}
+        <TableHead zh={zh} />
+        <div className="stations-table-spacer" style={{ height: totalHeight }} role="rowgroup">
+          <div style={{ transform: `translateY(${offsetTop}px)` }} role="presentation">
+            {items.slice(startIndex, endIndex).map(row)}
           </div>
         </div>
       </div>

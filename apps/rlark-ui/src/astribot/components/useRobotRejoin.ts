@@ -7,7 +7,7 @@ import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import { clusterForStation, stationPhase, stationRecoveryHint } from "../lib/stationDisplay";
 import { keyOf } from "../lib/stationKeys";
 import { assessRobotRejoin } from "../lib/robotRejoin";
-import { findRejoins, submitRejoin, type RejoinRobot } from "../lib/robotRejoinRequest";
+import { findRejoins, submitRejoin } from "../lib/robotRejoinRequest";
 import {
   readRejoinTracks,
   rejoinBusy,
@@ -15,6 +15,7 @@ import {
   rejoinObservation,
   removeRejoinTrack,
   writeRejoinTrack,
+  type RejoinRobot,
   type RobotRejoinCardState,
   type RobotRejoinTrack,
 } from "../lib/robotRejoinTask";
@@ -76,7 +77,7 @@ function useRejoinPolling({ tasks, latest, say, commit }: RejoinTasks) {
     misses.current[key] = (misses.current[key] ?? 0) + 1;
     if (misses.current[key] !== REJOIN_MISS_LIMIT) return;
     const task = latest.current[key];
-    if (task?.track?.operationName !== operationName || task.confirmed) return;
+    if (task?.track?.operationName !== operationName || task.operation) return;
     const seconds = (REJOIN_MISS_LIMIT * REJOIN_POLL_MS) / 1000;
     const error = say(
       `重接已提交，但 ${seconds} 秒内没有读到 NodeOperation ${operationName}。没有把它显示成进行中的阶段。可再试一次，或使用手动重新接入。`,
@@ -89,7 +90,7 @@ function useRejoinPolling({ tasks, latest, say, commit }: RejoinTasks) {
       const operation = await stationsApi.getNodeOperation(track.operationName, track.clusterID, signal);
       if (signal.aborted) return;
       misses.current[key] = 0;
-      commit(key, { track, operation, confirmed: true });
+      commit(key, { track, operation });
     } catch (reason) {
       if (!signal.aborted && reason instanceof ApiError && reason.status === 404) missed(key, track);
     }
@@ -179,18 +180,7 @@ function useRejoinDiscovery(
   }, [siteDataState, items, clusters]);
 }
 
-export function useRobotRejoin({
-  items,
-  clusters,
-  siteDataState,
-  siteDataStateOf,
-  now,
-  zh,
-  isRobotItem,
-  siteNodeOf,
-  admissionOf,
-  labelsOf,
-}: {
+interface RobotRejoinInputs {
   items: StationItem[];
   clusters: ClusterSummary[];
   siteDataState: SiteDataState;
@@ -201,7 +191,11 @@ export function useRobotRejoin({
   siteNodeOf: (item: StationItem) => SiteNode | undefined;
   admissionOf: (item: StationItem) => NodeAdmission | undefined;
   labelsOf: (item: StationItem) => Record<string, string> | undefined;
-}) {
+}
+
+export function useRobotRejoin({
+  items, clusters, siteDataState, siteDataStateOf, now, zh, isRobotItem, siteNodeOf, admissionOf, labelsOf,
+}: RobotRejoinInputs) {
   const [rejoinNotice, setRejoinNotice] = useState<Record<string, string>>({});
   const store = useRejoinTasks(zh);
   const resetMisses = useRejoinPolling(store);

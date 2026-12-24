@@ -20,9 +20,6 @@ import {
   extractTrendSeries,
 } from "../../dist/test/astribot/lib/networkTopology.js";
 import { POLL_INTERVAL_MS, NetworkObservabilityController } from "../../dist/test/astribot/lib/networkController.js";
-import {
-  shouldShowRegistryFallback,
-} from "../../dist/test/astribot/pages/network-observability/model.js";
 
 function createStorage() {
   const values = new Map();
@@ -249,10 +246,6 @@ test("admin routing and deep-link helpers preserve cluster and node UID paramete
 });
 
 test("404 fallback preserves the node UID in the network route", async () => {
-  assert.equal(
-    shouldShowRegistryFallback({ disabled: true, errorStatus: 404 }),
-    true,
-  );
   const telemetryUid = "registry-uid";
   assert.equal(
     buildNetworkObservabilityPath({ cluster: "cluster-a", node: telemetryUid }),
@@ -624,6 +617,18 @@ test("controller handles 404 disabled state, stops polling, and starts again on 
   assert.equal(fakeTimers.pending.size, 1);
 
   controller.stop();
+});
+
+test("a refused overview is an error to show, not Pod metrics that are switched off", async (t) => {
+  for (const status of [401, 403]) {
+    const api = { getOverview: async () => { throw new ApiError(status, "refused"); } };
+    const controller = createController(t, api, createVisibilityTarget(false), createFakeTimers());
+    controller.start();
+    await flushMicrotasks();
+    const { disabled, error } = controller.getState();
+    assert.deepEqual({ disabled, status: error.status }, { disabled: false, status });
+    controller.stop();
+  }
 });
 
 test("business and diagnostic overlays toggle independently and preserve source independence", () => {

@@ -1,4 +1,5 @@
-/* What StationRecords.tsx shows: the cluster's node operations with their drawer, and the admission records. */
+/* What NodeOperations.tsx and AdmissionRecords.tsx show: the cluster's node operations with their drawer, and the
+   admission records. */
 
 .station-operation-history {
   flex: none;

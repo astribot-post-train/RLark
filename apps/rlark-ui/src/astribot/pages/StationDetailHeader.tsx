@@ -1,10 +1,9 @@
 import { AlertTriangle } from "lucide-react";
-import type { ClusterSummary } from "../../types";
+import { Fact } from "../components/Fact";
+import { StatusPill } from "../components/StatusPill";
 import { isControlPlaneLabels } from "../lib/nodeRole";
-import type { StationItem } from "../api";
 import { bilingual } from "../i18n";
-import { stationHasNodeUIDConflict } from "../lib/nodeRemoval";
-import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { stationHasNodeUIDConflict } from "../lib/stationRecord";
 import {
   shortUID,
   stationPhase,
@@ -14,50 +13,81 @@ import {
 import { stationDeleteReason } from "../lib/stationDrawer";
 import { stationDetailsID } from "../lib/stationElementIDs";
 import { CopyValue } from "./StationFields";
+import type { StationView } from "./stationView";
 
-export interface StationRecordActionsProps {
-  station: StationItem;
-  cluster?: ClusterSummary;
-  admission?: NodeAdmission;
-  hasNode: boolean;
+// What can be done with the station's record, and which of it is under way.
+export interface StationRecordControl {
   deleting: boolean;
   admissionPending: "reissue" | "revoke" | "";
-  zh: boolean;
-  onRefresh: () => void;
   onReissue: () => void;
   onRevoke: () => void;
   onDelete: () => void;
+}
+
+export interface StationDetailHeaderProps {
+  view: StationView;
+  record: StationRecordControl;
+  onRefresh: () => void;
   onDismiss: () => void;
 }
 
-function StationRecordActions({
-  station,
-  cluster,
-  admission,
-  hasNode,
-  deleting,
-  admissionPending,
-  zh,
-  onRefresh,
-  onReissue,
-  onRevoke,
-  onDelete,
-  onDismiss,
-}: StationRecordActionsProps) {
+interface RecordAction {
+  id: "reissue" | "revoke" | "delete";
+  label: string;
+  // Why it cannot be done; empty when it can.
+  reason: string;
+  disabled: boolean;
+  danger?: boolean;
+  onClick: () => void;
+}
+
+function recordActions(
+  { item: station, cluster, admission, hasNode, zh }: StationView,
+  { deleting, admissionPending, onReissue, onRevoke, onDelete }: StationRecordControl,
+): RecordAction[] {
   const t = bilingual(zh);
-  const detailsID = stationDetailsID(station);
-  const reissueReason = cluster ? "" : t("集群未确定。", "The cluster is unresolved.");
-  const revokeReason =
-    cluster && !admission
-      ? t("该节点没有入网记录。", "This node has no admission record.")
-      : reissueReason;
+  const clusterReason = cluster ? "" : t("集群未确定。", "The cluster is unresolved.");
+  const admissionReason = admission
+    ? ""
+    : t("该节点没有入网记录。", "This node has no admission record.");
+  const revokeReason = clusterReason || admissionReason;
   const deleteReason = stationDeleteReason(station, hasNode, zh);
-  const reissueDisabled = Boolean(reissueReason) || admissionPending === "reissue" || deleting;
-  const revokeDisabled = Boolean(revokeReason) || admissionPending === "revoke" || deleting;
-  const deleteDisabled = Boolean(deleteReason) || deleting || Boolean(admissionPending);
-  const idleDeleteLabel = stationHasNodeUIDConflict(station)
+  const reissuing = admissionPending === "reissue";
+  const revoking = admissionPending === "revoke";
+  const deleteLabel = stationHasNodeUIDConflict(station)
     ? t("清除旧登记", "Clear stale enrollment")
     : t("删除记录", "Delete record");
+  return [
+    {
+      id: "reissue",
+      label: reissuing ? t("重发中…", "Reissuing…") : t("重发入网码", "Reissue code"),
+      reason: clusterReason,
+      disabled: Boolean(clusterReason) || reissuing || deleting,
+      onClick: onReissue,
+    },
+    {
+      id: "revoke",
+      label: revoking ? t("作废中…", "Revoking…") : t("作废入网码", "Revoke code"),
+      reason: revokeReason,
+      disabled: Boolean(revokeReason) || revoking || deleting,
+      onClick: onRevoke,
+    },
+    {
+      id: "delete",
+      label: deleting ? t("删除中…", "Deleting…") : deleteLabel,
+      reason: deleteReason,
+      disabled: Boolean(deleteReason) || deleting || Boolean(admissionPending),
+      danger: true,
+      onClick: onDelete,
+    },
+  ];
+}
+
+function StationRecordActions({ view, record, onRefresh, onDismiss }: StationDetailHeaderProps) {
+  const { item: station, zh } = view;
+  const t = bilingual(zh);
+  const reasonID = (action: RecordAction) => `${stationDetailsID(station)}-${action.id}-reason`;
+  const actions = recordActions(view, record);
   const closeLabel = t("关闭详情", "Close details");
   return (
     <div className="station-detail-actions">
@@ -69,37 +99,18 @@ function StationRecordActions({
         <button type="button" className="secondary-button" onClick={onRefresh}>
           {t("重新检测", "Re-check")}
         </button>
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={reissueDisabled}
-          aria-describedby={reissueReason ? `${detailsID}-reissue-reason` : undefined}
-          onClick={onReissue}
-        >
-          {admissionPending === "reissue"
-            ? t("重发中…", "Reissuing…")
-            : t("重发入网码", "Reissue code")}
-        </button>
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={revokeDisabled}
-          aria-describedby={revokeReason ? `${detailsID}-revoke-reason` : undefined}
-          onClick={onRevoke}
-        >
-          {admissionPending === "revoke"
-            ? t("作废中…", "Revoking…")
-            : t("作废入网码", "Revoke code")}
-        </button>
-        <button
-          type="button"
-          className="secondary-button danger"
-          disabled={deleteDisabled}
-          aria-describedby={deleteReason ? `${detailsID}-delete-reason` : undefined}
-          onClick={onDelete}
-        >
-          {deleting ? t("删除中…", "Deleting…") : idleDeleteLabel}
-        </button>
+        {actions.map((action) => (
+          <button
+            key={action.id}
+            type="button"
+            className={`secondary-button${action.danger ? " danger" : ""}`}
+            disabled={action.disabled}
+            aria-describedby={action.reason ? reasonID(action) : undefined}
+            onClick={action.onClick}
+          >
+            {action.label}
+          </button>
+        ))}
         <button
           type="button"
           className="secondary-button station-detail-dismiss"
@@ -110,30 +121,19 @@ function StationRecordActions({
           ×
         </button>
       </div>
-      {reissueReason && (
-        <small id={`${detailsID}-reissue-reason`} className="station-detail-reason">
-          {reissueReason}
-        </small>
-      )}
-      {revokeReason && (
-        <small id={`${detailsID}-revoke-reason`} className="station-detail-reason">
-          {revokeReason}
-        </small>
-      )}
-      {deleteReason && (
-        <small id={`${detailsID}-delete-reason`} className="station-detail-reason">
-          {deleteReason}
-        </small>
-      )}
+      {actions
+        .filter((action) => action.reason)
+        .map((action) => (
+          <small key={action.id} id={reasonID(action)} className="station-detail-reason">
+            {action.reason}
+          </small>
+        ))}
     </div>
   );
 }
 
-export function StationDetailHeader({
-  labels,
-  ...record
-}: StationRecordActionsProps & { labels?: Record<string, string> }) {
-  const { station, zh } = record;
+export function StationDetailHeader(props: StationDetailHeaderProps) {
+  const { item: station, labels, zh } = props.view;
   const t = bilingual(zh);
   const phase = stationPhase(station);
   return (
@@ -144,10 +144,7 @@ export function StationDetailHeader({
           <h3 id={`${stationDetailsID(station)}-title`} data-detail-title tabIndex={-1}>
             {station.metadata.name}
           </h3>
-          <span className={`status ${stationStatusClass(phase)}`}>
-            <i />
-            {stationPhaseLabel(phase, zh)}
-          </span>
+          <StatusPill tone={stationStatusClass(phase)}>{stationPhaseLabel(phase, zh)}</StatusPill>
         </div>
         <small className="station-detail-sub">
           {isControlPlaneLabels(labels) && (
@@ -156,7 +153,7 @@ export function StationDetailHeader({
           <span>UID {shortUID(station.spec.nodeUID)}</span>
         </small>
       </div>
-      <StationRecordActions {...record} />
+      <StationRecordActions {...props} />
     </header>
   );
 }
@@ -183,18 +180,12 @@ export function StationConflictBanner({
           )}
         </p>
         <dl className="station-detail-conflict-ids">
-          <div>
-            <dt>{t("记录绑定 UID", "Recorded UID")}</dt>
-            <dd>
-              <CopyValue value={recordedUID} zh={zh} />
-            </dd>
-          </div>
-          <div>
-            <dt>{t("当前上报 UID", "Reported UID")}</dt>
-            <dd>
-              <CopyValue value={conflictUID} zh={zh} />
-            </dd>
-          </div>
+          <Fact label={t("记录绑定 UID", "Recorded UID")}>
+            <CopyValue value={recordedUID} zh={zh} />
+          </Fact>
+          <Fact label={t("当前上报 UID", "Reported UID")}>
+            <CopyValue value={conflictUID} zh={zh} />
+          </Fact>
         </dl>
       </div>
     </div>

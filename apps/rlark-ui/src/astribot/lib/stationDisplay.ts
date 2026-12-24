@@ -1,6 +1,7 @@
 import type { StationItem } from "../api";
 import type { ClusterSummary } from "../../types";
 import { bilingual, type ZhEn } from "../i18n.js";
+import { formatDuration, formatRelativeTime } from "./format.js";
 
 export function clusterForStation(
   clusters: ClusterSummary[],
@@ -38,16 +39,16 @@ export function stationStatusClass(phase: StationPhase) {
   }
 }
 
-const phaseLabels: Record<StationPhase, string> = {
-  Bound: "在线",
-  Offline: "离线",
-  Conflict: "冲突",
-  Retired: "已移除",
-  Unknown: "未上报",
+const phaseLabels: Record<StationPhase, ZhEn> = {
+  Bound: ["在线", "Bound"],
+  Offline: ["离线", "Offline"],
+  Conflict: ["冲突", "Conflict"],
+  Retired: ["已移除", "Retired"],
+  Unknown: ["未上报", "Unknown"],
 };
 
 export function stationPhaseLabel(phase: StationPhase, zh: boolean) {
-  return zh ? phaseLabels[phase] : phase;
+  return bilingual(zh)(...phaseLabels[phase]);
 }
 
 export type StationNetworkState = "verified" | "failed" | "unknown";
@@ -62,40 +63,10 @@ export function stationNetworkState(item: StationItem): StationNetworkState {
   return "unknown";
 }
 
-const durationUnits: [seconds: number, zh: string, en: string][] = [
-  [86400, "天", "d"],
-  [3600, "小时", "h"],
-  [60, "分钟", "m"],
-  [1, "秒", "s"],
-];
-
-// "3 天 3 小时", "1h 30m", "12s": a span in its largest unit and, with parts 2, the next one unless it is zero.
-export function formatDuration(seconds: number, zh: boolean, parts = 1): string {
-  const first = durationUnits.findIndex(([size]) => seconds >= size);
-  let rest = Math.floor(seconds);
-  const shown: string[] = [];
-  for (const [size, zhUnit, enUnit] of durationUnits.slice(first < 0 ? -1 : first).slice(0, parts)) {
-    const count = Math.floor(rest / size);
-    rest -= count * size;
-    if (count || !shown.length) shown.push(zh ? `${count} ${zhUnit}` : `${count}${enUnit}`);
-  }
-  return shown.join(" ");
-}
-
-// "12 秒前", "3h ago": how long ago, in as many units as formatDuration is asked for.
-export const formatAgo = (seconds: number, zh: boolean, parts = 1) =>
-  formatDuration(seconds, zh, parts) + bilingual(zh)("前", " ago");
-
 // How long since the machine booted: "3 天 3 小时", "1h 30m", "45 分钟".
 export function stationUptime(bootTime: string | undefined, now: number, zh: boolean) {
   const ms = now - Date.parse(bootTime ?? "");
   return ms >= 0 ? formatDuration(ms / 1000, zh, 2) : "—";
-}
-
-// "12 秒前", "3h ago": how long ago a time was, in its largest unit, for every page of ours; "—" for none.
-export function formatRelativeTime(value: string | undefined, now: number, zh: boolean) {
-  const time = Date.parse(value ?? "");
-  return Number.isNaN(time) ? "—" : formatAgo(Math.max(0, (now - time) / 1000), zh);
 }
 
 export function shortUID(value: string | undefined) {

@@ -12,7 +12,8 @@ import { NodeLinks } from "../components/NodeLinks";
 import { RobotNodeControls } from "../components/RobotControls";
 import { NodeCameras } from "../components/NodeCameras";
 import { useNodeNetworks } from "../components/useNodeNetworks";
-import { nodeNetworkKey } from "../lib/nodeNetwork";
+import { isZh } from "../i18n";
+import { keyOf } from "../lib/stationKeys";
 import "../components/nodeNetwork.css";
 
 export { ClusterDetailReal } from "../../pages/Clusters";
@@ -51,7 +52,7 @@ export function NodeDetailReal({
   onDisplayNameSaved?: (node: CRDNode) => void;
   showConditions?: boolean;
 }) {
-  const zh = c.nav.overview === "总览";
+  const zh = isZh(c);
   const networks = useNodeNetworks(useMemo(() => [node], [node]));
 
   return (
@@ -82,7 +83,7 @@ export function NodeDetailReal({
         </>
       }
       beforeSideInfo={
-        <NodeLinks network={networks[nodeNetworkKey(node)]} zh={zh} />
+        <NodeLinks network={networks[keyOf(node)]} zh={zh} />
       }
     />
   );

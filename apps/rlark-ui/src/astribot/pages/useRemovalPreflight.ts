@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { clustersApi, podsApi } from "../../backend";
 import type { ClusterSummary, CRDNode } from "../../types";
-import { machinesApi, stationsApi } from "../api";
+import { stationsApi } from "../api";
+import { machinesApi } from "../joiningApi";
+import { useAbortableRead } from "../components/useAbortableRead";
 import { bilingual } from "../i18n";
 import { unseenMachineOf } from "../lib/machine";
 import { podsToStop, verifiedNodeUID } from "../lib/nodeRemoval";
@@ -50,30 +52,13 @@ export function useRemovalPreflight(node: CRDNode, zh: boolean) {
   const nodeName = node.metadata.name;
   const namespace = node.metadata.namespace ?? "";
   const [target, setTarget] = useState<RemovalTarget | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let overtaken = false;
-    const read = async () => {
-      setLoading(true);
-      setError("");
+  const { loading, error, reload } = useAbortableRead(
+    async (signal) => {
       setTarget(null);
-      try {
-        const latest = await readRemovalTarget(namespace, nodeName, zh);
-        if (!overtaken) setTarget(latest);
-      } catch (reason) {
-        if (!overtaken) setError((reason as Error).message);
-      } finally {
-        if (!overtaken) setLoading(false);
-      }
-    };
-    void read();
-    return () => {
-      overtaken = true;
-    };
-  }, [namespace, nodeName, zh, attempt]);
-
-  return { target, loading, error, retry: () => setAttempt((count) => count + 1) };
+      const latest = await readRemovalTarget(namespace, nodeName, zh);
+      if (!signal.aborted) setTarget(latest);
+    },
+    [namespace, nodeName, zh],
+  );
+  return { target, loading, error, retry: reload };
 }

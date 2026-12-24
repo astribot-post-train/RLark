@@ -1,10 +1,21 @@
-import type { CRDNode } from "../../types";
 import { bilingual, type ZhEn } from "../i18n.js";
 import type { Machine } from "./machine.js";
 
 // Who holds a robot (the Node label rlark.io/robot-holder) and who is to (its Machine, which only an administrator
 // reads): a robot passes between its vendor's software and RLark by the Gateway's robot-holder API.
 export type RobotHolder = "vendor" | "rlark";
+
+// What the change of hands reads of a robot's Node.
+export interface HolderNode {
+  metadata: { name: string; namespace?: string; labels?: Record<string, string> };
+  spec?: { displayName?: string };
+}
+
+// A robot that passes between its vendor and RLark says who has it now.
+export const hasHolder = (labels?: Record<string, string>) => Boolean(labels?.["rlark.io/robot-holder"]);
+
+// Its vendor's software has the robot: it has its tunnel and no kubelet, and RLark runs nothing on it.
+export const vendorHolds = (labels?: Record<string, string>) => labels?.["rlark.io/robot-holder"] === "vendor";
 
 export interface RobotHolderState {
   holder: RobotHolder;
@@ -64,7 +75,7 @@ export function holderChange(
 }
 
 export function robotHolderState(
-  node: CRDNode,
+  node: HolderNode,
   machine: Machine | undefined,
   zh: boolean,
 ): RobotHolderState | undefined {

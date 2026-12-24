@@ -1,9 +1,10 @@
 import type { StationItem } from "../api.js";
 import type { ClusterSummary } from "../../types.js";
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
+import { formatRelativeTime } from "./format.js";
 import { type NodeAdmission, admissionStateLabel } from "./siteNodeDisplay.js";
-import { formatRelativeTime, stationUptime } from "./stationDisplay.js";
-import { stationDeletable, stationHasNodeUIDConflict } from "./nodeRemoval.js";
+import { stationUptime } from "./stationDisplay.js";
+import { stationDeletable, stationHasNodeUIDConflict } from "./stationRecord.js";
 
 const conditionNames: Record<string, ZhEn> = {
   Observed: ["已观测", "Observed"],
@@ -14,7 +15,7 @@ const conditionNames: Record<string, ZhEn> = {
 };
 
 export function conditionLabel(type: string, zh: boolean): string {
-  return conditionNames[type]?.[zh ? 0 : 1] ?? type;
+  return labelOf(conditionNames, type, zh);
 }
 
 export function conditionStatusClass(status: string): string {

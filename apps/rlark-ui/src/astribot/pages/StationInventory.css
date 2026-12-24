@@ -1,46 +1,6 @@
-.stations-page .station-expand {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
+/* The chevron of every details button turns while its details are open. */
 .stations-page :is(.station-expand, .station-tile-expand, .station-inv-expand) svg { transition: transform 150ms ease; }
 .stations-page :is(.station-expand, .station-tile-expand, .station-inv-expand) svg.is-open { transform: rotate(180deg); }
-
-.stations-page .station-control-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  width: 100%;
-  max-width: 920px;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-}
-
-.stations-page .station-control-row.is-expanded { border-color: color-mix(in srgb, var(--blue) 46%, var(--line)); }
-
-.stations-page .station-control-name {
-  display: grid;
-  flex: 1;
-  gap: 2px;
-  min-width: 150px;
-}
-
-.stations-page .station-control-name h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-.stations-page .station-control-name small { color: var(--muted); font-size: 11px; }
-.stations-page .station-control-row > .status { flex: none; }
-.stations-page .station-control-row .station-expand { flex: none; margin-left: auto; }
 
 /* Inventory rows: the quiet list. */
 .stations-page .stations-inv-list { display: grid; min-width: 0; }

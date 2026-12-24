@@ -1,26 +1,17 @@
 /* The discovery form of the selected site (SiteDiscoveryEditor). */
 
 .site-network-editor-head {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 20px;
   padding: 16px 22px;
-  border-bottom: 1px solid var(--line);
 }
 
 .site-network-editor-head h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 700;
   line-height: 1.3;
 }
 
 .site-network-editor-head p {
-  margin: 4px 0 0;
-  color: var(--muted);
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
@@ -88,15 +79,6 @@
   font-weight: 600;
 }
 
-.site-network-field small,
-.site-network-field-head small,
-.site-network-switch small {
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.45;
-}
-
 .site-network-ranges {
   display: grid;
   gap: 8px;
@@ -159,9 +141,6 @@
 
 .site-network-toggle-pill {
   margin-left: auto;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
   background: var(--panel);
   color: var(--muted);
   font-size: 11px;
@@ -227,11 +206,6 @@
 
 .site-network-switch input:checked + .site-network-switch-track::after {
   transform: translateX(16px);
-}
-
-.site-network-switch input:focus-visible + .site-network-switch-track {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 
 .site-network-switch input:disabled + .site-network-switch-track {
@@ -361,11 +335,7 @@
 
 .site-network-unsaved {
   padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--amber-bg);
-  color: var(--amber-ink);
   font-size: 11.5px;
-  font-weight: 600;
 }
 
 @media (max-width: 1050px) {

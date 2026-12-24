@@ -4,22 +4,24 @@ import type { Copy } from "../../i18n";
 import type { ClusterSummary, CRDNode, NodeCategory } from "../../types";
 import { categoryLabels, getNodeCategories, getNodeLocation, hasNodeCategory } from "../../utils/nodes";
 import { getNodeAllLabels } from "../../utils/nodeVisibility";
+import { nodeWorkloadKey, type NodeWorkload } from "../../utils/nodeWorkloads";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import { bilingual } from "../i18n";
 import { clusterLabel, nodeLabel } from "../lib/displayName";
-import { nodeNetworkKey, nodeNetworkSearchText, type NodeNetworkDisplay } from "../lib/nodeNetwork";
+import { nodeNetworkSearchText, type NodeNetworkDisplay } from "../lib/nodeNetwork";
+import { clusterForStation } from "../lib/stationDisplay";
+import { keyOf } from "../lib/stationKeys";
 
 export type CategoryFilter = "all" | NodeCategory;
-export type NodeWorkload = { jobs: string[]; workers: number };
 export type CategoryTab = { value: CategoryFilter; label: string; icon: typeof LayoutGrid };
 type FilterKey = "type" | "phase" | "cluster" | "location";
 type ColumnFilter = { key: FilterKey; label: string; options: { value: string; label: string }[] };
 
 const categoryOrder: NodeCategory[] = ["cloud", "edge", "robot", "dev", "unknown"];
 export const phaseOf = (node: CRDNode) => node.status?.phase ?? "Offline";
-export const namespaceOf = (node: CRDNode) => node.metadata.namespace ?? node.metadata.labels?.["rlark.io/cluster-id"] ?? "";
-const clusterOf = (clusters: ClusterSummary[], node: CRDNode) =>
-  clusters.find((cluster) => cluster.agentNamespace === node.metadata.namespace);
+// A management Node is always in the namespace of its cluster's agent.
+export const namespaceOf = (node: CRDNode) => node.metadata.namespace!;
+const clusterOf = (clusters: ClusterSummary[], node: CRDNode) => clusterForStation(clusters, namespaceOf(node));
 // A node's own place, else its cluster's.
 const locationOf = (clusters: ClusterSummary[], node: CRDNode) =>
   getNodeLocation(node) || clusterOf(clusters, node)?.location || "";
@@ -36,7 +38,7 @@ function matchesColumns(node: CRDNode, clusters: ClusterSummary[], selected: Rec
   return (
     (selected.type.length === 0 || getNodeCategories(node).some((item) => selected.type.includes(item))) &&
     hit(selected.phase, phaseOf(node)) &&
-    hit(selected.cluster, namespaceOf(node) || "—") &&
+    hit(selected.cluster, namespaceOf(node)) &&
     hit(selected.location, locationOf(clusters, node) || "—")
   );
 }
@@ -48,7 +50,6 @@ function columnFiltersOf(nodes: CRDNode[], clusters: ClusterSummary[], c: Copy, 
   const options = (values: string[], label: (value: string) => string, compare?: (a: string, b: string) => number) =>
     [...new Set(values)].sort(compare).map((value) => ({ value, label: label(value) }));
   const phaseLabel = (phase: string) => (phase === "Online" || phase === "Offline" ? c.status[phase] : phase);
-  const namespaceLabel = (namespace: string) => (namespace === "—" ? "—" : clusterLabel(clusters, namespace));
   return [
     {
       key: "type", label: t("类型", "Type"),
@@ -57,7 +58,7 @@ function columnFiltersOf(nodes: CRDNode[], clusters: ClusterSummary[], c: Copy, 
     { key: "phase", label: t("状态", "Status"), options: options(nodes.map(phaseOf), phaseLabel) },
     {
       key: "cluster", label: t("所属集群", "Cluster"),
-      options: options(nodes.map((node) => namespaceOf(node) || "—"), namespaceLabel, byLocale),
+      options: options(nodes.map(namespaceOf), (namespace) => clusterLabel(clusters, namespace), byLocale),
     },
     {
       key: "location", label: t("物理位置", "Location"),
@@ -98,7 +99,7 @@ export function useNodeBrowserFilters({
       .filter((node) =>
         (category === "all" || hasNodeCategory(node, category)) &&
         matchesColumns(node, clusters, columnFilters) &&
-        searchText(node, clusters, nodeNetworks[nodeNetworkKey(node)], nodeWorkloads[node.metadata.name]).includes(wanted))
+        searchText(node, clusters, nodeNetworks[keyOf(node)], nodeWorkloads[nodeWorkloadKey(node)]).includes(wanted))
       // Control planes first: each cluster is only as up as its control plane.
       .sort((a, b) => controlPlane(b) - controlPlane(a) || nodeLabel(a).localeCompare(nodeLabel(b), locale, { numeric: true }));
   }, [category, columnFilters, clusters, nodeWorkloads, nodes, nodeNetworks, query, locale]);

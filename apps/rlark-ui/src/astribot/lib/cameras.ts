@@ -4,7 +4,7 @@
 import { withQuery } from "../../api.js";
 import { bilingual, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
-import { formatAgo } from "./stationDisplay.js";
+import { formatAgo } from "./format.js";
 
 // The views a robot may have, in the order of its camera wall: head, torso / wrist_left, wrist_right.
 export const CAMERA_VIEWS = [

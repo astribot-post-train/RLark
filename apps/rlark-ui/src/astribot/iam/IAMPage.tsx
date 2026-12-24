@@ -1,15 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { iamText as text } from "./i18n";
 import { standardRoles, type IAMRole, type IAMUser } from "./api";
-import { iamPortalEnabled } from "./portal";
 import { IAMUsers, noUserFilters, type UserFilters } from "./IAMUsers";
 import { IAMRoles } from "./IAMRoles";
 import { IAMAudit, noAuditFilters, type AuditFilters } from "./IAMAudit";
-import { IAMProfile } from "./IAMProfile";
-import { IAMLogin, IAMPortalSession } from "./IAMLogin";
-import { IAMDialog, IAMDrawer } from "./IAMOverlays";
+import { IAMProfile, type PasswordChange } from "./IAMProfile";
+import { IAMLogin } from "./IAMLogin";
+import { IAMDialog } from "./IAMDialog";
+import { IAMDrawer } from "./IAMDrawer";
 import { useIamMutations } from "./useIamMutations";
-import { useIamOverlays } from "./useIamOverlays";
+import { useIamOverlays, type IamOverlays } from "./useIamOverlays";
 import { useIamSession } from "./useIamSession";
 import "./iam.css";
 
@@ -37,12 +37,8 @@ function IAMTabsBar({
 
 // What stands in for the page while nobody is known to be signed in.
 function IAMGate({ zh, session }: { zh: boolean; session: ReturnType<typeof useIamSession> }) {
-  const gate = iamPortalEnabled() ? (
-    <IAMPortalSession zh={zh} onRetry={session.retrySession} />
-  ) : (
-    <IAMLogin zh={zh} login={session.login} onRetry={session.retrySession} />
-  );
-  return !session.sessionChecked ? <div className="iam-state" role="status">{text(zh, "checkingSession")}</div> : gate;
+  if (!session.sessionChecked) return <div className="iam-state" role="status">{text(zh, "checkingSession")}</div>;
+  return <IAMLogin zh={zh} signIn={session.signIn} onRetry={session.retrySession} />;
 }
 
 function IAMAdminsOnly({ zh, onProfile }: { zh: boolean; onProfile: () => void }) {
@@ -56,35 +52,83 @@ function IAMAdminsOnly({ zh, onProfile }: { zh: boolean; onProfile: () => void }
   );
 }
 
-export function IAMPage({ zh }: { zh: boolean }) {
+// The tab shown and what is chosen and filtered in each, kept from one tab to another.
+function useTabs() {
   const [tab, setTab] = useState<Tab>("users");
   const [role, setRole] = useState<IAMRole>("admin");
   const [userFilters, setUserFilters] = useState<UserFilters>(noUserFilters);
   const [auditFilters, setAuditFilters] = useState<AuditFilters>(noAuditFilters);
-  const [toast, setToast] = useState("");
-  const overlays = useIamOverlays();
-  const session = useIamSession(zh, {
-    onSignedIn: (user) => {
-      setTab(user.role === "admin" ? "users" : "profile");
-      setToast(text(zh, "signedIn"));
-    },
-    onSignedOut: () => {
-      setTab("users");
-      overlays.resetSelection();
-    },
-  });
+  return { tab, setTab, role, setRole, userFilters, setUserFilters, auditFilters, setAuditFilters };
+}
 
+// A message that goes by itself.
+function useToast() {
+  const [toast, setToast] = useState("");
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 4000);
     return () => window.clearTimeout(timer);
   }, [toast]);
+  return [toast, setToast] as const;
+}
 
-  const roleOrder = session.stationOperatorEnabled ? [...standardRoles, "robot-operator" as const] : standardRoles;
-  const { currentUser } = session;
-  const targetUser = session.users.find((u) => u.id === overlays.dialog?.userId) ?? null;
-  const drawerUser = session.users.find((u) => u.id === overlays.selectedUserId) ?? null;
-  const drawerEvent = session.events.find((e) => e.id === overlays.selectedEventId) ?? null;
+function IAMTabContent({
+  zh, user, tabs, roleOrder, session, overlays, onChangePassword, onRevokeOthers,
+}: {
+  zh: boolean; user: IAMUser; tabs: ReturnType<typeof useTabs>; roleOrder: IAMRole[];
+  session: ReturnType<typeof useIamSession>; overlays: IamOverlays;
+  onChangePassword: (change: PasswordChange) => Promise<string>; onRevokeOthers: () => void;
+}) {
+  if (user.role !== "admin" && tabs.tab !== "profile")
+    return <IAMAdminsOnly zh={zh} onProfile={() => tabs.setTab("profile")} />;
+  switch (tabs.tab) {
+    case "users":
+      return (
+        <IAMUsers
+          zh={zh} users={session.users} currentUserId={session.currentUserId} roleOrder={roleOrder}
+          filters={tabs.userFilters} setFilters={tabs.setUserFilters}
+          onCreate={(trigger) => overlays.openDialog("create", undefined, trigger)}
+          onAction={overlays.openDialog} onSelect={overlays.selectFrom(overlays.setSelectedUserId)}
+        />
+      );
+    case "roles":
+      return <IAMRoles zh={zh} roleOrder={roleOrder} role={tabs.role} setRole={tabs.setRole} />;
+    case "audit":
+      return (
+        <IAMAudit
+          zh={zh} events={session.events} filters={tabs.auditFilters} setFilters={tabs.setAuditFilters}
+          onSelect={overlays.selectFrom(overlays.setSelectedEventId)}
+        />
+      );
+    case "profile":
+      return (
+        <IAMProfile
+          zh={zh} user={user} sessions={session.sessions} currentSessionId={session.currentSessionId}
+          events={session.events} busy={session.apiLoading}
+          onChangePassword={onChangePassword} onRevokeOthers={onRevokeOthers} onViewAudit={() => tabs.setTab("audit")}
+        />
+      );
+  }
+}
+
+export function IAMPage({ zh }: { zh: boolean }) {
+  const tabs = useTabs();
+  const [toast, setToast] = useToast();
+  const overlays = useIamOverlays();
+  const session = useIamSession(zh, {
+    onSignedIn: (user) => {
+      tabs.setTab(user.role === "admin" ? "users" : "profile");
+      setToast(text(zh, "signedIn"));
+    },
+    onSignedOut: () => {
+      tabs.setTab("users");
+      overlays.resetSelection();
+    },
+    onPasswordChanged: () => setToast(text(zh, "passwordUpdated")),
+  });
+  const { currentUser, stationOperatorEnabled } = session;
+  const roleOrder = stationOperatorEnabled ? [...standardRoles, "robot-operator" as const] : standardRoles;
+  const targetUser = session.users.find((user) => user.id === overlays.dialog?.userId) ?? null;
   const { saveUser, confirmUserAction, changePassword, revokeOtherSessions } = useIamMutations({
     zh, session, targetUser, notify: setToast, ...overlays,
   });
@@ -100,49 +144,28 @@ export function IAMPage({ zh }: { zh: boolean }) {
       </div>
     );
 
-  const isAdmin = currentUser.role === "admin";
-  const pages: Record<Tab, () => ReactNode> = {
-    users: () => (
-      <IAMUsers
-        zh={zh} users={session.users} currentUserId={session.currentUserId} roleOrder={roleOrder}
-        filters={userFilters} setFilters={setUserFilters}
-        onCreate={(trigger) => overlays.openDialog("create", undefined, trigger)}
-        onAction={overlays.openDialog} onSelect={overlays.selectFrom(overlays.setSelectedUserId)}
-      />
-    ),
-    roles: () => <IAMRoles zh={zh} roleOrder={roleOrder} role={role} setRole={setRole} />,
-    audit: () => (
-      <IAMAudit
-        zh={zh} events={session.events} filters={auditFilters} setFilters={setAuditFilters}
-        onSelect={overlays.selectFrom(overlays.setSelectedEventId)}
-      />
-    ),
-    profile: () => (
-      <IAMProfile
-        zh={zh} user={currentUser} sessions={session.sessions} currentSessionId={session.currentSessionId}
-        events={session.events} busy={session.apiLoading}
-        onChangePassword={changePassword} onRevokeOthers={revokeOtherSessions} onViewAudit={() => setTab("audit")}
-      />
-    ),
-  };
-
   return (
     <div className="iam-page">
       <IAMTabsBar
-        zh={zh} tabs={isAdmin ? ["users", "roles", "audit", "profile"] : ["profile"]} tab={tab} setTab={setTab}
-        user={currentUser} onSignOut={() => void session.signOut()}
+        zh={zh} tabs={currentUser.role === "admin" ? ["users", "roles", "audit", "profile"] : ["profile"]}
+        tab={tabs.tab} setTab={tabs.setTab} user={currentUser} onSignOut={() => void session.signOut()}
       />
       {session.apiLoading && <div className="iam-visually-hidden" role="status">{text(zh, "loading")}</div>}
       {error}
-      {isAdmin || tab === "profile" ? pages[tab]() : <IAMAdminsOnly zh={zh} onProfile={() => setTab("profile")} />}
+      <IAMTabContent
+        zh={zh} user={currentUser} tabs={tabs} roleOrder={roleOrder} session={session} overlays={overlays}
+        onChangePassword={changePassword} onRevokeOthers={revokeOtherSessions}
+      />
       <IAMDrawer
-        zh={zh} drawerUser={drawerUser} drawerEvent={drawerEvent} sessions={session.sessions}
-        currentUserId={session.currentUserId} covered={overlays.dialog !== null}
+        zh={zh}
+        drawerUser={session.users.find((user) => user.id === overlays.selectedUserId) ?? null}
+        drawerEvent={session.events.find((event) => event.id === overlays.selectedEventId) ?? null}
+        sessions={session.sessions} currentUserId={session.currentUserId} covered={overlays.dialog !== null}
         onClose={overlays.closeDrawer} onAction={overlays.openDialog}
       />
       <IAMDialog
         zh={zh} overlays={overlays} targetUser={targetUser} roleOrder={roleOrder}
-        stationOperatorEnabled={session.stationOperatorEnabled} busy={session.apiLoading}
+        stationOperatorEnabled={stationOperatorEnabled} busy={session.apiLoading}
         onSaveUser={saveUser} onConfirmAction={() => void confirmUserAction()}
       />
       {notice}

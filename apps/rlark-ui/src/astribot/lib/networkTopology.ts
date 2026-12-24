@@ -57,7 +57,9 @@ export function layoutTopologyLabels(
 
   for (const anchor of anchors) {
     let position: TopologyLabelPosition | undefined;
-    for (let ring = 0; ring <= maxRing && !position; ring++) position = ringPositions(anchor, ring, labelHeight + gap).find(isFree);
+    for (let ring = 0; ring <= maxRing && !position; ring++) {
+      position = ringPositions(anchor, ring, labelHeight + gap).find(isFree);
+    }
     // No room around the anchor: under everything placed so far.
     position ??= { x: width / 2, y: Math.max(obstacleBottom + below, height + labelHeight + gap) };
     positions.set(anchor.id, position);

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   clusterForStation,
-  formatRelativeTime,
   shortUID,
   stationNetworkState,
   stationPhase,
   stationStatusClass,
   stationUptime,
 } from "../dist/test/astribot/lib/stationDisplay.js";
+import { formatRelativeTime } from "../dist/test/astribot/lib/format.js";
 
 const cluster = { agentNamespace: "ns", name: "集群" };
 

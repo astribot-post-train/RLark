@@ -1,17 +1,27 @@
 import type { ReactNode } from "react";
 import { CircleCheck, CircleHelp, CircleX } from "lucide-react";
 import { CopyButton } from "../components/CopyButton";
-import { bilingual } from "../i18n";
-import type { StationNetworkState } from "../lib/stationDisplay";
+import { Fact } from "../components/Fact";
+import { StatusPill } from "../components/StatusPill";
+import { bilingual, type ZhEn } from "../i18n";
+import {
+  stationPhaseLabel, stationStatusClass, type StationNetworkState, type StationPhase,
+} from "../lib/stationDisplay";
 
 const networkBadges: Record<
   StationNetworkState,
-  { icon: typeof CircleCheck; label: readonly [string, string] }
+  { icon: typeof CircleCheck; label: ZhEn }
 > = {
   verified: { icon: CircleCheck, label: ["已验证", "Verified"] },
   failed: { icon: CircleX, label: ["探测失败", "Probe failed"] },
   unknown: { icon: CircleHelp, label: ["未知", "Unknown"] },
 };
+
+export function PhaseStatus({ phase, className = "", zh }: { phase: StationPhase; className?: string; zh: boolean }) {
+  return (
+    <StatusPill tone={`${stationStatusClass(phase)} ${className}`.trim()}>{stationPhaseLabel(phase, zh)}</StatusPill>
+  );
+}
 
 export function NetworkBadge({
   state,
@@ -51,9 +61,8 @@ export function DetailField({
   wide?: boolean;
 }) {
   return (
-    <div className={`station-detail-field${wide ? " is-wide" : ""}`}>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
+    <Fact className={`station-detail-field${wide ? " is-wide" : ""}`} label={label}>
+      {children}
+    </Fact>
   );
 }

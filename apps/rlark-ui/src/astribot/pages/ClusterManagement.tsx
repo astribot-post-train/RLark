@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Copy } from "../../i18n";
 import { ColumnFilterPopover } from "../../components/ColumnFilterPopover";
 import { PageToolbar, Pagination, useColumnFilter } from "../../components/shared";
-import { clusterTypes } from "../api";
+import { clusterTypes } from "../clustersApi";
 import { useRobotPower } from "../components/useRobotPower";
 import { bilingual } from "../i18n";
 import { clusterPhaseLabels } from "../lib/clusterDisplay";
@@ -53,18 +53,25 @@ function ClusterFilterPopover({
   return null;
 }
 
-function ClusterList({
-  copy: c,
-  zh,
-  adminMode,
-  filters,
-  lifecycle,
-  loading,
-  refreshing,
-  error,
-  onRefresh,
-  onSelectCluster,
-}: {
+function ClusterListHeading({ zh }: { zh: boolean }) {
+  const t = bilingual(zh);
+  return (
+    <div className="section-heading">
+      <div>
+        <span className="eyebrow">{t("资源纳管", "Resource management")}</span>
+        <h2>{t("集群管理", "Cluster Management")}</h2>
+        <p>
+          {t(
+            "查看集群运行状态和节点规模，点击集群进入资源详情。",
+            "Review cluster health and capacity, then open a cluster for details.",
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+interface ClusterListProps {
   copy: Copy;
   zh: boolean;
   adminMode: boolean;
@@ -75,24 +82,17 @@ function ClusterList({
   error: string;
   onRefresh: () => Promise<void>;
   onSelectCluster: (id?: string) => void;
-}) {
+}
+
+function ClusterList({
+  copy: c, zh, adminMode, filters, lifecycle, loading, refreshing, error, onRefresh, onSelectCluster,
+}: ClusterListProps) {
   const t = bilingual(zh);
   const columnFilter = useColumnFilter();
   const { asked } = lifecycle;
   return (
     <div className="page-content resource-page cluster-management-page">
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">{t("资源纳管", "Resource management")}</span>
-          <h2>{t("集群管理", "Cluster Management")}</h2>
-          <p>
-            {t(
-              "查看集群运行状态和节点规模，点击集群进入资源详情。",
-              "Review cluster health and capacity, then open a cluster for details.",
-            )}
-          </p>
-        </div>
-      </div>
+      <ClusterListHeading zh={zh} />
       <PageToolbar
         placeholder={t("搜索集群名称、类型或区域...", "Search cluster, type or region...")}
         value={filters.query}
@@ -141,21 +141,30 @@ function ClusterList({
   );
 }
 
-export function ClusterManagementPage({
-  copy: c,
-  selectedClusterID,
-  onSelectCluster,
-  onSelectNode,
-  workerOnly = false,
-  adminMode = false,
-}: {
+interface ClusterManagementPageProps {
   copy: Copy;
   selectedClusterID?: string;
   onSelectCluster: (id?: string) => void;
   onSelectNode: (name: string) => void;
   workerOnly?: boolean;
   adminMode?: boolean;
-}) {
+}
+
+// The refresh button's read: one at a time, shown while it runs.
+function useManualRefresh(reload: () => Promise<void>) {
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    await reload();
+    setRefreshing(false);
+  };
+  return { refreshing, refresh };
+}
+
+export function ClusterManagementPage({
+  copy: c, selectedClusterID, onSelectCluster, onSelectNode, workerOnly = false, adminMode = false,
+}: ClusterManagementPageProps) {
   const zh = c.nav.overview === "总览";
   const { clusters, selectedCluster, selectedNodes, loading, error, reload } =
     useManagedClusters({ selectedClusterID, workerOnly, adminMode });
@@ -167,17 +176,10 @@ export function ClusterManagementPage({
     },
   });
   const robotPower = useRobotPower(zh, reload);
-  const [refreshing, setRefreshing] = useState(false);
+  const { refreshing, refresh } = useManualRefresh(reload);
   // The robots chosen in a robot cluster's node list, by namespace/name.
   const [chosenRobotKeys, setChosenRobotKeys] = useState<Set<string>>(new Set());
   useEffect(() => setChosenRobotKeys(new Set()), [selectedClusterID]);
-
-  const refresh = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    await reload();
-    setRefreshing(false);
-  };
 
   if (!selectedCluster) {
     return (

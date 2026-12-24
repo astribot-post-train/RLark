@@ -1,6 +1,5 @@
 /* The scan discovery workspace: its head, filters and selection bar (UnjoinedMachines). */
 
-.join-panel-head,
 .join-machine-filters,
 .join-no-selectable,
 .join-node-page .join-selection-bar {
@@ -11,29 +10,17 @@
 }
 
 .join-panel-head {
+  align-items: center;
+  flex-wrap: wrap;
   gap: 12px 18px;
   padding: 16px 18px;
-  border-bottom: 1px solid var(--line);
 }
 
 .join-panel-title {
   min-width: 0;
 }
 
-.join-panel-head h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
 .join-panel-head p {
-  margin: 4px 0 0;
-  color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
 }

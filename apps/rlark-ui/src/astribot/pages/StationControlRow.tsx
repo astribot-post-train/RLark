@@ -1,10 +1,11 @@
 import type { KeyboardEvent } from "react";
-import { ChevronDown } from "lucide-react";
 import type { StationItem } from "../api";
 import { NodeName, type NodeRef } from "../components/NodeName";
 import { bilingual } from "../i18n";
-import { shortUID, stationPhase, stationPhaseLabel, stationStatusClass } from "../lib/stationDisplay";
-import { stationCardNameID, stationDetailsID, stationExpanderID } from "../lib/stationElementIDs";
+import { shortUID, stationPhase } from "../lib/stationDisplay";
+import { stationCardNameID } from "../lib/stationElementIDs";
+import { StationExpander } from "./StationExpander";
+import { PhaseStatus } from "./StationFields";
 
 // A cluster's control plane: a name, a phase and the details entry, without a robot's pictures and controls.
 export function StationControlRow({
@@ -19,9 +20,7 @@ export function StationControlRow({
 }) {
   const t = bilingual(zh);
   const phase = stationPhase(station);
-  const detailsID = stationDetailsID(station);
   const nameID = stationCardNameID(station);
-  const expanderID = stationExpanderID(station);
   return (
     <article
       className={`station-control-row${expanded ? " is-expanded" : ""}`}
@@ -32,14 +31,13 @@ export function StationControlRow({
         <h3 id={nameID}><NodeName node={node} /></h3>
         <small>{t("控制面", "Control plane")} · UID {shortUID(station.spec.nodeUID)}</small>
       </div>
-      <span className={`status ${stationStatusClass(phase)}`}><i />{stationPhaseLabel(phase, zh)}</span>
-      <button
-        id={expanderID} type="button" className="secondary-button station-expand"
-        aria-expanded={expanded} aria-controls={detailsID} onClick={onToggle}
+      <PhaseStatus phase={phase} zh={zh} />
+      <StationExpander
+        station={station} expanded={expanded} className="secondary-button station-expand" iconSize={14}
+        onToggle={onToggle}
       >
         {expanded ? t("收起详情", "Collapse details") : t("展开详情", "Expand details")}
-        <ChevronDown size={14} className={expanded ? "is-open" : ""} aria-hidden="true" />
-      </button>
+      </StationExpander>
     </article>
   );
 }

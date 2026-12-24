@@ -156,12 +156,6 @@
 .join-machines-field input::placeholder {
   color: var(--soft);
 }
-.join-machines-field small {
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.45;
-}
 
 .join-machines-note {
   display: flex;

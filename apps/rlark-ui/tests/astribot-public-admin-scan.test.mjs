@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { ApiError } from "../dist/test/api.js";
-import { siteNetworkApi, stationsApi } from "../dist/test/astribot/api.js";
+import { stationsApi } from "../dist/test/astribot/api.js";
+import { siteNetworkApi } from "../dist/test/astribot/siteNetworkApi.js";
 import { parseAdminRoute } from "../dist/test/utils/route.js";
 import { readStationCard } from "./read-station-card.mjs";
 
@@ -11,12 +12,15 @@ const publicNginx = await readFile(new URL("../../../astribot/release/rlark-ui.p
 const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/Stations.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsPage.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationView.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationOverlays.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsSelectionBar.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsViewState.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationFilters.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationOverlays.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationsData.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/listAllStations.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/lib/readAllPages.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useSiteNodes.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationAdmissions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useRobotFleetToggles.ts", import.meta.url), "utf8"),
@@ -26,14 +30,23 @@ const stations = (await Promise.all([
   readFile(new URL("../src/astribot/pages/useStationActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/useStationRecordActions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationListParts.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/pages/stationCardControls.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/pages/StationsBodyParts.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const card = await readStationCard();
+const tileSource = async (...files) =>
+  (await Promise.all(files.map((file) => readFile(new URL(`../src/astribot/pages/${file}`, import.meta.url), "utf8")))).join("\n");
+const adminTile = await tileSource("AdminStationTile.tsx", "AdminTileActions.tsx");
+const guestTile = await tileSource("GuestStationTile.tsx", "StationTile.tsx", "StationTileActions.tsx");
 const holder = await readFile(new URL("../src/astribot/components/RobotHolderSwitch.tsx", import.meta.url), "utf8");
 const guest = (await Promise.all([
   readFile(new URL("../src/astribot/station-operator/client.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/useOperatorCommands.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/GuestStationsPage.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/GuestStationCards.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/guestStation.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/operatorActions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/astribot/station-operator/useHoldHome.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/astribot/station-operator/main.tsx", import.meta.url), "utf8"),
 ])).join("\n");
 const scan = await readFile(new URL("../src/astribot/components/DiscoveryScan.tsx", import.meta.url), "utf8");
@@ -158,8 +171,8 @@ test("public inventory remains metadata-only and does not watch management Nodes
   assert.match(stations, /publicInventory \? undefined : \{ observe: observeRobotPower, refreshAll: refreshRobotPowerNodes \}/);
   assert.match(stations, /useNodeEvents\([\s\S]*?\),\s*!publicInventory,?\s*\)/);
   assert.match(stations, /fleetByKey\.get\(key\)\?\.annotations\?\.\["rlark\.io\/power"\]/);
-  assert.match(stations, /metadata\?\.labels \?\? robot\.labels/);
-  assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion\?: string, nodeUID\?: string\)/);
+  assert.match(stations, /metadata\.labels \?\? robot\.labels/);
+  assert.match(apiSource, /requestRestart\(node: string, namespace: string, requestID: string, resourceVersion: string, nodeUID: string\)/);
   const restartAPI = apiSource.slice(apiSource.indexOf("requestRestart(node:"), apiSource.indexOf("// Home (初始姿势)"));
   assert.match(restartAPI, /if \(webBase\(\) === "\/rlark"\)/);
   assert.match(restartAPI, /nodePath\(node\)\}\/machine-restart`, \{ namespace \}[\s\S]*?method: "POST"/);
@@ -198,10 +211,14 @@ test("guest and station-operator cannot see or call administrator operations", (
   assert.doesNotMatch(allow, /robot-holder/);
   assert.doesNotMatch(allow, /robot-call/);
   assert.doesNotMatch(allow, /robot-pose/);
-  assert.match(card, /const admin = surface === "admin"/);
-  assert.match(card, /\{admin && \(?\s*<RobotHolderSwitch/);
-  assert.match(card, /\{admin && \(?\s*<div className="station-tile-action-group is-pose"/);
-  assert.match(card, /<RobotRollCall/);
-  assert.match(guest, /surface="guest"/);
+  assert.match(card, /\{ admin: StationAdmin; guest\?: undefined \} \| \{ guest: StationGuest; admin\?: undefined \}/);
+  assert.match(card, /return admin \? <AdminStationTile [^>]*admin=\{admin\} \/> : <GuestStationTile [^>]*guest=\{guest\} \/>/);
+  assert.match(adminTile, /holderSwitch: <RobotHolderSwitch/);
+  assert.match(adminTile, /<div className="station-tile-action-group is-pose"/);
+  assert.match(adminTile, /<RobotRollCall/);
+  // What the guest's tile is made of has none of them.
+  assert.doesNotMatch(guestTile, /RobotHolderSwitch|RobotRollCall|RobotPose|RobotStop|is-pose|LocateCall|useRobotCommands|vendorPageURL|Admin/);
+  assert.match(guest, /<StationCard [\s\S]*?guest=\{\{/);
+  assert.doesNotMatch(guest, /admin=\{/);
   assert.doesNotMatch(guest, /SiteNetworkSettingsPage|DiscoveryScan|RobotRollCall|robot-holder|site-network/);
 });

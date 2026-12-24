@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { StationItem } from "../api";
 import { useConfirmHost } from "../components/ConfirmDialog";
 import {
@@ -7,7 +7,6 @@ import {
   type CameraCell,
   type CameraView,
 } from "../lib/cameras";
-import type { SiteNode } from "../lib/siteNodeDisplay";
 import { stationExpanderID } from "../lib/stationElementIDs";
 import { keyOf } from "../lib/stationKeys";
 
@@ -39,30 +38,35 @@ function dropHardwareLink() {
   window.history.replaceState(window.history.state, "", url);
 }
 
-// The toasts' place in the open dialog, which is in the document two frames after the state changed.
-function useToastHost(openKey: string, zoom: StationZoomState | undefined) {
-  const [toastHost, setToastHost] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    if (!openKey && !zoom) {
-      setToastHost(null);
-      return;
-    }
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setToastHost(
-          document.querySelector(
-            ".station-detail-dialog[open] > .station-toast-host, .station-camera-dialog[open] .station-toast-host",
-          ),
-        );
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-    };
-  }, [openKey, zoom]);
-  return toastHost;
+// The camera shown large; closing it gives the focus back to what opened it.
+function useStationZoom() {
+  const [zoom, setZoom] = useState<StationZoomState>();
+
+  const openZoom = (
+    item: StationItem,
+    cameraView: CameraView,
+    trigger: HTMLElement,
+    context: {
+      cameraReport?: string;
+      zh: boolean;
+      camerasAvailable: boolean;
+    },
+  ) => {
+    const cells = cameraCells(
+      publishedCameras(context.cameraReport),
+      context.zh,
+      context.camerasAvailable,
+    );
+    setZoom({ item, view: cameraView, cell: cells.find((cell) => cell.view === cameraView), trigger });
+  };
+
+  const closeZoom = () => {
+    const trigger = zoom?.trigger;
+    setZoom(undefined);
+    window.requestAnimationFrame(() => trigger?.focus());
+  };
+
+  return { zoom, openZoom, closeZoom };
 }
 
 const focusExpander = (item: StationItem) =>
@@ -74,8 +78,11 @@ export function useStationOverlays() {
   const [showAdmissions, setShowAdmissions] = useState(false);
   const [showNodeOperations, setShowNodeOperations] = useState(false);
   const [openKey, setOpenKey] = useOpenStationKey();
-  const [zoom, setZoom] = useState<StationZoomState>();
-  const toastHost = useToastHost(openKey, zoom);
+  const { zoom, openZoom, closeZoom } = useStationZoom();
+  // The toasts' place in each open dialog, which covers the page's own; the camera dialog is above the details.
+  const [detailToastHost, setDetailToastHost] = useState<HTMLElement | null>(null);
+  const [zoomToastHost, setZoomToastHost] = useState<HTMLElement | null>(null);
+  const toastHost = zoomToastHost ?? detailToastHost;
   const confirmHost = useConfirmHost();
   const stopHost = confirmHost ?? toastHost;
 
@@ -91,31 +98,6 @@ export function useStationOverlays() {
     else setOpenKey(key);
   };
 
-  const openZoom = (
-    item: StationItem,
-    cameraView: CameraView,
-    trigger: HTMLElement,
-    context: {
-      siteNode?: SiteNode;
-      cameraAnnotation?: string;
-      zh: boolean;
-      camerasAvailable: boolean;
-    },
-  ) => {
-    const cells = cameraCells(
-      publishedCameras(context.cameraAnnotation ?? context.siteNode?.cameras),
-      context.zh,
-      context.camerasAvailable,
-    );
-    setZoom({ item, view: cameraView, cell: cells.find((cell) => cell.view === cameraView), trigger });
-  };
-
-  const closeZoom = () => {
-    const trigger = zoom?.trigger;
-    setZoom(undefined);
-    window.requestAnimationFrame(() => trigger?.focus());
-  };
-
   return {
     showAdmissions,
     setShowAdmissions,
@@ -123,6 +105,8 @@ export function useStationOverlays() {
     setShowNodeOperations,
     openKey,
     zoom,
+    setDetailToastHost,
+    setZoomToastHost,
     toastHost,
     stopHost,
     closePanel,
