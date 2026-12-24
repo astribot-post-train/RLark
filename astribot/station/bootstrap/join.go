@@ -148,10 +148,13 @@ func checkClock(client *http.Client, server string) {
 		log.Fatalf("Station API is not reachable at %s: %v", server, err)
 	}
 	response.Body.Close()
-	at, err := http.ParseTime(response.Header.Get("Date"))
 	// A machine its vendor holds joins no cluster: its clock is set when RLark takes it over.
-	if err != nil || os.Getenv("RLARK_HOLDER") == "vendor" {
+	if os.Getenv("RLARK_HOLDER") == "vendor" {
 		return
+	}
+	at, err := http.ParseTime(response.Header.Get("Date"))
+	if err != nil {
+		log.Fatalf("Station API's answer at %s has no date to check this machine's clock with: %v", server, err)
 	}
 	if skew := time.Since(at); skew.Abs() > 4*time.Minute {
 		log.Fatalf("this machine's clock is %s off the server's; set the clock and run again", skew.Round(time.Second))

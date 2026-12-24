@@ -111,10 +111,7 @@ func replaceFile(from, to string) error {
 	return nodefile.Replace(to, source, info.Mode().Perm())
 }
 
-// onHost is the other use of the image: a script of the bundle that needs
-// nothing from Station API runs as a host process. upgrade.sh, from a Job
-// pinned to a node, takes that node's Kubernetes one minor version up;
-// control-plane.sh makes the machine a cluster's control plane.
+// onHost runs a script of the bundle that needs nothing from Station API.
 func onHost(script string, arguments ...string) {
 	enterHost()
 	settings := append(os.Environ(), "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
@@ -132,8 +129,10 @@ func onHost(script string, arguments ...string) {
 // enterHost puts the bundle and this program on the host, where the image
 // started it, and enters the host's filesystem there. The scripts call this
 // program again on the host (kubelet-overrides, document-address, snapshot-fetch).
+// Started from the bundle as it was unpacked on the machine (the installer's
+// tar, sent over SSH), both lie where they belong already.
 func enterHost() {
-	if !onMachine() {
+	if self, err := os.Executable(); err != nil || filepath.Dir(self) != stage {
 		log.Print("copying the bundle to the host")
 		if err := copyTree("/bundle", hostRoot+stage); err != nil {
 			log.Fatalf("copy the bundle: %v", err)
@@ -150,22 +149,10 @@ func enterHost() {
 	}
 }
 
-// onMachine says whether this program was started on the machine itself,
-// from the bundle as it was unpacked there (the installer's tar, sent over
-// SSH), not as the entry point of the installer image: the bundle then lies
-// where it belongs already.
-func onMachine() bool {
-	self, err := os.Executable()
-	return err == nil && filepath.Dir(self) == stage
-}
-
 // runOnHost runs a script of the bundle as a process of the host. After the
-// chroot this program sees the host's files but is still in its container's
-// namespaces; kubeadm reads the mount table to find the cgroup hierarchy, so
-// the script is started through the host's nsenter (util-linux) in the
-// namespaces of PID 1. util-linux puts nsenter in /usr/bin on Debian, Ubuntu
-// and RHEL alike; a host without it fails here instead of running kubeadm in
-// the container's namespaces.
+// chroot this program is still in its container's namespaces, and kubeadm reads
+// the mount table to find the cgroup hierarchy: the host's nsenter starts the
+// script in the namespaces of PID 1.
 func runOnHost(script string, settings []string, arguments ...string) {
 	command := []string{"-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh", stage + "/" + script}
 	run := exec.Command("/usr/bin/nsenter", append(command, arguments...)...)
