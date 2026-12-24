@@ -56,12 +56,12 @@ func TestLiveKubernetesIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := Registration{ClusterID: "local", Namespace: ns.Name, ServiceAccount: sa.Name, ServiceAccountUID: string(sa.UID), Audience: "station-api-test"}
-	if _, err = Authenticate(ctx, client, reg, tok.Status.Token); err != nil {
+	if _, err = (registeredReader{reg, client}).Authenticate(ctx, tok.Status.Token); err != nil {
 		t.Fatalf("valid token rejected: %v", err)
 	}
 	wrong := reg
 	wrong.Audience = "wrong-audience"
-	if _, err = Authenticate(ctx, client, wrong, tok.Status.Token); err == nil {
+	if _, err = (registeredReader{wrong, client}).Authenticate(ctx, tok.Status.Token); err == nil {
 		t.Fatal("wrong audience accepted")
 	}
 	zero := int64(0)
@@ -70,7 +70,7 @@ func TestLiveKubernetesIdentity(t *testing.T) {
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		_, err = Authenticate(ctx, client, reg, tok.Status.Token)
+		_, err = registeredReader{reg, client}.Authenticate(ctx, tok.Status.Token)
 		if err != nil {
 			break
 		}

@@ -39,10 +39,6 @@ type registeredReader struct {
 	client       kubernetes.Interface
 }
 
-func (r registeredReader) Authenticate(ctx context.Context, token string) (Evidence, error) {
-	return Authenticate(ctx, r.client, r.registration, token)
-}
-
 func (r registeredReader) CurrentNodeUID(ctx context.Context, nodeName string) (string, error) {
 	node, err := r.client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
 	if err != nil {
@@ -54,9 +50,10 @@ func (r registeredReader) CurrentNodeUID(ctx context.Context, nodeName string) (
 	return string(node.UID), nil
 }
 
-// Authenticate resolves a Pod-bound token with a registered cluster API to
+// Authenticate resolves a Pod-bound token with the registered cluster's API to
 // the Node the Pod runs on.
-func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registration, token string) (Evidence, error) {
+func (r registeredReader) Authenticate(ctx context.Context, token string) (Evidence, error) {
+	client, reg := r.client, r.registration
 	review, err := client.AuthenticationV1().TokenReviews().Create(ctx, &authv1.TokenReview{
 		Spec: authv1.TokenReviewSpec{Token: token, Audiences: []string{reg.Audience}},
 	}, metav1.CreateOptions{})

@@ -52,7 +52,7 @@ func TestAuthenticateRequiresFreshPodIdentity(t *testing.T) {
 				}
 				return true, &authv1.TokenReview{Status: status}, nil
 			})
-			evidence, err := Authenticate(context.Background(), client, reg, "test-token")
+			evidence, err := registeredReader{reg, client}.Authenticate(context.Background(), "test-token")
 			if err == nil && evidence.NodeUID != "node-uid" {
 				t.Fatalf("the evidence is not of the Pod's Node: %+v", evidence)
 			}
@@ -71,7 +71,7 @@ func TestAuthenticateReadsTheNodesSystemUUIDAndPressures(t *testing.T) {
 	client.PrependReactor("create", "tokenreviews", func(ktesting.Action) (bool, runtime.Object, error) {
 		return true, &authv1.TokenReview{Status: authv1.TokenReviewStatus{Authenticated: true, Audiences: []string{"station-api"}, User: authv1.UserInfo{Username: "system:serviceaccount:agent:station", UID: "sa-uid", Extra: map[string]authv1.ExtraValue{"authentication.kubernetes.io/pod-name": {"pod"}, "authentication.kubernetes.io/pod-uid": {"pod-uid"}}}}}, nil
 	})
-	evidence, err := Authenticate(context.Background(), client, reg, "token")
+	evidence, err := registeredReader{reg, client}.Authenticate(context.Background(), "token")
 	if err != nil {
 		t.Fatal(err)
 	}
