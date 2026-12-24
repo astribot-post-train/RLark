@@ -131,7 +131,8 @@ class Repair:
     def tick(self, labels, annotations):
         """One look; the steps themselves run on a thread of their own."""
         before = json.dumps(self.now)
-        seen = fault_of(self.power, labels, annotations)
+        power = self.power
+        seen = fault_of(power.monitor, power.pose.home, power.convergence.up, labels, annotations)
         self.advance(self.persisting(seen, labels), self.cleared(seen, labels), labels, annotations)
         if json.dumps(self.now) != before:
             self.save()
@@ -179,20 +180,23 @@ class Repair:
 
     def helping(self, first, fault, annotations):
         """The index of the first step, from the ``first`` on, that can help against ``fault``."""
-        # Also before the limit step: no movement on a joint that can drop out.
-        if fault.silent_motors or fault.only_cameras and all_stuck_for(annotations, HANDS):
+        if fault.silent_motors:  # also before the limit step: no movement on a joint that can drop out
             return CALL
-        # Stopping the driver and the motors takes the cameras that work away and brings no such camera back.
-        beyond_driver = all_stuck_for(annotations, BEYOND_DRIVER) or fault.kinds == {CONTROL_GONE}
-        reboot_only = beyond_driver and fault.kinds.isdisjoint((HARDWARE, ROBOT_FAILED))
-        helps = {
-            LIMIT: bool(self.power.monitor.past_limit),  # none once the joint was moved back by hand
-            DRIVER: not reboot_only and fault.kinds != {DRIVER_DOWN},
+        if fault.only_cameras and all_stuck_for(annotations, HANDS):
+            return CALL
+        useless = set()
+        if not self.power.monitor.past_limit:  # the joint was moved back by hand
+            useless.add(LIMIT)
+        if fault.kinds == {DRIVER_DOWN}:
+            useless.add(DRIVER)
+        if fault.only_cameras:
             # The motors' power is not the cameras': cutting it brings none back, and sinks the arms, at times past a limit.
-            POWER: not reboot_only and not fault.only_cameras,
-            REBOOT: True,
-        }
-        return next((step for step in range(first, CALL) if helps[step]), CALL)
+            useless.add(POWER)
+        beyond_driver = all_stuck_for(annotations, BEYOND_DRIVER) or fault.kinds == {CONTROL_GONE}
+        if beyond_driver and fault.kinds.isdisjoint((HARDWARE, ROBOT_FAILED)):
+            # Stopping the driver and the motors takes the cameras that work away and brings back nothing beyond them.
+            useless.update((DRIVER, POWER))
+        return next((step for step in range(first, CALL) if step not in useless), CALL)
 
     def judge(self, fault, labels, annotations):
         """The last step's effect, once it can be told (settled): the robot repaired, or the next step."""
@@ -246,7 +250,8 @@ class Repair:
     def call(self, step, annotations):
         step.update(ended_at=self.wall(), result="called")
         self.now["phase"] = "called"
-        self.name_parts(self.fault, annotations)
+        self.hold_silent(self.fault)
+        self.name_parts(self.fault, annotations, self.broken_parts())
         self.event("RepairCalled", "no step repairs it: someone is called to the robot: %s" % self.call_reason(), "Warning")
 
     def refused(self, name, annotations):
@@ -331,32 +336,38 @@ class Repair:
         whole = {key: value for key, value in self.now.items() if key != "history"}
         kube.replace(str(self.log), "\n".join(lines + [json.dumps(whole, ensure_ascii=False)]) + "\n")
 
-    def held_silent(self, fault):
-        """The motors found silent under the call, those of ``fault`` with them, until their driver may start."""
-        held = self.now["silent"] if self.driver_refusal() else []
+    def hold_silent(self, fault):
+        """The driver held off (driver_refusal) for the silent motors of ``fault`` as well."""
         if fault.silent_motors:
-            held = held + [code for code in fault.silent_motors if code not in held]
-            self.now.update(silent=held, silent_label=self.power.desired.label)
-        return held
+            held = self.held_silent()
+            self.now.update(silent=held + [code for code in fault.silent_motors if code not in held],
+                            silent_label=self.power.desired.label)
+
+    def held_silent(self):
+        """The motors found silent under the call, until their driver may start."""
+        return self.now["silent"] if self.driver_refusal() else []
 
     def add_to_call(self, fault, annotations):
         """What is found under the call named in it, and people told of a motor or joint new in it."""
-        if not self.name_parts(fault, annotations):
+        self.hold_silent(fault)
+        parts = self.broken_parts()
+        new = [part for part in parts if part not in self.now["part"]]
+        self.name_parts(fault, annotations, parts)
+        if not new:
             return
         if self.driver_refusal():  # also after the call was ended: the driver is held off for a part nobody was told of
             self.now["phase"] = "called"
         self.event("RepairCalled", "found under the call: %s" % self.call_reason(), "Warning")
 
-    def name_parts(self, fault, annotations):
-        """What the person called is to look at, with what is found since: the stuck cameras, the joints past their limits,
-        the silent motors, also while one answers again. The motors and joints new in it."""
-        held = self.held_silent(fault)
-        self.blame(fault or hardware_fault(held) or self.fault)
-        parts = [motor_of(code) for code in held]
-        parts += [PAST_LIMIT_PART % joint_name(arm, joint) for arm, joint, _ in self.power.monitor.past_limit]
-        new = [part for part in parts if part not in self.now["part"]]
+    def name_parts(self, fault, annotations, parts):
+        """What the person called is to look at, with what is found since: the stuck cameras and the broken ``parts``."""
+        self.blame(fault or hardware_fault(self.held_silent()) or self.fault)
         self.now["part"] = "；".join(camera_parts(annotations) + parts) or self.now["part"]
-        return new
+
+    def broken_parts(self):
+        """The silent motors, also while one answers again, and the joints past their limits, in words."""
+        return [motor_of(code) for code in self.held_silent()] + [
+            PAST_LIMIT_PART % joint_name(arm, joint) for arm, joint, _ in self.power.monitor.past_limit]
 
     def calling(self):
         return self.now["phase"] == "called"

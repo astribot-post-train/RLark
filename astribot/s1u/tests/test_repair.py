@@ -63,6 +63,10 @@ def robot(tmp_path, refused=""):
     return service, pipeline, clock, calls, events
 
 
+def fault_of(service, labels, annotations):
+    return fault.fault_of(service.monitor, service.pose.home, service.convergence.up, labels, annotations)
+
+
 def clear(pipeline, clock, annotations={}):
     """No fault for as long as ends a call."""
     pipeline.tick(GOOD, annotations)
@@ -385,9 +389,9 @@ def test_a_camera_called_for_today_does_not_keep_the_driver_from_its_restart(tmp
 def test_a_self_check_of_cameras_or_of_a_booting_robot_waits_for_the_cameras(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     failed = {"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}
-    assert str(fault.fault_of(service, failed, self_check(clock, "相机 head"))) == ""
-    assert str(fault.fault_of(service, failed, self_check(clock, "ROS master", round="unpowered"))) == ""
-    assert str(fault.fault_of(service, dict(failed, **{"rlark.io/camera-state": "ok"}), self_check(clock, "相机 head"))) == "self-check failed"
+    assert str(fault_of(service, failed, self_check(clock, "相机 head"))) == ""
+    assert str(fault_of(service, failed, self_check(clock, "ROS master", round="unpowered"))) == ""
+    assert str(fault_of(service, dict(failed, **{"rlark.io/camera-state": "ok"}), self_check(clock, "相机 head"))) == "self-check failed"
 
 
 def test_a_self_check_that_has_not_run_again_is_waited_for(tmp_path):
@@ -472,7 +476,7 @@ def test_a_fault_is_the_same_one_read_back_from_the_pipelines_record(tmp_path):
     service.convergence.up.attempts = fault.DRIVER_ATTEMPTS
     service.monitor.receive("12000000,12230400")
     service.monitor.errors_since = time.monotonic() - monitor.FAULT_SECONDS
-    seen = fault.fault_of(service, STUCK, self_check(clock, "驱动新订阅"))
+    seen = fault_of(service, STUCK, self_check(clock, "驱动新订阅"))
     assert str(seen) == ("camera stuck; self-check failed: 驱动新订阅; hardware errors 12230400; the vendor's control process does "
                          "not answer; the driver does not stay up; astribot_arm_right joint 5 at 0.860 is past its limit")
     assert fault.fault_in(json.loads(json.dumps(dict(fault=vars(seen))))) == seen
@@ -482,7 +486,7 @@ def test_a_fault_is_the_same_one_read_back_from_the_pipelines_record(tmp_path):
 
 def test_a_camera_still_on_its_own_ladder_is_no_fault_and_a_press_waits_for_a_step(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
-    assert str(fault.fault_of(service, {"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}, {})) == ""
+    assert str(fault_of(service, {"rlark.io/camera-state": "recovering", "rlark.io/self-check-state": "failed"}, {})) == ""
     service.repairing = "driver"
     status, body = service.act("driver_on")
     assert status == 409 and body["reason"] == "repairing: driver"

@@ -75,22 +75,22 @@ def kept_fault(text):
     return Fault(causes, tuple(codes[0]) if codes else ())
 
 
-def fault_of(power, labels, annotations):
-    """Why the robot needs repair now."""
+def fault_of(monitor, home, rising, labels, annotations):
+    """Why the robot needs repair now, by its ``monitor``, its desired ``home`` (desired_home.DesiredHome), the step up
+    under way (``rising``, convergence.StepUp) and its Node."""
     found = []
     if labels.get("rlark.io/camera-state") == "stuck":
         found.append(CAMERA_STUCK)
     if labels.get("rlark.io/self-check-state") == "failed":
         found.append(self_check_fault(labels, annotations))
-    if power.monitor.summary() == "fault":
-        found.append(hardware_fault(power.monitor.state()["errors"]))
-    if power.pose.home.waiting == "control_unknown":
+    if monitor.summary() == "fault":
+        found.append(hardware_fault(monitor.state()["errors"]))
+    if home.waiting == "control_unknown":
         found.append(Fault(((CONTROL_GONE, CONTROL_GONE),)))
-    rising = power.convergence.up
     if rising.action == "driver_on" and rising.attempts >= DRIVER_ATTEMPTS:
         found.append(DRIVER_FELL)
     found.append(Fault(tuple((PAST_LIMIT, "%s joint %d at %.3f is past its limit" % joint)
-                             for joint in power.monitor.past_limit)))
+                             for joint in monitor.past_limit)))
     return Fault(sum((fault.causes for fault in found), ()), sum((fault.codes for fault in found), ()))
 
 
