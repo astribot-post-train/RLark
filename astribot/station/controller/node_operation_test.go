@@ -124,6 +124,60 @@ func TestNodeOperationFailureIsTerminalUntilANewOperation(t *testing.T) {
 	}
 }
 
+// A request to the member API that is lost does not end a join whose machine is installed already; an API that stays
+// away does, and so does an answer that refuses.
+func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1},
+		Spec:   stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin", Holder: RobotHeldRLark},
+		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageInstall}}
+	timedOut := fmt.Errorf("read member node: %w", &net.DNSError{IsTimeout: true, Name: "member.example"})
+	reconcileWith := func(t *testing.T, stub *nodeExecutorStub) (*NodeOperationReconciler, func() (reconcile.Result, error), func() stationv1alpha1.NodeOperationStatus) {
+		c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op.DeepCopy()).Build()
+		r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, stub)
+		pass := func() (reconcile.Result, error) {
+			return r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)})
+		}
+		status := func() stationv1alpha1.NodeOperationStatus {
+			stored := &stationv1alpha1.NodeOperation{}
+			if err := c.Get(ctx, client.ObjectKeyFromObject(op), stored); err != nil {
+				t.Fatal(err)
+			}
+			return stored.Status
+		}
+		return r, pass, status
+	}
+
+	for _, lost := range []error{timedOut, context.DeadlineExceeded, apierrors.NewServiceUnavailable("starting"), apierrors.NewInternalError(errors.New("etcd"))} {
+		stub := &nodeExecutorStub{err: lost}
+		_, pass, status := reconcileWith(t, stub)
+		if result, err := pass(); err != nil || result.RequeueAfter != handoverPoll || status().Phase != "Running" {
+			t.Fatalf("%v: %+v %v, phase %s", lost, result, err, status().Phase)
+		}
+		stub.err, stub.done, stub.uid = nil, true, "node-uid"
+		if _, err := pass(); err != nil || status().Stage != stageVerifyNode {
+			t.Fatalf("the API answers again after %v: %v, stage %s", lost, err, status().Stage)
+		}
+	}
+
+	r, pass, status := reconcileWith(t, &nodeExecutorStub{err: timedOut})
+	r.unanswered.Store(op.UID, time.Now().Add(-verifyPatience))
+	if _, err := pass(); err == nil || status().Phase != "Blocked" || status().Conditions[0].Reason != "MemberClusterUnreachable" {
+		t.Fatalf("an API that stays away: %v %+v", err, status())
+	}
+
+	for _, refusal := range []error{ErrNodeIdentityChanged, apierrors.NewForbidden(schema.GroupResource{Resource: "nodes"}, "n", errors.New("no"))} {
+		_, pass, status := reconcileWith(t, &nodeExecutorStub{err: refusal})
+		if _, err := pass(); err == nil || status().Phase != "Blocked" {
+			t.Fatalf("a refusal is no silence: %v, phase %s", err, status().Phase)
+		}
+	}
+}
+
 func TestNodeOperationRejectsWrongClusterAndNodeUID(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()

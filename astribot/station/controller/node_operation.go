@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -32,11 +34,17 @@ type NodeOperationReconciler struct {
 	executor      NodeOperationExecutor
 	// Concurrency is how many operations run at a time: each is its own machine.
 	Concurrency int
+	// unanswered is, by operation UID, since when the member API has not answered its verification.
+	unanswered sync.Map
 }
 
 func NewNodeOperationReconciler(writer client.Client, reader client.Reader, registrations ClusterResolver, executor NodeOperationExecutor) *NodeOperationReconciler {
 	return &NodeOperationReconciler{client: writer, reader: reader, registrations: registrations, executor: executor, Concurrency: 1}
 }
+
+// verifyPatience is how long a verification looks again while the member API does not answer: a takeover whose robot is
+// installed already is not given up for one request that was lost.
+const verifyPatience = 5 * time.Minute
 
 // handoverPoll is how often a change of hands looks again: people wait for it.
 const handoverPoll = 500 * time.Millisecond
@@ -68,6 +76,9 @@ const (
 	stagePark        = "Park"
 	stageHold        = "Hold"
 )
+
+// verifyStages only read the member API and what RLark has of the node.
+var verifyStages = []string{stageVerifyNode, stageVerifyRLark}
 
 var nodeOperationStages = map[string][]string{
 	"Join":   installerStages,
@@ -154,16 +165,18 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 		if apierrors.IsConflict(err) { // another writer got there first: the stage reads again
 			return reconcile.Result{RequeueAfter: handoverPoll}, nil
 		}
+		if r.verifiesAgain(op, stage, err) {
+			log.FromContext(ctx).Error(err, "the member API does not answer; the stage looks again", "node", op.Spec.NodeName, "stage", stage)
+			return lookAgain(op), nil
+		}
 		if patchErr := r.block(ctx, op, stage, err); patchErr != nil {
 			return reconcile.Result{}, patchErr
 		}
 		return reconcile.Result{}, fmt.Errorf("node operation %s: %w", stage, err)
 	}
-	if !done && op.Spec.Holder != "" { // a change of hands
-		return reconcile.Result{RequeueAfter: handoverPoll}, nil
-	}
+	r.unanswered.Delete(op.UID)
 	if !done {
-		return reconcile.Result{RequeueAfter: 5 * time.Second}, nil
+		return lookAgain(op), nil
 	}
 	asked, found := op.Spec.NodeUID, op.Status.NodeUID
 	if uid != "" && (asked != "" && asked != uid || found != "" && found != uid) {
@@ -175,6 +188,43 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{Requeue: true}, nil
+}
+
+// lookAgain is when a stage that is not done yet is looked at again.
+func lookAgain(op *stationv1alpha1.NodeOperation) reconcile.Result {
+	if op.Spec.Holder != "" { // a change of hands
+		return reconcile.Result{RequeueAfter: handoverPoll}
+	}
+	return reconcile.Result{RequeueAfter: 5 * time.Second}
+}
+
+// verifiesAgain says whether a failed stage is a verification, which changes nothing, that the member API has not
+// answered for less than verifyPatience.
+func (r *NodeOperationReconciler) verifiesAgain(op *stationv1alpha1.NodeOperation, stage string, failure error) bool {
+	if !slices.Contains(verifyStages, stage) || !apiUnanswered(failure) {
+		r.unanswered.Delete(op.UID)
+		return false
+	}
+	since, _ := r.unanswered.LoadOrStore(op.UID, time.Now())
+	if time.Since(since.(time.Time)) < verifyPatience {
+		return true
+	}
+	r.unanswered.Delete(op.UID)
+	return false
+}
+
+// apiUnanswered says whether a request to a cluster's API got no answer, or only the API's own failure (5xx, throttled).
+func apiUnanswered(err error) bool {
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		return status.Status().Code >= http.StatusInternalServerError || status.Status().Code == http.StatusTooManyRequests
+	}
+	return apiUnreachable(err)
+}
+
+func apiUnreachable(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr)
 }
 
 // complete ends an operation whose stages are all done.
@@ -230,16 +280,10 @@ func (r *NodeOperationReconciler) recordStage(ctx context.Context, op, target *s
 // a stage that failed for another reason. Without this distinction the
 // operation message would send an administrator to controller logs while the
 // real cause is an offline cluster or an API endpoint on the node itself.
-// The removal stages wait on the member API; a Join's own stages use SSH.
+// The removal and verify stages wait on the member API; a Join's others use SSH.
 func memberClusterUnreachable(stage string, err error) bool {
-	if !slices.Contains(nodeOperationStages["Remove"], stage) {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var netErr net.Error
-	return errors.As(err, &netErr)
+	asksMember := slices.Contains(nodeOperationStages["Remove"], stage) || slices.Contains(verifyStages, stage)
+	return asksMember && apiUnreachable(err)
 }
 
 func nodeOperationFailureCondition(stage string, err error) (string, string) {
