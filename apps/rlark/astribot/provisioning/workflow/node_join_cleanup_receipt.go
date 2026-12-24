@@ -9,6 +9,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -112,9 +113,11 @@ func (g *Service) retireJoinAdmission(ctx context.Context, j *rlark.NodeJoin, na
 		if err != nil {
 			return fmt.Errorf("retire the unused SSH admission: %w", err)
 		}
-		if admission, err = fromUnstructured[stationv1alpha1.NodeAdmission](written); err != nil {
+		retired, err := objects.Typed[stationv1alpha1.NodeAdmission](written)
+		if err != nil {
 			return err
 		}
+		admission = &retired
 	} else if !admission.Spec.ExpiresAt.Equal(&retiredAdmissionExpiry) {
 		return admissionCleanupConflict(j, "the retired Admission expiry changed")
 	}

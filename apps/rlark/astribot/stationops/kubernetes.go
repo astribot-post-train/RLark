@@ -14,21 +14,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-)
-
-var (
-	clusterGVR    = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
-	enrollmentGVR = schema.GroupVersionResource{Group: "station.rlark.io", Version: "v1alpha1", Resource: "networkenrollments"}
 )
 
 type MemberClients interface {
@@ -43,12 +36,6 @@ type KubernetesTargets struct {
 	Scope      coreclient.ConfigMapInterface
 }
 
-func fromUnstructured[T any](obj *unstructured.Unstructured) (T, error) {
-	var out T
-	err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &out)
-	return out, err
-}
-
 func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, error) {
 	members, err := k.members(ctx)
 	if err != nil {
@@ -59,14 +46,14 @@ func (k KubernetesTargets) Resolve(ctx context.Context, target Target) (string, 
 		return "", ErrTarget
 	}
 	namespace := members[index].Namespace
-	raw, err := k.Management.Resource(enrollmentGVR).Namespace(namespace).Get(ctx, target.Name, metav1.GetOptions{})
+	raw, err := k.Management.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, target.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return "", ErrTarget
 	}
 	if err != nil {
 		return "", fmt.Errorf("read station enrollment: %w", err)
 	}
-	enrollment, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
+	enrollment, err := objects.Typed[stationv1alpha1.NetworkEnrollment](raw)
 	if err != nil || enrollment.Spec.Retired || enrollment.DeletionTimestamp != nil ||
 		enrollment.Status.Phase != stationv1alpha1.NetworkEnrollmentEnrolled ||
 		enrollment.Spec.ClusterID != target.ClusterID || enrollment.Spec.NodeUID != target.NodeUID {
@@ -98,7 +85,7 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	if err != nil {
 		return nil, err
 	}
-	clusters, err := k.Management.Resource(clusterGVR).List(ctx, metav1.ListOptions{})
+	clusters, err := k.Management.Resource(objects.ClusterGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list station clusters: %w", err)
 	}
@@ -108,7 +95,7 @@ func (k KubernetesTargets) members(ctx context.Context) ([]member, error) {
 	decoded := make([]rlarkv1alpha1.Cluster, 0, len(clusters.Items))
 	owners := make(map[string]int, len(clusters.Items))
 	for i := range clusters.Items {
-		cluster, err := fromUnstructured[rlarkv1alpha1.Cluster](&clusters.Items[i])
+		cluster, err := objects.Typed[rlarkv1alpha1.Cluster](&clusters.Items[i])
 		if err != nil {
 			continue
 		}

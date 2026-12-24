@@ -18,6 +18,7 @@ import (
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -518,7 +519,7 @@ func (g *Service) clearJoinWithoutNodeUID(ctx context.Context, namespace string,
 	if err != nil {
 		return nil, false, err
 	}
-	rawAdmission, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace).Get(ctx, j.Spec.NodeName, metav1.GetOptions{})
+	admission, err := objects.Get[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), j.Spec.NodeName)
 	switch {
 	case apierrors.IsNotFound(err):
 		if receipt.AdmissionUID == "" && machineGone && j.Status.Facts.AdmissionIssuedAt != nil && j.Status.Facts.DeclaredHub {
@@ -527,10 +528,6 @@ func (g *Service) clearJoinWithoutNodeUID(ctx context.Context, namespace string,
 	case err != nil:
 		return nil, false, err
 	default:
-		admission, err := fromUnstructured[stationv1alpha1.NodeAdmission](rawAdmission)
-		if err != nil {
-			return nil, false, err
-		}
 		if admission.Annotations[stationidentity.SSHJoinUIDAnnotation] != string(j.UID) || !admission.Spec.RedeemedAt.IsZero() || admission.Spec.PublicKey != "" {
 			if receipt.AdmissionUID != "" {
 				return nil, false, admissionCleanupConflict(j, "an Admission that replaced or consumed the retired code is still present")
@@ -540,7 +537,7 @@ func (g *Service) clearJoinWithoutNodeUID(ctx context.Context, namespace string,
 			}
 			return []string{"Preserved the admission and tunnel because native Node ownership could not be established"}, true, nil
 		}
-		if err := g.retireJoinAdmission(ctx, j, namespace, admission, receipt); err != nil {
+		if err := g.retireJoinAdmission(ctx, j, namespace, &admission, receipt); err != nil {
 			return nil, false, err
 		}
 	}

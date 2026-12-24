@@ -17,6 +17,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/objects"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -26,11 +27,6 @@ import (
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/yaml"
 )
-
-func fromUnstructured[T any](u *unstructured.Unstructured) (*T, error) {
-	var out T
-	return &out, runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &out)
-}
 
 func toUnstructured(obj any) (*unstructured.Unstructured, error) {
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
@@ -54,15 +50,14 @@ func (g *Service) siteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork
 
 // getSiteNetwork reads station-system/default, returning an empty SiteNetwork and found=false when absent.
 func (g *Service) getSiteNetwork(ctx context.Context) (*stationv1alpha1.SiteNetwork, bool, error) {
-	object, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Get(ctx, "default", metav1.GetOptions{})
+	network, err := objects.Get[stationv1alpha1.SiteNetwork](ctx, g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace), "default")
 	if apierrors.IsNotFound(err) {
 		return &stationv1alpha1.SiteNetwork{}, false, nil
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("read the SiteNetwork: %w", err)
 	}
-	network, err := fromUnstructured[stationv1alpha1.SiteNetwork](object)
-	return network, err == nil, err
+	return &network, true, nil
 }
 
 // updateSiteNetwork writes the SiteNetwork back as read and changed, and answers the generation that holds it.
@@ -79,29 +74,25 @@ func (g *Service) updateSiteNetwork(ctx context.Context, network *stationv1alpha
 }
 
 func (g *Service) networkEnrollment(ctx context.Context, namespace, name string) (*stationv1alpha1.NetworkEnrollment, error) {
-	object, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	enrollment, err := objects.Get[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), name)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return fromUnstructured[stationv1alpha1.NetworkEnrollment](object)
+	return &enrollment, nil
 }
 
 // admissionAddresses are the tunnel addresses the node admissions hold (pinned, or allocated by station-controller):
 // a machine that joined by a code has its address there, not in the SiteNetwork.
 func (g *Service) admissionAddresses(ctx context.Context) ([]string, error) {
-	admissions, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("").List(ctx, metav1.ListOptions{})
+	admissions, err := objects.List[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(""), metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list node admissions: %w", err)
 	}
 	var out []string
-	for i := range admissions.Items {
-		admission, err := fromUnstructured[stationv1alpha1.NodeAdmission](&admissions.Items[i])
-		if err != nil {
-			return nil, fmt.Errorf("decode node admission %s: %w", admissions.Items[i].GetName(), err)
-		}
+	for _, admission := range admissions {
 		for _, address := range []string{admission.Spec.Address, admission.Status.Address, admission.Status.JoinAddress} {
 			if address != "" {
 				out = append(out, address)
