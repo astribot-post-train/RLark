@@ -1,6 +1,6 @@
-# The live site: its management machine (the 5090 of the data collection site, 192.168.60.173) runs the command, as root, and builds its releases
-# (astribot/release). The paths are the management machine's. The clusters are the management plane's, each reached by the release's
-# credential for it there (rlark-release-member-credentials/release-<cluster>).
+# The live site: its management machine (at the data collection site) runs the command, as root, and builds its releases
+# (astribot/release). The paths are the management machine's. The clusters are the management plane's, each reached by
+# the release's credential for it there (rlark-release-member-credentials/release-<cluster>).
 name: live
 # What a run without -r applies and the next build starts from: what is deployed past a release is written back into it.
 release: ../releases/ci-11b5388-878bb50.yaml
@@ -14,9 +14,9 @@ controlPlane:
   project: rlark
   compose: /home/server/rl/management/rlark.compose.yaml
   env: /home/server/rl/management/control-plane.env
-  # The site's values of the compose file (astribot/release/control-plane/rlark.compose.yaml) besides station's,
-  # the installer and addonCatalog: where the components' identities, certificates and database configuration are, the Gateway's way to
-  # Station API, and how long a console login lasts. A release writes the file and these values.
+  # The site's values of the compose file (astribot/release/control-plane/rlark.compose.yaml) besides station's, the
+  # installer and addonCatalog: where the components' identities, certificates and database configuration are, the
+  # Gateway's way to Station API, and how long a console login lasts. A release writes the file and these values.
   variables:
     R: /home/server/rl/management/runtime
     STATION_API_ADDRESS: https://10.254.240.1:18443
@@ -40,16 +40,17 @@ station:
   bootstrapDir: /home/server/rl/management/station-bootstrap
   bootstrapURL: https://192.168.60.173:18443
 # The installer Station API serves: the release's installer-live, which a release's build makes of the release's tree
-# (astribot/release/run.sh, Dockerfile.installer) over this base, with the site registry's CA, the first trust a machine it
-# installs has. The base gives Kubernetes v1.36.6, containerd, the CNI and the image archives (install-v1.36.6-ff8958a,
-# astribot/station/bootstrap/Dockerfile.base); a new version is a new base (astribot/release/build.sh base).
+# (astribot/release/run.sh, Dockerfile.installer) over this base, with the site registry's CA, the first trust a
+# machine it installs has. The base gives Kubernetes, containerd, the CNI and the image archives
+# (astribot/station/bootstrap/Dockerfile.base, tagged install-v1.36.6-ff8958a); a new version is a new base
+# (astribot/release/build.sh base).
 installer:
   base: registry.rlark.internal:5443/rlark/staging-artifact@sha256:98104450c21a4d0c1ea679a55d9a8081b75140cae2f1872e34ece6cb5bd377e8
   registryCA: live.registry-ca.crt
 # The registries, as the management machine reaches them. source: the cloud's, which releases are kept in (their
 # images and installer, copied there by digest when they are built: rlarkctl release copy), through the tunnel,
-# trusted by the site's CA, with the account the management plane holds for it (ir-667c8af90d294c2b), which the
-# release's identity reads there. site: the site's own, on the management machine's disk (site-registry's local entry,
+# trusted by the site's CA, with the account the management plane holds for it (credential), which the release's
+# identity reads there. site: the site's own, on the management machine's disk (site-registry's local entry,
 # HTTP, no account), which releases are built into and the robots' cluster pulls from: a run copies what of
 # the release it lacks into it first (stage images).
 registry:
@@ -61,7 +62,8 @@ addons:
   rlark-robot-s1u-01:
     # The site's registry, on the management machine. A run copies the release's images into it (stage images) before
     # it writes Addons, so it is first installed through the Gateway, with these values. Its images are the installer's
-    # (astribot/release/pinned.yaml site-registry and site-registry-relay): the node has them before it can pull.
+    # (astribot/release/pinned.yaml site-registry and site-registry-relay): the node has them before it can pull. They
+    # are stated here and not taken from a release: what the site pulls through changes only when the site says so.
     site-registry:
       role: registry
       storage: filesystem
@@ -86,11 +88,11 @@ addons:
       modules: tcp_bbr
       sysctls: net.ipv4.tcp_congestion_control=bbr;net.ipv4.tcp_allowed_congestion_control=reno cubic bbr
     # People's keys of the SSH key page on every node but the robots (theirs are s1u-robot's), for the account people
-    # log in as there; an account a node does not have is skipped. Baidu has none: it is released. Container nodes
-    # (rlark.io/container-node, such as the Kingsoft cluster's ksyun-dev-1) have no host of their own and are skipped.
+    # log in as there; an account a node does not have is skipped. Container nodes (rlark.io/container-node) have no
+    # host of their own and are skipped.
     node-ssh-keys: {accounts: server}
     # The team's directory, on a logical volume of the management machine. allowFrom: that machine itself, then the
-    # tunnel addresses of cailiang, alexfu and shenzhen-01 (shuaisong).
+    # tunnel addresses of the workstations that mount it (rlark-dongguan-dev's and rlark-shenzhen-gpu's below).
     shared-workspace:
       role: server
       nodeSelector: kubernetes.io/hostname=server008
@@ -106,7 +108,7 @@ addons:
     shared-workspace: {address: 10.254.240.1, accounts: alexfu cailiang}
   rlark-dongguan-encode:
     node-ssh-keys: {accounts: baidu}
-  # shenzhen-01 is a workstation without an SSH service: the Addon installs one, on its tunnel address only.
+  # Its workstation has no SSH service: the Addon installs one, on its tunnel address only.
   rlark-shenzhen-gpu:
     node-ssh-keys: {accounts: root, sshd: install}
     shared-workspace: {address: 10.254.240.1, accounts: shuaisong}
