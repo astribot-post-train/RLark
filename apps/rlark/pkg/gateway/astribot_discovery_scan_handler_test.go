@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 )
 
@@ -55,10 +56,10 @@ func TestDiscoveryScanRequestsAreSiteScopedAndCoalesced(t *testing.T) {
 	if status, _ := call(http.MethodPost, "admin", `{"id":"invalid"}`); status != 400 {
 		t.Fatalf("invalid ID got %d", status)
 	}
-	check := func(method, request, id, phase string, code int) discoveryScanView {
+	check := func(method, request, id, phase string, code int) discoveryscan.View {
 		t.Helper()
 		status, body := call(method, "admin", request)
-		var view discoveryScanView
+		var view discoveryscan.View
 		if status != code || json.Unmarshal(body, &view) != nil || view.ID != id || view.Phase != phase || view.Total != 1 {
 			t.Fatalf("scan %s: %d %s", id, status, body)
 		}

@@ -57,6 +57,26 @@ func List[T any](ctx context.Context, resource dynamic.ResourceInterface, option
 	return DecodeAll[T](list.Items)
 }
 
+// ListAll reads every object of the resource, a page at a time.
+func ListAll[T any](ctx context.Context, resource dynamic.ResourceInterface) ([]T, error) {
+	var all []T
+	options := metav1.ListOptions{Limit: 500}
+	for {
+		page, err := resource.List(ctx, options)
+		if err != nil {
+			return nil, err
+		}
+		typed, err := DecodeAll[T](page.Items)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, typed...)
+		if options.Continue = page.GetContinue(); options.Continue == "" {
+			return all, nil
+		}
+	}
+}
+
 // Update writes a typed object back and answers it as stored; its resourceVersion makes a concurrent writer lose.
 func Update[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
 	object, err := Encode(typed)

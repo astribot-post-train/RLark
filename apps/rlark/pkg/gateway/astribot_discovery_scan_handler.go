@@ -1,79 +1,20 @@
 package gateway
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
-	"slices"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/util/retry"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
+	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 const discoveryScanFailed = "Site discovery scan request failed"
 
-type discoveryScanView struct {
-	ID        string    `json:"id"`
-	StartedAt time.Time `json:"startedAt"`
-	Phase     string    `json:"phase"`
-	Total     int       `json:"total"`
-	Completed int       `json:"completed"`
-	Failed    int       `json:"failed"`
-}
-
-func discoveryScanStatus(scan stationidentity.DiscoveryScan, hubs []unstructured.Unstructured, now time.Time) discoveryScanView {
-	result := discoveryScanView{ID: scan.ID, StartedAt: scan.StartedAt, Phase: "Running", Total: len(scan.Hubs)}
-	for i := range hubs {
-		if !slices.Contains(scan.Hubs, hubs[i].GetUID()) {
-			continue
-		}
-		done, failed := stationidentity.DiscoveryScanHubResult(&hubs[i], scan.ID)
-		if done {
-			result.Completed++
-		}
-		if failed {
-			result.Failed++
-		}
-	}
-	switch done := result.Completed == result.Total; {
-	case done && result.Failed > 0:
-		result.Phase = "Failed"
-	case done:
-		result.Phase = "Succeeded"
-	case !now.Before(scan.StartedAt.Add(stationidentity.DiscoveryScanLifetime)):
-		result.Phase = "TimedOut"
-	}
-	return result
-}
-
-// discoveryScanHubs are the enrolled Hubs of the site that have received its discovery settings.
-func discoveryScanHubs(hubs []unstructured.Unstructured, site string) []types.UID {
-	var uids []types.UID
-	for i := range hubs {
-		record, err := typedobject.Decode[stationv1alpha1.NetworkEnrollment](&hubs[i])
-		if err != nil || stationidentity.DiscoveryScanHubSite(&record) != site {
-			continue
-		}
-		var document struct {
-			Discovery *json.RawMessage `json:"discovery"`
-		}
-		if json.Unmarshal([]byte(record.Status.Config), &document) == nil && document.Discovery != nil {
-			uids = append(uids, record.UID)
-		}
-	}
-	return uids
+func (g *Gateway) discoveryScans() discoveryscan.Service {
+	return discoveryscan.Service{SiteNetworks: g.siteNetworks(), Enrollments: g.enrollments("")}
 }
 
 // handleGetDiscoveryScan answers GET /api/v1/station/site-network/sites/:site/scan: the site's last scan, null when it
@@ -83,22 +24,12 @@ func (g *Gateway) handleGetDiscoveryScan(c *gin.Context) {
 	if !ok {
 		return
 	}
-	ctx := c.Request.Context()
-	last, err := g.lastSiteScan(ctx, site)
+	last, err := g.discoveryScans().Last(c.Request.Context(), site)
 	if err != nil {
 		respondFailure(c, discoveryScanFailed, err)
 		return
 	}
-	if last.scan.ID == "" {
-		c.JSON(http.StatusOK, nil)
-		return
-	}
-	hubs, err := listAllPages(ctx, g.enrollments(""))
-	if err != nil {
-		respondFailure(c, discoveryScanFailed, err)
-		return
-	}
-	c.JSON(http.StatusOK, discoveryScanStatus(last.scan, hubs, time.Now().UTC()))
+	c.JSON(http.StatusOK, last)
 }
 
 // handleStartDiscoveryScan answers POST /api/v1/station/site-network/sites/:site/scan: it starts a scan under the
@@ -119,7 +50,7 @@ func (g *Gateway) handleStartDiscoveryScan(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	result, created, err := g.startDiscoveryScan(ctx, site, request.ID)
+	result, created, err := g.discoveryScans().Start(ctx, site, request.ID)
 	if err != nil {
 		respondFailure(c, discoveryScanFailed, err)
 		return
@@ -143,77 +74,4 @@ func scannedSite(c *gin.Context) (string, bool) {
 		return "", false
 	}
 	return site, true
-}
-
-// siteScan is a site's last scan, without an ID when it has none, and the SiteNetwork it is stored on.
-type siteScan struct {
-	scan       stationidentity.DiscoveryScan
-	rawNetwork *unstructured.Unstructured
-	network    stationv1alpha1.SiteNetwork
-	site       stationv1alpha1.SiteNetworkSite
-}
-
-func (g *Gateway) lastSiteScan(ctx context.Context, name string) (siteScan, error) {
-	rawNetwork, err := g.siteNetwork(ctx)
-	if err != nil {
-		return siteScan{}, err
-	}
-	network, err := typedobject.Decode[stationv1alpha1.SiteNetwork](rawNetwork)
-	if err != nil {
-		return siteScan{}, err
-	}
-	site, refused := siteIn(&network, name)
-	if refused != nil {
-		return siteScan{}, refused
-	}
-	scan, err := stationidentity.DiscoveryScanFor(rawNetwork, name)
-	return siteScan{scan: scan, rawNetwork: rawNetwork, network: network, site: *site}, err
-}
-
-// startDiscoveryScan starts a scan of the site under the ID unless one is running or has it; created says this call
-// started it.
-func (g *Gateway) startDiscoveryScan(ctx context.Context, site, id string) (result discoveryScanView, created bool, err error) {
-	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		last, err := g.lastSiteScan(ctx, site)
-		if err != nil {
-			return err
-		}
-		hubs, err := listAllPages(ctx, g.enrollments(""))
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		if last.scan.ID != "" {
-			result = discoveryScanStatus(last.scan, hubs, now)
-			if result.Phase == "Running" || result.ID == id {
-				return nil
-			}
-		}
-		scan, err := newDiscoveryScan(last, hubs, id, now)
-		if err != nil {
-			return err
-		}
-		stationidentity.StoreDiscoveryScan(last.rawNetwork, site, scan)
-		if _, err := g.siteNetworks().Update(ctx, last.rawNetwork, metav1.UpdateOptions{}); err != nil {
-			return err
-		}
-		result, created = discoveryScanStatus(scan, hubs, now), true
-		return nil
-	})
-	return result, created, err
-}
-
-// newDiscoveryScan is a scan of the site by its enrolled Hubs, refused until the site's saved settings are applied.
-func newDiscoveryScan(last siteScan, hubs []unstructured.Unstructured, id string, now time.Time) (stationidentity.DiscoveryScan, error) {
-	site, network := last.site, last.network
-	scan := stationidentity.DiscoveryScan{ID: id, StartedAt: now, Hubs: discoveryScanHubs(hubs, site.Name)}
-	switch {
-	case site.Discovery == nil || !site.Discovery.Enabled:
-		return scan, refuse.Conflict("save discovery settings for this site before scanning")
-	case network.Status.ObservedGeneration < network.Generation:
-		return scan, refuse.Conflict("discovery settings are still being applied")
-	case len(scan.Hubs) == 0:
-		return scan, refuse.Conflict("no enrolled Hub has received discovery settings for this site")
-	}
-	return scan, nil
 }

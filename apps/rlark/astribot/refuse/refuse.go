@@ -51,6 +51,18 @@ func Lookup(err error, missing, failed string) *Refusal {
 	return Unavailable(failed)
 }
 
+// Write is why the API did not take an object as it was written: 409 with changed when the object is no longer the one
+// that was read, 400 with the API's message when the schema refuses it, nil for any other error.
+func Write(err error, changed string) *Refusal {
+	switch {
+	case apierrors.IsConflict(err):
+		return Conflict(changed)
+	case apierrors.IsInvalid(err), apierrors.IsBadRequest(err):
+		return Invalid(err.Error())
+	}
+	return nil
+}
+
 // Delete is why an object was not deleted; nil when it was, or was gone already.
 func Delete(err error, code, message string) *Refusal {
 	if err == nil || apierrors.IsNotFound(err) {

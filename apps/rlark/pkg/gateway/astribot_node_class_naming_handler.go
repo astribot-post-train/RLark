@@ -8,6 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -28,18 +29,15 @@ func (g *Gateway) handleSetNodeClassNaming(c *gin.Context) {
 	}
 	log.FromContext(ctx).WithName("audit").Info("node class naming", "action", "set",
 		"actor", actorOf(c), "class", name, "naming", naming, "set", err == nil)
-	switch {
-	case apierrors.IsNotFound(err):
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "no such NodeClass")
-	case apierrors.IsInvalid(err), apierrors.IsBadRequest(err):
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
-	case apierrors.IsConflict(err):
-		respondError(c, http.StatusConflict, CodeResourceConflict, "the NodeClass changed meanwhile; try again")
-	case err != nil:
-		log.FromContext(ctx).Error(err, "set the naming of a NodeClass", "class", name)
-		respondUnavailable(c, nodeClassRequestFailed)
-	default:
-		answer, _, _ := unstructured.NestedMap(class.Object, "spec", "naming")
-		c.JSON(http.StatusOK, answer)
+	if answerRefusal(c, refuse.Write(err, "the NodeClass changed meanwhile; try again")) {
+		return
 	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		log.FromContext(ctx).Error(err, "set the naming of a NodeClass", "class", name)
+	}
+	if answerRefusal(c, refuse.Lookup(err, "no such NodeClass", nodeClassRequestFailed)) {
+		return
+	}
+	answer, _, _ := unstructured.NestedMap(class.Object, "spec", "naming")
+	c.JSON(http.StatusOK, answer)
 }

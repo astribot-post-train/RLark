@@ -15,6 +15,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -83,7 +84,7 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 
 // enrollmentsWithNodes is every record of the scope, merged with the RLark Node of its namespace and name.
 func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.ResourceInterface) ([]stationv1alpha1.NetworkEnrollment, error) {
-	records, err := everyObject[stationv1alpha1.NetworkEnrollment](ctx, scope)
+	records, err := typedobject.ListAll[stationv1alpha1.NetworkEnrollment](ctx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +106,7 @@ func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.Resour
 }
 
 func (g *Gateway) nodesByName(ctx context.Context, namespace string) (map[string]*rlarkv1alpha1.Node, error) {
-	nodes, err := everyObject[rlarkv1alpha1.Node](ctx, g.rlarkNodes(namespace))
+	nodes, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, g.rlarkNodes(namespace))
 	if err != nil {
 		return nil, err
 	}

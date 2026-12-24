@@ -2,16 +2,11 @@ package gateway
 
 import (
 	"cmp"
-	"context"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/client-go/dynamic"
-
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 )
 
 // pageOptions is a list request's page: limit (1 to 500, else the default) and continue. On a bad limit it has
@@ -69,30 +64,4 @@ func respondOffsetPage[T any](c *gin.Context, page offsetPage, items []T) {
 		token = strconv.Itoa(next)
 	}
 	c.JSON(http.StatusOK, gin.H{"items": shown, "continue": token, "totalMatched": len(items)})
-}
-
-// listAllPages is every object of the resource, read a page at a time.
-func listAllPages(ctx context.Context, resource dynamic.ResourceInterface) ([]unstructured.Unstructured, error) {
-	var all []unstructured.Unstructured
-	continueToken := ""
-	for {
-		page, err := resource.List(ctx, metav1.ListOptions{Limit: 500, Continue: continueToken})
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page.Items...)
-		continueToken = page.GetContinue()
-		if continueToken == "" {
-			return all, nil
-		}
-	}
-}
-
-// everyObject is every object of the resource in its API type.
-func everyObject[T any](ctx context.Context, resource dynamic.ResourceInterface) ([]T, error) {
-	objects, err := listAllPages(ctx, resource)
-	if err != nil {
-		return nil, err
-	}
-	return typedobject.DecodeAll[T](objects)
 }

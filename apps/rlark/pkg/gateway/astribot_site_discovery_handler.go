@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -117,8 +118,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		return
 	}
 	updated, err := typedobject.Update(ctx, g.siteNetworks(), network)
-	if apierrors.IsConflict(err) {
-		respondError(c, http.StatusConflict, CodeResourceConflict, siteNetworkChanged)
+	if answerRefusal(c, refuse.Write(err, siteNetworkChanged)) {
 		return
 	}
 	if err != nil {
@@ -162,7 +162,7 @@ func (g *Gateway) networkWithDiscovery(
 	if network.ResourceVersion != version {
 		return nil, nil, refuse.Conflict(siteNetworkChanged)
 	}
-	entry, refused := siteIn(&network, site)
+	entry, refused := discoveryscan.SiteIn(&network, site)
 	if refused != nil {
 		return nil, nil, refused
 	}

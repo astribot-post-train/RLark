@@ -3,12 +3,10 @@ package gateway
 import (
 	"cmp"
 	"net/http"
-	"slices"
 
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -128,12 +126,3 @@ const (
 	siteNetworkChanged       = "the SiteNetwork changed meanwhile; reload and try again"
 	siteNetworkUpdateFailed  = "SiteNetwork update failed"
 )
-
-// siteIn is the network's site of the name, in place.
-func siteIn(network *stationv1alpha1.SiteNetwork, name string) (*stationv1alpha1.SiteNetworkSite, *refuse.Refusal) {
-	index := slices.IndexFunc(network.Spec.Sites, func(site stationv1alpha1.SiteNetworkSite) bool { return site.Name == name })
-	if index < 0 {
-		return nil, refuse.New(http.StatusNotFound, "", "site not found")
-	}
-	return &network.Spec.Sites[index], nil
-}

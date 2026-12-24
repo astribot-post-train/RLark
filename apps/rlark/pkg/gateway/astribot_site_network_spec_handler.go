@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
@@ -91,14 +90,10 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 	// refused rather than dropped.
 	network.SetResourceVersion(request.ResourceVersion)
 	updated, err := g.siteNetworks().Update(ctx, network, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
-	switch {
-	case apierrors.IsConflict(err):
-		respondError(c, http.StatusConflict, CodeResourceConflict, siteNetworkChanged)
+	if answerRefusal(c, refuse.Write(err, siteNetworkChanged)) {
 		return
-	case apierrors.IsInvalid(err), apierrors.IsBadRequest(err):
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
-		return
-	case err != nil:
+	}
+	if err != nil {
 		respondKubeError(c, siteNetworkUpdateFailed, err)
 		return
 	}
