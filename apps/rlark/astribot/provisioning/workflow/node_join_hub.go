@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,16 +17,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// joinTunnelEndpoint is where other sites dial the machine's tunnel: the one given, or its address at port 51820.
-func joinTunnelEndpoint(j *rlarkv1alpha1.NodeJoin) (string, error) {
-	endpoint := j.Spec.Machine.TunnelEndpoint
-	if endpoint == "" {
-		endpoint = net.JoinHostPort(j.Spec.Machine.Address, strconv.Itoa(provisioning.TunnelPort))
-	}
-	if !provisioning.ValidTunnelEndpoint(endpoint) {
-		return "", fmt.Errorf("the machine joins through its own tunnel and %s is no IPv4 ip:port: a machine logged in to by host name needs a tunnel endpoint", endpoint)
-	}
-	return endpoint, nil
+// joinTunnelEndpoint is where other sites dial the machine's tunnel: the one given, or its address at port 51820. The
+// precheck refuses a join through a tunnel whose endpoint is not valid (joinRoute).
+func joinTunnelEndpoint(j *rlarkv1alpha1.NodeJoin) string {
+	given, address := j.Spec.Machine.TunnelEndpoint, j.Spec.Machine.Address
+	return cmp.Or(given, net.JoinHostPort(address, strconv.Itoa(provisioning.TunnelPort)))
 }
 
 func (r *nodeJoinRun) bundle(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
@@ -60,10 +56,7 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		return "", err
 	}
 	facts := &j.Status.Facts
-	endpoint, err := joinTunnelEndpoint(j)
-	if err != nil {
-		return "", err
-	}
+	endpoint := joinTunnelEndpoint(j)
 	cluster, node := j.Spec.ClusterID, j.Spec.NodeName
 	if err := r.retireEarlierRecord(ctx, node); err != nil {
 		return "", err
@@ -85,7 +78,8 @@ func (r *nodeJoinRun) declare(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 	}
 	readback := fmt.Sprintf("hub of site %s, tunnel address %s, endpoint %s", provisioning.SiteOf(network, cluster), address, endpoint)
 	document, err := r.g.declaredDocument(ctx, cluster, node, generation,
-		fmt.Sprintf("station-controller published no tunnel document for %s in SiteNetwork status.declared within 2 min (generation %d)", node, generation))
+		fmt.Sprintf("station-controller published no tunnel document for %s in SiteNetwork status.declared "+
+			"within 2 min (generation %d)", node, generation))
 	if err != nil {
 		return readback, err
 	}

@@ -27,15 +27,7 @@ func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 	if err != nil {
 		return "", err
 	}
-	network, err := r.g.siteNetwork(ctx)
-	if err != nil {
-		return "", err
-	}
-	document := provisioning.Declared(network, j.Spec.ClusterID, j.Spec.NodeName)
-	if document == "" {
-		return "", fmt.Errorf("SiteNetwork status.declared has no tunnel document for %s: station-controller has not taken the declaration", j.Spec.NodeName)
-	}
-	endpoint, err := joinTunnelEndpoint(j)
+	document, err := r.g.takenDeclaration(ctx, j.Spec.ClusterID, j.Spec.NodeName)
 	if err != nil {
 		return "", err
 	}
@@ -44,16 +36,36 @@ func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 		return "", err
 	}
 	started := provisioning.LastLine(out, "tunnel service started")
-	// The wait counts from here, not from the declaration: a retry after the network was repaired waits as long.
-	wait := tunnelWait{
-		g: r.g, machine: machine, self: joinHostOf(j).identity, document: document, endpoint: endpoint,
-		since: joinClock(), facts: &j.Status.Facts, say: func(message string) { r.line(ctx, stageTunnel, message) },
-	}
-	readback, err := wait.await(ctx)
+	readback, err := r.awaitTunnel(ctx, stageTunnel, tunnelWait{
+		machine: machine, self: joinHostOf(j).identity, document: document, endpoint: joinTunnelEndpoint(j), facts: &j.Status.Facts,
+	})
 	return started + "; " + readback, err
 }
 
-// tunnelWait is a machine's wait for its tunnel.
+// takenDeclaration is the first tunnel document of a node declared by its key, which station-controller published when
+// it took the declaration.
+func (g *Service) takenDeclaration(ctx context.Context, cluster, node string) (string, error) {
+	network, err := g.siteNetwork(ctx)
+	if err != nil {
+		return "", err
+	}
+	document := provisioning.Declared(network, cluster, node)
+	if document == "" {
+		return "", fmt.Errorf("SiteNetwork status.declared has no tunnel document for %s: "+
+			"station-controller has not taken the declaration", node)
+	}
+	return document, nil
+}
+
+// awaitTunnel waits for the tunnel the run has just started on its machine, and says in the stage where the wait stands.
+// The wait counts from here, not from the declaration: a retry after the network was repaired waits as long.
+func (r *stagedRun) awaitTunnel(ctx context.Context, stage string, wait tunnelWait) (string, error) {
+	wait.g, wait.since = r.g, joinClock()
+	wait.say = func(message string) { r.line(ctx, stage, message) }
+	return wait.await(ctx)
+}
+
+// tunnelWait is a machine's wait for its tunnel. awaitTunnel fills in g, since and say.
 type tunnelWait struct {
 	g       *Service
 	machine provisioning.Machine
@@ -92,10 +104,12 @@ func (w tunnelWait) await(ctx context.Context) (string, error) {
 		switch {
 		case verdict != nil:
 		case !shaken.IsZero() && seen.at.Sub(shaken) > tunnelAnswerWithin:
-			verdict = fmt.Errorf("the tunnel has shaken hands, but Station API %s did not answer through it within %s: %s", address, tunnelAnswerWithin, message)
+			verdict = fmt.Errorf("the tunnel has shaken hands, but Station API %s did not answer through it within %s: %s",
+				address, tunnelAnswerWithin, message)
 		// The longest the evidence allows, whatever it says: the wait does not hold its stage Running.
 		case waited > stationidentity.PropagationLongest+tunnelAnswerWithin:
-			verdict = fmt.Errorf("station API %s did not answer through the tunnel within %s: %s", address, stationidentity.PropagationLongest+tunnelAnswerWithin, message)
+			verdict = fmt.Errorf("station API %s did not answer through the tunnel within %s: %s",
+				address, stationidentity.PropagationLongest+tunnelAnswerWithin, message)
 		}
 		if verdict != nil {
 			return describeTimings(w.facts.Timings), verdict

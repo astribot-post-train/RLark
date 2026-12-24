@@ -98,13 +98,9 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 		return "", err
 	}
 	facts := p.Status.Facts
-	network, err := r.g.siteNetwork(ctx)
+	document, err := r.g.takenDeclaration(ctx, p.Name, facts.NodeName)
 	if err != nil {
 		return "", err
-	}
-	document := provisioning.Declared(network, p.Name, facts.NodeName)
-	if document == "" {
-		return "", fmt.Errorf("the SiteNetwork publishes no tunnel document for %s (status.declared): station-controller has not taken the declaration", facts.NodeName)
 	}
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "claim_host"), nil, nil); err != nil {
 		return "", fmt.Errorf("claim the control-plane host: %w", err)
@@ -114,12 +110,10 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 	if _, err := machine.Run(ctx, provisionHostScript(p.UID, "start_tunnel"), strings.NewReader(document), nil); err != nil {
 		return "", err
 	}
-	var seen rlarkv1alpha1.NodeJoinFacts
-	wait := tunnelWait{
-		g: r.g, machine: machine, self: p.Name + "/" + facts.NodeName, document: document, endpoint: p.Spec.Machine.TunnelEndpoint,
-		since: joinClock(), facts: &seen, say: func(message string) { r.line(ctx, stageControlPlane, message) },
-	}
-	tunnel, err := wait.await(ctx)
+	tunnel, err := r.awaitTunnel(ctx, stageControlPlane, tunnelWait{
+		machine: machine, self: p.Name + "/" + facts.NodeName, document: document, endpoint: p.Spec.Machine.TunnelEndpoint,
+		facts: &rlarkv1alpha1.NodeJoinFacts{},
+	})
 	if err != nil {
 		return tunnel, err
 	}
@@ -128,7 +122,8 @@ func (r *provisionRun) controlPlane(ctx context.Context, p *rlarkv1alpha1.Cluste
 		return tunnel, err
 	}
 	if ready := provisioning.OutputValues(out)["ready"]; ready != "True" {
-		return tunnel + "; node " + facts.NodeName + " Ready=" + ready, fmt.Errorf("the control plane is made, but node %s is not Ready", facts.NodeName)
+		return tunnel + "; node " + facts.NodeName + " Ready=" + ready,
+			fmt.Errorf("the control plane is made, but node %s is not Ready", facts.NodeName)
 	}
 	// The management plane reaches the API through the tunnel: the first handshake shows the hub's UDP port is open.
 	readback := fmt.Sprintf("%s; node %s Ready; %s", tunnel, facts.NodeName, provisioning.LastLine(out, "Done"))

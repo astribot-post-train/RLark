@@ -38,7 +38,8 @@ func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (
 	case facts.BundleSHA256 == want:
 		bundle = "installer sha " + provisioning.ShortDigest(want) + "… (the same as Station API's)"
 	case facts.BundleSHA256 != "":
-		bundle = fmt.Sprintf("installer sha %s… (Station API's is %s…)", provisioning.ShortDigest(facts.BundleSHA256), provisioning.ShortDigest(want))
+		bundle = fmt.Sprintf("installer sha %s… (Station API's is %s…)",
+			provisioning.ShortDigest(facts.BundleSHA256), provisioning.ShortDigest(want))
 	}
 	route, err := r.joinRoute(ctx, machine, j)
 	if err != nil {
@@ -69,8 +70,11 @@ func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machin
 	if route != rlarkv1alpha1.NodeJoinRouteTunnel {
 		return readback, nil
 	}
-	_, err = joinTunnelEndpoint(j)
-	return readback, err
+	if endpoint := joinTunnelEndpoint(j); !provisioning.ValidTunnelEndpoint(endpoint) {
+		return readback, fmt.Errorf("the machine joins through its own tunnel and %s is no IPv4 ip:port: "+
+			"a machine logged in to by host name needs a tunnel endpoint", endpoint)
+	}
+	return readback, nil
 }
 
 // routeOf is the route of a machine that holds the tunnel key heldKey, and why. declaredKey is the key it is declared
