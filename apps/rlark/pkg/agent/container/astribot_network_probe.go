@@ -81,9 +81,10 @@ func exchangeNetworkProbe(ctx context.Context, dial utils.Dial, ip string) obser
 		return observability.ProbeResult{Outcome: observability.ProbeDialFailed}
 	}
 	ready, err := observability.ReadProbeReady(conn)
-	if err != nil || !stopSetup() || setupCtx.Err() != nil {
-		// An old sidecar ignores the readiness query. No verified readiness
-		// frame means the application exchange has not started.
+	setupInTime := stopSetup() && setupCtx.Err() == nil
+	if err != nil || !setupInTime {
+		// Without a verified readiness frame in time (a sidecar that ignores the
+		// query, a slow path) the application exchange has not started.
 		return observability.ProbeResult{Outcome: observability.ProbeUnconfirmed}
 	}
 	cancelSetup()

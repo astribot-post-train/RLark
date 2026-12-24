@@ -34,7 +34,7 @@ func main() {
 	os.Exit(runStock(ctx, mode))
 }
 
-// A separate call lets the Lease cleanup run before main exits.
+// runStock runs the upstream installer without a member Lease and returns the exit code.
 func runStock(ctx context.Context, mode string) int {
 	logger := log.GetLogger()
 	// Load configuration
