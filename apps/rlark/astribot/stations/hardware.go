@@ -5,40 +5,29 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// No PromQL, upstream path or target address is supplied by a caller. The host expressions take the label selector of
-// the series they read.
-func hostTemperature(selector string) string {
-	return "max without(zone,type)(node_thermal_zone_temp{" + selector + `,type="x86_pkg_temp"})`
+// hostMetrics are the metrics of one host each, as PromQL over the series $host selects. No PromQL, upstream path or
+// target address is supplied by a caller.
+var hostMetrics = map[string]string{
+	"temperature": `max without(zone,type)(node_thermal_zone_temp{$host,type="x86_pkg_temp"})`,
+	"cpu":         `100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{$host,mode="idle"}[1m])))`,
+	"memory":      `100*(1-node_memory_MemAvailable_bytes{$host}/node_memory_MemTotal_bytes{$host})`,
+	"systemDisk":  `100*(1-node_filesystem_free_bytes{$host,mountpoint="/"}/node_filesystem_size_bytes{$host,mountpoint="/"})`,
 }
-
-func hostCPU(selector string) string {
-	return "100*(1-avg without(cpu,mode)(rate(node_cpu_seconds_total{" + selector + `,mode="idle"}[1m])))`
-}
-
-func hostMemory(selector string) string {
-	return "100*(1-node_memory_MemAvailable_bytes{" + selector + "}/node_memory_MemTotal_bytes{" + selector + "})"
-}
-
-func hostSystemDisk(selector string) string {
-	const root = `,mountpoint="/"}`
-	return "100*(1-node_filesystem_free_bytes{" + selector + root + "/node_filesystem_size_bytes{" + selector + root + ")"
-}
-
-const everyHost = `job="hardware"`
 
 // hardwareQuery is every field of every host's reading. Its sample is the last actual scrape timestamp, not the
 // instant query's evaluation time.
-var hardwareQuery = `
-label_replace(timestamp(up{job="hardware"}) and (up{job="hardware"} == 1),"field","sample","","")
-or label_replace(clamp(100*(1-rate(node_cpu_seconds_total{job="hardware",mode="idle"}[1m])),0,100),"field","core","","")
-or label_replace(` + hostTemperature(everyHost) + `,"field","temperature","","")
-or label_replace(` + hostCPU(everyHost) + `,"field","cpu","","")
-or label_replace(` + hostMemory(everyHost) + `,"field","memory","","")
-or label_replace(` + hostSystemDisk(everyHost) + `,"field","systemDisk","","")
-`
+var hardwareQuery = strings.ReplaceAll(`
+label_replace(timestamp(up{$host}) and (up{$host} == 1),"field","sample","","")
+or label_replace(clamp(100*(1-rate(node_cpu_seconds_total{$host,mode="idle"}[1m])),0,100),"field","core","","")
+or label_replace(`+hostMetrics["temperature"]+`,"field","temperature","","")
+or label_replace(`+hostMetrics["cpu"]+`,"field","cpu","","")
+or label_replace(`+hostMetrics["memory"]+`,"field","memory","","")
+or label_replace(`+hostMetrics["systemDisk"]+`,"field","systemDisk","","")
+`, "$host", `job="hardware"`)
 
 type hardwareReading struct {
 	Member      string          `json:"member_uid"`
