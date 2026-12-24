@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -18,30 +17,8 @@ type JobRequest struct {
 	HealthTimeout             time.Duration
 }
 
-// RunInCluster executes the mode approved by the member policy.
-func RunInCluster(ctx context.Context, request JobRequest) error {
-	member, reader, err := inClusterClients()
-	if err != nil {
-		return err
-	}
-	return runImageJob(ctx, member, reader, request)
-}
-
-func inClusterClients() (kubernetes.Interface, client.Reader, error) {
-	config, err := rest.InClusterConfig()
-	if err != nil {
-		return nil, nil, err
-	}
-	config.Timeout = 15 * time.Second
-	member, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		return nil, nil, err
-	}
-	reader, err := client.New(config, client.Options{})
-	return member, reader, err
-}
-
-func runImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) error {
+// RunImageJob executes the mode approved by the member policy.
+func RunImageJob(ctx context.Context, member kubernetes.Interface, reader client.Reader, request JobRequest) error {
 	if request.HealthTimeout <= 0 {
 		return errors.New("invalid image-only upgrade executor timeout")
 	}
@@ -56,14 +33,14 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	if err != nil {
 		return err
 	}
-	attempt := imageAttempt{member: member, reader: reader, request: request, policy: policy, plan: plan}
+	attempt := imageAttempt{reader: reader, request: request, policy: policy, plan: plan}
 	lease, err := acquireExecutorLease(ctx, member, request.ExecutorIdentity, imageOnlyExecutor(request.ChildUID, policy.ExecutorImage))
 	if err != nil {
 		return err
 	}
 	err = attempt.run(lease)
 	cause := context.Cause(lease.work)
-	if lease.finish(lease.work, err, "release member upgrade lease") {
+	if lease.Finish(lease.work, err, "release member upgrade lease") {
 		return errors.Join(err, ErrExecutorInterrupted, cause)
 	}
 	return err
@@ -71,7 +48,6 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 
 // imageAttempt is one Pod's run of an image-only request under the member policy.
 type imageAttempt struct {
-	member  kubernetes.Interface
 	reader  client.Reader
 	request JobRequest
 	policy  *JobPolicy
@@ -79,7 +55,7 @@ type imageAttempt struct {
 }
 
 func (a imageAttempt) run(lease *executorLease) error {
-	checkpoint := ConfigMapCheckpoint{ConfigMaps: a.member.CoreV1().ConfigMaps(Namespace), JobUID: a.request.ChildUID, CheckLease: lease.Check}
+	checkpoint := ConfigMapCheckpoint{ConfigMaps: lease.member.CoreV1().ConfigMaps(Namespace), JobUID: a.request.ChildUID, CheckLease: lease.Check}
 	nodes, err := readMemberAPI(lease.work, func(call context.Context) (NodeAgentImages, error) {
 		return a.nodeAgentImages(call, checkpoint)
 	})
@@ -87,35 +63,20 @@ func (a imageAttempt) run(lease *executorLease) error {
 		return executorInterrupted(lease.work, err)
 	}
 	executor := Executor{
-		Deployments: a.member.AppsV1().Deployments(Namespace), ExpectedDeployment: a.request.Deployment,
+		Deployments: lease.member.AppsV1().Deployments(Namespace), ExpectedDeployment: a.request.Deployment,
 		HealthTimeout: a.request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.Check, NodeAgents: nodes,
 	}
 	return executor.Run(lease.work, a.plan, a.request.AutoRollback)
 }
 
-// nodeAgentImages is the mode's node Agent adapter. Under the held Lease,
-// topology and grants are rechecked on every recovery.
+// nodeAgentImages is the mode's node Agent adapter. Under the held Lease, topology and grants are rechecked on every recovery.
 func (a imageAttempt) nodeAgentImages(ctx context.Context, checkpoint ConfigMapCheckpoint) (NodeAgentImages, error) {
 	if a.policy.Mode == ClusterOnlyMode {
-		return clusterOnlyNodeImages{}, ValidateClusterOnly(ctx, a.reader)
+		return noNodeAgents{}, ValidateClusterOnly(ctx, a.reader)
 	}
 	broker := &brokerNodeImages{
 		broker: a.policy.broker, cluster: a.request.Cluster, identity: a.request.ExecutorIdentity,
-		plan: a.plan, token: readBrokerToken,
+		plan: a.plan, token: readBrokerToken, checkLease: checkpoint.CheckLease,
 	}
 	return broker, broker.verifyRecovery(ctx, checkpoint)
-}
-
-var errClusterOnly = errors.New("node Agents are outside cluster-only upgrade mode")
-
-// clusterOnlyNodeImages is the adapter of a member without managed node Agents.
-type clusterOnlyNodeImages struct{}
-
-func (clusterOnlyNodeImages) Read(context.Context) (NodeAgentTarget, error) {
-	return NodeAgentTarget{}, nil
-}
-func (clusterOnlyNodeImages) Apply(context.Context, NodeAgentTarget) error   { return errClusterOnly }
-func (clusterOnlyNodeImages) Restore(context.Context, NodeAgentTarget) error { return errClusterOnly }
-func (clusterOnlyNodeImages) WaitReady(context.Context, NodeAgentTarget, string) error {
-	return errClusterOnly
 }

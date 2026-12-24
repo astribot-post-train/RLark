@@ -15,6 +15,10 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
+// BrokerConfigEnv names the broker's configuration file. A process that has it
+// serves the broker instead of an upgrade.
+const BrokerConfigEnv = "RLARK_NODE_IMAGE_BROKER_CONFIG"
+
 type brokerMemberConfig struct {
 	ClusterUID    types.UID `json:"clusterUID"`
 	Kubeconfig    string    `json:"kubeconfig"`

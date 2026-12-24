@@ -49,12 +49,13 @@ const (
 var ErrNodeImageGrant = errors.New("no matching active node Agent image grant")
 
 // NodeImageBroker is the management-side authority for node Agent image changes.
-// Member must return a verifier client for exactly the requested membership.
-// It is never returned to, or constructed from credentials provided by, the Job.
+// Its members are the operator's inventory: their verifier clients are never
+// returned to, or constructed from credentials provided by, the Job.
 type NodeImageBroker struct {
-	Management client.Client
-	Issuer     *BatchGrantIssuer
-	Member     func(context.Context, string, types.UID) (kubernetes.Interface, error)
+	management client.Client
+	members    map[string]brokerMember
+	// issuer is set only where the operator lets a read issue batch grants.
+	issuer *batchGrantIssuer
 }
 
 type NodeImageResult struct {
@@ -81,10 +82,14 @@ func (b NodeImageBroker) Execute(ctx context.Context, cluster string, identity E
 
 func (b NodeImageBroker) execute(ctx context.Context, name string, identity ExecutorIdentity, token string, action NodeImageAction) (NodeImageResult, error) {
 	cluster := &rlark.Cluster{}
-	if err := b.Management.Get(ctx, client.ObjectKey{Name: name}, cluster); err != nil {
+	if err := b.management.Get(ctx, client.ObjectKey{Name: name}, cluster); err != nil {
 		return NodeImageResult{}, err
 	}
-	grant, member, err := b.authorize(ctx, cluster, identity, token, action)
+	grant, member, err := b.authorize(ctx, cluster, identity, token)
+	mayIssue := action == ReadNodeImage && b.issuer != nil && mayIssueGrant(cluster, identity)
+	if mayIssue && errors.Is(err, ErrNodeImageGrant) {
+		grant, member, err = b.issueGrant(ctx, cluster, identity, token)
+	}
 	if err != nil {
 		return NodeImageResult{}, err
 	}
@@ -112,44 +117,49 @@ func (b NodeImageBroker) execute(ctx context.Context, name string, identity Exec
 	}
 }
 
-// authorize returns the verified executor's grant and its member's client. A
-// read first issues the grant of an approved batch when there is none yet.
-func (b NodeImageBroker) authorize(ctx context.Context, cluster *rlark.Cluster, identity ExecutorIdentity, token string, action NodeImageAction) (NodeImageGrant, kubernetes.Interface, error) {
-	grant, grantErr := currentNodeImageGrant(cluster, identity)
-	actionIssues := action == ReadNodeImage && b.Issuer != nil
-	issue := actionIssues && errors.Is(grantErr, ErrNodeImageGrant) && mayIssueGrant(cluster, identity)
-	if grantErr != nil && !issue {
-		return NodeImageGrant{}, nil, grantErr
-	}
-	member, err := b.Member(ctx, cluster.Name, cluster.UID)
-	if err != nil {
-		return NodeImageGrant{}, nil, err
-	}
-	if !issue {
-		return grant, member, VerifyExecutor(ctx, member, token, grant.ExecutorImage, identity)
-	}
-	if grant, err = b.Issuer.approve(ctx, cluster, member, identity, token); err != nil {
-		return NodeImageGrant{}, nil, err
-	}
-	return grant, member, b.storeGrant(ctx, cluster, grant)
-}
-
-func currentNodeImageGrant(cluster *rlark.Cluster, identity ExecutorIdentity) (NodeImageGrant, error) {
+// authorize returns the verified executor's active grant and its member's client.
+func (b NodeImageBroker) authorize(ctx context.Context, cluster *rlark.Cluster, identity ExecutorIdentity, token string) (NodeImageGrant, kubernetes.Interface, error) {
 	grant, err := readNodeImageGrant(cluster, types.UID(identity.ChildUID))
 	if err != nil {
-		return NodeImageGrant{}, err
+		return NodeImageGrant{}, nil, err
 	}
 	if !time.Now().Before(grant.Expires) {
-		return NodeImageGrant{}, ErrNodeImageGrant
+		return NodeImageGrant{}, nil, ErrNodeImageGrant
 	}
-	return grant, nil
+	member, err := b.member(cluster)
+	if err != nil {
+		return NodeImageGrant{}, nil, err
+	}
+	return grant, member.client, VerifyExecutor(ctx, member.client, token, grant.ExecutorImage, identity)
+}
+
+// issueGrant approves the verified executor's batch child and stores its grant.
+func (b NodeImageBroker) issueGrant(ctx context.Context, cluster *rlark.Cluster, identity ExecutorIdentity, token string) (NodeImageGrant, kubernetes.Interface, error) {
+	member, err := b.member(cluster)
+	if err != nil {
+		return NodeImageGrant{}, nil, err
+	}
+	grant, err := b.issuer.approve(ctx, cluster, member, identity, token)
+	if err != nil {
+		return NodeImageGrant{}, nil, err
+	}
+	return grant, member.client, b.storeGrant(ctx, cluster, grant)
+}
+
+// member refuses a Cluster that was replaced under the name in the inventory.
+func (b NodeImageBroker) member(cluster *rlark.Cluster) (brokerMember, error) {
+	member, found := b.members[cluster.Name]
+	if !found || member.ClusterUID != cluster.UID {
+		return brokerMember{}, ErrNodeImageGrant
+	}
+	return member, nil
 }
 
 func readNodeImageGrant(cluster *rlark.Cluster, childUID types.UID) (NodeImageGrant, error) {
 	var grant NodeImageGrant
 	imageOnly := cluster.DeletionTimestamp == nil && cluster.Annotations[DriverAnnotation] == DriverImageOnly
 	parsed := json.Unmarshal([]byte(cluster.Annotations[NodeImageGrantAnnotation]), &grant) == nil
-	forChild := grant.ClusterUID == cluster.UID && childUID != "" && grant.ChildUID == childUID
+	forChild := grant.ClusterUID == cluster.UID && grant.ChildUID == childUID
 	if !imageOnly || !parsed || !forChild {
 		return NodeImageGrant{}, ErrNodeImageGrant
 	}
@@ -195,30 +205,28 @@ func (b NodeImageBroker) storeGrant(ctx context.Context, cluster *rlark.Cluster,
 	updated.Annotations[NodeImageGrantAnnotation] = string(payload)
 	// A late apply cannot race a rollback. Their grant and image updates use
 	// the same Cluster resourceVersion, even if the rollback is a no-op.
-	return b.Management.Update(ctx, updated)
+	return b.management.Update(ctx, updated)
 }
 
 func managedNodeDaemonSet(ds *appsv1.DaemonSet) bool {
 	return ds.DeletionTimestamp == nil && ds.Labels[nodeagent.ManagedByLabel] == nodeagent.ManagedBy
 }
 
-// VerifyManagedNodeCompletion checks persisted management and member evidence
-// after the executor is gone. Grant expiry disables writes, but does not
+// VerifyManagedNodeCompletion checks the persisted management and member
+// evidence of a completed checkpoint after the executor is gone. Grant expiry disables writes, but does not
 // invalidate evidence for the same applied attempt.
 func VerifyManagedNodeCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, job *rlark.ClusterUpgradeJob, checkpoint Checkpoint) bool {
 	plan, err := ParseImagePlan(job.Spec.ConfigPatch, ManagedNodeMode)
-	completed := checkpoint.Completed && !checkpoint.RollingBack
-	if err != nil || !completed || plan != checkpoint.ImagePlan {
+	if err != nil || plan != checkpoint.ImagePlan {
 		return false
 	}
 	grant, err := readNodeImageGrant(cluster, job.UID)
 	if err != nil {
 		return false
 	}
-	sameNodeAgent := grant.ClusterUID == types.UID(checkpoint.NodeAgent.ClusterUID) && grant.Before == checkpoint.NodeAgent.Before && grant.Target == plan.NodeImage
-	sameAttempt := grant.Phase == NodeImageApplied && grant.Deployment == plan.Target && grant.ExecutorImage == job.Spec.Image
-	if !sameNodeAgent || !sameAttempt {
-		return false
-	}
-	return ds.UID == grant.DaemonSetUID && managedNodeDaemonSet(ds) && fullyAvailable(ds, grant.Target)
+	sameBaseline := checkpoint.NodeAgent == NodeAgentTarget{ClusterUID: string(grant.ClusterUID), Before: grant.Before}
+	samePlan := plan == ImagePlan{Target: grant.Deployment, NodeImage: grant.Target}
+	applied := grant.Phase == NodeImageApplied && grant.ExecutorImage == job.Spec.Image
+	rolledOut := ds.UID == grant.DaemonSetUID && managedNodeDaemonSet(ds) && fullyAvailable(ds, grant.Target)
+	return sameBaseline && samePlan && applied && rolledOut
 }

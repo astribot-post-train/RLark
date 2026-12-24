@@ -15,13 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	authv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
@@ -93,18 +93,20 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 		}
 		return true, review, nil
 	})
-	broker := NodeImageBroker{Management: clusters, Member: func(_ context.Context, name string, uid types.UID) (kubernetes.Interface, error) {
-		require.Equal(t, cluster.Name, name)
-		require.Equal(t, cluster.UID, uid)
-		return member, nil
+	inventory := brokerMemberConfig{ClusterUID: cluster.UID, ExecutorImage: grant.ExecutorImage}
+	broker := NodeImageBroker{management: clusters, members: map[string]brokerMember{
+		"lab":   {brokerMemberConfig: inventory, client: member},
+		"other": {brokerMemberConfig: brokerMemberConfig{ClusterUID: other.UID}, client: fake.NewClientset()},
 	}}
+	_, err = broker.member(&rlark.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "lab", UID: "recreated"}})
+	require.ErrorIs(t, err, ErrNodeImageGrant)
 	server := httptest.NewTLSServer(broker)
 	t.Cleanup(server.Close)
 	connection, err := newBrokerConnection(server.URL, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
 	require.NoError(t, err)
 	newClient := func(cluster, token string) *brokerNodeImages {
 		return &brokerNodeImages{broker: connection, cluster: cluster, identity: id, plan: ImagePlan{Target: grant.Deployment, NodeImage: grant.Target},
-			token: func() (string, error) { return token, nil }}
+			token: func() (string, error) { return token, nil }, checkLease: func(context.Context) error { return nil }}
 	}
 
 	_, err = newClient("other", "bound-token").Read(ctx)
@@ -120,10 +122,14 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	unapproved.plan.NodeImage = "unapproved"
 	require.ErrorIs(t, unapproved.Apply(ctx, snap), ErrNodeImageGrant)
 	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
+	fenced := newClient("lab", "bound-token")
+	fenced.checkLease = func(context.Context) error { return ErrLeaseLost }
+	require.ErrorIs(t, fenced.Apply(ctx, snap), ErrLeaseLost)
+	require.Equal(t, grant.Before, readCluster().Spec.NodeAgents.Image)
 	require.NoError(t, client.Apply(ctx, snap))
 	require.NoError(t, client.Apply(ctx, snap))
 
-	observed, err := client.call(ctx, ObserveNodeRollout)
+	observed, err := client.call(ctx, ObserveNodeRollout, &snap)
 	require.NoError(t, err)
 	require.False(t, observed.Ready, "an incomplete rollout cannot be certified")
 	ds.Spec.Template.Spec.Containers[0].Image = grant.Target
@@ -139,14 +145,14 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	current := readCluster()
 	require.Equal(t, cluster.Spec, current.Spec, "rollback preserves Cluster fields")
 	require.Equal(t, "preserve", current.Annotations["unrelated"])
-	replayGrant, err := currentNodeImageGrant(current, id)
+	replayGrant, err := readNodeImageGrant(current, grant.ChildUID)
 	require.NoError(t, err)
 	require.Equal(t, NodeImageRolledBack, replayGrant.Phase)
 
 	lease.Spec.HolderIdentity = ptr.To("another-attempt")
 	_, err = member.CoordinationV1().Leases(Namespace).Update(ctx, lease, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	_, err = client.call(ctx, ReadNodeImage)
+	_, err = client.call(ctx, ReadNodeImage, &snap)
 	require.ErrorIs(t, err, ErrTargetChanged)
 
 	// Exercise automatic issuance with the same live verifier fixture and
@@ -179,17 +185,21 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 		Spec: rlark.ClusterUpgradeJobSpec{UpgradeJobName: parent.Name, Image: grant.ExecutorImage, ConfigPatch: deployConfig + "# edited child\n", TimeoutSeconds: 120, AutoRollback: true},
 	}
 	management := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(parent, child).Build()
-	issuer := BatchGrantIssuer{
-		Management:       management,
-		ApprovedExecutor: func(string, types.UID) (string, bool) { return grant.ExecutorImage, true },
-		CheckControllerOwnership: func(_ context.Context, namespace, childName, parentName string) error {
-			require.Equal(t, "lab", namespace)
-			require.Equal(t, child.Name, childName)
-			require.Equal(t, parent.Name, parentName)
-			return nil
-		},
-	}
-	broker.Issuer = &issuer
+	authorizer, memberMayWrite := fake.NewClientset(), true
+	authorizer.PrependReactor("create", "subjectaccessreviews", func(action ktesting.Action) (bool, runtime.Object, error) {
+		review := action.(ktesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview)
+		attributes := *review.Spec.ResourceAttributes
+		if attributes.Verb == "update" {
+			checked := map[string]string{"clusterupgradejobs": "lab/" + child.Name, "upgradejobs": "/" + parent.Name, "clusters": "/lab"}
+			require.Equal(t, checked[attributes.Resource], attributes.Namespace+"/"+attributes.Name)
+		}
+		review.Status.Allowed = memberMayWrite
+		return true, review, nil
+	})
+	broker.issuer = &batchGrantIssuer{management: management, authorizer: authorizer}
+	_, err = broker.Execute(ctx, "lab", id, "bound-token", ReadNodeImage)
+	require.ErrorIs(t, err, ErrBatchAuthority)
+	memberMayWrite = false
 	_, err = broker.Execute(ctx, "lab", id, "bound-token", ReadNodeImage)
 	require.ErrorIs(t, err, ErrNodeImageGrant, "member cannot change the approved child spec")
 	require.NoError(t, management.Get(ctx, runtimeclient.ObjectKeyFromObject(child), child))
@@ -200,8 +210,9 @@ func TestNodeImageBrokerScopesWritesAndRejectsForwardReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, NodeImageApproved, result.Phase)
 	require.Equal(t, grant.Before, result.Before)
-	record, err := currentNodeImageGrant(readCluster(), id)
+	record, err := readNodeImageGrant(readCluster(), grant.ChildUID)
 	require.NoError(t, err)
+	require.True(t, time.Now().Before(record.Expires))
 	require.Equal(t, grant.DaemonSetUID, record.DaemonSetUID)
 	require.Equal(t, grant.Target, record.Target)
 }

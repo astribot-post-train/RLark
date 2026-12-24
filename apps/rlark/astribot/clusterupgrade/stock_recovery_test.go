@@ -46,9 +46,9 @@ func holdTestStock(t *testing.T, member *fake.Clientset, job *batchv1.Job, child
 		t.Fatal(err)
 	}
 	t.Cleanup(guard.stopRenewing)
-	lease := &executorLease{guard: guard, work: work, job: job,
+	lease := &executorLease{member: member, guard: guard, work: work, job: job,
 		read: func(context.Context) (*corev1.Pod, *batchv1.Job, error) { return nil, nil, nil }}
-	return &LockedStock{executorLease: lease, member: member, childUID: childUID, podUID: "pod-1", image: "next"}
+	return &LockedStock{executorLease: lease, childUID: childUID, podUID: "pod-1", image: "next"}
 }
 
 func TestStockRecoveryRequiresOriginalAttemptAndBaseline(t *testing.T) {
@@ -91,7 +91,7 @@ func TestStockRecoveryRequiresOriginalAttemptAndBaseline(t *testing.T) {
 				Data:       data,
 			}, job, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace}})
 			stock := holdTestStock(t, member, job, "child")
-			err := stock.Run("target", false, tt.autoRollback, func(_, _ string) (StockOperations, error) {
+			err := stock.Run(StockRequest{DeployConfig: "target", AutoRollback: tt.autoRollback}, func(_, _ string) (StockOperations, error) {
 				return stockTestOperations{upgrade: func(context.Context) error { return ErrExecutorInterrupted }}, nil
 			})
 			if !errors.Is(err, ErrExecutorInterrupted) {
@@ -110,7 +110,7 @@ func TestStockRecoveryRequiresOriginalAttemptAndBaseline(t *testing.T) {
 				}
 			}
 			calls := 0
-			err = stock.Run("target", false, tt.autoRollback, func(target, baseline string) (StockOperations, error) {
+			err = stock.Run(StockRequest{DeployConfig: "target", AutoRollback: tt.autoRollback}, func(target, baseline string) (StockOperations, error) {
 				if target != "target" || baseline != "baseline" {
 					t.Fatalf("prepare received %q and %q", target, baseline)
 				}
@@ -140,7 +140,7 @@ func TestStockRestartsAnInterruptedFirstUpgradeOnlyWithProvenTarget(t *testing.T
 		ObjectMeta: metav1.ObjectMeta{Namespace: Namespace, Name: StockStateName, UID: "state"},
 	}, first, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace}})
 	stock := holdTestStock(t, member, first, "first")
-	err := stock.Run("target", false, true, func(_, _ string) (StockOperations, error) {
+	err := stock.Run(StockRequest{DeployConfig: "target", AutoRollback: true}, func(_, _ string) (StockOperations, error) {
 		return stockTestOperations{upgrade: func(context.Context) error { return ErrExecutorInterrupted }}, nil
 	})
 	if !errors.Is(err, ErrExecutorInterrupted) {
@@ -154,7 +154,7 @@ func TestStockRestartsAnInterruptedFirstUpgradeOnlyWithProvenTarget(t *testing.T
 				t.Fatal(err)
 			}
 		}
-		err := stock.Run(target, false, true, func(_, _ string) (StockOperations, error) {
+		err := stock.Run(StockRequest{DeployConfig: target, AutoRollback: true}, func(_, _ string) (StockOperations, error) {
 			t.Fatal("unverified attempt entered installer")
 			return nil, nil
 		})
@@ -162,7 +162,7 @@ func TestStockRestartsAnInterruptedFirstUpgradeOnlyWithProvenTarget(t *testing.T
 			t.Fatalf("unexpected admission of %s: %v", target, err)
 		}
 	}
-	if err := stock.Run("target", false, true, func(_, _ string) (StockOperations, error) {
+	if err := stock.Run(StockRequest{DeployConfig: "target", AutoRollback: true}, func(_, _ string) (StockOperations, error) {
 		return stockTestOperations{}, nil
 	}); err != nil {
 		t.Fatalf("verified fresh attempt: %v", err)
@@ -182,7 +182,7 @@ func TestStockInstallerDoesNotStartInAnInterruptedPod(t *testing.T) {
 		stock.guard.cancel(context.Canceled)
 		return false, nil, nil
 	})
-	err := stock.Run("target", false, true, func(_, _ string) (StockOperations, error) {
+	err := stock.Run(StockRequest{DeployConfig: "target", AutoRollback: true}, func(_, _ string) (StockOperations, error) {
 		return stockTestOperations{upgrade: func(context.Context) error { t.Fatal("the installer ran"); return nil }}, nil
 	})
 	if !errors.Is(err, ErrExecutorInterrupted) {

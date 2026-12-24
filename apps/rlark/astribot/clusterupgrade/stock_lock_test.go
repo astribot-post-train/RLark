@@ -38,7 +38,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := holdStock(ctx, member, reader, identity); err == nil {
+	if _, err := HoldStock(ctx, member, reader, identity); err == nil {
 		t.Fatal("stock installer entered while release held the Lease")
 	}
 	if err := releaseGuard.Release(ctx); err != nil {
@@ -52,16 +52,16 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	stock, err := holdStock(ctx, member, reader, identity)
+	stock, err := HoldStock(ctx, member, reader, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stock.Finish(ctx, nil)
+	defer stock.Finish(ctx, nil, "release")
 	if guard, _, err := Acquire(ctx, leases, "rlarkctl-release/next", "next", neverExited); err == nil {
 		_ = guard.Release(ctx)
 		t.Fatal("release entered while stock installer held the Lease")
 	}
-	if err := stock.Run("effective", false, true, func(_, _ string) (StockOperations, error) {
+	if err := stock.Run(StockRequest{DeployConfig: "effective", AutoRollback: true}, func(_, _ string) (StockOperations, error) {
 		return stockTestOperations{}, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 	if err != nil || read.Data["deploy-config"] != "effective" || read.Data["other"] != "preserved" || read.Data[StockAttemptKey] != identity.ChildUID {
 		t.Fatalf("state = %v, %v", read, err)
 	}
-	if err := stock.Run("effective", false, true, func(_, _ string) (StockOperations, error) {
+	if err := stock.Run(StockRequest{DeployConfig: "effective", AutoRollback: true}, func(_, _ string) (StockOperations, error) {
 		t.Fatal("a completed attempt prepared the installer again")
 		return nil, nil
 	}); err != nil {
@@ -82,7 +82,7 @@ func TestLockedStockSharesReleaseLeaseAndFencesState(t *testing.T) {
 	if err := stock.Check(ctx); err == nil {
 		t.Fatal("deleted executor wrote state")
 	}
-	stock.Finish(ctx, nil)
+	stock.Finish(ctx, nil, "release")
 	if err := stock.Check(ctx); err == nil {
 		// The stale Pod is fenced independently of the caller's context.
 		t.Fatalf("stale Pod check = %v", err)

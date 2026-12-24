@@ -42,7 +42,7 @@ func (d *K8sDriver) failedJobResult(ctx context.Context, job *batchv1.Job) (*Job
 		}
 		for _, status := range pod.Status.ContainerStatuses {
 			terminated := status.State.Terminated
-			if status.Name == "upgrade" && terminated != nil && (last == nil || terminated.FinishedAt.After(last.FinishedAt.Time)) {
+			if status.Name == clusterupgrade.ExecutorContainer && terminated != nil && (last == nil || terminated.FinishedAt.After(last.FinishedAt.Time)) {
 				last = terminated
 			}
 		}

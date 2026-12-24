@@ -11,12 +11,12 @@ import (
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpdrain"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// brokerMember is one inventory entry and the client that verifies its executors.
 type brokerMember struct {
 	brokerMemberConfig
 	client kubernetes.Interface
@@ -70,31 +70,13 @@ func newNodeImageBroker(config brokerServerConfig, mgmtConfig *rest.Config) (Nod
 		}
 		members[name] = brokerMember{brokerMemberConfig: member, client: memberClient}
 	}
-	broker := NodeImageBroker{
-		Management: management,
-		Member: func(_ context.Context, name string, uid types.UID) (kubernetes.Interface, error) {
-			member, found := members[name]
-			if !found || uid != member.ClusterUID {
-				return nil, ErrNodeImageGrant
-			}
-			return member.client, nil
-		},
-	}
+	broker := NodeImageBroker{management: management, members: members}
 	if config.AutoIssueBatchGrants {
 		authorizer, err := kubernetes.NewForConfig(mgmtConfig)
 		if err != nil {
 			return NodeImageBroker{}, err
 		}
-		broker.Issuer = &BatchGrantIssuer{
-			Management: management,
-			CheckControllerOwnership: func(ctx context.Context, namespace, child, parent string) error {
-				return verifyBatchWriters(ctx, authorizer, namespace, child, parent)
-			},
-			ApprovedExecutor: func(name string, uid types.UID) (string, bool) {
-				member, ok := members[name]
-				return member.ExecutorImage, ok && member.ClusterUID == uid
-			},
-		}
+		broker.issuer = &batchGrantIssuer{management: management, authorizer: authorizer}
 	}
 	return broker, nil
 }

@@ -32,7 +32,8 @@ type brokerConnection struct {
 
 func newBrokerConnection(origin, caPEM string) (*brokerConnection, error) {
 	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Hostname() == "" || parsed.String() != (&url.URL{Scheme: "https", Host: parsed.Host}).String() {
+	bareHTTPS := err == nil && parsed.Hostname() != "" && *parsed == url.URL{Scheme: "https", Host: parsed.Host}
+	if !bareHTTPS {
 		return nil, errors.New("a valid HTTPS origin is required for the node image broker")
 	}
 	roots := x509.NewCertPool()
@@ -52,11 +53,12 @@ func newBrokerConnection(origin, caPEM string) (*brokerConnection, error) {
 // brokerNodeImages binds the executor adapter to one approved image plan and
 // one Pod identity. The token source is read on each call to allow rotation.
 type brokerNodeImages struct {
-	broker   *brokerConnection
-	cluster  string
-	identity ExecutorIdentity
-	plan     ImagePlan
-	token    func() (string, error)
+	broker     *brokerConnection
+	cluster    string
+	identity   ExecutorIdentity
+	plan       ImagePlan
+	token      func() (string, error)
+	checkLease func(context.Context) error
 }
 
 // verifyRecovery makes a replacement Pod prove that the original grant still
@@ -66,22 +68,23 @@ func (a *brokerNodeImages) verifyRecovery(ctx context.Context, checkpoint Config
 	if err != nil || !exists {
 		return err
 	}
-	grant, err := a.call(ctx, ReadNodeImage)
+	grant, err := a.call(ctx, ReadNodeImage, &saved.NodeAgent)
 	if err != nil {
 		return err
 	}
-	if !matchesNodeSnapshot(grant, saved.NodeAgent) || (grant.Phase == NodeImageRolledBack && !saved.RollingBack) {
+	if grant.Phase == NodeImageRolledBack && !saved.RollingBack {
 		return ErrNodeImageGrant
 	}
 	return nil
 }
 
 func (a *brokerNodeImages) Read(ctx context.Context) (NodeAgentTarget, error) {
-	state, err := a.call(ctx, ReadNodeImage)
+	state, err := a.call(ctx, ReadNodeImage, nil)
 	if err != nil {
 		return NodeAgentTarget{}, err
 	}
-	if state.Phase != NodeImageApproved {
+	// Without a baseline there would be nothing to restore.
+	if state.Phase != NodeImageApproved || state.Before == "" {
 		return NodeAgentTarget{}, ErrNodeImageGrant
 	}
 	return NodeAgentTarget{ClusterUID: string(state.ClusterUID), Before: state.Before}, nil
@@ -98,30 +101,26 @@ func (a *brokerNodeImages) Restore(ctx context.Context, snap NodeAgentTarget) er
 }
 
 func (a *brokerNodeImages) spendGrant(ctx context.Context, snap NodeAgentTarget, action NodeImageAction) error {
-	// The broker re-issues on read a grant that an operator removed. Its
-	// baseline must still be this attempt's before the write spends it.
-	state, err := a.call(ctx, ReadNodeImage)
-	if err != nil {
+	if err := a.checkLease(ctx); err != nil {
 		return err
 	}
-	if !matchesNodeSnapshot(state, snap) {
-		return ErrNodeImageGrant
+	// The broker re-issues on read a grant that an operator removed. Its
+	// baseline must still be this attempt's before the write spends it.
+	if _, err := a.call(ctx, ReadNodeImage, &snap); err != nil {
+		return err
 	}
-	_, err = a.call(ctx, action)
+	_, err := a.call(ctx, action, &snap)
 	return err
 }
 
 func (a *brokerNodeImages) WaitReady(ctx context.Context, snap NodeAgentTarget, image string) error {
 	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		state, err := a.call(ctx, ObserveNodeRollout)
+		state, err := a.call(ctx, ObserveNodeRollout, &snap)
 		if TemporaryAPIError(err) {
 			return false, nil
 		}
 		if err != nil {
 			return false, err
-		}
-		if !matchesNodeSnapshot(state, snap) {
-			return false, ErrNodeImageGrant
 		}
 		atTarget := state.Phase == NodeImageApplied && image == a.plan.NodeImage
 		restored := state.Phase == NodeImageRolledBack && image == snap.Before
@@ -129,11 +128,9 @@ func (a *brokerNodeImages) WaitReady(ctx context.Context, snap NodeAgentTarget, 
 	})
 }
 
-func matchesNodeSnapshot(state NodeImageResult, snap NodeAgentTarget) bool {
-	return string(state.ClusterUID) == snap.ClusterUID && state.Before == snap.Before
-}
-
-func (a *brokerNodeImages) call(ctx context.Context, action NodeImageAction) (NodeImageResult, error) {
+// call refuses an answer for another plan, or for another baseline than the
+// attempt recorded; recorded is nil until there is one.
+func (a *brokerNodeImages) call(ctx context.Context, action NodeImageAction, recorded *NodeAgentTarget) (NodeImageResult, error) {
 	token, err := a.token()
 	if err != nil {
 		return NodeImageResult{}, err
@@ -157,7 +154,9 @@ func (a *brokerNodeImages) call(ctx context.Context, action NodeImageAction) (No
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result); err != nil {
 		return NodeImageResult{}, err
 	}
-	if result.ClusterUID == "" || result.Before == "" || result.Target != a.plan.NodeImage || result.Deployment != a.plan.Target {
+	samePlan := result.Target == a.plan.NodeImage && result.Deployment == a.plan.Target
+	answered := NodeAgentTarget{ClusterUID: string(result.ClusterUID), Before: result.Before}
+	if !samePlan || (recorded != nil && answered != *recorded) {
 		return NodeImageResult{}, ErrNodeImageGrant
 	}
 	return result, nil

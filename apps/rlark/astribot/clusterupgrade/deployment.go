@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,7 +27,7 @@ type DeploymentTarget struct {
 var ErrTargetChanged = errors.New("cluster Agent target changed during the upgrade")
 
 func ReadDeploymentTarget(ctx context.Context, deployments apps.DeploymentInterface) (DeploymentTarget, error) {
-	deployment, at, err := ClusterAgent(ctx, deployments)
+	deployment, at, err := clusteragent.Find(ctx, deployments)
 	if err != nil {
 		return DeploymentTarget{}, err
 	}
@@ -34,8 +35,8 @@ func ReadDeploymentTarget(ctx context.Context, deployments apps.DeploymentInterf
 		return DeploymentTarget{}, errors.New("the cluster Agent Deployment is being deleted")
 	}
 	container := deployment.Spec.Template.Spec.Containers[at]
-	images := Images{Agent: container.Image, Tools: Argument(container.Args, "--image")}
-	if images.Agent == "" || images.Tools == "" {
+	images := Images{Agent: container.Image, Tools: clusteragent.Argument(container.Args, "--image")}
+	if images.Tools == "" {
 		return DeploymentTarget{}, errors.New("cannot identify the current cluster Agent and tools images")
 	}
 	return DeploymentTarget{deployment.Name, deployment.UID, container.Name, images}, nil
@@ -52,7 +53,7 @@ func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, fr
 	if err != nil {
 		return err
 	}
-	if !runsMode(*selected, "cluster") {
+	if !clusteragent.RunsMode(*selected, "cluster") {
 		return ErrTargetChanged
 	}
 	if live == to {
@@ -62,7 +63,7 @@ func (e Executor) replaceImages(ctx context.Context, target DeploymentTarget, fr
 		return ErrTargetChanged
 	}
 	selected.Image = to.Agent
-	SetArgument(selected.Args, "--image", to.Tools)
+	clusteragent.SetArgument(selected.Args, "--image", to.Tools)
 	if err := e.CheckLease(ctx); err != nil {
 		return fmt.Errorf("check cluster upgrade lease before writing Agent: %w", err)
 	}
@@ -78,11 +79,7 @@ func liveImages(deployment *appsv1.Deployment, target DeploymentTarget) (*corev1
 	if deployment.UID != target.UID || deployment.DeletionTimestamp != nil || at < 0 {
 		return nil, Images{}, ErrTargetChanged
 	}
-	index, tools := argument(containers[at].Args, "--image")
-	if index < 0 {
-		return nil, Images{}, ErrTargetChanged
-	}
-	return &containers[at], Images{Agent: containers[at].Image, Tools: tools}, nil
+	return &containers[at], Images{Agent: containers[at].Image, Tools: clusteragent.Argument(containers[at].Args, "--image")}, nil
 }
 
 // DeploymentAtTarget checks the original workload identity, image pair, and rollout status.
@@ -92,5 +89,5 @@ func DeploymentAtTarget(deployment *appsv1.Deployment, target DeploymentTarget, 
 		return false, ErrTargetChanged
 	}
 	replicas := ptr.Deref(deployment.Spec.Replicas, 1)
-	return replicas > 0 && deployment.Status.AvailableReplicas == replicas && ReplicasSettled(deployment), nil
+	return replicas > 0 && deployment.Status.AvailableReplicas == replicas && clusteragent.ReplicasSettled(deployment), nil
 }

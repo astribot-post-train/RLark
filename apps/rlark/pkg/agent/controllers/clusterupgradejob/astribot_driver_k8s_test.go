@@ -335,7 +335,7 @@ func TestImageJobWaitsForReplacementAfterFailedPod(t *testing.T) {
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: child.Status.JobName, Namespace: StateStoreNamespace,
 			Labels: map[string]string{clusterupgrade.ChildUIDLabel: string(child.UID)}},
-		Spec: batchv1.JobSpec{PodFailurePolicy: &batchv1.PodFailurePolicy{},
+		Spec: batchv1.JobSpec{PodFailurePolicy: &batchv1.PodFailurePolicy{}, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"job": "upgrade"}},
 			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: clusterupgrade.JobServiceAccount}}},
 		Status: batchv1.JobStatus{Failed: 1},
 	}

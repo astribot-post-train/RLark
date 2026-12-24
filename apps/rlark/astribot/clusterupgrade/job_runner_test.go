@@ -62,24 +62,24 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 	}
 	reader := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).Build()
 	req := JobRequest{ExecutorIdentity: ExecutorIdentity{ChildUID: childUID, PodName: pod.Name, PodUID: "wrong"}, Mode: ClusterOnlyMode, Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
-	if err := runImageJob(t.Context(), members, reader, req); err == nil || errors.Is(err, ErrExecutorInterrupted) {
+	if err := RunImageJob(t.Context(), members, reader, req); err == nil || errors.Is(err, ErrExecutorInterrupted) {
 		t.Fatalf("Job with wrong Pod UID: %v", err)
 	}
 	req.PodUID = string(pod.UID)
 	withoutHealthWait := req
 	withoutHealthWait.HealthTimeout = 0
-	if err := runImageJob(t.Context(), members, reader, withoutHealthWait); err == nil || !strings.Contains(err.Error(), "executor timeout") {
+	if err := RunImageJob(t.Context(), members, reader, withoutHealthWait); err == nil || !strings.Contains(err.Error(), "executor timeout") {
 		t.Fatalf("Job without time for a health wait: %v", err)
 	}
 	otherImage := policy.DeepCopy()
 	otherImage.Data["executorImage"] = "registry.example/other@" + digest
-	if err := runImageJob(t.Context(), members, runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(otherImage).Build(), req); !errors.Is(err, errUntrustedImage) || errors.Is(err, ErrExecutorInterrupted) {
+	if err := RunImageJob(t.Context(), members, runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(otherImage).Build(), req); !errors.Is(err, errUntrustedImage) || errors.Is(err, ErrExecutorInterrupted) {
 		t.Fatalf("Job with an image the policy does not approve: %v", err)
 	}
 	withNodeAgents := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-agent-node", Namespace: Namespace},
 	}).Build()
-	if err := runImageJob(t.Context(), members, withNodeAgents, req); err == nil || !strings.Contains(err.Error(), "node Agents") {
+	if err := RunImageJob(t.Context(), members, withNodeAgents, req); err == nil || !strings.Contains(err.Error(), "node Agents") {
 		t.Fatalf("cluster-only Job on a member with node Agents: %v", err)
 	}
 	refusedLease, err := members.CoordinationV1().Leases(Namespace).Get(t.Context(), LeaseName, metav1.GetOptions{})
@@ -104,7 +104,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	if err := runImageJob(t.Context(), members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
+	if err := RunImageJob(t.Context(), members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
 		t.Fatalf("interrupted image-only attempt: %v", err)
 	}
 	held, err := members.CoordinationV1().Leases(Namespace).Get(t.Context(), LeaseName, metav1.GetOptions{})
@@ -126,7 +126,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 			}
 			return false, nil, nil
 		})
-		if err := runImageJob(ctx, members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
+		if err := RunImageJob(ctx, members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
 			t.Fatalf("completion failure must preserve this Job's retry: %v", err)
 		}
 		leases := members.CoordinationV1().Leases(Namespace)
@@ -168,10 +168,10 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 			}
 			return kube.List(ctx, list, options...)
 		}})
-		if err := runImageJob(ctx, members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
+		if err := RunImageJob(ctx, members, reader, req); !errors.Is(err, ErrExecutorInterrupted) {
 			t.Fatalf("a read refused before the Lease must preserve this Job's retry: %v", err)
 		}
-		if err := runImageJob(ctx, members, reader, req); err != nil || unavailable {
+		if err := RunImageJob(ctx, members, reader, req); err != nil || unavailable {
 			t.Fatalf("replacement Job Pod could not confirm completion: %v", err)
 		}
 	})

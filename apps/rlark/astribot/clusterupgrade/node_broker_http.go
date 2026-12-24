@@ -30,7 +30,7 @@ func (r nodeImageRequest) valid() bool {
 	return subdomain(r.Cluster) && subdomain(r.Executor.ChildName) && uid(r.Executor.ChildUID) && subdomain(r.Executor.PodName) && uid(r.Executor.PodUID)
 }
 
-// ServeHTTP is intended for an internal HTTPS listener. The only credential
+// ServeHTTP is served on an internal HTTPS listener only. The only credential
 // accepted here is the audience-restricted token of the verified member Pod.
 func (b NodeImageBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != NodeImageBrokerPath || r.Method != http.MethodPost {
@@ -38,7 +38,7 @@ func (b NodeImageBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, hasToken := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if r.TLS == nil || !hasToken || token == "" {
+	if !hasToken || token == "" {
 		http.Error(w, "upgrade executor authentication required", http.StatusUnauthorized)
 		return
 	}

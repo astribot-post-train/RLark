@@ -7,7 +7,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/stockupgrade"
 )
 
@@ -101,7 +101,7 @@ func (r *Run) initializeStockMember(ctx context.Context, name string) error {
 		return err
 	}
 	member := r.Site.Members[name]
-	deployment, _, err := clusterupgrade.ClusterAgent(ctx, member.AppsV1().Deployments(agentNamespace))
+	deployment, _, err := clusteragent.Find(ctx, member.AppsV1().Deployments(agentNamespace))
 	if err != nil {
 		return err
 	}

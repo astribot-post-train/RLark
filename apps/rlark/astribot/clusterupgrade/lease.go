@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -49,7 +48,6 @@ type Guard struct {
 	stockMutationRecorded bool
 	cancel                context.CancelCauseFunc
 	done                  chan struct{}
-	stop                  sync.Once
 }
 
 // exitProof independently proves that the executor of a Lease holder terminated.
@@ -119,15 +117,12 @@ func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error)
 	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
-	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
+	current, err := g.ownedLease(ctx)
+	if apierrors.IsNotFound(err) || heldByAnother(err) {
 		return nil, errors.Join(ErrLeaseLost, err)
 	}
 	if err != nil {
 		return nil, err
-	}
-	if !g.owns(current) {
-		return nil, errors.Join(ErrLeaseLost, &LeaseConflict{Holder: ptr.Deref(current.Spec.HolderIdentity, "")})
 	}
 	if leaseExpired(current, time.Now()) {
 		return nil, fmt.Errorf("%w: expired", ErrLeaseLost)
@@ -137,58 +132,59 @@ func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error)
 
 func (g *Guard) recordStockMutation(ctx context.Context) error {
 	return retryMemberAPI(ctx, func(call context.Context) error {
-		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			current, err := g.checkedLease(call)
-			if err != nil {
-				return err
-			}
-			if current.Annotations[stockMutationAnnotation] == g.executor {
-				return nil
-			}
-			current.Annotations[stockMutationAnnotation] = g.executor
-			_, err = g.leases.Update(call, current, metav1.UpdateOptions{})
-			return err
-		})
+		return retry.RetryOnConflict(retry.DefaultRetry, func() error { return g.markStockMutation(call) })
 	})
+}
+
+func (g *Guard) markStockMutation(ctx context.Context) error {
+	current, err := g.checkedLease(ctx)
+	if err != nil || current.Annotations[stockMutationAnnotation] == g.executor {
+		return err
+	}
+	current.Annotations[stockMutationAnnotation] = g.executor
+	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
+	return err
 }
 
 func (g *Guard) renew(ctx context.Context, claimed time.Time) {
 	defer close(g.done)
 	renewal := LeaseRenewal{
 		Duration: leaseDurationSeconds * time.Second, RetryDelay: 5 * time.Second,
-		Renew: func(call context.Context) error { return g.update(call, false) },
-		Lost: func(err error) bool {
-			var conflict *LeaseConflict
-			return errors.As(err, &conflict)
-		},
+		Renew: g.extend, Lost: heldByAnother,
 	}
 	if err := renewal.Keep(ctx, claimed); err != nil {
 		g.cancel(errors.Join(ErrLeaseLost, err))
 	}
 }
 
-func (g *Guard) owns(lease *coordinationv1.Lease) bool {
-	return ptr.Deref(lease.Spec.HolderIdentity, "") == g.holder && lease.Annotations[executorAnnotation] == g.executor
+// ownedLease reads the Lease, with a LeaseConflict once it names another holder or executor.
+func (g *Guard) ownedLease(ctx context.Context) (*coordinationv1.Lease, error) {
+	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	holder := ptr.Deref(current.Spec.HolderIdentity, "")
+	if holder != g.holder || current.Annotations[executorAnnotation] != g.executor {
+		return nil, &LeaseConflict{Holder: holder}
+	}
+	return current, nil
 }
 
-func (g *Guard) update(ctx context.Context, release bool) error {
-	current, err := g.leases.Get(ctx, LeaseName, metav1.GetOptions{})
+func heldByAnother(err error) bool {
+	var conflict *LeaseConflict
+	return errors.As(err, &conflict)
+}
+
+func (g *Guard) extend(ctx context.Context) error {
+	current, err := g.ownedLease(ctx)
 	if err != nil {
 		return err
 	}
-	if !g.owns(current) {
-		return &LeaseConflict{Holder: ptr.Deref(current.Spec.HolderIdentity, "")}
-	}
 	now := time.Now()
-	switch {
-	case release:
-		current.Spec.HolderIdentity = nil
-		delete(current.Annotations, executorAnnotation)
-	case leaseExpired(current, now):
-		return fmt.Errorf("member upgrade lease expired")
-	default:
-		current.Spec.RenewTime = ptr.To(metav1.NewMicroTime(now))
+	if leaseExpired(current, now) {
+		return errors.New("member upgrade lease expired")
 	}
+	current.Spec.RenewTime = ptr.To(metav1.NewMicroTime(now))
 	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
 	return err
 }
@@ -206,12 +202,19 @@ func leaseExpired(lease *coordinationv1.Lease, now time.Time) bool {
 }
 
 func (g *Guard) stopRenewing() {
-	g.stop.Do(func() { g.cancel(context.Canceled) })
+	g.cancel(context.Canceled)
 	<-g.done
 }
 
 // Release stops renewal and clears the Lease if the same executor still owns it.
 func (g *Guard) Release(ctx context.Context) error {
 	g.stopRenewing()
-	return g.update(ctx, true)
+	current, err := g.ownedLease(ctx)
+	if err != nil {
+		return err
+	}
+	current.Spec.HolderIdentity = nil
+	delete(current.Annotations, executorAnnotation)
+	_, err = g.leases.Update(ctx, current, metav1.UpdateOptions{})
+	return err
 }

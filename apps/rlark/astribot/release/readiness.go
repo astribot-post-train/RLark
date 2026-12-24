@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
 	"github.com/rlinf/rlark/apps/rlark/astribot/rollout"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -42,7 +42,7 @@ func deploymentSettled(ctx context.Context, member kubernetes.Interface, namespa
 		return fmt.Sprintf("%s/%s does not run %s", namespace, name, short(image)), nil
 	case status.ObservedGeneration < deployment.Generation:
 		return fmt.Sprintf("%s/%s: generation %d not yet observed", namespace, name, deployment.Generation), nil
-	case !clusterupgrade.ReplicasSettled(deployment):
+	case !clusteragent.ReplicasSettled(deployment):
 		return fmt.Sprintf("%s/%s: %d of %d replicas updated, %d ready, %d in all", namespace, name, status.UpdatedReplicas, replicas, status.ReadyReplicas, status.Replicas), nil
 	}
 	return "", nil

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -45,70 +46,63 @@ func ParseImagePlan(input, mode string) (ImagePlan, error) {
 	if decoder.Decode(new(yaml.Node)) != io.EOF {
 		return ImagePlan{}, errors.New("upgrade DeployConfig must contain one YAML document")
 	}
-	if len(document.Content) != 1 {
-		return ImagePlan{}, errors.New("upgrade DeployConfig is required")
-	}
-	root, err := fields(document.Content[0], "", "apiVersion", "kind", "plane", "kubernetes")
+	root, err := allowedFields(*document.Content[0], "", "apiVersion", "kind", "plane", "kubernetes")
 	if err != nil {
 		return ImagePlan{}, err
 	}
-	if !isString(root["apiVersion"], "rlark.io/v1alpha1") || !isString(root["kind"], "DeployConfig") || !isString(root["plane"], "data") {
+	deployConfig := stringValue(root["apiVersion"]) == "rlark.io/v1alpha1" && stringValue(root["kind"]) == "DeployConfig"
+	if !deployConfig || stringValue(root["plane"]) != "data" {
 		return ImagePlan{}, errors.New("expected a data-plane rlark.io/v1alpha1 DeployConfig")
 	}
-	allowed := []string{"agent-image", "image"}
+	var plan ImagePlan
+	images := map[string]*string{"agent-image": &plan.Target.Agent, "image": &plan.Target.Tools}
 	if mode == ManagedNodeMode {
-		allowed = append(allowed, "node-agent-image")
+		images["node-agent-image"] = &plan.NodeImage
 	}
-	images, err := fields(root["kubernetes"], "kubernetes.", allowed...)
+	fields := slices.Sorted(maps.Keys(images))
+	kubernetes, err := allowedFields(root["kubernetes"], "kubernetes.", fields...)
 	if err != nil {
 		return ImagePlan{}, err
 	}
-	var plan ImagePlan
-	if plan.Target.Agent, err = imageReference(images, "agent-image"); err != nil {
-		return ImagePlan{}, err
-	}
-	if plan.Target.Tools, err = imageReference(images, "image"); err != nil {
-		return ImagePlan{}, err
-	}
-	if mode == ManagedNodeMode {
-		if plan.NodeImage, err = imageReference(images, "node-agent-image"); err != nil {
-			return ImagePlan{}, err
+	for _, field := range fields {
+		*images[field] = stringValue(kubernetes[field])
+		if ValidatePinnedImage(*images[field]) != nil {
+			return ImagePlan{}, fmt.Errorf("DeployConfig kubernetes.%s must be an image pinned by sha256 digest", field)
 		}
 	}
 	return plan, nil
 }
 
-func fields(n *yaml.Node, prefix string, allowed ...string) (map[string]*yaml.Node, error) {
-	if n == nil || n.Kind != yaml.MappingNode {
+// allowedFields reads the YAML nodes because decoding into Go values drops null
+// keys and resolves merge keys and aliases before they can be refused. It names
+// a refused field only when it looks like one: the error is shown to users.
+func allowedFields(mapping yaml.Node, prefix string, allowed ...string) (map[string]yaml.Node, error) {
+	if mapping.Kind != yaml.MappingNode {
 		return nil, errors.New("invalid upgrade DeployConfig mapping")
 	}
-	out := make(map[string]*yaml.Node, len(n.Content)/2)
-	for i := 0; i < len(n.Content); i += 2 {
-		key := n.Content[i]
-		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || !fieldName.MatchString(strings.ToLower(key.Value)) {
+	fields := map[string]yaml.Node{}
+	for i := 0; i < len(mapping.Content); i += 2 {
+		field := stringValue(*mapping.Content[i])
+		if !fieldName.MatchString(strings.ToLower(field)) {
 			return nil, errors.New("invalid upgrade DeployConfig field")
 		}
-		if _, duplicate := out[key.Value]; duplicate {
+		if _, duplicate := fields[field]; duplicate {
 			return nil, errors.New("duplicate upgrade DeployConfig field")
 		}
-		if !slices.Contains(allowed, key.Value) {
-			return nil, &FieldError{Field: prefix + key.Value}
+		if !slices.Contains(allowed, field) {
+			return nil, &FieldError{Field: prefix + field}
 		}
-		out[key.Value] = n.Content[i+1]
+		fields[field] = *mapping.Content[i+1]
 	}
-	return out, nil
+	return fields, nil
 }
 
-func isString(n *yaml.Node, want string) bool {
-	return n != nil && n.Kind == yaml.ScalarNode && n.Tag == "!!str" && n.Value == want
-}
-
-func imageReference(images map[string]*yaml.Node, field string) (string, error) {
-	n := images[field]
-	if n != nil && n.Kind == yaml.ScalarNode && n.Tag == "!!str" && ValidatePinnedImage(n.Value) == nil {
-		return n.Value, nil
+// stringValue is empty for a node that is not a plain string.
+func stringValue(node yaml.Node) string {
+	if node.Tag != "!!str" {
+		return ""
 	}
-	return "", fmt.Errorf("DeployConfig kubernetes.%s must be an image pinned by sha256 digest", field)
+	return node.Value
 }
 
 // ValidatePinnedImage requires an image reference with a sha256 digest.

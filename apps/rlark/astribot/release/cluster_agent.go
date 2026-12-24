@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarkadm/constants"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -71,14 +71,14 @@ func agentShapeOf(memoryLimit, metrics string) string {
 // It returns the agent's Deployment's name.
 func setAgent(ctx context.Context, member kubernetes.Interface, want ClusterState, check func(context.Context) error) (string, error) {
 	deployments := member.AppsV1().Deployments(agentNamespace)
-	deployment, at, err := clusterupgrade.ClusterAgent(ctx, deployments)
+	deployment, at, err := clusteragent.Find(ctx, deployments)
 	if err != nil {
 		return "", err
 	}
 	container := &deployment.Spec.Template.Spec.Containers[at]
 	container.Image = want.Agent
-	clusterupgrade.SetArgument(container.Args, "--image", want.Tools)
-	if !clusterupgrade.SetArgument(container.Args, metricsFlag, agentMetricsAddress) {
+	clusteragent.SetArgument(container.Args, "--image", want.Tools)
+	if !clusteragent.SetArgument(container.Args, metricsFlag, agentMetricsAddress) {
 		container.Args = append(container.Args, metricsFlag+"="+agentMetricsAddress)
 	}
 	container.Resources.Requests = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(agentMemoryRequest)}

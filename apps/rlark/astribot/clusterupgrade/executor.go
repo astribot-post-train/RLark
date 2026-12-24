@@ -22,33 +22,36 @@ type Checkpoint struct {
 	Completed   bool
 }
 
+// NodeAgentTarget is empty for a member without managed node Agents.
 type NodeAgentTarget struct {
 	ClusterUID string
 	Before     string
 }
 
 // NodeAgentImages is the restricted management-plane adapter for the
-// Cluster.spec.nodeAgents.image declaration. An empty Cluster UID means there are no
-// managed node Agents. The implementation must also fence writes by Cluster UID.
+// Cluster.spec.nodeAgents.image declaration. It must fence writes by Cluster UID.
 type NodeAgentImages interface {
 	Read(context.Context) (NodeAgentTarget, error)
 	// Apply declares the attempt's target image and Restore the snapshot's own.
+	// Both check the member Lease right before they write.
 	Apply(ctx context.Context, snapshot NodeAgentTarget) error
 	Restore(ctx context.Context, snapshot NodeAgentTarget) error
 	WaitReady(context.Context, NodeAgentTarget, string) error
 }
 
-// Checkpoints persists the current attempt by ClusterUpgradeJob UID.
-type Checkpoints interface {
-	Load(context.Context) (Checkpoint, bool, error)
-	Save(context.Context, Checkpoint) error
-}
+// noNodeAgents is the adapter of a member without managed node Agents.
+type noNodeAgents struct{}
+
+func (noNodeAgents) Read(context.Context) (NodeAgentTarget, error)            { return NodeAgentTarget{}, nil }
+func (noNodeAgents) Apply(context.Context, NodeAgentTarget) error             { return nil }
+func (noNodeAgents) Restore(context.Context, NodeAgentTarget) error           { return nil }
+func (noNodeAgents) WaitReady(context.Context, NodeAgentTarget, string) error { return nil }
 
 type Executor struct {
 	Deployments        apps.DeploymentInterface
 	ExpectedDeployment string
 	NodeAgents         NodeAgentImages
-	Checkpoints        Checkpoints
+	Checkpoints        ConfigMapCheckpoint
 	CheckLease         func(context.Context) error
 	HealthTimeout      time.Duration
 }
@@ -82,14 +85,8 @@ func (e Executor) Run(ctx context.Context, plan ImagePlan, autoRollback bool) er
 	if err = e.upgrade(ctx, checkpoint); err == nil {
 		return e.recordCompletion(ctx, checkpoint)
 	}
-	if cause := context.Cause(ctx); cause != nil {
-		return errors.Join(err, cause)
-	}
-	if !autoRollback || errors.Is(err, ErrExecutorInterrupted) || errors.Is(err, ErrLeaseLost) {
-		return err
-	}
-	if leaseErr := retryMemberAPI(ctx, e.CheckLease); leaseErr != nil {
-		return errors.Join(err, ErrRollbackFailed, leaseErr)
+	if Interrupted(ctx, err) || !autoRollback {
+		return errors.Join(err, context.Cause(ctx))
 	}
 	checkpoint.RollingBack = true
 	if saveErr := e.saveCheckpoint(ctx, checkpoint); saveErr != nil {
@@ -114,9 +111,6 @@ func (e Executor) recordCompletion(ctx context.Context, checkpoint Checkpoint) e
 
 // newCheckpoint records the live baseline before the first write.
 func (e Executor) newCheckpoint(ctx context.Context, plan ImagePlan) (Checkpoint, error) {
-	if err := retryMemberAPI(ctx, e.CheckLease); err != nil {
-		return Checkpoint{}, err
-	}
 	deployment, err := readMemberAPI(ctx, func(call context.Context) (DeploymentTarget, error) {
 		return ReadDeploymentTarget(call, e.Deployments)
 	})
@@ -129,9 +123,6 @@ func (e Executor) newCheckpoint(ctx context.Context, plan ImagePlan) (Checkpoint
 	nodes, err := readMemberAPI(ctx, e.NodeAgents.Read)
 	if err != nil {
 		return Checkpoint{}, err
-	}
-	if (nodes.ClusterUID == "") != (plan.NodeImage == "") {
-		return Checkpoint{}, errors.New("an explicit node Agent target is required exactly when managed node Agents are present")
 	}
 	checkpoint := Checkpoint{ImagePlan: plan, Deployment: deployment, NodeAgent: nodes}
 	if err := e.saveCheckpoint(ctx, checkpoint); err != nil {
@@ -155,9 +146,6 @@ func (e Executor) verifyCompleted(ctx context.Context, checkpoint Checkpoint) er
 	}
 	if !ready {
 		return ErrTargetChanged
-	}
-	if checkpoint.NodeAgent.ClusterUID == "" {
-		return nil
 	}
 	health, cancel := context.WithTimeout(ctx, e.HealthTimeout)
 	defer cancel()
@@ -187,10 +175,7 @@ func (e Executor) upgrade(ctx context.Context, checkpoint Checkpoint) error {
 	if err := e.waitDeployment(health, deployment, checkpoint.Target); err != nil {
 		return err
 	}
-	if nodes.ClusterUID == "" {
-		return nil
-	}
-	if err := e.writeNodeImage(health, nodes, e.NodeAgents.Apply); err != nil {
+	if err := retryMemberAPI(health, func(call context.Context) error { return e.NodeAgents.Apply(call, nodes) }); err != nil {
 		return err
 	}
 	return e.NodeAgents.WaitReady(health, nodes, checkpoint.NodeImage)
@@ -201,18 +186,14 @@ func (e Executor) upgrade(ctx context.Context, checkpoint Checkpoint) error {
 // cluster Agent must not prevent the node image rollback, nor the reverse.
 func (e Executor) restore(ctx context.Context, checkpoint Checkpoint) error {
 	deployment, nodes := checkpoint.Deployment, checkpoint.NodeAgent
-	managedNodes := nodes.ClusterUID != ""
-	var nodeErr error
-	if managedNodes {
-		nodeErr = e.writeNodeImage(ctx, nodes, e.NodeAgents.Restore)
-	}
+	nodeErr := retryMemberAPI(ctx, func(call context.Context) error { return e.NodeAgents.Restore(call, nodes) })
 	deploymentErr := e.writeDeployment(ctx, deployment, checkpoint.Target, deployment.Before)
 	if err := errors.Join(nodeErr, deploymentErr); err != nil {
 		return err
 	}
 	health, cancel := context.WithTimeout(ctx, e.HealthTimeout)
 	defer cancel()
-	if err := e.waitDeployment(health, deployment, deployment.Before); err != nil || !managedNodes {
+	if err := e.waitDeployment(health, deployment, deployment.Before); err != nil {
 		return err
 	}
 	return e.NodeAgents.WaitReady(health, nodes, nodes.Before)
@@ -221,15 +202,6 @@ func (e Executor) restore(ctx context.Context, checkpoint Checkpoint) error {
 func (e Executor) writeDeployment(ctx context.Context, target DeploymentTarget, from, to Images) error {
 	return retryMemberAPI(ctx, func(call context.Context) error {
 		return e.replaceImages(call, target, from, to)
-	})
-}
-
-func (e Executor) writeNodeImage(ctx context.Context, nodes NodeAgentTarget, write func(context.Context, NodeAgentTarget) error) error {
-	return retryMemberAPI(ctx, func(call context.Context) error {
-		if err := e.CheckLease(call); err != nil {
-			return err
-		}
-		return write(call, nodes)
 	})
 }
 

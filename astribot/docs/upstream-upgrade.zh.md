@@ -58,7 +58,7 @@ Gateway、管理面控制器和升级后的成员 Agent 都要求集群明确设
 
 ### 混合批次入口
 
-混合批次继续用共享的 `UpgradeJob`，在 `spec.configPatch` 中填写 Astribot `BatchDeployConfig` YAML，`apiVersion` 为 `astribot.rlark.io/v1alpha1`，`kind` 为 `BatchDeployConfig`。将 `stockDeployConfig` 设为上游 Kubernetes DeployConfig 全文，或显式设为空字符串以复用标准成员保存的配置。标准成员使用 `spec.image`。`managed` 下填写 `executorImage` 和 `deployConfig`，后者为包含三个已批准镜像的 YAML 字符串。控制器为每个集群创建上游子资源，子任务只收到自己驱动的配置和镜像。已回滚的升级也计入失败阈值。旧的标准升级请求继续接受原有 DeployConfig。
+混合批次继续用共享的 `UpgradeJob`，在 `spec.configPatch` 中填写 Astribot `BatchDeployConfig` YAML，`apiVersion` 为 `astribot.rlark.io/v1alpha1`，`kind` 为 `BatchDeployConfig`。将 `stockDeployConfig` 设为上游 Kubernetes DeployConfig 全文，或显式设为空字符串以复用标准成员保存的配置。标准成员使用 `spec.image`。`managed` 下填写 `executorImage` 和 `deployConfig`，后者为包含三个已批准镜像的 YAML 字符串。控制器为每个集群创建上游子资源，子任务只收到自己驱动的配置和镜像。已回滚的升级也计入失败阈值。只含标准成员的批次也可以直接填写普通 DeployConfig 或留空，控制台提交的就是这种形式。
 
 托管批量调度要求可信 Cluster 声明 `rlark.io/upgrade-driver: astribot-image-only` 和 `rlark.io/managed-upgrade-batch: enabled`。声明前先升级成员 Agent、配置托管策略、重新接入并确认可访问代理。代理配置设置 `autoIssueBatchGrants: true`，并在每个成员条目固定 `executorImage` 摘要。代理管理面身份还需要读取 UpgradeJob 和已选成员的 ClusterUpgradeJob，并能创建 SubjectAccessReview。首次收到持有成员租约的已认证请求时，代理核验成员有效权限、父子任务归属、配置及目标 Cluster UID，再根据实际已收敛的节点 Agent 基线签发授权。同一个子任务无法重新领授权。成员 Agent 只读子任务 Spec，可写状态；若旧 Role 仍可修改子任务 Spec，自动授权会被拦截。
 
@@ -100,7 +100,7 @@ SSH 安装器在 Kubernetes boot ID 与主机一致时即记录原生 Node UID�
 
 仅镜像执行器中断时会保留 Lease 持有者至到期，以便同一 Job 的替代 Pod 继续恢复，防止其他发布抢占。
 
-接管过期升级 Lease 仍需与原 Pod UID 绑定的证据。旧租约缺少 Job UID 时，可以核对仍保留的终止 Pod 的控制器引用，或核对 Job 控制器明确记录的同一 Pod UID。同一运行中 Job 的替代 Pod 可以接管。无关发布还需确认原 Job 已结束，或经核实的原 Job UID 已不存在。同名、过期时间和旧 Pod 缺失不足以证明归属。无法核实的 Lease 保留原状。
+接管过期升级 Lease 仍需与原 Pod UID 绑定的证据。租约没有同时写明 Pod 名、Pod UID 和 Job UID 时，不能作为证据。同一运行中 Job 的替代 Pod 可以接管。无关发布还需确认原 Job 已结束，或经核实的原 Job UID 已不存在。同名、过期时间和旧 Pod 缺失不足以证明归属。无法核实的 Lease 保留原状。
 
 隔离 API 回归用例在正向升级和回滚阶段分别以 SIGKILL 终止执行进程，验证真实 Kubernetes Lease 和 ConfigMap 写入，并确认第三个执行器恢复夹具基线。用例使用夹具模拟工作负载写入，由测试创建替代 Pod。独立 Kind 用例中，真实标准执行器以 137 退出后由 Kubernetes 自动创建替代 Pod。原生安装器恢复集群 Agent Deployment 和节点 Agent DaemonSet 的原镜像，替代执行器以 2 退出。Agent 工作负载使用健康检查夹具。另一次 Kind 验收以空回滚状态开始，终止首次安装器后提交相同已核实配置，新 Job 完成了两个工作负载的升级。
 
