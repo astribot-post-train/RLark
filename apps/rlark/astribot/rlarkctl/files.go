@@ -1,7 +1,6 @@
 package rlarkctl
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -12,8 +11,6 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
-	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -122,128 +119,4 @@ func (o *options) storageDownload() *cobra.Command {
 			return err
 		},
 	}
-}
-
-// sshKeyDelete deletes a key by what it is: the API deletes by a position, which moves when another key goes.
-func (o *options) sshKeyDelete() *cobra.Command {
-	return &cobra.Command{
-		Use: "delete <user> <public key or its file>", Short: "Delete a user's public key", Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			key := args[1]
-			if data, err := os.ReadFile(key); err == nil {
-				key = string(data)
-			}
-			words := strings.Fields(key)
-			if len(words) < 2 {
-				return errors.New("that is not a public key: <type> <key> [comment]")
-			}
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
-			find := func() (any, error) {
-				answer, err := c.list(cmd.Context(), "/api/v1/ssh-user-keys", nil)
-				if err != nil {
-					return nil, err
-				}
-				rows, _ := items(answer)
-				rows, _ = selected(rows, []string{"user=" + args[0]})
-				i := slices.IndexFunc(rows, func(row any) bool {
-					stored := strings.Fields(text(row, "public_key"))
-					return len(stored) > 1 && stored[0] == words[0] && stored[1] == words[1]
-				})
-				if i < 0 {
-					return nil, fmt.Errorf("%s has no such key", args[0])
-				}
-				return rows[i], nil
-			}
-			found, err := find()
-			if err != nil {
-				return err
-			}
-			if err := o.confirm(cmd, "Delete "+args[0]+"'s key "+text(found, "public_key")); err != nil {
-				return err
-			}
-			// Another key may have gone while the question waited.
-			if found, err = find(); err != nil {
-				return err
-			}
-			_, err = c.call(cmd.Context(), http.MethodDelete, withQuery("/api/v1/ssh-user-keys/"+text(found, "index"), url.Values{"user": {args[0]}}), nil)
-			return err
-		},
-	}
-}
-
-// userDisabled keeps the user's name and role, which the API wants with it.
-func (o *options) userDisabled(verb string, disabled bool) *cobra.Command {
-	return &cobra.Command{
-		Use: verb + " <username>", Short: strings.ToUpper(verb[:1]) + verb[1:] + " a console user", Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
-			answer, err := c.list(cmd.Context(), "/api/iam/users", nil)
-			if err != nil {
-				return err
-			}
-			rows, _ := items(answer)
-			rows, _ = selected(rows, []string{"username=" + args[0]})
-			if len(rows) != 1 {
-				return fmt.Errorf("there is no user %s", args[0])
-			}
-			what := "Enable " + args[0] + ": it can sign in again."
-			if disabled {
-				what = "Disable " + args[0] + ": its sessions end and it cannot sign in."
-			}
-			if err := o.confirm(cmd, what); err != nil {
-				return err
-			}
-			_, err = c.call(cmd.Context(), http.MethodPut, "/api/iam/users/"+url.PathEscape(text(rows[0], "id")),
-				map[string]any{"displayName": lookup(rows[0], "displayName"), "role": lookup(rows[0], "role"), "disabled": disabled})
-			return err
-		},
-	}
-}
-
-// addonConfigure changes some of an add-on's values and, with --version, its version; the API replaces them all.
-func (o *options) addonConfigure() *cobra.Command {
-	var version, values string
-	cmd := &cobra.Command{
-		Use: "configure <cluster> <name>", Short: "Change an installed add-on's version or some of its values", Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c, err := o.client()
-			if err != nil {
-				return err
-			}
-			address := "/api/v1/clusters/" + url.PathEscape(args[0]) + "/addons/" + url.PathEscape(args[1])
-			installed, err := c.call(cmd.Context(), http.MethodGet, address, nil)
-			if err != nil {
-				return err
-			}
-			set := map[string]any{}
-			if values != "" {
-				changed, err := fieldValue("map", values)
-				if err != nil {
-					return err
-				}
-				set = changed.(map[string]any)
-			}
-			was := text(installed, "data.spec.version")
-			if err := o.confirm(cmd, fmt.Sprintf("Configure %s of %s: version %s to %s, values %v", args[1], args[0], was, cmp.Or(version, was), values)); err != nil {
-				return err
-			}
-			// Someone else may have configured it while the question waited.
-			if installed, err = c.call(cmd.Context(), http.MethodGet, address, nil); err != nil {
-				return err
-			}
-			kept, _ := lookup(installed, "data.spec.values").(map[string]any)
-			body := map[string]any{"addonName": text(installed, "data.spec.addonName"), "version": cmp.Or(version, text(installed, "data.spec.version")), "values": merge(kept, set)}
-			_, err = c.call(cmd.Context(), http.MethodPut, address, body)
-			return err
-		},
-	}
-	cmd.Flags().StringVar(&version, "version", "", "The version to bring it to (default: the one it has)")
-	cmd.Flags().StringVar(&values, "values", "", "The values to change (key=value,… or a JSON object); the others stay")
-	return cmd
 }
