@@ -125,23 +125,15 @@ func (f formerExecutor) ranIn(job *batchv1.Job) bool {
 // the exact old Pod identity; the old Job must also be unable to launch another
 // writer. A release passes an empty holder and jobUID.
 func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHolder, previous, holder, jobUID string) (bool, error) {
-	former, parsed := parseFormerExecutor(previous)
+	recorded, parsed := parseFormerExecutor(previous)
 	child, heldByJob := strings.CutPrefix(previousHolder, upgradeJobHolder)
 	if !parsed || !heldByJob || child == "" {
 		return false, nil
 	}
 	jobNames := []string{JobName(child), LockedStockJobName(child)}
-	pod, err := member.CoreV1().Pods(Namespace).Get(ctx, former.podName, metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
+	former, stopped, err := formerPodStopped(ctx, member, jobNames, recorded)
+	if err != nil || !stopped {
 		return false, err
-	}
-	if err == nil && pod.UID == former.podUID {
-		owner := controllingJob(pod, jobNames...)
-		finished := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
-		if owner == nil || !finished || (former.jobUID != "" && string(owner.UID) != former.jobUID) {
-			return false, nil
-		}
-		former.jobUID = string(owner.UID)
 	}
 	job, unique, err := findFormerJob(ctx, member, jobNames, child, former)
 	if err != nil || !unique {
@@ -154,6 +146,28 @@ func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHo
 	}
 	sameJobResumes := previousHolder == holder && string(job.UID) == jobUID && job.DeletionTimestamp == nil
 	return sameJobResumes || JobTerminal(job), nil
+}
+
+// formerPodStopped reports whether the former executor's Pod is gone or
+// finished. A Pod that still exists also proves the UID of its Job.
+func formerPodStopped(ctx context.Context, member kubernetes.Interface, jobNames []string, former formerExecutor) (formerExecutor, bool, error) {
+	pod, err := member.CoreV1().Pods(Namespace).Get(ctx, former.podName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return former, true, nil
+	}
+	if err != nil {
+		return former, false, err
+	}
+	if pod.UID != former.podUID {
+		return former, true, nil
+	}
+	owner := controllingJob(pod, jobNames...)
+	finished := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	if owner == nil || !finished || (former.jobUID != "" && string(owner.UID) != former.jobUID) {
+		return former, false, nil
+	}
+	former.jobUID = string(owner.UID)
+	return former, true, nil
 }
 
 // findFormerJob finds the one Job of child that ran the former executor. unique
