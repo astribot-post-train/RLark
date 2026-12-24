@@ -1,19 +1,12 @@
 import { layoutTopologyLabels } from "../../lib/networkTopology.js";
-import type { StationTelemetryPath } from "../../lib/stationTelemetry.js";
-import type { StationMapTone } from "./linkMetrics.js";
+import type { LinkPaths, StationMapTone } from "./linkMetrics.js";
 
 export type StationMapSite = {
   id: string;
   members: string[];
   localPaths: number;
 };
-export type StationMapLink = {
-  id: string;
-  from: string;
-  to: string;
-  paths: StationTelemetryPath[];
-  tone: StationMapTone;
-};
+export type StationMapLink = LinkPaths & { tone: StationMapTone };
 
 type Point = { x: number; y: number };
 type Wire = { d: string; anchor: Point };

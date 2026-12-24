@@ -116,7 +116,7 @@ const trafficWeight = ({ outbound, inbound }: NodeTraffic) =>
 
 /** The traffic of every node at either end of a link, busiest first. */
 export function stationLinkDistribution(
-  edge: { from: string; to: string; paths: StationTelemetryPath[] },
+  edge: Omit<LinkPaths, "id">,
   inventory: StationMember[],
 ) {
   const members = new Map<string, NodeTraffic>();
