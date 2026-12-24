@@ -152,10 +152,7 @@ func peerTo(url string, d *config.Desired) (wgtypes.Key, bool) {
 	if err != nil || parsed.Hostname() == "" {
 		return wgtypes.Key{}, false
 	}
-	addresses, err := net.LookupIP(parsed.Hostname())
-	if err != nil {
-		return wgtypes.Key{}, false
-	}
+	addresses, _ := net.LookupIP(parsed.Hostname())
 	for _, p := range d.Peers {
 		for _, allowed := range p.AllowedIPs {
 			if slices.ContainsFunc(addresses, allowed.Contains) {
