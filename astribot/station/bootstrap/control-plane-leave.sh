@@ -21,6 +21,30 @@ old_pods() {
     grep -v -E ' (DaemonSet|Node)$' || true
 }
 
+# is_a_worker: the machine is a node of a cluster, which is not the one this installer makes on it.
+is_a_worker() { [ -e $K/kubelet.conf ] && [ ! -e "$S/init-started" ]; }
+# prepare_to_leave: what must be done while the machine is still a node: what makes it one is
+# kept, and its pods go. Done once: a run that finds "leaving" goes on from there.
+prepare_to_leave() {
+  echo "$SOCKET" > "$S/socket"
+  dirname "$kubelet" > "$S/old-bin"
+  if [ -n "$own_cluster" ]; then
+    # That control plane is handed over and answers nobody, and the node and
+    # its pods are in the snapshot. What is this node's own in its kubelet
+    # configuration is in its drop-ins, which stay.
+    : > "$S/kubelet-overrides.yaml"
+    keep_old_cluster
+    touch "$S/took-over"
+  else
+    # What this node's kubelet configuration has that its cluster's does not
+    # (swap handling, a CPU policy) is the machine's own and goes along.
+    own_kubelet_settings old "$S/old-cluster-kubelet.yaml" "$S/kubelet-overrides.yaml"
+    drain_from_old_cluster
+    keep_old_cluster
+  fi
+  touch "$S/leaving"
+}
+
 # leave: a node of another cluster is drained there, with its kubelet's credentials,
 # and leaves it: its pods, the kubelet's state and the CNI configuration go; the
 # container runtime, its images, docker, drivers and the tunnel stay, and nothing is
@@ -29,25 +53,9 @@ old_pods() {
 # office cluster taking a robot cluster's), and the takeover of its own cluster's
 # control plane (own_cluster).
 leave() {
-  { [ -e $K/kubelet.conf ] && [ ! -e "$S/init-started" ]; } || [ -e "$S/leaving" ] || return 0
   if [ ! -e "$S/leaving" ]; then
-    echo "$SOCKET" > "$S/socket"
-    dirname "$kubelet" > "$S/old-bin"
-    if [ -n "$own_cluster" ]; then
-      # That control plane is handed over and answers nobody, and the node and
-      # its pods are in the snapshot. What is this node's own in its kubelet
-      # configuration is in its drop-ins, which stay.
-      : > "$S/kubelet-overrides.yaml"
-      keep_old_cluster
-      touch "$S/took-over"
-    else
-      # What this node's kubelet configuration has that its cluster's does not
-      # (swap handling, a CPU policy) is the machine's own and goes along.
-      own_kubelet_settings old "$S/old-cluster-kubelet.yaml" "$S/kubelet-overrides.yaml"
-      drain_from_old_cluster
-      keep_old_cluster
-    fi
-    touch "$S/leaving"
+    is_a_worker || return 0
+    prepare_to_leave
   fi
   kubeadm=$(cat "$S/old-bin")/kubeadm
   [ -x "$kubeadm" ] || kubeadm=$B/bin/kubeadm

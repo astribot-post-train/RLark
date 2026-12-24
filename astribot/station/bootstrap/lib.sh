@@ -27,12 +27,32 @@ update_file() {
   ! cmp -s "$1" "$2" || return 1
   cp "$1" "$2" || fail "write $2"
 }
+# update_units UNIT...: systemd has each UNIT (a file under /etc/systemd/system) as it is
+# written in the bundle's directory; true if one had to be written.
+update_units() {
+  updated=1
+  for file in "$@"; do
+    ! update_file "$B/${file##*/}" "/etc/systemd/system/$file" || updated=0
+  done
+  return $updated
+}
 # replace_binary SRC DST: atomically install SRC over DST so a running binary is not overwritten in place.
 replace_binary() { install -m 755 "$1" "$2.new" && mv "$2.new" "$2"; }
 # restore_kubelet_binaries KEEP BIN: put back kubelet (and kubectl, if kept) from KEEP/bin into BIN.
 restore_kubelet_binaries() {
   replace_binary "$1/bin/kubelet" "$2/kubelet"
   [ ! -e "$1/bin/kubectl" ] || replace_binary "$1/bin/kubectl" "$2/kubectl"
+}
+# install_programs: the bundle's programs and the CNI plugins, on the machine.
+install_programs() {
+  install -d /opt/rlark/bin /opt/cni/bin
+  for binary in "$B"/bin/*; do
+    if ! cmp -s "$binary" "/opt/rlark/bin/${binary##*/}"; then
+      install -m 755 "$binary" /opt/rlark/bin/
+      changed=binaries
+    fi
+  done
+  cp -n "$B"/cni/* /opt/cni/bin/
 }
 # kubelet_binary: the program kubelet.service runs, or nothing.
 kubelet_binary() { systemctl show kubelet -p ExecStart --value 2>/dev/null | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p'; }
@@ -96,6 +116,10 @@ kube_reset() {
   rm -rf /etc/cni/net.d/*
 }
 
+# as_node: kubectl with the credentials of this node's kubelet.
+as_node() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf "$@"; }
+# READY: where a Node says whether it is Ready (jsonpath).
+READY='{.status.conditions[?(@.type=="Ready")].status}'
 # node_name: the name this machine has as a node: its kubelet's flag, else the hostname.
 node_name() {
   cat /var/lib/kubelet/kubeadm-flags.env /etc/default/kubelet /etc/sysconfig/kubelet 2>/dev/null |
@@ -146,6 +170,6 @@ settings_digest() { printf '%s' "$1" | sha256sum | cut -c1-12; }
 node_install() {
   install -d /etc/rlark
   settings_digest "$1" > /etc/rlark/node-install
-  kubectl --kubeconfig /etc/kubernetes/kubelet.conf annotate node "$NODE_NAME" --overwrite \
+  as_node annotate node "$NODE_NAME" --overwrite \
     "rlark.io/node-install-spec=$(install_spec "$1")" "rlark.io/node-install-state=$2" "rlark.io/node-volumes=${NODE_VOLUMES:-}" >/dev/null
 }

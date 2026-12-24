@@ -27,7 +27,8 @@ preflight_settings() {
     fail "CONTROL_PLANE_NAME=$name is not a name. An address is not accepted: a control plane that is known by an" \
       "address cannot move without every node's certificates and kubeconfig changing"
   [ -n "${POD_SUBNET:-}" ] && [ -n "${SERVICE_SUBNET:-}" ] ||
-    fail "POD_SUBNET and SERVICE_SUBNET are required: the cluster's pod and Service networks, which no other cluster of the site may use"
+    fail "POD_SUBNET and SERVICE_SUBNET are required: the cluster's pod and Service networks, which no other cluster of" \
+      "the site may use"
   if [ -e $K/manifests/kube-apiserver.yaml ] && [ ! -e "$S/init-started" ]; then
     fail "this machine is the control plane of a cluster already" \
       "($(sed -n 's/^ *server: //p' $K/admin.conf 2>/dev/null)): that cluster ends when it leaves, which is not this" \
@@ -75,7 +76,8 @@ preflight_tunnel() {
 preflight_disk() {
   initialized && return 0
   disk
-  [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] || fail "/var/lib has less than 10 GiB free: etcd and the images need them"
+  [ "$(df -k --output=avail /var/lib | tail -1)" -ge 10485760 ] ||
+    fail "/var/lib has less than 10 GiB free: etcd and the images need them"
 }
 
 # reservation_defaults TOTAL CPUS NEED: SYSTEM_RESERVED_* where they are not given, for a
@@ -138,7 +140,8 @@ subnet_free() {
     { ip -4 route show root "$1"; ip -4 route show match "$1"; } |
       grep -v -E '^default |proto bird' | sort -u | tr '\n' ';'
   )
-  [ -z "$routes" ] || fail "$1 is in use on this machine's networks already ($routes): the cluster's pod and Service networks must be free"
+  [ -z "$routes" ] ||
+    fail "$1 is in use on this machine's networks already ($routes): the cluster's pod and Service networks must be free"
 }
 # port_free PORT: no process listens on it.
 port_free() {
@@ -155,7 +158,8 @@ preflight_nothing_in_the_way() {
     subnet_free "$SERVICE_SUBNET"
   fi
   for port in 6443 2379 2380 10257 10259; do port_free $port; done
-  [ -z "$(ls -A /var/lib/etcd 2>/dev/null)" ] || fail "/var/lib/etcd holds data that this installer did not put there; move it away"
+  [ -z "$(ls -A /var/lib/etcd 2>/dev/null)" ] ||
+    fail "/var/lib/etcd holds data that this installer did not put there; move it away"
 }
 
 preflight_snapshot() {

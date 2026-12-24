@@ -124,25 +124,12 @@ etcd 100m 1 384 1536
 kube-controller-manager 100m 1 192 1024
 kube-scheduler 50m 500m 96 512'
 
-# install_tunnel: the bundle's programs, and the tunnel as a host service
-# (lib-tunnel.sh) with the key and the configuration the machine has; its interface is
-# not taken down in between.
+# install_tunnel: the tunnel as a host service (lib-tunnel.sh) with the key and the
+# configuration the machine has; its interface is not taken down in between. Of a machine
+# admitted by a code, the tunnel of before goes here and not earlier: until the machine has
+# left its old cluster, it reaches it over that tunnel.
 install_tunnel() {
-  install -d /opt/rlark/bin /opt/cni/bin
-  for binary in "$B"/bin/*; do
-    if ! cmp -s "$binary" "/opt/rlark/bin/$(basename "$binary")"; then
-      install -m 755 "$binary" /opt/rlark/bin/
-      changed=binaries
-    fi
-  done
-  cp -n "$B"/cni/* /opt/cni/bin/
-  # Admitted by a code: what an earlier membership computed is older than the code's
-  # document, and would be preferred to it. It goes here, as in install.sh: until the
-  # machine has left its old cluster, it reaches it over that tunnel.
-  if [ -n "${TUNNEL_ADDRESS:-}" ]; then
-    rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
-    tunnel_of_before "$TUNNEL_ADDRESS"
-  fi
+  [ -z "${TUNNEL_ADDRESS:-}" ] || tunnel_of_before "$TUNNEL_ADDRESS"
   tunnel_service
   "$B/bin/station-gateway" --config "$(tunnel_document)" --await-peers ||
     fail "no peer of the site tunnel that this machine dials has answered it: no node would reach a control plane" \
@@ -214,13 +201,16 @@ SOCKET=$(runtime_socket)
 preflight_runtime
 preflight_passed
 if [ "${1:-}" = check ]; then checked_only; exit 0; fi
-settings="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU reserved=$SYSTEM_RESERVED_CPU/$SYSTEM_RESERVED_MEMORY workloads=$WORKLOADS snapshots=$ETCD_SNAPSHOT_DIR/$ETCD_SNAPSHOT_KEEP"
+settings="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU"
+settings="$settings reserved=$SYSTEM_RESERVED_CPU/$SYSTEM_RESERVED_MEMORY workloads=$WORKLOADS"
+settings="$settings snapshots=$ETCD_SNAPSHOT_DIR/$ETCD_SNAPSHOT_KEEP"
 spec=$(install_spec "$settings")
 handed_over_snapshot
 install -d "$S" "$ETCD_SNAPSHOT_DIR"
 echo "$name" > "$S/name"
 echo "$ETCD_SNAPSHOT_DIR" > "$S/snapshot-dir"
 leave
+install_programs
 install_tunnel
 install_runtime
 skipped_check=$(cgroup_v1)
@@ -240,5 +230,6 @@ if [ -z "$changed" ]; then
     "installed from $spec). Nothing was changed."
 else
   echo "Done: this machine is the control plane at https://$name:6443 (node $NODE_NAME, installed from $spec)."
-  echo "A node joins at $name:6443 (NodeAdmission, apiServer) and resolves the name to $ADDRESS by its site's names (SiteNetwork, names)."
+  echo "A node joins at $name:6443 (NodeAdmission, apiServer) and resolves the name to $ADDRESS by its site's names" \
+    "(SiteNetwork, names)."
 fi

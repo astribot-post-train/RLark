@@ -30,8 +30,8 @@ API_HOST=${JOIN_API_SERVER%:*}
 OLD=$B/old-cluster
 KUBELET_CONF=/etc/kubernetes/kubelet.conf
 
-# not_a_control_plane WHY: a cluster's control plane does not leave it.
-not_a_control_plane() { [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || fail "$1"; }
+# not_a_control_plane WHY...: a cluster's control plane does not leave it.
+not_a_control_plane() { [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || fail "$@"; }
 
 # clear_leftover: a machine that kept the installation of a node that is no more
 # (the node was removed, or its cluster is gone) has it cleared; one whose
@@ -44,12 +44,14 @@ clear_leftover() {
     old=$(as_old_node auth whoami -o jsonpath='{.status.userInfo.username}' || true)
     old=${old#system:node:}
     if [ -n "$old" ] && as_old_node get node "$old" >/dev/null; then
-      fail "this machine is still node $old of the cluster at $(sed -n 's/^ *server: *//p' $KUBELET_CONF | head -1); remove that node first"
+      fail "this machine is still node $old of the cluster at" \
+        "$(sed -n 's/^ *server: *//p' $KUBELET_CONF | head -1); remove that node first"
     fi
   fi
   kube_reset "$B"/bin/kubeadm "$(runtime_endpoint)" "$B"/reset.log \
     "kubeadm reset of the installation left on this machine"
-  stamp "cleared the installation of node ${old:-unknown} left on this machine: its cluster has no such node or cannot be reached"
+  stamp "cleared the installation of node ${old:-unknown} left on this machine: its cluster has no such node or cannot" \
+    "be reached"
 }
 
 # leave_old_cluster: a machine that is a node already leaves its cluster
@@ -59,7 +61,8 @@ clear_leftover() {
 # a node of the new one, it goes back by itself (back_to_old_cluster).
 leave_old_cluster() {
   [ -e $KUBELET_CONF ] || return 0
-  not_a_control_plane "this node is its cluster's control plane: the cluster would end with it. A control plane moves to another machine with its cluster (control-plane, FROM_SNAPSHOT), not into another cluster"
+  not_a_control_plane "this node is its cluster's control plane: the cluster would end with it. A control plane" \
+    "moves to another machine with its cluster (control-plane, FROM_SNAPSHOT), not into another cluster"
   SOCKET=$(kubelet_socket)
   # While the machine is still a node of its cluster: a kernel without the
   # modules is no reason to leave it.
@@ -83,19 +86,9 @@ back_to_old_cluster() {
   exit $code
 }
 
-install_programs() {
-  install -d /opt/rlark/bin /opt/cni/bin /etc/rlark/station /etc/kubernetes/kubelet.conf.d
-  install -m 755 "$B"/bin/* /opt/rlark/bin/
-  cp -n "$B"/cni/* /opt/cni/bin/
-}
-
-# install_tunnel: the tunnel as a host service (lib-tunnel.sh), and a peer that answers
-# through it. The document Station API has just given this machine is the one it
-# runs on: what an agent stored while the machine was a node before is older, and
-# would be preferred (a machine that joins again kept the names of that time, and
-# looked for its control plane where it no longer was).
+# install_tunnel: the tunnel as a host service (lib-tunnel.sh), on the document Station
+# API has just given this machine, and a peer that answers through it.
 install_tunnel() {
-  rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
   tunnel_of_before "$TUNNEL_ADDRESS"
   tunnel_service
   # The peers learn this machine's key from their agents and gateways; Station
@@ -188,8 +181,7 @@ join() {
 # joined_ready: readiness, boot identity and UID from the same Node read: the
 # installer that joined is the only process that can attest what it joined.
 joined_ready() {
-  observation=$(kubectl --kubeconfig $KUBELET_CONF get node "$NODE_NAME" \
-    -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}{.status.conditions[?(@.type=="Ready")].status}')
+  observation=$(as_node get node "$NODE_NAME" -o jsonpath='{.metadata.uid}{" "}{.status.nodeInfo.bootID}{" "}'"$READY")
   case "$observation" in *" $boot_id True") ;; *) return 1 ;; esac
 }
 confirm_ready() {

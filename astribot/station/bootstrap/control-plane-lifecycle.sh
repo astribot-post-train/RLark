@@ -9,27 +9,34 @@ handover() {
   if [ -e "$S/handed-over" ]; then stamp "nothing to stop: handed over $(cat "$S/handed-over")"; else stop_control_plane; fi
   if [ -n "${SUCCESSOR:-}" ]; then
     serve_snapshot
-    next="run the installer on $SUCCESSOR with FROM_CONTROL_PLANE=$ADDRESS, and give $(cat "$S/name") the tunnel address of $SUCCESSOR in the site network (SiteNetwork, names)"
+    say_next "run the installer on $SUCCESSOR with FROM_CONTROL_PLANE=$ADDRESS, and give $(cat "$S/name") the tunnel" \
+      "address of $SUCCESSOR in the site network (SiteNetwork, names)"
   else
-    next="carry $(cat "$S/snapshot-dir") (the snapshots and pki.tar; root only) to the machine that takes over, give $(cat "$S/name") its tunnel address in the site network (SiteNetwork, names), and run the installer there with FROM_SNAPSHOT"
+    say_next "carry $(cat "$S/snapshot-dir") (the snapshots and pki.tar; root only) to the machine that takes over, give" \
+      "$(cat "$S/name") its tunnel address in the site network (SiteNetwork, names), and run the installer there with" \
+      "FROM_SNAPSHOT"
   fi
-  echo "Done. Next: $next. This machine keeps everything until \"control-plane undo\"; \"control-plane resume\" takes up here again."
+}
+say_next() {
+  echo "Done. Next: $*. This machine keeps everything until \"control-plane undo\"; \"control-plane resume\" takes up here" \
+    "again."
 }
 # stop_control_plane: the control plane's static pods are taken from the kubelet ($S/held),
 # a last snapshot is made, and what was running is ended: nothing of a control
 # plane that is handed over goes on beside the one that takes its place.
 stop_control_plane() {
   SOCKET=$(cat "$S/socket")
+  back="\"control-plane resume\" starts the control plane again"
   install -d "$S/held"
   # No more writes: the API, and what writes through it. etcd answers on.
   for component in kube-apiserver kube-controller-manager kube-scheduler; do hold_pod $component; done
-  retry 90 2 "the API server has not stopped after 3 min: journalctl -u kubelet. \"control-plane resume\" starts the control plane again" ports_closed 6443
+  retry 90 2 "the API server has not stopped after 3 min: journalctl -u kubelet. $back" ports_closed 6443
   stamp "the API is stopped: nothing is written any more"
   /opt/rlark/bin/rlark-etcd-snapshot > "$S/last-snapshot" 2>&1 ||
     fail "the last etcd snapshot: $(cat "$S/last-snapshot"). \"control-plane resume\" starts the API again"
   systemctl disable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
   hold_pod etcd
-  retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet. \"control-plane resume\" starts the control plane again" ports_closed 2379
+  retry 90 2 "etcd has not stopped after 3 min: journalctl -u kubelet. $back" ports_closed 2379
   # The node's other pods end too: the cluster starts them where it goes on.
   systemctl disable --now kubelet >/dev/null 2>&1
   every_task kill -s SIGKILL
@@ -82,7 +89,10 @@ resume() {
 # undo: the control plane is taken away; the machine goes back into the cluster it
 # had left, if there is one.
 undo() {
-  [ -e "$S/leaving" ] || [ -e "$S/left" ] || [ -e "$S/init-started" ] || { stamp "no control plane was made on this machine by this installer: nothing to undo"; exit 0; }
+  if [ ! -e "$S/leaving" ] && [ ! -e "$S/left" ] && [ ! -e "$S/init-started" ]; then
+    stamp "no control plane was made on this machine by this installer: nothing to undo"
+    exit 0
+  fi
   SOCKET=$(cat "$S/socket")
   keep=/var/backups/rlark-control-plane/removed-$(date +%Y%m%d%H%M%S)
   name=$(cat "$S/name" 2>/dev/null || true)
@@ -102,7 +112,8 @@ undo() {
   if [ -d "$OLD" ]; then
     restore_old_cluster
     node=$(node_name)
-    retry 60 2 "the old kubelet is started with its old identity, but its cluster did not let it uncordon $node in 2 min: kubectl uncordon $node there" old uncordon "$node"
+    cordoned="the old kubelet is started with its old identity, but its cluster did not let it uncordon $node in 2 min:"
+    retry 60 2 "$cordoned kubectl uncordon $node there" old uncordon "$node"
     stamp "back in the cluster this machine had left, as $node, schedulable"
   else
     systemctl disable kubelet >/dev/null 2>&1 || true

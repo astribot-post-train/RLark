@@ -44,23 +44,26 @@ CONF
   echo SystemVerification
 }
 
+# kubelet_name_servers: pods get the name servers the tunnel service keeps: the
+# site's where its network declares them (SiteNetwork, sites, dns), else the
+# machine's own. A robot's computer has none of its own to give.
+kubelet_name_servers() {
+  dns=/etc/kubernetes/kubelet.conf.d/15-rlark-dns.conf
+  [ ! -e $dns ] || return 0
+  cat > $dns <<CONF
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+resolvConf: /etc/rlark/station/resolv.conf
+CONF
+  kubelet_changed=yes
+}
+
 # kubelet_unit: the kubelet of the bundle as a service that reads drop-ins
 # from /etc/kubernetes/kubelet.conf.d.
 kubelet_unit() {
   install -d /etc/kubernetes/kubelet.conf.d /etc/systemd/system/kubelet.service.d
   kubelet_settings
-  # Pods get the name servers the tunnel service keeps: the site's where
-  # its network declares them (SiteNetwork, sites, dns), else the machine's
-  # own. A robot's computer has none of its own to give.
-  dns=/etc/kubernetes/kubelet.conf.d/15-rlark-dns.conf
-  if [ ! -e $dns ]; then
-    cat > $dns <<CONF
-apiVersion: kubelet.config.k8s.io/v1beta1
-kind: KubeletConfiguration
-resolvConf: /etc/rlark/station/resolv.conf
-CONF
-    kubelet_changed=yes
-  fi
+  kubelet_name_servers
   cat > "$B/kubelet.service" <<UNIT
 [Unit]
 Description=RLark kubelet
@@ -83,10 +86,7 @@ EnvironmentFile=-/var/lib/kubelet/kubeadm-flags.env
 ExecStart=
 ExecStart=/opt/rlark/bin/kubelet \$KUBELET_KUBECONFIG_ARGS \$KUBELET_CONFIG_ARGS \$KUBELET_KUBEADM_ARGS
 UNIT
-  rewritten=
-  if update_file "$B/kubelet.service" /etc/systemd/system/kubelet.service; then rewritten=yes; fi
-  if update_file "$B/zz-rlark.conf" /etc/systemd/system/kubelet.service.d/zz-rlark.conf; then rewritten=yes; fi
-  if [ -n "$rewritten" ]; then
+  if update_units kubelet.service kubelet.service.d/zz-rlark.conf; then
     systemctl daemon-reload
     kubelet_changed=yes
   fi

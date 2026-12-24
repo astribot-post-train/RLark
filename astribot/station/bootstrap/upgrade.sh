@@ -17,7 +17,6 @@ set -eu
 . "$B/lib-etcd.sh"
 for part in certs control kubelet rollback; do . "$B/upgrade-$part.sh"; done
 admin() { kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system "$@"; }
-as_node() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf "$@"; }
 # What the watchdog of the kubelet phase and the certificates phase work with on the node.
 WATCH=/var/lib/rlark/kube-upgrade
 

@@ -24,12 +24,17 @@ api_up() {
 
 # calico_for_this_cluster MANIFEST: the project's manifest set to this cluster: the
 # nodes find each other at their tunnel addresses, and a pod's MTU fits into the tunnel.
+# The settings of calico-node go before the first one of its address pool.
 calico_for_this_cluster() {
-  sed -e "s#veth_mtu: \"0\"#veth_mtu: \"$POD_MTU\"#" \
-    -e "s#^\( *\)- name: CALICO_IPV4POOL_IPIP#\
-\1- name: IP_AUTODETECTION_METHOD\n\1  value: \"interface=$TUNNEL_INTERFACE\"\n\
-\1- name: CALICO_IPV4POOL_CIDR\n\1  value: \"$POD_SUBNET\"\n\
-\1- name: FELIX_IGNORELOOSERPF\n\1  value: \"true\"\n&#" "$1"
+  awk -v mtu="$POD_MTU" -v interface="$TUNNEL_INTERFACE" -v pods="$POD_SUBNET" '
+    function setting(name, value) { printf "%s- name: %s\n%s  value: \"%s\"\n", indent, name, indent, value }
+    /^ *- name: CALICO_IPV4POOL_IPIP/ {
+      indent = substr($0, 1, index($0, "-") - 1)
+      setting("IP_AUTODETECTION_METHOD", "interface=" interface)
+      setting("CALICO_IPV4POOL_CIDR", pods)
+      setting("FELIX_IGNORELOOSERPF", "true")
+    }
+    { sub(/veth_mtu: "0"/, "veth_mtu: \"" mtu "\""); print }' "$1"
 }
 
 # cni_api_endpoint: calico-node and the CNI plugin reach the API at the name, as the
@@ -67,14 +72,13 @@ manifests() {
     fi
     rm -f "$rendered"
   done
-  node_ready() { [ "$(node_field '{.status.conditions[?(@.type=="Ready")].status}')" = True ]; }
+  node_ready() { [ "$(node_field "$READY")" = True ]; }
   retry 150 2 "the node is not Ready after 5 min: kubectl --kubeconfig $K/admin.conf describe node $NODE_NAME" node_ready
 }
 
-# snapshots: a snapshot of etcd every day, the first one now, and the keys a control plane is rebuilt
-# from beside it (FROM_SNAPSHOT on the machine that takes this one's place).
-# The service runs etcd-snapshot.sh, given this control plane's settings.
-snapshots() {
+# write_snapshot_service: the program (etcd-snapshot.sh, given this control plane's
+# settings), the service that runs it and its timer, in the bundle's directory.
+write_snapshot_service() {
   {
     cat <<SETTINGS
 #!/bin/sh
@@ -101,14 +105,17 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
+}
+# snapshots: a snapshot of etcd every day, the first one now, and the keys a control plane is rebuilt
+# from beside it (FROM_SNAPSHOT on the machine that takes this one's place).
+snapshots() {
+  write_snapshot_service
   rewritten=
   if ! cmp -s "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot; then
     install -m 755 "$B/rlark-etcd-snapshot" /opt/rlark/bin/rlark-etcd-snapshot
     rewritten=yes
   fi
-  for unit in rlark-etcd-snapshot.service rlark-etcd-snapshot.timer; do
-    if update_file "$B/$unit" "/etc/systemd/system/$unit"; then rewritten=yes; fi
-  done
+  if update_units rlark-etcd-snapshot.service rlark-etcd-snapshot.timer; then rewritten=yes; fi
   if [ -z "$rewritten" ] && systemctl is-enabled rlark-etcd-snapshot.timer >/dev/null 2>&1; then return 0; fi
   systemctl daemon-reload
   systemctl enable --now rlark-etcd-snapshot.timer >/dev/null 2>&1
@@ -122,21 +129,28 @@ machine_addresses() {
   ip -4 -o addr show |
     awk -v tunnel="$TUNNEL_INTERFACE" '$2 != tunnel && $2 !~ /^(lo|tunl0|vxlan\.calico|cali.*)$/ {print $4}' | cut -d/ -f1
 }
+# cluster_records: what makes this machine the cluster's control plane and names addresses:
+# the kubeconfigs, the static pods, the objects of the cluster and etcd's members.
+cluster_records() {
+  cat $K/*.conf $K/manifests/*.yaml /var/lib/kubelet/kubeadm-flags.env
+  adm -n kube-system get configmap kubeadm-config kube-proxy kubernetes-services-endpoint -o yaml
+  adm -n kube-public get configmap cluster-info -o yaml
+  adm get endpoints kubernetes -o yaml
+  node_field '{.status.addresses}'
+  etcdctl "$NODE_NAME" member list
+}
 # addresses: a refusal to call it done while a certificate, a kubeconfig, etcd or an
 # object of the cluster holds one of them: it would tie the control plane to that network.
 addresses() {
   held=$("$B/station-bootstrap" cert-addresses $K/pki $(machine_addresses))
-  objects=$( { cat $K/*.conf $K/manifests/*.yaml /var/lib/kubelet/kubeadm-flags.env
-    adm -n kube-system get configmap kubeadm-config kube-proxy kubernetes-services-endpoint -o yaml
-    adm -n kube-public get configmap cluster-info -o yaml
-    adm get endpoints kubernetes -o yaml
-    node_field '{.status.addresses}'
-    etcdctl "$NODE_NAME" member list; } 2>&1)
+  records=$(cluster_records 2>&1)
   for address in $(machine_addresses); do
-    ! echo "$objects" | grep -q -w -F "$address" || held="$held
+    ! echo "$records" | grep -q -w -F "$address" || held="$held
 a kubeconfig, a static pod, etcd's members or an object of the cluster holds $address"
   done
-  [ -z "$held" ] || fail "this control plane holds an address of the network the machine stands in, and would not survive the machine's move to another:
+  [ -z "$held" ] ||
+    fail "this control plane holds an address of the network the machine stands in, and would not survive the machine's" \
+      "move to another:
 $held"
 }
 

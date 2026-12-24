@@ -500,3 +500,29 @@ preflight_resources; echo "$SYSTEM_RESERVED_MEMORY"`, "WORKLOADS="+workloads)
 		}
 	}
 }
+
+// Calico's manifest is set to the cluster: the pods' MTU, and the settings of calico-node before those of its address
+// pool, as deep as they are.
+func TestCalicoIsSetToTheCluster(t *testing.T) {
+	h := newHost(t)
+	h.write("calico.yaml", `  veth_mtu: "0"
+            # - name: CALICO_IPV4POOL_IPIP
+            - name: CALICO_IPV4POOL_IPIP
+              value: "Always"
+`)
+	output, err := h.run(". ./control-plane-cluster.sh; calico_for_this_cluster "+h.path("calico.yaml"), "POD_MTU=1360", "TUNNEL_INTERFACE=st-wg0", "POD_SUBNET=10.1.0.0/16")
+	const want = `  veth_mtu: "1360"
+            # - name: CALICO_IPV4POOL_IPIP
+            - name: IP_AUTODETECTION_METHOD
+              value: "interface=st-wg0"
+            - name: CALICO_IPV4POOL_CIDR
+              value: "10.1.0.0/16"
+            - name: FELIX_IGNORELOOSERPF
+              value: "true"
+            - name: CALICO_IPV4POOL_IPIP
+              value: "Always"
+`
+	if err != nil || output != want {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}

@@ -19,7 +19,7 @@ SOCKET=$(kubelet_socket)
 RUNTIME=$(ps -o unit= -p "$(socket_pid "$SOCKET")")
 # Where a new volume is mounted while its data is copied in.
 COPY=/var/lib/rlark/volumes/.copy
-annotate() { kubectl --kubeconfig /etc/kubernetes/kubelet.conf annotate node "$NODE" --overwrite "rlark.io/node-volumes=$1" >/dev/null 2>&1 || true; }
+annotate() { as_node annotate node "$NODE" --overwrite "rlark.io/node-volumes=$1" >/dev/null 2>&1 || true; }
 # The Job that started this has ended: the node says how it went.
 trap '[ $? = 0 ] || annotate failed' EXIT
 
@@ -37,7 +37,7 @@ stop() {
 }
 # ready_since TIME: the node's kubelet has reported it Ready since TIME.
 ready_since() {
-  [ "$(kubectl --kubeconfig /etc/kubernetes/kubelet.conf get node "$NODE" -o jsonpath='{range .status.conditions[?(@.type=="Ready")]}{.status} {.lastHeartbeatTime}{end}' |
+  [ "$(as_node get node "$NODE" -o jsonpath='{range .status.conditions[?(@.type=="Ready")]}{.status} {.lastHeartbeatTime}{end}' |
     awk -v since="$1" '$1 == "True" && $2 >= since')" ]
 }
 # start: the runtime and the kubelet, until the node reports Ready anew.

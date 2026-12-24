@@ -87,7 +87,7 @@ Options=loop
 [Install]
 WantedBy=local-fs.target
 UNIT
-  if update_file "$B/$unit" "/etc/systemd/system/$unit"; then systemctl daemon-reload; fi
+  if update_units "$unit"; then systemctl daemon-reload; fi
   systemctl enable "$unit" >/dev/null 2>&1
   mountpoint -q "$path" && return 0
   install -d "$path"

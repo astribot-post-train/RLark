@@ -43,10 +43,13 @@ named_elsewhere() {
   [ "$named" = "$2" ] || echo "$named"
 }
 
-# tunnel_of_before ADDRESS: the interface an earlier join left under another
-# address goes. station-gateway never moves an interface to another address, so
-# the join would go on over the old tunnel, at an address the site no longer gives.
+# tunnel_of_before ADDRESS: what an earlier membership left goes, for a machine a code
+# has just admitted at ADDRESS. The documents its agent stored are older than the code's
+# and would be preferred to it: the machine would look for its control plane where it no
+# longer is. An interface under another address would be kept: station-gateway never moves
+# one, and the join would go on over the old tunnel, at an address the site no longer gives.
 tunnel_of_before() {
+  rm -f /run/station-network/config.json /var/lib/station/wg/last-applied.json
   before=$(tunnel_ip | head -1)
   [ -n "$before" ] && [ "$before" != "$1" ] || return 0
   systemctl stop rlark-station-gateway 2>/dev/null || true
@@ -77,7 +80,7 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 UNIT
-  if ! update_file "$B/rlark-station-gateway.service" /etc/systemd/system/rlark-station-gateway.service &&
+  if ! update_units rlark-station-gateway.service &&
     systemctl is-enabled rlark-station-gateway >/dev/null 2>&1 &&
     systemctl is-active rlark-station-gateway >/dev/null 2>&1; then
     return 0
