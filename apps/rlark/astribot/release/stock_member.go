@@ -69,13 +69,11 @@ func (r *Run) stockMember(ctx context.Context, name string) (*rlark.Cluster, err
 }
 
 // stockPlan is what a stock member lacks of its upgrade configuration: its policy (nil when it has none), its
-// rollback state, and the executor's RBAC. policyForbidden is a release identity whose Role predates reading the
-// policy: the release's member RBAC grants it first.
+// rollback state, and the executor's RBAC.
 type stockPlan struct {
-	policy          *core.ConfigMap
-	policyForbidden bool
-	stateMissing    bool
-	roles           []stockRBACChange
+	policy       *core.ConfigMap
+	stateMissing bool
+	roles        []stockRBACChange
 }
 
 // policyStale: the member has no policy, or the release's own policy names another executor; one made otherwise stays.
@@ -91,7 +89,7 @@ func (r *Run) readStockPlan(ctx context.Context, name string, cluster *rlark.Clu
 	switch {
 	case apierrors.IsNotFound(err):
 	case err != nil:
-		return stockPlan{policyForbidden: apierrors.IsForbidden(err)}, err
+		return stockPlan{}, err
 	default:
 		if err := checkStockPolicy(policy, cluster); err != nil {
 			return stockPlan{}, err
@@ -139,9 +137,6 @@ func (r *Run) stockPlanChanges(ctx context.Context, name string) ([]Change, erro
 	}
 	executor := r.Desired.StockExecutor
 	plan, err := r.readStockPlan(ctx, name, cluster)
-	if plan.policyForbidden {
-		return []Change{{Stage: stockUpgradeStage, What: name + " stock member upgrade bootstrap", To: executor}}, nil
-	}
 	if err != nil {
 		return nil, err
 	}
