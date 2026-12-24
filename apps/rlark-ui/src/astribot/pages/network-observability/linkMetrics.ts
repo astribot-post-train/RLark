@@ -38,33 +38,17 @@ export function stationLinkTone(paths: StationTelemetryPath[]): StationMapTone {
   return observations.includes("good") ? "good" : "unknown";
 }
 
-// A peer's transmit counter and its opposite report's receive counter cover the
-// same direction. Use the sender when available and the receiver as a fallback.
+// A peer's transmit counter and its opposite report's receive counter cover the same direction: the sender's is taken
+// over the receiver's, which stands where the sender has none.
 export function stationTrafficDirections(paths: StationTelemetryPath[]) {
-  const directions = new Map<
-    string,
-    { source: string; destination: string; sent?: number; received?: number }
-  >();
-  const direction = (source: string, destination: string) => {
-    const key = JSON.stringify([source, destination]);
-    const value = directions.get(key) ?? { source, destination };
-    directions.set(key, value);
-    return value;
+  const directions = new Map<string, { source: string; destination: string; rate: number }>();
+  const setRate = (source: string, destination: string, rate?: number) => {
+    if (rate !== undefined) directions.set(JSON.stringify([source, destination]), { source, destination, rate });
   };
-  for (const path of paths) {
-    const { upload, download } = stationLinkRates(path);
-    if (upload !== undefined)
-      direction(path.source, path.destination).sent = upload;
-    if (download !== undefined)
-      direction(path.destination, path.source).received = download;
-  }
-  return [...directions.values()].map(
-    ({ source, destination, sent, received }) => ({
-      source,
-      destination,
-      rate: sent ?? received ?? 0,
-    }),
-  );
+  const rates = paths.map((path) => ({ ...path, ...stationLinkRates(path) }));
+  for (const { source, destination, download } of rates) setRate(destination, source, download);
+  for (const { source, destination, upload } of rates) setRate(source, destination, upload);
+  return [...directions.values()];
 }
 
 export type LinkPaths = { id: string; from: string; to: string; paths: StationTelemetryPath[] };
