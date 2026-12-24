@@ -3,6 +3,7 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // ImageVariables is the variable of the control plane's env file that
@@ -149,10 +150,10 @@ func (c Compose) Write(_ context.Context, compose ComposeFile) error {
 			variables[image] = value
 		}
 	}
-	if err := atomicfile.Write(c.File, []byte(compose.File), 0o644); err != nil {
+	if err := nodefile.Replace(c.File, strings.NewReader(compose.File), 0o644); err != nil {
 		return err
 	}
-	return atomicfile.Write(c.Env, envFile(variables), 0o600)
+	return nodefile.Replace(c.Env, bytes.NewReader(envFile(variables)), 0o600)
 }
 
 // envFile is an env file of variables, one a line, sorted.
@@ -185,7 +186,7 @@ func (c Compose) Set(ctx context.Context, service, image string) error {
 		return c.removeOrphan(ctx, service, variables)
 	}
 	variables[ImageVariables[service]] = image
-	if err := atomicfile.Write(c.Env, envFile(variables), 0o600); err != nil {
+	if err := nodefile.Replace(c.Env, bytes.NewReader(envFile(variables)), 0o600); err != nil {
 		return err
 	}
 	if _, err := c.docker(ctx, "up", "-d", "--quiet-pull", "--no-deps", service); err != nil {
@@ -238,7 +239,7 @@ func (c Compose) removeOrphan(ctx context.Context, service string, variables map
 		}
 	}
 	delete(variables, ImageVariables[service])
-	return atomicfile.Write(c.Env, envFile(variables), 0o600)
+	return nodefile.Replace(c.Env, bytes.NewReader(envFile(variables)), 0o600)
 }
 
 // docker runs a docker compose command on the machine's own project.

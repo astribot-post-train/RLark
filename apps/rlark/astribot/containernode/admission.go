@@ -1,6 +1,7 @@
 package containernode
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -16,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
 	"github.com/rlinf/rlark/astribot/station/admission"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // join redeems the admission code, as station-bootstrap does, and keeps the
@@ -94,7 +95,7 @@ func (m *machine) writeJoinState(ca []byte, config json.RawMessage, joined nodea
 	}
 	record, _ := json.Marshal(joined)
 	// Last and whole: a join.json that is there is a join that was completed.
-	return atomicfile.Write(filepath.Join(m.cfg.StateDirectory, "join.json"), record, 0600)
+	return nodefile.Replace(filepath.Join(m.cfg.StateDirectory, "join.json"), bytes.NewReader(record), 0600)
 }
 
 // stationCA fetches Station API's CA unverified, until it answers, and takes it

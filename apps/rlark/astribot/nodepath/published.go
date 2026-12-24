@@ -1,6 +1,7 @@
 package nodepath
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // Published is a target the node plugin bound, and what it bound.
@@ -41,7 +42,7 @@ func (s *PublishedStore) Put(record Published) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(s.file(record.Target), data, 0o600)
+	return nodefile.Replace(s.file(record.Target), bytes.NewReader(data), 0o600)
 }
 
 func (s *PublishedStore) Delete(target string) error {

@@ -11,6 +11,7 @@
 package containernode
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -20,7 +21,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"sigs.k8s.io/yaml"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // Config is the node's one file, kept beside its state on shared storage.
@@ -108,7 +109,7 @@ func localProot(cfg Config) (string, error) {
 	}
 	// A new file in the old one's place: a proot still running keeps its own.
 	local := filepath.Join(cfg.WorkDirectory, "proot")
-	return local, atomicfile.Write(local, data, 0o755)
+	return local, nodefile.Replace(local, bytes.NewReader(data), 0o755)
 }
 
 // Run joins the machine and serves the node until ctx ends.

@@ -4,8 +4,10 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // Station's services of the control plane.
@@ -95,16 +98,9 @@ func (b *StationServices) unpack(ctx context.Context, repository, blob, target s
 
 // layDown writes content to target, which is there only once it is whole, and says its SHA-256.
 func layDown(content io.Reader, target string) (string, error) {
-	temporary, err := os.CreateTemp(filepath.Dir(target), ".installer-*")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = os.Remove(temporary.Name()) }()
-	sum, err := digest.Stream(io.TeeReader(content, temporary))
-	if err := errors.Join(err, temporary.Close()); err != nil {
-		return "", err
-	}
-	return sum, os.Rename(temporary.Name(), target)
+	sum := sha256.New()
+	err := nodefile.Replace(target, io.TeeReader(content, sum), 0o600)
+	return hex.EncodeToString(sum.Sum(nil)), err
 }
 
 func (b *StationServices) Served(ctx context.Context) (string, error) {

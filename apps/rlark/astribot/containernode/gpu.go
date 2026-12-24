@@ -1,6 +1,7 @@
 package containernode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/atomicfile"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
 // gpuDevice is a GPU's device file; N in /dev/nvidiaN is the GPU's index here.
@@ -137,7 +138,7 @@ func (g *gpus) save() error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(g.file, data, 0o644)
+	return nodefile.Replace(g.file, bytes.NewReader(data), 0o644)
 }
 
 // assign gives a container n GPUs and returns once no keepalive runs on them any
