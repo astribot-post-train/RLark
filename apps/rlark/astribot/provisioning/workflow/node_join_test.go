@@ -1093,3 +1093,35 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 		})
 	}
 }
+
+// A join that succeeded is listed for a week. The listing leaves the records alone: the sweep deletes the expired ones.
+func TestAnExpiredJoinIsNotListedAndIsSwept(t *testing.T) {
+	s := newJoinScene(t, joinNetwork(nil, nil))
+	joins := s.g.kubeClient.RlinfV1alpha1().NodeJoins()
+	for name, phase := range map[string]rlarkv1alpha1.ClusterProvisionPhase{
+		"cluster-a.old": rlarkv1alpha1.ClusterProvisionSucceeded, "cluster-a.stopped": rlarkv1alpha1.ClusterProvisionFailed,
+	} {
+		j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{nodeJoinClusterLabel: "cluster-a"}}}
+		j.Status = newJoinStatus("")
+		j.Status.Phase = phase
+		ended := metav1.NewTime(time.Now().Add(-joinKeptFor - time.Hour))
+		stageOf(j.Status.Stages, stageGPU).FinishedAt = &ended
+		if _, err := joins.Create(t.Context(), j, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := NodeJoinsOf(t.Context(), s.g.kubeClient, "cluster-a")
+	if err != nil || len(listed) != 1 || listed[0].Name != "cluster-a.stopped" {
+		t.Fatalf("listed %v, %v; want the stopped join alone", listed, err)
+	}
+	if _, err := joins.Get(t.Context(), "cluster-a.old", metav1.GetOptions{}); err != nil {
+		t.Fatalf("the listing touched the expired join: %v", err)
+	}
+	if err := s.g.deleteExpiredJoins(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := joins.List(t.Context(), metav1.ListOptions{})
+	if len(left.Items) != 1 || left.Items[0].Name != "cluster-a.stopped" {
+		t.Fatalf("left %v, want the stopped join alone", left.Items)
+	}
+}

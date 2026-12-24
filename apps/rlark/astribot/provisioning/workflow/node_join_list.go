@@ -2,20 +2,25 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/api/kubeclients/clientset/versioned"
-	typedrlark "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/typed/rlark.io/v1alpha1"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
-// joinKeptFor is how long a join that succeeded is listed.
-const joinKeptFor = 7 * 24 * time.Hour
+const (
+	// joinKeptFor is how long a join that succeeded is listed.
+	joinKeptFor    = 7 * 24 * time.Hour
+	joinSweepEvery = time.Hour
+)
 
 // HandleListNodeJoins answers GET /api/v1/station/node-joins?cluster_id=: the cluster's joins, running ones first,
 // then the newest.
@@ -34,17 +39,18 @@ func (g *Service) HandleListNodeJoins(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
-// NodeJoinsOf lists a cluster's joins, running ones first and then the newest, and deletes those that succeeded more
-// than joinKeptFor ago.
+// NodeJoinsOf lists a cluster's joins but the expired ones, running ones first and then the newest.
 func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID string) ([]rlarkv1alpha1.NodeJoin, error) {
-	client := kubeClient.RlinfV1alpha1().NodeJoins()
-	joins, err := client.List(ctx, metav1.ListOptions{LabelSelector: nodeJoinClusterLabel + "=" + clusterID})
+	ofCluster := metav1.ListOptions{LabelSelector: nodeJoinClusterLabel + "=" + clusterID}
+	joins, err := kubeClient.RlinfV1alpha1().NodeJoins().List(ctx, ofCluster)
 	if err != nil {
 		return nil, err
 	}
-	items, err := deleteExpiredJoins(ctx, client, joins.Items)
-	if err != nil {
-		return nil, err
+	items := make([]rlarkv1alpha1.NodeJoin, 0, len(joins.Items))
+	for _, j := range joins.Items {
+		if !joinExpired(&j) {
+			items = append(items, j)
+		}
 	}
 	running := func(j rlarkv1alpha1.NodeJoin) bool { return j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning }
 	slices.SortStableFunc(items, func(a, b rlarkv1alpha1.NodeJoin) int {
@@ -59,25 +65,35 @@ func NodeJoinsOf(ctx context.Context, kubeClient versioned.Interface, clusterID 
 	return items, nil
 }
 
-// deleteExpiredJoins deletes the joins that succeeded more than joinKeptFor ago, and answers the others.
-func deleteExpiredJoins(
-	ctx context.Context, client typedrlark.NodeJoinInterface, joins []rlarkv1alpha1.NodeJoin,
-) ([]rlarkv1alpha1.NodeJoin, error) {
-	kept := make([]rlarkv1alpha1.NodeJoin, 0, len(joins))
-	for _, j := range joins {
-		if j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || !joinExpired(j.Status.Stages) {
-			kept = append(kept, j)
+// SweepNodeJoins deletes the expired joins of every cluster, now and then every joinSweepEvery.
+func (g *Service) SweepNodeJoins(ctx context.Context) {
+	wait.UntilWithContext(ctx, func(ctx context.Context) {
+		if err := g.deleteExpiredJoins(ctx); err != nil {
+			log.FromContext(ctx).WithName("node-join").Error(err, "delete the expired node joins")
+		}
+	}, joinSweepEvery)
+}
+
+func (g *Service) deleteExpiredJoins(ctx context.Context) error {
+	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
+	joins, err := client.List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, j := range joins.Items {
+		if !joinExpired(&j) {
 			continue
 		}
 		if err := client.Delete(ctx, j.Name, deleteAsRead(&j)); err != nil && !apierrors.IsNotFound(err) {
-			return nil, err
+			failed = append(failed, err)
 		}
 	}
-	return kept, nil
+	return errors.Join(failed...)
 }
 
-// joinExpired is whether the join's last stage ended more than joinKeptFor ago.
-func joinExpired(stages []rlarkv1alpha1.ClusterProvisionStage) bool {
-	finished := stageOf(stages, joinStages[len(joinStages)-1]).FinishedAt
-	return finished != nil && time.Since(finished.Time) > joinKeptFor
+// joinExpired is whether the join succeeded more than joinKeptFor ago.
+func joinExpired(j *rlarkv1alpha1.NodeJoin) bool {
+	finished := stageOf(j.Status.Stages, joinStages[len(joinStages)-1]).FinishedAt
+	return j.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded && finished != nil && time.Since(finished.Time) > joinKeptFor
 }

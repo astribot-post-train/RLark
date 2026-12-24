@@ -161,6 +161,7 @@ func (g *Gateway) startAstribot(ctx context.Context) error {
 	if err := g.provisioningWorkflow.InterruptNodeJoins(ctx); err != nil {
 		return err
 	}
+	go g.provisioningWorkflow.SweepNodeJoins(ctx)
 	go g.robotControlRoutes().SweepClaims(ctx)
 	if g.cameraMedia != nil {
 		go g.cameraMedia.reconcileStartup(ctx)
