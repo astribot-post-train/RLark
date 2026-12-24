@@ -25,27 +25,30 @@ import (
 const codeMachineWithin = 2 * time.Hour
 
 // IssueProvisionCode gives out the code of a making that waits for its machine, once its site is declared. A new code
-// takes the place of the one before. refused is why the machine's admission is not given.
+// takes the place of the one before.
 func (g *Service) IssueProvisionCode(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, actor string, ttlSeconds int64,
-) (issued nodeadmission.Issued, refused *refuse.Refusal, err error) {
+) (issued nodeadmission.Issued, err error) {
 	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
 	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
-		return issued, nil, refuse.Conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
+		return issued, refuse.Conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
 			stageControlPlane + "): this is " + p.Status.Stage)
 	}
 	// The admission stands where the cluster's agent will be.
 	if err := identity.CreateNamespace(ctx, g.rawClient, p.Name); err != nil {
-		return issued, nil, fmt.Errorf("make the cluster's namespace: %w", err)
+		return issued, fmt.Errorf("make the cluster's namespace: %w", err)
 	}
 	facts := p.Status.Facts
-	issued, refused = g.admissionService().Issue(ctx, actor, p.Name, &nodeadmission.IssueRequest{
+	issued, refused := g.admissionService().Issue(ctx, actor, p.Name, &nodeadmission.IssueRequest{
 		ClusterID: p.Name, NodeName: p.Spec.NodeName, Address: facts.TunnelAddress, TTLSeconds: ttlSeconds, Public: true,
 		ControlPlane: &stationv1alpha1.NodeAdmissionControlPlane{
 			Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet,
 		},
 	}, map[string]string{ownership.ProvisionUID: string(p.UID)})
-	return issued, refused, nil
+	if refused != nil {
+		return issued, refused
+	}
+	return issued, nil
 }
 
 // handedOver is what the machine that became the control plane by its code handed over.

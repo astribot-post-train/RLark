@@ -220,10 +220,7 @@ func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 // issueCode asks for a code as alice; its status is 201 for the first.
 func issueCode(t *testing.T, g *Service, name string, ttlSeconds int64) (int, map[string]any) {
 	t.Helper()
-	issued, refused, err := g.IssueProvisionCode(context.Background(), readProvision(t, g, name), "alice", ttlSeconds)
-	if refused != nil {
-		err = refused
-	}
+	issued, err := g.IssueProvisionCode(context.Background(), readProvision(t, g, name), "alice", ttlSeconds)
 	status := http.StatusOK
 	if issued.Created {
 		status = http.StatusCreated

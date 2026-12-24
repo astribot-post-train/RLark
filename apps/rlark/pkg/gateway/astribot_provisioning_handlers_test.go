@@ -12,8 +12,8 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 )
 
-// A node join is refused as {"error"}, a cluster provision in the Gateway's own envelope, each with the status of the
-// workflow's refusal.
+// A node join and a cluster provision are refused alike, in the Gateway's own envelope with the status of the workflow's
+// refusal.
 func TestJoinsAndProvisionsAnswerTheWorkflowsRefusals(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	g, _ := nodeAdmissionGateway()
@@ -39,12 +39,12 @@ func TestJoinsAndProvisionsAnswerTheWorkflowsRefusals(t *testing.T) {
 		status     int
 		answer     string
 	}{
-		{"join without a cluster", g.handleCreateNodeJoin, "", `{}`, http.StatusBadRequest, `{"error":"cluster_id is required"}`},
+		{"join without a cluster", g.handleCreateNodeJoin, "", `{}`, http.StatusBadRequest, `{"code":"INVALID_REQUEST","message":"cluster_id is required"`},
 		{"join with an unknown field", g.handleCreateNodeJoin, "", `{"x":1}`, http.StatusBadRequest, `"code":"INVALID_REQUEST"`},
-		{"joins of no cluster", g.handleListNodeJoins, "", ``, http.StatusBadRequest, `{"error":"cluster_id is required"}`},
+		{"joins of no cluster", g.handleListNodeJoins, "", ``, http.StatusBadRequest, `{"code":"INVALID_REQUEST","message":"cluster_id is required"`},
 		{"join that is not there", g.handleGetNodeJoin, "gone", ``, http.StatusNotFound, `"code":"RESOURCE_NOT_FOUND"`},
-		{"retry of a running join", g.handleRetryNodeJoin, "cluster-a.box", `{}`, http.StatusConflict, `{"error":"the join of box is Running: only a stopped one is retried"}`},
-		{"clear of a running join", g.handleClearNodeJoin, "cluster-a.box", ``, http.StatusConflict, `{"error":"the join of box is running"}`},
+		{"retry of a running join", g.handleRetryNodeJoin, "cluster-a.box", `{}`, http.StatusConflict, `{"code":"RESOURCE_CONFLICT","message":"the join of box is Running: only a stopped one is retried"`},
+		{"clear of a running join", g.handleClearNodeJoin, "cluster-a.box", ``, http.StatusConflict, `{"code":"RESOURCE_CONFLICT","message":"the join of box is running"`},
 		{"invalid making", g.handleCreateClusterProvision, "", `{"type":"x"}`, http.StatusBadRequest, `"code":"INVALID_REQUEST"`},
 		{"making that is left", g.handleCreateClusterProvision, "", making, http.StatusConflict, `"code":"RESOURCE_ALREADY_EXISTS"`},
 		{"making without a release", g.handleCreateClusterProvision, "", strings.Replace(making, "east", "west", 1), http.StatusServiceUnavailable, `"code":"NOT_CONFIGURED"`},

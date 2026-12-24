@@ -11,6 +11,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -72,6 +73,17 @@ func respondDone(c *gin.Context, status int, result any, err error) {
 		return
 	}
 	c.JSON(status, result)
+}
+
+// objectNamed reads the object, a what, that the request names. On failure it has answered.
+func objectNamed[T any](
+	c *gin.Context, what string, get func(context.Context, string, metav1.GetOptions) (*T, error),
+) (*T, bool) {
+	object, err := get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	if err != nil {
+		respondKubeError(c, "get "+what+": "+err.Error(), err)
+	}
+	return object, err == nil
 }
 
 // refuseKubeError is respondKubeError's answer.

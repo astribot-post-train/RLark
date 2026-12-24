@@ -23,11 +23,7 @@ func (g *Gateway) handleListClusterProvisions(c *gin.Context) {
 
 // provisionOf reads the ClusterProvision the request names. On failure it has answered.
 func (g *Gateway) provisionOf(c *gin.Context) (*rlarkv1alpha1.ClusterProvision, bool) {
-	p, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if err != nil {
-		respondKubeError(c, "get cluster provision: "+err.Error(), err)
-	}
-	return p, err == nil
+	return objectNamed(c, "cluster provision", g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get)
 }
 
 // handleGetClusterProvision answers GET /api/v1/cluster-provisions/:name.
@@ -72,13 +68,9 @@ func (g *Gateway) handleClusterProvisionCode(c *gin.Context) {
 	if !found {
 		return
 	}
-	issued, refused, err := g.provisioningWorkflow.IssueProvisionCode(c.Request.Context(), p, actorOf(c), request.TTLSeconds)
+	issued, err := g.provisioningWorkflow.IssueProvisionCode(c.Request.Context(), p, actorOf(c), request.TTLSeconds)
 	if err != nil {
 		respondFailure(c, err.Error(), err)
-		return
-	}
-	if refused != nil {
-		c.JSON(refused.Status, gin.H{"error": refused.Message})
 		return
 	}
 	respondIssued(c, issued)
@@ -95,20 +87,21 @@ func (g *Gateway) handleClearClusterProvision(c *gin.Context) {
 		return
 	}
 	cleared, err := g.provisioningWorkflow.ClearClusterProvision(c.Request.Context(), p, request)
+	respondCleared(c, cleared, err)
+}
+
+// respondCleared answers what the clear of a making or a join did, a line a step, also when it stopped on the way.
+func respondCleared(c *gin.Context, cleared workflow.Cleared, err error) {
 	switch {
 	case err != nil:
 		respondFailure(c, err.Error(), err)
 	case cleared.Stopped != nil:
-		c.JSON(clearStoppedStatus(cleared.Stopped), gin.H{"success": false, "message": cleared.Stopped.Error(), "steps": cleared.Steps})
+		status := http.StatusBadGateway
+		if apierrors.IsConflict(cleared.Stopped) {
+			status = http.StatusConflict
+		}
+		c.JSON(status, gin.H{"success": false, "message": cleared.Stopped.Error(), "steps": cleared.Steps})
 	default:
 		c.JSON(http.StatusOK, gin.H{"success": true, "steps": cleared.Steps})
 	}
-}
-
-// clearStoppedStatus is the HTTP status of a clear that err stopped.
-func clearStoppedStatus(err error) int {
-	if apierrors.IsConflict(err) {
-		return http.StatusConflict
-	}
-	return http.StatusBadGateway
 }
