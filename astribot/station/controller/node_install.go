@@ -90,16 +90,10 @@ func (d *InstallerJoinDriver) Execute(ctx context.Context, op *stationv1alpha1.N
 		return d.rejoin(ctx, op, class, accounts, at)
 	}
 	switch stage {
-	case stageIdle:
-		return d.idle(ctx, op, class, accounts, at)
-	case stageResume:
-		return d.resume(ctx, op, class, accounts, at)
+	case stageIdle, stageResume, stageSettle, stagePark:
+		return d.changeHands(ctx, op, stage, class, accounts, at)
 	case stageDeclare:
 		return d.declare(ctx, op)
-	case stageSettle:
-		return d.settle(ctx, op, class, accounts, at)
-	case stagePark:
-		return d.park(ctx, op, class, accounts, at)
 	case stagePreflight:
 		return d.preflight(ctx, class, accounts, at)
 	case stageUplink:
