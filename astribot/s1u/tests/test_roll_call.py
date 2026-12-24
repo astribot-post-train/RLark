@@ -9,13 +9,14 @@ import uuid
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
-import roll_call
+import roll_call  # noqa: E402
 
 
 class FakePose:
     def __init__(self):
-        self.power = SimpleNamespace(changed=threading.Event(), repair=None, repairing="", node={
+        self.power = SimpleNamespace(changed=threading.Event(), repair=SimpleNamespace(calling=lambda: False), repairing="", node={
             "uid": "node-a", "labels": {"rlark.io/robot-holder": "rlark", "rlark.io/robot-id": "S1U-336"},
         })
         self.moving, self.report, self.starts, self.stops = False, None, 0, 0

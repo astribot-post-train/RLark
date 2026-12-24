@@ -12,6 +12,9 @@ import threading
 import time
 import uuid
 
+from node_link import CALL
+from repair import STATION_MARK
+
 ADAPTER = Path("/host/roll-call.sock")
 SPEAK_INTERVAL = 5.0
 POLL = 0.25
@@ -41,6 +44,8 @@ class UnixConnection(http.client.HTTPConnection):
 
 
 class Adapter:
+    """The device layer's roll-call socket: its nod, lamp and voice."""
+
     def __init__(self, path=ADAPTER):
         self.path = path
 
@@ -69,10 +74,13 @@ class Adapter:
 
 
 class Interrupted(Exception):
-    pass
+    """The roll call under way ends, for the reason it holds."""
 
 
 class RollCall:
+    """One roll call at a time, each request's outcome kept in the database ``path``: a request seen again is answered from
+    there, never run again, and one this service was stopped under is stopped at its next start."""
+
     def __init__(self, pose, path, adapter):
         self.pose, self.adapter = pose, adapter
         self.lock = threading.Lock()
@@ -123,21 +131,16 @@ class RollCall:
 
     def refusal(self, operation, robot_id=None):
         seen = self.pose.power.node
-        labels = seen.get("labels", {})
+        labels, annotations = seen.get("labels", {}), seen.get("annotations", {})
         if seen.get("uid") != operation["node_uid"]:
             return "robot_identity_changed"
         if labels.get("rlark.io/robot-holder") != "rlark":
             return "held_by_vendor"
         if robot_id is not None and labels.get("rlark.io/robot-id") != robot_id:
             return "robot_identity_changed"
-        annotations = seen.get("annotations", {})
-        if annotations.get("rlark.io/station-mark-set"):
+        if annotations.get(STATION_MARK) or self.pose.power.repairing:
             return "station_unavailable"
-        if self.pose.power.repairing:
-            return "station_unavailable"
-        if annotations.get("rlark.io/robot-call") in ("true", "silent") or (
-            self.pose.power.repair and self.pose.power.repair.calling()
-        ):
+        if annotations.get(CALL) in ("true", "silent") or self.pose.power.repair.calling():
             return "locate_call_active"
         return self.pose.refusal(take=True)  # a person's roll call takes the robot from its Run
 
