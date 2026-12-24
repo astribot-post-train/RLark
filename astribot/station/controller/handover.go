@@ -9,7 +9,6 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/crypto/ssh"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -91,7 +90,8 @@ func (s machineStage) take(ctx context.Context, robot robotLogin) (power string,
 	log.FromContext(ctx).Info("the vendor's software let go", "robot", s.op.Spec.NodeName, "took", said["took"])
 	wanted := stationv1alpha1.NewRobotPowerRequest(said["power"], "takeover ("+s.op.Spec.RequestedBy+")", s.Now())
 	// No management Node yet (joined for RLark straight away): s1u-robot's power service wants it ready.
-	if err := s.Writer.Patch(ctx, managementNode(s.op.Namespace, s.op.Spec.NodeName), robotPowerPatch(wanted)); err != nil && !apierrors.IsNotFound(err) {
+	err = s.Writer.Patch(ctx, managementNode(s.op.Namespace, s.op.Spec.NodeName), robotPowerPatch(wanted))
+	if err != nil && !apierrors.IsNotFound(err) {
 		return "", fmt.Errorf("write the power the robot is wanted at: %w", err)
 	}
 	return wanted.Label, setRobotHolder(ctx, s.Reader, s.Writer, s.admissionName(), stationv1alpha1.RobotHeldRLark)
@@ -135,7 +135,7 @@ func (s machineStage) declare(ctx context.Context) (done bool, nodeUID string, e
 		"rlark.io/node-install-spec":  op.Annotations[installSpecOperation],
 		"rlark.io/node-install-state": "ok",
 	}}
-	if _, err := member.CoreV1().Nodes().Patch(ctx, op.Spec.NodeName, types.MergePatchType, installed.data(), metav1.PatchOptions{}); err != nil {
+	if err := installed.patchMemberNode(ctx, member, op.Spec.NodeName); err != nil {
 		return false, "", fmt.Errorf("declare what the node was installed from: %w", err)
 	}
 	return true, op.Status.NodeUID, nil

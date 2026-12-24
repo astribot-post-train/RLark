@@ -10,7 +10,6 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/sshlogin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -62,7 +61,7 @@ func (s machineStage) rotateEntryHostKey(ctx context.Context) (done bool, nodeUI
 		return false, "", err
 	}
 	recorded := metadataChange{Annotations: map[string]any{stationv1alpha1.EntryHostKeyAnnotation: next}}
-	if _, err := member.CoreV1().Nodes().Patch(ctx, s.op.Spec.NodeName, types.MergePatchType, recorded.data(), metav1.PatchOptions{}); err != nil {
+	if err := recorded.patchMemberNode(ctx, member, s.op.Spec.NodeName); err != nil {
 		return false, "", fmt.Errorf("record the entry device's host key on the node: %w", err)
 	}
 	if _, err := RunNodeSudoScript(ctx, entry, entryHostKeyActivateScript, sudo); err != nil {

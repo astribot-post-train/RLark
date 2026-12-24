@@ -1,9 +1,12 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -20,4 +23,11 @@ func (c metadataChange) data() []byte {
 	return data
 }
 
+// patch is the change for an object of the management plane.
 func (c metadataChange) patch() client.Patch { return client.RawPatch(types.MergePatchType, c.data()) }
+
+// patchMemberNode makes the change on a Node of a member cluster.
+func (c metadataChange) patchMemberNode(ctx context.Context, member kubernetes.Interface, name string) error {
+	_, err := member.CoreV1().Nodes().Patch(ctx, name, types.MergePatchType, c.data(), metav1.PatchOptions{})
+	return err
+}
