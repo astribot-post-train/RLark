@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -13,92 +14,111 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/httpdrain"
 	"github.com/rlinf/rlark/apps/rlark/astribot/iam"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 	"github.com/rlinf/rlark/apps/rlark/pkg/db"
 )
 
+type options struct {
+	address           string
+	dbConfigFile      string
+	upstreamTokenFile string
+	submissionKeyFile string
+	stationKeyFile    string
+	stationCanaryUser string
+	sessionTTL        time.Duration
+	cookieSecure      bool
+}
+
 func main() {
-	addr := flag.String("addr", ":8081", "HTTP listen address")
-	dbConfigPath := flag.String("db-config", "/etc/rlark/db-config.yaml", "PostgreSQL config file")
-	upstreamPath := flag.String("upstream-tokens", "/etc/rlark/iam/upstream-tokens.json", "IAM upstream service-account tokens file")
-	submissionKeyPath := flag.String("submission-signing-key", "", "Optional Ed25519 private key PEM for signing workload submissions")
-	stationKeyPath := flag.String("station-operator-signing-key", "", "Opt-in Ed25519 private key PEM for the dedicated station gateway")
-	stationCanary := flag.String("station-operator-canary-user-id", "", "Limit the enabled station role to this stable IAM user ID")
-	ttl := flag.Duration("session-ttl", 168*time.Hour, "IAM session lifetime")
-	cookieSecure := flag.Bool("cookie-secure", false, "Set Secure on the IAM session cookie")
+	var o options
+	flag.StringVar(&o.address, "addr", ":8081", "HTTP listen address")
+	flag.StringVar(&o.dbConfigFile, "db-config", "/etc/rlark/db-config.yaml", "PostgreSQL config file")
+	flag.StringVar(&o.upstreamTokenFile, "upstream-tokens", "/etc/rlark/iam/upstream-tokens.json", "IAM upstream service-account tokens file")
+	flag.StringVar(&o.submissionKeyFile, "submission-signing-key", "", "Optional Ed25519 private key PEM for signing workload submissions")
+	flag.StringVar(&o.stationKeyFile, "station-operator-signing-key", "", "Opt-in Ed25519 private key PEM for the dedicated station gateway")
+	flag.StringVar(&o.stationCanaryUser, "station-operator-canary-user-id", "", "Limit the enabled station role to this stable IAM user ID")
+	flag.DurationVar(&o.sessionTTL, "session-ttl", 168*time.Hour, "IAM session lifetime")
+	flag.BoolVar(&o.cookieSecure, "cookie-secure", false, "Set Secure on the IAM session cookie")
 	flag.Parse()
-	if *ttl <= 0 {
-		log.Fatal("--session-ttl must be positive")
-	}
-	var submissionKey ed25519.PrivateKey
-	if *submissionKeyPath != "" {
-		key, err := submission.LoadPrivateKey(*submissionKeyPath)
-		if err != nil {
-			log.Fatalf("load workload submission signing key: %v", err)
-		}
-		submissionKey = key
-	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	database, err := db.OpenFromFileConfig(*dbConfigPath)
+	if err := run(ctx, o); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context, o options) error {
+	if o.sessionTTL <= 0 {
+		return errors.New("--session-ttl must be positive")
+	}
+	var submissionKey ed25519.PrivateKey
+	if o.submissionKeyFile != "" {
+		var err error
+		if submissionKey, err = submission.LoadPrivateKey(o.submissionKeyFile); err != nil {
+			return fmt.Errorf("load workload submission signing key: %w", err)
+		}
+	}
+	database, err := db.OpenFromFileConfig(o.dbConfigFile)
 	if err != nil {
-		log.Fatalf("open IAM database: %v", err)
+		return fmt.Errorf("open IAM database: %w", err)
 	}
 	defer database.Close()
 	store := iam.NewPostgresStore(database.DB)
 	if err := store.MigrateAndBootstrap(ctx); err != nil {
-		log.Fatalf("initialize IAM database: %v", err)
+		return fmt.Errorf("initialize IAM database: %w", err)
 	}
 	if err := store.DeleteExpiredSessions(ctx, time.Now().UTC()); err != nil {
-		log.Fatalf("clean expired IAM sessions: %v", err)
+		return fmt.Errorf("clean expired IAM sessions: %w", err)
 	}
-	tokens, err := loadUpstreamTokens(*upstreamPath)
+	tokens, err := loadUpstreamTokens(o.upstreamTokenFile)
 	if err != nil {
-		log.Fatalf("load IAM upstream tokens: %v", err)
+		return fmt.Errorf("load IAM upstream tokens: %w", err)
 	}
-	iamServer := iam.NewServer(store, *ttl, *cookieSecure, tokens, submissionKey)
-	if *stationKeyPath != "" {
-		key, err := submission.LoadPrivateKey(*stationKeyPath)
+	iamServer := iam.NewServer(store, o.sessionTTL, o.cookieSecure, tokens, submissionKey)
+	if err := configureStationOperator(iamServer, o); err != nil {
+		return err
+	}
+	go cleanSessions(ctx, store)
+	server := &http.Server{Addr: o.address, Handler: iamServer.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Printf("astribot-iam listening on %s", o.address)
+	if err := httpdrain.Serve(ctx, server, 10*time.Second, server.ListenAndServe); err != nil {
+		return fmt.Errorf("serve IAM: %w", err)
+	}
+	return nil
+}
+
+func configureStationOperator(server *iam.Server, o options) error {
+	if o.stationKeyFile == "" && o.stationCanaryUser != "" {
+		return errors.New("station operator canary requires the dedicated signing key")
+	}
+	if o.stationKeyFile != "" {
+		key, err := submission.LoadPrivateKey(o.stationKeyFile)
 		if err != nil {
-			log.Fatalf("load station gateway signing key: %v", err)
+			return fmt.Errorf("load station gateway signing key: %w", err)
 		}
-		if err := iamServer.ConfigureStationOperator(key); err != nil {
-			log.Fatalf("configure station gateway signing key: %v", err)
+		if err := server.ConfigureStationOperator(key); err != nil {
+			return fmt.Errorf("configure station gateway signing key: %w", err)
 		}
-	} else if *stationCanary != "" {
-		log.Fatal("station operator canary requires the dedicated signing key")
 	}
-	iamServer.RestrictStationOperator(*stationCanary)
-	httpServer := &http.Server{Addr: *addr, Handler: iamServer.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
-	go func() {
-		ticker := time.NewTicker(15 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := store.DeleteExpiredSessions(ctx, time.Now().UTC()); err != nil {
-					log.Printf("clean expired IAM sessions: %v", err)
-				}
+	server.RestrictStationOperator(o.stationCanaryUser)
+	return nil
+}
+
+func cleanSessions(ctx context.Context, store *iam.PostgresStore) {
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := store.DeleteExpiredSessions(ctx, time.Now().UTC()); err != nil {
+				log.Printf("clean expired IAM sessions: %v", err)
 			}
 		}
-	}()
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = httpServer.Shutdown(shutdownCtx)
-	}()
-	log.Printf("astribot-iam listening on %s", *addr)
-	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("serve IAM: %v", err)
 	}
-	// ListenAndServe returns as soon as Shutdown starts; requests in flight have until it ends.
-	<-drained
 }
 
 func loadUpstreamTokens(filename string) (map[iam.Role]string, error) {
