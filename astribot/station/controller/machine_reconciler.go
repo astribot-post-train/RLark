@@ -140,22 +140,10 @@ func (r *MachineReconciler) reconcileSeen(
 	case stationv1alpha1.MachineAdmitted:
 		return r.follow(ctx, machine, class, node)
 	case stationv1alpha1.MachineJoined:
-		held, err := r.held(ctx, machine, class, node)
-		removed := node.admission != nil && AdmissionNodeRemoved(node.admission)
-		setUpAnew := factoryKey && showsLoginKey
-		if held || err != nil || !removed && !setUpAnew {
-			if status.Phase == stationv1alpha1.MachineJoined {
-				// It stays joined and nobody looks at it anew: a problem its class had goes here once the class is repaired.
-				status.Problem, status.Message = "", ""
-			}
+		if kept, err := r.keepJoined(ctx, machine, class, node, factoryKey && showsLoginKey); kept {
 			return reconcile.Result{}, err
 		}
-		if removed {
-			noNode(status) // it can be admitted again
-		}
-		status.InspectedAt = nil
 	}
-
 	if !showsLoginKey {
 		status.Phase, status.InspectedAt = stationv1alpha1.MachineDiscovered, nil
 		status.Problem = stationv1alpha1.MachineHostKeyChanged
@@ -169,6 +157,28 @@ func (r *MachineReconciler) reconcileSeen(
 		return r.inspect(ctx, machine, class, node.ownKey, factoryKey)
 	}
 	return r.admit(ctx, machine, class)
+}
+
+// keepJoined leaves a joined machine as it is, or starts the change of hands asked of a robot. One whose node was
+// removed, or that was set up anew, does not stay: it is looked at anew.
+func (r *MachineReconciler) keepJoined(
+	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode, setUpAnew bool,
+) (kept bool, err error) {
+	status := &machine.Status
+	held, changesHands, err := r.heldRobot(ctx, machine, node)
+	if err == nil && !held && (node.removed() || setUpAnew) {
+		if node.removed() {
+			noNode(status) // it can be admitted again
+		}
+		status.InspectedAt = nil
+		return false, nil
+	}
+	// Nobody looks at it anew: a problem its class had goes here once the class is repaired.
+	status.Problem, status.Message = "", ""
+	if changesHands {
+		err = r.startJoin(ctx, machine, class, node.namespace, machine.Spec.Admit.RequestedBy)
+	}
+	return true, err
 }
 
 // refusedAsStranger: a machine no class recognises that refused a password of the class may be a stranger: it is not
@@ -254,6 +264,11 @@ type machineNode struct {
 	namespace string
 	admission *stationv1alpha1.NodeAdmission
 	ownKey    string
+}
+
+// removed says whether the machine's node was removed and no machine has redeemed its admission since.
+func (n machineNode) removed() bool {
+	return n.admission != nil && AdmissionNodeRemoved(n.admission)
 }
 
 // nodeOf reads the node the machine is, if it is one.

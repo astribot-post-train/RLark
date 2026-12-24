@@ -175,32 +175,24 @@ func (r *MachineReconciler) createOrRead(
 	return existing, nil
 }
 
-// held says whether a joined machine is a robot that passes between its vendor
-// and RLark, and starts its change of hands when one was asked for since. Such
-// a robot is not looked at anew: its entry device keeps its factory's key, and
+// heldRobot says whether a joined machine is a robot that passes between its
+// vendor and RLark, and whether a change of hands was asked for since. Such a
+// robot is not looked at anew: its entry device keeps its factory's key, and
 // held by its vendor it has no kubelet that says what node it is.
-func (r *MachineReconciler) held(
-	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode,
-) (held bool, err error) {
-	admission, admit := node.admission, machine.Spec.Admit
+func (r *MachineReconciler) heldRobot(ctx context.Context, machine *stationv1alpha1.Machine, node machineNode) (held, asked bool, err error) {
+	admit := machine.Spec.Admit
 	if admit == nil || admit.Holder == "" || machine.Status.Operation == "" {
-		return false, nil
+		return false, false, nil
 	}
 	holder, err := r.holderOf(ctx, machine, node)
-	if err != nil {
-		return false, err
-	}
-	if holder == "" || admission != nil && AdmissionNodeRemoved(admission) {
-		return false, nil
+	if holder == "" || err != nil || node.removed() {
+		return false, false, err
 	}
 	// Returned without the robot, which answers again (HeldRobotReconciler took the Machine's offline back):
 	// its owed handover is a return of its own.
-	owed := admission != nil && admission.Annotations[HandoverOwedAnnotation] != ""
+	owed := node.admission != nil && node.admission.Annotations[HandoverOwedAnnotation] != ""
 	owedNow := holder == stationv1alpha1.RobotHeldVendor && owed && !admit.Offline
-	if holder == admit.Holder && !owedNow {
-		return true, nil
-	}
-	return true, r.startJoin(ctx, machine, class, node.namespace, admit.RequestedBy)
+	return true, holder != admit.Holder || owedNow, nil
 }
 
 // holderOf is who holds a joined machine: whom its last operation gave it to, or else who its NodeAdmission says;
