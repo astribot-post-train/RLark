@@ -31,11 +31,11 @@ spec:
         - name: kernel
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
-          # Through /usr/bin/env: busybox would run its own applets of those names. The script is in the Pod's spec,
-          # so a new one replaces the Pods.
+          # The script is in the Pod's spec, so a new one replaces the Pods.
           command: [/bin/sh, -c]
           args:
             - |
+              @shared on-node.sh
               @shared node-kernel.sh
           env:
             - {name: MODULES, value: {{ .Values.modules | printf "%q" }}}

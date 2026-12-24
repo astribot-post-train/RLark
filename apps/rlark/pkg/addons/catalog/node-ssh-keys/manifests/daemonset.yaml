@@ -19,7 +19,7 @@ spec:
         app: {{ .AddonName }}
     spec:
       serviceAccountName: node-ssh-keys
-      # The node's own accounts and files, in its mount namespace (nsenter -t 1).
+      # The node's own accounts and files, in its mount and network namespaces (nsenter -t 1).
       hostPID: true
       priorityClassName: system-node-critical
       tolerations:
@@ -44,6 +44,7 @@ spec:
           command: [/bin/sh, -ec]
           args:
             - |
+              @shared on-node.sh
               @shared node-ssh-keys-read.sh
           env:
             - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}
@@ -75,6 +76,7 @@ spec:
           command: [/bin/sh, -c]
           args:
             - |
+              @shared on-node.sh
               @shared node-ssh-keys-place.sh
           env:
             - {name: ACCOUNTS, value: {{ .Values.accounts | printf "%q" }}}

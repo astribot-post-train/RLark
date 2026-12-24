@@ -1,9 +1,7 @@
-h() { nsenter -t 1 -m -- /usr/bin/env "$@"; }
 # A node without an SSH service gets one, listening only on the address ssh_config names (the Node's
-# InternalIP), keys only. The file sorts first so it beats distro drop-ins (sshd keeps the first value). In the
-# node's network namespace too: apt fetches packages.
+# InternalIP), keys only. The file sorts first so it beats distro drop-ins (sshd keeps the first value).
 install_sshd() {
-  nsenter -t 1 -m -n -- /usr/bin/env sh -ec '
+  h sh -ec '
     mkdir -p /etc/ssh/sshd_config.d
     printf "ListenAddress %s\\nPasswordAuthentication no\\n" "$1" > /etc/ssh/sshd_config.d/00-rlark.conf
     [ -x /usr/sbin/sshd ] || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy openssh-server; }

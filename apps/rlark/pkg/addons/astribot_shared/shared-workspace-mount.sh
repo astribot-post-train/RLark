@@ -1,5 +1,3 @@
-h() { nsenter -t 1 -m -n -- /usr/bin/env "$@"; }
-log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 mounted() { grep -q " $MOUNT_PATH cifs " /proc/1/mounts; }
 # The kernel's cifs without mount.cifs (-i), which a workstation may not have. Every file is the person's
 # here, whoever wrote it. nobrl: SMB's byte-range locks are mandatory and break SQLite. The empty

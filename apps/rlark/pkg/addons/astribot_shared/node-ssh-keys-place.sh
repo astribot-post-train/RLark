@@ -1,6 +1,4 @@
 OPERATOR=" rlark-operator:"
-h() { nsenter -t 1 -m -- /usr/bin/env "$@"; }
-log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 # The account's own lines of the file $1, then the page's.
 composed() {
   h grep -v "$OPERATOR" "$1" 2> /dev/null

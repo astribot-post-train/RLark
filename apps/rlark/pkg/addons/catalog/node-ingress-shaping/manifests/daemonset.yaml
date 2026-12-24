@@ -33,12 +33,11 @@ spec:
         - name: shape
           image: {{ .Values.image }}
           imagePullPolicy: IfNotPresent
-          # Every tc, ip and modprobe is the node's own, in its mount and network namespaces (through /usr/bin/env:
-          # busybox would run its own applets of those names). The script is in the Pod's spec, so a new one
-          # replaces the Pods.
+          # The script is in the Pod's spec, so a new one replaces the Pods.
           command: [/bin/sh, -c]
           args:
             - |
+              @shared on-node.sh
               @shared node-ingress-shaping.sh
           env:
             - {name: INGRESS_RATE, value: {{ .Values.ingressRate | printf "%q" }}}

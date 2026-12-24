@@ -1,6 +1,4 @@
 IFB=ifb-ingress EXEMPT_PREF=48 REDIRECT_PREF=49 EGRESS=e0:
-h() { nsenter -t 1 -m -n -- /usr/bin/env "$@"; }
-log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 device() {
   if [ -n "$INTERFACE" ]; then echo "$INTERFACE"; return; fi
   h ip -o route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}'

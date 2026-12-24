@@ -1,6 +1,4 @@
 MODULES_FILE=/etc/modules-load.d/rlark-node-kernel.conf SYSCTL_FILE=/etc/sysctl.d/91-rlark-node-kernel.conf
-h() { nsenter -t 1 -m -n -- /usr/bin/env "$@"; }
-log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 entries() { echo "$SYSCTLS" | tr ';' '\n' | grep '='; }
 held() {
   for module in $MODULES; do h grep -q "^$module " /proc/modules || return 1; done
