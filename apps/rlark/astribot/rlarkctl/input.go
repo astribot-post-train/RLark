@@ -19,12 +19,15 @@ func readFile(cmd *cobra.Command, path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// readRaw is --data as it is, or the --file it names (-: standard input).
+// readRaw is --data as it is, or what the --file has; nil when neither is there.
 func readRaw(cmd *cobra.Command, data, file string) ([]byte, error) {
-	if file == "" {
+	switch {
+	case file != "":
+		return readFile(cmd, file)
+	case data != "":
 		return []byte(data), nil
 	}
-	return readFile(cmd, file)
+	return nil, nil
 }
 
 // thirdArgument is the last argument of a command that takes two or three.
@@ -36,17 +39,17 @@ func thirdArgument(args []string, otherwise string) string {
 }
 
 func readBody(cmd *cobra.Command, data, file string) (object, error) {
-	if data == "" && file == "" {
+	raw, err := readRaw(cmd, data, file)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
 		if cmd.Flags().Changed("data") || cmd.Flags().Changed("file") {
 			return nil, errors.New("the body is empty")
 		}
 		return nil, nil
 	}
-	raw, err := readRaw(cmd, data, file)
-	if err == nil {
-		raw, err = yaml.YAMLToJSON(raw)
-	}
-	if err != nil {
+	if raw, err = yaml.YAMLToJSON(raw); err != nil {
 		return nil, err
 	}
 	body, ok := decode(raw).(object)

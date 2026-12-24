@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -26,8 +27,12 @@ type client struct {
 
 func newClient(address, token string) (*client, error) {
 	base, err := url.Parse(address)
-	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" {
+	if err != nil || base.Host == "" || !slices.Contains([]string{"http", "https"}, base.Scheme) {
 		return nil, fmt.Errorf("%q is not an http or https address", address)
+	}
+	// A path put behind a query would be part of it, and the server would see the base's.
+	if strings.ContainsAny(address, "?#") {
+		return nil, fmt.Errorf("%q has a query or a fragment: give the address without it", address)
 	}
 	// A redirect is the console's sign-in page, never an answer.
 	return &client{base: base, token: token,
@@ -42,21 +47,18 @@ type apiError struct {
 
 func (e *apiError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.status, e.message) }
 
+// at is a path of the API, with its query, under the base.
+func (c *client) at(path string) (*url.URL, error) {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return nil, fmt.Errorf("%q is not a path of the API", path)
+	}
+	return url.Parse(c.base.String() + path)
+}
+
 // send makes the request and returns an answer of status 2xx, whose body the caller closes.
 func (c *client) send(ctx context.Context, method, address, contentType string, body io.Reader) (*http.Response, error) {
-	reference, err := url.Parse(address)
+	target, err := c.at(address)
 	if err != nil {
-		return nil, err
-	}
-	if !strings.HasPrefix(reference.Path, "/") || reference.Host != "" {
-		return nil, fmt.Errorf("%q is not a path of the API", address)
-	}
-	// The whole address is judged, not only its path under the base: a base that ends in a query would hide it.
-	target, err := url.Parse(strings.TrimRight(c.base.String(), "/") + address)
-	if err != nil {
-		return nil, err
-	}
-	if body, err = withoutMotion(method, target, body); err != nil {
 		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target.String(), body)
@@ -66,7 +68,7 @@ func (c *client) send(ctx context.Context, method, address, contentType string, 
 	if c.token != "" {
 		request.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	if body != nil && contentType != "" {
+	if contentType != "" && request.Body != http.NoBody {
 		request.Header.Set("Content-Type", contentType)
 	}
 	response, err := c.http.Do(request)
@@ -94,15 +96,14 @@ func answerError(response *http.Response) error {
 
 // fetch sends body as JSON (nil: none) and returns the answer.
 func (c *client) fetch(ctx context.Context, method, address string, body object) ([]byte, error) {
-	var reader io.Reader
+	var data []byte
 	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if data, err = json.Marshal(body); err != nil {
 			return nil, err
 		}
-		reader = bytes.NewReader(data)
 	}
-	response, err := c.send(ctx, method, address, "application/json", reader)
+	response, err := c.send(ctx, method, address, "application/json", bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -78,7 +79,7 @@ func logoutCommand() *cobra.Command {
 				return err
 			}
 			var refused *apiError
-			if errors.As(ended, &refused) && (refused.status == http.StatusNotFound || refused.status == http.StatusUnauthorized) {
+			if errors.As(ended, &refused) && slices.Contains([]int{http.StatusNotFound, http.StatusUnauthorized}, refused.status) {
 				return nil
 			}
 			return ended

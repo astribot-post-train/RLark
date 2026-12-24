@@ -176,9 +176,22 @@ func TestLoginKeepsTheSessionForItsOwnAddressOnly(t *testing.T) {
 func TestRobotMotionIsRefused(t *testing.T) {
 	const pose, home = crds + "robots/pose", `{"action":"home","robots":[{"namespace":"agent-a","name":"s1u-1"}]}`
 	f := console(t, map[string]any{"POST " + pose: `[{"namespace":"agent-a","name":"s1u-1","status":200,"reason":""}]`, "GET " + nodes: oneNode, "GET /api/v1/clusters": oneCluster})
-	// A base that ends in a query moves the path into it: what the server sees is the base's.
-	if _, err := run("api", "POST", "/x", "--url", f.URL+pose+"?q=", "-d", home, "-y"); err != errMotion {
-		t.Fatal(err)
+	// A base that ends in a query or a fragment would move the path into it, and the server would see the base's.
+	for _, end := range []string{"?q=", "?", "#", "/?"} {
+		if _, err := run("api", "POST", "/x", "--url", f.URL+pose+end, "-d", home, "-y"); err == nil || !strings.Contains(err.Error(), "has a query") {
+			t.Fatal(end, err)
+		}
+	}
+	// A base may end in the path, or in a part of it.
+	for base, path := range map[string]string{pose: "/", crds + "robots": "/pose", pose + "/x": "/.."} {
+		if _, err := run("api", "POST", path, "--url", f.URL+base, "-d", home, "-y"); err != errMotion {
+			t.Fatal(base, path, err)
+		}
+	}
+	for _, path := range []string{"x", "http://elsewhere/x", "//elsewhere/x"} {
+		if _, err := run("api", "GET", path); err == nil || !strings.Contains(err.Error(), "not a path of the API") {
+			t.Fatal(path, err)
+		}
 	}
 	if _, err := run("api", "PUT", pose, "-y"); err != errMotion {
 		t.Fatal("without a body", err)

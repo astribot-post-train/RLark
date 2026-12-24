@@ -86,6 +86,7 @@ func (t *target) flags(fs *pflag.FlagSet) {
 		"A file with the token, e.g. a service account's (or RLARKCTL_TOKEN; default the login's)")
 }
 
+// address has no slash at its end, and so none is stored: the API's paths begin with one.
 func (t *target) address(stored config) string {
 	return strings.TrimRight(cmp.Or(t.url, os.Getenv("RLARKCTL_URL"), stored.URL), "/")
 }
@@ -101,7 +102,7 @@ func (t *target) client() (*client, error) {
 	}
 	token := os.Getenv("RLARKCTL_TOKEN")
 	// The login's token is for the address logged in to only.
-	ofLogin := address == strings.TrimRight(stored.URL, "/")
+	ofLogin := address == stored.URL
 	switch {
 	case t.tokenFile != "":
 		data, err := os.ReadFile(t.tokenFile)

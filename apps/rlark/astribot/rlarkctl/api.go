@@ -66,9 +66,16 @@ func (o *options) requestRaw(cmd *cobra.Command, c *client, method, address stri
 			return err
 		}
 	}
-	// Nor does it say whether the answer is a token given once, such as a rotated one: the room for it is taken first.
+	target, err := c.at(address)
+	if err != nil {
+		return err
+	}
+	if body, err = withoutMotion(method, target, body); err != nil {
+		return err
+	}
+	// Nor does a path say whether the answer is a token given once, such as a rotated one: the room for it is taken first.
 	return writeOut(cmd, request.out, method != http.MethodGet, func() (io.ReadCloser, error) {
-		response, err := c.send(cmd.Context(), method, address, request.contentType, body)
+		response, err := c.send(cmd.Context(), method, address, request.contentType, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
@@ -92,20 +99,16 @@ func queryValues(query []string) (url.Values, error) {
 	return values, nil
 }
 
-// requestBody is what --data (@file: of a file) or --file gives, as JSON unless it is of another type; nil when neither
-// is there.
-func requestBody(cmd *cobra.Command, data, file, contentType string) (io.Reader, error) {
-	if data == "" && file == "" {
-		return nil, nil
-	}
+// requestBody is what --data (@file: of a file) or --file gives, as JSON unless it is of another type.
+func requestBody(cmd *cobra.Command, data, file, contentType string) ([]byte, error) {
 	raw, err := readRaw(cmd, data, file)
 	if path, ok := strings.CutPrefix(data, "@"); ok {
 		raw, err = readFile(cmd, path)
 	}
-	if err == nil && contentType == "application/json" {
-		raw, err = yaml.YAMLToJSON(raw)
+	if err != nil || raw == nil || contentType != "application/json" {
+		return raw, err
 	}
-	return bytes.NewReader(raw), err
+	return yaml.YAMLToJSON(raw)
 }
 
 // convertAnswer keeps the server's own JSON, only indented (-o json) or converted (-o yaml), so the key order holds.
