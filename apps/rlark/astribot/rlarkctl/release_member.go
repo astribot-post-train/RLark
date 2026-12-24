@@ -11,66 +11,83 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/spf13/cobra"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
 func credentialCommand() *cobra.Command {
-	var issue memberCredential
+	var member memberInstall
 	cmd := &cobra.Command{
 		Use:   "credential",
 		Short: "Give the release its credential for a member cluster the Gateway did not make.",
 		Long: `Write into the member cluster what the release may do there (the tree's astribot/release/member-rbac.yaml: the
 ServiceAccount rlark-system/rlark-release, its token, its roles), as the cluster's administrator (--kubeconfig), and
-keep its token in the management plane as the cluster's credential (rlark-release-member-credentials/release-<cluster>):
+keep its token in the management plane, which the environment file reaches as the command's identity, as the cluster's
+credential (rlark-release-member-credentials/release-<cluster>):
 its server where the administrator reaches the API: at the address the SiteNetwork's names give the API's name
 (cp.<…>.rlark.internal), where they declare it, verified as that name. The Gateway does the same for a cluster it makes.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			server, serverName, err := issue.write(cmd.Context())
+			server, serverName, err := writeCredential(cmd.Context(), member)
 			if err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "cluster %s: the release's credential is %s/%s, its server %s (verified as %q)\n",
-				issue.cluster, release.CredentialNamespace, release.CredentialName(issue.cluster), server, serverName)
+				member.cluster, release.CredentialNamespace, release.CredentialName(member.cluster), server, serverName)
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&issue.environment, "environment", "e", "", "The environment file: the management plane, as the command's identity")
-	cmd.Flags().StringVar(&issue.cluster, "cluster", "", "The member cluster, as the management plane names it")
-	cmd.Flags().StringVar(&issue.kubeconfig, "kubeconfig", "", "The member cluster's administrator kubeconfig")
-	cmd.Flags().StringVar(&issue.tree, "tree", "", "git archive of the RLark commit whose astribot/release/member-rbac.yaml is written")
-	requireFlags(cmd, "environment", "cluster", "kubeconfig", "tree")
+	environmentFlag(cmd, &member.environment)
+	cmd.Flags().StringVar(&member.cluster, "cluster", "", "The member cluster, as the management plane names it")
+	cmd.Flags().StringVar(&member.kubeconfig, "kubeconfig", "", "The member cluster's administrator kubeconfig")
+	cmd.Flags().StringVar(&member.tree, "tree", "", "git archive of the RLark commit whose astribot/release/member-rbac.yaml is written")
+	requireFlags(cmd, "cluster", "kubeconfig", "tree")
 	return cmd
 }
 
-// memberCredential is what the release's credential for a member cluster is made from: the environment file, the cluster
-// with its administrator's kubeconfig, and the tree that says what the release may do there.
-type memberCredential struct{ environment, cluster, kubeconfig, tree string }
+// memberInstall is what the release writes into a member cluster from, as flags name it: the environment file, the
+// release's tree and the member with its administrator's kubeconfig.
+type memberInstall struct{ environment, tree, cluster, kubeconfig string }
 
-// write writes the credential, and returns the member's server in it and the name the server is verified as.
-func (m memberCredential) write(ctx context.Context) (server, serverName string, err error) {
-	tree, err := release.ReadTree(m.tree)
+// openInstall is a memberInstall read: the tree, the management plane's clients and the member's administrator.
+type openInstall struct {
+	tree          release.Tree
+	core          kubernetes.Interface
+	management    dynamic.Interface
+	administrator *rest.Config
+}
+
+func (m memberInstall) open() (opened openInstall, err error) {
+	if opened.tree, err = release.ReadTree(m.tree); err != nil {
+		return opened, err
+	}
+	if _, opened.core, opened.management, err = managementClients(m.environment); err != nil {
+		return opened, err
+	}
+	opened.administrator, err = clientcmd.BuildConfigFromFlags("", m.kubeconfig)
+	return opened, err
+}
+
+// writeCredential writes the release's credential for the member, and returns the member's server in it and the name the
+// server is verified as.
+func writeCredential(ctx context.Context, m memberInstall) (server, serverName string, err error) {
+	opened, err := m.open()
 	if err != nil {
 		return "", "", err
 	}
-	_, managementCore, managementDynamic, err := managementClients(m.environment)
+	member, memberDynamic, err := clients(opened.administrator)
 	if err != nil {
 		return "", "", err
 	}
-	administrator, err := clientcmd.BuildConfigFromFlags("", m.kubeconfig)
+	server, serverName, err = release.ReachedAs(ctx, opened.management, opened.administrator)
 	if err != nil {
 		return "", "", err
 	}
-	member, memberDynamic, err := clients(administrator)
-	if err != nil {
-		return "", "", err
-	}
-	server, serverName, err = release.ReachedAs(ctx, managementDynamic, administrator)
-	if err != nil {
-		return "", "", err
-	}
-	rbac := []byte(tree.Files["release-member-rbac.yaml"])
-	return server, serverName, release.IssueMemberCredential(ctx, member, memberDynamic, managementCore, m.cluster, server, serverName, rbac, "")
+	rbac := []byte(opened.tree.Files["release-member-rbac.yaml"])
+	err = release.IssueMemberCredential(ctx, member, memberDynamic, opened.core, m.cluster, server, serverName, rbac, "")
+	return server, serverName, err
 }
 
 func kubectlCommand() *cobra.Command {
@@ -96,9 +113,9 @@ ends. No administrator's kubeconfig is kept on the machine for it.`,
 			return runKubectl(cmd, kubeconfig, args)
 		},
 	}
-	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", environmentUsage)
+	environmentFlag(cmd, &environmentPath)
 	cmd.Flags().StringVar(&cluster, "cluster", "", "The member cluster, by its name in the management plane")
-	requireFlags(cmd, "environment", "cluster")
+	requireFlags(cmd, "cluster")
 	return cmd
 }
 

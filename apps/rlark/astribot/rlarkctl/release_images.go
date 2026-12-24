@@ -163,9 +163,9 @@ other way (--to site), which finds its digest.`,
 			return copyImages(cmd, from, into, name, images)
 		},
 	}
-	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", "The environment file whose registries these are")
+	environmentFlag(cmd, &environmentPath)
 	cmd.Flags().StringVar(&to, "to", "", "The registry the images go into: source or site")
-	requireFlags(cmd, "environment", "to")
+	requireFlags(cmd, "to")
 	return cmd
 }
 
@@ -234,7 +234,9 @@ before it pulls anything. An image that is not of the platform is not in the arc
 }
 
 // writeArchive writes the platform's images to the file output and returns them.
-func writeArchive(ctx context.Context, client *release.RegistryClient, output string, images []string, platform string) (held []string, err error) {
+func writeArchive(
+	ctx context.Context, client *release.RegistryClient, output string, images []string, platform string,
+) (held []string, err error) {
 	file, err := os.Create(output)
 	if err != nil {
 		return nil, err

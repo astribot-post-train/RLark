@@ -46,7 +46,11 @@ func kubeconfigClients(path string) (kubernetes.Interface, dynamic.Interface, er
 	return clients(config)
 }
 
-const environmentUsage = "The environment file (astribot/release/environments/<name>.yaml)"
+// environmentFlag defines the flag that names the environment, which every command with it needs.
+func environmentFlag(cmd *cobra.Command, path *string) {
+	cmd.Flags().StringVarP(path, "environment", "e", "", "The environment file (astribot/release/environments/<name>.yaml)")
+	requireFlags(cmd, "environment")
+}
 
 func requireFlags(cmd *cobra.Command, names ...string) {
 	for _, name := range names {

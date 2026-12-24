@@ -24,10 +24,11 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 	}
 	// The Packages of Addons are published from the catalog the Gateway is given.
 	addons.Catalog.SetDirectory(environment.AddonCatalog)
+	plane, registry, station := environment.ControlPlane, environment.Registry, environment.Station
 	site := &release.Site{
 		Environment: environment, Management: management, Core: core,
 		Members: map[string]kubernetes.Interface{}, MemberDefinitions: map[string]dynamic.Interface{},
-		Plane: release.Compose{Project: environment.ControlPlane.Project, File: environment.ControlPlane.Compose, Env: environment.ControlPlane.Env},
+		Plane: release.Compose{Project: plane.Project, File: plane.Compose, Env: plane.Env},
 	}
 	// The clusters are the management plane's, each by the release's credential for it.
 	configs, delisted, err := release.MemberConfigs(ctx, management, core)
@@ -41,13 +42,13 @@ func site(ctx context.Context, environment release.Environment) (*release.Site, 
 		}
 	}
 	// The registry the release is kept in, by the account the management plane holds for it, and the site's own.
-	if site.Registry, err = release.NewRegistryClient(ctx, environment.Registry.Name, environment.Registry.Source, core); err != nil {
+	if site.Registry, err = release.NewRegistryClient(ctx, registry.Name, registry.Source, core); err != nil {
 		return nil, err
 	}
-	if site.SiteRegistry, err = release.NewRegistryClient(ctx, environment.Registry.Name, environment.Registry.Site, core); err != nil {
+	if site.SiteRegistry, err = release.NewRegistryClient(ctx, registry.Name, registry.Site, core); err != nil {
 		return nil, err
 	}
-	site.Station = &release.StationServices{Dir: environment.Station.BootstrapDir, URL: environment.Station.BootstrapURL, Registry: site.Registry}
+	site.Station = &release.StationServices{Dir: station.BootstrapDir, URL: station.BootstrapURL, Registry: site.Registry}
 	return site, nil
 }
 
@@ -88,14 +89,13 @@ the command that takes the site back. --dry-run prints what each stage would cha
 			return run.Apply(cmd.Context())
 		},
 	}
-	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", environmentUsage)
+	environmentFlag(cmd, &environmentPath)
 	cmd.Flags().StringVarP(&releasePath, "release", "r", "", "A release file in place of the one the environment names (a release just built, astribot/release)")
 	cmd.Flags().StringVar(&treePath, "tree", "", "git archive of the release's RLark commit, whose definitions (CRDs, management RBAC) the run applies")
 	cmd.Flags().StringVar(&toPath, "to", "", "A state a run recorded before it changed anything: the run takes the site back to it")
 	cmd.Flags().BoolVar(&back, "back", false, "Walk the stages in reverse (the server before the agents), as taking a release back does")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print what each stage would change and change nothing")
 	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "How long a stage may take to settle (stages.yaml's timeoutFactor times this)")
-	requireFlags(cmd, "environment")
 	cmd.MarkFlagsMutuallyExclusive("to", "tree")
 	cmd.MarkFlagsMutuallyExclusive("to", "release")
 	return cmd
@@ -103,7 +103,9 @@ the command that takes the site back. --dry-run prints what each stage would cha
 
 // setDesired is where the run takes the site: a state recorded before (toPath), or the release over what is installed
 // with, going forward, the definitions of the release's RLark tree.
-func setDesired(ctx context.Context, run *release.Run, environment release.Environment, rel release.Release, toPath, treePath string) error {
+func setDesired(
+	ctx context.Context, run *release.Run, environment release.Environment, rel release.Release, toPath, treePath string,
+) error {
 	if toPath != "" {
 		data, err := os.ReadFile(toPath)
 		if err != nil {
@@ -165,7 +167,6 @@ leaves whatever was put in place outside a release as it is.`,
 			return encoder.Encode(state)
 		},
 	}
-	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", environmentUsage)
-	requireFlags(cmd, "environment")
+	environmentFlag(cmd, &environmentPath)
 	return cmd
 }
