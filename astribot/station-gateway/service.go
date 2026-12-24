@@ -15,6 +15,9 @@ import (
 	"github.com/rlinf/rlark/astribot/station-gateway/discovery"
 	"github.com/rlinf/rlark/astribot/station-gateway/forward"
 	"github.com/rlinf/rlark/astribot/station-gateway/heal"
+	"github.com/rlinf/rlark/astribot/station-gateway/identity"
+	"github.com/rlinf/rlark/astribot/station-gateway/names"
+	"github.com/rlinf/rlark/astribot/station-gateway/report"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station-gateway/wireguard"
@@ -47,13 +50,13 @@ func remove(path, what string, report func(string, ...any)) {
 func runTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) {
 	remove(files.observation, "interface observation", log.Fatalf)
 	defer os.Remove(files.observation)
-	remove(readinessPath, "readiness", log.Fatalf)
+	remove(report.ReadinessPath, "readiness", log.Fatalf)
 	t := newTunnel(from, files, api)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	t.pass() // the first document is there for what follows
 	if from.Computed != "" {
-		go askOwn(api, from.Computed, t.links.Path)
+		go api.KeepNode(from.Computed, t.links.Path)
 		// A hub of a site that declares discovery looks for machines that have not joined.
 		go discovery.Run(t.discovery, api)
 	}
@@ -93,7 +96,7 @@ func newTunnel(from config.Sources, files nodeFiles, api *stationapi.Client) *tu
 	}
 	log.Printf("wireguard public key: %s", key.PublicKey())
 	if files.identity != "" {
-		if err := publishIdentity(files.identity, key); err != nil {
+		if err := identity.Publish(files.identity, key); err != nil {
 			log.Fatalf("publish identity: %v", err)
 		}
 	}
@@ -121,7 +124,7 @@ func (t *tunnel) pass() {
 	}
 	if err != nil {
 		log.Printf("reconcile failed: %v", err)
-		remove(readinessPath, "readiness", log.Printf)
+		remove(report.ReadinessPath, "readiness", log.Printf)
 		remove(t.files.observation, "interface observation", log.Printf)
 		return
 	}
@@ -137,12 +140,12 @@ func (t *tunnel) publish(data []byte, d *config.Desired, source string) {
 			log.Printf("keep last applied configuration: %v", err)
 		}
 	}
-	if err := writeReady(readinessPath, data, time.Now()); err != nil {
+	if err := report.WriteReady(report.ReadinessPath, data, time.Now()); err != nil {
 		log.Printf("publish readiness: %v", err)
-		remove(readinessPath, "readiness", log.Printf)
+		remove(report.ReadinessPath, "readiness", log.Printf)
 	}
 	if t.files.observation != "" {
-		if err := publishObservation(t.files.observation, d, time.Now(), t.program); err != nil {
+		if err := report.PublishObservation(t.files.observation, d, time.Now(), t.program); err != nil {
 			log.Printf("publish interface observation: %v", err)
 			remove(t.files.observation, "interface observation", log.Printf)
 		}
@@ -174,12 +177,12 @@ func (t *tunnel) followDocument(d *config.Desired) {
 		log.Printf("forward to the site's networks: %v", err)
 	}
 	if t.files.hosts != "" {
-		if err := writeNames(t.files.hosts, d.Names); err != nil {
+		if err := names.WriteHosts(t.files.hosts, d.Names); err != nil {
 			log.Printf("keep the names in %s: %v", t.files.hosts, err)
 		}
 	}
 	if t.files.resolv != "" {
-		if err := writeResolv(t.files.resolv, d.DNS, t.files.machineResolv); err != nil {
+		if err := names.WriteResolv(t.files.resolv, d.DNS, t.files.machineResolv); err != nil {
 			log.Printf("keep the name servers in %s: %v", t.files.resolv, err)
 		}
 	}

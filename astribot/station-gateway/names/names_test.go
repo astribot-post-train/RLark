@@ -1,4 +1,4 @@
-package main
+package names
 
 import (
 	"os"
@@ -8,7 +8,7 @@ import (
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
 )
 
-func TestWriteNamesKeepsForeignLinesAndTheFile(t *testing.T) {
+func TestWriteHostsKeepsForeignLinesAndTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hosts")
 	if err := os.WriteFile(path, []byte("127.0.0.1 localhost\n10.0.0.9 cp.old # rlark names\n10.254.240.5 cp.c1.rlark.internal # rlark control-plane"), 0644); err != nil {
 		t.Fatal(err)
@@ -16,7 +16,7 @@ func TestWriteNamesKeepsForeignLinesAndTheFile(t *testing.T) {
 	before, _ := os.Stat(path)
 	names := []tunneldoc.HostName{{Name: "cp.c1.rlark.internal", Address: "10.254.240.5"}, {Name: "mgmt.rlark.internal", Address: "10.254.240.1"}}
 	for range 2 {
-		if err := writeNames(path, names); err != nil {
+		if err := WriteHosts(path, names); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -29,13 +29,13 @@ func TestWriteNamesKeepsForeignLinesAndTheFile(t *testing.T) {
 		t.Fatal("the hosts file was replaced, not rewritten in place")
 	}
 	// A declaration taken back takes its lines along, and a shorter file leaves no tail.
-	if err := writeNames(path, nil); err != nil {
+	if err := WriteHosts(path, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); string(got) != "127.0.0.1 localhost\n10.254.240.5 cp.c1.rlark.internal # rlark control-plane\n" {
 		t.Fatalf("hosts without names:\n%s", got)
 	}
-	if err := writeNames(filepath.Join(t.TempDir(), "none"), names); err == nil {
+	if err := WriteHosts(filepath.Join(t.TempDir(), "none"), names); err == nil {
 		t.Fatal("a hosts file that is not there must be an error, not a new file")
 	}
 }
@@ -52,7 +52,7 @@ func TestWriteResolvFollowsTheSiteAndElseTheMachine(t *testing.T) {
 		servers []string
 		want    string
 	}{{nil, "nameserver 10.11.0.1\nsearch lab\n"}, {[]string{"192.168.31.1"}, "nameserver 192.168.31.1\n"}, {nil, "nameserver 10.11.0.1\nsearch lab\n"}} {
-		if err := writeResolv(path, step.servers, machine); err != nil {
+		if err := WriteResolv(path, step.servers, machine); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := os.ReadFile(path); string(got) != step.want {

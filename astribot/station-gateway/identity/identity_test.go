@@ -1,4 +1,4 @@
-package main
+package identity
 
 import (
 	"os"
@@ -11,7 +11,7 @@ import (
 func TestPublishIdentityHoldsOnlyThePublicKey(t *testing.T) {
 	key, _ := wgtypes.GeneratePrivateKey()
 	path := filepath.Join(t.TempDir(), "identity.json")
-	if err := publishIdentity(path, key); err != nil {
+	if err := Publish(path, key); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
@@ -22,11 +22,11 @@ func TestPublishIdentityHoldsOnlyThePublicKey(t *testing.T) {
 
 func TestKeyPersists(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "identity", "private.key")
-	a, err := keyFile(p)
+	a, err := Key(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := keyFile(p)
+	b, err := Key(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestInvalidKeyIsNotReplaced(t *testing.T) {
 	if err := os.WriteFile(p, []byte("corrupt\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := keyFile(p); err == nil {
+	if _, err := Key(p); err == nil {
 		t.Fatal("accepted corrupt identity")
 	}
 	got, err := os.ReadFile(p)

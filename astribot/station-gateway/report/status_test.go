@@ -1,4 +1,4 @@
-package main
+package report
 
 import (
 	"bytes"
@@ -29,7 +29,7 @@ func TestStatusOmitsSecretsAndShowsHandshake(t *testing.T) {
 		{PublicKey: private.PublicKey()},
 	}}
 	var out bytes.Buffer
-	if err := writeStatus(&out, device); err != nil {
+	if err := WriteStatus(&out, device); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), private.String()) || strings.Contains(out.String(), peer.String()) {

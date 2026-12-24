@@ -1,4 +1,5 @@
-package main
+// Package await waits for the peers a new node dials to take its key.
+package await
 
 import (
 	"encoding/json"
@@ -34,42 +35,60 @@ func (a awaiter) run(dialled map[string]bool, keepalive time.Duration) error {
 	}
 	start := a.now()
 	// Without Station API's answer the wait ends when the propagation has taken as long as it may.
-	fallback := start.Add(nodeapi.KeyWindow + 2*keepalive + 15*time.Second)
+	longest := nodeapi.KeyWindow + 2*keepalive + 15*time.Second
 	var state json.RawMessage
-	said := time.Time{}
+	var said time.Time
 	for {
 		handshakes, err := a.handshakes()
 		if err != nil {
 			return err
 		}
-		for key, at := range handshakes {
-			if dialled[key] && !at.IsZero() {
-				a.say(fmt.Sprintf("a peer answered through the tunnel (handshake %s)", at.Local().Format("15:04:05")))
-				return nil
-			}
+		if at := firstAnswer(handshakes, dialled); !at.IsZero() {
+			a.say(fmt.Sprintf("a peer answered through the tunnel (handshake %s)", at.Local().Format("15:04:05")))
+			return nil
 		}
 		answer, err := a.ask(state, handshakes)
-		switch {
-		case err != nil && a.now().After(fallback):
-			return fmt.Errorf("no peer this machine dials has answered through the tunnel after %s, "+
-				"and Station API cannot say why: %v", a.now().Sub(start).Round(time.Second), err)
-		case err != nil:
-			answer.Message = "Station API does not answer (" + err.Error() + "); waiting for a handshake"
-		case answer.Failure != "":
-			return errors.New(answer.Failure)
-		default:
+		message, failure := heard(answer, err, a.now().Sub(start), longest)
+		if failure != nil {
+			return failure
+		}
+		if err == nil {
 			state = answer.State
 		}
 		if a.now().Sub(said) >= 30*time.Second {
 			said = a.now()
-			a.say(answer.Message)
+			a.say(message)
 		}
 		a.sleep(5 * time.Second)
 	}
 }
 
-// awaitPeers is --await-peers: the node of the document at configPath waits for the peers it dials.
-func awaitPeers(configPath string, key wgtypes.Key) error {
+// firstAnswer is a handshake of a dialled peer, zero when none has answered.
+func firstAnswer(handshakes map[string]time.Time, dialled map[string]bool) time.Time {
+	for key, at := range handshakes {
+		if dialled[key] && !at.IsZero() {
+			return at
+		}
+	}
+	return time.Time{}
+}
+
+// heard is what a round's answer from Station API has to say, or the failure that ends the wait.
+func heard(answer propagation, err error, waited, longest time.Duration) (message string, failure error) {
+	switch {
+	case err == nil && answer.Failure != "":
+		return "", errors.New(answer.Failure)
+	case err == nil:
+		return answer.Message, nil
+	case waited > longest:
+		return "", fmt.Errorf("no peer this machine dials has answered through the tunnel after %s, "+
+			"and Station API cannot say why: %v", waited.Round(time.Second), err)
+	}
+	return "Station API does not answer (" + err.Error() + "); waiting for a handshake", nil
+}
+
+// Peers is --await-peers: the node of the document at configPath waits for the peers it dials.
+func Peers(configPath string, key wgtypes.Key) error {
 	from := config.Sources{Static: configPath}
 	_, d, _, err := from.Read()
 	if err != nil {
@@ -84,8 +103,16 @@ func awaitPeers(configPath string, key wgtypes.Key) error {
 	api := &stationapi.Client{Directory: filepath.Dir(configPath), Key: key}
 	a := awaiter{
 		handshakes: func() (map[string]time.Time, error) { return lastHandshakes(d.Interface) },
-		ask: func(state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
-			return askPropagation(api, state, handshakes)
+		ask: func(state json.RawMessage, handshakes map[string]time.Time) (verdict propagation, err error) {
+			answer, err := api.Ask("/v1/network/propagation",
+				&nodeapi.PropagationRequest[json.RawMessage]{State: state, Handshakes: handshakes})
+			if err == nil && answer.Status != http.StatusOK {
+				err = errors.New(answer.String())
+			}
+			if err == nil {
+				err = json.Unmarshal(answer.Body, &verdict)
+			}
+			return verdict, err
 		},
 		say:   func(text string) { fmt.Println(time.Now().Format("15:04:05") + " " + text) },
 		now:   time.Now,
@@ -105,18 +132,4 @@ func lastHandshakes(name string) (map[string]time.Time, error) {
 		handshakes[p.PublicKey.String()] = p.LastHandshakeTime
 	}
 	return handshakes, nil
-}
-
-func askPropagation(api *stationapi.Client, state json.RawMessage, handshakes map[string]time.Time) (propagation, error) {
-	request := &nodeapi.PropagationRequest[json.RawMessage]{State: state, Handshakes: handshakes}
-	answer, err := api.Ask("/v1/network/propagation", request)
-	if err != nil {
-		return propagation{}, err
-	}
-	if answer.Status != http.StatusOK {
-		return propagation{}, errors.New(answer.String())
-	}
-	var verdict propagation
-	err = json.Unmarshal(answer.Body, &verdict)
-	return verdict, err
 }
