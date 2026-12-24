@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,7 +35,7 @@ func testNode(t *testing.T, files map[string]string) (*node, *fake.Clientset) {
 	cfg := Config{NodeName: "dev-1", StateDirectory: state, WorkDirectory: root, KubeletPort: 10250,
 		KubeletVersion: "v1.36.6", Proot: filepath.Join(root, "usr/bin/proot"), RDMA: RDMA{HCA: 8},
 		Labels: map[string]string{"storage.rlark.io/sc-1": "true"}}
-	joined := joinResult{Labels: "rlark.io/enabled=true,rlark.io/cluster-id=gpu", Taints: "dedicated=gpu:NoSchedule,maintenance:NoExecute"}
+	joined := nodeapi.AdmittedNode{Labels: "rlark.io/enabled=true,rlark.io/cluster-id=gpu", Taints: "dedicated=gpu:NoSchedule,maintenance:NoExecute"}
 	client := fake.NewClientset()
 	// The apiserver gives every object a UID; the fake does not.
 	client.PrependReactor("create", "nodes", func(action clienttesting.Action) (bool, runtime.Object, error) {
@@ -168,7 +169,7 @@ func TestRestartLeavesTheLabelsOthersChanged(t *testing.T) {
 func TestSystemUUIDIsKeptAcrossRestarts(t *testing.T) {
 	first, _ := testNode(t, map[string]string{})
 	uuidFile := filepath.Join(first.cfg.StateDirectory, "system-uuid")
-	again, err := newNode(first.cfg, fake.NewClientset(), first.root, "10.254.240.9", joinResult{}, first.gpus)
+	again, err := newNode(first.cfg, fake.NewClientset(), first.root, "10.254.240.9", nodeapi.AdmittedNode{}, first.gpus)
 	if err != nil {
 		t.Fatal(err)
 	}

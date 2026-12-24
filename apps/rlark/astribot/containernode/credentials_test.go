@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -136,8 +137,8 @@ func newAPIServer(t *testing.T) *apiServer {
 	return a
 }
 
-func joinedTo(a *apiServer, hash string) joinResult {
-	var joined joinResult
+func joinedTo(a *apiServer, hash string) nodeapi.AdmittedNode {
+	var joined nodeapi.AdmittedNode
 	joined.Join.APIServer, joined.Join.Token, joined.Join.CACertHash = strings.TrimPrefix(a.URL, "https://"), "abc.def", hash
 	return joined
 }

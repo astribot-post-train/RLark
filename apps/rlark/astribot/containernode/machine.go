@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/idlerelay"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 )
 
 // machine is what an admitted machine has outside Kubernetes: the paths the
@@ -137,28 +138,12 @@ func (m *machine) tunnelAddress(ctx context.Context) (string, error) {
 	}
 }
 
-// joinResult is what the node keeps of Station API's answer to its admission
-// code (stationidentity.BootstrapAnswer), in <state>/join.json.
-type joinResult struct {
-	ClusterID     string `json:"cluster_id"`
-	NodeName      string `json:"node_name"`
-	TunnelAddress string `json:"tunnel_address"`
-	Join          struct {
-		APIServer  string `json:"api_server"`
-		Token      string `json:"token"`
-		CACertHash string `json:"ca_cert_hash"`
-	} `json:"join"`
-	Labels string `json:"labels"`
-	Taints string `json:"taints"`
-}
-
-// join redeems the admission code, as station-bootstrap does, and keeps the
-// answer; a node that holds its client certificate reads what it kept. Until
-// then each start redeems again: the join token lasts half an hour, and
-// Station API gives the same key a fresh one.
-func (m *machine) join(ctx context.Context) (joinResult, error) {
+// join redeems the admission code, as station-bootstrap does, and keeps the node it is admitted as in
+// <state>/join.json; a node that holds its client certificate reads what it kept. Until then each start redeems
+// again: the join token lasts half an hour, and Station API gives the same key a fresh one.
+func (m *machine) join(ctx context.Context) (nodeapi.AdmittedNode, error) {
 	kept := filepath.Join(m.cfg.StateDirectory, "join.json")
-	var joined joinResult
+	var joined nodeapi.AdmittedNode
 	if _, err := os.Stat(filepath.Join(m.cfg.StateDirectory, "pki/kubelet-client-current.pem")); err == nil {
 		data, err := os.ReadFile(kept)
 		if err != nil {
@@ -180,26 +165,21 @@ func (m *machine) join(ctx context.Context) (joinResult, error) {
 	return joined, m.writeJoinState(ca, config, joined)
 }
 
-func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (joinResult, json.RawMessage, error) {
-	var joined joinResult
+func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (nodeapi.AdmittedNode, json.RawMessage, error) {
+	var joined nodeapi.AdmittedNode
 	key, err := PublicKey(m.cfg)
 	if err != nil {
 		return joined, nil, err
 	}
-	request, _ := json.Marshal(map[string]string{"code": m.cfg.AdmissionCode, "public_key": key})
+	request, _ := json.Marshal(nodeapi.RedeemRequest{Code: m.cfg.AdmissionCode, PublicKey: key})
 	trusted := x509.NewCertPool()
 	trusted.AppendCertsFromPEM(ca)
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}}}
-	var answer struct {
-		joinResult
-		State  string          `json:"state"`
-		Reason string          `json:"reason"`
-		Config json.RawMessage `json:"config"`
-	}
+	var answer nodeapi.RedeemAnswer
 	// Station API answers 202 while the machine waits (station-controller, the
 	// site's registry cache) and says what for, and 503 or 429 while it cannot
 	// answer yet; anything else is a refusal.
-	for said := ""; answer.State != "ready"; sleep(ctx, 2*time.Second) {
+	for said := ""; answer.State != nodeapi.RedeemReady; sleep(ctx, 2*time.Second) {
 		if ctx.Err() != nil {
 			return joined, nil, ctx.Err()
 		}
@@ -211,7 +191,7 @@ func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (joinResult, j
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		response.Body.Close()
 		_ = json.Unmarshal(body, &answer)
-		if answer.State == "ready" {
+		if answer.State == nodeapi.RedeemReady {
 			break
 		}
 		if !slices.Contains([]int{http.StatusAccepted, http.StatusServiceUnavailable, http.StatusTooManyRequests}, response.StatusCode) {
@@ -222,7 +202,7 @@ func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (joinResult, j
 			slog.Info("waiting for admission", "reason", said)
 		}
 	}
-	joined = answer.joinResult
+	joined = answer.AdmittedNode
 	if joined.NodeName != m.cfg.NodeName || joined.ClusterID != m.cfg.ClusterID {
 		return joined, nil, fmt.Errorf("the code admits %s in %s, the config names %s in %s", joined.NodeName, joined.ClusterID, m.cfg.NodeName, m.cfg.ClusterID)
 	}
@@ -233,7 +213,7 @@ func (m *machine) redeemAdmission(ctx context.Context, ca []byte) (joinResult, j
 // writeJoinState writes what station-bootstrap leaves on a machine: the
 // tunnel's document, where the tunnel service asks for the next one, and
 // join.json atomically last.
-func (m *machine) writeJoinState(ca []byte, config json.RawMessage, joined joinResult) error {
+func (m *machine) writeJoinState(ca []byte, config json.RawMessage, joined nodeapi.AdmittedNode) error {
 	station := filepath.Join(m.cfg.StateDirectory, "station")
 	pointer, _ := json.Marshal(struct {
 		URL string `json:"url"`

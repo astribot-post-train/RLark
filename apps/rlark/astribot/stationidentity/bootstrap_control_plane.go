@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,21 +27,13 @@ const (
 	ControlPlaneGPUs       = "gpus"
 )
 
-type controlPlaneRequest struct {
-	Code       string `json:"code"`
-	PublicKey  string `json:"public_key"`
-	Kubeconfig string `json:"kubeconfig"`
-	RegistryCA string `json:"registry_ca"`
-	GPUs       string `json:"gpus"`
-}
-
 // controlPlane takes the administrator's credential of the cluster a machine has just become the control plane of,
 // from the machine that redeemed the code for it: the Gateway installs RLark's part with it and deletes it.
 func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
 	if b.refusesCodes(w) {
 		return
 	}
-	var req controlPlaneRequest
+	var req nodeapi.ControlPlaneHandover
 	if !decodeBody(w, r, &req) {
 		return
 	}
@@ -58,7 +51,7 @@ func (b *Bootstrap) controlPlane(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandOver stores what the machine hands over, if the code is one it redeemed for a control plane and is no node yet.
-func (b *Bootstrap) HandOver(ctx context.Context, req controlPlaneRequest) error {
+func (b *Bootstrap) HandOver(ctx context.Context, req nodeapi.ControlPlaneHandover) error {
 	admission, _, err := b.admission(ctx, req.Code)
 	if err != nil {
 		return err

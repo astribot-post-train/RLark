@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"golang.org/x/sys/unix"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -61,7 +62,7 @@ type node struct {
 	diskPressureSince metav1.Time
 }
 
-func runNode(ctx context.Context, cfg Config, c *cluster, address string, joined joinResult, g *gpus) error {
+func runNode(ctx context.Context, cfg Config, c *cluster, address string, joined nodeapi.AdmittedNode, g *gpus) error {
 	n, err := newNode(cfg, c.client, "/", address, joined, g)
 	if err != nil {
 		return err
@@ -85,7 +86,7 @@ func runNode(ctx context.Context, cfg Config, c *cluster, address string, joined
 	}
 }
 
-func newNode(cfg Config, client kubernetes.Interface, root, address string, joined joinResult, g *gpus) (*node, error) {
+func newNode(cfg Config, client kubernetes.Interface, root, address string, joined nodeapi.AdmittedNode, g *gpus) (*node, error) {
 	// Station API keys the node's record on systemUUID: a new one under the
 	// same node name reads as another machine (Conflict), so it is made once
 	// and kept with the rest of the node's state.

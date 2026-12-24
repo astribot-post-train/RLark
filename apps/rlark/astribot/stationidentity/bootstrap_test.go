@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -55,7 +56,7 @@ func joinableCluster(tokens bool) *kubefake.Clientset {
 }
 
 // redeem shows the code over the API, as a machine does.
-func redeem(t *testing.T, b *Bootstrap, code, key string) (answer BootstrapAnswer, status int) {
+func redeem(t *testing.T, b *Bootstrap, code, key string) (answer nodeapi.RedeemAnswer, status int) {
 	t.Helper()
 	response := apiRequest(b.Handler(), http.MethodPost, "/v1/bootstrap/redeem", `{"code":"`+code+`","public_key":"`+key+`"}`, "")
 	if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil {
@@ -143,7 +144,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 	if answer, status := redeem(t, b, code, other); status != http.StatusConflict {
 		t.Fatalf("a second machine must not redeem the code: %+v %d", answer, status)
 	}
-	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.Join != nil {
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.Join != (nodeapi.ClusterJoin{}) {
 		t.Fatalf("no join token before the tunnel is computed: %+v %d", answer, status)
 	}
 
@@ -170,7 +171,7 @@ func TestBootstrapRedeemsACodeOnceForOneKey(t *testing.T) {
 	addons := management.Resource(RLarkAddonGVR).Namespace("rlark-local-dev-gpu")
 	_, _ = addons.Create(ctx, addon("origin", "registry", "Failed", "站点缓存不可用: no", 1, 1), metav1.CreateOptions{})
 	_, _ = addons.Create(ctx, addon("cache", "cache", "Installing", "站点缓存预热中: pass 1", 1, 1), metav1.CreateOptions{})
-	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.Reason != "站点缓存预热中: pass 1" || answer.Join != nil {
+	if answer, status := redeem(t, b, code, key); status != http.StatusAccepted || answer.Reason != "站点缓存预热中: pass 1" || answer.Join != (nodeapi.ClusterJoin{}) {
 		t.Fatalf("while the cache is filled: %+v %d", answer, status)
 	}
 	_, _ = addons.Update(ctx, addon("cache", "cache", "Ready", "", 2, 1), metav1.UpdateOptions{})
@@ -478,7 +479,7 @@ func TestServerJoinCodeBootstrapsWithoutRobotLabels(t *testing.T) {
 	}
 	answer, status := redeem(t, b, code, key)
 	wantLabels := "rlark.io/cluster-id=rlark-local-dev-gpu,rlark.io/enabled=true,station.rlark.io/machine-type=server"
-	if status != http.StatusOK || answer.Join == nil || answer.Labels != wantLabels || answer.Taints != "" {
+	if status != http.StatusOK || answer.Join == (nodeapi.ClusterJoin{}) || answer.Labels != wantLabels || answer.Taints != "" {
 		t.Fatalf("server join: HTTP %d, labels %q, taints %q", status, answer.Labels, answer.Taints)
 	}
 

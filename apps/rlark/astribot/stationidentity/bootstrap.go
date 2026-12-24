@@ -3,7 +3,6 @@ package stationidentity
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -48,37 +48,6 @@ type Bootstrap struct {
 	digestMu     sync.Mutex
 	bundleDigest string
 	bundleStamp  string
-}
-
-type redeemRequest struct {
-	Code      string `json:"code"`
-	PublicKey string `json:"public_key"`
-}
-
-type BootstrapJoin struct {
-	APIServer  string `json:"api_server"`
-	Token      string `json:"token"`
-	CACertHash string `json:"ca_cert_hash"`
-}
-
-// BootstrapControlPlane is v1alpha1.NodeAdmissionControlPlane as the installer reads it.
-type BootstrapControlPlane struct {
-	Name          string `json:"name"`
-	PodSubnet     string `json:"pod_subnet"`
-	ServiceSubnet string `json:"service_subnet"`
-}
-
-type BootstrapAnswer struct {
-	State         string                 `json:"state"`
-	Reason        string                 `json:"reason,omitempty"`
-	ClusterID     string                 `json:"cluster_id,omitempty"`
-	NodeName      string                 `json:"node_name,omitempty"`
-	TunnelAddress string                 `json:"tunnel_address,omitempty"`
-	Config        json.RawMessage        `json:"config,omitempty"`
-	Join          *BootstrapJoin         `json:"join,omitempty"`
-	ControlPlane  *BootstrapControlPlane `json:"control_plane,omitempty"`
-	Labels        string                 `json:"labels,omitempty"`
-	Taints        string                 `json:"taints,omitempty"`
 }
 
 // Handler answers the routes a machine that is not a node yet uses: /b/<code> and /v1/bootstrap/.
@@ -224,7 +193,7 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 	if b.refusesCodes(w) {
 		return
 	}
-	var req redeemRequest
+	var req nodeapi.RedeemRequest
 	if !decodeBody(w, r, &req) {
 		return
 	}
@@ -240,14 +209,14 @@ func (b *Bootstrap) redeem(w http.ResponseWriter, r *http.Request) {
 		if rejection == errUnknownCode {
 			b.countWrongCode()
 		}
-		writeJSON(w, rejectionStatus(rejection), BootstrapAnswer{State: "rejected", Reason: rejection.Reason})
+		writeJSON(w, rejectionStatus(rejection), nodeapi.RedeemAnswer{State: nodeapi.RedeemRejected, Reason: rejection.Reason})
 	case errors.As(err, &refusal):
 		// What the machine's cluster refuses is said as it is: an administrator
 		// fixes it and the machine runs its command again.
 		unavailable(w, "bootstrap redeem", err, refusal.Reason)
 	case err != nil:
 		unavailable(w, "bootstrap redeem", err, "bootstrap storage unavailable")
-	case answer.State == "pending":
+	case answer.State == nodeapi.RedeemPending:
 		writeJSON(w, http.StatusAccepted, answer)
 	default:
 		writeJSON(w, http.StatusOK, answer)

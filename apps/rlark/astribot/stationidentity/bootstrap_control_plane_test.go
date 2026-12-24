@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -60,7 +61,7 @@ func TestACodeForAControlPlaneIsRedeemedBeforeItsClusterIsThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer, status := redeem(t, b, code, key)
-	if status != http.StatusOK || answer.Join != nil || answer.ControlPlane == nil || answer.ControlPlane.PodSubnet != "10.204.0.0/16" || answer.TunnelAddress != "10.254.240.3" {
+	if status != http.StatusOK || answer.Join != (nodeapi.ClusterJoin{}) || answer.ControlPlane == nil || answer.ControlPlane.PodSubnet != "10.204.0.0/16" || answer.TunnelAddress != "10.254.240.3" {
 		t.Fatalf("the machine's answer: %+v %d", answer, status)
 	}
 
