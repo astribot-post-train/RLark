@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net"
@@ -17,17 +16,10 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 )
 
-const (
-	// acceleratorLabel marks a node with NVIDIA GPUs; the nvidia-gpu Addon selects it.
-	acceleratorLabel = "rlark.io/accelerator"
-	// gpuModelAnnotation is the GPU model an administrator may also set in the console's node management.
-	gpuModelAnnotation = "rlark.io/gpu-model"
-	// siteRegistrySecret is RLark's secret object the site registries pull from their upstream with.
-	siteRegistrySecret = "site-registry"
-)
+// siteRegistrySecret is RLark's secret object the site registries pull from their upstream with.
+const siteRegistrySecret = "site-registry"
 
 // provisionAddon is one Addon of a new cluster: the newest version with the release's values, and the values that are
 // the new site's own.
@@ -186,45 +178,6 @@ func provisionAddons(release provisionRelease, facts rlarkv1alpha1.ClusterProvis
 		list = append(list, provisionAddon{name: "nvidia-gpu", sited: map[string]string{"nodeSelector": acceleratorLabel + "=nvidia"}})
 	}
 	return list
-}
-
-// markGPUNode gives the node the label the nvidia-gpu Addon selects and the GPU model the console shows.
-func (g *Service) markGPUNode(ctx context.Context, cluster, name string, gpus []rlarkv1alpha1.ClusterProvisionGPU) error {
-	models := make([]string, 0, len(gpus))
-	for _, gpu := range gpus {
-		models = append(models, gpu.Model)
-	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-		"labels":      map[string]string{acceleratorLabel: "nvidia"},
-		"annotations": map[string]string{gpuModelAnnotation: strings.Join(models, " / ")},
-	}})
-	nodes := g.kubeClient.RlinfV1alpha1().Nodes(cluster)
-	if _, err := nodes.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		return fmt.Errorf("mark node %s with its GPUs (%s=nvidia): %w", name, acceleratorLabel, err)
-	}
-	return nil
-}
-
-// nodeGPUs waits until the node offers the GPUs the machine has.
-func (g *Service) nodeGPUs(ctx context.Context, cluster, name string, gpus []rlarkv1alpha1.ClusterProvisionGPU) (int64, error) {
-	var got, want int64
-	for _, gpu := range gpus {
-		want += int64(gpu.Count)
-	}
-	late := func() string {
-		return fmt.Sprintf("node %s offers %d nvidia.com/gpu after 5 min; the machine has %d", name, got, want)
-	}
-	err := g.await(5*time.Minute, late, func() (bool, error) {
-		node, err := g.kubeClient.RlinfV1alpha1().Nodes(cluster).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		if quantity, found := node.Status.Capacity["nvidia.com/gpu"]; found {
-			got = quantity.Value()
-		}
-		return got == want, nil
-	})
-	return got, err
 }
 
 // siteCache makes the new site pull through a cache of its own on the first machine: the cache pulls from the

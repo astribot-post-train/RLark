@@ -9,7 +9,6 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -34,30 +33,6 @@ func (r *provisionRun) precheck(ctx context.Context) (string, error) {
 		return readback, fmt.Errorf("a node named %s is already %s: rename the machine (hostnamectl set-hostname) and retry", facts.NodeName, taken)
 	}
 	return readback, nil
-}
-
-// nodeNameTaken is the cluster that holds the node name already, by a node or a declaration in the SiteNetwork, and how it
-// does; both are empty for a free name.
-func (g *Service) nodeNameTaken(ctx context.Context, name string) (cluster, how string, err error) {
-	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes("").List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return "", "", fmt.Errorf("list nodes: %w", err)
-	}
-	for _, node := range nodes.Items {
-		if node.Name == name {
-			return node.Namespace, "a node of " + node.Namespace, nil
-		}
-	}
-	network, err := g.siteNetwork(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	for _, node := range network.Spec.Nodes {
-		if node.NodeName == name {
-			return node.ClusterID, "declared in the SiteNetwork for " + node.ClusterID, nil
-		}
-	}
-	return "", "", nil
 }
 
 func (r *provisionRun) bundle(ctx context.Context) (string, error) {
