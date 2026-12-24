@@ -68,11 +68,11 @@ type Machine struct {
 	// stands: why it stopped, when it did, is the Machine's Message; one that
 	// succeeded while the Machine is Discovered again made a node removed since,
 	// and the request is spent.
-	Join             *MachineJoin                     `json:"join,omitempty"`
-	NodeJoin         *MachineNodeJoin                 `json:"node_join,omitempty"`
+	Join             *MachineJoin                             `json:"join,omitempty"`
+	NodeJoin         *MachineNodeJoin                         `json:"node_join,omitempty"`
 	ObservedIdentity *stationv1alpha1.NodeIdentityObservation `json:"observed_identity,omitempty"`
-	IdentityVerified string                           `json:"identity_verified,omitempty"`
-	IdentityReason   string                           `json:"identity_reason,omitempty"`
+	IdentityVerified string                                   `json:"identity_verified,omitempty"`
+	IdentityReason   string                                   `json:"identity_reason,omitempty"`
 }
 
 type MachineJoin struct {

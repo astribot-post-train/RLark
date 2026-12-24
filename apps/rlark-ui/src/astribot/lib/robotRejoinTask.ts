@@ -22,7 +22,7 @@ export function isRejoinTerminal(phase: string | undefined): boolean {
   return TERMINAL.has(phase ?? "");
 }
 
-// The stages of a rejoin (operationStages, astribot/station/controller/node_operation.go).
+// The stages of a rejoin (stagesOfKind, astribot/station/controller/node_stages.go).
 const rejoinStages = ["Preflight", "VerifyNode", "VerifyRLark"];
 
 // The stage under way: the one after the last completed, "" when all are.
