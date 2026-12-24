@@ -17,7 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-var ErrBatchAuthority = errors.New("member can write upgrade approval resources or its permissions could not be verified")
 var ErrManagedBaseline = errors.New("node Agent baseline has not converged")
 
 type BatchGrantIssuer struct {
