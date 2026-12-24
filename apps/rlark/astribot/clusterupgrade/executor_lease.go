@@ -20,10 +20,11 @@ import (
 // executorLease is the member Lease held by one verified executor Pod. read
 // re-verifies that Pod and its Job.
 type executorLease struct {
-	guard *Guard
-	work  context.Context
-	job   *batchv1.Job
-	read  func(context.Context) (*corev1.Pod, *batchv1.Job, error)
+	member kubernetes.Interface
+	guard  *Guard
+	work   context.Context
+	job    *batchv1.Job
+	read   func(context.Context) (*corev1.Pod, *batchv1.Job, error)
 }
 
 // acquireExecutorLease verifies the approved executor and waits for an earlier
@@ -31,31 +32,38 @@ type executorLease struct {
 // real error instead of the deadline.
 func acquireExecutorLease(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity, approved approvedExecutor) (*executorLease, error) {
 	holder := upgradeJobHolder + identity.ChildUID
-	lease := &executorLease{read: func(call context.Context) (*corev1.Pod, *batchv1.Job, error) {
+	lease := &executorLease{member: member, read: func(call context.Context) (*corev1.Pod, *batchv1.Job, error) {
 		return readExecutor(call, member, identity, approved)
 	}}
 	var lastErr error
 	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Duration(executorHandoffSeconds)*time.Second, true, func(call context.Context) (bool, error) {
-		var pod *corev1.Pod
-		if pod, lease.job, lastErr = lease.read(call); lastErr == nil {
-			// The guard belongs to the Job lifetime ctx, not to call, which ends with the polling.
-			lease.guard, lease.work, lastErr = Acquire(ctx, member.CoordinationV1().Leases(Namespace), holder, leaseExecutor(pod),
-				func(call context.Context, previousHolder, executor string) (bool, error) {
-					return ExecutorExited(call, member, previousHolder, executor, lease.job)
-				})
-		}
-		if mayStillAcquire(lastErr, holder) {
+		if lastErr = lease.acquire(ctx, call, holder); mayStillAcquire(lastErr, holder) {
 			return false, nil
 		}
 		return lastErr == nil, lastErr
 	})
-	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && lastErr != nil {
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 		err = lastErr
 	}
 	if err != nil {
 		return nil, executorInterrupted(ctx, fmt.Errorf("acquire upgrade executor lease: %w", err))
 	}
 	return lease, nil
+}
+
+// acquire makes one attempt. The guard belongs to the Job lifetime ctx, not to
+// call, which ends with the polling.
+func (l *executorLease) acquire(ctx, call context.Context, holder string) error {
+	pod, job, err := l.read(call)
+	if err != nil {
+		return err
+	}
+	l.job = job
+	l.guard, l.work, err = Acquire(ctx, l.member.CoordinationV1().Leases(Namespace), holder, leaseExecutor(pod),
+		func(call context.Context, previousHolder, executor string) (bool, error) {
+			return ExecutorExited(call, l.member, previousHolder, executor, job)
+		})
+	return err
 }
 
 // mayStillAcquire reports a failed attempt that passes by itself: the previous
@@ -78,9 +86,9 @@ func (l *executorLease) Check(ctx context.Context) error {
 	return l.guard.Check(ctx)
 }
 
-// finish releases the Lease after a final result, and logs message when that
+// Finish releases the Lease after a final result, and logs message when that
 // fails. An interrupted attempt keeps the Lease held for the Job's next Pod.
-func (l *executorLease) finish(ctx context.Context, err error, message string) (interrupted bool) {
+func (l *executorLease) Finish(ctx context.Context, err error, message string) (interrupted bool) {
 	if Interrupted(ctx, err) {
 		l.guard.stopRenewing()
 		return true
@@ -130,7 +138,7 @@ func ExecutorExited(ctx context.Context, member kubernetes.Interface, previousHo
 	if job.Labels[ChildUIDLabel] != child {
 		return false, nil
 	}
-	sameJobResumes := resuming != nil && resuming.UID == job.UID && resuming.Labels[ChildUIDLabel] == child && job.DeletionTimestamp == nil
+	sameJobResumes := resuming != nil && resuming.UID == job.UID && job.DeletionTimestamp == nil
 	return sameJobResumes || JobTerminal(job), nil
 }
 

@@ -17,17 +17,11 @@ const StockAttemptKey = "upgrade-attempt-uid"
 // LockedStock is a stock upgrade attempt that holds the member Lease.
 type LockedStock struct {
 	*executorLease
-	member                  kubernetes.Interface
 	childUID, podUID, image string
 }
 
 func (s *LockedStock) readState(ctx context.Context) (*corev1.ConfigMap, error) {
 	return s.member.CoreV1().ConfigMaps(Namespace).Get(ctx, StockStateName, metav1.GetOptions{})
-}
-
-// Finish releases the Lease, or keeps it for the Job's next Pod when the attempt was interrupted.
-func (s *LockedStock) Finish(ctx context.Context, err error) (interrupted bool) {
-	return s.finish(ctx, err, "release stock member upgrade lease")
 }
 
 // HoldStockInCluster acquires the same member Lease as rlarkctl release.
@@ -54,10 +48,7 @@ func holdStock(ctx context.Context, member kubernetes.Interface, reader client.R
 	if err != nil {
 		return nil, err
 	}
-	return &LockedStock{
-		executorLease: lease, member: member,
-		childUID: identity.ChildUID, podUID: identity.PodUID, image: policy.ExecutorImage,
-	}, nil
+	return &LockedStock{executorLease: lease, childUID: identity.ChildUID, podUID: identity.PodUID, image: policy.ExecutorImage}, nil
 }
 
 // previousJobExited reports whether the stock Job of a saved attempt is

@@ -56,14 +56,14 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 	if err != nil {
 		return err
 	}
-	attempt := imageAttempt{member: member, reader: reader, request: request, policy: policy, plan: plan}
+	attempt := imageAttempt{reader: reader, request: request, policy: policy, plan: plan}
 	lease, err := acquireExecutorLease(ctx, member, request.ExecutorIdentity, imageOnlyExecutor(request.ChildUID, policy.ExecutorImage))
 	if err != nil {
 		return err
 	}
 	err = attempt.run(lease)
 	cause := context.Cause(lease.work)
-	if lease.finish(lease.work, err, "release member upgrade lease") {
+	if lease.Finish(lease.work, err, "release member upgrade lease") {
 		return errors.Join(err, ErrExecutorInterrupted, cause)
 	}
 	return err
@@ -71,7 +71,6 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 
 // imageAttempt is one Pod's run of an image-only request under the member policy.
 type imageAttempt struct {
-	member  kubernetes.Interface
 	reader  client.Reader
 	request JobRequest
 	policy  *JobPolicy
@@ -79,7 +78,7 @@ type imageAttempt struct {
 }
 
 func (a imageAttempt) run(lease *executorLease) error {
-	checkpoint := ConfigMapCheckpoint{ConfigMaps: a.member.CoreV1().ConfigMaps(Namespace), JobUID: a.request.ChildUID, CheckLease: lease.Check}
+	checkpoint := ConfigMapCheckpoint{ConfigMaps: lease.member.CoreV1().ConfigMaps(Namespace), JobUID: a.request.ChildUID, CheckLease: lease.Check}
 	nodes, err := readMemberAPI(lease.work, func(call context.Context) (NodeAgentImages, error) {
 		return a.nodeAgentImages(call, checkpoint)
 	})
@@ -87,7 +86,7 @@ func (a imageAttempt) run(lease *executorLease) error {
 		return executorInterrupted(lease.work, err)
 	}
 	executor := Executor{
-		Deployments: a.member.AppsV1().Deployments(Namespace), ExpectedDeployment: a.request.Deployment,
+		Deployments: lease.member.AppsV1().Deployments(Namespace), ExpectedDeployment: a.request.Deployment,
 		HealthTimeout: a.request.HealthTimeout, Checkpoints: checkpoint, CheckLease: lease.Check, NodeAgents: nodes,
 	}
 	return executor.Run(lease.work, a.plan, a.request.AutoRollback)

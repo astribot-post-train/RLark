@@ -115,7 +115,7 @@ func runLockedStock(ctx context.Context, config *upgrade.Config, identity cluste
 		config.CheckStockWrite = stock.Check
 		return upgrade.NewUpgrader(config)
 	})
-	if stock.Finish(ctx, err) {
+	if stock.Finish(ctx, err, "release stock member upgrade lease") {
 		return ExitExecutorInterrupted
 	}
 	if err == nil {

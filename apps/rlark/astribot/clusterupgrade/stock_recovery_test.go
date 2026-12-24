@@ -46,9 +46,9 @@ func holdTestStock(t *testing.T, member *fake.Clientset, job *batchv1.Job, child
 		t.Fatal(err)
 	}
 	t.Cleanup(guard.stopRenewing)
-	lease := &executorLease{guard: guard, work: work, job: job,
+	lease := &executorLease{member: member, guard: guard, work: work, job: job,
 		read: func(context.Context) (*corev1.Pod, *batchv1.Job, error) { return nil, nil, nil }}
-	return &LockedStock{executorLease: lease, member: member, childUID: childUID, podUID: "pod-1", image: "next"}
+	return &LockedStock{executorLease: lease, childUID: childUID, podUID: "pod-1", image: "next"}
 }
 
 func TestStockRecoveryRequiresOriginalAttemptAndBaseline(t *testing.T) {
