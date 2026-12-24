@@ -94,14 +94,14 @@ def robot_state(codes, powered_off_s=None, driver_stop_wait_s=0.0):
                 power_wait_s=tenths(wait), driver_stop_wait_s=tenths(driver_stop_wait_s))
 
 
-def refusal(action, state, force=False):
+def refusal(action, state):
     """Why ``action`` is not sent now, or None: the vendor page's conditions."""
     if not state["monitor"]:
         return "vendor_monitor_down"
     if action == "power_on" and state["power_wait_s"] > 0:
         return "power_off_wait"
-    if action == "power_off" and state["driver"] and not force:
-        return "driver_running"  # the page asks to stop the driver first, and offers 强制下电
+    if action == "power_off" and state["driver"]:
+        return "driver_running"  # the page asks to stop the driver first
     if action == "power_off" and state["driver_stop_wait_s"] > 0:
         return "driver_stop_wait"  # the arms are still sinking
     if action == "driver_on" and state["power_level"] not in (0, 1):
@@ -250,11 +250,9 @@ class Power:
             self.powered_off_at = time.monotonic()
         return dict(sent=name, value=value, success=success, message=message)
 
-    def act(self, action, force=False, reason="", sleep=time.sleep):
+    def act(self, action, sleep=time.sleep):
         """(HTTP status, body) of one button on the socket. A press that lowers the robot below its desired state is
         refused: the desired state is lowered at RLark. A bring_up above it is a session's."""
-        if force and not reason.strip():
-            return 400, dict(detail="force needs a reason")
         if action in LOWERS and DESIRED.index(self.desired) > DESIRED.index(LOWERS[action]):
             return 409, dict(reason="desired", desired=self.desired, state=self.state())
         if action == "bring_up":
@@ -262,7 +260,7 @@ class Power:
             if refused:
                 return 409, dict(reason=refused, state=self.state())
         with self.lock:
-            return self.press(action, force, sleep)
+            return self.press(action, sleep)
 
     def session_refusal(self):
         """Why the device layer may not bring the robot up for a session, or "". The home movement is stopped: the Run
@@ -284,7 +282,7 @@ class Power:
             return "maintenance: %s" % lease["why"]
         return self.repair.driver_refusal() if action in ("driver_on", "bring_up") else ""
 
-    def press(self, action, force, sleep):
+    def press(self, action, sleep):
         """act's button, under the lock."""
         state = self.state()
         refused = self.busy_refusal(action)
@@ -300,7 +298,7 @@ class Power:
                 self.used = self.label
                 self.keep("ready", "ready")
             return status, answer
-        refused = refusal(action, state, force)
+        refused = refusal(action, state)
         if refused:
             return 409, dict(reason=refused, state=state)
         try:

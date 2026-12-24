@@ -39,7 +39,7 @@ def test_the_state_and_the_vendor_pages_refusals():
     assert power.robot_state(["12000000"], powered_off_s=3.0)["power_wait_s"] == 7.0
     assert power.refusal("power_on", power.robot_state(None)) == "vendor_monitor_down"
     assert power.refusal("power_on", power.robot_state(["12000000"], 3.0)) == "power_off_wait"
-    assert power.refusal("power_off", on) == "driver_running" and power.refusal("power_off", on, force=True) is None
+    assert power.refusal("power_off", on) == "driver_running"
     assert power.refusal("driver_on", power.robot_state([])) == "not_powered"
     assert power.refusal("restart", on) is None  # a Run that uses the robot refuses nothing (user 12-10)
 
@@ -65,13 +65,12 @@ def test_the_codes_are_the_monitors_and_a_button_is_one_service_call(tmp_path):
     assert status == 503 and "unavailable" in body["detail"]
 
 
-def test_force_needs_a_reason_and_a_run_in_use_refuses_no_power_off(tmp_path, monkeypatch):
+def test_a_run_in_use_refuses_no_power_off(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "IN_USE", tmp_path)
     service = power_of(lambda name, value: (True, ""), tmp_path)
     service.receive("12000000")
     (tmp_path / "fleet-station").write_text("run 20261114\n")
     service.keep("off", "off")  # the desired state lets the robot be lowered
-    assert service.act("power_off", force=True)[0] == 400  # force without a reason
     status, body = service.act("power_off")  # a Run that uses the robot is no reason to refuse (user 12-10)
     assert status == 200 and body["sent"].endswith("power_command") and service.powered_off_at is not None
     assert service.act("power_on")[1]["reason"] == "power_off_wait"
@@ -1303,15 +1302,13 @@ def test_the_motors_go_off_no_sooner_than_the_models_seconds_after_the_driver_wa
     tick(1.5)
     service.converge("off", clock[0], NONE)
     assert sent[-1][:2] == ("power_command", False) and sent[-1][2] - sent[0][2] >= 5.0
-    # The socket's power-off button within the five seconds is refused, unless forced with a reason.
+    # The socket's power-off button within the five seconds is refused.
     service.receive("12000000,13000000")
     service.keep("off", "off")
     tick(1.0)
     service.receive("12000000")
     tick(2.0)
     assert service.act("power_off")[1]["reason"] == "driver_stop_wait"
-    # A forced press overrides the vendor page's refusals, not the arms' time.
-    assert service.act("power_off", force=True, reason="robot must be moved")[1]["reason"] == "driver_stop_wait"
     tick(3.0)  # five seconds since the driver's codes were last seen
     assert service.act("power_off")[0] == 200
     # shut_down waits the seconds out itself.
@@ -1525,60 +1522,6 @@ def test_the_camera_drivers_stop_and_start_are_one_at_a_time(tmp_path, monkeypat
         threading.Thread(target=other, daemon=True).start()
         assert not entered.wait(0.2)  # a start waits for the restart under way
     assert entered.wait(2.0)
-
-
-def test_station_pose_checks_live_node_uid_before_each_action(tmp_path):
-    class PoseFixture:
-        calls = []
-
-        def check(self, take=False):
-            self.calls.append("check")
-            return 200, {"before": 1}
-
-        def start(self, before, take=False):
-            self.calls.append(("start", before))
-            return 200, {}
-
-    pose = PoseFixture()
-    current = ["original"]
-
-    def read_uid():
-        if current[0] is None:
-            raise OSError("fixture API unavailable")
-        return current[0]
-
-    path = tmp_path / "station-power.sock"
-    server = power_service.Server(str(path), power_service.handler(None, pose, read_station_uid=read_uid))
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
-    worker.start()
-
-    class Connection(http.client.HTTPConnection):
-        def connect(self):
-            self.sock = socket.socket(socket.AF_UNIX)
-            self.sock.connect(str(path))
-
-    def call(body):
-        connection = Connection("localhost")
-        try:
-            connection.request("POST", "/station/pose", body=json.dumps(body))
-            response = connection.getresponse()
-            response.read()
-            return response.status
-        finally:
-            connection.close()
-
-    try:
-        assert call({"action": "check"}) == 400
-        assert call({"action": "check", "node_uid": "original"}) == 200
-        current[0] = "same-name-replacement"
-        assert call({"action": "start", "before": 1, "node_uid": "original"}) == 409
-        current[0] = None
-        assert call({"action": "start", "before": 1, "node_uid": "original"}) == 503
-        assert pose.calls == ["check"]
-    finally:
-        server.shutdown()
-        server.server_close()
-        worker.join()
 
 
 def test_operator_power_only_changes_current_node_and_respects_newer_legacy_intent(monkeypatch):

@@ -3,9 +3,8 @@
 On the Unix socket S1U_SERVICE_SOCKET (RLark decides who may press and records who did):
     GET  /power          the state (robot_state), restart, desired, waiting, station, station_mark, calling
     POST /power          {action: power_on | power_off | driver_on | driver_off | restart | bring_up | shut_down,
-                         force, reason}: 200 sent; 409 {reason} refused; 400; 503 vendor failed; 504 not reached
+                         reason (for the log)}: 200 sent; 409 {reason} refused; 400; 503 vendor failed; 504 not reached
     POST /pose           {action: check | start (with the check's before) | stop} the home movement, or the roll call
-    POST /station/pose   the same for a Station, with the Node's uid it was granted for
 """
 import ctypes
 import json
@@ -17,7 +16,6 @@ import sqlite3
 import sys
 import threading
 import time
-from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from xmlrpc.client import ServerProxy
@@ -43,13 +41,6 @@ STATION, CALL_MUTE = "rlark.io/station", "rlark.io/robot-call-mute"
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
-
-
-def current_station_node_uid():
-    metadata = kube.node_metadata(timeout=3)
-    if metadata.get("deletionTimestamp"):
-        return None
-    return metadata["uid"]
 
 
 def power_report(power):
@@ -104,19 +95,19 @@ def press_pose(pose, body, user):
 
 def press_power(power, body, user):
     """(HTTP status, body) of one power button pressed by ``user``."""
-    action, force, reason = body.get("action"), bool(body.get("force")), body.get("reason") or ""
+    action = body.get("action")
     if action not in (*SERVICES, "bring_up", "shut_down"):
         return 400, dict(detail="unsupported action")
-    status, answer = power.act(action, force, str(reason))
+    status, answer = power.act(action)
     # Every press and what became of it; who pressed is RLark's record (the header it sets).
-    print("%s %s force=%s reason=%r by %s: %s %s" % (
-        time.strftime("%F %T"), action, force, reason, user, status,
+    print("%s %s reason=%r by %s: %s %s" % (
+        time.strftime("%F %T"), action, body.get("reason") or "", user, status,
         answer.get("reason") or answer.get("detail") or "sent"), flush=True)
     return status, answer
 
 
 class PowerHandler(BaseHTTPRequestHandler):
-    """The socket's requests; handler() gives it ``power``, ``pose`` and ``read_station_uid``."""
+    """The socket's requests; handler() gives it ``power`` and ``pose``."""
 
     def reply(self, status, body):
         data = json.dumps(body).encode()
@@ -135,9 +126,11 @@ class PowerHandler(BaseHTTPRequestHandler):
         if self.path == "/power":
             self.reply(*press_power(self.power, self.body(), self.user()))
         elif self.path == "/pose":
-            self.press_pose(self.body())
-        elif self.path == "/station/pose":
-            self.press_station_pose()
+            body = self.body()
+            if body.get("action") in ("roll_call", "roll_call_check", "roll_call_status", "roll_call_stop"):
+                self.reply(*press_roll_call(self.pose, body))
+            else:
+                self.reply(*press_pose(self.pose, body, self.user()))
         else:
             self.reply(404, dict(detail="no such path"))
 
@@ -147,30 +140,6 @@ class PowerHandler(BaseHTTPRequestHandler):
     def user(self):
         return self.headers.get("X-Remote-User", "?")
 
-    def press_pose(self, body):
-        if body.get("action") in ("roll_call", "roll_call_check", "roll_call_status", "roll_call_stop"):
-            return self.reply(*press_roll_call(self.pose, body))
-        self.reply(*press_pose(self.pose, body, self.user()))
-
-    def press_station_pose(self):
-        """press_pose for the Node instance it was granted for, and no other of the same name."""
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 4096:
-                return self.reply(400, dict(detail="invalid request body size"))
-            body = json.loads(self.rfile.read(size))
-        except (ValueError, OSError):
-            return self.reply(400, dict(detail="invalid JSON body"))
-        if not isinstance(body, dict) or not isinstance(body.get("node_uid"), str) or not body["node_uid"]:
-            return self.reply(400, dict(detail="node_uid required"))
-        try:
-            live_uid = self.read_station_uid()
-        except (OSError, ValueError, KeyError, TypeError, HTTPException):
-            return self.reply(503, dict(detail="current node identity unavailable"))
-        if live_uid != body["node_uid"]:
-            return self.reply(409, dict(detail="node instance changed"))
-        self.press_pose(body)
-
     def address_string(self):
         return "unix"
 
@@ -178,8 +147,8 @@ class PowerHandler(BaseHTTPRequestHandler):
         pass
 
 
-def handler(power, pose, read_station_uid=current_station_node_uid):
-    return type("Handler", (PowerHandler,), dict(power=power, pose=pose, read_station_uid=staticmethod(read_station_uid)))
+def handler(power, pose):
+    return type("Handler", (PowerHandler,), dict(power=power, pose=pose))
 
 
 def repair_refusal(power):

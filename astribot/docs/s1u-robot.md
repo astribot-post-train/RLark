@@ -24,9 +24,9 @@ restores the claim afterward.
 - `GET /power`: vendor state (`monitor`, `powered`, `driver`, `emergency_stop`, `ready`, `errors`, `warnings`,
   `power_level`, `driver_level`, `power_wait_s`, `driver_stop_wait_s`), `restart`, `desired`, `waiting`, `station`,
   `station_mark`, `calling`, `call_voice`, `call_reason`.
-- `POST /power`: `{"action": "power_on"|"power_off"|"driver_on"|"driver_off"|"restart"|"bring_up"|"shut_down", "force": false, "reason": "..."}`.
+- `POST /power`: `{"action": "power_on"|"power_off"|"driver_on"|"driver_off"|"restart"|"bring_up"|"shut_down", "reason": "..."}` (`reason` is for the log).
   Returns `200`, `400`, `409 {reason, state}`, `503` (vendor service failed), or `504` (`bring_up`/`shut_down` timed out).
-- `POST /pose` and `POST /station/pose` (with `node_uid`): home movement (`check` returning `{before}`, `start` with
+- `POST /pose`: home movement (`check` returning `{before}`, `start` with
   `before`, `stop`) and roll-call actions (`roll_call`, `roll_call_check`, `roll_call_status`, `roll_call_stop`).
   `Pose` drives the vendor control process on port `5143`, stops on any refusal, lost control/joints, or timeout, and
   enforces a quiet period after every stop.
