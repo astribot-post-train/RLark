@@ -22,11 +22,6 @@ type ClusterResolver interface {
 	ClusterOfNamespace(ctx context.Context, namespace string) (clusterID string, err error)
 }
 
-// NodeReadiness reads the RLark Node projection in a registered cluster's namespace.
-type NodeReadiness interface {
-	Ready(ctx context.Context, namespace, nodeName string) (bool, error)
-}
-
 // managementNode is the management plane's (RLark's) Node of a member Node.
 func managementNode(namespace, name string) *rlarkv1alpha1.Node {
 	return &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
@@ -120,29 +115,21 @@ func (r ManagementClusterResolver) Namespace(ctx context.Context, clusterID stri
 	return cluster.Spec.AgentNamespace, nil
 }
 
-// ManagementNodeReadiness reads a namespaced RLark Node without trusting labels
-// for Cluster membership; the caller supplies the already-verified Cluster scope.
-type ManagementNodeReadiness struct{ Reader client.Reader }
-
-func (r ManagementNodeReadiness) Ready(ctx context.Context, namespace, nodeName string) (bool, error) {
-	node, err := orNone(readManagementNode(ctx, r.Reader, namespace, nodeName))
+// managementNodeReady says whether RLark has a Node of the name as Ready. The Node's labels say nothing of its
+// Cluster: the caller supplies the namespace of the one it has verified.
+func managementNodeReady(ctx context.Context, reader client.Reader, namespace, nodeName string) (bool, error) {
+	node, err := orNone(readManagementNode(ctx, reader, namespace, nodeName))
 	if node == nil || err != nil {
 		return false, err
 	}
 	return apimeta.IsStatusConditionTrue(node.Status.Conditions, "Ready"), nil
 }
 
-// StationJoinedReadiness combines the node's record with the management Node
-// condition: the record is of this Node UID and its node reports (Bound). A
-// same-named RLark Node alone is not identity. A record still of the name's
-// earlier Node is waited for; one in Conflict will not pass to this Node.
-type StationJoinedReadiness struct {
-	Reader client.Reader
-	Nodes  NodeReadiness
-}
-
-func (r StationJoinedReadiness) Ready(ctx context.Context, namespace, nodeName, nodeUID string) (bool, error) {
-	enrollment, err := orNone(readEnrollment(ctx, r.Reader, namespace, nodeName))
+// joinedNodeReady is managementNodeReady of one Node instance: the node's record is of its UID and it reports (Bound).
+// A same-named RLark Node alone is not identity. A record still of the name's earlier Node is waited for; one in
+// Conflict will not pass to this Node.
+func joinedNodeReady(ctx context.Context, reader client.Reader, namespace, nodeName, nodeUID string) (bool, error) {
+	enrollment, err := orNone(readEnrollment(ctx, reader, namespace, nodeName))
 	if enrollment == nil || err != nil {
 		return false, err
 	}
@@ -153,5 +140,5 @@ func (r StationJoinedReadiness) Ready(ctx context.Context, namespace, nodeName, 
 	if enrollment.Spec.Retired || enrollment.Spec.NodeUID != nodeUID || nodeState(enrollment) != stationv1alpha1.NodeStateBound {
 		return false, nil
 	}
-	return r.Nodes.Ready(ctx, namespace, nodeName)
+	return managementNodeReady(ctx, reader, namespace, nodeName)
 }

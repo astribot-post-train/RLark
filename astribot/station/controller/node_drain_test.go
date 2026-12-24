@@ -33,7 +33,7 @@ func TestADrainIsOfTheExactNodeAndOfNoControlPlane(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			member := fake.NewSimpleClientset(tc.node)
-			executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, PeerCleaner: checkedPeerCleaner{}}
+			executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Reader: tunnelFixture(t)}
 			op := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "old"}}
 			if _, _, err := executor.Execute(context.Background(), op, stageDrain); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)

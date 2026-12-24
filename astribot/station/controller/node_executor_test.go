@@ -25,38 +25,24 @@ type memberClientStub struct {
 	cluster string
 }
 
-type joinedReadinessStub struct {
-	ready   bool
-	err     error
-	nodeUID string
-}
-
-func (s *joinedReadinessStub) Ready(_ context.Context, _, _, uid string) (bool, error) {
-	s.nodeUID = uid
-	return s.ready, s.err
-}
-
 func (s *memberClientStub) Client(_ context.Context, cluster string) (kubernetes.Interface, error) {
 	s.cluster = cluster
 	return s.client, nil
 }
 
-// checkedPeerCleaner counts the checks of a removal and lets every one pass.
-type checkedPeerCleaner struct {
-	NodeWireGuardPeerCleaner
-	checks *int
-}
-
-func (c checkedPeerCleaner) Check(context.Context, *stationv1alpha1.NodeOperation) error {
-	if c.checks != nil {
-		*c.checks++
-	}
-	return nil
+// countingReads counts the records read one by one.
+func countingReads(management client.WithWatch, reads *int) client.Client {
+	return interceptor.NewClient(management, interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, object client.Object, options ...client.GetOption) error {
+			*reads++
+			return c.Get(ctx, key, object, options...)
+		},
+	})
 }
 
 func TestNodeLifecycleExecutorDrain(t *testing.T) {
 	member := &memberClientStub{client: fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "uid"}})}
-	executor := &NodeLifecycleExecutor{Members: member, PeerCleaner: checkedPeerCleaner{}}
+	executor := &NodeLifecycleExecutor{Members: member, Reader: tunnelFixture(t)}
 	op := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
 	done, uid, err := executor.Execute(context.Background(), op, stageDrain)
 	if err != nil || !done || uid != "uid" || member.cluster != "cluster" {
@@ -89,19 +75,26 @@ func TestNodeLifecycleExecutorVerifyJoinedNode(t *testing.T) {
 func TestNodeLifecycleExecutorVerifyRLarkRequiresCurrentNodeIdentity(t *testing.T) {
 	ctx := context.Background()
 	member := &memberClientStub{client: fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "uid", Labels: map[string]string{"rlark.io/enabled": "true", "rlark.io/containerd": "containerd", "rlark.io/cluster-id": "cluster"}}})}
-	readiness := &joinedReadinessStub{}
-	executor := &NodeLifecycleExecutor{Members: member, JoinedReadiness: readiness}
+	listed := &rlarkv1alpha1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "agent"}}
+	management := tunnelFixture(t, listed, &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "agent"},
+		Spec:   stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "cluster", NodeUID: "uid"},
+		Status: stationv1alpha1.NetworkEnrollmentStatus{Node: &stationv1alpha1.NetworkEnrollmentNode{State: stationv1alpha1.NodeStateBound}}})
+	reads := 0
+	executor := &NodeLifecycleExecutor{Members: member, Reader: countingReads(management, &reads)}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: "agent"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster", NodeName: "worker"}, Status: stationv1alpha1.NodeOperationStatus{NodeUID: "uid"}}
-	if done, _, err := executor.Execute(ctx, op, stageVerifyRLark); err != nil || done || readiness.nodeUID != "uid" {
-		t.Fatalf("pending: done=%v err=%v uid=%q", done, err, readiness.nodeUID)
+	if done, _, err := executor.Execute(ctx, op, stageVerifyRLark); err != nil || done || reads == 0 {
+		t.Fatalf("pending: done=%v err=%v reads=%d", done, err, reads)
 	}
-	readiness.ready = true
+	listed.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}}
+	if err := management.Update(ctx, listed); err != nil {
+		t.Fatal(err)
+	}
 	if done, uid, err := executor.Execute(ctx, op, stageVerifyRLark); err != nil || !done || uid != "uid" {
 		t.Fatalf("ready: done=%v uid=%q err=%v", done, uid, err)
 	}
 	op.Status.NodeUID = "old"
-	readiness.nodeUID = ""
-	if _, _, err := executor.Execute(ctx, op, stageVerifyRLark); !errors.Is(err, ErrNodeIdentityChanged) || readiness.nodeUID != "" {
+	reads = 0
+	if _, _, err := executor.Execute(ctx, op, stageVerifyRLark); !errors.Is(err, ErrNodeIdentityChanged) || reads != 0 {
 		t.Fatalf("replaced: %v", err)
 	}
 }

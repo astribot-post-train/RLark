@@ -18,7 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client, *kubefake.Clientset, *stationv1alpha1.NodeOperation) {
+func powerFixture(t *testing.T, node *corev1.Node) (*NodeLifecycleExecutor, client.Client, *kubefake.Clientset, *stationv1alpha1.NodeOperation) {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
@@ -34,7 +34,7 @@ func powerFixture(t *testing.T, node *corev1.Node) (RobotPowerOff, client.Client
 	management := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op, wanted).Build()
 	member := kubefake.NewSimpleClientset(node)
 	at := time.Unix(1794830000, 0)
-	return RobotPowerOff{Members: nodeMemberClients{"cluster-a": member}, Management: asStationController(t, management), Now: func() time.Time { return at }}, management, member, op
+	return &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Management: asStationController(t, management), Now: func() time.Time { return at }}, management, member, op
 }
 
 func robotNode(state string, ready corev1.ConditionStatus, inUse string) *corev1.Node {
@@ -47,10 +47,10 @@ func robotNode(state string, ready corev1.ConditionStatus, inUse string) *corev1
 func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 	ctx := context.Background()
 	node := robotNode("ready", corev1.ConditionTrue, "fleet-station: the Station serves Run r1")
-	power, management, member, op := powerFixture(t, node)
+	executor, management, member, op := powerFixture(t, node)
 
 	// Its wanted power is set to off, as the Gateway's robot-power API sets it; the robot is not off yet.
-	if done, err := power.PowerOff(ctx, op); done || err != nil {
+	if done, err := executor.powerOff(ctx, op); done || err != nil {
 		t.Fatalf("first pass: %v %v", done, err)
 	}
 	wanted := &rlarkv1alpha1.Node{}
@@ -62,12 +62,12 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 		t.Fatalf("wanted power: %v %v", wanted.GetLabels(), wanted.GetAnnotations())
 	}
 	// While the robot lowers itself nothing more is written; once it reads off the stage is done.
-	if done, err := power.PowerOff(ctx, op); done || err != nil {
+	if done, err := executor.powerOff(ctx, op); done || err != nil {
 		t.Fatalf("while it lowers: %v %v", done, err)
 	}
 	node.Labels[stationv1alpha1.RobotPowerStateLabel] = "off"
 	_, _ = member.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{})
-	if done, err := power.PowerOff(ctx, op); !done || err != nil {
+	if done, err := executor.powerOff(ctx, op); !done || err != nil {
 		t.Fatalf("off: %v %v", done, err)
 	}
 	stored := &stationv1alpha1.NodeOperation{}
@@ -81,7 +81,7 @@ func TestARobotIsPoweredOffItsOwnWayBeforeItIsRemoved(t *testing.T) {
 // removal by the node's name, whose Node Preflight found.
 func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
 	ctx := context.Background()
-	power, management, _, op := powerFixture(t, robotNode("off", corev1.ConditionTrue, ""))
+	executor, management, _, op := powerFixture(t, robotNode("off", corev1.ConditionTrue, ""))
 	found := op.Spec.NodeUID
 	op.Spec.NodeUID = ""
 	if err := management.Update(ctx, op); err != nil {
@@ -91,7 +91,7 @@ func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
 	if err := management.Status().Update(ctx, op); err != nil {
 		t.Fatal(err)
 	}
-	r := &NodeOperationReconciler{Client: management, Reader: management, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: &NodeLifecycleExecutor{Power: power}}
+	r := &NodeOperationReconciler{Client: management, Reader: management, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: executor}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 		t.Fatal(err)
 	}
@@ -105,12 +105,12 @@ func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
 func TestARobotWantedOffBeforeIsPressedOffAgainByItsRemoval(t *testing.T) {
 	// It may have been started at the vendor's page since: only a new press lowers it again.
 	ctx := context.Background()
-	power, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionTrue, ""))
+	executor, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionTrue, ""))
 	wanted := &rlarkv1alpha1.Node{}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
 	wanted.SetLabels(map[string]string{stationv1alpha1.RobotPowerLabel: "off.1794729000000"})
 	_ = management.Update(ctx, wanted)
-	if done, err := power.PowerOff(ctx, op); done || err != nil {
+	if done, err := executor.powerOff(ctx, op); done || err != nil {
 		t.Fatalf("%v %v", done, err)
 	}
 	_ = management.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "s1u-03-x86"}, wanted)
@@ -121,8 +121,8 @@ func TestARobotWantedOffBeforeIsPressedOffAgainByItsRemoval(t *testing.T) {
 
 func TestAnUnreachableRobotIsRemovedWithANote(t *testing.T) {
 	ctx := context.Background()
-	power, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionUnknown, ""))
-	if done, err := power.PowerOff(ctx, op); !done || err != nil {
+	executor, management, _, op := powerFixture(t, robotNode("ready", corev1.ConditionUnknown, ""))
+	if done, err := executor.powerOff(ctx, op); !done || err != nil {
 		t.Fatalf("%v %v", done, err)
 	}
 	stored := &stationv1alpha1.NodeOperation{}
@@ -134,8 +134,8 @@ func TestAnUnreachableRobotIsRemovedWithANote(t *testing.T) {
 
 func TestANodeThatIsNoRobotHasNoPowerToTurnOff(t *testing.T) {
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "nb260706069", UID: "node-uid"}}
-	power, _, _, op := powerFixture(t, node)
-	if done, err := power.PowerOff(context.Background(), op); !done || err != nil {
+	executor, _, _, op := powerFixture(t, node)
+	if done, err := executor.powerOff(context.Background(), op); !done || err != nil {
 		t.Fatalf("%v %v", done, err)
 	}
 }

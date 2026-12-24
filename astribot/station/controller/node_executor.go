@@ -57,33 +57,17 @@ func memberNode(
 	return member, node, err
 }
 
-// JoinedNodeReadiness verifies RLark's observation belongs to the specified
-// member Node instance, rather than accepting a same-named stale record.
-type JoinedNodeReadiness interface {
-	Ready(ctx context.Context, namespace, nodeName, nodeUID string) (bool, error)
-}
-
-// NodeWireGuardPeerCleaner takes a removed node out of the tunnel: Check
-// before drain, Remove until it is done.
-type NodeWireGuardPeerCleaner interface {
-	Check(context.Context, *stationv1alpha1.NodeOperation) error
-	Remove(context.Context, *stationv1alpha1.NodeOperation) (bool, error)
-}
-
+// NodeLifecycleExecutor runs the stages of an operation: those on the records of the clusters itself (this file,
+// node_power.go, node_tunnel_release.go, node_reset.go), those on the operation's machine with Installer.
 type NodeLifecycleExecutor struct {
-	Members     NodeMemberClientSource
-	ResetDriver InClusterNodeReset
-	// Management holds the management plane's Node of a node removed, and the NodeAdmission of a robot returned.
+	Members NodeMemberClientSource
+	// Management holds the management plane's records of the node.
 	Management client.Client
 	// Reader reads the management plane itself, not a cache of it.
 	Reader client.Reader
 	Now    func() time.Time
-	// Power powers a robot off before it is removed.
-	Power interface {
-		PowerOff(context.Context, *stationv1alpha1.NodeOperation) (bool, error)
-	}
-	PeerCleaner     NodeWireGuardPeerCleaner
-	JoinedReadiness JoinedNodeReadiness
+	// Network is the SiteNetwork.
+	Network types.NamespacedName
 	// Installer runs the stages on the operation's machine.
 	Installer *InstallerJoinDriver
 }
@@ -131,7 +115,7 @@ func (e *NodeLifecycleExecutor) removable(ctx context.Context, op *stationv1alph
 	if node != nil && !mayBeInstance(node, op.Spec.NodeUID) {
 		return false, "", ErrNodeIdentityChanged
 	}
-	if err := e.PeerCleaner.Check(ctx, op); err != nil {
+	if err := e.checkUndeclared(ctx, op); err != nil {
 		return false, "", fmt.Errorf("verify removal prerequisites: %w", err)
 	}
 	if node == nil {
@@ -143,22 +127,10 @@ func (e *NodeLifecycleExecutor) removable(ctx context.Context, op *stationv1alph
 	return true, string(node.UID), nil
 }
 
-func (e *NodeLifecycleExecutor) powerOff(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	return e.Power.PowerOff(ctx, op)
-}
-
-func (e *NodeLifecycleExecutor) removePeer(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	return e.PeerCleaner.Remove(ctx, op)
-}
-
-func (e *NodeLifecycleExecutor) reset(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	return e.ResetDriver.Reset(ctx, op)
-}
-
 // drain takes the node's pods off it, by eviction where a kubelet confirms one:
 // none does on a node that no longer reports, or on a returned robot's, which has stopped (Park).
 func (e *NodeLifecycleExecutor) drain(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	if err := e.PeerCleaner.Check(ctx, op); err != nil {
+	if err := e.checkUndeclared(ctx, op); err != nil {
 		return false, fmt.Errorf("verify removal prerequisites: %w", err)
 	}
 	// Read last: this very Node is cordoned and emptied.
@@ -202,7 +174,7 @@ func (e *NodeLifecycleExecutor) verifyRLark(ctx context.Context, op *stationv1al
 	if node == nil || !isInstance(node, op.Status.NodeUID) {
 		return false, "", ErrNodeIdentityChanged
 	}
-	ready, err := e.JoinedReadiness.Ready(ctx, op.Namespace, op.Spec.NodeName, op.Status.NodeUID)
+	ready, err := joinedNodeReady(ctx, e.Reader, op.Namespace, op.Spec.NodeName, op.Status.NodeUID)
 	if err != nil {
 		return false, "", fmt.Errorf("verify RLark node: %w", err)
 	}

@@ -31,10 +31,9 @@ const (
 // station-api stored in status.observation, and passes the record to another
 // Node of the name when an admission let that Node in.
 type NodeReconciler struct {
-	Client    client.Client
-	Reader    client.Reader
-	Readiness NodeReadiness
-	Now       func() time.Time
+	Client client.Client
+	Reader client.Reader
+	Now    func() time.Time
 }
 
 func (r *NodeReconciler) SetupWithManager(mgr manager.Manager) error {
@@ -126,7 +125,7 @@ func (r *NodeReconciler) verifiedConditions(
 
 // linkedCondition says whether RLark has the node, and as Ready.
 func (r *NodeReconciler) linkedCondition(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment) (metav1.Condition, error) {
-	ready, err := r.Readiness.Ready(ctx, enrollment.Namespace, enrollment.Name)
+	ready, err := managementNodeReady(ctx, r.Reader, enrollment.Namespace, enrollment.Name)
 	if err != nil {
 		return metav1.Condition{}, fmt.Errorf("read RLark Node readiness: %w", err)
 	}

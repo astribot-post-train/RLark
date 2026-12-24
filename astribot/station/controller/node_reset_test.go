@@ -24,11 +24,11 @@ func TestAReportingNodeIsResetFromInsideItsCluster(t *testing.T) {
 	other := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-system", Name: "csi"},
 		Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "csi", Image: "csi"}}}}}}
 	member := k8sfake.NewSimpleClientset(node, agent, other)
-	reset := InClusterNodeReset{Members: nodeMemberClients{"cluster-a": member}}
+	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{UID: "01234567-89ab-cdef-0123-456789abcdef"},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "nb260706069", NodeUID: "node-uid"}}
 
-	if done, err := reset.Reset(ctx, op); done || err != nil {
+	if done, err := executor.reset(ctx, op); done || err != nil {
 		t.Fatalf("first pass: %v %v", done, err)
 	}
 	pod, err := member.CoreV1().Pods("rlark-system").Get(ctx, nodeResetPodName(op), metav1.GetOptions{})
@@ -44,19 +44,19 @@ func TestAReportingNodeIsResetFromInsideItsCluster(t *testing.T) {
 	// The pod has run, but the kubelet still reports: not done.
 	pod.Status.Phase = corev1.PodSucceeded
 	_, _ = member.CoreV1().Pods("rlark-system").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
-	if done, err := reset.Reset(ctx, op); done || err != nil {
+	if done, err := executor.reset(ctx, op); done || err != nil {
 		t.Fatalf("kubelet still reporting: %v %v", done, err)
 	}
 	node.Status.Conditions[0].Status = corev1.ConditionUnknown
 	_, _ = member.CoreV1().Nodes().UpdateStatus(ctx, node, metav1.UpdateOptions{})
-	if done, err := reset.Reset(ctx, op); !done || err != nil {
+	if done, err := executor.reset(ctx, op); !done || err != nil {
 		t.Fatalf("reset and stopped: %v %v", done, err)
 	}
 
 	// A reset that could not start says so.
 	pod.Status.Phase, pod.Status.Message = corev1.PodFailed, "systemd-run: unit exists"
 	_, _ = member.CoreV1().Pods("rlark-system").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
-	if _, err := reset.Reset(ctx, op); err == nil || !strings.Contains(err.Error(), "unit exists") {
+	if _, err := executor.reset(ctx, op); err == nil || !strings.Contains(err.Error(), "unit exists") {
 		t.Fatalf("a failed reset pod: %v", err)
 	}
 }
@@ -67,14 +67,14 @@ func TestANodeThatNoLongerReportsIsLeftForItsNextJoin(t *testing.T) {
 	member := k8sfake.NewSimpleClientset(node)
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{UID: "01234567-89ab-cdef-0123-456789abcdef"},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "node-uid"}}
-	if done, err := (InClusterNodeReset{Members: nodeMemberClients{"cluster-a": member}}).Reset(ctx, op); !done || err != nil {
+	if done, err := (&NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}}).reset(ctx, op); !done || err != nil {
 		t.Fatalf("%v %v", done, err)
 	}
 	if pods, _ := member.CoreV1().Pods("").List(ctx, metav1.ListOptions{}); len(pods.Items) != 0 {
 		t.Fatal("a reset pod was made for a node no kubelet runs")
 	}
 	op.Spec.NodeUID = "another"
-	if _, err := (InClusterNodeReset{Members: nodeMemberClients{"cluster-a": member}}).Reset(ctx, op); !errors.Is(err, ErrNodeIdentityChanged) {
+	if _, err := (&NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}}).reset(ctx, op); !errors.Is(err, ErrNodeIdentityChanged) {
 		t.Fatalf("another node of the name: %v", err)
 	}
 }
@@ -86,10 +86,10 @@ func TestAContainerNodeIsNotReset(t *testing.T) {
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "node-uid", Labels: map[string]string{containerNodeLabel: "true"}},
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}
 	member := k8sfake.NewSimpleClientset(node)
-	reset := InClusterNodeReset{Members: nodeMemberClients{"cluster-a": member}}
+	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{UID: "01234567-89ab-cdef-0123-456789abcdef"},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "node-uid"}}
-	if done, err := reset.Reset(ctx, op); done || err != nil {
+	if done, err := executor.reset(ctx, op); done || err != nil {
 		t.Fatalf("a container node that still reports: %v %v", done, err)
 	}
 	if pods, _ := member.CoreV1().Pods("").List(ctx, metav1.ListOptions{}); len(pods.Items) != 0 {
@@ -97,7 +97,7 @@ func TestAContainerNodeIsNotReset(t *testing.T) {
 	}
 	node.Status.Conditions[0].Status = corev1.ConditionUnknown
 	_, _ = member.CoreV1().Nodes().UpdateStatus(ctx, node, metav1.UpdateOptions{})
-	if done, err := reset.Reset(ctx, op); !done || err != nil {
+	if done, err := executor.reset(ctx, op); !done || err != nil {
 		t.Fatalf("a container node that stopped reporting: %v %v", done, err)
 	}
 }
@@ -113,7 +113,7 @@ func TestAPendingResetPodDoesNotHoldANodeThatStoppedReporting(t *testing.T) {
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "node-uid"}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "rlark-system", Name: nodeResetPodName(op)}}
 	member := k8sfake.NewSimpleClientset(node, pod)
-	if done, err := (InClusterNodeReset{Members: nodeMemberClients{"cluster-a": member}}).Reset(ctx, op); !done || err != nil {
+	if done, err := (&NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}}).reset(ctx, op); !done || err != nil {
 		t.Fatalf("a node that stopped reporting: %v %v", done, err)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -30,57 +29,47 @@ func AdmissionNodeRemoved(admission *stationv1alpha1.NodeAdmission) bool {
 	return admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] != ""
 }
 
-// StationTunnelRelease takes a removed node out of the SiteNetwork's tunnel.
-// Its NetworkEnrollment is retired, which rejects it, and its admission
-// forgets the machine's key: then nothing puts the machine among the peers.
-// A machine admitted again under the name redeems a new code with its key
-// and takes the record over.
-type StationTunnelRelease struct {
-	Reader  client.Reader
-	Writer  client.Client
-	Members NodeMemberClientSource
-	// Network is the SiteNetwork.
-	Network types.NamespacedName
-}
-
-func (s StationTunnelRelease) Check(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	network, err := orNone(readSiteNetwork(ctx, s.Reader, s.Network))
+// checkUndeclared refuses a node the SiteNetwork declares with its key.
+func (e *NodeLifecycleExecutor) checkUndeclared(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
+	network, err := orNone(readSiteNetwork(ctx, e.Reader, e.Network))
 	if network == nil || err != nil {
 		return err
 	}
 	for _, node := range network.Spec.Nodes {
 		if node.ClusterID == op.Spec.ClusterID && node.NodeName == op.Spec.NodeName && node.PublicKey != "" {
 			return fmt.Errorf("%w: SiteNetwork %s declares %s/%s with its key; take it out there first",
-				ErrNodeDeclaredInSiteNetwork, s.Network.Name, node.ClusterID, node.NodeName)
+				ErrNodeDeclaredInSiteNetwork, e.Network.Name, node.ClusterID, node.NodeName)
 		}
 	}
 	return nil
 }
 
-// Remove is done once the node's enrollment, if it has one, is no longer
-// answered with a place in the tunnel and its network DaemonSet pod is gone.
-func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	if err := s.Check(ctx, op); err != nil {
+// removePeer takes a removed node out of the SiteNetwork's tunnel. Its NetworkEnrollment is retired, which rejects it,
+// and its admission forgets the machine's key: then nothing puts the machine among the peers. A machine admitted again
+// under the name redeems a new code with its key and takes the record over. It is done once the enrollment, if there is
+// one, is no longer answered with a place in the tunnel and the node's network DaemonSet pod is gone.
+func (e *NodeLifecycleExecutor) removePeer(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
+	if err := e.checkUndeclared(ctx, op); err != nil {
 		return false, err
 	}
-	enrollment, err := orNone(readEnrollment(ctx, s.Reader, op.Namespace, op.Spec.NodeName))
+	enrollment, err := orNone(readEnrollment(ctx, e.Reader, op.Namespace, op.Spec.NodeName))
 	if err != nil {
 		return false, err
 	}
 	if op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != "" {
-		if err := s.checkSSHJoinNode(ctx, op, enrollment); err != nil {
+		if err := e.checkSSHJoinNode(ctx, op, enrollment); err != nil {
 			return false, err
 		}
 	}
-	answered, err := s.retireEnrollment(ctx, op, enrollment)
+	answered, err := e.retireEnrollment(ctx, op, enrollment)
 	if err != nil {
 		return false, err
 	}
-	if err := s.releaseAdmission(ctx, op); err != nil {
+	if err := e.releaseAdmission(ctx, op); err != nil {
 		return false, err
 	}
 	if op.Spec.NodeUID != "" {
-		if stopped, err := s.stopNetworkPod(ctx, op); !stopped || err != nil {
+		if stopped, err := e.stopNetworkPod(ctx, op); !stopped || err != nil {
 			return false, err
 		}
 	}
@@ -89,13 +78,13 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 
 // checkSSHJoinNode refuses to clear up after an SSH join whose Node is not, in the enrollment (nil when there is none)
 // and in the cluster, the very one the join made. Nothing has been written yet; stopNetworkPod looks again after.
-func (s StationTunnelRelease) checkSSHJoinNode(
+func (e *NodeLifecycleExecutor) checkSSHJoinNode(
 	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
 ) error {
 	if op.Spec.NodeUID == "" || enrollment != nil && enrollment.Spec.NodeUID != op.Spec.NodeUID {
 		return ErrNodeIdentityChanged
 	}
-	_, _, err := memberNode(ctx, s.Members, op, "member node for peer cleanup")
+	_, _, err := memberNode(ctx, e.Members, op, "member node for peer cleanup")
 	return err
 }
 
@@ -103,7 +92,7 @@ func (s StationTunnelRelease) checkSSHJoinNode(
 // says whether the network still answers it with a place in the tunnel. An
 // enrollment of another Node of the name is left as it is; one of a name with
 // no Node in its cluster is of no live node.
-func (s StationTunnelRelease) retireEnrollment(
+func (e *NodeLifecycleExecutor) retireEnrollment(
 	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
 ) (answered bool, err error) {
 	if enrollment == nil || op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
@@ -112,7 +101,7 @@ func (s StationTunnelRelease) retireEnrollment(
 	if !enrollment.Spec.Retired {
 		retired := enrollment.DeepCopy()
 		retired.Spec.Retired = true
-		if err := s.Writer.Patch(ctx, retired, client.MergeFromWithOptions(enrollment, client.MergeFromWithOptimisticLock{})); err != nil {
+		if err := e.Management.Patch(ctx, retired, client.MergeFromWithOptions(enrollment, client.MergeFromWithOptimisticLock{})); err != nil {
 			return false, fmt.Errorf("retire NetworkEnrollment %s: %w", enrollment.Name, err)
 		}
 	}
@@ -121,8 +110,8 @@ func (s StationTunnelRelease) retireEnrollment(
 
 // releaseAdmission has the node's admission forget the machine's key, or
 // deletes one that is of no node and no Machine.
-func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	admission, err := orNone(readAdmission(ctx, s.Reader, op.Namespace, op.Spec.NodeName))
+func (e *NodeLifecycleExecutor) releaseAdmission(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
+	admission, err := orNone(readAdmission(ctx, e.Reader, op.Namespace, op.Spec.NodeName))
 	if admission == nil || err != nil {
 		return err
 	}
@@ -131,10 +120,10 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 		return nil
 	}
 	if op.Spec.NodeUID == "" {
-		if claimed, err := s.claimedByMachine(ctx, op); err != nil {
+		if claimed, err := e.claimedByMachine(ctx, op); err != nil {
 			return err
 		} else if !claimed {
-			return s.deleteAdmission(ctx, admission)
+			return e.deleteAdmission(ctx, admission)
 		}
 	}
 	removed := cmp.Or(op.Spec.NodeUID, string(op.UID))
@@ -144,7 +133,7 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 	forgotten := admission.DeepCopy()
 	forgotten.Spec.PublicKey, forgotten.Spec.RedeemedAt = "", nil
 	metav1.SetMetaDataAnnotation(&forgotten.ObjectMeta, RemovedNodeAnnotation, removed)
-	if err := s.Writer.Patch(ctx, forgotten, client.MergeFromWithOptions(admission, client.MergeFromWithOptimisticLock{})); err != nil {
+	if err := e.Management.Patch(ctx, forgotten, client.MergeFromWithOptions(admission, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("take the machine's key off NodeAdmission %s: %w", admission.Name, err)
 	}
 	return nil
@@ -154,16 +143,16 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 // of a join that never made a node, or of a node long gone (an expired code
 // the console still lists). It goes with the key and address it holds. A
 // Machine's stays: the Machine reads from it that its node was removed.
-func (s StationTunnelRelease) deleteAdmission(ctx context.Context, admission *stationv1alpha1.NodeAdmission) error {
-	if err := s.Writer.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
+func (e *NodeLifecycleExecutor) deleteAdmission(ctx context.Context, admission *stationv1alpha1.NodeAdmission) error {
+	if err := e.Management.Delete(ctx, admission, client.Preconditions{UID: &admission.UID}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("clear the NodeAdmission %s of no node: %w", admission.Name, err)
 	}
 	return nil
 }
 
 // claimedByMachine says whether a Machine is the operation's node.
-func (s StationTunnelRelease) claimedByMachine(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	machines, err := listRecords(ctx, s.Reader, "Machines", &stationv1alpha1.MachineList{})
+func (e *NodeLifecycleExecutor) claimedByMachine(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
+	machines, err := listRecords(ctx, e.Reader, "Machines", &stationv1alpha1.MachineList{})
 	return slices.ContainsFunc(machines.Items, func(machine stationv1alpha1.Machine) bool {
 		return machineIsNode(&machine, op.Spec.ClusterID, op.Spec.NodeName)
 	}), err
@@ -177,8 +166,8 @@ const (
 // stopNetworkPod takes the node out of the network DaemonSet (the label that
 // selects it) and is done when no pod of it is left on the node. A node
 // whose tunnel is a host service (station.rlark.io/network=host) has none.
-func (s StationTunnelRelease) stopNetworkPod(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
-	member, node, err := memberNode(ctx, s.Members, op, "member node for peer cleanup")
+func (e *NodeLifecycleExecutor) stopNetworkPod(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
+	member, node, err := memberNode(ctx, e.Members, op, "member node for peer cleanup")
 	if err != nil {
 		return false, err
 	}
