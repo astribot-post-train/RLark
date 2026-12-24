@@ -2,6 +2,7 @@
 // astribotMockRoute first and adds the fields of our storages to the ones it saves.
 import type { RobotRef, StationItem } from "./api";
 import { displayNameError } from "./lib/displayName.js";
+import { MAINTENANCE_ANNOTATION, RESTART_REQUEST_LABEL, RESTART_STATE_ANNOTATION } from "./lib/nodeRestart.js";
 import { keyOf } from "./lib/stationKeys.js";
 import { blankStorageClass, type StorageClass } from "./lib/storageClass.js";
 import { mockRejoinMachine, rejoinRoute } from "./mockRejoin.js";
@@ -129,8 +130,8 @@ function restartAnnotations({ requestID, startedAt }: MockRestart): Record<strin
     done: new Date(startedAt + 15000).toISOString(),
   };
   return {
-    "rlark.io/maintenance": JSON.stringify(maintenance),
-    ...(acting ? { "rlark.io/restart-request-state": JSON.stringify(outcome) } : {}),
+    [MAINTENANCE_ANNOTATION]: JSON.stringify(maintenance),
+    ...(acting ? { [RESTART_STATE_ANNOTATION]: JSON.stringify(outcome) } : {}),
   };
 }
 
@@ -142,7 +143,7 @@ function mockStationNode({ metadata, spec }: StationItem) {
     metadata: {
       name: metadata.name,
       namespace: metadata.namespace,
-      labels: restart ? { "rlark.io/restart-request": restart.requestID } : {},
+      labels: restart ? { [RESTART_REQUEST_LABEL]: restart.requestID } : {},
       annotations: restart ? restartAnnotations(restart) : {},
       resourceVersion: restart ? `mock-${restart.startedAt}` : "mock-0",
     },
@@ -166,7 +167,7 @@ const stationNodeRoute: Route = async (method, path, request) => {
   const resourceVersion = body?.metadata?.resourceVersion;
   if (resourceVersion !== undefined && resourceVersion !== node.metadata.resourceVersion)
     return conflict("The Node changed before this write.");
-  const requestID = body?.metadata?.labels?.["rlark.io/restart-request"];
+  const requestID = body?.metadata?.labels?.[RESTART_REQUEST_LABEL];
   if (requestID) mockRestarts.set(node.metadata.name, { requestID, startedAt: Date.now() });
   return json(node);
 };
