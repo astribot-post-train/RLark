@@ -60,14 +60,12 @@ func runImageJob(ctx context.Context, member kubernetes.Interface, reader client
 		return err
 	}
 	attempt := imageAttempt{member: member, reader: reader, request: request, policy: policy, target: target, nodeImage: nodeImage}
-	if err := attempt.verifyExecutor(ctx); err != nil {
-		return executorInterrupted(ctx, err)
-	}
+	approved := imageOnlyExecutor(request.ChildUID, policy.ExecutorImage)
 	lease, err := acquireExecutorLease(ctx, member, request.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
-		return readExecutor(ctx, member, request.ExecutorIdentity)
+		return readExecutor(ctx, member, request.ExecutorIdentity, approved)
 	})
 	if err != nil {
-		return fmt.Errorf("acquire upgrade executor lease: %w", err)
+		return executorInterrupted(ctx, fmt.Errorf("acquire upgrade executor lease: %w", err))
 	}
 	err = attempt.run(lease)
 	cause := context.Cause(lease.work)
@@ -85,19 +83,6 @@ type imageAttempt struct {
 	policy    *JobPolicy
 	target    Images
 	nodeImage string
-}
-
-// verifyExecutor refuses, before the member Lease is taken, a Pod that the
-// policy does not trust.
-func (a imageAttempt) verifyExecutor(ctx context.Context) error {
-	pod, _, err := readExecutor(ctx, a.member, a.request.ExecutorIdentity)
-	if err != nil {
-		return err
-	}
-	if executorImage(pod) != a.policy.ExecutorImage {
-		return errUntrustedImage
-	}
-	return nil
 }
 
 func (a imageAttempt) run(lease *executorLease) error {

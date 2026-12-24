@@ -50,12 +50,9 @@ func holdStock(ctx context.Context, member kubernetes.Interface, reader client.R
 	if policy == nil || policy.Mode != DriverStock {
 		return nil, errors.New("member has no enabled locked-stock upgrade policy")
 	}
+	approved := approvedExecutor{jobName: LockedStockJobName(identity.ChildUID), account: StockJobServiceAccount, image: policy.ExecutorImage}
 	lease, err := acquireExecutorLease(ctx, member, identity.ChildUID, func(ctx context.Context) (*corev1.Pod, *batchv1.Job, error) {
-		pod, job, err := readOwnedExecutorJob(ctx, member, identity, LockedStockJobName(identity.ChildUID), StockJobServiceAccount)
-		if err == nil && executorImage(pod) != policy.ExecutorImage {
-			return nil, nil, ErrUnverifiedExecutor
-		}
-		return pod, job, err
+		return readExecutor(ctx, member, identity, approved)
 	})
 	if err != nil {
 		return nil, executorInterrupted(ctx, err)

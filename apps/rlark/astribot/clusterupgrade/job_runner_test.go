@@ -66,6 +66,11 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		t.Fatalf("Job with wrong Pod UID: %v", err)
 	}
 	req.PodUID = string(pod.UID)
+	otherImage := policy.DeepCopy()
+	otherImage.Data["executorImage"] = "registry.example/other@" + digest
+	if err := runImageJob(t.Context(), members, runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(otherImage).Build(), req); !errors.Is(err, errUntrustedImage) || errors.Is(err, ErrExecutorInterrupted) {
+		t.Fatalf("Job with an image the policy does not approve: %v", err)
+	}
 	withNodeAgents := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "rlark-agent-node", Namespace: Namespace},
 	}).Build()
