@@ -53,10 +53,10 @@ func projectProgress(status *stationv1alpha1.MachineStatus, join *rlarkv1alpha1.
 	status.NodeJoin = &stationv1alpha1.MachineNodeJoinStatus{Phase: string(join.Status.Phase), Stage: join.Status.Stage}
 	status.Phase = stationv1alpha1.MachineAdmitted
 	status.ClearProblem()
-	switch status.NodeJoin.Phase {
-	case "Succeeded":
+	switch join.Status.Phase {
+	case rlarkv1alpha1.ClusterProvisionSucceeded:
 		status.Phase = stationv1alpha1.MachineJoined
-	case "Failed", "Blocked":
+	case rlarkv1alpha1.ClusterProvisionFailed:
 		status.NodeJoin.Reason = "NodeJoinFailed"
 		message := ""
 		for _, stage := range join.Status.Stages {

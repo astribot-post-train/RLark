@@ -240,11 +240,12 @@ func (n *networkNode) rejoinedNodeUID() string {
 	if n.enrollment != nil && n.enrollment.Spec.PublicKey == key {
 		enrolled = n.enrollment.Spec.NodeUID
 	}
-	if !redemptionAnswered(n.admission) {
-		return enrolled
-	}
 	rejoins := n.admission.Status.RejoinsNodeUID
-	if enrolledAnew := n.membership == enrolledMember && enrolled != "" && enrolled != rejoins; enrolledAnew {
+	enrolledAnew := n.membership == enrolledMember && enrolled != "" && enrolled != rejoins
+	switch {
+	case !redemptionAnswered(n.admission):
+		return enrolled
+	case enrolledAnew:
 		return ""
 	}
 	return rejoins
