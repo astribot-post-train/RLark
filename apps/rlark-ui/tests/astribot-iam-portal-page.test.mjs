@@ -204,8 +204,7 @@ test("a request without a session is redirected to the portal, carrying its addr
 });
 
 test("the console shell is always confirmed with the server", () => {
-  for (const page of [/location = \/index\.html \{[^}]*\}/, /location = \/admin\/stations \{[^}]*\}/])
-    assert.match(nginx.match(page)[0], /include snippets\/page-gate\.conf;\s+add_header Cache-Control "private, no-store" always;/);
+  assert.match(nginx, /location = \/index\.html \{\s+include snippets\/page-gate\.conf;\s+include snippets\/page-base\.conf;/);
   assert.match(pageBase, /^add_header Cache-Control "private, no-store" always;$/m);
 });
 

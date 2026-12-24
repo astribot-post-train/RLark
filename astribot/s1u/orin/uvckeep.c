@@ -154,96 +154,57 @@ static void fill(struct libusb_transfer *transfer, int id, int begun, int size)
     free(payload);
 }
 
-/* Once a whole transfer says that the stream runs again: how many bytes the SDK has of the frame that lost a part, else 0. */
-static int unfinished(struct stream *s, struct libusb_transfer *transfer)
+static void completed(struct libusb_transfer *transfer)
 {
+    struct stream *s = stream_of(transfer);
+    struct libusb_transfer *lost[TRANSFERS];
+    int lost_count = 0, lost_status = LIBUSB_TRANSFER_ERROR, status = transfer->status, mine = 0;
+    int whole = status == LIBUSB_TRANSFER_COMPLETED, last = transfer->actual_length < transfer->length;
     pthread_mutex_lock(&s->lock);
-    int begun = transfer->status == LIBUSB_TRANSFER_COMPLETED && s->skipping && !s->stopping ? s->begun : 0;
+    int begun = whole && s->skipping && !s->stopping ? s->begun : 0;
     pthread_mutex_unlock(&s->lock);
-    return begun;
-}
-
-/* A whole transfer: the stream runs, and what is left of a frame that lost a part is dropped, its transfer submitted
- * again. Returns whether it was, so that the SDK does not get it. Under the stream's lock. */
-static int account_whole(struct stream *s, struct libusb_transfer *transfer)
-{
-    int last = transfer->actual_length < transfer->length, dropped;
-    if (s->tries && s->tries <= LIMIT) {
+    if (begun) fill(transfer, s->id, begun, s->frame);
+    pthread_mutex_lock(&s->lock);
+    s->inflight--;
+    if (whole && s->tries && s->tries <= LIMIT) {
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         say("endpoint %02x: brought back after %ld ms, try %d; so far %lu stops", s->endpoint, milliseconds(&s->first, &now),
             s->tries, ++s->stops);
     }
-    s->tries = 0;
-    if (s->skipping && !s->stopping) {
+    if (whole) s->tries = 0;
+    if (whole && s->skipping && !s->stopping) {
         s->begun = 0;
         s->skipping = !last;
-        dropped = REAL(libusb_submit_transfer)(transfer) == 0;
-        s->inflight += dropped;
-        if (!dropped) transfer->status = LIBUSB_TRANSFER_ERROR;
-        return dropped;
-    }
-    if (s->most >= STREAM_TRANSFERS) {
+        mine = REAL(libusb_submit_transfer)(transfer) == 0;
+        s->inflight += mine;
+        if (!mine) transfer->status = LIBUSB_TRANSFER_ERROR;
+    } else if (whole && s->most >= STREAM_TRANSFERS) {
         s->id = transfer->buffer[1] & 1;
         s->begun += transfer->actual_length - transfer->buffer[0];
         if (last) { s->frame = s->begun; s->begun = 0; }
     }
-    return 0;
-}
-
-/* A transfer that failed: held until the stream runs again, or the SDK's once LIMIT tries were in vain. Returns whether
- * it is held. Under the stream's lock. */
-static int hold_failed(struct stream *s, struct libusb_transfer *transfer)
-{
-    if (s->tries == LIMIT) {
+    int failed = (status == LIBUSB_TRANSFER_ERROR || status == LIBUSB_TRANSFER_STALL) && !s->stopping;
+    if (failed && s->tries == LIMIT) {
         s->tries++;
         say("endpoint %02x: given up after %d tries, the errors go to the driver", s->endpoint, LIMIT);
     }
-    int keepable = s->most >= STREAM_TRANSFERS && s->frame; /* a stream, of a known frame size */
-    if (!keepable || s->tries >= LIMIT || s->held == TRANSFERS) return 0;
-    if (!s->held && !s->tries) clock_gettime(CLOCK_MONOTONIC, &s->first);
-    s->failed[s->held++] = transfer;
-    s->skipping = 1;
-    return 1;
-}
-
-/* What becomes of the held transfers after one that ended with ``status``: submitted again once one succeeded or none is
- * in flight, or given to the SDK (``lost``, their number and the status they end with) once the stream stops or the
- * camera is gone. Under the stream's lock. */
-static int settle_held(struct stream *s, int status, struct libusb_transfer **lost, int *lost_status)
-{
-    int count = 0;
-    *lost_status = LIBUSB_TRANSFER_ERROR;
-    if (!s->held) return 0;
-    if (s->inflight) {
-        if (!s->stopping && status == LIBUSB_TRANSFER_COMPLETED) recover(s, 0, lost, &count);
-        return count;
+    if (failed && s->most >= STREAM_TRANSFERS && s->frame && s->tries < LIMIT && s->held < TRANSFERS) {
+        if (!s->held && !s->tries) clock_gettime(CLOCK_MONOTONIC, &s->first);
+        s->failed[s->held++] = transfer;
+        s->skipping = mine = 1;
     }
-    if (s->stopping || status == LIBUSB_TRANSFER_NO_DEVICE) {
-        count = s->held;
-        memcpy(lost, s->failed, count * sizeof *lost);
-        *lost_status = s->stopping ? LIBUSB_TRANSFER_CANCELLED : LIBUSB_TRANSFER_NO_DEVICE;
+    if (s->held && !s->inflight && (s->stopping || status == LIBUSB_TRANSFER_NO_DEVICE)) {
+        memcpy(lost, s->failed, s->held * sizeof *lost);
+        lost_count = s->held;
+        lost_status = s->stopping ? LIBUSB_TRANSFER_CANCELLED : LIBUSB_TRANSFER_NO_DEVICE;
         s->held = 0;
-        return count;
+    } else if (s->held && !s->inflight) {
+        s->tries++;
+        recover(s, 1, lost, &lost_count);
+    } else if (s->held && !s->stopping && whole) {
+        recover(s, 0, lost, &lost_count);
     }
-    s->tries++;
-    recover(s, 1, lost, &count);
-    return count;
-}
-
-/* The callback of every transfer of a stream, in place of the SDK's (slot), which gets those that are its. */
-static void completed(struct libusb_transfer *transfer)
-{
-    struct stream *s = stream_of(transfer);
-    struct libusb_transfer *lost[TRANSFERS];
-    int status = transfer->status, mine = 0, lost_status;
-    int begun = unfinished(s, transfer);
-    if (begun) fill(transfer, s->id, begun, s->frame);
-    pthread_mutex_lock(&s->lock);
-    s->inflight--;
-    if (status == LIBUSB_TRANSFER_COMPLETED) mine = account_whole(s, transfer);
-    else if ((status == LIBUSB_TRANSFER_ERROR || status == LIBUSB_TRANSFER_STALL) && !s->stopping) mine = hold_failed(s, transfer);
-    int lost_count = settle_held(s, status, lost, &lost_status);
     pthread_mutex_unlock(&s->lock);
     if (!mine) slot(transfer)->callback(transfer);
     for (int i = 0; i < lost_count; i++) {

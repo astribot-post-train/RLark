@@ -10,7 +10,8 @@ export function webBase(): WebBase {
   return pageMeta("rlark-web-base") === PUBLIC_PREFIX ? PUBLIC_PREFIX : "";
 }
 
-// The public server marks the page it serves.
+// The public server marks the page it serves. The prefix does not tell: the internal server also serves the full
+// console under /rlark/.
 export function publicEdition(): boolean {
   return pageMeta("rlark-edition") === "public";
 }
