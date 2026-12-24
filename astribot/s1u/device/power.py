@@ -73,14 +73,12 @@ class Power:
 
     def busy_refusal(self, action):
         """Why ``action`` is not sent beside what RLark does with the robot now, or ""."""
-        lease = host.maintenance()
         if self.robot.repairing:
             return "repairing: %s" % self.robot.repairing
         if self.restart.running():
             return "restarting"
-        if action in RAISES and lease and lease["kind"]:
-            return "maintenance: %s" % lease["why"]
-        return self.repair.record.driver_refusal() if action in ("driver_on", "bring_up") else ""
+        held = host.maintenance_refusal(host.maintenance()) if action in RAISES else ""
+        return held or (self.repair.record.driver_refusal() if action in ("driver_on", "bring_up") else "")
 
     def repair_refusal(self):
         """Why the repair pipeline may not touch the robot now, or ""."""
@@ -90,9 +88,8 @@ class Power:
             return refused
         if lease is None:
             return "the node tuner has not spoken since the boot"
-        if lease["kind"]:
-            return "maintenance: %s" % lease["why"]
-        return "restart %s under way" % self.restart.now["id"] if self.restart.running() else ""
+        restarting = "restart %s under way" % self.restart.now["id"] if self.restart.running() else ""
+        return host.maintenance_refusal(lease) or restarting
 
     def restart_refusal(self):
         """Why the restart a Run asked for may not touch the robot now, or ""."""

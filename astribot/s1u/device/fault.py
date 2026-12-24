@@ -3,11 +3,10 @@ annotations and the power service, and the cameras their ladder gave up."""
 import json
 from dataclasses import dataclass
 
-from camera_reasons import code_of
 from motors import MOTOR_SILENT
 
-# The kinds of a fault's causes, each as it stands in the cause's text; the first of a fault's is what makes it the same
-# one again: its text also names codes and positions, and the failures that came with it.
+# The kinds of a fault's causes; the first of a fault's is what makes it the same one again: its text also names codes
+# and positions, and the failures that came with it.
 PAST_LIMIT = "past its limit"
 ROBOT_FAILED = "self-check failed: "  # on more than cameras, and on what: the driver serves no joints, say
 CAMERA = "camera"
@@ -61,20 +60,6 @@ def hardware_fault(codes):
     return Fault(((HARDWARE, "%s %s" % (HARDWARE, ",".join(codes))),), tuple(codes)) if codes else Fault()
 
 
-def fault_in(kept):
-    """The fault under repair in the pipeline's record ``kept``, for a service that starts under it."""
-    if "fault" not in kept:  # written by an image before the fault itself was kept
-        return kept_fault(kept["now"]["cause"])
-    return Fault(tuple(map(tuple, kept["fault"]["causes"])), tuple(kept["fault"]["codes"]))
-
-
-def kept_fault(text):
-    """The fault that ``text`` says."""
-    causes = tuple((next(kind for kind in KINDS if kind in cause), cause) for cause in text.split("; ")) if text else ()
-    codes = [cause[len(HARDWARE) + 1:].split(",") for kind, cause in causes if kind == HARDWARE]
-    return Fault(causes, tuple(codes[0]) if codes else ())
-
-
 def fault_of(monitor, home, rising, labels, annotations):
     """Why the robot needs repair now, by its ``monitor``, its desired ``home`` (desired_home.DesiredHome), the step up
     under way (``rising``, convergence.StepUp) and its Node."""
@@ -125,7 +110,7 @@ def stuck_cameras(annotations):
 def all_stuck_for(annotations, reasons):
     """Whether the ladder gave up a camera, and every one it did for one of ``reasons`` (codes of camera_reasons.py)."""
     stuck = stuck_cameras(annotations).values()
-    return bool(stuck) and all(code_of(camera) in reasons for camera in stuck)
+    return bool(stuck) and all(camera.get("reason") in reasons for camera in stuck)
 
 
 def camera_parts(annotations):

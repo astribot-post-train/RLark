@@ -9,6 +9,7 @@ import host
 import kube
 from desired_home import DesiredHome
 from monitor import reports
+from robot import HOME
 from vendor_control import Feed, tell_vendor
 
 PERMIT_SECONDS, QUIET_SECONDS = 3.0, 5.0  # the permit of a check; after a stop nothing starts (longer than any permit)
@@ -54,8 +55,8 @@ class Movement:
 class Pose:
     """The home movement: one press starts it (check, start), ``serve`` watches it and stops it. ``roll_call(pose)``
     makes the robot's roll call, which moves it home first (roll_call.py). ``restarting()``: whether a restart a Run
-    asked for is under way. A movement that takes the ``robot`` (robot.Robot) from its Run does for as long as it lasts
-    (Robot.homing)."""
+    asked for is under way. A movement that takes the ``robot`` (robot.Robot) from its Run does for as long as it
+    lasts."""
 
     def __init__(self, robot, restarting, address, roll_call):
         self.robot, self.restarting, self.address = robot, restarting, address
@@ -71,15 +72,15 @@ class Pose:
         self.look = threading.Event()  # serve looks now: a start or a new press
         self.decided, self.rest = threading.Event(), threading.Event()  # pose_running is behind it; it lies still
         self.decided.set()
-        self.report = None  # {phase, reason, at}
+        self.report = dict(phase="stopping", reason="service_restarted", at=time.time())
         self.movement = Movement()  # the one under way, or none's
         self.hold_report = None  # what became of the last operator's hold
 
     def refusal(self, take=False):
         """Why the robot may not be moved home now, or "". A Run's claim or use refuses it unless the movement takes
         the robot (``take``, a person's press)."""
-        state, lease = self.robot.monitor.state(), host.maintenance()
-        take = take or self.robot.homing
+        state = self.robot.monitor.state()
+        take = take or HOME in self.robot.takers
         if not state["monitor"]:
             return "vendor_monitor_down"
         if self.robot.desired.state != "ready":
@@ -104,7 +105,7 @@ class Pose:
             return "claimed"
         if not take and host.marks():
             return "in_use"
-        return "maintenance: %s" % lease["why"] if lease and lease["kind"] else ""
+        return host.maintenance_refusal(host.maintenance())
 
     def unwanted(self):
         """Why the movement under way must not go on, or ""."""
@@ -143,11 +144,11 @@ class Pose:
                 return 409, dict(reason=refused, state=self.robot.monitor.state())
             if held and held.lapsed():
                 return 409, dict(reason="operator_hold_expired")
-            self.movement, self.robot.homing = Movement(held, self.home.label, auto), take
+            self.movement = Movement(held, self.home.label, auto)
             self.moving, self.lowering = True, False
             self.home.set_off(take)
             if take:
-                self.robot.mirror()
+                self.robot.take(HOME)
             self.decided.clear()
             self.rest.clear()
             self.tell("moving", "")
@@ -246,16 +247,15 @@ class Pose:
         self.decided.set()
         self.rest.set()
         self.movement = Movement()
-        if self.robot.homing:  # the Run gets its robot back
-            self.robot.homing = False
-            self.robot.mirror()
+        if HOME in self.robot.takers:
+            self.robot.give_back(HOME)
         self.moving = False  # last: from here on another start may begin
 
     def prepare(self, feed):
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be (a movement
         that takes the robot first waits for the device layer to release the Run's session); why not, or ""."""
         until = time.monotonic() + host.RELEASE_SECONDS  # then on all the same
-        while self.robot.homing and host.DEVICE_MARK in host.marks() and time.monotonic() < until:
+        while HOME in self.robot.takers and host.DEVICE_MARK in host.marks() and time.monotonic() < until:
             refused = self.unwanted()
             if refused:
                 return refused

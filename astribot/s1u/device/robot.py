@@ -17,6 +17,8 @@ LOWERS = {"driver_off": "powered", "power_off": "off", "shut_down": "off", "rest
 BRING_UP_SECONDS = 60.0
 SHUT_DOWN_SECONDS = 30.0
 CLAIM = "rlark.io/robot-claim"
+# What takes the robot from its Run: a maintenance's lease that lowers it, a person's home movement, a repair's step.
+LEASE, HOME, REPAIR = "lease", "home", "repair"
 
 
 class Robot:
@@ -30,10 +32,7 @@ class Robot:
         self.mirroring = threading.Lock()  # the claim file is written from the watch, the convergence and the pose
         self.node = {}  # the Node as last watched: {"labels", "annotations"}, empty until it was read (node_link.watch)
         self.desired, self.monitor = DesiredState(record), Monitor(driver_stop_seconds, self.changed)
-        # What takes the robot from its Run (taken), each written by the part that does it.
-        self.repairing = ""  # the repair pipeline's step under way: nothing else acts then
-        self.leased = False  # a maintenance's lease lowers the robot
-        self.homing = False  # a home movement that takes the robot is under way
+        self.takers = {}  # what takes the robot from its Run now (take): {LEASE | HOME | REPAIR: its step}
         self.before_lowering = None  # called with each button that lowers the robot: Pose stops its movement
 
     def claim(self):
@@ -41,9 +40,22 @@ class Robot:
         return self.node.get("labels", {}).get(CLAIM)
 
     def taken(self, holder):
-        """Whether RLark takes the robot from the Run ``holder`` now: a person's home press, a lowering made while it
-        held the robot, a maintenance that lowers it or a step of the repair pipeline."""
-        return bool(holder) and (holder == self.desired.yielded or self.leased or bool(self.repairing) or self.homing)
+        """Whether RLark takes the robot from the Run ``holder`` now: for one of ``takers``, or by a lowering made while
+        it held the robot."""
+        return bool(holder) and (holder == self.desired.yielded or bool(self.takers))
+
+    @property
+    def repairing(self):
+        """The repair pipeline's step under way, "" for none: nothing else acts then."""
+        return self.takers.get(REPAIR, "")
+
+    def take(self, taker, step=""):
+        self.takers[taker] = step
+        self.mirror()
+
+    def give_back(self, taker):
+        del self.takers[taker]
+        self.mirror()
 
     def mirror(self):
         """The claim of the Node as last watched into CLAIM_FILE for the device layer, withheld while RLark takes the

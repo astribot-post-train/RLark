@@ -31,7 +31,7 @@ def restart_refusal(holder, lease):
     others = ["%s: %s" % (name, why) for name, why in found.items() if not of_its_run.search(why)]
     if others:
         return "in use by others: %s" % "; ".join(others)
-    return "maintenance: %s" % lease["why"] if lease and lease["kind"] else ""
+    return host.maintenance_refusal(lease)
 
 
 class Restart:

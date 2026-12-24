@@ -9,6 +9,7 @@ import host
 import kube
 from desired_state import DESIRED
 from monitor import HEALTH_SECONDS, refusal, unusable
+from robot import LEASE
 
 CLOCK_FILE = Path("/host/clock.json")  # the clock container's last measurement (clock/clock.py)
 # A clock about to lock: the driver waits for it (at most CLOCK_WAIT_SECONDS), since once it runs the clock only slews.
@@ -74,9 +75,11 @@ class Convergence:
             return
         held = bool(lease and lease.get("held"))
         lowered = held and DESIRED.index(lease["power"]) < DESIRED.index(desired)
-        if lowered != self.robot.leased:
-            self.robot.leased = lowered
-            self.robot.mirror()
+        if lowered != (LEASE in self.robot.takers):
+            if lowered:
+                self.robot.take(LEASE)
+            else:
+                self.robot.give_back(LEASE)
         target = lease["power"] if lowered else desired
         down = lowering_step(state, target)
         # A held lease lowers the robot also when it was lowered to its desired state before and started at the
@@ -99,8 +102,9 @@ class Convergence:
 
     def step_up(self, state, target, now, lease):
         """A step up towards ``target``: why none is sent, or ""."""
-        if lease and lease["kind"]:
-            return "maintenance: %s" % lease["why"]
+        held = host.maintenance_refusal(lease)
+        if held:
+            return held
         action = raising_step(state, target)
         if action is None:
             self.stay_up(now)
@@ -141,7 +145,8 @@ class Convergence:
             return "power_off waits: the arms sink for %.0f s after the driver's stop" % sinking
         if action == self.down and now < self.down_again_at:
             return "%s: asked for" % action
-        why = "maintenance: %s" % lease["why"] if self.robot.leased else "the desired state is %s" % target
+        leased = LEASE in self.robot.takers
+        why = host.maintenance_refusal(lease) if leased else "the desired state is %s" % target
         kube.say("%s: %s" % (action, why))
         self.robot.send(action)
         self.up, self.down, self.down_again_at = StepUp(), action, now + DOWN_RETRY_SECONDS

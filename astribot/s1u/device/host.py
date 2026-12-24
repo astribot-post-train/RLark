@@ -32,3 +32,8 @@ def maintenance():
         return None
     lease = json.loads(MAINTENANCE.read_text())
     return lease if lease["kind"] and time.time() < lease["until"] else dict(kind="")
+
+
+def maintenance_refusal(lease):
+    """Why the ``lease`` keeps the robot from what is asked of it, or ""."""
+    return "maintenance: %s" % lease["why"] if lease and lease["kind"] else ""

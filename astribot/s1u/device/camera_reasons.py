@@ -1,6 +1,5 @@
 """What the cameras' recovery (camera_recovery.py) tells an operator: why it gave a camera up, by a code that the repair
 pipeline (fault.py) decides by and in words, and what to check on its USB."""
-import re
 from typing import NamedTuple
 
 
@@ -43,13 +42,3 @@ def wiring_advice(paths):
     head = paths.get("head", "")
     return {view: MISWIRED.of(view, head, view, path).text for view, path in paths.items()
             if view.startswith("wrist") and path.split(".")[0] == head.split(".")[0]}
-
-
-def code_of(camera):
-    """The code of the Reason in a given-up camera's record on the Node. A record written before the codes, still there
-    when a new image starts, says it by how its text begins."""
-    if "reason" in camera:
-        return camera["reason"]
-    said = camera["last_result"] or ""
-    return next((reason.code for reason in (NO_DEVICE, NO_SERVICE, MISWIRED, UNANSWERING)
-                 if said.startswith(re.split("（|%", reason.text)[0])), None)

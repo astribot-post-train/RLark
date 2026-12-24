@@ -29,7 +29,7 @@ import kube  # noqa: E402
 import node_link  # noqa: E402
 import power_service  # noqa: E402
 import vendor_control  # noqa: E402
-from robot import CLAIM  # noqa: E402
+from robot import CLAIM, REPAIR  # noqa: E402
 from robots import pose_of, power_of  # noqa: E402
 
 NONE = dict(kind="")  # the node tuner has spoken and no maintenance holds the robot
@@ -199,10 +199,10 @@ def test_a_roll_call_waits_for_who_works_at_the_station_and_for_a_call(tmp_path)
         service.robot.node.update(annotations={"rlark.io/robot-call": call})
         assert service.roll_call_refusal() == "locate_call_active"
     service.robot.node.update(annotations={})
-    service.robot.repairing = "driver"
+    service.robot.take(REPAIR, "driver")
     assert service.roll_call_refusal() == "station_unavailable"
-    service.robot.repairing = ""
-    service.repair.now["phase"] = "called"
+    service.robot.give_back(REPAIR)
+    service.repair.now.phase = "called"
     assert service.roll_call_refusal() == "locate_call_active"
 
 
@@ -434,9 +434,9 @@ def test_every_refusal_sends_the_vendor_nothing(home, tmp_path):
     service.restart.now = dict(phase="lowering")
     refused("restarting")
     service.restart.now = None
-    service.robot.repairing = "driver"
+    service.robot.take(REPAIR, "driver")
     refused("repairing")
-    service.robot.repairing = ""
+    service.robot.give_back(REPAIR)
     for path, text, reason in (("claim", '{"holder": "run-1"}', "claimed"), ("in-use/fleet", "a Run", "in_use"),
                                ("maintenance", json.dumps(dict(kind="host", why="reboot", until=time.time() + 60)),
                                 "maintenance: reboot")):
@@ -1500,9 +1500,9 @@ def test_a_restart_the_holder_asked_for_lowers_and_raises_the_robot_once_with_it
     sent.clear()
     (tmp_path / "in-use" / "s1u-device").unlink()
     # A step of the repair pipeline drives the robot: nothing is sent beside it.
-    service.robot.repairing = "power"
+    service.robot.takers[REPAIR] = "power"
     assert restart(dict(run, id="21d")) and service.restart.now["error"] == "repair power under way" and not sent
-    service.robot.repairing = ""
+    service.robot.give_back(REPAIR)
     # The holder's power restart: driver off, 5 s for the arms, motors off, 10 s, then up to ready.
     assert restart(dict(run, id="22"))
     assert service.restart.now["phase"] == "done" and service.restart.now["error"] == "", service.restart.now
