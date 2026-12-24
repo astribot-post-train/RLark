@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
@@ -17,7 +16,7 @@ import (
 )
 
 // vendorCameraURL is where an S1U's Orin, at its address on the site's own network, takes a WebRTC offer.
-var vendorCameraURL = func(entry string) string { return "http://" + entry + ":5100/offer" }
+func vendorCameraURL(entry string) string { return "http://" + entry + ":5100/offer" }
 
 // handleVendorCameraOffer answers POST /api/v1/vendor-pages/{address}/offer: the WebRTC offer of the vendor page of
 // the robot at this tunnel address, passed on to the robot's Orin. The vendor's script posts it to 192.168.0.11, which
@@ -54,7 +53,7 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 		return
 	}
 	request.Header.Set("Content-Type", "application/json")
-	answer, err := (&http.Client{Timeout: 15 * time.Second}).Do(request)
+	answer, err := g.vendorCameraClient.Do(request)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, fmt.Sprintf("the robot's Orin at %s: %v", entry, err))
 		return

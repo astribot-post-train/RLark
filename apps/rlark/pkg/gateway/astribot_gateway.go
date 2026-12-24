@@ -30,6 +30,9 @@ type astribotState struct {
 	// registryHTTPClient browses registries: no proxy, no redirects.
 	registryHTTPClient *http.Client
 
+	// vendorCameraClient passes a vendor page's camera offer on to a robot's Orin.
+	vendorCameraClient *http.Client
+
 	// registryImages caches image metadata (registryImageInfo) by registry, repository and manifest digest: a
 	// digest is a content address, so an entry never goes stale; tags are resolved every time.
 	registryImages *lru.Cache
@@ -94,6 +97,7 @@ func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
 // setupAstribot is NewGateway's part for our state.
 func (g *Gateway) setupAstribot() {
 	g.registryImages = lru.New(registryImageCacheEntries)
+	g.vendorCameraClient = &http.Client{Timeout: 15 * time.Second}
 	g.registryHTTPClient = &http.Client{
 		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		Timeout:       15 * time.Second,
