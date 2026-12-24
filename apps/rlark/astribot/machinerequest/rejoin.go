@@ -51,27 +51,27 @@ func (s Service) Rejoin(ctx context.Context, name string, request RejoinRequest,
 	if err != nil {
 		return nil, machineLookupRefusal(err)
 	}
-	machine, refused, err := changeSpec(ctx, s.Machines, found, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
+	change, refused, err := changeSpec(ctx, s.Machines, found, func(machine *stationv1alpha1.Machine) (specChange, *refuse.Refusal) {
 		if machine.Status.ClusterID != request.ClusterID || machine.Status.NodeName == "" || machine.Status.Serial == "" {
-			return nil, errMachineNotJoined
+			return specChange{}, errMachineNotJoined
 		}
 		if machine.Spec.RejoinRequestID == request.RequestID {
-			return nil, nil
+			return specChange{}, nil
 		}
 		if refused := s.rejoinRetryable(ctx, namespace, machine); refused != nil {
-			return nil, refused
+			return specChange{}, refused
 		}
-		change := map[string]any{"rejoinRequestID": request.RequestID, "rejoinRequestedBy": actor}
-		return change, s.rejoinIdentityMatches(ctx, namespace, machine, request.RobotModel)
+		spec := map[string]any{"rejoinRequestID": request.RequestID, "rejoinRequestedBy": actor}
+		return specChange{spec: spec}, s.rejoinIdentityMatches(ctx, namespace, machine, request.RobotModel)
 	})
 	if refused != nil {
 		return nil, refused
 	}
 	// A retry of the same request that raced this one may have set it already.
-	if err != nil && machine.Spec.RejoinRequestID != request.RequestID {
+	if err != nil && change.machine.Spec.RejoinRequestID != request.RequestID {
 		return nil, refuse.New(http.StatusConflict, "REJOIN_REQUEST_CONFLICT", "machine changed while the rejoin was being requested")
 	}
-	return s.rejoinOperation(ctx, namespace, &machine)
+	return s.rejoinOperation(ctx, namespace, &change.machine)
 }
 
 // rejoinRetryable refuses while another rejoin is under way, and a machine neither joined nor admitted after a join

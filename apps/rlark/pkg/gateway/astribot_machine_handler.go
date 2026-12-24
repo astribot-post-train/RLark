@@ -3,20 +3,14 @@ package gateway
 import (
 	"context"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/machinerequest"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // machineNamespace is where the Machines are: with the SiteNetwork.
@@ -61,54 +55,8 @@ func respondMachineChanged(c *gin.Context, change func(ctx context.Context, name
 
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=, newest sighting first, with the classes.
 func (g *Gateway) handleListMachines(c *gin.Context) {
-	ctx := c.Request.Context()
-	list, err := g.machines().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		respondUnavailable(c, refuse.MachineRequestFailed)
-		return
-	}
-	typedClasses, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
-	if err != nil {
-		respondUnavailable(c, refuse.NodeClassRequestFailed)
-		return
-	}
-	classes := map[string]stations.MachineClass{}
-	for _, nc := range typedClasses {
-		class := machineClass(&nc)
-		if class.Access, err = g.classAccess().Of(ctx, &nc); err != nil {
-			respondUnavailable(c, "NodeClass access status request failed")
-			return
-		}
-		classes[nc.Name] = class
-	}
-	joins, err := g.machineRequests().Joins(ctx)
-	if err != nil {
-		respondUnavailable(c, refuse.OperationRequestFailed)
-		return
-	}
-	site, phase := c.Query("site"), c.Query("phase")
-	items := make([]stations.Machine, 0, len(list.Items))
-	for i := range list.Items {
-		view := stations.MachineView(&list.Items[i], joins, classes)
-		if (site == "" || view.Site == site) && (phase == "" || view.Phase == phase) {
-			items = append(items, view)
-		}
-	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].LastSeen > items[j].LastSeen })
-	c.JSON(http.StatusOK, gin.H{"items": items, "classes": classes})
-}
-
-// machineClass is what the list shows of a NodeClass, without its passwords.
-func machineClass(nc *stationv1alpha1.NodeClass) stations.MachineClass {
-	class := stations.MachineClass{
-		Kind: string(nc.Spec.Kind), Model: nc.Spec.Model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints,
-		HasDiscovery:        nc.Spec.Discovery != nil,
-		HostKeyFingerprints: ptr.Deref(nc.Spec.Discovery, stationv1alpha1.NodeClassDiscovery{}).HostKeyFingerprints,
-	}
-	if nc.Spec.Naming != nil {
-		class.Naming, _ = runtime.DefaultUnstructuredConverter.ToUnstructured(nc.Spec.Naming)
-	}
-	return class
+	listing, refused := g.machineRequests().List(c.Request.Context(), g.classAccess(), c.Query("site"), c.Query("phase"))
+	respondResult(c, listing, refused)
 }
 
 // handleAdmitMachines answers POST /api/v1/station/machines/admit: it writes on each Machine (spec.admit) that it is to

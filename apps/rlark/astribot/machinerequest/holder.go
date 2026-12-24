@@ -68,18 +68,14 @@ func (s Service) SetHolder(
 			Status: http.StatusNotFound, AnswerReason: "NoMachine", Message: "no robot joined from the list of machines is this node",
 		}
 	}
-	var was string
-	rule := func(machine *stationv1alpha1.Machine) (change map[string]any, refused *refuse.Refusal) {
-		change, was, refused = s.holderChange(ctx, machine, namespace, request, actor)
-		asked = change != nil
-		return change, refused
-	}
-	_, refused, err := changeSpec(ctx, s.Machines, *joined, rule)
-	if refused != nil || !asked {
+	change, refused, err := changeSpec(ctx, s.Machines, *joined, func(machine *stationv1alpha1.Machine) (specChange, *refuse.Refusal) {
+		return s.holderChange(ctx, machine, namespace, request, actor)
+	})
+	if refused != nil || change.spec == nil {
 		return false, refused
 	}
 	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace,
-		"node", nodeName, "was", was, "now", request.Holder, "offline", request.Offline, "set", err == nil)
+		"node", nodeName, "was", change.was, "now", request.Holder, "offline", request.Offline, "set", err == nil)
 	if apierrors.IsConflict(err) {
 		return false, refuse.ConflictFor("ChangedMeanwhile", "the robot changed meanwhile; try again")
 	}
@@ -89,14 +85,13 @@ func (s Service) SetHolder(
 	return true, nil
 }
 
-// holderChange is what the request changes of the Machine's spec, nil when the robot is held as asked already, and who
-// holds it now.
+// holderChange is what the request changes of the Machine's spec, nothing when the robot is held as asked already.
 func (s Service) holderChange(
 	ctx context.Context, machine *stationv1alpha1.Machine, namespace string, request HolderRequest, actor string,
-) (change map[string]any, was string, refused *refuse.Refusal) {
+) (specChange, *refuse.Refusal) {
 	was, stopped, refused := s.holder(ctx, machine, namespace)
 	if refused != nil || was == request.Holder && !stopped {
-		return nil, was, refused
+		return specChange{}, refused
 	}
 	admit := map[string]any{
 		// Without an admission, the cluster the robot is to change hands in is the one it joined.
@@ -104,7 +99,7 @@ func (s Service) holderChange(
 		"holder":    request.Holder, "offline": request.Offline,
 		"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
 	}
-	return map[string]any{"admit": admit}, was, nil
+	return specChange{spec: map[string]any{"admit": admit}, was: was}, nil
 }
 
 // holder is who holds the robot, and whether its last change of hands stopped; refused while one is under way or when
