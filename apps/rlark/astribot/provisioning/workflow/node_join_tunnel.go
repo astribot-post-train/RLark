@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 
@@ -15,9 +14,6 @@ import (
 
 // tunnelAnswerWithin is how long Station API may stay silent through a tunnel whose peers have shaken hands.
 const tunnelAnswerWithin = 2 * time.Minute
-
-// tunnelStatusScript prints the tunnel's own status as one value.
-const tunnelStatusScript = "/opt/rlark/bin/station-gateway --config /etc/rlark/station/bootstrap.json --status 2>/dev/null | sed 's/^/status=/'\n"
 
 // joinClock is the time the tunnel's wait judges by.
 var joinClock = time.Now
@@ -126,7 +122,7 @@ type tunnelEvidence struct {
 // names the machine (its tunnel has taken the machine's key). The packets of its probe make the machine's kernel shake
 // hands again, which it stops doing 90 s after an unanswered try.
 func (w tunnelWait) look(ctx context.Context, address string, enrolled *stationidentity.KeyIndex) (tunnelEvidence, error) {
-	out, err := w.machine.Run(ctx, tunnelStatusScript+reachProbe(address), nil, nil)
+	out, err := w.machine.Run(ctx, stationReachScript(address, "tunnel_status\nprobe_reach"), nil, nil)
 	if err != nil {
 		return tunnelEvidence{}, err
 	}
@@ -183,11 +179,4 @@ func hasHostReason(output, reason string) bool {
 		}
 	}
 	return false
-}
-
-// reachProbe is a machine's line that says whether it opens a TCP connection to address (host:port). A bash socket,
-// not curl: a machine may have no curl, or a proxy in its environment that would carry the request elsewhere.
-func reachProbe(address string) string {
-	host, port, _ := net.SplitHostPort(address)
-	return "timeout 10 bash -c 'exec 3<>/dev/tcp/" + host + "/" + port + "' 2>/dev/null && echo reached=yes || echo reached=no\n"
 }

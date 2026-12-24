@@ -24,7 +24,9 @@ type InstalledBundle struct {
 // SendInstaller gives the machine Station API's installer, unless the one it holds (of sha256 have) is that one
 // already, and has the machine make its tunnel key, which never leaves it. While it streams, progress is told how
 // much has gone every 5 s.
-func SendInstaller(ctx context.Context, bootstrap BundleSource, machine Machine, registry, have string, progress func(string)) (InstalledBundle, string, error) {
+func SendInstaller(
+	ctx context.Context, bootstrap BundleSource, machine Machine, registry, have string, progress func(string),
+) (InstalledBundle, string, error) {
 	var installed InstalledBundle
 	want, err := bootstrap.BundleDigest(ctx)
 	if err != nil {

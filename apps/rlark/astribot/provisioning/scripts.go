@@ -17,6 +17,8 @@ var (
 	tunnelKeyScript string
 	//go:embed scripts/control-plane.sh
 	controlPlaneScript string
+	//go:embed scripts/login-key.sh
+	loginKeyFunctions string
 )
 
 // Assign sets shell variables, on one line, for a script that follows: names and values in turn.

@@ -22,13 +22,17 @@ type provisionSSH struct {
 
 // DialMachine logs in and checks the account may use sudo. The host must show the hostKey and hostKeyAlgorithm that are
 // not empty; it answers the key shown.
-func DialMachine(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm string) (Machine, string, error) {
+func DialMachine(
+	ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm string,
+) (Machine, string, error) {
 	client, shown, err := nodessh.DialPinned(ctx, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, password)
 	return withSudo(ctx, client, shown, err, machine.User, sudoPassword)
 }
 
 // DialMachineRelay reaches the same pinned host through an authorized relay.
-func DialMachineRelay(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm, relayEndpoint, relayToken string) (Machine, string, error) {
+func DialMachineRelay(
+	ctx context.Context, machine rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, hostKey, hostKeyAlgorithm, relayEndpoint, relayToken string,
+) (Machine, string, error) {
 	client, shown, err := nodessh.DialRelay(ctx, relayEndpoint, machine.Address, int(machine.Port), machine.User, hostKey, hostKeyAlgorithm, relayToken, password)
 	return withSudo(ctx, client, shown, err, machine.User, sudoPassword)
 }
@@ -44,15 +48,13 @@ func DialMachineKey(ctx context.Context, machine rlarkv1alpha1.ClusterProvisionM
 // AuthorizeLoginKey lets RLark's login key log in to the machine as root (sshd lets root in with a key by default).
 func AuthorizeLoginKey(ctx context.Context, machine Machine, key ssh.Signer) error {
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key.PublicKey()))) + " rlark-login"
-	_, err := machine.Run(ctx, "install -d -m 700 /root/.ssh && touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys && "+
-		"{ grep -qxF "+nodessh.Quote(line)+" /root/.ssh/authorized_keys || echo "+nodessh.Quote(line)+" >> /root/.ssh/authorized_keys; }", nil, nil)
+	_, err := machine.Run(ctx, Assign("line", line)+loginKeyFunctions+"authorize_login_key\n", nil, nil)
 	return err
 }
 
 // ForgetLoginKey takes RLark's login key off a machine that is put back, by the name AuthorizeLoginKey gave it.
 func ForgetLoginKey(ctx context.Context, machine Machine) error {
-	_, err := machine.Run(ctx, "[ ! -e /root/.ssh/authorized_keys ] || sed -i --follow-symlinks '/ rlark-login$/d' /root/.ssh/authorized_keys", nil, nil)
-	if err != nil {
+	if _, err := machine.Run(ctx, loginKeyFunctions+"forget_login_key\n", nil, nil); err != nil {
 		return fmt.Errorf("take RLark's login key off the machine: %w", err)
 	}
 	return nil

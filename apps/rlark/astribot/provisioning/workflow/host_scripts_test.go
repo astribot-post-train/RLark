@@ -1,12 +1,15 @@
 package workflow
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -51,7 +54,7 @@ func (h scriptHost) exists(path string) bool {
 
 func (h scriptHost) run(script string) (string, error) {
 	replaced := []string{}
-	for _, dir := range []string{"/var/lib/", "/etc/", "/opt/rlark/", "/run/station"} {
+	for _, dir := range []string{"/var/lib/", "/var/log/", "/etc/", "/opt/rlark/", "/run/station"} {
 		replaced = append(replaced, dir, h.root+dir)
 	}
 	command := exec.Command("sh", "-c", strings.NewReplacer(replaced...).Replace(script))
@@ -118,5 +121,46 @@ func TestOnlyACompleteClusterIsRecorded(t *testing.T) {
 	h.must(provisionHostScript(making, "record_host_cluster"))
 	if !h.exists("var/lib/rlark/cluster-provision.uid.cluster") {
 		t.Fatal("the cluster's UID is not recorded")
+	}
+}
+
+// The code's line runs as the unit, in a log of its own that names the join and ends with the line's exit status, which
+// the unit's state and its receipts read back.
+func TestTheCodesLineRunsAsAUnitWithItsOwnLog(t *testing.T) {
+	h := newScriptHost(t)
+	h.write("var/log/rlark-join.log", "RLARK_SSH_JOIN earlier\n", 0600)
+	h.program("bin/systemctl", "exit 3")
+	h.program("bin/systemd-run", `[ "$*" = "$1 --collect --quiet /bin/sh -c $6" ] && [ "$1" = --unit=rlark-join ] && exec "$4" "$5" "$6"`)
+	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{UID: "join-1"}}
+	h.must(joinUnitScript(j, "start_unit", `echo "it's" '$HOME'; echo 'RLARK_JOIN_NODE_UID box uid-1' | cat; exit 7`))
+	want := "RLARK_SSH_JOIN join-1\nit's $HOME\nRLARK_JOIN_NODE_UID box uid-1\nrlark-join exit 7\n"
+	if log, _ := os.ReadFile(filepath.Join(h.root, sshJoinLog)); string(log) != want {
+		t.Fatalf("log %q", log)
+	}
+	if out := h.must(joinUnitScript(j, "unit_state", "")); out != "last=rlark-join exit 7\n" {
+		t.Fatalf("state %q", out)
+	}
+	if out := h.must(joinUnitScript(j, "unit_receipts", "")); out != "RLARK_SSH_JOIN join-1\nRLARK_JOIN_NODE_UID box uid-1\n" {
+		t.Fatalf("receipts %q", out)
+	}
+	if out := h.must(joinUnitScript(j, "follow_unit", "")); out != want {
+		t.Fatalf("followed %q", out)
+	}
+}
+
+func TestAMachineSaysWhetherItReachesStationAPI(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newScriptHost(t)
+	h.program("opt/rlark/bin/station-gateway", `echo '{"peers":[]}'`)
+	script := stationReachScript(listener.Addr().String(), "tunnel_status\nprobe_reach")
+	if out := h.must(script); out != "status={\"peers\":[]}\nreached=yes\n" {
+		t.Fatalf("listening: %q", out)
+	}
+	_ = listener.Close()
+	if out := h.must(script); out != "status={\"peers\":[]}\nreached=no\n" {
+		t.Fatalf("closed: %q", out)
 	}
 }

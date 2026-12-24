@@ -2,14 +2,14 @@ package workflow
 
 import (
 	_ "embed"
+	"net"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// The scripts a making or a join runs on its machine to claim it, set it up and put it back: shell functions, of which
-// each run calls one.
+// The scripts a making or a join runs on its machine: shell functions, of which a run calls those it needs.
 var (
 	//go:embed scripts/host-claim.sh
 	hostClaimFunctions string
@@ -17,6 +17,10 @@ var (
 	provisionHostFunctions string
 	//go:embed scripts/join-host.sh
 	joinHostFunctions string
+	//go:embed scripts/join-unit.sh
+	joinUnitFunctions string
+	//go:embed scripts/station-reach.sh
+	stationReachFunctions string
 )
 
 // The marker files that name the attempt a host is held by.
@@ -59,4 +63,17 @@ func (h joinHost) script(function string) string {
 		"join_identity", h.identity, "may_reset_worker", mayReset,
 		"inspected_worker", h.inspected.worker, "inspected_marker", h.inspected.markerDigest, "inspected_document", h.inspected.documentDigest) +
 		hostClaimFunctions + joinHostFunctions + function + "\n"
+}
+
+// joinUnitScript calls a function of join-unit.sh for the join; start_unit alone takes a command, the code's line.
+func joinUnitScript(j *rlarkv1alpha1.NodeJoin, function, command string) string {
+	return provisioning.Assign("unit", sshJoinUnit, "log", sshJoinLog, "owner", string(j.UID), "command", command,
+		"attempt_prefix", joinAttemptLogPrefix, "node_uid_prefix", joinNodeUIDLogPrefix, "exit_prefix", sshJoinExit) +
+		joinUnitFunctions + function + "\n"
+}
+
+// stationReachScript calls functions of station-reach.sh for Station API's address (host:port).
+func stationReachScript(address, functions string) string {
+	host, port, _ := net.SplitHostPort(address)
+	return provisioning.Assign("station_host", host, "station_port", port) + stationReachFunctions + functions + "\n"
 }

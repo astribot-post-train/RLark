@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -163,9 +164,10 @@ func (s *joinScene) answer(script string) (string, error) {
 		return "", nil
 	case strings.Contains(script, `echo "hostname=`):
 		return "hostname=box\nos=Ubuntu 22.04\nkernel=5.15\nsystemd=yes\ntar=yes\ncurl=yes\nwireguard=yes\ndiskfree=200000000000\naddress=192.168.22.2\n" + s.precheck, nil
-	case strings.Contains(script, "/dev/tcp/") && !strings.Contains(script, "--status"):
+	case strings.HasSuffix(script, "\n}\nprobe_reach\n"):
 		for address, reached := range s.reach {
-			if reached && strings.Contains(script, "/dev/tcp/"+strings.Replace(address, ":", "/", 1)+"'") {
+			host, port, _ := net.SplitHostPort(address)
+			if reached && strings.HasPrefix(script, "station_host='"+host+"' station_port='"+port+"'\n") {
 				return "reached=yes\n", nil
 			}
 		}
@@ -176,15 +178,15 @@ func (s *joinScene) answer(script string) (string, error) {
 		return "publickey=" + joinKey + "\nca=" + ca + "\n", nil
 	case strings.HasSuffix(script, "\nclaim_tunnel\n"):
 		return "10:00:00 tunnel service started on st-wg0: 10.254.240.6/32\n", nil
-	case strings.Contains(script, "--status 2>/dev/null | sed"):
+	case strings.HasSuffix(script, "\ntunnel_status\nprobe_reach\n"):
 		s.rounds++
 		return s.probe(s.rounds), nil
-	case strings.Contains(script, "&& echo active=yes"):
+	case strings.HasSuffix(script, "\nunit_state\n"):
 		if s.active {
 			return "active=yes\nlast=10:00:02 admitted as box in cluster-a\n", nil
 		}
 		return "last=" + s.last + "\n", nil
-	case strings.Contains(script, "systemd-run --unit="+sshJoinUnit):
+	case strings.HasSuffix(script, "\nstart_unit\n"):
 		j, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(context.Background(), "cluster-a.box", metav1.GetOptions{})
 		if err != nil {
 			return "", err
@@ -200,9 +202,9 @@ func (s *joinScene) answer(script string) (string, error) {
 		_ = unstructured.SetNestedField(admission.Object, "Joined", "status", "phase")
 		_, err = admissions.Update(context.Background(), admission, metav1.UpdateOptions{})
 		return "", err
-	case strings.Contains(script, "grep -E '^("+joinAttemptLogPrefix):
+	case strings.HasSuffix(script, "\nunit_receipts\n"):
 		return s.follow, nil
-	case strings.Contains(script, "tail -n +1 -F "+sshJoinLog):
+	case strings.HasSuffix(script, "\nfollow_unit\n"):
 		return s.follow, nil
 	case strings.HasSuffix(script, "\nclear_tunnel\n"):
 		return "cleared=yes\n", nil
@@ -324,7 +326,7 @@ func TestAMachineThatReachesStationAPIJoinsInStages(t *testing.T) {
 	if node.Labels[acceleratorLabel] != "nvidia" || node.Annotations[gpuModelAnnotation] != "NVIDIA H20" || !strings.Contains(joinStageOf(j, stageGPU).Readback, "2 nvidia.com/gpu allocatable") {
 		t.Fatalf("gpu: labels %v, annotations %v, %+v", node.Labels, node.Annotations, joinStageOf(j, stageGPU))
 	}
-	line := s.box.scripts("systemd-run --unit=" + sshJoinUnit)
+	line := s.box.scripts("\nstart_unit\n")
 	if len(line) != 1 || !strings.Contains(line[0], "https://10.11.14.128:18443/b/") {
 		t.Fatalf("the code's line %q", line)
 	}
@@ -444,7 +446,7 @@ func TestAMachineWhoseTunnelAnswersIsNotGivenItAgain(t *testing.T) {
 	if after.GetResourceVersion() != before.GetResourceVersion() {
 		t.Fatal("the SiteNetwork was written")
 	}
-	if line := s.box.scripts("systemd-run"); len(line) != 1 || !strings.Contains(line[0], "https://10.254.240.1:18443/b/") {
+	if line := s.box.scripts("\nstart_unit\n"); len(line) != 1 || !strings.Contains(line[0], "https://10.254.240.1:18443/b/") {
 		t.Fatalf("the line does not redeem through the tunnel: %q", line)
 	}
 }
@@ -526,7 +528,7 @@ func TestTheTunnelIsWaitedForOnTheEvidenceAndTheInstallersFailureStopsTheJoin(t 
 	if !strings.Contains(admission.GetAnnotations()[stationidentity.AdmissionInstallFailureAnnotation], "FAILED: kubeadm join") {
 		t.Fatalf("annotations %v", admission.GetAnnotations())
 	}
-	if line := s.box.scripts("systemd-run"); len(line) != 1 || !strings.Contains(line[0], "https://10.254.240.1:18443/b/") {
+	if line := s.box.scripts("\nstart_unit\n"); len(line) != 1 || !strings.Contains(line[0], "https://10.254.240.1:18443/b/") {
 		t.Fatalf("the line %q", line)
 	}
 }
@@ -621,8 +623,8 @@ func TestARetryOfInstallFollowsTheUnitThatStillRuns(t *testing.T) {
 	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
-	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("systemd-run")) != 1 {
-		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("systemd-run")))
+	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("\nstart_unit\n")) != 1 {
+		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("\nstart_unit\n")))
 	}
 	if !strings.HasPrefix(keyLogin, "SHA256:box ssh-ed25519 ") || !strings.Contains(s.authorized, strings.TrimPrefix(keyLogin, "SHA256:box ")) {
 		t.Fatalf("key login %q, authorized by %q", keyLogin, s.authorized)
@@ -646,8 +648,8 @@ func TestALineThatEndedWhileTheGatewayWasDownIsNotRunAgain(t *testing.T) {
 	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
-	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || j.Annotations[nodeJoinNodeUID] != "original-native-uid" || len(s.box.scripts("systemd-run")) != 1 {
-		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("systemd-run")))
+	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || j.Annotations[nodeJoinNodeUID] != "original-native-uid" || len(s.box.scripts("\nstart_unit\n")) != 1 {
+		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("\nstart_unit\n")))
 	}
 }
 
@@ -663,7 +665,7 @@ func TestAnEarlierJoinsLogDoesNotEndThisInstall(t *testing.T) {
 	s.follow = earlier
 	lost := true
 	s.box.answer = func(script string) (string, error) {
-		if strings.Contains(script, "systemd-run") {
+		if strings.HasSuffix(script, "\nstart_unit\n") {
 			if lost {
 				lost = false
 				return "", errors.New("connection lost")
@@ -679,8 +681,8 @@ func TestAnEarlierJoinsLogDoesNotEndThisInstall(t *testing.T) {
 	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
-	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("systemd-run")) != 2 {
-		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("systemd-run")))
+	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("\nstart_unit\n")) != 2 {
+		t.Fatalf("status %+v, the line started %d times", j.Status, len(s.box.scripts("\nstart_unit\n")))
 	}
 }
 
@@ -802,7 +804,7 @@ func TestClearingAJoinWithoutATunnelTakesTheLoginKeyOff(t *testing.T) {
 		if code != http.StatusOK || len(out["steps"].([]any)) != 2 || !strings.Contains(out["steps"].([]any)[0].(string), want) {
 			t.Fatalf("clear %s = %d %v", body, code, out)
 		}
-		if removed := strings.Contains(s.authorized, "sed -i") && len(s.box.ran) == 1; removed != strings.Contains(body, "password") {
+		if removed := strings.HasSuffix(s.authorized, "\nforget_login_key\n") && len(s.box.ran) == 1; removed != strings.Contains(body, "password") {
 			t.Fatalf("clear %s ran %q", body, s.box.ran)
 		}
 	}

@@ -241,7 +241,7 @@ func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machin
 	if declared.PublicKey != "" {
 		address = r.g.stationBootstrap.TunnelAddress()
 	}
-	out, err := machine.Run(ctx, reachProbe(address), nil, nil)
+	out, err := machine.Run(ctx, stationReachScript(address, "probe_reach"), nil, nil)
 	reached := err == nil && provisioning.OutputValues(out)["reached"] == "yes"
 	facts := &j.Status.Facts
 	route := "Station API " + address

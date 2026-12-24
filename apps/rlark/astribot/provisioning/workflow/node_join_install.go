@@ -9,7 +9,6 @@ import (
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -28,19 +27,7 @@ const (
 	// joinNodeUIDLogPrefix.
 	joinAttemptLogPrefix = "RLARK_SSH_JOIN "
 	joinNodeUIDLogPrefix = "RLARK_JOIN_NODE_UID "
-
-	joinStateScript    = "systemctl is-active -q " + sshJoinUnit + " && echo active=yes; echo \"last=$(tail -n 1 " + sshJoinLog + " 2>/dev/null)\""
-	joinReceiptsScript = "grep -E '^(" + joinAttemptLogPrefix + "|" + joinNodeUIDLogPrefix + ")' " + sshJoinLog + " || true"
-	joinFollowScript   = "tail -n +1 -F " + sshJoinLog + " 2>/dev/null & t=$!; while systemctl is-active -q " + sshJoinUnit + "; do sleep 1; done; sleep 1; kill $t"
 )
-
-// joinStartScript starts the code's line as the unit. The log of an earlier join goes first, and the attempt header
-// tells this one's from a log that survives all the same.
-func joinStartScript(j *rlarkv1alpha1.NodeJoin, command string) string {
-	header := nodessh.Quote(joinAttemptLogPrefix + string(j.UID))
-	line := "exec >" + sshJoinLog + " 2>&1; printf '%s\\n' " + header + "; (" + command + "); echo \"" + sshJoinExit + "$?\""
-	return "rm -f " + sshJoinLog + " && systemd-run --unit=" + sshJoinUnit + " --collect --quiet /bin/sh -c " + nodessh.Quote(line)
-}
 
 func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (string, error) {
 	machine, err := r.needMachine(ctx)
@@ -49,14 +36,14 @@ func (r *nodeJoinRun) install(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 	}
 	facts := &j.Status.Facts
 	admission := types.NamespacedName{Namespace: r.namespace, Name: j.Spec.NodeName}
-	out, err := machine.Run(ctx, joinStateScript, nil, nil)
+	out, err := machine.Run(ctx, joinUnitScript(j, "unit_state", ""), nil, nil)
 	if err != nil {
 		return "", err
 	}
 	state := provisioning.OutputValues(out)
 	succeeded := false
 	if facts.AdmissionIssuedAt != nil {
-		receipt, err := machine.Run(ctx, joinReceiptsScript, nil, nil)
+		receipt, err := machine.Run(ctx, joinUnitScript(j, "unit_receipts", ""), nil, nil)
 		if err != nil {
 			return "", err
 		}
@@ -105,7 +92,7 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	if err := r.saveFacts(ctx); err != nil {
 		return fmt.Errorf("record the issued code: %w", err)
 	}
-	if out, err := machine.Run(ctx, joinStartScript(j, issued.Command), nil, nil); err != nil {
+	if out, err := machine.Run(ctx, joinUnitScript(j, "start_unit", issued.Command), nil, nil); err != nil {
 		return fmt.Errorf("start the join on the machine (is one already running?): %s: %w", strings.TrimSpace(out), err)
 	}
 	return nil
@@ -115,7 +102,7 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 func (r *nodeJoinRun) followInstall(ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin, admission types.NamespacedName) (string, error) {
 	last, status := "", ""
 	var receipts []string
-	_, err := machine.Run(ctx, joinFollowScript, nil, func(line string) {
+	_, err := machine.Run(ctx, joinUnitScript(j, "follow_unit", ""), nil, func(line string) {
 		if strings.HasPrefix(line, joinAttemptLogPrefix) || strings.HasPrefix(line, joinNodeUIDLogPrefix) {
 			receipts = append(receipts, line)
 			return
