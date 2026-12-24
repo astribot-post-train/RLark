@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
@@ -41,6 +43,23 @@ func TestADrainIsOfTheExactNodeAndOfNoControlPlane(t *testing.T) {
 			}
 		})
 	}
+}
+
+// memberSelectingPods is a member cluster that lists the pods of a node by spec.nodeName, as an API server does.
+func memberSelectingPods(objects ...runtime.Object) *fake.Clientset {
+	member := fake.NewSimpleClientset(objects...)
+	member.PrependReactor("list", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
+		list, err := member.Tracker().List(action.GetResource(), corev1.SchemeGroupVersion.WithKind("Pod"), action.GetNamespace())
+		if err != nil {
+			return true, nil, err
+		}
+		selector, pods := action.(ktesting.ListAction).GetListRestrictions().Fields, list.(*corev1.PodList)
+		pods.Items = slices.DeleteFunc(pods.Items, func(pod corev1.Pod) bool {
+			return !selector.Matches(fields.Set{"spec.nodeName": pod.Spec.NodeName})
+		})
+		return true, pods, nil
+	})
+	return member
 }
 
 // drainOnce is one pass of a drain (DrainWorker or ForceDrainWorker) of the node n as it is now.
@@ -86,6 +105,21 @@ func TestDrainWorkerRespectsEvictionAndRecovers(t *testing.T) {
 	}
 	if done, err := drainOnce(t, client, DrainWorker); err != nil || !done {
 		t.Fatalf("completed pass: done=%v err=%v", done, err)
+	}
+}
+
+func TestDrainWorkerEvictsNothingOfANodeThatTookTheName(t *testing.T) {
+	controller := true
+	client := fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "new"}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default", UID: "pod", OwnerReferences: []metav1.OwnerReference{{UID: "owner", Controller: &controller}}}, Spec: corev1.PodSpec{NodeName: "n"}})
+	read := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", UID: "old"}, Spec: corev1.NodeSpec{Unschedulable: true}}
+	if done, err := DrainWorker(context.Background(), client, read); done || !errors.Is(err, ErrNodeIdentityChanged) {
+		t.Fatalf("a replaced node: %v %v", done, err)
+	}
+	for _, action := range client.Actions() {
+		if action.GetSubresource() == "eviction" {
+			t.Fatal("a pod of the node that took the name was evicted")
+		}
 	}
 }
 

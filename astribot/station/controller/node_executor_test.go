@@ -58,7 +58,7 @@ func TestNodeLifecycleExecutorDrain(t *testing.T) {
 	member := &memberClientStub{client: fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "uid"}})}
 	executor := &NodeLifecycleExecutor{Members: member, PeerCleaner: checkedPeerCleaner{}}
 	op := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
-	done, uid, err := executor.Execute(context.Background(), op, "Drain")
+	done, uid, err := executor.Execute(context.Background(), op, stageDrain)
 	if err != nil || !done || uid != "uid" || member.cluster != "cluster" {
 		t.Fatalf("drain: %v %q %v", done, uid, err)
 	}
@@ -70,18 +70,18 @@ func TestNodeLifecycleExecutorVerifyJoinedNode(t *testing.T) {
 	member := &memberClientStub{client: fake.NewSimpleClientset(node)}
 	executor := &NodeLifecycleExecutor{Members: member}
 	op := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster", NodeName: "worker"}, Status: stationv1alpha1.NodeOperationStatus{NodeUID: "uid"}}
-	if done, _, err := executor.Execute(ctx, op, "VerifyNode"); err != nil || done {
+	if done, _, err := executor.Execute(ctx, op, stageVerifyNode); err != nil || done {
 		t.Fatalf("unready: %v %v", done, err)
 	}
 	node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
 	if _, err := member.client.CoreV1().Nodes().UpdateStatus(ctx, node, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if done, _, err := executor.Execute(ctx, op, "VerifyNode"); err != nil || !done {
+	if done, _, err := executor.Execute(ctx, op, stageVerifyNode); err != nil || !done {
 		t.Fatalf("ready: %v %v", done, err)
 	}
 	op.Status.NodeUID = "old"
-	if _, _, err := executor.Execute(ctx, op, "VerifyNode"); !errors.Is(err, ErrNodeIdentityChanged) {
+	if _, _, err := executor.Execute(ctx, op, stageVerifyNode); !errors.Is(err, ErrNodeIdentityChanged) {
 		t.Fatalf("replaced: %v", err)
 	}
 }
@@ -92,16 +92,16 @@ func TestNodeLifecycleExecutorVerifyRLarkRequiresCurrentNodeIdentity(t *testing.
 	readiness := &joinedReadinessStub{}
 	executor := &NodeLifecycleExecutor{Members: member, JoinedReadiness: readiness}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: "agent"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster", NodeName: "worker"}, Status: stationv1alpha1.NodeOperationStatus{NodeUID: "uid"}}
-	if done, _, err := executor.Execute(ctx, op, "VerifyRLark"); err != nil || done || readiness.nodeUID != "uid" {
+	if done, _, err := executor.Execute(ctx, op, stageVerifyRLark); err != nil || done || readiness.nodeUID != "uid" {
 		t.Fatalf("pending: done=%v err=%v uid=%q", done, err, readiness.nodeUID)
 	}
 	readiness.ready = true
-	if done, uid, err := executor.Execute(ctx, op, "VerifyRLark"); err != nil || !done || uid != "uid" {
+	if done, uid, err := executor.Execute(ctx, op, stageVerifyRLark); err != nil || !done || uid != "uid" {
 		t.Fatalf("ready: done=%v uid=%q err=%v", done, uid, err)
 	}
 	op.Status.NodeUID = "old"
 	readiness.nodeUID = ""
-	if _, _, err := executor.Execute(ctx, op, "VerifyRLark"); !errors.Is(err, ErrNodeIdentityChanged) || readiness.nodeUID != "" {
+	if _, _, err := executor.Execute(ctx, op, stageVerifyRLark); !errors.Is(err, ErrNodeIdentityChanged) || readiness.nodeUID != "" {
 		t.Fatalf("replaced: %v", err)
 	}
 }
@@ -126,12 +126,12 @@ func TestNodeLifecycleExecutorDeleteWaitsAndRejectsReplacement(t *testing.T) {
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
 	// A member Node its finalizers keep is waited for.
 	clientset.PrependReactor("delete", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
-	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || done {
+	if done, _, err := executor.Execute(ctx, op, stageDeleteNode); err != nil || done {
 		t.Fatalf("delete must wait: done=%v err=%v", done, err)
 	}
 	clientset.ReactionChain = clientset.ReactionChain[1:]
 	// The member Node is gone; the management plane's Node of it goes after it, and its finalizers are waited for too.
-	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || done {
+	if done, _, err := executor.Execute(ctx, op, stageDeleteNode); err != nil || done {
 		t.Fatalf("the management plane's Node: done=%v err=%v", done, err)
 	}
 	kept := listed.DeepCopy()
@@ -142,17 +142,17 @@ func TestNodeLifecycleExecutorDeleteWaitsAndRejectsReplacement(t *testing.T) {
 	if err := management.Update(ctx, kept); err != nil {
 		t.Fatal(err)
 	}
-	for _, stage := range []string{"DeleteNode", "VerifyRemoval"} {
+	for _, stage := range []operationStage{stageDeleteNode, stageVerifyRemoval} {
 		if done, _, err := executor.Execute(ctx, op, stage); err != nil || !done {
-			t.Fatalf("%s of a deleted node: done=%v err=%v", stage, done, err)
+			t.Fatalf("%s of a deleted node: done=%v err=%v", stage.name, done, err)
 		}
 	}
 	if _, err := member.client.CoreV1().Nodes().Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "new"}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, stage := range []string{"Preflight", "DeleteNode", "VerifyRemoval"} {
+	for _, stage := range []operationStage{stageRemovable, stageDeleteNode, stageVerifyRemoval} {
 		if _, _, err := executor.Execute(ctx, op, stage); !errors.Is(err, ErrNodeIdentityChanged) {
-			t.Fatalf("replacement at %s: %v", stage, err)
+			t.Fatalf("replacement at %s: %v", stage.name, err)
 		}
 	}
 }
@@ -167,7 +167,7 @@ func TestDeleteNodeOfNodesWithoutFinalizersEndsInOnePass(t *testing.T) {
 	management := ctrlfake.NewClientBuilder().WithScheme(rlarkScheme()).WithObjects(listed).Build()
 	executor := &NodeLifecycleExecutor{Members: member, Management: asStationController(t, management)}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
-	if done, uid, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || !done || uid != "uid" {
+	if done, uid, err := executor.Execute(ctx, op, stageDeleteNode); err != nil || !done || uid != "uid" {
 		t.Fatalf("one pass: done=%v uid=%q err=%v", done, uid, err)
 	}
 	if _, err := member.client.CoreV1().Nodes().Get(ctx, "worker", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
@@ -189,7 +189,7 @@ func TestAReturnedRobotsNodeMadeAgainBeforeItsStatusGoes(t *testing.T) {
 	executor := &NodeLifecycleExecutor{Members: member, Management: asStationController(t, management)}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
-	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || !done {
+	if done, _, err := executor.Execute(ctx, op, stageDeleteNode); err != nil || !done {
 		t.Fatalf("return: done=%v err=%v", done, err)
 	}
 	if err := management.Get(ctx, client.ObjectKeyFromObject(echo), echo.DeepCopy()); !apierrors.IsNotFound(err) {
@@ -199,7 +199,7 @@ func TestAReturnedRobotsNodeMadeAgainBeforeItsStatusGoes(t *testing.T) {
 	management = ctrlfake.NewClientBuilder().WithScheme(rlarkScheme()).WithObjects(echo).Build()
 	executor.Management = management
 	op.Spec.Action = "Remove"
-	if _, _, err := executor.Execute(ctx, op, "DeleteNode"); !errors.Is(err, ErrNodeIdentityChanged) {
+	if _, _, err := executor.Execute(ctx, op, stageDeleteNode); !errors.Is(err, ErrNodeIdentityChanged) {
 		t.Fatalf("remove: %v", err)
 	}
 }
@@ -223,10 +223,10 @@ func TestDeleteNodeReadsAgainWhenTheAgentWroteTheNodeMeanwhile(t *testing.T) {
 	executor := &NodeLifecycleExecutor{Members: &memberClientStub{client: fake.NewSimpleClientset()}, Management: asStationController(t, management)}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Return", ClusterID: "cluster", NodeName: "worker", NodeUID: "uid"}}
-	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); !apierrors.IsConflict(err) || done {
+	if done, _, err := executor.Execute(ctx, op, stageDeleteNode); !apierrors.IsConflict(err) || done {
 		t.Fatalf("a conflict, which the operation reads again after: done=%v err=%v", done, err)
 	}
-	if done, _, err := executor.Execute(ctx, op, "DeleteNode"); err != nil || !done {
+	if done, _, err := executor.Execute(ctx, op, stageDeleteNode); err != nil || !done {
 		t.Fatalf("then deleted: done=%v err=%v", done, err)
 	}
 }
@@ -243,7 +243,7 @@ func TestUIDBoundRemovalKeepsReplacementManagementRecords(t *testing.T) {
 			_ = rlarkv1alpha1.AddToScheme(scheme)
 			key := client.ObjectKey{Namespace: testNamespace, Name: "worker"}
 			var replacement client.Object
-			stage := "DeleteNode"
+			stage := stageDeleteNode
 			if record == "management Node" {
 				listed := &rlarkv1alpha1.Node{}
 				listed.SetNamespace(key.Namespace)
@@ -252,7 +252,7 @@ func TestUIDBoundRemovalKeepsReplacementManagementRecords(t *testing.T) {
 				listed.Status.KubernetesNodeUID = "replacement-native"
 				replacement = listed
 			} else {
-				stage = "VerifyRemoval"
+				stage = stageVerifyRemoval
 				replacement = &stationv1alpha1.NetworkEnrollment{
 					ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name, UID: "replacement-record"},
 					Spec:       stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "cluster", NodeUID: "replacement-native"},
@@ -263,7 +263,7 @@ func TestUIDBoundRemovalKeepsReplacementManagementRecords(t *testing.T) {
 			op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace},
 				Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster", NodeName: "worker", NodeUID: "original-native"}}
 			if _, _, err := executor.Execute(ctx, op, stage); !errors.Is(err, ErrNodeIdentityChanged) {
-				t.Fatalf("replacement should block %s: %v", stage, err)
+				t.Fatalf("replacement should block %s: %v", stage.name, err)
 			}
 			if err := management.Get(ctx, key, replacement); err != nil || replacement.GetUID() != "replacement-record" {
 				t.Fatalf("replacement was modified: %s %v", replacement.GetUID(), err)

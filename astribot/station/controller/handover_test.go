@@ -85,13 +85,13 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 		}
 		return stored.Spec.Labels[stationv1alpha1.RobotHolderLabel]
 	}
-	run := func(stage string) (bool, error) {
-		done, _, err := driver.Execute(ctx, op, stage)
+	run := func(stage operationStage) (bool, error) {
+		done, _, err := stage.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op)
 		return done, err
 	}
 	// The vendor's software has it: refused with what it says, and the robot stays the vendor's.
 	said["# idle.sh"] = "busy=厂商遥操作在跑\n"
-	if done, err := run("Idle"); done || !errors.Is(err, ErrVendorBusy) || !strings.Contains(err.Error(), "厂商遥操作在跑") || holder() != stationv1alpha1.RobotHeldVendor {
+	if done, err := run(stageIdle); done || !errors.Is(err, ErrVendorBusy) || !strings.Contains(err.Error(), "厂商遥操作在跑") || holder() != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("a busy robot: %v %v, held by %s", done, err, holder())
 	}
 	said["# idle.sh"] = "power=ready\nbusy=\n"
@@ -110,28 +110,28 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	conflicted.Writer = interceptor.NewClient(management, interceptor.Funcs{Update: func(_ context.Context, _ client.WithWatch, object client.Object, _ ...client.UpdateOption) error {
 		return apierrors.NewConflict(schema.GroupResource{Resource: "nodeadmissions"}, object.GetName(), errors.New("modified"))
 	}})
-	if done, _, err := conflicted.Execute(ctx, op, "Idle"); done || !apierrors.IsConflict(err) || holder() != stationv1alpha1.RobotHeldVendor {
+	if done, _, err := stageIdle.run(&NodeLifecycleExecutor{Installer: conflicted}, ctx, op); done || !apierrors.IsConflict(err) || holder() != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("a conflicting idle: %v %v, held by %s", done, err, holder())
 	}
 	// Wanted as it is, so that nothing lowers or raises it.
-	if done, err := run("Idle"); !done || err != nil || holder() != stationv1alpha1.RobotHeldRLark || !strings.HasPrefix(power(), "ready.") {
+	if done, err := run(stageIdle); !done || err != nil || holder() != stationv1alpha1.RobotHeldRLark || !strings.HasPrefix(power(), "ready.") {
 		t.Fatalf("an idle robot: %v %v, held by %s, wanted %s", done, err, holder(), power())
 	}
 	said["# settle.sh"] = "wait=节点规格还没装上\n"
-	if done, err := run("Settle"); done || err != nil {
+	if done, err := run(stageSettle); done || err != nil {
 		t.Fatalf("a profile that is not there yet: %v %v", done, err)
 	}
 	said["# settle.sh"] = "wait=\n"
-	if done, err := run("Settle"); !done || err != nil {
+	if done, err := run(stageSettle); !done || err != nil {
 		t.Fatalf("settled: %v %v", done, err)
 	}
 	// Somebody uses it: it stays RLark's, and nothing of its entry device is taken back.
 	said["# release.sh"] = "busy=机器人在用\n"
-	if done, err := run("Park"); done || !errors.Is(err, ErrVendorBusy) || len(robot.entryScripts) != 0 {
+	if done, err := run(stagePark); done || !errors.Is(err, ErrVendorBusy) || len(robot.entryScripts) != 0 {
 		t.Fatalf("a robot in use: %v %v %q", done, err, robot.entryScripts)
 	}
 	said["# release.sh"] = "busy=\n"
-	if done, err := run("Park"); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") || holder() != stationv1alpha1.RobotHeldRLark ||
+	if done, err := run(stagePark); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") || holder() != stationv1alpha1.RobotHeldRLark ||
 		!strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# vendor.sh\n# restore.sh\n") {
 		t.Fatalf("park: %v %v %q", done, err, robot.entryScripts)
 	}
@@ -147,10 +147,10 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	if err := management.Update(ctx, stored); err != nil {
 		t.Fatal(err)
 	}
-	if done, _, err := driver.Execute(ctx, tunneled, "Park"); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") {
+	if done, _, err := stagePark.run(&NodeLifecycleExecutor{Installer: driver}, ctx, tunneled); !done || err != nil || !strings.Contains(strings.Join(robot.entryScripts, ""), "# release-entry.sh") {
 		t.Fatalf("park through the tunnel: %v %v %q", done, err, robot.entryScripts)
 	}
-	if done, _, err := driver.Execute(ctx, tunneled, "Settle"); !done || err != nil {
+	if done, _, err := stageSettle.run(&NodeLifecycleExecutor{Installer: driver}, ctx, tunneled); !done || err != nil {
 		t.Fatalf("settle through the tunnel: %v %v", done, err)
 	}
 	// One that takes the connection and never answers is not waited out: the tunnel is tried beside it.
@@ -168,12 +168,12 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	}()
 	tunneled.Spec.SSH.Jump.Address = "127.0.0.3"
 	began := time.Now()
-	if done, _, err := driver.Execute(ctx, tunneled, "Settle"); !done || err != nil || time.Since(began) > 5*time.Second {
+	if done, _, err := stageSettle.run(&NodeLifecycleExecutor{Installer: driver}, ctx, tunneled); !done || err != nil || time.Since(began) > 5*time.Second {
 		t.Fatalf("settle beside a silent entry device: %v %v after %s", done, err, time.Since(began))
 	}
 	// Nor does a site's hub that refuses at once, its relay starting anew, keep RLark from the tunnel.
 	tunneled.Spec.SSH.Jump.Via = "127.0.0.4:1"
-	if done, _, err := driver.Execute(ctx, tunneled, "Settle"); !done || err != nil {
+	if done, _, err := stageSettle.run(&NodeLifecycleExecutor{Installer: driver}, ctx, tunneled); !done || err != nil {
 		t.Fatalf("settle beside a hub that does not answer: %v %v", done, err)
 	}
 	kept := func() string {
@@ -188,14 +188,14 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	hold := op.DeepCopy()
 	hold.Spec.NodeClass = "absent"
 	executor := &NodeLifecycleExecutor{Management: driver.Writer, Reader: driver.Reader, Now: driver.Now, Installer: driver}
-	if done, _, err := executor.Execute(ctx, hold, "Hold"); !done || err != nil || holder() != stationv1alpha1.RobotHeldVendor || kept() == "" {
+	if done, _, err := executor.Execute(ctx, hold, stageHold); !done || err != nil || holder() != stationv1alpha1.RobotHeldVendor || kept() == "" {
 		t.Fatalf("hold: %v %v, held by %s, kept %q", done, err, holder(), kept())
 	}
 	said["# resume.sh"] = "install-spec=v1-abc.f00d\ngone=\n"
-	if done, _, err := conflicted.Execute(ctx, op, "Resume"); done || !apierrors.IsConflict(err) || holder() != stationv1alpha1.RobotHeldVendor {
+	if done, _, err := stageResume.run(&NodeLifecycleExecutor{Installer: conflicted}, ctx, op); done || !apierrors.IsConflict(err) || holder() != stationv1alpha1.RobotHeldVendor {
 		t.Fatalf("a conflicting resume: %v %v, held by %s", done, err, holder())
 	}
-	if done, err := run("Resume"); !done || err != nil || holder() != stationv1alpha1.RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "POWER="+power()+"\n# resume.sh") {
+	if done, err := run(stageResume); !done || err != nil || holder() != stationv1alpha1.RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "POWER="+power()+"\n# resume.sh") {
 		t.Fatalf("resume: %v %v, held by %s", done, err, holder())
 	}
 	recorded := &stationv1alpha1.NodeOperation{}
@@ -205,7 +205,7 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	// The Node it registers is a new one: the installer's annotations are written on it again, without a login.
 	scripts := len(robot.nodeScripts)
 	op.Status.NodeUID = "node-uid"
-	if done, err := run("Declare"); !done || err != nil || len(robot.nodeScripts) != scripts {
+	if done, err := run(stageDeclare); !done || err != nil || len(robot.nodeScripts) != scripts {
 		t.Fatalf("declare: %v %v %q", done, err, robot.nodeScripts[scripts:])
 	}
 	node, err := member.CoreV1().Nodes().Get(ctx, "s1u-314", metav1.GetOptions{})
@@ -214,14 +214,14 @@ func TestARobotIsTakenOverAndReturnedByItsAddonsScripts(t *testing.T) {
 	}
 	// Its components are gone: it is its vendor's again, and is joined in full when it is asked for again.
 	said["# resume.sh"] = "gone=/etc/kubernetes/kubelet.conf\n"
-	if done, err := run("Resume"); done || !errors.Is(err, ErrInstallerFailed) || holder() != stationv1alpha1.RobotHeldVendor || kept() != "" {
+	if done, err := run(stageResume); done || !errors.Is(err, ErrInstallerFailed) || holder() != stationv1alpha1.RobotHeldVendor || kept() != "" {
 		t.Fatalf("a robot without its components: %v %v, held by %s, kept %q", done, err, holder(), kept())
 	}
 	// A machine joined for RLark straight away has no management Node yet: its vendor's software lets go all the same.
 	if err := management.Delete(ctx, managed); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := run("Idle"); !done || err != nil || holder() != stationv1alpha1.RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# vendor.sh\n# idle.sh\n") {
+	if done, err := run(stageIdle); !done || err != nil || holder() != stationv1alpha1.RobotHeldRLark || !strings.Contains(robot.nodeScripts[len(robot.nodeScripts)-1], "# vendor.sh\n# idle.sh\n") {
 		t.Fatalf("idle before the robot is a Node: %v %v, held by %s", done, err, holder())
 	}
 }

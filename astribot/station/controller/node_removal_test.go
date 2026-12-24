@@ -65,12 +65,12 @@ func TestARemovalLogsInNowhere(t *testing.T) {
 		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}}}
 	member := kubefake.NewSimpleClientset(node)
 	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, PeerCleaner: checkedPeerCleaner{}}
-	if done, uid, err := executor.Execute(ctx, op, "Preflight"); !done || uid != "node-uid" || err != nil {
+	if done, uid, err := executor.Execute(ctx, op, stageRemovable); !done || uid != "node-uid" || err != nil {
 		t.Fatalf("a node that no longer reports: %v %q %v", done, uid, err)
 	}
 	node.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
 	_, _ = member.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{})
-	if _, _, err := executor.Execute(ctx, op, "Preflight"); !errors.Is(err, ErrNodeDrainBlocked) {
+	if _, _, err := executor.Execute(ctx, op, stageRemovable); !errors.Is(err, ErrNodeDrainBlocked) {
 		t.Fatalf("a control plane: %v", err)
 	}
 }
@@ -84,7 +84,7 @@ func TestADrainOfANodeThatNoLongerReportsDeletesItsPods(t *testing.T) {
 	member := kubefake.NewSimpleClientset(node, pod)
 	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, PeerCleaner: checkedPeerCleaner{}}
 	op := &stationv1alpha1.NodeOperation{Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "n", NodeUID: "node-uid"}}
-	if done, _, err := executor.Execute(ctx, op, "Drain"); !done || err != nil {
+	if done, _, err := executor.Execute(ctx, op, stageDrain); !done || err != nil {
 		t.Fatalf("drain: %v %v", done, err)
 	}
 	for _, action := range member.Actions() {
@@ -111,7 +111,7 @@ func TestForceDrainDeletesWhatNoKubeletWillStop(t *testing.T) {
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "proxy", UID: "p3", OwnerReferences: owned("DaemonSet", "kube-proxy")}, Spec: corev1.PodSpec{NodeName: "n"}},
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "jobs", Name: "elsewhere", UID: "p4"}, Spec: corev1.PodSpec{NodeName: "other"}},
 	}
-	member := kubefake.NewSimpleClientset(pods...)
+	member := memberSelectingPods(pods...)
 	// A pod its finalizers keep is still listed after its delete: the drain looks again.
 	member.PrependReactor("delete", "pods", func(ktesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
 	if done, err := drainOnce(t, member, ForceDrainWorker); done || err != nil {
@@ -337,9 +337,9 @@ func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 	executor := &NodeLifecycleExecutor{Members: nodeMemberClients{"cluster-a": member}, Management: asStationController(t, c), PeerCleaner: checkedPeerCleaner{release, &checked}}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, UID: "op-uid"},
 		Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "cailiang-desktop"}}
-	for _, stage := range []string{"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode"} {
+	for _, stage := range []operationStage{stageRemovable, stagePowerOff, stageDrain, stageRemovePeer, stageReset, stageDeleteNode} {
 		if done, uid, err := executor.Execute(ctx, op, stage); !done || uid != "" || err != nil {
-			t.Fatalf("%s of a name without a Node: %v %q %v", stage, done, uid, err)
+			t.Fatalf("%s of a name without a Node: %v %q %v", stage.name, done, uid, err)
 		}
 	}
 	stored := &stationv1alpha1.NetworkEnrollment{}
@@ -349,7 +349,7 @@ func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKeyFromObject(unfinished), &stationv1alpha1.NodeAdmission{}); err == nil {
 		t.Fatal("the admission that never made a node must be cleared")
 	}
-	if done, _, err := executor.Execute(ctx, op, "VerifyRemoval"); !done || err != nil {
+	if done, _, err := executor.Execute(ctx, op, stageVerifyRemoval); !done || err != nil {
 		t.Fatalf("VerifyRemoval of a name without a Node: %v %v", done, err)
 	}
 	if err := c.Get(ctx, client.ObjectKeyFromObject(stale), stored); err == nil {
@@ -361,7 +361,7 @@ func TestARemovalOfANameWithoutANodeClearsWhatRLarkKeepsOfIt(t *testing.T) {
 
 	// The Node a removal by name finds is the one it goes on with.
 	_, _ = member.CoreV1().Nodes().Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "cailiang-desktop", UID: "found-uid"}}, metav1.CreateOptions{})
-	if done, uid, err := executor.Execute(ctx, op, "Preflight"); !done || uid != "found-uid" || err != nil {
+	if done, uid, err := executor.Execute(ctx, op, stageRemovable); !done || uid != "found-uid" || err != nil {
 		t.Fatalf("a Node found by name: %v %q %v", done, uid, err)
 	}
 	op.Spec.NodeUID = ""

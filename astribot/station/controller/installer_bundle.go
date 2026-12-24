@@ -21,26 +21,17 @@ var receiveInstallerScript string
 func (d *InstallerJoinDriver) bundle(withoutImages bool) (file, digest string, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	file = d.BundleFile
-	if withoutImages {
-		file = filepath.Join(os.TempDir(), "installer-without-images.tar")
+	if !withoutImages {
+		if d.digest == "" {
+			d.digest, err = installerDigest(d.BundleFile)
+		}
+		return d.BundleFile, d.digest, err
 	}
-	if digest = d.digests[withoutImages]; digest != "" {
-		return file, digest, nil
+	file = filepath.Join(os.TempDir(), "installer-without-images.tar")
+	if d.digestWithoutImages == "" {
+		d.digestWithoutImages, err = writeWithoutImages(file, d.BundleFile)
 	}
-	if withoutImages {
-		digest, err = writeWithoutImages(file, d.BundleFile)
-	} else {
-		digest, err = installerDigest(d.BundleFile)
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if d.digests == nil {
-		d.digests = map[bool]string{}
-	}
-	d.digests[withoutImages] = digest
-	return file, digest, nil
+	return file, d.digestWithoutImages, err
 }
 
 func installerDigest(installer string) (string, error) {

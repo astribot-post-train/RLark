@@ -31,16 +31,16 @@ func (l robotLogin) close() {
 	l.accounts.clear()
 }
 
-// onRobot is a change of hands' stage, which is logged in to the robot throughout.
-func onRobot(run func(machineStage, context.Context, robotLogin) (done bool, nodeUID string, err error)) machineStageRun {
-	return func(s machineStage, ctx context.Context) (done bool, nodeUID string, err error) {
+// onRobot is onMachine for a stage of a change of hands, which is logged in to the robot throughout.
+func onRobot(run func(machineStage, context.Context, robotLogin) (done bool, nodeUID string, err error)) stageRun {
+	return onMachine(func(s machineStage, ctx context.Context) (done bool, nodeUID string, err error) {
 		robot, err := s.dialRobot(ctx)
 		if err != nil {
 			return false, "", err
 		}
 		defer robot.close()
 		return run(s, ctx, robot)
-	}
+	})
 }
 
 // dialRobot logs in to a robot's computer for a change of hands, and says how its entry device is reached. A robot

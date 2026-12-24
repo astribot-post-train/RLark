@@ -30,7 +30,7 @@ func apiUnreachable(err error) bool {
 // real cause is an offline cluster or an API endpoint on the node itself.
 // The removal and verify stages wait on the member API; a Join's others use SSH.
 func memberClusterUnreachable(stage string, err error) bool {
-	asksMember := slices.Contains(stagesOfKind[kindRemove], stage) || slices.Contains(verifyStages, stage)
+	asksMember := slices.Contains(stageNames(kindRemove), stage) || slices.Contains(verifyStages, stage)
 	return asksMember && apiUnreachable(err)
 }
 

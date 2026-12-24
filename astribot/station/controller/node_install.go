@@ -57,9 +57,8 @@ type InstallerJoinDriver struct {
 	StationAPI, CAFile string
 	Now                func() time.Time
 
-	// digests are those of the installer with its images and without them.
-	mu      sync.Mutex
-	digests map[bool]string
+	mu                          sync.Mutex
+	digest, digestWithoutImages string // of the installer; empty until computed
 }
 
 // machineStage is one pass of a stage that logs in to the operation's machine.
@@ -69,53 +68,33 @@ type machineStage struct {
 	op *stationv1alpha1.NodeOperation
 }
 
-type machineStageRun func(machineStage, context.Context) (done bool, nodeUID string, err error)
+// onMachine is a stage on the operation's machine, with the accounts of its class.
+func onMachine(run func(machineStage, context.Context) (done bool, nodeUID string, err error)) stageRun {
+	return func(e *NodeLifecycleExecutor, ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
+		machine, err := e.Installer.Access.machine(ctx, op.Spec.NodeClass, MachineAddress{
+			Entry:        op.Spec.SSH.Jump.Address,
+			EntryHostKey: op.Spec.SSH.Jump.HostKeyFingerprint,
+			Via:          op.Spec.SSH.Jump.Via,
+			NodeHostKey:  op.Spec.SSH.HostKeyFingerprint,
+		})
+		if err != nil {
+			return false, "", err
+		}
+		defer machine.accounts.clear()
+		return run(machineStage{InstallerJoinDriver: e.Installer, classMachine: machine, op: op}, ctx)
+	}
+}
 
-// onNode is a stage that is logged in to the computer behind the entry device throughout.
-func onNode(run func(machineStage, context.Context, *ssh.Client, []byte) (done bool, nodeUID string, err error)) machineStageRun {
-	return func(s machineStage, ctx context.Context) (done bool, nodeUID string, err error) {
+// onNode is onMachine for a stage that is logged in to the computer behind the entry device throughout.
+func onNode(run func(machineStage, context.Context, *ssh.Client, []byte) (done bool, nodeUID string, err error)) stageRun {
+	return onMachine(func(s machineStage, ctx context.Context) (done bool, nodeUID string, err error) {
 		node, sudo, _, err := s.dialNode(ctx)
 		if err != nil {
 			return false, "", err
 		}
 		defer node.Close()
 		return run(s, ctx, node, sudo)
-	}
-}
-
-// machineStages are the stages that log in to the operation's machine or need its class.
-var machineStages = map[string]machineStageRun{
-	stagePreflight:          machineStage.preflight,
-	stageUplink:             machineStage.uplink,
-	stagePush:               machineStage.push,
-	stageInstall:            onNode(machineStage.install),
-	stageVerifyAddons:       machineStage.verifyAddons,
-	stageRotateEntryHostKey: machineStage.rotateEntryHostKey,
-	stageIdle:               onRobot(machineStage.idle),
-	stageResume:             onRobot(machineStage.resume),
-	stageDeclare:            machineStage.declare,
-	stageSettle:             onRobot(machineStage.settle),
-	stagePark:               onRobot(machineStage.park),
-}
-
-func (d *InstallerJoinDriver) Execute(
-	ctx context.Context, op *stationv1alpha1.NodeOperation, stage string,
-) (done bool, nodeUID string, err error) {
-	run, known := machineStages[stage]
-	if !known {
-		return false, "", fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
-	}
-	machine, err := d.Access.machine(ctx, op.Spec.NodeClass, MachineAddress{
-		Entry:        op.Spec.SSH.Jump.Address,
-		EntryHostKey: op.Spec.SSH.Jump.HostKeyFingerprint,
-		Via:          op.Spec.SSH.Jump.Via,
-		NodeHostKey:  op.Spec.SSH.HostKeyFingerprint,
 	})
-	if err != nil {
-		return false, "", err
-	}
-	defer machine.accounts.clear()
-	return run(machineStage{InstallerJoinDriver: d, classMachine: machine, op: op}, ctx)
 }
 
 func (s machineStage) admissionName() types.NamespacedName {
@@ -126,14 +105,7 @@ func (s machineStage) admission(ctx context.Context) (*stationv1alpha1.NodeAdmis
 	return readAdmission(ctx, s.Reader, s.op.Namespace, s.op.Spec.Admission)
 }
 
-// preflight checks that the installer can run on the machine; of a rejoin it is the whole operation.
-func (s machineStage) preflight(ctx context.Context) (done bool, nodeUID string, err error) {
-	if isRejoin(s.op) {
-		return s.rejoin(ctx)
-	}
-	return onNode(machineStage.canInstall)(s, ctx)
-}
-
+// canInstall checks that the installer can run on the machine.
 func (s machineStage) canInstall(ctx context.Context, node *ssh.Client, sudo []byte) (done bool, nodeUID string, err error) {
 	const check = "command -v tar >/dev/null && command -v systemd-run >/dev/null && modprobe wireguard"
 	if _, err := RunNodeSudoScript(ctx, node, check, sudo); err != nil {

@@ -22,8 +22,7 @@ var (
 	restoreTunnelScript string
 )
 
-// rejoin is the only stage (Preflight) of a rejoin that runs on the machine:
-// the machine keeps its node and its WireGuard key, gets back the tunnel
+// rejoin is what a rejoin does on the machine: it keeps its node and its WireGuard key, gets back the tunnel
 // document it was enrolled with, and is done once it answers as that node.
 // Nothing is reset or installed, and no record is written.
 func (s machineStage) rejoin(ctx context.Context) (done bool, nodeUID string, err error) {
@@ -83,27 +82,32 @@ func (s machineStage) joinedRobot(ctx context.Context) (*stationv1alpha1.Network
 // waitForExistingIdentity waits until the machine, reached again after its
 // tunnel restarted, answers as the operation's node.
 func (s machineStage) waitForExistingIdentity(ctx context.Context) error {
-	deadline := time.NewTimer(45 * time.Second)
-	defer deadline.Stop()
+	deadline := time.After(45 * time.Second)
 	for {
-		node, sudo, _, err := s.dialNode(ctx)
+		name, err := s.observedNode(ctx)
+		if err == nil && name != s.op.Spec.NodeName {
+			return fmt.Errorf("%w: machine identity reports node %q, expected %q", ErrRejoinStateUnavailable, name, s.op.Spec.NodeName)
+		}
 		if err == nil {
-			output, readErr := RunNodeSudoScript(ctx, node, installObservationScript, sudo)
-			_ = node.Close()
-			if readErr == nil {
-				seen := parseInstallObservation(output)
-				if seen.Node != s.op.Spec.NodeName {
-					return fmt.Errorf("%w: machine identity reports node %q, expected %q", ErrRejoinStateUnavailable, seen.Node, s.op.Spec.NodeName)
-				}
-				return nil
-			}
+			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-deadline.C:
+		case <-deadline:
 			return fmt.Errorf("%w: restored tunnel did not make the existing node reachable within 45 seconds", ErrRejoinStateUnavailable)
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// observedNode logs in to the machine and reads which node it is, empty if it is none.
+func (s machineStage) observedNode(ctx context.Context) (string, error) {
+	node, sudo, _, err := s.dialNode(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer node.Close()
+	output, err := RunNodeSudoScript(ctx, node, installObservationScript, sudo)
+	return parseInstallObservation(output).Node, err
 }

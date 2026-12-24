@@ -78,7 +78,7 @@ func TestALoginThatComesTooLateSendsNoPassword(t *testing.T) {
 		WithObjects(class, admission, rlarkSecret("s1u-access", map[string]string{"password": "entry-secret", "x86_password": "node-secret"})).Build()
 	driver := &InstallerJoinDriver{Reader: management, Access: NodeClassAccess{Reader: management, Namespace: "default"}, AddonsDirs: []string{addons}, Now: time.Now}
 
-	if done, _, err := driver.Execute(ctx, op, stageSettle); !done || err != nil {
+	if done, _, err := stageSettle.run(&NodeLifecycleExecutor{Installer: driver}, ctx, op); !done || err != nil {
 		t.Fatalf("settle through the tunnel: %v %v", done, err)
 	}
 	close(answer)

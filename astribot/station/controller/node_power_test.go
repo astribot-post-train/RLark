@@ -87,7 +87,7 @@ func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
 	if err := management.Update(ctx, op); err != nil {
 		t.Fatal(err)
 	}
-	op.Status = stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stagePreflight, NodeUID: found}
+	op.Status = stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageRemovable.name, NodeUID: found}
 	if err := management.Status().Update(ctx, op); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestAPowerOffWithANoteIsRecordedAtOnce(t *testing.T) {
 	}
 	stored := &stationv1alpha1.NodeOperation{}
 	_ = management.Get(ctx, client.ObjectKeyFromObject(op), stored)
-	if stored.Status.Stage != stagePowerOff || stored.Annotations[stationv1alpha1.PowerOffAnnotation] != "powered off" {
+	if stored.Status.Stage != stagePowerOff.name || stored.Annotations[stationv1alpha1.PowerOffAnnotation] != "powered off" {
 		t.Fatalf("stage %s, note %v", stored.Status.Stage, stored.Annotations)
 	}
 }
