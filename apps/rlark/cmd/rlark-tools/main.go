@@ -8,6 +8,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/idlerelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/network/observability"
+	"github.com/rlinf/rlark/apps/rlark/astribot/videorelay"
 	rlarklog "github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarktools/raylauncher"
 	"github.com/rlinf/rlark/apps/rlark/pkg/rlarktools/sshd"
@@ -28,6 +29,7 @@ func main() {
 	cmd.AddCommand(newIdleCommand())
 	cmd.AddCommand(observability.EchoCommand())
 	cmd.AddCommand(idlerelay.Command())
+	cmd.AddCommand(videorelay.Command())
 
 	if err := cmd.Execute(); err != nil {
 		var exitErr *raylauncher.ExitError

@@ -45,6 +45,11 @@ addons:
   node-ingress-shaping:
     values:
       image: "{{images.registry-trust}}"
+  # The relay is a program of the release's agent image; its shaping container is node-ingress-shaping's busybox.
+  video-relay:
+    values:
+      image: "{{images.cluster-agent}}"
+      shapingImage: "{{images.registry-trust}}"
   node-kernel:
     values:
       image: "{{images.registry-trust}}"
