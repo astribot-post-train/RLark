@@ -56,17 +56,49 @@ function PoseValues({ axes, values }: { axes: string[]; values?: number[] }) {
   );
 }
 
+type BodySnapshot = NonNullable<StationBodyState["snapshot"]>;
+
+function EndpointRow({
+  id,
+  sample,
+  zh,
+}: {
+  id: string;
+  sample?: BodySnapshot["endpoints"][number];
+  zh: boolean;
+}) {
+  const live = sample?.state === "live" ? sample : undefined;
+  return (
+    <tr>
+      <th scope="row">{partLabel(id, zh)}</th>
+      <td>
+        <PoseValues axes={positionAxes} values={live?.position} />
+      </td>
+      <td>
+        <PoseValues axes={orientationAxes} values={live?.quaternion} />
+      </td>
+      <td className="station-body-frame">
+        {live ? live.frame || bilingual(zh)("未提供", "Not provided") : "—"}
+      </td>
+      <td>
+        <SampleStatus state={sample?.state} age={sample?.ageSeconds} zh={zh} />
+      </td>
+    </tr>
+  );
+}
+
 function EndpointPosesTable({
   headingId,
-  data,
+  endpoints,
+  samples,
   zh,
 }: {
   headingId: string;
-  data: StationBodyState;
+  endpoints: BodyCapabilities["endpoints"];
+  samples: BodySnapshot["endpoints"];
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const endpoints = data.capabilities?.endpoints ?? [];
   return (
     <>
       <h5 id={`${headingId}-poses`}>{t("末端位姿", "Endpoint poses")}</h5>
@@ -97,30 +129,14 @@ function EndpointPosesTable({
             </tr>
           </thead>
           <tbody>
-            {endpoints.map((id) => {
-              const sample = data.snapshot?.endpoints.find((item) => item.id === id);
-              const live = sample?.state === "live";
-              return (
-                <tr key={id}>
-                  <th scope="row">{partLabel(id, zh)}</th>
-                  <td>
-                    <PoseValues axes={positionAxes} values={live ? sample.position : undefined} />
-                  </td>
-                  <td>
-                    <PoseValues
-                      axes={orientationAxes}
-                      values={live ? sample.quaternion : undefined}
-                    />
-                  </td>
-                  <td className="station-body-frame">
-                    {live ? sample.frame || t("未提供", "Not provided") : "—"}
-                  </td>
-                  <td>
-                    <SampleStatus state={sample?.state} age={sample?.ageSeconds} zh={zh} />
-                  </td>
-                </tr>
-              );
-            })}
+            {endpoints.map((id) => (
+              <EndpointRow
+                key={id}
+                id={id}
+                sample={samples.find((item) => item.id === id)}
+                zh={zh}
+              />
+            ))}
           </tbody>
         </table>
       </div>
@@ -129,7 +145,7 @@ function EndpointPosesTable({
 }
 
 type JointGroup = BodyCapabilities["jointGroups"][number] & {
-  sample?: NonNullable<StationBodyState["snapshot"]>["joints"][number];
+  sample?: BodySnapshot["joints"][number];
 };
 
 function JointsHead({ groups, zh }: { groups: JointGroup[]; zh: boolean }) {
@@ -193,17 +209,19 @@ function JointCells({ group, joint, zh }: { group: JointGroup; joint: number; zh
 
 function JointsTable({
   headingId,
-  data,
+  jointGroups,
+  samples,
   zh,
 }: {
   headingId: string;
-  data: StationBodyState;
+  jointGroups: BodyCapabilities["jointGroups"];
+  samples: BodySnapshot["joints"];
   zh: boolean;
 }) {
   const t = bilingual(zh);
-  const groups: JointGroup[] = (data.capabilities?.jointGroups ?? []).map((group) => ({
+  const groups: JointGroup[] = jointGroups.map((group) => ({
     ...group,
-    sample: data.snapshot?.joints.find((item) => item.id === group.id),
+    sample: samples.find((item) => item.id === group.id),
   }));
   const jointRows = Math.max(0, ...groups.map((group) => group.dimensions));
   return (
@@ -264,7 +282,10 @@ export function StationBodyStatePanel({
     retryMs: REFRESH_MS,
     pauseWhenHidden: true,
   });
-  const variant = data?.capabilities?.variants.find((item) => item.id === data?.body);
+  const capabilities = data?.capabilities;
+  // Only an available state has a snapshot, and always its capabilities with it.
+  const snapshot = data?.snapshot;
+  const variant = capabilities?.variants.find((item) => item.id === data?.body);
   const [zhStateMsg, enStateMsg] = BODY_STATE_MESSAGES[data?.state ?? ""] ?? [
     "正在读取本体状态…",
     "Reading body state…",
@@ -291,15 +312,25 @@ export function StationBodyStatePanel({
         )}
       </header>
       <div className="station-body-content">
-        {data?.state !== "available" ? (
+        {capabilities && snapshot ? (
+          <>
+            <EndpointPosesTable
+              headingId={headingId}
+              endpoints={capabilities.endpoints}
+              samples={snapshot.endpoints}
+              zh={zh}
+            />
+            <JointsTable
+              headingId={headingId}
+              jointGroups={capabilities.jointGroups}
+              samples={snapshot.joints}
+              zh={zh}
+            />
+          </>
+        ) : (
           <p className="muted" role="status">
             {unavailableText}
           </p>
-        ) : (
-          <>
-            <EndpointPosesTable headingId={headingId} data={data} zh={zh} />
-            <JointsTable headingId={headingId} data={data} zh={zh} />
-          </>
         )}
       </div>
     </section>
