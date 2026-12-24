@@ -5,16 +5,15 @@ astribot/docs/s1u-robot.md.
 
 A fault (fault.py): a stuck camera, a failed self-check, the vendor's error codes, its control process gone while the
 robot is wanted home, a driver that does not stay up, or a joint past its limit. The STEPS, each tried once, from the
-driver step: limit (limit_step.py), driver, power, reboot, call; the ones that cannot help against the cause are passed over (helping).
-The same kind of fault (KINDS) back within REPEAT_SECONDS goes on after the step that last repaired it; back within
-REPEAT_CALLED_SECONDS of a pipeline whose steps ended in a call, it is called at once. After each step the fault is
-judged again once the cameras and the self-check had their time (settled). A call names the parts (name_parts) and ends
-once the robot showed no fault for CLEAR_SECONDS (cleared); a joint found past its limit under a call is still moved
-back. The robot is touched only while no maintenance holds it and its emergency stop
-is not pressed; a Run that holds it is taken from it meanwhile. A robot not wanted ready calls at once. What happened
-is the Node's annotation rlark.io/repair and label rlark.io/repair-state (idle | acting | verifying | waiting |
-repaired | called | acknowledged), an Event for each step, and every pipeline that ended a line of the host's log (the
-last HISTORY_LINES).
+driver step: limit (limit_step.py), driver, power, reboot, call; the ones that cannot help against the cause are passed
+over (helping). The same kind of fault (KINDS) back within REPEAT_SECONDS goes on after the step that last repaired it;
+back within REPEAT_CALLED_SECONDS of a pipeline whose steps ended in a call, it is called at once. After each step the
+fault is judged again once the cameras and the self-check had their time (settled). A call names the parts (name_parts)
+and ends once the robot showed no fault for CLEAR_SECONDS (cleared); a joint found past its limit under a call is still
+moved back. The robot is touched only while no maintenance holds it and its emergency stop is not pressed; a Run that
+holds it is taken from it meanwhile. A robot not wanted ready calls at once. What happened is the Node's annotation
+rlark.io/repair and label rlark.io/repair-state (idle | acting | verifying | waiting | repaired | called |
+acknowledged), an Event for each step, and every pipeline that ended a line of the host's log (the last HISTORY_LINES).
 """
 import json
 import threading
@@ -22,8 +21,8 @@ import time
 
 import kube
 import limit_step
-from fault import (BEYOND_DRIVER, CAMERAS_DARK, CHECK_FAILED, CONTROL_GONE, DRIVER_DOWN, DRIVER_FELL, HANDS, HARDWARE, ROBOT_FAILED,
-                   Fault, all_stuck_for, camera_parts, fault_of, hardware_fault, kept_fault, noted, self_checked_at)
+from fault import (BEYOND_DRIVER, CAMERAS_DARK, CHECK_FAILED, CONTROL_GONE, DRIVER_DOWN, DRIVER_FELL, HANDS, HARDWARE,
+                   ROBOT_FAILED, Fault, all_stuck_for, camera_parts, fault_of, hardware_fault, kept_fault, noted, self_checked_at)
 from motors import joint_name, motor_of
 
 STEPS = ("limit", "driver", "power", "reboot", "call")

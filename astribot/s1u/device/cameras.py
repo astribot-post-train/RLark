@@ -151,8 +151,8 @@ def main():
     # The port first: with the robot's master down the cameras are absent, the service is not missing.
     source_key = os.environ.get("S1U_CAMERA_SOURCE_KEY", "")
     server = ThreadingHTTPServer((address, PORT), handler(
-        cameras, recovery, body_state=lambda: body_state[0]() if body_state else None, source_lease=source_lease(cameras, node, source_key),
-        source_key=source_key))
+        cameras, recovery, body_state=lambda: body_state[0]() if body_state else None,
+        source_lease=source_lease(cameras, node, source_key), source_key=source_key))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     vital(follow, cameras, recovery)

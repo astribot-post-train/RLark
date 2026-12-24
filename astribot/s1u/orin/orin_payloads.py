@@ -128,8 +128,8 @@ def patch_cameras(orin, key):
 
 def switch(orin, key, name, running, allowed):
     """The declared version of ``name`` installed on the Orin beside the ``running`` one, and switched to where
-    ``allowed``: (the steps taken, the version running now, whether the switch waits). One that does not unpack or install leaves the
-    version before in place and running."""
+    ``allowed``: (the steps taken, the version running now, whether the switch waits). One that does not unpack or
+    install leaves the version before in place and running."""
     version, archive = orin.payloads[name]
     if running == version:
         return [], version, False

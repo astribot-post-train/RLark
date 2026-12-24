@@ -1,5 +1,5 @@
 """The robot's maintenance, one at a time, under a lease on the host (/run/rlark/s1u/maintenance) that the power service
-follows (power.py: the robot lowered to CEILING[kind] and kept from sessions, then brought back to its desired state)."""
+follows (convergence.py: the robot lowered to CEILING[kind] and kept from sessions, then brought back to its desired state)."""
 import glob
 import json
 import os

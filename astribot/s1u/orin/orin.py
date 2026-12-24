@@ -16,8 +16,9 @@ astribot/docs/s1u-robot.md. Standard library and the image's ssh only.
 What the Orin's system must have is orin_host.py's, its account's keys orin_keys.py's, what it switches to under the
 lease orin_payloads.py's; the programs that run on the Orin itself are camera_timestamps.py and those in remote/.
 
-The login (orin_ssh.py) is the Addon's secret orinAccessSecret at /orin-access. The Orin's host key (orin_trust.py) is trusted on first use and kept on the Node
-(s1u.rlark.io/orin-host-key); a changed one stops everything until a person confirms it
+The login (orin_ssh.py) is the Addon's secret orinAccessSecret at /orin-access. The Orin's host key (orin_trust.py) is
+trusted on first use and kept on the Node (s1u.rlark.io/orin-host-key); a changed one stops everything until a person
+confirms it
 (s1u.rlark.io/orin-host-key-confirm) or RLark rotated it (rlark.io/entry-host-key). The state is on the Node: label
 s1u.rlark.io/orin-state (ok | updating | no_access | unreachable | login_failed | identity_changed | payload_down |
 time_chain_down | failed | removing | removed), annotation s1u.rlark.io/orin the whole state.

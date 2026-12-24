@@ -79,7 +79,8 @@ class Pose:
         self.released, self.waiting = "", ""  # what took the desired home over, why the robot is not there
         self.label = None  # the desired pose's value; None until the Node was read
         self.retry_after = 0.0
-        self.taken_for = None  # the press that took the robot from its Run, once: after it a Run takes it over again (released)
+        # The press that took the robot from its Run, once: after it a Run takes it over again (released).
+        self.taken_for = None
 
     def refusal(self, take=False):
         """Why the robot may not be moved home now, or "". A Run's claim or use refuses it unless the movement takes

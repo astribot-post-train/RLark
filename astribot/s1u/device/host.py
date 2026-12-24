@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 IN_USE = Path("/in-use")  # the host's /run/rlark/in-use
-MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (node_tuner.py)
+MAINTENANCE = Path("/host/maintenance")  # the node tuner's lease, in the host's /run/rlark/s1u (tuner/maintenance.py)
 CLAIM_FILE = Path("/host/claim")  # the Run that holds the robot, in the host's /run/rlark/s1u
 DEVICE_MARK = "s1u-device"  # the device layer's (deviceImage) mark while a session is admitted or attached
 
