@@ -73,6 +73,8 @@ func (g *Gateway) changeCameraSource(ctx context.Context, method, id string, ses
 	return response.StatusCode == http.StatusNoContent
 }
 
+func (s *cameraWHEPSession) expired() bool { return !time.Now().Before(s.expires) }
+
 func (s *cameraWHEPSession) streamPath() string {
 	return "/" + s.agent + "/" + s.node + "/" + s.view
 }
@@ -198,29 +200,32 @@ func (g *Gateway) updateCameraWHEP(c *gin.Context) {
 		c.Status(http.StatusAccepted)
 		return
 	}
-	if session.closing || !time.Now().Before(session.expires) {
+	if session.closing || session.expired() {
 		c.Status(http.StatusGone)
 		return
 	}
+	session.closing = !g.renewCameraWHEP(c, session)
+}
+
+// renewCameraWHEP extends the lease of a session whose robot still serves the same source, and answers either way.
+func (g *Gateway) renewCameraWHEP(c *gin.Context, session *cameraWHEPSession) bool {
 	agent, pod, ok := g.cameraWHEPSource(c)
 	if !ok {
-		session.closing = true
-		return
+		return false
 	}
-	leaseContext, cancel := context.WithDeadline(c.Request.Context(), session.expires)
+	lease, cancel := context.WithDeadline(c.Request.Context(), session.expires)
 	defer cancel()
-	if session.agent != agent || session.pod != pod || !g.changeCameraSource(leaseContext, http.MethodPut, c.Param("session"), session) {
-		session.closing = true
+	if session.agent != agent || session.pod != pod || !g.changeCameraSource(lease, http.MethodPut, c.Param("session"), session) {
 		c.Status(http.StatusServiceUnavailable)
-		return
+		return false
 	}
-	if !time.Now().Before(session.expires) {
-		session.closing = true
+	if session.expired() {
 		c.Status(http.StatusGone)
-		return
+		return false
 	}
 	session.expires = time.Now().Add(cameraWHEPLease)
 	c.Status(http.StatusNoContent)
+	return true
 }
 
 func (g *Gateway) reapCameraWHEP(id string, session *cameraWHEPSession) {
@@ -230,7 +235,7 @@ func (g *Gateway) reapCameraWHEP(id string, session *cameraWHEPSession) {
 	sourceReleased := false
 	for range tick.C {
 		session.mu.Lock()
-		session.closing = session.closing || !time.Now().Before(session.expires)
+		session.closing = session.closing || session.expired()
 		closing := session.closing
 		session.mu.Unlock()
 		if !closing {

@@ -118,11 +118,15 @@ func cameraWHEPNodeAllowlist(value string) (map[string]struct{}, error) {
 }
 
 func cameraMediaOrigin(variable string) (*url.URL, error) {
+	invalid := fmt.Errorf("%s must be a private HTTP(S) origin", variable)
 	target, err := url.Parse(os.Getenv(variable))
-	if err != nil || (target.Scheme != "https" && target.Scheme != "http") ||
-		target.Hostname() == "" || target.User != nil || (target.Path != "" && target.Path != "/") ||
-		target.RawQuery != "" || target.Fragment != "" || target.ForceQuery {
-		return nil, fmt.Errorf("%s must be a private HTTP(S) origin", variable)
+	if err != nil || target.Hostname() == "" || target.Scheme != "https" && target.Scheme != "http" {
+		return nil, invalid
+	}
+	// An origin has no user, path, query or fragment beside it.
+	origin := url.URL{Scheme: target.Scheme, Host: target.Host}
+	if strings.TrimSuffix(target.String(), "/") != origin.String() {
+		return nil, invalid
 	}
 	return target, nil
 }
