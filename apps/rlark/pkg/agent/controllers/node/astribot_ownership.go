@@ -23,6 +23,10 @@ var managementNodeLabels = map[string]bool{
 	"rlark.io/station": true, "rlark.io/station-mark": true,
 }
 
+// managementNodeAnnotations are declared on the management Node besides the category and robot-* ones: a Station's mark
+// and the node's link record, which Station API writes from what the node's station-gateway reports.
+var managementNodeAnnotations = map[string]bool{stationMarkSetAnnotation: true, rlarkv1alpha1.NodeLinkAnnotation: true}
+
 func isManagementOwnedNodeLabel(key string) bool {
 	return rlarkv1alpha1.IsNodeCategoryKey(key) || isSiteOwnedNodeLabel(key)
 }
@@ -58,9 +62,8 @@ func isSiteOwnedNodeLabel(key string) bool {
 	})
 }
 
-// isSiteOwnedNodeAnnotation: what the management plane says of a robot beside its labels (who set its desired power),
-// and the node's link record, which Station API writes from what the node's station-gateway reports.
+// isSiteOwnedNodeAnnotation: every category tag an administrator sets (rlark.io/node-category-<category>), what the
+// management plane says of a robot beside its labels (who set its desired power), and managementNodeAnnotations.
 func isSiteOwnedNodeAnnotation(key string) bool {
-	// Every category tag an administrator sets (rlark.io/node-category-<category>), the ones added here too.
-	return rlarkv1alpha1.IsNodeCategoryKey(key) || strings.HasPrefix(key, nodeRobotLabelPrefix) || key == stationMarkSetAnnotation || key == rlarkv1alpha1.NodeLinkAnnotation
+	return rlarkv1alpha1.IsNodeCategoryKey(key) || strings.HasPrefix(key, nodeRobotLabelPrefix) || managementNodeAnnotations[key]
 }
