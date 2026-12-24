@@ -27,6 +27,11 @@ const containerNodeLabel = "rlark.io/container-node"
 //go:embed scripts/node-reset.sh
 var nodeResetScript string
 
+// kubeadmResetScript ends nodeResetScript and staleNodeResetScript: the reset itself.
+//
+//go:embed scripts/kubeadm-reset.sh
+var kubeadmResetScript string
+
 // InClusterNodeReset resets a removed node from inside its cluster, with no
 // login to its machine: a pod Kubernetes places on that very Node starts
 // kubeadm reset on the host. A node whose kubelet no longer reports is not
@@ -122,7 +127,8 @@ func nodeResetPod(op *stationv1alpha1.NodeOperation, agent *corev1.PodSpec) *cor
 				Name:  "reset",
 				Image: agent.Containers[0].Image,
 				Command: []string{"nsenter", "--target", "1", "--mount", "--uts", "--ipc", "--net", "--pid", "--",
-					"systemd-run", "--unit", "rlark-node-reset-" + string(op.UID)[:8], "--collect", "--quiet", "/bin/sh", "-c", nodeResetScript},
+					"systemd-run", "--unit", "rlark-node-reset-" + string(op.UID)[:8], "--collect", "--quiet",
+					"/bin/sh", "-c", nodeResetScript + kubeadmResetScript},
 				SecurityContext: &corev1.SecurityContext{Privileged: &privileged},
 			}},
 		},
