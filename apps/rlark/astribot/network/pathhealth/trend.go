@@ -39,7 +39,7 @@ func Trend(rows []db.NetworkWindow, now time.Time, history time.Duration) []Tren
 		}
 		point := TrendPoint{Start: bucketStart, End: bucketEnd, Business: latestBusiness(bucket, bucketEnd)}
 		if slices.ContainsFunc(bucket, func(row db.NetworkWindow) bool { return row.Window.Probe != nil }) {
-			point.Probe, _, _ = probeSample(bucket, bucketEnd, trendBucket)
+			point.Probe, _ = probeSample(bucket, bucketEnd, trendBucket)
 		}
 		points[i] = point
 	}

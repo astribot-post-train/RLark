@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -12,13 +14,62 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-func (g *Service) createNodeJoin(
-	ctx context.Context, request createNodeJoinRequest, actor, namespace string,
+// nodeJoinClusterLabel holds a NodeJoin's cluster, by which a cluster's joins are listed.
+const nodeJoinClusterLabel = "rlark.io/cluster"
+
+type CreateNodeJoinRequest struct {
+	ClusterID        string            `json:"cluster_id"`
+	MachineName      string            `json:"machine_name,omitempty"`
+	HostKey          string            `json:"host_key,omitempty"`
+	HostKeyAlgorithm string            `json:"host_key_algorithm,omitempty"`
+	MachineModel     string            `json:"machine_model,omitempty"`
+	Labels           map[string]string `json:"labels,omitempty"`
+	// The machine's SSH port is 22 when it is not given.
+	rlarkv1alpha1.SSHMachine
+	Password     string `json:"password"`
+	SudoPassword string `json:"sudo_password,omitempty"`
+	// NodeName is the node's name; empty takes the machine's host name.
+	NodeName string `json:"node_name,omitempty"`
+	// TunnelEndpoint is the ip:port other sites dial for the machine's tunnel, when it joins through one; empty, the
+	// address at port 51820, which must then be an IPv4 address.
+	TunnelEndpoint string `json:"tunnel_endpoint,omitempty"`
+}
+
+// Validate trims the tunnel's endpoint and refuses what is invalid.
+func (request *CreateNodeJoinRequest) Validate() *refuse.Refusal {
+	request.TunnelEndpoint = strings.TrimSpace(request.TunnelEndpoint)
+	switch {
+	case request.ClusterID == "":
+		return refuse.Invalid("cluster_id is required")
+	case net.ParseIP(request.Address) == nil && len(validation.IsDNS1123Subdomain(request.Address)) > 0:
+		return refuse.Invalid("address must be an IP address or host name")
+	case request.Port < 0 || request.Port > 65535:
+		return refuse.Invalid("port must be 1-65535")
+	case request.User == "" || len(request.User) > 64 || strings.ContainsAny(request.User, " \t\r\n\x00'\"\\$`"):
+		return refuse.Invalid("user is required: at most 64 characters, without blanks, quotes, \\, $ or `")
+	case request.Password == "" || len(request.Password) > 4096 || len(request.SudoPassword) > 4096:
+		return refuse.Invalid("password is required, and a password is at most 4096 bytes")
+	case request.TunnelEndpoint != "" && !provisioning.ValidTunnelEndpoint(request.TunnelEndpoint):
+		return refuse.Invalid("tunnel_endpoint must be an IPv4 ip:port")
+	}
+	for key, value := range request.Labels {
+		if len(validation.IsQualifiedName(key)) > 0 || len(validation.IsValidLabelValue(value)) > 0 {
+			return refuse.Invalid("labels must be valid Kubernetes labels")
+		}
+	}
+	return nil
+}
+
+// CreateNodeJoin logs in to the machine once, at once, so that a password the machine refuses is said on the form and the
+// node's name is known; then it records the join and runs its stages in the background, from the login it made.
+func (g *Service) CreateNodeJoin(
+	ctx context.Context, request CreateNodeJoinRequest, actor, namespace string,
 ) (j *rlarkv1alpha1.NodeJoin, err error) {
 	var candidate *stationv1alpha1.Machine
 	if request.MachineName != "" {
@@ -47,11 +98,11 @@ func (g *Service) createNodeJoin(
 
 // recordNodeJoin writes the NodeJoin of the request, with every stage pending, and claims its scanned Machine.
 func (g *Service) recordNodeJoin(
-	ctx context.Context, actor string, request createNodeJoinRequest, candidate *stationv1alpha1.Machine, hostKey string,
+	ctx context.Context, actor string, request CreateNodeJoinRequest, candidate *stationv1alpha1.Machine, hostKey string,
 ) (*rlarkv1alpha1.NodeJoin, error) {
 	name := NodeJoinName(request.ClusterID, request.NodeName)
 	if len(validation.IsDNS1123Subdomain(request.NodeName)) > 0 || len(validation.IsDNS1123Subdomain(name)) > 0 {
-		return nil, &refusal{kind: InvalidRequest, reason: "NodeName", message: "node_name must be a DNS subdomain"}
+		return nil, &refuse.Refusal{Status: http.StatusBadRequest, AnswerReason: "NodeName", Message: "node_name must be a DNS subdomain"}
 	}
 	if err := g.replaceEarlierJoin(ctx, name, request); err != nil {
 		return nil, err
@@ -91,7 +142,7 @@ func (g *Service) recordNodeJoin(
 // loginNodeJoin logs in to the request's machine, within a minute, and names its node after its host when the
 // request names none. It answers the host key the machine showed.
 func (g *Service) loginNodeJoin(
-	ctx context.Context, request *createNodeJoinRequest, password, sudoPassword []byte,
+	ctx context.Context, request *CreateNodeJoinRequest, password, sudoPassword []byte,
 ) (provisioning.Machine, string, error) {
 	login, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -101,30 +152,31 @@ func (g *Service) loginNodeJoin(
 	var failure *nodessh.Error
 	switch {
 	case errors.As(err, &failure):
-		return nil, "", &refusal{kind: loginRefusedKind(failure.Reason), reason: failure.Reason, message: failure.Err.Error()}
+		return nil, "", &refuse.Refusal{Status: loginRefusedStatus(failure.Reason), AnswerReason: failure.Reason, Message: failure.Err.Error()}
 	case err != nil:
-		return nil, "", &refusal{kind: MachineUnreachable, message: err.Error()}
+		return nil, "", refuse.Unavailable(err.Error())
 	case request.NodeName != "":
 		return machine, hostKey, nil
 	}
 	name, err := machine.Run(login, "hostname", nil, nil)
 	if request.NodeName = nodeNameOfHost(name); err != nil || request.NodeName == "" {
 		_ = machine.Close()
-		return nil, "", &refusal{kind: InvalidRequest, reason: "NodeName",
-			message: fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
+		return nil, "", &refuse.Refusal{Status: http.StatusBadRequest, AnswerReason: "NodeName",
+			Message: fmt.Sprintf("the machine's host name %q is no node name; give one", strings.TrimSpace(name))}
 	}
 	return machine, hostKey, nil
 }
 
-// loginRefusedKind is the kind of failure a login or sudo refused for reason is.
-func loginRefusedKind(reason string) ErrorKind {
+// loginRefusedStatus is the answer to a refused login or sudo: 422 for a password the machine refuses (not 401,
+// which would end the console's own login).
+func loginRefusedStatus(reason string) int {
 	switch reason {
 	case nodessh.Unreachable, nodeJoinRelayUnavailable, nodessh.RelayRejected:
-		return MachineUnreachable
+		return http.StatusBadGateway
 	case nodessh.LoginRejected:
-		return LoginRejected
+		return http.StatusUnprocessableEntity
 	}
-	return LoginUnusable
+	return http.StatusForbidden
 }
 
 var notInNodeName = regexp.MustCompile(`[^a-z0-9.-]+`)
@@ -136,7 +188,7 @@ func nodeNameOfHost(hostname string) string {
 
 // replaceEarlierJoin deletes an earlier join of the node that succeeded, and refuses one that is left or another
 // join running on the same machine.
-func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request createNodeJoinRequest) error {
+func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request CreateNodeJoinRequest) error {
 	client := g.kubeClient.RlinfV1alpha1().NodeJoins()
 	joins, err := client.List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -150,10 +202,10 @@ func (g *Service) replaceEarlierJoin(ctx context.Context, name string, request c
 				return fmt.Errorf("delete the earlier join: %w", err)
 			}
 		case other.Name == name:
-			return conflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over",
+			return refuse.Conflict(fmt.Sprintf("an earlier join of %s is left (%s, at stage %s): retry it, or clear it and start over",
 				request.NodeName, other.Status.Phase, other.Status.Stage))
 		case other.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning && sameMachine:
-			return conflict(fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port))
+			return refuse.Conflict(fmt.Sprintf("the join %s runs on %s:%d now", other.Name, request.Address, request.Port))
 		}
 	}
 	return nil

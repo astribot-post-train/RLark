@@ -8,9 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
-	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -19,13 +16,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
-	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/util/retry"
 )
 
 type agentCertWithPullSecretsResponse struct {
@@ -40,9 +31,8 @@ type agentCertWithPullSecretsResponse struct {
 // is stored, and adds the cluster's image registry credentials.
 func (g *Gateway) respondAgentCertStored(c *gin.Context, cert signAgentCertResponse) {
 	logger := log.FromContext(c.Request.Context())
-	err := g.storeProvisionAgentCertSecret(c.Request.Context(), cert.ClusterID,
-		[]byte(cert.CACert), []byte(cert.AgentCert), []byte(cert.AgentKey), "")
-	if err != nil {
+	secret := ownership.AgentCertificate(cert.ClusterID, []byte(cert.CACert), []byte(cert.AgentCert), []byte(cert.AgentKey))
+	if err := ownership.StoreAgentCertificate(c.Request.Context(), g.managementSecrets(), secret); err != nil {
 		logger.Error(err, "failed to store agent cert secret")
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to persist agent certificate")
 		return
@@ -56,48 +46,6 @@ func (g *Gateway) respondAgentCertStored(c *gin.Context, cert signAgentCertRespo
 		return
 	}
 	c.JSON(http.StatusOK, agentCertWithPullSecretsResponse{signAgentCertResponse: cert, ImagePullSecrets: pullSecrets})
-}
-
-// storeProvisionAgentCertSecret creates the cluster's agent certificate Secret, or replaces the certificate in the one
-// that is already this cluster's; a Secret of that name which is not is left alone and reported. A provision's
-// certificate (provisionUID) is written as that provision's credential.
-func (g *Gateway) storeProvisionAgentCertSecret(
-	ctx context.Context, clusterID string, caCert, agentCert, agentKey []byte, provisionUID types.UID,
-) error {
-	secretName := common.AgentCertSecretPrefix + clusterID
-	namespace := g.managementNamespace()
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: secretName, Namespace: namespace,
-			Labels:      map[string]string{common.AgentCertLabelKey: common.AgentCertLabelValue},
-			Annotations: map[string]string{"rlark.io/cluster-id": clusterID},
-		},
-		Data: map[string][]byte{"ca.crt": caCert, "tls.crt": agentCert, "tls.key": agentKey},
-	}
-	secrets := g.rawClient.CoreV1().Secrets(namespace)
-	if provisionUID != "" {
-		return ownership.WriteCredential(ctx, secrets, secret, provisionUID)
-	}
-	_, err := secrets.Create(ctx, secret, metav1.CreateOptions{})
-	if err == nil {
-		return nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("create secret %s: %w", secretName, err)
-	}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing, err := secrets.Get(ctx, secretName, metav1.GetOptions{})
-		if err != nil {
-			return fmt.Errorf("get secret %s: %w", secretName, err)
-		}
-		if existing.Labels[common.AgentCertLabelKey] != common.AgentCertLabelValue || existing.Annotations["rlark.io/cluster-id"] != clusterID {
-			return fmt.Errorf("secret %s ownership conflict", secretName)
-		}
-		maps.Copy(existing.Data, secret.Data)
-		ownership.UnbindCredential(existing)
-		_, err = secrets.Update(ctx, existing, metav1.UpdateOptions{})
-		return err
-	})
 }
 
 // handleRevokeCertificateViaServer has the Server revoke the certificate and answers once the Server confirms the
@@ -133,16 +81,9 @@ func (g *Gateway) revokeOnServer(ctx context.Context, identity any) *refuse.Refu
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
+		return nil
 	case http.StatusBadRequest:
 		return refuse.New(http.StatusBadRequest, CodeInvalidRequestBody, "invalid certificate identity")
-	default:
-		return refuse.Unavailable("server could not confirm revocation")
 	}
-	var receipt struct {
-		Persisted bool `json:"persisted"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&receipt); err != nil || !receipt.Persisted {
-		return refuse.Unavailable("server did not confirm durable revocation; outcome may be unknown")
-	}
-	return nil
+	return refuse.Unavailable("server could not confirm revocation")
 }

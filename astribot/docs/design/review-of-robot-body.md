@@ -14,7 +14,7 @@
 1. **真实硬件证据仍未验证，应作为动态核验的上线门槛。** GetRobotStatus 的 RUNNING 证明的是运行时进程状态，不能证明驱动已枚举实际设备。先采集目标 S1U 的厂商只读响应，验证断开、换夹爪、模式切换、机器人停机和驱动缓存仍存在时的结果。只枚举当前模式或只加载 URDF 时，标记部分清单或运行时声明。驱动把离线设备误报成零项时禁止映射为 complete + []。静态目录可先发，动态状态在证据成立前显示 Unknown。没有现成枚举能力时，禁止为核验启动驱动、上电或发运动指令。
 2. **同名节点换机、旧报告重放和多写者需要明确事务规则。** 现有 sink 在同名记录按 status merge patch 写入，controller 才处理 UID 变化。保留新 UID 的基础心跳路径，但清掉旧本体、对照及缓存，且返回旧记录或历史时不显示当前 Verified；旧 UID 晚到不能重新覆盖已经收敛的新 UID。针对旧/新 agent 重叠、在途旧心跳清除新快照、双写者、跨启动乱序、TTL 到期无新心跳、应用重启分别测试。resourceVersion 能检测并发，不能证明事件新旧。若 v1 能保证单一 writer，以绑定 UID 的有序采样与到期失效为先；只有确认重试/乱序要求后再加入持久化重放元数据。必须证明谁能写本机快照、挂载只读且回收旧文件，避免通过同节点共享目录伪造来源。碰到不合法的可选清单，优先丢弃清单并保留基础心跳，验证现有全请求 400 路径不会误伤。
 3. **核验结果需绑定期望依赖与证据强度。** 方案已有型号 ID/目录 UID/样本摘要，还应验证有效 admission 的实例和版本、当前绑定的 Node UID、期望解析结果是否仍一致。NodeReconciler 目前只对 enrollment 的 generation/observation 变化监听，须加相关依赖触发或有界复核，并避免目录短暂不可读时让节点就绪/网络状态停止更新。现有 IdentityVerified 来自 Node 标签与声明的比较，且可只匹配类别；本体核验另须要求解析出非空型号。完整枚举中的明确额外件可判不一致；部分清单只对可确认冲突判不一致。参见 astribot/station/controller/node_reconciler.go:52、:210 和 machine_identity.go:62。
-4. **旧 ID 迁移和删除保护不能默认为完整。** Gateway 的引用计数后删除有竞争窗口，后台直接操作 CRD 也绕过 Gateway 检查。若要清退旧 ID，先冻结新引用并检查 NodeClass、admission、Machine、节点声明和观察，删除需带对象 UID 前置条件。遇正在进行的加入、离线节点和历史对象，保留旧 ID。迁移还要核对旧的 NodeClass 指纹与新 class 是否重叠、Machine 历史关联、canonical/legacy 标签如何传播；重叠可能使发现分流含糊。参见 apps/rlark/pkg/gateway/astribot_robot_model_handler.go:30、:130。
+4. **旧 ID 迁移和删除保护不能默认为完整。** Gateway 的引用计数后删除有竞争窗口，后台直接操作 CRD 也绕过 Gateway 检查。若要清退旧 ID，先冻结新引用并检查 NodeClass、admission、Machine、节点声明和观察，删除需带对象 UID 前置条件。遇正在进行的加入、离线节点和历史对象，保留旧 ID。迁移还要核对旧的 NodeClass 指纹与新 class 是否重叠、Machine 历史关联、canonical/legacy 标签如何传播；重叠可能使发现分流含糊。参见 apps/rlark/astribot/robotmodels/routes.go 的 `remove` 和 robot_model_references.go。
 
 ### 中
 

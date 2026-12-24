@@ -11,17 +11,8 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
-)
-
-// Messages more than one handler answers with.
-const (
-	stationRequestFailed   = "Station API request failed"
-	nodeClassRequestFailed = "NodeClass request failed"
-	clusterRequestFailed   = "Cluster API request failed"
-	machineRequestFailed   = "Machine request failed"
-	admissionRequestFailed = "NodeAdmission request failed"
-	operationRequestFailed = "NodeOperation request failed"
 )
 
 // refusalCodes are the codes of the refusals whose status says it all.
@@ -30,6 +21,7 @@ var refusalCodes = map[int]string{
 	http.StatusForbidden:           CodeForbidden,
 	http.StatusNotFound:            CodeResourceNotFound,
 	http.StatusConflict:            CodeResourceConflict,
+	http.StatusUnprocessableEntity: CodeInvalidRequest,
 	http.StatusBadGateway:          CodeUpstreamUnavailable,
 	http.StatusServiceUnavailable:  CodeUpstreamUnavailable,
 	http.StatusInternalServerError: CodeInternalError,
@@ -87,6 +79,17 @@ func respondDone(c *gin.Context, status int, result any, err error) {
 	c.JSON(status, result)
 }
 
+// objectNamed reads the object, a what, that the request names. On failure it has answered.
+func objectNamed[T any](
+	c *gin.Context, what string, get func(context.Context, string, metav1.GetOptions) (*T, error),
+) (*T, bool) {
+	object, err := get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
+	if err != nil {
+		respondKubeError(c, "get "+what+": "+err.Error(), err)
+	}
+	return object, err == nil
+}
+
 // refuseKubeError is respondKubeError's answer.
 func refuseKubeError(message string, err error) *refuse.Refusal {
 	status, code := kubeErrorStatus(err)
@@ -114,6 +117,9 @@ func postJSON(ctx context.Context, client *http.Client, address string, body io.
 	}
 	return client.Do(request)
 }
+
+// What decodeOneJSON reads of a request body at most; a request that may name many machines has more.
+const maxRequestBytes, maxMachinesRequestBytes = 16 << 10, 64 << 10
 
 // decodeOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes (or nothing, when
 // emptyAllowed). On failure it has answered.

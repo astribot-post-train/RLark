@@ -109,6 +109,7 @@ func newRobotFloor(t *testing.T, robots ...string) *robotFloor {
 				return stored.DeepCopy(), nil
 			},
 		}}}
+	serveNodes(f.g)
 	t.Cleanup(f.g.serverTransport.CloseIdleConnections)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {

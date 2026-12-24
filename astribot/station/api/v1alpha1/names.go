@@ -9,6 +9,8 @@ const (
 
 	RobotModelLabel = "rlark.io/robot-model"
 	RobotBodyLabel  = "rlark.io/robot-body"
+	// RobotModelS1U is the model whose power, body and cameras RLark knows.
+	RobotModelS1U = "s1u"
 	// MachineTypeLabel says on a server's Node that it is one.
 	MachineTypeLabel = "station.rlark.io/machine-type"
 	// StationLabel is the robot Station a node stands at: its number in three digits, or a name. station-controller

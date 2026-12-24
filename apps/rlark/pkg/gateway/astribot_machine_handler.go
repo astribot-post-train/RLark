@@ -3,25 +3,15 @@ package gateway
 import (
 	"context"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/machinerequest"
 	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/robotmodels"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
-
-// machineNamespace is where the Machines are: with the SiteNetwork.
-const machineNamespace = identity.StationNamespace
 
 func (g *Gateway) machineRequests() machinerequest.Service {
 	return machinerequest.Service{
@@ -34,7 +24,7 @@ func (g *Gateway) machineRequests() machinerequest.Service {
 // handleRejoinMachine answers POST /api/v1/station/machines/:name/rejoin with the rejoin's NodeOperation.
 func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 	var request machinerequest.RejoinRequest
-	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxMachinesRequestBytes, &request, false) {
 		return
 	}
 	operation, refused := g.machineRequests().Rejoin(c.Request.Context(), c.Param("name"), request, actorOf(c))
@@ -62,54 +52,8 @@ func respondMachineChanged(c *gin.Context, change func(ctx context.Context, name
 
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=, newest sighting first, with the classes.
 func (g *Gateway) handleListMachines(c *gin.Context) {
-	ctx := c.Request.Context()
-	known, err := typedobject.List[stationv1alpha1.Machine](ctx, g.machines(), metav1.ListOptions{})
-	if err != nil {
-		respondUnavailable(c, machineRequestFailed)
-		return
-	}
-	typedClasses, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
-	if err != nil {
-		respondUnavailable(c, nodeClassRequestFailed)
-		return
-	}
-	classes := map[string]machines.Class{}
-	for _, nc := range typedClasses {
-		class := machineClass(&nc)
-		if class.Access, err = g.classAccess().Of(ctx, &nc); err != nil {
-			respondUnavailable(c, "NodeClass access status request failed")
-			return
-		}
-		classes[nc.Name] = class
-	}
-	joins, err := g.machineRequests().Joins(ctx)
-	if err != nil {
-		respondUnavailable(c, operationRequestFailed)
-		return
-	}
-	site, phase := c.Query("site"), c.Query("phase")
-	items := make([]machines.Machine, 0, len(known))
-	for i := range known {
-		view := machines.View(&known[i], joins, classes)
-		if (site == "" || view.Site == site) && (phase == "" || view.Phase == phase) {
-			items = append(items, view)
-		}
-	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].LastSeen > items[j].LastSeen })
-	c.JSON(http.StatusOK, gin.H{"items": items, "classes": classes})
-}
-
-// machineClass is what the list shows of a NodeClass, without its passwords.
-func machineClass(nc *stationv1alpha1.NodeClass) machines.Class {
-	class := machines.Class{
-		Kind: string(nc.Spec.Kind), Model: nc.Spec.Model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints,
-		HasDiscovery:        nc.Spec.Discovery != nil,
-		HostKeyFingerprints: ptr.Deref(nc.Spec.Discovery, stationv1alpha1.NodeClassDiscovery{}).HostKeyFingerprints,
-	}
-	if nc.Spec.Naming != nil {
-		class.Naming, _ = runtime.DefaultUnstructuredConverter.ToUnstructured(nc.Spec.Naming)
-	}
-	return class
+	listing, refused := g.machineRequests().List(c.Request.Context(), g.classAccess(), c.Query("site"), c.Query("phase"))
+	respondResult(c, listing, refused)
 }
 
 // handleAdmitMachines answers POST /api/v1/station/machines/admit: it writes on each Machine (spec.admit) that it is to
@@ -117,7 +61,7 @@ func machineClass(nc *stationv1alpha1.NodeClass) machines.Class {
 // one that cannot be admitted does not hold the others back.
 func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	var request machines.AdmissionRequest
-	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxMachinesRequestBytes, &request, false) {
 		return
 	}
 	if err := request.Validate(); err != nil {
@@ -126,12 +70,12 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	// The cluster is a registered one; where its machines reach its API, Station API answers them.
-	if _, err := g.stationNamespace(c, request.ClusterID); err != nil {
+	if _, ok := g.stationNamespace(c, request.ClusterID); !ok {
 		return
 	}
 	joins, err := g.machineRequests().Joins(ctx)
 	if err != nil {
-		respondUnavailable(c, operationRequestFailed)
+		respondUnavailable(c, refuse.OperationRequestFailed)
 		return
 	}
 	answers := machines.Admit(ctx, request, joins, g.machines(), g.nodeClasses(), actorOf(c), time.Now())

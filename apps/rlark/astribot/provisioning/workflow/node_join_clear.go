@@ -11,6 +11,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -27,15 +28,29 @@ type joinClear struct {
 	steps       clearSteps
 }
 
+// ClearNodeJoin clears owned tunnel state before installation, or submits a UID-bound removal for an interrupted
+// installation. Successful joins can be removed from history without removing their nodes.
+func (g *Service) ClearNodeJoin(
+	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace, actor string, request StoppedRunRequest,
+) (Cleared, error) {
+	clearing, err := g.startJoinClear(j, namespace, actor, request)
+	if err != nil {
+		return Cleared{}, err
+	}
+	defer clearing.end()
+	stopped := clearing.takeBack(ctx)
+	return Cleared{Steps: clearing.steps, Stopped: stopped}, nil
+}
+
 // startJoinClear holds the join for its clear, which logs in as the request's user when it gives one, or says why it
 // cannot be cleared.
-func (g *Service) startJoinClear(j *rlarkv1alpha1.NodeJoin, namespace, actor string, request stoppedRunRequest) (*joinClear, error) {
+func (g *Service) startJoinClear(j *rlarkv1alpha1.NodeJoin, namespace, actor string, request StoppedRunRequest) (*joinClear, error) {
 	if j.Status.Phase == rlarkv1alpha1.ClusterProvisionRunning || !g.nodeJoins.start(j.Name) {
-		return nil, conflict("the join of " + j.Spec.NodeName + " is running")
+		return nil, refuse.Conflict("the join of " + j.Spec.NodeName + " is running")
 	}
 	if lacksNodeUID(j) && !request.MachineGone && request.Password == "" {
 		g.nodeJoins.end(j.Name)
-		return nil, conflict("the SSH join has no verified original Node UID; " +
+		return nil, refuse.Conflict("the SSH join has no verified original Node UID; " +
 			"provide the SSH password or select machine_gone to abandon the attempt")
 	}
 	j.Spec.Machine.User = cmp.Or(strings.TrimSpace(request.User), j.Spec.Machine.User)

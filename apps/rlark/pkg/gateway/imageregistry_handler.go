@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
@@ -420,7 +421,7 @@ func (g *Gateway) handleUpdateImageRegistry(c *gin.Context) {
 		if err := json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &old); err != nil {
 			return fmt.Errorf("decode stored credential: %w", err)
 		}
-		credential, err := normalizeImageRegistryCredential(req.Name, req.Registry, givenOr(req.Username, old.Username), givenOr(req.Password, old.Password), req.ClusterSelection)
+		credential, err := normalizeImageRegistryCredential(req.Name, req.Registry, ptr.Deref(req.Username, old.Username), ptr.Deref(req.Password, old.Password), req.ClusterSelection)
 		if err != nil {
 			invalid = err
 			return err

@@ -13,9 +13,11 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 
+	rlarkclient "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/typed/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotmodels"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
@@ -129,33 +131,16 @@ func (g *Gateway) setupProvisioningWorkflow() {
 		ServerAddress:       g.config.ServerAddress,
 		StationCAFile:       g.config.StationAPICAFile,
 	}, g.kubeClient, g.rawClient, g.stationClient, g.stationBootstrap, workflow.Hooks{
-		GetKCPAdminCerts:              g.getKCPAdminCerts,
-		SignCertViaServer:             g.signCertViaServer,
-		StoreProvisionAgentCertSecret: g.storeProvisionAgentCertSecret,
-		ImagePullSecretsOf:            g.imagePullSecretsOf,
-		ProxyKubeRequest:              g.proxyKubeRequest,
-		PublishAddonPackage:           g.publishAddonPackage,
-		FetchPodLogs:                  g.fetchPodLogs,
+		GetKCPAdminCerts:    g.getKCPAdminCerts,
+		SignCertViaServer:   g.signCertViaServer,
+		ImagePullSecretsOf:  g.imagePullSecretsOf,
+		ProxyKubeRequest:    g.proxyKubeRequest,
+		PublishAddonPackage: g.publishAddonPackage,
+		FetchPodLogs:        g.fetchPodLogs,
 		DistributeJobSecret: func(ctx context.Context, name, cluster string) error {
 			return g.jobSecrets().Distribute(ctx, name, cluster)
 		},
-	}, workflow.HTTP{
-		RespondError:     respondProvisioningError,
-		RespondKubeError: respondKubeError,
-		BindJSON:         bindJSON,
-		DecodeOneJSON:    decodeOneJSON,
-		Actor:            actorOf,
-		StationNamespace: g.stationNamespace,
 	})
-}
-
-func respondProvisioningError(c *gin.Context, status int, kind workflow.ErrorKind, message string) {
-	respondError(c, status, [...]string{
-		workflow.Conflict:       CodeResourceConflict,
-		workflow.AlreadyExists:  CodeResourceAlreadyExists,
-		workflow.InvalidRequest: CodeInvalidRequest,
-		workflow.NotConfigured:  CodeNotConfigured,
-	}[kind], message)
 }
 
 // startAstribot is Run's part once init is done, before the HTTP server starts.
@@ -232,8 +217,8 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	imageRegistries := adminAPI.Group("/image-registries")
 	{
 		imageRegistries.GET("/:id/repositories", g.handleRegistryRepositories)
-		imageRegistries.GET("/:id/tags", g.handleRegistryTags)
-		imageRegistries.GET("/:id/tag-details", g.handleRegistryTagDetails)
+		imageRegistries.GET("/:id/tags", registryTags(g, g.registries.Tags))
+		imageRegistries.GET("/:id/tag-details", registryTags(g, g.registries.TagDetails))
 		imageRegistries.GET("/:id/manifest", g.handleRegistryManifest)
 	}
 	api.GET("/image-registries/:id/password", g.auditRegistryPasswordAccess(), requireAdmin(), g.handleGetImageRegistryPassword)
@@ -245,7 +230,7 @@ func (g *Gateway) registerStationRoutes(adminAPI *gin.RouterGroup) {
 	{
 		station.GET("", g.handleListStations)
 		station.GET("/:name", g.handleGetStation)
-		g.stationObservation().Register(station)
+		station.GET("/:name/running-images", g.handleStationImages)
 		station.GET("/:name/body-state", g.handleStationBodyState)
 		station.DELETE("/:name", g.handleDeleteStation)
 		station.DELETE("/:name/conflict", g.handleForgetConflictingStation)
@@ -264,7 +249,10 @@ func (g *Gateway) registerStationRoutes(adminAPI *gin.RouterGroup) {
 	adminAPI.PUT("/station/site-network/sites/:site/discovery", g.handleUpdateSiteDiscovery)
 	adminAPI.GET("/station/site-network/sites/:site/scan", g.handleGetDiscoveryScan)
 	adminAPI.POST("/station/site-network/sites/:site/scan", g.handleStartDiscoveryScan)
-	g.registerRobotModelRoutes(adminAPI)
+	robotmodels.Routes{
+		Station: g.stationClient, RespondError: respondErr,
+		NodeJoins: func() rlarkclient.NodeJoinInterface { return g.kubeClient.RlinfV1alpha1().NodeJoins() },
+	}.Register(adminAPI)
 }
 
 // registerJoinRoutes registers the administrator's routes by which machines become nodes and clusters are provisioned.
@@ -278,11 +266,11 @@ func (g *Gateway) registerJoinRoutes(adminAPI *gin.RouterGroup) {
 	}
 	nodeJoins := adminAPI.Group("/station/node-joins")
 	{
-		nodeJoins.GET("", g.provisioningWorkflow.HandleListNodeJoins)
-		nodeJoins.POST("", g.provisioningWorkflow.HandleCreateNodeJoin)
-		nodeJoins.GET("/:name", g.provisioningWorkflow.HandleGetNodeJoin)
-		nodeJoins.POST("/:name/retry", g.provisioningWorkflow.HandleRetryNodeJoin)
-		nodeJoins.POST("/:name/clear", g.provisioningWorkflow.HandleClearNodeJoin)
+		nodeJoins.GET("", g.handleListNodeJoins)
+		nodeJoins.POST("", g.handleCreateNodeJoin)
+		nodeJoins.GET("/:name", g.handleGetNodeJoin)
+		nodeJoins.POST("/:name/retry", g.handleRetryNodeJoin)
+		nodeJoins.POST("/:name/clear", g.handleClearNodeJoin)
 	}
 	adminAPI.GET("/station/machines", g.handleListMachines)
 	adminAPI.POST("/station/machines/:name/rejoin", g.handleRejoinMachine)
@@ -294,11 +282,11 @@ func (g *Gateway) registerJoinRoutes(adminAPI *gin.RouterGroup) {
 	adminAPI.PUT("/station/node-classes/:name/naming", g.handleSetNodeClassNaming)
 	clusterProvisions := adminAPI.Group("/cluster-provisions")
 	{
-		clusterProvisions.GET("", g.provisioningWorkflow.HandleListClusterProvisions)
-		clusterProvisions.POST("", g.provisioningWorkflow.HandleCreateClusterProvision)
-		clusterProvisions.GET("/:name", g.provisioningWorkflow.HandleGetClusterProvision)
-		clusterProvisions.POST("/:name/retry", g.provisioningWorkflow.HandleRetryClusterProvision)
-		clusterProvisions.POST("/:name/code", g.provisioningWorkflow.HandleClusterProvisionCode)
-		clusterProvisions.POST("/:name/clear", g.provisioningWorkflow.HandleClearClusterProvision)
+		clusterProvisions.GET("", g.handleListClusterProvisions)
+		clusterProvisions.POST("", g.handleCreateClusterProvision)
+		clusterProvisions.GET("/:name", g.handleGetClusterProvision)
+		clusterProvisions.POST("/:name/retry", g.handleRetryClusterProvision)
+		clusterProvisions.POST("/:name/code", g.handleClusterProvisionCode)
+		clusterProvisions.POST("/:name/clear", g.handleClearClusterProvision)
 	}
 }

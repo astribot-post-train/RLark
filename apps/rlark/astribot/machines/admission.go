@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -97,7 +98,7 @@ func Admit(
 }
 
 // errMachineRequest is a request to the management API that failed; why is not the caller's to read.
-var errMachineRequest = errors.New("Machine request failed")
+var errMachineRequest = errors.New(refuse.MachineRequestFailed)
 
 type admission struct {
 	request           AdmissionRequest
@@ -221,7 +222,7 @@ func (a admission) class(ctx context.Context, name string) (*stationv1alpha1.Nod
 		return nil, fmt.Errorf("no such NodeClass %s", name)
 	}
 	if err != nil {
-		return nil, errors.New("NodeClass request failed")
+		return nil, errors.New(refuse.NodeClassRequestFailed)
 	}
 	a.classCache[name] = &class
 	return &class, nil

@@ -2,6 +2,7 @@ package stations
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -21,6 +23,31 @@ const RobotCamerasAnnotation = "rlark.io/cameras"
 
 // DisplayNameAnnotation is a Job's name for people, and on a site node's record its Node's.
 const DisplayNameAnnotation = "rlark.io/display-name"
+
+// EnrollmentsWithNodes is every record of the scope, merged with the RLark Node of its namespace and name.
+func EnrollmentsWithNodes(
+	ctx context.Context, scope dynamic.ResourceInterface, nodesIn func(namespace string) dynamic.ResourceInterface,
+) ([]stationv1alpha1.NetworkEnrollment, error) {
+	records, err := typedobject.ListAll[stationv1alpha1.NetworkEnrollment](ctx, scope, "NetworkEnrollments")
+	if err != nil {
+		return nil, err
+	}
+	nodesOf := map[string]map[string]*rlarkv1alpha1.Node{}
+	for i := range records {
+		record := &records[i]
+		if nodesOf[record.Namespace] == nil {
+			nodes, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, nodesIn(record.Namespace), "Nodes")
+			if err != nil {
+				return nil, err
+			}
+			nodesOf[record.Namespace] = typedobject.ByName(nodes)
+		}
+		if node := nodesOf[record.Namespace][record.Name]; node != nil {
+			MergeNode(record, node)
+		}
+	}
+	return records, nil
+}
 
 // MergeNode gives a site node's record the labels, annotations (its display name among them) and conditions of its
 // RLark Node: the Node's win, and the labels the Node observed on its Kubernetes Node only fill in.
@@ -91,7 +118,10 @@ func AlertSeverity(record *stationv1alpha1.NetworkEnrollment) int {
 	return 0
 }
 
-// cameraFault is whether the robot's camera service reports a camera stale or absent outside its start-up steps.
+// The steps of the camera service's repair that a camera is expected back from (astribot/s1u/device/camera_recovery.py).
+const cameraDriverRestarted, cameraUSBReset = 1, 2
+
+// cameraFault is whether the robot's camera service reports a camera stale or absent that it is not repairing.
 func cameraFault(annotations map[string]string) bool {
 	var report struct {
 		Cameras map[string]struct {
@@ -103,14 +133,15 @@ func cameraFault(annotations map[string]string) bool {
 		return false
 	}
 	for _, camera := range report.Cameras {
-		starting := camera.Step == 1 || camera.Step == 2
-		if !starting && (camera.State == "stale" || camera.State == "absent") {
+		inRepair := camera.Step == cameraDriverRestarted || camera.Step == cameraUSBReset
+		if !inRepair && (camera.State == "stale" || camera.State == "absent") {
 			return true
 		}
 	}
 	return false
 }
 
+// enrollmentModel is the kind of machine the console shows: its robot model or node category, else what it reports.
 func enrollmentModel(record *stationv1alpha1.NetworkEnrollment) string {
 	observation := ptr.Deref(record.Status.Observation, stationv1alpha1.NodeObservation{})
 	observed := ptr.Deref(observation.Identity, stationv1alpha1.NodeIdentityObservation{}).Model

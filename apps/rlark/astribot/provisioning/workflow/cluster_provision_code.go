@@ -12,6 +12,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -24,19 +25,19 @@ import (
 // codeMachineWithin is how long a machine has to become the control plane once it redeemed its code.
 const codeMachineWithin = 2 * time.Hour
 
-// issueProvisionCode gives out the code of a making that waits for its machine.
-func (g *Service) issueProvisionCode(
+// IssueProvisionCode gives out the code of a making that waits for its machine, once its site is declared. A new code
+// takes the place of the one before.
+func (g *Service) IssueProvisionCode(
 	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, actor string, ttlSeconds int64,
-) (nodeadmission.Issued, error) {
-	var none nodeadmission.Issued
+) (issued nodeadmission.Issued, err error) {
 	declared := stageOf(p.Status.Stages, stageDeclare).State == rlarkv1alpha1.ClusterProvisionStageDone
 	if p.Spec.Machine != nil || !declared || p.Status.Stage != stageControlPlane {
-		return none, conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
+		return issued, refuse.Conflict("a code is given out for a machine that joins by one, while its cluster waits for it (stage " +
 			stageControlPlane + "): this is " + p.Status.Stage)
 	}
 	// The admission stands where the cluster's agent will be.
 	if err := kubewrite.CreateNamespace(ctx, g.rawClient, p.Name); err != nil {
-		return none, fmt.Errorf("make the cluster's namespace: %w", err)
+		return issued, fmt.Errorf("make the cluster's namespace: %w", err)
 	}
 	facts := p.Status.Facts
 	issued, refused := g.admissionService().Issue(ctx, actor, p.Name, &nodeadmission.IssueRequest{
@@ -46,7 +47,7 @@ func (g *Service) issueProvisionCode(
 		},
 	}, map[string]string{ownership.ProvisionUID: string(p.UID)})
 	if refused != nil {
-		return none, refused
+		return issued, refused
 	}
 	return issued, nil
 }

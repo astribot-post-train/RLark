@@ -46,6 +46,7 @@ func TestAHomePoseIsDeclaredOnlyOnARobotRLarkDrives(t *testing.T) {
 			return node, nil
 		},
 	}}}
+	serveNodes(g)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(authRoleKey, roleAdmin)

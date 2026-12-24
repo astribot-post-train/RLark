@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,8 +23,7 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 	if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 		return
 	}
-	nodes := g.accessors["nodes"]
-	existing, found := nodeOf(c, nodes, namespace, name)
+	existing, found := g.nodeOf(c, namespace, name)
 	if !found {
 		return
 	}
@@ -40,7 +38,7 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 		value = displayName
 	}
 	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"displayName": value}})
-	result, err := nodes.patch(ctx, namespace, name, patch)
+	result, err := g.nodeStore().PatchNode(ctx, namespace, name, patch)
 	log.FromContext(ctx).WithName("audit").Info("node display name", "action", "set", "actor", actorOf(c),
 		"namespace", namespace, "node", name, "was", existing.Spec.DisplayName, "now", displayName, "set", err == nil)
 	if err != nil {
@@ -52,12 +50,12 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 
 // nodeDisplayNameUsed refuses a display name that another Node of any cluster shows.
 func (g *Gateway) nodeDisplayNameUsed(ctx context.Context, namespace, name, displayName string) *refuse.Refusal {
-	nodes, err := g.accessors["nodes"].list(ctx, metav1.NamespaceAll, metav1.ListOptions{})
+	nodes, err := g.kubeClient.RlinfV1alpha1().Nodes(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return refuseKubeError(err.Error(), err)
 	}
 	var shown []shownNames
-	for _, node := range nodes.(*rlarkv1alpha1.NodeList).Items {
+	for _, node := range nodes.Items {
 		shown = append(shown, shownNames{id: node.Namespace + "/" + node.Name, name: node.Name, displayName: node.Spec.DisplayName})
 	}
 	if err := displayNameFree(displayName, namespace+"/"+name, shown); err != nil {

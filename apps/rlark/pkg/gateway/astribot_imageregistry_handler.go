@@ -27,11 +27,14 @@ func (g *Gateway) auditRegistryPasswordAccess() gin.HandlerFunc {
 }
 
 func (g *Gateway) handleGetImageRegistryPassword(c *gin.Context) {
-	account, ok := g.registryAccount(c)
-	if !ok {
-		return
+	if account, ok := g.registryAccount(c); ok {
+		c.JSON(http.StatusOK, gin.H{"password": account.Password})
 	}
-	c.JSON(http.StatusOK, gin.H{"password": account.Password})
+}
+
+func registryCredentialIn(secret *corev1.Secret) (credential storedImageRegistryCredential, err error) {
+	err = json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &credential)
+	return credential, err
 }
 
 // imagePullSecretsOf is every image registry credential whose cluster selection takes the cluster in, as the
@@ -47,8 +50,8 @@ func (g *Gateway) imagePullSecretsOf(ctx context.Context, clusterID string) ([]r
 		if !ok {
 			continue
 		}
-		var credential storedImageRegistryCredential
-		if err := json.Unmarshal(secrets[i].Data[common.ImageRegistryCredentialDataKey], &credential); err != nil {
+		credential, err := registryCredentialIn(&secrets[i])
+		if err != nil {
 			return nil, fmt.Errorf("decode image registry %s: %w", id, err)
 		}
 		selection := credential.ClusterSelection
@@ -72,14 +75,4 @@ func withStationSecret(dockerSecret corev1.Secret) []corev1.Secret {
 	stationSecret := *dockerSecret.DeepCopy()
 	stationSecret.Namespace = identity.StationNamespace
 	return []corev1.Secret{dockerSecret, stationSecret}
-}
-
-// givenOr is the username or password an update names, else the stored one. An update leaves out the username and the password
-// (updateImageRegistryRequest) to keep them, so a change of the registry's name or of the clusters it goes to needs
-// nobody to know the account.
-func givenOr(given *string, stored string) string {
-	if given != nil {
-		return *given
-	}
-	return stored
 }

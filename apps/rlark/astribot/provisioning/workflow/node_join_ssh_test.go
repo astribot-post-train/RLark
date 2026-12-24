@@ -390,7 +390,7 @@ func TestDirectAuthenticationAndSudoFailuresDoNotFallBack(t *testing.T) {
 }
 
 func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
-	annotations := nodeJoinAnnotations(createNodeJoinRequest{MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}})
+	annotations := nodeJoinAnnotations(CreateNodeJoinRequest{MachineModel: "x86-v2", HostKeyAlgorithm: "ssh-ed25519", Labels: map[string]string{"rlark.io/node-category": "server"}})
 	for key, value := range map[string]string{
 		rlarkv1alpha1.NodeJoinModelAnnotation: "x86-v2",
 		nodeJoinHostKeyAlgorithmAnnotation:    "ssh-ed25519",
@@ -423,7 +423,7 @@ func TestAHandEnteredMachineMustShowTheHostKeyGiven(t *testing.T) {
 			s.g.provisionDial = provisioning.DialMachine
 			body := fmt.Sprintf(`{"cluster_id":"cluster-a","address":"127.0.0.1","port":%d,"user":"root","password":"%s","node_name":"box",%s}`,
 				target.Addr().(*net.TCPAddr).Port, joinPassword, key)
-			code, out := s.call(http.MethodPost, "/station/node-joins", body)
+			code, out := s.ask(body)
 			if code != http.StatusForbidden || out["reason"] != nodessh.HostKeyChanged {
 				t.Fatalf("create = %d %v", code, out)
 			}

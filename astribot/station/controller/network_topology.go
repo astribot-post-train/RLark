@@ -20,7 +20,7 @@ func (r *NetworkReconciler) topology(ctx context.Context, spec stationv1alpha1.S
 	if err != nil {
 		return network.Topology{}, networkSites{}, err
 	}
-	sites := networkSites{siteOfCluster: map[string]string{}, siteDeclared: map[string]bool{}}
+	sites := networkSites{siteOfCluster: spec.SiteOfCluster(), siteDeclared: map[string]bool{}}
 	topology := network.Topology{
 		Pool:             spec.Pool,
 		MTU:              int(spec.MTU),
@@ -37,9 +37,6 @@ func (r *NetworkReconciler) topology(ctx context.Context, spec stationv1alpha1.S
 			topology.Discovery[site.Name] = siteDiscovery(looked, *declared, machineKeys[site.Name])
 		}
 		sites.siteDeclared[site.Name] = true
-		for _, cluster := range site.Clusters {
-			sites.siteOfCluster[cluster] = site.Name
-		}
 	}
 	return topology, sites, nil
 }

@@ -15,6 +15,12 @@ func (s *clearSteps) did(format string, args ...any) {
 	*s = append(*s, fmt.Sprintf(format, args...))
 }
 
+// Cleared is what a clear did, a line a step, and why it stopped before its end, if it did.
+type Cleared struct {
+	Steps   []string
+	Stopped error
+}
+
 // machineClear puts the machine of a making or a join back.
 type machineClear struct {
 	address string

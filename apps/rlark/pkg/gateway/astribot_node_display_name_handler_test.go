@@ -41,6 +41,7 @@ func TestANodesDisplayNameIsSetInOnePlaceUniqueAndRecordedWithItsActor(t *testin
 		},
 		update: func(context.Context, string, string, json.RawMessage) (any, error) { return node, nil },
 	}}}
+	serveNodes(g)
 	core, logged := observer.New(zapcore.InfoLevel)
 	call := func(handler gin.HandlerFunc, role, method, body string) (int, string) {
 		recorder := httptest.NewRecorder()

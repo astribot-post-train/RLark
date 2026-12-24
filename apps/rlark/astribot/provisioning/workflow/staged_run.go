@@ -11,6 +11,7 @@ import (
 	"github.com/go-logr/logr"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,14 +39,26 @@ type stagedRecord interface {
 	audit(ctx context.Context, stage string, state rlarkv1alpha1.ClusterProvisionStageState)
 }
 
-// stoppedRunRequest retries a run from the stage it stopped at, or clears it. User, when given, is the account to log in
+// StoppedRunRequest retries a run from the stage it stopped at, or clears it. User, when given, is the account to log in
 // to the machine with from now on; MachineGone (clear) says the machine is not there to be put back.
-type stoppedRunRequest struct {
+type StoppedRunRequest struct {
 	Password string `json:"password"`
 	// SudoPassword is a join's alone.
 	SudoPassword string `json:"sudo_password"`
 	User         string `json:"user"`
 	MachineGone  bool   `json:"machine_gone"`
+}
+
+// retryRefusal is why a run, which what names, does not go on from the stage it stopped at, if it does not.
+func retryRefusal(what string, status rlarkv1alpha1.StagedRunStatus, stages []string) error {
+	if status.Phase != rlarkv1alpha1.ClusterProvisionFailed {
+		return refuse.Conflict(what + " is " + string(status.Phase) + ": only a stopped one is retried")
+	}
+	// A run from a stage this Gateway does not know would end it.
+	if !slices.Contains(stages, status.Stage) {
+		return refuse.Conflict("the recorded stage of " + what + " is invalid")
+	}
+	return nil
 }
 
 // skipped is a stage that had nothing to do, and why.

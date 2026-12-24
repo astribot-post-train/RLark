@@ -44,6 +44,7 @@ func TestRobotRestartIsTheClaimHoldersAndLeavesTheDesiredPower(t *testing.T) {
 			return node, nil
 		},
 	}}}
+	serveNodes(g)
 	router := gin.New()
 	actor, role := "service-account:fleet-runner", ""
 	router.Use(func(c *gin.Context) { c.Set(authSubjectKey, actor); c.Set(authRoleKey, role); c.Next() })

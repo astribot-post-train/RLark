@@ -4,13 +4,14 @@ package pathhealth
 
 import (
 	"cmp"
+	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -40,7 +41,7 @@ func InventoryOf(clusters []rlarkv1alpha1.Cluster, nodes []rlarkv1alpha1.Node) I
 	}
 	for _, node := range nodes {
 		cluster, exists := owners[node.Namespace]
-		if !exists || !node.DeletionTimestamp.IsZero() || node.UID == "" {
+		if !exists || !node.DeletionTimestamp.IsZero() {
 			continue
 		}
 		entry := Node{NodeRef: observability.NodeRef{ClusterID: cluster, Name: node.Name, UID: string(node.UID)}}
@@ -53,6 +54,24 @@ func InventoryOf(clusters []rlarkv1alpha1.Cluster, nodes []rlarkv1alpha1.Node) I
 	sort.Slice(inventory.Clusters, func(i, j int) bool { return inventory.Clusters[i].ID < inventory.Clusters[j].ID })
 	sort.Slice(inventory.Nodes, func(i, j int) bool { return inventory.Nodes[i].UID < inventory.Nodes[j].UID })
 	return inventory
+}
+
+// TakeSnapshot stores the inventory as it is now, for the scope (one node, one cluster or all), and gives it the paths
+// the windows of the scope show: they are read as of the stored snapshot's time.
+func TakeSnapshot(ctx context.Context, database *db.DB, inventory *Inventory, clusterID, nodeUID string) (db.NetworkSnapshot, error) {
+	snapshot := db.NetworkSnapshot{ID: uuid.NewString(), CapturedAt: time.Now().UTC(), ClusterID: clusterID, NodeUID: nodeUID}
+	snapshot.Inventory, _ = json.Marshal(inventory)
+	if err := database.CreateNetworkSnapshot(ctx, &snapshot); err != nil {
+		return snapshot, err
+	}
+	rows, err := database.ReadNetworkWindows(ctx, snapshot, nil, observability.Retention)
+	if err != nil {
+		return snapshot, err
+	}
+	inventory.Paths = Paths(rows, *inventory, snapshot.CapturedAt)
+	Sort(inventory.Paths, "state", false)
+	snapshot.Inventory, _ = json.Marshal(inventory)
+	return snapshot, database.SetNetworkSnapshotInventory(ctx, snapshot)
 }
 
 type ClusterRef struct {
@@ -120,19 +139,11 @@ func pathID(key db.NetworkPathKey) string {
 // DecodePathID is the path a Path.PathID names.
 func DecodePathID(id string) (db.NetworkPathKey, error) {
 	var key db.NetworkPathKey
-	if len(id) > 600 {
-		return key, fmt.Errorf("invalid path ID")
-	}
 	raw, err := base64.RawURLEncoding.DecodeString(id)
-	if err == nil {
-		err = json.Unmarshal(raw, &key)
+	if err != nil {
+		return key, err
 	}
-	named := key.SourceUID != "" && key.DestinationUID != "" && key.RouteID != ""
-	known := key.Transport == observability.DirectTCP || key.Transport == observability.SSHRelay
-	if err != nil || !named || !known || pathID(key) != id {
-		return db.NetworkPathKey{}, fmt.Errorf("invalid path ID")
-	}
-	return key, nil
+	return key, json.Unmarshal(raw, &key)
 }
 
 // Paths is each path the windows show between two nodes of the inventory; those of a node that was replaced since are
@@ -173,7 +184,7 @@ func pathOf(windows []db.NetworkWindow, now time.Time) Path {
 		Health:           Health{ProbeState: "unconfigured"},
 	}
 	if path.ProbeConfigured {
-		path.Probe, path.Health.ProbeState, path.Health.Reason = probeSample(windows, now, probeWindow)
+		path.Probe, path.Health = probeSample(windows, now, probeWindow)
 	}
 	if path.BusinessExpected {
 		path.Business = latestBusiness(windows, now)
@@ -190,48 +201,50 @@ func sortValue(path Path, key string) (float64, bool) {
 		if path.Business != nil {
 			return float64(path.Business.UpBPS), true
 		}
-	case "timeoutRate":
-		if path.Probe != nil && path.Probe.Settled > 0 {
-			return float64(path.Probe.Timeout) / float64(path.Probe.Settled), true
+	case "timeoutRate", "noReplyRate":
+		if path.Probe == nil || path.Probe.Settled == 0 {
+			return 0, false
 		}
-	case "noReplyRate":
-		if path.Probe != nil && path.Probe.Settled > 0 {
-			return float64(path.Probe.Timeout+path.Probe.Disconnected) / float64(path.Probe.Settled), true
+		unanswered := path.Probe.Timeout
+		if key == "noReplyRate" {
+			unanswered += path.Probe.Disconnected
 		}
+		return float64(unanswered) / float64(path.Probe.Settled), true
 	case "rttP95Ms":
 		if path.Probe != nil && path.Probe.P95 != nil {
 			return *path.Probe.P95, true
 		}
 	case "updatedAt":
-		var updated time.Time
-		if path.Business != nil {
-			updated = path.Business.LastUpdatedAt
-		}
-		if path.Probe != nil && path.Probe.LastUpdatedAt.After(updated) {
-			updated = path.Probe.LastUpdatedAt
-		}
-		if !updated.IsZero() {
-			return float64(updated.UnixMicro()), true
-		}
+		updated := path.updatedAt()
+		return float64(updated.UnixMicro()), !updated.IsZero()
 	}
 	return 0, false
 }
 
+// updatedAt is when the path's traffic or probe was last reported, zero when neither was.
+func (path Path) updatedAt() (updated time.Time) {
+	if path.Business != nil {
+		updated = path.Business.LastUpdatedAt
+	}
+	if path.Probe != nil && path.Probe.LastUpdatedAt.After(updated) {
+		updated = path.Probe.LastUpdatedAt
+	}
+	return updated
+}
+
 // Sort orders the paths by state (the worst first), upBps, timeoutRate, noReplyRate, rttP95Ms or updatedAt.
 func Sort(paths []Path, key string, desc bool) {
-	sort.Slice(paths, func(i, j int) bool {
-		a, b := paths[i], paths[j]
+	slices.SortFunc(paths, func(a, b Path) int {
 		av, aok := sortValue(a, key)
 		bv, bok := sortValue(b, key)
-		if aok != bok {
-			return aok
+		switch {
+		case aok && !bok:
+			return -1
+		case bok && !aok:
+			return 1
+		case desc:
+			av, bv = bv, av
 		}
-		if av == bv {
-			return a.PathID < b.PathID
-		}
-		if desc {
-			return av > bv
-		}
-		return av < bv
+		return cmp.Or(cmp.Compare(av, bv), cmp.Compare(a.PathID, b.PathID))
 	})
 }

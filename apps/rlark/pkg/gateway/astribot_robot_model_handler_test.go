@@ -27,10 +27,9 @@ func TestRobotModelListCountsReferencesAndDeleteBlocksThenAllows(t *testing.T) {
 	listKinds := map[schema.GroupVersionResource]string{robotmodels.Resource: "RobotModelList", stationresource.NodeClassGVR: "NodeClassList", stationresource.RLarkNodeGVR: "NodeList", stationresource.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationresource.MachineGVR: "MachineList", stationresource.NodeAdmissionGVR: "NodeAdmissionList"}
 	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, model, class, node, admission)
 	joins := clientset.NewSimpleClientset(&rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.robot-01", Annotations: map[string]string{rlarkv1alpha1.NodeJoinModelAnnotation: "s1u"}}})
-	gateway := &Gateway{kubeClient: joins, astribotState: astribotState{stationClient: station}}
 
 	router := gin.New()
-	gateway.registerRobotModelRoutes(router.Group("/api/v1"))
+	robotmodels.Routes{Station: station, RespondError: respondErr, NodeJoins: joins.RlinfV1alpha1().NodeJoins}.Register(router.Group("/api/v1"))
 	listResponse := httptest.NewRecorder()
 	router.ServeHTTP(listResponse, httptest.NewRequest(http.MethodGet, "/api/v1/station/robot-models", nil))
 	var listed struct {

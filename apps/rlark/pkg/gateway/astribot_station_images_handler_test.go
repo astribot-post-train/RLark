@@ -88,7 +88,7 @@ func TestStationRunningImages(t *testing.T) {
 			}
 			router := gin.New()
 			router.Use(func(c *gin.Context) { c.Set(authRoleKey, tc.role) })
-			g.stationObservation().Register(router.Group("/api/v1/station/stations", requireAdmin()))
+			router.GET("/api/v1/station/stations/:name/running-images", requireAdmin(), g.handleStationImages)
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path+tc.uid, nil))
 			require.Equal(t, tc.wantStatus, response.Code, response.Body.String())

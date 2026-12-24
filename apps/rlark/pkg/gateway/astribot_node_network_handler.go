@@ -20,13 +20,14 @@ type nodeNetworkSummaryClient interface {
 }
 
 func (g *Gateway) handleNodeNetwork(c *gin.Context) {
-	clusterID, nodeName := c.Query("cluster_id"), c.Param("name")
-	if clusterID == "" {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "cluster_id is required")
+	clusterID, ok := requiredClusterID(c)
+	if !ok {
 		return
 	}
+	nodeName := c.Param("name")
 	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](c.Request.Context(), g.clusters(), clusterID)
-	if apierrors.IsNotFound(err) || err == nil && cluster.Spec.Delisted && c.GetString(authRoleKey) != "admin" {
+	hidden := cluster.Spec.Delisted && !isAdmin(c)
+	if apierrors.IsNotFound(err) || hidden {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "cluster not found")
 		return
 	}
@@ -35,7 +36,7 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		return
 	}
 	namespace := cluster.Spec.AgentNamespace
-	node, found := nodeOf(c, g.accessors["nodes"], namespace, nodeName)
+	node, found := g.nodeOf(c, namespace, nodeName)
 	if !found {
 		return
 	}

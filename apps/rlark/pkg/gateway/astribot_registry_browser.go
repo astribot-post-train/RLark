@@ -1,14 +1,14 @@
 package gateway
 
 import (
-	"encoding/json"
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
-	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 )
 
 // registryAccount is the stored account of the registry the request names. On failure it has answered.
@@ -18,19 +18,21 @@ func (g *Gateway) registryAccount(c *gin.Context) (account registry.Account, ok 
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid registry ID")
 		return account, false
 	}
-	var stored storedImageRegistryCredential
 	secret, err := getImageRegistrySecret(c.Request.Context(), g.rawClient, g.managementNamespace(), id)
-	switch {
-	case apierrors.IsNotFound(err):
+	if apierrors.IsNotFound(err) {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "image registry not found")
-	case err != nil:
-		respondError(c, http.StatusInternalServerError, CodeInternalError, "cannot read image registry")
-	case json.Unmarshal(secret.Data[common.ImageRegistryCredentialDataKey], &stored) != nil:
-		respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid image registry data")
-	default:
-		return registry.Account{Registry: stored.Registry, Username: stored.Username, Password: stored.Password}, true
+		return account, false
 	}
-	return account, false
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "cannot read image registry")
+		return account, false
+	}
+	stored, err := registryCredentialIn(secret)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid image registry data")
+		return account, false
+	}
+	return registry.Account{Registry: stored.Registry, Username: stored.Username, Password: stored.Password}, true
 }
 
 func (g *Gateway) handleRegistryRepositories(c *gin.Context) {
@@ -40,17 +42,15 @@ func (g *Gateway) handleRegistryRepositories(c *gin.Context) {
 	}
 }
 
-func (g *Gateway) handleRegistryTags(c *gin.Context) {
-	if account, ok := g.registryAccount(c); ok {
-		page, refused := g.registries.Tags(c.Request.Context(), account, c.Query("repository"), c.Query("last"))
-		respondResult(c, page, refused)
-	}
-}
-
-func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
-	if account, ok := g.registryAccount(c); ok {
-		page, refused := g.registries.TagDetails(c.Request.Context(), account, c.Query("repository"), c.Query("last"))
-		respondResult(c, page, refused)
+// registryTags answers a page of the repository's tags as list tells them.
+func registryTags[T any](
+	g *Gateway, list func(ctx context.Context, account registry.Account, repository, last string) (registry.Page[T], *refuse.Refusal),
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if account, ok := g.registryAccount(c); ok {
+			page, refused := list(c.Request.Context(), account, c.Query("repository"), c.Query("last"))
+			respondResult(c, page, refused)
+		}
 	}
 }
 

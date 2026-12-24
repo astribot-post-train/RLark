@@ -46,17 +46,7 @@ func (s Service) Rejoin(ctx context.Context, name string, request RejoinRequest,
 		return nil, machineLookupRefusal(err)
 	}
 	machine, refused, err := changeSpec(ctx, s.Machines, found, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
-		if machine.Status.ClusterID != request.ClusterID || machine.Status.NodeName == "" || machine.Status.Serial == "" {
-			return nil, errMachineNotJoined
-		}
-		if machine.Spec.RejoinRequestID == request.RequestID {
-			return nil, nil
-		}
-		if refused := s.rejoinRetryable(ctx, namespace, machine); refused != nil {
-			return nil, refused
-		}
-		change := map[string]any{"rejoinRequestID": request.RequestID, "rejoinRequestedBy": actor}
-		return change, s.rejoinIdentityMatches(ctx, namespace, machine, request.RobotModel)
+		return s.rejoinSpec(ctx, namespace, machine, request, actor)
 	})
 	if refused != nil {
 		return nil, refused
@@ -66,6 +56,36 @@ func (s Service) Rejoin(ctx context.Context, name string, request RejoinRequest,
 		return nil, refuse.New(http.StatusConflict, "REJOIN_REQUEST_CONFLICT", "machine changed while the rejoin was being requested")
 	}
 	return s.rejoinOperation(ctx, namespace, &machine)
+}
+
+// rejoinSpec is the request on the Machine's spec, nil when it is there already; refused unless the machine may rejoin.
+func (s Service) rejoinSpec(
+	ctx context.Context, namespace string, machine *stationv1alpha1.Machine, request RejoinRequest, actor string,
+) (map[string]any, *refuse.Refusal) {
+	if machine.Status.ClusterID != request.ClusterID || machine.Status.NodeName == "" || machine.Status.Serial == "" {
+		return nil, errMachineNotJoined
+	}
+	if machine.Spec.RejoinRequestID == request.RequestID {
+		return nil, nil
+	}
+	if refused := s.rejoinRetryable(ctx, namespace, machine); refused != nil {
+		return nil, refused
+	}
+	class, refused := s.rejoinIdentity(ctx, namespace, machine, request.RobotModel)
+	if refused != nil {
+		return nil, refused
+	}
+	if class.Spec.Access == nil {
+		return nil, refuse.New(http.StatusConflict, "NODE_CLASS_CREDENTIALS_UNAVAILABLE", "NodeClass access configuration is incomplete")
+	}
+	joins, err := s.ActiveOperations(ctx, namespace, machine.Status.NodeName, stationv1alpha1.NodeOperationJoin)
+	if err != nil {
+		return nil, errOperationLookup
+	}
+	if len(joins) > 0 {
+		return nil, refuse.New(http.StatusConflict, "JOIN_IN_PROGRESS", "the node already has an active Join operation")
+	}
+	return map[string]any{"rejoinRequestID": request.RequestID, "rejoinRequestedBy": actor}, nil
 }
 
 // rejoinRetryable refuses while another rejoin is under way, and a machine neither joined nor admitted after a join
@@ -109,42 +129,32 @@ func (s Service) previousRejoin(ctx context.Context, namespace, name string) (ph
 	return cmp.Or(operation.Status.Phase, "Pending"), nil
 }
 
-// rejoinIdentityMatches checks the robot against its NodeAdmission, its Robot NodeClass and a registered model it is
-// observed as, which the request may name too, and that no Join of the node is under way.
-func (s Service) rejoinIdentityMatches(
+// rejoinIdentity is the robot's NodeClass, refused unless it, the NodeAdmission, the model the request may name and what
+// is observed of the robot agree on one registered model.
+func (s Service) rejoinIdentity(
 	ctx context.Context, namespace string, machine *stationv1alpha1.Machine, requestedModel string,
-) *refuse.Refusal {
+) (class stationv1alpha1.NodeClass, refused *refuse.Refusal) {
 	admission, refused := s.rejoinAdmission(ctx, namespace, machine)
 	if refused != nil {
-		return refused
+		return class, refused
 	}
-	class, refused := s.robotClass(ctx, machine.ClassName())
+	class, refused = s.robotClass(ctx, machine.ClassName())
 	if refused != nil {
-		return refused
+		return class, refused
 	}
 	model := class.Spec.Model
 	if admission.Spec.Machine.Model != model || cmp.Or(requestedModel, model) != model {
-		return refuse.New(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
+		return class, refuse.New(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
 	}
 	if _, err := s.RobotModels.Get(ctx, model, metav1.GetOptions{}); apierrors.IsNotFound(err) {
-		return refuse.New(http.StatusBadRequest, "UNKNOWN_ROBOT_MODEL", "robot_model is not registered")
+		return class, refuse.New(http.StatusBadRequest, "UNKNOWN_ROBOT_MODEL", "robot_model is not registered")
 	} else if err != nil {
-		return refuse.New(http.StatusBadGateway, "ROBOT_MODEL_LOOKUP_FAILED", "RobotModel lookup failed")
+		return class, refuse.New(http.StatusBadGateway, "ROBOT_MODEL_LOOKUP_FAILED", "RobotModel lookup failed")
 	}
 	if !observedAsRobot(machine.Status, model) {
-		return refuse.New(http.StatusConflict, "ROBOT_IDENTITY_MISMATCH", "observed Robot identity does not match the registered model")
+		return class, refuse.New(http.StatusConflict, "ROBOT_IDENTITY_MISMATCH", "observed Robot identity does not match the registered model")
 	}
-	if class.Spec.Access == nil {
-		return refuse.New(http.StatusConflict, "NODE_CLASS_CREDENTIALS_UNAVAILABLE", "NodeClass access configuration is incomplete")
-	}
-	joins, err := s.ActiveOperations(ctx, namespace, machine.Status.NodeName, stationv1alpha1.NodeOperationJoin)
-	if err != nil {
-		return errOperationLookup
-	}
-	if len(joins) > 0 {
-		return refuse.New(http.StatusConflict, "JOIN_IN_PROGRESS", "the node already has an active Join operation")
-	}
-	return nil
+	return class, nil
 }
 
 func (s Service) robotClass(ctx context.Context, name string) (stationv1alpha1.NodeClass, *refuse.Refusal) {

@@ -19,8 +19,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const maxNodeAdmissionRequestBytes = 16 * 1024
-
 func (g *Service) admissionService() nodeadmission.Service {
 	return nodeadmission.Service{Client: g.stationClient, Bootstrap: g.stationBootstrap}
 }
@@ -67,7 +65,7 @@ func (g *Service) editSiteNetwork(ctx context.Context, change func(*stationv1alp
 		generation = written.Generation
 		return &written, err
 	}
-	err := changeObject(ctx, "default", read, write, change)
+	err := changeObject(ctx, stationresource.SiteNetworkName, read, write, change)
 	return generation, err
 }
 

@@ -32,6 +32,7 @@ func TestARobotsDesiredPowerIsSetInOnePlaceAndRecordedWithItsActor(t *testing.T)
 		},
 		update: func(context.Context, string, string, json.RawMessage) (any, error) { return node, nil },
 	}}}
+	serveNodes(g)
 	core, logged := observer.New(zapcore.InfoLevel)
 	call := func(handler gin.HandlerFunc, method, body string) (int, string) {
 		recorder := httptest.NewRecorder()

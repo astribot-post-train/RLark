@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"cmp"
-	"context"
 	"net/http"
 	"slices"
 	"time"
@@ -12,10 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 
-	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -38,7 +35,7 @@ func (g *Gateway) handleListStations(c *gin.Context) {
 	}
 	records, err := scope.List(c.Request.Context(), options)
 	if err != nil {
-		respondUnavailable(c, stationRequestFailed)
+		respondUnavailable(c, refuse.StationRequestFailed)
 		return
 	}
 	for i := range records.Items {
@@ -54,8 +51,8 @@ func (g *Gateway) stationScope(c *gin.Context) (dynamic.ResourceInterface, bool)
 	if clusterID == "" {
 		return g.enrollments(""), true
 	}
-	namespace, err := g.stationNamespace(c, clusterID)
-	return g.enrollments(namespace), err == nil
+	namespace, ok := g.stationNamespace(c, clusterID)
+	return g.enrollments(namespace), ok
 }
 
 // stationRecords is every record of the request's scope with its Node's metadata, and the clusters' names by
@@ -67,44 +64,19 @@ func (g *Gateway) stationRecords(c *gin.Context) ([]stationv1alpha1.NetworkEnrol
 	}
 	clusters, err := g.registeredClusters(c.Request.Context())
 	if err != nil {
-		respondUnavailable(c, clusterRequestFailed)
+		respondUnavailable(c, refuse.ClusterRequestFailed)
 		return nil, nil, false
 	}
 	names := map[string]string{}
 	for _, cluster := range clusters {
 		names[cluster.Spec.AgentNamespace] = cmp.Or(cluster.Spec.DisplayName, cluster.Name)
 	}
-	records, err := g.enrollmentsWithNodes(c.Request.Context(), scope)
+	records, err := stations.EnrollmentsWithNodes(c.Request.Context(), scope, g.rlarkNodes)
 	if err != nil {
-		respondUnavailable(c, stationRequestFailed)
+		respondUnavailable(c, refuse.StationRequestFailed)
 		return nil, nil, false
 	}
 	return records, names, true
-}
-
-// enrollmentsWithNodes is every record of the scope, merged with the RLark Node of its namespace and name.
-func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.ResourceInterface) ([]stationv1alpha1.NetworkEnrollment, error) {
-	records, err := typedobject.ListAll[stationv1alpha1.NetworkEnrollment](ctx, scope, "NetworkEnrollments")
-	if err != nil {
-		return nil, err
-	}
-	nodesOf := map[string]map[string]*rlarkv1alpha1.Node{}
-	for i := range records {
-		record := &records[i]
-		nodes, read := nodesOf[record.Namespace]
-		if !read {
-			listed, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, g.rlarkNodes(record.Namespace), "Nodes")
-			if err != nil {
-				return nil, err
-			}
-			nodes = typedobject.ByName(listed)
-			nodesOf[record.Namespace] = nodes
-		}
-		if node := nodes[record.Name]; node != nil {
-			stations.MergeNode(record, node)
-		}
-	}
-	return records, nil
 }
 
 func (g *Gateway) handleFilteredStations(c *gin.Context) {
@@ -148,7 +120,7 @@ func (g *Gateway) handleGetStation(c *gin.Context) {
 		return
 	}
 	record, err := g.enrollments(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if answerRefusal(c, refuse.Lookup(err, "site node not found", stationRequestFailed)) {
+	if answerRefusal(c, refuse.Lookup(err, "site node not found", refuse.StationRequestFailed)) {
 		return
 	}
 	unstructured.RemoveNestedField(record.Object, "status", "config")

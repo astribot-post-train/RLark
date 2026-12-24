@@ -46,9 +46,17 @@ func summarizePublicJob(job rlarkiov1alpha1.Job) publicJobSummary {
 		}
 	}
 	return publicJobSummary{
-		Name: job.Name, DisplayName: cmp.Or(job.Annotations[jobDisplayNameAnnotation], job.Name), Type: jobType(job), Phase: jobPhase(job),
-		SubmittedBy: jobSubmitter(job), SubmittedAt: job.CreationTimestamp, StoppedAt: job.Status.EndTime,
-		Workers: len(job.Spec.Tasks), RunningWorkers: running, RoleCount: len(roles), Tags: job.Spec.Tags,
+		Name:           job.Name,
+		DisplayName:    cmp.Or(job.Annotations[jobDisplayNameAnnotation], job.Name),
+		Type:           jobType(job),
+		Phase:          jobPhase(job),
+		SubmittedBy:    jobSubmitter(job),
+		SubmittedAt:    job.CreationTimestamp,
+		StoppedAt:      job.Status.EndTime,
+		Workers:        len(job.Spec.Tasks),
+		RunningWorkers: running,
+		RoleCount:      len(roles),
+		Tags:           job.Spec.Tags,
 	}
 }
 

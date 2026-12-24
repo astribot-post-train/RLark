@@ -202,7 +202,6 @@ paths:
                       max_offset_ms: {type: integer, description: "What the state was judged by: 5 for a node on the management plane's own network, 50 for any other (SiteNetwork spec.clock)"}
                       measured_at: {type: string, format: date-time}
                   robot_id: {type: string}
-                  workstation_id: {type: string}
                   network:
                     type: object
                     description: Absent for a node that has enrolled no tunnel key
@@ -859,7 +858,7 @@ paths:
               properties:
                 cluster_id: {type: string, description: The existing cluster of the Machine}
                 request_id: {type: string, maxLength: 120, description: Stable ID for idempotent replay}
-                robot_model: {type: string, description: Optional registered RobotModel, required only if existing records do not determine it}
+                robot_model: {type: string, description: "The RobotModel the asker takes the robot for; when given, refused unless it is the NodeClass's"}
       responses:
         '202':
           description: Rejoin accepted or the same request returned again

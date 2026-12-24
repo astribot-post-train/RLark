@@ -15,8 +15,8 @@ import (
 // it is its vendor's at once, and what a return does on the robot is done once it answers again.
 func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 	var request machinerequest.HolderRequest
-	if c.ShouldBindJSON(&request) != nil {
-		request.Holder = "" // what could not be read whole names no holder
+	if !bindJSON(c, &request) {
+		return
 	}
 	if answerRefusal(c, request.Validate()) {
 		return

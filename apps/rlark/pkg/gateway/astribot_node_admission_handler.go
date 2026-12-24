@@ -1,8 +1,9 @@
 package gateway
 
 import (
+	"cmp"
 	"net/http"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,8 +16,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-const maxNodeAdmissionRequestBytes = 16 * 1024
-
 // handleListNodeAdmissions answers GET /api/v1/station/node-admissions?cluster_id=:
 // the admissions of a cluster, newest code first, all of them without a limit.
 func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
@@ -26,7 +25,7 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	}
 	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), metav1.ListOptions{})
 	if err != nil {
-		respondUnavailable(c, admissionRequestFailed)
+		respondUnavailable(c, refuse.AdmissionRequestFailed)
 		return
 	}
 	joins, err := workflow.NodeJoinsOf(c.Request.Context(), g.kubeClient, clusterID)
@@ -44,11 +43,8 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 		}
 		items = append(items, view)
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].IssuedAt != items[j].IssuedAt {
-			return items[i].IssuedAt > items[j].IssuedAt
-		}
-		return items[i].NodeName < items[j].NodeName
+	slices.SortStableFunc(items, func(a, b nodeadmission.View) int {
+		return cmp.Or(cmp.Compare(b.IssuedAt, a.IssuedAt), cmp.Compare(a.NodeName, b.NodeName))
 	})
 	page, ok := offsetPageOf(c, int64(len(items)))
 	if !ok {
@@ -63,17 +59,21 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 // replaces what the admission declares and opens it again.
 func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	var request nodeadmission.IssueRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, false) {
 		return
 	}
-	namespace, err := g.stationNamespace(c, request.ClusterID)
-	if err != nil {
+	namespace, ok := g.stationNamespace(c, request.ClusterID)
+	if !ok {
 		return
 	}
 	issued, refused := g.admissionService().Issue(c.Request.Context(), actorOf(c), namespace, &request, nil)
-	if answerRefusal(c, refused) {
-		return
+	if !answerRefusal(c, refused) {
+		respondIssued(c, issued)
 	}
+}
+
+// respondIssued answers a code that was given out, 201 for a new admission's.
+func respondIssued(c *gin.Context, issued nodeadmission.Issued) {
 	status := http.StatusOK
 	if issued.Created {
 		status = http.StatusCreated
@@ -90,7 +90,7 @@ func (g *Gateway) admissionService() nodeadmission.Service {
 // a new code for what the admission declares; the earlier code stops working.
 func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 	var request nodeadmission.ReissueRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, true) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, true) {
 		return
 	}
 	ttl, err := nodeadmission.JoinCodeTTL(request.TTLSeconds)
@@ -103,11 +103,9 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 		return
 	}
 	issued, refused := g.admissionService().Reissue(c.Request.Context(), actorOf(c), admission, ttl)
-	if answerRefusal(c, refused) {
-		return
+	if !answerRefusal(c, refused) {
+		respondIssued(c, issued)
 	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, issued)
 }
 
 // handleRevokeNodeAdmission answers POST /api/v1/station/node-admissions/:name/revoke: the code expires now. One a
@@ -127,7 +125,7 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAd
 		return nil, false
 	}
 	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), c.Param("name"))
-	if answerRefusal(c, refuse.Lookup(err, "node admission not found", admissionRequestFailed)) {
+	if answerRefusal(c, refuse.Lookup(err, "node admission not found", refuse.AdmissionRequestFailed)) {
 		return nil, false
 	}
 	return &admission, true

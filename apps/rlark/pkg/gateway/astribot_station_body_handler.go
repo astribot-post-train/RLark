@@ -2,8 +2,7 @@ package gateway
 
 import (
 	"context"
-	_ "embed"
-	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -11,109 +10,51 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-//go:embed astribot_s1u_capabilities.json
-var s1uCapabilities json.RawMessage
-
-var s1uBodyVariants = func() map[string]bool {
-	var profile struct {
-		Variants []struct{ ID string }
-	}
-	if err := json.Unmarshal(s1uCapabilities, &profile); err != nil {
-		panic(err) // A bundled capability profile is a build-time invariant.
-	}
-	variants := make(map[string]bool, len(profile.Variants))
-	for _, variant := range profile.Variants {
-		variants[variant.ID] = true
-	}
-	return variants
-}()
-
-func stationModelCapabilities(model string) json.RawMessage {
-	if model == "s1u" {
-		return s1uCapabilities
-	}
-	return nil
-}
-
-type bodyStateSample struct {
-	ID         string    `json:"id"`
-	State      string    `json:"state"`
-	Age        *float64  `json:"ageSeconds,omitempty"`
-	SourceAt   *float64  `json:"sourceUnixSeconds,omitempty"`
-	Frame      string    `json:"frame,omitempty"`
-	Position   []float64 `json:"position,omitempty"`
-	Velocity   []float64 `json:"velocity,omitempty"`
-	Quaternion []float64 `json:"quaternion,omitempty"`
-}
-
-type stationBodySnapshot struct {
-	Version   int               `json:"version"`
-	NodeUID   string            `json:"nodeUID"`
-	Body      string            `json:"body"`
-	Joints    []bodyStateSample `json:"joints"`
-	Endpoints []bodyStateSample `json:"endpoints"`
-}
-
+// handleStationBodyState answers GET /api/v1/station/stations/:name/body-state?cluster_id=&node_uid=: what the robot's
+// body observer says of its joints and endpoints now, and what its model lets the console show.
 func (g *Gateway) handleStationBodyState(c *gin.Context) {
 	name, uid := c.Param("name"), c.Query("node_uid")
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
 	defer cancel()
-	c.Request = c.Request.WithContext(ctx)
-	observation := g.stationObservation()
-	agentID, ok := observation.ResolveStation(c, name, uid, "Could not verify cluster ownership")
-	if !ok {
+	agentID, err := g.observedStation(ctx, c.Query("cluster_id"), name, uid)
+	if err != nil {
+		respondNotObserved(c, "Could not verify cluster ownership", err)
 		return
 	}
-	node, err := observation.ReadMember.StationNode(ctx, agentID, name, uid)
+	member := stations.MemberReader(g.readStationMember)
+	node, err := member.StationNode(ctx, agentID, name, uid)
 	if err != nil {
-		observation.Fail(c, "Member node is unavailable", err)
+		respondNotObserved(c, "Member node is unavailable", err)
 		return
 	}
 	model, body := node.Labels[stationv1alpha1.RobotModelLabel], node.Labels[stationv1alpha1.RobotBodyLabel]
-	capabilities := stationModelCapabilities(model)
 	c.Header("Cache-Control", "no-store")
-	if capabilities == nil || !s1uBodyVariants[body] {
+	if !stations.ObservesBody(model, body) {
 		c.JSON(http.StatusOK, gin.H{"state": "unsupported"})
 		return
 	}
-
-	snapshot, refused := readBodySnapshot(ctx, observation.ReadMember, agentID, name, uid, body)
-	switch {
-	case refused != nil:
-		respondRefusal(c, refused)
-	case snapshot == nil:
-		c.JSON(http.StatusOK, gin.H{"state": "unavailable", "body": body, "capabilities": capabilities})
-	default:
-		c.JSON(http.StatusOK, gin.H{"state": "available", "body": body, "capabilities": capabilities, "snapshot": snapshot})
+	snapshot, refused := member.BodySnapshot(ctx, agentID, name, uid, body)
+	if answerRefusal(c, refused) {
+		return
 	}
+	answer := gin.H{"state": "unavailable", "body": body, "capabilities": stations.BodyCapabilities(model)}
+	if snapshot != nil {
+		answer["state"], answer["snapshot"] = "available", snapshot
+	}
+	c.JSON(http.StatusOK, answer)
 }
 
-// readBodySnapshot asks the robot's body observer for its state, nil when no observer runs there or it serves none.
-func readBodySnapshot(
-	ctx context.Context, read stations.MemberReader, agentID, name, uid, body string,
-) (*stationBodySnapshot, *refuse.Refusal) {
-	pod, err := stations.InstalledRobotAddonPod(ctx, read.Of(agentID), name)
-	if err != nil {
-		return nil, refuse.Unavailable("Body observer is unavailable")
+// respondNotObserved answers why a station was not read: a refusal as it says, another error, which it logs, with the
+// message alone.
+func respondNotObserved(c *gin.Context, message string, err error) {
+	if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
+		respondRefusal(c, refused)
+		return
 	}
-	if pod == "" {
-		return nil, nil
-	}
-	response, err := read(ctx, agentID, stations.RobotCameraAddress(pod, stations.BodySnapshotPath))
-	if err != nil {
-		return nil, refuse.Unavailable("Body observer is unavailable")
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	raw, ok := stations.ReadBodySnapshot(response.Body, uid)
-	var snapshot stationBodySnapshot
-	if response.StatusCode != http.StatusOK || !ok || json.Unmarshal(raw, &snapshot) != nil || snapshot.Body != body {
-		return nil, refuse.Unavailable("Body observer returned an unavailable or mismatched snapshot")
-	}
-	return &snapshot, nil
+	log.FromContext(c.Request.Context()).Error(err, message, "cluster", c.Query("cluster_id"), "node", c.Param("name"))
+	respondUnavailable(c, message)
 }

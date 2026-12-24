@@ -37,7 +37,7 @@ func (r HolderRequest) Validate() *refuse.Refusal {
 func (s Service) JoinedAs(ctx context.Context, nodeName, namespace string) (*stationv1alpha1.Machine, *refuse.Refusal) {
 	machines, err := s.Machines.List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, refuse.Unavailable("Machine request failed")
+		return nil, refuse.Unavailable(refuse.MachineRequestFailed)
 	}
 	for i := range machines.Items {
 		machine, err := typedobject.Decode[stationv1alpha1.Machine](&machines.Items[i])
@@ -71,11 +71,13 @@ func (s Service) SetHolder(
 	var was string
 	_, refused, err := changeSpec(ctx, s.Machines, *joined, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
 		holder, stopped, refused := s.holder(ctx, machine, namespace)
-		asked = refused == nil && (holder != request.Holder || stopped)
-		if !asked {
+		if refused != nil {
 			return nil, refused
 		}
-		was = holder
+		was, asked = holder, holder != request.Holder || stopped
+		if !asked {
+			return nil, nil
+		}
 		return map[string]any{"admit": map[string]any{
 			// Without an admission, the cluster the robot is to change hands in is the one it joined.
 			"clusterID": cmp.Or(admitOf(machine).ClusterID, machine.Status.ClusterID),
@@ -83,7 +85,7 @@ func (s Service) SetHolder(
 			"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
 		}}, nil
 	})
-	if !asked {
+	if refused != nil || !asked {
 		return false, refused
 	}
 	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace,
@@ -92,14 +94,14 @@ func (s Service) SetHolder(
 		return false, refuse.ConflictFor("ChangedMeanwhile", "the robot changed meanwhile; try again")
 	}
 	if err != nil {
-		return false, refuse.Unavailable("Machine request failed")
+		return false, refuse.Unavailable(refuse.MachineRequestFailed)
 	}
 	return true, nil
 }
 
 // holder is who holds the robot, and whether its last change of hands stopped; refused while one is under way or when
-// nobody ever held it. A Machine without an admission (its change of hands was withdrawn, or it joined before robots
-// could change hands) is held as its NodeAdmission says, as station-controller reads it too.
+// nobody ever held it. Withdraw takes the Machine's admission back: its robot is held as its NodeAdmission says, as
+// station-controller reads it too.
 func (s Service) holder(
 	ctx context.Context, machine *stationv1alpha1.Machine, namespace string,
 ) (holder string, stopped bool, refused *refuse.Refusal) {
@@ -109,7 +111,7 @@ func (s Service) holder(
 	if holder == "" && !discovered {
 		admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, s.Admissions(namespace), machine.Status.NodeName)
 		if err != nil && !apierrors.IsNotFound(err) {
-			return "", false, refuse.Unavailable("NodeAdmission request failed")
+			return "", false, refuse.Unavailable(refuse.AdmissionRequestFailed)
 		}
 		holder = admission.Spec.Labels[stationv1alpha1.RobotHolderLabel]
 	}

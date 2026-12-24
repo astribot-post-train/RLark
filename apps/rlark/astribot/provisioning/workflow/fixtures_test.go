@@ -1,64 +1,67 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"testing"
 
-	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-const authSubjectKey = "actor"
+// answered is what a request came to as its client reads it: the result with its status, or the refusal or the
+// management API's error with theirs.
+func answered(t *testing.T, status int, result any, err error) (int, map[string]any) {
+	t.Helper()
+	if err != nil {
+		body := map[string]any{"message": err.Error()}
+		if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
+			body["reason"] = refused.AnswerReason
+			return refused.Status, body
+		}
+		return failedStatus(err), body
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	_ = json.Unmarshal(data, &body)
+	return status, body
+}
 
-func testHTTP() HTTP {
-	return HTTP{
-		RespondError: func(c *gin.Context, status int, kind ErrorKind, message string) {
-			c.AbortWithStatusJSON(status, gin.H{"kind": kind, "message": message})
-		},
-		RespondKubeError: func(c *gin.Context, message string, err error) {
-			status := http.StatusBadGateway
-			switch {
-			case apierrors.IsNotFound(err):
-				status = http.StatusNotFound
-			case apierrors.IsConflict(err), apierrors.IsAlreadyExists(err):
-				status = http.StatusConflict
-			}
-			c.AbortWithStatusJSON(status, gin.H{"message": message})
-		},
-		BindJSON: func(c *gin.Context, into any) bool {
-			if err := c.ShouldBindJSON(into); err != nil {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"message": err.Error()})
-				return false
-			}
-			return true
-		},
-		DecodeOneJSON: func(c *gin.Context, limit int64, into any, emptyAllowed bool) bool {
-			decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
-			decoder.DisallowUnknownFields()
-			err := decoder.Decode(into)
-			if err == io.EOF && emptyAllowed {
-				return true
-			}
-			var extra any
-			if err != nil || decoder.Decode(&extra) != io.EOF {
-				c.AbortWithStatus(http.StatusBadRequest)
-				return false
-			}
-			return true
-		},
-		Actor: func(c *gin.Context) string { return c.GetString(authSubjectKey) },
-		StationNamespace: func(c *gin.Context, id string) (string, error) {
-			if id == "cluster-a" {
-				return "agent-a", nil
-			}
-			c.AbortWithStatus(http.StatusNotFound)
-			return "", apierrors.NewBadRequest("unknown fixture cluster")
-		},
+func failedStatus(err error) int {
+	switch {
+	case apierrors.IsNotFound(err):
+		return http.StatusNotFound
+	case apierrors.IsConflict(err), apierrors.IsAlreadyExists(err):
+		return http.StatusConflict
+	}
+	return http.StatusBadGateway
+}
+
+// clearAnswered is answered for a clear, whose steps are told also when it stopped.
+func clearAnswered(t *testing.T, cleared Cleared, err error) (int, map[string]any) {
+	t.Helper()
+	status := http.StatusOK
+	if cleared.Stopped != nil {
+		status = failedStatus(cleared.Stopped)
+	}
+	return answered(t, status, map[string]any{"steps": cleared.Steps}, err)
+}
+
+// decodeRequest reads the request's body, which may be empty.
+func decodeRequest(t *testing.T, body string, into any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(cmp.Or(body, "{}")), into); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
@@ -81,17 +82,17 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 	return nil
 }
 
-// retryProvision lets a making that stopped go on from its stage, or says why it does not.
-func (g *Service) retryProvision(
-	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, request stoppedRunRequest,
+// RetryClusterProvision lets a making that stopped go on from its stage, or says why it does not.
+func (g *Service) RetryClusterProvision(
+	ctx context.Context, p *rlarkv1alpha1.ClusterProvision, request StoppedRunRequest,
 ) (*rlarkv1alpha1.ClusterProvision, error) {
 	what := "the making of " + p.Name
-	err := retryRefusal(what, p.Status.Phase, p.Status.Stage, provisionStages)
+	err := retryRefusal(what, p.Status.StagedRunStatus, provisionStages)
 	if err == nil && p.Spec.Machine != nil {
 		p, err = changeAccount(ctx, p, &p.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().ClusterProvisions().Update)
 	}
 	if err == nil && !g.newProvisionRun(p.Name, request.Password).start(ctx, p.Status.Stage) {
-		err = conflict(what + " is running")
+		err = refuse.Conflict(what + " is running")
 	}
 	return p, err
 }

@@ -13,7 +13,19 @@ const (
 	InvalidQuery   = "INVALID_QUERY_PARAMETER"
 	InvalidBody    = "INVALID_REQUEST_BODY"
 	InvalidRequest = "INVALID_REQUEST"
+	AlreadyExists  = "RESOURCE_ALREADY_EXISTS"
+	NotConfigured  = "NOT_CONFIGURED"
 	RobotClaimBusy = "ROBOT_CLAIM_BUSY"
+)
+
+// Messages more than one rule or handler answers with when a request to the management API failed.
+const (
+	StationRequestFailed   = "Station API request failed"
+	NodeClassRequestFailed = "NodeClass request failed"
+	ClusterRequestFailed   = "Cluster API request failed"
+	MachineRequestFailed   = "Machine request failed"
+	AdmissionRequestFailed = "NodeAdmission request failed"
+	OperationRequestFailed = "NodeOperation request failed"
 )
 
 // Refusal has a code only where it says more than the status, and an AnswerReason only where a program tells it from others

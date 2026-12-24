@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,14 +9,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
@@ -125,7 +122,6 @@ const boxDocument = `{"interface":"st-wg0","address":"10.254.240.6/32","peers":[
 
 func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...runtime.Object) *joinScene {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	s := &joinScene{t: t, reach: map[string]bool{}, follow: "10:00:00 loading the installer\n10:00:02 admitted as box in cluster-a\n10:01:00 joined\n" + sshJoinExit + "0"}
 	s.bootstrap = &fakeStationBootstrap{}
 	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
@@ -140,7 +136,7 @@ func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...run
 		join.UID = types.UID(fmt.Sprintf("created-join-%d", serial))
 		return false, nil, nil
 	})
-	s.g = &Service{kubeClient: kube, rawClient: kubefake.NewSimpleClientset(provisionTestRecord()), stationClient: station, stationBootstrap: s.bootstrap, http: testHTTP(), waitStep: time.Millisecond, now: time.Now}
+	s.g = &Service{kubeClient: kube, rawClient: kubefake.NewSimpleClientset(provisionTestRecord()), stationClient: station, stationBootstrap: s.bootstrap, waitStep: time.Millisecond, now: time.Now}
 	s.g.namespace = "default"
 	s.box = &joinBox{answer: s.answer}
 	s.g.provisionDial = func(_ context.Context, login provisioning.Login) (provisioning.Machine, string, error) {
@@ -211,25 +207,47 @@ func (s *joinScene) answer(script string) (string, error) {
 	return "", errors.New("no answer to " + script)
 }
 
-func (s *joinScene) call(method, path, body string) (int, map[string]any) {
+// ask asks for a join as alice.
+func (s *joinScene) ask(body string) (int, map[string]any) {
 	s.t.Helper()
-	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set(authSubjectKey, "alice"); c.Next() })
-	router.GET("/station/node-joins", s.g.HandleListNodeJoins)
-	router.POST("/station/node-joins", s.g.HandleCreateNodeJoin)
-	router.GET("/station/node-joins/:name", s.g.HandleGetNodeJoin)
-	router.POST("/station/node-joins/:name/retry", s.g.HandleRetryNodeJoin)
-	router.POST("/station/node-joins/:name/clear", s.g.HandleClearNodeJoin)
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(method, path, bytes.NewBufferString(body)))
-	var out map[string]any
-	_ = json.Unmarshal(recorder.Body.Bytes(), &out)
-	return recorder.Code, out
+	var request CreateNodeJoinRequest
+	decodeRequest(s.t, body, &request)
+	if refused := request.Validate(); refused != nil {
+		return answered(s.t, 0, nil, refused)
+	}
+	j, err := s.g.CreateNodeJoin(context.Background(), request, "alice", "agent-a")
+	return answered(s.t, http.StatusCreated, j, err)
+}
+
+// again reads the join of the machine box and what is asked of it.
+func (s *joinScene) again(body string) (*rlarkv1alpha1.NodeJoin, StoppedRunRequest) {
+	s.t.Helper()
+	j, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(context.Background(), "cluster-a.box", metav1.GetOptions{})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var request StoppedRunRequest
+	decodeRequest(s.t, body, &request)
+	return j, request
+}
+
+func (s *joinScene) retry(body string) (int, map[string]any) {
+	s.t.Helper()
+	j, request := s.again(body)
+	retried, err := s.g.RetryNodeJoin(context.Background(), j, "agent-a", request)
+	return answered(s.t, http.StatusAccepted, retried, err)
+}
+
+func (s *joinScene) clear(body string) (int, map[string]any) {
+	s.t.Helper()
+	j, request := s.again(body)
+	cleared, err := s.g.ClearNodeJoin(context.Background(), j, "agent-a", "alice", request)
+	return clearAnswered(s.t, cleared, err)
 }
 
 func (s *joinScene) create() {
 	s.t.Helper()
-	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"`+joinPassword+`"}`); code != http.StatusCreated {
+	if code, out := s.ask(`{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"` + joinPassword + `"}`); code != http.StatusCreated {
 		s.t.Fatalf("create = %d %v", code, out)
 	}
 }
@@ -349,7 +367,7 @@ func TestAMachineThatReachesStationAPIJoinsInStages(t *testing.T) {
 func TestAJoinWithATunnelEndpointBuildsTheTunnelThoughStationAPIIsReached(t *testing.T) {
 	s := newJoinScene(t, joinNetwork(nil, nil), readyNode(2))
 	s.reach["10.11.14.128:18443"] = true
-	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"`+joinPassword+`","tunnel_endpoint":"1.2.3.4:40001"}`); code != http.StatusCreated {
+	if code, out := s.ask(`{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"` + joinPassword + `","tunnel_endpoint":"1.2.3.4:40001"}`); code != http.StatusCreated {
 		t.Fatalf("create = %d %v", code, out)
 	}
 	route, readback := rlarkv1alpha1.NodeJoinRoute(""), ""
@@ -399,7 +417,7 @@ func joinRetiresTheRecordWithKey(t *testing.T, key string) {
 	}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"`+joinPassword+`","tunnel_endpoint":"1.2.3.4:40001"}`); code != http.StatusCreated {
+	if code, out := s.ask(`{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"` + joinPassword + `","tunnel_endpoint":"1.2.3.4:40001"}`); code != http.StatusCreated {
 		t.Fatalf("create = %d %v", code, out)
 	}
 	retired := false
@@ -571,7 +589,7 @@ func TestARetriedTunnelIsWaitedForAnew(t *testing.T) {
 		return "status={\"peers\":[]}\nreached=yes\n"
 	}
 	s.follow = sshJoinExit + "1"
-	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
+	if code, out := s.retry(`{"password":"` + joinPassword + `"}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
 	if tunnel := joinStageOf(s.wait(), stageTunnel); tunnel.State != rlarkv1alpha1.ClusterProvisionStageDone || s.rounds != 3 {
@@ -615,7 +633,7 @@ func TestARetryOfInstallFollowsTheUnitThatStillRuns(t *testing.T) {
 		return s.box, nil
 	}
 	s.active, s.follow = true, "10:00:02 admitted as box in cluster-a\n10:01:00 joined\n"+sshJoinExit+"0"
-	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{}`); code != http.StatusAccepted {
+	if code, out := s.retry(`{}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
 	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("\nstart_unit\n")) != 1 {
@@ -640,7 +658,7 @@ func TestALineThatEndedWhileTheGatewayWasDownIsNotRunAgain(t *testing.T) {
 	}
 	s.last = sshJoinExit + "0"
 	s.follow = "RLARK_SSH_JOIN created-join-1\nRLARK_JOIN_NODE_UID box original-native-uid\n"
-	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
+	if code, out := s.retry(`{"password":"` + joinPassword + `"}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
 	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || j.Annotations[nodeJoinNodeUID] != "original-native-uid" || len(s.box.scripts("\nstart_unit\n")) != 1 {
@@ -673,7 +691,7 @@ func TestAnEarlierJoinsLogDoesNotEndThisInstall(t *testing.T) {
 	if j := s.wait(); j.Status.Stage != stageInstall || j.Status.Facts.AdmissionIssuedAt == nil {
 		t.Fatalf("status %+v", j.Status)
 	}
-	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"`+joinPassword+`"}`); code != http.StatusAccepted {
+	if code, out := s.retry(`{"password":"` + joinPassword + `"}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
 	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.scripts("\nstart_unit\n")) != 2 {
@@ -688,12 +706,12 @@ func TestAHandEnteredMachineTakesItsSudoPassword(t *testing.T) {
 	s := newJoinScene(t, joinNetwork(nil, nil))
 	s.reach["10.11.14.128:18443"] = true
 	s.follow = "10:00:00 loading the installer"
-	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","user":"ops","password":"`+joinPassword+`","sudo_password":"`+sudoPassword+`"}`); code != http.StatusCreated {
+	if code, out := s.ask(`{"cluster_id":"cluster-a","address":"1.2.3.4","user":"ops","password":"` + joinPassword + `","sudo_password":"` + sudoPassword + `"}`); code != http.StatusCreated {
 		t.Fatalf("create = %d %v", code, out)
 	}
 	s.wait()
 	for _, body := range []string{`{"password":"` + joinPassword + `","sudo_password":"` + sudoPassword + `"}`, `{"password":"` + joinPassword + `"}`} {
-		if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", body); code != http.StatusAccepted {
+		if code, out := s.retry(body); code != http.StatusAccepted {
 			t.Fatalf("retry = %d %v", code, out)
 		}
 		s.wait()
@@ -730,11 +748,11 @@ func TestAnInterruptedJoinIsRetriedFromItsStageAndHoldsItsName(t *testing.T) {
 	if stopped.Status.Phase != rlarkv1alpha1.ClusterProvisionFailed || !strings.Contains(joinStageOf(stopped, stageNodeReady).Message, "the Gateway restarted") {
 		t.Fatalf("status %+v", stopped.Status)
 	}
-	if code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"`+joinPassword+`"}`); code != http.StatusConflict || !strings.Contains(out["error"].(string), "retry it, or clear it") {
+	if code, out := s.ask(`{"cluster_id":"cluster-a","address":"1.2.3.4","port":8023,"user":"root","password":"` + joinPassword + `"}`); code != http.StatusConflict || !strings.Contains(out["message"].(string), "retry it, or clear it") {
 		t.Fatalf("a new join over a stopped one = %d %v", code, out)
 	}
 	s.box.ran, s.box.stdin = nil, nil
-	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{}`); code != http.StatusAccepted {
+	if code, out := s.retry(`{}`); code != http.StatusAccepted {
 		t.Fatalf("retry = %d %v", code, out)
 	}
 	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || len(s.box.ran) != 0 {
@@ -746,15 +764,15 @@ func TestAnInterruptedJoinIsRetriedFromItsStageAndHoldsItsName(t *testing.T) {
 	if j := s.wait(); j.Status.Phase != rlarkv1alpha1.ClusterProvisionSucceeded || joinStageOf(j, stagePrecheck).State != rlarkv1alpha1.ClusterProvisionStageDone {
 		t.Fatalf("the new join %+v", j.Status)
 	}
-	if code, out := s.call(http.MethodGet, "/station/node-joins?cluster_id=cluster-a", ""); code != http.StatusOK || len(out["items"].([]any)) != 1 {
-		t.Fatalf("list = %d %v", code, out)
+	if joins, err := NodeJoinsOf(t.Context(), s.g.kubeClient, "cluster-a"); err != nil || len(joins) != 1 {
+		t.Fatalf("list = %v %v", joins, err)
 	}
 }
 
 // A password the machine refuses is said at once, and nothing is recorded.
 func TestAJoinWhoseLoginIsRefusedIsNotRecorded(t *testing.T) {
 	s := newJoinScene(t, joinNetwork(nil, nil))
-	code, out := s.call(http.MethodPost, "/station/node-joins", `{"cluster_id":"cluster-a","address":"1.2.3.4","user":"root","password":"wrong"}`)
+	code, out := s.ask(`{"cluster_id":"cluster-a","address":"1.2.3.4","user":"root","password":"wrong"}`)
 	if code != http.StatusUnprocessableEntity || out["reason"] != nodessh.LoginRejected {
 		t.Fatalf("%d %v", code, out)
 	}
@@ -773,7 +791,7 @@ func TestAJoinThatStoppedAtItsTunnelIsCleared(t *testing.T) {
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}}, Status: status}
 	other := map[string]interface{}{"clusterID": "rlark-ksyun-gpu", "nodeName": "10-0-2-57", "address": "10.254.240.3"}
 	s := newJoinScene(t, joinNetwork([]interface{}{other, map[string]interface{}{"clusterID": "cluster-a", "nodeName": "box", "address": "10.254.240.6", "publicKey": joinKey}}, nil), j)
-	code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{"password":"`+joinPassword+`"}`)
+	code, out := s.clear(`{"password":"` + joinPassword + `"}`)
 	if code != http.StatusOK || len(out["steps"].([]any)) != 3 || len(s.box.scripts("rlark-station-gateway.service")) != 1 {
 		t.Fatalf("clear = %d %v", code, out)
 	}
@@ -795,7 +813,7 @@ func TestClearingAJoinWithoutATunnelTakesTheLoginKeyOff(t *testing.T) {
 		setStage(&status.StagedRunStatus, stagePrecheck, rlarkv1alpha1.ClusterProvisionStageFailed, "", "too little disk")
 		s := newJoinScene(t, joinNetwork(nil, nil), &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
 			Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 22, User: "root"}}}, Status: status})
-		code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", body)
+		code, out := s.clear(body)
 		if code != http.StatusOK || len(out["steps"].([]any)) != 2 || !strings.Contains(out["steps"].([]any)[0].(string), want) {
 			t.Fatalf("clear %s = %d %v", body, code, out)
 		}
@@ -813,7 +831,7 @@ func TestClearingAJoinWithoutAHostKeyDoesNotLogIn(t *testing.T) {
 		t.Error("logged in without a host key")
 		return nil, "", errors.New("refused")
 	}
-	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{"password":"`+joinPassword+`"}`); code != http.StatusOK {
+	if code, out := s.clear(`{"password":"` + joinPassword + `"}`); code != http.StatusOK {
 		t.Fatalf("clear = %d %v", code, out)
 	}
 }
@@ -828,7 +846,7 @@ func TestClearingASucceededJoinKeepsItsNode(t *testing.T) {
 	j := &rlarkv1alpha1.NodeJoin{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box", UID: "test-join"},
 		Spec: rlarkv1alpha1.NodeJoinSpec{ClusterID: "cluster-a", NodeName: "box", Machine: rlarkv1alpha1.NodeJoinMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4", Port: 8023, User: "root"}}}, Status: status}
 	s := newJoinScene(t, joinNetwork(nil, nil), j)
-	code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{}`)
+	code, out := s.clear(`{}`)
 	if code != http.StatusOK || len(out["steps"].([]any)) != 1 || out["steps"].([]any)[0] != "deleted the record of this SSH join" {
 		t.Fatalf("clear = %d %v", code, out)
 	}
@@ -854,7 +872,7 @@ func TestRetryRejectsUnknownJoinStage(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "cluster-a.box"},
 		Status:     rlarkv1alpha1.NodeJoinStatus{StagedRunStatus: rlarkv1alpha1.StagedRunStatus{Phase: rlarkv1alpha1.ClusterProvisionFailed, Stage: "unknown"}},
 	})
-	if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{"password":"fixture"}`); code != http.StatusConflict {
+	if code, out := s.retry(`{"password":"fixture"}`); code != http.StatusConflict {
 		t.Fatalf("retry = %d %v", code, out)
 	}
 }
@@ -873,7 +891,7 @@ func TestClearInterruptedJoinUsesOriginalUIDOrRefusesLegacyRecord(t *testing.T) 
 			replacement := readyNode(0)
 			replacement.Status.KubernetesNodeUID = "replacement-native-uid"
 			s := newJoinScene(t, joinNetwork(nil, nil), j, replacement)
-			code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{}`)
+			code, out := s.clear(`{}`)
 			operations, err := s.g.stationClient.Resource(stationresource.NodeOperationGVR).Namespace("agent-a").List(context.Background(), metav1.ListOptions{})
 			if err != nil {
 				t.Fatal(err)
@@ -953,7 +971,7 @@ func TestAbandonUnverifiedJoinOnlyDeletesOwnedUnusedAdmission(t *testing.T) {
 			if _, err := admissions.Create(ctx, admission, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			if code, body := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{"machine_gone":true}`); code != http.StatusOK {
+			if code, body := s.clear(`{"machine_gone":true}`); code != http.StatusOK {
 				t.Fatalf("clear = %d %v", code, body)
 			}
 			if _, err := admissions.Get(ctx, "box", metav1.GetOptions{}); scenario.remove != apierrors.IsNotFound(err) {
@@ -990,7 +1008,7 @@ func TestClearMissingIssuedAdmissionPreservesDeclaredHubAndJoin(t *testing.T) {
 		Status:     status,
 	}
 	scene := newJoinScene(t, joinNetwork(nil, nil), join)
-	code, out := scene.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{"machine_gone":true}`)
+	code, out := scene.clear(`{"machine_gone":true}`)
 	if code != http.StatusConflict {
 		t.Fatalf("clear=%d %v", code, out)
 	}
@@ -1067,14 +1085,13 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 				}
 				return false, nil, nil
 			})
-			const clearURL = "/station/node-joins/cluster-a.box/clear"
-			if code, out := s.call(http.MethodPost, clearURL, `{"machine_gone":true}`); code != http.StatusBadGateway {
+			if code, out := s.clear(`{"machine_gone":true}`); code != http.StatusBadGateway {
 				t.Fatalf("first clear = %d %v", code, out)
 			}
 			if _, err := admissions.Get(ctx, "box", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 				t.Fatalf("original Admission still present: %v", err)
 			}
-			if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/retry", `{}`); code != http.StatusConflict {
+			if code, out := s.retry(`{}`); code != http.StatusConflict {
 				t.Fatalf("join retried during cleanup = %d %v", code, out)
 			}
 			outage = false
@@ -1088,7 +1105,7 @@ func TestClearResumesAfterAdmissionDeletionAndSiteNetworkFailure(t *testing.T) {
 			if replacement {
 				want = http.StatusConflict
 			}
-			if code, out := s.call(http.MethodPost, clearURL, `{"machine_gone":true}`); code != want {
+			if code, out := s.clear(`{"machine_gone":true}`); code != want {
 				t.Fatalf("retry clear = %d %v, want %d", code, out, want)
 			}
 			if _, err := s.g.kubeClient.RlinfV1alpha1().NodeJoins().Get(ctx, join.Name, metav1.GetOptions{}); (replacement && err != nil) || (!replacement && !apierrors.IsNotFound(err)) {

@@ -12,6 +12,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -73,7 +74,7 @@ type siteScan struct {
 }
 
 func (s Service) lastScan(ctx context.Context, name string) (last siteScan, err error) {
-	if last.network, err = typedobject.Get[stationv1alpha1.SiteNetwork](ctx, s.SiteNetworks, "default"); err != nil {
+	if last.network, err = typedobject.Get[stationv1alpha1.SiteNetwork](ctx, s.SiteNetworks, stationresource.SiteNetworkName); err != nil {
 		return last, err
 	}
 	site, refused := siteIn(&last.network, name)

@@ -40,7 +40,7 @@ func TestClearingAScannedJoinTakesBackItsOwnAdmissionAlone(t *testing.T) {
 			patch(`{"status":{"entry":{` + scanned + `}}}`)
 
 			body := fmt.Sprintf(`{"cluster_id":"cluster-a","machine_name":"candidate-1","address":"1.2.3.4","user":"root","password":%q}`, joinPassword)
-			if code, out := s.call(http.MethodPost, "/station/node-joins", body); code != http.StatusCreated {
+			if code, out := s.ask(body); code != http.StatusCreated {
 				t.Fatalf("create = %d %v", code, out)
 			}
 			if j := s.wait(); j.Labels[stationv1alpha1.MachineLabel] != "candidate-1" || joinLoginOf(j).scanned != "candidate-1" {
@@ -55,7 +55,7 @@ func TestClearingAScannedJoinTakesBackItsOwnAdmissionAlone(t *testing.T) {
 				patch(given)
 				want = http.StatusBadGateway
 			}
-			if code, out := s.call(http.MethodPost, "/station/node-joins/cluster-a.box/clear", `{"machine_gone":true}`); code != want {
+			if code, out := s.clear(`{"machine_gone":true}`); code != want {
 				t.Fatalf("clear = %d %v, want %d", code, out, want)
 			}
 			if left, err := s.g.readMachine(t.Context(), "candidate-1"); err != nil || (left.Spec.Admit != nil) != (given != "") {

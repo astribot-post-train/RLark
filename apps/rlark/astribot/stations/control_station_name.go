@@ -65,7 +65,7 @@ func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station
 	admissions := r.Admissions(namespace)
 	list, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, admissions, metav1.ListOptions{})
 	if err != nil {
-		return "", refuse.Unavailable("NodeAdmission request failed")
+		return "", refuse.Unavailable(refuse.AdmissionRequestFailed)
 	}
 	if holder := stationHolder(name, station, others.Items, list); holder != "" {
 		return "", refuse.Conflict(station + " is the Station of " + holder)
@@ -80,7 +80,7 @@ func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station
 		return "", refuse.Conflict("the admission changed meanwhile; try again")
 	}
 	if err != nil {
-		return "", refuse.Unavailable("NodeAdmission request failed")
+		return "", refuse.Unavailable(refuse.AdmissionRequestFailed)
 	}
 	return node.Labels[stationv1alpha1.StationLabel], nil
 }

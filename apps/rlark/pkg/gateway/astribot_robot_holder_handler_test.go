@@ -1,12 +1,14 @@
 package gateway
 
 import (
-	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
+
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,7 +57,7 @@ func TestARobotIsAskedToChangeHands(t *testing.T) {
 			if recorder.Code != tc.status || tc.status == 409 && !strings.Contains(recorder.Body.String(), `"reason":"ChangingHands"`) {
 				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
 			}
-			stored, err := g.stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
+			stored, err := g.stationClient.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +106,7 @@ func TestARobotJoinedBeforeItCouldChangeHandsIsReturnedAsItsAdmissionSays(t *tes
 			if recorder.Code != tc.status || tc.status == 409 && !strings.Contains(recorder.Body.String(), `"reason":"NoHolder"`) {
 				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
 			}
-			stored, _ := g.stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
+			stored, _ := g.stationClient.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
 			if holder, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "holder"); (holder == "vendor") != (tc.status == 202) {
 				t.Fatalf("the Machine is to be held by %q", holder)
 			}
@@ -147,7 +149,7 @@ func TestARobotChangesHandsThroughAStatusWriteButNotThroughAnotherAsker(t *testi
 				conflicted = true
 				written := machine.DeepCopy()
 				tc.meanwhile(written)
-				if err := client.Tracker().Update(stationresource.MachineGVR, written, machineNamespace); err != nil {
+				if err := client.Tracker().Update(stationresource.MachineGVR, written, identity.StationNamespace); err != nil {
 					t.Fatal(err)
 				}
 				return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "machines"}, "lab-01", nil)
@@ -163,7 +165,7 @@ func TestARobotChangesHandsThroughAStatusWriteButNotThroughAnotherAsker(t *testi
 			if recorder.Code != tc.status || tc.status == 409 && !strings.Contains(recorder.Body.String(), `"reason":"ChangedMeanwhile"`) {
 				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
 			}
-			stored, _ := client.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
+			stored, _ := client.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
 			if holder, _, _ := unstructured.NestedString(stored.Object, "spec", "admit", "holder"); holder != tc.storedHolder {
 				t.Fatalf("the Machine is to be held by %q", holder)
 			}
@@ -198,7 +200,7 @@ func TestARobotThatDoesNotAnswerIsReturnedOffline(t *testing.T) {
 			if recorder.Code != tc.status {
 				t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
 			}
-			stored, _ := g.stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
+			stored, _ := g.stationClient.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace).Get(t.Context(), "lab-01", metav1.GetOptions{})
 			if offline, _, _ := unstructured.NestedBool(stored.Object, "spec", "admit", "offline"); offline != (tc.status == 202) {
 				t.Fatalf("the Machine is offline: %v", offline)
 			}

@@ -12,9 +12,9 @@ import (
 )
 
 // publishAddonPackageFor is what installing and updating an Addon add to the official handlers: the Package of the
-// version is published (again, for an Addon installed before Packages were), *version becomes the published one, so
-// the Addon is pinned to it and a later catalog changes nothing for it, and the values must give every required
-// parameter. It answers the request and returns false when any of that fails.
+// version is published, *version becomes the published one, so the Addon is pinned to it and a later catalog changes
+// nothing for it, and the values must give every required parameter. It answers the request and returns false when any
+// of that fails.
 func (g *Gateway) publishAddonPackageFor(c *gin.Context, clusterID, name string, version *string, values map[string]string) bool {
 	meta, err := g.publishAddonPackage(c.Request.Context(), clusterID, name, *version, values)
 	if err != nil {

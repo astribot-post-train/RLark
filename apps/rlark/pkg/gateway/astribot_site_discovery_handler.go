@@ -12,7 +12,7 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/discoveryscan"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
+	"github.com/rlinf/rlark/apps/rlark/astribot/sitenetwork"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -22,11 +22,11 @@ import (
 // settings, written on the version of the SiteNetwork the caller read. from must be a Hub of the network.
 func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 	var request discoveryscan.SettingsRequest
-	if !decodeOneJSON(c, maxNodeAdmissionRequestBytes, &request, false) {
+	if !decodeOneJSON(c, maxRequestBytes, &request, false) {
 		return
 	}
 	ctx, site := c.Request.Context(), c.Param("site")
-	discovery, refused := request.Settings(site)
+	discovery, refused := request.Settings()
 	if answerRefusal(c, refused) {
 		return
 	}
@@ -36,21 +36,17 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 	}
 	classes, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
-		respondKubeError(c, nodeClassRequestFailed, err)
+		respondKubeError(c, refuse.NodeClassRequestFailed, err)
 		return
 	}
 	updated, err := typedobject.Update(ctx, g.siteNetworks(), network)
-	if answerRefusal(c, refuse.Write(err, siteNetworkChanged)) {
-		return
-	}
-	if err != nil {
-		respondKubeError(c, siteNetworkUpdateFailed, err)
+	if answerRefusal(c, siteNetworkWriteRefusal(err)) {
 		return
 	}
 	log.FromContext(ctx).WithName("audit").WithValues("action", "update", "actor", actorOf(c), "site", site).
 		WithValues(discoveryChange(previous, discovery)...).
 		Info("site network discovery", "resourceVersion", request.ResourceVersion, "newResourceVersion", updated.ResourceVersion)
-	c.JSON(http.StatusOK, siteNetworkViewOf(&updated, classes))
+	c.JSON(http.StatusOK, sitenetwork.ViewOf(&updated, classes))
 }
 
 // discoveryChange is what the audit log says of a site's discovery before and after; one that is not there is empty.
@@ -73,9 +69,9 @@ func discoveryChange(previous, discovery *stationv1alpha1.SiteNetworkDiscovery) 
 func (g *Gateway) networkWithDiscovery(
 	ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery,
 ) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refuse.Refusal) {
-	network, err := stationresource.ReadSiteNetwork(ctx, g.stationClient)
-	if err != nil {
-		return nil, nil, refuseKubeError(siteNetworkRequestFailed, err)
+	_, network, refused := g.siteNetwork(ctx)
+	if refused != nil {
+		return nil, nil, refused
 	}
 	if network.ResourceVersion != version {
 		return nil, nil, refuse.Conflict(siteNetworkChanged)
@@ -84,7 +80,7 @@ func (g *Gateway) networkWithDiscovery(
 	if refused != nil || discovery == nil {
 		return network, previous, refused
 	}
-	_, err = g.clusters().Get(ctx, discovery.From.ClusterID, metav1.GetOptions{})
+	_, err := g.clusters().Get(ctx, discovery.From.ClusterID, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil, nil, refuse.Invalid(discoveryscan.SourceRule)
 	}

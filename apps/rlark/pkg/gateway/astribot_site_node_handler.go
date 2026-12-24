@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -18,7 +19,7 @@ func (g *Gateway) siteNodesOfRequest(c *gin.Context) ([]stations.SiteNode, bool)
 	}
 	results, err := stations.SiteNodes(c.Request.Context(), g.stationClient, clusterID, namespace)
 	if err != nil {
-		respondUnavailable(c, stationRequestFailed)
+		respondUnavailable(c, refuse.StationRequestFailed)
 		return nil, false
 	}
 	c.Header("Cache-Control", "no-store")

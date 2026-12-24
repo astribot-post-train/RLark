@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationresource"
 
 	"github.com/gin-gonic/gin"
@@ -236,7 +237,7 @@ func loopbackReconcilers(mode string, delay time.Duration) (client.Client, *cont
 	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
 		return nil, nil, nil, err
 	}
-	machine := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Name: rejoinFixtureMachine, Namespace: machineNamespace, Generation: 1},
+	machine := &stationv1alpha1.Machine{ObjectMeta: metav1.ObjectMeta{Name: rejoinFixtureMachine, Namespace: identity.StationNamespace, Generation: 1},
 		Spec: stationv1alpha1.MachineSpec{Site: "shenzhen", NodeClass: rejoinFixtureModel, Source: "Discovery", Admit: &stationv1alpha1.MachineAdmit{
 			ClusterID: rejoinFixtureCluster, Type: stationv1alpha1.MachineCategoryRobot, NodeClass: rejoinFixtureModel, Model: rejoinFixtureModel,
 			RequestedBy: "fixture-admin", RequestedAt: metav1.Now(),
@@ -260,7 +261,7 @@ func loopbackReconcilers(mode string, delay time.Duration) (client.Client, *cont
 	client := controllerfake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(machine, &stationv1alpha1.NodeOperation{}).
 		WithObjects(machine, class, model, admission).Build()
 	namespaces := loopbackClusterNamespaces{}
-	machineReconciler := &controller.MachineReconciler{Client: client, Reader: client, Inspector: loopbackMachineInspector{}, Clusters: namespaces, Namespace: machineNamespace}
+	machineReconciler := &controller.MachineReconciler{Client: client, Reader: client, Inspector: loopbackMachineInspector{}, Clusters: namespaces, Namespace: identity.StationNamespace}
 	operationReconciler := &controller.NodeOperationReconciler{Client: client, Reader: client, Clusters: namespaces, Executor: loopbackRejoinExecutor{mode: mode, delay: delay}}
 	return client, machineReconciler, operationReconciler, nil
 }
@@ -285,7 +286,7 @@ func loopbackReconcile(ctx context.Context, stationClient *dynamicfake.FakeDynam
 
 func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, controllerClient client.Client,
 	machineReconciler *controller.MachineReconciler, operationReconciler *controller.NodeOperationReconciler, terminalRequestID string) (bool, string) {
-	dynamicMachine, err := stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Get(ctx, rejoinFixtureMachine, metav1.GetOptions{})
+	dynamicMachine, err := stationClient.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace).Get(ctx, rejoinFixtureMachine, metav1.GetOptions{})
 	if err != nil {
 		return false, ""
 	}
@@ -297,7 +298,7 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 		return true, terminalRequestID
 	}
 	typedMachine := &stationv1alpha1.Machine{}
-	if err := controllerClient.Get(ctx, types.NamespacedName{Namespace: machineNamespace, Name: rejoinFixtureMachine}, typedMachine); err != nil {
+	if err := controllerClient.Get(ctx, types.NamespacedName{Namespace: identity.StationNamespace, Name: rejoinFixtureMachine}, typedMachine); err != nil {
 		return false, ""
 	}
 	typedMachine.Spec.RejoinRequestID = rejoinRequestID
@@ -305,11 +306,11 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 	if err := controllerClient.Update(ctx, typedMachine); err != nil {
 		return false, ""
 	}
-	key := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: machineNamespace, Name: rejoinFixtureMachine}}
+	key := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: identity.StationNamespace, Name: rejoinFixtureMachine}}
 	if _, err := machineReconciler.Reconcile(ctx, key); err != nil {
 		return false, ""
 	}
-	if err := controllerClient.Get(ctx, types.NamespacedName{Namespace: machineNamespace, Name: rejoinFixtureMachine}, typedMachine); err == nil {
+	if err := controllerClient.Get(ctx, types.NamespacedName{Namespace: identity.StationNamespace, Name: rejoinFixtureMachine}, typedMachine); err == nil {
 		syncMachineStatus(ctx, stationClient, typedMachine)
 	}
 	operations := &stationv1alpha1.NodeOperationList{}
@@ -326,9 +327,9 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 			}
 		}
 	}
-	if err := controllerClient.Get(ctx, types.NamespacedName{Namespace: machineNamespace, Name: rejoinFixtureMachine}, typedMachine); err == nil {
+	if err := controllerClient.Get(ctx, types.NamespacedName{Namespace: identity.StationNamespace, Name: rejoinFixtureMachine}, typedMachine); err == nil {
 		if _, err := machineReconciler.Reconcile(ctx, key); err == nil {
-			if err := controllerClient.Get(ctx, types.NamespacedName{Namespace: machineNamespace, Name: rejoinFixtureMachine}, typedMachine); err == nil {
+			if err := controllerClient.Get(ctx, types.NamespacedName{Namespace: identity.StationNamespace, Name: rejoinFixtureMachine}, typedMachine); err == nil {
 				syncMachineStatus(ctx, stationClient, typedMachine)
 			}
 		}
@@ -344,7 +345,7 @@ func loopbackReconcileOnce(ctx context.Context, stationClient *dynamicfake.FakeD
 }
 
 func syncMachineStatus(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, machine *stationv1alpha1.Machine) {
-	current, err := stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Get(ctx, machine.Name, metav1.GetOptions{})
+	current, err := stationClient.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace).Get(ctx, machine.Name, metav1.GetOptions{})
 	if err != nil {
 		return
 	}
@@ -357,7 +358,7 @@ func syncMachineStatus(ctx context.Context, stationClient *dynamicfake.FakeDynam
 		return
 	}
 	current.Object["status"] = status
-	_, _ = stationClient.Resource(stationresource.MachineGVR).Namespace(machineNamespace).Update(ctx, current, metav1.UpdateOptions{})
+	_, _ = stationClient.Resource(stationresource.MachineGVR).Namespace(identity.StationNamespace).Update(ctx, current, metav1.UpdateOptions{})
 }
 
 func syncOperation(ctx context.Context, stationClient *dynamicfake.FakeDynamicClient, operation *stationv1alpha1.NodeOperation) {

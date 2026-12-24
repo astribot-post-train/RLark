@@ -12,6 +12,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
@@ -133,7 +134,8 @@ func (g *Service) installAgent(
 	if err != nil {
 		return fmt.Errorf("sign the agent's certificate: %w", err)
 	}
-	if err := g.hooks.StoreProvisionAgentCertSecret(ctx, agentID, caPEM, []byte(certPEM), []byte(keyPEM), p.UID); err != nil {
+	secret := ownership.AgentCertificate(agentID, caPEM, []byte(certPEM), []byte(keyPEM))
+	if err := ownership.WriteCredential(ctx, g.rawClient.CoreV1().Secrets(g.namespace), secret, p.UID); err != nil {
 		return err
 	}
 	pulls, _, err := g.registryPullSecrets(ctx, agentID, rel.Registry)

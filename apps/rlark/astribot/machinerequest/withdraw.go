@@ -23,9 +23,9 @@ func (s Service) Withdraw(ctx context.Context, name, actor string) *refuse.Refus
 		return machineLookupRefusal(err)
 	}
 	var operation *stationv1alpha1.NodeOperation
-	withdrawn, refused, err := changeSpec(ctx, s.Machines, found, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
-		stopped, refused := s.stoppedJoin(ctx, machine)
-		operation = stopped
+	machine, refused, err := changeSpec(ctx, s.Machines, found, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
+		var refused *refuse.Refusal
+		operation, refused = s.stoppedJoin(ctx, machine)
 		return map[string]any{"admit": nil}, refused
 	})
 	if refused != nil {
@@ -41,7 +41,7 @@ func (s Service) Withdraw(ctx context.Context, name, actor string) *refuse.Refus
 		}
 	}
 	log.FromContext(ctx).WithName("audit").Info("machine", "action", "withdraw-join", "actor", actor,
-		"machine", name, "operation", withdrawn.Status.Operation)
+		"machine", name, "operation", machine.Status.Operation)
 	return nil
 }
 

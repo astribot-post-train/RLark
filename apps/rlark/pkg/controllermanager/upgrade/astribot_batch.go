@@ -109,9 +109,10 @@ func (r *Reconciler) planTargets(ctx context.Context, job *rlarkv1alpha1.Upgrade
 			return nil, false, err
 		}
 		if rejection != nil {
+			reason := rejection.Error()
 			job.Status.Conditions = append(job.Status.Conditions, rlarkv1alpha1.UpgradeJobCondition{
 				Type: targetRejected, Cluster: name, Status: string(rlarkv1alpha1.ClusterUpgradeJobFailed),
-				Reason: rejection.Error(), TargetImage: job.Spec.Image,
+				Reason: reason, TargetImage: job.Spec.Image,
 			})
 			rejected = true
 			continue

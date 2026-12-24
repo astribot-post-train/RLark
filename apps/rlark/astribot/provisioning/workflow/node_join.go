@@ -8,6 +8,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -78,21 +79,20 @@ func (g *Service) InterruptNodeJoins(ctx context.Context) error {
 	return nil
 }
 
-// joinRetryRefusal is why the join does not go on from its stage, if it does not.
-func joinRetryRefusal(j *rlarkv1alpha1.NodeJoin) error {
-	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
-		return conflict("the SSH join is being cleared; retry cleanup")
-	}
-	return retryRefusal("the join of "+j.Spec.NodeName, j.Status.Phase, j.Status.Stage, joinStages)
-}
-
-// retryNodeJoin lets a join that joinRetryRefusal does not refuse go on from its stage.
-func (g *Service) retryNodeJoin(
-	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace string, request stoppedRunRequest,
+// RetryNodeJoin lets a join that stopped go on from its stage, or says why it does not.
+func (g *Service) RetryNodeJoin(
+	ctx context.Context, j *rlarkv1alpha1.NodeJoin, namespace string, request StoppedRunRequest,
 ) (*rlarkv1alpha1.NodeJoin, error) {
-	j, err := changeAccount(ctx, j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	if j.Annotations[nodeJoinCleanupAnnotation] != "" {
+		return nil, refuse.Conflict("the SSH join is being cleared; retry cleanup")
+	}
+	what := "the join of " + j.Spec.NodeName
+	err := retryRefusal(what, j.Status.StagedRunStatus, joinStages)
+	if err == nil {
+		j, err = changeAccount(ctx, j, &j.Spec.Machine.User, request.User, g.kubeClient.RlinfV1alpha1().NodeJoins().Update)
+	}
 	if err == nil && !g.newNodeJoinRun(j.Name, namespace, request.Password, request.SudoPassword).start(ctx, j.Status.Stage) {
-		err = conflict("the join of " + j.Spec.NodeName + " is running")
+		err = refuse.Conflict(what + " is running")
 	}
 	return j, err
 }

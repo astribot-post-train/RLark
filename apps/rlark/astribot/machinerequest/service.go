@@ -49,35 +49,35 @@ func admitOf(machine *stationv1alpha1.Machine) stationv1alpha1.MachineAdmit {
 	return ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{})
 }
 
-// changeSpec writes the change the rule makes of the Machine's spec, nil for none, as long as nothing of the Machine
-// changed since it was judged. Discovery and the Machine's reconciler write its status all the time, so a write that met
-// only that is judged once more; a changed spec is another asker's. It answers the Machine as it is then, and the error
-// is why a change was not written.
+// changeSpec writes what the rule makes of the Machine's spec, nothing when that is nil, as long as nothing of the
+// Machine changed since it was judged. Discovery and the Machine's reconciler write its status all the time, so a write
+// that met only that is judged once more; a changed spec is another asker's. It answers the Machine as it is then; the
+// error is why the change was not written.
 func changeSpec(
 	ctx context.Context, machines dynamic.ResourceInterface, machine stationv1alpha1.Machine,
-	rule func(*stationv1alpha1.Machine) (change map[string]any, refused *refuse.Refusal),
+	rule func(*stationv1alpha1.Machine) (spec map[string]any, refused *refuse.Refusal),
 ) (stationv1alpha1.Machine, *refuse.Refusal, error) {
 	for retried := false; ; retried = true {
-		change, refused := rule(&machine)
-		if refused != nil || change == nil {
+		spec, refused := rule(&machine)
+		if refused != nil || spec == nil {
 			return machine, refused, nil
 		}
 		patch, _ := json.Marshal(map[string]any{
-			"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": change,
+			"metadata": map[string]any{"resourceVersion": machine.ResourceVersion}, "spec": spec,
 		})
-		written, patchErr := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{})
-		if patchErr == nil {
-			now, err := typedobject.Decode[stationv1alpha1.Machine](written)
-			return now, nil, err
+		written, err := machines.Patch(ctx, machine.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+		if err == nil {
+			machine, err = typedobject.Decode[stationv1alpha1.Machine](written)
+			return machine, nil, err
 		}
 		latest, readErr := typedobject.Get[stationv1alpha1.Machine](ctx, machines, machine.Name)
 		if readErr != nil {
-			return machine, nil, patchErr
+			return machine, nil, err
 		}
-		onlyStatusMoved := apierrors.IsConflict(patchErr) && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec)
+		onlyStatusMoved := apierrors.IsConflict(err) && apiequality.Semantic.DeepEqual(latest.Spec, machine.Spec)
 		machine = latest
 		if retried || !onlyStatusMoved {
-			return machine, nil, patchErr
+			return machine, nil, err
 		}
 	}
 }

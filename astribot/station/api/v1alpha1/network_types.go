@@ -66,6 +66,17 @@ type SiteNetworkSpec struct {
 	Nodes []SiteNetworkNode `json:"nodes,omitempty"`
 }
 
+// SiteOfCluster is each cluster's site: the last of those that list it.
+func (spec *SiteNetworkSpec) SiteOfCluster() map[string]string {
+	siteOf := map[string]string{}
+	for _, site := range spec.Sites {
+		for _, cluster := range site.Clusters {
+			siteOf[cluster] = site.Name
+		}
+	}
+	return siteOf
+}
+
 // SiteNetworkClock is the expectation of every node's clock against the
 // management plane's, which keeps public time.
 type SiteNetworkClock struct {

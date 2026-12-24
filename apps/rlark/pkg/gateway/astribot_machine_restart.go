@@ -3,7 +3,6 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -37,12 +36,12 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 	if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 		return
 	}
-	ctx, nodes := c.Request.Context(), g.accessors["nodes"]
-	node, found := nodeOf(c, nodes, namespace, name)
+	ctx := c.Request.Context()
+	node, found := g.nodeOf(c, namespace, name)
 	if !found {
 		return
 	}
-	if err := g.validateRollCallRobot(ctx, node, request.UID); err != nil {
+	if err := g.robotInstances().Validate(ctx, node, request.UID); err != nil {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
@@ -53,12 +52,12 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 	if answerRefusal(c, restartRefusal(node, request.Version)) {
 		return
 	}
-	if err := g.validateRollCallMember(ctx, namespace, name, request.UID); err != nil {
-		respondKubeError(c, err.Error(), err)
+	if err := g.robotInstances().ValidateMember(ctx, namespace, name, request.UID); err != nil {
+		respondFailure(c, err.Error(), err)
 		return
 	}
 	patch, _ := json.Marshal(stations.RestartRequestPatch(request.ID, request.Version))
-	if _, err := nodes.patch(ctx, namespace, name, patch); err != nil {
+	if _, err := g.nodeStore().PatchNode(ctx, namespace, name, patch); err != nil {
 		respondCreateError(c, err)
 		return
 	}
@@ -67,7 +66,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 
 // restartRefusal is why the node, confirmed at this version, takes no new restart; nil when it does.
 func restartRefusal(node *rlarkv1alpha1.Node, version string) *refuse.Refusal {
-	isS1U := strings.EqualFold(node.Labels[stationv1alpha1.RobotModelLabel], "s1u")
+	isS1U := node.Labels[stationv1alpha1.RobotModelLabel] == stationv1alpha1.RobotModelS1U
 	if node.ResourceVersion != version || !isS1U || stationv1alpha1.VendorHolds(node.Labels) {
 		return refuse.Conflict("node changed, is not an S1U, or is held by its vendor")
 	}

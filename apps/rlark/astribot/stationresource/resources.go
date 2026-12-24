@@ -30,10 +30,13 @@ var (
 	RLarkAddonGVR   = rlarkv1alpha1.GroupVersion.WithResource("addons")
 )
 
+// SiteNetworkName is the one SiteNetwork's, in the station namespace.
+const SiteNetworkName = "default"
+
 // ReadSiteNetwork reads the one SiteNetwork; its error is the API's own.
 func ReadSiteNetwork(ctx context.Context, management dynamic.Interface) (*v1alpha1.SiteNetwork, error) {
 	siteNetworks := management.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace)
-	network, err := typedobject.Get[v1alpha1.SiteNetwork](ctx, siteNetworks, "default")
+	network, err := typedobject.Get[v1alpha1.SiteNetwork](ctx, siteNetworks, SiteNetworkName)
 	return &network, err
 }
 
