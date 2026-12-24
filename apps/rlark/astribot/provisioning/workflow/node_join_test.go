@@ -143,7 +143,7 @@ func newJoinScene(t *testing.T, network *unstructured.Unstructured, rlark ...run
 	s.g = &Service{kubeClient: kube, rawClient: kubefake.NewSimpleClientset(provisionTestRecord()), stationClient: station, stationBootstrap: s.bootstrap, http: testHTTP()}
 	s.g.namespace = "default"
 	s.box = &joinBox{answer: s.answer}
-	s.g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, _ string) (provisioning.Machine, string, error) {
+	s.g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, password, sudoPassword []byte, _, _ string) (provisioning.Machine, string, error) {
 		s.sudo = append(s.sudo, string(sudoPassword))
 		if string(password) != joinPassword {
 			return nil, "", &nodessh.Error{Reason: nodessh.LoginRejected, Err: errors.New("the machine refused the password")}

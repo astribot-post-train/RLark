@@ -675,7 +675,7 @@ func TestAMakingThatStoppedIsClearedAndItsNameMadeAgain(t *testing.T) {
 	}
 	machine := &fakeMachine{answers: map[string]string{"control-plane undo": "12:00:00 the control plane is removed\nDone.\ncleared=yes"}}
 	var shown string
-	g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, _, _ []byte, hostKey string) (provisioning.Machine, string, error) {
+	g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, _, _ []byte, hostKey, _ string) (provisioning.Machine, string, error) {
 		shown = hostKey
 		return machine, hostKey, nil
 	}
@@ -733,7 +733,7 @@ func TestClearingAMakingWithoutAControlPlaneTakesTheLoginKeyOff(t *testing.T) {
 			Stages: pendingStages(provisionStages)},
 	})
 	machine := &fakeMachine{}
-	g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, _, _ []byte, hostKey string) (provisioning.Machine, string, error) {
+	g.provisionDial = func(_ context.Context, _ rlarkv1alpha1.ClusterProvisionMachine, _, _ []byte, hostKey, _ string) (provisioning.Machine, string, error) {
 		return machine, hostKey, nil
 	}
 	code, out := provisionCall(t, g, http.MethodPost, "/cluster-provisions/rlark-baidu-gpu/clear", "", `{"password":"p"}`)
@@ -757,7 +757,7 @@ func TestClearingLeavesAListedClusterAndAMachineThatIsGone(t *testing.T) {
 	made := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "legacy-provision"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "baidu"},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Phase: rlarkv1alpha1.ClusterProvisionSucceeded, Stages: []rlarkv1alpha1.ClusterProvisionStage{{Name: stageBundle, State: rlarkv1alpha1.ClusterProvisionStageDone}}}}
 	g := provisionGateway(t, provisionTestNetwork(), made, &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu"}})
-	g.provisionDial = func(context.Context, rlarkv1alpha1.ClusterProvisionMachine, []byte, []byte, string) (provisioning.Machine, string, error) {
+	g.provisionDial = func(context.Context, rlarkv1alpha1.ClusterProvisionMachine, []byte, []byte, string, string) (provisioning.Machine, string, error) {
 		t.Fatal("a machine that is gone is not logged in to")
 		return nil, "", nil
 	}

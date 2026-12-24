@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -124,7 +126,7 @@ func relayGateway(via string) *Service {
 	}}
 	station := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{stationidentity.MachineGVR: "MachineList"}, machineObject)
 	raw := kubefake.NewSimpleClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "station-relay-token-office", Namespace: "default"}, Data: map[string][]byte{"token": []byte("site-secret-token")}})
-	return &Service{kubeClient: clientset.NewSimpleClientset(), rawClient: raw, stationClient: station}
+	return &Service{kubeClient: clientset.NewSimpleClientset(), rawClient: raw, stationClient: station, provisionDial: provisioning.DialMachine}
 }
 
 // scannedJoin is a join of the scanned Machine candidate-1 at addr, pinned to key.
@@ -390,5 +392,31 @@ func TestNodeJoinAnnotationsPersistIntentButNeverCredentials(t *testing.T) {
 		if strings.Contains(value, "password") || strings.Contains(value, "token") {
 			t.Fatalf("secret-like value stored in annotation %q", value)
 		}
+	}
+}
+
+// A machine entered by hand with the host key it must show is refused when it shows another, before it is given the
+// password, and no join of it is recorded.
+func TestAHandEnteredMachineMustShowTheHostKeyGiven(t *testing.T) {
+	signer := sshTestSigner(t)
+	for name, key := range map[string]string{"fingerprint": `"host_key":"SHA256:wrong"`, "algorithm": `"host_key_algorithm":"ssh-ed25519"`} {
+		t.Run(name, func(t *testing.T) {
+			target, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			serveSSHForJoin(target, signer)
+			s := newJoinScene(t, joinNetwork(nil, nil))
+			s.g.provisionDial = provisioning.DialMachine
+			body := fmt.Sprintf(`{"cluster_id":"cluster-a","address":"127.0.0.1","port":%d,"user":"root","password":"%s","node_name":"box",%s}`,
+				target.Addr().(*net.TCPAddr).Port, joinPassword, key)
+			code, out := s.call(http.MethodPost, "/station/node-joins", body)
+			if code != http.StatusForbidden || out["reason"] != nodessh.HostKeyChanged {
+				t.Fatalf("create = %d %v", code, out)
+			}
+			if joins, _ := s.g.kubeClient.RlinfV1alpha1().NodeJoins().List(t.Context(), metav1.ListOptions{}); len(joins.Items) != 0 {
+				t.Fatalf("joins %v", joins.Items)
+			}
+		})
 	}
 }

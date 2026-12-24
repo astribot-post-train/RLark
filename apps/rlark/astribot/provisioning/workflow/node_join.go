@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -164,7 +163,7 @@ func (r *nodeJoinRun) dial(ctx context.Context) (provisioning.Machine, error) {
 }
 
 func (r *nodeJoinRun) dialKey(ctx context.Context, key ssh.Signer) (provisioning.Machine, error) {
-	return r.g.keyDial(ctx, joinMachine(r.j), cmp.Or(r.j.Status.HostKey, r.j.Annotations[nodeJoinHostKeyAnnotation]), key)
+	return r.g.keyDial(ctx, joinMachine(r.j), joinHostKey(r.j), key)
 }
 
 func (r *nodeJoinRun) audit(ctx context.Context, stage, state string) {

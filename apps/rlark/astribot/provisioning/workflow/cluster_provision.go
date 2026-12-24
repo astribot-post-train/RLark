@@ -147,7 +147,7 @@ func (r *provisionRun) dialKey(ctx context.Context, key ssh.Signer) (provisionin
 
 func (r *provisionRun) dial(ctx context.Context) (provisioning.Machine, error) {
 	p := r.p
-	machine, hostKey, err := r.g.provisionDial(ctx, *p.Spec.Machine, r.password, r.password, p.Status.HostKey)
+	machine, hostKey, err := r.g.provisionDial(ctx, *p.Spec.Machine, r.password, r.password, p.Status.HostKey, "")
 	if err != nil {
 		return nil, fmt.Errorf("log in to %s@%s: %w", p.Spec.Machine.User, p.Spec.Machine.Address, err)
 	}

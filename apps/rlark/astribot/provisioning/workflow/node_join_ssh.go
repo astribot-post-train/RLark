@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,20 +86,18 @@ func (g *Service) clearNodeJoinMachineAdmission(ctx context.Context, j *rlarkv1a
 	return err
 }
 
-// dialNodeJoinMachine logs in to the join's machine. A scanned machine must show its scanned host key, and is reached
-// through its site's relay when the management plane cannot dial it directly.
+// dialNodeJoinMachine logs in to the join's machine, which must show the host key it was scanned with, or the one the
+// request gave, or the one its first login showed. A scanned machine is reached through its site's relay when the
+// management plane cannot dial it directly.
 func (g *Service) dialNodeJoinMachine(ctx context.Context, j *rlarkv1alpha1.NodeJoin, password, sudoPassword []byte) (provisioning.Machine, string, error) {
 	if len(sudoPassword) == 0 {
 		sudoPassword = password
 	}
 	machine, name := joinMachine(j), j.Annotations[nodeJoinMachineAnnotation]
-	if name == "" {
-		return g.provisionDial(ctx, machine, password, sudoPassword, j.Status.HostKey)
-	}
-	hostKey, algorithm := j.Annotations[nodeJoinHostKeyAnnotation], j.Annotations[nodeJoinHostKeyAlgorithmAnnotation]
-	connected, shown, err := provisioning.DialMachinePinned(ctx, machine, password, sudoPassword, hostKey, algorithm)
+	hostKey, algorithm := joinHostKey(j), j.Annotations[nodeJoinHostKeyAlgorithmAnnotation]
+	connected, shown, err := g.provisionDial(ctx, machine, password, sudoPassword, hostKey, algorithm)
 	var failure *nodessh.Error
-	if err == nil || !errors.As(err, &failure) || failure.Reason != nodessh.Unreachable {
+	if name == "" || !errors.As(err, &failure) || failure.Reason != nodessh.Unreachable {
 		return connected, shown, err
 	}
 	// A cancelled login must say so, not that the relay is unavailable.
@@ -110,6 +109,12 @@ func (g *Service) dialNodeJoinMachine(ctx context.Context, j *rlarkv1alpha1.Node
 		return nil, "", &nodessh.Error{Reason: nodeJoinRelayUnavailable, Err: fmt.Errorf("the machine is unreachable directly, and its site relay is unavailable: %v", err)}
 	}
 	return provisioning.DialMachineRelay(ctx, machine, password, sudoPassword, hostKey, algorithm, endpoint, token)
+}
+
+// joinHostKey is the host key the join's machine must show: the one it showed first, or before that the one it was
+// scanned with or the request gave.
+func joinHostKey(j *rlarkv1alpha1.NodeJoin) string {
+	return cmp.Or(j.Status.HostKey, j.Annotations[nodeJoinHostKeyAnnotation])
 }
 
 func machineAdmissionForServer(request createNodeJoinRequest, actor string, now time.Time) stationv1alpha1.MachineAdmit {
