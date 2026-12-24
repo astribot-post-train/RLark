@@ -102,9 +102,10 @@ export function AdminDashboard({
     const onlineNodes = data.nodes.filter(
       (node) => node.status?.phase === "Online",
     ).length;
+    const pausedByUs = (node: CRDNode) =>
+      node.spec.unschedulable === true && !vendorHolds(node.metadata.labels);
     const attentionNodes = data.nodes.filter(
-      (node) =>
-        node.status?.phase !== "Online" || (node.spec.unschedulable === true && !vendorHolds(node.metadata.labels)),
+      (node) => node.status?.phase !== "Online" || pausedByUs(node),
     );
     const runningJobs = data.jobs.filter(
       (job) => job.status?.phase === "Running",

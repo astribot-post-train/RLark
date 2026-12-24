@@ -64,6 +64,7 @@ import { NodeResourceBrowser } from "../astribot/components/NodeResourceBrowser"
 import { ClusterName } from "../astribot/components/ClusterName";
 import { NodeName } from "../astribot/components/NodeName";
 import { useClusters } from "../astribot/components/useClusters";
+import { namespaceOf } from "../astribot/components/useNodeBrowserFilters";
 import {
   NodeDetailLinks,
   NodeDetailTitle,
@@ -874,7 +875,7 @@ export function NodeDetailReal({
               <NodeDetailTitle node={node} zh={zh} onSaved={onNodeSaved} />
               <p>
                 <Network size={13} />{" "}
-                <ClusterName clusters={clusters} namespace={node.metadata.namespace ?? "default"} />
+                <ClusterName clusters={clusters} namespace={namespaceOf(node)} />
                 <span />
                 {internalAddress}
               </p>
@@ -1143,7 +1144,7 @@ export function NodeDetailReal({
                 <div>
                   <dt>{zh ? "所属集群" : "Cluster"}</dt>
                   <dd>
-                    <ClusterName clusters={clusters} namespace={node.metadata.namespace ?? "default"} />
+                    <ClusterName clusters={clusters} namespace={namespaceOf(node)} />
                   </dd>
                 </div>
                 <div>
