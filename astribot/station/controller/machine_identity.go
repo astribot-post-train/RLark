@@ -43,7 +43,7 @@ func machineIdentityCondition(
 	ctx context.Context, reader client.Reader, admission *stationv1alpha1.NodeAdmission, observation *stationv1alpha1.NodeObservation, fresh bool,
 ) (metav1.Condition, error) {
 	verified := func(status metav1.ConditionStatus, reason, message string) (metav1.Condition, error) {
-		return metav1.Condition{Type: "IdentityVerified", Status: status, Reason: reason, Message: message}, nil
+		return nodeCondition("IdentityVerified", status, reason, message), nil
 	}
 	if !fresh {
 		return verified(metav1.ConditionUnknown, "ObservationStale", "identity report is outside the authenticated observation freshness window")

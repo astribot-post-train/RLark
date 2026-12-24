@@ -145,13 +145,11 @@ func (r *NodeReconciler) linkedCondition(ctx context.Context, enrollment *statio
 
 // admissionOf is the NodeAdmission of the enrollment's name, nil when it has none.
 func (r *NodeReconciler) admissionOf(ctx context.Context, enrollment *stationv1alpha1.NetworkEnrollment) (*stationv1alpha1.NodeAdmission, error) {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(enrollment), admission); apierrors.IsNotFound(err) {
+	admission, err := readAdmission(ctx, r.Reader, enrollment.Namespace, enrollment.Name)
+	if apierrors.IsNotFound(err) {
 		return nil, nil
-	} else if err != nil {
-		return nil, fmt.Errorf("read NodeAdmission %s: %w", enrollment.Name, err)
 	}
-	return admission, nil
+	return admission, err
 }
 
 // networkCondition is what the node's probes of its peers say of its tunnel;

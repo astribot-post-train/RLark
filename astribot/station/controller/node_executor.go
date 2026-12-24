@@ -315,11 +315,11 @@ func (e *NodeLifecycleExecutor) listedNode(ctx context.Context, op *stationv1alp
 }
 
 func (e *NodeLifecycleExecutor) removeEnrollment(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	if err := e.Management.Get(ctx, client.ObjectKey{Namespace: op.Namespace, Name: op.Spec.NodeName}, enrollment); apierrors.IsNotFound(err) {
+	enrollment, err := readEnrollment(ctx, e.Management, op.Namespace, op.Spec.NodeName)
+	if apierrors.IsNotFound(err) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("read the node's NetworkEnrollment: %w", err)
+		return err
 	}
 	if op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
 		return ErrNodeIdentityChanged

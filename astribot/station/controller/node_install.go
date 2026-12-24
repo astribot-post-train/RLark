@@ -119,11 +119,7 @@ func (s machineStage) admissionName() types.NamespacedName {
 }
 
 func (s machineStage) admission(ctx context.Context) (*stationv1alpha1.NodeAdmission, error) {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := s.Reader.Get(ctx, s.admissionName(), admission); err != nil {
-		return nil, fmt.Errorf("read NodeAdmission %s: %w", s.op.Spec.Admission, err)
-	}
-	return admission, nil
+	return readAdmission(ctx, s.Reader, s.op.Namespace, s.op.Spec.Admission)
 }
 
 // preflight checks that the installer can run on the machine.

@@ -94,5 +94,5 @@ func siteDiscovery(looked network.Discovery, declared stationv1alpha1.SiteNetwor
 	for i, port := range declared.SSHPorts {
 		looked.SSHPorts[i] = int(port)
 	}
-	return network.SiteDiscovery{Discovery: looked, From: declared.From.ClusterID + "/" + declared.From.NodeName}
+	return network.SiteDiscovery{Discovery: looked, From: memberID(declared.From.ClusterID, declared.From.NodeName)}
 }

@@ -22,9 +22,9 @@ func setRobotHolder(ctx context.Context, reader client.Reader, writer client.Wri
 
 // updateRobotAdmission changes a robot's NodeAdmission, which is written only when that made it another.
 func updateRobotAdmission(ctx context.Context, reader client.Reader, writer client.Writer, name types.NamespacedName, change func(*stationv1alpha1.NodeAdmission)) error {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := reader.Get(ctx, name, admission); err != nil {
-		return fmt.Errorf("read NodeAdmission %s: %w", name.Name, err)
+	admission, err := readAdmission(ctx, reader, name.Namespace, name.Name)
+	if err != nil {
+		return err
 	}
 	before := admission.DeepCopy()
 	change(admission)

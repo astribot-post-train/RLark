@@ -86,10 +86,9 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 // still answers it with a place in the tunnel. An enrollment of another Node
 // of the name is left as it is.
 func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv1alpha1.NodeOperation) (answered bool, err error) {
-	enrollment := &stationv1alpha1.NetworkEnrollment{}
-	err = s.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.NodeName}, enrollment)
+	enrollment, err := readEnrollment(ctx, s.Reader, op.Namespace, op.Spec.NodeName)
 	if err != nil && !apierrors.IsNotFound(err) {
-		return false, fmt.Errorf("read NetworkEnrollment %s: %w", op.Spec.NodeName, err)
+		return false, err
 	}
 	enrolled := err == nil
 	if op.Annotations[sshJoinUIDAnnotation] != "" {
@@ -101,9 +100,11 @@ func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv
 			return false, err
 		}
 	}
+	if !enrolled {
+		return false, nil
+	}
 	// A name with no Node in its cluster: the record of it is of no live node.
-	ofAnotherNode := op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID
-	if !enrolled || ofAnotherNode {
+	if ofAnotherNode := op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID; ofAnotherNode {
 		return false, nil
 	}
 	if !enrollment.Spec.Retired {
@@ -119,11 +120,11 @@ func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv
 // releaseAdmission has the node's admission forget the machine's key, or
 // deletes one that is of no node and no Machine.
 func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := s.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.NodeName}, admission); apierrors.IsNotFound(err) {
+	admission, err := readAdmission(ctx, s.Reader, op.Namespace, op.Spec.NodeName)
+	if apierrors.IsNotFound(err) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("read NodeAdmission %s: %w", op.Spec.NodeName, err)
+		return err
 	}
 	if op.Spec.NodeUID == "" {
 		if claimed, err := s.claimedByMachine(ctx, op); err != nil {
@@ -166,7 +167,7 @@ func (s StationTunnelRelease) claimedByMachine(ctx context.Context, op *stationv
 		return false, fmt.Errorf("list Machines: %w", err)
 	}
 	return slices.ContainsFunc(machines.Items, func(machine stationv1alpha1.Machine) bool {
-		return machine.Status.ClusterID == op.Spec.ClusterID && machine.Status.NodeName == op.Spec.NodeName
+		return machineIsNode(&machine, op.Spec.ClusterID, op.Spec.NodeName)
 	}), nil
 }
 
