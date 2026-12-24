@@ -215,7 +215,8 @@ func projections(vol corev1.Volume) ([]corev1.VolumeProjection, int32) {
 			Items:                vol.ConfigMap.Items, Optional: vol.ConfigMap.Optional,
 		}}}, *vol.ConfigMap.DefaultMode
 	case vol.DownwardAPI != nil:
-		return []corev1.VolumeProjection{{DownwardAPI: &corev1.DownwardAPIProjection{Items: vol.DownwardAPI.Items}}}, *vol.DownwardAPI.DefaultMode
+		items := &corev1.DownwardAPIProjection{Items: vol.DownwardAPI.Items}
+		return []corev1.VolumeProjection{{DownwardAPI: items}}, *vol.DownwardAPI.DefaultMode
 	}
 	return vol.Projected.Sources, *vol.Projected.DefaultMode
 }
@@ -294,7 +295,8 @@ func (v *volumes) token(ctx context.Context, pod *corev1.Pod, volume string, sou
 	if source.Audience != "" {
 		request.Spec.Audiences = []string{source.Audience}
 	}
-	answer, err := v.client.CoreV1().ServiceAccounts(pod.Namespace).CreateToken(ctx, pod.Spec.ServiceAccountName, request, metav1.CreateOptions{})
+	accounts := v.client.CoreV1().ServiceAccounts(pod.Namespace)
+	answer, err := accounts.CreateToken(ctx, pod.Spec.ServiceAccountName, request, metav1.CreateOptions{})
 	if err != nil {
 		return "", err
 	}

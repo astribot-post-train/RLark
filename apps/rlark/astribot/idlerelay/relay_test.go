@@ -24,7 +24,7 @@ func serveTestRelay(t *testing.T, listener net.Listener, allow []string) {
 }
 
 // A target that sends a little and then stays silent with the connection open (the KS3 read and the frozen
-// upstream stream of 11-14): the relay closes the tunnel after the idle time; a target that keeps talking is
+// upstream stream): the relay closes the tunnel after the idle time; a target that keeps talking is
 // relayed in full.
 func TestRelayClosesASilentTunnelAndPassesALiveOne(t *testing.T) {
 	target, err := net.Listen("tcp", "127.0.0.1:0")

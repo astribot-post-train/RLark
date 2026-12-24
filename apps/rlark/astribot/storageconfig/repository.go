@@ -108,7 +108,9 @@ func DeleteDeclaration(ctx context.Context, client kubernetes.Interface, identit
 
 // AddClusterToSiteClasses extends only S3 classes shared by all other clusters.
 // A concurrent storage edit is re-read before computing the new membership.
-func AddClusterToSiteClasses(ctx context.Context, client kubernetes.Interface, namespace, cluster string, others []string) ([]string, error) {
+func AddClusterToSiteClasses(
+	ctx context.Context, client kubernetes.Interface, namespace, cluster string, others []string,
+) ([]string, error) {
 	secrets, err := ListClassSecrets(ctx, client, namespace)
 	if err != nil {
 		return nil, fmt.Errorf("list storages: %w", err)
