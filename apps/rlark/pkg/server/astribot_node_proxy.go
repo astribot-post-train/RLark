@@ -11,6 +11,9 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/auth"
 )
 
+// agentLocalServer is the address by which a node Agent's tunnel reaches its own local server (GetDial).
+const agentLocalServer = "0.0.0.0:1"
+
 // handleNodeProxy answers /api/nodeproxy/:target/:node/*path: the request to one node Agent's local server, through
 // that node's own tunnel (agent ID target, Node node) and no other Agent's, so that what is on a node (its services,
 // agent.astribotLocalRoutes) is reached on that node or not at all.
@@ -28,12 +31,11 @@ func (s *Server) handleNodeProxy(ctx *gin.Context) {
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
-			// The local server's address by convention (GetDial).
-			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.URL.Path, r.Out.URL.RawPath = "http", "0.0.0.0:1", ctx.Param("path"), ""
+			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.URL.Path, r.Out.URL.RawPath = "http", agentLocalServer, ctx.Param("path"), ""
 		},
 		Transport: &http.Transport{
 			DialContext: func(c context.Context, network, _ string) (net.Conn, error) {
-				return dial(c, network, "0.0.0.0:1")
+				return dial(c, network, agentLocalServer)
 			},
 			DisableKeepAlives: true,
 		},

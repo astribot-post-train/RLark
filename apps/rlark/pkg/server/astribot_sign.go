@@ -21,7 +21,10 @@ type certificateRevocationStore interface {
 // as the identity the certificate check looks up (decimal serial, lowercase hex subject key ID for x509), so one
 // written any other way would never match the certificate it names.
 func invalidRevocation(req RevokeCertRequest) string {
-	if (req.CertType != "x509" && req.CertType != "ssh") || req.SerialNumber == "" || req.SubjectKeyID == "" || len(req.SubjectKeyID) > 512 || len(req.Reason) > 1024 || strings.TrimSpace(req.SubjectKeyID) != req.SubjectKeyID {
+	knownType := req.CertType == "x509" || req.CertType == "ssh"
+	named := req.SerialNumber != "" && req.SubjectKeyID != "" && strings.TrimSpace(req.SubjectKeyID) == req.SubjectKeyID
+	tooLong := len(req.SubjectKeyID) > 512 || len(req.Reason) > 1024
+	if !knownType || !named || tooLong {
 		return "invalid certificate identity"
 	}
 	if req.CertType == "ssh" {
@@ -36,7 +39,7 @@ func invalidRevocation(req RevokeCertRequest) string {
 		return "invalid certificate serial"
 	}
 	decoded, err := hex.DecodeString(req.SubjectKeyID)
-	if err != nil || len(decoded) == 0 || hex.EncodeToString(decoded) != req.SubjectKeyID {
+	if err != nil || hex.EncodeToString(decoded) != req.SubjectKeyID {
 		return "invalid certificate subject key ID"
 	}
 	return ""
