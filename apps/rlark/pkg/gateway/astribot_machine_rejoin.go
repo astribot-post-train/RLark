@@ -165,22 +165,21 @@ func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoi
 	if err != nil {
 		return refuse(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing Robot NodeClass is unavailable")
 	}
-	classModel := stations.ClassModel(class.Spec.Model, class.Spec.Labels)
+	_, classModel := class.Identity()
 	if class.Spec.Kind != stationv1alpha1.MachineCategoryRobot && classModel == "" {
 		return refuse(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing NodeClass is not a Robot class")
 	}
 	// A NodeAdmission made from a NodeClass without spec.model has no machine model: the Machine's admission names it.
 	admittedModel := cmp.Or(admission.Spec.Machine.Model, ptr.Deref(rejoin.machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Model)
-	model, refused := rejoinModel(admittedModel, rejoin.RobotModel, classModel)
-	if refused != nil {
+	if refused := rejoinModelRefusal(admittedModel, rejoin.RobotModel, classModel); refused != nil {
 		return refused
 	}
-	if _, err := g.stationClient.Resource(stations.RobotModelsResource).Get(ctx, model, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+	if _, err := g.stationClient.Resource(stations.RobotModelsResource).Get(ctx, classModel, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 		return refuse(http.StatusBadRequest, "UNKNOWN_ROBOT_MODEL", "robot_model is not registered")
 	} else if err != nil {
 		return refuse(http.StatusBadGateway, "ROBOT_MODEL_LOOKUP_FAILED", "RobotModel lookup failed")
 	}
-	if !observedAsRobot(rejoin.machine.Status, model) {
+	if !observedAsRobot(rejoin.machine.Status, classModel) {
 		return refuse(http.StatusConflict, "ROBOT_IDENTITY_MISMATCH", "observed Robot identity does not match the registered model")
 	}
 	if access := class.Spec.Access; access == nil || access.Entry == (stationv1alpha1.NodeClassEntry{}) || access.Node == (stationv1alpha1.NodeClassHost{}) {
@@ -228,25 +227,19 @@ func (g *Gateway) noActiveJoin(ctx context.Context, rejoin machineRejoin) *refus
 	return nil
 }
 
-// rejoinModel is the model the robot rejoins as: the one it was admitted with, else the requested or the class's. A
-// request settles a conflict between the admitted model and the class's only by naming the class's.
-func rejoinModel(admitted, requested, classModel string) (string, *refusal) {
-	model := admitted
+// rejoinModelRefusal is why the robot does not rejoin as its class's model, the only one it may be; nil when it does. A
+// request settles a conflict between the model it was admitted with and the class's only by naming the class's.
+func rejoinModelRefusal(admitted, requested, classModel string) *refusal {
+	otherRequested := requested != "" && requested != classModel
 	switch {
-	case admitted == "":
-		model = cmp.Or(requested, classModel)
-	case classModel != "" && admitted != classModel:
-		if requested != classModel {
-			return "", refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model must resolve the existing model conflict by matching the NodeClass")
-		}
-		model = classModel
-	case requested != "" && requested != admitted:
-		return "", refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
+	case admitted != "" && classModel != "" && admitted != classModel && requested != classModel:
+		return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model must resolve the existing model conflict by matching the NodeClass")
+	case admitted != "" && otherRequested && requested != admitted:
+		return refuse(http.StatusConflict, "ROBOT_MODEL_MISMATCH", "robot_model does not match the existing node identity")
+	case classModel == "" || otherRequested:
+		return refuse(http.StatusBadRequest, "ROBOT_MODEL_REQUIRED", "a registered RobotModel matching the NodeClass is required")
 	}
-	if model == "" || classModel != model {
-		return "", refuse(http.StatusBadRequest, "ROBOT_MODEL_REQUIRED", "a registered RobotModel matching the NodeClass is required")
-	}
-	return model, nil
+	return nil
 }
 
 func rejoinOperationName(nodeName, requestID string) string {

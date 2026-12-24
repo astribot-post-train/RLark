@@ -12,18 +12,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// effectiveNodeClassIdentity is a class's kind and model. A class without
-// spec.kind/model is identified by its rlark.io/robot-model and
-// rlark.io/node-category labels.
-func effectiveNodeClassIdentity(class *stationv1alpha1.NodeClass) (kind, model string) {
-	kind, model = string(class.Spec.Kind), class.Spec.Model
-	if model == "" {
-		model = class.Spec.Labels[robotModelKey]
-	}
-	if kind == "" && (model != "" || class.Spec.Labels[nodeCategoryKey] == "robot") {
-		kind = string(stationv1alpha1.MachineCategoryRobot)
-	}
-	return kind, model
+// effectiveNodeClassIdentity is the class's Identity, its kind as the string an observation reports.
+func effectiveNodeClassIdentity(class *stationv1alpha1.NodeClass) (string, string) {
+	kind, model := class.Identity()
+	return string(kind), model
 }
 
 // robotModelRegistered says whether a RobotModel named explicitly exists; a class identified by its labels names none.

@@ -270,11 +270,8 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 
 // machineClass is what the list shows of a NodeClass, without its passwords.
 func machineClass(nc *stationv1alpha1.NodeClass) stations.MachineClass {
-	class := stations.MachineClass{Kind: string(nc.Spec.Kind), Model: nc.Spec.Model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints, HasDiscovery: nc.Spec.Discovery != nil}
-	// A NodeClass that declares no kind is a robot's when its labels say so.
-	if class.Kind == "" && (nc.Spec.Labels["rlark.io/robot-model"] != "" || nc.Spec.Labels["rlark.io/node-category"] == "robot") {
-		class.Kind = string(stationv1alpha1.MachineCategoryRobot)
-	}
+	kind, _ := nc.Identity()
+	class := stations.MachineClass{Kind: string(kind), Model: nc.Spec.Model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints, HasDiscovery: nc.Spec.Discovery != nil}
 	if nc.Spec.Discovery != nil {
 		class.HostKeyFingerprints = nc.Spec.Discovery.HostKeyFingerprints
 	}
