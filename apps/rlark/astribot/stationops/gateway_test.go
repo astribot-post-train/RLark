@@ -98,7 +98,7 @@ func TestStationGatewayRejectsWrongTargetsAndDeduplicatesCommands(t *testing.T) 
 		len(inventory.Data) != 1 || inventory.Data[0].ID != "cluster-a" {
 		t.Fatalf("scoped listing: HTTP %d %s", list.Code, list.Body)
 	}
-	const outsideNode = nodesPath + "/robot?cluster_id=cluster-b&namespace=member-b&node_uid=original"
+	const outsideNode = nodesPath + "/robot/cameras?cluster_id=cluster-b&namespace=member-b&node_uid=original"
 	if got := call("GET", outsideNode, "", sign("GET", outsideNode, time.Now())).Code; got != http.StatusConflict {
 		t.Fatalf("outside member node: HTTP %d", got)
 	}
