@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
-	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -21,24 +20,19 @@ func (g *Gateway) borrowStorageCredentials(c *gin.Context, req *CreateStorageCla
 	if req.CredentialsFrom == "" {
 		return true
 	}
-	secret, err := storageconfig.ClassSecretByName(c.Request.Context(), g.rawClient, g.managementNamespace(), req.CredentialsFrom)
+	source, err := storageconfig.ClassByName(c.Request.Context(), g.rawClient, g.managementNamespace(), req.CredentialsFrom)
 	if err != nil {
 		respondKubeError(c, fmt.Sprintf("get storage class %q: %v", req.CredentialsFrom, err), err)
 		return false
 	}
-	_, source, err := storageconfig.ClassFromSecret(secret)
-	if err != nil {
-		respondKubeError(c, fmt.Sprintf("decode storage class replication: %v", err), err)
-		return false
-	}
-	req.CopyCredentials(source)
+	req.CopyCredentials(source.Stored)
 	return true
 }
 
 // storageNameFree answers 409 when a storage already has the name: volumes
 // name a storage by its name.
 func (g *Gateway) storageNameFree(c *gin.Context, name string) bool {
-	_, err := storageconfig.ClassSecretByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
+	_, err := storageconfig.ClassByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
 	if err == nil {
 		respondError(c, http.StatusConflict, CodeResourceAlreadyExists, fmt.Sprintf("storage %q already exists", name))
 		return false
@@ -56,43 +50,36 @@ func (g *Gateway) storageNameFree(c *gin.Context, name string) bool {
 // so its StorageClasses keep their names, volumes name it by the new name, and
 // Pods that already run keep their mounts); what the body omits keeps its
 // stored value. It returns the declaration as it was.
-func (g *Gateway) prepareStorageUpdate(c *gin.Context, name string, req *CreateStorageClassRequest) (*v1.Secret, bool) {
-	secret, err := storageconfig.ClassSecretByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
+func (g *Gateway) prepareStorageUpdate(c *gin.Context, name string, req *CreateStorageClassRequest) (storageconfig.Class, bool) {
+	class, err := storageconfig.ClassByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
-			return nil, false
+			return class, false
 		}
 		respondKubeError(c, fmt.Sprintf("get storage class replication: %v", err), err)
-		return nil, false
+		return class, false
 	}
-	_, existing, err := storageconfig.ClassFromSecret(secret)
-	if err != nil {
-		respondKubeError(c, fmt.Sprintf("decode storage class replication: %v", err), err)
-		return nil, false
-	}
-	if err := req.ApplyUpdateDefaults(existing); err != nil {
+	if err := req.ApplyUpdateDefaults(class.Stored); err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
-		return nil, false
+		return class, false
 	}
 	if renamed := strings.TrimSpace(req.Name); renamed != name && !g.storageNameFree(c, renamed) {
-		return nil, false
+		return class, false
 	}
-	return secret, true
+	return class, true
 }
 
-// storageDeclarationWritten follows a created, updated or deleted (stored is
-// nil) primary declaration: the object clients cached under names are dropped
-// and the storage's endpoint declarations are made the rendered ones, owned as
-// identity is.
-func (g *Gateway) storageDeclarationWritten(c *gin.Context, identity *v1.Secret, stored *storedStorageClass, names ...string) bool {
+// storageDeclarationWritten follows a created, updated or deleted primary
+// declaration: the object clients cached under names are dropped and the
+// storage's endpoint declarations are made the rendered ones.
+func (g *Gateway) storageDeclarationWritten(c *gin.Context, class storageconfig.Class, names ...string) bool {
 	g.storageClientsMu.Lock()
 	for _, name := range names {
 		delete(g.storageClients, name)
 	}
 	g.storageClientsMu.Unlock()
-	id, _ := storageconfig.ParseClassID(identity.Name)
-	if err := storageconfig.SyncEndpointSecrets(c.Request.Context(), g.rawClient, g.managementNamespace(), id, stored, identity); err != nil {
+	if err := storageconfig.SyncEndpointSecrets(c.Request.Context(), g.rawClient, class); err != nil {
 		respondKubeError(c, err.Error(), err)
 		return false
 	}

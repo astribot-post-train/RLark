@@ -13,24 +13,32 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
 )
 
-var s3MountOptions = []string{"vfs-cache-mode=writes", "dir-cache-time=5m", "attr-timeout=1m", "poll-interval=5s", "vfs-write-back=1s", "vfs-cache-max-age=10m", "buffer-size=16M", "transfers=8", "checkers=16", "fast-list"}
+var s3MountOptions = slices.Concat(vfsMountOptions, []string{"transfers=8", "checkers=16", "fast-list"})
+
+// S3Mount is how a profile of an S3 storage is mounted.
+type S3Mount struct {
+	// Options are the mount's rclone VFS flags, sorted.
+	Options []string
+	// Backend options are rendered into the remote config, not passed as VFS flags.
+	Backend   map[string]string
+	CacheMode string
+}
 
 // ResolveS3MountOptions validates and resolves an operator's mount policy.
-// Backend options are rendered into the remote config, not passed as VFS flags.
-func ResolveS3MountOptions(profile, cacheMode string, overrides []string) ([]string, map[string]string, string, error) {
+func ResolveS3MountOptions(profile, cacheMode string, overrides []string) (S3Mount, error) {
 	options, backend, err := s3ProfileOptions(profile, cacheMode)
 	if err != nil {
-		return nil, nil, "", err
+		return S3Mount{}, err
 	}
 	seen := make(map[string]bool)
 	for _, raw := range overrides {
 		key, value := cutMountOption(raw)
 		if seen[key] {
-			return nil, nil, "", fmt.Errorf("duplicate mount option %q", key)
+			return S3Mount{}, fmt.Errorf("duplicate mount option %q", key)
 		}
 		seen[key] = true
 		if err := validateS3MountOption(key, value); err != nil {
-			return nil, nil, "", err
+			return S3Mount{}, err
 		}
 		if backendKey, ok := strings.CutPrefix(key, "s3-"); ok {
 			backend[strings.ReplaceAll(backendKey, "-", "_")] = value
@@ -39,19 +47,19 @@ func ResolveS3MountOptions(profile, cacheMode string, overrides []string) ([]str
 		}
 	}
 	if profile == storageref.ProfileArchive && options["vfs-cache-mode"] != "off" {
-		return nil, nil, "", fmt.Errorf("archive profile requires vfs-cache-mode=off")
+		return S3Mount{}, fmt.Errorf("archive profile requires vfs-cache-mode=off")
 	}
 	if profile == storageref.ProfileRead && options["read-only"] != "true" {
-		return nil, nil, "", fmt.Errorf("read profile requires read-only=true")
+		return S3Mount{}, fmt.Errorf("read profile requires read-only=true")
 	}
 	if cacheMode != "" && options["vfs-cache-mode"] != cacheMode {
-		return nil, nil, "", fmt.Errorf("vfs_cache_mode conflicts with mount profile/options")
+		return S3Mount{}, fmt.Errorf("vfs_cache_mode conflicts with mount profile/options")
 	}
 	result := make([]string, 0, len(options))
 	for _, key := range slices.Sorted(maps.Keys(options)) {
 		result = append(result, key+"="+options[key])
 	}
-	return result, backend, options["vfs-cache-mode"], nil
+	return S3Mount{Options: result, Backend: backend, CacheMode: options["vfs-cache-mode"]}, nil
 }
 
 // s3ProfileOptions are the mount and backend options a profile starts from,

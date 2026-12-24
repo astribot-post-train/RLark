@@ -25,6 +25,20 @@ func ValidateClassCredentials(ctx context.Context, stored StoredClass) error {
 		// FailedMount on its node.
 		return nil
 	}
+	client, err := NewBucketClient(stored)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := client.ValidateBucketCredentials(ctx); err != nil {
+		return fmt.Errorf("head storage bucket: %w", err)
+	}
+	return nil
+}
+
+// NewBucketClient is a client of an S3 storage's bucket at its endpoint for the Gateway.
+func NewBucketClient(stored StoredClass) (*storage.Client, error) {
 	config := storage.DefaultConfig()
 	config.Provider = stored.Provider
 	config.Endpoint = stored.Endpoint
@@ -35,14 +49,9 @@ func ValidateClassCredentials(ctx context.Context, stored StoredClass) error {
 	config.Bucket = stored.Bucket
 	client, err := storage.NewClient(config)
 	if err != nil {
-		return fmt.Errorf("create storage client: %w", err)
+		return nil, fmt.Errorf("create storage client: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := client.ValidateBucketCredentials(ctx); err != nil {
-		return fmt.Errorf("head storage bucket: %w", err)
-	}
-	return nil
+	return client, nil
 }
 
 func CredentialErrorMessage(err error, port string) string {

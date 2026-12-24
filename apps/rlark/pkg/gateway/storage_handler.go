@@ -55,12 +55,13 @@ func (g *Gateway) listStorageClass(c *gin.Context) {
 	requestedClusters := parseStorageClassClusters(c.Query("clusters"))
 	data := make(map[string]*StorageClassData, len(secrets))
 	for i := range secrets {
-		id, stored, err := storageconfig.ClassFromSecret(&secrets[i])
+		class, err := storageconfig.ClassFromSecret(&secrets[i])
 		if err != nil {
 			log.FromContext(c.Request.Context()).Error(err, "invalid storage class replication", "secret", secrets[i].Name)
 			respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid storage class data")
 			return
 		}
+		stored := class.Stored
 		clusters := stored.Clusters
 		if len(requestedClusters) != 0 {
 			clusters = intersectStorageClassClusters(clusters, requestedClusters)
@@ -68,7 +69,7 @@ func (g *Gateway) listStorageClass(c *gin.Context) {
 				continue
 			}
 		}
-		view, err := storageconfig.DescribeClass(id, stored)
+		view, err := storageconfig.DescribeClass(class.ID, stored)
 		if err != nil {
 			respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid storage mount policy")
 			return
@@ -78,7 +79,7 @@ func (g *Gateway) listStorageClass(c *gin.Context) {
 			accessKeyID = storageconfig.MaskAccessKeyID(stored.AccessKeyID)
 		}
 		data[stored.Name] = &StorageClassData{
-			Name: stored.Name, Description: stored.Description, StorageClassName: id, Clusters: clusters,
+			Name: stored.Name, Description: stored.Description, StorageClassName: class.ID, Clusters: clusters,
 			Provider: stored.Provider, Endpoint: stored.Endpoint, Bucket: stored.Bucket, Region: stored.Region, PathStyle: stored.PathStyle,
 			AccessKeyId: accessKeyID, TenantID: tenant.IDOf(&secrets[i]), CreatedBy: secrets[i].Annotations[tenant.CreatedByAnnotation], CreatedAt: secrets[i].CreationTimestamp.UTC().Format(time.RFC3339),
 			ClassView: view,
@@ -152,7 +153,7 @@ func (g *Gateway) createStorageClass(c *gin.Context) {
 	if !g.storageNameFree(c, stored.Name) {
 		return
 	}
-	secret, err := storageconfig.CreateClass(c.Request.Context(), g.rawClient, g.managementNamespace(), stored, c.GetString(authSubjectKey))
+	class, err := storageconfig.CreateClass(c.Request.Context(), g.rawClient, g.managementNamespace(), stored, c.GetString(authSubjectKey))
 	if err != nil {
 		if stderrors.Is(err, storageconfig.ErrClassIDAllocation) {
 			respondError(c, http.StatusInternalServerError, CodeInternalError, err.Error())
@@ -161,7 +162,7 @@ func (g *Gateway) createStorageClass(c *gin.Context) {
 		}
 		return
 	}
-	if !g.storageDeclarationWritten(c, secret, &stored) {
+	if !g.storageDeclarationWritten(c, class) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
@@ -179,7 +180,7 @@ func (g *Gateway) updateStorageClass(c *gin.Context) {
 	if req.Name == "" {
 		req.Name = name
 	}
-	identity, ok := g.prepareStorageUpdate(c, name, &req)
+	class, ok := g.prepareStorageUpdate(c, name, &req)
 	if !ok {
 		return
 	}
@@ -192,7 +193,8 @@ func (g *Gateway) updateStorageClass(c *gin.Context) {
 		respondStorageClassCredentialValidationError(c, err)
 		return
 	}
-	if err := storageconfig.UpdateClass(c.Request.Context(), g.rawClient, identity, stored); err != nil {
+	class.Stored = stored
+	if err := storageconfig.UpdateClass(c.Request.Context(), g.rawClient, class); err != nil {
 		if errors.IsNotFound(err) {
 			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
 			return
@@ -201,7 +203,7 @@ func (g *Gateway) updateStorageClass(c *gin.Context) {
 		return
 	}
 	g.invalidateStorageClients(name)
-	if !g.storageDeclarationWritten(c, identity, &stored, name, stored.Name) {
+	if !g.storageDeclarationWritten(c, class, name, stored.Name) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
@@ -211,7 +213,7 @@ func (g *Gateway) updateStorageClass(c *gin.Context) {
 // name route. Distribution finalizers clean up Delivery declarations and local objects.
 func (g *Gateway) deleteStorageClass(c *gin.Context) {
 	name := c.Param("name")
-	secret, err := storageconfig.ClassSecretByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
+	class, err := storageconfig.ClassByName(c.Request.Context(), g.rawClient, g.managementNamespace(), name)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
@@ -220,7 +222,7 @@ func (g *Gateway) deleteStorageClass(c *gin.Context) {
 		respondKubeError(c, fmt.Sprintf("get storage class replication: %v", err), err)
 		return
 	}
-	if err := storageconfig.DeleteClass(c.Request.Context(), g.rawClient, secret); err != nil {
+	if err := storageconfig.DeleteClass(c.Request.Context(), g.rawClient, class.Secret); err != nil {
 		if errors.IsNotFound(err) {
 			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
 			return
@@ -228,7 +230,8 @@ func (g *Gateway) deleteStorageClass(c *gin.Context) {
 		respondKubeError(c, fmt.Sprintf("delete storage class replication: %v", err), err)
 		return
 	}
-	if !g.storageDeclarationWritten(c, secret, nil, name) {
+	class.Stored.ClusterMountEndpoints = nil // its endpoint declarations go with it
+	if !g.storageDeclarationWritten(c, class, name) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
@@ -273,28 +276,16 @@ func (g *Gateway) getStorageClient(ctx context.Context, name string) (*storage.C
 	}
 	g.storageClientsMu.RUnlock()
 
-	secret, err := storageconfig.ClassSecretByName(ctx, g.rawClient, g.managementNamespace(), name)
+	class, err := storageconfig.ClassByName(ctx, g.rawClient, g.managementNamespace(), name)
 	if err != nil {
 		return nil, fmt.Errorf("get storage class declaration: %w", err)
 	}
-	_, stored, err := storageconfig.ClassFromSecret(secret)
-	if err != nil {
-		return nil, fmt.Errorf("decode storage class declaration: %w", err)
-	}
-	if stored.Type != storageref.TypeS3 {
+	if class.Stored.Type != storageref.TypeS3 {
 		return nil, errStorageBrowsingUnsupported
 	}
-	config := storage.DefaultConfig()
-	config.Provider = stored.Provider
-	config.Endpoint = stored.Endpoint
-	config.AccessKeyId = stored.AccessKeyID
-	config.SecretAccessKey = stored.AccessKey
-	config.Region = stored.Region
-	config.UsePathStyle = stored.PathStyle
-	config.Bucket = stored.Bucket
-	client, err := storage.NewClient(config)
+	client, err := storageconfig.NewBucketClient(class.Stored)
 	if err != nil {
-		return nil, fmt.Errorf("create storage client: %w", err)
+		return nil, err
 	}
 	g.storageClientsMu.Lock()
 	g.storageClients[cacheKey] = client

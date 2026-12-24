@@ -210,10 +210,9 @@ func TestCreateSMBStorageClass(t *testing.T) {
 	assert.Equal(t, storageref.TypeSMB, validated.Type)
 	assert.Equal(t, "10.11.5.12", validated.Host)
 
-	secret, err := storageconfig.ClassSecretByName(context.Background(), gateway.rawClient, "management", "nas-post-train")
+	class, err := storageconfig.ClassByName(context.Background(), gateway.rawClient, "management", "nas-post-train")
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(secret)
-	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, "secret", stored.Password)
 }
 
@@ -236,8 +235,9 @@ func TestUpdateSMBStorageClassRetainsStoredPassword(t *testing.T) {
 
 	updated, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), secret.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(updated)
+	class, err := storageconfig.ClassFromSecret(updated)
 	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, "updated", stored.Description)
 	assert.Equal(t, "RL/user", stored.SubPath)
 	assert.Equal(t, "p@ss=word", stored.Password)

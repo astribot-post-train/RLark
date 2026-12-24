@@ -30,12 +30,14 @@ func TestClassUpdateDoesNotRetryUsingStaleValues(t *testing.T) {
 		require.Equal(t, "7", updated.ResourceVersion)
 		return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), identity.Name, fmt.Errorf("edited concurrently"))
 	})
-	stored.Description = "requested edit"
-	require.True(t, apierrors.IsConflict(UpdateClass(ctx, client, identity, stored)))
-	require.Equal(t, 1, attempts)
-	_, original, err := ClassFromSecret(identity)
+	class, err := ClassFromSecret(identity)
 	require.NoError(t, err)
-	require.Empty(t, original.Description)
+	class.Stored.Description = "requested edit"
+	require.True(t, apierrors.IsConflict(UpdateClass(ctx, client, class)))
+	require.Equal(t, 1, attempts)
+	original, err := ClassFromSecret(identity)
+	require.NoError(t, err)
+	require.Empty(t, original.Stored.Description)
 }
 
 func TestClassDeleteCarriesIdentityPreconditions(t *testing.T) {
@@ -86,8 +88,9 @@ func TestAddSiteClassRepairsEndpointAfterPartialWrite(t *testing.T) {
 
 	updated, err := client.CoreV1().Secrets(namespace).Get(ctx, identity.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err = ClassFromSecret(updated)
+	class, err := ClassFromSecret(updated)
 	require.NoError(t, err)
+	stored = class.Stored
 	require.Equal(t, []string{"rlark-one", cluster}, stored.Clusters)
 	require.Equal(t, stored.Endpoint, stored.ClusterMountEndpoints[cluster])
 	endpoint, err := client.CoreV1().Secrets(namespace).Get(ctx, missingEndpoint, metav1.GetOptions{})

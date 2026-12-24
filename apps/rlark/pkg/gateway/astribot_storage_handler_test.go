@@ -66,7 +66,8 @@ func TestRerenderStorageClassesRewritesOnlyStaleRenders(t *testing.T) {
 	require.NoError(t, json.Unmarshal(manifests, &objects))
 	require.NoError(t, json.Unmarshal(objects[0], &delivery))
 	assert.NotContains(t, string(delivery.Data["manifests"]), "reclaimPolicy: Retain")
-	_, stored, err := storageconfig.ClassFromSecret(rewritten)
+	class, err := storageconfig.ClassFromSecret(rewritten)
 	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, "stored-secret", stored.AccessKey)
 }

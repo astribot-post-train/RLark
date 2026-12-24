@@ -180,8 +180,9 @@ func TestUpdateStorageClassTreatsMaskedAccessKeyIDAsUnchanged(t *testing.T) {
 
 	updated, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), secret.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(updated)
+	class, err := storageconfig.ClassFromSecret(updated)
 	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, "updated description", stored.Description)
 	assert.Equal(t, "stored-secret", stored.AccessKey)
 	assert.Equal(t, "access", stored.AccessKeyID)
@@ -221,8 +222,9 @@ func TestUpdateStorageClassRetainsStoredAccessSecret(t *testing.T) {
 
 	updated, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), secret.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(updated)
+	class, err := storageconfig.ClassFromSecret(updated)
 	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, "stored-secret", stored.AccessKey)
 	assert.Equal(t, "access", stored.AccessKeyID)
 	assert.True(t, stored.PathStyle)
@@ -322,8 +324,9 @@ func TestUpdateStorageClassRejectsInvalidCredentials(t *testing.T) {
 
 	current, err := gateway.rawClient.CoreV1().Secrets("management").Get(context.Background(), secret.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	_, stored, err := storageconfig.ClassFromSecret(current)
+	class, err := storageconfig.ClassFromSecret(current)
 	require.NoError(t, err)
+	stored := class.Stored
 	assert.Equal(t, initial, stored)
 }
 

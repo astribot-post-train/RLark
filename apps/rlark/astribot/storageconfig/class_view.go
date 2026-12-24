@@ -58,10 +58,11 @@ func DescribeClass(id string, stored StoredClass) (ClassView, error) {
 		return entry, nil
 	}
 	entry.MountOptions = append([]string{}, stored.MountOptions...)
-	entry.EffectiveMountOptions, entry.EffectiveBackendOptions, _, err = ResolveS3MountOptions(stored.MountProfile, stored.VFSCacheMode, stored.MountOptions)
+	mount, err := ResolveS3MountOptions(stored.MountProfile, stored.VFSCacheMode, stored.MountOptions)
 	if err != nil {
 		return ClassView{}, err
 	}
+	entry.EffectiveMountOptions, entry.EffectiveBackendOptions = mount.Options, mount.Backend
 	return entry, nil
 }
 

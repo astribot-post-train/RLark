@@ -85,7 +85,7 @@ func cleanPrefix(value string) (string, error) {
 // s3CacheMode is the VFS cache mode the profile resolves to. A volume may
 // choose any profile, so the mount options must combine with each of them.
 func s3CacheMode(profile, requested string, mountOptions []string) (string, error) {
-	_, _, cacheMode, err := ResolveS3MountOptions(profile, requested, mountOptions)
+	mount, err := ResolveS3MountOptions(profile, requested, mountOptions)
 	if err != nil {
 		return "", err
 	}
@@ -93,9 +93,9 @@ func s3CacheMode(profile, requested string, mountOptions []string) (string, erro
 		if other == profile {
 			continue
 		}
-		if _, _, _, err := ResolveS3MountOptions(other, "", mountOptions); err != nil {
+		if _, err := ResolveS3MountOptions(other, "", mountOptions); err != nil {
 			return "", fmt.Errorf("mount_options with profile %s: %w", other, err)
 		}
 	}
-	return cacheMode, nil
+	return mount.CacheMode, nil
 }

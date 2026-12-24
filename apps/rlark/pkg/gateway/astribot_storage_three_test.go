@@ -72,16 +72,15 @@ func TestStorageClusterEndpointGetsItsOwnDeclaration(t *testing.T) {
 	response := performJSONRequest(t, router, http.MethodPost, "/storage", ks3Request())
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 
-	primary, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "ks3")
+	primary, err := storageconfig.ClassByName(context.Background(), g.rawClient, "management", "ks3")
 	require.NoError(t, err)
-	id, _, err := storageconfig.ClassFromSecret(primary)
-	require.NoError(t, err)
-	view, clusters := replicationView(t, primary)
+	id := primary.ID
+	view, clusters := replicationView(t, primary.Secret)
 	assert.Equal(t, []string{"rlark-robot"}, clusters, "the primary declaration reaches only clusters on the default endpoint")
 	assert.Equal(t, storageref.View{Name: "ks3", Type: "s3", DefaultProfile: "archive", StorageClasses: map[string]string{
 		"archive": id, "default": id + "-default", "read": id + "-read",
 	}}, view)
-	assert.Contains(t, string(parseStorageClassObjects(t, primary)[0].Object["stringData"].(map[string]any)["configData"].(string)), "endpoint = https://ks3-cn-ningxia.ksyuncs.com\n")
+	assert.Contains(t, string(parseStorageClassObjects(t, primary.Secret)[0].Object["stringData"].(map[string]any)["configData"].(string)), "endpoint = https://ks3-cn-ningxia.ksyuncs.com\n")
 
 	parts := endpointSecrets(t, g)
 	require.Len(t, parts, 1)
@@ -102,9 +101,9 @@ func TestStorageClusterEndpointGetsItsOwnDeclaration(t *testing.T) {
 	response = performJSONRequest(t, router, http.MethodPut, "/storage/ks3", update)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.Empty(t, endpointSecrets(t, g))
-	primary, err = storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "ks3")
+	primary, err = storageconfig.ClassByName(context.Background(), g.rawClient, "management", "ks3")
 	require.NoError(t, err)
-	_, clusters = replicationView(t, primary)
+	_, clusters = replicationView(t, primary.Secret)
 	assert.Equal(t, []string{"rlark-ksyun-gpu", "rlark-robot"}, clusters)
 }
 
@@ -135,9 +134,9 @@ func TestStorageWithAnEndpointForEveryClusterHasAPrimaryWithoutTargets(t *testin
 	response := performJSONRequest(t, router, http.MethodPost, "/storage", request)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Len(t, endpointSecrets(t, g), 2)
-	primary, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "ks3")
+	primary, err := storageconfig.ClassByName(context.Background(), g.rawClient, "management", "ks3")
 	require.NoError(t, err)
-	replication, err := distribution.Parse(primary.Data)
+	replication, err := distribution.Parse(primary.Secret.Data)
 	require.NoError(t, err, "the engine prunes only what it can parse")
 	for _, namespace := range []string{"rlark-ksyun-gpu", "rlark-robot", "rlark-system"} {
 		assert.False(t, distribution.Matches(*replication.Config.Targets.Namespaces, namespace), namespace)
@@ -152,7 +151,7 @@ func TestStorageRenameKeepsIDAndRejectsTakenName(t *testing.T) {
 	other := ks3Request()
 	other["name"] = "taken"
 	require.Equal(t, http.StatusOK, performJSONRequest(t, router, http.MethodPost, "/storage", other).Code)
-	before, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "fleet-ks3-post-train")
+	before, err := storageconfig.ClassByName(context.Background(), g.rawClient, "management", "fleet-ks3-post-train")
 	require.NoError(t, err)
 
 	rename := ks3Request()
@@ -166,21 +165,20 @@ func TestStorageRenameKeepsIDAndRejectsTakenName(t *testing.T) {
 	delete(rename, "access_key_secret")
 	response = performJSONRequest(t, router, http.MethodPut, "/storage/fleet-ks3-post-train", rename)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	after, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "ks3")
+	after, err := storageconfig.ClassByName(context.Background(), g.rawClient, "management", "ks3")
 	require.NoError(t, err)
-	assert.Equal(t, before.Name, after.Name, "the storage keeps its id and StorageClasses")
-	_, stored, err := storageconfig.ClassFromSecret(after)
-	require.NoError(t, err)
+	assert.Equal(t, before.Secret.Name, after.Secret.Name, "the storage keeps its id and StorageClasses")
+	stored := after.Stored
 	assert.Equal(t, "secret", stored.AccessKey)
-	view, _ := replicationView(t, after)
+	view, _ := replicationView(t, after.Secret)
 	assert.Equal(t, "ks3", view.Name)
 	for _, part := range endpointSecrets(t, g) {
-		if part.Labels[storageconfig.EndpointLabel] == before.Name[:len(before.Name)-len("-replication")] {
+		if part.Labels[storageconfig.EndpointLabel] == before.ID {
 			partView, _ := replicationView(t, &part)
 			assert.Equal(t, "ks3", partView.Name, "the endpoint declaration's View follows the rename")
 		}
 	}
-	_, err = storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "fleet-ks3-post-train")
+	_, err = storageconfig.ClassByName(context.Background(), g.rawClient, "management", "fleet-ks3-post-train")
 	assert.Error(t, err)
 }
 
@@ -198,11 +196,10 @@ func TestHostPathStorageDeliversNodeDirectoryStorageClasses(t *testing.T) {
 		"fs_type": "kingstorage",
 	})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	secret, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "kpfs")
+	kpfs, err := storageconfig.ClassByName(context.Background(), g.rawClient, "management", "kpfs")
 	require.NoError(t, err)
-	id, _, err := storageconfig.ClassFromSecret(secret)
-	require.NoError(t, err)
-	view, clusters := replicationView(t, secret)
+	id := kpfs.ID
+	view, clusters := replicationView(t, kpfs.Secret)
 	assert.Equal(t, []string{"rlark-ksyun-gpu"}, clusters)
 	assert.Equal(t, storageref.View{Name: "kpfs", Type: "hostpath", DefaultProfile: "default",
 		StorageClasses: map[string]string{"default": id, "read": id + "-read"},
@@ -210,7 +207,7 @@ func TestHostPathStorageDeliversNodeDirectoryStorageClasses(t *testing.T) {
 		NodeSelector: map[string]string{"storage.rlark.io/" + id: "true"}}, view)
 	// Like any storage: one StorageClass per profile, here of the node
 	// directory driver, bound where the Pod is scheduled, without a Secret.
-	objects := parseStorageClassObjects(t, secret)
+	objects := parseStorageClassObjects(t, kpfs.Secret)
 	require.Len(t, objects, 2)
 	for i, profile := range []string{"default", "read"} {
 		class := objects[i]
@@ -243,11 +240,10 @@ func TestHostPathStorageRelayMountsTheRelayShare(t *testing.T) {
 	}
 	response := performJSONRequest(t, router, http.MethodPost, "/storage", request)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	primary, err := storageconfig.ClassSecretByName(context.Background(), g.rawClient, "management", "kpfs")
+	primary, err := storageconfig.ClassByName(context.Background(), g.rawClient, "management", "kpfs")
 	require.NoError(t, err)
-	id, _, err := storageconfig.ClassFromSecret(primary)
-	require.NoError(t, err)
-	_, clusters := replicationView(t, primary)
+	id := primary.ID
+	_, clusters := replicationView(t, primary.Secret)
 	assert.Equal(t, []string{"rlark-ksyun-gpu"}, clusters, "the nodes that have the directory bind it")
 
 	// The relayed cluster mounts the relay's share, on any node, under the same profiles.

@@ -79,10 +79,11 @@ func storageProfileClasses(id string, stored StoredClass) ([]storageProfileClass
 			if class.Profile == own {
 				cacheMode = stored.VFSCacheMode
 			}
-			var err error
-			if class.MountOptions, class.Backend, _, err = ResolveS3MountOptions(class.Profile, cacheMode, stored.MountOptions); err != nil {
+			mount, err := ResolveS3MountOptions(class.Profile, cacheMode, stored.MountOptions)
+			if err != nil {
 				return nil, err
 			}
+			class.MountOptions, class.Backend = mount.Options, mount.Backend
 		}
 	}
 	return classes, nil

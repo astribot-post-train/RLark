@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageref"
-	"github.com/rlinf/rlark/apps/rlark/pkg/distribution"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 	v1 "k8s.io/api/core/v1"
@@ -24,30 +23,26 @@ import (
 
 const DeclarationVersion = "v1"
 
-var storageClassIDPattern = regexp.MustCompile(`^sc-[0-9a-f]{16}$`)
-
-func ParseClassID(name string) (string, bool) {
-	const suffix = "-replication"
-	if !strings.HasSuffix(name, suffix) {
-		return "", false
-	}
-	id := strings.TrimSuffix(name, suffix)
-	return id, storageClassIDPattern.MatchString(id)
+// Class is a storage's primary declaration: the id its objects are named by,
+// its stored fields, and the Secret they were read from.
+type Class struct {
+	ID     string
+	Stored StoredClass
+	Secret *v1.Secret
 }
 
-func ClassFromSecret(secret *v1.Secret) (string, StoredClass, error) {
-	id, ok := ParseClassID(secret.Name)
-	if !ok || secret.Labels[ReplicationLabel] != "true" || secret.Type != distribution.ReplicationSecretType {
-		return "", StoredClass{}, fmt.Errorf("secret %q is not a storage class replication", secret.Name)
+var replicationNamePattern = regexp.MustCompile(`^(sc-[0-9a-f]{16})-replication$`)
+
+func ClassFromSecret(secret *v1.Secret) (Class, error) {
+	name := replicationNamePattern.FindStringSubmatch(secret.Name)
+	if name == nil {
+		return Class{}, fmt.Errorf("secret %q is not a storage class replication", secret.Name)
 	}
-	var stored StoredClass
-	if err := json.Unmarshal(secret.Data["storageclass"], &stored); err != nil {
-		return "", StoredClass{}, fmt.Errorf("decode stored storage class: %w", err)
+	class := Class{ID: name[1], Secret: secret}
+	if err := json.Unmarshal(secret.Data["storageclass"], &class.Stored); err != nil {
+		return Class{}, fmt.Errorf("decode stored storage class: %w", err)
 	}
-	if stored.Version != DeclarationVersion {
-		return "", StoredClass{}, fmt.Errorf("unsupported storage class version %q", stored.Version)
-	}
-	return id, stored, nil
+	return class, nil
 }
 
 func ListClassSecrets(ctx context.Context, rawClient kubernetes.Interface, namespace string) ([]v1.Secret, error) {
@@ -60,54 +55,46 @@ func ListClassSecrets(ctx context.Context, rawClient kubernetes.Interface, names
 	return secrets.Items, nil
 }
 
-func ClassSecretByName(ctx context.Context, rawClient kubernetes.Interface, namespace, name string) (*v1.Secret, error) {
+func ClassByName(ctx context.Context, rawClient kubernetes.Interface, namespace, name string) (Class, error) {
 	secrets, err := ListClassSecrets(ctx, rawClient, namespace)
 	if err != nil {
-		return nil, err
+		return Class{}, err
 	}
 	for i := range secrets {
-		_, stored, err := ClassFromSecret(&secrets[i])
-		if err != nil {
-			continue
-		}
-		if stored.Name == name {
-			return &secrets[i], nil
+		if class, err := ClassFromSecret(&secrets[i]); err == nil && class.Stored.Name == name {
+			return class, nil
 		}
 	}
-	return nil, errors.NewNotFound(v1.Resource("secrets"), name)
+	return Class{}, errors.NewNotFound(v1.Resource("secrets"), name)
 }
 
 var ErrClassIDAllocation = stderrors.New("failed to allocate storage class id")
 
 // CreateClass allocates a stable internal identity and persists the primary declaration.
-func CreateClass(ctx context.Context, client kubernetes.Interface, namespace string, stored StoredClass, actor string) (*v1.Secret, error) {
+func CreateClass(ctx context.Context, client kubernetes.Interface, namespace string, stored StoredClass, actor string) (Class, error) {
 	for range 3 {
 		id := "sc-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 		secret, err := RenderReplication(namespace, id, stored)
 		if err != nil {
-			return nil, err
+			return Class{}, err
 		}
 		tenant.SetIdentity(secret, tenant.DefaultID, actor)
 		created, err := client.CoreV1().Secrets(namespace).Create(ctx, secret, metav1.CreateOptions{})
 		if errors.IsAlreadyExists(err) {
 			continue
 		}
-		return created, err
+		return Class{ID: id, Stored: stored, Secret: created}, err
 	}
-	return nil, ErrClassIDAllocation
+	return Class{}, ErrClassIDAllocation
 }
 
-// UpdateClass replaces the definition only if the declaration read for the edit is still current.
-func UpdateClass(ctx context.Context, client kubernetes.Interface, identity *v1.Secret, stored StoredClass) error {
-	id, _, err := ClassFromSecret(identity)
+// UpdateClass writes the edited class.Stored only if the declaration read for the edit is still current.
+func UpdateClass(ctx context.Context, client kubernetes.Interface, class Class) error {
+	rebuilt, err := RenderReplication(class.Secret.Namespace, class.ID, class.Stored)
 	if err != nil {
 		return err
 	}
-	rebuilt, err := RenderReplication(identity.Namespace, id, stored)
-	if err != nil {
-		return err
-	}
-	update := identity.DeepCopy()
+	update := class.Secret.DeepCopy()
 	update.Data = rebuilt.Data
 	_, err = client.CoreV1().Secrets(update.Namespace).Update(ctx, update, metav1.UpdateOptions{})
 	return err
@@ -158,10 +145,11 @@ func addClusterToClass(ctx context.Context, client kubernetes.Interface, namespa
 	if current.UID != identity.UID || current.DeletionTimestamp != nil {
 		return "", nil
 	}
-	id, stored, err := ClassFromSecret(current)
+	class, err := ClassFromSecret(current)
 	if err != nil {
 		return "", err
 	}
+	stored := &class.Stored
 	if stored.Type != storageref.TypeS3 {
 		return "", nil
 	}
@@ -176,11 +164,11 @@ func addClusterToClass(ctx context.Context, client kubernetes.Interface, namespa
 			}
 			stored.ClusterMountEndpoints[cluster] = stored.Endpoint
 		}
-		if err := UpdateClass(ctx, client, current, stored); err != nil {
+		if err := UpdateClass(ctx, client, class); err != nil {
 			return "", err
 		}
 	}
-	if err := SyncEndpointSecrets(ctx, client, namespace, id, &stored, current); err != nil {
+	if err := SyncEndpointSecrets(ctx, client, class); err != nil {
 		return "", err
 	}
 	return stored.Name, nil
@@ -200,27 +188,27 @@ func RerenderClasses(ctx context.Context, client kubernetes.Interface, namespace
 	}
 	for i := range secrets {
 		secret := &secrets[i]
-		id, stored, err := ClassFromSecret(secret)
+		class, err := ClassFromSecret(secret)
 		if err != nil {
 			logger.Error(err, "skip re-rendering storage class", "secret", secret.Name)
 			continue
 		}
-		rebuilt, err := RenderReplication(secret.Namespace, id, stored)
+		rebuilt, err := RenderReplication(secret.Namespace, class.ID, class.Stored)
 		if err != nil {
-			logger.Error(err, "re-render storage class", "storage", stored.Name)
+			logger.Error(err, "re-render storage class", "storage", class.Stored.Name)
 			continue
 		}
-		if err := SyncEndpointSecrets(ctx, client, namespace, id, &stored, secret); err != nil {
-			logger.Error(err, "re-render storage endpoint declarations", "storage", stored.Name)
+		if err := SyncEndpointSecrets(ctx, client, class); err != nil {
+			logger.Error(err, "re-render storage endpoint declarations", "storage", class.Stored.Name)
 		}
 		if sameRender(secret.Data, rebuilt.Data) {
 			continue
 		}
 		secret.Data = rebuilt.Data
 		if _, err := client.CoreV1().Secrets(secret.Namespace).Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
-			logger.Error(err, "update re-rendered storage class", "storage", stored.Name)
+			logger.Error(err, "update re-rendered storage class", "storage", class.Stored.Name)
 			continue
 		}
-		logger.Info("re-rendered storage class", "storage", stored.Name, "storageClass", id)
+		logger.Info("re-rendered storage class", "storage", class.Stored.Name, "storageClass", class.ID)
 	}
 }
