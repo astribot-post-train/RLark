@@ -88,11 +88,18 @@ type Site struct {
 	Registry, SiteRegistry *registry.Client
 	// Station is Station's API and controller on the management machine, where the installer is laid down.
 	Station StationHost
+	// VerifyStationOperator fails unless every member of the station operator's scope authorizes it.
+	VerifyStationOperator func(ctx context.Context) error
 }
 
-// readCluster is the management plane's Cluster name.
-func readCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
+// ReadCluster is the management plane's Cluster name.
+func ReadCluster(ctx context.Context, management dynamic.Interface, name string) (rlark.Cluster, error) {
 	return get[rlark.Cluster](ctx, management.Resource(clusterGVR), name)
+}
+
+// Clusters are the management plane's Clusters by their names.
+func Clusters(ctx context.Context, management dynamic.Interface) (map[string]rlark.Cluster, error) {
+	return list[rlark.Cluster](ctx, management.Resource(clusterGVR))
 }
 
 func (s *Site) addons(ctx context.Context, namespace string) (map[string]rlark.Addon, error) {
@@ -103,7 +110,7 @@ func (s *Site) addons(ctx context.Context, namespace string) (map[string]rlark.A
 func (s *Site) Installed(ctx context.Context) (map[string][]string, error) {
 	installed := map[string][]string{}
 	for name := range s.Members {
-		cluster, err := readCluster(ctx, s.Management, name)
+		cluster, err := ReadCluster(ctx, s.Management, name)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +165,7 @@ func (s *Site) readClusterState(ctx context.Context, name string) (ClusterState,
 	if err := readStationDaemonSets(ctx, member, &current); err != nil {
 		return ClusterState{}, fmt.Errorf("cluster %s: %w", name, err)
 	}
-	cluster, err := readCluster(ctx, s.Management, name)
+	cluster, err := ReadCluster(ctx, s.Management, name)
 	if err != nil {
 		return ClusterState{}, err
 	}

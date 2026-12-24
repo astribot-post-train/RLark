@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -32,7 +31,7 @@ import (
 // station-controller keeps the address at what the names say, so a control plane that moves is followed (ReachedAs).
 const (
 	CredentialNamespace = "rlark-release-member-credentials"
-	credentialKey       = "kubeconfig"
+	CredentialKey       = "kubeconfig"
 	ClusterLabel        = "rlark.io/cluster-id"
 	releaseAccount      = "rlark-release"
 	releaseToken        = "rlark-release-token"
@@ -56,20 +55,20 @@ func IssueMemberCredential(ctx context.Context, member kubernetes.Interface, mem
 	if err != nil {
 		return err
 	}
-	if err := applyDefinitions(ctx, memberDefinitions, definitions, cluster, nil); err != nil {
+	if err := ApplyDefinitions(ctx, memberDefinitions, definitions, cluster, nil); err != nil {
 		return err
 	}
 	token, err := waitForReleaseToken(ctx, member)
 	if err != nil {
 		return fmt.Errorf("cluster %s: the token of %s/%s: %w", cluster, agentNamespace, releaseAccount, err)
 	}
-	kubeconfig, err := clientcmd.Write(*kubeconfigFor(cluster, server, serverName, token.Data["ca.crt"], releaseAccount, string(token.Data["token"])))
+	kubeconfig, err := clientcmd.Write(*Kubeconfig(cluster, server, serverName, token.Data["ca.crt"], releaseAccount, string(token.Data["token"])))
 	if err != nil {
 		return err
 	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: CredentialNamespace, Name: CredentialName(cluster), Labels: map[string]string{ClusterLabel: cluster}},
-		Data:       map[string][]byte{credentialKey: kubeconfig},
+		Data:       map[string][]byte{CredentialKey: kubeconfig},
 	}
 	secrets := management.CoreV1().Secrets(CredentialNamespace)
 	if provisionUID == "" {
@@ -93,8 +92,8 @@ func waitForReleaseToken(ctx context.Context, member kubernetes.Interface) (toke
 	return token, err
 }
 
-// kubeconfigFor is a kubeconfig of one cluster at server, verified as serverName by ca, as user by token.
-func kubeconfigFor(cluster, server, serverName string, ca []byte, user, token string) *clientcmdapi.Config {
+// Kubeconfig is a kubeconfig of one cluster at server, verified as serverName by ca, as user by token.
+func Kubeconfig(cluster, server, serverName string, ca []byte, user, token string) *clientcmdapi.Config {
 	config := clientcmdapi.NewConfig()
 	config.Clusters[cluster] = &clientcmdapi.Cluster{Server: server, TLSServerName: serverName, CertificateAuthorityData: ca}
 	config.AuthInfos[user] = &clientcmdapi.AuthInfo{Token: token}
@@ -111,7 +110,7 @@ func ReaderKubeconfig(ctx context.Context, management kubernetes.Interface, clus
 	if err != nil {
 		return nil, fmt.Errorf("cluster %s: the release's credential: %w", cluster, err)
 	}
-	config, err := clientcmd.Load(secret.Data[credentialKey])
+	config, err := clientcmd.Load(secret.Data[CredentialKey])
 	if err != nil {
 		return nil, fmt.Errorf("cluster %s: %w", cluster, err)
 	}
@@ -165,7 +164,7 @@ func ReachedAs(ctx context.Context, management dynamic.Interface, administrator 
 // leaves out. Only an administrator's delisting (machines given back, declaration kept) leaves a cluster out: one that
 // is merely Offline, its heartbeat lost, may be one a release broke and is reached like any other.
 func MemberConfigs(ctx context.Context, management dynamic.Interface, core kubernetes.Interface) (map[string]*rest.Config, []string, error) {
-	clusters, err := list[rlark.Cluster](ctx, management.Resource(clusterGVR))
+	clusters, err := Clusters(ctx, management)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -183,7 +182,7 @@ func MemberConfigs(ctx context.Context, management dynamic.Interface, core kuber
 		if err != nil {
 			return nil, nil, err
 		}
-		if configs[name], err = clientcmd.RESTConfigFromKubeConfig(secret.Data[credentialKey]); err != nil {
+		if configs[name], err = clientcmd.RESTConfigFromKubeConfig(secret.Data[CredentialKey]); err != nil {
 			return nil, nil, fmt.Errorf("cluster %s: %w", name, err)
 		}
 	}

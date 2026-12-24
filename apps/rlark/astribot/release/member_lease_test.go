@@ -75,7 +75,7 @@ func TestTheReleaseHoldsTheMemberLeaseByItsOwnRBAC(t *testing.T) {
 	if _, err := leases.Get(ctx, clusterupgrade.LeaseName, metav1.GetOptions{}); !apierrors.IsForbidden(err) {
 		t.Fatalf("the identity has Lease permissions before the file is written: %v", err)
 	}
-	if err := applyDefinitions(ctx, admin, definitions, "member", nil); err != nil {
+	if err := ApplyDefinitions(ctx, admin, definitions, "member", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := createMemberLease(ctx, member); err != nil {

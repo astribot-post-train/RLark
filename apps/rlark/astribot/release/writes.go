@@ -21,7 +21,7 @@ var ErrRefused = errors.New("refused")
 // writes one, as the command's own identity in kcp: its Package published first, its required values there
 // (addons.Publish).
 func (s *Site) PutAddon(ctx context.Context, cluster, name string, stated AddonState, install bool) error {
-	managed, err := readCluster(ctx, s.Management, cluster)
+	managed, err := ReadCluster(ctx, s.Management, cluster)
 	if err != nil {
 		return err
 	}

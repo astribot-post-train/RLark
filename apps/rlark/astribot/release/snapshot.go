@@ -106,7 +106,7 @@ func Read(ctx context.Context, client dynamic.Interface, now time.Time) (Snapsho
 		Unreachable:    network.Status.Unreachable,
 	}
 
-	clusters, err := list[rlark.Cluster](ctx, client.Resource(clusterGVR))
+	clusters, err := Clusters(ctx, client)
 	if err != nil {
 		return Snapshot{}, err
 	}

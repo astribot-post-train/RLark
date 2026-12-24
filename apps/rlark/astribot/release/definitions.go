@@ -153,7 +153,9 @@ func stated(definition *unstructured.Unstructured) map[string]any {
 	return want
 }
 
-func applyDefinitions(ctx context.Context, plane dynamic.Interface, definitions []*unstructured.Unstructured, where string, check func(context.Context) error) error {
+// ApplyDefinitions writes each definition as it is stated into a plane (the management plane, or the member cluster
+// where); check, where there is one, is to hold before each write.
+func ApplyDefinitions(ctx context.Context, plane dynamic.Interface, definitions []*unstructured.Unstructured, where string, check func(context.Context) error) error {
 	for _, definition := range definitions {
 		data, err := json.Marshal(definition.Object)
 		if err != nil {
@@ -193,11 +195,11 @@ func (r *Run) treeDefinitionChanges(ctx context.Context, _ State) ([]Change, err
 }
 
 func (r *Run) applyTreeDefinitions(ctx context.Context, _ State) error {
-	if err := applyDefinitions(ctx, r.Site.Management, r.Tree.Definitions, "", nil); err != nil {
+	if err := ApplyDefinitions(ctx, r.Site.Management, r.Tree.Definitions, "", nil); err != nil {
 		return err
 	}
 	for _, cluster := range slices.Sorted(maps.Keys(r.Site.MemberDefinitions)) {
-		if err := applyDefinitions(ctx, r.Site.MemberDefinitions[cluster], r.Tree.MemberDefinitions, cluster, r.memberLease(cluster)); err != nil {
+		if err := ApplyDefinitions(ctx, r.Site.MemberDefinitions[cluster], r.Tree.MemberDefinitions, cluster, r.memberLease(cluster)); err != nil {
 			return err
 		}
 	}

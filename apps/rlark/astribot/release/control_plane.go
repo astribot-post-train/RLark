@@ -67,7 +67,7 @@ func (r *Run) operatorPreflight(ctx context.Context, current State) error {
 	if cmp.Or(r.Desired.Compose, current.Compose).Variables["STATION_OPERATOR_SIGNING_KEY"] == "" {
 		return nil
 	}
-	if err := verifyStationOperatorMembers(ctx, r.Site.Management, r.Site.Core); err != nil {
+	if err := r.Site.VerifyStationOperator(ctx); err != nil {
 		return fmt.Errorf("station operator authorization preflight: %w", err)
 	}
 	return nil

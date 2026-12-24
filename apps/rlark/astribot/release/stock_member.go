@@ -64,7 +64,7 @@ func (r *Run) stockMember(ctx context.Context, name string) (*rlark.Cluster, err
 	if r.Desired.StockExecutor == "" || r.Tree == nil || r.Desired.Clusters[name].Agent == "" {
 		return nil, nil
 	}
-	cluster, err := readCluster(ctx, r.Site.Management, name)
+	cluster, err := ReadCluster(ctx, r.Site.Management, name)
 	if err != nil || cluster.Annotations[clusterupgrade.DriverAnnotation] != clusterupgrade.DriverStock {
 		return nil, err
 	}

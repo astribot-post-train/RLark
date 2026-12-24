@@ -138,7 +138,7 @@ func (r *Run) addonsLeft(ctx context.Context, _ Snapshot) ([]string, error) {
 }
 
 func (r *Run) addonSettled(ctx context.Context, cluster, name string) (string, error) {
-	managed, err := readCluster(ctx, r.Site.Management, cluster)
+	managed, err := ReadCluster(ctx, r.Site.Management, cluster)
 	if err != nil {
 		return "", err
 	}
