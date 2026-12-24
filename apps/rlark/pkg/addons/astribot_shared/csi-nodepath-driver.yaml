@@ -1,0 +1,14 @@
+# The driver's container, which the manifest goes on with in its volume mounts; $port is where its health is asked.
+image: {{ .Values.image }}
+imagePullPolicy: {{ .Values.nodeImagePullPolicy }}
+env:
+  - name: NODE_NAME
+    valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+livenessProbe:
+  # The Pod is on the Pod network: kubelet probes its address, where the liveness-probe sidecar listens.
+  httpGet: {path: /healthz, port: {{ $port }}}
+  initialDelaySeconds: 30
+  timeoutSeconds: 10
+  periodSeconds: 30
+volumeMounts:
+  - {name: socket-dir, mountPath: /csi}

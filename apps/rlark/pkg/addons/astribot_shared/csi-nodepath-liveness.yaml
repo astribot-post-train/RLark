@@ -1,0 +1,7 @@
+# Asks the driver on its socket and answers for it at $port.
+- name: liveness-probe
+  image: {{ .Values.livenessProbeImage }}
+  imagePullPolicy: {{ .Values.nodeImagePullPolicy }}
+  args: ["--csi-address=/csi/csi.sock", "--probe-timeout=3s", "--http-endpoint=:{{ $port }}"]
+  volumeMounts:
+    - {name: socket-dir, mountPath: /csi}

@@ -1,4 +1,5 @@
 {{- $app := "csi-driver-nodepath-node" }}
+{{- $port := 29663 }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -15,22 +16,10 @@ spec:
         - operator: Exists
       containers:
         - name: nodepath
-          image: {{ .Values.image }}
-          imagePullPolicy: {{ .Values.nodeImagePullPolicy }}
           command: ["/usr/local/bin/csi-nodepath", "--endpoint=unix:///csi/csi.sock", "--host-root=/host", "--node"]
-          env:
-            - name: NODE_NAME
-              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
           securityContext:
             privileged: true
-          livenessProbe:
-            # The Pod is on the Pod network: kubelet probes its address, where the liveness-probe sidecar listens.
-            httpGet: {path: /healthz, port: 29663}
-            initialDelaySeconds: 30
-            timeoutSeconds: 10
-            periodSeconds: 30
-          volumeMounts:
-            - {name: plugin-dir, mountPath: /csi}
+          @shared csi-nodepath-driver.yaml
             # The node's file systems as the node mounts them (KPFS's kernel
             # client mounts after the plugin starts too).
             - {name: host-root, mountPath: /host, mountPropagation: HostToContainer}
@@ -42,16 +31,11 @@ spec:
             - "--csi-address=/csi/csi.sock"
             - "--kubelet-registration-path=/var/lib/kubelet/plugins/nodepath.csi.rlark.io/csi.sock"
           volumeMounts:
-            - {name: plugin-dir, mountPath: /csi}
+            - {name: socket-dir, mountPath: /csi}
             - {name: registration-dir, mountPath: /registration}
-        - name: liveness-probe
-          image: {{ .Values.livenessProbeImage }}
-          imagePullPolicy: {{ .Values.nodeImagePullPolicy }}
-          args: ["--csi-address=/csi/csi.sock", "--probe-timeout=3s", "--http-endpoint=:29663"]
-          volumeMounts:
-            - {name: plugin-dir, mountPath: /csi}
+        @shared csi-nodepath-liveness.yaml
       volumes:
-        - name: plugin-dir
+        - name: socket-dir
           hostPath: {path: /var/lib/kubelet/plugins/nodepath.csi.rlark.io, type: DirectoryOrCreate}
         - name: host-root
           hostPath: {path: /, type: Directory}
