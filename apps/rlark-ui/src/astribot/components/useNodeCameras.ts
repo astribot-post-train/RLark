@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { request, requestJson } from "../../api.js";
+import { fetchCameraSnapshot, type CameraSnapshot } from "../lib/cameraPreview";
 import { cameraCells, cameraFramePath, camerasPath, type CamerasReport, type CameraView } from "../lib/cameras";
 
-// A view's last frame: its object URL, its age when it came (X-Age-Seconds) and when that was.
-export type CameraFrame = { url: string; age: number; at: number };
-type Frames = Partial<Record<CameraView, CameraFrame>>;
+type Frames = Partial<Record<CameraView, CameraSnapshot>>;
 
 // What the two loops share: when to end, and when to wait because nobody sees the cameras.
 type Polling = { signal: AbortSignal; shown: () => Promise<void> };
@@ -84,11 +83,10 @@ export function useNodeCameras(robot: boolean, node: string, namespace: string, 
     };
     const fetchFrame = async (view: CameraView) => {
       try {
-        const response = await request(cameraFramePath(node, namespace, view), { signal: within(signal, 3000) });
-        const blob = await response.blob();
-        if (signal.aborted) return;
+        const next = await fetchCameraSnapshot(request, cameraFramePath(node, namespace, view), within(signal, 3000));
+        if (!next) return;
         if (shot[view]) URL.revokeObjectURL(shot[view].url);
-        shot[view] = { url: URL.createObjectURL(blob), age: Number(response.headers.get("X-Age-Seconds")), at: performance.now() };
+        shot[view] = next;
         setFrames({ ...shot });
         setMissed((prev) => ({ ...prev, [view]: undefined }));
       } catch (error) {
