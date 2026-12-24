@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -34,6 +35,17 @@ func stationHandlerCluster(name, namespace string) *unstructured.Unstructured {
 		"metadata": map[string]interface{}{"name": name},
 		"spec":     map[string]interface{}{"agentNamespace": namespace},
 	}}
+}
+
+// asUnstructured is a Cluster of the typed client as the dynamic one holds it.
+func asUnstructured(t *testing.T, cluster *rlarkv1alpha1.Cluster) *unstructured.Unstructured {
+	t.Helper()
+	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	object["apiVersion"], object["kind"] = "rlinf.io/v1alpha1", "Cluster"
+	return &unstructured.Unstructured{Object: object}
 }
 
 func stationHandlerRecord(name, namespace string) *unstructured.Unstructured {
@@ -177,7 +189,6 @@ func TestStationSummaryAggregatesClustersPhasesAndAlerts(t *testing.T) {
 	bound := stationHandlerRecord("robot-a", "agent-a")
 	_ = unstructured.SetNestedField(bound.Object, "Bound", "status", "node", "state")
 	_ = unstructured.SetNestedField(bound.Object, "cluster-a", "spec", "clusterID")
-	_ = unstructured.SetNestedField(bound.Object, []interface{}{map[string]interface{}{"type": "SelfCheck", "status": "True"}}, "status", "node", "conditions")
 	offline := stationHandlerRecord("node-b", "agent-a")
 	_ = unstructured.SetNestedField(offline.Object, "cluster-a", "spec", "clusterID")
 	_ = unstructured.SetNestedField(offline.Object, "Offline", "status", "node", "state")

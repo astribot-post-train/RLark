@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -22,7 +24,14 @@ import (
 var registryRepositoryPattern = regexp.MustCompile(`^[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*$`)
 var registryTagPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
 
-const registryBrowsePageSize = "50"
+const registryBrowsePageSize = 50
+
+var registryManifestTypes = strings.Join([]string{
+	"application/vnd.oci.image.index.v1+json",
+	"application/vnd.oci.image.manifest.v1+json",
+	"application/vnd.docker.distribution.manifest.list.v2+json",
+	"application/vnd.docker.distribution.manifest.v2+json",
+}, ", ")
 
 type registryBrowser struct {
 	allowed []string
@@ -56,20 +65,24 @@ func (g *Gateway) registryBrowser() *registryBrowser {
 	return &registryBrowser{allowed: g.config.RegistryBrowseAllowedHosts, client: g.registryHTTPClient}
 }
 
-func (browser *registryBrowser) request(ctx context.Context, credential storedImageRegistryCredential, method, path string, query url.Values) (*http.Response, error) {
-	registry := credential.Registry
-	parsed, err := url.Parse("https://" + registry)
-	if err != nil || parsed.Host != registry || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Hostname() == "" || !registryHostAllowed(browser.allowed, registry, parsed.Hostname()) {
+func (browser *registryBrowser) request(
+	ctx context.Context, credential storedImageRegistryCredential, method, path string, query url.Values,
+) (*http.Response, error) {
+	authority := credential.Registry
+	address, err := url.Parse("https://" + authority)
+	// A host that is the whole of what was given leaves no user, path, query or fragment beside it.
+	if err != nil || address.Host != authority || address.Hostname() == "" ||
+		!registryHostAllowed(browser.allowed, authority, address.Hostname()) {
 		return nil, fmt.Errorf("registry browsing is not enabled for this address")
 	}
-	parsed.Path = path
-	parsed.RawQuery = query.Encode()
-	request, err := http.NewRequestWithContext(ctx, method, parsed.String(), nil)
+	address.Path = path
+	address.RawQuery = query.Encode()
+	request, err := http.NewRequestWithContext(ctx, method, address.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("build registry request: %w", err)
 	}
 	request.SetBasicAuth(credential.Username, credential.Password)
-	request.Header.Set("Accept", "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json")
+	request.Header.Set("Accept", registryManifestTypes)
 	return browser.client.Do(request)
 }
 
@@ -94,7 +107,8 @@ func registryHostAllowed(allowed []string, authority, hostname string) bool {
 
 func registryBrowseResponse(c *gin.Context, response *http.Response, err error) bool {
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "registry unavailable or browsing not enabled; check Gateway allowlist, network and TLS trust")
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable,
+			"registry unavailable or browsing not enabled; check Gateway allowlist, network and TLS trust")
 		return false
 	}
 	if response.StatusCode != http.StatusOK {
@@ -122,7 +136,8 @@ func (g *Gateway) handleRegistryRepositories(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid repository cursor")
 		return
 	}
-	repositories, next, ok := readRegistryPage(c, g.registryBrowser(), credential, "/v2/_catalog", "repositories", "catalog", validRegistryRepository, false)
+	repositories, next, ok := readRegistryPage(c, g.registryBrowser(), credential,
+		registryList{path: "/v2/_catalog", key: "repositories", label: "catalog", valid: validRegistryRepository})
 	if ok {
 		c.JSON(http.StatusOK, gin.H{"items": repositories, "next": next})
 	}
@@ -147,25 +162,32 @@ func listRegistryTags(c *gin.Context, browser *registryBrowser, credential store
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid repository or tag cursor")
 		return nil, "", false
 	}
-	return readRegistryPage(c, browser, credential, "/v2/"+repository+"/tags/list", "tags", "tags", registryTagPattern.MatchString, true)
+	return readRegistryPage(c, browser, credential, registryList{
+		path: "/v2/" + repository + "/tags/list", key: "tags", label: "tags",
+		valid: registryTagPattern.MatchString, mayBeAbsent: true,
+	})
 }
 
-// readRegistryPage reads one page of a registry list (the catalog's repositories or a repository's tags) after the
-// request's last: at most 50 valid names, and the last of them as the next cursor where the registry says there is
-// more. A list that may be absent reads a 404 or a null list as empty: a repository whose images were only pushed by
-// digest has no tags. On failure it has answered.
-func readRegistryPage(c *gin.Context, browser *registryBrowser, credential storedImageRegistryCredential, path, key, what string, valid func(string) bool, mayBeAbsent bool) ([]string, string, bool) {
-	invalid := func(part string) ([]string, string, bool) {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry "+what+" "+part)
-		return nil, "", false
-	}
+// registryList is a list of names a registry serves in pages: the catalog's repositories or a repository's tags.
+type registryList struct {
+	path, key, label string
+	valid            func(name string) bool
+	// mayBeAbsent reads a 404 or a null list as empty: a repository whose images were only pushed by digest has no tags.
+	mayBeAbsent bool
+}
+
+// readRegistryPage reads the page of the list after the request's last: at most registryBrowsePageSize valid names,
+// and the last of them as the next cursor where the registry says there is more. On failure it has answered.
+func readRegistryPage(
+	c *gin.Context, browser *registryBrowser, credential storedImageRegistryCredential, list registryList,
+) (names []string, next string, ok bool) {
 	last := c.Query("last")
-	query := url.Values{"n": {registryBrowsePageSize}}
+	query := url.Values{"n": {strconv.Itoa(registryBrowsePageSize)}}
 	if last != "" {
 		query.Set("last", last)
 	}
-	response, err := browser.request(c.Request.Context(), credential, http.MethodGet, path, query)
-	if mayBeAbsent && err == nil && response.StatusCode == http.StatusNotFound {
+	response, err := browser.request(c.Request.Context(), credential, http.MethodGet, list.path, query)
+	if list.mayBeAbsent && err == nil && response.StatusCode == http.StatusNotFound {
 		response.Body.Close()
 		return []string{}, "", true
 	}
@@ -173,31 +195,38 @@ func readRegistryPage(c *gin.Context, browser *registryBrowser, credential store
 		return nil, "", false
 	}
 	defer response.Body.Close()
+	names, err = list.decode(response.Body)
+	if err != nil {
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry "+list.label+" response")
+		return nil, "", false
+	}
+	if !strings.Contains(response.Header.Get("Link"), `rel="next"`) {
+		return names, "", true
+	}
+	if len(names) == 0 || names[len(names)-1] == last {
+		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "invalid registry "+list.label+" cursor")
+		return nil, "", false
+	}
+	return names, names[len(names)-1], true
+}
+
+func (list registryList) decode(body io.Reader) ([]string, error) {
 	var data map[string]json.RawMessage
-	if json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data) != nil {
-		return invalid("response")
+	if err := json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&data); err != nil {
+		return nil, err
 	}
 	var names []string
-	if raw, found := data[key]; !found || json.Unmarshal(raw, &names) != nil {
-		return invalid("response")
+	if err := json.Unmarshal(data[list.key], &names); err != nil {
+		return nil, err
 	}
-	if names == nil && !mayBeAbsent {
-		return invalid("response")
+	if names == nil && list.mayBeAbsent {
+		return []string{}, nil
 	}
-	if len(names) > 50 || slices.ContainsFunc(names, func(name string) bool { return !valid(name) }) {
-		return invalid("response")
+	invalid := func(name string) bool { return !list.valid(name) }
+	if names == nil || len(names) > registryBrowsePageSize || slices.ContainsFunc(names, invalid) {
+		return nil, errors.New("not a page of names")
 	}
-	next := ""
-	if strings.Contains(response.Header.Get("Link"), `rel="next"`) {
-		if len(names) == 0 || names[len(names)-1] == last {
-			return invalid("cursor")
-		}
-		next = names[len(names)-1]
-	}
-	if names == nil {
-		names = []string{}
-	}
-	return names, next, true
+	return names, nil
 }
 
 func (g *Gateway) handleRegistryManifest(c *gin.Context) {
@@ -210,7 +239,8 @@ func (g *Gateway) handleRegistryManifest(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidQueryParameter, "invalid repository or tag")
 		return
 	}
-	response, err := g.registryBrowser().request(c.Request.Context(), credential, http.MethodHead, "/v2/"+repository+"/manifests/"+tag, nil)
+	path := "/v2/" + repository + "/manifests/" + tag
+	response, err := g.registryBrowser().request(c.Request.Context(), credential, http.MethodHead, path, nil)
 	if !registryBrowseResponse(c, response, err) {
 		return
 	}

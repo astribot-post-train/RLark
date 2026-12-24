@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 )
@@ -38,7 +40,7 @@ const (
 func serviceAccountSecretName(name string) string { return "rlark-service-account-" + name }
 
 func (g *Gateway) serviceAccountSecret(ctx context.Context, name string) (*v1.Secret, error) {
-	secret, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).Get(ctx, serviceAccountSecretName(name), metav1.GetOptions{})
+	secret, err := g.managementSecrets().Get(ctx, serviceAccountSecretName(name), metav1.GetOptions{})
 	if errors.IsNotFound(err) || err == nil && secret.Labels[serviceAccountLabel] != "true" {
 		return nil, errors.NewNotFound(schema.GroupResource{Resource: "service account"}, name)
 	}
@@ -51,10 +53,12 @@ type serviceAccountRequest struct {
 	Role        string   `json:"role"`
 	TenantIDs   []string `json:"tenant_ids"`
 	// Deliver, when set, keeps a job secret holding the token on these clusters.
-	Deliver *struct {
-		Clusters   []string `json:"clusters"`
-		SecretName string   `json:"secret_name"`
-	} `json:"deliver"`
+	Deliver *tokenDelivery `json:"deliver"`
+}
+
+type tokenDelivery struct {
+	Clusters   []string `json:"clusters"`
+	SecretName string   `json:"secret_name"`
 }
 
 type serviceAccountView struct {
@@ -78,7 +82,7 @@ func serviceAccountFromSecret(secret *v1.Secret) serviceAccountView {
 	return serviceAccountView{
 		Name: string(secret.Data["name"]), Description: string(secret.Data["description"]), Role: string(secret.Data["role"]),
 		TenantIDs: list("tenant-ids"), DeliverClusters: list("deliver-clusters"), DeliverSecret: string(secret.Data["deliver-secret"]),
-		CreatedBy: secret.Annotations[tenant.CreatedByAnnotation], CreatedAt: secret.CreationTimestamp.UTC().Format("2006-01-02T15:04:05Z"),
+		CreatedBy: secret.Annotations[tenant.CreatedByAnnotation], CreatedAt: stationidentity.Timestamp(&secret.CreationTimestamp),
 	}
 }
 
@@ -138,7 +142,7 @@ func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, 
 		return nil, err
 	}
 	secret.Data["token-sha256"] = []byte(hash)
-	secrets := g.rawClient.CoreV1().Secrets(secret.Namespace)
+	secrets := g.managementSecrets()
 	if create {
 		_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
 	} else {
@@ -163,8 +167,7 @@ func (g *Gateway) issueServiceAccountToken(ctx context.Context, subject string, 
 
 func (g *Gateway) createServiceAccount(c *gin.Context) {
 	var req serviceAccountRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+	if !bindJSON(c, &req) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -174,33 +177,31 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 	if len(req.TenantIDs) == 0 {
 		req.TenantIDs = []string{tenant.DefaultID}
 	}
-	if len(validation.IsDNS1123Label(req.Name)) != 0 || len(req.Name) > 40 || (req.Role != "user" && req.Role != roleOperator && req.Role != roleAdmin) {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "name must be a DNS label of at most 40 characters and role user, operator or admin")
+	validName := len(validation.IsDNS1123Label(req.Name)) == 0 && len(req.Name) <= 40
+	if !validName || !slices.Contains([]string{"user", roleOperator, roleAdmin}, req.Role) {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest,
+			"name must be a DNS label of at most 40 characters and role user, operator or admin")
 		return
 	}
 	data := map[string][]byte{
-		"name": []byte(req.Name), "description": []byte(req.Description), "role": []byte(req.Role), "tenant-ids": []byte(strings.Join(req.TenantIDs, ",")),
+		"name": []byte(req.Name), "description": []byte(req.Description), "role": []byte(req.Role),
+		"tenant-ids": []byte(strings.Join(req.TenantIDs, ",")),
 	}
 	if req.Deliver != nil {
 		// Checked before anything is stored: the account and its delivery are one request.
-		declaration, err := buildJobSecretReplication(g.managementNamespace(), jobSecretRequest{Name: req.Deliver.SecretName, Clusters: req.Deliver.Clusters, Data: map[string]string{"token": "x"}})
-		if err != nil {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "deliver: "+err.Error())
+		if refused := g.tokenDeliveryRefusal(c.Request.Context(), req.Deliver); refused != nil {
+			respondRefusal(c, refused)
 			return
 		}
-		// The account replaces and deletes the secret it is delivered as: never one that is somebody else's.
-		if _, err := g.rawClient.CoreV1().Secrets(declaration.Namespace).Get(c.Request.Context(), declaration.Name, metav1.GetOptions{}); err == nil {
-			respondError(c, http.StatusConflict, CodeInvalidRequest, "deliver: a secret of this name exists")
-			return
-		} else if !errors.IsNotFound(err) {
-			respondKubeError(c, fmt.Sprintf("read the secret to deliver as: %v", err), err)
-			return
-		}
-		data["deliver-clusters"], data["deliver-secret"] = []byte(strings.Join(req.Deliver.Clusters, ",")), []byte(req.Deliver.SecretName)
+		data["deliver-clusters"] = []byte(strings.Join(req.Deliver.Clusters, ","))
+		data["deliver-secret"] = []byte(req.Deliver.SecretName)
 	}
 	secret := &v1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: serviceAccountSecretName(req.Name), Namespace: g.managementNamespace(), Labels: map[string]string{serviceAccountLabel: "true"}},
-		Type:       v1.SecretTypeOpaque, Data: data,
+		ObjectMeta: metav1.ObjectMeta{
+			Name: serviceAccountSecretName(req.Name), Namespace: g.managementNamespace(),
+			Labels: map[string]string{serviceAccountLabel: "true"},
+		},
+		Type: v1.SecretTypeOpaque, Data: data,
 	}
 	tenant.SetIdentity(secret, tenant.DefaultID, c.GetString(authSubjectKey))
 	answer, err := g.issueServiceAccountToken(c.Request.Context(), c.GetString(authSubjectKey), secret, true)
@@ -214,6 +215,25 @@ func (g *Gateway) createServiceAccount(c *gin.Context) {
 	}
 	// The only time the token is shown.
 	c.JSON(http.StatusCreated, answer)
+}
+
+// tokenDeliveryRefusal is why a new account's token cannot be delivered as asked; nil when it can.
+func (g *Gateway) tokenDeliveryRefusal(ctx context.Context, deliver *tokenDelivery) *refusal {
+	declaration, err := buildJobSecretReplication(g.managementNamespace(), jobSecretRequest{
+		Name: deliver.SecretName, Clusters: deliver.Clusters, Data: map[string]string{"token": "x"},
+	})
+	if err != nil {
+		return refuseInvalid("deliver: " + err.Error())
+	}
+	// The account replaces and deletes the secret it is delivered as: never one that is somebody else's.
+	_, err = g.managementSecrets().Get(ctx, declaration.Name, metav1.GetOptions{})
+	if err == nil {
+		return refuse(http.StatusConflict, CodeInvalidRequest, "deliver: a secret of this name exists")
+	}
+	if !errors.IsNotFound(err) {
+		return refuseKubeError(fmt.Sprintf("read the secret to deliver as: %v", err), err)
+	}
+	return nil
 }
 
 // rotateServiceAccountToken replaces the token; the previous one stops working at once.
@@ -232,7 +252,7 @@ func (g *Gateway) rotateServiceAccountToken(c *gin.Context) {
 }
 
 func (g *Gateway) listServiceAccounts(c *gin.Context) {
-	secrets, err := g.rawClient.CoreV1().Secrets(g.managementNamespace()).List(c.Request.Context(), metav1.ListOptions{LabelSelector: serviceAccountLabel + "=true"})
+	secrets, err := g.managementSecrets().List(c.Request.Context(), metav1.ListOptions{LabelSelector: serviceAccountLabel + "=true"})
 	if err != nil {
 		respondKubeError(c, fmt.Sprintf("list service accounts: %v", err), err)
 		return
@@ -252,13 +272,14 @@ func (g *Gateway) deleteServiceAccount(c *gin.Context) {
 		respondKubeError(c, err.Error(), err)
 		return
 	}
-	secrets := g.rawClient.CoreV1().Secrets(g.managementNamespace())
+	secrets := g.managementSecrets()
 	if err := secrets.Delete(c.Request.Context(), secret.Name, metav1.DeleteOptions{}); err != nil {
 		respondKubeError(c, fmt.Sprintf("delete service account: %v", err), err)
 		return
 	}
 	if delivered := string(secret.Data["deliver-secret"]); delivered != "" {
-		if err := secrets.Delete(c.Request.Context(), jobSecretReplicationName(delivered), metav1.DeleteOptions{}); err != nil && !errors.IsNotFound(err) {
+		err := secrets.Delete(c.Request.Context(), jobSecretReplicationName(delivered), metav1.DeleteOptions{})
+		if err != nil && !errors.IsNotFound(err) {
 			respondKubeError(c, fmt.Sprintf("remove delivered token: %v", err), err)
 			return
 		}

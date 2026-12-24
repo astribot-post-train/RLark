@@ -3,10 +3,9 @@ package gateway
 import (
 	"context"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )

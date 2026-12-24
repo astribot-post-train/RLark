@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,50 +16,53 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
+type nodeAgentsRequest struct {
+	Enabled      *bool             `json:"enabled"`
+	Image        string            `json:"image"`
+	NodeSelector map[string]string `json:"nodeSelector"`
+	// Rollout is how the node Agents are replaced; absent, the defaults of RolloutPolicy.
+	Rollout *rlarkv1alpha1.RolloutPolicy `json:"rollout"`
+}
+
+func (r nodeAgentsRequest) validate() error {
+	// A missing enabled would silently mean "remove every node Agent".
+	if r.Enabled == nil {
+		return errors.New("enabled is required")
+	}
+	if *r.Enabled && r.Image == "" {
+		return errors.New("image is required: the node Agents' image is declared with them")
+	}
+	if r.Rollout != nil {
+		if r.Rollout.Canary != nil && *r.Rollout.Canary < 1 {
+			return errors.New("rollout.canary must be a positive integer")
+		}
+		if _, err := r.Rollout.Unavailable(100); err != nil {
+			return fmt.Errorf("rollout.maxUnavailable must be an integer or a percentage: %w", err)
+		}
+	}
+	if r.NodeSelector != nil && len(r.NodeSelector) == 0 {
+		return errors.New("nodeSelector must not be empty: omit it to select rlark.io/enabled=true")
+	}
+	return metav1validation.ValidateLabels(r.NodeSelector, field.NewPath("nodeSelector")).ToAggregate()
+}
+
 // setClusterNodeAgents replaces spec.nodeAgents. The cluster Agent then keeps (or removes) the cluster's
 // node Agent DaemonSet; an omitted nodeSelector takes the CRD default rlark.io/enabled=true. The node Agents'
 // image is declared here and nowhere else.
 func (g *Gateway) setClusterNodeAgents(c *gin.Context) {
-	var body struct {
-		Enabled      *bool             `json:"enabled"`
-		Image        string            `json:"image"`
-		NodeSelector map[string]string `json:"nodeSelector"`
-		// Rollout is how the node Agents are replaced; absent, the defaults of RolloutPolicy.
-		Rollout *rlarkv1alpha1.RolloutPolicy `json:"rollout"`
+	var request nodeAgentsRequest
+	err := c.ShouldBindJSON(&request)
+	if err == nil {
+		err = request.validate()
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err != nil {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	}
-	// A missing enabled would silently mean "remove every node Agent".
-	if body.Enabled == nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "enabled is required")
-		return
-	}
-	if *body.Enabled && body.Image == "" {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "image is required: the node Agents' image is declared with them")
-		return
-	}
-	if body.Rollout != nil {
-		if body.Rollout.Canary != nil && *body.Rollout.Canary < 1 {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "rollout.canary must be a positive integer")
-			return
-		}
-		if _, err := body.Rollout.Unavailable(100); err != nil {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "rollout.maxUnavailable must be an integer or a percentage: "+err.Error())
-			return
-		}
-	}
-	if body.NodeSelector != nil && len(body.NodeSelector) == 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "nodeSelector must not be empty: omit it to select rlark.io/enabled=true")
-		return
-	}
-	if errs := metav1validation.ValidateLabels(body.NodeSelector, field.NewPath("nodeSelector")); len(errs) > 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, errs.ToAggregate().Error())
-		return
-	}
 	g.updateCluster(c, func(cluster *rlarkv1alpha1.Cluster) error {
-		cluster.Spec.NodeAgents = &rlarkv1alpha1.ClusterNodeAgents{Enabled: *body.Enabled, Image: body.Image, NodeSelector: body.NodeSelector, Rollout: body.Rollout}
+		cluster.Spec.NodeAgents = &rlarkv1alpha1.ClusterNodeAgents{
+			Enabled: *request.Enabled, Image: request.Image, NodeSelector: request.NodeSelector, Rollout: request.Rollout,
+		}
 		return nil
 	})
 }
@@ -75,19 +80,31 @@ func (g *Gateway) setClusterDisplayName(c *gin.Context) {
 	g.setClusterField(c, "cluster display name", displayName, func(cluster *rlarkv1alpha1.Cluster) (string, error) {
 		was := cluster.Spec.DisplayName
 		if displayName != "" {
-			clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(c.Request.Context(), metav1.ListOptions{})
+			others, err := g.otherClusterNames(c.Request.Context(), cluster.Name)
 			if err != nil {
 				return was, err
 			}
-			for _, other := range clusters.Items {
-				if other.Name != cluster.Name && (other.Name == displayName || strings.TrimSpace(other.Spec.DisplayName) == displayName) {
-					return was, fmt.Errorf("%w by %s", errDisplayNameUsed, other.Name)
-				}
+			if err := displayNameFree(displayName, others); err != nil {
+				return was, err
 			}
 		}
 		cluster.Spec.DisplayName = displayName
 		return was, nil
 	})
+}
+
+func (g *Gateway) otherClusterNames(ctx context.Context, clusterID string) ([]shownNames, error) {
+	clusters, err := g.registeredClusters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var others []shownNames
+	for _, other := range clusters {
+		if other.Name != clusterID {
+			others = append(others, shownNames{id: other.Name, name: other.Name, displayName: other.Spec.DisplayName})
+		}
+	}
+	return others, nil
 }
 
 // setClusterField updates the Cluster with set, which answers the field's value before, and audits the change.
@@ -126,8 +143,7 @@ func (g *Gateway) setClusterLocation(c *gin.Context) {
 	var request struct {
 		Location string `json:"location"`
 	}
-	if err := c.ShouldBindJSON(&request); err != nil {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, err.Error())
+	if !bindJSON(c, &request) {
 		return
 	}
 	location := strings.TrimSpace(request.Location)
@@ -159,8 +175,8 @@ func setAstribotClusterInfo(info *ClusterInfo, cluster rlarkv1alpha1.Cluster) {
 	if location := cluster.Annotations[clusterCityAnnotation]; location != "" {
 		info.Location = location
 	}
-	if displayName := strings.TrimSpace(cluster.Spec.DisplayName); displayName != "" {
-		info.Name = displayName
-		info.DisplayName = displayName
+	info.DisplayName = cluster.Spec.DisplayName
+	if info.DisplayName != "" {
+		info.Name = info.DisplayName
 	}
 }

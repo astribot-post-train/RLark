@@ -175,6 +175,42 @@ func TestJobSummaryAllowsJobWithoutPodTemplate(t *testing.T) {
 	}
 }
 
+func TestJobSummaryTellsPhaseTypeRolesAndSubmitter(t *testing.T) {
+	task := func(name, role, env string) rlarkiov1alpha1.JobTaskTemplate {
+		template := rlarkiov1alpha1.JobTaskTemplate{Name: name, TaskSpec: rlarkiov1alpha1.TaskSpec{Role: rlarkiov1alpha1.TaskRole(role)}}
+		if env != "" {
+			template.Workload.Template = &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{
+				{Name: "side"}, {Name: "main", Env: []corev1.EnvVar{{Name: "RLARK_TASK_ROLE", Value: env}}}}}}
+		}
+		return template
+	}
+	now := metav1.Now()
+	for name, tc := range map[string]struct {
+		job                    rlarkiov1alpha1.Job
+		phase, jobType, person string
+		roles                  int
+	}{
+		"evaluation without a label": {rlarkiov1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{tenant.CreatedByAnnotation: "alice"}},
+			Spec: rlarkiov1alpha1.JobSpec{Tasks: []rlarkiov1alpha1.JobTaskTemplate{
+				task("env-0", "Env", "collector"), task("env-1", "Env", "collector"), task("policy", "Rollout", "")}}},
+			"Pending", "Evaluation", "alice", 2},
+		"labelled, being stopped, made by a program": {rlarkiov1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"rlark.io/job-type": "Custom"}, Annotations: map[string]string{tenant.CreatedByAnnotation: "service-account:fleet"}},
+			Spec:       rlarkiov1alpha1.JobSpec{Suspended: true, Tasks: []rlarkiov1alpha1.JobTaskTemplate{task("learner", "Actor", "")}}},
+			"Stopping", "Custom", "", 1},
+		"being deleted": {rlarkiov1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &now, Annotations: map[string]string{tenant.CreatedByAnnotation: "alice", tenant.SubmittedByAnnotation: "bob"}},
+			Status:     rlarkiov1alpha1.JobStatus{Phase: rlarkiov1alpha1.JobPhaseRunning}},
+			"Deleting", "Custom", "bob", 0},
+	} {
+		got := summarizePublicJob(tc.job)
+		if got.Phase != tc.phase || got.Type != tc.jobType || got.SubmittedBy != tc.person || got.RoleCount != tc.roles {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
 func TestJobSummaryRouteRequiresAdministrator(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	g := &Gateway{jwtSigningKey: []byte(strings.Repeat("k", 32)), accessors: registerAccessors(clientset.NewSimpleClientset())}

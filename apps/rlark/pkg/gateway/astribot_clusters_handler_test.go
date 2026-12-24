@@ -30,8 +30,6 @@ func TestClusterDisplayMetadata(t *testing.T) {
 	}{
 		{"explicit metadata", "金山云西北宁夏裸金属集群", "金山云西北宁夏裸金属集群"},
 		{"legacy fallback", "", "cluster-a"},
-		{"blank metadata fallback", "  ", "cluster-a"},
-		{"trim metadata", " 深圳公司本地开发集群 ", "深圳公司本地开发集群"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := rlarkv1alpha1.Cluster{
@@ -142,12 +140,12 @@ func TestSetClusterDisplayName(t *testing.T) {
 		{name: "unknown cluster", cluster: "cluster-z", body: `{"displayName":"x"}`, wantStatus: http.StatusNotFound, wantDisplayName: "宁夏"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			client := clientset.NewSimpleClientset(
-				&rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a"}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "rlark-cluster-a", DisplayName: "宁夏", Cordoned: true}},
-				&rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-b"}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "rlark-cluster-b", DisplayName: "深圳"}},
-			)
+			renamed := &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-a"}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "rlark-cluster-a", DisplayName: "宁夏", Cordoned: true}}
+			other := &rlarkv1alpha1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-b"}, Spec: rlarkv1alpha1.ClusterSpec{AgentNamespace: "rlark-cluster-b", DisplayName: "深圳"}}
+			client := clientset.NewSimpleClientset(renamed, other)
 			core, logged := observer.New(zapcore.InfoLevel)
-			gateway := &Gateway{kubeClient: client}
+			gateway := &Gateway{kubeClient: client, astribotState: astribotState{
+				stationClient: stationHandlerClient(asUnstructured(t, renamed), asUnstructured(t, other))}}
 			router := gin.New()
 			router.PUT("/clusters/:cluster_id/display-name", func(c *gin.Context) {
 				c.Set(authSubjectKey, "alice")

@@ -30,6 +30,9 @@ type astribotState struct {
 	// registryHTTPClient browses registries: no proxy, no redirects.
 	registryHTTPClient *http.Client
 
+	// vendorCameraClient passes a vendor page's camera offer on to a robot's Orin.
+	vendorCameraClient *http.Client
+
 	// registryImages caches image metadata (registryImageInfo) by registry, repository and manifest digest: a
 	// digest is a content address, so an entry never goes stale; tags are resolved every time.
 	registryImages *lru.Cache
@@ -71,21 +74,30 @@ func defaultAstribotConfig() AstribotConfig {
 }
 
 func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
-	fs.BoolVar(&c.NetworkObservability, "network-observability", c.NetworkObservability, "Expose administrator network observability preview")
-	fs.BoolVar(&c.DisableNativeLogin, "disable-native-login", c.DisableNativeLogin, "Disable username/password login at /api/v1/auth/login.")
-	fs.StringVar(&c.SubmissionVerificationKeyPath, "submission-verification-key", c.SubmissionVerificationKeyPath, "Optional Ed25519 public key PEM for Astribot IAM workload submission assertions.")
-	fs.IntVar(&c.CameraMaxLiveStreams, "camera-max-live-streams", c.CameraMaxLiveStreams, "Maximum concurrent robot camera streams, 0 for unlimited.")
-	fs.IntVar(&c.CameraMaxLiveStreamsPerUser, "camera-max-live-streams-per-user", c.CameraMaxLiveStreamsPerUser, "Maximum concurrent robot camera streams per user, 0 for unlimited.")
-	fs.StringSliceVar(&c.RegistryBrowseAllowedHosts, "registry-browse-allowed-hosts", nil, "Exact host[:port] values or IP CIDRs permitted for read-only HTTPS registry browsing")
+	fs.BoolVar(&c.NetworkObservability, "network-observability", c.NetworkObservability,
+		"Expose administrator network observability preview")
+	fs.BoolVar(&c.DisableNativeLogin, "disable-native-login", c.DisableNativeLogin,
+		"Disable username/password login at /api/v1/auth/login.")
+	fs.StringVar(&c.SubmissionVerificationKeyPath, "submission-verification-key", c.SubmissionVerificationKeyPath,
+		"Optional Ed25519 public key PEM for Astribot IAM workload submission assertions.")
+	fs.IntVar(&c.CameraMaxLiveStreams, "camera-max-live-streams", c.CameraMaxLiveStreams,
+		"Maximum concurrent robot camera streams, 0 for unlimited.")
+	fs.IntVar(&c.CameraMaxLiveStreamsPerUser, "camera-max-live-streams-per-user", c.CameraMaxLiveStreamsPerUser,
+		"Maximum concurrent robot camera streams per user, 0 for unlimited.")
+	fs.StringSliceVar(&c.RegistryBrowseAllowedHosts, "registry-browse-allowed-hosts", nil,
+		"Exact host[:port] values or IP CIDRs permitted for read-only HTTPS registry browsing")
 	fs.StringVar(&c.StationAPIAddress, "station-api-address", "", "Station API HTTPS origin, as the Gateway reaches it")
 	fs.StringVar(&c.StationAPICAFile, "station-api-ca-file", "", "Station API CA bundle")
-	fs.StringVar(&c.StationGatewayCredentialFile, "station-gateway-credential-file", "", "Dedicated Station API network summary credential file")
-	fs.StringVar(&c.StationAPIBootstrapURL, "station-api-bootstrap-url", "", "Station API HTTPS origin as machines that join reach it")
+	fs.StringVar(&c.StationGatewayCredentialFile, "station-gateway-credential-file", "",
+		"Dedicated Station API network summary credential file")
+	fs.StringVar(&c.StationAPIBootstrapURL, "station-api-bootstrap-url", "",
+		"Station API HTTPS origin as machines that join reach it")
 }
 
 // setupAstribot is NewGateway's part for our state.
 func (g *Gateway) setupAstribot() {
 	g.registryImages = lru.New(registryImageCacheEntries)
+	g.vendorCameraClient = &http.Client{Timeout: 15 * time.Second}
 	g.registryHTTPClient = &http.Client{
 		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		Timeout:       15 * time.Second,
@@ -112,11 +124,13 @@ func (g *Gateway) initAstribot(ctx context.Context, restConfig *rest.Config) err
 	if len(g.config.RegistryBrowseAllowedHosts) == 0 {
 		return errors.New("--registry-browse-allowed-hosts is required")
 	}
-	g.networkSummary, err = stationclient.NewNetworkClient(g.config.StationAPIAddress, g.config.StationAPICAFile, g.config.StationGatewayCredentialFile)
+	g.networkSummary, err = stationclient.NewNetworkClient(
+		g.config.StationAPIAddress, g.config.StationAPICAFile, g.config.StationGatewayCredentialFile)
 	if err != nil {
 		return fmt.Errorf("configure Station network summaries: %w", err)
 	}
-	g.stationBootstrap, err = stationclient.NewBootstrapClient(g.config.StationAPIBootstrapURL, g.config.StationAPIAddress, g.config.StationAPICAFile)
+	g.stationBootstrap, err = stationclient.NewBootstrapClient(
+		g.config.StationAPIBootstrapURL, g.config.StationAPIAddress, g.config.StationAPICAFile)
 	if err != nil {
 		return fmt.Errorf("configure join codes: %w", err)
 	}
@@ -176,7 +190,7 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 	rlinfv1alpha1 := api.Group("/rlinf.io/v1alpha1")
 	adminRlinfv1alpha1 := rlinfv1alpha1.Group("", requireAdmin())
 	if g.config.NetworkObservability {
-		network := adminAPI.Group("/network")
+		network := adminAPI.Group("/network", boundNetworkQueries)
 		network.GET("/overview", g.getNetworkOverview)
 		network.GET("/paths", g.getNetworkPaths)
 		network.GET("/paths/:id/samples", g.getNetworkSamples)
@@ -196,62 +210,8 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 		serviceAccounts.POST("/:name/token", g.rotateServiceAccountToken)
 		serviceAccounts.DELETE("/:name", g.deleteServiceAccount)
 	}
-	station := adminAPI.Group("/station/stations")
-	{
-		station.GET("", g.handleListStations)
-		station.GET("/:name", g.handleGetStation)
-		g.stationObservation().Register(station)
-		station.GET("/:name/body-state", g.handleStationBodyState)
-		station.DELETE("/:name", g.handleDeleteStation)
-		station.DELETE("/:name/conflict", g.handleForgetConflictingStation)
-	}
-	adminAPI.GET("/station/summary", g.handleStationSummary)
-	adminAPI.GET("/station/node-events", g.handleNodeEvents)
-	stationNodeOperations := adminAPI.Group("/station/node-operations")
-	{
-		stationNodeOperations.POST("", g.handleCreateNodeOperation)
-		stationNodeOperations.GET("", g.handleListNodeOperations)
-		stationNodeOperations.GET("/:name", g.handleGetNodeOperation)
-	}
-	adminAPI.GET("/station/site-network", g.handleGetSiteNetwork)
-	adminAPI.GET("/station/site-network/spec", g.handleGetSiteNetworkSpec)
-	adminAPI.PUT("/station/site-network/spec", g.handleUpdateSiteNetworkSpec)
-	adminAPI.PUT("/station/site-network/sites/:site/discovery", g.handleUpdateSiteDiscovery)
-	adminAPI.GET("/station/site-network/sites/:site/scan", g.handleDiscoveryScan)
-	adminAPI.POST("/station/site-network/sites/:site/scan", g.handleDiscoveryScan)
-	g.registerRobotModelRoutes(adminAPI)
-	nodeAdmissions := adminAPI.Group("/station/node-admissions")
-	{
-		nodeAdmissions.GET("", g.handleListNodeAdmissions)
-		nodeAdmissions.POST("", g.handleIssueNodeAdmission)
-		nodeAdmissions.POST("/:name/reissue", g.handleReissueNodeAdmission)
-		nodeAdmissions.POST("/:name/revoke", g.handleRevokeNodeAdmission)
-	}
-	nodeJoins := adminAPI.Group("/station/node-joins")
-	{
-		nodeJoins.GET("", g.provisioningWorkflow.HandleListNodeJoins)
-		nodeJoins.POST("", g.provisioningWorkflow.HandleCreateNodeJoin)
-		nodeJoins.GET("/:name", g.provisioningWorkflow.HandleGetNodeJoin)
-		nodeJoins.POST("/:name/retry", g.provisioningWorkflow.HandleRetryNodeJoin)
-		nodeJoins.POST("/:name/clear", g.provisioningWorkflow.HandleClearNodeJoin)
-	}
-	clusterProvisions := adminAPI.Group("/cluster-provisions")
-	{
-		clusterProvisions.GET("", g.provisioningWorkflow.HandleListClusterProvisions)
-		clusterProvisions.POST("", g.provisioningWorkflow.HandleCreateClusterProvision)
-		clusterProvisions.GET("/:name", g.provisioningWorkflow.HandleGetClusterProvision)
-		clusterProvisions.POST("/:name/retry", g.provisioningWorkflow.HandleRetryClusterProvision)
-		clusterProvisions.POST("/:name/code", g.provisioningWorkflow.HandleClusterProvisionCode)
-		clusterProvisions.POST("/:name/clear", g.provisioningWorkflow.HandleClearClusterProvision)
-	}
-	adminAPI.GET("/station/machines", g.handleListMachines)
-	adminAPI.POST("/station/machines/:name/rejoin", g.handleRejoinMachine)
-	adminAPI.DELETE("/station/machines/:name", g.handleForgetMachine)
-	adminAPI.POST("/station/machines/:name/withdraw", g.handleWithdrawMachineJoin)
-	adminAPI.POST("/station/machines/admit", g.handleAdmitMachines)
-	adminAPI.GET("/station/node-classes/:name/access", g.handleGetNodeClassAccess)
-	adminAPI.PUT("/station/node-classes/:name/access", g.handleSetNodeClassAccess)
-	adminAPI.PUT("/station/node-classes/:name/naming", g.handleSetNodeClassNaming)
+	g.registerStationRoutes(adminAPI)
+	g.registerJoinRoutes(adminAPI)
 	api.GET("/node-networks/:name", g.handleNodeNetwork)
 	api.POST("/vendor-pages/:address/offer", requireOperator(), g.handleVendorCameraOffer)
 	// Any signed-in account: the robots' addresses and public keys are what a machine needs to know them by, and
@@ -284,4 +244,68 @@ func (g *Gateway) registerAstribotRoutes(api *gin.RouterGroup) {
 		imageRegistries.GET("/:id/manifest", g.handleRegistryManifest)
 	}
 	api.GET("/image-registries/:id/password", g.auditRegistryPasswordAccess(), requireAdmin(), g.handleGetImageRegistryPassword)
+}
+
+// registerStationRoutes registers the administrator's routes of the site nodes and their networks.
+func (g *Gateway) registerStationRoutes(adminAPI *gin.RouterGroup) {
+	station := adminAPI.Group("/station/stations")
+	{
+		station.GET("", g.handleListStations)
+		station.GET("/:name", g.handleGetStation)
+		g.stationObservation().Register(station)
+		station.GET("/:name/body-state", g.handleStationBodyState)
+		station.DELETE("/:name", g.handleDeleteStation)
+		station.DELETE("/:name/conflict", g.handleForgetConflictingStation)
+	}
+	adminAPI.GET("/station/summary", g.handleStationSummary)
+	adminAPI.GET("/station/node-events", g.handleNodeEvents)
+	stationNodeOperations := adminAPI.Group("/station/node-operations")
+	{
+		stationNodeOperations.POST("", g.handleCreateNodeOperation)
+		stationNodeOperations.GET("", g.handleListNodeOperations)
+		stationNodeOperations.GET("/:name", g.handleGetNodeOperation)
+	}
+	adminAPI.GET("/station/site-network", g.handleGetSiteNetwork)
+	adminAPI.GET("/station/site-network/spec", g.handleGetSiteNetworkSpec)
+	adminAPI.PUT("/station/site-network/spec", g.handleUpdateSiteNetworkSpec)
+	adminAPI.PUT("/station/site-network/sites/:site/discovery", g.handleUpdateSiteDiscovery)
+	adminAPI.GET("/station/site-network/sites/:site/scan", g.handleGetDiscoveryScan)
+	adminAPI.POST("/station/site-network/sites/:site/scan", g.handleStartDiscoveryScan)
+	g.registerRobotModelRoutes(adminAPI)
+}
+
+// registerJoinRoutes registers the administrator's routes by which machines become nodes and clusters are provisioned.
+func (g *Gateway) registerJoinRoutes(adminAPI *gin.RouterGroup) {
+	nodeAdmissions := adminAPI.Group("/station/node-admissions")
+	{
+		nodeAdmissions.GET("", g.handleListNodeAdmissions)
+		nodeAdmissions.POST("", g.handleIssueNodeAdmission)
+		nodeAdmissions.POST("/:name/reissue", g.handleReissueNodeAdmission)
+		nodeAdmissions.POST("/:name/revoke", g.handleRevokeNodeAdmission)
+	}
+	nodeJoins := adminAPI.Group("/station/node-joins")
+	{
+		nodeJoins.GET("", g.provisioningWorkflow.HandleListNodeJoins)
+		nodeJoins.POST("", g.provisioningWorkflow.HandleCreateNodeJoin)
+		nodeJoins.GET("/:name", g.provisioningWorkflow.HandleGetNodeJoin)
+		nodeJoins.POST("/:name/retry", g.provisioningWorkflow.HandleRetryNodeJoin)
+		nodeJoins.POST("/:name/clear", g.provisioningWorkflow.HandleClearNodeJoin)
+	}
+	adminAPI.GET("/station/machines", g.handleListMachines)
+	adminAPI.POST("/station/machines/:name/rejoin", g.handleRejoinMachine)
+	adminAPI.DELETE("/station/machines/:name", g.handleForgetMachine)
+	adminAPI.POST("/station/machines/:name/withdraw", g.handleWithdrawMachineJoin)
+	adminAPI.POST("/station/machines/admit", g.handleAdmitMachines)
+	adminAPI.GET("/station/node-classes/:name/access", g.handleGetNodeClassAccess)
+	adminAPI.PUT("/station/node-classes/:name/access", g.handleSetNodeClassAccess)
+	adminAPI.PUT("/station/node-classes/:name/naming", g.handleSetNodeClassNaming)
+	clusterProvisions := adminAPI.Group("/cluster-provisions")
+	{
+		clusterProvisions.GET("", g.provisioningWorkflow.HandleListClusterProvisions)
+		clusterProvisions.POST("", g.provisioningWorkflow.HandleCreateClusterProvision)
+		clusterProvisions.GET("/:name", g.provisioningWorkflow.HandleGetClusterProvision)
+		clusterProvisions.POST("/:name/retry", g.provisioningWorkflow.HandleRetryClusterProvision)
+		clusterProvisions.POST("/:name/code", g.provisioningWorkflow.HandleClusterProvisionCode)
+		clusterProvisions.POST("/:name/clear", g.provisioningWorkflow.HandleClearClusterProvision)
+	}
 }

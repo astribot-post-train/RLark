@@ -1,19 +1,19 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-
 	"github.com/gin-gonic/gin"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
-	"github.com/rlinf/rlark/apps/rlark/pkg/log"
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
+	"github.com/rlinf/rlark/apps/rlark/pkg/log"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // handleDeleteStation answers DELETE /api/v1/station/stations/:name?cluster_id=: the site node's record (its
@@ -27,7 +27,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		return
 	}
 	ctx, name := c.Request.Context(), c.Param("name")
-	resource := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	resource := g.enrollments(namespace)
 	record, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, resource, name)
 	if apierrors.IsNotFound(err) {
 		c.Status(http.StatusOK)
@@ -41,20 +41,9 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "use the UID-bound action to clear this conflicting enrollment")
 		return
 	}
-	var state stationv1alpha1.NodeState
-	if record.Status.Node != nil {
-		state = record.Status.Node.State
-	}
-	if !record.Spec.Retired && state != stationv1alpha1.NodeStateConflict {
-		_, err := g.stationClient.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
-			return
-		}
-		if err == nil || state == stationv1alpha1.NodeStateBound {
-			respondError(c, http.StatusConflict, CodeResourceConflict, "the node is in the cluster: remove it first")
-			return
-		}
+	if refused := g.stationInUse(ctx, &record); refused != nil {
+		respondRefusal(c, refused)
+		return
 	}
 	uid, version := record.UID, record.ResourceVersion
 	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
@@ -66,8 +55,25 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 		return
 	}
-	log.FromContext(ctx).WithName("audit").Info("site node", "action", "delete", "actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name)
+	log.FromContext(ctx).WithName("audit").Info("site node", "action", "delete",
+		"actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name)
 	c.Status(http.StatusOK)
+}
+
+// stationInUse refuses to delete the record of a node that is in its cluster; nil when the record may go.
+func (g *Gateway) stationInUse(ctx context.Context, record *stationv1alpha1.NetworkEnrollment) *refusal {
+	phase := stations.EnrollmentPhase(record)
+	if record.Spec.Retired || phase == "Conflict" {
+		return nil
+	}
+	_, err := g.rlarkNodes(record.Namespace).Get(ctx, record.Name, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return refuseUnavailable("Station API request failed")
+	}
+	if err == nil || phase == "Bound" {
+		return refuseConflict("the node is in the cluster: remove it first")
+	}
+	return nil
 }
 
 // handleForgetConflictingStation clears only the selected enrollment instance.
@@ -82,7 +88,7 @@ func (g *Gateway) handleForgetConflictingStation(c *gin.Context) {
 		return
 	}
 	ctx, name := c.Request.Context(), c.Param("name")
-	resource := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	resource := g.enrollments(namespace)
 	err := stations.ForgetConflictingEnrollment(ctx, resource, name, types.UID(uid))
 	switch {
 	case errors.Is(err, stations.ErrEnrollmentChanged):
@@ -90,7 +96,8 @@ func (g *Gateway) handleForgetConflictingStation(c *gin.Context) {
 	case err != nil:
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Station API request failed")
 	default:
-		log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict", "actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name, "recordUID", uid)
+		log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict",
+			"actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name, "recordUID", uid)
 		c.Status(http.StatusOK)
 	}
 }

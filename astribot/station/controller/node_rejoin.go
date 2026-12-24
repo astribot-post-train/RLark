@@ -11,12 +11,8 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-// rejoinRequestPrefix marks the request ID of a Join that brings a joined
-// robot back under the node and the tunnel identity it already has.
-const rejoinRequestPrefix = "rejoin-"
-
 func isRejoin(op *stationv1alpha1.NodeOperation) bool {
-	return op.Spec.Action == stationv1alpha1.NodeOperationJoin && strings.HasPrefix(op.Spec.RequestID, rejoinRequestPrefix)
+	return op.Spec.Action == stationv1alpha1.NodeOperationJoin && strings.HasPrefix(op.Spec.RequestID, stationv1alpha1.RejoinRequestPrefix)
 }
 
 var (

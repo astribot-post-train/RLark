@@ -15,6 +15,7 @@ import (
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -22,8 +23,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	ktesting "k8s.io/client-go/testing"
-
-	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
 // handlerMachine is a Machine RLark has read: its entry device let it in and the computer behind it answered.
@@ -292,7 +291,7 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 		t.Fatalf("rejoin status=%d response=%s", status, response)
 	}
 	status, again := nodeAdmissionCall(t, g.handleRejoinMachine, "POST", "/api/v1/station/machines/lab-88/rejoin", "lab-88", body)
-	if status != http.StatusAccepted || !strings.Contains(string(again), rejoinOperationName("s1u-07-x86", "retry-001")) {
+	if status != http.StatusAccepted || !strings.Contains(string(again), stationv1alpha1.RejoinOperationName("s1u-07-x86", "retry-001")) {
 		t.Fatalf("replay status=%d response=%s", status, again)
 	}
 	stored, err := client.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), admission.GetName(), metav1.GetOptions{})
@@ -306,7 +305,7 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	storedMachine, _ := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
 	_ = unstructured.SetNestedField(storedMachine.Object, "Admitted", "status", "phase")
 	_ = unstructured.SetNestedField(storedMachine.Object, "retry-001", "status", "rejoinRequestID")
-	firstOperationName := rejoinOperationName("s1u-07-x86", "retry-001")
+	firstOperationName := stationv1alpha1.RejoinOperationName("s1u-07-x86", "retry-001")
 	_ = unstructured.SetNestedField(storedMachine.Object, firstOperationName, "status", "operation")
 	if _, err := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -333,11 +332,11 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 	}
 	storedMachine, _ = client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
 	_ = unstructured.SetNestedField(storedMachine.Object, "retry-002", "status", "rejoinRequestID")
-	_ = unstructured.SetNestedField(storedMachine.Object, rejoinOperationName("s1u-07-x86", "retry-002"), "status", "operation")
+	_ = unstructured.SetNestedField(storedMachine.Object, stationv1alpha1.RejoinOperationName("s1u-07-x86", "retry-002"), "status", "operation")
 	if _, err := client.Resource(stationidentity.MachineGVR).Namespace(machineNamespace).Update(context.Background(), storedMachine, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	active = &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation", "metadata": map[string]any{"name": rejoinOperationName("s1u-07-x86", "retry-002"), "namespace": "agent-a"}, "spec": map[string]any{"action": "Join", "nodeName": "s1u-07-x86", "clusterID": "cluster-a"}, "status": map[string]any{"phase": "Running"}}}
+	active = &unstructured.Unstructured{Object: map[string]any{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NodeOperation", "metadata": map[string]any{"name": stationv1alpha1.RejoinOperationName("s1u-07-x86", "retry-002"), "namespace": "agent-a"}, "spec": map[string]any{"action": "Join", "nodeName": "s1u-07-x86", "clusterID": "cluster-a"}, "status": map[string]any{"phase": "Running"}}}
 	if _, err := client.Resource(stationidentity.NodeOperationGVR).Namespace("agent-a").Create(context.Background(), active, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -361,6 +360,26 @@ func TestMachineRejoinIsIdempotentAndPreservesExistingNodeAdmission(t *testing.T
 		status, again = nodeAdmissionCall(t, g.handleRejoinMachine, "POST", "/api/v1/station/machines/lab-88/rejoin", "lab-88", `{"cluster_id":"cluster-a","request_id":"retry-004","robot_model":"s1u"}`)
 		if status != http.StatusAccepted {
 			t.Fatalf("rejoin after a withdrawn one (operation %q) status=%d response=%s", operation, status, again)
+		}
+	}
+}
+
+func TestARobotRejoinsOnlyAsItsClassesModel(t *testing.T) {
+	for _, test := range []struct{ admitted, requested, class, code string }{
+		{"s1u", "", "s1u", ""},
+		{"", "", "s1u", ""},
+		{"legacy-s1u", "s1u", "s1u", ""},
+		{"legacy-s1u", "", "s1u", "ROBOT_MODEL_MISMATCH"},
+		{"s1u", "other", "s1u", "ROBOT_MODEL_MISMATCH"},
+		{"", "other", "s1u", "ROBOT_MODEL_REQUIRED"},
+		{"s1u", "s1u", "", "ROBOT_MODEL_REQUIRED"},
+	} {
+		code := ""
+		if refused := rejoinModelRefusal(test.admitted, test.requested, test.class); refused != nil {
+			code = refused.code
+		}
+		if code != test.code {
+			t.Errorf("%+v: %q", test, code)
 		}
 	}
 }

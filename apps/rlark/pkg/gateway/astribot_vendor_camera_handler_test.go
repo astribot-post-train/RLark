@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,12 +24,14 @@ func TestAVendorPagesCameraOfferGoesToTheRobotsOwnOrin(t *testing.T) {
 	orin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"asked":%q,"at":%q}`, body, r.URL.Path)
+		_, _ = fmt.Fprintf(w, `{"asked":%q,"at":%q}`, body, r.Host+r.URL.Path)
 	}))
 	defer orin.Close()
-	before := vendorCameraURL
-	vendorCameraURL = func(entry string) string { return orin.URL + "/" + entry }
-	defer func() { vendorCameraURL = before }()
+	// Every address is the test server.
+	network := &http.Transport{DialContext: func(ctx context.Context, protocol, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, protocol, orin.Listener.Addr().String())
+	}}
+	defer network.CloseIdleConnections()
 	machine := handlerMachine("lab-01", "Joined", "", "")
 	_ = unstructured.SetNestedField(machine.Object, "s1u-314", "status", "nodeName")
 	_ = unstructured.SetNestedField(machine.Object, "cluster", "status", "clusterID")
@@ -36,12 +40,12 @@ func TestAVendorPagesCameraOfferGoesToTheRobotsOwnOrin(t *testing.T) {
 			Status: api.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: address}}}}
 	}
 	g := &Gateway{kubeClient: clientset.NewSimpleClientset(node("s1u-314", "10.254.240.12"), node("s1u-999", "10.254.240.99")),
-		astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster", "agent"), machine)}}
+		astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("cluster", "agent"), machine), vendorCameraClient: &http.Client{Transport: network}}}
 	for address, want := range map[string]struct {
 		status int
 		body   string
 	}{
-		"10.254.240.12": {200, `{"asked":"offer","at":"/192.168.31.56"}`},
+		"10.254.240.12": {200, `{"asked":"offer","at":"192.168.31.56:5100/offer"}`},
 		"10.254.240.99": {404, "Orin"},
 		"192.168.60.1":  {404, "no robot"},
 	} {

@@ -7,21 +7,17 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
-	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
-
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-var (
-	siteNodeRobotLabel    = "rlark.io/robot-id"
-	siteNodeWorkstationID = "rlark.io/workstation-id"
-	siteNodeCameras       = "rlark.io/cameras"
-)
+const siteNodeWorkstationID = "rlark.io/workstation-id"
 
 // siteNode is the read-only view a scheduler of work (a Fleet Run) needs of
 // one machine: who it is, whether it is there, and the one address the other
@@ -108,25 +104,21 @@ type siteNodeLink struct {
 // siteNodes is, for one cluster, every unretired site node (NetworkEnrollment) with its RLark Node's labels, by name.
 func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]siteNode, error) {
 	ctx := c.Request.Context()
-	enrollments, err := typedobject.List[stationv1alpha1.NetworkEnrollment](ctx, g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), metav1.ListOptions{})
+	enrollments, err := typedobject.List[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := typedobject.List[rlarkv1alpha1.Node](ctx, g.stationClient.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace), metav1.ListOptions{})
+	nodeOf, err := g.nodesByName(ctx, namespace)
 	if err != nil {
 		return nil, err
 	}
-	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), metav1.ListOptions{})
+	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, g.nodeAdmissions(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	machines, err := typedobject.List[stationv1alpha1.Machine](ctx, g.stationClient.Resource(stationidentity.MachineGVR).Namespace(machineNamespace), metav1.ListOptions{})
+	machines, err := typedobject.List[stationv1alpha1.Machine](ctx, g.machines(), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
-	}
-	nodeOf := map[string]*rlarkv1alpha1.Node{}
-	for i := range nodes {
-		nodeOf[nodes[i].Name] = &nodes[i]
 	}
 	admissionOf := map[string]*stationv1alpha1.NodeAdmission{}
 	for i := range admissions {
@@ -142,7 +134,8 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 	for i := range enrollments {
 		enrollment := &enrollments[i]
 		if !enrollment.Spec.Retired {
-			results = append(results, siteNodeOf(clusterID, enrollment, nodeOf[enrollment.Name], admissionOf[enrollment.Name], machineOf[enrollment.Name]))
+			name := enrollment.Name
+			results = append(results, siteNodeOf(clusterID, enrollment, nodeOf[name], admissionOf[name], machineOf[name]))
 		}
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].NodeName < results[j].NodeName })
@@ -150,7 +143,10 @@ func (g *Gateway) siteNodes(c *gin.Context, clusterID, namespace string) ([]site
 }
 
 // siteNodeOf is a site node from its record and, where there are, its RLark Node, its NodeAdmission and its Machine.
-func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment, node *rlarkv1alpha1.Node, admission *stationv1alpha1.NodeAdmission, machine *stationv1alpha1.Machine) siteNode {
+func siteNodeOf(
+	clusterID string, enrollment *stationv1alpha1.NetworkEnrollment, node *rlarkv1alpha1.Node,
+	admission *stationv1alpha1.NodeAdmission, machine *stationv1alpha1.Machine,
+) siteNode {
 	result := siteNode{
 		ClusterID: clusterID, NodeName: enrollment.Name, NodeUID: enrollment.Spec.NodeUID,
 		Tunnel: "unknown", RLarkNode: "unknown",
@@ -170,22 +166,13 @@ func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment,
 		result.IdentityVerified, result.IdentityReason = machine.Status.IdentityVerified, machine.Status.IdentityReason
 	}
 	if node != nil {
-		result.Labels, result.Cameras, result.Link = node.Labels, node.Annotations[siteNodeCameras], node.Annotations[rlarkv1alpha1.NodeLinkAnnotation]
+		result.Labels = node.Labels
+		result.Cameras = node.Annotations[stations.RobotCamerasAnnotation]
+		result.Link = node.Annotations[rlarkv1alpha1.NodeLinkAnnotation]
 	}
-	result.RobotID, result.WorkstationID = result.Labels[siteNodeRobotLabel], result.Labels[siteNodeWorkstationID]
-	if n := enrollment.Status.Node; n != nil {
-		result.Phase, result.Reboots = string(n.State), n.Reboots
-		result.LastSeenTime, result.BootTime = stationidentity.Timestamp(n.LastSeenTime), stationidentity.Timestamp(n.BootTime)
-		result.Online = n.State == stationv1alpha1.NodeStateBound
-		for _, condition := range n.Conditions {
-			status := string(condition.Status)
-			switch condition.Type {
-			case "NetworkVerified":
-				result.Tunnel = map[string]string{"True": "verified", "False": "failed", "Unknown": "unknown"}[status]
-			case "RLarkLinked":
-				result.RLarkNode = map[string]string{"True": "ready", "False": "not-ready", "Unknown": "unknown"}[status]
-			}
-		}
+	result.RobotID, result.WorkstationID = result.Labels[stations.RobotIDLabel], result.Labels[siteNodeWorkstationID]
+	if report := enrollment.Status.Node; report != nil {
+		result.takeReport(report)
 	}
 	if clock := enrollment.Status.Clock; clock != nil {
 		// Passed on for display as station-controller wrote it; no metric is labelled with it.
@@ -196,19 +183,40 @@ func siteNodeOf(clusterID string, enrollment *stationv1alpha1.NetworkEnrollment,
 		}
 	}
 	// A node without a key is not in the tunnel network.
-	if key := enrollment.Spec.PublicKey; key != "" {
-		st := enrollment.Status
-		result.Network = &siteNodeNetwork{
-			State: string(st.Phase), Site: st.Site, Role: st.Role, Address: st.Address,
-			TunnelAddress: st.TunnelAddress, PublicKey: key, LinkSummary: st.LinkSummary,
-		}
-		for _, link := range st.Links {
-			result.Network.Links = append(result.Network.Links, siteNodeLink{
-				Hub: link.Hub, State: string(link.State), Since: stationidentity.Timestamp(&link.Since), LatestHandshake: stationidentity.Timestamp(link.LatestHandshake),
-			})
-		}
+	if enrollment.Spec.PublicKey != "" {
+		result.Network = siteNodeNetworkOf(enrollment)
 	}
 	return result
+}
+
+// takeReport fills in what the node's last report says of it.
+func (result *siteNode) takeReport(report *stationv1alpha1.NetworkEnrollmentNode) {
+	result.Phase, result.Reboots = string(report.State), report.Reboots
+	result.LastSeenTime, result.BootTime = stationidentity.Timestamp(report.LastSeenTime), stationidentity.Timestamp(report.BootTime)
+	result.Online = report.State == stationv1alpha1.NodeStateBound
+	for _, condition := range report.Conditions {
+		switch condition.Type {
+		case "NetworkVerified":
+			result.Tunnel = map[metav1.ConditionStatus]string{"True": "verified", "False": "failed", "Unknown": "unknown"}[condition.Status]
+		case "RLarkLinked":
+			result.RLarkNode = map[metav1.ConditionStatus]string{"True": "ready", "False": "not-ready", "Unknown": "unknown"}[condition.Status]
+		}
+	}
+}
+
+func siteNodeNetworkOf(enrollment *stationv1alpha1.NetworkEnrollment) *siteNodeNetwork {
+	status := &enrollment.Status
+	network := &siteNodeNetwork{
+		State: string(status.Phase), Site: status.Site, Role: status.Role, Address: status.Address,
+		TunnelAddress: status.TunnelAddress, PublicKey: enrollment.Spec.PublicKey, LinkSummary: status.LinkSummary,
+	}
+	for _, link := range status.Links {
+		network.Links = append(network.Links, siteNodeLink{
+			Hub: link.Hub, State: string(link.State),
+			Since: stationidentity.Timestamp(&link.Since), LatestHandshake: stationidentity.Timestamp(link.LatestHandshake),
+		})
+	}
+	return network
 }
 
 // siteNodesOfRequest resolves cluster_id and lists that cluster's site nodes.
@@ -234,13 +242,7 @@ func (g *Gateway) handleListSiteNodes(c *gin.Context) {
 		return
 	}
 	if key, value, found := strings.Cut(c.Query("label"), "="); found {
-		kept := results[:0]
-		for _, result := range results {
-			if result.Labels[key] == value {
-				kept = append(kept, result)
-			}
-		}
-		results = kept
+		results = slices.DeleteFunc(results, func(result siteNode) bool { return result.Labels[key] != value })
 	}
 	c.JSON(http.StatusOK, gin.H{"items": results})
 }

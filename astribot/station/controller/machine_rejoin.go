@@ -3,8 +3,6 @@ package controller
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -42,12 +40,11 @@ func (r *MachineReconciler) rejoin(
 	} else if err != nil {
 		return err
 	}
-	digest := sha256.Sum256([]byte(status.NodeName + "\x00" + requestID))
 	status.Entry.HostKeyFingerprint = entryLoginKey(machine, node.ownKey)
 	// It names no holder: the robot keeps the one it has.
 	if err := r.startJoinRequest(ctx, machine, class, node.namespace, joinRequest{
-		id:        rejoinRequestPrefix + requestID,
-		operation: "join-" + rejoinRequestPrefix + hex.EncodeToString(digest[:8]),
+		id:        stationv1alpha1.RejoinRequestPrefix + requestID,
+		operation: stationv1alpha1.RejoinOperationName(status.NodeName, requestID),
 		by:        cmp.Or(machine.Spec.RejoinRequestedBy, "station-controller"),
 		nodeUID:   enrollment.Spec.NodeUID,
 	}); err != nil {

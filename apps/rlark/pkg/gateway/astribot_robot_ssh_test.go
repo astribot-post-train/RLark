@@ -38,7 +38,8 @@ func TestPeoplesKeysGoToEveryClusterAndTheNodesKeysComeBackAsSSHConfigAndKnownHo
 			node("gpu-01", nil, map[string]string{x86SSHKeysAnnotation: `{"account": "root", "host": ["ssh-ed25519 GPUHOST"], "clients": []}`}),
 			node("gpu-03", nil, map[string]string{x86SSHKeysAnnotation: `{"account": "", "host": ["ssh-ed25519 GPU3HOST"], "clients": []}`}), // nobody can log in to it
 			node("gpu-02", nil, nil), // not a robot and has published nothing: not listed
-			&api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "robots"}}, &api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "gpus"}})}
+		),
+		astribotState: astribotState{stationClient: stationHandlerClient(stationHandlerCluster("robots", "robots"), stationHandlerCluster("gpus", "gpus"))}}
 	get := func(format string) string {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)

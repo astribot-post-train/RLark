@@ -1,62 +1,29 @@
 package gateway
 
 import (
-	"cmp"
-	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-const (
-	maxNodeAdmissionRequestBytes = 16 * 1024
-)
-
-// decodeOneJSON reads a request body that is one JSON object of into's fields, at most limit bytes (or nothing,
-// when emptyAllowed). On failure it has answered.
-func decodeOneJSON(c *gin.Context, limit int64, into any, emptyAllowed bool) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
-	decoder.DisallowUnknownFields()
-	err := decoder.Decode(into)
-	if err == io.EOF && emptyAllowed {
-		return true
-	}
-	var trailing any
-	if err != nil || decoder.Decode(&trailing) != io.EOF {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "the request must be one JSON object of the documented fields")
-		return false
-	}
-	return true
-}
-
-// siteNetwork is the SiteNetwork; a missing one is a NotFound error.
-func (g *Gateway) siteNetwork(ctx context.Context) (*unstructured.Unstructured, error) {
-	return g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Get(ctx, "default", metav1.GetOptions{})
-}
+const maxNodeAdmissionRequestBytes = 16 * 1024
 
 // handleListNodeAdmissions answers GET /api/v1/station/node-admissions?cluster_id=:
-// every admission of a cluster, newest code first.
+// the admissions of a cluster, newest code first, all of them without a limit.
 func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 	clusterID, namespace, ok := g.clusterNamespace(c)
 	if !ok {
 		return
 	}
-	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
-	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](c.Request.Context(), resource, metav1.ListOptions{})
+	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
 		return
@@ -82,30 +49,12 @@ func (g *Gateway) handleListNodeAdmissions(c *gin.Context) {
 		}
 		return items[i].NodeName < items[j].NodeName
 	})
-	_, hasLimit := c.GetQuery("limit")
-	_, hasContinue := c.GetQuery("continue")
-	if hasLimit || hasContinue {
-		options, ok := pageOptions(c, 200)
-		if !ok {
-			return
-		}
-		offset, err := strconv.Atoi(cmp.Or(options.Continue, "0"))
-		if err != nil || offset < 0 {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid continue")
-			return
-		}
-		start := min(offset, len(items))
-		end := min(start+int(options.Limit), len(items))
-		next := ""
-		if end < len(items) {
-			next = strconv.Itoa(end)
-		}
-		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, gin.H{"items": items[start:end], "continue": next, "totalMatched": len(items)})
+	page, ok := offsetPageOf(c, int64(len(items)))
+	if !ok {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"items": items})
+	respondOffsetPage(c, page, items)
 }
 
 func indexNodeJoins(joins []rlarkv1alpha1.NodeJoin) map[string]rlarkv1alpha1.NodeJoin {
@@ -202,14 +151,9 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAd
 	if !ok {
 		return nil, false
 	}
-	resource := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace)
-	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](c.Request.Context(), resource, c.Param("name"))
-	if apierrors.IsNotFound(err) {
-		respondError(c, http.StatusNotFound, CodeResourceNotFound, "node admission not found")
-		return nil, false
-	}
-	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeAdmission request failed")
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), c.Param("name"))
+	if refused := refuseLookup(err, "node admission not found", "NodeAdmission request failed"); refused != nil {
+		respondRefusal(c, refused)
 		return nil, false
 	}
 	return &admission, true

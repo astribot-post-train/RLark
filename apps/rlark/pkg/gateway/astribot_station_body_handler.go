@@ -83,32 +83,41 @@ func (g *Gateway) handleStationBodyState(c *gin.Context) {
 		return
 	}
 
-	unavailable := func() {
+	snapshot, refused := g.readBodySnapshot(ctx, observation.ReadMember, agentID, name, uid, body)
+	switch {
+	case refused != nil:
+		respondRefusal(c, refused)
+	case snapshot == nil:
 		c.JSON(http.StatusOK, gin.H{"state": "unavailable", "body": body, "capabilities": capabilities})
+	default:
+		c.JSON(http.StatusOK, gin.H{"state": "available", "body": body, "capabilities": capabilities, "snapshot": snapshot})
 	}
-	pod, err := observation.ReadMember.InstalledRobotAddonPod(ctx, agentID, name)
-	if pod == "" && err == nil {
-		unavailable()
-		return
-	}
-	var response *http.Response
-	if err == nil {
-		response, err = g.proxyKubeRequest(ctx, http.MethodGet, agentID, stations.RobotCameraAddress(pod, stations.BodySnapshotPath), nil)
-	}
+}
+
+// readBodySnapshot asks the robot's body observer for its state, nil when no observer runs there or it serves none.
+func (g *Gateway) readBodySnapshot(
+	ctx context.Context, read stations.MemberReader, agentID, name, uid, body string,
+) (*stationBodySnapshot, *refusal) {
+	pod, err := read.InstalledRobotAddonPod(ctx, agentID, name)
 	if err != nil {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Body observer is unavailable")
-		return
+		return nil, refuseUnavailable("Body observer is unavailable")
+	}
+	if pod == "" {
+		return nil, nil
+	}
+	response, err := g.proxyKubeRequest(ctx, http.MethodGet, agentID, stations.RobotCameraAddress(pod, stations.BodySnapshotPath), nil)
+	if err != nil {
+		return nil, refuseUnavailable("Body observer is unavailable")
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
-		unavailable()
-		return
+		return nil, nil
 	}
 	var snapshot stationBodySnapshot
-	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, stations.BodySnapshotLimit)).Decode(&snapshot) != nil ||
-		!snapshot.Is(uid) || snapshot.Body != body {
-		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Body observer returned an unavailable or mismatched snapshot")
-		return
+	answered := response.StatusCode == http.StatusOK &&
+		json.NewDecoder(io.LimitReader(response.Body, stations.BodySnapshotLimit)).Decode(&snapshot) == nil
+	if !answered || !snapshot.Is(uid) || snapshot.Body != body {
+		return nil, refuseUnavailable("Body observer returned an unavailable or mismatched snapshot")
 	}
-	c.JSON(http.StatusOK, gin.H{"state": "available", "body": body, "capabilities": capabilities, "snapshot": snapshot})
+	return &snapshot, nil
 }

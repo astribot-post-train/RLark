@@ -10,7 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
@@ -35,6 +34,25 @@ func siteNetworkListsOf(network *unstructured.Unstructured) gin.H {
 		view[list] = entries
 	}
 	return view
+}
+
+// replaceIn puts each list given in the place of the spec's and names them.
+func (lists siteNetworkLists) replaceIn(network *unstructured.Unstructured) (changed []string, refused *refusal) {
+	for list, data := range map[string]json.RawMessage{"nodes": lists.Nodes, "names": lists.Names, "sites": lists.Sites} {
+		if data == nil {
+			continue
+		}
+		var entries []any
+		if err := utiljson.Unmarshal(data, &entries); err != nil || entries == nil {
+			return nil, refuseInvalid(list + " must be a list")
+		}
+		_ = unstructured.SetNestedSlice(network.Object, entries, "spec", list)
+		changed = append(changed, list)
+	}
+	if len(changed) == 0 {
+		return nil, refuseInvalid("give nodes, names or sites")
+	}
+	return changed, nil
 }
 
 // handleGetSiteNetworkSpec answers GET /api/v1/station/site-network/spec.
@@ -64,36 +82,24 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 		respondKubeError(c, "SiteNetwork request failed", err)
 		return
 	}
-	var changed []string
-	for list, data := range map[string]json.RawMessage{"nodes": request.Nodes, "names": request.Names, "sites": request.Sites} {
-		if data == nil {
-			continue
-		}
-		var entries []any
-		if err := utiljson.Unmarshal(data, &entries); err != nil || entries == nil {
-			respondError(c, http.StatusBadRequest, CodeInvalidRequest, list+" must be a list")
-			return
-		}
-		_ = unstructured.SetNestedSlice(network.Object, entries, "spec", list)
-		changed = append(changed, list)
-	}
-	if len(changed) == 0 {
-		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "give nodes, names or sites")
+	changed, refused := request.replaceIn(network)
+	if refused != nil {
+		respondRefusal(c, refused)
 		return
 	}
 	// The write is refused unless the object is still the one the caller read, and a field the schema does not have is
 	// refused rather than dropped.
 	network.SetResourceVersion(request.ResourceVersion)
-	updated, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(machineNamespace).Update(ctx, network, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
+	updated, err := g.siteNetworks().Update(ctx, network, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
 	switch {
 	case apierrors.IsConflict(err):
-		respondError(c, http.StatusConflict, CodeResourceConflict, "the SiteNetwork changed meanwhile; reload and try again")
+		respondError(c, http.StatusConflict, CodeResourceConflict, siteNetworkChanged)
 		return
 	case apierrors.IsInvalid(err), apierrors.IsBadRequest(err):
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, err.Error())
 		return
 	case err != nil:
-		respondKubeError(c, "SiteNetwork update failed", err)
+		respondKubeError(c, siteNetworkUpdateFailed, err)
 		return
 	}
 	log.FromContext(ctx).WithName("audit").Info("site network spec", "action", "update", "actor", c.GetString(authSubjectKey),

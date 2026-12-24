@@ -8,10 +8,9 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
-
-	"github.com/gin-gonic/gin"
 	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	corev1 "k8s.io/api/core/v1"
@@ -22,17 +21,14 @@ func (g *Gateway) auditRegistryPasswordAccess() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Next()
-		log.FromContext(c.Request.Context()).WithName("audit").Info("image registry password access", "actor", c.GetString(authSubjectKey), "registryID", c.Param("id"), "status", c.Writer.Status())
+		log.FromContext(c.Request.Context()).WithName("audit").Info("image registry password access",
+			"actor", c.GetString(authSubjectKey), "registryID", c.Param("id"), "status", c.Writer.Status())
 	}
 }
 
 func (g *Gateway) handleGetImageRegistryPassword(c *gin.Context) {
 	credential, ok := g.registryCredential(c)
 	if !ok {
-		return
-	}
-	if credential.Version != imageRegistryCredentialVersion || credential.Password == "" {
-		respondError(c, http.StatusInternalServerError, CodeInternalError, "invalid image registry data")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"password": credential.Password})
@@ -56,7 +52,8 @@ func (g *Gateway) imagePullSecretsOf(ctx context.Context, clusterID string) ([]r
 			return nil, fmt.Errorf("decode image registry %s: %w", id, err)
 		}
 		selection := credential.ClusterSelection
-		if selection.Mode != clusterSelectionAll && !(selection.Mode == clusterSelectionSelected && slices.Contains(selection.Clusters, clusterID)) {
+		selected := selection.Mode == clusterSelectionSelected && slices.Contains(selection.Clusters, clusterID)
+		if selection.Mode != clusterSelectionAll && !selected {
 			continue
 		}
 		config, err := buildDockerConfigJSON(credential.Registry, credential.Username, credential.Password)

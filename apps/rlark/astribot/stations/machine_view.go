@@ -133,6 +133,8 @@ type MachineClass struct {
 	HasDiscovery        bool                   `json:"hasDiscovery"`
 	HostKeyFingerprints []string               `json:"hostKeyFingerprints,omitempty"`
 	Access              *MachineClassAccess    `json:"access,omitempty"`
+	// RobotModel is the model a Machine of the class is of (NodeClass.Identity); Model is what the class declares.
+	RobotModel string `json:"-"`
 }
 
 type MachineClassAccess struct {
@@ -204,7 +206,7 @@ func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1a
 	if machineType == "" && join != nil {
 		return cmp.Or(join.MachineType, classKind), join.MachineModel
 	}
-	return cmp.Or(machineType, classKind), cmp.Or(admit.Model, observed.Model, ClassModel(class.Model, class.Labels))
+	return cmp.Or(machineType, classKind), cmp.Or(admit.Model, observed.Model, class.RobotModel)
 }
 
 // admission says whether an administrator's request for the Machine is being acted on, and whether it can be admitted
@@ -245,9 +247,4 @@ func (m Machine) inspected() bool {
 func (m Machine) unrecognised() bool {
 	return m.NodeClass == "" && m.Source == "Discovery" && m.Problem == "" &&
 		m.Address != "" && m.HostKeyFingerprint != "" && m.HostKeyAlgorithm != ""
-}
-
-// ClassModel is the robot model a NodeClass declares: spec.model, or its model label.
-func ClassModel(model string, labels map[string]string) string {
-	return cmp.Or(model, labels[stationv1alpha1.RobotModelLabel])
 }

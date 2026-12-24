@@ -194,7 +194,8 @@ func checkClass(view Machine, class *stationv1alpha1.NodeClass) error {
 
 // model is the RobotModel the Machine is admitted as, its class's or the request's, or why it is refused.
 func (a machineAdmission) model(ctx context.Context, class *stationv1alpha1.NodeClass) (string, error) {
-	requested, declared := a.request.MachineModel, ClassModel(class.Spec.Model, class.Spec.Labels)
+	requested := a.request.MachineModel
+	_, declared := class.Identity()
 	if declared != "" {
 		if requested != "" && requested != declared {
 			return "", fmt.Errorf("the selected model does not match NodeClass %s", class.Name)

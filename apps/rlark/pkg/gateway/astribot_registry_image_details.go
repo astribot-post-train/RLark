@@ -54,7 +54,9 @@ func (g *Gateway) handleRegistryTagDetails(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": details, "next": next})
 }
 
-func (g *Gateway) describeRegistryTag(ctx context.Context, browser *registryBrowser, credential storedImageRegistryCredential, repository, tag string) registry.TagDetail {
+func (g *Gateway) describeRegistryTag(
+	ctx context.Context, browser *registryBrowser, credential storedImageRegistryCredential, repository, tag string,
+) registry.TagDetail {
 	detail := registry.TagDetail{Tag: tag}
 	read := func(ctx context.Context, path string) (*http.Response, error) {
 		response, err := browser.request(ctx, credential, http.MethodGet, path, nil)

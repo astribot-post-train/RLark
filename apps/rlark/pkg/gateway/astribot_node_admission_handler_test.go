@@ -353,6 +353,10 @@ func TestListNodeAdmissionsPaginatesAndUsesIndexedJoin(t *testing.T) {
 	if err := json.Unmarshal(body, &second); status != 200 || err != nil || len(second.Items) != 1 || second.Items[0].NodeName != "node-old" || second.Continue != "" || second.Total != 2 {
 		t.Fatalf("page two status=%d body=%s decoded=%+v", status, body, second)
 	}
+	status, body = call("/api/v1/station/node-admissions?cluster_id=cluster-a")
+	if status != 200 || !strings.Contains(string(body), "node-old") || !strings.Contains(string(body), `"continue":""`) || !strings.Contains(string(body), `"totalMatched":2`) {
+		t.Fatalf("without a limit: %d %s", status, body)
+	}
 }
 
 func BenchmarkListNodeAdmissionsJoin(b *testing.B) {

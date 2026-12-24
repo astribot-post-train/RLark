@@ -27,7 +27,7 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "cluster_id is required")
 		return
 	}
-	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(c.Request.Context(), clusterID, metav1.GetOptions{})
+	cluster, err := typedobject.Get[rlarkv1alpha1.Cluster](c.Request.Context(), g.clusters(), clusterID)
 	if apierrors.IsNotFound(err) || err == nil && cluster.Spec.Delisted && c.GetString(authRoleKey) != "admin" {
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "cluster not found")
 		return
@@ -50,11 +50,11 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		summary, err = g.networkSummary.Read(c.Request.Context(), clusterID, nodeName)
 	}
 	if err != nil {
+		message := "network summary unavailable"
 		if errors.Is(err, stationclient.ErrNetworkCredentialRejected) {
-			respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network summary service authentication failed")
-			return
+			message = "network summary service authentication failed"
 		}
-		respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network summary unavailable")
+		respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, message)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -62,9 +62,10 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 }
 
 // heldNodeNetwork is the network of a robot its vendor holds, from its record.
-func (g *Gateway) heldNodeNetwork(ctx context.Context, namespace string, node *rlarkv1alpha1.Node) (stationidentity.NodeNetworkSummary, error) {
-	enrollments := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
-	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, node.Name)
+func (g *Gateway) heldNodeNetwork(
+	ctx context.Context, namespace string, node *rlarkv1alpha1.Node,
+) (stationidentity.NodeNetworkSummary, error) {
+	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(namespace), node.Name)
 	if apierrors.IsNotFound(err) {
 		return stationidentity.NodeNetworkSummary{State: "unreported"}, nil
 	} else if err != nil {

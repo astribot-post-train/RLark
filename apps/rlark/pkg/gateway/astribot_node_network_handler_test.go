@@ -45,14 +45,14 @@ func TestNodeNetworkAuthorizationAndFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cluster := &api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster"}, Spec: api.ClusterSpec{AgentNamespace: "agent", Delisted: tc.delisted}}
 			node := &api.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", Namespace: "agent"}}
-			client := clientset.NewSimpleClientset(cluster)
+			client := clientset.NewSimpleClientset()
 			if !tc.missingNode {
 				_, err := client.RlinfV1alpha1().Nodes("agent").Create(context.Background(), node, metav1.CreateOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
-			objects := stationHandlerClient(stationHandlerCluster("cluster", "agent"))
+			objects := stationHandlerClient(asUnstructured(t, cluster))
 			stub := &networkClientStub{}
 			if tc.failure {
 				stub.err = errors.New("down")
@@ -77,15 +77,17 @@ func TestNodeNetworkAuthorizationAndFailures(t *testing.T) {
 func TestNodeNetworkTellsAnUnreadableNodeFromAMissingOne(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, resource := range []string{"clusters", "nodes"} {
-		client := clientset.NewSimpleClientset(&api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster"}, Spec: api.ClusterSpec{AgentNamespace: "agent"}})
-		client.PrependReactor("get", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+		down := func(clienttesting.Action) (bool, runtime.Object, error) {
 			return true, nil, apierrors.NewServiceUnavailable("down")
-		})
+		}
+		client, objects := clientset.NewSimpleClientset(), stationHandlerClient(stationHandlerCluster("cluster", "agent"))
+		client.PrependReactor("get", resource, down)
+		objects.PrependReactor("get", resource, down)
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest("GET", "/api/v1/node-networks/node?cluster_id=cluster", nil)
 		c.Params = gin.Params{{Key: "name", Value: "node"}}
-		(&Gateway{kubeClient: client}).handleNodeNetwork(c)
+		(&Gateway{kubeClient: client, astribotState: astribotState{stationClient: objects}}).handleNodeNetwork(c)
 		if recorder.Code != 503 {
 			t.Fatalf("%s unreadable: %d %s", resource, recorder.Code, recorder.Body.String())
 		}
@@ -94,8 +96,7 @@ func TestNodeNetworkTellsAnUnreadableNodeFromAMissingOne(t *testing.T) {
 
 func TestTheNetworkOfAHeldRobotIsItsRecords(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	cluster := &api.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster"}, Spec: api.ClusterSpec{AgentNamespace: "agent"}}
-	client := clientset.NewSimpleClientset(cluster, &api.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", Namespace: "agent", UID: "held", Labels: map[string]string{"rlark.io/robot-holder": "vendor"}}})
+	client := clientset.NewSimpleClientset(&api.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", Namespace: "agent", UID: "held", Labels: map[string]string{"rlark.io/robot-holder": "vendor"}}})
 	record := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment", "metadata": map[string]interface{}{"name": "node", "namespace": "agent"},
 		"spec": map[string]interface{}{"nodeUID": "held"}, "status": map[string]interface{}{"observation": map[string]interface{}{"nodeUID": "held", "reportedAt": time.Now().UTC().Format(time.RFC3339),
 			"wireguard": map[string]interface{}{"interface": "st-wg0", "addresses": []interface{}{"10.254.240.12/32"}}}}}}
