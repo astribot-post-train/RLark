@@ -30,12 +30,6 @@ func (r RejoinRequest) valid() bool {
 		(r.RobotModel == "" || len(validation.IsDNS1123Label(r.RobotModel)) == 0)
 }
 
-// rejoinClass is the class the robot joins as. A Machine admitted without choosing one keeps the class discovery saw on
-// it in spec.nodeClass (the CRD's rule: an empty spec.admit.nodeClass uses spec.nodeClass).
-func rejoinClass(machine *stationv1alpha1.Machine) string {
-	return cmp.Or(admitOf(machine).NodeClass, machine.Spec.NodeClass)
-}
-
 // Rejoin writes the request on the robot's Machine once it may rejoin, and answers the rejoin's NodeOperation. A
 // request that is there already is left as it is: asking again answers the same operation.
 func (s Service) Rejoin(ctx context.Context, name string, request RejoinRequest, actor string) (*unstructured.Unstructured, *refuse.Refusal) {
@@ -124,7 +118,7 @@ func (s Service) rejoinIdentityMatches(
 	if refused != nil {
 		return refused
 	}
-	class, refused := s.robotClass(ctx, rejoinClass(machine))
+	class, refused := s.robotClass(ctx, machine.ClassName())
 	if refused != nil {
 		return refused
 	}
@@ -175,9 +169,8 @@ func (s Service) rejoinAdmission(
 	if err != nil {
 		return admission, refuse.New(http.StatusBadGateway, "NODE_ADMISSION_LOOKUP_FAILED", "NodeAdmission lookup failed")
 	}
-	ofMachine := admission.Spec.ClusterID == machine.Status.ClusterID && admission.Spec.Serial == machine.Status.Serial
-	ofRobot := admission.Spec.Machine != nil && admission.Spec.Machine.Category == stationv1alpha1.MachineCategoryRobot
-	if !ofMachine || !ofRobot || admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined {
+	ofRobot := admission.Spec.IsOfRobot(machine.Status.ClusterID, machine.Status.Serial)
+	if !ofRobot || admission.Status.Phase != stationv1alpha1.NodeAdmissionJoined {
 		return admission, refuse.New(http.StatusConflict, "NODE_IDENTITY_MISMATCH", "NodeAdmission identity does not match the Robot Machine")
 	}
 	return admission, nil
@@ -202,7 +195,7 @@ func (s Service) rejoinOperation(
 		return operationOf(namespace, name, "Pending", stationv1alpha1.NodeOperationSpec{
 			RequestID: stationv1alpha1.RejoinRequestPrefix + requestID, Action: stationv1alpha1.NodeOperationJoin,
 			NodeName: status.NodeName, ClusterID: status.ClusterID,
-			Admission: status.NodeName, NodeClass: rejoinClass(machine), RequestedBy: machine.Spec.RejoinRequestedBy,
+			Admission: status.NodeName, NodeClass: machine.ClassName(), RequestedBy: machine.Spec.RejoinRequestedBy,
 		}), nil
 	}
 	if err != nil {

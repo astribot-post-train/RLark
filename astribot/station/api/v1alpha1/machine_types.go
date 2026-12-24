@@ -25,6 +25,14 @@ type Machine struct {
 	Status            MachineStatus `json:"status,omitempty"`
 }
 
+// ClassName is the class the machine was admitted with, or else the one it was seen as; empty when it has none.
+func (m *Machine) ClassName() string {
+	if m.Spec.Admit != nil && m.Spec.Admit.NodeClass != "" {
+		return m.Spec.Admit.NodeClass
+	}
+	return m.Spec.NodeClass
+}
+
 type MachineSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63

@@ -75,7 +75,7 @@ func (r *NetworkReconciler) machineHostKeys(ctx context.Context) (map[string][]s
 	}
 	keys := map[string][]string{}
 	for _, machine := range machines.Items {
-		if key := machine.Status.Entry.HostKeyFingerprint; key != "" && machineClassName(&machine) != "" {
+		if key := machine.Status.Entry.HostKeyFingerprint; key != "" && machine.ClassName() != "" {
 			keys[machine.Spec.Site] = append(keys[machine.Spec.Site], key)
 		}
 	}

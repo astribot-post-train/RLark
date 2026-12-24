@@ -94,6 +94,12 @@ type NodeAdmissionSpec struct {
 	Serial string `json:"serial,omitempty"`
 }
 
+// IsOfRobot says the admission is of the one robot with this serial, in this cluster.
+func (s NodeAdmissionSpec) IsOfRobot(clusterID, serial string) bool {
+	robot := s.Machine != nil && s.Machine.Category == MachineCategoryRobot
+	return robot && s.ClusterID == clusterID && s.Serial != "" && s.Serial == serial
+}
+
 // NodeMachine is the declared category and model installed on the admitted node.
 type NodeMachine struct {
 	Category MachineCategory `json:"category"`

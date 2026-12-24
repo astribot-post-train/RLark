@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"cmp"
 	"context"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -19,14 +18,12 @@ func (p machinePass) rejoin(ctx context.Context) error {
 		status.Problem, status.Message = stationv1alpha1.MachineJoinBlocked, why
 		return nil
 	}
-	isNode := status.NodeName != "" && status.ClusterID != ""
-	joined := status.Phase == stationv1alpha1.MachineJoined || retried
 	switch {
-	case !isNode || !joined:
+	case status.Phase != stationv1alpha1.MachineJoined && !retried:
 		return refuse("machine is not an existing joined node")
 	case p.node.admission == nil:
 		return refuse("the existing NodeAdmission is missing")
-	case !admitsRobot(p.node.admission.Spec, status, p.class.Name):
+	case !p.node.admission.Spec.IsOfRobot(status.ClusterID, status.Serial) || p.node.admission.Spec.NodeClass != p.class.Name:
 		return refuse("the existing NodeAdmission identity does not match this Robot Machine")
 	}
 	// The rejoin is of the Node instance the robot's record names: the install
@@ -43,7 +40,7 @@ func (p machinePass) rejoin(ctx context.Context) error {
 	if err := p.startJoinRequest(ctx, p.node.namespace, joinRequest{
 		id:        stationv1alpha1.RejoinRequestPrefix + requestID,
 		operation: stationv1alpha1.RejoinOperationName(status.NodeName, requestID),
-		by:        cmp.Or(p.machine.Spec.RejoinRequestedBy, "station-controller"),
+		by:        p.machine.Spec.RejoinRequestedBy,
 		nodeUID:   enrollment.Spec.NodeUID,
 	}); err != nil {
 		return err
@@ -63,11 +60,4 @@ func (p machinePass) rejoinStopped(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return previous.Status.Phase == stationv1alpha1.NodeOperationBlocked, nil
-}
-
-// admitsRobot says whether an admission is of this one robot (it has its serial), in its cluster and with its class.
-func admitsRobot(spec stationv1alpha1.NodeAdmissionSpec, status *stationv1alpha1.MachineStatus, class string) bool {
-	robot := spec.Machine != nil && spec.Machine.Category == stationv1alpha1.MachineCategoryRobot
-	sameMachine := spec.Serial != "" && spec.Serial == status.Serial
-	return robot && sameMachine && spec.ClusterID == status.ClusterID && spec.NodeClass == class
 }

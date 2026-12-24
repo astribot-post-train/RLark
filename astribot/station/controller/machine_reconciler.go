@@ -38,13 +38,6 @@ type MachineReconciler struct {
 	Now       func() time.Time
 }
 
-func machineClassName(machine *stationv1alpha1.Machine) string {
-	if machine.Spec.Admit != nil && machine.Spec.Admit.NodeClass != "" {
-		return machine.Spec.Admit.NodeClass
-	}
-	return machine.Spec.NodeClass
-}
-
 // machineIsNode says whether the machine is, or is becoming, a cluster's node of that name.
 func machineIsNode(machine *stationv1alpha1.Machine, clusterID, nodeName string) bool {
 	return machine.Status.ClusterID == clusterID && machine.Status.NodeName == nodeName
@@ -94,7 +87,7 @@ func (r *MachineReconciler) reconcile(ctx context.Context, machine *stationv1alp
 	if admittedAsServer || status.NodeJoin != nil {
 		return reconcile.Result{RequeueAfter: machineInspectEvery}, r.projectNodeJoin(ctx, machine)
 	}
-	className := machineClassName(machine)
+	className := machine.ClassName()
 	if className == "" {
 		// An unclassified candidate is only a sighting. It must never cause
 		// station-controller to try shared robot credentials against it.
@@ -144,49 +137,40 @@ func (p machinePass) showsFactoryKey() bool {
 // joined one alone unless its node was removed or it was set up anew, and inspects and admits the others.
 func (p machinePass) reconcileSeen(ctx context.Context) (reconcile.Result, error) {
 	status := &p.machine.Status
-	p.useOwnEntryKey()
+	if p.knownByOwnKey() {
+		status.Entry.HostKeyFingerprint, status.InspectedAt = p.node.ownKey, nil
+	}
 	showsLoginKey := status.Entry.HostKeyFingerprint == entryLoginKey(p.machine, p.node.ownKey)
 	switch status.Phase {
 	case stationv1alpha1.MachineAdmitted:
 		return p.follow(ctx)
 	case stationv1alpha1.MachineJoined:
-		if kept, err := p.keepJoined(ctx, showsLoginKey && p.showsFactoryKey()); kept {
+		next, err := p.nextOfJoined(ctx, showsLoginKey && p.showsFactoryKey())
+		if next != lookAnew {
+			// A problem its class had goes here once the class is repaired.
+			status.Problem, status.Message = "", ""
+			if next == changeHands {
+				err = p.startJoin(ctx, p.node.namespace, p.machine.Spec.Admit.RequestedBy)
+			}
 			return reconcile.Result{}, err
 		}
-	}
-	if !showsLoginKey {
-		status.Phase, status.InspectedAt = stationv1alpha1.MachineDiscovered, nil
-		status.Problem = stationv1alpha1.MachineHostKeyChanged
-		status.Message = "the machine no longer shows the key it was admitted with; admit it again if it is the same machine"
-		return reconcile.Result{}, nil
-	}
-	if refusedAsStranger(p.machine) {
-		return reconcile.Result{}, nil
-	}
-	if p.needsInspection() {
-		return p.inspect(ctx)
-	}
-	return p.admit(ctx)
-}
-
-// keepJoined leaves a joined machine as it is, or starts the change of hands asked of a robot. One whose node was
-// removed, or that was set up anew, does not stay: it is looked at anew.
-func (p machinePass) keepJoined(ctx context.Context, setUpAnew bool) (kept bool, err error) {
-	status := &p.machine.Status
-	hands, err := p.handsOf(ctx)
-	if err == nil && hands == handsNotTracked && (p.node.removed() || setUpAnew) {
 		if p.node.removed() {
 			noNode(status) // it can be admitted again
 		}
 		status.InspectedAt = nil
-		return false, nil
 	}
-	// Nobody looks at it anew: a problem its class had goes here once the class is repaired.
-	status.Problem, status.Message = "", ""
-	if hands == handsToChange {
-		err = p.startJoin(ctx, p.node.namespace, p.machine.Spec.Admit.RequestedBy)
+	switch {
+	case !showsLoginKey:
+		status.Phase, status.InspectedAt = stationv1alpha1.MachineDiscovered, nil
+		status.Problem = stationv1alpha1.MachineHostKeyChanged
+		status.Message = "the machine no longer shows the key it was admitted with; admit it again if it is the same machine"
+		return reconcile.Result{}, nil
+	case refusedAsStranger(p.machine):
+		return reconcile.Result{}, nil
+	case p.needsInspection():
+		return p.inspect(ctx)
 	}
-	return true, err
+	return p.admit(ctx)
 }
 
 // refusedAsStranger: a machine no class recognises that refused a password of the class may be a stranger: it is not
@@ -202,21 +186,19 @@ func refusedAsStranger(machine *stationv1alpha1.Machine) bool {
 	return !admittedAnew
 }
 
-// useOwnEntryKey: a machine whose entry device was given keys of its own when
+// knownByOwnKey: a machine whose entry device was given keys of its own when
 // it joined is known by the key its NodeAdmission records, whatever key was
 // last written of it; one turned away for showing a key is looked at by that
 // one again. A joined machine written with its class's factory key is looked
 // at by that key: set up anew, it shows it.
-func (p machinePass) useOwnEntryKey() {
+func (p machinePass) knownByOwnKey() bool {
 	status, ownKey := &p.machine.Status, p.node.ownKey
 	if ownKey == "" || ownKey == status.Entry.HostKeyFingerprint {
-		return
+		return false
 	}
 	joinedWithIt := status.Phase == stationv1alpha1.MachineJoined && !p.showsFactoryKey()
 	turnedAway := status.Problem == stationv1alpha1.MachineHostKeyChanged
-	if joinedWithIt || turnedAway {
-		status.Entry.HostKeyFingerprint, status.InspectedAt = ownKey, nil
-	}
+	return joinedWithIt || turnedAway
 }
 
 // noNode: the machine is no node, nor becoming one.

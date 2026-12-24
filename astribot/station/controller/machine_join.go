@@ -163,46 +163,47 @@ func (p machinePass) createOperation(
 	return false, fmt.Errorf("start the join of Machine %s: NodeOperation %s is of another request", p.machine.Name, operation.Name)
 }
 
-// robotHands is how a joined machine stands with who is to hold it.
-type robotHands int
+// joinedStep is what is next for a machine that joined.
+type joinedStep int
 
 const (
-	// handsNotTracked: it does not pass between its vendor and RLark, or its node was removed.
-	handsNotTracked robotHands = iota
-	// handsAsAsked: the one it was admitted for holds it.
-	handsAsAsked
-	// handsToChange: it is to go to the other one, or its handover to its vendor is owed and can be done now.
-	handsToChange
+	stayJoined joinedStep = iota
+	// changeHands: it is to go to the other one of its vendor and RLark, or its handover to its vendor is owed and can
+	// be done now.
+	changeHands
+	// lookAnew: its node was removed, or it was set up anew.
+	lookAnew
 )
 
-// handsOf says whether a joined machine is a robot that passes between its
-// vendor and RLark, and whether it has to change hands. Such a
-// robot is not looked at anew: its entry device keeps its factory's key, and
-// held by its vendor it has no kubelet that says what node it is.
-func (p machinePass) handsOf(ctx context.Context) (robotHands, error) {
-	admit := p.machine.Spec.Admit
-	if admit == nil || admit.Holder == "" || p.machine.Status.Operation == "" {
-		return handsNotTracked, nil
-	}
+// nextOfJoined is the next step of a joined machine. A robot that passes between its vendor and RLark is not looked at
+// anew for the key it shows: its entry device keeps its factory's, and held by its vendor it has no kubelet that says
+// what node it is.
+func (p machinePass) nextOfJoined(ctx context.Context, setUpAnew bool) (joinedStep, error) {
 	holder, err := p.holderOf(ctx)
-	if holder == "" || err != nil || p.node.removed() {
-		return handsNotTracked, err
-	}
-	if holder != admit.Holder {
-		return handsToChange, nil
+	if err != nil {
+		return stayJoined, err
 	}
 	// Returned without the robot, which answers again (HeldRobotReconciler took the Machine's offline back):
 	// its owed handover is a return of its own.
 	owed := p.node.admission != nil && p.node.admission.Annotations[HandoverOwedAnnotation] != ""
-	if owed && holder == stationv1alpha1.RobotHeldVendor && !admit.Offline {
-		return handsToChange, nil
+	admit := p.machine.Spec.Admit
+	switch {
+	case p.node.removed(), holder == "" && setUpAnew:
+		return lookAnew, nil
+	case holder == "":
+		return stayJoined, nil
+	case holder != admit.Holder, owed && holder == stationv1alpha1.RobotHeldVendor && !admit.Offline:
+		return changeHands, nil
 	}
-	return handsAsAsked, nil
+	return stayJoined, nil
 }
 
 // holderOf is who holds a joined machine: whom its last operation gave it to, or else who its NodeAdmission says;
 // empty for one that does not change hands.
 func (p machinePass) holderOf(ctx context.Context) (string, error) {
+	if admit := p.machine.Spec.Admit; admit == nil || admit.Holder == "" || p.machine.Status.Operation == "" {
+		return "", nil
+	}
 	operation, err := orNone(readOperation(ctx, p.Reader, p.node.namespace, p.machine.Status.Operation))
 	if err != nil {
 		return "", err
