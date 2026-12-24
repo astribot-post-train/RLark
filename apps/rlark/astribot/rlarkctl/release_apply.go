@@ -18,7 +18,7 @@ import (
 
 // site reaches the environment as its file says, from the management machine.
 func site(ctx context.Context, environment release.Environment) (*release.Site, error) {
-	core, management, err := planeClients(environment)
+	core, management, err := kubeconfigClients(environment.Management.Kubeconfig)
 	if err != nil {
 		return nil, err
 	}
@@ -89,14 +89,14 @@ the command that takes the site back. --dry-run prints what each stage would cha
 			return run.Apply(cmd.Context())
 		},
 	}
-	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", "The environment file (astribot/release/environments/<name>.yaml)")
+	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", environmentUsage)
 	cmd.Flags().StringVarP(&releasePath, "release", "r", "", "A release file in place of the one the environment names (a release just built, astribot/release)")
 	cmd.Flags().StringVar(&treePath, "tree", "", "git archive of the release's RLark commit, whose definitions (CRDs, management RBAC) the run applies")
 	cmd.Flags().StringVar(&toPath, "to", "", "A state a run recorded before it changed anything: the run takes the site back to it")
 	cmd.Flags().BoolVar(&back, "back", false, "Walk the stages in reverse (the server before the agents), as taking a release back does")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print what each stage would change and change nothing")
 	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "How long a stage may take to settle (stages.yaml's timeoutFactor times this)")
-	_ = cmd.MarkFlagRequired("environment")
+	requireFlags(cmd, "environment")
 	cmd.MarkFlagsMutuallyExclusive("to", "tree")
 	cmd.MarkFlagsMutuallyExclusive("to", "release")
 	return cmd
@@ -167,7 +167,7 @@ leaves whatever was put in place outside a release as it is.`,
 			return encoder.Encode(state)
 		},
 	}
-	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", "The environment file (astribot/release/environments/<name>.yaml)")
-	_ = cmd.MarkFlagRequired("environment")
+	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", environmentUsage)
+	requireFlags(cmd, "environment")
 	return cmd
 }

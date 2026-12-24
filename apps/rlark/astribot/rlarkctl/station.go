@@ -33,11 +33,7 @@ nothing that is as it should be.`,
 			if err != nil {
 				return err
 			}
-			managementConfig, err := clientcmd.BuildConfigFromFlags("", management)
-			if err != nil {
-				return err
-			}
-			managementClient, managementDynamic, err := clients(managementConfig)
+			managementClient, managementDynamic, err := kubeconfigClients(management)
 			if err != nil {
 				return err
 			}
@@ -49,13 +45,8 @@ nothing that is as it should be.`,
 			if r.StationAPICA, err = os.ReadFile(caPath); err != nil {
 				return err
 			}
-			deploy := filepath.Join(tree, "astribot/station/deploy")
-			for file, into := range map[string]*string{"member-rbac.yaml": &r.Manifests.MemberRBAC, "node-operation-member-rbac.yaml": &r.Manifests.OperationRBAC, "station-agent.yaml": &r.Manifests.StationAgent} {
-				data, err := os.ReadFile(filepath.Join(deploy, file))
-				if err != nil {
-					return err
-				}
-				*into = string(data)
+			if r.Manifests, err = stationManifests(tree); err != nil {
+				return err
 			}
 			m, err := stationmember.New(memberConfig)
 			if err != nil {
@@ -78,9 +69,24 @@ nothing that is as it should be.`,
 	flags.StringVar(&r.AgentImage, "agent-image", "", "The station agent's image")
 	flags.StringVar(&r.WireguardImage, "wireguard-image", "", "The station wireguard image")
 	flags.StringVar(&r.PullSecret, "pull-secret", "", "The image registry credential RLark delivers into station-system (ir-…)")
-	for _, name := range []string{"kubeconfig", "member-kubeconfig", "tree", "station-api-ca", "cluster", "station-api-url", "agent-image", "wireguard-image", "pull-secret"} {
-		_ = register.MarkFlagRequired(name)
-	}
+	requireFlags(register, "kubeconfig", "member-kubeconfig", "tree", "station-api-ca", "cluster", "station-api-url", "agent-image", "wireguard-image", "pull-secret")
 	cmd.AddCommand(register)
 	return cmd
+}
+
+// stationManifests reads what a member cluster is given from the release's tree.
+func stationManifests(tree string) (stationmember.Manifests, error) {
+	var manifests stationmember.Manifests
+	for file, into := range map[string]*string{
+		"member-rbac.yaml":                &manifests.MemberRBAC,
+		"node-operation-member-rbac.yaml": &manifests.OperationRBAC,
+		"station-agent.yaml":              &manifests.StationAgent,
+	} {
+		data, err := os.ReadFile(filepath.Join(tree, "astribot/station/deploy", file))
+		if err != nil {
+			return manifests, err
+		}
+		*into = string(data)
+	}
+	return manifests, nil
 }

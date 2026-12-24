@@ -13,7 +13,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 func candidateCommand() *cobra.Command {
@@ -58,9 +57,7 @@ func candidateCommand() *cobra.Command {
 	cmd.Flags().StringVar(&name, "name", "", "The candidate's name; it is written as <name>.yaml beside the base")
 	cmd.Flags().StringVar(&fleet, "fleet", "", "The Fleet commit the candidate's Fleet images are built from")
 	cmd.Flags().StringArrayVar(&images, "image", nil, "<component>=<image by digest>, built from the candidate's commits")
-	for _, flag := range []string{"base", "tree", "name"} {
-		_ = cmd.MarkFlagRequired(flag)
-	}
+	requireFlags(cmd, "base", "tree", "name")
 	return cmd
 }
 
@@ -76,18 +73,15 @@ func (a *registryAccess) flags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&a.CA, "registry-ca", "", "The CA it is trusted by")
 	cmd.Flags().StringVar(&a.Credential, "registry-credential", "", "The image registry credential of the management plane (ir-…) whose account it takes")
 	cmd.Flags().StringVar(&a.management, "management-kubeconfig", "", "With --registry-credential: the kubeconfig of the identity that reads it (the release's)")
-	_ = cmd.MarkFlagRequired("registry-address")
+	requireFlags(cmd, "registry-address")
 	cmd.MarkFlagsRequiredTogether("registry-credential", "management-kubeconfig")
 }
 
 func (a *registryAccess) client(ctx context.Context) (*release.RegistryClient, error) {
 	var core kubernetes.Interface
 	if a.Credential != "" {
-		config, err := clientcmd.BuildConfigFromFlags("", a.management)
-		if err != nil {
-			return nil, err
-		}
-		if core, err = kubernetes.NewForConfig(config); err != nil {
+		var err error
+		if core, _, err = kubeconfigClients(a.management); err != nil {
 			return nil, err
 		}
 	}
@@ -121,9 +115,7 @@ func sourceCommand() *cobra.Command {
 	access.flags(push)
 	push.Flags().StringVar(&repository, "repository", "", "The repository the trees go to (fleet/source)")
 	push.Flags().StringVar(&branch, "branch", "", "The branch whose head the tree is")
-	for _, flag := range []string{"repository", "branch"} {
-		_ = push.MarkFlagRequired(flag)
-	}
+	requireFlags(push, "repository", "branch")
 	cmd := &cobra.Command{
 		Use:   "source",
 		Short: "The trees pushed for a build Job (Fleet's): a commit's tree as an artifact of the registry, tagged by the commit.",
@@ -166,11 +158,7 @@ other way (--to site), which finds its digest.`,
 			}
 			cmd.SilenceUsage = true
 			for _, image := range images {
-				repository, reference, byDigest := strings.Cut(strings.TrimPrefix(image, name+"/"), "@")
-				tag := ""
-				if at := strings.LastIndex(repository, ":"); !byDigest && at > strings.LastIndex(repository, "/") {
-					repository, reference, tag = repository[:at], repository[at+1:], repository[at+1:]
-				}
+				repository, reference, tag := parseImage(strings.TrimPrefix(image, name+"/"))
 				digest, err := from.Copy(cmd.Context(), into, repository, reference, repository, tag)
 				if err != nil {
 					return fmt.Errorf("%s: %w", image, err)
@@ -182,9 +170,17 @@ other way (--to site), which finds its digest.`,
 	}
 	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", "The environment file whose registries these are")
 	cmd.Flags().StringVar(&to, "to", "", "The registry the images go into: source or site")
-	_ = cmd.MarkFlagRequired("environment")
-	_ = cmd.MarkFlagRequired("to")
+	requireFlags(cmd, "environment", "to")
 	return cmd
+}
+
+// parseImage splits REPOSITORY@DIGEST or REPOSITORY:TAG: reference is the one it has, tag is empty for a digest.
+func parseImage(image string) (repository, reference, tag string) {
+	repository, digest, byDigest := strings.Cut(image, "@")
+	if at := strings.LastIndex(repository, ":"); !byDigest && at > strings.LastIndex(repository, "/") {
+		return repository[:at], repository[at+1:], repository[at+1:]
+	}
+	return repository, digest, ""
 }
 
 func archiveCommand() *cobra.Command {
@@ -234,8 +230,6 @@ before it pulls anything. An image that is not of the platform is not in the arc
 	cmd.Flags().StringVar(&treePath, "tree", "", "git archive of the RLark commit whose installer it is")
 	cmd.Flags().StringVar(&platform, "platform", "", "The nodes' platform (linux/amd64, linux/arm64)")
 	cmd.Flags().StringVar(&output, "output", "", "The archive to write")
-	for _, flag := range []string{"tree", "platform", "output"} {
-		_ = cmd.MarkFlagRequired(flag)
-	}
+	requireFlags(cmd, "tree", "platform", "output")
 	return cmd
 }

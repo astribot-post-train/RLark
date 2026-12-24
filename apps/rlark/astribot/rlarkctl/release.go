@@ -32,15 +32,23 @@ func managementClients(environmentPath string) (release.Environment, kubernetes.
 	if err != nil {
 		return environment, nil, nil, err
 	}
-	core, dynamicClient, err := planeClients(environment)
+	core, dynamicClient, err := kubeconfigClients(environment.Management.Kubeconfig)
 	return environment, core, dynamicClient, err
 }
 
-// planeClients are the management plane's clients, as the environment's kubeconfig (the release's identity) reaches it.
-func planeClients(environment release.Environment) (kubernetes.Interface, dynamic.Interface, error) {
-	config, err := clientcmd.BuildConfigFromFlags("", environment.Management.Kubeconfig)
+// kubeconfigClients are the clients of the cluster a kubeconfig reaches.
+func kubeconfigClients(path string) (kubernetes.Interface, dynamic.Interface, error) {
+	config, err := clientcmd.BuildConfigFromFlags("", path)
 	if err != nil {
 		return nil, nil, err
 	}
 	return clients(config)
+}
+
+const environmentUsage = "The environment file (astribot/release/environments/<name>.yaml)"
+
+func requireFlags(cmd *cobra.Command, names ...string) {
+	for _, name := range names {
+		_ = cmd.MarkFlagRequired(name)
+	}
 }

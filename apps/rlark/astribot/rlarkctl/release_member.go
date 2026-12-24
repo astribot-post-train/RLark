@@ -56,9 +56,7 @@ its server where the administrator reaches the API: at the address the SiteNetwo
 	cmd.Flags().StringVar(&cluster, "cluster", "", "The member cluster, as the management plane names it")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "The member cluster's administrator kubeconfig")
 	cmd.Flags().StringVar(&treePath, "tree", "", "git archive of the RLark commit whose astribot/release/member-rbac.yaml is written")
-	for _, required := range []string{"environment", "cluster", "kubeconfig", "tree"} {
-		_ = cmd.MarkFlagRequired(required)
-	}
+	requireFlags(cmd, "environment", "cluster", "kubeconfig", "tree")
 	return cmd
 }
 
@@ -102,9 +100,8 @@ ends. No administrator's kubeconfig is kept on the machine for it.`,
 			return kubectl.Run()
 		},
 	}
-	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", "The environment file (astribot/release/environments/<name>.yaml)")
+	cmd.Flags().StringVarP(&environmentPath, "environment", "e", "", environmentUsage)
 	cmd.Flags().StringVar(&cluster, "cluster", "", "The member cluster, by its name in the management plane")
-	_ = cmd.MarkFlagRequired("environment")
-	_ = cmd.MarkFlagRequired("cluster")
+	requireFlags(cmd, "environment", "cluster")
 	return cmd
 }
