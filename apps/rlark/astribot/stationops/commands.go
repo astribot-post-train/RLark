@@ -84,6 +84,9 @@ type CommandRoutes struct {
 	Holds    Holds
 }
 
+// unavailable is a receipt's reason until its request is settled.
+const unavailable = "station operations unavailable"
+
 type receipt struct {
 	Request
 	Status  int    `json:"status"`
@@ -186,7 +189,8 @@ func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind comman
 	for i, request := range requests {
 		group.Go(func() error {
 			command := Command{Request: request, Kind: kind, Value: value, Actor: actorOf(ctx)}
-			results[i] = h.submit(ctx, h.Journal, command, "")
+			results[i] = receipt{Request: request, Status: http.StatusServiceUnavailable, Reason: unavailable}
+			results[i].settle(h.submit(ctx, command))
 			return nil
 		})
 	}
@@ -207,7 +211,8 @@ func (h CommandRoutes) restart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	command := Command{Request: request, Kind: kindRestart, Actor: actorOf(r.Context())}
-	result := h.submit(r.Context(), h.Restarts, command, namespace)
+	result := receipt{Request: request, Status: http.StatusServiceUnavailable, Reason: unavailable}
+	result.settle(h.submitRestart(r.Context(), command, namespace))
 	httpjson.Write(w, result.Status, result)
 }
 
@@ -218,23 +223,24 @@ func (request Request) valid() bool {
 		len(validation.IsDNS1123Label(request.ID)) == 0
 }
 
-// submit is the receipt of a command that was to be journalled for a robot.
-func (h CommandRoutes) submit(ctx context.Context, journal Journal, command Command, namespace string) receipt {
-	result := receipt{Request: command.Request, Status: http.StatusServiceUnavailable, Reason: "station operations unavailable"}
-	result.settle(h.record(ctx, journal, command, namespace))
-	return result
+// submit journals a command for the robot, once its target is verified.
+func (h CommandRoutes) submit(ctx context.Context, command Command) (created bool, err error) {
+	if _, err := h.Targets.Resolve(ctx, command.Target); err != nil {
+		return false, err
+	}
+	return h.Journal.Submit(ctx, command, time.Now().UTC())
 }
 
-// record journals a command for a robot, whose agent namespace must be the given one when there is one.
-func (h CommandRoutes) record(ctx context.Context, journal Journal, command Command, namespace string) (created bool, err error) {
+// submitRestart is submit for a restart, whose robot must also be of the agent namespace the request names.
+func (h CommandRoutes) submitRestart(ctx context.Context, command Command, namespace string) (created bool, err error) {
 	owner, err := h.Targets.Resolve(ctx, command.Target)
 	if err != nil {
 		return false, err
 	}
-	if namespace != "" && namespace != owner {
+	if owner != namespace {
 		return false, ErrTarget
 	}
-	return journal.Submit(ctx, command, time.Now().UTC())
+	return h.Restarts.Submit(ctx, command, time.Now().UTC())
 }
 
 func decode(w http.ResponseWriter, r *http.Request, input any) bool {
