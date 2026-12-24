@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -133,7 +134,8 @@ func (s machineStage) preflight(ctx context.Context) (done bool, nodeUID string,
 }
 
 func (s machineStage) canInstall(ctx context.Context, node *ssh.Client, sudo []byte) (done bool, nodeUID string, err error) {
-	if _, err := RunNodeSudoScript(ctx, node, "command -v tar >/dev/null && command -v systemd-run >/dev/null && modprobe wireguard", sudo); err != nil {
+	const check = "command -v tar >/dev/null && command -v systemd-run >/dev/null && modprobe wireguard"
+	if _, err := RunNodeSudoScript(ctx, node, check, sudo); err != nil {
 		return false, "", fmt.Errorf("the machine needs tar, systemd and a kernel with wireguard: %w", err)
 	}
 	return true, "", nil
@@ -158,6 +160,25 @@ func (s machineStage) uplink(ctx context.Context) (done bool, nodeUID string, er
 		return false, "", fmt.Errorf("run the uplink setup on the entry device: %w", err)
 	}
 	return true, "", nil
+}
+
+// published reads a file an addon publishes, in the first of the directories that holds it.
+func (d *InstallerJoinDriver) published(addon, name string) ([]byte, error) {
+	for _, directory := range d.AddonsDirs {
+		root, err := os.OpenRoot(directory)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		data, err := root.ReadFile(filepath.Join(addon, name))
+		_ = root.Close()
+		if !errors.Is(err, os.ErrNotExist) {
+			return data, err
+		}
+	}
+	return nil, os.ErrNotExist
 }
 
 // push sends the installer to the machine unless it has it; done when it has.
@@ -242,7 +263,7 @@ func (s machineStage) existingNode(
 	}
 	// The node was removed while the machine could not be reached:
 	// what it kept of the node goes, and it is installed anew.
-	if _, err := RunNodeSudoScript(ctx, node, staleNodeResetScript, sudo); err != nil {
+	if _, err := RunNodeSudoScript(ctx, node, staleNodeResetScript+kubeadmResetScript, sudo); err != nil {
 		return false, "", fmt.Errorf("reset what the machine kept of removed node %s: %w", seen.Node, err)
 	}
 	return false, "", nil

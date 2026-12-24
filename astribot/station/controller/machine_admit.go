@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -171,21 +170,4 @@ func (r *MachineReconciler) newAdmission(
 			},
 		},
 	}
-}
-
-// admissionLabels are a new node's labels: its class's, those it was admitted
-// with, and its class's numbered ones; own lists those its machine has values
-// of its own for.
-func admissionLabels(
-	class *stationv1alpha1.NodeClass, admitted map[string]string, number int, suffix string,
-) (map[string]string, []string) {
-	labels, own := map[string]string{}, slices.Collect(maps.Keys(admitted))
-	maps.Copy(labels, class.Spec.Labels)
-	maps.Copy(labels, admitted)
-	for key, value := range class.Spec.Naming.Labels {
-		labels[key] = fmt.Sprintf(value, number) + suffix
-		own = append(own, key)
-	}
-	slices.Sort(own)
-	return labels, own
 }

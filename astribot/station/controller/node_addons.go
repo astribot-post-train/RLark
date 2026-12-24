@@ -2,10 +2,7 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -74,23 +71,4 @@ func podReady(pod corev1.Pod) bool {
 	return slices.ContainsFunc(pod.Status.Conditions, func(condition corev1.PodCondition) bool {
 		return condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue
 	})
-}
-
-// published reads a file an addon publishes, in the first of the directories that holds it.
-func (d *InstallerJoinDriver) published(addon, name string) ([]byte, error) {
-	for _, directory := range d.AddonsDirs {
-		root, err := os.OpenRoot(directory)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		data, err := root.ReadFile(filepath.Join(addon, name))
-		_ = root.Close()
-		if !errors.Is(err, os.ErrNotExist) {
-			return data, err
-		}
-	}
-	return nil, os.ErrNotExist
 }

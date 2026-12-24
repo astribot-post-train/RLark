@@ -13,7 +13,6 @@ import (
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -75,7 +74,8 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 		if !reflect.DeepEqual(admission.Spec.Labels, wanted) || !reflect.DeepEqual(admission.Spec.Taints, class.Spec.Taints) {
 			admission.Spec.Labels, admission.Spec.Taints = wanted, class.Spec.Taints
 			if err := r.Client.Update(ctx, admission); err != nil {
-				return reconcile.Result{}, fmt.Errorf("bring NodeAdmission %s/%s to NodeClass %s: %w", admission.Namespace, admission.Name, class.Name, err)
+				return reconcile.Result{}, fmt.Errorf("bring NodeAdmission %s/%s to NodeClass %s: %w",
+					admission.Namespace, admission.Name, class.Name, err)
 			}
 		}
 		if err := r.labelNode(ctx, &class, admission); err != nil {
@@ -84,40 +84,6 @@ func (r *NodeClassReconciler) Reconcile(ctx context.Context, req reconcile.Reque
 	}
 	// A label changed by hand on a management Node is put back at the next pass.
 	return reconcile.Result{RequeueAfter: 5 * time.Minute}, nil
-}
-
-// ownLabels are the keys of the labels the machine has values of its own for:
-// its number, a body that is not the usual one.
-func ownLabels(admission *stationv1alpha1.NodeAdmission) []string {
-	return strings.FieldsFunc(admission.Annotations[stationv1alpha1.MachineOwnLabelsAnnotation], func(r rune) bool { return r == ',' })
-}
-
-// setOwnLabel gives the machine a value of its own for a label, which its class leaves alone.
-func setOwnLabel(admission *stationv1alpha1.NodeAdmission, key, value string) {
-	if admission.Spec.Labels == nil {
-		admission.Spec.Labels = map[string]string{}
-	}
-	admission.Spec.Labels[key] = value
-	own := append(ownLabels(admission), key)
-	slices.Sort(own)
-	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationv1alpha1.MachineOwnLabelsAnnotation, strings.Join(slices.Compact(own), ","))
-}
-
-// classLabels are the class's labels with the machine's own over them.
-func classLabels(class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission) map[string]string {
-	own := ownLabels(admission)
-	labels := map[string]string{}
-	for key, value := range admission.Spec.Labels {
-		if slices.Contains(own, key) {
-			labels[key] = value
-		}
-	}
-	for key, value := range class.Spec.Labels {
-		if !slices.Contains(own, key) {
-			labels[key] = value
-		}
-	}
-	return labels
 }
 
 // labelNode brings the admission's labels, and the name the class shows a node
