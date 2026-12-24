@@ -7,6 +7,8 @@ c=$(mktemp) && curl --connect-timeout 15 -fsSk https://{{.StationAPI}}/v1/bootst
 {{- ""}} && curl -fsS --cacert $c https://{{.StationAPI}}/b/{{.Code}}
 {{- end -}}
 {{- with .Device -}}
-ssh -t {{.User}}@{{.Address}} 'f=$(mktemp) {{template "fetch" $}}/uplink -o $f && echo "{{.SetupDigest}}  $f" | sha256sum -c - && sudo sh $f' && {{end -}}
+ssh -t {{.User}}@{{.Address}} 'f=$(mktemp) {{template "fetch" $}}/uplink -o $f
+{{- ""}} && echo "{{.SetupDigest}}  $f" | sha256sum -c -
+{{- ""}} && sudo sh $f' && {{end -}}
 {{template "fetch" .}} | sudo sh
 {{- /* no line end */ -}}

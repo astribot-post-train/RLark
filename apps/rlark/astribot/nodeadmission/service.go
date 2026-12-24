@@ -83,7 +83,7 @@ func (svc Service) declareAdmission(
 		return written, false, errRetired
 	}
 	admission.Spec = spec
-	dropJoinMarks(&admission, meta.Annotations)
+	replaceJoinMarks(&admission, meta.Annotations)
 	written, refused = svc.update(ctx, &admission)
 	return written, false, refused
 }
@@ -124,7 +124,7 @@ func (svc Service) Reissue(
 	if admission.Spec.JoinKey != "" {
 		join.privateKey = newJoinKey(&admission.Spec)
 	}
-	dropJoinMarks(admission, nil)
+	replaceJoinMarks(admission, nil)
 	written, refused := svc.update(ctx, admission)
 	if refused != nil {
 		return Issued{}, refused
@@ -199,8 +199,9 @@ var joinMarks = []string{
 	v1alpha1.JoinTokenIssuedAnnotation, v1alpha1.SelfHealedAnnotation, v1alpha1.SSHJoinUIDAnnotation,
 }
 
-// dropJoinMarks drops the marks of how the admission's machine was joined (a new code drops them) and sets marks.
-func dropJoinMarks(admission *v1alpha1.NodeAdmission, marks map[string]string) {
+// replaceJoinMarks puts marks in the place of those that say how the admission's machine was joined: a new code has its
+// own.
+func replaceJoinMarks(admission *v1alpha1.NodeAdmission, marks map[string]string) {
 	for _, key := range joinMarks {
 		delete(admission.Annotations, key)
 	}

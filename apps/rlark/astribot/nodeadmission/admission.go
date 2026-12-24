@@ -150,7 +150,7 @@ func ViewOf(admission *v1alpha1.NodeAdmission, now time.Time) View {
 		view.State = StateJoined
 	default:
 		view.State = StateRedeemed
-		view.Stuck = spec.RedeemedAt != nil && now.Sub(spec.RedeemedAt.Time) > joinStuckAfter
+		view.Stuck = now.Sub(spec.RedeemedAt.Time) > joinStuckAfter
 	}
 	// Where the installer stopped on a machine joined by SSH (the Gateway follows its output).
 	if failure := annotations[InstallFailureAnnotation]; failure != "" && view.State != StateJoined {
