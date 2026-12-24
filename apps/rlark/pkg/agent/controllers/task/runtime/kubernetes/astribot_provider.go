@@ -71,13 +71,11 @@ func perNodeConditions(pod *corev1.Pod, node instanceNode) []agentruntime.Instan
 	if node.inUse != "" {
 		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "node", Subject: pod.Spec.NodeName, Reason: "InUse", Message: node.inUse})
 	}
-	if generation, found := pod.Labels["pod-template-generation"]; found {
+	if generation, found := pod.Labels[rollout.TemplateGenerationLabel]; found {
 		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "revision", Subject: pod.Name, Message: generation})
 	}
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
-			conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "instance", Subject: pod.Name, Reason: "Ready"})
-		}
+	if rollout.PodReady(pod) {
+		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "instance", Subject: pod.Name, Reason: "Ready"})
 	}
 	for _, container := range pod.Spec.Containers {
 		conditions = append(conditions, agentruntime.InstanceCondition{Source: "kubernetes", Scope: "image", Subject: container.Name, Message: container.Image})

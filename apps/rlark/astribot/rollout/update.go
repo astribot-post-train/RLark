@@ -26,10 +26,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 )
 
-// templateGenerationLabel is the label the DaemonSet controller gives each Pod:
-// the template generation it was made from.
-const templateGenerationLabel = "pod-template-generation"
-
 // A node's in-use annotation is reported on a change and may be a few seconds
 // behind its machine, a Pod becoming available after its minReadySeconds is no
 // event, and a missed event must not leave a Pod outdated: while any is, the
@@ -256,7 +252,7 @@ func (u *Updater) census(ctx context.Context, daemonSet *appsv1.DaemonSet, pods 
 			continue
 		}
 		c.owned++
-		old := pod.Labels[templateGenerationLabel] != generation
+		old := pod.Labels[TemplateGenerationLabel] != generation
 		if old {
 			c.outdated++
 		}
