@@ -110,10 +110,7 @@ func (r MemberRobot) writeOnce(ctx context.Context, uid string, next intent) err
 			"add", labelPointer(label + "-expires"), strconv.FormatInt(r.IssuedAt.Add(2*time.Minute).Unix(), 10),
 		})
 	}
-	patch, err := json.Marshal(operations)
-	if err != nil {
-		return err
-	}
+	patch, _ := json.Marshal(operations)
 	_, err = r.Nodes.Patch(ctx, r.Name, types.JSONPatchType, patch, metav1.PatchOptions{})
 	return err
 }

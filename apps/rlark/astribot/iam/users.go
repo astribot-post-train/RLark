@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
+	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 )
@@ -98,10 +99,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) error 
 	if req.DisplayName == "" || !s.assignableRole(req.Role) {
 		return errInvalidUser
 	}
-	wasDisabled, disabled := target.Disabled, target.Disabled
-	if req.Disabled != nil {
-		disabled = *req.Disabled
-	}
+	wasDisabled, disabled := target.Disabled, ptr.Deref(req.Disabled, target.Disabled)
 	if target.ID == a.user.ID && (disabled || req.Role != RoleAdmin) {
 		return &refusal{http.StatusBadRequest, "cannot disable or demote the current admin"}
 	}

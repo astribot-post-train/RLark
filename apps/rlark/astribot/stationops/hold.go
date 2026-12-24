@@ -67,10 +67,7 @@ func (h Holds) Update(ctx context.Context, request Request, actor string, action
 		if err != nil || next == current {
 			return err
 		}
-		payload, err := json.Marshal(next)
-		if err != nil {
-			return err
-		}
+		payload, _ := json.Marshal(next)
 		record.Data = map[string]string{"hold": string(payload)}
 		if create {
 			_, err = h.Records.Create(ctx, record, metav1.CreateOptions{})

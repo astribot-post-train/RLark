@@ -39,10 +39,7 @@ func writtenMeanwhile(err error) bool {
 }
 
 func (j KubernetesJournal) Submit(ctx context.Context, command Command, at time.Time) (bool, error) {
-	content, err := json.Marshal(command)
-	if err != nil {
-		return false, err
-	}
+	content, _ := json.Marshal(command)
 	entry := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   commandName(command.Request),
@@ -51,7 +48,7 @@ func (j KubernetesJournal) Submit(ctx context.Context, command Command, at time.
 		Immutable: ptr.To(true),
 		Data:      map[string]string{commandDataKey: string(content), issuedDataKey: at.Format(time.RFC3339Nano)},
 	}
-	_, err = j.Commands.Create(ctx, entry, metav1.CreateOptions{})
+	_, err := j.Commands.Create(ctx, entry, metav1.CreateOptions{})
 	if err == nil {
 		return true, nil
 	}

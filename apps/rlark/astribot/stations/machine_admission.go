@@ -174,8 +174,9 @@ func (a machineAdmission) judge(ctx context.Context, target AdmittedMachine, vie
 
 // checkClass refuses a Machine that is not of the Robot class: by its kind, the class it declares or its host key.
 func checkClass(view Machine, class *stationv1alpha1.NodeClass) error {
+	kind, _ := class.Identity()
 	switch {
-	case class.Spec.Kind != "" && class.Spec.Kind != stationv1alpha1.MachineCategoryRobot:
+	case kind != stationv1alpha1.MachineCategoryRobot:
 		return fmt.Errorf("NodeClass %s is not a Robot profile", class.Name)
 	case view.NodeClass != "" && view.NodeClass != class.Name:
 		return errors.New("the selected NodeClass does not match this candidate")
