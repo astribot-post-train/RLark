@@ -1,5 +1,6 @@
 import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
+import { nodeNetworkKey } from "./nodeNetwork.js";
 
 // The site nodes and the Nodes they stand for share the key "<namespace>/<name>".
 export function keyOf(item: StationItem) {
@@ -12,7 +13,5 @@ export function selectionKey(item: StationItem) {
 }
 
 export function indexNodes(nodes: CRDNode[]) {
-  return Object.fromEntries(
-    nodes.map((node) => [`${node.metadata.namespace}/${node.metadata.name}`, node]),
-  );
+  return Object.fromEntries(nodes.map((node) => [nodeNetworkKey(node), node]));
 }

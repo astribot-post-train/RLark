@@ -23,9 +23,7 @@ export function StorageClusterSelect({
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose();
-      }
+      if (!menuRef.current!.contains(event.target as Node)) onClose();
     };
     document.addEventListener("pointerdown", handlePointerDown);
     return () => document.removeEventListener("pointerdown", handlePointerDown);
@@ -33,7 +31,10 @@ export function StorageClusterSelect({
 
   const countLabel =
     selected.length === 0 ? s.selectClusters : s.selectedClustersCount(selected.length);
-  const allIDs = Array.from(new Set([...options.map((c) => c.id), ...selected])).sort();
+  // A chosen cluster that is no longer offered stays in the list, under its ID.
+  const allIDs = [...new Set([...options.map((cluster) => cluster.id), ...selected])].sort();
+  const toggle = (id: string) =>
+    onChange(selected.includes(id) ? selected.filter((cluster) => cluster !== id) : [...selected, id].sort());
 
   return (
     <div className="form-section">
@@ -56,17 +57,7 @@ export function StorageClusterSelect({
               const checked = selected.includes(id);
               return (
                 <label key={id} className={checked ? "active" : ""}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() =>
-                      onChange(
-                        checked
-                          ? selected.filter((cluster) => cluster !== id)
-                          : [...selected, id].sort(),
-                      )
-                    }
-                  />
+                  <input type="checkbox" checked={checked} onChange={() => toggle(id)} />
                   <span>
                     <strong>{option?.name ?? id}</strong>
                   </span>
