@@ -100,8 +100,8 @@ func UpdateClass(ctx context.Context, client kubernetes.Interface, class Class) 
 	return err
 }
 
-// DeleteClass removes the exact declaration selected by the caller.
-func DeleteClass(ctx context.Context, client kubernetes.Interface, identity *v1.Secret) error {
+// DeleteDeclaration removes the exact declaration, primary or endpoint, that the caller read.
+func DeleteDeclaration(ctx context.Context, client kubernetes.Interface, identity *v1.Secret) error {
 	options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &identity.UID, ResourceVersion: &identity.ResourceVersion}}
 	return client.CoreV1().Secrets(identity.Namespace).Delete(ctx, identity.Name, options)
 }

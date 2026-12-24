@@ -24,7 +24,8 @@ var fsTypePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 func normalizeHostPathStorage(req ClassRequest, stored StoredClass) (StoredClass, error) {
 	directory := strings.TrimSpace(req.Path)
-	if !path.IsAbs(directory) || path.Clean(directory) != directory || directory == "/" || strings.IndexFunc(directory, unicode.IsControl) >= 0 {
+	clean := path.IsAbs(directory) && path.Clean(directory) == directory && strings.IndexFunc(directory, unicode.IsControl) < 0
+	if !clean || directory == "/" {
 		return StoredClass{}, fmt.Errorf("path must be a clean absolute directory other than /")
 	}
 	fsType := strings.TrimSpace(req.FSType)

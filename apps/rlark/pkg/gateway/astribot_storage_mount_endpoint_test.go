@@ -93,9 +93,12 @@ func TestStorageMountEndpointLifecycle(t *testing.T) {
 
 func TestNormalizeMountEndpointRejectsInvalidAndSMB(t *testing.T) {
 	for _, endpoint := range []string{"ftp://internal.example.com", "https://", "https://internal.example.com\nkey=value"} {
-		_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "cloud", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://public.example.com", AccessKeySecret: "secret", Bucket: "bucket", MountEndpoint: endpoint})
+		_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "cloud", Clusters: []string{"cloud"}, Provider: "Other", Endpoint: "https://public.example.com", AccessKeySecret: "secret", Bucket: "bucket", MountSettings: storageconfig.MountSettings{MountEndpoint: endpoint}})
 		require.ErrorContains(t, err, "mount_endpoint")
 	}
-	_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{Name: "nas", Clusters: []string{"cloud"}, Type: "smb", Host: "nas.example.com", Share: "share", Username: "user", Password: "password", MountEndpoint: "https://internal.example.com"})
+	_, err := storageconfig.NormalizeClass(CreateStorageClassRequest{
+		Name: "nas", Clusters: []string{"cloud"}, Type: "smb", Password: "password",
+		MountSettings: storageconfig.MountSettings{Host: "nas.example.com", Share: "share", Username: "user", MountEndpoint: "https://internal.example.com"},
+	})
 	require.ErrorContains(t, err, "mount_endpoint is only supported for S3")
 }

@@ -9,22 +9,13 @@ import (
 
 // ClassView is the public projection of a storage's mount settings and profiles.
 type ClassView struct {
-	Type                    string            `json:"type"`
-	MountEndpoint           string            `json:"mount_endpoint,omitempty"`
+	Type string `json:"type"`
+	MountSettings
 	ClusterMountEndpoints   map[string]string `json:"cluster_mount_endpoints,omitempty"`
-	Prefix                  string            `json:"prefix,omitempty"`
-	VFSCacheMode            string            `json:"vfs_cache_mode,omitempty"`
-	MountProfile            string            `json:"mount_profile,omitempty"`
 	MountOptions            []string          `json:"mount_options"`
 	EffectiveMountOptions   []string          `json:"effective_mount_options"`
 	EffectiveBackendOptions map[string]string `json:"effective_backend_options,omitempty"`
-	Host                    string            `json:"host,omitempty"`
-	Share                   string            `json:"share,omitempty"`
 	SubPath                 string            `json:"subPath,omitempty"`
-	Username                string            `json:"username,omitempty"`
-	Domain                  string            `json:"domain,omitempty"`
-	Path                    string            `json:"path,omitempty"`
-	FSType                  string            `json:"fs_type,omitempty"`
 	// Profiles maps each mount profile a volume can choose to the
 	// StorageClass it gets; the storage's own profile keeps storageClassName.
 	Profiles       map[string]string `json:"profiles,omitempty"`
@@ -38,22 +29,14 @@ func DescribeClass(id string, stored StoredClass) (ClassView, error) {
 	}
 	entry := ClassView{
 		Type:                  stored.Type,
-		MountEndpoint:         stored.MountEndpoint,
+		MountSettings:         stored.MountSettings,
 		ClusterMountEndpoints: stored.ClusterMountEndpoints,
-		Prefix:                stored.Prefix,
-		// Only an S3 storage chooses its cache mode; the others are listed with the usual one.
-		VFSCacheMode:   cmp.Or(stored.VFSCacheMode, "writes"),
-		MountProfile:   stored.MountProfile,
-		Host:           stored.Host,
-		Share:          stored.Share,
-		SubPath:        stored.SubPath,
-		Username:       stored.Username,
-		Domain:         stored.Domain,
-		Path:           stored.Path,
-		FSType:         stored.FSType,
-		Profiles:       view.StorageClasses,
-		DefaultProfile: view.DefaultProfile,
+		SubPath:               stored.SubPath,
+		Profiles:              view.StorageClasses,
+		DefaultProfile:        view.DefaultProfile,
 	}
+	// Only an S3 storage chooses its cache mode; the others are listed with the usual one.
+	entry.VFSCacheMode = cmp.Or(stored.VFSCacheMode, "writes")
 	if stored.Type != storageref.TypeS3 {
 		return entry, nil
 	}

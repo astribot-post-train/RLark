@@ -32,28 +32,19 @@ type ClassRequest struct {
 	Bucket          string `json:"bucket"`
 	Region          string `json:"region"`
 	PathStyle       bool   `json:"path_style"`
-	MountEndpoint   string `json:"mount_endpoint"`
+
+	MountSettings
 	// ClusterMountEndpoints replaces the stored per-cluster endpoints when
 	// given; omitted on update keeps them.
 	ClusterMountEndpoints *map[string]string `json:"cluster_mount_endpoints"`
-	Prefix                string             `json:"prefix"`
-	VFSCacheMode          string             `json:"vfs_cache_mode"`
-	MountProfile          string             `json:"mount_profile"`
 	MountOptions          *[]string          `json:"mount_options"`
 	// CredentialsFrom names an existing S3 storage whose provider, endpoint,
 	// region and access key a new storage uses, so that several mounts of one
 	// bucket (read, archive) are declared without entering the key again.
 	CredentialsFrom string `json:"credentials_from"`
 
-	Host     string `json:"host"`
-	Share    string `json:"share"`
 	SubPath  string `json:"sub_path"`
-	Username string `json:"username"`
 	Password string `json:"password"`
-	Domain   string `json:"domain"`
-
-	Path   string `json:"path"`
-	FSType string `json:"fs_type"`
 }
 
 type RequiredFieldsError struct {
@@ -71,7 +62,9 @@ func requiredStorageClassFields(req ClassRequest, storageType string) []string {
 	case storageref.TypeS3:
 		fields = append(fields, field{"bucket", req.Bucket}, field{"access_key_secret", req.AccessKeySecret})
 	case storageref.TypeSMB:
-		fields = append(fields, field{"host", req.Host}, field{"share", req.Share}, field{"username", req.Username}, field{"password", req.Password})
+		fields = append(fields,
+			field{"host", req.Host}, field{"share", req.Share},
+			field{"username", req.Username}, field{"password", req.Password})
 	case storageref.TypeHostPath:
 		fields = append(fields, field{"path", req.Path})
 	}
@@ -95,13 +88,17 @@ func foreignFields(req ClassRequest, storageType string) []foreignField {
 	hostPathOnly := foreignField{filled(req.Path) || filled(req.FSType), "path and fs_type are only supported for host-path storage"}
 	switch storageType {
 	case storageref.TypeSMB:
+		const s3MountOnly = "prefix and vfs_cache_mode are only supported for S3 storage"
 		return []foreignField{
 			hostPathOnly,
 			{len(ptr.Deref(req.ClusterMountEndpoints, nil)) != 0, "cluster_mount_endpoints is only supported for S3 and host-path storage"},
 			{filled(req.MountEndpoint), "mount_endpoint is only supported for S3 storage"},
+			{filled(req.Prefix), s3MountOnly},
+			{filled(req.VFSCacheMode), s3MountOnly},
 			// Any mount_profile or mount_options, even an empty list, is refused:
 			// an SMB storage keeps none of them.
-			{filled(req.Prefix) || filled(req.VFSCacheMode) || req.MountProfile != "" || req.MountOptions != nil, "prefix and vfs_cache_mode are only supported for S3 storage"},
+			{req.MountProfile != "", s3MountOnly},
+			{req.MountOptions != nil, s3MountOnly},
 		}
 	case storageref.TypeHostPath:
 		refuse := func(name string, filled bool) foreignField {

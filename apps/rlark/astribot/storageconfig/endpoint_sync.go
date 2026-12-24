@@ -51,7 +51,7 @@ func SyncEndpointSecrets(ctx context.Context, client kubernetes.Interface, class
 		}
 	}
 	for name, secret := range current {
-		if err := DeleteClass(ctx, client, secret); err != nil && !errors.IsNotFound(err) {
+		if err := DeleteDeclaration(ctx, client, secret); err != nil && !errors.IsNotFound(err) {
 			return fmt.Errorf("delete storage endpoint declaration %s: %w", name, err)
 		}
 	}

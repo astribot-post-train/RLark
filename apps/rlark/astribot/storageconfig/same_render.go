@@ -21,10 +21,7 @@ var smbPasswordLine = regexp.MustCompile(`(?m)^(\s*pass = ).*$`)
 // rewrites it.
 func sameRender(current, desired map[string][]byte) bool {
 	currentKey, ok := renderKey(current)
-	if !ok {
-		return false
-	}
-	desiredKey, ok := renderKey(desired)
+	desiredKey, _ := renderKey(desired)
 	return ok && currentKey == desiredKey
 }
 
@@ -49,7 +46,8 @@ func renderKey(data map[string][]byte) (string, bool) {
 	for _, object := range objects {
 		var delivery v1.Secret
 		if err := json.Unmarshal(object, &delivery); err == nil && delivery.Type == distribution.DeliverySecretType {
-			parts = append(parts, string(delivery.Data["config"]), string(smbPasswordLine.ReplaceAll(delivery.Data["manifests"], []byte("${1}*"))))
+			manifests := smbPasswordLine.ReplaceAll(delivery.Data["manifests"], []byte("${1}*"))
+			parts = append(parts, string(delivery.Data["config"]), string(manifests))
 			continue
 		}
 		parts = append(parts, string(object))

@@ -24,7 +24,8 @@ import (
 func smbTestRequest() CreateStorageClassRequest {
 	return CreateStorageClassRequest{
 		Name: "nas-post-train", Description: "local nas", Clusters: []string{"rlark-cluster-a"},
-		Type: "smb", Host: "10.11.5.12", Share: "post-train_group", SubPath: "/RL/", Username: "user", Password: "p@ss=word", Domain: "ad.example.com",
+		Type: "smb", SubPath: "/RL/", Password: "p@ss=word",
+		MountSettings: storageconfig.MountSettings{Host: "10.11.5.12", Share: "post-train_group", Username: "user", Domain: "ad.example.com"},
 	}
 }
 

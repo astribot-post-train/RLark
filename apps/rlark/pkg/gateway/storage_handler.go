@@ -222,7 +222,7 @@ func (g *Gateway) deleteStorageClass(c *gin.Context) {
 		respondKubeError(c, fmt.Sprintf("get storage class replication: %v", err), err)
 		return
 	}
-	if err := storageconfig.DeleteClass(c.Request.Context(), g.rawClient, class.Secret); err != nil {
+	if err := storageconfig.DeleteDeclaration(c.Request.Context(), g.rawClient, class.Secret); err != nil {
 		if errors.IsNotFound(err) {
 			respondError(c, http.StatusNotFound, CodeResourceNotFound, "storage class not found")
 			return

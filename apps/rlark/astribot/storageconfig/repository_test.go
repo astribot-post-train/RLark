@@ -18,7 +18,7 @@ import (
 
 func TestClassUpdateDoesNotRetryUsingStaleValues(t *testing.T) {
 	ctx := context.Background()
-	stored := StoredClass{Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, Provider: "Other", MountProfile: storageref.ProfileDefault, Bucket: "bucket", Clusters: []string{"rlark-one"}}
+	stored := StoredClass{Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, Provider: "Other", MountSettings: MountSettings{MountProfile: storageref.ProfileDefault}, Bucket: "bucket", Clusters: []string{"rlark-one"}}
 	identity, err := RenderReplication("default", "sc-0123456789abcdef", stored)
 	require.NoError(t, err)
 	identity.ResourceVersion = "7"
@@ -51,16 +51,16 @@ func TestClassDeleteCarriesIdentityPreconditions(t *testing.T) {
 		require.Equal(t, identity.ResourceVersion, *options.Preconditions.ResourceVersion)
 		return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), identity.Name, fmt.Errorf("replaced concurrently"))
 	})
-	require.True(t, apierrors.IsConflict(DeleteClass(context.Background(), client, identity)))
+	require.True(t, apierrors.IsConflict(DeleteDeclaration(context.Background(), client, identity)))
 }
 
 func TestAddSiteClassRepairsEndpointAfterPartialWrite(t *testing.T) {
 	ctx := context.Background()
 	const namespace, id, cluster = "default", "sc-0123456789abcdef", "rlark-two"
 	stored := StoredClass{
-		Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, Provider: "Other", MountProfile: storageref.ProfileDefault, Bucket: "bucket",
+		Version: DeclarationVersion, Name: "shared", Type: storageref.TypeS3, Provider: "Other", Bucket: "bucket",
 		Endpoint: "https://public.example.com", Clusters: []string{"rlark-one"},
-		MountEndpoint: "https://private.example.com",
+		MountSettings: MountSettings{MountProfile: storageref.ProfileDefault, MountEndpoint: "https://private.example.com"},
 	}
 	identity, err := RenderReplication(namespace, id, stored)
 	require.NoError(t, err)
