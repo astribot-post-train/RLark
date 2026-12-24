@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	clientset "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
@@ -332,7 +333,7 @@ func TestAMachineThatReachesStationAPIJoinsInStages(t *testing.T) {
 	stored, _ := json.Marshal(j)
 	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
 	marks, _ := json.Marshal(admission.Object)
-	if strings.Contains(string(stored), joinPassword) || strings.Contains(string(marks), joinPassword) || admission.GetAnnotations()[stationidentity.AdmissionSSHHostKeyAnnotation] != "SHA256:box" {
+	if strings.Contains(string(stored), joinPassword) || strings.Contains(string(marks), joinPassword) || admission.GetAnnotations()[nodeadmission.SSHHostKeyAnnotation] != "SHA256:box" {
 		t.Fatalf("the password is kept, or the host key is not: %s %s", stored, marks)
 	}
 	for _, script := range s.box.ran {
@@ -505,7 +506,7 @@ func TestTheTunnelIsWaitedForOnTheEvidenceAndTheInstallersFailureStopsTheJoin(t 
 		t.Fatalf("rounds %d", s.rounds)
 	}
 	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
-	if !strings.Contains(admission.GetAnnotations()[stationidentity.AdmissionInstallFailureAnnotation], "FAILED: kubeadm join") {
+	if !strings.Contains(admission.GetAnnotations()[nodeadmission.InstallFailureAnnotation], "FAILED: kubeadm join") {
 		t.Fatalf("annotations %v", admission.GetAnnotations())
 	}
 	if line := s.box.scripts("systemd-run"); len(line) != 1 || !strings.Contains(line[0], "https://10.254.240.1:18443/b/") {
@@ -577,7 +578,7 @@ func TestAnInstallersFailureIsKeptWhenItsNodeIsNotConfirmed(t *testing.T) {
 		t.Fatalf("install %+v", install)
 	}
 	admission, _ := s.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace("agent-a").Get(context.Background(), "box", metav1.GetOptions{})
-	if !strings.Contains(admission.GetAnnotations()[stationidentity.AdmissionInstallFailureAnnotation], "FAILED: 镜像") {
+	if !strings.Contains(admission.GetAnnotations()[nodeadmission.InstallFailureAnnotation], "FAILED: 镜像") {
 		t.Fatalf("annotations %v", admission.GetAnnotations())
 	}
 }

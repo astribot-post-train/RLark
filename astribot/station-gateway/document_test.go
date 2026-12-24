@@ -21,7 +21,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// The same numbers stand in apps/rlark/astribot/stationidentity
+// The same numbers stand in apps/rlark/astribot/stationapi
 // (TestNetworkDocumentProofIsTheGatewaysProof): the two modules share no
 // code, and the proof this program computes must be one Station API takes.
 const (

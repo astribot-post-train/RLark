@@ -6,10 +6,14 @@ import (
 	"net/http"
 	"time"
 
+	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -47,7 +51,7 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 		summary, err = g.networkSummary.Read(c.Request.Context(), clusterID, nodeName)
 	}
 	if err != nil {
-		if errors.Is(err, stationidentity.ErrNetworkCredentialRejected) {
+		if errors.Is(err, stationclient.ErrNetworkCredentialRejected) {
 			respondError(c, http.StatusServiceUnavailable, CodeUpstreamUnavailable, "network summary service authentication failed")
 			return
 		}
@@ -60,11 +64,12 @@ func (g *Gateway) handleNodeNetwork(c *gin.Context) {
 
 // heldNodeNetwork is the network of a robot its vendor holds, from its record.
 func (g *Gateway) heldNodeNetwork(ctx context.Context, namespace string, node *rlarkv1alpha1.Node) (stationidentity.NodeNetworkSummary, error) {
-	enrollment, err := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace).Get(ctx, node.Name, metav1.GetOptions{})
+	enrollments := g.stationClient.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace)
+	enrollment, err := typedobject.Get[stationv1alpha1.NetworkEnrollment](ctx, enrollments, node.Name)
 	if apierrors.IsNotFound(err) {
 		return stationidentity.NodeNetworkSummary{State: "unreported"}, nil
 	} else if err != nil {
 		return stationidentity.NodeNetworkSummary{}, err
 	}
-	return stationidentity.SummaryOf(enrollment, string(node.UID), time.Now()), nil
+	return stationidentity.SummaryOf(&enrollment, string(node.UID), time.Now()), nil
 }

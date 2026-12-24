@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationapi"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
 	"github.com/spf13/cobra"
@@ -63,7 +64,7 @@ func main() {
 	}
 }
 
-func newAPI(o options) (*stationidentity.API, error) {
+func newAPI(o options) (*stationapi.API, error) {
 	config, err := o.kubeConfig.BuildRestConfig()
 	if err != nil {
 		return nil, fmt.Errorf("load management API credentials: %w", err)
@@ -82,30 +83,30 @@ func newAPI(o options) (*stationidentity.API, error) {
 		return nil, fmt.Errorf("read the CA of node admission: %w", err)
 	}
 	registry := stationidentity.NewKubernetesClusterRegistry(management, core, o.credentialsNamespace)
-	namespaces := stationidentity.KubernetesClusterNamespaceResolver{Client: management}
+	namespaces := stationapi.KubernetesClusterNamespaceResolver{Client: management}
 	enrolled := stationidentity.EnrolledKeys(management)
-	documents := stationidentity.NewNetworkDocuments(management, enrolled)
-	return &stationidentity.API{
+	documents := stationapi.NewNetworkDocuments(management, enrolled)
+	return &stationapi.API{
 		Now:                time.Now,
 		Registry:           registry,
 		Documents:          documents,
-		ObservationLimiter: &stationidentity.NodeLimiter{Rate: 1, Burst: 5},
-		Observations: &stationidentity.KubernetesObservationSink{
+		ObservationLimiter: &stationapi.NodeLimiter{Rate: 1, Burst: 5},
+		Observations: &stationapi.KubernetesObservationSink{
 			Client: management, Namespaces: namespaces, Enrolled: enrolled,
 			Admitted: documents.Admitted, Declared: stationidentity.DeclaredNodeKeys(management), Now: time.Now,
 		},
-		Enrollments:       &stationidentity.KubernetesNetworkEnroller{Client: management, Namespaces: namespaces},
-		EnrollmentLimiter: &stationidentity.NodeLimiter{Rate: 1, Burst: 5},
+		Enrollments:       &stationapi.KubernetesNetworkEnroller{Client: management, Namespaces: namespaces},
+		EnrollmentLimiter: &stationapi.NodeLimiter{Rate: 1, Burst: 5},
 		Ready: func(readyCtx context.Context) error {
 			_, err := management.Resource(stationidentity.RLarkClusterGVR).List(readyCtx, metav1.ListOptions{Limit: 1})
 			return err
 		},
-		Bootstrap: &stationidentity.Bootstrap{
+		Bootstrap: &stationapi.Bootstrap{
 			Management: management, Member: registry.MemberClient, ControlPlanes: core.CoreV1().Secrets(stationidentity.ControlPlaneNamespace),
 			CA: ca, BundleFile: o.bundleFile, AddonsDir: o.addonsDir, Now: time.Now,
 		},
 		GatewayCredentialFile: o.gatewayCredentialFile,
-		NetworkSummary:        &stationidentity.NodeNetworkSummaryReader{Registry: registry, Client: management, Namespaces: namespaces, Now: time.Now},
+		NetworkSummary:        &stationapi.NodeNetworkSummaryReader{Registry: registry, Client: management, Namespaces: namespaces, Now: time.Now},
 	}, nil
 }
 

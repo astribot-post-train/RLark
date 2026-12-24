@@ -19,9 +19,11 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodessh"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -395,12 +397,12 @@ func (r *nodeJoinRun) startInstall(ctx context.Context, machine provisioning.Mac
 	login := j.Spec.Machine.User + "@" + net.JoinHostPort(j.Spec.Machine.Address, strconv.Itoa(int(j.Spec.Machine.Port)))
 	joinLabels := map[string]string{}
 	_ = json.Unmarshal([]byte(j.Annotations[nodeJoinInstallLabelsAnnotation]), &joinLabels)
-	request := &stationidentity.IssueAdmissionRequest{
+	request := &nodeadmission.IssueRequest{
 		ClusterID: j.Spec.ClusterID, NodeName: j.Spec.NodeName, Labels: joinLabels,
 		Machine: &stationv1alpha1.NodeMachine{Category: stationv1alpha1.MachineCategoryServer, Model: j.Annotations[NodeJoinModelAnnotation]},
 	}
 	issued, refused := r.g.admissionService().Issue(ctx, j.Spec.RequestedBy, r.namespace, request, map[string]string{
-		stationidentity.AdmissionSSHLoginAnnotation: login, stationidentity.AdmissionSSHHostKeyAnnotation: j.Status.HostKey, stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID),
+		nodeadmission.SSHLoginAnnotation: login, nodeadmission.SSHHostKeyAnnotation: j.Status.HostKey, stationv1alpha1.SSHJoinUIDAnnotation: string(j.UID),
 	})
 	if refused != nil {
 		return fmt.Errorf("issue the join code: %w", refused)
@@ -459,12 +461,13 @@ func (r *nodeJoinRun) followInstall(ctx context.Context, machine provisioning.Ma
 }
 
 // installReadback is the admission's story of the code, and how the line ended.
-func (r *nodeJoinRun) installReadback(ctx context.Context, admission types.NamespacedName, ended string) string {
-	object, err := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(admission.Namespace).Get(ctx, admission.Name, metav1.GetOptions{})
+func (r *nodeJoinRun) installReadback(ctx context.Context, name types.NamespacedName, ended string) string {
+	admissions := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(name.Namespace)
+	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, admissions, name.Name)
 	if err != nil {
 		return ended
 	}
-	view := stationidentity.AdmissionView(object, time.Now())
+	view := nodeadmission.ViewOf(&admission, time.Now())
 	readback := fmt.Sprintf("code issued by %s at %s", view.IssuedBy, view.IssuedAt)
 	if view.RedeemedAt != "" {
 		readback += fmt.Sprintf("; redeemed at %s (admission %s, tunnel %s)", view.RedeemedAt, view.State, view.TunnelAddress)
@@ -478,7 +481,7 @@ func (g *Service) markInstallFailure(admission types.NamespacedName, failure str
 	if len(failure) > 1000 {
 		failure = strings.ToValidUTF8(failure[:1000], "")
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{stationidentity.AdmissionInstallFailureAnnotation: failure}}})
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{nodeadmission.InstallFailureAnnotation: failure}}})
 	if _, err := g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(admission.Namespace).Patch(ctx, admission.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		log.FromContext(ctx).WithName("node-join").Error(err, "mark the install failure on the admission", "admission", admission.String())
 	}
@@ -528,12 +531,13 @@ func (r *nodeJoinRun) station(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (s
 		if enrollment != nil {
 			phase, address = enrollment.Status.Phase, enrollment.Status.Address
 		}
-		admission, err := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(r.namespace).Get(ctx, node, metav1.GetOptions{})
+		admissions := r.g.stationClient.Resource(stationidentity.NodeAdmissionGVR).Namespace(r.namespace)
+		admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](ctx, admissions, node)
 		if err != nil {
 			return false, err
 		}
-		state = stationidentity.AdmissionView(admission, time.Now()).State
-		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && state == "Joined", nil
+		state = nodeadmission.ViewOf(&admission, time.Now()).State
+		return phase == stationv1alpha1.NetworkEnrollmentEnrolled && state == nodeadmission.StateJoined, nil
 	}); err != nil {
 		return "", err
 	}

@@ -15,7 +15,7 @@ import (
 	"k8s.io/utils/lru"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
@@ -112,11 +112,11 @@ func (g *Gateway) initAstribot(ctx context.Context, restConfig *rest.Config) err
 	if len(g.config.RegistryBrowseAllowedHosts) == 0 {
 		return errors.New("--registry-browse-allowed-hosts is required")
 	}
-	g.networkSummary, err = stationidentity.NewNetworkClient(g.config.StationAPIAddress, g.config.StationAPICAFile, g.config.StationGatewayCredentialFile)
+	g.networkSummary, err = stationclient.NewNetworkClient(g.config.StationAPIAddress, g.config.StationAPICAFile, g.config.StationGatewayCredentialFile)
 	if err != nil {
 		return fmt.Errorf("configure Station network summaries: %w", err)
 	}
-	g.stationBootstrap, err = stationidentity.NewBootstrapClient(g.config.StationAPIBootstrapURL, g.config.StationAPIAddress, g.config.StationAPICAFile)
+	g.stationBootstrap, err = stationclient.NewBootstrapClient(g.config.StationAPIBootstrapURL, g.config.StationAPIAddress, g.config.StationAPICAFile)
 	if err != nil {
 		return fmt.Errorf("configure join codes: %w", err)
 	}

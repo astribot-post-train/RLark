@@ -11,14 +11,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // codeMachineWithin is how long a machine has to become the control plane once it redeemed its code.
@@ -31,7 +32,7 @@ var codeWait = 10 * time.Second
 // the new cluster's control plane, once its site is declared. A new code takes the place of the one before. It is
 // answered once, with the line to run on the machine.
 func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
-	var req stationidentity.ReissueAdmissionRequest
+	var req nodeadmission.ReissueRequest
 	if !g.http.DecodeOneJSON(c, maxNodeAdmissionRequestBytes, &req, true) {
 		return
 	}
@@ -55,7 +56,7 @@ func (g *Service) HandleClusterProvisionCode(c *gin.Context) {
 		g.http.RespondKubeError(c, "make the cluster's namespace: "+err.Error(), err)
 		return
 	}
-	issued, refused := g.admissionService().Issue(ctx, g.http.Actor(c), p.Name, &stationidentity.IssueAdmissionRequest{
+	issued, refused := g.admissionService().Issue(ctx, g.http.Actor(c), p.Name, &nodeadmission.IssueRequest{
 		ClusterID: p.Name, NodeName: p.Spec.NodeName, Address: facts.TunnelAddress, TTLSeconds: req.TTLSeconds, Public: true,
 		ControlPlane: &stationv1alpha1.NodeAdmissionControlPlane{
 			Name: facts.ControlPlaneName, PodSubnet: facts.PodSubnet, ServiceSubnet: facts.ServiceSubnet,
@@ -88,9 +89,9 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 		if err == nil {
 			return r.takeControlPlane(ctx, p, secret)
 		}
-		var object *unstructured.Unstructured
+		var admission stationv1alpha1.NodeAdmission
 		if apierrors.IsNotFound(err) {
-			object, err = admissions.Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
+			admission, err = typedobject.Get[stationv1alpha1.NodeAdmission](ctx, admissions, p.Spec.NodeName)
 		}
 		if err != nil {
 			waiting, late := "waiting for a code to be given out", errors.New("no code was given out in an hour: retry, then give one out")
@@ -104,11 +105,11 @@ func (r *provisionRun) awaitCodeMachine(ctx context.Context, p *rlarkv1alpha1.Cl
 			continue
 		}
 		lastCode = time.Now()
-		view := stationidentity.AdmissionView(object, time.Now())
+		view := nodeadmission.ViewOf(&admission, time.Now())
 		switch view.State {
-		case "Expired":
+		case nodeadmission.StateExpired:
 			return "", errors.New("the code expired or was withdrawn before a machine redeemed it: give out another, then retry")
-		case "Pending":
+		case nodeadmission.StatePending:
 			r.line(ctx, stageControlPlane, "waiting for the machine to redeem the code, until "+view.ExpiresAt)
 		default:
 			if redeemed, _ := time.Parse(time.RFC3339, view.RedeemedAt); time.Since(redeemed) > codeMachineWithin {

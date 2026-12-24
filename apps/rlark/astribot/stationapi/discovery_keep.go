@@ -1,0 +1,173 @@
+package stationapi
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
+	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
+	stationnetwork "github.com/rlinf/rlark/astribot/station/network"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
+)
+
+// maxUnclassified is how many Machines without a class a site keeps.
+const maxUnclassified = 512
+
+// discoveryReport keeps the hosts one hub's report names as Machines.
+type discoveryReport struct {
+	// via is the discovery relay of the hub, through which its hosts are reached.
+	site, via, scanID   string
+	includeUnclassified bool
+	now                 time.Time
+	knowledge           siteKnowledge
+	store               dynamic.ResourceInterface
+
+	// What changes as the hosts are kept: the site's Machines, and the names of those this report has written.
+	machines *siteMachines
+	written  map[string]bool
+}
+
+// newDiscoveryReport reads what the site of the scan's hub knows.
+func (d *NetworkDocuments) newDiscoveryReport(ctx context.Context, scan *pendingScan) (*discoveryReport, error) {
+	all := metav1.ListOptions{}
+	enrollments, err := typedobject.List[v1alpha1.NetworkEnrollment](ctx, d.Client.Resource(stationidentity.NetworkEnrollmentGVR), all)
+	if err != nil {
+		return nil, fmt.Errorf("list enrolled members: %w", err)
+	}
+	classes, err := typedobject.List[v1alpha1.NodeClass](ctx, d.Client.Resource(stationidentity.NodeClassGVR), all)
+	if err != nil {
+		return nil, fmt.Errorf("list NodeClasses: %w", err)
+	}
+	admissions, err := typedobject.List[v1alpha1.NodeAdmission](ctx, d.Client.Resource(stationidentity.NodeAdmissionGVR), all)
+	if err != nil {
+		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
+	}
+	store := d.Client.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
+	machines, err := typedobject.List[v1alpha1.Machine](ctx, store, all)
+	if err != nil {
+		return nil, fmt.Errorf("list Machines: %w", err)
+	}
+	hub := scan.hub.Status
+	knowledge := newSiteKnowledge(hub.Site, enrollments, classes, admissions)
+	return &discoveryReport{
+		site: hub.Site, via: net.JoinHostPort(hub.TunnelAddress, strconv.Itoa(stationnetwork.DiscoveryRelayPort)),
+		scanID: scan.ID, includeUnclassified: scan.discovery.IncludeUnclassified, now: d.Now(),
+		knowledge: knowledge, store: store,
+		machines: newSiteMachines(hub.Site, machines, knowledge.classOf), written: map[string]bool{},
+	}, nil
+}
+
+// keep writes what was seen of one host on its Machine, creating it if need be; full says the host was left out
+// because the site has as many unclassified Machines as it may.
+func (r *discoveryReport) keep(ctx context.Context, reported nodeapi.Host) (full bool, err error) {
+	if !validHost(reported) {
+		return false, nil
+	}
+	host := discoveredHost{Host: reported, ip: net.ParseIP(reported.Address), class: r.knowledge.classOf[reported.HostKey]}
+	name := r.machines.nameOf(host)
+	if r.written[name] {
+		return false, nil
+	}
+	machine, err := typedobject.Get[v1alpha1.Machine](ctx, r.store, name)
+	switch {
+	case err == nil:
+		if !r.updates(&machine, host) {
+			return false, nil
+		}
+	case apierrors.IsNotFound(err):
+		if host.class == "" && !r.keepsUnclassified(host) {
+			return false, nil
+		}
+		if host.class == "" && r.machines.unclassified >= maxUnclassified {
+			return true, nil
+		}
+		if machine, err = r.create(ctx, name, host.class); err != nil {
+			return false, fmt.Errorf("keep Machine %s: %w", name, err)
+		}
+	default:
+		return false, fmt.Errorf("read Machine %s: %w", name, err)
+	}
+	if host.class != "" && unclassifiedMachine(&machine) {
+		machine.Spec.NodeClass = host.class
+		if machine, err = typedobject.Update(ctx, r.store, &machine); err != nil {
+			return false, fmt.Errorf("classify unadmitted Machine %s: %w", name, err)
+		}
+	}
+	return false, r.see(ctx, &machine, host)
+}
+
+func (r *discoveryReport) keepsUnclassified(host discoveredHost) bool {
+	return r.includeUnclassified && r.knowledge.mayBeCandidate(host)
+}
+
+// updates says whether what was seen of the host is written on the Machine that has its name.
+func (r *discoveryReport) updates(machine *v1alpha1.Machine, host discoveredHost) bool {
+	entry := machine.Status.Entry
+	// A machine's entry key is continuity evidence after join, never a class match: such a key is not rediscovered
+	// as a generic candidate.
+	known := host.class != "" || entry.HostKeyFingerprint == host.HostKey || r.keepsUnclassified(host)
+	discoveredHere := machine.Spec.Site == r.site && machine.Spec.Source == discoverySource
+	// Hubs on one network all see its machines. A machine stays with the Hub that reported it first in this scan,
+	// so it is not handed between them and looked at anew on every report.
+	anotherHubs := entry.Via != r.via && entry.DiscoveryScanID == r.scanID
+	return known && discoveredHere && !anotherHubs
+}
+
+// create makes the Machine of a host not seen before; one made meanwhile, by another Hub's report, is that Machine.
+func (r *discoveryReport) create(ctx context.Context, name, class string) (v1alpha1.Machine, error) {
+	machine, err := typedobject.Create(ctx, r.store, &v1alpha1.Machine{
+		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Machine"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: identity.StationNamespace},
+		Spec:       v1alpha1.MachineSpec{Site: r.site, Source: discoverySource, NodeClass: class},
+	})
+	if err == nil && class == "" {
+		r.machines.unclassified++
+	}
+	if apierrors.IsAlreadyExists(err) {
+		return typedobject.Get[v1alpha1.Machine](ctx, r.store, name)
+	}
+	return machine, err
+}
+
+// see writes what was seen of the host on its Machine's status.
+func (r *discoveryReport) see(ctx context.Context, machine *v1alpha1.Machine, host discoveredHost) error {
+	// A machine that shows its class's factory key is written with it: station-controller looks at it by that key,
+	// and a machine set up anew is joined again.
+	hostKey := host.HostKey
+	if key := r.knowledge.entryKeyOf[joinedNode{machine.Status.ClusterID, machine.Status.NodeName}]; key != "" && host.class == "" {
+		hostKey = key
+	}
+	lastSeen := metav1.NewTime(r.now)
+	entry := v1alpha1.MachineEntry{Address: host.Address, MAC: strings.ToLower(host.MAC), HostKeyFingerprint: hostKey,
+		Port: int32(host.Port), HostKeyAlgorithm: host.HostKeyAlgorithm, Banner: host.Banner,
+		Via: r.via, LastSeen: &lastSeen, DiscoveryScanID: r.scanID}
+	previous := machine.Status.Entry
+	moved := previous.Address != entry.Address || previous.Port != entry.Port || previous.Via != entry.Via
+	rekeyed := previous.HostKeyFingerprint != entry.HostKeyFingerprint || previous.HostKeyAlgorithm != entry.HostKeyAlgorithm
+	if moved || rekeyed {
+		machine.Status.InspectedAt = nil // it is looked at anew
+	}
+	machine.Status.Entry = entry
+	object, err := typedobject.Encode(machine)
+	if err == nil {
+		_, err = r.store.UpdateStatus(ctx, object, metav1.UpdateOptions{})
+	}
+	if err != nil {
+		return fmt.Errorf("write what was seen of Machine %s: %w", machine.Name, err)
+	}
+	r.written[machine.Name] = true
+	r.machines.addressOf[machine.Name] = host.Address
+	if host.MAC == "" && host.class == "" {
+		r.machines.byHostKey[hostKey] = machine.Name
+	}
+	return nil
+}

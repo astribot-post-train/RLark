@@ -1,16 +1,19 @@
+// Package stationidentity is what the programs of the station network share: the resources they keep, the proof of which
+// Node a Pod runs on, and what a node reports. The station agent is stationagent, Station API stationapi, the codes that
+// admit machines nodeadmission and the Gateway's way to Station API stationclient.
 package stationidentity
 
 import (
 	"context"
+	"net"
 	"time"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -24,7 +27,7 @@ var (
 	SiteNetworkGVR       = v1alpha1.GroupVersion.WithResource("sitenetworks")
 )
 
-// The rlinf.io resources Station API reads.
+// The rlinf.io resources read through a dynamic client.
 var (
 	RLarkClusterGVR = rlarkv1alpha1.GroupVersion.WithResource("clusters")
 	RLarkNodeGVR    = rlarkv1alpha1.GroupVersion.WithResource("nodes")
@@ -33,32 +36,19 @@ var (
 
 // NodeOperationName is the name of the NodeOperation of a request within its cluster.
 func NodeOperationName(clusterID, requestID string) string {
-	return "node-op-" + hexDigest([]byte(clusterID + "\x00" + requestID))[:32]
+	return "node-op-" + HexDigest([]byte(clusterID + "\x00" + requestID))[:32]
 }
 
-// typed reads one of our own objects (or lists) into its API type. The API server has checked the object against
-// the schema made from that type, so it converts.
-func typed[T any](object map[string]interface{}) *T {
-	var value T
-	_ = runtime.DefaultUnstructuredConverter.FromUnstructured(object, &value)
-	return &value
-}
-
-// untyped is a typed object as the dynamic client writes it.
-func untyped(object any) *unstructured.Unstructured {
-	content, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
-	return &unstructured.Unstructured{Object: content}
-}
-
-// timestamp is t as the API writes it, "" when there is none.
-func timestamp(t *metav1.Time) string {
+// Timestamp is t as the API writes it, "" when there is none.
+func Timestamp(t *metav1.Time) string {
 	if t.IsZero() {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
 }
 
-func setAnnotation(object metav1.Object, key, value string) {
+// SetAnnotation sets an annotation of an object, typed or not.
+func SetAnnotation(object metav1.Object, key, value string) {
 	annotations := object.GetAnnotations()
 	if annotations == nil {
 		annotations = map[string]string{}
@@ -68,20 +58,16 @@ func setAnnotation(object metav1.Object, key, value string) {
 }
 
 // ReadSiteNetwork reads the SiteNetwork; an empty one when none is declared.
-func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*unstructured.Unstructured, error) {
-	network, err := station.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace).Get(ctx, "default", metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return &unstructured.Unstructured{Object: map[string]interface{}{}}, nil
+func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*v1alpha1.SiteNetwork, error) {
+	siteNetworks := station.Resource(SiteNetworkGVR).Namespace(identity.StationNamespace)
+	network, err := typedobject.Get[v1alpha1.SiteNetwork](ctx, siteNetworks, "default")
+	if err != nil && !apierrors.IsNotFound(err) {
+		return nil, err
 	}
-	return network, err
+	return &network, nil
 }
 
-// siteDiscovery is the discovery the SiteNetwork declares for the site; a disabled one when it declares none.
-func siteDiscovery(network *v1alpha1.SiteNetwork, site string) v1alpha1.SiteNetworkDiscovery {
-	for _, entry := range network.Spec.Sites {
-		if entry.Name == site && entry.Discovery != nil {
-			return *entry.Discovery
-		}
-	}
-	return v1alpha1.SiteNetworkDiscovery{}
+// IsIPv4 says whether address is an IPv4 address.
+func IsIPv4(address string) bool {
+	return net.ParseIP(address).To4() != nil
 }

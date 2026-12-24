@@ -9,6 +9,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/nodeadmission"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -95,7 +96,7 @@ func (g *Service) retireJoinAdmission(ctx context.Context, j *rlark.NodeJoin, na
 	if receipt.AdmissionUID != "" && receipt.AdmissionUID != uid {
 		return admissionCleanupConflict(j, "the Admission identity does not match the original cleanup")
 	}
-	marker := admission.Annotations[stationidentity.AdmissionCleanupAnnotation]
+	marker := admission.Annotations[nodeadmission.CleanupAnnotation]
 	if (receipt.AdmissionUID != "" || marker != "") && marker != string(j.UID) {
 		return admissionCleanupConflict(j, "the Admission retirement owner changed")
 	}
@@ -103,7 +104,7 @@ func (g *Service) retireJoinAdmission(ctx context.Context, j *rlark.NodeJoin, na
 		return admissionCleanupConflict(j, "the original Admission is still being deleted; retry cleanup")
 	}
 	if marker == "" {
-		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, stationidentity.AdmissionCleanupAnnotation, string(j.UID))
+		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, nodeadmission.CleanupAnnotation, string(j.UID))
 		admission.Spec.ExpiresAt = retiredAdmissionExpiry
 		retired, err := typedobject.Update(ctx, resource, admission)
 		if err != nil {

@@ -1,0 +1,109 @@
+package stationapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+type summaryReaderStub struct {
+	nodeUID string
+	err     error
+}
+
+func (s summaryReaderStub) Authenticate(context.Context, string) (stationidentity.Evidence, error) {
+	return stationidentity.Evidence{}, errors.New("not used")
+}
+
+func (s summaryReaderStub) CurrentNodeUID(context.Context, string) (string, error) {
+	return s.nodeUID, s.err
+}
+
+type summaryRegistryStub struct {
+	reader stationidentity.IdentityReader
+}
+
+func (s summaryRegistryStub) Reader(context.Context, string) (stationidentity.IdentityReader, error) {
+	return s.reader, nil
+}
+
+func TestNetworkSummaryEndpointRequiresDedicatedCredential(t *testing.T) {
+	registry := summaryRegistryStub{summaryReaderStub{nodeUID: "node-uid"}}
+	credentialFile := filepath.Join(t.TempDir(), "token")
+	api := &API{Registry: registry, NetworkSummary: &NodeNetworkSummaryReader{Registry: registry, Client: testDynamicClient(), Namespaces: observationNamespaceMap{"cluster": "ns"}, Now: time.Now}, GatewayCredentialFile: credentialFile}
+	for _, tc := range []struct {
+		name, credential, token string
+		status                  int
+	}{
+		{"wrong", strings.Repeat("a", 32), strings.Repeat("b", 32), http.StatusUnauthorized},
+		{"correct", strings.Repeat("a", 32) + "\n", strings.Repeat("a", 32), http.StatusOK},
+		{"a credential too short to be one", "a", "a", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(credentialFile, []byte(tc.credential), 0600); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/internal/node-network", strings.NewReader(`{"cluster_id":"cluster","node_name":"node"}`))
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			req.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			api.Handler().ServeHTTP(response, req)
+			if response.Code != tc.status {
+				t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+// The summary is of the Node in the cluster now: a record of another Node UID,
+// of a removed node, or with another Node's report, says nothing of it.
+func TestNodeNetworkSummaryIsOfTheCurrentNodesOwnFreshReport(t *testing.T) {
+	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	record := func(recorded, reported string, retired bool, received time.Time) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "station.rlark.io/v1alpha1", "kind": "NetworkEnrollment",
+			"metadata": map[string]interface{}{"namespace": "ns", "name": "node"},
+			"spec":     map[string]interface{}{"clusterID": "cluster", "nodeUID": recorded, "retired": retired},
+			"status": map[string]interface{}{"observation": map[string]interface{}{"nodeUID": reported, "reportedAt": received.Format(time.RFC3339), "wireguard": map[string]interface{}{"interface": "st-wg0", "addresses": []interface{}{"10.254.240.1/32"},
+				"peers": []interface{}{map[string]interface{}{"name": "robot-01/s1u-01-x86", "receivedBytes": int64(148)}}}}},
+		}}
+	}
+	for _, tc := range []struct {
+		name     string
+		objects  []runtime.Object
+		expected string
+		fail     bool
+	}{
+		{"no record", nil, "unreported", false},
+		{"fresh", []runtime.Object{record("node-uid", "node-uid", false, now)}, "current", false},
+		{"stale", []runtime.Object{record("node-uid", "node-uid", false, now.Add(-91*time.Second))}, "stale", false},
+		{"record of another Node", []runtime.Object{record("old", "old", false, now)}, "unreported", false},
+		{"report of another Node", []runtime.Object{record("node-uid", "old", false, now)}, "unreported", false},
+		{"removed", []runtime.Object{record("node-uid", "node-uid", true, now)}, "unreported", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NodeNetworkSummaryReader{Registry: summaryRegistryStub{summaryReaderStub{nodeUID: "node-uid"}}, Client: testDynamicClient(tc.objects...), Namespaces: observationNamespaceMap{"cluster": "ns"}, Now: func() time.Time { return now }}
+			got, err := s.Read(context.Background(), "cluster", "node")
+			if (err != nil) != tc.fail || (!tc.fail && got.State != tc.expected) {
+				t.Fatalf("result = %+v, err = %v", got, err)
+			}
+			if tc.expected == "current" && (got.Interface != "st-wg0" || len(got.Addresses) != 1) {
+				t.Fatalf("summary = %+v", got)
+			}
+		})
+	}
+	denied := NodeNetworkSummaryReader{Registry: summaryRegistryStub{summaryReaderStub{err: stationidentity.ErrIdentityDenied}}, Client: testDynamicClient(), Namespaces: observationNamespaceMap{"cluster": "ns"}}
+	if _, err := denied.Read(context.Background(), "cluster", "node"); !errors.Is(err, stationidentity.ErrIdentityDenied) {
+		t.Fatalf("a Node that is not there: %v", err)
+	}
+}
