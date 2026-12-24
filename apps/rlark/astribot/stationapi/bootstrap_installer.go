@@ -3,10 +3,10 @@ package stationapi
 import (
 	_ "embed"
 	"fmt"
-	"html/template"
 	"io"
 	"net/http"
 	"os"
+	"text/template"
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"

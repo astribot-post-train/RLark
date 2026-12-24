@@ -267,14 +267,16 @@ func TestBootstrapServesTheClassUplinkSetupForAnUnredeemedCode(t *testing.T) {
 		admission("gpu-8", "robot-s1u", "gpu", "gpucode"), admission("out", "escape", "escape", "escapecode"), admission("s1u-04-x86", "robot-s1u", "built-in", "builtincode"),
 		class("s1u", uplink("bootstrap/orin-uplink.sh")), class("gpu", map[string]interface{}{}), class("escape", uplink("../../secret")),
 		class("built-in", map[string]interface{}{"uplink": map[string]interface{}{"setup": map[string]interface{}{"addon": "s1u-robot", "path": "bootstrap/orin-uplink.sh"}}}))
-	b := &Bootstrap{Management: management, AddonsDir: addons + "/addons", CA: []byte("the CA\n"), Now: func() time.Time { return now }}
+	// The base64 of a CA holds '+', which has to reach the shell as it is.
+	ca := "-----BEGIN CERTIFICATE-----\nMIIB+zCC/w==\n-----END CERTIFICATE-----\n"
+	b := &Bootstrap{Management: management, AddonsDir: addons + "/addons", CA: []byte(ca), Now: func() time.Time { return now }}
 	get := func(path string) (int, string) {
 		recorder := httptest.NewRecorder()
 		b.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 		return recorder.Code, recorder.Body.String()
 	}
 
-	if status, body := get("/v1/bootstrap/ca"); status != http.StatusOK || body != "the CA\n" {
+	if status, body := get("/v1/bootstrap/ca"); status != http.StatusOK || body != ca {
 		t.Fatalf("the CA, byte for byte: %d %q", status, body)
 	}
 	if status, body := get("/b/robotcode/uplink"); status != http.StatusOK || body != setup {
@@ -296,6 +298,7 @@ func TestBootstrapServesTheClassUplinkSetupForAnUnredeemedCode(t *testing.T) {
 	// The installer is loaded only when the machine does not hold the one of Station API's sha256, resumed when the
 	// download breaks off, checked by its sha256 before it is unpacked, and not kept beside what it unpacks to.
 	if status, body := get("/b/robotcode"); status != http.StatusOK ||
+		!strings.Contains(body, "cat > $B/station-api-ca.crt <<'RLARK_CA'\n"+ca+"RLARK_CA\n") ||
 		!strings.Contains(body, "RLARK_CODE=robotcode") ||
 		!strings.Contains(body, `want=$(curl -fsS --cacert $B/station-api-ca.crt https://example.com/v1/bootstrap/bundle.sha256)`) ||
 		!strings.Contains(body, `if [ "$(cat $B/bundle.sha256 2>/dev/null)" = "$want" ]`) ||
