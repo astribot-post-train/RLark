@@ -61,7 +61,11 @@ restart_machine() {
   docker restart "$P-$1" >/dev/null
   sleep 25
   tunnels
-  on "$1" sh -c 'echo "after the restart of the machine: kubelet $(systemctl is-active kubelet), API port $(ss -Hltn "sport = :6443" | wc -l) listeners, etcd port $(ss -Hltn "sport = :2379" | wc -l), snapshot service $(systemctl is-active rlark-control-plane-handover)"'
+  on "$1" sh -c '
+    listeners() { ss -Hltn "sport = :$1" | wc -l; }
+    echo "after the restart of the machine: kubelet $(systemctl is-active kubelet)," \
+      "API port $(listeners 6443) listeners, etcd port $(listeners 2379)," \
+      "snapshot service $(systemctl is-active rlark-control-plane-handover)"'
 }
 # takeover_to A B: A hands its control plane over; B, a worker of the cluster,
 # takes it from A's last snapshot; the site network gives the name to B. The

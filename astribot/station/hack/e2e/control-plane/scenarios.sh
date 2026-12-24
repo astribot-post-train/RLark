@@ -72,18 +72,12 @@ workstation() {
 }
 
 # witness: what must be the same before and after on the workstation.
-witness() {
-  local node=${1:-ws}
-  on "$node" sh -c 'echo "process: pid $(systemctl show desktop-process -p MainPID --value) started $(systemctl show desktop-process -p ActiveEnterTimestamp --value)"
-    echo "container: pid $(ctr -n desktop task ls | awk "/desktop/ {print \$2, \$3}") started $(ps -o lstart= -p $(ctr -n desktop task ls | awk "/desktop/ {print \$2}"))"
-    echo "machine containerd: pid $(systemctl show containerd -p MainPID --value) started $(systemctl show containerd -p ActiveEnterTimestamp --value)"
-    echo "tunnel: $(ip -4 -o addr show dev st-wg0 | awk "{print \$4}") ifindex $(cat /sys/class/net/st-wg0/ifindex) $(cat /var/lib/station/wg/private.key | sha256sum | cut -c1-12)"'
-}
+witness() { on "${1:-ws}" sh -s < "$HERE/control-plane/on-machine/witness.sh"; }
 
 # probe FROM ADDRESS PORT SECONDS: one TCP connection a second through the
 # tunnel; prints how many did not get an answer (refused is an answer).
 probe() {
-  on "$1" bash -c "lost=0; for i in \$(seq $4); do timeout 1 bash -c 'echo > /dev/tcp/$2/$3' 2>&1 | grep -q -v refused && lost=\$((lost+1)); sleep 1; done; echo \"tunnel probe $1 -> $2: \$lost of $4 lost\""
+  echo "tunnel probe $1 -> $2: $(on "$1" bash -s "$2" "$3" "$4" < "$HERE/control-plane/on-machine/tunnel_probe.sh")"
 }
 
 # robots [CONTROL_PLANE]: robot1 and robot2, robots' computers on the network,
@@ -113,7 +107,8 @@ move() {
   from_cluster() { k "$from" "$@"; }
   IMAGE=$INSTALLER migrate_job from_cluster "node-migrate-$node" "$node" "$P-station-api:18443" "$code" "$D/pki/ca.crt"
   stamp "$node: the move is running on the node"
-  until on "$node" sh -c '! systemctl is-active -q rlark-node-migrate && grep -q -E "^Done|old kubelet is started" /var/lib/rlark/bootstrap/install.log' 2>/dev/null; do sleep 2; done
+  until on "$node" sh -c '! systemctl is-active -q rlark-node-migrate &&
+    grep -q -E "^Done|old kubelet is started" /var/lib/rlark/bootstrap/install.log' 2>/dev/null; do sleep 2; done
   on "$node" cat /var/lib/rlark/bootstrap/install.log | sed 's/^/    /'
   stamp "$node: the installer ended $(since "$t0") after the Job was made"
 }
@@ -138,8 +133,8 @@ refusals() {
   refusal "a name the site network gives another machine" CONTROL_PLANE_NAME=$OFFICE "${ROBOT_SUBNETS[@]}"
   refusal "a pod network in use on the machine's networks" CONTROL_PLANE_NAME=$ROBOT POD_SUBNET=172.18.0.0/16 SERVICE_SUBNET=10.243.0.0/16
   refusal "more reserved than the machine has" CONTROL_PLANE_NAME=$ROBOT "${ROBOT_SUBNETS[@]}" SYSTEM_RESERVED_MEMORY=4096Gi
-  on "$node" sh -c 'nohup sh -c "exec -a port-holder sleep 600" >/dev/null 2>&1 &
-    python3 -c "import socket,time; s=socket.socket(); s.bind((\"0.0.0.0\",2379)); s.listen(); time.sleep(60)" >/dev/null 2>&1 &'
+  on "$node" python3 -c 'import socket, time
+s = socket.socket(); s.bind(("0.0.0.0", 2379)); s.listen(); time.sleep(60)' >/dev/null 2>&1 &
   sleep 1
   refusal "etcd's port in use" CONTROL_PLANE_NAME=$ROBOT "${ROBOT_SUBNETS[@]}"
   on "$node" pkill -f "s.bind" || true
@@ -152,15 +147,7 @@ refusals() {
 # fingerprints are printed for a comparison across a move.
 addresses() {
   local node=$1
-  on "$node" sh -c '
-    for address in $(ip -4 -o addr show | awk "\$2 != \"lo\" && \$2 != \"st-wg0\" && \$2 != \"tunl0\" && \$2 !~ /^cali/ {print \$4}" | cut -d/ -f1); do
-      grep -r -l -w -F "$address" /etc/kubernetes /var/lib/kubelet/kubeadm-flags.env /var/lib/kubelet/config.yaml 2>/dev/null | sed "s/^/HOLDS $address: /"
-      for c in /etc/kubernetes/pki/*.crt /etc/kubernetes/pki/etcd/*.crt; do openssl x509 -in $c -noout -ext subjectAltName 2>/dev/null | grep -q -w -F "$address" && echo "HOLDS $address: $c"; done
-    done
-    for c in apiserver etcd/server etcd/peer; do echo "$c: $(openssl x509 -in /etc/kubernetes/pki/$c.crt -noout -ext subjectAltName | tail -1 | tr -s " ")"; done
-    for c in /etc/kubernetes/pki/*.crt /etc/kubernetes/pki/etcd/*.crt; do echo "$(openssl x509 -in $c -noout -fingerprint -sha256 | cut -d= -f2 | cut -c1-23) $c"; done
-    grep -h "server:" /etc/kubernetes/*.conf | sort | uniq -c
-    grep -h -E "advertise|listen-(client|peer)|initial-cluster=" /etc/kubernetes/manifests/etcd.yaml /etc/kubernetes/manifests/kube-apiserver.yaml'
+  on "$node" sh -s < "$HERE/control-plane/on-machine/addresses.sh"
   on "$node" sh -c '. /var/lib/rlark/bootstrap/lib-etcd.sh; PATH=/opt/rlark/bin:$PATH etcdctl "$1" member list' - "$node"
   k "$node" get endpoints kubernetes -o jsonpath='{"kubernetes endpoints: "}{.subsets[*].addresses[*].ip}{"\n"}'
   k "$node" -n kube-system get configmap kubernetes-services-endpoint -o jsonpath='{"calico reaches the API at: "}{.data.KUBERNETES_SERVICE_HOST}:{.data.KUBERNETES_SERVICE_PORT}{"\n"}'
@@ -185,7 +172,7 @@ relocate() {
   docker start "$P-ws" >/dev/null
   until on ws systemctl is-active rlark-station-gateway >/dev/null 2>&1; do sleep 0.5; done
   tunnels
-  until k ws get --raw /readyz >/dev/null 2>&1; do sleep 1; done
+  until api_ready "k ws"; do sleep 1; done
   stamp "ws is at ${IP[ws]} now; its API answered $(since "$t0") after the machine was switched off"
   k ws wait --for=condition=Ready node --all --timeout=300s
   stamp "every node Ready $(since "$t0") after the machine was switched off"
@@ -199,7 +186,10 @@ reboot() {
   until on "$node" systemctl is-active kubelet >/dev/null 2>&1; do sleep 0.5; done
   # The agent stores the node's document again; until then the tunnel runs on the last one applied.
   tunnels
-  calico() { k ws -n kube-system get pods -l k8s-app=calico-node --field-selector "spec.nodeName=$node" -o jsonpath="{.items[0].status.containerStatuses[0].$1}" 2>/dev/null; }
+  calico() {
+    k ws -n kube-system get pods -l k8s-app=calico-node --field-selector "spec.nodeName=$node" \
+      -o jsonpath="{.items[0].status.containerStatuses[0].$1}" 2>/dev/null
+  }
   calico_restarted() {
     started=$(calico state.running.startedAt) || return 1
     [[ -n $started && $(date -d "$started" +%s) -ge ${t0%.*} && $(calico ready) == true ]]
