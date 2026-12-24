@@ -60,7 +60,7 @@ func (g *Gateway) verifiedSubmitter(c *gin.Context, resource string) (workloadSu
 	if resource != "jobs" && resource != "workflows" {
 		return workloadSubmitter{}, nil
 	}
-	subject := c.GetString(authSubjectKey)
+	subject := actorOf(c)
 	account, machine := strings.CutPrefix(subject, serviceAccountSubject)
 	raw := c.GetHeader(submission.Header)
 	if raw == "" {

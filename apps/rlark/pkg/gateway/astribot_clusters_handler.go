@@ -113,7 +113,7 @@ func (g *Gateway) setClusterField(c *gin.Context, field, now string, set func(*r
 		was, err = set(cluster)
 		return err
 	})
-	log.FromContext(c.Request.Context()).WithName("audit").Info(field, "action", "set", "actor", c.GetString(authSubjectKey),
+	log.FromContext(c.Request.Context()).WithName("audit").Info(field, "action", "set", "actor", actorOf(c),
 		"cluster", c.Param("cluster_id"), "was", was, "now", now, "set", c.Writer.Status() == http.StatusOK)
 }
 

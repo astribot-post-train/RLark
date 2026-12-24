@@ -19,9 +19,8 @@ func (g *Gateway) handleCreateNodeOperation(c *gin.Context) {
 	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
 		return
 	}
-	operation, created, refused := g.machineRequests().Remove(c.Request.Context(), request, c.GetString(authSubjectKey))
-	if refused != nil {
-		respondRefusal(c, refused)
+	operation, created, refused := g.machineRequests().Remove(c.Request.Context(), request, actorOf(c))
+	if answerRefusal(c, refused) {
 		return
 	}
 	if created {
@@ -56,8 +55,7 @@ func (g *Gateway) handleGetNodeOperation(c *gin.Context) {
 		return
 	}
 	op, err := g.nodeOperations(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if refused := refuse.Lookup(err, "node operation not found", "node operation lookup failed"); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refuse.Lookup(err, "node operation not found", "node operation lookup failed")) {
 		return
 	}
 	c.JSON(http.StatusOK, safeNodeOperation(op))

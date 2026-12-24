@@ -126,7 +126,7 @@ func (g *Gateway) handleStartDiscoveryScan(c *gin.Context) {
 	}
 	if created {
 		log.FromContext(ctx).WithName("audit").Info("site discovery scan started",
-			"actor", c.GetString(authSubjectKey), "site", site, "scan", result.ID)
+			"actor", actorOf(c), "site", site, "scan", result.ID)
 	}
 	status := http.StatusOK
 	if result.Phase == "Running" {

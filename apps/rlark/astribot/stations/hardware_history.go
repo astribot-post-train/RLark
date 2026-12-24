@@ -12,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // hardwareMetrics are the expressions, by the series selector, of the metrics that have a history.
@@ -52,12 +54,12 @@ type hardwareTrace struct {
 func (r HardwareRoutes) hardwareHistory(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	if c.GetString("auth.role") != "admin" {
-		r.RespondError(c, http.StatusForbidden, Forbidden, "administrator required")
+		r.RespondRefusal(c, refuse.New(http.StatusForbidden, "", "administrator required"))
 		return
 	}
 	request, ok := parseHardwareHistory(c)
 	if !ok {
-		r.RespondError(c, http.StatusBadRequest, InvalidQuery, "expected namespace, metric and hours (1, 6 or 24)")
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidQuery, "expected namespace, metric and hours (1, 6 or 24)"))
 		return
 	}
 	agent, ok := r.robotCluster(c)
@@ -68,7 +70,7 @@ func (r HardwareRoutes) hardwareHistory(c *gin.Context) {
 	defer cancel()
 	trace, err := r.readHardwareTrace(ctx, agent, request)
 	if err != nil {
-		r.RespondError(c, http.StatusServiceUnavailable, UpstreamUnavailable, "hardware history unavailable")
+		r.RespondRefusal(c, refuse.New(http.StatusServiceUnavailable, "", "hardware history unavailable"))
 		return
 	}
 	c.JSON(http.StatusOK, trace)

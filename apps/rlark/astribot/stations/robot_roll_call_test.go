@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 )
 
@@ -100,8 +101,8 @@ func TestRollCallRequiresSingleUIDBoundTarget(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	routes := RobotRoutes{
 		TenantScope: func(*gin.Context) (func(metav1.Object) bool, bool) { return nil, true },
-		RespondError: func(c *gin.Context, status int, _ ErrorKind, reason string) {
-			c.String(status, reason)
+		RespondRefusal: func(c *gin.Context, refused *refuse.Refusal) {
+			c.String(refused.Status, refused.Message)
 		},
 	}
 	router := gin.New()

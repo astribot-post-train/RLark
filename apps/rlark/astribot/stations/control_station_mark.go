@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 const (
@@ -24,7 +25,7 @@ type StationMark struct {
 }
 
 // marked refuses a robot whose station is marked.
-func marked(node *rlarkv1alpha1.Node) *refusal {
+func marked(node *rlarkv1alpha1.Node) *refuse.Refusal {
 	if mark := node.Labels[StationMarkLabel]; mark != "" {
 		return busy("the station is marked "+mark, map[string]any{"mark": mark})
 	}
@@ -38,20 +39,21 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 		Holder string  `json:"holder"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || request.Mark == nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "mark must be repair, disabled or an empty string")
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, "mark must be repair, disabled or an empty string"))
 		return
 	}
 	mark, reason := *request.Mark, strings.TrimSpace(request.Reason)
 	known := mark == "" || (mark == "repair" || mark == "disabled") && reason != ""
 	if !known || len(reason) > 1000 {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, "repair and disabled require a reason of up to 1000 bytes")
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
+			"repair and disabled require a reason of up to 1000 bytes"))
 		return
 	}
 	if !r.AuthorizeNode(c, c.Query("namespace"), c.Param("name")) {
 		return
 	}
 	next := StationMark{Mark: mark, Reason: reason, By: r.Actor(c)}
-	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+	r.writeNode(c, "station mark", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
 		next.At = time.Now().UTC()
 		return next.on(node, request.Holder)
 	})
@@ -59,7 +61,7 @@ func (r ControlRoutes) setMark(c *gin.Context) {
 
 // on is the mark on a robot's Node ("" takes it away), or why it cannot be. A holder, when given, may not mark a robot
 // another one holds.
-func (next StationMark) on(node *rlarkv1alpha1.Node, holder string) (nodeWrite, *refusal) {
+func (next StationMark) on(node *rlarkv1alpha1.Node, holder string) (nodeWrite, *refuse.Refusal) {
 	if refused := notRobot(node); refused != nil {
 		return nodeWrite{}, refused
 	}

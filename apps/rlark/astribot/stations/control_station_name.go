@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,7 +40,7 @@ func (r ControlRoutes) setName(c *gin.Context) {
 		Station string `json:"station"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil || !stationNamePattern.MatchString(request.Station) {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody, stationNameDescriptor)
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody, stationNameDescriptor))
 		return
 	}
 	ctx, name, namespace := c.Request.Context(), c.Param("name"), c.Query("namespace")
@@ -76,22 +77,22 @@ func (r ControlRoutes) keepStation(ctx context.Context, namespace, name, station
 	admissions := r.Admissions(namespace)
 	list, err := typedobject.List[stationv1alpha1.NodeAdmission](ctx, admissions, metav1.ListOptions{})
 	if err != nil {
-		return badGateway("NodeAdmission request failed")
+		return refuse.Unavailable("NodeAdmission request failed")
 	}
 	if holder := stationHolder(name, station, others.Items, list); holder != "" {
-		return refuse(http.StatusConflict, Conflict, station+" is the Station of "+holder)
+		return refuse.Conflict(station + " is the Station of " + holder)
 	}
 	index := slices.IndexFunc(list, func(admission stationv1alpha1.NodeAdmission) bool { return admission.Name == name })
 	if index < 0 {
 		// The admissions are where the station-controller sees which Stations are taken.
-		return refuse(http.StatusConflict, Conflict, name+" has no NodeAdmission to keep its Station")
+		return refuse.Conflict(name + " has no NodeAdmission to keep its Station")
 	}
 	_, err = admissions.Patch(ctx, name, types.MergePatchType, stationAdmissionPatch(list[index], station), metav1.PatchOptions{})
 	if apierrors.IsConflict(err) {
-		return refuse(http.StatusConflict, Conflict, "the admission changed meanwhile; try again")
+		return refuse.Conflict("the admission changed meanwhile; try again")
 	}
 	if err != nil {
-		return badGateway("NodeAdmission request failed")
+		return refuse.Unavailable("NodeAdmission request failed")
 	}
 	return nil
 }

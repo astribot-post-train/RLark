@@ -80,7 +80,7 @@ func (s *cameraWHEPSession) streamPath() string {
 }
 
 func cameraWHEPOwner(c *gin.Context) string {
-	return c.GetString(authSubjectKey) + "\x00" + cameraStreamOwner(c)
+	return actorOf(c) + "\x00" + cameraStreamOwner(c)
 }
 
 // cameraWHEPRequest reads a WHEP offer for a camera of a robot node and the session it asks for. On failure it has

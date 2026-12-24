@@ -42,8 +42,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "use the UID-bound action to clear this conflicting enrollment")
 		return
 	}
-	if refused := g.stationInUse(ctx, &record); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, g.stationInUse(ctx, &record)) {
 		return
 	}
 	uid, version := record.UID, record.ResourceVersion
@@ -57,7 +56,7 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 		return
 	}
 	log.FromContext(ctx).WithName("audit").Info("site node", "action", "delete",
-		"actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name)
+		"actor", actorOf(c), "cluster", clusterID, "node", name)
 	c.Status(http.StatusOK)
 }
 
@@ -98,7 +97,7 @@ func (g *Gateway) handleForgetConflictingStation(c *gin.Context) {
 		respondUnavailable(c, stationRequestFailed)
 	default:
 		log.FromContext(ctx).WithName("audit").Info("site node", "action", "forget-conflict",
-			"actor", c.GetString(authSubjectKey), "cluster", clusterID, "node", name, "recordUID", uid)
+			"actor", actorOf(c), "cluster", clusterID, "node", name, "recordUID", uid)
 		c.Status(http.StatusOK)
 	}
 }

@@ -36,9 +36,8 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
 		return
 	}
-	operation, refused := g.machineRequests().Rejoin(c.Request.Context(), c.Param("name"), request, c.GetString(authSubjectKey))
-	if refused != nil {
-		respondRefusal(c, refused)
+	operation, refused := g.machineRequests().Rejoin(c.Request.Context(), c.Param("name"), request, actorOf(c))
+	if answerRefusal(c, refused) {
 		return
 	}
 	c.Header("Location", nodeOperationPath(operation.GetName(), request.ClusterID))
@@ -57,8 +56,7 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 
 func respondMachineChanged(c *gin.Context, change func(ctx context.Context, name, actor string) *refuse.Refusal) {
 	name := c.Param("name")
-	if refused := change(c.Request.Context(), name, c.GetString(authSubjectKey)); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, change(c.Request.Context(), name, actorOf(c))) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"name": name})
@@ -141,6 +139,6 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 	}
 	answers := stations.AdmitMachines(ctx, request, joins,
 		g.machines(), g.nodeClasses(), g.stationClient.Resource(stations.RobotModelsResource),
-		c.GetString(authSubjectKey), time.Now())
+		actorOf(c), time.Now())
 	c.JSON(http.StatusOK, gin.H{"machines": answers})
 }

@@ -3,6 +3,7 @@ package stations
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // CameraRoutes reads a robot through its model Addon's Pod: the cameras and the Station container's log.
@@ -69,7 +72,7 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 func (r CameraRoutes) passCameraOn(c *gin.Context, agent, path string) {
 	answer, refused := r.openCamera(c, agent, path)
 	if refused != nil {
-		r.RespondError.refusal(c, refused)
+		r.RespondRefusal(c, refused)
 		return
 	}
 	defer func() { _ = answer.Body.Close() }()
@@ -129,14 +132,14 @@ func (r CameraRoutes) streamOverWebSocket(c *gin.Context, agent, path string) {
 func (r CameraRoutes) cameraPath(c *gin.Context, stream bool) (string, bool) {
 	path, ok := RobotCameraPath(c.Param("camera"), stream)
 	if !ok {
-		r.RespondError(c, http.StatusNotFound, NotFound, "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, "+
-			"/cameras/wall.jpg and /cameras/wall/stream; the views are "+strings.Join(robotCameraViews, ", "))
+		r.RespondRefusal(c, refuse.New(http.StatusNotFound, "", "a robot's cameras are /cameras, /cameras/<view>.jpg, /cameras/<view>/stream, "+
+			"/cameras/wall.jpg and /cameras/wall/stream; the views are "+strings.Join(robotCameraViews, ", ")))
 	}
 	return path, ok
 }
 
 // openCamera asks the camera service on the request's node; the caller closes its answer.
-func (r CameraRoutes) openCamera(c *gin.Context, agent, path string) (*http.Response, *refusal) {
+func (r CameraRoutes) openCamera(c *gin.Context, agent, path string) (*http.Response, *refuse.Refusal) {
 	ctx := c.Request.Context()
 	pod, refused := r.robotAddonPod(ctx, agent, c.Param("name"))
 	if refused != nil {
@@ -144,7 +147,7 @@ func (r CameraRoutes) openCamera(c *gin.Context, agent, path string) (*http.Resp
 	}
 	answer, err := r.ReadMember(ctx, agent, RobotCameraAddress(pod, path))
 	if err != nil {
-		return nil, badGateway("the robot's cameras: %v", err)
+		return nil, refuse.Unavailable(fmt.Sprintf("the robot's cameras: %v", err))
 	}
 	if answer.StatusCode != http.StatusOK {
 		defer func() { _ = answer.Body.Close() }()
@@ -155,20 +158,16 @@ func (r CameraRoutes) openCamera(c *gin.Context, agent, path string) (*http.Resp
 
 // cameraRefusal maps the camera service's refusal to the Gateway's: its {"detail"}, or the API server's Status
 // {"message"} when it does not reach the Pod.
-func cameraRefusal(answer *http.Response) *refusal {
+func cameraRefusal(answer *http.Response) *refuse.Refusal {
 	var refused struct{ Detail, Message string }
 	body, _ := io.ReadAll(io.LimitReader(answer.Body, 4096))
 	_ = json.Unmarshal(body, &refused)
 	message := cmp.Or(refused.Detail, refused.Message, strings.TrimSpace(string(body)))
 	switch answer.StatusCode {
-	case http.StatusBadRequest:
-		return refuse(answer.StatusCode, InvalidRequest, message)
-	case http.StatusNotFound:
-		return refuse(answer.StatusCode, NotFound, message)
-	case http.StatusServiceUnavailable:
-		return refuse(answer.StatusCode, UpstreamUnavailable, message)
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusServiceUnavailable:
+		return refuse.New(answer.StatusCode, "", message)
 	}
-	return badGateway("the robot's cameras: HTTP %d: %s", answer.StatusCode, message)
+	return refuse.Unavailable(fmt.Sprintf("the robot's cameras: HTTP %d: %s", answer.StatusCode, message))
 }
 
 // relayCameraAnswer passes the camera service's answer on as it comes, a stream part by part.

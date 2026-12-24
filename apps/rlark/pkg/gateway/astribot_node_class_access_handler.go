@@ -91,8 +91,7 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 // nodeClassWithAccess is the NodeClass the request names, which has to declare access. On failure it has answered.
 func (g *Gateway) nodeClassWithAccess(c *gin.Context) (*stationv1alpha1.NodeClass, bool) {
 	class, err := typedobject.Get[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), c.Param("name"))
-	if refused := refuse.Lookup(err, "no such NodeClass", nodeClassRequestFailed); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refuse.Lookup(err, "no such NodeClass", nodeClassRequestFailed)) {
 		return nil, false
 	}
 	if class.Spec.Access == nil {
@@ -133,10 +132,9 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 	if !ok {
 		return
 	}
-	ctx, name, actor := c.Request.Context(), class.Name, c.GetString(authSubjectKey)
+	ctx, name, actor := c.Request.Context(), class.Name, actorOf(c)
 	writes, patch := nodePasswordWrites(class.Spec.Access.Node, request)
-	if refused := g.storeNodeClassPasswords(ctx, name, actor, writes); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, g.storeNodeClassPasswords(ctx, name, actor, writes)) {
 		return
 	}
 	set, _ := json.Marshal(map[string]string{"by": actor, "at": time.Now().UTC().Format(time.RFC3339)})

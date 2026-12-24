@@ -27,7 +27,7 @@ func (g *Gateway) handleSetNodeClassNaming(c *gin.Context) {
 		}
 	}
 	log.FromContext(ctx).WithName("audit").Info("node class naming", "action", "set",
-		"actor", c.GetString(authSubjectKey), "class", name, "naming", naming, "set", err == nil)
+		"actor", actorOf(c), "class", name, "naming", naming, "set", err == nil)
 	switch {
 	case apierrors.IsNotFound(err):
 		respondError(c, http.StatusNotFound, CodeResourceNotFound, "no such NodeClass")

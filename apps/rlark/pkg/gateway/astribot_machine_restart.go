@@ -54,8 +54,7 @@ func (g *Gateway) handleMachineRestart(c *gin.Context) {
 		c.Status(http.StatusAccepted)
 		return
 	}
-	if refused := restartRefusal(node, request.Version); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, restartRefusal(node, request.Version)) {
 		return
 	}
 	if err := g.validateRollCallMember(ctx, namespace, name, request.UID); err != nil {

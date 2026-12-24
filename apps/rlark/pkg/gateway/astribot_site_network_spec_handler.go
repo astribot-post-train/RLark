@@ -84,8 +84,7 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 		return
 	}
 	changed, refused := request.replaceIn(network)
-	if refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refused) {
 		return
 	}
 	// The write is refused unless the object is still the one the caller read, and a field the schema does not have is
@@ -103,7 +102,7 @@ func (g *Gateway) handleUpdateSiteNetworkSpec(c *gin.Context) {
 		respondKubeError(c, siteNetworkUpdateFailed, err)
 		return
 	}
-	log.FromContext(ctx).WithName("audit").Info("site network spec", "action", "update", "actor", c.GetString(authSubjectKey),
+	log.FromContext(ctx).WithName("audit").Info("site network spec", "action", "update", "actor", actorOf(c),
 		"lists", changed, "resourceVersion", request.ResourceVersion, "newResourceVersion", updated.GetResourceVersion())
 	c.JSON(http.StatusOK, siteNetworkListsOf(updated))
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -60,12 +61,12 @@ func robotClaimOf(node metav1.Object) *RobotClaim {
 }
 
 // busy refuses what the robot's holder, or its station's mark, does not leave to the caller; details say which.
-func busy(message string, details map[string]any) *refusal {
-	return &refusal{http.StatusConflict, RobotBusy, message, details}
+func busy(message string, details map[string]any) *refuse.Refusal {
+	return &refuse.Refusal{Status: http.StatusConflict, Code: refuse.RobotClaimBusy, Message: message, Details: details}
 }
 
 // held refuses what the claim keeps for its holder.
-func (claim *RobotClaim) held() *refusal {
+func (claim *RobotClaim) held() *refuse.Refusal {
 	return busy("the robot is held by "+claim.Holder, map[string]any{"current": claim})
 }
 
@@ -92,25 +93,25 @@ func robotClaimMetadata(claim *RobotClaim) map[string]any {
 func (r ControlRoutes) claim(c *gin.Context) {
 	request := claimRobotRequest{LeaseSeconds: 60}
 	if err := c.ShouldBindJSON(&request); err != nil || !request.valid() {
-		r.RespondError(c, http.StatusBadRequest, InvalidBody,
-			"holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600")
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidBody,
+			"holder must be a label value of 1 to 40 characters, job at most 253 and leaseSeconds 5 to 600"))
 		return
 	}
 	renew, err := strconv.ParseBool(c.DefaultQuery("renew", "false"))
 	if err != nil {
-		r.RespondError(c, http.StatusBadRequest, InvalidRequest, "renew must be a boolean")
+		r.RespondRefusal(c, refuse.Invalid("renew must be a boolean"))
 		return
 	}
 	actor := r.Actor(c)
-	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
 		return request.claim(node, actor, renew, time.Now().UTC().Truncate(time.Second))
 	})
 }
 
 // claim is the robot's next claim, or why the actor does not get one.
-func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, renewOnly bool, now time.Time) (nodeWrite, *refusal) {
+func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, renewOnly bool, now time.Time) (nodeWrite, *refuse.Refusal) {
 	if refused := marked(node); refused != nil {
-		refused.details["current"] = nil
+		refused.Details["current"] = nil
 		return nodeWrite{}, refused
 	}
 	current := robotClaimOf(node)
@@ -138,14 +139,14 @@ func (request claimRobotRequest) claim(node *rlarkv1alpha1.Node, actor string, r
 func (r ControlRoutes) release(c *gin.Context) {
 	force, reason, actor := c.Query("force") == "true", c.Query("reason"), r.Actor(c)
 	if force && !r.IsOperator(c) {
-		r.RespondError(c, http.StatusForbidden, Forbidden, "administrator or operator access required")
+		r.RespondRefusal(c, refuse.New(http.StatusForbidden, "", "administrator or operator access required"))
 		return
 	}
 	if force && reason == "" {
-		r.RespondError(c, http.StatusBadRequest, InvalidRequest, "a forced release needs a reason")
+		r.RespondRefusal(c, refuse.Invalid("a forced release needs a reason"))
 		return
 	}
-	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refusal) {
+	r.writeNode(c, "robot claim", func(node *rlarkv1alpha1.Node) (nodeWrite, *refuse.Refusal) {
 		current := robotClaimOf(node)
 		if current == nil {
 			return nodeWrite{reply: gin.H{}}, nil // nothing was held

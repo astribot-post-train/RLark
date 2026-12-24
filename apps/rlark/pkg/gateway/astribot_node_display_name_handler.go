@@ -35,15 +35,14 @@ func (g *Gateway) handleSetNodeDisplayName(c *gin.Context) {
 	// null takes the field away: the CRD refuses an empty display name.
 	var value any
 	if displayName != "" {
-		if refused := g.nodeDisplayNameUsed(ctx, namespace, name, displayName); refused != nil {
-			respondRefusal(c, refused)
+		if answerRefusal(c, g.nodeDisplayNameUsed(ctx, namespace, name, displayName)) {
 			return
 		}
 		value = displayName
 	}
 	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"displayName": value}})
 	result, err := nodes.patch(ctx, namespace, name, patch)
-	log.FromContext(ctx).WithName("audit").Info("node display name", "action", "set", "actor", c.GetString(authSubjectKey),
+	log.FromContext(ctx).WithName("audit").Info("node display name", "action", "set", "actor", actorOf(c),
 		"namespace", namespace, "node", name, "was", existing.(*rlarkv1alpha1.Node).Spec.DisplayName, "now", displayName, "set", err == nil)
 	if err != nil {
 		respondCreateError(c, err)

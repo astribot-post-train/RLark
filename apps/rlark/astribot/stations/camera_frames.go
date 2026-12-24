@@ -14,6 +14,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // A browser opens six HTTP/1.1 connections to a host, so live pictures over plain HTTP would leave none to the page's
@@ -74,8 +76,8 @@ func (v *cameraViewer) close() { _ = v.conn.Close() }
 
 // refuse closes the WebSocket: the close code is 4000 and the refusal's HTTP status, the reason as much of the message
 // as a control frame holds.
-func (v *cameraViewer) refuse(refused *refusal) {
-	status, message := refused.status, refused.message
+func (v *cameraViewer) refuse(refused *refuse.Refusal) {
+	status, message := refused.Status, refused.Message
 	if !v.dial.Stop() {
 		status, message = http.StatusGatewayTimeout, fmt.Sprintf("the robot did not answer within %v", cameraDialTimeout)
 	}

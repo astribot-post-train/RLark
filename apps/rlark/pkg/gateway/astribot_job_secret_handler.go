@@ -37,7 +37,7 @@ func (g *Gateway) createJobSecret(c *gin.Context) {
 	if !bindJSON(c, &secret) {
 		return
 	}
-	if err := g.jobSecrets().Create(c.Request.Context(), c.GetString(authSubjectKey), secret); err != nil {
+	if err := g.jobSecrets().Create(c.Request.Context(), actorOf(c), secret); err != nil {
 		respondJobSecretError(c, err)
 		return
 	}

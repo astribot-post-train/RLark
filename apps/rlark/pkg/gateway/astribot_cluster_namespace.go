@@ -72,8 +72,7 @@ func (g *Gateway) agentNamespace(ctx context.Context, clusterID string) (string,
 // stationNamespace is agentNamespace for a handler: on failure it has answered.
 func (g *Gateway) stationNamespace(c *gin.Context, clusterID string) (string, error) {
 	namespace, refused := g.agentNamespace(c.Request.Context(), clusterID)
-	if refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refused) {
 		return "", refused
 	}
 	return namespace, nil

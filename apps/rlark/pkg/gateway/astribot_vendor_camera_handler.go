@@ -34,8 +34,7 @@ func (g *Gateway) handleVendorCameraOffer(c *gin.Context) {
 		return
 	}
 	machine, refused := g.machineRequests().JoinedAs(ctx, robot.Name, robot.Namespace)
-	if refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refused) {
 		return
 	}
 	if machine == nil || machine.Status.Entry.Address == "" {

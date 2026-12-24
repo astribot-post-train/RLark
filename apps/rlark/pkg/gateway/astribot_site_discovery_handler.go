@@ -105,14 +105,12 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 	}
 	site := c.Param("site")
 	discovery, refused := request.settings(site)
-	if refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refused) {
 		return
 	}
 	ctx := c.Request.Context()
 	network, previous, refused := g.networkWithDiscovery(ctx, request.ResourceVersion, site, discovery)
-	if refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refused) {
 		return
 	}
 	classes, err := typedobject.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
@@ -129,7 +127,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		respondKubeError(c, siteNetworkUpdateFailed, err)
 		return
 	}
-	log.FromContext(ctx).WithName("audit").WithValues("action", "update", "actor", c.GetString(authSubjectKey), "site", site).
+	log.FromContext(ctx).WithName("audit").WithValues("action", "update", "actor", actorOf(c), "site", site).
 		WithValues(discoveryChange(previous, discovery)...).
 		Info("site network discovery", "resourceVersion", request.ResourceVersion, "newResourceVersion", updated.ResourceVersion)
 	c.JSON(http.StatusOK, siteNetworkViewOf(&updated, classes))

@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
@@ -22,7 +23,7 @@ import (
 func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upstreamError func(error)) (string, bool) {
 	ctx := c.Request.Context()
 	if len(validation.IsDNS1123Subdomain(name)) > 0 || len(validation.IsDNS1123Subdomain(c.Query("cluster_id"))) > 0 || uid == "" {
-		r.RespondError(c, http.StatusBadRequest, InvalidQuery, "valid node name, cluster_id and node_uid are required")
+		r.RespondRefusal(c, refuse.New(http.StatusBadRequest, refuse.InvalidQuery, "valid node name, cluster_id and node_uid are required"))
 		return "", false
 	}
 	clusterID, namespace, ok := r.ClusterNamespace(c)
@@ -43,8 +44,8 @@ func (r ObservationRoutes) ResolveStation(c *gin.Context, name, uid string, upst
 
 // Refuse answers a request that was not done: a refusal as it says, another error with other.
 func (r ObservationRoutes) Refuse(c *gin.Context, err error, other func(error)) {
-	if refused, ok := errors.AsType[*refusal](err); ok {
-		r.RespondError.refusal(c, refused)
+	if refused, ok := errors.AsType[*refuse.Refusal](err); ok {
+		r.RespondRefusal(c, refused)
 		return
 	}
 	other(err)
@@ -54,14 +55,14 @@ func (r ObservationRoutes) Refuse(c *gin.Context, err error, other func(error)) 
 func (r ObservationRoutes) clusterAgent(ctx context.Context, clusterID, namespace string) (string, error) {
 	agentID, prefixed := strings.CutPrefix(namespace, apis.RLarkAgentNamespacePrefix)
 	if !prefixed || len(validation.IsDNS1123Label(agentID)) > 0 {
-		return "", refuse(http.StatusConflict, Conflict, "Cluster namespace does not identify a Kubernetes agent")
+		return "", refuse.Conflict("Cluster namespace does not identify a Kubernetes agent")
 	}
 	clusters, err := typedobject.List[rlarkv1alpha1.Cluster](ctx, r.StationClient.Resource(stationidentity.RLarkClusterGVR), metav1.ListOptions{})
 	if err != nil {
 		return "", err
 	}
 	if !OwnsNamespaceAlone(clusters, clusterID, namespace) {
-		return "", refuse(http.StatusConflict, Conflict, "Cluster namespace ownership could not be verified")
+		return "", refuse.Conflict("Cluster namespace ownership could not be verified")
 	}
 	return agentID, nil
 }
@@ -73,7 +74,7 @@ func (r ObservationRoutes) checkEnrollment(ctx context.Context, clusterID, names
 		return err
 	}
 	if !EnrollmentOf(&record, clusterID, uid) {
-		return refuse(http.StatusConflict, Conflict, "Site node record no longer matches this node instance")
+		return refuse.Conflict("Site node record no longer matches this node instance")
 	}
 	return nil
 }
@@ -83,11 +84,11 @@ func (read MemberReader) StationNode(ctx context.Context, agentID, name, uid str
 	node, status, err := read.NodeMetadata(ctx, agentID, name)
 	switch {
 	case status == http.StatusNotFound:
-		return node, refuse(status, NotFound, "Node is absent from the member cluster")
+		return node, refuse.New(status, "", "Node is absent from the member cluster")
 	case err != nil:
 		return node, err
 	case string(node.UID) != uid:
-		return node, refuse(http.StatusConflict, Conflict, "Member node identity does not match the site node record")
+		return node, refuse.Conflict("Member node identity does not match the site node record")
 	}
 	return node, nil
 }

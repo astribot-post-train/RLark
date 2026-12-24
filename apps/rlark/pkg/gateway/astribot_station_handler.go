@@ -157,8 +157,7 @@ func (g *Gateway) handleGetStation(c *gin.Context) {
 		return
 	}
 	record, err := g.enrollments(namespace).Get(c.Request.Context(), c.Param("name"), metav1.GetOptions{})
-	if refused := refuse.Lookup(err, "site node not found", stationRequestFailed); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refuse.Lookup(err, "site node not found", stationRequestFailed)) {
 		return
 	}
 	unstructured.RemoveNestedField(record.Object, "status", "config")

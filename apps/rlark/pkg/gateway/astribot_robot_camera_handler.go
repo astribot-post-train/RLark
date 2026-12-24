@@ -45,7 +45,7 @@ func (l *cameraStreamLimiter) release(user string) {
 
 // cameraStreamOwner is whom a stream counts against: the IAM portal's user when the portal relays, else the caller.
 func cameraStreamOwner(c *gin.Context) string {
-	subject := c.GetString(authSubjectKey)
+	subject := actorOf(c)
 	if strings.HasPrefix(subject, serviceAccountSubject+"astribot-iam-") {
 		if user := strings.TrimSpace(c.GetHeader("X-IAM-User")); user != "" {
 			return user
@@ -57,8 +57,8 @@ func cameraStreamOwner(c *gin.Context) string {
 // memberNodes lets the tenant's callers ask of the Nodes that exist.
 func (g *Gateway) memberNodes() stations.MemberNodes {
 	return stations.MemberNodes{
-		ReadMember:   g.readStationMember,
-		RespondError: respondStationError,
+		ReadMember:     g.readStationMember,
+		RespondRefusal: respondRefusal,
 		AuthorizeNode: func(c *gin.Context, namespace, name string) bool {
 			if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 				return false

@@ -18,17 +18,15 @@ func (g *Gateway) handleSetRobotHolder(c *gin.Context) {
 	if c.ShouldBindJSON(&request) != nil {
 		request.Holder = "" // what could not be read whole names no holder
 	}
-	if refused := request.Validate(); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, request.Validate()) {
 		return
 	}
 	name, namespace := c.Param("name"), c.Query("namespace")
 	if !g.authorizeTenantObjectByName(c, "nodes", namespace, name) {
 		return
 	}
-	asked, refused := g.machineRequests().SetHolder(c.Request.Context(), name, namespace, request, c.GetString(authSubjectKey))
-	if refused != nil {
-		respondRefusal(c, refused)
+	asked, refused := g.machineRequests().SetHolder(c.Request.Context(), name, namespace, request, actorOf(c))
+	if answerRefusal(c, refused) {
 		return
 	}
 	status := http.StatusOK

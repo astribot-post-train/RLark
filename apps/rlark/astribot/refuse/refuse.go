@@ -8,10 +8,20 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
+// Codes of the Gateway's contract that say more than the status of the refusals they are given with.
+const (
+	InvalidQuery   = "INVALID_QUERY_PARAMETER"
+	InvalidBody    = "INVALID_REQUEST_BODY"
+	InvalidRequest = "INVALID_REQUEST"
+	RobotClaimBusy = "ROBOT_CLAIM_BUSY"
+)
+
 // Refusal has a code only where it says more than the status, and a KubeReason only when the Kubernetes API refused.
+// Details are for a program to read.
 type Refusal struct {
 	Status                    int
 	Code, Message, KubeReason string
+	Details                   map[string]any
 }
 
 func (r *Refusal) Error() string { return r.Message }

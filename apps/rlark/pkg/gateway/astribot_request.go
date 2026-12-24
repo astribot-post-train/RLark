@@ -21,14 +21,24 @@ const (
 // refusalCodes are the codes of the refusals whose status says it all.
 var refusalCodes = map[int]string{
 	http.StatusBadRequest:          CodeInvalidRequest,
+	http.StatusForbidden:           CodeForbidden,
 	http.StatusNotFound:            CodeResourceNotFound,
 	http.StatusConflict:            CodeResourceConflict,
 	http.StatusBadGateway:          CodeUpstreamUnavailable,
+	http.StatusServiceUnavailable:  CodeUpstreamUnavailable,
 	http.StatusInternalServerError: CodeInternalError,
 }
 
 func respondRefusal(c *gin.Context, refused *refuse.Refusal) {
-	respondErrorFull(c, refused.Status, cmp.Or(refused.Code, refusalCodes[refused.Status]), refused.KubeReason, refused.Message, nil)
+	respondErrorFull(c, refused.Status, cmp.Or(refused.Code, refusalCodes[refused.Status]), refused.KubeReason, refused.Message, refused.Details)
+}
+
+// answerRefusal answers the request when it is refused, and says whether it was.
+func answerRefusal(c *gin.Context, refused *refuse.Refusal) bool {
+	if refused != nil {
+		respondRefusal(c, refused)
+	}
+	return refused != nil
 }
 
 // respondUnavailable answers a failure of what the request needs asked.

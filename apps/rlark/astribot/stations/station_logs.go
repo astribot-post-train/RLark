@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
 )
 
 // stationLogLimit bounds a log in bytes: a kubelet asked for so many may answer with slightly more.
@@ -20,26 +22,26 @@ func (r CameraRoutes) stationLogs(c *gin.Context) {
 	}
 	logs, refused := r.readStationLogs(c.Request.Context(), agent, pod)
 	if refused != nil {
-		r.RespondError.refusal(c, refused)
+		r.RespondRefusal(c, refused)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"logs": logs})
 }
 
-func (r CameraRoutes) readStationLogs(ctx context.Context, agent, pod string) (string, *refusal) {
+func (r CameraRoutes) readStationLogs(ctx context.Context, agent, pod string) (string, *refuse.Refusal) {
 	path := fmt.Sprintf("%s/%s/log?container=station&tailLines=200&limitBytes=%d", robotAddonPods, pod, stationLogLimit)
 	answer, err := r.ReadMember(ctx, agent, path)
 	if err != nil {
-		return "", badGateway("Station logs: %v", err)
+		return "", refuse.Unavailable(fmt.Sprintf("Station logs: %v", err))
 	}
 	defer func() { _ = answer.Body.Close() }()
 	if answer.StatusCode != http.StatusOK {
-		return "", badGateway("Station logs: HTTP %d", answer.StatusCode)
+		return "", refuse.Unavailable(fmt.Sprintf("Station logs: HTTP %d", answer.StatusCode))
 	}
 	logs, err := io.ReadAll(io.LimitReader(answer.Body, stationLogLimit))
 	if err != nil {
-		return "", badGateway("Station logs: %v", err)
+		return "", refuse.Unavailable(fmt.Sprintf("Station logs: %v", err))
 	}
 	return string(logs), nil
 }

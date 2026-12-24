@@ -78,9 +78,8 @@ func (g *Gateway) handleIssueNodeAdmission(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	issued, refused := g.admissionService().Issue(c.Request.Context(), c.GetString(authSubjectKey), namespace, &request, nil)
-	if refused != nil {
-		respondRefusal(c, refused)
+	issued, refused := g.admissionService().Issue(c.Request.Context(), actorOf(c), namespace, &request, nil)
+	if answerRefusal(c, refused) {
 		return
 	}
 	status := http.StatusOK
@@ -111,9 +110,8 @@ func (g *Gateway) handleReissueNodeAdmission(c *gin.Context) {
 	if !ok {
 		return
 	}
-	issued, refused := g.admissionService().Reissue(c.Request.Context(), c.GetString(authSubjectKey), admission, ttl)
-	if refused != nil {
-		respondRefusal(c, refused)
+	issued, refused := g.admissionService().Reissue(c.Request.Context(), actorOf(c), admission, ttl)
+	if answerRefusal(c, refused) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -127,9 +125,8 @@ func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
 	if !ok {
 		return
 	}
-	view, refused := g.admissionService().Revoke(c.Request.Context(), c.GetString(authSubjectKey), admission)
-	if refused != nil {
-		respondRefusal(c, refused)
+	view, refused := g.admissionService().Revoke(c.Request.Context(), actorOf(c), admission)
+	if answerRefusal(c, refused) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"admission": view})
@@ -141,8 +138,7 @@ func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAd
 		return nil, false
 	}
 	admission, err := typedobject.Get[stationv1alpha1.NodeAdmission](c.Request.Context(), g.nodeAdmissions(namespace), c.Param("name"))
-	if refused := refuse.Lookup(err, "node admission not found", "NodeAdmission request failed"); refused != nil {
-		respondRefusal(c, refused)
+	if answerRefusal(c, refuse.Lookup(err, "node admission not found", "NodeAdmission request failed")) {
 		return nil, false
 	}
 	return &admission, true
