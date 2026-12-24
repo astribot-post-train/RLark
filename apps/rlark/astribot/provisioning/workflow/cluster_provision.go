@@ -10,7 +10,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 )
 
@@ -99,7 +98,7 @@ type provisionStageFunc = func(*provisionRun, context.Context) (string, error)
 // onReservedCluster is the work of a stage after agent, which reserved the Cluster: it goes on with that one alone.
 func onReservedCluster(work provisionStageFunc) provisionStageFunc {
 	return func(r *provisionRun, ctx context.Context) (string, error) {
-		if err := r.g.checkProvisionCluster(ctx, r.p, types.UID(r.p.Annotations[provisionClusterReceipt])); err != nil {
+		if err := r.g.checkProvisionCluster(ctx, r.p); err != nil {
 			return "", err
 		}
 		return work(r, ctx)

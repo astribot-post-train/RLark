@@ -16,7 +16,6 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // provisionClear takes away what a making left, and then its record. It is the making's run, not started: it logs in to
@@ -60,8 +59,8 @@ func (g *Service) startProvisionClear(
 // machineUnsettled that it reached the machine, of which the request says nothing.
 func clearRefusal(p *rlarkv1alpha1.ClusterProvision, cluster *rlarkv1alpha1.Cluster, machineUnsettled bool) error {
 	switch {
-	case cluster != nil && !clusterBoundToProvision(cluster, p, types.UID(p.Annotations[provisionClusterReceipt])):
-		return conflict("the live Cluster UID is not bound to this provision")
+	case cluster != nil && !clusterBoundToProvision(cluster, p):
+		return conflict(errClusterNotBound.Error())
 	case cluster != nil && p.Status.Phase == rlarkv1alpha1.ClusterProvisionSucceeded:
 		return conflict("cluster " + p.Name + " is made and listed: delete the cluster first; clearing then takes away what its making declared")
 	case machineUnsettled && p.Spec.Machine != nil:

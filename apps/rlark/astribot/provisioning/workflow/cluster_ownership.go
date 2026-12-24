@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -23,19 +24,25 @@ import (
 
 const provisionClusterReceipt = "rlark.io/provisioned-cluster-uid"
 
-// clusterBoundToProvision is whether the Cluster is the one, of uid, that the making reserved.
-func clusterBoundToProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision, uid types.UID) bool {
-	return cluster.UID == uid && cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
+var errClusterNotBound = errors.New("the live Cluster UID is not bound to this provision")
+
+// clusterBoundToProvision is whether the Cluster is the one the making reserved.
+func clusterBoundToProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision) bool {
+	return string(cluster.UID) == p.Annotations[provisionClusterReceipt] &&
+		cluster.Annotations[ownership.ProvisionUID] == string(p.UID)
 }
 
-// clusterHeldByProvision is whether the making can go on with the Cluster: the one it reserved, live.
-func clusterHeldByProvision(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision, uid types.UID) bool {
-	return clusterBoundToProvision(cluster, p, uid) && cluster.DeletionTimestamp == nil
+// requireReservedCluster refuses to go on with a Cluster that is not the one the making reserved, live.
+func requireReservedCluster(cluster *rlarkv1alpha1.Cluster, p *rlarkv1alpha1.ClusterProvision) error {
+	if !clusterBoundToProvision(cluster, p) || cluster.DeletionTimestamp != nil {
+		return errClusterNotBound
+	}
+	return nil
 }
 
-// Reserve the name before agent registration can create a Cluster independently.
+// Reserve the name before agent registration can create a Cluster independently, and record the Cluster's UID on p.
 // A later attempt to reserve the same name needs the same provisioning receipt.
-func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) (types.UID, error) {
+func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) error {
 	client := g.kubeClient.RlinfV1alpha1().Clusters()
 	cluster, err := client.Get(ctx, p.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) && p.Annotations[provisionClusterReceipt] == "" {
@@ -45,10 +52,10 @@ func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.
 		}, metav1.CreateOptions{})
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
-	if !clusterHeldByProvision(cluster, p, cluster.UID) {
-		return "", fmt.Errorf("cluster %s does not belong to this provision", p.Name)
+	if cluster.Annotations[ownership.ProvisionUID] != string(p.UID) || cluster.DeletionTimestamp != nil {
+		return fmt.Errorf("cluster %s does not belong to this provision", p.Name)
 	}
 	provisions := g.kubeClient.RlinfV1alpha1().ClusterProvisions()
 	err = changeObject(ctx, p.Name, provisions.Get, provisions.Update, func(current *rlarkv1alpha1.ClusterProvision) error {
@@ -57,19 +64,19 @@ func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.
 		}
 		return setReceipt(&current.ObjectMeta, provisionClusterReceipt, string(cluster.UID), "cluster "+p.Name+" was replaced")
 	})
-	return cluster.UID, err
+	if err == nil {
+		metav1.SetMetaDataAnnotation(&p.ObjectMeta, provisionClusterReceipt, string(cluster.UID))
+	}
+	return err
 }
 
-// checkProvisionCluster refuses to go on with a Cluster that is not the one the making reserved.
-func (g *Service) checkProvisionCluster(ctx context.Context, p *rlarkv1alpha1.ClusterProvision, uid types.UID) error {
+// checkProvisionCluster is requireReservedCluster for the Cluster as it is now.
+func (g *Service) checkProvisionCluster(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) error {
 	cluster, err := g.kubeClient.RlinfV1alpha1().Clusters().Get(ctx, p.Name, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
-	if !clusterHeldByProvision(cluster, p, uid) {
-		return fmt.Errorf("the live Cluster UID is not bound to this provision")
-	}
-	return nil
+	return requireReservedCluster(cluster, p)
 }
 
 // provisionCredentials are the Secrets the making of cluster writes in the management plane.

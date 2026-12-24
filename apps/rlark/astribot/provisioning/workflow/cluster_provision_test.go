@@ -889,16 +889,15 @@ func TestReserveProvisionClusterPersistsOriginalUIDBeforeAgentRegistration(t *te
 		cluster.UID = "assigned-cluster"
 		return false, nil, nil
 	})
-	uid, err := g.reserveProvisionCluster(ctx, p)
-	if err != nil || uid != "assigned-cluster" {
-		t.Fatalf("reserve = %s, %v", uid, err)
+	if err := g.reserveProvisionCluster(ctx, p); err != nil || p.Annotations[provisionClusterReceipt] != "assigned-cluster" {
+		t.Fatalf("reserve = %v, %v", p.Annotations, err)
 	}
 	written, err := g.kubeClient.RlinfV1alpha1().ClusterProvisions().Get(ctx, name, metav1.GetOptions{})
-	if err != nil || written.Annotations[provisionClusterReceipt] != string(uid) {
+	if err != nil || written.Annotations[provisionClusterReceipt] != "assigned-cluster" {
 		t.Fatalf("missing original UID receipt: %v, %v", written, err)
 	}
-	if got, err := g.reserveProvisionCluster(ctx, written); err != nil || got != uid {
-		t.Fatalf("retry changed the binding: %s, %v", got, err)
+	if err := g.reserveProvisionCluster(ctx, written); err != nil || written.Annotations[provisionClusterReceipt] != "assigned-cluster" {
+		t.Fatalf("retry changed the binding: %v, %v", written.Annotations, err)
 	}
 }
 
