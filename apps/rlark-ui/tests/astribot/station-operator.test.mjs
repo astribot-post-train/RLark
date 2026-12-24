@@ -227,6 +227,22 @@ test("the public Job list has no action column", async (t) => {
   });
 });
 
+test("a sub-page entry of the admin navigation is current on its own address only", async () => {
+  const { isCurrentPage, navTarget } = await vite.ssrLoadModule("/src/astribot/lib/adminNav.ts");
+  const join = { id: "join", subPageOf: "stations" }, addons = { id: "addons" };
+  assert.deepEqual([navTarget(join), navTarget(addons)], [["stations", "join"], ["addons"]]);
+  assert.equal(isCurrentPage(join, "stations", "join"), true);
+  assert.equal(isCurrentPage(join, "stations", ""), false);
+  assert.equal(isCurrentPage(addons, "addons", "any"), true);
+});
+
+test("the footer carries RLark's name without a logo outside the portal", async () => {
+  const { Logo, PlatformFooter } = await vite.ssrLoadModule("/src/components/shared.tsx");
+  const markup = [Logo, PlatformFooter].map((part) => renderToStaticMarkup(createElement(part, { lang: "en" })));
+  assert.match(markup[0], /<div class="brand"><img src="\/rlark-logo-en-light\.png" alt="RLark"/);
+  assert.match(markup[1], /<footer class="platform-footer"><div class="platform-footer-links"><strong>RLark Open Source<\/strong>/);
+});
+
 test("a hidden diagnostic overlay blanks every column of its probe", async () => {
   const { PathTable } = await vite.ssrLoadModule("/src/astribot/network-observability/PathTable.tsx");
   const end = (name) => ({ name, clusterId: "a" });
