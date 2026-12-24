@@ -14,6 +14,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/ownership"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
+	"github.com/rlinf/rlark/apps/rlark/pkg/common"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,14 +56,7 @@ func (g *Service) reserveProvisionCluster(ctx context.Context, p *rlarkv1alpha1.
 		if current.UID != p.UID || current.DeletionTimestamp != nil {
 			return fmt.Errorf("cluster provision %s was replaced", p.Name)
 		}
-		if uid := current.Annotations[provisionClusterReceipt]; uid != "" {
-			if uid == string(cluster.UID) {
-				return errUnchanged
-			}
-			return fmt.Errorf("cluster %s was replaced", p.Name)
-		}
-		metav1.SetMetaDataAnnotation(&current.ObjectMeta, provisionClusterReceipt, string(cluster.UID))
-		return nil
+		return setReceipt(&current.ObjectMeta, provisionClusterReceipt, string(cluster.UID), "cluster "+p.Name+" was replaced")
 	})
 	return cluster.UID, err
 }
@@ -82,7 +76,7 @@ func (g *Service) checkProvisionCluster(ctx context.Context, p *rlarkv1alpha1.Cl
 // provisionCredentials are the Secrets the making of cluster writes in the management plane.
 func (g *Service) provisionCredentials(cluster string) []types.NamespacedName {
 	return []types.NamespacedName{
-		{Namespace: g.namespace, Name: "rlark-agent-cert-" + provisionAgentID(cluster)},
+		{Namespace: g.namespace, Name: common.AgentCertSecretPrefix + provisionAgentID(cluster)},
 		{Namespace: membercredential.Namespace, Name: membercredential.SecretName(cluster)},
 		{Namespace: stationmember.OperationCredentialNamespace, Name: memberclient.SecretName(cluster)},
 		{Namespace: stationmember.CredentialNamespace, Name: memberclient.SecretName(cluster)},

@@ -55,3 +55,16 @@ func resume[T any](
 	}
 	return record, nil
 }
+
+// setReceipt records on the object the UID of what the run made, once; one that is there already must be the same, or
+// the change is refused with replaced.
+func setReceipt(object *metav1.ObjectMeta, annotation, uid, replaced string) error {
+	switch object.Annotations[annotation] {
+	case "":
+		metav1.SetMetaDataAnnotation(object, annotation, uid)
+		return nil
+	case uid:
+		return errUnchanged
+	}
+	return errors.New(replaced)
+}
