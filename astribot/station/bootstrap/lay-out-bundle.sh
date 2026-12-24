@@ -1,6 +1,6 @@
 #!/bin/sh
 # What an installer's bundle takes from this directory, laid into BUNDLE for build.sh and
-# Dockerfile.installer alike: the scripts, the tag a node says it was installed from
+# Dockerfile.installer alike: the scripts, the two it shares with RLark's addons, the tag a node says it was installed from
 # (rlark.io/node-install-spec) and, with CA_FILE, the first trust in the site's registry.
 #
 #   lay-out-bundle.sh BUNDLE TAG [CA_FILE]
@@ -9,6 +9,9 @@ bundle=$1 tag=$2 ca=${3:-}
 here=$(dirname "$0")
 for script in "$here"/*.sh; do
   case ${script##*/} in build.sh|lay-out-*.sh) ;; *) install -m 755 "$script" "$bundle/" ;; esac
+done
+for script in mount-unit.sh volume-image.sh; do
+  install -m 755 "$here/../../../apps/rlark/pkg/addons/astribot_shared/$script" "$bundle/"
 done
 echo "$tag" > "$bundle/tag"
 [ -n "$ca" ] || exit 0

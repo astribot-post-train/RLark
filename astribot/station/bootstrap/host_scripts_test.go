@@ -29,13 +29,15 @@ func newHost(t *testing.T) host {
 	}
 	h.write("var/lib/rlark/bootstrap/station-bootstrap", "#!/bin/sh\nexec env AS_STATION_BOOTSTRAP=1 "+program+" \"$@\"\n")
 	moved := strings.NewReplacer("/etc/", h.root+"/etc/", "/var/", h.root+"/var/", "/run/", h.root+"/run/", "/opt/", h.root+"/opt/")
+	const shared = "../../../apps/rlark/pkg/addons/astribot_shared/"
 	scripts, _ := filepath.Glob("*.sh")
+	scripts = append(scripts, shared+"mount-unit.sh", shared+"volume-image.sh")
 	for _, script := range scripts {
 		data, err := os.ReadFile(script)
 		if err != nil {
 			t.Fatal(err)
 		}
-		h.write("var/lib/rlark/bootstrap/"+script, moved.Replace(string(data)))
+		h.write("var/lib/rlark/bootstrap/"+filepath.Base(script), moved.Replace(string(data)))
 	}
 	return h
 }
@@ -300,6 +302,37 @@ func TestTheVolumesAMachineKept(t *testing.T) {
 	h.command("losetup", `[ "$4" = /dev/loop7 ] && echo `+h.path("var/lib/rlark/volumes/kubelet.img"))
 	if output, err := h.run(". ./lib.sh; . ./lib-volumes.sh; volumes_kept"); err != nil || output != "kubelet=4:"+h.path("var/lib/kubelet")+"\n" {
 		t.Fatalf("%q, %v", output, err)
+	}
+}
+
+// A declared volume is made once, mounted by a unit of its own, and refused at another size.
+func TestADeclaredVolumeIsMadeAndMounted(t *testing.T) {
+	h := newHost(t)
+	h.command("numfmt", `case $1 in --from=iec) cat "`+h.path("size")+`" ;; *) cat ;; esac`)
+	h.command("fallocate", `[ -z "${NO_ROOM:-}" ] && printf 1234 > "$3"`)
+	h.command("systemd-escape", "echo data.mount")
+	h.write("etc/systemd/system/.keep", "")
+	h.write("size", "4\n")
+	volumes := func(settings ...string) (string, error) {
+		return h.run("set -eu; . ./lib.sh; . ./mount-unit.sh; . ./volume-image.sh; . ./lib-volumes.sh; volumes", append(settings, "NODE_VOLUMES=data=4:"+h.path("data"))...)
+	}
+	image := "var/lib/rlark/volumes/data.img"
+	if output, err := volumes("NO_ROOM=1"); err == nil || !strings.Contains(output, "FAILED: make the volume data in ") || h.exists(image) || h.exists(image+".new") {
+		t.Fatalf("on a full disk: %v\n%s", err, output)
+	}
+	for range 2 {
+		if output, err := volumes(); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+	}
+	unit, _ := os.ReadFile(h.path("etc/systemd/system/data.mount"))
+	if !strings.Contains(string(unit), "What="+h.path(image)+"\nWhere="+h.path("data")+"\nType=ext4\nOptions=loop\n") ||
+		strings.Count(h.calls(), "mkfs.ext4 ") != 1 || !strings.Contains(h.calls(), "systemctl start data.mount\n") {
+		t.Fatalf("%s\n%s", unit, h.calls())
+	}
+	h.write("size", "8\n")
+	if output, err := volumes(); err == nil || !strings.Contains(output, "a volume is not resized") {
+		t.Fatalf("at another size: %v\n%s", err, output)
 	}
 }
 

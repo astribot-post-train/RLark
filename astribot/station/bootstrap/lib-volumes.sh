@@ -1,6 +1,7 @@
 #!/bin/sh
 # The room a node needs on the machine's disk, and its volumes there (NODE_VOLUMES).
-# Sourced after lib.sh by install.sh and control-plane.sh.
+# Sourced after lib.sh by install.sh and control-plane.sh, with the steps the node volumes of
+# RLark's addons are made by too: volume-image.sh and mount-unit.sh (lay-out-bundle.sh).
 
 declared_volumes() { echo "${NODE_VOLUMES:-}" | tr , ' '; }
 # disk [MIN_FREE_PERCENT [MIN_FREE_GIB]]: /var/lib keeps MIN_FREE_PERCENT (20) free once the
@@ -39,13 +40,15 @@ volume_path_is_free() {
 volume_at() { echo ",${NODE_VOLUMES:-}," | grep -q ":$1,"; }
 
 # volumes: the node's volumes, NODE_VOLUMES="NAME=SIZE:PATH,..." (SIZE as fallocate
-# reads it: 80G), each a file /var/lib/rlark/volumes/NAME.img mounted at PATH on
-# every boot. Its blocks are taken when it is made, so what fills the machine's
-# disk later does not fill it. A volume is never resized nor removed: a person's call.
+# reads it: 80G), each a file /var/lib/rlark/volumes/NAME.img mounted at PATH now and on
+# every boot (disk has refused a path that holds data of its own). A volume is never
+# resized nor removed: a person's call.
 volumes() {
   for volume in $(declared_volumes); do
     volume_make "$volume"
-    volume_mount "$volume"
+    path=$(volume_path "$volume")
+    mount_unit "RLark node volume ${volume%%=*}" "$(volume_image "$volume")" "$path" loop ||
+      fail "mount the volume ${volume%%=*} at $path: journalctl -u $(systemd-escape --path --suffix=mount "$path")"
   done
 }
 # volumes_kept: the volumes the kubelet's data and its runtime's are in already,
@@ -69,36 +72,6 @@ volume_make() {
         "$(volume_size "$1"): a volume is not resized"
     return 0
   fi
-  install -d /var/lib/rlark/volumes
-  fallocate -l "$(volume_bytes "$1")" "$image.new" || fail "make the volume ${1%%=*} in /var/lib/rlark/volumes"
-  mkfs.ext4 -q -F -m 0 -L "${1%%=*}" "$image.new" || fail "make a filesystem in the volume ${1%%=*}"
-  # Empty, as the directory it takes the place of: lost+found is made again
-  # by e2fsck when it needs one.
-  debugfs -w -R 'rmdir lost+found' "$image.new" >/dev/null 2>&1
-  mv "$image.new" "$image"
+  make_volume_image "${1%%=*}" "$(volume_bytes "$1")" "$image" || fail "make the volume ${1%%=*} in /var/lib/rlark/volumes"
   stamp "volume ${1%%=*}: $(volume_size "$1") in $image"
-}
-# volume_mount VOLUME: mounted at its path, now and on every boot (disk has
-# refused a path that holds data of its own).
-volume_mount() {
-  path=$(volume_path "$1")
-  unit=$(systemd-escape --path --suffix=mount "$path")
-  cat > "$B/$unit" <<UNIT
-[Unit]
-Description=RLark node volume ${1%%=*}
-
-[Mount]
-What=$(volume_image "$1")
-Where=$path
-Type=ext4
-Options=loop
-
-[Install]
-WantedBy=local-fs.target
-UNIT
-  if update_units "$unit"; then systemctl daemon-reload; fi
-  systemctl enable "$unit" >/dev/null 2>&1
-  mountpoint -q "$path" && return 0
-  install -d "$path"
-  systemctl start "$unit" || fail "mount the volume ${1%%=*} at $path: journalctl -u $unit"
 }

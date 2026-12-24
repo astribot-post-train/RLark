@@ -19,6 +19,7 @@ func TestTheBundleIsLaidOut(t *testing.T) {
 		t.Fatalf("%v\n%s", err, output)
 	}
 	scripts, _ := filepath.Glob("*.sh")
+	scripts = append(scripts, "mount-unit.sh", "volume-image.sh")
 	for _, script := range scripts {
 		info, err := os.Stat(filepath.Join(bundle, script))
 		if ofBuild := script == "build.sh" || strings.HasPrefix(script, "lay-out-"); ofBuild != (err != nil) || !ofBuild && info.Mode().Perm() != 0o755 {
