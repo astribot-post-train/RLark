@@ -1,5 +1,6 @@
-"""What the Orin's own system must have (orin.py): the x86's uplink, the vendor's time chain and accessory monitor running,
-the NTP names, the cameras' USB rule. Each is read in one probe (remote/orin_facts.py) and set only where it differs."""
+"""What the Orin's own system must have (orin.py): the x86's uplink, the vendor's time chain and accessory monitor
+running, the NTP names, the cameras' USB rule. Each is read in one probe (remote/orin_facts.py) and set only where it
+differs."""
 import hashlib
 import json
 from pathlib import Path

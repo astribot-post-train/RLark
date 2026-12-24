@@ -1,6 +1,6 @@
-"""The x86's login to its Orin over the robot's internal network (orin.py). The secret at ACCESS holds the site's ssh_key,
-the account's password and the adb_key; the password reaches only ssh's askpass and sudo's standard input. Every command
-names the host key it trusts the Orin by."""
+"""The x86's login to its Orin over the robot's internal network (orin.py). The secret at ACCESS holds the site's
+ssh_key, the account's password and the adb_key; the password reaches only ssh's askpass and sudo's standard input.
+Every command names the host key it trusts the Orin by."""
 import os
 import shlex
 import subprocess
@@ -24,7 +24,8 @@ def fingerprint_of(line):
 
 
 def script(name, *arguments):
-    """The command that runs remote/NAME, a shell script, for Login.sudo or where the script reads its standard input."""
+    """The command that runs remote/NAME, a shell script, for Login.sudo or where the script reads its standard
+    input."""
     return shlex.join(["sh", "-c", (HERE / "remote" / name).read_text(), name, *arguments])
 
 

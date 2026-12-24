@@ -70,8 +70,9 @@ def state(status):
 
 
 def identify(labels, value):
-    """Which robot this x86 is, for its device layer (the host's /run/rlark/s1u/robot.json, and roll-call.json), from the
-    Node's ``labels``; not while the node profile's state ``value`` says the host's CPUs do not follow the profile yet."""
+    """Which robot this x86 is, for its device layer (the host's /run/rlark/s1u/robot.json, and roll-call.json), from
+    the Node's ``labels``; not while the node profile's state ``value`` says the host's CPUs do not follow the profile
+    yet."""
     if value == "kubelet-restart-required" or ROBOT not in labels or BODY not in labels:
         return
     # The roll call's commissioned gestures (the Addon's rollCall), before robot.json starts the device layer, which
@@ -116,7 +117,8 @@ def follow(profile, source):
 
 
 def try_restart(work, attempt, uid, publish, told):
-    """The restart of ``work`` made; its ``attempt`` is on the Node before it is, as a restart of the host ends this Pod."""
+    """The restart of ``work`` made; its ``attempt`` is on the Node before it is, as a restart of the host ends this
+    Pod."""
     by_operator = work.record == OPERATOR_RESTART_STATE
     claimed = restart_request.operator_claim(work, uid) if by_operator else None
     if by_operator and not claimed:
@@ -165,8 +167,8 @@ def install():
 
 
 def leave_the_robots_cpus():
-    """What this container runs on the host every minute stays with it. Only on a robot: another node need not have these
-    CPUs."""
+    """What this container runs on the host every minute stays with it. Only on a robot: another node need not have
+    these CPUs."""
     kube.leave_the_robots_cpus(kube.profile(f"{SOURCE}/node_profile.env"))
 
 

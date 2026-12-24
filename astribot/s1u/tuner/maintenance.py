@@ -1,5 +1,6 @@
 """The robot's maintenance, one at a time, under a lease on the host (/run/rlark/s1u/maintenance) that the power service
-follows (convergence.py: the robot lowered to CEILING[kind] and kept from sessions, then brought back to its desired state)."""
+follows (convergence.py: the robot lowered to CEILING[kind] and kept from sessions, then brought back to its desired
+state)."""
 import glob
 import json
 import os
@@ -10,9 +11,9 @@ import kube
 import node_host
 
 # What became of each kind of restart: kubelet's for the node profile, the one a person asks for with the label REQUEST
-# (restart_request.py), the station operator's: {"kind", "profile": what it is for, "was": what running(kind) read when it
-# was asked for, "at", "attempts", "said", "done": when it was seen done, "failed": why it was refused or given up, and is
-# not tried again}.
+# (restart_request.py), the station operator's: {"kind", "profile": what it is for, "was": what running(kind) read when
+# it was asked for, "at", "attempts", "said", "done": when it was seen done, "failed": why it was refused or given up,
+# and is not tried again}.
 RESTART, REQUESTED = "rlark.io/node-profile-restart", "rlark.io/restart-request-state"
 OPERATOR_RESTART_STATE = "station.rlark.io/operator-restart-state"
 ATTEMPTS, RESTART_SECONDS = 3, 300  # tries of a restart that does not happen, and how long one may take
@@ -168,7 +169,8 @@ def own_maintenance(seen):
 
 def waiting_reason(work, seen):
     """Why ``work`` may not begin yet, or '': paused (a person's request and the clock are not), estop/fault, or
-    motors on under attended powerOff. A Run using the robot is no reason: the power service takes it under the lease."""
+    motors on under attended powerOff. A Run using the robot is no reason: the power service takes it under the
+    lease."""
     power = seen.labels.get(POWER_STATE)
     if not work.asked_for and work.kind != "clock" and paused():
         return paused()

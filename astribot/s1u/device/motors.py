@@ -16,7 +16,8 @@ MOTORS = {"astribot_arm_left": "左臂第 %d 关节", "astribot_arm_right": "右
 
 
 def joint_name(config, index):
-    """The joint ``index`` (from 0, as the vendor counts) of the part with the vendor's controller ``config``, in words."""
+    """The joint ``index`` (from 0, as the vendor counts) of the part with the vendor's controller ``config``, in
+    words."""
     name = MOTORS.get(config, config + " 第 %d 关节")
     return name % (index + 1) if "%" in name else name
 

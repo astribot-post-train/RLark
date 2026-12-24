@@ -75,7 +75,8 @@ def rollout_report(seen, step):
 
 
 def node_report(seen, work, step, expired_operator, facts):
-    """(labels, annotations) to publish on this Node for conformance, rollout, maintenance, self-check and operator state."""
+    """(labels, annotations) to publish on this Node for conformance, rollout, maintenance, self-check and operator
+    state."""
     rollout = rollout_report(seen, step)
     failing, marks = node_spec.conformance(facts, seen.labels, seen.annotations, seen.value, seen.source)
     checked, self_checked = self_check()

@@ -3,8 +3,8 @@
 
 The vendor's buttons are std_srvs/SetBool calls to its system monitor (SERVICES), whose services check nothing: the
 page's refusals are RLark's (monitor.refusal), and every way to off is the model's: the driver stopped first, the motors
-off S1U_DRIVER_STOP_SECONDS after it, so that the arms sink. monitor.py reads what the robot is, convergence.py brings it
-to its desired state, the Node's label rlark.io/robot-power (off | powered | ready[.<when>]; none: ready).
+off S1U_DRIVER_STOP_SECONDS after it, so that the arms sink. monitor.py reads what the robot is, convergence.py brings
+it to its desired state, the Node's label rlark.io/robot-power (off | powered | ready[.<when>]; none: ready).
 
 A Run that uses the robot wants it ready until a person sets it again. RLark waits for no Run: a lowering, a
 maintenance (the node tuner's lease /run/rlark/s1u/maintenance), a repair or a person's home press takes the robot from
@@ -37,8 +37,8 @@ CLAIM = "rlark.io/robot-claim"
 class Power:
     """The robot's desired state, the Run that holds it and the vendor's three services. ``call(service, value)``
     answers (success, message); ``record`` keeps the desired state on the host, the other records beside it;
-    ``hardware_serves()``: whether the hardware's own service is there (the vendor's power_on before it, at a boot, is lost
-    without a word). ``control_address``: the vendor's control process, ``roll_call``: Pose's; ``restart_cameras``,
+    ``hardware_serves()``: whether the hardware's own service is there (the vendor's power_on before it, at a boot, is
+    lost without a word). ``control_address``: the vendor's control process, ``roll_call``: Pose's; ``restart_cameras``,
     ``event``: Repair's."""
 
     def __init__(self, call, record, driver_stop_seconds, hardware_serves, control_address, roll_call, restart_cameras,
@@ -181,8 +181,8 @@ class Power:
             sleep(0.1)
 
     def release(self, sleep):
-        """Waits up to host.RELEASE_SECONDS for the device layer to end the session of the Run the robot is taken from (its
-        claim withheld). RLark's work goes on after that all the same: a session stuck being admitted would hold a
+        """Waits up to host.RELEASE_SECONDS for the device layer to end the session of the Run the robot is taken from
+        (its claim withheld). RLark's work goes on after that all the same: a session stuck being admitted would hold a
         robot whose driver cannot start, and the repair would wait for ever."""
         until = time.monotonic() + host.RELEASE_SECONDS
         while host.DEVICE_MARK in host.marks():

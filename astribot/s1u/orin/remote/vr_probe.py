@@ -1,6 +1,7 @@
-"""Runs on the Orin as its account (orin_vr.py sends it; Python 3.8). Prints JSON {adb: whether a server answered, primary: the
-public key it asks headsets to trust, extra: its ADB_VENDOR_KEYS paths, headsets: [{serial, name, usb, browser,
-devtools}]}. Only the running server's socket is asked: adb's own client would start a server without the site's key."""
+"""Runs on the Orin as its account (orin_vr.py sends it; Python 3.8). Prints JSON {adb: whether a server answered,
+primary: the public key it asks headsets to trust, extra: its ADB_VENDOR_KEYS paths, headsets: [{serial, name, usb,
+browser, devtools}]}. Only the running server's socket is asked: adb's own client would start a server without the
+site's key."""
 import glob
 import json
 import os

@@ -41,7 +41,8 @@ KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's files as they were
 UPLOADED, UVCKEEP = KEPT.parent / ".uvckeep.so", KEPT / "uvckeep.so"
 WRITTEN = KEPT / "written.json"  # the md5 of each file as apply left it, by its name in KEPT
 HEAD_DEPTH, HEAD_COLOR, HEAD_SDK = "head_depth_camera.yaml", "head_depth_camera_color.yaml", "rlark_head_color_depth.yaml"
-# The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have it.
+# The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have
+# it.
 HEAD_SDK_CONFIG = """Location: "Head"
 CameraModel: "orbbec_bolt"
 CameraType: 3

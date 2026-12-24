@@ -190,7 +190,8 @@ class Repair:
         if fault.kinds == {DRIVER_DOWN}:
             useless.add(DRIVER)
         if fault.only_cameras:
-            # The motors' power is not the cameras': cutting it brings none back, and sinks the arms, at times past a limit.
+            # The motors' power is not the cameras': cutting it brings none back, and sinks the arms, at times past a
+            # limit.
             useless.add(POWER)
         beyond_driver = all_stuck_for(annotations, BEYOND_DRIVER) or fault.kinds == {CONTROL_GONE}
         if beyond_driver and fault.kinds.isdisjoint((HARDWARE, ROBOT_FAILED)):
@@ -263,8 +264,8 @@ class Repair:
         return self.refusal() or self.outdated_check(annotations)
 
     def limit_step_due(self, annotations):
-        """Whether a joint found past its limit under the call is moved back: once in a pipeline, on a robot wanted ready
-        whose motors all answer. Not after a person took the call on (acknowledged): they may be at the robot."""
+        """Whether a joint found past its limit under the call is moved back: once in a pipeline, on a robot wanted
+        ready whose motors all answer. Not after a person took the call on (acknowledged): they may be at the robot."""
         if not self.power.monitor.past_limit or any(step["step"] == "limit" for step in self.now["steps"]):
             return False
         return self.power.desired.state == "ready" and not self.driver_refusal() and not self.refused("limit", annotations)
@@ -320,8 +321,9 @@ class Repair:
         """The fault is gone."""
         if self.now["steps"]:
             repaired_by = self.now["steps"][-1]["step"]
-            # A fault gone while the site was called (one that comes and goes) is no repair: the same one is called again
-            # at once, not cycled anew by the steps that did not repair it, until a day after they were last tried.
+            # A fault gone while the site was called (one that comes and goes) is no repair: the same one is called
+            # again at once, not cycled anew by the steps that did not repair it, until a day after they were last
+            # tried.
             if self.now["kind"]:
                 self.tried[self.now["kind"]] = (STEPS.index(repaired_by), self.wall())
             self.event("Repaired", "after %s: %s" % (repaired_by, self.now["cause"]), "Normal")
@@ -360,7 +362,8 @@ class Repair:
         self.event("RepairCalled", "found under the call: %s" % self.call_reason(), "Warning")
 
     def name_parts(self, fault, annotations, parts):
-        """What the person called is to look at, with what is found since: the stuck cameras and the broken ``parts``."""
+        """What the person called is to look at, with what is found since: the stuck cameras and the broken
+        ``parts``."""
         self.blame(fault or hardware_fault(self.held_silent()) or self.fault)
         self.now["part"] = "；".join(camera_parts(annotations) + parts) or self.now["part"]
 

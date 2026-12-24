@@ -48,7 +48,8 @@ KEPT = Path.home() / "rl/camera-timestamps"  # the vendor's files as they were
 UPLOADED, UVCKEEP = KEPT.parent / ".uvckeep.so", KEPT / "uvckeep.so"
 WRITTEN = KEPT / "written.json"  # the md5 of each file as apply left it, by its name in KEPT
 HEAD_DEPTH, HEAD_COLOR, HEAD_SDK = "head_depth_camera.yaml", "head_depth_camera_color.yaml", "rlark_head_color_depth.yaml"
-# The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have it.
+# The vendor's color and depth configuration of the head, as its robots that still stream the head through the SDK have
+# it.
 HEAD_SDK_CONFIG = """Location: "Head"
 CameraModel: "orbbec_bolt"
 CameraType: 3
@@ -260,8 +261,8 @@ END_OF_PROGRAM
 take_back_system() {
   sh -es "$@" <<'END_OF_PROGRAM'
 #!/bin/sh
-# take_back_system.sh RULE: runs on the Orin as root when RLark gives the robot back: the cameras' udev rule file RULE and
-# RLark's lines of /etc/hosts.
+# take_back_system.sh RULE: runs on the Orin as root when RLark gives the robot back: the cameras' udev rule file RULE
+# and RLark's lines of /etc/hosts.
 rm -f "$1" && udevadm control --reload-rules && sed -i '/ # s1u-robot$/d' /etc/hosts
 END_OF_PROGRAM
 }
@@ -269,9 +270,10 @@ END_OF_PROGRAM
 take_back() {
   sudo -Hu "$SUDO_USER" sh -es "$@" <<'END_OF_PROGRAM'
 #!/bin/sh
-# take_back.sh LAUNCHER [OPERATOR]: runs on the Orin as its account when RLark gives the robot back: the adb key, the line
-# commented out of LAUNCHER (end_stopped.sh) and the x86's own login, after which nothing reaches the Orin as the
-# account. With OPERATOR the Addon leaves for good: the list of payloads and people's keys, whose comments start with it.
+# take_back.sh LAUNCHER [OPERATOR]: runs on the Orin as its account when RLark gives the robot back: the adb key, the
+# line commented out of LAUNCHER (end_stopped.sh) and the x86's own login, after which nothing reaches the Orin as the
+# account. With OPERATOR the Addon leaves for good: the list of payloads and people's keys, whose comments start with
+# it.
 rm -f ~/.android/adbkey_rlark
 [ -z "${2:-}" ] || rm -f ~/rl/.rlark-payloads
 [ ! -e ~/"$1" ] || sed -i 's/^#s1u-stopped# //' ~/"$1"

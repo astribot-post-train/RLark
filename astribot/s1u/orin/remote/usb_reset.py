@@ -1,5 +1,5 @@
-"""Runs on the Orin as its account (orin_cameras.py sends it): usb_reset.py CAMERA..., the vendor's names of the cameras to
-reset. Each one's serial number is from /etc/config/camera_info.json, its device reset through usbfs.
+"""Runs on the Orin as its account (orin_cameras.py sends it): usb_reset.py CAMERA..., the vendor's names of the cameras
+to reset. Each one's serial number is from /etc/config/camera_info.json, its device reset through usbfs.
 Prints JSON {reset: {NAME: "bus BBB dev DDD"}, failed: {NAME: why it refused}}; one not on the bus is in neither."""
 import fcntl
 import json

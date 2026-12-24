@@ -1,6 +1,6 @@
-"""The script RLark runs on an Orin whose robot goes back to its vendor (the Addon's bootstrap/handover/release-entry.sh,
-printed by ``orin.py --release-entry``): this container is gone by then, so release_entry.sh is sent with the same
-programs orin.py's own removal runs."""
+"""The script RLark runs on an Orin whose robot goes back to its vendor (the Addon's
+bootstrap/handover/release-entry.sh, printed by ``orin.py --release-entry``): this container is gone by then, so
+release_entry.sh is sent with the same programs orin.py's own removal runs."""
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent

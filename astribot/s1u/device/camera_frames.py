@@ -1,5 +1,5 @@
-"""The newest frames of the body's cameras, out of the vendor's ROS messages: each camera's rate, age and state, its JPEG
-and the wall of the four views (cameras.py)."""
+"""The newest frames of the body's cameras, out of the vendor's ROS messages: each camera's rate, age and state, its
+JPEG and the wall of the four views (cameras.py)."""
 import struct
 import threading
 import time

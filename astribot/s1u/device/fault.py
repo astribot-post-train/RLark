@@ -95,9 +95,9 @@ def fault_of(monitor, home, rising, labels, annotations):
 
 
 def self_check_fault(labels, annotations):
-    """What the failed self-check says beside the cameras. A camera on its own ladder, or given up by it, accounts for the
-    self-check's cameras and nothing else. The round without motor power fails on the vendor's software while a robot
-    boots, its cameras still to come."""
+    """What the failed self-check says beside the cameras. A camera on its own ladder, or given up by it, accounts for
+    the self-check's cameras and nothing else. The round without motor power fails on the vendor's software while a
+    robot boots, its cameras still to come."""
     check = noted(annotations, "rlark.io/self-check")
     others = [item["name"] for item in check.get("failed", []) if not item["name"].startswith(CAMERA_ITEM)]
     if others and check["round"] == "powered":

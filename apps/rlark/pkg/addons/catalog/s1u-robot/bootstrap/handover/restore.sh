@@ -1,8 +1,8 @@
 #!/bin/sh
-# Starts the vendor's teleoperation again, as it ran before the takeover (idle.sh kept what): run by RLark on the x86, as
-# root, after vendor.sh, once the Orin is the vendor's again (release-entry.sh ends the site's adb server, which would
-# cut a VR driver that already had the headset). The page's own messages: the VR driver first and the teleoperation once
-# that has reported.
+# Starts the vendor's teleoperation again, as it ran before the takeover (idle.sh kept what): run by RLark on the x86,
+# as root, after vendor.sh, once the Orin is the vendor's again (release-entry.sh ends the site's adb server, which
+# would cut a VR driver that already had the headset). The page's own messages: the VR driver first and the
+# teleoperation once that has reported.
 # On its own, past this script's end: RLark does not wait for it.
 set -eu
 if [ -e $kept ]; then

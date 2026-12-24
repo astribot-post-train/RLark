@@ -142,7 +142,8 @@ class Keeper:
                                                   round_trip_ms=round(round_trip * 1e3, 3))
 
     def contested(self, chain, device):
-        """More than one phc2sys writes the system clock: the trim zeroed, the surplus copies ended once a boot when idle."""
+        """More than one phc2sys writes the system clock: the trim zeroed, the surplus copies ended once a boot when
+        idle."""
         adjust(device, ppm=0.0)
         repaired = os.path.exists(time_chain.REPAIRED)
         ending = [] if repaired else time_chain.surplus(chain, time_chain.monitored())

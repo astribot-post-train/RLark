@@ -65,8 +65,8 @@ class Recovery:
         self.stops = 0  # how often the head's stream stopped in the last hour and was brought back
 
     def mark(self, views, now, timed=True, **fields):
-        """What the ladder did for ``views``, as GET /cameras says it; ``timed``: it acts again at their next_at. A stuck
-        camera's record keeps its step 3 and why: the repair pipeline, the next retry and replugged go by them."""
+        """What the ladder did for ``views``, as GET /cameras says it; ``timed``: it acts again at their next_at. A
+        stuck camera's record keeps its step 3 and why: the repair pipeline, the next retry and replugged go by them."""
         for view in set(views) - self.stuck:
             place = self.ladder[view]
             self.records[view].update(fields, step=place.step, attempts=place.attempts, next_attempt_at=(
@@ -93,8 +93,9 @@ class Recovery:
             self.records[view].update(usb=usb.get(VENDOR[view]), usb_advice=advice.get(view))
 
     def replugged(self, view, path):
-        """The stuck ``view`` found on the USB ``path``: its ladder from the start where it moved to another port (rewired
-        as usb_advice says, a reset keeps the port) or was given up for not being on the bus (the Orin powered anew)."""
+        """The stuck ``view`` found on the USB ``path``: its ladder from the start where it moved to another port
+        (rewired as usb_advice says, a reset keeps the port) or was given up for not being on the bus (the Orin powered
+        anew)."""
         before = self.paths.get(view, path)
         if before != path:
             self.start_over(view, "it moved to USB %s (was %s)" % (path, before))
@@ -160,8 +161,8 @@ class Recovery:
             self.step(states, now)
 
     def step(self, states, now):
-        """At most one step, for the first of these that has one: the reset under way, a wrist's wiring, the stuck cameras,
-        those down, the slow ones."""
+        """At most one step, for the first of these that has one: the reset under way, a wrist's wiring, the stuck
+        cameras, those down, the slow ones."""
         live = [view for view in self.cameras.views if view not in self.stuck]
         down = [view for view in live if self.since[view][0]]
         # Down for 30 s, each camera by its own stall: a driver restart's blank of another's is no step.
@@ -197,7 +198,8 @@ class Recovery:
         return max(fell_at) - min(fell_at) <= TOGETHER_SECONDS
 
     def find_miswired(self, now):
-        """Whether a wrist was found losing its frames to the head on its root port: stuck, for the plugs to be moved."""
+        """Whether a wrist was found losing its frames to the head on its root port: stuck, for the plugs to be
+        moved."""
         if now - self.started < MEAN_SECONDS or self.cameras.fps("head", MEAN_SECONDS) < SHORT_FPS:
             return False
         advice = {view: self.records[view]["usb_advice"] for view in self.cameras.views  # not the head's: it is not short
@@ -224,7 +226,8 @@ class Recovery:
         return True
 
     def climb(self, active, restart, together, now):
-        """One ladder step for cameras down past SETTLE_SECONDS: suspect check, driver restart, USB reset, or give up."""
+        """One ladder step for cameras down past SETTLE_SECONDS: suspect check, driver restart, USB reset, or give
+        up."""
         suspect = self.suspects(active)
         if suspect:
             return self.give_up(suspect, now)

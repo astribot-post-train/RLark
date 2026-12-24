@@ -1,5 +1,5 @@
-"""What an S1U is now: the status codes its vendor's system monitor publishes (30 Hz: module 12 power, 13 driver; level 0
-normal, 1 warning, 2 error; WARNINGS are no fault), the hardware's own codes and the end of the driver's process read
+"""What an S1U is now: the status codes its vendor's system monitor publishes (30 Hz: module 12 power, 13 driver; level
+0 normal, 1 warning, 2 error; WARNINGS are no fault), the hardware's own codes and the end of the driver's process read
 into one state (robot_state) and one word (Monitor.summary), and the vendor page's conditions on it (refusal)."""
 import re
 import time
@@ -11,7 +11,8 @@ EMERGENCY_STOP, DRIVER_NORMAL = "12200100", "13000000"
 # had robots repaired that were fine.
 WARNINGS = {"12260000"}
 POWER_OFF_SECONDS = 10.0  # the vendor's page: "关节电机下电后需等待10s后方可上电"
-# A fault is an error code held this long: the driver's 12260000 comes for under a second every 30 s on a robot that works.
+# A fault is an error code held this long: the driver's 12260000 comes for under a second every 30 s on a robot that
+# works.
 FAULT_SECONDS = 3.0
 CODES_SECONDS = 0.5  # the vendor's monitor publishes at 30 Hz
 # The hardware's code stays in the monitor's publications for 0.8 s after the motors went off: without a report of
@@ -93,7 +94,8 @@ class Monitor:
     def __init__(self, driver_stop_seconds, changed):
         self.driver_stop_seconds, self.changed = driver_stop_seconds, changed
         self.codes, self.codes_at, self.powered_off_at = [], -float("inf"), None
-        # Since when the vendor's codes have held an error without a break: an emergency stop or a silent monitor is one.
+        # Since when the vendor's codes have held an error without a break: an emergency stop or a silent monitor is
+        # one.
         self.errors_since = None
         self.last_errors = []  # the error codes of the last publication that had any: why a driver that fell did
         self.driver_at = self.gone_at = -float("inf")  # when the driver was last seen running, and its process to end

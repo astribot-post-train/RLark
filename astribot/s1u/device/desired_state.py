@@ -1,5 +1,6 @@
-"""What an S1U is wanted to be (off | powered | ready), kept on the host for while the API server is away. A Run that uses
-the robot wants it ready until a person sets it again; one the robot was lowered under does not get it back meanwhile."""
+"""What an S1U is wanted to be (off | powered | ready), kept on the host for while the API server is away. A Run that
+uses the robot wants it ready until a person sets it again; one the robot was lowered under does not get it back
+meanwhile."""
 import json
 
 import kube
@@ -8,9 +9,10 @@ DESIRED = ("off", "powered", "ready")
 
 
 class DesiredState:
-    """``state``; ``applied``, the one the robot was last lowered to; ``label``, the Node's label as last read (None: never
-    read, the robot is left as it is); ``used``, the label a Run used the robot under (wanted ready while it still reads
-    that); ``yielded``, the Run a person lowered the robot under. The caller of what changes it holds Power's lock."""
+    """``state``; ``applied``, the one the robot was last lowered to; ``label``, the Node's label as last read (None:
+    never read, the robot is left as it is); ``used``, the label a Run used the robot under (wanted ready while it still
+    reads that); ``yielded``, the Run a person lowered the robot under. The caller of what changes it holds Power's
+    lock."""
 
     def __init__(self, record):
         self.record = record

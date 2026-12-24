@@ -81,8 +81,8 @@ def reset_cameras(orin, names):
 
 def repower(orin, key, missing, failed):
     """Power-cycle, as root, the hubs' empty ports (a ``missing`` camera is on one) and those of the cameras that
-    ``failed`` to reset: (what the Orin said, the cameras on the bus again within FOUND_SECONDS, the ports that are connected
-    to something that still is not on the bus)."""
+    ``failed`` to reset: (what the Orin said, the cameras on the bus again within FOUND_SECONDS, the ports that are
+    connected to something that still is not on the bus)."""
     before = (camera_facts(orin) or {}).get("cameras", {})
     wedged = {name: before[name] for name in failed if name in before}
     orin.login.upload(key, "~/rl/.s1u-usb-repower.py", (HERE / "remote/usb_repower.py").read_bytes())

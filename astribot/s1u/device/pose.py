@@ -44,8 +44,8 @@ class Hold:
 
 class Movement:
     """One home movement from its start to its end: for an operator's ``hold`` or none, for the ``press`` (the desired
-    pose's value then), ``taking`` the robot from its Run for as long (Power.mirror), or started by the service itself for
-    the desired pose (``auto``)."""
+    pose's value then), ``taking`` the robot from its Run for as long (Power.mirror), or started by the service itself
+    for the desired pose (``auto``)."""
 
     def __init__(self, hold=None, press=None, taking=False, auto=False):
         self.hold, self.press, self.taking, self.auto = hold or Hold(), press, taking, auto
@@ -53,15 +53,16 @@ class Movement:
 
 
 class Pose:
-    """The home movement: one press starts it (check, start), ``serve`` watches it and stops it. ``roll_call(pose)`` makes
-    the robot's roll call, which moves it home first (roll_call.py)."""
+    """The home movement: one press starts it (check, start), ``serve`` watches it and stops it. ``roll_call(pose)``
+    makes the robot's roll call, which moves it home first (roll_call.py)."""
 
     def __init__(self, power, address, roll_call):
         self.power, self.address = power, address
         self.home = DesiredHome(self)
         self.roll_call = roll_call(self)
         self.lock = threading.Lock()  # one start at a time
-        # A movement a process before this one started may still run: quiet and being stopped until serve says otherwise.
+        # A movement a process before this one started may still run: quiet and being stopped until serve says
+        # otherwise.
         self.moving, self.why, self.quiet_until = True, "service_restarted", time.monotonic() + QUIET_SECONDS
         self.lowering = False  # somebody lowered the robot: once its driver is gone its arms sink, left in peace
         self.wanted = threading.Event()  # a start for serve

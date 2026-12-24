@@ -1,7 +1,7 @@
 #!/bin/sh
-# RLark takes over a robot that kept its node's components (release.sh): run by RLark on the x86, as root, after idle.sh,
-# with POWER the state the robot is in. Prints gone=<why> when the machine does not have them any more, and otherwise
-# install-spec=<what the node was installed from>, which RLark writes on the Node it registers anew.
+# RLark takes over a robot that kept its node's components (release.sh): run by RLark on the x86, as root, after
+# idle.sh, with POWER the state the robot is in. Prints gone=<why> when the machine does not have them any more, and
+# otherwise install-spec=<what the node was installed from>, which RLark writes on the Node it registers anew.
 set -eu
 flags=/var/lib/kubelet/kubeadm-flags.env
 B=/var/lib/rlark/bootstrap

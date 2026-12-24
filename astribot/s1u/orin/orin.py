@@ -54,8 +54,8 @@ REACHED = ("ok", "updating", "payload_down", "time_chain_down", "removing", "rem
 
 class Orin:
     def __init__(self, profile, head, uvckeep):
-        """``profile``: the node profile's values; ``head``: the head camera's configuration file (camera_timestamps.py);
-        ``uvckeep``: its stream keeper's library, built from uvckeep.c, b"" for none."""
+        """``profile``: the node profile's values; ``head``: the head camera's configuration file
+        (camera_timestamps.py); ``uvckeep``: its stream keeper's library, built from uvckeep.c, b"" for none."""
         self.login, self.trust = Login(profile["S1U_ORIN_IP_ADDRESS"], profile["S1U_ORIN_USER"]), Trust()
         self.head, self.uvckeep = head, uvckeep
         self.robot_address = profile["S1U_ROS_IP_ADDRESS"]

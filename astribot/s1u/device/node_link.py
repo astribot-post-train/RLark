@@ -42,7 +42,8 @@ def operator_command(metadata, kind, allowed):
 
 
 def operator_power(metadata, wanted):
-    """The operator's power command when it is newer than ``wanted`` (the label WANTED; None before the Node was read)."""
+    """The operator's power command when it is newer than ``wanted`` (the label WANTED; None before the Node was
+    read)."""
     command, at = operator_command(metadata, "power", DESIRED)
     set_at = re.fullmatch(r"[^.]*\.([0-9]{1,14})", wanted or "")
     return command if at > (int(set_at[1]) if set_at else 0) else wanted
@@ -65,8 +66,8 @@ def check_operator_power(metadata, wanted, verified):
 
 
 def operator_hold(pose, metadata):
-    """An operator's hold-to-move ("<request>.<revision>.<deadline in ms>"): started once per request, its marker written
-    first on the Node instance as watched (a conditional write), then kept only while renewed."""
+    """An operator's hold-to-move ("<request>.<revision>.<deadline in ms>"): started once per request, its marker
+    written first on the Node instance as watched (a conditional write), then kept only while renewed."""
     asked = re.fullmatch(r"([^.]{1,32})\.([0-9]{13})\.([0-9]|[0-9]{13})", kube.issued(metadata, "hold"))
     request, revision, until = (asked[1], int(asked[2]), int(asked[3])) if asked else ("", 0, 0)
     remaining, commandable, held = until / 1000 - time.time(), kube.operator_target(metadata), pose.movement.hold
@@ -240,8 +241,8 @@ def say_state(power, state):
 
 
 def tell(told):
-    """The report (``told``) on the Node when it changes: on a thread of its own, so that a slow API server holds no step
-    of the robot's up. A write that fails is tried again as kube.watch_node watches."""
+    """The report (``told``) on the Node when it changes: on a thread of its own, so that a slow API server holds no
+    step of the robot's up. A write that fails is tried again as kube.watch_node watches."""
     published, pause = None, WRITE_RETRY_SECONDS
     while True:
         told.changed.wait()

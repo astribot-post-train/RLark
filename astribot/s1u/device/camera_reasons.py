@@ -26,7 +26,8 @@ MISWIRED = Reason("miswired", "头部相机与 %s 接在同一个 USB 根口（�
                               "相机插头，使头部单独一个根口，躯干和两个腕部在另一个")
 
 OFF_BUS = (NO_DEVICE.code, UNANSWERING.code)  # the camera is not on the USB
-# Off the Orin's USB, or the Orin's vendor service away: neither the robot's driver nor its motors bring the camera back.
+# Off the Orin's USB, or the Orin's vendor service away: neither the robot's driver nor its motors bring the camera
+# back.
 BEYOND_DRIVER = (NO_DEVICE.code, NO_SERVICE.code)
 HANDS = (MISWIRED.code, UNANSWERING.code)  # only hands bring it back: another plug, cable or camera
 

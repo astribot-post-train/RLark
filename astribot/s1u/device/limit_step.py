@@ -1,6 +1,6 @@
-"""The repair pipeline's limit step (repair.py): the joints past their limits moved back. The driver refuses to start with
-them there, and no restart or power cycle moves them: their limits are widened in the vendor's files, the robot is moved
-home, and the files are put back."""
+"""The repair pipeline's limit step (repair.py): the joints past their limits moved back. The driver refuses to start
+with them there, and no restart or power cycle moves them: their limits are widened in the vendor's files, the robot is
+moved home, and the files are put back."""
 import json
 import math
 import re
@@ -16,8 +16,8 @@ HOME_SECONDS = 60.0
 
 
 def put_back():
-    """The vendor's controller configs as they were before the limit step widened them, also after this service restarted
-    under the step."""
+    """The vendor's controller configs as they were before the limit step widened them, also after this service
+    restarted under the step."""
     for record in LIMIT_KEPT.parent.glob(LIMIT_KEPT.stem + "*.json"):
         kept = json.loads(record.read_text())
         Path(kept["path"]).write_text(kept["text"])

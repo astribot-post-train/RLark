@@ -11,7 +11,8 @@ import kube
 KEPT = "/state/orin_trust.json"
 HOST_KEY, TRUST, CONFIRM = ("s1u.rlark.io/orin-host-key", "s1u.rlark.io/orin-host-key-trust",
                             "s1u.rlark.io/orin-host-key-confirm")
-# The fingerprint of the host key RLark gave the Orin when the robot joined (astribot/station/controller/entry_host_key.go).
+# The fingerprint of the host key RLark gave the Orin when the robot joined
+# (astribot/station/controller/entry_host_key.go).
 ROTATED = "rlark.io/entry-host-key"
 SERIAL = "s1u.rlark.io/orin-serial"
 

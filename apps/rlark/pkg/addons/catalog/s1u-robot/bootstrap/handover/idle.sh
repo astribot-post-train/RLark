@@ -1,10 +1,10 @@
 #!/bin/sh
 # Makes the robot free for RLark to take over: run by RLark on the x86, as root, after vendor.sh. The vendor's
-# teleoperation, which holds the robot's SDK and wants every CPU whether or not somebody uses it, is ended by the vendor's
-# own page's message (the program by force if it stays); what of it ran is kept for restore.sh, which starts the same
-# again. Nothing of the robot's power is changed: it prints power=<off|powered|ready>, what the robot is, which RLark then
-# wants it to be, so that nothing is lowered or raised. While what the robot is cannot be read it changes nothing and
-# prints busy=<why>. The machine's network as the vendor left it is kept for release.sh.
+# teleoperation, which holds the robot's SDK and wants every CPU whether or not somebody uses it, is ended by the
+# vendor's own page's message (the program by force if it stays); what of it ran is kept for restore.sh, which starts
+# the same again. Nothing of the robot's power is changed: it prints power=<off|powered|ready>, what the robot is, which
+# RLark then wants it to be, so that nothing is lowered or raised. While what the robot is cannot be read it changes
+# nothing and prints busy=<why>. The machine's network as the vendor left it is kept for release.sh.
 set -eu
 began=$(date +%s.%N)
 since() { awk -v b="$began" -v n="$(date +%s.%N)" 'BEGIN { printf "%.1f s", n - b }'; }

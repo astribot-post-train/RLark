@@ -1,5 +1,5 @@
-"""What the Orin switches to only under the robot's maintenance (orin.py): the Addon's payloads as ~/rl/NAME.<version>, the
-MAXN power mode, the camera files (camera_timestamps.py). The node tuner says when, in /run/rlark/s1u/rollout."""
+"""What the Orin switches to only under the robot's maintenance (orin.py): the Addon's payloads as ~/rl/NAME.<version>,
+the MAXN power mode, the camera files (camera_timestamps.py). The node tuner says when, in /run/rlark/s1u/rollout."""
 import hashlib
 import io
 import tarfile

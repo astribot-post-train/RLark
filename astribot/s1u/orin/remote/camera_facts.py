@@ -1,6 +1,6 @@
-"""Runs on the Orin as its account (orin_cameras.py sends it): each camera of /etc/config/camera_info.json on the USB by its
-serial, whether the vendor's camera process runs, what the Orbbec SDK last logged, how often the head's stream stopped in
-the last hour, the other USB devices and hubs.
+"""Runs on the Orin as its account (orin_cameras.py sends it): each camera of /etc/config/camera_info.json on the USB by
+its serial, whether the vendor's camera process runs, what the Orbbec SDK last logged, how often the head's stream
+stopped in the last hour, the other USB devices and hubs.
 Prints one line of JSON."""
 import glob
 import json

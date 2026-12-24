@@ -75,8 +75,8 @@ class Interrupted(Exception):
 
 
 class RollCall:
-    """One roll call at a time, each request's outcome kept in the database ``path``: a request seen again is answered from
-    there, never run again, and one this service was stopped under is stopped at its next start."""
+    """One roll call at a time, each request's outcome kept in the database ``path``: a request seen again is answered
+    from there, never run again, and one this service was stopped under is stopped at its next start."""
 
     def __init__(self, pose, path, adapter):
         self.pose, self.adapter = pose, adapter

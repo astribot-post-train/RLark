@@ -46,8 +46,8 @@ class StepUp:
 
 
 class Convergence:
-    """Where the convergence of ``power`` (power.Power) is; its lock is held during a step. ``driver_refusal()``: why the
-    repair pipeline keeps the driver off, or ""."""
+    """Where the convergence of ``power`` (power.Power) is; its lock is held during a step. ``driver_refusal()``: why
+    the repair pipeline keeps the driver off, or ""."""
 
     def __init__(self, power, driver_refusal):
         self.power, self.driver_refusal = power, driver_refusal
@@ -59,8 +59,8 @@ class Convergence:
         self.clock_wait_at = None  # since when driver_on waits for the clock
 
     def step(self, label, now, lease):
-        """One step towards the desired state: that of ``label`` (the Node's label WANTED; DesiredState.read); under a held
-        ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
+        """One step towards the desired state: that of ``label`` (the Node's label WANTED; DesiredState.read); under a
+        held ``lease`` (host.maintenance) the lower of it and the lease's. ``now`` is a monotonic time.
         At most one of the vendor's services is called; ``waiting`` says why none is."""
         self.waiting = self.power.own_work()
         if self.waiting:

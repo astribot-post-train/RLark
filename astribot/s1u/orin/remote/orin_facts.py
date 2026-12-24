@@ -1,6 +1,6 @@
-"""Runs on the Orin as its account (orin_host.py sends it; Python 3.8): orin_facts.py UPLINK_UNIT CAMERA_RULE ROBOT_ADDRESS
-reads what the Orin's system has and changes nothing. Prints one line of JSON, every fact a line of text, empty where
-there is nothing to read."""
+"""Runs on the Orin as its account (orin_host.py sends it; Python 3.8): orin_facts.py UPLINK_UNIT CAMERA_RULE
+ROBOT_ADDRESS reads what the Orin's system has and changes nothing. Prints one line of JSON, every fact a line of text,
+empty where there is nothing to read."""
 import glob
 import hashlib
 import json
@@ -131,8 +131,8 @@ def head_firmware():
 
 
 def camera_library():
-    """The camera library's md5, the head's (camera id 9) configuration file, the left wrist's color size, WxH, and the md5
-    of the stream keeper the driver's start script loads (camera_timestamps.py)."""
+    """The camera library's md5, the head's (camera id 9) configuration file, the left wrist's color size, WxH, and the
+    md5 of the stream keeper the driver's start script loads (camera_timestamps.py)."""
     config = CAMERA + "/config/camera_config"
     head = re.findall(r'^ *- id: 9$.*?config_file: *"(.*?)"', read(config + "/camera_config.yaml"), re.M | re.S)
     size = re.findall(r"^ *color: *\[(\d*), *(\d*)\]", read(config + "/per_camera_config/left_hand_camera_color.yaml"), re.M)
@@ -143,8 +143,8 @@ def camera_library():
 
 
 def accessory_monitor():
-    """The vendor's accessory monitor (it serves the camera driver's start and stop): registered with the x86's master or
-    not, its process's age and the Orin's uptime in seconds (-1: no process)."""
+    """The vendor's accessory monitor (it serves the camera driver's start and stop): registered with the x86's master
+    or not, its process's age and the Orin's uptime in seconds (-1: no process)."""
     try:
         master = xmlrpc.client.ServerProxy("http://%s:%d" % (ROBOT_ADDRESS, ROS_MASTER_PORT))
         registered = "registered" if master.lookupService("/rlark", CAMERA_SERVICE)[0] == 1 else "unregistered"
