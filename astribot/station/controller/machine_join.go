@@ -25,29 +25,15 @@ func (p machinePass) startJoin(ctx context.Context, namespace, requestedBy strin
 	return p.startOperation(ctx, namespace, "join-"+p.machine.Status.NodeName+"-"+generation, join)
 }
 
-// startOperation creates the NodeOperation of a join, which says what asked for it, who is to hold the machine (empty
-// leaves it with the one it has) and, for a rejoin, of which Node instance it is. The rest is the Machine's.
+// startOperation starts a join, which says what asked for it, who is to hold the machine (empty leaves it with the one
+// it has) and, for a rejoin, of which Node instance it is.
 func (p machinePass) startOperation(ctx context.Context, namespace, name string, join stationv1alpha1.NodeOperationSpec) error {
 	status := &p.machine.Status
 	admission, err := readAdmission(ctx, p.Reader, namespace, status.NodeName)
 	if err != nil {
 		return err
 	}
-	join.Action, join.NodeClass = stationv1alpha1.NodeOperationJoin, p.class.Name
-	join.ClusterID, join.NodeName, join.Admission = status.ClusterID, status.NodeName, status.NodeName
-	entry, node := p.class.Spec.Access.Entry, p.class.Spec.Access.Node
-	join.SSH = &stationv1alpha1.NodeSSHConnection{
-		NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{
-			Address: node.Address, Port: node.Port, User: node.User, HostKeyFingerprint: status.NodeHostKeyFingerprint,
-		},
-		Jump: &stationv1alpha1.NodeSSHHop{
-			NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{
-				Address: status.Entry.Address, Port: entry.Port, User: entry.User, HostKeyFingerprint: status.Entry.HostKeyFingerprint,
-			},
-			Via: status.Entry.Via,
-		},
-	}
-	p.changeOfHands(&join, admission)
+	join = p.operationSpec(join, admission)
 	if join.Action == stationv1alpha1.NodeOperationJoin && join.Holder == stationv1alpha1.RobotHeldVendor {
 		if err := setRobotHolder(ctx, p.Reader, p.Client, client.ObjectKeyFromObject(admission), join.Holder); err != nil {
 			return err
@@ -75,9 +61,21 @@ func (p machinePass) startOperation(ctx context.Context, namespace, name string,
 	return nil
 }
 
-// changeOfHands makes the join what brings the machine to the one who is to hold it. A robot RLark holds, or
-// whose handover is owed, is returned to its vendor; any other machine is joined.
-func (p machinePass) changeOfHands(join *stationv1alpha1.NodeOperationSpec, admission *stationv1alpha1.NodeAdmission) {
+// operationSpec completes a join with what the Machine says, and makes it what brings the machine to the one who is to
+// hold it: a robot RLark holds, or whose handover is owed, is returned to its vendor; any other machine is joined.
+func (p machinePass) operationSpec(
+	join stationv1alpha1.NodeOperationSpec, admission *stationv1alpha1.NodeAdmission,
+) stationv1alpha1.NodeOperationSpec {
+	status, entry := &p.machine.Status, &p.machine.Status.Entry
+	join.Action, join.NodeClass = stationv1alpha1.NodeOperationJoin, p.class.Name
+	join.ClusterID, join.NodeName, join.Admission = status.ClusterID, status.NodeName, status.NodeName
+	join.SSH = &stationv1alpha1.NodeSSHConnection{
+		NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{HostKeyFingerprint: status.NodeHostKeyFingerprint},
+		Jump: &stationv1alpha1.NodeSSHHop{
+			NodeSSHEndpoint: stationv1alpha1.NodeSSHEndpoint{Address: entry.Address, HostKeyFingerprint: entry.HostKeyFingerprint},
+			Via:             entry.Via,
+		},
+	}
 	switch join.Holder {
 	case stationv1alpha1.RobotHeldRLark: // it is RLark's once the vendor's software lets go (Idle, Resume)
 		join.Kept = admission.Annotations[RobotKeptAnnotation] != ""
@@ -89,6 +87,7 @@ func (p machinePass) changeOfHands(join *stationv1alpha1.NodeOperationSpec, admi
 			join.Action, join.Offline = stationv1alpha1.NodeOperationReturn, p.machine.Spec.Admit.Offline && !owed
 		}
 	}
+	return join
 }
 
 // createOperation creates the operation of a request, unless a pass before made it. The request is spent when it

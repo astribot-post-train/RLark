@@ -118,9 +118,8 @@ spec:
                 type: string
               ssh:
                 description: |-
-                  NodeSSHConnection records how the machine was reached when the operation was asked for. Its stages dial the addresses
-                  and check the keys recorded here; the ports, the users and the computer's address behind the entry device they take
-                  from the NodeClass as it is when they run.
+                  NodeSSHConnection records where the machine was seen when the operation was asked for, and the keys both its hosts
+                  showed: its stages dial that address and accept no other key.
                 properties:
                   address:
                     maxLength: 253
@@ -163,11 +162,12 @@ spec:
                         maxLength: 21
                         type: string
                     required:
-                    - address
                     - hostKeyFingerprint
-                    - port
-                    - user
                     type: object
+                    x-kubernetes-validations:
+                    - message: the entry device is dialed at the address it was seen
+                        at
+                      rule: has(self.address)
                   port:
                     format: int32
                     maximum: 65535
@@ -178,10 +178,7 @@ spec:
                     minLength: 1
                     type: string
                 required:
-                - address
                 - hostKeyFingerprint
-                - port
-                - user
                 type: object
             required:
             - action

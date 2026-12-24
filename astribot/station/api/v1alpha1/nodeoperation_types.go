@@ -74,9 +74,8 @@ const (
 	NodeOperationReturn = "Return"
 )
 
-// NodeSSHConnection records how the machine was reached when the operation was asked for. Its stages dial the addresses
-// and check the keys recorded here; the ports, the users and the computer's address behind the entry device they take
-// from the NodeClass as it is when they run.
+// NodeSSHConnection records where the machine was seen when the operation was asked for, and the keys both its hosts
+// showed: its stages dial that address and accept no other key.
 type NodeSSHConnection struct {
 	NodeSSHEndpoint `json:",inline"`
 	// Jump is dialed first, and Address through it: the device a machine
@@ -85,22 +84,24 @@ type NodeSSHConnection struct {
 	Jump *NodeSSHHop `json:"jump,omitempty"`
 }
 
-// NodeSSHEndpoint is one machine of a connection.
+// NodeSSHEndpoint is one host of a connection. Its port and user, and the address of the computer behind the entry
+// device, are the NodeClass's when a stage dials: only stored operations state them here.
 type NodeSSHEndpoint struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
-	Address string `json:"address"`
+	Address string `json:"address,omitempty"`
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port"`
+	Port int32 `json:"port,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
-	User string `json:"user"`
+	User string `json:"user,omitempty"`
 	// HostKeyFingerprint is the administrator-confirmed SHA256 fingerprint.
 	// +kubebuilder:validation:Pattern=`^SHA256:[A-Za-z0-9+/]{43}$`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
 }
 
+// +kubebuilder:validation:XValidation:rule="has(self.address)",message="the entry device is dialed at the address it was seen at"
 type NodeSSHHop struct {
 	NodeSSHEndpoint `json:",inline"`
 	// Via is the relay of the hub of the site Address is in, as

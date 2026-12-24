@@ -594,7 +594,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: stored.Status.Operation}, operation); err != nil {
 		t.Fatal(err)
 	}
-	if operation.Spec.Action != "Join" || operation.Spec.NodeName != admission.Name || operation.Spec.NodeUID != "node-uid" || operation.Spec.Admission != admission.Name || operation.Spec.SSH == nil || operation.Spec.SSH.User != "robot" || operation.Spec.SSH.Jump.Address != entry.Address || operation.Annotations[stationv1alpha1.MachineRequestAnnotation] != "1" {
+	if operation.Spec.Action != "Join" || operation.Spec.NodeName != admission.Name || operation.Spec.NodeUID != "node-uid" || operation.Spec.Admission != admission.Name || operation.Spec.NodeClass != "s1u" || operation.Spec.SSH == nil || operation.Spec.SSH.HostKeyFingerprint != stored.Status.NodeHostKeyFingerprint || operation.Spec.SSH.Jump.Address != entry.Address || operation.Annotations[stationv1alpha1.MachineRequestAnnotation] != "1" {
 		t.Fatalf("rejoin operation did not use the existing node and class credentials: %+v", operation.Spec)
 	}
 	after := &stationv1alpha1.NodeAdmission{}
