@@ -1,4 +1,5 @@
-package clusterupgrade
+// Package memberlease holds a member cluster's upgrade Lease for one release or for one verified upgrade executor.
+package memberlease
 
 import (
 	"context"
@@ -17,11 +18,10 @@ import (
 
 const (
 	LeaseName            = "rlark-agent-upgrade"
-	Namespace            = "rlark-system"
 	leaseDurationSeconds = 300
 	// ExecutorHandoff is how long a Job's next Pod waits for the Lease of the one before.
 	ExecutorHandoff  = (leaseDurationSeconds + 60) * time.Second
-	upgradeJobHolder = "upgrade-job/"
+	UpgradeJobHolder = "upgrade-job/"
 	// ReleaseHolder and the run ID of an rlarkctl release name its Lease holder.
 	ReleaseHolder = "rlarkctl-release/"
 )
@@ -69,10 +69,7 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 			return nil, ctx, err
 		}
 	}
-	if current.Annotations == nil {
-		current.Annotations = map[string]string{}
-	}
-	current.Annotations[executorAnnotation] = executor
+	metav1.SetMetaDataAnnotation(&current.ObjectMeta, executorAnnotation, executor)
 	current.Spec.HolderIdentity = ptr.To(holder)
 	current.Spec.AcquireTime = ptr.To(metav1.NewMicroTime(now))
 	current.Spec.RenewTime = ptr.To(metav1.NewMicroTime(now))

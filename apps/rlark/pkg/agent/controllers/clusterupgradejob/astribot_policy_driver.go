@@ -14,16 +14,16 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 )
 
 // policyDriver is what the drivers under a member's policy share. Their objects carry the child's UID, their
 // configuration is immutable, and their Job reads its rollback baseline itself, under the member Lease.
 type policyDriver struct {
 	*K8sDriver
-	policy         clusterupgrade.JobPolicy
-	child          *rlarkv1alpha1.ClusterUpgradeJob
-	jobName        string
-	serviceAccount string
+	policy   clusterupgrade.JobPolicy
+	child    *rlarkv1alpha1.ClusterUpgradeJob
+	executor memberlease.ApprovedExecutor
 }
 
 func (*policyDriver) FindsOwnBaseline() bool { return true }
@@ -33,7 +33,7 @@ func (d *policyDriver) OwnsState(state *ClusterState) bool {
 }
 
 func (d *policyDriver) configObject() *corev1.ConfigMap {
-	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: d.jobName + "-config", Namespace: d.namespace}}
+	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: d.executor.JobName + "-config", Namespace: d.namespace}}
 }
 
 // PrepareConfig accepts a configuration that exists already only when an earlier pass of this attempt wrote it.
@@ -43,7 +43,7 @@ func (d *policyDriver) PrepareConfig(ctx context.Context, child *rlarkv1alpha1.C
 	}
 	const key = "deploy-config.yaml"
 	want := d.configObject()
-	want.Labels = map[string]string{clusterupgrade.ChildUIDLabel: string(child.UID)}
+	want.Labels = map[string]string{memberlease.ChildUIDLabel: string(child.UID)}
 	want.Immutable = ptr.To(true)
 	want.Data = map[string]string{key: config}
 
@@ -52,7 +52,7 @@ func (d *policyDriver) PrepareConfig(ctx context.Context, child *rlarkv1alpha1.C
 	if err != nil || created {
 		return want.Name, err
 	}
-	sameAttempt := existing.Labels[clusterupgrade.ChildUIDLabel] == string(child.UID)
+	sameAttempt := existing.Labels[memberlease.ChildUIDLabel] == string(child.UID)
 	if !sameAttempt || existing.Data[key] != config || !ptr.Deref(existing.Immutable, false) {
 		return "", fmt.Errorf("existing upgrade configuration does not belong to this immutable attempt")
 	}
@@ -79,7 +79,7 @@ func (d *policyDriver) CleanupConfig(ctx context.Context, _ *rlarkv1alpha1.Clust
 func (d *policyDriver) policyJob(child *rlarkv1alpha1.ClusterUpgradeJob, rollbackImage, configRef string) *batchv1.Job {
 	const volumeName = "rollback-config"
 	job := d.upgradeJob(child, rollbackImage, configRef)
-	job.Name = d.jobName
+	job.Name = d.executor.JobName
 	pod := &job.Spec.Template.Spec
 	executor := &pod.Containers[0]
 	pod.Volumes = slices.DeleteFunc(pod.Volumes, func(volume corev1.Volume) bool { return volume.Name == volumeName })
@@ -101,9 +101,9 @@ func (d *policyDriver) startJob(ctx context.Context, job *batchv1.Job) (string, 
 }
 
 func (d *policyDriver) owns(job *batchv1.Job) bool {
-	return job.Name == d.jobName &&
-		job.Labels[clusterupgrade.ChildUIDLabel] == string(d.child.UID) &&
-		job.Spec.Template.Spec.ServiceAccountName == d.serviceAccount
+	return job.Name == d.executor.JobName &&
+		job.Labels[memberlease.ChildUIDLabel] == string(d.child.UID) &&
+		job.Spec.Template.Spec.ServiceAccountName == d.executor.ServiceAccount
 }
 
 // CheckJobResult reads the Job's conditions: these Jobs replace a failed Pod, so the Pod counts do not say that the

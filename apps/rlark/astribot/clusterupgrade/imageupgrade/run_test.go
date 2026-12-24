@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -37,19 +39,19 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 	const childUID = "10000000-0000-4000-8000-000000000001"
 	image := "registry.example/upgrade@" + digest
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
-		Name: "upgrade-attempt-" + childUID, Namespace: clusterupgrade.Namespace, UID: "local-job",
+		Name: "upgrade-attempt-" + childUID, Namespace: apis.Namespace, UID: "local-job",
 		Labels: map[string]string{"rlark.io/cluster-upgrade-job-uid": childUID},
 	}}
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "executor", Namespace: clusterupgrade.Namespace, UID: "local-pod",
+		ObjectMeta: metav1.ObjectMeta{Name: "executor", Namespace: apis.Namespace, UID: "local-pod",
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}},
 		Spec: corev1.PodSpec{
-			ServiceAccountName: clusterupgrade.JobServiceAccount,
+			ServiceAccountName: memberlease.JobServiceAccount,
 			Containers:         []corev1.Container{{Name: "upgrade", Image: image}},
 		},
 	}
 	object := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "site-agent", Namespace: clusterupgrade.Namespace, UID: "stable-deployment"},
+		ObjectMeta: metav1.ObjectMeta{Name: "site-agent", Namespace: apis.Namespace, UID: "stable-deployment"},
 		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
 			HostNetwork: true, Containers: []corev1.Container{{
 				Name: "agent", Image: "old-agent", Args: []string{"--mode=cluster", "--image=old-tools", "--external-config=keep"},
@@ -58,11 +60,11 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		Status: appsv1.DeploymentStatus{Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 	}
 	policy := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.PolicyConfigMap, Namespace: clusterupgrade.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.PolicyConfigMap, Namespace: apis.Namespace},
 		Data:       map[string]string{"mode": clusterupgrade.ClusterOnlyMode, "deployment": "site-agent", "executorImage": image},
 	}
-	checkpoint := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: clusterupgrade.Namespace}}
-	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.LeaseName, Namespace: clusterupgrade.Namespace}}
+	checkpoint := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CheckpointConfigMap, Namespace: apis.Namespace}}
+	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: memberlease.LeaseName, Namespace: apis.Namespace}}
 	members := fake.NewClientset(job, pod, object, checkpoint, lease, policy)
 	scheme := runtime.NewScheme()
 	for _, register := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, coordinationv1.AddToScheme} {
@@ -71,27 +73,27 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		}
 	}
 	reader := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).Build()
-	req := Request{ExecutorIdentity: clusterupgrade.ExecutorIdentity{ChildUID: childUID, PodName: pod.Name, PodUID: "wrong"}, Mode: clusterupgrade.ClusterOnlyMode, Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
-	if err := Run(t.Context(), members, reader, req); err == nil || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+	req := Request{ExecutorIdentity: memberlease.ExecutorIdentity{ChildUID: childUID, PodName: pod.Name, PodUID: "wrong"}, Mode: clusterupgrade.ClusterOnlyMode, Deployment: object.Name, DeployConfig: imagesConfig, AutoRollback: true, HealthTimeout: time.Second}
+	if err := Run(t.Context(), members, reader, req); err == nil || errors.Is(err, memberlease.ErrExecutorInterrupted) {
 		t.Fatalf("Job with wrong Pod UID: %v", err)
 	}
 	req.PodUID = string(pod.UID)
 	otherImage := policy.DeepCopy()
 	otherImage.Data["executorImage"] = "registry.example/other@" + digest
-	if err := Run(t.Context(), members, runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(otherImage).Build(), req); err == nil || !strings.Contains(err.Error(), "does not match the trusted member upgrade executor") || errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+	if err := Run(t.Context(), members, runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(otherImage).Build(), req); err == nil || !strings.Contains(err.Error(), "does not match the trusted member upgrade executor") || errors.Is(err, memberlease.ErrExecutorInterrupted) {
 		t.Fatalf("Job with an image the policy does not approve: %v", err)
 	}
 	withNodeAgents := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "rlark-agent-node", Namespace: clusterupgrade.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-agent-node", Namespace: apis.Namespace},
 	}).Build()
 	if err := Run(t.Context(), members, withNodeAgents, req); err == nil || !strings.Contains(err.Error(), "node Agents") {
 		t.Fatalf("cluster-only Job on a member with node Agents: %v", err)
 	}
-	refusedLease, err := members.CoordinationV1().Leases(clusterupgrade.Namespace).Get(t.Context(), clusterupgrade.LeaseName, metav1.GetOptions{})
+	refusedLease, err := members.CoordinationV1().Leases(apis.Namespace).Get(t.Context(), memberlease.LeaseName, metav1.GetOptions{})
 	if err != nil || refusedLease.Spec.HolderIdentity != nil {
 		t.Fatalf("a refused executor kept the member Lease: %v, %v", refusedLease, err)
 	}
-	unchanged, err := members.AppsV1().Deployments(clusterupgrade.Namespace).Get(t.Context(), object.Name, metav1.GetOptions{})
+	unchanged, err := members.AppsV1().Deployments(apis.Namespace).Get(t.Context(), object.Name, metav1.GetOptions{})
 	if err != nil || unchanged.Spec.Template.Spec.Containers[0].Image != "old-agent" {
 		t.Fatalf("a refused executor changed the Deployment: %v, %v", unchanged, err)
 	}
@@ -99,20 +101,20 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 	lease.Spec.RenewTime = ptr.To(metav1.NewMicroTime(time.Now().Add(-time.Hour)))
 	lease.Spec.LeaseDurationSeconds = ptr.To(int32(300))
 	lease.Annotations = map[string]string{"rlark.io/upgrade-executor": "missing-executor/old-pod/local-job"}
-	if _, err := members.CoordinationV1().Leases(clusterupgrade.Namespace).Update(t.Context(), lease, metav1.UpdateOptions{}); err != nil {
+	if _, err := members.CoordinationV1().Leases(apis.Namespace).Update(t.Context(), lease, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	interrupt := true
 	members.PrependReactor("update", "deployments", func(ktesting.Action) (bool, runtime.Object, error) {
 		if interrupt {
-			return true, nil, clusterupgrade.ErrExecutorInterrupted
+			return true, nil, memberlease.ErrExecutorInterrupted
 		}
 		return false, nil, nil
 	})
-	if err := Run(t.Context(), members, reader, req); !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+	if err := Run(t.Context(), members, reader, req); !errors.Is(err, memberlease.ErrExecutorInterrupted) {
 		t.Fatalf("interrupted image-only attempt: %v", err)
 	}
-	held, err := members.CoordinationV1().Leases(clusterupgrade.Namespace).Get(t.Context(), clusterupgrade.LeaseName, metav1.GetOptions{})
+	held, err := members.CoordinationV1().Leases(apis.Namespace).Get(t.Context(), memberlease.LeaseName, metav1.GetOptions{})
 	if err != nil || ptr.Deref(held.Spec.HolderIdentity, "") != "upgrade-job/"+childUID {
 		t.Fatalf("an interrupted executor yielded its Lease: %v, %v", held, err)
 	}
@@ -131,11 +133,11 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 			}
 			return false, nil, nil
 		})
-		if err := Run(ctx, members, reader, req); !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+		if err := Run(ctx, members, reader, req); !errors.Is(err, memberlease.ErrExecutorInterrupted) {
 			t.Fatalf("completion failure must preserve this Job's retry: %v", err)
 		}
-		leases := members.CoordinationV1().Leases(clusterupgrade.Namespace)
-		held, err := leases.Get(ctx, clusterupgrade.LeaseName, metav1.GetOptions{})
+		leases := members.CoordinationV1().Leases(apis.Namespace)
+		held, err := leases.Get(ctx, memberlease.LeaseName, metav1.GetOptions{})
 		if err != nil || ptr.Deref(held.Spec.HolderIdentity, "") != "upgrade-job/"+childUID {
 			t.Fatalf("completion failure released the Lease: %v, %v", held, err)
 		}
@@ -143,7 +145,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		if _, err := leases.Update(ctx, held, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		pods := members.CoreV1().Pods(clusterupgrade.Namespace)
+		pods := members.CoreV1().Pods(apis.Namespace)
 		failed := pod.DeepCopy()
 		failed.Status.Phase = corev1.PodFailed
 		if _, err := pods.UpdateStatus(ctx, failed, metav1.UpdateOptions{}); err != nil {
@@ -166,21 +168,21 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 			}
 			return kube.Get(ctx, key, object, options...)
 		}, List: func(ctx context.Context, kube client.WithWatch, list client.ObjectList, options ...client.ListOption) error {
-			lease, err := leases.Get(ctx, clusterupgrade.LeaseName, metav1.GetOptions{})
+			lease, err := leases.Get(ctx, memberlease.LeaseName, metav1.GetOptions{})
 			if err == nil && unavailable && strings.HasPrefix(lease.Annotations["rlark.io/upgrade-executor"], req.PodName+"/") {
 				unavailable = false
 				return apierrors.NewServiceUnavailable("the member API is restarting")
 			}
 			return kube.List(ctx, list, options...)
 		}})
-		if err := Run(ctx, members, reader, req); !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+		if err := Run(ctx, members, reader, req); !errors.Is(err, memberlease.ErrExecutorInterrupted) {
 			t.Fatalf("a read refused before the Lease must preserve this Job's retry: %v", err)
 		}
 		if err := Run(ctx, members, reader, req); err != nil || unavailable {
 			t.Fatalf("replacement Job Pod could not confirm completion: %v", err)
 		}
 	})
-	got, err := members.AppsV1().Deployments(clusterupgrade.Namespace).Get(t.Context(), object.Name, metav1.GetOptions{})
+	got, err := members.AppsV1().Deployments(apis.Namespace).Get(t.Context(), object.Name, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +191,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 		container.Args[1] != "--image=registry.example/tools@"+digest || container.Args[2] != "--external-config=keep" {
 		t.Fatalf("unexpected template %+v", got.Spec.Template.Spec)
 	}
-	record, err := members.CoreV1().ConfigMaps(clusterupgrade.Namespace).Get(t.Context(), CheckpointConfigMap, metav1.GetOptions{})
+	record, err := members.CoreV1().ConfigMaps(apis.Namespace).Get(t.Context(), CheckpointConfigMap, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +199,7 @@ func TestClusterOnlyRunnerChecksPodIdentityAndKeepsTemplate(t *testing.T) {
 	if err != nil || completion == nil || !completion.Completed || completion.RollingBack || completion.Deployment.UID != object.UID {
 		t.Fatalf("completed attempt was not recorded: %+v, err=%v", completion, err)
 	}
-	read, err := members.CoordinationV1().Leases(clusterupgrade.Namespace).Get(t.Context(), clusterupgrade.LeaseName, metav1.GetOptions{})
+	read, err := members.CoordinationV1().Leases(apis.Namespace).Get(t.Context(), memberlease.LeaseName, metav1.GetOptions{})
 	if err != nil || read.Spec.HolderIdentity != nil {
 		t.Fatalf("member lease was not released: %v, %v", read, err)
 	}

@@ -7,6 +7,7 @@ import (
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -36,10 +37,10 @@ func (b broker) approve(ctx context.Context, cluster *rlark.Cluster, member brok
 		return imageGrant{}, clusterupgrade.ErrManagedBaseline
 	}
 	grant := imageGrant{
-		ClusterUID: cluster.UID, DaemonSetUID: ds.UID, ChildUID: types.UID(request.Executor.ChildUID),
-		Before: cluster.Spec.NodeAgents.Image, Target: target.Images.NodeImage,
-		ExecutorImage: member.ExecutorImage, Deployment: target.Images.Target,
-		Phase: grantApproved, Expires: time.Now().Add(target.GrantLifetime),
+		DaemonSetUID: ds.UID, ChildUID: types.UID(request.Executor.ChildUID), ExecutorImage: member.ExecutorImage,
+		Baseline: NodeAgentTarget{ClusterUID: string(cluster.UID), Before: cluster.Spec.NodeAgents.Image},
+		Plan:     target.Images,
+		Phase:    grantApproved, Expires: time.Now().Add(target.GrantLifetime),
 	}
 	if !request.agreesWith(grant) {
 		return imageGrant{}, errNoGrant
@@ -50,7 +51,7 @@ func (b broker) approve(ctx context.Context, cluster *rlark.Cluster, member brok
 // approvedTarget returns what the approved parent plans for this Cluster, once
 // the executor's child still equals it.
 func (b broker) approvedTarget(ctx context.Context, cluster *rlark.Cluster,
-	identity clusterupgrade.ExecutorIdentity, pinned string) (batchplan.Target, error) {
+	identity memberlease.ExecutorIdentity, pinned string) (batchplan.Target, error) {
 	child, parent, err := b.activeAttempt(ctx, cluster, identity)
 	if err != nil {
 		return batchplan.Target{}, err
@@ -76,7 +77,7 @@ func (b broker) approvedTarget(ctx context.Context, cluster *rlark.Cluster,
 // activeAttempt reads the executor's child and the UpgradeJob that owns it. Both must still run, and the member must
 // not be able to write either.
 func (b broker) activeAttempt(ctx context.Context, cluster *rlark.Cluster,
-	identity clusterupgrade.ExecutorIdentity) (child rlark.ClusterUpgradeJob, parent rlark.UpgradeJob, err error) {
+	identity memberlease.ExecutorIdentity) (child rlark.ClusterUpgradeJob, parent rlark.UpgradeJob, err error) {
 	childKey := client.ObjectKey{Namespace: cluster.Name, Name: identity.ChildName}
 	if err = b.management.Get(ctx, childKey, &child); err != nil {
 		return child, parent, err

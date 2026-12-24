@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/astribot/httpjson"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,15 +23,15 @@ const brokerPath = "/internal/upgrade/node-image"
 // imageRequest carries the attempt's plan and, once it has recorded one, its
 // baseline. The broker refuses to act for an attempt that its grant differs from.
 type imageRequest struct {
-	Cluster  string                          `json:"cluster"`
-	Executor clusterupgrade.ExecutorIdentity `json:"executor"`
-	Action   imageAction                     `json:"action"`
-	Plan     clusterupgrade.ImagePlan        `json:"plan"`
-	Recorded *NodeAgentTarget                `json:"recorded,omitempty"`
+	Cluster  string                       `json:"cluster"`
+	Executor memberlease.ExecutorIdentity `json:"executor"`
+	Action   imageAction                  `json:"action"`
+	Plan     clusterupgrade.ImagePlan     `json:"plan"`
+	Recorded *NodeAgentTarget             `json:"recorded,omitempty"`
 }
 
 func (r imageRequest) agreesWith(grant imageGrant) bool {
-	return r.Plan == grant.plan() && (r.Recorded == nil || *r.Recorded == grant.baseline())
+	return r.Plan == grant.Plan && (r.Recorded == nil || *r.Recorded == grant.Baseline)
 }
 
 func (r imageRequest) valid() bool {
@@ -76,13 +77,13 @@ var brokerRefusals = []struct {
 }{
 	{clusterupgrade.ErrBatchAuthority, http.StatusPreconditionFailed, "member upgrade authority could not be verified"},
 	{clusterupgrade.ErrManagedBaseline, http.StatusUnprocessableEntity, "node Agent baseline has not converged"},
-	{clusterupgrade.ErrUnverifiedExecutor, http.StatusUnauthorized, "upgrade executor authentication failed"},
+	{memberlease.ErrUnverifiedExecutor, http.StatusUnauthorized, "upgrade executor authentication failed"},
 	{errNoGrant, http.StatusForbidden, "no active node image grant"},
 	{clusterupgrade.ErrTargetChanged, http.StatusConflict, "node image operation conflicted"},
 }
 
 func writeBrokerError(w http.ResponseWriter, err error) {
-	var conflict *clusterupgrade.LeaseConflict
+	var conflict *memberlease.LeaseConflict
 	switch {
 	case apierrors.IsNotFound(err):
 		err = errNoGrant

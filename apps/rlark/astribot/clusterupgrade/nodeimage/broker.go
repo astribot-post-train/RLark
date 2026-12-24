@@ -9,8 +9,9 @@ import (
 	"time"
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -106,7 +107,7 @@ func (b broker) issue(ctx context.Context, cluster *rlark.Cluster, member broker
 }
 
 func (g imageGrant) result() imageResult {
-	return imageResult{Baseline: g.baseline(), Phase: g.Phase}
+	return imageResult{Baseline: g.Baseline, Phase: g.Phase}
 }
 
 // verify authenticates the executor of a stored grant and returns the live DaemonSet that the grant is for.
@@ -129,12 +130,12 @@ func (g imageGrant) verify(ctx context.Context, member brokerMember, request ima
 }
 
 // nodeAgentsFor authenticates the executor before anything of its attempt or its member's baseline is read.
-func (m brokerMember) nodeAgentsFor(ctx context.Context, executor clusterupgrade.ExecutorIdentity,
+func (m brokerMember) nodeAgentsFor(ctx context.Context, executor memberlease.ExecutorIdentity,
 	image, token string) (*appsv1.DaemonSet, error) {
-	if err := clusterupgrade.VerifyExecutor(ctx, m.client, token, image, executor); err != nil {
+	if err := memberlease.VerifyExecutor(ctx, m.client, token, image, executor); err != nil {
 		return nil, err
 	}
-	return m.client.AppsV1().DaemonSets(clusterupgrade.Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
+	return m.client.AppsV1().DaemonSets(apis.Namespace).Get(ctx, nodeagent.Name, metav1.GetOptions{})
 }
 
 var phaseAfter = map[imageAction]grantPhase{applyImage: grantApplied, restoreImage: grantRolledBack}

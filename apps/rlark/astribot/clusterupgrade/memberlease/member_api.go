@@ -1,4 +1,4 @@
-package clusterupgrade
+package memberlease
 
 import (
 	"context"
@@ -61,18 +61,13 @@ func Interrupted(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, ErrExecutorInterrupted) || errors.Is(err, ErrLeaseLost)
 }
 
-// FinalError is a result that the Job's next Pod must not try again, even when an outage of the member API caused it.
-type FinalError struct{ Err error }
-
-func (e FinalError) Error() string { return e.Err.Error() }
-
-func (e FinalError) Unwrap() error { return e.Err }
+// ErrFinal joins a result that the Job's next Pod must not try again, even when an outage of the member API caused it.
+var ErrFinal = errors.New("the upgrade attempt is over")
 
 // Resumable reports an error that the Job's next Pod may not meet again: an interruption, or an outage of the member
 // API that the attempt has not made final.
 func Resumable(ctx context.Context, err error) bool {
-	var final FinalError
-	return Interrupted(ctx, err) || (TemporaryAPIError(err) && !errors.As(err, &final))
+	return Interrupted(ctx, err) || (TemporaryAPIError(err) && !errors.Is(err, ErrFinal))
 }
 
 // ExecutorInterrupted marks a Resumable error. It is for the steps before the Lease is held; ExecutorLease.Finish

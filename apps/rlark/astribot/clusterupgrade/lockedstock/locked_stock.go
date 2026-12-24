@@ -11,6 +11,8 @@ import (
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,10 +26,10 @@ const (
 	mutationAnnotation = "rlark.io/stock-upgrade-mutation"
 )
 
-type LockedStock struct{ *clusterupgrade.ExecutorLease }
+type LockedStock struct{ *memberlease.ExecutorLease }
 
 func (s *LockedStock) readState(ctx context.Context) (*corev1.ConfigMap, error) {
-	states := s.Member.CoreV1().ConfigMaps(clusterupgrade.Namespace)
+	states := s.Member.CoreV1().ConfigMaps(apis.Namespace)
 	return states.Get(ctx, clusterupgrade.StockStateName, metav1.GetOptions{})
 }
 
@@ -35,17 +37,17 @@ func (s *LockedStock) readState(ctx context.Context) (*corev1.ConfigMap, error) 
 // The old upstream image cannot opt itself in: the member policy pins the
 // actual executor digest, and the stock Job and Pod identities are verified.
 func Hold(ctx context.Context, member kubernetes.Interface, reader client.Reader,
-	identity clusterupgrade.ExecutorIdentity) (*LockedStock, error) {
-	policy, err := clusterupgrade.ReadMemberAPI(ctx, func(call context.Context) (*clusterupgrade.JobPolicy, error) {
+	identity memberlease.ExecutorIdentity) (*LockedStock, error) {
+	policy, err := memberlease.ReadMemberAPI(ctx, func(call context.Context) (*clusterupgrade.JobPolicy, error) {
 		return clusterupgrade.ResolveJobPolicy(call, reader)
 	})
 	if err != nil {
-		return nil, clusterupgrade.ExecutorInterrupted(ctx, err)
+		return nil, memberlease.ExecutorInterrupted(ctx, err)
 	}
 	if policy == nil || policy.Mode != clusterupgrade.DriverStock {
 		return nil, errors.New("member has no enabled locked-stock upgrade policy")
 	}
-	lease, err := clusterupgrade.AcquireExecutorLease(ctx, member, identity, *policy)
+	lease, err := memberlease.AcquireExecutorLease(ctx, member, identity, policy.Executor(identity.ChildUID))
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +101,7 @@ func hash(values ...string) string {
 // that Pod resumes the attempt from its record, whichever step it ended in.
 func (s *LockedStock) Run(request Request, prepare func(effective, baseline string) (Operations, error)) error {
 	ctx := s.Work
-	state, err := clusterupgrade.ReadMemberAPI(ctx, s.readState)
+	state, err := memberlease.ReadMemberAPI(ctx, s.readState)
 	if apierrors.IsNotFound(err) {
 		return errors.Join(clusterupgrade.ErrStockRecoveryUnverified, err)
 	}
@@ -113,7 +115,7 @@ func (s *LockedStock) Run(request Request, prepare func(effective, baseline stri
 	}
 	requested := checkpoint{
 		StateUID: string(state.UID), ChildUID: s.Identity.ChildUID, JobUID: string(s.JobUID), PodUID: s.Identity.PodUID,
-		Image:      s.Policy.ExecutorImage,
+		Image:      s.Approved.Image,
 		TargetHash: hash(effective), BaselineHash: hash(baseline.image, baseline.config),
 		Rollback: request.AutoRollback && baseline.restorable(),
 	}
@@ -189,8 +191,8 @@ func (s *LockedStock) verifySuccession(ctx context.Context, baseline baselineRel
 	if saved.BaselineHash != requested.BaselineHash || (!sameTarget && !restoresBaseline) {
 		return clusterupgrade.ErrStockRecoveryUnverified
 	}
-	exited, err := clusterupgrade.FormerJobExited(ctx, s.Member,
-		[]string{clusterupgrade.LockedStockJobName(saved.ChildUID)}, saved.ChildUID, saved.JobUID, "")
+	exited, err := memberlease.FormerJobExited(ctx, s.Member,
+		[]string{memberlease.LockedStockJobName(saved.ChildUID)}, saved.ChildUID, saved.JobUID, "")
 	if err == nil && !exited {
 		return clusterupgrade.ErrStockRecoveryUnverified
 	}
@@ -215,7 +217,7 @@ func (a *attempt) upgrade(ctx context.Context, runner Operations) error {
 	if err == nil {
 		return a.write(ctx, completed)
 	}
-	if clusterupgrade.Resumable(ctx, err) {
+	if memberlease.Resumable(ctx, err) {
 		return err
 	}
 	if !a.record.Rollback {
@@ -262,11 +264,11 @@ func (a *attempt) write(ctx context.Context, reached phase) error {
 		next.Data["image"], next.Data["deploy-config"] = a.record.Image, a.effective
 		next.Data[clusterupgrade.StockAttemptKey] = a.record.ChildUID
 	}
-	return clusterupgrade.RetryMemberAPI(ctx, func(call context.Context) error {
+	return memberlease.RetryMemberAPI(ctx, func(call context.Context) error {
 		if err := a.Check(call); err != nil {
 			return err
 		}
-		updated, err := a.Member.CoreV1().ConfigMaps(clusterupgrade.Namespace).Update(call, next, metav1.UpdateOptions{})
+		updated, err := a.Member.CoreV1().ConfigMaps(apis.Namespace).Update(call, next, metav1.UpdateOptions{})
 		if err != nil {
 			// A timed-out update may have succeeded before its response was lost.
 			var readErr error

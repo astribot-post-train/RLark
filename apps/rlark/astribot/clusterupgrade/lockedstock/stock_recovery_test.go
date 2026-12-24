@@ -9,6 +9,8 @@ import (
 	runtimefake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -42,14 +44,14 @@ const digest = "sha256:1234567890abcdef1234567890abcdef1234567890abcdef123456789
 const testImage = "registry.example/upgrade@" + digest
 
 func stockTestJob(childUID, uid string) *batchv1.Job {
-	return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: clusterupgrade.Namespace, Name: clusterupgrade.LockedStockJobName(childUID), UID: types.UID(uid),
-		Labels: map[string]string{clusterupgrade.ChildUIDLabel: childUID}}}
+	return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: apis.Namespace, Name: memberlease.LockedStockJobName(childUID), UID: types.UID(uid),
+		Labels: map[string]string{memberlease.ChildUIDLabel: childUID}}}
 }
 
 func stockTestPod(job *batchv1.Job, name string) *corev1.Pod {
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: clusterupgrade.Namespace, UID: types.UID(name),
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: apis.Namespace, UID: types.UID(name),
 		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}},
-		Spec: corev1.PodSpec{ServiceAccountName: clusterupgrade.StockJobServiceAccount, Containers: []corev1.Container{{Name: "upgrade", Image: testImage}}}}
+		Spec: corev1.PodSpec{ServiceAccountName: memberlease.StockJobServiceAccount, Containers: []corev1.Container{{Name: "upgrade", Image: testImage}}}}
 }
 
 // stockTestPolicy reads the policy of a member that lets testImage run the locked stock installer.
@@ -60,7 +62,7 @@ func stockTestPolicy(t *testing.T) client.Reader {
 		t.Fatal(err)
 	}
 	return runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.PolicyConfigMap, Namespace: clusterupgrade.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.PolicyConfigMap, Namespace: apis.Namespace},
 		Data:       map[string]string{"mode": clusterupgrade.DriverStock, "executorImage": testImage},
 	}).Build()
 }
@@ -68,24 +70,24 @@ func stockTestPolicy(t *testing.T) client.Reader {
 // runIn lets the attempt go on in a new Pod of job.
 func runIn(t *testing.T, stock *LockedStock, job *batchv1.Job, childUID, podName string) {
 	t.Helper()
-	if _, err := stock.Member.CoreV1().Pods(clusterupgrade.Namespace).Create(t.Context(), stockTestPod(job, podName), metav1.CreateOptions{}); err != nil {
+	if _, err := stock.Member.CoreV1().Pods(apis.Namespace).Create(t.Context(), stockTestPod(job, podName), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	stock.JobUID = job.UID
-	stock.Identity = clusterupgrade.ExecutorIdentity{ChildUID: childUID, PodName: podName, PodUID: podName}
+	stock.JobUID, stock.Approved.JobName = job.UID, job.Name
+	stock.Identity = memberlease.ExecutorIdentity{ChildUID: childUID, PodName: podName, PodUID: podName}
 }
 
 // holdTestStock holds the member's Lease for a Pod of job.
 func holdTestStock(t *testing.T, member *fake.Clientset, job *batchv1.Job, childUID string) *LockedStock {
 	t.Helper()
-	if _, err := member.CoreV1().Pods(clusterupgrade.Namespace).Create(t.Context(), stockTestPod(job, "pod-1"), metav1.CreateOptions{}); err != nil {
+	if _, err := member.CoreV1().Pods(apis.Namespace).Create(t.Context(), stockTestPod(job, "pod-1"), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	stock, err := Hold(t.Context(), member, stockTestPolicy(t), clusterupgrade.ExecutorIdentity{ChildUID: childUID, PodName: "pod-1", PodUID: "pod-1"})
+	stock, err := Hold(t.Context(), member, stockTestPolicy(t), memberlease.ExecutorIdentity{ChildUID: childUID, PodName: "pod-1", PodUID: "pod-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = stock.Finish(clusterupgrade.ErrExecutorInterrupted, "") })
+	t.Cleanup(func() { _ = stock.Finish(memberlease.ErrExecutorInterrupted, "") })
 	return stock
 }
 
@@ -125,14 +127,14 @@ func TestStockRecoveryRequiresOriginalAttemptAndBaseline(t *testing.T) {
 			}
 			job := stockTestJob("child", "job")
 			member := fake.NewClientset(&corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Namespace: clusterupgrade.Namespace, Name: clusterupgrade.StockStateName, UID: "state"},
+				ObjectMeta: metav1.ObjectMeta{Namespace: apis.Namespace, Name: clusterupgrade.StockStateName, UID: "state"},
 				Data:       data,
-			}, job, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.LeaseName, Namespace: clusterupgrade.Namespace}})
+			}, job, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: memberlease.LeaseName, Namespace: apis.Namespace}})
 			stock := holdTestStock(t, member, job, "child")
 			err := stock.Run(Request{DeployConfig: "target", AutoRollback: tt.autoRollback}, func(_, _ string) (Operations, error) {
-				return stockTestOperations{upgrade: func(context.Context) error { return clusterupgrade.ErrExecutorInterrupted }}, nil
+				return stockTestOperations{upgrade: func(context.Context) error { return memberlease.ErrExecutorInterrupted }}, nil
 			})
-			if !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+			if !errors.Is(err, memberlease.ErrExecutorInterrupted) {
 				t.Fatalf("original execution: %v", err)
 			}
 			runIn(t, stock, job, "child", "pod-2")
@@ -143,7 +145,7 @@ func TestStockRecoveryRequiresOriginalAttemptAndBaseline(t *testing.T) {
 			}
 			if tt.change != nil {
 				tt.change(stock, state)
-				if _, err := member.CoreV1().ConfigMaps(clusterupgrade.Namespace).Update(ctx, state, metav1.UpdateOptions{}); err != nil {
+				if _, err := member.CoreV1().ConfigMaps(apis.Namespace).Update(ctx, state, metav1.UpdateOptions{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -175,24 +177,24 @@ func TestStockRestartsAnInterruptedFirstUpgradeOnlyWithProvenTarget(t *testing.T
 	ctx := t.Context()
 	first := stockTestJob("first", "original-job")
 	member := fake.NewClientset(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Namespace: clusterupgrade.Namespace, Name: clusterupgrade.StockStateName, UID: "state"},
-	}, first, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.LeaseName, Namespace: clusterupgrade.Namespace}})
+		ObjectMeta: metav1.ObjectMeta{Namespace: apis.Namespace, Name: clusterupgrade.StockStateName, UID: "state"},
+	}, first, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: memberlease.LeaseName, Namespace: apis.Namespace}})
 	stock := holdTestStock(t, member, first, "first")
 	err := stock.Run(Request{DeployConfig: "target", AutoRollback: true}, func(_, _ string) (Operations, error) {
-		return stockTestOperations{upgrade: func(context.Context) error { return clusterupgrade.ErrExecutorInterrupted }}, nil
+		return stockTestOperations{upgrade: func(context.Context) error { return memberlease.ErrExecutorInterrupted }}, nil
 	})
-	if !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+	if !errors.Is(err, memberlease.ErrExecutorInterrupted) {
 		t.Fatalf("first attempt: %v", err)
 	}
 	second := stockTestJob("second", "new-job")
-	if _, err := member.BatchV1().Jobs(clusterupgrade.Namespace).Create(ctx, second, metav1.CreateOptions{}); err != nil {
+	if _, err := member.BatchV1().Jobs(apis.Namespace).Create(ctx, second, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	runIn(t, stock, second, "second", "pod-2")
 	for _, target := range []string{"target", "different config"} {
 		if target != "target" {
 			first.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
-			if _, err := member.BatchV1().Jobs(clusterupgrade.Namespace).UpdateStatus(ctx, first, metav1.UpdateOptions{}); err != nil {
+			if _, err := member.BatchV1().Jobs(apis.Namespace).UpdateStatus(ctx, first, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -217,18 +219,18 @@ func TestStockRestartsAnInterruptedFirstUpgradeOnlyWithProvenTarget(t *testing.T
 
 func TestStockInstallerDoesNotStartInAnInterruptedPod(t *testing.T) {
 	job := stockTestJob("child", "job")
-	member := fake.NewClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: clusterupgrade.Namespace, Name: clusterupgrade.StockStateName, UID: "state"}},
-		job, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: clusterupgrade.LeaseName, Namespace: clusterupgrade.Namespace}})
+	member := fake.NewClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: apis.Namespace, Name: clusterupgrade.StockStateName, UID: "state"}},
+		job, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: memberlease.LeaseName, Namespace: apis.Namespace}})
 	stock := holdTestStock(t, member, job, "child")
 	member.PrependReactor("update", "leases", func(ktesting.Action) (bool, runtime.Object, error) {
-		_ = stock.Finish(clusterupgrade.ErrExecutorInterrupted, "")
+		_ = stock.Finish(memberlease.ErrExecutorInterrupted, "")
 		return false, nil, nil
 	})
 	err := stock.Run(Request{DeployConfig: "target", AutoRollback: true}, func(_, _ string) (Operations, error) {
 		return stockTestOperations{upgrade: func(context.Context) error { t.Fatal("the installer ran"); return nil }}, nil
 	})
 	err = stock.Finish(err, "")
-	if !errors.Is(err, clusterupgrade.ErrExecutorInterrupted) {
+	if !errors.Is(err, memberlease.ErrExecutorInterrupted) {
 		t.Fatalf("interrupted before the installer: %v", err)
 	}
 }

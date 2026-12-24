@@ -11,6 +11,7 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	yaml "go.yaml.in/yaml/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -162,7 +163,7 @@ func (p Plan) managedTarget(cluster rlark.Cluster) (Target, error) {
 		ExecutorImage: p.Managed.ExecutorImage, DeployConfig: p.Managed.DeployConfig,
 		Managed: true, Images: p.managedImages,
 		// The Job, its rollback and one Lease handoff.
-		GrantLifetime: 2*time.Duration(p.timeout)*time.Second + clusterupgrade.ExecutorHandoff,
+		GrantLifetime: 2*time.Duration(p.timeout)*time.Second + memberlease.ExecutorHandoff,
 	}, nil
 }
 

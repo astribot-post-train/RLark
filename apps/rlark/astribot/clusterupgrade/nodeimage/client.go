@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -30,7 +31,7 @@ type Client struct {
 	token func() (string, error)
 }
 
-func NewClient(broker clusterupgrade.BrokerTrust, cluster string, executor clusterupgrade.ExecutorIdentity,
+func NewClient(broker clusterupgrade.BrokerTrust, cluster string, executor memberlease.ExecutorIdentity,
 	plan clusterupgrade.ImagePlan, checkLease func(context.Context) error) *Client {
 	return &Client{
 		endpoint: broker.Origin.JoinPath(brokerPath).String(),
@@ -88,7 +89,7 @@ func (c *Client) spendGrant(ctx context.Context, snap NodeAgentTarget, action im
 func (c *Client) WaitReady(ctx context.Context, snap NodeAgentTarget, image string) error {
 	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
 		state, err := c.call(ctx, observeRollout, &snap)
-		if clusterupgrade.TemporaryAPIError(err) {
+		if memberlease.TemporaryAPIError(err) {
 			return false, nil
 		}
 		if err != nil {

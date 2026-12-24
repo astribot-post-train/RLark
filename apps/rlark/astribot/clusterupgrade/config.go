@@ -51,11 +51,8 @@ func ParseImagePlan(input, mode string) (ImagePlan, error) {
 		Others     map[string]any `yaml:",inline"`
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(input))
-	if decoder.Decode(&config) != nil {
-		return ImagePlan{}, errors.New("invalid upgrade DeployConfig YAML")
-	}
-	if decoder.Decode(new(yaml.Node)) != io.EOF {
-		return ImagePlan{}, errors.New("upgrade DeployConfig must contain one YAML document")
+	if decoder.Decode(&config) != nil || decoder.Decode(new(yaml.Node)) != io.EOF {
+		return ImagePlan{}, errors.New("upgrade DeployConfig must be one valid YAML document")
 	}
 	if err := allowFields(config.Others, ""); err != nil {
 		return ImagePlan{}, err

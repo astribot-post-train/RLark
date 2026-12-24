@@ -9,7 +9,9 @@ import (
 	"slices"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/astribot/nodeagent"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -20,14 +22,14 @@ import (
 )
 
 const (
-	PolicyConfigMap        = "rlark-agent-upgrade-policy"
-	ClusterOnlyMode        = "astribot-cluster-only"
-	ManagedNodeMode        = "astribot-managed-node"
-	JobServiceAccount      = "rlark-upgrade"
-	StockJobServiceAccount = "rlark-agent"
-)
+	PolicyConfigMap = "rlark-agent-upgrade-policy"
+	ClusterOnlyMode = "astribot-cluster-only"
+	ManagedNodeMode = "astribot-managed-node"
 
-var errUntrustedImage = errors.New("upgrade image does not match the trusted member upgrade executor")
+	// StockStateName is the ConfigMap that records the installed stock release, and StockAttemptKey its attempt.
+	StockStateName  = "rlark-state"
+	StockAttemptKey = "upgrade-attempt-uid"
+)
 
 // JobPolicy is provisioned by a member cluster administrator. UpgradeJob
 // callers cannot select the policy or grant an image the executor's identity.
@@ -44,12 +46,12 @@ type BrokerTrust struct {
 	Roots  *x509.CertPool
 }
 
-// Executor names the Job and the ServiceAccount that run the attempt of childUID.
-func (p JobPolicy) Executor(childUID string) (jobName, serviceAccount string) {
+// Executor is what may run the attempt of childUID.
+func (p JobPolicy) Executor(childUID string) memberlease.ApprovedExecutor {
 	if p.Mode == DriverStock {
-		return LockedStockJobName(childUID), StockJobServiceAccount
+		return memberlease.LockedStockExecutor(p.ExecutorImage, childUID)
 	}
-	return JobName(childUID), JobServiceAccount
+	return memberlease.ImageOnlyExecutor(p.ExecutorImage, childUID)
 }
 
 func parseBrokerTrust(origin, caPEM string) (BrokerTrust, error) {
@@ -69,10 +71,10 @@ func parseBrokerTrust(origin, caPEM string) (BrokerTrust, error) {
 // lease nor an executor policy. The caller still has to check stock eligibility.
 func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, error) {
 	var config corev1.ConfigMap
-	err := kube.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: PolicyConfigMap}, &config)
+	err := kube.Get(ctx, client.ObjectKey{Namespace: apis.Namespace, Name: PolicyConfigMap}, &config)
 	if apierrors.IsNotFound(err) {
 		var lease coordinationv1.Lease
-		err = kube.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: LeaseName}, &lease)
+		err = kube.Get(ctx, client.ObjectKey{Namespace: apis.Namespace, Name: memberlease.LeaseName}, &lease)
 		if apierrors.IsNotFound(err) {
 			return nil, nil
 		}
@@ -106,7 +108,7 @@ func ResolveJobPolicy(ctx context.Context, kube client.Reader) (*JobPolicy, erro
 // Validate is what the Agent requires of an attempt before it creates the Job.
 func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, config string) error {
 	if image != p.ExecutorImage {
-		return errUntrustedImage
+		return memberlease.ErrUntrustedImage
 	}
 	if p.Mode == DriverStock {
 		return ValidateStockConfig(config, "locked stock upgrade")
@@ -122,7 +124,7 @@ func (p JobPolicy) Validate(ctx context.Context, kube client.Reader, image, conf
 
 func ValidateClusterOnly(ctx context.Context, kube client.Reader) error {
 	var workloads appsv1.DaemonSetList
-	if err := kube.List(ctx, &workloads, client.InNamespace(Namespace)); err != nil {
+	if err := kube.List(ctx, &workloads, client.InNamespace(apis.Namespace)); err != nil {
 		return err
 	}
 	for _, ds := range workloads.Items {

@@ -1,8 +1,9 @@
-package clusterupgrade
+package memberlease
 
 import (
 	"testing"
 
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -12,12 +13,12 @@ import (
 )
 
 func TestVanishedUpgradePodUsesOriginalJobEvidence(t *testing.T) {
-	original := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: JobName("child"), Namespace: Namespace, UID: "job-uid", Labels: map[string]string{ChildUIDLabel: "child"}}}
+	original := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: JobName("child"), Namespace: apis.Namespace, UID: "job-uid", Labels: map[string]string{ChildUIDLabel: "child"}}}
 	failed := original.DeepCopy()
 	failed.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
 	otherLabel := failed.DeepCopy()
 	otherLabel.Labels[ChildUIDLabel] = "other-child"
-	finishedPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "old", Namespace: Namespace, UID: "pod-uid",
+	finishedPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "old", Namespace: apis.Namespace, UID: "pod-uid",
 		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(original, batchv1.SchemeGroupVersion.WithKind("Job"))}},
 		Status: corev1.PodStatus{Phase: corev1.PodFailed}}
 	runningPod := finishedPod.DeepCopy()

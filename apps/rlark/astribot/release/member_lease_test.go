@@ -5,9 +5,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/declared"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -23,8 +24,8 @@ func TestTheMemberLeaseIsMadeOnceAndKept(t *testing.T) {
 	if err := createMemberLease(ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	leases := member.CoordinationV1().Leases(clusterupgrade.Namespace)
-	guard, work, err := clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/test", "test", neverExited)
+	leases := member.CoordinationV1().Leases(apis.Namespace)
+	guard, work, err := memberlease.Acquire(ctx, leases, "rlarkctl-release/test", "test", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +74,8 @@ func TestTheReleaseHoldsTheMemberLeaseByItsOwnRBAC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leases := member.CoordinationV1().Leases(clusterupgrade.Namespace)
-	if _, err := leases.Get(ctx, clusterupgrade.LeaseName, metav1.GetOptions{}); !apierrors.IsForbidden(err) {
+	leases := member.CoordinationV1().Leases(apis.Namespace)
+	if _, err := leases.Get(ctx, memberlease.LeaseName, metav1.GetOptions{}); !apierrors.IsForbidden(err) {
 		t.Fatalf("the identity has Lease permissions before the file is written: %v", err)
 	}
 	if err := declared.Apply(ctx, admin, definitions, "member", nil); err != nil {
@@ -83,7 +84,7 @@ func TestTheReleaseHoldsTheMemberLeaseByItsOwnRBAC(t *testing.T) {
 	if err := createMemberLease(ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	guard, _, err := clusterupgrade.Acquire(ctx, leases, "rlarkctl-release/test", "test", neverExited)
+	guard, _, err := memberlease.Acquire(ctx, leases, "rlarkctl-release/test", "test", neverExited)
 	if err != nil {
 		t.Fatal(err)
 	}

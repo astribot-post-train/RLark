@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -21,7 +23,7 @@ func TestClusterOnlyPolicyRejectsNodeAgentDaemonSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(&appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "rlark-agent-node", Namespace: Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: "rlark-agent-node", Namespace: apis.Namespace},
 	}).Build()
 	if err := ValidateClusterOnly(t.Context(), reader); err == nil || !strings.Contains(err.Error(), "node Agents") {
 		t.Fatalf("got %v", err)
@@ -40,7 +42,7 @@ func TestUnconfiguredMembersResolveNoPolicyOnlyWithoutAstribotLease(t *testing.T
 		t.Fatalf("unexpected member policy: %v, %v", policy, err)
 	}
 	managed := runtimefake.NewClientBuilder().WithScheme(scheme).WithObjects(&coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: memberlease.LeaseName, Namespace: apis.Namespace},
 	}).Build()
 	if _, err := ResolveJobPolicy(t.Context(), managed); err == nil || !strings.Contains(err.Error(), "no enabled executor policy") {
 		t.Fatalf("a managed member could use the stock installer: %v", err)

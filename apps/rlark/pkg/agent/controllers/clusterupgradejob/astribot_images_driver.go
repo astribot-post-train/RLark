@@ -83,16 +83,17 @@ func changedNodeAgents(checkpoint *imageupgrade.Checkpoint) bool {
 	return checkpoint.NodeAgent.ClusterUID != ""
 }
 
-// recordsCompletion reports whether the attempt's checkpoint says that it finished without rolling back and, when it
-// changed the cluster Agent alone, that it installed the requested images.
+// recordsCompletion reports whether the attempt's checkpoint says that it installed the requested images and did not
+// roll back.
 func recordsCompletion(checkpoint *imageupgrade.Checkpoint, child *rlarkv1alpha1.ClusterUpgradeJob) bool {
 	if !checkpoint.Completed || checkpoint.RollingBack {
 		return false
 	}
+	mode := clusterupgrade.ClusterOnlyMode
 	if changedNodeAgents(checkpoint) {
-		return true
+		mode = clusterupgrade.ManagedNodeMode
 	}
-	plan, err := clusterupgrade.ParseImagePlan(child.Spec.ConfigPatch, clusterupgrade.ClusterOnlyMode)
+	plan, err := clusterupgrade.ParseImagePlan(child.Spec.ConfigPatch, mode)
 	return err == nil && checkpoint.ImagePlan == plan
 }
 

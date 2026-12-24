@@ -9,11 +9,11 @@ import (
 
 	rlark "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusteragent"
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/controlplane"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -24,7 +24,7 @@ import (
 // The objects of a member cluster the release deploys by itself: what a
 // cluster is in RLark with (rlarkadm's agent) and Station's own.
 const (
-	agentNamespace   = clusterupgrade.Namespace
+	agentNamespace   = apis.Namespace
 	nodeAgentDaemon  = "rlark-agent-node"
 	stationNamespace = identity.StationNamespace
 )

@@ -1,6 +1,7 @@
 package clusterupgrade
 
 import (
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,10 +29,10 @@ const BrokerTokenMount = "/var/run/rlark-upgrade/broker"
 // DeployConfig volume.
 func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, cluster string) {
 	bindExecutor(job, policy.Mode, childUID)
-	*job.Spec.ActiveDeadlineSeconds += int64(ExecutorHandoff.Seconds())
+	*job.Spec.ActiveDeadlineSeconds += int64(memberlease.ExecutorHandoff.Seconds())
 	pod := &job.Spec.Template.Spec
 	executor := &pod.Containers[0]
-	pod.ServiceAccountName = JobServiceAccount
+	pod.ServiceAccountName = memberlease.JobServiceAccount
 	executor.VolumeMounts[0].ReadOnly = true
 	executor.Env = append(executor.Env, corev1.EnvVar{Name: DeploymentEnv, Value: policy.Deployment})
 	if policy.Mode != ManagedNodeMode {
@@ -42,7 +43,7 @@ func ConfigureExecutor(job *batchv1.Job, policy JobPolicy, childUID, childName, 
 		Name: volume, VolumeSource: corev1.VolumeSource{
 			Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{
 				ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-					Audience: BrokerAudience, ExpirationSeconds: ptr.To(int64(600)), Path: "token",
+					Audience: memberlease.BrokerAudience, ExpirationSeconds: ptr.To(int64(600)), Path: "token",
 				},
 			}}},
 		},
@@ -61,7 +62,7 @@ func ConfigureLockedStock(job *batchv1.Job, childUID string, useStateConfig bool
 	bindExecutor(job, DriverStock, childUID)
 	// Reserve a rollout timeout for rollback after the forward attempt, and
 	// time for two replacement Pods to wait out the previous Lease.
-	*job.Spec.ActiveDeadlineSeconds += *job.Spec.ActiveDeadlineSeconds/2 + 2*int64(ExecutorHandoff.Seconds())
+	*job.Spec.ActiveDeadlineSeconds += *job.Spec.ActiveDeadlineSeconds/2 + 2*int64(memberlease.ExecutorHandoff.Seconds())
 	container := &job.Spec.Template.Spec.Containers[0]
 	container.Env = append(container.Env, corev1.EnvVar{Name: StockLockEnv, Value: "1"})
 	if useStateConfig {
@@ -75,7 +76,7 @@ func bindExecutor(job *batchv1.Job, mode, childUID string) {
 		field := &corev1.ObjectFieldSelector{FieldPath: path}
 		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{FieldRef: field}}
 	}
-	metav1.SetMetaDataLabel(&job.ObjectMeta, ChildUIDLabel, childUID)
+	metav1.SetMetaDataLabel(&job.ObjectMeta, memberlease.ChildUIDLabel, childUID)
 	executor := &job.Spec.Template.Spec.Containers[0]
 	executor.Env = append(executor.Env,
 		corev1.EnvVar{Name: ModeEnv, Value: mode},
@@ -89,7 +90,7 @@ func bindExecutor(job *batchv1.Job, mode, childUID string) {
 	job.Spec.PodFailurePolicy = &batchv1.PodFailurePolicy{Rules: []batchv1.PodFailurePolicyRule{{
 		Action: batchv1.PodFailurePolicyActionFailJob,
 		OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
-			ContainerName: ptr.To(ExecutorContainer),
+			ContainerName: ptr.To(memberlease.ExecutorContainer),
 			Operator:      batchv1.PodFailurePolicyOnExitCodesOpNotIn, Values: []int32{137, 143},
 		},
 	}}}

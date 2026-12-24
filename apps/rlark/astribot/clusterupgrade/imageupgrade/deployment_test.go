@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -16,7 +17,7 @@ import (
 func TestDeploymentImagesPreserveTemplateAndFenceRollback(t *testing.T) {
 	ctx := t.Context()
 	agent := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "site-agent", Namespace: clusterupgrade.Namespace, UID: "agent-uid"},
+		ObjectMeta: metav1.ObjectMeta{Name: "site-agent", Namespace: apis.Namespace, UID: "agent-uid"},
 		Spec: appsv1.DeploymentSpec{
 			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
 			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
@@ -28,7 +29,7 @@ func TestDeploymentImagesPreserveTemplateAndFenceRollback(t *testing.T) {
 			}},
 		},
 	}
-	deployments := fake.NewClientset(agent).AppsV1().Deployments(clusterupgrade.Namespace)
+	deployments := fake.NewClientset(agent).AppsV1().Deployments(apis.Namespace)
 	target, err := ReadDeploymentTarget(ctx, deployments)
 	if err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
 	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/batchplan"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 )
 
 // attemptDriver is the driver of one attempt, chosen by the policy it runs under.
@@ -27,8 +28,7 @@ func driverUnder(policy *clusterupgrade.JobPolicy, upstream *K8sDriver, manageme
 	if policy == nil {
 		return upstream
 	}
-	attempt := &policyDriver{K8sDriver: upstream, policy: *policy, child: child}
-	attempt.jobName, attempt.serviceAccount = policy.Executor(string(child.UID))
+	attempt := &policyDriver{K8sDriver: upstream, policy: *policy, child: child, executor: policy.Executor(string(child.UID))}
 	if policy.Mode == clusterupgrade.DriverStock {
 		return lockedStockDriver{attempt}
 	}
@@ -51,9 +51,9 @@ func (r *pullReconciler) jobPolicy(ctx context.Context, job *rlarkv1alpha1.Clust
 // even when the member's policy was changed or is temporarily unavailable.
 func startedPolicy(job *rlarkv1alpha1.ClusterUpgradeJob) *clusterupgrade.JobPolicy {
 	switch job.Status.JobName {
-	case clusterupgrade.JobName(string(job.UID)):
+	case memberlease.JobName(string(job.UID)):
 		return &clusterupgrade.JobPolicy{}
-	case clusterupgrade.LockedStockJobName(string(job.UID)):
+	case memberlease.LockedStockJobName(string(job.UID)):
 		return &clusterupgrade.JobPolicy{Mode: clusterupgrade.DriverStock}
 	default:
 		return nil
@@ -91,5 +91,5 @@ func (r *pullReconciler) verifyTarget(ctx context.Context, job *rlarkv1alpha1.Cl
 // policyUnreadable reports an error that says nothing about the policy itself: the API server is unreachable, this pass
 // is being stopped, or the agent's permissions are not in place yet.
 func policyUnreadable(err error) bool {
-	return clusterupgrade.TemporaryAPIError(err) || apierrors.IsForbidden(err) || errors.Is(err, context.Canceled)
+	return memberlease.TemporaryAPIError(err) || apierrors.IsForbidden(err) || errors.Is(err, context.Canceled)
 }

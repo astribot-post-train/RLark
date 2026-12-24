@@ -6,6 +6,8 @@ import (
 	"os"
 	"regexp"
 	"slices"
+
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 )
 
 // Diagnostic is the subset of an executor failure that is safe to show in the
@@ -32,7 +34,7 @@ var (
 )
 
 var fieldName = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,79}$`)
-var holderName = regexp.MustCompile(`^(` + upgradeJobHolder + `|` + ReleaseHolder + `)[a-f0-9-]{36}$`)
+var holderName = regexp.MustCompile(`^(` + memberlease.UpgradeJobHolder + `|` + memberlease.ReleaseHolder + `)[a-f0-9-]{36}$`)
 
 const (
 	kindUnsupportedField = "unsupported-field"
@@ -81,7 +83,7 @@ func WriteJobDiagnostic(err error) {
 }
 
 func diagnose(err error) Diagnostic {
-	var conflict *LeaseConflict
+	var conflict *memberlease.LeaseConflict
 	if errors.As(err, &conflict) {
 		return Diagnostic{Kind: kindLeaseConflict, Holder: conflict.Holder}
 	}

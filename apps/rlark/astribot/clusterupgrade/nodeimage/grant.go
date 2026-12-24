@@ -26,19 +26,12 @@ type NodeAgentTarget struct {
 }
 
 type imageGrant struct {
-	ClusterUID, DaemonSetUID, ChildUID types.UID
-	Before, Target, ExecutorImage      string
-	Deployment                         clusterupgrade.Images
-	Expires                            time.Time
-	Phase                              grantPhase
-}
-
-func (g imageGrant) plan() clusterupgrade.ImagePlan {
-	return clusterupgrade.ImagePlan{Target: g.Deployment, NodeImage: g.Target}
-}
-
-func (g imageGrant) baseline() NodeAgentTarget {
-	return NodeAgentTarget{ClusterUID: string(g.ClusterUID), Before: g.Before}
+	DaemonSetUID, ChildUID types.UID
+	ExecutorImage          string
+	Baseline               NodeAgentTarget
+	Plan                   clusterupgrade.ImagePlan
+	Expires                time.Time
+	Phase                  grantPhase
 }
 
 type grantPhase string
@@ -65,7 +58,7 @@ func readGrant(cluster *rlark.Cluster, childUID types.UID) (imageGrant, error) {
 	imageOnly := cluster.DeletionTimestamp == nil &&
 		cluster.Annotations[clusterupgrade.DriverAnnotation] == clusterupgrade.DriverImageOnly
 	// A damaged grant proves nothing about its attempt and blocks until an operator removes it.
-	if !readable || !imageOnly || grant.ClusterUID != cluster.UID {
+	if !readable || !imageOnly || grant.Baseline.ClusterUID != string(cluster.UID) {
 		return imageGrant{}, errNoGrant
 	}
 	if nodes := cluster.Spec.NodeAgents; nodes == nil || !nodes.Enabled || nodes.Image != declaredImage(grant) {
@@ -77,9 +70,9 @@ func readGrant(cluster *rlark.Cluster, childUID types.UID) (imageGrant, error) {
 // declaredImage is the node Agent image that a grant in this phase declares.
 func declaredImage(grant imageGrant) string {
 	if grant.Phase == grantApplied {
-		return grant.Target
+		return grant.Plan.NodeImage
 	}
-	return grant.Before
+	return grant.Baseline.Before
 }
 
 func managedNodeDaemonSet(ds *appsv1.DaemonSet) bool {
@@ -91,16 +84,12 @@ func managedNodeDaemonSet(ds *appsv1.DaemonSet) bool {
 // but does not invalidate evidence for the same applied attempt.
 func VerifyCompletion(cluster *rlark.Cluster, ds *appsv1.DaemonSet, job *rlark.ClusterUpgradeJob,
 	completed clusterupgrade.ImagePlan, baseline NodeAgentTarget) bool {
-	plan, err := clusterupgrade.ParseImagePlan(job.Spec.ConfigPatch, clusterupgrade.ManagedNodeMode)
-	if err != nil || plan != completed {
-		return false
-	}
 	grant, err := readGrant(cluster, job.UID)
 	if err != nil {
 		return false
 	}
-	sameAttempt := plan == grant.plan() && baseline == grant.baseline()
+	sameAttempt := completed == grant.Plan && baseline == grant.Baseline
 	applied := grant.Phase == grantApplied && grant.ExecutorImage == job.Spec.Image
-	rolledOut := ds.UID == grant.DaemonSetUID && managedNodeDaemonSet(ds) && fullyAvailable(ds, grant.Target)
+	rolledOut := ds.UID == grant.DaemonSetUID && managedNodeDaemonSet(ds) && fullyAvailable(ds, grant.Plan.NodeImage)
 	return sameAttempt && applied && rolledOut
 }

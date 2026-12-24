@@ -1,4 +1,4 @@
-package clusterupgrade
+package memberlease
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	authv1 "k8s.io/api/authentication/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -19,12 +20,14 @@ const (
 	// ExecutorContainer is what the upstream driver names the container of an upgrade Job.
 	ExecutorContainer = "upgrade"
 
-	// StockStateName is the ConfigMap that records the installed stock release, and StockAttemptKey its attempt.
-	StockStateName  = "rlark-state"
-	StockAttemptKey = "upgrade-attempt-uid"
+	JobServiceAccount      = "rlark-upgrade"
+	StockJobServiceAccount = "rlark-agent"
 )
 
-var ErrUnverifiedExecutor = errors.New("upgrade executor identity could not be verified")
+var (
+	ErrUnverifiedExecutor = errors.New("upgrade executor identity could not be verified")
+	ErrUntrustedImage     = errors.New("upgrade image does not match the trusted member upgrade executor")
+)
 
 // JobName is unique for one management ClusterUpgradeJob UID.
 func JobName(childUID string) string { return "upgrade-attempt-" + childUID }
@@ -35,28 +38,39 @@ type ExecutorIdentity struct {
 	ChildUID, ChildName, PodName, PodUID string
 }
 
-// readExecutor returns the live Pod and Job of identity, or refuses them when
-// they are not the executor that policy approves.
+// ApprovedExecutor is what the member's administrator lets run an attempt.
+type ApprovedExecutor struct {
+	Image, JobName, ServiceAccount string
+}
+
+func ImageOnlyExecutor(image, childUID string) ApprovedExecutor {
+	return ApprovedExecutor{image, JobName(childUID), JobServiceAccount}
+}
+
+func LockedStockExecutor(image, childUID string) ApprovedExecutor {
+	return ApprovedExecutor{image, LockedStockJobName(childUID), StockJobServiceAccount}
+}
+
+// readExecutor returns the live Pod and Job of identity, or refuses them when they are not the approved executor.
 func readExecutor(ctx context.Context, member kubernetes.Interface, identity ExecutorIdentity,
-	policy JobPolicy) (*corev1.Pod, *batchv1.Job, error) {
-	jobName, account := policy.Executor(identity.ChildUID)
-	pod, err := member.CoreV1().Pods(Namespace).Get(ctx, identity.PodName, metav1.GetOptions{})
+	approved ApprovedExecutor) (*corev1.Pod, *batchv1.Job, error) {
+	pod, err := member.CoreV1().Pods(apis.Namespace).Get(ctx, identity.PodName, metav1.GetOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
-	owner := controllingJob(pod, jobName)
+	owner := controllingJob(pod, approved.JobName)
 	livePod := pod.DeletionTimestamp == nil && string(pod.UID) == identity.PodUID &&
-		pod.Spec.ServiceAccountName == account
+		pod.Spec.ServiceAccountName == approved.ServiceAccount
 	if !livePod || owner == nil {
 		return nil, nil, ErrUnverifiedExecutor
 	}
 	runsApprovedImage := slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool {
-		return c.Name == ExecutorContainer && c.Image == policy.ExecutorImage
+		return c.Name == ExecutorContainer && c.Image == approved.Image
 	})
 	if !runsApprovedImage {
-		return nil, nil, fmt.Errorf("%w: %w", ErrUnverifiedExecutor, errUntrustedImage)
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnverifiedExecutor, ErrUntrustedImage)
 	}
-	job, err := member.BatchV1().Jobs(Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
+	job, err := member.BatchV1().Jobs(apis.Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -93,13 +107,13 @@ func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, app
 	podNames := status.User.Extra["authentication.kubernetes.io/pod-name"]
 	podUIDs := status.User.Extra["authentication.kubernetes.io/pod-uid"]
 	authenticated := status.Authenticated && slices.Contains(status.Audiences, BrokerAudience)
-	executorAccount := status.User.Username == "system:serviceaccount:"+Namespace+":"+JobServiceAccount
+	executorAccount := status.User.Username == "system:serviceaccount:"+apis.Namespace+":"+JobServiceAccount
 	boundToPod := slices.Equal(podNames, authv1.ExtraValue{identity.PodName}) &&
 		slices.Equal(podUIDs, authv1.ExtraValue{identity.PodUID})
 	if !authenticated || !executorAccount || !boundToPod {
 		return ErrUnverifiedExecutor
 	}
-	pod, _, err := readExecutor(ctx, member, identity, JobPolicy{ExecutorImage: approvedImage})
+	pod, _, err := readExecutor(ctx, member, identity, ImageOnlyExecutor(approvedImage, identity.ChildUID))
 	if err != nil {
 		return err
 	}
@@ -109,8 +123,8 @@ func VerifyExecutor(ctx context.Context, member kubernetes.Interface, token, app
 		return ErrUnverifiedExecutor
 	}
 	guard := Guard{
-		leases: member.CoordinationV1().Leases(Namespace),
-		holder: upgradeJobHolder + identity.ChildUID, executor: leaseExecutor(pod),
+		leases: member.CoordinationV1().Leases(apis.Namespace),
+		holder: UpgradeJobHolder + identity.ChildUID, executor: leaseExecutor(pod),
 	}
 	return guard.Check(ctx)
 }

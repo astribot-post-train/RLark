@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade"
+	"github.com/rlinf/rlark/apps/rlark/astribot/clusterupgrade/memberlease"
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/observe"
 )
 
@@ -43,7 +43,7 @@ type Run struct {
 
 	log logTo
 	// memberGuards are the member leases the run holds, by cluster (holdMembers).
-	memberGuards map[string]*clusterupgrade.Guard
+	memberGuards map[string]*memberlease.Guard
 	progress     progress
 }
 

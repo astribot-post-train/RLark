@@ -1,4 +1,4 @@
-package clusterupgrade
+package memberlease
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -14,9 +15,9 @@ import (
 
 func TestMemberUpgradeLeaseExcludesWritersOnlyOnSameCluster(t *testing.T) {
 	ctx := t.Context()
-	object := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace}}
-	first := fake.NewClientset(object.DeepCopy()).CoordinationV1().Leases(Namespace)
-	second := fake.NewClientset(object.DeepCopy()).CoordinationV1().Leases(Namespace)
+	object := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: apis.Namespace}}
+	first := fake.NewClientset(object.DeepCopy()).CoordinationV1().Leases(apis.Namespace)
+	second := fake.NewClientset(object.DeepCopy()).CoordinationV1().Leases(apis.Namespace)
 	guard, work, err := Acquire(ctx, first, "upgrade-job/one", "pod-one", neverExited)
 	if err != nil {
 		t.Fatal(err)
@@ -40,13 +41,13 @@ func TestMemberUpgradeLeaseExcludesWritersOnlyOnSameCluster(t *testing.T) {
 func TestExpiredMemberUpgradeLeaseNeedsExitEvidence(t *testing.T) {
 	ctx := t.Context()
 	object := &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace, Annotations: map[string]string{executorAnnotation: "old-pod"}},
+		ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: apis.Namespace, Annotations: map[string]string{executorAnnotation: "old-pod"}},
 		Spec: coordinationv1.LeaseSpec{
 			HolderIdentity: ptr.To("upgrade-job/old"), RenewTime: ptr.To(metav1.NewMicroTime(time.Now().Add(-time.Hour))),
 			LeaseDurationSeconds: ptr.To(int32(300)),
 		},
 	}
-	leases := fake.NewClientset(object).CoordinationV1().Leases(Namespace)
+	leases := fake.NewClientset(object).CoordinationV1().Leases(apis.Namespace)
 	if guard, _, err := Acquire(ctx, leases, "upgrade-job/new", "new-pod", neverExited); err == nil {
 		_ = guard.Release(ctx)
 		t.Fatal("expiry was treated as evidence of exit")
@@ -69,7 +70,7 @@ func TestExpiredMemberUpgradeLeaseNeedsExitEvidence(t *testing.T) {
 
 func TestExpiredReleaseLeaseCanBeRecoveredAndFencesOriginalWriter(t *testing.T) {
 	ctx := t.Context()
-	leases := fake.NewClientset(&coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: Namespace}}).CoordinationV1().Leases(Namespace)
+	leases := fake.NewClientset(&coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: apis.Namespace}}).CoordinationV1().Leases(apis.Namespace)
 	first, work, err := Acquire(ctx, leases, "rlarkctl-release/old", "old", neverExited)
 	if err != nil {
 		t.Fatal(err)
