@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/sntp"
@@ -45,7 +46,7 @@ func ntpReply(request []byte, received, sent time.Time, synced, contested bool) 
 	return reply
 }
 
-func serveTime(conn *net.UDPConn) {
+func serveTime(conn *net.UDPConn, contested *atomic.Bool) {
 	buffer := make([]byte, 512)
 	for {
 		n, client, err := conn.ReadFromUDP(buffer)
@@ -53,7 +54,7 @@ func serveTime(conn *net.UDPConn) {
 			return
 		}
 		received := time.Now()
-		if reply := ntpReply(buffer[:n], received, time.Now(), sntp.ClockSynced(), clockContested.Load()); reply != nil {
+		if reply := ntpReply(buffer[:n], received, time.Now(), sntp.ClockSynced(), contested.Load()); reply != nil {
 			_, _ = conn.WriteToUDP(reply, client)
 		}
 	}
@@ -61,7 +62,7 @@ func serveTime(conn *net.UDPConn) {
 
 // timeService keeps the time served on the node's tunnel address as the
 // configuration names it, every 30 s.
-func timeService(read func() *desired) {
+func timeService(read func() *desired, contested *atomic.Bool) {
 	var conn *net.UDPConn
 	var said lastSaid
 	for ; ; time.Sleep(30 * time.Second) {
@@ -84,7 +85,7 @@ func timeService(read func() *desired) {
 				state = "not serving the time at " + at + ": " + err.Error()
 			} else {
 				conn, state = opened, "serving the time at "+at
-				go serveTime(opened)
+				go serveTime(opened, contested)
 			}
 		}
 		said.say("", state)

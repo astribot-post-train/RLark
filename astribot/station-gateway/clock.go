@@ -22,7 +22,7 @@ import (
 // else to the management plane's machine, and only by what already steers it:
 //   - an S1U its vendor holds (vendor phc2sys following a NIC's hardware
 //     clock): that hardware clock's rate, within clockLimitPPM, never a jump;
-//   - an S1U where more than one phc2sys sets the system clock (clockContested):
+//   - an S1U where more than one phc2sys sets the system clock (contested):
 //     it saws by tens of ms, so nothing is measured, a vendor-held hardware
 //     clock runs at its own rate, and the time served here is unsynchronised;
 //   - an S1U RLark holds: nothing, its Addon's clock container steers it;
@@ -121,9 +121,6 @@ func clockWriters(commands []string) int {
 	return writers
 }
 
-// clockContested is whether more than one phc2sys sets this machine's clock, as keepClock last saw.
-var clockContested atomic.Bool
-
 func commandLines() []string {
 	var commands []string
 	paths, _ := filepath.Glob("/proc/[0-9]*/cmdline")
@@ -217,13 +214,14 @@ type clockKeeper struct {
 }
 
 // keepClock holds the node's clock to the time service, every clockPeriod. The learned rate of a hardware clock is
-// kept in the directory: relearning it after a restart takes the clock milliseconds off.
-func keepClock(read func() *desired, directory string) {
+// kept in the directory: relearning it after a restart takes the clock milliseconds off. contested is set for the time
+// served here while more than one phc2sys sets this machine's clock.
+func keepClock(read func() *desired, directory string, contested *atomic.Bool) {
 	k := clockKeeper{directory: directory}
 	for ; ; time.Sleep(clockPeriod) {
 		commands := commandLines()
 		writers := clockWriters(commands)
-		clockContested.Store(writers > 1)
+		contested.Store(writers > 1)
 		if d := read(); d != nil {
 			if server := timeServer(d); server.IsValid() {
 				k.round(server, hardwareClockOf(commands, filepath.Glob), writers)

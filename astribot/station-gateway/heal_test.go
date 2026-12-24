@@ -17,16 +17,14 @@ import (
 // once; restarts that do not hold the tunnel wait twice as long each time.
 func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	l := link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}
+	h := healer{link: link{Link: nodeapi.Link{State: "up", Since: start.Unix(), RestartOwner: "s1u-robot"}}}
+	l := &h.link
 	at := func(d time.Duration) time.Time { return start.Add(d) }
 	steps := func(d time.Duration, answered bool, keepUplink string) string {
-		step := l.next(answered, at(d), keepUplink)
-		if step == "restart" {
-			l.Restarts++
-			l.Restart = &nodeapi.LinkRestart{ID: l.Restarts, At: at(d).Unix()}
-		}
+		l.observe(answered, at(d))
+		step := l.step(at(d))
 		if step != "" {
-			l.Done = append(l.Done, step)
+			h.take(step, "st-test-none", keepUplink, at(d))
 		}
 		return step
 	}
@@ -60,7 +58,7 @@ func TestLinkStepsUpThroughAnOutage(t *testing.T) {
 		t.Fatalf("restarts not forgotten: %+v", l)
 	}
 	// An uplink kept as it is (whole, or the machine in use): the device is still made anew.
-	if got := steps(90*time.Minute, false, "the machine is in use"); got != "" || l.Actions[len(l.Actions)-1].Result != "skipped: the machine is in use" {
+	if got := steps(90*time.Minute, false, "the machine is in use"); got != "uplink" || l.Actions[len(l.Actions)-1].Result != "skipped: the machine is in use" {
 		t.Fatalf("in use: step %q, %+v", got, l.Actions)
 	}
 	if got := steps(91*time.Minute, false, "x"); got != "wireguard" {
@@ -86,12 +84,12 @@ func TestTheWaitForAnotherRestartNeverShrinks(t *testing.T) {
 // asked of: the record says once per outage that a person restarts it.
 func TestLinkAsksNoRestartOfAMachineWithoutAnOwner(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
-	l := link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}
+	h := healer{link: link{Link: nodeapi.Link{State: "up", Since: start.Unix()}}}
+	l := &h.link
 	for _, d := range []time.Duration{0, 4 * time.Minute, 19 * time.Minute, 49 * time.Minute} {
-		if step := l.next(false, start.Add(d), "whole"); step != "" && step != "wireguard" {
-			t.Fatalf("at %s: step %q", d, step)
-		} else if step != "" {
-			l.Done = append(l.Done, step)
+		l.observe(false, start.Add(d))
+		if step := l.step(start.Add(d)); step != "" {
+			h.take(step, "st-test-none", "whole", start.Add(d))
 		}
 	}
 	var unowned []nodeapi.LinkAction

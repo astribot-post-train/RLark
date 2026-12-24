@@ -72,8 +72,6 @@ type redial struct {
 
 const redialFirst, redialLongest, handshakeAge = 30 * time.Second, 16 * time.Minute, 3 * time.Minute
 
-var dialling redial
-
 func (r *redial) due(d *desired, current *wgtypes.Device, now time.Time) bool {
 	dialled := map[wgtypes.Key]bool{}
 	for _, p := range d.peers {
@@ -139,7 +137,7 @@ func ownInterface(d *desired) (netlink.Link, error) {
 // configureDevice sends the kernel device what differs from d. A node that
 // dials and listens on no port of its own takes another port when redial is
 // due, and nudges every peer that answers so that it learns the new port.
-func configureDevice(d *desired, key wgtypes.Key) error {
+func configureDevice(d *desired, key wgtypes.Key, dialling *redial) error {
 	c, err := wgctrl.New()
 	if err != nil {
 		return err
@@ -179,7 +177,7 @@ func configureDevice(d *desired, key wgtypes.Key) error {
 
 // apply reconciles the kernel with d, and removes the routes it installed on
 // its own interface that d no longer lists.
-func apply(d *desired, key wgtypes.Key) error {
+func apply(d *desired, key wgtypes.Key, dialling *redial) error {
 	if d.PublicKey != "" && d.PublicKey != key.PublicKey().String() {
 		return errors.New("configured interface public key does not match the host key")
 	}
@@ -195,7 +193,7 @@ func apply(d *desired, key wgtypes.Key) error {
 	if err != nil {
 		return err
 	}
-	if err = configureDevice(d, key); err != nil {
+	if err = configureDevice(d, key, dialling); err != nil {
 		return err
 	}
 	if err = netlink.LinkSetMTU(link, d.MTU); err != nil {

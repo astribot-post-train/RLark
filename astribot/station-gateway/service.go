@@ -58,8 +58,9 @@ func runTunnel(from sources) {
 		// A hub of a site that declares discovery looks for machines that have not joined.
 		go discover(t.latest.Load, api)
 	}
-	go timeService(t.latest.Load)
-	go keepClock(t.latest.Load, filepath.Dir(*keyPath))
+	var contested atomic.Bool
+	go timeService(t.latest.Load, &contested)
+	go keepClock(t.latest.Load, filepath.Dir(*keyPath), &contested)
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -94,7 +95,7 @@ func (t *tunnel) pass() {
 		// address) is the one that most needs it.
 		current, _ := readDevice(d.Interface)
 		t.links.pass(d, current, time.Now())
-		err = apply(d, t.key)
+		err = apply(d, t.key, &t.links.dialling)
 	}
 	if err != nil {
 		log.Printf("reconcile failed: %v", err)

@@ -31,17 +31,17 @@ func TestKernelReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("restart reconcile: %v", err)
 	}
 	changed, err := parse([]byte(`{"interface":"wg-st-test","address":"10.253.0.9/32","listenPort":51821,"mtu":1420}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(changed, key); err == nil {
+	if err = apply(changed, key, &redial{}); err == nil {
 		t.Fatal("accepted address migration on existing interface")
 	}
 	linkBefore, err := netlink.LinkByName("wg-st-test")
@@ -52,7 +52,7 @@ func TestKernelReconciliation(t *testing.T) {
 	if err != nil || len(addresses) != 1 || addresses[0].IPNet.String() != "10.253.0.1/32" {
 		t.Fatalf("address changed after rejected migration: %v %v", addresses, err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("recover original configuration: %v", err)
 	}
 	uplink := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: "station-uplink"}}
@@ -67,14 +67,14 @@ func TestKernelReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.UplinkRoutes = []tunneldoc.UplinkRoute{{Destination: "198.51.100.1/32", Gateway: "192.0.2.1"}}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("add uplink: %v", err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatalf("reconcile uplink: %v", err)
 	}
 	d.UplinkRoutes[0].Gateway = "203.0.113.1"
-	if err = apply(d, key); err == nil {
+	if err = apply(d, key, &redial{}); err == nil {
 		t.Fatal("accepted a gateway in no network of the node")
 	}
 	d.UplinkRoutes[0].Gateway = "192.0.2.1"
@@ -83,7 +83,7 @@ func TestKernelReconciliation(t *testing.T) {
 	if err = netlink.RouteReplace(&conflict); err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(d, key); err == nil {
+	if err = apply(d, key, &redial{}); err == nil {
 		t.Fatal("accepted foreign uplink route")
 	}
 	d.UplinkRoutes = nil
@@ -101,7 +101,7 @@ func TestKernelReconciliation(t *testing.T) {
 	if err = netlink.RouteAdd(&foreignRoute); err != nil {
 		t.Fatal(err)
 	}
-	if err = apply(d, key); err != nil {
+	if err = apply(d, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	for destination, left := range map[*net.IPNet]int{dst: 0, foreignDst: 1} {
@@ -115,7 +115,7 @@ func TestKernelReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Interface = "wg-foreign"
-	if err = apply(d, key); err == nil {
+	if err = apply(d, key, &redial{}); err == nil {
 		t.Fatal("adopted unowned interface")
 	}
 }
@@ -160,7 +160,7 @@ func TestKernelStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(d, private); err != nil {
+	if err := apply(d, private, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := filepath.Join(t.TempDir(), "observation.json")
@@ -242,7 +242,7 @@ func TestKernelIncrementalPeersAndPrunedRoutes(t *testing.T) {
 	}
 	defer client.Close()
 	one := document(peer(first, "10.253.1.2"), `"10.253.1.2/32"`)
-	if err := apply(one, key); err != nil {
+	if err := apply(one, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	both := document(peer(first, "10.253.1.2")+","+peer(second, "10.253.1.3"), `"10.253.1.2/32","10.253.1.3/32"`)
@@ -250,7 +250,7 @@ func TestKernelIncrementalPeersAndPrunedRoutes(t *testing.T) {
 	if config, changed := deviceConfig(both, key, device); !changed || len(config.Peers) != 1 || config.Peers[0].PublicKey != second.PublicKey() || config.PrivateKey != nil || config.ReplacePeers {
 		t.Fatalf("joining node must be the only change: %+v", config)
 	}
-	if err := apply(both, key); err != nil {
+	if err := apply(both, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	if device, _ = client.Device("wg-st-incr"); len(device.Peers) != 2 {
@@ -259,7 +259,7 @@ func TestKernelIncrementalPeersAndPrunedRoutes(t *testing.T) {
 	if _, changed := deviceConfig(both, key, device); changed {
 		t.Fatal("reconciling the same document must not touch the device")
 	}
-	if err := apply(one, key); err != nil {
+	if err := apply(one, key, &redial{}); err != nil {
 		t.Fatal(err)
 	}
 	device, _ = client.Device("wg-st-incr")
@@ -287,8 +287,9 @@ func TestKernelTakesAnotherPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	var dialling redial
 	port := func() int {
-		if err := apply(d, key); err != nil {
+		if err := apply(d, key, &dialling); err != nil {
 			t.Fatal(err)
 		}
 		device, err := c.Device(d.Interface)
@@ -297,7 +298,6 @@ func TestKernelTakesAnotherPort(t *testing.T) {
 		}
 		return device.ListenPort
 	}
-	dialling = redial{}
 	first := port()
 	if again := port(); first == 0 || again != first {
 		t.Fatalf("ports %d then %d: the kernel's port must stay while the wait lasts", first, again)

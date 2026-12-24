@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,7 +104,7 @@ func TestAClockIsMeasuredAgainstTheTimeService(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	go serveTime(conn)
+	go serveTime(conn, &atomic.Bool{})
 	sample, err := sntp.Measure(context.Background(), conn.LocalAddr().String(), clockExchanges)
 	if err != nil || sample.Offset.Abs() > 20*time.Millisecond || sample.RoundTrip > 100*time.Millisecond {
 		t.Fatal(sample, err)
