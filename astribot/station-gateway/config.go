@@ -137,46 +137,55 @@ func (c *config) validate() error {
 // an allowed prefix that two peers share.
 func peerConfigs(peers []peer) ([]wgtypes.PeerConfig, error) {
 	var configs []wgtypes.PeerConfig
-	seen := map[string]bool{}
+	keys := map[wgtypes.Key]bool{}
 	prefixes := map[string]bool{}
 	for _, p := range peers {
-		key, e := wgtypes.ParseKey(p.PublicKey)
-		if e != nil {
-			return nil, fmt.Errorf("peer public key: %w", e)
+		config, err := p.config()
+		if err != nil {
+			return nil, err
 		}
-		if seen[key.String()] {
+		if keys[config.PublicKey] {
 			return nil, errors.New("duplicate peer key")
 		}
-		seen[key.String()] = true
-		if p.KeepaliveSeconds < 0 || p.KeepaliveSeconds > 3600 {
-			return nil, errors.New("invalid keepalive")
-		}
-		pc := wgtypes.PeerConfig{PublicKey: key, ReplaceAllowedIPs: true}
-		if p.Endpoint != "" {
-			pc.Endpoint, e = net.ResolveUDPAddr("udp", p.Endpoint)
-			if e != nil {
-				return nil, fmt.Errorf("endpoint: %w", e)
+		keys[config.PublicKey] = true
+		for _, allowed := range config.AllowedIPs {
+			if prefixes[allowed.String()] {
+				return nil, fmt.Errorf("duplicate allowed prefix %s", &allowed)
 			}
+			prefixes[allowed.String()] = true
 		}
-		keep := time.Duration(p.KeepaliveSeconds) * time.Second
-		pc.PersistentKeepaliveInterval = &keep
-		for _, s := range p.AllowedIPs {
-			_, n, e := net.ParseCIDR(s)
-			if e != nil {
-				return nil, fmt.Errorf("allowed IP: %w", e)
-			}
-			if prefixes[n.String()] {
-				return nil, fmt.Errorf("duplicate allowed prefix %s", n)
-			}
-			prefixes[n.String()] = true
-			pc.AllowedIPs = append(pc.AllowedIPs, *n)
-		}
-		if len(pc.AllowedIPs) == 0 {
-			return nil, errors.New("peer requires allowed IPs")
-		}
-		configs = append(configs, pc)
+		configs = append(configs, config)
 	}
 	return configs, nil
+}
+
+// config is the peer as the kernel takes it.
+func (p peer) config() (wgtypes.PeerConfig, error) {
+	key, err := wgtypes.ParseKey(p.PublicKey)
+	if err != nil {
+		return wgtypes.PeerConfig{}, fmt.Errorf("peer public key: %w", err)
+	}
+	if p.KeepaliveSeconds < 0 || p.KeepaliveSeconds > 3600 {
+		return wgtypes.PeerConfig{}, errors.New("invalid keepalive")
+	}
+	keepalive := time.Duration(p.KeepaliveSeconds) * time.Second
+	config := wgtypes.PeerConfig{PublicKey: key, ReplaceAllowedIPs: true, PersistentKeepaliveInterval: &keepalive}
+	if p.Endpoint != "" {
+		if config.Endpoint, err = net.ResolveUDPAddr("udp", p.Endpoint); err != nil {
+			return wgtypes.PeerConfig{}, fmt.Errorf("endpoint: %w", err)
+		}
+	}
+	for _, text := range p.AllowedIPs {
+		_, allowed, err := net.ParseCIDR(text)
+		if err != nil {
+			return wgtypes.PeerConfig{}, fmt.Errorf("allowed IP: %w", err)
+		}
+		config.AllowedIPs = append(config.AllowedIPs, *allowed)
+	}
+	if len(config.AllowedIPs) == 0 {
+		return wgtypes.PeerConfig{}, errors.New("peer requires allowed IPs")
+	}
+	return config, nil
 }
 
 // sources are the places a node's configuration can come from, in order of
@@ -207,6 +216,9 @@ func (s *sources) read() ([]byte, *desired, string, error) {
 			continue
 		}
 		data, err := os.ReadFile(candidate.path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err == nil {
 			var d *desired
 			if d, err = parse(data); err == nil {
@@ -217,7 +229,7 @@ func (s *sources) read() ([]byte, *desired, string, error) {
 			// document than the one it was given.
 			s.passedOver.Say("", fmt.Sprintf("the %s configuration is not usable: %v", candidate.origin, err))
 		}
-		if firstErr == nil && !errors.Is(err, os.ErrNotExist) {
+		if firstErr == nil {
 			firstErr = err
 		}
 	}
