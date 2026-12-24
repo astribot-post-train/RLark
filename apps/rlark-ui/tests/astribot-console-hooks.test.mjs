@@ -10,6 +10,7 @@ import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservation
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import * as stationKeys from "../dist/test/astribot/lib/stationKeys.js";
 import { ApiError } from "../dist/test/api.js";
+import * as nodeWorkloads from "../dist/test/utils/nodeWorkloads.js";
 import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
 
 const bilingual = (zh) => (chinese, english) => (zh ? chinese : english);
@@ -386,6 +387,7 @@ test("the node search finds the nodes that run a task", () => {
   const mounted = mountHook("components/useNodeBrowserFilters.ts", {
     "../../utils/nodes": { categoryLabels: new Proxy({}, { get: () => ({ zh: "", en: "" }) }), getNodeCategories: () => ["edge"], getNodeLocation: () => "" },
     "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}) },
+    "../../utils/nodeWorkloads": nodeWorkloads,
     "../lib/nodeRole": { isControlPlaneLabels: () => false },
     "../i18n": { bilingual }, "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork,
   }, (module) => module.useNodeBrowserFilters({
