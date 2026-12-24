@@ -24,6 +24,7 @@ func (r *nodeJoinRun) nodeReady(ctx context.Context, j *rlarkv1alpha1.NodeJoin) 
 		if err != nil {
 			return false, err
 		}
+		// The join has no Node UID when the installer's log ended without its receipt, and the Node none before it reports.
 		recorded, reported := j.Annotations[nodeJoinNodeUID], string(node.Status.KubernetesNodeUID)
 		if recorded != "" && reported != "" && reported != recorded {
 			return true, fmt.Errorf("the joined Node UID changed")
