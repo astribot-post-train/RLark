@@ -1,0 +1,129 @@
+# One relay of the robots' video on the node the site chose, on the node's own network: browsers and the relay below
+# reach it by the node's address. With an uplink interface, a second container keeps the video behind everything else
+# that leaves the site.
+{{- $listen := splitList ":" .Values.listen }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .AddonName }}
+  namespace: rlark-system
+  labels:
+    app: {{ .AddonName }}
+  annotations:
+    rlark.io/not-ready-message: 相机视频转发不可用
+spec:
+  replicas: 1
+  # One process on the port.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ .AddonName }}
+  template:
+    metadata:
+      labels:
+        app: {{ .AddonName }}
+    spec:
+      hostNetwork: true
+      {{- if .Values.uplinkInterface }}
+      # The node's own tc, in its mount namespace (nsenter -t 1).
+      hostPID: true
+      {{- end }}
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      nodeSelector:
+        {{ index (splitList "=" .Values.nodeSelector) 0 }}: {{ index (splitList "=" .Values.nodeSelector) 1 | printf "%q" }}
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      {{- if .Values.imagePullSecret }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret }}
+      {{- end }}
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: relay
+          image: {{ .Values.image }}
+          imagePullPolicy: IfNotPresent
+          command: [/usr/local/bin/rlark-tools, video-relay]
+          args:
+            - {{ printf "--listen=%s" .Values.listen | printf "%q" }}
+            - {{ printf "--upstream=%s" .Values.upstream | printf "%q" }}
+            - {{ printf "--reader=%s" .Values.reader | printf "%q" }}
+            - {{ printf "--viewer-rate=%s" .Values.viewerRate | printf "%q" }}
+            - {{ printf "--fleet-origin=%s" .Values.fleetOrigin | printf "%q" }}
+            - {{ printf "--rlark-origin=%s" .Values.rlarkOrigin | printf "%q" }}
+          readinessProbe:
+            tcpSocket: {host: {{ index $listen 0 | printf "%q" }}, port: {{ index $listen 1 }}}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+        {{- if .Values.uplinkInterface }}
+        - name: shape
+          image: {{ .Values.shapingImage }}
+          imagePullPolicy: IfNotPresent
+          # Every tc is the node's own (through /usr/bin/env: busybox would run its own applet). What no filter names,
+          # the traffic to the site's own machines, passes HTB unclassified and unlimited.
+          command: [/bin/sh, -c]
+          args:
+            - |
+              tc() { nsenter -t 1 -m -n -- /usr/bin/env tc "$@"; }
+              log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $INTERFACE: $*"; }
+              # Only what stays the same while packets pass: tc shows a class for each of fq_codel's flows, and counters.
+              state() { tc class show dev "$INTERFACE" | grep '^class htb'; tc filter show dev "$INTERFACE" | grep match; }
+              unshape() { tc qdisc del dev "$INTERFACE" root 2>/dev/null; rm -f /tmp/shaped; }
+              shape() {
+                tc qdisc add dev "$INTERFACE" root handle 1: htb &&
+                  tc class add dev "$INTERFACE" parent 1: classid 1:1 htb rate "$UPLINK_RATE" &&
+                  tc class add dev "$INTERFACE" parent 1:1 classid 1:10 htb rate 1mbit ceil "$UPLINK_RATE" prio 0 &&
+                  tc class add dev "$INTERFACE" parent 1:1 classid 1:20 htb rate 1mbit ceil "$VIDEO_RATE" prio 7 &&
+                  tc qdisc add dev "$INTERFACE" parent 1:10 handle 10: fq_codel &&
+                  tc qdisc add dev "$INTERFACE" parent 1:20 handle 20: fq_codel &&
+                  tc filter add dev "$INTERFACE" parent 1: protocol ip prio 1 u32 match ip dst "$READER/32" \
+                    match ip protocol 6 0xff match ip sport "$PORT" 0xffff flowid 1:20 || return 1
+                for network in $(echo "$NETWORKS" | tr ',' ' '); do
+                  tc filter add dev "$INTERFACE" parent 1: protocol ip prio 2 u32 match ip dst "$network" flowid 1:10 || return 1
+                done
+              }
+              trap 'unshape; log "shaping removed"; exit 0' TERM INT
+              wanted=""
+              while :; do
+                if [ -z "$wanted" ] || [ "$(state 2>&1)" != "$wanted" ]; then
+                  [ -n "$wanted" ] && log "the shaping was removed or changed, putting it back"
+                  unshape
+                  if shape; then
+                    wanted=$(state)
+                    touch /tmp/shaped
+                    log "$UPLINK_RATE to $NETWORKS, of it the video to $READER at most $VIDEO_RATE and last"
+                  else
+                    unshape
+                    wanted=""
+                    log "shaping failed, tried again in 10 s"
+                  fi
+                fi
+                sleep 10 & wait $!
+              done
+          env:
+            - {name: INTERFACE, value: {{ .Values.uplinkInterface | printf "%q" }}}
+            - {name: NETWORKS, value: {{ .Values.uplinkNetworks | printf "%q" }}}
+            - {name: UPLINK_RATE, value: {{ .Values.uplinkRate | printf "%q" }}}
+            - {name: VIDEO_RATE, value: {{ .Values.videoRate | printf "%q" }}}
+            - {name: READER, value: {{ .Values.reader | printf "%q" }}}
+            - {name: PORT, value: {{ index $listen 1 | printf "%q" }}}
+          # Ready while the shaping is in place: the script keeps this file only then.
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/shaped]
+            periodSeconds: 10
+          securityContext:
+            privileged: true
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 64Mi}
+        {{- end }}

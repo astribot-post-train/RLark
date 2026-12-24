@@ -1,0 +1,115 @@
+name: video-relay
+displayName: 相机视频转发
+category: network
+version: v0.1.0
+description: |
+  把机器人的 H.264 视频转给浏览器（rlark-tools 的 video-relay，和 Fleet、RLark 的页面配套）：每一路有人看时只从源头拉一份，经 WebSocket 发给所有观看者，一条消息一帧；最后一个人离开 10 秒后停。装两份：机器人所在集群的那份（upstream 空）直接拉机器人的 18892 端口，内网浏览器从它看，small 和 hd 都有；金山云的那份（upstream 填前一份的地址）只拉 small，经已有的公网 HTTPS 入口给公网浏览器。
+  能不能看由 Fleet 和 RLark 回答：转发拿观看者自己的 cookie 向 fleetOrigin 或 rlarkOrigin 问同一个地址，之后每 10 秒再问一次。/stream/ 只应答 reader 这个地址（下一级转发）。
+  viewerRate 是这一份发给所有浏览器的总上限，大家分着用：人多时每路帧数变少，画面仍是新的，不拒绝任何人。
+  填了 uplinkInterface 时多一个整形容器：在这块网卡（站点隧道 st-wg0）的出向用 HTB 把去 uplinkNetworks 的流量合计限在 uplinkRate，其中本转发发给 reader 的视频最多 videoRate、优先级最低，其余（推理图像、数据上传）先走，两类各挂 fq_codel；去别处的流量不分类、不限速。每 10 秒核对一次，被改掉就重新挂上；Pod 终止或把 uplinkInterface 置空时撤掉。只在隧道自己是瓶颈时管用：不走隧道的上传占满上行时，视频和推理一起变慢。
+  一个 Deployment（宿主机网络，钉在带 nodeSelector 标签的节点上）。转发用发布的 rlark/agent 镜像，不要特权；整形容器用发布的 busybox（registry-trust 的镜像）经 nsenter 跑节点自己的 tc，是 privileged。
+icon: video
+
+parameters:
+  - name: image
+    displayName: 镜像
+    description: 发布里的 rlark/agent，带 digest
+    type: string
+    default: ""
+    required: true
+
+  - name: nodeSelector
+    displayName: 节点选择
+    description: 转发所在节点的标签 label=value：机器人侧是管理机，云侧是公网入口所在的那台
+    type: string
+    default: rlark.io/video-relay=true
+    required: true
+
+  - name: listen
+    displayName: 监听地址
+    description: 地址:端口，例如 0.0.0.0:8890（内网浏览器直接连）或隧道地址 10.254.240.2:8890（只给公网入口）
+    type: string
+    default: ""
+    required: true
+
+  - name: upstream
+    displayName: 上级转发
+    description: 上级转发的地址，例如 ws://10.254.240.1:8890；空 = 直接拉机器人
+    type: string
+    default: ""
+    required: false
+
+  - name: reader
+    displayName: 下级转发
+    description: 下级转发的地址（例如 10.254.240.2），只有它能读 /stream/；空 = 没有下级
+    type: string
+    default: ""
+    required: false
+    requiredWith: uplinkInterface
+
+  - name: viewerRate
+    displayName: 观看总上限
+    description: 发给所有浏览器的总速率，例如 20mbit；空 = 不限（内网的那份置空）
+    type: string
+    default: 20mbit
+    required: false
+
+  - name: fleetOrigin
+    displayName: Fleet 地址
+    description: 回答谁能看 /fleet/ 相机的 Fleet Dashboard，例如 http://10.254.240.1:33334
+    type: string
+    default: ""
+    required: true
+
+  - name: rlarkOrigin
+    displayName: RLark 地址
+    description: 回答谁能看 /rlark/ 相机的 RLark 控制台入口，例如 http://10.254.240.1:18081
+    type: string
+    default: ""
+    required: true
+
+  - name: uplinkInterface
+    displayName: 整形的网卡
+    description: 办公室到云上的隧道网卡，例如 st-wg0；空 = 不整形。先量过上行再填
+    type: string
+    default: ""
+    required: false
+
+  - name: uplinkNetworks
+    displayName: 办公室外的网段
+    description: 经这块网卡去的、不在本场站的全部 IPv4 网段，英文逗号分隔；漏掉的不受限也不让路。加办公室外的节点时这里也要加
+    type: string
+    default: ""
+    required: false
+    requiredWith: uplinkInterface
+
+  - name: uplinkRate
+    displayName: 上行速率
+    description: 去这些网段的合计速率（tc 的写法），取实测上行的九成，例如 90mbit
+    type: string
+    default: ""
+    required: false
+    requiredWith: uplinkInterface
+
+  - name: videoRate
+    displayName: 视频上限
+    description: 其中发给下级转发的视频最多多少（tc 的写法）
+    type: string
+    default: 16mbit
+    required: false
+    requiredWith: uplinkInterface
+
+  - name: shapingImage
+    displayName: 整形镜像
+    description: 带 busybox（nsenter、sh）的镜像，按 digest 引用，例如发布的 registry-trust 镜像
+    type: string
+    default: ""
+    required: false
+    requiredWith: uplinkInterface
+
+  - name: imagePullSecret
+    displayName: 拉镜像的 Secret
+    description: rlark-system 里拉本 Addon 镜像用的 Secret 名（RLark「镜像仓库」凭据分发到本集群的 ir-…）；仓库不要认证时留空
+    type: string
+    default: ""
+    required: false
