@@ -26,12 +26,12 @@
 #   REGISTRY_CA  optional file with the CA of the site's registry (a public certificate): the first trust a
 #              machine has in registry.rlark.internal:5443, before the site's registry-trust addon writes the same
 set -euo pipefail
-REF=$1 OUT=$2
+REF=$1 OUT=$2 BUNDLE=${2%.tar}.bundle.tar
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/bundle/bin" "$W/bundle/cni" "$W/bundle/images"
-(cd "$REPO/astribot/station-gateway" && GOWORK=off CGO_ENABLED=0 go build -trimpath -o "$W/bundle/bin/station-gateway" .)
+(cd "$REPO/astribot/station-gateway" && GOWORK=off CGO_ENABLED=0 go build -trimpath -o "$W/station-gateway" .)
 (cd "$REPO/astribot/station" && GOWORK=off CGO_ENABLED=0 go build -trimpath -o "$W/station-bootstrap" ./bootstrap)
 for binary in kubeadm kubelet kubectl; do install -m 755 "$KUBE_BIN/$binary" "$W/bundle/bin/"; done
 for binary in containerd containerd-shim-runc-v2 ctr runc; do
@@ -48,7 +48,7 @@ cp "$IMAGES"/*.tar "$W/bundle/images/"
 if [[ -e $IMAGES/pause.ref ]]; then cp "$IMAGES/pause.ref" "$W/bundle/images/"; fi
 if [[ -d $IMAGES/control-plane ]]; then cp -r "$IMAGES/control-plane" "$W/bundle/images/"; fi
 if [[ -n ${MANIFESTS:-} ]]; then cp -r "$MANIFESTS" "$W/bundle/manifests"; fi
-sh "$HERE/lay-out-bundle.sh" "$W/bundle" "${REF##*:}" "${REGISTRY_CA:-}"
+sh "$HERE/lay-out-bundle.sh" "$W/bundle" "${REF##*:}" "$W" "$BUNDLE" "${REGISTRY_CA:-}"
 cat > "$W/Dockerfile" <<'DOCKERFILE'
 FROM scratch
 COPY bundle /bundle
@@ -57,9 +57,6 @@ ENTRYPOINT ["/station-bootstrap"]
 DOCKERFILE
 docker build -q -t "$REF" "$W" >/dev/null
 docker save "$REF" -o "$OUT"
-# The same files as they lie on a machine: the bundle, and the program beside it.
-install -m 755 "$W/station-bootstrap" "$W/bundle/station-bootstrap"
-tar -C "$W/bundle" -cf "${OUT%.tar}.bundle.tar" .
-chmod 644 "$OUT" "${OUT%.tar}.bundle.tar"
+chmod 644 "$OUT" "$BUNDLE"
 echo "$REF $(du -h "$OUT" | cut -f1) $OUT"
-echo "$(sha256sum "${OUT%.tar}.bundle.tar" | cut -d' ' -f1) $(du -h "${OUT%.tar}.bundle.tar" | cut -f1) ${OUT%.tar}.bundle.tar"
+echo "$(sha256sum "$BUNDLE" | cut -d' ' -f1) $(du -h "$BUNDLE" | cut -f1) $BUNDLE"
