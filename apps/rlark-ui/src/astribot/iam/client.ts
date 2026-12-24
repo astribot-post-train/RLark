@@ -1,3 +1,4 @@
+import { isMockMode } from "../../config.js";
 import { iamApi, type IAMRole } from "./api.js";
 
 export interface DemoAccount {
@@ -7,25 +8,13 @@ export interface DemoAccount {
   role: IAMRole;
 }
 
-export const iamMockMode = import.meta.env !== undefined && import.meta.env.VITE_DATA_MODE === "mock";
+export let iamClient = iamApi;
 
-const loadMock = () => import("./mockAdapter.js");
-
-// The mock is loaded with the first call, so a console on a backend never fetches it.
-function mockClient(): typeof iamApi {
-  let loaded: Promise<typeof iamApi> | undefined;
-  const call =
-    (name: keyof typeof iamApi) =>
-    async (...args: unknown[]) => {
-      const client = await (loaded ??= loadMock().then((mock) => mock.createMockIamApi()));
-      return (client[name] as (...args: unknown[]) => unknown)(...args);
-    };
-  const names = Object.keys(iamApi) as (keyof typeof iamApi)[];
-  return Object.fromEntries(names.map((name) => [name, call(name)])) as typeof iamApi;
+// The mock console puts its own in before it renders (installMockBackend).
+export function setIamClient(client: typeof iamApi) {
+  iamClient = client;
 }
 
-export const iamClient = iamMockMode ? mockClient() : iamApi;
-
 export async function loadDemoAccounts(): Promise<DemoAccount[]> {
-  return iamMockMode ? (await loadMock()).iamDemoAccounts : [];
+  return isMockMode ? (await import("./mockAdapter.js")).iamDemoAccounts : [];
 }

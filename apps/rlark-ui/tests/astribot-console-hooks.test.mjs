@@ -469,3 +469,17 @@ test("the node page reads the Machines for an administrator alone", () => {
   assert.equal(asked("admin"), true);
   assert.equal(asked("user"), false);
 });
+
+test("the account menu signs out through the IAM page while that is open, and by itself otherwise", () => {
+  let signedOut = 0;
+  let cleanup;
+  const { useAccountMenuSignOut, signOutOfOpenIamPage } = loadModule("iam/useStandaloneSignIn.ts", {
+    react: { useEffect: (effect) => { cleanup = effect(); } },
+  });
+  assert.equal(signOutOfOpenIamPage(), false);
+  useAccountMenuSignOut(async () => { signedOut++; });
+  assert.equal(signOutOfOpenIamPage(), true);
+  assert.equal(signedOut, 1);
+  cleanup();
+  assert.equal(signOutOfOpenIamPage(), false);
+});

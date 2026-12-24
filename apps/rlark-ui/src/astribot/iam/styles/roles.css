@@ -161,17 +161,11 @@
 }
 
 .iam-access-chip {
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
   min-height: 24px;
   padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--panel-2);
-  color: var(--muted);
   font-size: 10px;
   font-weight: 650;
-  white-space: nowrap;
 }
 
 .iam-access-chip i {
@@ -181,18 +175,7 @@
   background: currentColor;
 }
 
-.iam-access-chip.full {
-  background: var(--blue-bg);
-  color: var(--blue);
-}
-
-.iam-access-chip.write {
-  background: var(--green-soft);
-  color: var(--green-ink);
-}
-
 .iam-access-chip.read {
-  background: var(--panel-2);
   color: var(--ink-2);
 }
 

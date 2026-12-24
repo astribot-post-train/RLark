@@ -1,5 +1,5 @@
 import { ApiError } from "../../api.js";
-import type { DemoAccount } from "./client.js";
+import { setIamClient, type DemoAccount } from "./client.js";
 import {
   initialAuditEvents,
   initialSessions,
@@ -160,8 +160,8 @@ const ownSession: Omit<typeof iamApi, keyof typeof accounts> = {
   },
 };
 
-export function createMockIamApi(): typeof iamApi {
-  return { ...ownSession, ...accounts };
+export function installMockIam() {
+  setIamClient({ ...ownSession, ...accounts });
 }
 
 export const iamDemoAccounts: DemoAccount[] = [

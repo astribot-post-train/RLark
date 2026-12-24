@@ -5,7 +5,6 @@ import type { bilingual } from "../i18n.js";
 import { listNodeOperations } from "./nodeOperation.js";
 import {
   isRejoinTerminal,
-  isRobotRejoinOperation,
   machinesForRejoin,
   newRejoinRequestID,
   pickRejoinOperation,
@@ -129,16 +128,6 @@ export async function submitRejoin(
       { cluster_id: clusterID, request_id: requestID, ...(model ? { robot_model: model } : {}) },
       signal,
     );
-    if (!isRobotRejoinOperation(accepted, clusterID, nodeName))
-      return (
-        (await rejoinUnderWay(robot, signal)) ??
-        notSubmitted(
-          t(
-            "重接响应与此集群或节点不符，没有采用。",
-            "The rejoin response does not match this cluster or node, so it was not used.",
-          ),
-        )
-      );
     // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
     return {
       track: { clusterID, nodeName, machineName: machines[0].name, requestID, operationName: accepted.metadata.name },

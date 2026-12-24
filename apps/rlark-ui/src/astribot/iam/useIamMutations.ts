@@ -1,27 +1,12 @@
 import type { FormEvent } from "react";
-import { ApiError, clearAuthSession } from "../../api";
+import { ApiError } from "../../api";
 import { iamText as text, type IAMMessage } from "./i18n";
-import type { AuditEvent, IAMSessionView, IAMUser } from "./api";
+import type { IAMSessionView, IAMUser } from "./api";
 import { iamClient } from "./client";
 import { iamPortalEnabled, signOutOfConsole } from "./portal";
 import type { PasswordChange } from "./IAMProfile";
-import type { DialogState, UserForm } from "./useIamOverlays";
-
-export interface IamSessionHandle {
-  users: IAMUser[];
-  setUsers: (update: IAMUser[] | ((prev: IAMUser[]) => IAMUser[])) => void;
-  sessions: IAMSessionView[];
-  setEvents: (update: AuditEvent[] | ((prev: AuditEvent[]) => AuditEvent[])) => void;
-  currentUser: IAMUser | null;
-  currentSessionId: string | null;
-  setCurrentUserId: (id: string | null) => void;
-  setCurrentSessionId: (id: string | null) => void;
-  setLoginName: (name: string) => void;
-  setApiLoading: (loading: boolean) => void;
-  setApiError: (error: string) => void;
-  applySessions: (loaded: IAMSessionView[]) => void;
-  handleApiError: (error: unknown) => void;
-}
+import type { DialogState, IamOverlays, UserForm } from "./useIamOverlays";
+import type { IamSession } from "./useIamSession";
 
 function validateUserForm(form: UserForm, dialog: NonNullable<DialogState>, users: IAMUser[], zh: boolean): string {
   const username = form.username.trim();
@@ -44,7 +29,7 @@ function validatePasswordChange({ current, next, confirm }: PasswordChange, zh: 
 }
 
 // What a signed-in user does to their own account.
-function useSelfServiceMutations(zh: boolean, session: IamSessionHandle, notify: (message: string) => void) {
+function useSelfServiceMutations(zh: boolean, session: IamSession, notify: (message: string) => void) {
   const changePassword = async (change: PasswordChange): Promise<string> => {
     const currentUser = session.currentUser!;
     const validation = validatePasswordChange(change, zh);
@@ -59,14 +44,12 @@ function useSelfServiceMutations(zh: boolean, session: IamSessionHandle, notify:
       }
       notify(text(zh, "passwordUpdated"));
       session.setLoginName(currentUser.username);
-      clearAuthSession();
-      session.setCurrentUserId(null);
-      session.setCurrentSessionId(null);
+      session.forgetSession();
       return "";
     } catch (error) {
       // The form shows the refusal; only an ended session is the page's to handle.
       if (error instanceof ApiError && error.status === 401) session.handleApiError(error);
-      return error instanceof Error ? error.message : text(zh, "requestFailed");
+      return (error as Error).message;
     } finally {
       session.setApiLoading(false);
     }
@@ -94,22 +77,12 @@ function useSelfServiceMutations(zh: boolean, session: IamSessionHandle, notify:
   return { changePassword, revokeOtherSessions };
 }
 
-interface IamMutationInputs {
+type IamMutationInputs = IamOverlays & {
   zh: boolean;
-  session: IamSessionHandle;
-  dialog: DialogState;
+  session: IamSession;
   targetUser: IAMUser | null;
-  form: UserForm;
-  setForm: (update: (prev: UserForm) => UserForm) => void;
-  newPassword: string;
-  setNewPassword: (password: string) => void;
-  confirmPassword: string;
-  setConfirmPassword: (password: string) => void;
-  setModalError: (error: string) => void;
-  setSelectedUserId: (update: (current: string | null) => string | null) => void;
-  closeDialog: () => void;
   notify: (message: string) => void;
-}
+};
 
 // Runs one administrator request: a refusal stays in the open dialog, a success closes it and reloads the lists.
 function useAdminCall({ zh, session, setModalError, closeDialog, notify }: IamMutationInputs) {
@@ -132,7 +105,7 @@ function useAdminCall({ zh, session, setModalError, closeDialog, notify }: IamMu
       await work();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) session.handleApiError(error);
-      else setModalError(error instanceof Error ? error.message : text(zh, "requestFailed"));
+      else setModalError((error as Error).message);
       session.setApiLoading(false);
       return;
     }

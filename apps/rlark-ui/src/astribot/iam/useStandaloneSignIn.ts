@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../../api";
 import { standardRoles, userFromDto, type IAMUser } from "./api";
 import { iamClient } from "./client";
 import { iamText as text } from "./i18n";
-import { iamPortalEnabled, persistNativeSession } from "./portal";
+import { persistNativeSession } from "./portal";
 
 // Signing in and out on the page itself, which only the dev server and the mock console do: a published console
 // signs in at /login (iam/portal.ts).
 
 async function authenticate(name: string, password: string, zh: boolean): Promise<IAMUser> {
   const result = await iamClient.login(name, password);
-  if (!result.ok || !result.token || !standardRoles.includes(result.role))
-    throw new Error(text(zh, "invalidLoginResponse"));
+  // A robot operator works on the page of their own, not in this console.
+  if (!standardRoles.includes(result.role)) throw new Error(text(zh, "invalidLoginResponse"));
   persistNativeSession(result.token, result.role, result.user.username);
   return userFromDto(result.user);
 }
@@ -67,26 +67,22 @@ export async function endServerSession(): Promise<string> {
   }
 }
 
-// The console's own account menu signs out of IAM too.
-export function useNativeSignOutGuard(signOut: () => Promise<void>) {
-  const signOutRef = useRef(signOut);
-  signOutRef.current = signOut;
+// The sign-out of the IAM page while it is open on a console without the portal.
+let openPageSignOut: (() => Promise<void>) | undefined;
+
+export function useAccountMenuSignOut(signOut: () => Promise<void>) {
   useEffect(() => {
-    // Behind the portal the console itself keeps native sign-out out (iam/portal.ts).
-    if (iamPortalEnabled()) return;
-    const onNativeSignOut = (event: MouseEvent) => {
-      const button = (event.target as HTMLElement | null)?.closest?.(".account-popover button");
-      if (!button || !/退出登录|Sign out|Log out/i.test(button.textContent ?? "")) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      document.querySelector<HTMLButtonElement>(".topbar-menu .avatar")?.click();
-      void signOutRef.current();
-    };
-    document.addEventListener("click", onNativeSignOut, true);
-    window.addEventListener("click", onNativeSignOut, true);
+    openPageSignOut = signOut;
     return () => {
-      document.removeEventListener("click", onNativeSignOut, true);
-      window.removeEventListener("click", onNativeSignOut, true);
+      openPageSignOut = undefined;
     };
-  }, []);
+  }, [signOut]);
+}
+
+// The console's account menu signs out through the open IAM page, which then shows its own sign-in; false when no such
+// page is open.
+export function signOutOfOpenIamPage(): boolean {
+  if (!openPageSignOut) return false;
+  void openPageSignOut();
+  return true;
 }
