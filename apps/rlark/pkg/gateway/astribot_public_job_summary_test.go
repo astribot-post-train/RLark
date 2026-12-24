@@ -180,7 +180,8 @@ func TestJobSummaryTellsPhaseTypeRolesAndSubmitter(t *testing.T) {
 		template := rlarkiov1alpha1.JobTaskTemplate{Name: name, TaskSpec: rlarkiov1alpha1.TaskSpec{Role: rlarkiov1alpha1.TaskRole(role)}}
 		if env != "" {
 			template.Workload.Template = &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{
-				{Name: "side"}, {Name: "main", Env: []corev1.EnvVar{{Name: "RLARK_TASK_ROLE", Value: env}}}}}}
+				{Name: "side", Env: []corev1.EnvVar{{Name: "RLARK_TASK_ROLE", Value: name}}},
+				{Name: "main", Env: []corev1.EnvVar{{Name: "RLARK_TASK_ROLE", Value: env}}}}}}
 		}
 		return template
 	}
