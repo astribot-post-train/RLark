@@ -20,7 +20,6 @@ import "./UnjoinedMachineRows.css";
 import "./ClassCredentialsPanel.css";
 import "./JoinOperationRail.css";
 import "./JoinMethods.css";
-import "./IssuedJoinCode.css";
 
 // The clusters a node can join, the one it is to join, and the sites that say where a cluster can scan.
 function useJoinDestination(initialClusterID: string) {

@@ -3,14 +3,39 @@ import { Check, ChevronDown, SlidersHorizontal, TerminalSquare } from "lucide-re
 import { CopyButton } from "../components/CopyButton";
 import { bilingual } from "../i18n";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
+import "./IssuedJoinCode.css";
 
 export type JoinMethod = "machines" | "ssh" | "code";
 
-export const ttlOptions = [
+const ttlOptions = [
   { seconds: 7200, zh: "2 小时", en: "2 hours" },
   { seconds: 86400, zh: "24 小时", en: "24 hours" },
   { seconds: 604800, zh: "7 天", en: "7 days" },
 ];
+
+export function JoinCodeTTL({
+  seconds,
+  zh,
+  onChange,
+}: {
+  seconds: number;
+  zh: boolean;
+  onChange: (seconds: number) => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <label>
+      {t("入网码有效期", "Code valid for")}
+      <select value={seconds} onChange={(event) => onChange(Number(event.target.value))}>
+        {ttlOptions.map((option) => (
+          <option key={option.seconds} value={option.seconds}>
+            {t(option.zh, option.en)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 function Result({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   const shown = useRef<HTMLElement>(null);

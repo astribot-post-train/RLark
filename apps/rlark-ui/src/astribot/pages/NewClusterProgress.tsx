@@ -8,8 +8,7 @@ import { bilingual } from "../i18n";
 import { provisionView, type ClusterProvision } from "../lib/clusterProvision";
 import { provisionProgress } from "../lib/newClusterForm";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
-import { IssuedJoinCode, ttlOptions } from "./JoinMethodShared";
-import "./IssuedJoinCode.css";
+import { IssuedJoinCode, JoinCodeTTL } from "./JoinMethodShared";
 
 type Run = (action: () => Promise<unknown>) => Promise<void>;
 
@@ -81,16 +80,7 @@ function JoinCodeForm({
   const t = bilingual(zh);
   return (
     <div className="cert-form">
-      <label>
-        {t("入网码有效期", "Code valid for")}
-        <select value={ttl} onChange={(event) => onTTLChange(Number(event.target.value))}>
-          {ttlOptions.map((option) => (
-            <option key={option.seconds} value={option.seconds}>
-              {t(option.zh, option.en)}
-            </option>
-          ))}
-        </select>
-      </label>
+      <JoinCodeTTL seconds={ttl} zh={zh} onChange={onTTLChange} />
       <button
         type="button"
         className="primary-button"
