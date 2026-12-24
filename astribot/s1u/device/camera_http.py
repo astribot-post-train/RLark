@@ -21,14 +21,14 @@ def report(cameras, recovery, now, wall):
     """What GET /cameras answers and the Node's annotation holds."""
     states = cameras.states(now, SILENT_SECONDS)
     down = [view for view, state in states.items() if state in ("stale", "absent")]
-    if recovery.wiring.miswired or any(view in recovery.stuck for view in down):
+    if recovery.wiring.miswired or any(view in recovery.ladder.stuck for view in down):
         overall = "stuck"
-    elif down or recovery.stuck:  # a stuck camera that sends is not back before it has sent for HEALTHY_SECONDS
+    elif down or recovery.ladder.stuck:  # a stuck camera that sends is not back before it has sent for HEALTHY_SECONDS
         overall = "recovering"
     else:
         overall = "degraded" if "slow" in states.values() or recovery.wiring.stops >= LINK_STOPS else "ok"
     return dict(state=overall, updated_at=round(wall(), 1), cameras={
-        view: dict(vars(recovery.records[view]), state=states[view],
+        view: dict(vars(recovery.ladder.records[view]), state=states[view],
                    fps=cameras.fps(view), age_seconds=cameras.age(view, now))
         for view in cameras.views})
 

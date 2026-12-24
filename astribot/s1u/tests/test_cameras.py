@@ -82,7 +82,7 @@ class Robot:
             self.recovery.tick(self.now)
 
     def said(self):
-        return cameras.report(self.cameras, self.recovery, self.now, self.recovery.wall)
+        return cameras.report(self.cameras, self.recovery, self.now, self.recovery.ladder.wall)
 
 
 def test_the_views_are_four_in_the_walls_order_and_a_body_has_its_own():
@@ -299,7 +299,7 @@ def test_a_driver_restart_for_another_camera_does_not_make_a_reset_camera_suspec
     robot.run(25)
     robot.sending.add("head")
     robot.run(30)
-    assert "head" not in robot.recovery.stuck and robot.said()["cameras"]["head"]["state"] == "ok"
+    assert "head" not in robot.recovery.ladder.stuck and robot.said()["cameras"]["head"]["state"] == "ok"
 
 
 def usb(path):
@@ -340,7 +340,7 @@ def test_a_head_whose_stream_stops_and_comes_back_is_said_so_and_degraded_when_i
     assert state == "ok" and "停了 1 次" in advice and advice.endswith(camera_reasons.HEAD_CHECKS)
     assert stopped(camera_recovery.LINK_STOPS)[0] == "degraded"
     robot.run(400)
-    assert not robot.restarts and not robot.events and not robot.recovery.stuck  # it sends: no step of the ladder
+    assert not robot.restarts and not robot.events and not robot.recovery.ladder.stuck  # it sends: no step of the ladder
     assert stopped(0) == ("ok", None)
 
 
@@ -436,7 +436,7 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     assert len(robot.restarts) == 1
     robot.sending = {"head", "torso"}
     robot.run(301)
-    assert robot.said()["state"] == "ok" and not robot.recovery.ladder
+    assert robot.said()["state"] == "ok" and not robot.recovery.ladder.places
     # An orin container that does not answer: after 300 s the reset is asked again after the pause, no driver
     # restart for a reset that did not run, and never stuck for it.
     robot.sending = {"head"}
@@ -446,7 +446,7 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     asked = json.loads((tmp_path / "reset-request").read_text())["id"]
     robot.run(300)
     torso = robot.said()["cameras"]["torso"]
-    assert torso["last_result"] == "the orin container did not answer" and torso["next_attempt_at"] == round(robot.recovery.wall()) + 180
+    assert torso["last_result"] == "the orin container did not answer" and torso["next_attempt_at"] == round(robot.recovery.ladder.wall()) + 180
     assert robot.events[-1] == ("CameraUsbReset", "USB reset of torso: the orin container did not answer", "Warning")
     assert len(robot.restarts) == 3 and not (tmp_path / "reset-request").exists()
     robot.run(179)
@@ -459,7 +459,7 @@ def test_the_vendors_service_away_is_no_attempt_and_the_orins_silence_ends_the_w
     robot.run(1)
     torso = robot.said()["cameras"]["torso"]
     assert torso["last_result"] == "ssh: connect timed out" and torso["step"] == 2 and len(robot.restarts) == 3
-    assert torso["next_attempt_at"] == round(robot.recovery.wall()) + 360 and robot.said()["state"] == "recovering"
+    assert torso["next_attempt_at"] == round(robot.recovery.ladder.wall()) + 360 and robot.said()["state"] == "recovering"
     # Not on the Orin's USB at all: stuck at once, saying the reset was not done.
     robot.run(360)
     request = json.loads((tmp_path / "reset-request").read_text())
@@ -502,7 +502,7 @@ def test_the_driver_restart_after_a_usb_reset_counts_for_every_camera_down_with_
     assert robot.restarts[-1] == robot.now and len(robot.restarts) == 3
     assert robot.events[-1] == ("CameraDriverRestart", "the camera driver restarted for head, torso (after the USB reset of head)", "Normal")
     torso = robot.said()["cameras"]["torso"]
-    assert torso["step"] == 1 and torso["attempts"] == 1 and torso["next_attempt_at"] == round(robot.recovery.wall()) + 45
+    assert torso["step"] == 1 and torso["attempts"] == 1 and torso["next_attempt_at"] == round(robot.recovery.ladder.wall()) + 45
     robot.run(44)
     assert len(robot.restarts) == 3
 
@@ -866,7 +866,7 @@ def test_cameras_that_go_silent_together_lost_their_driver_and_none_is_reset(tmp
     and the three cameras that worked went with them, twice: no stall of theirs."""
     robot = Robot(tmp_path)
     robot.sending = {"torso", "wrist_left", "wrist_right"}
-    robot.recovery.note("head", reason="stuck")
+    robot.recovery.ladder.note("head", reason="stuck")
     robot.recovery.retried_at = 0.0  # given up an hour after this test's 400 s
     robot.run(200)
     robot.sending, robot.fails = set(), None
@@ -894,8 +894,8 @@ def test_the_stuck_cameras_hourly_restart_and_the_silent_together_restart_do_not
     time, their restart for silence shortened the hourly one to 45 s, and the two restarted the driver 6 times in
     2 minutes."""
     robot = Robot(tmp_path)
-    robot.recovery.note("head", reason="stuck")
-    robot.recovery.note("head", last_result=camera_reasons.STUCK.text)
+    robot.recovery.ladder.note("head", reason="stuck")
+    robot.recovery.ladder.note("head", last_result=camera_reasons.STUCK.text)
     robot.sending.discard("head")
     robot.recovery.retried_at = 0.0
     robot.run(200)

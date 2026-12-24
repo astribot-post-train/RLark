@@ -10,8 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device"))
+import camera_ladder  # noqa: E402
 import camera_reasons  # noqa: E402
-import camera_recovery  # noqa: E402
 import convergence  # noqa: E402
 import fault  # noqa: E402
 import host  # noqa: E402
@@ -31,7 +31,7 @@ GOOD = {"rlark.io/camera-state": "ok", "rlark.io/self-check-state": "ok"}
 def reported(**cameras):
     """The Node's annotation of the ``cameras``, each with what it says beside a record's defaults."""
     return {"rlark.io/cameras": json.dumps({"cameras": {
-        view: dict(vars(camera_recovery.Record()), **camera) for view, camera in cameras.items()}})}
+        view: dict(vars(camera_ladder.Record()), **camera) for view, camera in cameras.items()}})}
 
 
 CAMERAS = reported(head=dict(state="absent", last_result="no USB device", diagnosis="not on the USB"))
