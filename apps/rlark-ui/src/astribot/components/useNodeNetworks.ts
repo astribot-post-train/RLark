@@ -4,8 +4,10 @@ import { clustersApi } from "../../backend";
 import { siteNodesApi } from "../api";
 import type { ClusterSummary, CRDNode } from "../../types";
 import { forEachLimited } from "../lib/forEachLimited";
-import { nodeNetworkKey, nodeSelfLink, type NodeNetworkDisplay, type SiteNodeLinks } from "../lib/nodeNetwork";
+import type { NodeNetworkDisplay, SiteNodeLinks } from "../lib/nodeNetwork";
+import { nodeSelfLink } from "../lib/nodeSelfLink";
 import { clusterForStation } from "../lib/stationDisplay";
+import { keyOf } from "../lib/stationKeys";
 
 type Summary = Omit<NonNullable<NodeNetworkDisplay["wireguard"]>, "state"> & {
   state: "current" | "stale" | "unreported";
@@ -48,13 +50,13 @@ async function readNetworks(targets: [namespace: string, name: string][], signal
   const networks: Record<string, NodeNetworkDisplay> = {};
   const sites: Record<string, SiteNodeLinks> = {};
   const readNode = async ([namespace, name]: [string, string]) => {
-    networks[nodeNetworkKey({ metadata: { namespace, name } })] = await readNetwork(clusterOf(namespace), name, signal);
+    networks[keyOf({ metadata: { namespace, name } })] = await readNetwork(clusterOf(namespace), name, signal);
   };
   const readNamespace = async (namespace: string) => {
     const clusterID = clusterOf(namespace);
     if (!clusterID) return;
     for (const [name, site] of await readSites(clusterID, signal))
-      sites[nodeNetworkKey({ metadata: { namespace, name } })] = site;
+      sites[keyOf({ metadata: { namespace, name } })] = site;
   };
   await Promise.all([
     forEachLimited(targets, 6, signal, readNode),

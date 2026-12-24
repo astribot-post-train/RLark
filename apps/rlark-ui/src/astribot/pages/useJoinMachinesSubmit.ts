@@ -3,7 +3,7 @@ import { machinesApi, nodeJoinsApi } from "../api";
 import { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import type { AdmittedMachine, Machine } from "../lib/machine";
-import { joinCredentialProblem, joinNumberProblem } from "../lib/machineJoin";
+import { joinCredentialProblem, joinNumberProblem } from "../lib/joinMachinesInput";
 import { sshJoinFailure, sshJoinFailureReason } from "../lib/joinForm";
 import type { JoinMachinesForm, ServerForm } from "./useJoinMachinesForm";
 

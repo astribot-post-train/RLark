@@ -1,12 +1,13 @@
 import { machinesApi, selfHealApi } from "../api.js";
+import type { Lang } from "../../i18n.js";
 import type { ZhEn } from "../i18n.js";
-import type { Lang, StageState as RecordedState } from "./clusterProvision.js";
 import { seenTime, type Machine } from "./machine.js";
 import { machineJoinProgress, machineJoinSteps, type MachineJoinRow } from "./machineJoin.js";
 import { isJoinOf } from "./machineSelection.js";
 import { joinStageLabel, nodeJoinView, type NodeJoin } from "./nodeJoin.js";
 import { randomUUID } from "./randomUUID.js";
 import type { NodeAdmission } from "./siteNodeDisplay.js";
+import type { StageState as RecordedState } from "./stages.js";
 
 export type OperationStatus = "running" | "failed" | "waiting" | "success";
 export type StageState = "done" | "running" | "failed" | "pending";

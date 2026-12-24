@@ -4,8 +4,9 @@ import type {
   SiteNetworkView,
 } from "../api.js";
 import { bilingual } from "../i18n.js";
+import { ipv4Octets, isPort } from "./networkInput.js";
 
-export const clusterTitle = (id: string, displayNames: Record<string, string>) => displayNames[id]?.trim() || id;
+export const clusterTitle = (id: string, displayNames: Record<string, string>) => displayNames[id] ?? id;
 
 export function siteDisplay(
   site: SiteNetworkSite,
@@ -29,17 +30,18 @@ export function parseSSHPorts(text: string) {
 
 // The network an IPv4 prefix of /22 or smaller names, the same for every address in it; undefined for anything else.
 function ipv4Network(range: string): string | undefined {
-  const match = range.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
-  if (!match) return undefined;
-  const [a, b, c, d, bits] = match.slice(1).map(Number);
-  if (Math.max(a, b, c, d) > 255 || bits < 22 || bits > 32) return undefined;
-  const address = ((a * 256 + b) * 256 + c) * 256 + d;
+  const match = range.match(/^([\d.]+)\/(\d{1,2})$/);
+  const octets = match && ipv4Octets(match[1]);
+  if (!octets) return undefined;
+  const bits = Number(match[2]);
+  if (bits < 22 || bits > 32) return undefined;
+  const address = octets.reduce((sum, octet) => sum * 256 + octet, 0);
   return `${Math.floor(address / 2 ** (32 - bits))}/${bits}`;
 }
 
 const validPorts = (ports: number[]) =>
   ports.length <= 4 &&
-  ports.every((port) => Number.isInteger(port) && port >= 1 && port <= 65535) &&
+  ports.every(isPort) &&
   new Set(ports).size === ports.length;
 
 export function validateDiscovery(

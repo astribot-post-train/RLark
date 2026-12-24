@@ -8,10 +8,11 @@ import {
   type FleetStation,
   type StationFleetMeta,
 } from "../lib/stationFleet";
+import { cameraReportOf } from "../lib/stationCameras";
 import { computeVirtualWindow } from "../lib/virtualWindow";
 import { stationUptime } from "../lib/stationDisplay";
+import { hasHolder } from "../lib/robotHolder";
 import {
-  hasHolder,
   isRobotNode,
   robotPowerActions,
   type RobotPowerAction,
@@ -86,7 +87,7 @@ function CameraButton({
   const label = () => {
     if (offline) return t("离线", "Offline");
     if (cameraFault) return t("异常", "Fault");
-    return item.cameraReport ? t("预览", "Preview") : t("未上报", "No report");
+    return cameraReportOf(item) ? t("预览", "Preview") : t("未上报", "No report");
   };
   return (
     <button

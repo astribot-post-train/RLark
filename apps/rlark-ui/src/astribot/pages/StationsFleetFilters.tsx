@@ -7,7 +7,7 @@ import type {
   FleetPowerFilter,
   FleetSortKey,
   SummaryFilter,
-} from "../lib/stationFleet";
+} from "../lib/stationFleetFilters";
 
 export interface StationsFilterControl {
   kpis: { id: SummaryFilter; label: string; count: number }[];

@@ -9,11 +9,10 @@ import {
   nodeLinkHealth,
   nodeLinkLine,
   nodeNetworkModel,
-  nodeSelfLine,
-  nodeSelfTone,
   vendorPageURL,
   type NodeNetworkDisplay,
 } from "../lib/nodeNetwork.js";
+import { nodeSelfLine, nodeSelfTone } from "../lib/nodeSelfLink.js";
 import { CopyButton } from "./CopyButton.js";
 
 function NetworkLine({ label, tone = "", title, children }: { label: string; tone?: string; title?: string; children: ReactNode }) {

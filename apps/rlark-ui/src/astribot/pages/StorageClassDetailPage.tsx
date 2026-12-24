@@ -2,8 +2,13 @@ import { Database, HardDrive, Link2 } from "lucide-react";
 import type { Copy } from "../../i18n";
 import { StorageEyebrow } from "../components/StorageEyebrow";
 import { storageCopy } from "../i18n";
-import { smbLocation, storageLocation, storageProviderLabel } from "../lib/smbStorage";
-import { storageVolumeExample, type StorageClass } from "../lib/storageClass";
+import {
+  smbLocation,
+  storageLocation,
+  storageProviderLabel,
+  storageVolumeExample,
+  type StorageClass,
+} from "../lib/storageClass";
 
 type DetailRow = [label: string, value: string | undefined, multiline?: boolean];
 

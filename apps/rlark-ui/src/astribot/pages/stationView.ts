@@ -29,7 +29,7 @@ function stationReport(
   const node = data.nodesByKey[key];
   const labels = fleet.labelsOf(item);
   const siteDataState = data.siteDataStateOf(item);
-  const cameraReport = fleet.fleetByKey.get(key)?.cameraReport;
+  const cameraReport = fleet.cameraReportOf(item);
   const holderMachine = holderMachines[name];
   // The Node with the labels the page shows for it; it may be away while the robot changes hands.
   const holderNode = { ...node, metadata: { ...node?.metadata, name, namespace, labels } };

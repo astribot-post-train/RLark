@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { bilingual, type ZhEn } from "../i18n";
 import {
-  robotPowerActionWait, robotPowerActions, robotPowerCodes, robotPowerStateNote,
+  robotPowerActionWait, robotPowerActions, robotPowerStateNote,
   type RobotPowerActionItem,
 } from "../lib/robotPower.js";
+import { robotPowerCodes } from "../lib/robotPowerNote.js";
 import { tilePlaceholder, type StationTileState } from "../lib/stationTile";
 import { vendorCodesLabel } from "../lib/vendorCodes";
 import { RobotPowerButton } from "./RobotPowerButton";

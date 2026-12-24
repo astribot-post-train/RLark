@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as nodeRemoval from "../dist/test/astribot/lib/nodeRemoval.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
-import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
 import { randomUUID } from "../dist/test/astribot/lib/randomUUID.js";
 import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
 
@@ -23,7 +22,7 @@ async function mountProvider({ pages, removeNode }) {
   const mounted = mountHook("components/RemovalProgress.tsx", {
     "../api": api,
     "../lib/nodeRemoval": nodeRemoval,
-    "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages, "./robotRejoinTask.js": robotRejoinTask }),
+    "../lib/nodeOperation": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     "../lib/randomUUID": { randomUUID },
     "../i18n": { bilingual: (zh) => (chinese, english) => (zh ? chinese : english) },
     "./removalProgressContext": { RemovalProgressContext: { Provider: "Provider" } },

@@ -4,10 +4,13 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { ApiError } from "../dist/test/api.js";
+import * as controlledRobot from "../dist/test/astribot/lib/controlledRobot.js";
 import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
-import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
+import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
+import * as robotPowerNote from "../dist/test/astribot/lib/robotPowerNote.js";
+import { robotReasonLabel } from "../dist/test/astribot/lib/robotReasons.js";
 
-const { homeBlocked, poseView, robotPoseView, robotReasonLabel } = robotPose;
+const { homeBlocked, poseView, robotPoseView } = robotPose;
 const NOW = 1_000_000;
 const report = (phase, reason = "", at = NOW / 1000 - 1) => ({ phase, reason, at });
 const home = (status, reason = "") => ({ action: "home", status, reason, moving: false, at: NOW - 1000 });
@@ -31,7 +34,7 @@ const load = (file, modules, globals = {}) => {
 };
 
 // The page's asks without React, and the calls they make.
-function loadAsks() {
+function loadAsks(globals) {
   const calls = [];
   const asks = load("useRobotPose.ts", {
     react: { useEffect: () => {}, useState: (value) => [value, () => {}], useSyncExternalStore: (_, read) => read() },
@@ -43,8 +46,8 @@ function loadAsks() {
       calls.push(call);
     }) } },
     "../lib/robotPose": robotPose,
-    "../lib/robotPower": robotPower,
-  });
+    "../lib/robotPowerNote": robotPowerNote,
+  }, globals);
   return { ...asks, calls, said: (robots) => asks.usePoseViews(robots, false).map((view) => view?.text) };
 }
 
@@ -83,10 +86,23 @@ test("what was asked is said until the robot reports after it", () => {
 
 test("a movement nothing is heard of for 30 s is of unknown state", () => {
   const moving = robot("silent", { pose: report("moving") });
-  assert.equal(robotPoseView(moving, undefined, NOW, false).text, "Moving");
-  assert.equal(robotPoseView(moving, undefined, NOW + 30000, false).text, "Moving");
-  assert.deepEqual(robotPoseView(moving, undefined, NOW + 30001, false), { text: "Unknown state: press the emergency stop", tone: "emergency", moving: true });
-  assert.equal(robotPoseView(robot("silent", { pose: report("arrived") }), undefined, NOW + 30002, false).text, "At home");
+  assert.equal(robotPoseView(moving, undefined, NOW, NOW, false).text, "Moving");
+  assert.equal(robotPoseView(moving, undefined, NOW, NOW + 30000, false).text, "Moving");
+  assert.deepEqual(robotPoseView(moving, undefined, NOW, NOW + 30001, false), { text: "Unknown state: press the emergency stop", tone: "emergency", moving: true });
+  assert.equal(robotPoseView(robot("silent", { pose: report("arrived") }), undefined, NOW, NOW + 30002, false).text, "At home");
+});
+
+test("the page counts a robot's silence from the last new thing it heard of it", () => {
+  const clock = { now: NOW };
+  const { said } = loadAsks({ Date: { now: () => clock.now } });
+  const moving = (at) => [robot("silent", { pose: report("moving", "", at) })];
+  const after = (ms, robots) => { clock.now = NOW + ms; return said(robots)[0]; };
+  assert.equal(after(0, moving(1)), "Moving");
+  assert.equal(after(30000, moving(1)), "Moving");
+  assert.equal(after(30001, moving(1)), "Unknown state: press the emergency stop");
+  assert.equal(after(30002, moving(2)), "Moving");
+  assert.equal(after(60002, moving(2)), "Moving");
+  assert.equal(after(60003, moving(2)), "Unknown state: press the emergency stop");
 });
 
 test("a reason is said in words, a self-collision with what to do about it", () => {
@@ -162,8 +178,9 @@ function loadControls(answer = true, views = () => undefined) {
     "lucide-react": { House: "house", OctagonX: "octagon", Power: "power" },
     "../../utils/nodes": {},
     "../i18n": { bilingual: (zh) => (zhText, enText) => (zh ? zhText : enText) },
+    "../lib/controlledRobot": controlledRobot,
     "../lib/robotPose": robotPose,
-    "../lib/robotPower": robotPower,
+    "../lib/robotHolder": robotHolder,
     "./ConfirmDialog": { confirmInPage: async (...question) => { questions.push(question); await undefined; return answer; } },
     "./useRobotPose": { askHome: async (robots) => sent.push(["home", ...robots.map(({ node }) => node)]), askStop: async (robots) => sent.push(["stop", ...robots.map(({ node }) => node)]),
       usePoseViews: (robots) => robots.map(views) },
@@ -222,7 +239,19 @@ test("a robot wanted home says where it is and why not home; any press value is 
   assert.equal(desiredPoseView(labels(""), undefined, true).short, "等待上报");
 });
 
+test("a hold-to-move that ended is said in words", () => {
+  const report = { phase: "stopped", reason: "operator_hold_expired", at: 100 };
+  assert.equal(poseView(undefined, report, 101_000, true).text, "已停止（按住移动已结束）");
+  assert.equal(poseView(undefined, report, 101_000, false).text, "Stopped (the operator's hold-to-move ended)");
+});
+
+test("a joint limit is said whole in Chinese, with nothing of the vendor's English after it", () => {
+  assert.equal(robotReasonLabel("fault: 13231013,13240004", true), "硬件报错（13231013 左臂 1 号关节超限、13240004 右臂 0 号关节超限）");
+  assert.equal(robotReasonLabel("fault: 13220001,13210004", true), "硬件报错（13220001 躯干 0 号关节超限、13210004 头部 0 号关节超限）");
+  assert.equal(robotReasonLabel("fault: 13231013", false), "hardware error (13231013 Left arm joint 1 torque exceeds limit)");
+});
+
 test("a hardware fault's vendor codes are said in words", () => {
   assert.equal(robotReasonLabel("fault: 12244050,12230800", true), "硬件报错（12244050 5 号电机欠压、12230800 EtherCAT 3 号板 CAN8 故障）");
-  assert.equal(robotPower.robotPowerCodes(JSON.stringify({ errors: [], waiting: "driver_on asked for; again 80 s after it if it does not take; last error codes 12244180" })), "12244180");
+  assert.equal(robotPowerNote.robotPowerCodes(JSON.stringify({ errors: [], waiting: "driver_on asked for; again 80 s after it if it does not take; last error codes 12244180" })), "12244180");
 });

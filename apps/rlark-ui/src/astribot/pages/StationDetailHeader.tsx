@@ -3,7 +3,7 @@ import { Fact } from "../components/Fact";
 import { StatusPill } from "../components/StatusPill";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import { bilingual } from "../i18n";
-import { stationHasNodeUIDConflict } from "../lib/nodeRemoval";
+import { stationHasNodeUIDConflict } from "../lib/stationRecord";
 import {
   shortUID,
   stationPhase,

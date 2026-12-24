@@ -5,7 +5,7 @@ import { bilingual } from "../i18n";
 import {
   robotMaintenanceLabel, robotMaintenanceState,
   robotSelfCheckFailures, robotSelfCheckLabel, robotSelfCheckState,
-} from "../lib/robotPower.js";
+} from "../lib/robotHealth";
 import { robotRepair, robotRepairTag } from "../lib/robotRepair";
 import type { RobotVersions } from "../lib/robotVersions";
 import {

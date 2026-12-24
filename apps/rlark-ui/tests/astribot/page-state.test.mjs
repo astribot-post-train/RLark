@@ -6,6 +6,7 @@ import * as i18n from "../../dist/test/astribot/i18n.js";
 import * as cameras from "../../dist/test/astribot/lib/cameras.js";
 import * as clusterProvision from "../../dist/test/astribot/lib/clusterProvision.js";
 import * as clusterReads from "../../dist/test/astribot/lib/clusterReads.js";
+import * as controlledRobot from "../../dist/test/astribot/lib/controlledRobot.js";
 import * as machine from "../../dist/test/astribot/lib/machine.js";
 import * as machineReach from "../../dist/test/astribot/lib/machineReach.js";
 import * as machineSelection from "../../dist/test/astribot/lib/machineSelection.js";
@@ -13,12 +14,15 @@ import * as nodeClass from "../../dist/test/astribot/lib/nodeClass.js";
 import * as nodeRemoval from "../../dist/test/astribot/lib/nodeRemoval.js";
 import * as paging from "../../dist/test/astribot/lib/paging.js";
 import * as readAllPages from "../../dist/test/astribot/lib/readAllPages.js";
+import * as robotHealth from "../../dist/test/astribot/lib/robotHealth.js";
+import * as robotHolder from "../../dist/test/astribot/lib/robotHolder.js";
 import * as robotPose from "../../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../../dist/test/astribot/lib/robotPower.js";
 import * as robotRepair from "../../dist/test/astribot/lib/robotRepair.js";
 import * as siteNetwork from "../../dist/test/astribot/lib/siteNetwork.js";
 import * as nodeRestart from "../../dist/test/astribot/lib/nodeRestart.js";
 import * as siteNodeDisplay from "../../dist/test/astribot/lib/siteNodeDisplay.js";
+import * as stationCameras from "../../dist/test/astribot/lib/stationCameras.js";
 import * as stationDisplay from "../../dist/test/astribot/lib/stationDisplay.js";
 import * as stationElementIDs from "../../dist/test/astribot/lib/stationElementIDs.js";
 import * as stationFleet from "../../dist/test/astribot/lib/stationFleet.js";
@@ -380,7 +384,7 @@ test("a robot that keeps its place without a record opens its details, in its ow
     "./useStationAdmissions": { useStationAdmissions: ({ admissionsScope }) => { scope = admissionsScope; return { admissionsByKey: new Map() }; } },
     "./useStationFleet": { useStationFleet: () => ({
       fleetByKey: new Map([["ns-one/s1u-001", kept]]), metrics: { robots: 1 }, labelsOf() {}, isHolderItem: () => true,
-      powerNoteOf() {}, restartObservationOf() {},
+      cameraReportOf() {}, powerNoteOf() {}, restartObservationOf() {},
     }) },
     "./useStationsData": { useStationsData: () => ({
       items: [], clusters: [{ id: "one", agentNamespace: "ns-one" }], nodesByKey: {}, siteNodeOf() {}, siteDataStateOf() {}, nodeOf() {},
@@ -403,7 +407,8 @@ test("a robot's power note is its Node's, or the station's own in the public lis
   const noteShown = (publicInventory, nodesByKey) => {
     const { react, render } = hookRuntime();
     const { useStationFleet } = loadPage("useStationFleet.ts", {
-      react, "../lib/nodeRestart": nodeRestart, "../lib/robotPower.js": robotPower, "../lib/stationDisplay": stationDisplay,
+      react, "../lib/controlledRobot": controlledRobot, "../lib/nodeRestart": nodeRestart, "../lib/robotHolder": robotHolder,
+      "../lib/robotPower.js": robotPower, "../lib/stationCameras": stationCameras, "../lib/stationDisplay": stationDisplay,
       "../lib/stationFleet": stationFleet, "../lib/stationFleetView": stationFleetView, "../lib/stationKeys": stationKeys,
       "../lib/stationSummary": stationSummary,
     }, { Map, Set });
@@ -457,7 +462,7 @@ test("a read that pauses with the tab reads nothing while it is hidden and at on
 
 test("a repair that waits for its first step shows its cause and what it waits for", () => {
   const { StationRobotSection } = loadPage("StationRobotSection.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotHealth": robotHealth, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
   });
   const text = (repair) => JSON.stringify(withParts(StationRobotSection({
     view: {
@@ -485,7 +490,7 @@ test("the cluster name can be emptied: the default is a hint, not its value", ()
 
 test("the failed self-check items are listed in the console's language", () => {
   const { StationTileOverlay } = loadPage("StationTileOverlay.tsx", {
-    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotPower.js": robotPower, "../lib/robotRepair": robotRepair,
+    "react/jsx-runtime": jsxRuntime, "../i18n": i18n, "../lib/robotHealth": robotHealth, "../lib/robotRepair": robotRepair,
     "../lib/nodeNetwork": { vendorPageURL: () => "" }, "../lib/siteNodeDisplay": siteNodeDisplay,
     "../lib/stationDisplay": stationDisplay, "../lib/stationElementIDs": stationElementIDs,
   });
@@ -496,7 +501,7 @@ test("the failed self-check items are listed in the console's language", () => {
       labels: { "rlark.io/self-check-state": "failed" },
       node: { metadata: { name: "robot", annotations: { "rlark.io/self-check": selfCheck } } },
     },
-    tile: {}, facts: {}, versions: {}, camera: {},
+    tile: { phase: "Bound" }, facts: {}, versions: {}, camera: {},
   })));
   assert.ok(text(false).includes("camera head no frame, driver down"));
   assert.ok(text(true).includes("camera head no frame、driver down"));
@@ -526,7 +531,7 @@ test("a refused delete is told in the station's own dialog", async () => {
     "../components/useRobotPower": { useRobotPower: () => ({}) },
     "../components/useRobotRejoin": { useRobotRejoin: () => ({}) },
     "../i18n": i18n,
-    "../lib/nodeRemoval": { stationDeletable: () => true, stationHasNodeUIDConflict: () => false },
+    "../lib/stationRecord": { stationDeletable: () => true, stationHasNodeUIDConflict: () => false },
     "../lib/stationDisplay": { clusterForStation: () => ({ id: "one" }) },
     "../lib/stationKeys": { keyOf: ({ metadata }) => metadata.name },
   };
@@ -586,7 +591,7 @@ test("the storage list keeps its rows and tells a failed refresh or delete", asy
     "../components/ConfirmDialog": { confirmInPage: async (text) => asked.push(text) },
     "../components/ErrorNotice": errorNotice,
     "../components/useAbortableRead": useAbortableReadOf(react), "../components/useAction": useActionModule(react),
-    "../lib/paging": paging, "../lib/smbStorage": { storageLocation: () => "", storageProviderLabel: () => "" },
+    "../lib/paging": paging,
     "../lib/storageClass": storageClass,
   });
   let refreshKey = 0;

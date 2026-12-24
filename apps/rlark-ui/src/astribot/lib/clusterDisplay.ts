@@ -1,6 +1,6 @@
 import type { ClusterSummary as RLarkClusterSummary } from "../../types";
 import { clusterTypes, type ClusterType, type WithClusterType } from "../api.js";
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import type { ControlPlaneNode } from "./controlPlanes.js";
 import type { KubernetesVersions } from "./kubernetesVersion.js";
 
@@ -27,8 +27,7 @@ const clusterTypeLabels: Record<string, ZhEn> = {
 };
 
 export function clusterTypeLabel(type: string, zh: boolean) {
-  const label = clusterTypeLabels[type];
-  return label ? bilingual(zh)(...label) : type || "—";
+  return type ? labelOf(clusterTypeLabels, type, zh) : "—";
 }
 
 export function ourClusterTypeLabel(type: ClusterType | undefined, zh: boolean) {

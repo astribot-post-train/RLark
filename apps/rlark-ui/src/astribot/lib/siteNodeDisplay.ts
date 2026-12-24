@@ -1,5 +1,6 @@
 // GET /api/v1/site-nodes?cluster_id=: what the console reads of one machine's heartbeat, labels and site-network
 // membership, joined by the Gateway.
+import { bilingual, type ZhEn } from "../i18n.js";
 import type { NodeClock, SiteNodeLink } from "./nodeNetwork.js";
 
 export interface SiteNode {
@@ -15,7 +16,7 @@ export interface SiteNode {
   identity_reason?: string;
   // A robot's cameras as its Node's annotation rlark.io/cameras has them (lib/cameras.ts publishedCameras).
   cameras?: string;
-  // The node's own record of its tunnel as its Node's annotation rlark.io/link has it (lib/nodeNetwork.ts nodeSelfLink).
+  // The node's own record of its tunnel as its Node's annotation rlark.io/link has it (lib/nodeSelfLink.ts).
   link?: string;
   // Its clock against the management plane's (lib/nodeNetwork.ts).
   clock?: NodeClock;
@@ -95,13 +96,13 @@ export function admissionStateClass(state: NodeAdmissionState): string {
   )[state];
 }
 
-const admissionStates: Record<NodeAdmissionState, string> = {
-  Pending: "待使用",
-  Redeemed: "入网中",
-  Joined: "已入网",
-  Expired: "已过期或作废",
+const admissionStates: Record<NodeAdmissionState, ZhEn> = {
+  Pending: ["待使用", "Pending"],
+  Redeemed: ["入网中", "Redeemed"],
+  Joined: ["已入网", "Joined"],
+  Expired: ["已过期或作废", "Expired"],
 };
 
 export function admissionStateLabel(state: NodeAdmissionState, zh: boolean): string {
-  return zh ? admissionStates[state] : state;
+  return bilingual(zh)(...admissionStates[state]);
 }

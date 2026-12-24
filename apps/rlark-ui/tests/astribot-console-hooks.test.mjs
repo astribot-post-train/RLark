@@ -8,6 +8,7 @@ import * as robotHolder from "../dist/test/astribot/lib/robotHolder.js";
 import * as rejoinObservations from "../dist/test/astribot/lib/rejoinObservations.js";
 import * as readAllPages from "../dist/test/astribot/lib/readAllPages.js";
 import * as robotRejoinTask from "../dist/test/astribot/lib/robotRejoinTask.js";
+import * as requestID from "../dist/test/astribot/lib/requestID.js";
 import * as stationKeys from "../dist/test/astribot/lib/stationKeys.js";
 import { ApiError } from "../dist/test/api.js";
 import { fakeWindow, loadModule, mountHook, settled } from "./react-hooks.mjs";
@@ -47,7 +48,8 @@ function mountRejoin(operations, answer = () => rejoin("sent", "Pending", 0)) {
     "../i18n": { bilingual },
     "../lib/robotRejoinRequest": loadModule("lib/robotRejoinRequest.ts", {
       "../../api.js": { ApiError }, "../api.js": api, "./robotRejoinTask.js": robotRejoinTask,
-      "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages, "./robotRejoinTask.js": robotRejoinTask }),
+      "./requestID.js": requestID,
+      "./nodeOperation.js": loadModule("lib/nodeOperation.ts", { "../api.js": api, "./readAllPages.js": readAllPages }),
     }),
     "../lib/stationKeys": stationKeys,
     "../lib/stationDisplay": { stationPhase: (item) => item.phase, clusterForStation: () => clusters[0], stationRecoveryHint: () => "" },
@@ -125,7 +127,7 @@ test("the receipt of a takeover gives way to the robot's own state", async () =>
   };
   const mounted = mountHook("components/RobotHolderSwitch.tsx", {
     "../api": { stationsApi: { setRobotHolder: async () => undefined } },
-    "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork, "../lib/robotHolder": robotHolder, "../i18n": { bilingual },
+    "../lib/displayName": displayName, "../lib/stationKeys": stationKeys, "../lib/robotHolder": robotHolder, "../i18n": { bilingual },
   }, (module) => module.RobotHolderSwitch({ ...props, zh: false }));
   const children = () => mounted.current.props.children;
   const line = () => children()[1].props.children;
@@ -179,7 +181,10 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   const mounted = mountHook("components/useCameraWallMedia.ts", {
     "../i18n": { bilingual },
     "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
-    "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
+    "../lib/cameraPreview": { CameraPreview: class {
+      constructor(options) { preview = options; }
+      close() { preview.onDisconnected(""); }
+    } },
   }, (module) => module.useCameraMjpegStream({
     ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
     bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
@@ -231,6 +236,7 @@ function mountRestart(node) {
     "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); } } },
     "../i18n": { bilingual },
     "../lib/nodeRestart": nodeRestart,
+    "../lib/requestID": requestID,
     "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
   }), (module) => module.useNodeRestart(false, () => reloads.push(1)), { performance: { now: () => 0 } });
   const tick = async () => {
@@ -352,7 +358,7 @@ test("the node page reads the Machines for an administrator alone", () => {
       "../../api": { hasAuthSession: (wanted) => wanted === role },
       "../../components/shared": { useColumnFilter: () => ({}) },
       "../i18n": { bilingual },
-      "../lib/nodeNetwork": nodeNetwork,
+      "../lib/nodeNetwork": nodeNetwork, "../lib/stationKeys": stationKeys,
       "./removalProgressContext": { useRemovalProgress: () => ({ entries: [], registerClusters() {}, registerNodes() {} }) },
       "./useNodeBrowserFilters": { useNodeBrowserFilters: () => ({ pagedNodes: [], filteredNodes: [], filters: [], tabs: [] }) },
       "./useNodeNetworks": { useNodeNetworks: () => ({}) },

@@ -4,6 +4,7 @@ import { TextField } from "../components/TextField";
 import type { useAction } from "../components/useAction";
 import { bilingual } from "../i18n";
 import { tunnelEndpointProblem } from "../lib/clusterProvision";
+import { isPort } from "../lib/networkInput";
 import { sshJoinFailure, sshJoinFailureReason } from "../lib/joinForm";
 import { AdvancedField } from "./AdvancedField";
 import { JoinAdvancedSummary } from "./JoinMethodShared";
@@ -26,8 +27,6 @@ type FieldBinding = (field: keyof SSHJoinFormState) => {
   disabled: boolean;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
 };
-
-const isPort = (port: number) => Number.isInteger(port) && port >= 1 && port <= 65535;
 
 // The request of a filled form: what was left empty or at its default is not sent.
 function joinRequest(clusterID: string, form: SSHJoinFormState) {

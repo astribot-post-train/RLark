@@ -1,5 +1,4 @@
 import type { CRDNode, NodeCategory } from "../types";
-import { isUnreportedWorkerNode } from "../astribot/lib/nodeRole.js";
 
 export const NODE_CATEGORY_LABEL = "rlark.io/node-category";
 const NODE_CATEGORY_PREFIX = "rlark.io/node-category-";
@@ -69,10 +68,11 @@ export function hasNodeCategory(node: CRDNode, category: NodeCategory) {
 // Reports whether a Node belongs to the RLark fleet and therefore appears in
 // the Worker view. RLark-managed nodes are marked with NODE_ENABLED_LABEL;
 // category labels only group Workers, and the Kubernetes role does not gate
-// visibility.
+// visibility. A Node whose Agent has not written its status yet is shown by its
+// category alone.
 export function isBusinessWorkerNode(node: CRDNode): boolean {
   const labels = getNodeAllLabels(node);
   return node.status?.observedNodeLabels !== undefined
     ? (labels[NODE_ENABLED_LABEL] ?? node.metadata.labels?.[NODE_ENABLED_LABEL]) === "true"
-    : isUnreportedWorkerNode(node, getNodeCategory(node) !== "unknown");
+    : getNodeCategory(node) !== "unknown";
 }

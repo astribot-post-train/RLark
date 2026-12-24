@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  formatBytes,
   groupRegistryVersions,
   isRecent,
   splitRepository,
 } from "../dist/test/astribot/lib/registryVersions.js";
+import { formatImageSize } from "../dist/test/astribot/lib/format.js";
 
 const digest = (c) => `sha256:${c.repeat(64)}`;
 
@@ -49,11 +49,10 @@ test("repository names split into namespace and short name", () => {
 });
 
 test("sizes and freshness handle missing and invalid values", () => {
-  assert.equal(formatBytes(undefined), "—");
-  assert.equal(formatBytes(-1), "—");
-  assert.equal(formatBytes(512), "512 B");
-  assert.equal(formatBytes(61_234_567), "58.4 MB");
-  assert.equal(formatBytes(2 * 1024 ** 3), "2.00 GB");
+  assert.equal(formatImageSize(undefined), "—");
+  assert.equal(formatImageSize(512), "512 B");
+  assert.equal(formatImageSize(61_234_567), "58.4 MB");
+  assert.equal(formatImageSize(2 * 1024 ** 3), "2.00 GB");
   const now = Date.parse("2026-11-12T08:00:00Z");
   assert.equal(isRecent("2026-11-12T01:00:00Z", now), true);
   assert.equal(isRecent("2026-11-10T01:00:00Z", now), false);

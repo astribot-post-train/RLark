@@ -3,7 +3,7 @@ import type { ClusterSummary, CRDNode } from "../../types";
 import { nodeAdmissionsApi, selfHealApi, type StationItem } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { bilingual } from "../i18n";
-import { stationDeletable, stationHasNodeUIDConflict } from "../lib/nodeRemoval";
+import { stationDeletable, stationHasNodeUIDConflict } from "../lib/stationRecord";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
 import { clusterForStation } from "../lib/stationDisplay";
 import { keyOf } from "../lib/stationKeys";

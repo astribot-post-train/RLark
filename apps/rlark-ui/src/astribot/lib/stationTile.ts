@@ -1,7 +1,8 @@
 import type { StationItem } from "../api.js";
 import { bilingual } from "../i18n.js";
+import { vendorHolds } from "./robotHolder.js";
 import {
-  robotPowerDesired, robotPowerShortLabel, robotPowerState, vendorHolds, type RobotPowerDesired, type RobotPowerState,
+  robotPowerDesired, robotPowerShortLabel, robotPowerState, type RobotPowerDesired, type RobotPowerState,
 } from "./robotPower.js";
 import { stationPhase, type StationPhase } from "./stationDisplay.js";
 

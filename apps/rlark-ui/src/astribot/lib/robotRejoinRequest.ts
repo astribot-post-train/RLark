@@ -1,24 +1,19 @@
 import { ApiError } from "../../api.js";
 import { machinesApi, stationsApi, type NodeOperation } from "../api.js";
-import type { bilingual } from "../i18n.js";
-import { listNodeOperations } from "./nodeOperation.js";
+import type { bilingual, ZhEn } from "../i18n.js";
+import type { Machine } from "./machine.js";
+import { isOperationTerminal, listNodeOperations } from "./nodeOperation.js";
+import { newRequestID } from "./requestID.js";
 import {
-  isRejoinTerminal,
-  isRobotRejoinOperation,
   machinesForRejoin,
-  newRejoinRequestID,
   pickRejoinOperation,
   robotModelForRejoin,
+  type RejoinRobot,
   type RobotRejoinCardState,
   type RobotRejoinTrack,
 } from "./robotRejoinTask.js";
 
 // The requests behind a card's rejoin. Each answers with the task the card shows next.
-
-export interface RejoinRobot {
-  clusterID: string;
-  nodeName: string;
-}
 
 // The refusals that mean a rejoin of this robot may be under way already.
 const underWayCodes = new Set(["REJOIN_IN_PROGRESS", "JOIN_IN_PROGRESS", "MACHINE_NOT_JOINED"]);
@@ -28,20 +23,10 @@ function apiCode(reason: unknown): string {
   return body?.code ?? "";
 }
 
-function taskOf(
-  { clusterID, nodeName }: RejoinRobot,
-  operation: NodeOperation,
-  machineName = "",
-): RobotRejoinCardState {
-  const track = {
-    clusterID,
-    nodeName,
-    machineName,
-    requestID: operation.spec.requestID ?? "",
-    operationName: operation.metadata.name,
-  };
-  return { track, operation, confirmed: true };
-}
+const taskOf = ({ clusterID, nodeName }: RejoinRobot, operation: NodeOperation): RobotRejoinCardState => ({
+  track: { clusterID, nodeName, operationName: operation.metadata.name },
+  operation,
+});
 
 // The clusters' operations, with those the page waits for that a list left out. What cannot be read is left out.
 async function readOperations(clusterIDs: Set<string>, tracks: RobotRejoinTrack[], signal: AbortSignal) {
@@ -74,17 +59,8 @@ export async function findRejoins(
   for (const [key, robot] of robots) {
     const { clusterID, nodeName } = robot;
     const track = tracks.find((entry) => entry.clusterID === clusterID && entry.nodeName === nodeName);
-    const operation = pickRejoinOperation(
-      operations.get(clusterID)!,
-      clusterID,
-      nodeName,
-      track?.operationName,
-      Date.now(),
-      Boolean(track),
-    );
-    if (!operation) continue;
-    const task = taskOf(robot, operation, track?.machineName);
-    found.set(key, track?.operationName === operation.metadata.name ? { ...task, track } : task);
+    const operation = pickRejoinOperation(operations.get(clusterID)!, robot, track, Date.now());
+    if (operation) found.set(key, taskOf(robot, operation));
   }
   return found;
 }
@@ -92,9 +68,43 @@ export async function findRejoins(
 // The rejoin of this robot that already runs.
 async function rejoinUnderWay(robot: RejoinRobot, signal: AbortSignal): Promise<RobotRejoinCardState | undefined> {
   const listed = await listNodeOperations(robot.clusterID, signal);
-  const operation = pickRejoinOperation(listed, robot.clusterID, robot.nodeName, undefined, Date.now(), false);
-  return operation && !isRejoinTerminal(operation.status?.phase) ? taskOf(robot, operation) : undefined;
+  const operation = pickRejoinOperation(listed, robot, undefined, Date.now());
+  return operation && !isOperationTerminal(operation.status?.phase) ? taskOf(robot, operation) : undefined;
 }
+
+// Asks the Gateway for the rejoin. A refusal that means one is under way takes that one up.
+async function postRejoin(
+  machine: Machine,
+  robot: RejoinRobot,
+  modelLabel: string | undefined,
+  signal: AbortSignal,
+): Promise<RobotRejoinCardState> {
+  const { clusterID, nodeName } = robot;
+  const model = robotModelForRejoin(modelLabel);
+  try {
+    const accepted = await machinesApi.rejoin(
+      machine.name,
+      { cluster_id: clusterID, request_id: newRequestID("card"), ...(model ? { robot_model: model } : {}) },
+      signal,
+    );
+    // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
+    return { track: { clusterID, nodeName, operationName: accepted.metadata.name } };
+  } catch (refusal) {
+    if (!underWayCodes.has(apiCode(refusal))) throw refusal;
+    const underWay = await rejoinUnderWay(robot, signal).catch(() => undefined);
+    if (!underWay) throw refusal;
+    return underWay;
+  }
+}
+
+const severalMachines: ZhEn = [
+  "有多台 Machine 匹配此集群和节点。",
+  "More than one Machine matches this cluster and node.",
+];
+const noMachine: ZhEn = [
+  "没有找到与此集群和节点匹配的已入网 Machine。",
+  "No joined Machine matches this cluster and node.",
+];
 
 // Submits one rejoin for the robot's Machine, or takes up the one that already runs.
 export async function submitRejoin(
@@ -103,50 +113,19 @@ export async function submitRejoin(
   t: ReturnType<typeof bilingual>,
   signal: AbortSignal,
 ): Promise<RobotRejoinCardState> {
-  const { clusterID, nodeName } = robot;
   const notSubmitted = (message: string): RobotRejoinCardState => ({
     error: t(`重接没有提交：${message}`, `Rejoin was not submitted: ${message}`),
   });
   try {
-    const machines = machinesForRejoin((await machinesApi.list("", signal)).items, clusterID, nodeName);
+    const { items } = await machinesApi.list("", signal);
     signal.throwIfAborted();
-    if (machines.length > 1)
-      return notSubmitted(
-        t("有多台 Machine 匹配此集群和节点。", "More than one Machine matches this cluster and node."),
-      );
-    if (machines.length === 0)
-      return (
-        (await rejoinUnderWay(robot, signal)) ??
-        notSubmitted(
-          t("没有找到与此集群和节点匹配的已入网 Machine。", "No joined Machine matches this cluster and node."),
-        )
-      );
-    const requestID = newRejoinRequestID();
-    const model = robotModelForRejoin(modelLabel);
-    const accepted = await machinesApi.rejoin(
-      machines[0].name,
-      { cluster_id: clusterID, request_id: requestID, ...(model ? { robot_model: model } : {}) },
-      signal,
-    );
-    if (!isRobotRejoinOperation(accepted, clusterID, nodeName))
-      return (
-        (await rejoinUnderWay(robot, signal)) ??
-        notSubmitted(
-          t(
-            "重接响应与此集群或节点不符，没有采用。",
-            "The rejoin response does not match this cluster or node, so it was not used.",
-          ),
-        )
-      );
-    // The 202 body is a sketch with phase Pending. The poll reads the real NodeOperation before any phase is shown.
-    return {
-      track: { clusterID, nodeName, machineName: machines[0].name, requestID, operationName: accepted.metadata.name },
-      confirmed: false,
-    };
+    const [machine, another] = machinesForRejoin(items, robot.clusterID, robot.nodeName);
+    if (another) return notSubmitted(t(...severalMachines));
+    if (machine) return await postRejoin(machine, robot, modelLabel, signal);
+    // While a join runs, its Machine does not count as joined.
+    const underWay = await rejoinUnderWay(robot, signal);
+    return underWay ?? notSubmitted(t(...noMachine));
   } catch (reason) {
-    const underWay = underWayCodes.has(apiCode(reason))
-      ? await rejoinUnderWay(robot, signal).catch(() => undefined)
-      : undefined;
-    return underWay ?? notSubmitted((reason as Error).message || t("重接请求失败", "The rejoin request failed"));
+    return notSubmitted((reason as Error).message || t("重接请求失败", "The rejoin request failed"));
   }
 }

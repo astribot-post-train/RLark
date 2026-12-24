@@ -18,7 +18,8 @@ import {
   ourClusterTypeLabel,
   type ClusterSummary,
 } from "../lib/clusterDisplay";
-import { controlledRobot, hasHolder, heldByVendor } from "../lib/robotPower";
+import { controlledRobot } from "../lib/controlledRobot";
+import { hasHolder, vendorHolds } from "../lib/robotHolder";
 import { ClusterRenameDialog } from "./ClusterRenameDialog";
 
 function ClusterTypeSelect({
@@ -171,7 +172,7 @@ function ClusterNodes({
   const t = bilingual(zh);
   const robots =
     cluster.clusterType === "robot"
-      ? nodes.filter((node) => hasNodeCategory(node, "robot") && !heldByVendor(node)).map(controlledRobot)
+      ? nodes.filter((node) => hasNodeCategory(node, "robot") && !vendorHolds(node.metadata.labels)).map(controlledRobot)
       : [];
   const hasSelectableRobots =
     robots.length > 0 || nodes.some((node) => hasHolder(node.metadata.labels));

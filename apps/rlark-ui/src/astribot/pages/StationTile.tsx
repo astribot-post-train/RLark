@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import type { CameraCell, CamerasReport } from "../lib/cameras";
-import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotPower.js";
+import { robotMaintenanceState, robotSelfCheckState } from "../lib/robotHealth";
 import { robotVersions } from "../lib/robotVersions";
 import { stationCardNameID } from "../lib/stationElementIDs";
 import { tilePlaceholder, type StationTileState } from "../lib/stationTile";

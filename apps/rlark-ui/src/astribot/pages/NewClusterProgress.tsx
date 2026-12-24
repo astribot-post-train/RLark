@@ -7,9 +7,10 @@ import { RetryClear } from "../components/RetryClear";
 import { StageList } from "../components/StageList";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
-import { provisionView, type ClusterProvision, type StageView } from "../lib/clusterProvision";
+import { provisionView, type ClusterProvision } from "../lib/clusterProvision";
 import { provisionProgress } from "../lib/newClusterForm";
 import type { IssuedNodeAdmission } from "../lib/siteNodeDisplay";
+import type { StageView } from "../lib/stages";
 import { IssuedJoinCode, JoinCodeTTL } from "./JoinMethodShared";
 
 type Run = (action: () => Promise<unknown>) => Promise<void>;

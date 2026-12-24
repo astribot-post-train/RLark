@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import * as robotPose from "../dist/test/astribot/lib/robotPose.js";
 import * as robotPower from "../dist/test/astribot/lib/robotPower.js";
-import { defaultViewModeForCount, extractStationMeta, filterAndSortFleetItems, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
+import * as robotPowerNote from "../dist/test/astribot/lib/robotPowerNote.js";
+import * as robotReasons from "../dist/test/astribot/lib/robotReasons.js";
+import { extractStationMeta, fleetAlertLabel } from "../dist/test/astribot/lib/stationFleet.js";
+import { defaultViewModeForCount, filterAndSortFleetItems } from "../dist/test/astribot/lib/stationFleetFilters.js";
 import { computeFleetSummary, selectFleetSummary } from "../dist/test/astribot/lib/stationSummary.js";
 import { computeVirtualWindow } from "../dist/test/astribot/lib/virtualWindow.js";
 
@@ -145,7 +147,8 @@ function loadPower(setRobotPower, refreshAll) {
       if (name === "../i18n") return { bilingual: (zh) => (zhText, enText) => (zh ? zhText : enText) };
       if (name === "./ConfirmDialog") return { confirmInPage: async () => true };
       if (name === "../lib/robotPower") return robotPower;
-      if (name === "../lib/robotPose") return robotPose;
+      if (name === "../lib/robotPowerNote") return robotPowerNote;
+      if (name === "../lib/robotReasons") return robotReasons;
       throw new Error(`Unexpected module ${name}`);
     },
   });

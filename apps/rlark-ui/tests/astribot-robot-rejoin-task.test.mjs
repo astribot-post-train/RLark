@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { readAllPages } from "../dist/test/astribot/lib/readAllPages.js";
+import { newRequestID } from "../dist/test/astribot/lib/requestID.js";
 import {
   clearRejoinObservations,
   publishRejoinObservation,
@@ -12,7 +13,6 @@ import {
   describeRejoin,
   isRobotRejoinOperation,
   machinesForRejoin,
-  newRejoinRequestID,
   pickRejoinOperation,
   readRejoinTracks,
   rejoinBusy,
@@ -33,16 +33,16 @@ test("a rejoin task is kept on its own cluster, node and operation id", () => {
   const now = Date.parse("2026-11-27T07:00:00Z");
   const ops = [
     operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "VerifyNode", requestID: "rejoin-card1" }),
-    operation("join-rejoin-bbbb", "s1u-01-x86", "cluster-a", "Failed", { requestID: "rejoin-card2", conditions: [{ type: "Failed", status: "False", reason: "EntryUnreachable", message: "hub silent" }] }),
+    operation("join-rejoin-bbbb", "s1u-01-x86", "cluster-a", "Failed", { requestID: "rejoin-card2", conditions: [{ type: "Progressing", status: "False", reason: "EntryUnreachable", message: "hub silent" }] }),
     operation("join-rejoin-cccc", "s1u-02-x86", "cluster-b", "Running", { requestID: "rejoin-card3" }),
     operation("node-op-dddd", "s1u-02-x86", "cluster-a", "Running", { requestID: "remove-1" }),
   ];
   ops[3].spec.action = "Remove";
-  const picked = pickRejoinOperation(ops, "cluster-a", "s1u-02-x86", undefined, now, false);
+  const picked = pickRejoinOperation(ops, { clusterID: "cluster-a", nodeName: "s1u-02-x86" }, undefined, now);
   assert.equal(picked.metadata.name, "join-rejoin-aaaa");
-  assert.equal(pickRejoinOperation(ops, "cluster-a", "s1u-01-x86", "join-rejoin-bbbb", now, true).metadata.name, "join-rejoin-bbbb");
-  assert.equal(pickRejoinOperation(ops, "cluster-b", "s1u-02-x86", undefined, now, false).metadata.name, "join-rejoin-cccc");
-  assert.equal(pickRejoinOperation(ops, "cluster-a", "s1u-09-x86", undefined, now, false), undefined);
+  assert.equal(pickRejoinOperation(ops, { clusterID: "cluster-a", nodeName: "s1u-01-x86" }, { clusterID: "cluster-a", nodeName: "s1u-01-x86", operationName: "join-rejoin-bbbb" }, now).metadata.name, "join-rejoin-bbbb");
+  assert.equal(pickRejoinOperation(ops, { clusterID: "cluster-b", nodeName: "s1u-02-x86" }, undefined, now).metadata.name, "join-rejoin-cccc");
+  assert.equal(pickRejoinOperation(ops, { clusterID: "cluster-a", nodeName: "s1u-09-x86" }, undefined, now), undefined);
   assert.equal(isRobotRejoinOperation(ops[3], "cluster-a", "s1u-02-x86"), false);
 });
 
@@ -57,7 +57,7 @@ test("progress, success and failure use the operation's own phase and condition"
   const failed = operation("join-rejoin-bbbb", "s1u-01-x86", "cluster-a", "Failed", {
     conditions: [
       { type: "Ready", status: "True", reason: "Ignored", message: "not the failure" },
-      { type: "Failed", status: "False", reason: "EntryUnreachable", message: "the entry device did not answer" },
+      { type: "Progressing", status: "False", reason: "EntryUnreachable", message: "the entry device did not answer" },
     ],
   });
   const reason = rejoinConditionReason(failed);
@@ -76,14 +76,14 @@ test("the remembered task is per cluster and node, and a request id is a DNS lab
     getItem: () => JSON.stringify(saved),
     setItem: (_key, value) => { saved.splice(0, saved.length, ...JSON.parse(value)); },
   };
-  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", machineName: "m1", requestID: "card1", operationName: "join-rejoin-aaaa" });
-  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", machineName: "m1", requestID: "card2", operationName: "join-rejoin-bbbb" });
-  writeRejoinTrack(storage, { clusterID: "cluster-b", nodeName: "s1u-02-x86", machineName: "m9", requestID: "card3", operationName: "join-rejoin-cccc" });
+  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", operationName: "join-rejoin-aaaa" });
+  writeRejoinTrack(storage, { clusterID: "cluster-a", nodeName: "s1u-02-x86", operationName: "join-rejoin-bbbb" });
+  writeRejoinTrack(storage, { clusterID: "cluster-b", nodeName: "s1u-02-x86", operationName: "join-rejoin-cccc" });
   const tracks = readRejoinTracks(storage);
   assert.equal(tracks.length, 2);
   assert.equal(tracks.find((track) => track.clusterID === "cluster-a").operationName, "join-rejoin-bbbb");
   assert.equal(tracks.find((track) => track.clusterID === "cluster-b").operationName, "join-rejoin-cccc");
-  const id = newRejoinRequestID(1_700_000_000_000, 0.5);
+  const id = newRequestID("card", 1_700_000_000_000, () => 0.5);
   assert.match(id, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
   assert.ok(id.length <= 63);
   assert.equal(robotModelForRejoin("S1U"), "s1u");
@@ -104,7 +104,7 @@ test("only one joined machine of this cluster and node is eligible", () => {
 test("an operation that does not name this cluster is not this card's task", () => {
   const unnamed = operation("join-rejoin-eeee", "s1u-02-x86", undefined, "Running", { requestID: "rejoin-card9" });
   assert.equal(isRobotRejoinOperation(unnamed, "cluster-a", "s1u-02-x86"), false);
-  assert.equal(pickRejoinOperation([unnamed], "cluster-a", "s1u-02-x86", "join-rejoin-eeee", Date.parse("2026-11-27T07:00:00Z"), true), undefined);
+  assert.equal(pickRejoinOperation([unnamed], { clusterID: "cluster-a", nodeName: "s1u-02-x86" }, { clusterID: "cluster-a", nodeName: "s1u-02-x86", operationName: "join-rejoin-eeee" }, Date.parse("2026-11-27T07:00:00Z")), undefined);
 });
 
 test("list pages follow continue to the last page", async () => {
@@ -119,23 +119,23 @@ test("list pages follow continue to the last page", async () => {
 });
 
 test("the accept sketch is not a phase, and a stage change does not change the page state key", () => {
-  const track = { clusterID: "cluster-a", nodeName: "s1u-02-x86", machineName: "m1", requestID: "card", operationName: "join-rejoin-aaaa" };
-  const reading = rejoinObservation({ track, confirmed: false }, true);
+  const track = { clusterID: "cluster-a", nodeName: "s1u-02-x86", operationName: "join-rejoin-aaaa" };
+  const reading = rejoinObservation({ track }, true);
   assert.match(reading.text, /正在读取 join-rejoin-aaaa/);
   assert.equal(reading.alert, false);
   const preflight = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "Preflight", requestID: "rejoin-card" });
   const verify = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Running", { stage: "VerifyNode", requestID: "rejoin-card" });
-  assert.equal(rejoinCoarseKey({ track, operation: preflight, confirmed: true }), rejoinCoarseKey({ track, operation: verify, confirmed: true }));
-  assert.match(rejoinObservation({ track, operation: verify, confirmed: true }, true).text, /RLark 登记/);
-  assert.equal(rejoinBusy({ track, confirmed: false }), true);
-  assert.equal(rejoinBusy({ track, operation: verify, confirmed: true }), true);
+  assert.equal(rejoinCoarseKey({ track, operation: preflight }), rejoinCoarseKey({ track, operation: verify }));
+  assert.match(rejoinObservation({ track, operation: verify }, true).text, /RLark 登记/);
+  assert.equal(rejoinBusy({ track }), true);
+  assert.equal(rejoinBusy({ track, operation: verify }), true);
   assert.equal(rejoinBusy({ error: "重接没有提交：没有 Machine" }), false);
   const failed = operation("join-rejoin-aaaa", "s1u-02-x86", "cluster-a", "Failed", {
     requestID: "rejoin-card",
-    conditions: [{ type: "Failed", status: "False", reason: "EntryUnreachable", message: "hub silent" }],
+    conditions: [{ type: "Progressing", status: "False", reason: "EntryUnreachable", message: "hub silent" }],
   });
-  assert.equal(rejoinBusy({ track, operation: failed, confirmed: true }), false);
-  const failedView = rejoinObservation({ track, operation: failed, confirmed: true }, true);
+  assert.equal(rejoinBusy({ track, operation: failed }), false);
+  const failedView = rejoinObservation({ track, operation: failed }, true);
   assert.equal(failedView.alert, true);
   assert.match(failedView.text, /EntryUnreachable: hub silent/);
 });

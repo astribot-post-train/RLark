@@ -1,25 +1,19 @@
 import { bilingual, type ZhEn } from "../i18n.js";
+import type { Stage } from "./stages.js";
 import {
   machineStateLabel,
   machineUnseen,
   seenTime,
   unseenFor,
   type Machine,
-  type MachineList,
-  type NodeClassAccess,
 } from "./machine.js";
+import { joinStages } from "./nodeJoin.js";
 import { holderChange } from "./robotHolder.js";
-
-interface JoinStep {
-  name: string;
-  zh: string;
-  en: string;
-}
 
 // The steps of a ticked machine's join: station-controller logs in to read it and gives it its node name (the
 // Machine is Admitted), then the NodeOperation that joins it goes through its stages
 // (installerStages, astribot/station/controller/node_install.go).
-export const machineJoinSteps: JoinStep[] = [
+export const machineJoinSteps: Stage[] = [
   { name: "Admit", zh: "登录读取、分配节点名", en: "Read and named" },
   { name: "Preflight", zh: "登录 x86 预检", en: "Pre-check" },
   { name: "Uplink", zh: "Orin 上联", en: "Entry device uplink" },
@@ -59,7 +53,8 @@ export type MachineJoinState = "joined" | "running" | "failed";
 export interface MachineJoinRow {
   machine: Machine;
   state: MachineJoinState;
-  // How many of machineJoinSteps are done; none for a robot that changes hands, which goes through other stages.
+  // How many of machineJoinSteps are done; none for a robot that changes hands and for a server, which go through
+  // other stages.
   done?: number;
   // The step under way, or where and why it stopped.
   text: string;
@@ -74,7 +69,6 @@ export interface MachineJoinProgress {
 }
 
 function stepsDone(machine: Machine): number {
-  if (machine.phase === "Joined") return machineJoinSteps.length;
   if (machine.phase !== "Admitted") return 0;
   // Named: the first step is done, and those of its join up to the last it completed.
   return Math.max(
@@ -82,6 +76,17 @@ function stepsDone(machine: Machine): number {
     machineJoinSteps.findIndex((step) => step.name === machine.join?.stage) + 1,
   );
 }
+
+// Where a join stands: the step under way of its steps, and its place among them.
+interface JoinPosition {
+  step: Stage;
+  place: string;
+}
+
+const positionAt = (steps: Stage[], current: number): JoinPosition => ({
+  step: steps[current],
+  place: `${current + 1}/${steps.length}`,
+});
 
 // Who cannot reach a stopped machine, by its problem, with when it was last seen.
 const unreachable: Record<string, (seen: string) => ZhEn> = {
@@ -99,40 +104,51 @@ function cause(machine: Machine, now: number, zh: boolean): string {
   return machine.message ? label + t("：", ": ") + machine.message : label;
 }
 
+const stoppedAt = ({ step, place }: JoinPosition, why: string, zh: boolean) =>
+  bilingual(zh)(`停在第 ${place} 步「${step.zh}」：${why}`, `Stopped at step ${place}, ${step.en}: ${why}`);
+
 // What a stopped machine's row says: the cause, and what starts it again.
-function stoppedText(machine: Machine, problem: string, position: string, step: JoinStep, now: number, zh: boolean): string {
+function stoppedText(machine: Machine, at: JoinPosition, now: number, zh: boolean): string {
   const t = bilingual(zh);
   const why = cause(machine, now, zh);
   if (machine.phase === "Admitted")
-    return t(
-      `停在第 ${position} 步「${step.zh}」：${why}。勾选它再点加入，重新入网`,
-      `Stopped at step ${position}, ${step.en}: ${why}. Tick it and add it again to join it anew`,
-    );
-  const again = passing[problem];
+    return stoppedAt(at, why, zh) + t("。勾选它再点加入，重新入网", ". Tick it and add it again to join it anew");
+  const again = passing[machine.problem ?? ""];
   return again ? why + t("；", "; ") + t(...again) : why;
+}
+
+function runningText(machine: Machine, { step, place }: JoinPosition, now: number, zh: boolean): string {
+  const t = bilingual(zh);
+  const unseen = machineUnseen(machine, now) ? unseenFor(machine.last_seen, now, zh) : "";
+  return t(`第 ${place} 步：${step.zh}`, `Step ${place}: ${step.en}`) + (unseen && t(`（${unseen}）`, ` (${unseen})`));
+}
+
+// A server joins over SSH: its join is a NodeJoin, which names the stage under way, and is retried from its SSH record.
+function serverRow(machine: Machine, now: number, zh: boolean): MachineJoinRow {
+  const current = Math.max(0, joinStages.findIndex((stage) => stage.name === machine.join?.stage));
+  const at = positionAt(joinStages, current);
+  if (machine.problem) return { machine, state: "failed", text: stoppedAt(at, cause(machine, now, zh), zh) };
+  return { machine, state: "running", text: runningText(machine, at, now, zh) };
 }
 
 const returned = (machine: Machine) => machine.join?.action === "Return";
 
 function row(machine: Machine, now: number, zh: boolean): MachineJoinRow {
-  const t = bilingual(zh);
-  const done = stepsDone(machine);
+  const isServer = machine.machine_type === "Server";
   if (machine.phase === "Joined") {
     const node = machine.node_name ?? "";
-    return { machine, state: "joined", done, text: t(`已加入，节点 ${node}`, `Joined as ${node}`) };
+    const text = bilingual(zh)(`已加入，节点 ${node}`, `Joined as ${node}`);
+    return { machine, state: "joined", done: isServer ? undefined : machineJoinSteps.length, text };
   }
+  if (isServer) return serverRow(machine, now, zh);
   if (returned(machine) || machine.join?.holder === "rlark") {
     const change = holderChange(machine, returned(machine) ? "vendor" : "rlark", zh);
     return { machine, state: change.phase === "stopped" ? "failed" : "running", text: change.text };
   }
-  const current = Math.min(done, machineJoinSteps.length - 1);
-  const step = machineJoinSteps[current];
-  const position = `${current + 1}/${machineJoinSteps.length}`;
-  if (machine.problem)
-    return { machine, state: "failed", done, text: stoppedText(machine, machine.problem, position, step, now, zh) };
-  const unseen = machineUnseen(machine, now) ? unseenFor(machine.last_seen, now, zh) : "";
-  const shown = unseen && t(`（${unseen}）`, ` (${unseen})`);
-  return { machine, state: "running", done, text: t(`第 ${position} 步：${step.zh}`, `Step ${position}: ${step.en}`) + shown };
+  const done = stepsDone(machine);
+  const at = positionAt(machineJoinSteps, Math.min(done, machineJoinSteps.length - 1));
+  if (machine.problem) return { machine, state: "failed", done, text: stoppedText(machine, at, now, zh) };
+  return { machine, state: "running", done, text: runningText(machine, at, now, zh) };
 }
 
 const order: Record<MachineJoinState, number> = {
@@ -176,75 +192,4 @@ export function machineJoinProgress(
     running: count("running"),
     failed: count("failed"),
   };
-}
-
-// The passwords a join needs are the class's, one set for every machine of it. The dialog groups the selected
-// machines so one password is typed per class, never per machine.
-export interface JoinCredentialGroup {
-  name: string;
-  machines: Machine[];
-  access?: NodeClassAccess;
-}
-
-export interface JoinCredentialInput {
-  password: string;
-  sudo: string;
-}
-
-export function joinCredentialGroups(
-  machines: Machine[],
-  classes: MachineList["classes"],
-): JoinCredentialGroup[] {
-  const names = new Set(machines.map((machine) => machine.node_class));
-  return [...names].sort((a, b) => a.localeCompare(b)).map((name) => ({
-    name,
-    machines: machines.filter((machine) => machine.node_class === name),
-    access: classes[name]?.access,
-  }));
-}
-
-// Why the numbers typed for the machines, by machine name, cannot be submitted; an empty one is the first free number.
-export function joinNumberProblem(
-  numbers: Record<string, string>,
-  zh: boolean,
-): string {
-  const t = bilingual(zh);
-  const typed = Object.values(numbers)
-    .map((number) => number.trim())
-    .filter(Boolean);
-  if (typed.some((number) => !/^\d{1,3}$/.test(number)))
-    return t("号是 0–999，填机器人 SN 的后三位。", "A number is 0 to 999: the last three digits of the robot's SN.");
-  if (new Set(typed.map(Number)).size < typed.length)
-    return t("两台机器填了同一个号。", "Two machines have the same number.");
-  return "";
-}
-
-// Why the dialog cannot submit yet: a class whose entry device password is missing, or whose x86 password is neither
-// stored nor typed, or whose sudo password is typed alone: the Gateway stores it only with the x86 password. Empty when
-// every group can be joined.
-export function joinCredentialProblem(
-  groups: JoinCredentialGroup[],
-  credentials: Record<string, JoinCredentialInput>,
-  zh: boolean,
-): string {
-  const t = bilingual(zh);
-  if (groups.length === 0) return t("没有选中的机器。", "No machines are selected.");
-  for (const { name, access } of groups) {
-    if (!access) return t(`机型 ${name} 没有声明登录方式。`, `NodeClass ${name} declares no access.`);
-    if (!access.entry.configured)
-      return t(
-        `机型 ${name} 的 Orin 入口口令还没有配置，请先在密钥里配置。`,
-        `The entry-device password of NodeClass ${name} is not configured. Configure it in Secrets first.`,
-      );
-    const typed = credentials[name];
-    if (typed?.password.trim()) continue;
-    if (!access.node.configured)
-      return t(`请填写机型 ${name} 的 x86 登录口令。`, `Enter the x86 password for NodeClass ${name}.`);
-    if (typed?.sudo.trim())
-      return t(
-        `机型 ${name} 的 sudo 口令要和 x86 登录口令一起填写。`,
-        `Enter the x86 password for NodeClass ${name} together with its sudo password.`,
-      );
-  }
-  return "";
 }

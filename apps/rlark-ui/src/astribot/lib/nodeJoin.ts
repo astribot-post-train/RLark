@@ -1,5 +1,6 @@
 import type { INodeJoin } from "../../generated/rlark/rlinf.io/v1alpha1/NodeJoin.js";
-import { stagesView, stageUpTo, type Lang } from "./clusterProvision.js";
+import type { Lang } from "../../i18n.js";
+import { stageState, stagesView, stageUpTo, type Stage } from "./stages.js";
 
 // As the Gateway lists it: a stored join always has its name.
 export type NodeJoin = INodeJoin & { metadata: { name: string } };
@@ -15,7 +16,7 @@ export interface NodeJoinTarget {
 }
 
 // The stages the Gateway joins a machine over SSH in, in order (astribot_node_join.go).
-export const joinStages: { name: string; zh: string; en: string }[] = [
+export const joinStages: Stage[] = [
   { name: "precheck", zh: "登录和预检", en: "Login and pre-check" },
   { name: "bundle", zh: "安装包和隧道密钥", en: "Installer and tunnel key" },
   { name: "declare", zh: "声明 Hub", en: "Declare the hub" },
@@ -37,21 +38,13 @@ export function joinStageLabel(stage: string, lang: Lang): string {
 }
 
 export function nodeJoinView(j: NodeJoin, lang: Lang) {
-  const stages = stagesView(joinStages, j.status?.stages, lang);
-  const phase = j.status?.phase ?? "Running";
-  const state = (name: string) =>
-    stages.find((s) => s.name === name)?.state ?? "Pending";
+  const view = stagesView(joinStages, j.status, lang);
   return {
-    phase,
-    stages,
-    canRetry: phase === "Failed",
-    retryNeedsPassword:
-      phase === "Failed" && joinStageNeedsPassword(j.status?.stage ?? ""),
-    // A join that does not run can be cleared.
-    canClear: phase !== "Running",
+    ...view,
+    retryNeedsPassword: view.canRetry && joinStageNeedsPassword(j.status?.stage ?? ""),
     // It started the machine's own tunnel and its code's line has not run: clearing logs in to take the tunnel away.
     clearReachesMachine:
-      !["Pending", "Skipped"].includes(state("tunnel")) &&
-      state("install") === "Pending",
+      !["Pending", "Skipped"].includes(stageState(view.stages, "tunnel")) &&
+      stageState(view.stages, "install") === "Pending",
   };
 }

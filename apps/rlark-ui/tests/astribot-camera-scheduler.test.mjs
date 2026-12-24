@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { cameraMediaScheduler, cameraWhepScheduler, createCameraMediaScheduler } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
+import { cameraMediaScheduler, cameraWhepScheduler, CameraMediaScheduler, nextSnapshotDelayMs } from "../dist/test/astribot/lib/cameraMediaScheduler.js";
 import { cameraTransportPlan, whepRetryBlocked } from "../dist/test/astribot/lib/cameraWhepPlan.js";
 import { mountHook } from "./react-hooks.mjs";
 
 test("higher priorities preempt, and release wakes the highest priority FIFO waiter", () => {
-  const scheduler = createCameraMediaScheduler({ maxLiveStreams: 1 });
+  const scheduler = new CameraMediaScheduler(1);
   const changes = new Map();
   const add = (id, priority) => scheduler.acquire(id, priority, (active) => changes.set(id, active));
   const releaseCard = add("card", "card");
@@ -21,7 +21,7 @@ test("higher priorities preempt, and release wakes the highest priority FIFO wai
 });
 
 test("budget changes notify demotions and promote queued entries", () => {
-  const scheduler = createCameraMediaScheduler({ maxLiveStreams: 2 });
+  const scheduler = new CameraMediaScheduler(2);
   const changes = {};
   const releases = ["a", "b", "c"].map((id) => scheduler.acquire(id, "card", (active) => { changes[id] = active; }));
   assert.equal(scheduler.getStats().activeCount, 2);
@@ -31,12 +31,15 @@ test("budget changes notify demotions and promote queued entries", () => {
   assert.equal(scheduler.getStats().activeCount, 3);
   assert.equal(changes.c, true);
   releases.forEach((release) => release());
-  assert.equal(scheduler.nextSnapshotDelayMs(5000, 1500, () => 0), 3500);
-  assert.equal(scheduler.nextSnapshotDelayMs(1000, 0, () => 0.5), 1500);
+});
+
+test("the next still is asked for around the base delay, never within 1.5 seconds", () => {
+  assert.equal(nextSnapshotDelayMs(5000, 1500, () => 0), 3500);
+  assert.equal(nextSnapshotDelayMs(1000, 0, () => 0.5), 1500);
 });
 
 test("reacquiring an ID grants the new lease and fences the old release", () => {
-  const scheduler = createCameraMediaScheduler({ maxLiveStreams: 1 });
+  const scheduler = new CameraMediaScheduler(1);
   const old = [];
   const replacement = [];
   const waiter = [];
@@ -56,8 +59,8 @@ test("reacquiring an ID grants the new lease and fences the old release", () => 
 });
 
 test("WHEP has an independent three-preview limit", () => {
-  const whep = createCameraMediaScheduler({ maxLiveStreams: 3 });
-  const media = createCameraMediaScheduler({ maxLiveStreams: 3 });
+  const whep = new CameraMediaScheduler(3);
+  const media = new CameraMediaScheduler(3);
   const whepReleases = ["a", "b", "c", "d"].map((id) => whep.acquire(id, "card", () => {}));
   const mediaReleases = ["a", "b", "c", "d"].map((id) => media.acquire(id, "card", () => {}));
   assert.equal(whep.getStats().activeCount, 3);
@@ -70,7 +73,7 @@ test("WHEP has an independent three-preview limit", () => {
 });
 
 test("a dialog takes priority over cards and cancellation removes a queued WHEP preview", () => {
-  const scheduler = createCameraMediaScheduler({ maxLiveStreams: 3 });
+  const scheduler = new CameraMediaScheduler(3);
   const changes = new Map();
   const releases = ["card-a", "card-b", "card-c"].map((id) => scheduler.acquire(id, "card", (active) => changes.set(id, active)));
   scheduler.acquire("dialog", "dialog", (active) => changes.set("dialog", active));

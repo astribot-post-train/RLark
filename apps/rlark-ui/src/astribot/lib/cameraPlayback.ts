@@ -1,4 +1,4 @@
-import { cameraMediaScheduler } from "./cameraMediaScheduler.js";
+import { nextSnapshotDelayMs } from "./cameraMediaScheduler.js";
 import { fetchCameraSnapshot } from "./cameraPreview.js";
 import type { CameraMediaClient } from "./cameras.js";
 import { cameraFrames, type CameraFrame } from "./cameraStream.js";
@@ -89,10 +89,10 @@ export function pollCameraStills(
       // The next one is asked for all the same.
     }
     if (!closing.signal.aborted) {
-      timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs());
+      timer = window.setTimeout(() => void ask(), nextSnapshotDelayMs());
     }
   };
-  timer = window.setTimeout(() => void ask(), cameraMediaScheduler.nextSnapshotDelayMs(1800, 300));
+  timer = window.setTimeout(() => void ask(), nextSnapshotDelayMs(1800, 300));
   return () => {
     closing.abort();
     window.clearTimeout(timer);

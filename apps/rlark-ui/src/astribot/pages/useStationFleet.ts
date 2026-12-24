@@ -2,23 +2,25 @@ import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import type { Machine } from "../lib/machine";
+import { robotOf } from "../lib/controlledRobot";
 import { readNodeRestart } from "../lib/nodeRestart";
-import { hasHolder, isRobotNode } from "../lib/robotPower.js";
+import { hasHolder } from "../lib/robotHolder";
+import { isRobot, isRobotNode } from "../lib/robotPower.js";
 import type { NodeAdmission } from "../lib/siteNodeDisplay";
+import { cameraReportOf } from "../lib/stationCameras";
 import { clusterForStation } from "../lib/stationDisplay";
 import {
   extractStationMeta,
+  groupOf,
   type FleetStation,
 } from "../lib/stationFleet";
 import {
   filterFleet,
   groupFleet,
-  groupOf,
   heldRobotsOf,
   isRetired,
   orderClusters,
   pageFleet,
-  robotOf,
   type FleetLayout,
   type StationFilterValues,
 } from "../lib/stationFleetView";
@@ -44,14 +46,14 @@ function useRobotPlaces(
 ) {
   const robotPlaces = useMemo(() => {
     const isRobotPlace = (item: FleetStation) =>
-      Boolean(item.labels?.["rlark.io/robot-model"]) ||
+      isRobot(item.labels) ||
       seenRobots.current.has(keyOf(item)) ||
       Boolean(holderMachines[item.metadata.name]);
     return new Set(fleet.filter((item) => isRobotPlace(item) && !isRetired(item)).map(keyOf));
   }, [fleet, holderMachines, seenRobots]);
   useEffect(() => {
     for (const item of fleet) {
-      if (item.labels?.["rlark.io/robot-model"]) seenRobots.current.set(keyOf(item), item);
+      if (isRobot(item.labels)) seenRobots.current.set(keyOf(item), item);
     }
   }, [fleet, seenRobots]);
   return robotPlaces;
@@ -107,7 +109,6 @@ function useFleetItems({
           },
           annotations,
           site,
-          cameraReport: annotations?.["rlark.io/cameras"] ?? site?.cameras,
         };
       }),
     [places, clusters, siteNodes, admissionsByKey, nodesByKey, publicInventory],
@@ -133,6 +134,10 @@ function useFleetLookups(
     fleetByKey,
     metaByKey,
     labelsOf,
+    cameraReportOf: (item: StationItem) => {
+      const place = fleetByKey.get(keyOf(item));
+      return place && cameraReportOf(place);
+    },
     isRobotItem: (item: StationItem) => isRobotNode(labelsOf(item)) && !isRetired(item),
     isRobotPlace: (item: StationItem) => robotPlaces.has(keyOf(item)),
     isHolderItem: (item: StationItem) =>

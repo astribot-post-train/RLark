@@ -4,7 +4,8 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
-import { extractStationMeta, stationCameraCells } from "../../dist/test/astribot/lib/stationFleet.js";
+import { stationCameraCells } from "../../dist/test/astribot/lib/stationCameras.js";
+import { extractStationMeta } from "../../dist/test/astribot/lib/stationFleet.js";
 
 const pages = fileURLToPath(new URL("../../src/astribot/pages/", import.meta.url));
 const outDir = fileURLToPath(new URL("../../dist/test/station-views", import.meta.url));
@@ -36,7 +37,7 @@ function tableRow(state) {
   const item = {
     metadata: { namespace: "ns", name: "s1u-001" },
     labels: { "rlark.io/robot-model": "s1u", "rlark.io/power-state": "ready" },
-    cameraReport: JSON.stringify({ state: "degraded", cameras: { head: { state: "stale" } } }),
+    annotations: { "rlark.io/cameras": JSON.stringify({ state: "degraded", cameras: { head: { state: "stale" } } }) },
     spec: {},
     status: { node: { state } },
   };
@@ -62,9 +63,9 @@ test("the table shows an offline robot's power and cameras as offline, not as la
 });
 
 test("a robot that is not seen keeps no live state or picture of its last camera report", () => {
-  const cameraReport = JSON.stringify({ state: "ok", cameras: { head: { state: "ok", fps: 30, age_seconds: 0.1 } } });
+  const report = JSON.stringify({ state: "ok", cameras: { head: { state: "ok", fps: 30, age_seconds: 0.1 } } });
   const head = (state) => {
-    const { badge, frames } = stationCameraCells({ spec: {}, status: { node: { state } }, cameraReport }, false)
+    const { badge, frames } = stationCameraCells({ spec: {}, status: { node: { state } }, annotations: { "rlark.io/cameras": report } }, false)
       .find(({ view }) => view === "head");
     return { badge, frames };
   };

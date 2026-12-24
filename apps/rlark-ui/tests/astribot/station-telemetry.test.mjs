@@ -23,12 +23,12 @@ test("joins Station RTT and tunnel bytes only on an unambiguous enrolled peer", 
   const rows = stationTelemetryPaths([from, hub, local], now);
   assert.equal(rows.length, 2);
   assert.equal(rows[0].destination, "b/hub");
-  assert.equal(rows[0].scope, "cross");
+  assert.deepEqual([rows[0].sourceSite, rows[0].destinationSite], ["local", "remote"]);
   assert.equal(rows[0].responseUs, 418);
   assert.equal(rows[0].connectMs, 0);
   assert.equal(rows[0].receivedBytes, 256);
   assert.equal(rows[0].sentBytes, 0);
-  assert.equal(rows[1].scope, "same");
+  assert.deepEqual([rows[1].sourceSite, rows[1].destinationSite], ["local", "local"]);
   assert.equal(rows[1].connected, false);
   assert.equal(rows[1].responseUs, undefined);
   const ambiguous = stationTelemetryPaths([from, hub, local, enrolled("duplicate", "c", "remote", "10.0.0.2")], now + 121_000);

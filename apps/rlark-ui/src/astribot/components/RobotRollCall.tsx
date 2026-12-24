@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { stationsApi, type RobotRollCallPhase, type RobotRollCallResult } from "../api.js";
 import { bilingual } from "../i18n.js";
 import { randomUUID } from "../lib/randomUUID.js";
-import { robotPowerNote } from "../lib/robotPower.js";
+import { robotPowerNote } from "../lib/robotPowerNote.js";
 import { requestRollCall, rollCallActive, rollCallBlockReason, rollCallStatus } from "../lib/robotRollCall.js";
 
 function useRollCallPoller(

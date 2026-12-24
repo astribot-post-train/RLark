@@ -3,17 +3,19 @@ import { NodeCameras } from "../components/NodeCameras";
 import { RobotPoseButton, RobotPoseStatus, RobotStopButton } from "../components/RobotControls";
 import { StatusPill } from "../components/StatusPill";
 import { bilingual } from "../i18n";
+import type { ControlledRobot } from "../lib/controlledRobot";
 import {
   robotMaintenanceLabel,
   robotMaintenanceState,
+  robotSelfCheckLabel,
+  robotSelfCheckState,
+} from "../lib/robotHealth";
+import {
   robotPowerActions,
   robotPowerDesired,
   robotPowerState,
   robotPowerStateClass,
   robotPowerStateLabel,
-  robotSelfCheckLabel,
-  robotSelfCheckState,
-  type ControlledRobot,
   type RobotPowerAction,
 } from "../lib/robotPower.js";
 import { robotRepair, robotRepairStepLabel, type RobotRepair } from "../lib/robotRepair";

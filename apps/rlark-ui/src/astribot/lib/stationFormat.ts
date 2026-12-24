@@ -1,4 +1,4 @@
-import { formatByteCount } from "./stationTelemetry.js";
+import { formatByteCount } from "./format.js";
 
 const toTheSecond = { hour: "2-digit", minute: "2-digit", second: "2-digit" } as const;
 
@@ -12,8 +12,7 @@ export function stationFormatters(zh: boolean, rateDigits = 2) {
     // Times of day to the second as the language writes them: in English on the 12-hour clock.
     clock: new Intl.DateTimeFormat(locale, toTheSecond),
     time: (value: string) => new Date(value).toLocaleTimeString(locale),
-    stamp: (value?: string) =>
-      value && Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : "—",
+    stamp: (value?: string) => (value ? dateTime.format(new Date(value)) : "—"),
     rtt: (ms?: number, missing = "—") => (ms === undefined ? missing : `${number.format(ms)} ms`),
     bytes: (value?: number) => formatByteCount(value, zh),
     rate: (value?: number, missing = "—") =>

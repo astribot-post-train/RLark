@@ -5,10 +5,11 @@ import type { NodeRef } from "../components/NodeName";
 import type { useRobotCommands } from "../components/useRobotCommands";
 import type { RobotPowerRequest } from "../components/useRobotPower";
 import type { CameraFps, CameraView } from "../lib/cameras";
+import type { ControlledRobot } from "../lib/controlledRobot";
 import type { Machine } from "../lib/machine.js";
 import type { StationRestart } from "../lib/nodeRestart";
 import type { DesiredPoseView } from "../lib/robotPose";
-import type { ControlledRobot, RobotPowerAction } from "../lib/robotPower.js";
+import type { RobotPowerAction } from "../lib/robotPower.js";
 import type { NodeAdmission, SiteNode } from "../lib/siteNodeDisplay";
 import type { StationRecheck, StationRejoinControl } from "./StationTileRecovery";
 

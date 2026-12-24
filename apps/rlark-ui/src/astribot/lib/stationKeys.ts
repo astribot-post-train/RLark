@@ -1,10 +1,9 @@
 import type { CRDNode } from "../../types";
 import type { StationItem } from "../api";
-import { nodeNetworkKey } from "./nodeNetwork.js";
 
 // The site nodes and the Nodes they stand for share the key "<namespace>/<name>".
-export function keyOf(item: StationItem) {
-  return `${item.metadata.namespace}/${item.metadata.name}`;
+export function keyOf({ metadata }: { metadata: Pick<CRDNode["metadata"], "namespace" | "name"> }): string {
+  return `${metadata.namespace ?? ""}/${metadata.name}`;
 }
 
 // A choice is of the machine: a new Node under the same name is not chosen.
@@ -19,5 +18,5 @@ export function clusterNodeKey(clusterID: string | undefined, nodeName: string) 
 }
 
 export function indexNodes(nodes: CRDNode[]) {
-  return Object.fromEntries(nodes.map((node) => [nodeNetworkKey(node), node]));
+  return Object.fromEntries(nodes.map((node) => [keyOf(node), node]));
 }

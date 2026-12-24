@@ -5,7 +5,7 @@ import { confirmInPage } from "../components/ConfirmDialog";
 import { homeCaution } from "../components/RobotControls";
 import { bilingual } from "../i18n";
 import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
-import type { ControlledRobot } from "../lib/robotPower.js";
+import type { ControlledRobot } from "../lib/controlledRobot.js";
 
 interface SwitchContext {
   zh: boolean;

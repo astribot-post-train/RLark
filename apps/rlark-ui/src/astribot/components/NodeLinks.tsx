@@ -1,14 +1,7 @@
 import { ChevronDown, Network } from "lucide-react";
 import { bilingual } from "../i18n.js";
-import {
-  nodeLinkHealth,
-  nodeLinkLine,
-  nodeSelfLine,
-  nodeSelfStep,
-  nodeSelfTime,
-  nodeSelfTone,
-  type NodeNetworkDisplay,
-} from "../lib/nodeNetwork.js";
+import { nodeLinkHealth, nodeLinkLine, type NodeNetworkDisplay } from "../lib/nodeNetwork.js";
+import { nodeSelfLine, nodeSelfStep, nodeSelfTime, nodeSelfTone } from "../lib/nodeSelfLink.js";
 import { formatChinaDateTime } from "../../utils/time.js";
 
 type NodeSite = NonNullable<NodeNetworkDisplay["site"]>;

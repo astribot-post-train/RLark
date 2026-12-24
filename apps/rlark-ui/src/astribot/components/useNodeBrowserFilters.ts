@@ -7,7 +7,8 @@ import { getNodeAllLabels } from "../../utils/nodeVisibility";
 import { isControlPlaneLabels } from "../lib/nodeRole";
 import { bilingual } from "../i18n";
 import { clusterLabel, nodeLabel } from "../lib/displayName";
-import { nodeNetworkKey, nodeNetworkSearchText, type NodeNetworkDisplay } from "../lib/nodeNetwork";
+import { nodeNetworkSearchText, type NodeNetworkDisplay } from "../lib/nodeNetwork";
+import { keyOf } from "../lib/stationKeys";
 
 export type CategoryFilter = "all" | NodeCategory;
 export type NodeWorkload = { jobs: string[]; workers: number };
@@ -98,7 +99,7 @@ export function useNodeBrowserFilters({
       .filter((node) =>
         (category === "all" || hasNodeCategory(node, category)) &&
         matchesColumns(node, clusters, columnFilters) &&
-        searchText(node, clusters, nodeNetworks[nodeNetworkKey(node)], nodeWorkloads[node.metadata.name]).includes(wanted))
+        searchText(node, clusters, nodeNetworks[keyOf(node)], nodeWorkloads[node.metadata.name]).includes(wanted))
       // Control planes first: each cluster is only as up as its control plane.
       .sort((a, b) => controlPlane(b) - controlPlane(a) || nodeLabel(a).localeCompare(nodeLabel(b), locale, { numeric: true }));
   }, [category, columnFilters, clusters, nodeWorkloads, nodes, nodeNetworks, query, locale]);

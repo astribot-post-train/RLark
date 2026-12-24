@@ -1,0 +1,46 @@
+// The addresses of a WHEP session: where it is asked for, and which of the answers may be renewed and deleted.
+
+import { withQuery } from "../../api.js";
+
+export type ResolvedWhepSession =
+  | { ok: true; url: string }
+  | {
+      ok: false;
+      reason: "missing" | "namespace" | "cross-origin" | "resource";
+    };
+
+// The resource is the stream path with only its final `/stream` segment rewritten.
+// An earlier "stream" (a node name, for example) stays put, and the query keeps
+// the namespace alone so fps and any other stream parameter are not forwarded.
+export function cameraWhepPath(streamPath: string): string {
+  const { pathname, searchParams } = new URL(streamPath, "https://whep.invalid");
+  return withQuery(pathname.replace(/\/stream$/, "/whep"), { namespace: searchParams.get("namespace")! });
+}
+
+// Gateway sessions are uuid.NewString(): 8-4-4-4-12 hex. Anything else is not a
+// session id, so it must not become a PUT or DELETE target.
+const WHEP_SESSION_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Location is accepted only when it is this POST pathname plus /<uuid> on this origin, with exactly the camera's
+// namespace as its query. A foreign origin or userinfo must not receive the IAM Authorization header, cookies, or a
+// session PUT/DELETE; the caller treats any refusal as a technical failure.
+export function resolveWhepSession(
+  location: string | null,
+  namespace: string,
+  origin: string,
+  postPath: string,
+): ResolvedWhepSession {
+  if (!location) return { ok: false, reason: "missing" };
+  const page = new URL(origin);
+  const resolved = new URL(location, page);
+  if (resolved.origin !== page.origin || resolved.username || resolved.password)
+    return { ok: false, reason: "cross-origin" };
+  if (resolved.searchParams.toString() !== new URLSearchParams({ namespace }).toString())
+    return { ok: false, reason: "namespace" };
+  const collection = `${new URL(postPath, page).pathname}/`;
+  const session = resolved.pathname.slice(collection.length);
+  if (resolved.hash || !resolved.pathname.startsWith(collection) || !WHEP_SESSION_UUID.test(session))
+    return { ok: false, reason: "resource" };
+  return { ok: true, url: resolved.href };
+}

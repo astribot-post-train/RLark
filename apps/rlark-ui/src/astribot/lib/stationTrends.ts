@@ -28,7 +28,7 @@ export function recordStationTrends(
   for (const path of paths) {
     if (!path.wireguardPeer || path.stale) continue;
     const time = Date.parse(path.observedAt);
-    if (!Number.isFinite(time) || time < cutoff || time > now) continue;
+    if (time < cutoff || time > now) continue;
     const id = stationDirectionKey(path);
     const existing = next.get(id);
     const last = existing?.points.at(-1);

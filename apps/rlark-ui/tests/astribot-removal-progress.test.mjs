@@ -6,10 +6,8 @@ import {
   removalFailureMessage,
   removalIsActive,
   removalNextPollDelayMs,
-  removalNoProgressMs,
   removalOperationKey,
   removalOutcome,
-  removalLooksStuck,
   removalStageProgress,
   removalStuckState,
   parseStoredRemovals,
@@ -69,13 +67,14 @@ test("long-running active operations are flagged from the last completed stage, 
   const operation = makeOperation("slow", "2026-11-23T00:00:00Z", {
     status: { phase: "Running", stage: "RemovePeer", conditions: [{ type: "Progressing", status: "True", lastTransitionTime: "2026-11-23T00:00:00Z" }] },
   });
-  assert.equal(removalNoProgressMs(operation, now), 2 * 60 * 60 * 1000);
-  assert.equal(removalLooksStuck(operation, now), true);
-  assert.equal(removalLooksStuck({ ...operation, status: { ...operation.status, phase: "Failed" } }, now), false);
-  assert.equal(removalLooksStuck({ ...operation, status: { ...operation.status, phase: "Succeeded" } }, now), false);
+  const isStuck = (item, at = now) => removalStuckState(item, false, at).stuck;
+  assert.equal(removalStuckState(operation, false, now).noProgressMs, 2 * 60 * 60 * 1000);
+  assert.equal(isStuck(operation), true);
+  assert.equal(isStuck({ ...operation, status: { ...operation.status, phase: "Failed" } }), false);
+  assert.equal(isStuck({ ...operation, status: { ...operation.status, phase: "Succeeded" } }), false);
   // Nothing completed yet: it hangs in its first stage.
-  assert.equal(removalLooksStuck({ ...operation, status: undefined }, now), true);
-  assert.equal(removalLooksStuck({ ...operation, status: undefined }, Date.parse("2026-11-23T00:05:00Z")), false);
+  assert.equal(isStuck({ ...operation, status: undefined }), true);
+  assert.equal(isStuck({ ...operation, status: undefined }, Date.parse("2026-11-23T00:05:00Z")), false);
 });
 
 test("the stage under way is the one after the last completed", () => {

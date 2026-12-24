@@ -247,7 +247,7 @@ test("a power request reports sending, acceptance and the robot's own observatio
 });
 
 test("a faulted power state and the Node's power note are visible", async () => {
-  assert.match(robotPowerLib, /fault:\s*\["硬件报错"/);
+  assert.match(robotPowerLib, /fault:\s*\{ label:\s*\["硬件报错"/);
   const { actualPowerPill } = await import("../dist/test/astribot/lib/stationTile.js");
   assert.deepEqual(actualPowerPill({ power: "fault", offline: false }, true), { tone: "alert", text: "硬件报错" });
   assert.deepEqual(actualPowerPill({ power: "", offline: false }, true), { tone: "none", text: "未上报" });
@@ -329,7 +329,7 @@ test("the camera dialog streams at the page's rate and returns focus to its butt
   assert.match(dialog, /addEventListener\("close"/);
   assert.match(dialog, /cameraStreamPath\(node, namespace, view, fps, nodeUID\)/);
   assert.match(dialog, /active\?\.abort\(\)/);
-  assert.match(card, /setTimeout\(\(\) => void ask\(\), cameraMediaScheduler\.nextSnapshotDelayMs\(\)\)/);
+  assert.match(card, /setTimeout\(\(\) => void ask\(\), nextSnapshotDelayMs\(\)\)/);
   assert.match(card, /readCameraAge\(response\.headers\.get\("X-Age-Seconds"\)\)/);
   assert.match(dialog, /onDismiss/);
   assert.match(dialog, /aria-labelledby="station-camera-dialog-title"/);
@@ -395,7 +395,7 @@ test("changing the rate restarts the card's single stream at the new fps", () =>
   assert.match(card, /fetchMs \?\?= receivedAt - started/);
   // Only one subscription exists: the render for a new rate aborts the old one first.
   assert.match(card, /\[streaming, node, namespace, streamView, fps, zh, nodeUID, load, keepShot\]/);
-  assert.match(card, /const disconnect = \(\) => \{\s*window\.clearTimeout\(retry\);\s*connection\?\.abort\(\);\s*connection = undefined;/);
+  assert.match(card, /private disconnect\(\) \{\s*window\.clearTimeout\(this\.retryTimer\);\s*this\.connection\?\.abort\(\);\s*this\.connection = undefined;/);
 });
 
 test("high-frequency camera numbers never re-render React", () => {
@@ -420,19 +420,19 @@ test("a card shows the rate the browser actually received, or that it is snapsho
   assert.match(card, /function noFramesLabel\([\s\S]*?text: t\("抽帧", "Snapshots"\)/);
   assert.match(card, /if \(!snapshots\) return \{ text: "", title: "" \};\s*return \{\s*text: t\("抽帧", "Snapshots"\)/);
   assert.match(card, /if \(!streaming\) writeRateLabel\(measuredFps\.current, \{ text: stillsText, title: stillsTitle \}\)/);
-  assert.match(card, /const disconnect = \(\) => \{[\s\S]*?onDisconnected\(refusal\)/);
-  assert.match(card, /connection = undefined;\s*onDisconnected\(refusal\)/);
+  assert.match(card, /private disconnect\(\) \{[\s\S]*?this\.options\.onDisconnected\(this\.refusal\)/);
+  assert.match(card, /this\.connection = undefined;\s*this\.options\.onDisconnected\(this\.refusal\)/);
   assert.match(card, /onDisconnected: \(refusal\) => \{\s*rate\.reset\(\);\s*writeRateLabel\(measuredFps\.current, noFramesLabel\(refusal, zh\)\)/);
   // The dialog keeps its own measured rate, apart from the card's.
   assert.match(dialog, /station-preview-actual-fps/);
 });
 
 test("the card stream pauses in a hidden tab, falls back to a still and cleans up completely", () => {
-  assert.match(card, /if \(document\.hidden \|\| connection\) return;/);
-  assert.match(card, /document\.addEventListener\("visibilitychange", visibility\)/);
-  assert.match(card, /document\.removeEventListener\("visibilitychange", visibility\)/);
+  assert.match(card, /if \(document\.hidden \|\| this\.connection\) return;/);
+  assert.match(card, /document\.addEventListener\("visibilitychange", this\.handleVisibilityChange\)/);
+  assert.match(card, /document\.removeEventListener\("visibilitychange", this\.handleVisibilityChange\)/);
   assert.match(card, /onHidden: \(\) => \{\s*live = undefined;\s*paint\(\);/);
-  assert.match(card, /disconnect\(\);\s*onHidden\(\);/);
+  assert.match(card, /this\.disconnect\(\);\s*this\.options\.onHidden\(\);/);
   // A gateway without a stream still shows its still-frame endpoint on the card.
   assert.match(card, /cameraFramePath\(node, namespace, streamView, nodeUID\)/);
   // Unmount and rate changes release timers, subscriptions, animation frames and object URLs.
@@ -563,7 +563,8 @@ test("an online S1U robot offers a confirmed whole-machine restart through the o
 });
 
 test("restart records tell submitted, waiting, restarting, done and failed apart", async () => {
-  const { readNodeRestart, restartPhaseOf, outstandingRestart, restartUIDMatches, restartWhy, newRestartRequestID } = await import("../dist/test/astribot/lib/nodeRestart.js");
+  const { readNodeRestart, restartPhaseOf, outstandingRestart, restartUIDMatches, restartWhy } = await import("../dist/test/astribot/lib/nodeRestart.js");
+  const { newRequestID } = await import("../dist/test/astribot/lib/requestID.js");
   const label = { "rlark.io/restart-request": "ui-abc" };
   // Written, not picked up yet: outstanding, and a second request must not overwrite it.
   let observation = readNodeRestart(label, {});
@@ -591,10 +592,10 @@ test("restart records tell submitted, waiting, restarting, done and failed apart
   // Records of another request do not answer for this one.
   assert.equal(restartPhaseOf(readNodeRestart({ "rlark.io/restart-request": "ui-abc" }, { "rlark.io/restart-request-state": JSON.stringify({ profile: "other", done: "2026-11-27T10:00:00Z" }) }), "ui-abc"), "");
   // A fresh id every time, valid as a Kubernetes label value.
-  const id = newRestartRequestID(1_700_000_000_000, () => 0.5);
+  const id = newRequestID("ui", 1_700_000_000_000, () => 0.5);
   assert.match(id, /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/);
   assert.ok(id.length <= 63);
-  assert.notEqual(newRestartRequestID(1_700_000_000_000, () => 0.25), newRestartRequestID(1_700_000_000_000, () => 0.75));
+  assert.notEqual(newRequestID("ui", 1_700_000_000_000, () => 0.25), newRequestID("ui", 1_700_000_000_000, () => 0.75));
   // Identity: a missing or different UID is never the bound machine.
   assert.equal(restartUIDMatches("uid-a", "uid-a"), true);
   assert.equal(restartUIDMatches("uid-a", "uid-b"), false);

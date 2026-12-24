@@ -11,10 +11,11 @@ import { bilingual } from "../i18n";
 import { nodeLabel } from "../lib/displayName";
 import type { Machine } from "../lib/machine";
 import { machineLANKey } from "../lib/machineLAN";
-import { nodeLinkHealth, nodeNetworkKey as nodeKey, type NodeNetworkDisplay } from "../lib/nodeNetwork";
+import { nodeLinkHealth, type NodeNetworkDisplay } from "../lib/nodeNetwork";
 import { removalOutcome, removalStageProgress } from "../lib/nodeRemoval";
 import { isControlPlaneLabels } from "../lib/nodeRole";
-import { heldByVendor } from "../lib/robotPower";
+import { vendorHolds } from "../lib/robotHolder";
+import { keyOf as nodeKey } from "../lib/stationKeys";
 import { ClusterName } from "./ClusterName";
 import { NodeName } from "./NodeName";
 import { NodeNetworkAddresses } from "./NodeNetworkAddresses";
@@ -317,7 +318,7 @@ function NodeRow({
       </span>
       {!admin.onToggleScheduling ? (
         <ChevronRight size={15} className="node-row-chevron" />
-      ) : heldByVendor(node) ? (
+      ) : vendorHolds(node.metadata.labels) ? (
         <span className="node-scheduling-actions"><span className="node-scheduling-state">{t("归厂商使用", "Vendor's")}</span></span>
       ) : (
         <NodeAdminActions

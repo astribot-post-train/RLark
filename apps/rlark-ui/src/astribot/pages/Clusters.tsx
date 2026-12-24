@@ -13,7 +13,7 @@ import { RobotNodeControls } from "../components/RobotControls";
 import { NodeCameras } from "../components/NodeCameras";
 import { useNodeNetworks } from "../components/useNodeNetworks";
 import { isZh } from "../i18n";
-import { nodeNetworkKey } from "../lib/nodeNetwork";
+import { keyOf } from "../lib/stationKeys";
 import "../components/nodeNetwork.css";
 
 export { ClusterDetailReal } from "../../pages/Clusters";
@@ -83,7 +83,7 @@ export function NodeDetailReal({
         </>
       }
       beforeSideInfo={
-        <NodeLinks network={networks[nodeNetworkKey(node)]} zh={zh} />
+        <NodeLinks network={networks[keyOf(node)]} zh={zh} />
       }
     />
   );

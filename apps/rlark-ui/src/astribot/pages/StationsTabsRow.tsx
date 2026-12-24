@@ -6,7 +6,7 @@ import {
   LIVE_STREAM_CHOICES,
   type LiveStreamChoice,
 } from "../lib/cameraLiveSettings";
-import type { FleetViewMode } from "../lib/stationFleet";
+import type { FleetViewMode } from "../lib/stationFleetFilters";
 
 export interface StationsPhaseControl {
   value: string;

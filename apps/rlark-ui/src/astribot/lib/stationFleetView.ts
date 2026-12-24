@@ -1,20 +1,20 @@
 import type { ClusterSummary, CRDNode } from "../../types";
 import type { StationItem } from "../api";
 import { WALL_PAGE_SIZE } from "./cameraWallLayout.js";
+import { controlledRobot, robotOf } from "./controlledRobot.js";
 import { nodeLabel } from "./displayName.js";
 import { pageOf } from "./paging.js";
-import { controlledRobot, isRobotNode, type ControlledRobot } from "./robotPower.js";
+import { isRobotNode } from "./robotPower.js";
 import { stationPhase } from "./stationDisplay.js";
+import { groupNameOf, groupOf, type FleetStation, type StationFleetMeta } from "./stationFleet.js";
 import {
   filterAndSortFleetItems,
   matchesSummaryFilter,
   type FleetOccupancyFilter,
   type FleetPowerFilter,
   type FleetSortKey,
-  type FleetStation,
-  type StationFleetMeta,
   type SummaryFilter,
-} from "./stationFleet.js";
+} from "./stationFleetFilters.js";
 import { keyOf, selectionKey } from "./stationKeys.js";
 
 export interface StationFilterValues {
@@ -48,33 +48,6 @@ export interface FleetGroup {
 }
 
 export const isRetired = (item: StationItem) => stationPhase(item) === "Retired";
-export const groupOf = (item: FleetStation) => item.clusterID ?? item.metadata.namespace;
-
-export const robotOf = (item: FleetStation): ControlledRobot => ({
-  key: keyOf(item),
-  node: item.metadata.name,
-  namespace: item.metadata.namespace,
-  labels: item.labels,
-  powerNote: item.annotations?.["rlark.io/power"],
-});
-
-function matchesSearch(
-  item: FleetStation,
-  query: string,
-  node: CRDNode | undefined,
-  meta: StationFleetMeta,
-) {
-  return [
-    item.metadata.name,
-    item.metadata.namespace,
-    item.clusterName,
-    item.spec.nodeUID,
-    item.status?.observation?.systemUUID,
-    node && nodeLabel(node),
-    meta.model,
-    meta.zone,
-  ].some((value) => value?.toLocaleLowerCase().includes(query));
-}
 
 export function filterFleet({
   fleet,
@@ -89,16 +62,16 @@ export function filterFleet({
   robotPlaces: Set<string>;
   filters: StationFilterValues;
 }) {
-  const { clusterID, model, zone, powerFilter, occupancy, alertOnly, sort } = filters;
-  const query = filters.search.trim().toLocaleLowerCase();
-  const candidates = fleet.filter((item) => {
-    const key = keyOf(item);
-    return !query || matchesSearch(item, query, nodesByKey[key], metaByKey.get(key)!);
-  });
+  const { search, clusterID, model, zone, powerFilter, occupancy, alertOnly, sort } = filters;
+  const machineAndNodeName = (item: FleetStation) => {
+    const node = nodesByKey[keyOf(item)];
+    return [item.status?.observation?.systemUUID, node && nodeLabel(node)];
+  };
   return filterAndSortFleetItems(
-    candidates,
+    fleet,
     (item) => metaByKey.get(keyOf(item))!,
-    { cluster: clusterID, model, zone, power: powerFilter, occupancy, alertOnly, sort },
+    { q: search, cluster: clusterID, model, zone, power: powerFilter, occupancy, alertOnly, sort },
+    machineAndNodeName,
   ).filter((item) => {
     const key = keyOf(item);
     const phase = stationPhase(item);
@@ -134,7 +107,7 @@ export function groupFleet(
     const id = groupOf(item);
     const group = groups.get(id) ?? {
       id,
-      name: item.clusterName ?? item.metadata.namespace,
+      name: groupNameOf(item),
       items: [],
       online: 0,
       alerts: 0,

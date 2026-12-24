@@ -1,4 +1,4 @@
-import { bilingual, type ZhEn } from "../i18n.js";
+import { bilingual, labelOf, type ZhEn } from "../i18n.js";
 import { parseAnnotation } from "./annotation.js";
 
 // The robot's repair pipeline as its power service reports it (annotation rlark.io/repair, repair.py): the steps
@@ -54,7 +54,7 @@ const repairSteps: Record<string, ZhEn> = {
 };
 
 export function robotRepairStepLabel(step: string, zh: boolean): string {
-  return repairSteps[step]?.[zh ? 0 : 1] ?? step;
+  return labelOf(repairSteps, step, zh);
 }
 
 const repairTags: Record<string, { text: ZhEn; tone: "warning" | "alert"; showsStep?: boolean }> = {

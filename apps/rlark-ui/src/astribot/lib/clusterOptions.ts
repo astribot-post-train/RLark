@@ -1,6 +1,6 @@
 export type RegistryClusterOption = { id: string; name: string };
 
-// Registry delivery uses the historical namespace suffix, never a display name.
+// Registry delivery names a cluster by its ID without the prefix rlark-, never by its display name.
 export function registryClusterOption(cluster: {
   id: string;
   name?: string;

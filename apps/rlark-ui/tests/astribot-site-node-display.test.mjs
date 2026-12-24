@@ -23,20 +23,20 @@ import {
 } from "../dist/test/astribot/lib/machine.js";
 import { hasRegisteredRobotClass, machineNotTickable, machineReach } from "../dist/test/astribot/lib/machineReach.js";
 import {
+  isRobot,
   isRobotNode,
   robotPowerActionBlocked,
   robotPowerActionTiming,
   robotPowerActionWait,
   robotPowerAfter,
   robotPowerStateNote,
-  robotPowerNote,
   robotPowerDesired,
   robotPowerState,
   robotPowerStateClass,
   robotPowerStateLabel,
-  robotSelfCheckLabel,
-  robotSelfCheckState,
 } from "../dist/test/astribot/lib/robotPower.js";
+import { robotPowerNote } from "../dist/test/astribot/lib/robotPowerNote.js";
+import { robotSelfCheckLabel, robotSelfCheckState } from "../dist/test/astribot/lib/robotHealth.js";
 
 test("a WireGuard key shows as the beginning wg show prints", () => {
   assert.equal(keyFingerprint("hG3m0e1yZr0u8m5h2a+4yR8Hn0Lz3pQkV2c7xW9eJ1s="), "hG3m0e1yZr…");
@@ -95,6 +95,8 @@ test("the add-node list shows the machines that are not nodes, the ones that can
   assert.equal(machineStateLabel({ phase: "Discovered" }, true), "未加入");
   assert.equal(machineStateLabel({ phase: "Admitted" }, true), "入网中");
   assert.equal(machineStateLabel({ phase: "Discovered", problem: "SomethingNew" }, true), "SomethingNew");
+  assert.equal(machineStateLabel({ phase: "Discovered", problem: "UnknownModel" }, true), "机型未登记或与声明不符");
+  assert.equal(machineStateLabel({ phase: "Admitted", problem: "JoinNotStarted" }, false), "Join not started");
 });
 
 test("a class whose x86 password is not entered says so, and its machines cannot be ticked", () => {
@@ -177,6 +179,9 @@ test("a robot's desired power, its power and its self-check read from its Node's
   const robot = { "rlark.io/robot-model": "s1u" };
   assert.equal(isRobotNode(robot), true);
   assert.equal(isRobotNode({ "rlark.io/node-category": "gpu" }), false);
+  const returned = { "rlark.io/robot-model": "s1u", "rlark.io/robot-holder": "vendor" };
+  assert.deepEqual([isRobot(returned), isRobotNode(returned)], [true, false]);
+  assert.deepEqual([{ "rlark.io/node-category": "robot" }, { "rlark.io/node-category": "gpu" }, undefined].map(isRobot), [true, false, false]);
 });
 
 test("a fixed tile action says why the current state blocks it and how long the device takes", () => {

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { imageRegistriesApi, type ImageRegistryItem } from "../../backend";
 import { registryBrowseApi, registryError } from "../registryApi";
-import { formatRelativeTime } from "../lib/stationDisplay";
+import { formatRelativeTime } from "../lib/format";
 import { bilingual } from "../i18n";
 import "./RegistryImagePicker.css";
 

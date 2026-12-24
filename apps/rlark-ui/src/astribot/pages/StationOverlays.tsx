@@ -5,7 +5,7 @@ import { BatchProgressPanel } from "../components/BatchProgressPanel";
 import { RobotStopButton } from "../components/RobotControls";
 import { bilingual } from "../i18n";
 import type { CameraFps } from "../lib/cameras";
-import type { ControlledRobot } from "../lib/robotPower.js";
+import type { ControlledRobot } from "../lib/controlledRobot";
 import { stationDetailsID } from "../lib/stationElementIDs";
 import { CameraPreviewDialog } from "./CameraPreviewDialog";
 import { StationDetailDialog } from "./StationDetailDialog";

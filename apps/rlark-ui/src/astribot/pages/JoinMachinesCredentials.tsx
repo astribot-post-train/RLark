@@ -3,7 +3,7 @@ import { KeyRound, ShieldCheck } from "lucide-react";
 import { StatusPill } from "../components/StatusPill";
 import { TextField } from "../components/TextField";
 import { bilingual } from "../i18n";
-import type { JoinCredentialGroup, JoinCredentialInput } from "../lib/machineJoin";
+import type { JoinCredentialGroup, JoinCredentialInput } from "../lib/joinMachinesInput";
 import { nodeClassLabel } from "../lib/nodeClass";
 import { machineFieldClass } from "./JoinMachinesFields";
 

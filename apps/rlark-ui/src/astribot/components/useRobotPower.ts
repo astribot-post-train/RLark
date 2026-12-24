@@ -4,8 +4,9 @@ import { bilingual } from "../i18n";
 import type { CRDNode } from "../../types";
 import { confirmInPage } from "./ConfirmDialog";
 import { useTrackedRequests } from "./useTrackedRequests";
-import { robotReasonLabel } from "../lib/robotPose";
-import { robotPowerNote, robotPowerState, type RobotPowerAction, type RobotPowerDesired } from "../lib/robotPower";
+import { robotPowerState, type RobotPowerAction, type RobotPowerDesired } from "../lib/robotPower";
+import { robotPowerNote } from "../lib/robotPowerNote";
+import { robotReasonLabel } from "../lib/robotReasons";
 
 // The desired power of robots' Nodes, which the Addon's power service converges on: one request for all, recorded by
 // the Gateway with who made it. Of two requests for a robot the later one stands (the Gateway's "superseded"). onChanged

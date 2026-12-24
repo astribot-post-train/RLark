@@ -5,8 +5,8 @@ import { CopyButton } from "../components/CopyButton";
 import { bilingual } from "../i18n";
 import { pullCommand } from "../lib/registryCommands";
 import type { RepositoryRow } from "../lib/registryRows";
-import { formatBytes, isRecent, type RegistryVersion } from "../lib/registryVersions";
-import { formatRelativeTime } from "../lib/stationDisplay";
+import { isRecent, type RegistryVersion } from "../lib/registryVersions";
+import { formatImageSize, formatRelativeTime } from "../lib/format";
 import { TagChips } from "./RegistryParts";
 
 function RepositoryLatestCell({
@@ -145,7 +145,7 @@ function RepositoryTableRow({
       <td>
         <UpdatedCell latest={latest} now={now} zh={zh} />
       </td>
-      <td className="registry-num">{formatBytes(latest?.size)}</td>
+      <td className="registry-num">{formatImageSize(latest?.size)}</td>
       <td className="registry-platform">{latest?.platforms.join(" · ") || "—"}</td>
       <td className="table-actions-col">
         <RepositoryActions row={row} registry={registry} zh={zh} onOpen={onOpen} />

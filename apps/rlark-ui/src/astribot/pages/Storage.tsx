@@ -17,8 +17,12 @@ import { useAbortableRead } from "../components/useAbortableRead";
 import { useAction } from "../components/useAction";
 import { isZh, storageCopy } from "../i18n";
 import { pageOf } from "../lib/paging";
-import { storageLocation, storageProviderLabel } from "../lib/smbStorage";
-import { normalizeStorageClass, type StorageClass } from "../lib/storageClass";
+import {
+  normalizeStorageClass,
+  storageLocation,
+  storageProviderLabel,
+  type StorageClass,
+} from "../lib/storageClass";
 import { StorageClassCreatePage } from "./StorageClassCreatePage";
 import { StorageClassDetailPage } from "./StorageClassDetailPage";
 

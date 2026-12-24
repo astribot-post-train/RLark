@@ -1,6 +1,9 @@
 import type { IClusterProvision } from "../../generated/rlark/rlinf.io/v1alpha1/ClusterProvision.js";
+import type { Lang } from "../../i18n.js";
 import type { ClusterType } from "../api.js";
 import { bilingual } from "../i18n.js";
+import { ipv4Octets, isPort } from "./networkInput.js";
+import { stageState, stagesView, stageUpTo, type Stage } from "./stages.js";
 
 // As the Gateway answers it: a stored object, so it has a name and a creation time.
 export type ClusterProvision = IClusterProvision & { metadata: { name: string; creationTimestamp: string } };
@@ -22,10 +25,8 @@ export interface NewClusterForm {
   tunnelEndpoint: string;
 }
 
-export type Lang = "zh" | "en";
-
 // The stages the Gateway makes a cluster in, in order (astribot_cluster_provision.go).
-export const provisionStages: { name: string; zh: string; en: string }[] = [
+export const provisionStages: Stage[] = [
   { name: "precheck", zh: "预检", en: "Pre-check" },
   { name: "bundle", zh: "安装包和隧道密钥", en: "Installer and tunnel key" },
   { name: "declare", zh: "声明场地", en: "Declare the site" },
@@ -37,10 +38,8 @@ export const provisionStages: { name: string; zh: string; en: string }[] = [
 ];
 
 function isIPv4Endpoint(value: string): boolean {
-  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(value);
-  if (!match) return false;
-  const [port, ...octets] = match.slice(1).map(Number).reverse();
-  return octets.every((octet) => octet <= 255) && port >= 1 && port <= 65535;
+  const match = /^([\d.]+):(\d{1,5})$/.exec(value);
+  return match !== null && ipv4Octets(match[1]) !== undefined && isPort(Number(match[2]));
 }
 
 // A tunnel endpoint is empty (the machine's IP at UDP 51820) or an IPv4 ip:port: for machines behind one public
@@ -61,73 +60,19 @@ export function defaultClusterName(
   return `rlark-${site.trim()}-${clusterType}`;
 }
 
-// Whether a stage of defs comes no later than the one named last; false for a stage defs does not have.
-export function stageUpTo(defs: { name: string }[], stage: string, last: string): boolean {
-  const names = defs.map((def) => def.name);
-  return names.slice(0, names.indexOf(last) + 1).includes(stage);
-}
-
 // A retry from this stage logs in to the machine again: every stage up to Station's.
 export function stageNeedsPassword(stage: string): boolean {
   return stageUpTo(provisionStages, stage, "station");
 }
 
-export type StageState = "Pending" | "Running" | "Done" | "Skipped" | "Failed";
-
-export interface StageView {
-  name: string;
-  label: string;
-  state: StageState;
-  readback: string;
-  message: string;
-}
-
-interface RecordedStage {
-  name: string;
-  state: StageState;
-  readback?: string;
-  message?: string;
-}
-
-// The stages of defs in their order, each as the status records it (Pending when it does not yet).
-export function stagesView(
-  defs: { name: string; zh: string; en: string }[],
-  recorded: RecordedStage[] | undefined,
-  lang: Lang,
-): StageView[] {
-  return defs.map((stage) => {
-    const s = recorded?.find((item) => item.name === stage.name);
-    return {
-      name: stage.name,
-      label: stage[lang],
-      state: s?.state ?? "Pending",
-      readback: s?.readback ?? "",
-      message: s?.message ?? "",
-    };
-  });
-}
-
 export function provisionView(p: ClusterProvision, lang: Lang) {
-  const stages = stagesView(provisionStages, p.status?.stages, lang);
-  const phase = p.status?.phase ?? "Running";
+  const view = stagesView(provisionStages, p.status, lang);
   return {
-    phase,
-    stages,
-    canRetry: phase === "Failed",
-    retryNeedsPassword:
-      phase === "Failed" &&
-      !!p.spec?.machine &&
-      stageNeedsPassword(p.status?.stage ?? ""),
+    ...view,
+    retryNeedsPassword: view.canRetry && !!p.spec?.machine && stageNeedsPassword(p.status?.stage ?? ""),
     // It waits for a machine that joins by a code: one can be given out.
-    givesCode:
-      !!p.spec?.nodeName &&
-      phase !== "Succeeded" &&
-      p.status?.stage === "control-plane",
-    // A making that does not run can be taken away: one that stopped, or what the making of a deleted cluster left.
-    canClear: phase !== "Running",
+    givesCode: !!p.spec?.nodeName && view.phase !== "Succeeded" && p.status?.stage === "control-plane",
     // It reached the machine (the installer was sent): clearing puts the machine back too, with its password.
-    clearReachesMachine:
-      !!p.spec?.machine &&
-      stages.find((s) => s.name === "bundle")?.state !== "Pending",
+    clearReachesMachine: !!p.spec?.machine && stageState(view.stages, "bundle") !== "Pending",
   };
 }
