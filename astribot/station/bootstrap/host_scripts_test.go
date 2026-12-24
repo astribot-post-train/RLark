@@ -241,7 +241,7 @@ func TestTheVolumesAMachineKept(t *testing.T) {
 	h.write("var/lib/rlark/volumes/kubelet.img", "1234")
 	h.command("findmnt", `case "$*" in *kubelet) echo /dev/loop7 ;; *) exit 1 ;; esac`)
 	h.command("losetup", `[ "$4" = /dev/loop7 ] && echo `+h.path("var/lib/rlark/volumes/kubelet.img"))
-	if output, err := h.run(". ./lib.sh; volumes_kept"); err != nil || output != "kubelet=4:"+h.path("var/lib/kubelet")+"\n" {
+	if output, err := h.run(". ./lib.sh; . ./lib-volumes.sh; volumes_kept"); err != nil || output != "kubelet=4:"+h.path("var/lib/kubelet")+"\n" {
 		t.Fatalf("%q, %v", output, err)
 	}
 }
@@ -252,7 +252,7 @@ func TestTheRegistryIsTrustedInTheFirstDirectoryOfAList(t *testing.T) {
 	h.write("var/lib/rlark/bootstrap/certs.d/registry/ca.crt", "")
 	h.write("etc/hosts", "")
 	h.command("containerd", `echo "      config_path = '`+h.path("certs.d")+`:`+h.path("docker")+`'"`)
-	output, err := h.run(`. ./lib.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; SOCKET=/run/c.sock; registry`)
+	output, err := h.run(`. ./lib.sh; . ./lib-runtime.sh; ctr_of() { echo ` + h.path("bin/ctr") + `; }; socket_pid() { echo self; }; SOCKET=/run/c.sock; registry`)
 	if err != nil || !h.exists("certs.d/registry/ca.crt") {
 		t.Fatalf("the CA is not in the first directory: %v\n%s", err, output)
 	}

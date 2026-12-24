@@ -1,5 +1,5 @@
 #!/bin/sh
-# Moves the data of a node into its volumes (NODE_VOLUMES, lib.sh volumes):
+# Moves the data of a node into its volumes (NODE_VOLUMES, lib-volumes.sh):
 # the kubelet's (/var/lib/kubelet), its container runtime's, a site cache's.
 # A node made before its volumes were declared holds that data on the
 # machine's disk. The node is stopped while the data is copied, as for a
@@ -12,6 +12,7 @@
 #   volumes.sh confirm  PATH.before-volume removed
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-volumes.sh"
 export PATH=/opt/rlark/bin:$PATH
 NODE=${NODE_NAME:-$(hostname | tr '[:upper:]' '[:lower:]')}
 SOCKET=$(kubelet_socket)

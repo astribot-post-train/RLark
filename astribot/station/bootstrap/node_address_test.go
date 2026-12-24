@@ -36,7 +36,7 @@ esac
 		"cp.rlark-robot-s1u-01.rlark.internal": "10.254.240.9",
 		"nowhere.rlark.internal":               "",
 	} {
-		command := exec.Command("sh", "-c", `. ./lib.sh; node_address "$0"`, host)
+		command := exec.Command("sh", "-c", `. ./lib.sh; . ./lib-tunnel.sh; node_address "$0"`, host)
 		command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 		output, err := command.CombinedOutput()
 		if got := strings.TrimSpace(string(output)); want != "" && (err != nil || got != want) || want == "" && (err == nil || !strings.Contains(got, "cannot resolve nowhere.rlark.internal")) {

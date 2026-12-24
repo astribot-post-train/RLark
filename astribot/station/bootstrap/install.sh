@@ -14,10 +14,14 @@
 #   /etc/hosts                          the site's names, kept by the tunnel service (lines ending in "# rlark names")
 #   /etc/rlark/station/resolv.conf      the site's name servers, likewise, for the kubelet to give to pods
 #   /var/lib/rlark/volumes/NAME.img     the node's volumes (NODE_VOLUMES, from its admission), each mounted at its
-#                                       path by a mount unit before the runtime and the kubelet start (lib.sh)
+#                                       path by a mount unit before the runtime and the kubelet start (lib-volumes.sh)
 # and on its Node the annotations rlark.io/node-install-spec, -state and rlark.io/node-volumes (lib.sh).
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-tunnel.sh"
+. "$B/lib-runtime.sh"
+. "$B/lib-volumes.sh"
+. "$B/lib-kubelet.sh"
 SOCKET=/run/containerd-fleet/containerd.sock
 # The site settings this node is installed from; what is this node's alone
 # (name, tunnel address, labels) is not among them.
@@ -85,7 +89,7 @@ install_programs() {
   cp -n "$B"/cni/* /opt/cni/bin/
 }
 
-# install_tunnel: the tunnel as a host service (lib.sh), and a peer that answers
+# install_tunnel: the tunnel as a host service (lib-tunnel.sh), and a peer that answers
 # through it. The document Station API has just given this machine is the one it
 # runs on: what an agent stored while the machine was a node before is older, and
 # would be preferred (a machine that joins again kept the names of that time, and
@@ -141,7 +145,7 @@ api_resolves() {
 }
 
 # join_configuration: kubeadm's. The node registers with the address it reaches
-# its cluster's API from (lib.sh, node_address), its labels and taints.
+# its cluster's API from (lib-tunnel.sh, node_address), its labels and taints.
 join_configuration() {
   cat <<JOIN
 apiVersion: kubeadm.k8s.io/v1beta4

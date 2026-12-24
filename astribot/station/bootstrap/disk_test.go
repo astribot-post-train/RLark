@@ -28,7 +28,7 @@ printf '/dev/test 1000000 0 %s 0%% /\n' "$TEST_FREE_KIB"
 		{"control plane with exactly 20 percent free", "200000", "disk", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			command := exec.Command("sh", "-c", ". ./lib.sh; "+tc.check)
+			command := exec.Command("sh", "-c", ". ./lib.sh; . ./lib-volumes.sh; "+tc.check)
 			command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "TEST_FREE_KIB="+tc.freeKiB, "NODE_VOLUMES=")
 			out, err := command.CombinedOutput()
 			if tc.wantError == "" {

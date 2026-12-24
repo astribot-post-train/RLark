@@ -24,7 +24,7 @@ func TestCgroupV1AllowanceOnV1Only(t *testing.T) {
 				t.Fatal(err)
 			}
 			conf := filepath.Join(dir, "kubelet.conf.d", "90-rlark-cgroup-v1.conf")
-			command := exec.Command("dash", "-c", `set -eu; . ./lib.sh; CGROUP_V1_CONF=$CONF; preflight=$(cgroup_v1); echo "$preflight"`)
+			command := exec.Command("dash", "-c", `set -eu; . ./lib.sh; . ./lib-kubelet.sh; CGROUP_V1_CONF=$CONF; preflight=$(cgroup_v1); echo "$preflight"`)
 			command.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"), "FS="+test.fs, "CONF="+conf)
 			output, err := command.CombinedOutput()
 			if err != nil {

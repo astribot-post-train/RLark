@@ -33,7 +33,7 @@
 #               runtime, its images, docker, drivers and the tunnel stay, and
 #               nothing is restarted. What made it a node is kept for undo
 #   tunnel      the site tunnel becomes a host service with the key and the
-#               configuration the machine has (lib.sh); the interface is not
+#               configuration the machine has (lib-tunnel.sh); the interface is not
 #               taken down in between
 #   kubelet     the bundle's kubelet; this machine's share for everything that
 #               is not Kubernetes as a drop-in (SYSTEM_RESERVED_*)
@@ -77,7 +77,7 @@
 #                           16 Gi, an eighth of a smaller machine)
 #   SYSTEM_RESERVED_CPU     likewise, in CPUs (all but 4, or with WORKLOADS 4, a quarter of a smaller machine)
 #   ETCD_SNAPSHOT_DIR       /var/backups/rlark-etcd; ETCD_SNAPSHOT_KEEP 14
-#   NODE_VOLUMES            the machine's volumes, "NAME=SIZE:PATH,..." (lib.sh, volumes), made before its runtime
+#   NODE_VOLUMES            the machine's volumes, "NAME=SIZE:PATH,..." (lib-volumes.sh), made before its runtime
 #   FROM_CONTROL_PLANE      the tunnel address of the control plane that was
 #                           handed over to this node: its snapshot is taken from it
 #   FROM_SNAPSHOT           a directory written by another control plane's
@@ -86,6 +86,10 @@
 # What it replaces or removes is kept under /var/backups/rlark-control-plane.
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-tunnel.sh"
+. "$B/lib-runtime.sh"
+. "$B/lib-volumes.sh"
+. "$B/lib-kubelet.sh"
 . "$B/control-plane-preflight.sh"
 export PATH="/opt/rlark/bin:$PATH"
 S=/var/lib/rlark/control-plane K=/etc/kubernetes
@@ -227,7 +231,7 @@ leave() {
   stamp "left the old cluster; runtime $SOCKET and its images are kept. Its Node object $node stays there, cordoned, until an administrator of that cluster removes it (kubectl delete node $node); undo needs it gone only if the name is given to another machine"
 }
 
-# --- the bundle's programs and the tunnel, a host service (lib.sh)
+# --- the bundle's programs and the tunnel, a host service (lib-tunnel.sh)
 install_tunnel() {
   install -d /opt/rlark/bin /opt/cni/bin
   for binary in "$B"/bin/*; do

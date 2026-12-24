@@ -37,7 +37,7 @@ type answer struct {
 	} `json:"control_plane"`
 	Labels string `json:"labels"`
 	Taints string `json:"taints"`
-	// The node's volumes, "NAME=SIZE:PATH,..." (lib.sh, volumes).
+	// The node's volumes, "NAME=SIZE:PATH,..." (lib-volumes.sh).
 	Volumes string `json:"volumes"`
 }
 

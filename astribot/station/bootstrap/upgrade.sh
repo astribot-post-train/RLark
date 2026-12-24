@@ -11,6 +11,9 @@
 # Replaced files are kept under /var/backups/rlark-kube-upgrade.
 set -eu
 . /var/lib/rlark/bootstrap/lib.sh
+. "$B/lib-tunnel.sh"
+. "$B/lib-runtime.sh"
+. "$B/lib-kubelet.sh"
 BIN=$(dirname "$(systemctl show kubelet -p ExecStart --value | sed -n 's/.*path=\([^ ;]*kubelet\) .*/\1/p')")
 [ -x "$BIN/kubelet" ] || fail "cannot find the kubelet binary of kubelet.service"
 SOCKET=$(kubelet_socket)

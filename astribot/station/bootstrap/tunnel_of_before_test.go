@@ -36,7 +36,7 @@ esac
 `)
 			stub("systemctl", "exit 0\n")
 			run := func(script string) (string, error) {
-				command := exec.Command("sh", "-c", "started=$(date +%s); . ./lib.sh; TUNNEL_INTERFACE=st-wg0; "+script)
+				command := exec.Command("sh", "-c", "started=$(date +%s); . ./lib.sh; . ./lib-tunnel.sh; TUNNEL_INTERFACE=st-wg0; "+script)
 				command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "HELD="+test.held)
 				output, err := command.CombinedOutput()
 				return string(output), err
