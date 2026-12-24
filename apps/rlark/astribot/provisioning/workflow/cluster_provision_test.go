@@ -255,7 +255,7 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
 	run := testProvisionRun(g, nil, p)
-	readback, err := run.declare(context.Background())
+	readback, err := run.first().declare(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestDeclareAddsTheSiteItsNamesAndTheHubKeepingTheRest(t *testing.T) {
 		t.Fatalf("hub = %v", hub)
 	}
 	// Done again, nothing is added twice.
-	if _, err := run.declare(context.Background()); err != nil {
+	if _, err := run.first().declare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	network, _ = g.siteNetwork(context.Background())
@@ -320,7 +320,7 @@ func TestDeclareChoosesAnotherAddressWhenItsChoiceWasTakenMeanwhile(t *testing.T
 		}
 		return true, nil, apierrors.NewConflict(stationidentity.SiteNetworkGVR.GroupResource(), "default", errors.New("changed"))
 	})
-	if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
+	if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	network, _ := g.siteNetwork(context.Background())
@@ -348,7 +348,7 @@ func TestDeclareGivesClustersMadeTogetherDifferentNetworks(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
+			if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -384,7 +384,7 @@ func TestDeclarePrivateEndpointReachesTheSitesOnItsNetwork(t *testing.T) {
 	}
 	g := provisionGateway(t, fixture, p.DeepCopy())
 	for range 2 {
-		if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
+		if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -422,7 +422,7 @@ func TestDeclareRouterForwardedEndpointReachesTheManagementSite(t *testing.T) {
 			}},
 		}
 		g := provisionGateway(t, fixture, p.DeepCopy())
-		if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err != nil {
+		if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		network, _ := g.siteNetwork(context.Background())
@@ -439,7 +439,7 @@ func TestDeclareRefusesASiteThatIsTaken(t *testing.T) {
 	g := provisionGateway(t, provisionTestNetwork())
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-office-gpu"}, Spec: rlarkv1alpha1.ClusterProvisionSpec{Site: "office"},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "x", PodSubnet: "10.202.0.0/16"}}}
-	if _, err := testProvisionRun(g, nil, p).declare(context.Background()); err == nil || !strings.Contains(err.Error(), "already has a site office") {
+	if _, err := testProvisionRun(g, nil, p).first().declare(context.Background()); err == nil || !strings.Contains(err.Error(), "already has a site office") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -971,7 +971,7 @@ func TestTheInstallerIsBoundToItsMakingAlsoWhenItFails(t *testing.T) {
 	p := &rlarkv1alpha1.ClusterProvision{ObjectMeta: metav1.ObjectMeta{Name: "rlark-baidu-gpu", UID: "making"},
 		Spec:   rlarkv1alpha1.ClusterProvisionSpec{Machine: &rlarkv1alpha1.ClusterProvisionMachine{SSHMachine: rlarkv1alpha1.SSHMachine{Address: "1.2.3.4"}, TunnelEndpoint: "1.2.3.4:51820"}},
 		Status: rlarkv1alpha1.ClusterProvisionStatus{Facts: rlarkv1alpha1.ClusterProvisionFacts{NodeName: "gpu-1", TunnelAddress: "10.254.240.6"}}}
-	_, err := testProvisionRun(g, box, p).controlPlane(t.Context())
+	_, err := testProvisionRun(g, box, p).first().controlPlane(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "the manifests were not applied") {
 		t.Fatalf("err = %v", err)
 	}

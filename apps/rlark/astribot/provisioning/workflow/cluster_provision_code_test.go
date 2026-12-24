@@ -71,10 +71,10 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 	g := codeGateway(t)
 	var admin []byte
 	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
-		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
+		stageDeclare: provisionStageFuncs[stageDeclare], stageControlPlane: provisionStageFuncs[stageControlPlane],
 		stageAgent: func(r *provisionRun, ctx context.Context) (string, error) {
 			var err error
-			admin, err = r.adminConf(ctx)
+			admin, err = r.first().adminConf(ctx)
 			return "", err
 		},
 		stageStation: func(r *provisionRun, ctx context.Context) (string, error) {
@@ -147,7 +147,7 @@ func TestAMachineBecomesAControlPlaneByACode(t *testing.T) {
 func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
 	g := codeGateway(t)
 	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
-		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
+		stageDeclare: provisionStageFuncs[stageDeclare], stageControlPlane: provisionStageFuncs[stageControlPlane],
 	})
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
 		t.Fatalf("create: %d %v", status, body)
@@ -170,7 +170,7 @@ func TestAMachineThatNeverBecomesTheControlPlaneStopsTheMaking(t *testing.T) {
 func TestACodeThatExpiresStopsTheMakingAndARestartGoesOnWaiting(t *testing.T) {
 	g := codeGateway(t)
 	withProvisionStages(t, map[string]func(*provisionRun, context.Context) (string, error){
-		stageDeclare: (*provisionRun).declare, stageControlPlane: (*provisionRun).controlPlane,
+		stageDeclare: provisionStageFuncs[stageDeclare], stageControlPlane: provisionStageFuncs[stageControlPlane],
 	})
 	if status, body := provisionCall(t, g, "POST", "/cluster-provisions", "", createByCode); status != 201 {
 		t.Fatalf("create: %d %v", status, body)

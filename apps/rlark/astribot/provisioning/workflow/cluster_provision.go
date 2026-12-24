@@ -81,6 +81,27 @@ func (g *Service) InterruptProvisions(ctx context.Context) error {
 	return nil
 }
 
+// firstMachine is what a making does another way when RLark logs in to its machine (sshMachine) than when the machine joins
+// by a code (codeMachine).
+type firstMachine interface {
+	// declare and controlPlane are the work of those stages.
+	declare(ctx context.Context) (string, error)
+	controlPlane(ctx context.Context) (string, error)
+	// adminConf reads the administrator's kubeconfig of the cluster.
+	adminConf(ctx context.Context) ([]byte, error)
+	// giveStorage gives the new cluster the storages it starts with.
+	giveStorage(ctx context.Context) (string, error)
+	// putBack undoes what the stages did on the machine; reached: the control-plane stage had begun there.
+	putBack(ctx context.Context, reached bool, steps *clearSteps) error
+}
+
+func (r *provisionRun) first() firstMachine {
+	if r.p.Spec.Machine == nil {
+		return codeMachine{r}
+	}
+	return sshMachine{r}
+}
+
 type provisionStageFunc = func(*provisionRun, context.Context) (string, error)
 
 // onReservedCluster is the work of a stage after agent, which reserved the Cluster: it goes on with that one alone.
@@ -98,8 +119,8 @@ func onReservedCluster(work provisionStageFunc) provisionStageFunc {
 var provisionStageFuncs = map[string]provisionStageFunc{
 	stagePrecheck:     (*provisionRun).precheck,
 	stageBundle:       (*provisionRun).bundle,
-	stageDeclare:      (*provisionRun).declare,
-	stageControlPlane: (*provisionRun).controlPlane,
+	stageDeclare:      func(r *provisionRun, ctx context.Context) (string, error) { return r.first().declare(ctx) },
+	stageControlPlane: func(r *provisionRun, ctx context.Context) (string, error) { return r.first().controlPlane(ctx) },
 	stageAgent:        (*provisionRun).agent,
 	stageStation:      onReservedCluster((*provisionRun).station),
 	stageAddons:       onReservedCluster((*provisionRun).addons),

@@ -57,10 +57,31 @@ func (g *Service) handedOver(ctx context.Context, p *rlarkv1alpha1.ClusterProvis
 	return secrets.Get(ctx, stationidentity.ControlPlaneSecretName(p.Name), metav1.GetOptions{})
 }
 
-// awaitCodeMachine waits for the machine of the code to have become the control plane: as long as the code is open,
+// codeMachine is the first machine of a making that joins by a code: a leaf, declared by its admission.
+type codeMachine struct{ *provisionRun }
+
+func (r codeMachine) declare(ctx context.Context) (string, error) {
+	return r.declareSite(ctx, "leaf", func(*stationv1alpha1.SiteNetwork, string) {})
+}
+
+func (r codeMachine) adminConf(ctx context.Context) ([]byte, error) {
+	secret, err := r.g.handedOver(ctx, r.p)
+	if err != nil {
+		return nil, err
+	}
+	return secret.Data[stationidentity.ControlPlaneKubeconfig], nil
+}
+
+// giveStorage gives none: a storage goes to a cluster with its credential, which an administrator gives to a machine
+// RLark does not log in to.
+func (r codeMachine) giveStorage(context.Context) (string, error) {
+	return "no storage was given to the cluster: its machine joined by a code", nil
+}
+
+// controlPlane waits for the machine of the code to have become the control plane: as long as the code is open,
 // and once it is redeemed for codeMachineWithin. It stops when no code is open any more, or when neither a code nor the
 // management API has been there for an hour.
-func (r *provisionRun) awaitCodeMachine(ctx context.Context) (string, error) {
+func (r codeMachine) controlPlane(ctx context.Context) (string, error) {
 	p := r.p
 	for lastCode := time.Now(); ; time.Sleep(2 * r.g.waitStep) {
 		secret, err := r.g.handedOver(ctx, p)
@@ -110,7 +131,7 @@ func codeProgress(admission *stationv1alpha1.NodeAdmission, err error, overdue b
 }
 
 // takeControlPlane records what the machine handed over, once its API is reached.
-func (r *provisionRun) takeControlPlane(ctx context.Context, secret *corev1.Secret) (string, error) {
+func (r codeMachine) takeControlPlane(ctx context.Context, secret *corev1.Secret) (string, error) {
 	facts := &r.p.Status.Facts
 	facts.RegistryCA = string(secret.Data[stationidentity.ControlPlaneRegistryCA])
 	facts.GPUs = provisioning.CountGPUs(strings.Split(string(secret.Data[stationidentity.ControlPlaneGPUs]), "\n"))
@@ -127,9 +148,11 @@ func (g *Service) forgetControlPlane(ctx context.Context, cluster string) error 
 	return client.IgnoreNotFound(secrets.Delete(ctx, stationidentity.ControlPlaneSecretName(cluster), metav1.DeleteOptions{}))
 }
 
-// withdrawCode takes away the admission of a making by a code, which is the making's own, and what its machine handed over.
-func (g *Service) withdrawCode(ctx context.Context, p *rlarkv1alpha1.ClusterProvision) error {
-	admissions := g.admissions(p.Name)
+// putBack takes away the admission of the code, which is the making's own, and what the machine handed over; the machine
+// itself is its operator's to undo.
+func (r codeMachine) putBack(ctx context.Context, _ bool, steps *clearSteps) error {
+	p := r.p
+	admissions := r.g.admissions(p.Name)
 	admission, err := admissions.Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
 	if err == nil && admission.GetAnnotations()[ownership.ProvisionUID] == string(p.UID) {
 		err = admissions.Delete(ctx, p.Spec.NodeName, *metav1.NewPreconditionDeleteOptions(string(admission.GetUID())))
@@ -137,5 +160,10 @@ func (g *Service) withdrawCode(ctx context.Context, p *rlarkv1alpha1.ClusterProv
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("withdraw the code of %s: %w", p.Spec.NodeName, err)
 	}
-	return g.forgetControlPlane(ctx, p.Name)
+	if err := r.g.forgetControlPlane(ctx, p.Name); err != nil {
+		return err
+	}
+	steps.did("machine %s: its code and what it handed over are deleted; "+
+		"if it already is the control plane, run sudo %s/station-bootstrap control-plane undo on it", p.Spec.NodeName, provisioning.BootstrapDir)
+	return nil
 }

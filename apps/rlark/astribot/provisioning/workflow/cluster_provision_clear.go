@@ -82,7 +82,7 @@ func (r *provisionClear) takeBack(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := r.putMachineBack(ctx); err != nil {
+	if err := r.first().putBack(ctx, r.reached, &r.steps); err != nil {
 		return err
 	}
 	if err := r.credentials(ctx); err != nil {
@@ -129,36 +129,6 @@ func (r *provisionClear) credentials(ctx context.Context) error {
 		r.steps.did("deleted the credential %s this making created", credential)
 	}
 	return nil
-}
-
-// putMachineBack undoes what the stages did on the machine, when its password is given. A making that never reached the
-// control-plane stage has only its installer and RLark's login key there.
-func (r *provisionClear) putMachineBack(ctx context.Context) error {
-	p := r.p
-	if p.Spec.Machine == nil {
-		if err := r.g.withdrawCode(ctx, p); err != nil {
-			return err
-		}
-		r.steps.did("machine %s: its code and what it handed over are deleted; "+
-			"if it already is the control plane, run sudo %s/station-bootstrap control-plane undo on it", p.Spec.NodeName, provisioning.BootstrapDir)
-		return nil
-	}
-	machine := machineClear{
-		address: p.Spec.Machine.Address, dial: r.dial, nothingBegun: "the making had begun no control plane on it",
-		stillThere: "undo its old control plane on it before using it again",
-	}
-	if r.reached {
-		machine.undo = func(machine provisioning.Machine) (string, error) {
-			// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
-			out, err := machine.Run(context.WithoutCancel(ctx), provisionHostScript(p.UID, "clear_host"), nil, nil)
-			if err != nil {
-				return "", fmt.Errorf("put the machine back: %w", err)
-			}
-			return fmt.Sprintf("removed RLark's login key and the control plane and tunnel this making created (%s)",
-				provisioning.LastLine(out, "control plane")), nil
-		}
-	}
-	return machine.run(ctx, len(r.password) == 0 || p.Status.HostKey == "", &r.steps)
 }
 
 // network takes the provision's own declarations out of the SiteNetwork. Station admissions and enrollments belong to

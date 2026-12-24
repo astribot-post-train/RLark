@@ -12,7 +12,6 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
-	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -146,13 +145,7 @@ func (r *provisionRun) addons(ctx context.Context) (string, error) {
 	if facts.CacheVolume {
 		steps = append(steps, func() (string, error) { return r.siteCache(ctx, release) })
 	}
-	steps = append(steps, func() (string, error) {
-		// A storage goes to a cluster with its credential: to a machine RLark does not log in to, an administrator gives it.
-		if p.Spec.Machine == nil {
-			return "no storage was given to the cluster: its machine joined by a code", nil
-		}
-		return r.g.addClusterToSiteStorage(ctx, p.Name)
-	})
+	steps = append(steps, func() (string, error) { return r.first().giveStorage(ctx) })
 	var readback []string
 	for _, step := range steps {
 		done, err := step()
@@ -220,28 +213,4 @@ func (g *Service) pointSiteName(ctx context.Context, site, name, address string)
 		return nil
 	})
 	return err
-}
-
-// addClusterToSiteStorage gives the new cluster every S3 storage every other cluster has. A storage a cloud's
-// clusters mount at an endpoint of their own network is mounted at the Gateway's own endpoint, which is reachable
-// from anywhere.
-func (g *Service) addClusterToSiteStorage(ctx context.Context, cluster string) (string, error) {
-	clusters, err := g.kubeClient.RlinfV1alpha1().Clusters().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return "", err
-	}
-	var others []string
-	for _, c := range clusters.Items {
-		if c.Name != cluster {
-			others = append(others, c.Name)
-		}
-	}
-	added, err := storageconfig.AddClusterToSiteClasses(ctx, g.rawClient, g.namespace, cluster, others)
-	if err != nil {
-		return "", err
-	}
-	if len(added) == 0 {
-		return "no storage every cluster has", nil
-	}
-	return "storages " + strings.Join(added, ", "), nil
 }
