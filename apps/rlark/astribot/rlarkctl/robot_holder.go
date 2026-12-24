@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
 	station "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/spf13/cobra"
 )
@@ -133,7 +133,7 @@ func (h *handover) await(
 
 // handoverStage is the last stage the machine's handover completed, or the problem that stopped it; "" while the machine
 // still shows the earlier operation.
-func handoverStage(machine stations.Machine, earlier string) (string, error) {
+func handoverStage(machine machines.Machine, earlier string) (string, error) {
 	switch {
 	case earlier != "" && machine.Operation == earlier:
 		return "", nil
@@ -150,26 +150,26 @@ func handoverStage(machine stations.Machine, earlier string) (string, error) {
 type machineCache struct {
 	c        *client
 	reading  sync.Mutex
-	machines []stations.Machine
+	machines []machines.Machine
 	readAt   time.Time
 }
 
 // machine returns the site's machine record for a node in a cluster.
-func (m *machineCache) machine(ctx context.Context, node, cluster string) (stations.Machine, error) {
+func (m *machineCache) machine(ctx context.Context, node, cluster string) (machines.Machine, error) {
 	m.reading.Lock()
 	defer m.reading.Unlock()
 	if time.Since(m.readAt) >= handoverPoll/2 {
-		machines, err := readList[stations.Machine](ctx, m.c, siteMachines, nil, items)
+		known, err := readList[machines.Machine](ctx, m.c, siteMachines, nil, items)
 		if err != nil {
-			return stations.Machine{}, err
+			return machines.Machine{}, err
 		}
-		m.machines, m.readAt = machines, time.Now()
+		m.machines, m.readAt = known, time.Now()
 	}
-	found := matching(m.machines, func(machine stations.Machine) bool {
+	found := matching(m.machines, func(machine machines.Machine) bool {
 		return machine.NodeName == node && machine.ClusterID == cluster
 	})
 	if len(found) != 1 {
-		return stations.Machine{}, fmt.Errorf("%d machines are this node", len(found))
+		return machines.Machine{}, fmt.Errorf("%d machines are this node", len(found))
 	}
 	return found[0], nil
 }

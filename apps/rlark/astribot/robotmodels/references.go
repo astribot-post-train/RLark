@@ -1,4 +1,4 @@
-package stations
+package robotmodels
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-type robotModelReferenceCounts struct {
+type referenceCounts struct {
 	NodeClasses    int `json:"nodeClasses"`
 	Nodes          int `json:"nodes"`
 	Machines       int `json:"machines"`
@@ -21,21 +21,21 @@ type robotModelReferenceCounts struct {
 	NodeJoins      int `json:"nodeJoins"`
 }
 
-// robotModelReferences counts references per model name. An object without a model counts under "", which no
+// modelReferences counts references per model name. An object without a model counts under "", which no
 // RobotModel is named.
-type robotModelReferences map[string]*robotModelReferenceCounts
+type modelReferences map[string]*referenceCounts
 
-func (references robotModelReferences) of(model string) *robotModelReferenceCounts {
+func (references modelReferences) of(model string) *referenceCounts {
 	if references[model] == nil {
-		references[model] = &robotModelReferenceCounts{}
+		references[model] = &referenceCounts{}
 	}
 	return references[model]
 }
 
 // allReferences lists each referencing resource once.
-func (r RobotModelRoutes) allReferences(ctx context.Context) (robotModelReferences, error) {
-	references := robotModelReferences{}
-	for _, count := range []func(context.Context, robotModelReferences) error{
+func (r Routes) allReferences(ctx context.Context) (modelReferences, error) {
+	references := modelReferences{}
+	for _, count := range []func(context.Context, modelReferences) error{
 		r.countNodeClasses, r.countNodes, r.countMachines, r.countNodeAdmissions, r.countNodeJoins,
 	} {
 		if err := count(ctx, references); err != nil {
@@ -54,14 +54,14 @@ func visitAll[T any](ctx context.Context, resource dynamic.ResourceInterface, vi
 	return err
 }
 
-func (r RobotModelRoutes) countNodeClasses(ctx context.Context, references robotModelReferences) error {
+func (r Routes) countNodeClasses(ctx context.Context, references modelReferences) error {
 	return visitAll(ctx, r.Station.Resource(stationidentity.NodeClassGVR), func(class stationv1alpha1.NodeClass) {
 		references.of(class.Spec.Model).NodeClasses++
 	})
 }
 
 // countNodes counts the site nodes of each model, each once, by its Node or its NetworkEnrollment.
-func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelReferences) error {
+func (r Routes) countNodes(ctx context.Context, references modelReferences) error {
 	type nodeOfModel struct{ model, namespace, name string }
 	seen := map[nodeOfModel]bool{}
 	err := visitAll(ctx, r.Station.Resource(stationidentity.RLarkNodeGVR), func(node metav1.PartialObjectMetadata) {
@@ -83,7 +83,7 @@ func (r RobotModelRoutes) countNodes(ctx context.Context, references robotModelR
 }
 
 // countMachines counts a Machine for the model it is admitted as and for another one it is observed as.
-func (r RobotModelRoutes) countMachines(ctx context.Context, references robotModelReferences) error {
+func (r Routes) countMachines(ctx context.Context, references modelReferences) error {
 	machines := r.Station.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace)
 	return visitAll(ctx, machines, func(machine stationv1alpha1.Machine) {
 		admitted := ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Model
@@ -95,13 +95,13 @@ func (r RobotModelRoutes) countMachines(ctx context.Context, references robotMod
 	})
 }
 
-func (r RobotModelRoutes) countNodeAdmissions(ctx context.Context, references robotModelReferences) error {
+func (r Routes) countNodeAdmissions(ctx context.Context, references modelReferences) error {
 	return visitAll(ctx, r.Station.Resource(stationidentity.NodeAdmissionGVR), func(admission stationv1alpha1.NodeAdmission) {
 		references.of(ptr.Deref(admission.Spec.Machine, stationv1alpha1.NodeMachine{}).Model).NodeAdmissions++
 	})
 }
 
-func (r RobotModelRoutes) countNodeJoins(ctx context.Context, references robotModelReferences) error {
+func (r Routes) countNodeJoins(ctx context.Context, references modelReferences) error {
 	models, err := r.NodeJoinModels(ctx)
 	for _, model := range models {
 		references.of(model).NodeJoins++

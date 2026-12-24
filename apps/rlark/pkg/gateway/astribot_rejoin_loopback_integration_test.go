@@ -20,7 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	rlarkfake "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/fake"
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotmodels"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"github.com/rlinf/rlark/astribot/station/controller"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -217,7 +217,7 @@ func loopbackStationClient() (*dynamicfake.FakeDynamicClient, error) {
 	}}
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		stationidentity.RLarkClusterGVR: "ClusterList", stationidentity.MachineGVR: "MachineList", stationidentity.NodeAdmissionGVR: "NodeAdmissionList", stationidentity.NodeClassGVR: "NodeClassList",
-		stations.RobotModelsResource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkNodeGVR: "NodeList",
+		robotmodels.Resource: "RobotModelList", stationidentity.NodeOperationGVR: "NodeOperationList", stationidentity.NetworkEnrollmentGVR: "NetworkEnrollmentList", stationidentity.RLarkNodeGVR: "NodeList",
 	}, cluster, machine, admission, class, model, enrollment, memberNode), nil
 }
 

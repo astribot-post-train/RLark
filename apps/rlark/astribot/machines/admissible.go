@@ -1,4 +1,4 @@
-package stations
+package machines
 
 import (
 	"slices"
@@ -10,9 +10,9 @@ import (
 // presentJoin is the join, among the joins by Machine name, of the Machine's present request: the one its status names,
 // or, once its node was removed and the status names none, one started for this generation of it. A Machine keeps its
 // earlier joins.
-func presentJoin(machine *stationv1alpha1.Machine, joins map[string][]*MachineJoin) *MachineJoin {
+func presentJoin(machine *stationv1alpha1.Machine, joins map[string][]*Join) *Join {
 	ofMachine := joins[machine.Name]
-	present := func(join *MachineJoin) bool {
+	present := func(join *Join) bool {
 		if machine.Status.Operation != "" {
 			return join.Operation == machine.Status.Operation
 		}
@@ -29,7 +29,7 @@ func presentJoin(machine *stationv1alpha1.Machine, joins map[string][]*MachineJo
 // station-controller may first read the Machine, and retries a fault that is not the Machine's. One that stands at a
 // problem of the Machine's own (a refused password, another key, a taken number) can be made anew, under another class
 // or number.
-func admissibility(machine *stationv1alpha1.Machine, join *MachineJoin) (joining, admissible bool) {
+func admissibility(machine *stationv1alpha1.Machine, join *Join) (joining, admissible bool) {
 	joinEnded := join != nil && stationv1alpha1.NodeOperationEnded(join.Phase)
 	joining = machine.Spec.Admit != nil && !joinEnded
 	switch machine.Status.Phase {

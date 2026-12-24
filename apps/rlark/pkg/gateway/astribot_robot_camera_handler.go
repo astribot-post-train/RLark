@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/hardware"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 )
 
@@ -53,7 +54,7 @@ func (g *Gateway) stationCameraRoutes() stations.CameraRoutes {
 func (g *Gateway) registerStationCameraRoutes(nodes gin.IRouter) {
 	g.stationCameraRoutes().Register(nodes)
 	stations.StationLogRoutes{MemberNodes: g.memberNodes()}.Register(nodes, requireOperator())
-	stations.HardwareRoutes{
+	hardware.Routes{
 		MemberNodes: g.memberNodes(), IsAdmin: isAdmin, MayReadSummary: mayReadHardwareSummary,
 	}.Register(nodes, requireOperator())
 	nodes.POST("/:name/cameras/:camera/whep", requireAdmin(), g.openCameraWHEP)

@@ -1,4 +1,4 @@
-package stations
+package machines
 
 import (
 	"cmp"
@@ -62,7 +62,7 @@ type Machine struct {
 	// stands: why it stopped, when it did, is the Machine's Message; one that
 	// succeeded while the Machine is Discovered again made a node removed since,
 	// and the request is spent.
-	Join *MachineJoin `json:"join,omitempty"`
+	Join *Join `json:"join,omitempty"`
 	// NodeJoin is a Server's progress as station-controller says it; a robot's is its Join.
 	NodeJoin         *stationv1alpha1.MachineNodeJoinStatus   `json:"node_join,omitempty"`
 	ObservedIdentity *stationv1alpha1.NodeIdentityObservation `json:"observed_identity,omitempty"`
@@ -70,7 +70,7 @@ type Machine struct {
 	IdentityReason   string                                   `json:"identity_reason,omitempty"`
 }
 
-type MachineJoin struct {
+type Join struct {
 	Phase string `json:"phase,omitempty"`
 	// Stage is the last stage it completed.
 	Stage string `json:"stage,omitempty"`
@@ -86,20 +86,20 @@ type MachineJoin struct {
 	Generation string `json:"-"`
 }
 
-// MachineJoinFromNodeJoin projects the join details exposed in the station API. A NodeJoin is always a server's, joined
+// JoinOfNodeJoin projects the join details exposed in the station API. A NodeJoin is always a server's, joined
 // over SSH.
-func MachineJoinFromNodeJoin(join *rlark.NodeJoin) *MachineJoin {
-	return &MachineJoin{
+func JoinOfNodeJoin(join *rlark.NodeJoin) *Join {
+	return &Join{
 		Operation: join.Name, Phase: string(join.Status.Phase), Stage: join.Status.Stage,
 		Reason: "SSH", MachineType: string(stationv1alpha1.MachineCategoryServer),
 		MachineModel: join.Annotations[rlark.NodeJoinModelAnnotation],
 	}
 }
 
-// MachineClass is what the list shows of a NodeClass: the labels a Machine of
+// Class is what the list shows of a NodeClass: the labels a Machine of
 // it gets, whose values an administrator may replace for one Machine, and
 // which of its passwords have been entered.
-type MachineClass struct {
+type Class struct {
 	Kind                string                 `json:"kind,omitempty"`
 	Model               string                 `json:"model,omitempty"`
 	Labels              map[string]string      `json:"labels,omitempty"`
@@ -107,20 +107,20 @@ type MachineClass struct {
 	Naming              map[string]interface{} `json:"naming,omitempty"`
 	HasDiscovery        bool                   `json:"hasDiscovery"`
 	HostKeyFingerprints []string               `json:"hostKeyFingerprints,omitempty"`
-	Access              *MachineClassAccess    `json:"access,omitempty"`
+	Access              *ClassAccess           `json:"access,omitempty"`
 }
 
-type MachineClassAccess struct {
+type ClassAccess struct {
 	// Entry is the entry device's password, entered with its secret.
-	Entry MachineClassPassword `json:"entry"`
+	Entry ClassPassword `json:"entry"`
 	// Node is the password of the computer that becomes the node.
-	Node MachineClassPassword `json:"node"`
+	Node ClassPassword `json:"node"`
 	// Sudo is there where the class names another password for sudo.
-	Sudo *MachineClassPassword `json:"sudo,omitempty"`
+	Sudo *ClassPassword `json:"sudo,omitempty"`
 }
 
-// MachineClassPassword is one password of a class as an administrator reads it.
-type MachineClassPassword struct {
+// ClassPassword is one password of a class as an administrator reads it.
+type ClassPassword struct {
 	Secret     string `json:"secret"`
 	Key        string `json:"key"`
 	Configured bool   `json:"configured"`
@@ -128,9 +128,9 @@ type MachineClassPassword struct {
 	SetAt      string `json:"set_at,omitempty"`
 }
 
-// MachineView is a Machine as the list shows it, with the join of its
+// View is a Machine as the list shows it, with the join of its
 // present request among joins (each Machine's join records, by its name).
-func MachineView(machine *stationv1alpha1.Machine, joins map[string][]*MachineJoin, classes map[string]MachineClass) Machine {
+func View(machine *stationv1alpha1.Machine, joins map[string][]*Join, classes map[string]Class) Machine {
 	spec, status, entry := machine.Spec, machine.Status, machine.Status.Entry
 	admit := ptr.Deref(spec.Admit, stationv1alpha1.MachineAdmit{})
 	identity := ptr.Deref(status.ObservedIdentity, stationv1alpha1.NodeIdentityObservation{})
@@ -162,7 +162,7 @@ func MachineView(machine *stationv1alpha1.Machine, joins map[string][]*MachineJo
 // machineTypeAndModel is what the administrator admitted the Machine as, or else what its node reports, or else what
 // its join record says; its class names what is left open.
 func machineTypeAndModel(admit stationv1alpha1.MachineAdmit, observed stationv1alpha1.NodeIdentityObservation,
-	class MachineClass, join *MachineJoin) (machineType, model string) {
+	class Class, join *Join) (machineType, model string) {
 	machineType, model = cmp.Or(string(admit.Type), observed.Category), cmp.Or(admit.Model, observed.Model, class.Model)
 	if machineType == "" && join != nil {
 		machineType, model = join.MachineType, join.MachineModel

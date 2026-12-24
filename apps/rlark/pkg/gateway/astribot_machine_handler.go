@@ -13,8 +13,9 @@ import (
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/identity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/machinerequest"
+	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/robotmodels"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -24,7 +25,7 @@ const machineNamespace = identity.StationNamespace
 
 func (g *Gateway) machineRequests() machinerequest.Service {
 	return machinerequest.Service{
-		Machines: g.machines(), NodeClasses: g.nodeClasses(), RobotModels: g.stationClient.Resource(stations.RobotModelsResource),
+		Machines: g.machines(), NodeClasses: g.nodeClasses(), RobotModels: g.stationClient.Resource(robotmodels.Resource),
 		Operations: g.nodeOperations, Admissions: g.nodeAdmissions, Enrollments: g.enrollments, Nodes: g.rlarkNodes,
 		NodeJoins: g.kubeClient.RlinfV1alpha1().NodeJoins(), AgentNamespace: g.agentNamespace,
 	}
@@ -62,7 +63,7 @@ func respondMachineChanged(c *gin.Context, change func(ctx context.Context, name
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=, newest sighting first, with the classes.
 func (g *Gateway) handleListMachines(c *gin.Context) {
 	ctx := c.Request.Context()
-	machines, err := typedobject.List[stationv1alpha1.Machine](ctx, g.machines(), metav1.ListOptions{})
+	known, err := typedobject.List[stationv1alpha1.Machine](ctx, g.machines(), metav1.ListOptions{})
 	if err != nil {
 		respondUnavailable(c, machineRequestFailed)
 		return
@@ -72,7 +73,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		respondUnavailable(c, nodeClassRequestFailed)
 		return
 	}
-	classes := map[string]stations.MachineClass{}
+	classes := map[string]machines.Class{}
 	for _, nc := range typedClasses {
 		class := machineClass(&nc)
 		if class.Access, err = g.classAccess().Of(ctx, &nc); err != nil {
@@ -87,9 +88,9 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		return
 	}
 	site, phase := c.Query("site"), c.Query("phase")
-	items := make([]stations.Machine, 0, len(machines))
-	for i := range machines {
-		view := stations.MachineView(&machines[i], joins, classes)
+	items := make([]machines.Machine, 0, len(known))
+	for i := range known {
+		view := machines.View(&known[i], joins, classes)
 		if (site == "" || view.Site == site) && (phase == "" || view.Phase == phase) {
 			items = append(items, view)
 		}
@@ -99,8 +100,8 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 }
 
 // machineClass is what the list shows of a NodeClass, without its passwords.
-func machineClass(nc *stationv1alpha1.NodeClass) stations.MachineClass {
-	class := stations.MachineClass{
+func machineClass(nc *stationv1alpha1.NodeClass) machines.Class {
+	class := machines.Class{
 		Kind: string(nc.Spec.Kind), Model: nc.Spec.Model, Labels: nc.Spec.Labels, Taints: nc.Spec.Taints,
 		HasDiscovery:        nc.Spec.Discovery != nil,
 		HostKeyFingerprints: ptr.Deref(nc.Spec.Discovery, stationv1alpha1.NodeClassDiscovery{}).HostKeyFingerprints,
@@ -115,7 +116,7 @@ func machineClass(nc *stationv1alpha1.NodeClass) stations.MachineClass {
 // be a node of the cluster, and station-controller names, admits and joins it. Each machine is answered for by itself:
 // one that cannot be admitted does not hold the others back.
 func (g *Gateway) handleAdmitMachines(c *gin.Context) {
-	var request stations.MachineAdmissionRequest
+	var request machines.AdmissionRequest
 	if !decodeOneJSON(c, maxNodeOperationRequestBytes, &request, false) {
 		return
 	}
@@ -133,6 +134,6 @@ func (g *Gateway) handleAdmitMachines(c *gin.Context) {
 		respondUnavailable(c, operationRequestFailed)
 		return
 	}
-	answers := stations.AdmitMachines(ctx, request, joins, g.machines(), g.nodeClasses(), actorOf(c), time.Now())
+	answers := machines.Admit(ctx, request, joins, g.machines(), g.nodeClasses(), actorOf(c), time.Now())
 	c.JSON(http.StatusOK, gin.H{"machines": answers})
 }

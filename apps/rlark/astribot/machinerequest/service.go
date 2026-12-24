@@ -17,8 +17,8 @@ import (
 	"k8s.io/utils/ptr"
 
 	rlarkclient "github.com/rlinf/rlark/api/kubeclients/clientset/versioned/typed/rlark.io/v1alpha1"
+	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -84,17 +84,17 @@ func changeSpec(
 
 // Joins are the NodeOperations and NodeJoins that join Machines, by the Machine: it keeps those of its earlier
 // requests too.
-func (s Service) Joins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
+func (s Service) Joins(ctx context.Context) (map[string][]*machines.Join, error) {
 	ofMachines := metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel}
 	operations, err := typedobject.List[stationv1alpha1.NodeOperation](ctx, s.Operations(""), ofMachines)
 	if err != nil {
 		return nil, err
 	}
-	joinsOf := map[string][]*stations.MachineJoin{}
+	joinsOf := map[string][]*machines.Join{}
 	for i := range operations {
 		op := &operations[i]
 		machine := op.Labels[stationv1alpha1.MachineLabel]
-		joinsOf[machine] = append(joinsOf[machine], &stations.MachineJoin{
+		joinsOf[machine] = append(joinsOf[machine], &machines.Join{
 			Operation: op.Name, Generation: op.Annotations[stationv1alpha1.MachineRequestAnnotation],
 			Phase: op.Status.Phase, Stage: op.Status.Stage, Action: op.Spec.Action, Holder: op.Spec.Holder,
 		})
@@ -106,7 +106,7 @@ func (s Service) Joins(ctx context.Context) (map[string][]*stations.MachineJoin,
 	for i := range nodeJoins.Items {
 		join := &nodeJoins.Items[i]
 		if machine := join.Labels[stationv1alpha1.MachineLabel]; machine != "" {
-			joinsOf[machine] = append(joinsOf[machine], stations.MachineJoinFromNodeJoin(join))
+			joinsOf[machine] = append(joinsOf[machine], machines.JoinOfNodeJoin(join))
 		}
 	}
 	return joinsOf, nil

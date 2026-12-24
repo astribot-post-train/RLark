@@ -7,8 +7,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/machines"
 	"github.com/rlinf/rlark/apps/rlark/astribot/refuse"
-	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -96,7 +96,7 @@ func (s Service) Forget(ctx context.Context, name, actor string) *refuse.Refusal
 	if err != nil {
 		return errOperationLookup
 	}
-	view := stations.MachineView(&machine, joins, nil)
+	view := machines.View(&machine, joins, nil)
 	if view.Phase == string(stationv1alpha1.MachineJoined) || view.Joining {
 		return refuse.New(http.StatusConflict, "MACHINE_IN_USE",
 			"the machine is a node or its join is under way: remove the node or let the join stop first")

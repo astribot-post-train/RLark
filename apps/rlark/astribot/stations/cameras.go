@@ -59,7 +59,7 @@ func (r CameraRoutes) cameras(c *gin.Context) {
 	if !ok {
 		return
 	}
-	agent, ok := r.robotCluster(c)
+	agent, ok := r.RobotCluster(c)
 	if !ok {
 		return
 	}
@@ -98,7 +98,7 @@ func (r CameraRoutes) cameraStream(c *gin.Context) {
 		return
 	}
 	defer release()
-	agent, ok := r.robotCluster(c)
+	agent, ok := r.RobotCluster(c)
 	if !ok {
 		return
 	}

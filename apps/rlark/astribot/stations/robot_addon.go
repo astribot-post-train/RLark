@@ -32,7 +32,7 @@ func RobotCameraAddress(pod, path string) string {
 
 // RunningRobotAddon looks up the authorized node and the standing robot Addon Pod on it.
 func (r MemberNodes) RunningRobotAddon(c *gin.Context) (agent, pod string, ok bool) {
-	if agent, ok = r.robotCluster(c); !ok {
+	if agent, ok = r.RobotCluster(c); !ok {
 		return "", "", false
 	}
 	pod, refused := r.robotAddonPod(c.Request.Context(), agent, c.Param("name"))

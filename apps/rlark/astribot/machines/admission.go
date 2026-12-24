@@ -1,4 +1,5 @@
-package stations
+// Package machines shows the Machines found on the sites' networks and admits them as nodes.
+package machines
 
 import (
 	"cmp"
@@ -20,7 +21,7 @@ import (
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
-type MachineAdmissionRequest struct {
+type AdmissionRequest struct {
 	ClusterID    string            `json:"cluster_id"`
 	Machines     []AdmittedMachine `json:"machines"`
 	NodeClass    string            `json:"node_class,omitempty"`
@@ -40,14 +41,14 @@ type AdmittedMachine struct {
 	Number *int64 `json:"number,omitempty"`
 }
 
-type MachineAdmissionResult struct {
+type AdmissionResult struct {
 	Name     string `json:"name"`
 	Admitted bool   `json:"admitted"`
 	Error    string `json:"error,omitempty"`
 }
 
 // Validate checks the batch request before it resolves the selected cluster, and gives it the default holder.
-func (request *MachineAdmissionRequest) Validate() error {
+func (request *AdmissionRequest) Validate() error {
 	if request.ClusterID == "" || len(request.Machines) == 0 || len(request.Machines) > 500 {
 		return errors.New("cluster_id and 1 to 500 machines are required")
 	}
@@ -79,18 +80,18 @@ func (request *MachineAdmissionRequest) Validate() error {
 	return nil
 }
 
-// AdmitMachines records the administrator's admission decision independently for
+// Admit records the administrator's admission decision independently for
 // each selected Machine. The HTTP adapter authorizes the destination cluster.
-func AdmitMachines(
-	ctx context.Context, request MachineAdmissionRequest, joins map[string][]*MachineJoin,
+func Admit(
+	ctx context.Context, request AdmissionRequest, joins map[string][]*Join,
 	resource, classes dynamic.ResourceInterface, actor string, requestedAt time.Time,
-) []MachineAdmissionResult {
-	admission := machineAdmission{request: request, joins: joins, resource: resource, classes: classes,
+) []AdmissionResult {
+	batch := admission{request: request, joins: joins, resource: resource, classes: classes,
 		actor: actor, requestedAt: metav1.NewTime(requestedAt), classCache: map[string]*stationv1alpha1.NodeClass{}}
-	answers := make([]MachineAdmissionResult, 0, len(request.Machines))
+	answers := make([]AdmissionResult, 0, len(request.Machines))
 	for _, target := range request.Machines {
-		answer := MachineAdmissionResult{Name: target.Name, Admitted: true}
-		if err := admission.admit(ctx, target); err != nil {
+		answer := AdmissionResult{Name: target.Name, Admitted: true}
+		if err := batch.admit(ctx, target); err != nil {
 			answer.Admitted, answer.Error = false, err.Error()
 		}
 		log.FromContext(ctx).WithName("audit").Info("machine", "action", "admit", "actor", actor,
@@ -103,9 +104,9 @@ func AdmitMachines(
 // errMachineRequest is a request to the management API that failed; why is not the caller's to read.
 var errMachineRequest = errors.New("Machine request failed")
 
-type machineAdmission struct {
-	request           MachineAdmissionRequest
-	joins             map[string][]*MachineJoin
+type admission struct {
+	request           AdmissionRequest
+	joins             map[string][]*Join
 	resource, classes dynamic.ResourceInterface
 	actor             string
 	requestedAt       metav1.Time
@@ -113,7 +114,7 @@ type machineAdmission struct {
 }
 
 // admit writes one Machine's admission, or returns why it is refused.
-func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) error {
+func (a admission) admit(ctx context.Context, target AdmittedMachine) error {
 	machine, err := typedobject.Get[stationv1alpha1.Machine](ctx, a.resource, target.Name)
 	if apierrors.IsNotFound(err) {
 		return errors.New("no such machine")
@@ -137,7 +138,7 @@ func (a machineAdmission) admit(ctx context.Context, target AdmittedMachine) err
 }
 
 // judge is the spec.admit the Machine is to get, or why it cannot be admitted as the request asks.
-func (a machineAdmission) judge(
+func (a admission) judge(
 	ctx context.Context, target AdmittedMachine, machine *stationv1alpha1.Machine,
 ) (*stationv1alpha1.MachineAdmit, error) {
 	joining, admissible := admissibility(machine, presentJoin(machine, a.joins))
@@ -190,7 +191,7 @@ func checkClass(machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeCla
 }
 
 // admitSpec is the Machine's spec.admit, or why the request's model or labels are refused.
-func (a machineAdmission) admitSpec(
+func (a admission) admitSpec(
 	target AdmittedMachine, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass,
 ) (*stationv1alpha1.MachineAdmit, error) {
 	model, requested := class.Spec.Model, a.request.MachineModel
@@ -216,7 +217,7 @@ func (a machineAdmission) admitSpec(
 }
 
 // class reads a NodeClass once per batch.
-func (a machineAdmission) class(ctx context.Context, name string) (*stationv1alpha1.NodeClass, error) {
+func (a admission) class(ctx context.Context, name string) (*stationv1alpha1.NodeClass, error) {
 	if class := a.classCache[name]; class != nil {
 		return class, nil
 	}
