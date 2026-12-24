@@ -21,7 +21,8 @@ import (
 )
 
 const (
-	// DefaultOfflineAfter is the heartbeat freshness window in the API contract.
+	// DefaultOfflineAfter is how old a node's last report may be before the node is Offline: three reports missed. What
+	// the report says of other nodes counts for one more (ObservationFresh).
 	DefaultOfflineAfter = 90 * time.Second
 	// rebootMargin is how much later a reported boot time must be to count as a reboot.
 	rebootMargin = 30 * time.Second

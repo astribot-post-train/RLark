@@ -36,12 +36,6 @@ func nodeResetPodName(op *stationv1alpha1.NodeOperation) string {
 	return "rlark-node-reset-" + string(op.UID)
 }
 
-func nodeReady(node *corev1.Node) bool {
-	return slices.ContainsFunc(node.Status.Conditions, func(condition corev1.NodeCondition) bool {
-		return condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue
-	})
-}
-
 // reset resets a removed node from inside its cluster, with no login to its
 // machine: a pod Kubernetes places on that very Node starts kubeadm reset on
 // the host. It is done once the kubelet has stopped reporting: after the pod
