@@ -168,7 +168,7 @@ def test_a_joint_past_its_limit_is_widened_for_moved_home_and_put_back(tmp_path,
     seen = []
 
     class Pose:
-        moving, report, waiting = False, None, ""
+        moving, report, home = False, None, types.SimpleNamespace(waiting="")
 
         def check(self, take):
             seen.extend((tmp_path / ("astribot_arm_%s.yaml" % side)).read_text() for side in ("right", "left"))
@@ -465,7 +465,7 @@ def test_nothing_while_in_use_and_a_robot_not_wanted_ready_calls_at_once(tmp_pat
 def test_a_fault_is_the_same_one_read_back_from_the_pipelines_record(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
     service.monitor.past_limit = [("astribot_arm_right", 5, 0.86)]
-    service.pose.waiting = "control_unknown"
+    service.pose.home.waiting = "control_unknown"
     service.convergence.up = convergence.StepUp("driver_on")
     service.convergence.up.attempts = fault.DRIVER_ATTEMPTS
     service.monitor.receive("12000000,12230400")
@@ -540,7 +540,7 @@ def test_a_camera_off_the_orins_usb_is_no_matter_of_the_driver_or_the_motors():
 
 def test_a_vendor_control_process_that_does_not_answer_is_rebooted_for(tmp_path):
     service, pipeline, clock, calls, events = robot(tmp_path)
-    service.pose = types.SimpleNamespace(waiting="control_unknown")
+    service.pose = types.SimpleNamespace(home=types.SimpleNamespace(waiting="control_unknown"))
     pipeline.tick(GOOD, {})
     clock.now += repair.FAULT_PERSIST_SECONDS
     pipeline.tick(GOOD, {})

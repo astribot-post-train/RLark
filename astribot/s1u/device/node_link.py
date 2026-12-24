@@ -119,14 +119,14 @@ def report(power, label, operator):
     and which of the operator's commands (``operator``: the Node instance as watched) took effect."""
     summary, state, pose = power.monitor.summary(), power.monitor.state(), power.pose
     repaired = power.repair.report()
-    labels = {STATE: summary, IN_FORCE: power.desired, POSE_STATE: pose.state_name or None,
+    labels = {STATE: summary, IN_FORCE: power.desired, POSE_STATE: pose.home.state or None,
               repair.STATE: repaired["phase"]}
     annotations = {
         ANNOTATION: json.dumps(dict(
             desired=power.desired, used_by_a_run=power.used is not None, state=summary, waiting=power.convergence.waiting,
             recovered=power.convergence.recovered, errors=state["errors"] if summary == "fault" else [],
-            warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.waiting,
-            roll_call=pose.roll_call and pose.roll_call.snapshot())),
+            warnings=state["warnings"], restart=power.restart.now, pose=pose.report, pose_waiting=pose.home.waiting,
+            roll_call=pose.roll_call.snapshot())),
         repair.ANNOTATION: json.dumps(repaired, ensure_ascii=False)}
     if power.restart.now:  # never written empty: a restart is not forgotten at the Node either
         annotations[RESTARTED] = json.dumps(power.restart.now)
@@ -221,7 +221,7 @@ def follow_repair(pipeline, seen, was_called):
 
 def follow_pose(pose, seen, operator):
     """The desired pose, and an operator's stop and hold-to-move."""
-    pose.want(seen["labels"].get(WANTED_POSE, ""))
+    pose.home.want(seen["labels"].get(WANTED_POSE, ""))
     try:
         operator_pose(pose, operator)
         operator_hold(pose, operator)

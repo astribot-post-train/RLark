@@ -82,7 +82,7 @@ def fault_of(power, labels, annotations):
         found.append(self_check_fault(labels, annotations))
     if power.monitor.summary() == "fault":
         found.append(hardware_fault(power.monitor.state()["errors"]))
-    if power.pose.waiting == "control_unknown":
+    if power.pose.home.waiting == "control_unknown":
         found.append(Fault(((CONTROL_GONE, CONTROL_GONE),)))
     rising = power.convergence.up
     if rising.action == "driver_on" and rising.attempts >= DRIVER_ATTEMPTS:

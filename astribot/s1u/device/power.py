@@ -58,10 +58,11 @@ class Power:
         robot under (wanted ready while it still reads that) and the Run a person lowered the robot under (yielded:
         kept from it until its desired state is set again or another Run holds it)."""
         self.record = record
-        kept = json.loads(record.read_text()) if record.exists() else dict(
-            desired="ready", applied="ready", label=None, used=None)
-        self.desired, self.applied, self.label, self.used = kept["desired"], kept["applied"], kept["label"], kept["used"]
-        self.yielded = kept.get("yielded")  # power.json written before yielded was persisted lacks it
+        kept = dict(desired="ready", applied="ready", label=None, used=None, yielded=None)
+        if record.exists():
+            kept.update(json.loads(record.read_text()))
+        self.desired, self.applied, self.label = kept["desired"], kept["applied"], kept["label"]
+        self.used, self.yielded = kept["used"], kept["yielded"]
 
     def keep(self, desired, applied):
         """The caller holds ``lock``."""
@@ -120,7 +121,7 @@ class Power:
             # RLark takes the robot: a session admitted just before its claim was withheld does not bring it back up.
             return "taken"
         self.pose.halt("bring_up")
-        return "roll_call_stop_unconfirmed" if self.pose.roll_call and self.pose.roll_call.active() else ""
+        return "roll_call_stop_unconfirmed" if self.pose.roll_call.active() else ""
 
     def busy_refusal(self, action):
         """Why ``action`` is not sent beside what RLark does with the robot now, or ""."""

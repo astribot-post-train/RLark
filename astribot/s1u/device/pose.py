@@ -1,12 +1,13 @@
 """The home pose of an S1U (the vendor control centre's 初始姿势 without its page), served by power_service.py: one
 press (check, then start) sends the vendor's control process pose_running, and Pose watches the movement and stops it
-at any refusal, a lost control source, unread joints or MOVE_SECONDS without arriving. Every time is this machine's
-monotonic clock."""
+at any refusal, a lost control source, unread joints or MOVE_SECONDS without arriving; desired_home.py starts it while
+the Node wants the robot home. Every time is this machine's monotonic clock."""
 import threading
 import time
 
 import host
 import power
+from desired_home import DesiredHome
 from monitor import reports
 from vendor_control import Feed, tell_vendor
 
@@ -16,12 +17,6 @@ STOP_PERIOD = 0.25  # between the pose_stops repeated while the movement is bein
 TAKEN_BACK_SECONDS = 0.6  # the vendor takes a pose_stop back 0.5 s after it; a movement started before that is lost
 MOVED_RADIANS = 0.02
 UNMOVED_SECONDS = 6.0  # a robot that has not moved by then was at home already
-# The desired pose is looked at every POSE_CHECK_SECONDS, every POSE_AWAY_SECONDS while home is wanted and the robot is
-# not there (so that it sets off within a second of its driver coming up), and at once at a new press.
-POSE_CHECK_SECONDS, POSE_AWAY_SECONDS, POSE_RETRY_SECONDS = 5.0, 1.0, 30.0
-# What takes a robot over while its home is wanted (external control, a Run, a batch test): the robot leaves its
-# desired home (pose-state released) until a later press, rlark.io/robot-pose "home.<when>" set anew.
-RELEASES = ("control_source", "teleoperation", "claimed", "in_use")
 HOLD_SECONDS = 3.0  # an operator's hold-to-move lasts this long without a renewal
 
 
@@ -57,13 +52,30 @@ class Movement:
         self.commanded = False  # pose_running was sent
 
 
+class NoRollCall:
+    """The roll call of a robot that has none (yet): its database could not be opened."""
+
+    def active(self):
+        return False
+
+    def interrupt(self, reason):
+        pass
+
+    def snapshot(self):
+        return None
+
+    def request(self, body):
+        return 409, dict(reason="roll_call_unavailable")
+
+
 class Pose:
     """The home movement: one press starts it (check, start), ``serve`` watches it and stops it."""
 
     def __init__(self, power, address):
         self.power, self.address = power, address
         power.pose = self
-        self.roll_call = None
+        self.home = DesiredHome(self)
+        self.roll_call = NoRollCall()  # power_service.py gives it the robot's (roll_call.RollCall)
         self.lock = threading.Lock()  # one start at a time
         # A movement a process before this one started may still run: quiet and being stopped until serve says otherwise.
         self.moving, self.why, self.quiet_until = True, "service_restarted", time.monotonic() + QUIET_SECONDS
@@ -75,12 +87,6 @@ class Pose:
         self.report = None  # {phase, reason, at}
         self.movement = Movement()  # the one under way, or none's
         self.hold_report = None  # what became of the last operator's hold
-        self.desired, self.state_name = "", ""
-        self.released, self.waiting = "", ""  # what took the desired home over, why the robot is not there
-        self.label = None  # the desired pose's value; None until the Node was read
-        self.retry_after = 0.0
-        # The press that took the robot from its Run, once: after it a Run takes it over again (released).
-        self.taken_for = None
 
     def refusal(self, take=False):
         """Why the robot may not be moved home now, or "". A Run's claim or use refuses it unless the movement takes
@@ -121,11 +127,15 @@ class Pose:
         return self.why if time.monotonic() < self.quiet_until else self.refusal()
 
     def busy(self, roll_call=False, take=False):
-        if not roll_call and self.roll_call and self.roll_call.active():
+        if not roll_call and self.roll_call.active():
             return "roll_call_busy"
         if self.moving:
             return "moving"
         return "just_stopped" if time.monotonic() < self.quiet_until else self.refusal(take)
+
+    def permit(self):
+        """Until when a movement found possible now may start."""
+        return time.monotonic() + PERMIT_SECONDS
 
     def check(self, take=False):
         """(HTTP status, body): a permit to start, for PERMIT_SECONDS."""
@@ -136,7 +146,7 @@ class Pose:
             feed.closed = True
         if refused:
             return 409, dict(reason=refused, state=self.power.monitor.state())
-        return 200, dict(before=time.monotonic() + PERMIT_SECONDS)
+        return 200, dict(before=self.permit())
 
     def start(self, before, held=None, *, roll_call=False, take=False, auto=False):
         """(HTTP status, body) of a movement started under the permit ``before`` (check), for an operator's hold
@@ -147,10 +157,10 @@ class Pose:
                 return 409, dict(reason=refused, state=self.power.monitor.state())
             if held and held.lapsed():
                 return 409, dict(reason="operator_hold_expired")
-            self.movement = Movement(held, self.label, take, auto)
-            self.moving, self.lowering, self.state_name = True, False, "moving"
+            self.movement = Movement(held, self.home.label, take, auto)
+            self.moving, self.lowering = True, False
+            self.home.set_off(take)
             if take:
-                self.taken_for = self.label
                 self.power.mirror()
             self.decided.clear()
             self.rest.clear()
@@ -171,15 +181,14 @@ class Pose:
 
     def stop(self, why="stop", cancel_roll_call=True):
         """Takes no lock, so that nothing holds it up: whether the vendor took the pose_stop, or none was needed."""
-        if cancel_roll_call and self.roll_call:
+        if cancel_roll_call:
             self.roll_call.interrupt(why)
         self.why, self.quiet_until = why, time.monotonic() + QUIET_SECONDS
         return not self.moving or self.vendor("pose_stop")
 
     def halt(self, why):
         """Stops before something else does with the robot what it does, whatever became of the stop."""
-        if self.roll_call:
-            self.roll_call.interrupt(why)
+        self.roll_call.interrupt(why)
         with self.lock:  # a start that was accepted is seen here
             moving = self.moving
         if moving:
@@ -192,7 +201,7 @@ class Pose:
         """The process ends: a movement is stopped as by the button (settle), which is waited for."""
         self.stop("service_restarted")
         until = time.monotonic() + QUIET_SECONDS + 2.0
-        while (self.moving or self.roll_call and self.roll_call.active()) and time.monotonic() < until:
+        while (self.moving or self.roll_call.active()) and time.monotonic() < until:
             time.sleep(0.05)
 
     def vendor(self, message, **data):
@@ -216,16 +225,15 @@ class Pose:
         feed = Feed(self.address)
         self.settle(feed, "stopped", "service_restarted")
         while True:
-            away = self.desired == "home" and self.state_name != "home"
-            self.look.wait(POSE_AWAY_SECONDS if away else POSE_CHECK_SECONDS)
+            self.look.wait(self.home.look_seconds())
             self.look.clear()
             if self.wanted.is_set():
                 self.wanted.clear()
                 self.run()
             else:
-                published = self.state_name, self.waiting
-                self.reconcile()
-                if (self.state_name, self.waiting) != published:  # on the Node at once, as tell() does
+                published = self.home.state, self.home.waiting
+                self.home.reconcile()
+                if (self.home.state, self.home.waiting) != published:  # on the Node at once, as tell() does
                     self.power.changed.set()
 
     def run(self):
@@ -244,68 +252,13 @@ class Pose:
         self.tell(phase, reason)
         movement = self.movement
         movement.auto = False
-        if phase == "arrived":
-            self.state_name, self.waiting = "home", ""
-        elif self.desired == "home":
-            # A movement that did not get there, or a live SDK program that keeps the control, waits
-            # POSE_RETRY_SECONDS; one stopped before it set off POSE_CHECK_SECONDS. A press made meanwhile does not.
-            self.state_name, self.waiting = "away" if movement.commanded else "waiting", reason or phase
-            pause = POSE_RETRY_SECONDS if movement.commanded or reason == "control_not_taken" else POSE_CHECK_SECONDS
-            self.retry_after = 0.0 if self.label != movement.press else time.monotonic() + pause
+        self.home.ended(movement, phase, reason)
         self.decided.set()
         self.rest.set()
         self.movement = Movement()
         if movement.taking:  # the Run gets its robot back
             self.power.mirror()
         self.moving = False  # last: from here on another start may begin
-
-    def want(self, label):
-        """The desired pose as the Node says: "home.<when>" (each press a new value), or any. A movement this service
-        started for it stops once it is no longer wanted; a new value takes a released robot up again."""
-        self.desired = "home" if label.split(".")[0] == "home" else ""
-        if label != self.label:
-            if self.label is None:
-                # A press this service finds at its start was pressed before it, not now: it takes no Run's robot,
-                # or every restart of the Addon would move each robot a Run holds home.
-                self.taken_for = label
-            self.label, self.released = label, ""
-            if self.desired:  # a new press: looked at now, not held behind an earlier failure's retry
-                self.retry_after = 0.0
-                self.look.set()
-        if not self.desired and self.moving and self.movement.auto:
-            self.stop("desired_pose_cleared")
-
-    def reconcile(self):
-        """The robot moved home when it is wanted there, idle and ready; otherwise pose-state says where it is and
-        ``waiting`` why: waiting (it may not be moved now), away (a movement did not get it there; tried again after
-        POSE_RETRY_SECONDS or at a new press) or released (taken over: RELEASES)."""
-        if self.desired != "home":
-            self.state_name = self.waiting = ""
-            return
-        if self.released:
-            return
-        take = self.taken_for != self.label  # a new press takes the robot from its Run, once
-        refused = self.busy(take=take)
-        if refused in ("moving", "just_stopped") or (not refused and time.monotonic() < self.retry_after):
-            return
-        frames = []
-        if not refused:
-            feed = Feed(self.address)
-            refused, frames = feed.refusal(), feed.frames
-            feed.closed = True
-        if not refused and not frames:
-            refused = "joints_not_read"
-        if refused.split(":")[0] in RELEASES:
-            self.released, self.state_name, self.waiting = refused, "released", refused
-            print("%s home: released, %s" % (time.strftime("%F %T"), refused), flush=True)
-        elif refused:
-            self.state_name, self.waiting = "waiting", refused
-        elif frames[-1][2] < 1.0:
-            self.state_name, self.waiting, self.taken_for = "home", "", self.label
-        else:
-            status, answer = self.start(time.monotonic() + PERMIT_SECONDS, take=take, auto=True)
-            if status != 202:  # nothing was sent: looked at again next time
-                self.state_name, self.waiting = "waiting", answer["reason"]
 
     def prepare(self, feed):
         """The vendor's page holds the control of the robot, taken from a finished SDK program if need be (a movement

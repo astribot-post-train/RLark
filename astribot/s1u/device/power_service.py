@@ -61,15 +61,13 @@ def stop_pose(pose):
     moving = pose.moving
     if not pose.stop():
         return 503, dict(detail="the vendor did not take pose_stop")
-    if pose.roll_call and pose.roll_call.active():
+    if pose.roll_call.active():
         return 503, dict(reason="roll_call_stop_unconfirmed")
     return 200, dict(moving=moving)
 
 
 def press_roll_call(pose, body):
     """(HTTP status, body) of one of the roll call's actions."""
-    if not pose.roll_call:
-        return 409, dict(reason="roll_call_unavailable")
     try:
         return pose.roll_call.request(body)
     except sqlite3.Error as error:
@@ -209,9 +207,7 @@ def serve(path, requests):
 
 def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
-    # Off the SDK core and the device layer's CPUs, which kubelet's pool for Pods holds too: the device layer's VR and
-    # recording threads keep them to themselves.
-    os.sched_setaffinity(0, kube.cpus(profile["S1U_KUBERNETES_CPUS"]))
+    kube.leave_the_robots_cpus(profile)
     os.environ.update(ROS_MASTER_URI="http://%s:11311" % profile["S1U_ROS_IP_ADDRESS"], ROS_IP=profile["S1U_ROS_IP_ADDRESS"])
     import rospy
     from std_msgs.msg import Int32MultiArray, String
@@ -235,14 +231,15 @@ def main():
     power.repair = Repair(power, lambda: restart_camera_driver(lambda value: call(CAMERA_SERVICE, value)), tell,
                           lambda: repair_refusal(power), record.with_name("repair.json"), record.with_name("repairs.jsonl"))
     pose = Pose(power, (profile["S1U_ROS_IP_ADDRESS"], CONTROL_PORT))
+    served = [pose.serve]
     try:
         pose.roll_call = RollCall(pose, record.with_name("roll-call.db"), RollCallAdapter())
+        served.append(pose.roll_call.serve)
     except sqlite3.Error as error:
         print("roll call unavailable: %s" % error, flush=True)
     signal.signal(signal.SIGTERM, lambda *_: (pose.terminate(), os._exit(0)))
-    vital(pose.serve)
-    if pose.roll_call:
-        vital(pose.roll_call.serve)
+    for serving in served:
+        vital(serving)
     # The socket first: with the robot's master down the state says so (monitor false), it is not missing.
     path = Path(os.environ["S1U_SERVICE_SOCKET"])
     serve(path, handler(power, pose))
