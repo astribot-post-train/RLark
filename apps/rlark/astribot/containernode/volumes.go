@@ -85,10 +85,9 @@ func (v *volumes) directory(pod types.UID, volume string) string {
 // memoryDirectory holds a pod's volumes of medium Memory. Its path is short:
 // proot moves a Unix socket whose translated path passes 108 bytes to one file
 // per proot, where a second such socket (Ray's raylet and object store under
-// /dev/shm) takes the first's place. What an earlier run left is removed by the
-// name found on disk, which may be shorter than a UID.
+// /dev/shm) takes the first's place.
 func (v *volumes) memoryDirectory(pod types.UID) string {
-	return filepath.Join(v.cfg.MemoryDirectory, string(pod)[:min(8, len(pod))])
+	return filepath.Join(v.cfg.MemoryDirectory, fmt.Sprintf("%.8s", pod))
 }
 
 // prepareHostPath checks a hostPath volume's source, or makes it where its type says so.
