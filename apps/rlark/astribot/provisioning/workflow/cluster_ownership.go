@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/release/membercredential"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationmember"
 	"github.com/rlinf/rlark/astribot/station/memberclient"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -124,11 +124,10 @@ func controlPlaneName(cluster string) string { return "cp." + cluster + ".rlark.
 
 func siteProvisionAnnotation(cluster string) string {
 	// A DNS label can be 63 characters, so hash it into the annotation name.
-	hash := sha256.Sum256([]byte(cluster))
-	return fmt.Sprintf("rlark.io/site-provision-%x", hash[:16])
+	return "rlark.io/site-provision-" + digest.Hex([]byte(cluster))[:32]
 }
 
 func siteProvisionReceipt(provision, network types.UID, name, node, address, key, site string) string {
 	payload, _ := json.Marshal([]string{string(provision), string(network), name, node, address, key, site})
-	return fmt.Sprintf("%x", sha256.Sum256(payload))
+	return digest.Hex(payload)
 }
