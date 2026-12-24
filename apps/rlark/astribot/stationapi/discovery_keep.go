@@ -140,34 +140,36 @@ func (r *discoveryReport) create(ctx context.Context, name, class string) (v1alp
 
 // see writes what was seen of the host on its Machine's status.
 func (r *discoveryReport) see(ctx context.Context, machine *v1alpha1.Machine, host discoveredHost) error {
-	// A machine that shows its class's factory key is written with it: station-controller looks at it by that key,
-	// and a machine set up anew is joined again.
-	hostKey := host.HostKey
-	if key := r.knowledge.entryKeyOf[joinedNode{machine.Status.ClusterID, machine.Status.NodeName}]; key != "" && host.class == "" {
-		hostKey = key
-	}
-	lastSeen := metav1.NewTime(r.now)
-	entry := v1alpha1.MachineEntry{Address: host.Address, MAC: strings.ToLower(host.MAC), HostKeyFingerprint: hostKey,
-		Port: int32(host.Port), HostKeyAlgorithm: host.HostKeyAlgorithm, Banner: host.Banner,
-		Via: r.via, LastSeen: &lastSeen, DiscoveryScanID: r.scanID}
-	previous := machine.Status.Entry
+	entry, previous := r.entryOf(machine, host), machine.Status.Entry
 	moved := previous.Address != entry.Address || previous.Port != entry.Port || previous.Via != entry.Via
 	rekeyed := previous.HostKeyFingerprint != entry.HostKeyFingerprint || previous.HostKeyAlgorithm != entry.HostKeyAlgorithm
 	if moved || rekeyed {
 		machine.Status.InspectedAt = nil // it is looked at anew
 	}
 	machine.Status.Entry = entry
-	object, err := typedobject.Encode(machine)
-	if err == nil {
-		_, err = r.store.UpdateStatus(ctx, object, metav1.UpdateOptions{})
-	}
-	if err != nil {
+	if _, err := typedobject.UpdateStatus(ctx, r.store, machine); err != nil {
 		return fmt.Errorf("write what was seen of Machine %s: %w", machine.Name, err)
 	}
 	r.written[machine.Name] = true
 	r.machines.addressOf[machine.Name] = host.Address
 	if host.MAC == "" && host.class == "" {
-		r.machines.byHostKey[hostKey] = machine.Name
+		r.machines.byHostKey[entry.HostKeyFingerprint] = machine.Name
 	}
 	return nil
+}
+
+// entryOf is the entry device of the host's Machine as this report saw it.
+func (r *discoveryReport) entryOf(machine *v1alpha1.Machine, host discoveredHost) v1alpha1.MachineEntry {
+	hostKey := host.HostKey
+	// A machine that shows its class's factory key is written with it: station-controller looks at it by that key,
+	// and a machine set up anew is joined again.
+	if key := r.knowledge.entryKeyOf[joinedNode{machine.Status.ClusterID, machine.Status.NodeName}]; key != "" && host.class == "" {
+		hostKey = key
+	}
+	lastSeen := metav1.NewTime(r.now)
+	return v1alpha1.MachineEntry{
+		Address: host.Address, Port: int32(host.Port), MAC: strings.ToLower(host.MAC),
+		HostKeyFingerprint: hostKey, HostKeyAlgorithm: host.HostKeyAlgorithm, Banner: host.Banner,
+		Via: r.via, LastSeen: &lastSeen, DiscoveryScanID: r.scanID,
+	}
 }

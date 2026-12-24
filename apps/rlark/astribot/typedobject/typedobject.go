@@ -59,22 +59,29 @@ func List[T any](ctx context.Context, resource dynamic.ResourceInterface, option
 
 // Update writes a typed object back and answers it as stored; its resourceVersion makes a concurrent writer lose.
 func Update[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
-	object, err := Encode(typed)
-	if err == nil {
-		object, err = resource.Update(ctx, object, metav1.UpdateOptions{})
-	}
-	if err != nil {
-		var none T
-		return none, err
-	}
-	return Decode[T](object)
+	return write(typed, func(object *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return resource.Update(ctx, object, metav1.UpdateOptions{})
+	})
+}
+
+// UpdateStatus is Update of the status alone.
+func UpdateStatus[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
+	return write(typed, func(object *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return resource.UpdateStatus(ctx, object, metav1.UpdateOptions{})
+	})
 }
 
 // Create writes a new typed object, its kind and API version set, and answers it as stored.
 func Create[T any](ctx context.Context, resource dynamic.ResourceInterface, typed *T) (T, error) {
+	return write(typed, func(object *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		return resource.Create(ctx, object, metav1.CreateOptions{})
+	})
+}
+
+func write[T any](typed *T, send func(*unstructured.Unstructured) (*unstructured.Unstructured, error)) (T, error) {
 	object, err := Encode(typed)
 	if err == nil {
-		object, err = resource.Create(ctx, object, metav1.CreateOptions{})
+		object, err = send(object)
 	}
 	if err != nil {
 		var none T
