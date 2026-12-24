@@ -1,4 +1,4 @@
-package main
+package discovery
 
 import (
 	"bufio"
@@ -73,7 +73,7 @@ func TestScanReportsTheHostsWithAFactoryKeyAndAsksNoHostToAuthenticate(t *testin
 	}
 	closedPort := closed.Addr().(*net.TCPAddr).Port
 	_ = closed.Close()
-	d := &discovery{Ranges: []string{"127.0.0.1/32"}, Ports: []int{robotPort, otherPort, closedPort}, HostKeys: []string{robotKey}}
+	d := &site{Ranges: []string{"127.0.0.1/32"}, Ports: []int{robotPort, otherPort, closedPort}, HostKeys: []string{robotKey}}
 	found, err := d.scan(context.Background(), nil, func(string) string { return "48:b0:2d:5c:9a:11" })
 	if err != nil {
 		t.Fatal(err)
@@ -99,11 +99,11 @@ func TestScanReportsTheHostsWithAFactoryKeyAndAsksNoHostToAuthenticate(t *testin
 	}
 
 	for text, count := range map[string]int{"192.168.31.0/24": 254, "192.168.31.4/30": 2, "192.168.31.7/32": 1} {
-		if networks, err := (&discovery{Ranges: []string{text}}).networks(nil); err != nil || len(addresses(networks)) != count {
+		if networks, err := (&site{Ranges: []string{text}}).networks(nil); err != nil || len(addresses(networks)) != count {
 			t.Fatalf("%s: %d addresses, %v", text, len(addresses(networks)), err)
 		}
 	}
-	if _, err := (&discovery{Ranges: []string{"10.0.0.0/8"}}).networks(nil); err == nil {
+	if _, err := (&site{Ranges: []string{"10.0.0.0/8"}}).networks(nil); err == nil {
 		t.Fatal("a range of sixteen million addresses is looked at")
 	}
 }
@@ -139,7 +139,7 @@ func TestAHubLooksOnEveryNetworkItIsAttachedTo(t *testing.T) {
 		t.Fatalf("attached networks %v", attached)
 	}
 	// A declared range the hub is also on is looked at once.
-	networks, err := (&discovery{Ranges: []string{"192.168.31.0/24", "192.168.32.0/24"}}).networks(attached)
+	networks, err := (&site{Ranges: []string{"192.168.31.0/24", "192.168.32.0/24"}}).networks(attached)
 	if all := addresses(networks); err != nil || len(all) != 3*1022+2*254 || all[0] != netip.MustParseAddr("10.11.12.1") {
 		t.Fatalf("%d addresses from %v, %v", len(all), networks, err)
 	}
@@ -164,7 +164,7 @@ func TestRelayConnectsOnePeerOnlyToTheRangesAndPortsOfTheDocument(t *testing.T) 
 	}()
 	port := echo.Addr().(*net.TCPAddr).Port
 	// The echo host is on a network the hub is attached to; 127.0.0.5 is in a declared range.
-	d := &discovery{Ranges: []string{"127.0.0.4/30"}, Ports: []int{port}, RelayFrom: "127.0.0.1"}
+	d := &site{Ranges: []string{"127.0.0.4/30"}, Ports: []int{port}, RelayFrom: "127.0.0.1"}
 	relay, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestGatewayRelayRequiresTokenAndRestrictsTargets(t *testing.T) {
 	}()
 	port := echo.Addr().(*net.TCPAddr).Port
 	token := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))
-	d := &discovery{Ranges: []string{"127.0.0.0/30"}, Ports: []int{22}, SSHPorts: []int{port}, RelayToken: token}
+	d := &site{Ranges: []string{"127.0.0.0/30"}, Ports: []int{22}, SSHPorts: []int{port}, RelayToken: token}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestGatewayRelayRequiresTokenAndRestrictsTargets(t *testing.T) {
 func TestReportDiscoveryScanSendsFinalBatchIncludingAnEmptyScan(t *testing.T) {
 	for _, size := range []int{0, 257} {
 		batches, total := 0, 0
-		request := discoveryAPI(func(_ string, sent stationapi.Request) (stationapi.Answer, error) {
+		request := stationAPI(func(_ string, sent stationapi.Request) (stationapi.Answer, error) {
 			report := sent.(*nodeapi.DiscoveryReport)
 			batches++
 			total += len(report.Hosts)
@@ -320,14 +320,14 @@ func TestReportDiscoveryScanSendsFinalBatchIncludingAnEmptyScan(t *testing.T) {
 func TestRequestedDiscoveryScanHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	declared := discovery{Ranges: []string{"192.168.1.0/24"}, Ports: []int{22}}
+	declared := site{Ranges: []string{"192.168.1.0/24"}, Ports: []int{22}}
 	if _, err := declared.scan(ctx, nil, func(string) string { return "" }); err != context.Canceled {
 		t.Fatalf("canceled scan returned %v", err)
 	}
 }
 
 func TestDiscoveryAttemptWaitsForARequestAndRetriesTheReportWithoutProbingAgain(t *testing.T) {
-	var attempt discoveryAttempt
+	var attempt scanAttempt
 	probes, reports := 0, 0
 	pending := false
 	probe := func(context.Context) ([]nodeapi.Host, error) {

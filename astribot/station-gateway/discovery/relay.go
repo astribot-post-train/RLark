@@ -1,4 +1,4 @@
-package main
+package discovery
 
 import (
 	"bufio"
@@ -16,12 +16,12 @@ import (
 
 // relayService is the relay this hub runs, as the document last declared it.
 type relayService struct {
-	serving  *discovery
+	serving  *site
 	listener net.Listener // nil while none is declared, or it could not listen
 }
 
 // follow makes the relay serve what is declared at the address, none for nil.
-func (r *relayService) follow(declared *discovery, at string) error {
+func (r *relayService) follow(declared *site, at string) error {
 	if r.listener != nil && (r.listener.Addr().String() != at || !reflect.DeepEqual(r.serving, declared)) {
 		_ = r.listener.Close()
 		r.listener = nil
@@ -39,13 +39,13 @@ func (r *relayService) follow(declared *discovery, at string) error {
 }
 
 // serve relays every connection the listener takes until it is closed.
-func (d *discovery) serve(listener net.Listener) {
+func (s *site) serve(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}
-		go d.relay(conn, attached())
+		go s.relay(conn, attached())
 	}
 }
 
@@ -53,7 +53,7 @@ func (d *discovery) serve(listener net.Listener) {
 // so the management plane logs in from where the accounts are kept and no
 // account comes to this node. Targets outside the networks and ports of the
 // document are refused. The peer's first line says who asks, and for what.
-func (d *discovery) relay(conn net.Conn, attached []netip.Prefix) {
+func (s *site) relay(conn net.Conn, attached []netip.Prefix) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	reader := bufio.NewReaderSize(conn, 256)
@@ -65,29 +65,29 @@ func (d *discovery) relay(conn net.Conn, attached []netip.Prefix) {
 	fields := strings.Fields(string(line))
 	switch {
 	case len(fields) == 3 && fields[0] == "gateway":
-		d.relayForGateway(conn, reader, fields[1], fields[2], attached)
+		s.relayForGateway(conn, reader, fields[1], fields[2], attached)
 	case len(fields) == 1:
-		d.relayForController(conn, reader, fields[0], attached)
+		s.relayForController(conn, reader, fields[0], attached)
 	}
 }
 
 // relayForGateway serves the Gateway, which proves itself with the site's token and is told of no failure.
-func (d *discovery) relayForGateway(conn net.Conn, reader *bufio.Reader, token, target string, attached []netip.Prefix) {
-	if subtle.ConstantTimeCompare([]byte(token), []byte(d.RelayToken)) != 1 {
+func (s *site) relayForGateway(conn net.Conn, reader *bufio.Reader, token, target string, attached []netip.Prefix) {
+	if subtle.ConstantTimeCompare([]byte(token), []byte(s.RelayToken)) != 1 {
 		return
 	}
-	if far, err := d.dial(target, slices.Concat(d.Ports, d.sshPorts()), attached); err == nil {
+	if far, err := s.dial(target, slices.Concat(s.Ports, s.sshPorts()), attached); err == nil {
 		pipe(conn, reader, far)
 	}
 }
 
 // relayForController serves station-controller, whose line carries no token:
 // only the configured controller tunnel address may use it.
-func (d *discovery) relayForController(conn net.Conn, reader *bufio.Reader, target string, attached []netip.Prefix) {
-	if from, _, _ := net.SplitHostPort(conn.RemoteAddr().String()); from != d.RelayFrom {
+func (s *site) relayForController(conn net.Conn, reader *bufio.Reader, target string, attached []netip.Prefix) {
+	if from, _, _ := net.SplitHostPort(conn.RemoteAddr().String()); from != s.RelayFrom {
 		return
 	}
-	far, err := d.dial(target, d.Ports, attached)
+	far, err := s.dial(target, s.Ports, attached)
 	switch {
 	case errors.Is(err, errOutsideDiscovery):
 		_, _ = io.WriteString(conn, "refused\n")
@@ -101,12 +101,12 @@ func (d *discovery) relayForController(conn net.Conn, reader *bufio.Reader, targ
 var errOutsideDiscovery = errors.New("target is outside the discovery ports or networks")
 
 // dial connects to the target when it is at one of the ports and in the discovery networks.
-func (d *discovery) dial(raw string, ports []int, attached []netip.Prefix) (net.Conn, error) {
+func (s *site) dial(raw string, ports []int, attached []netip.Prefix) (net.Conn, error) {
 	target, err := netip.ParseAddrPort(raw)
 	if err != nil || !target.Addr().Is4() || !slices.Contains(ports, int(target.Port())) {
 		return nil, errOutsideDiscovery
 	}
-	networks, err := d.networks(attached)
+	networks, err := s.networks(attached)
 	reachable := func(prefix netip.Prefix) bool { return prefix.Contains(target.Addr()) }
 	if err != nil || !slices.ContainsFunc(networks, reachable) {
 		return nil, errOutsideDiscovery

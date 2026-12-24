@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station-gateway/clock"
+	"github.com/rlinf/rlark/astribot/station-gateway/discovery"
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc"
@@ -68,7 +69,7 @@ func runTunnel(from sources, files nodeFiles, api *stationapi.Client) {
 	if from.computed != "" {
 		go askOwn(api, from.computed, linkPath)
 		// A hub of a site that declares discovery looks for machines that have not joined.
-		go discover(t.latest.Load, api)
+		go discovery.Run(t.discovery, api)
 	}
 	clock.Start(t.names, directory)
 	ticker := time.NewTicker(10 * time.Second)
@@ -139,6 +140,15 @@ func (t *tunnel) names() (address string, names []tunneldoc.HostName) {
 		return "", nil
 	}
 	return d.address.IP.String(), d.Names
+}
+
+// discovery is what the latest document declares of it, and the node's tunnel address.
+func (t *tunnel) discovery() (declared *tunneldoc.Discovery, address string) {
+	d := t.latest.Load()
+	if d == nil {
+		return nil, ""
+	}
+	return d.Discovery, d.address.IP.String()
 }
 
 // followDocument keeps what the document states beside the tunnel. The tunnel
