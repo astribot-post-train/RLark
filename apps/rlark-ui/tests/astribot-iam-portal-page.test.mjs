@@ -15,6 +15,7 @@ const portalGateSource = await readFile(new URL("../src/astribot/iam/usePortalGa
 const adminAppSource = await readFile(new URL("../src/admin/AdminApp.tsx", import.meta.url), "utf8");
 const userLoginSource = await readFile(new URL("../src/pages/Login.tsx", import.meta.url), "utf8");
 const iamPageSource = await readFile(new URL("../src/astribot/iam/IAMPage.tsx", import.meta.url), "utf8");
+const iamStandaloneLoginSource = await readFile(new URL("../src/astribot/iam/IAMStandaloneLogin.tsx", import.meta.url), "utf8");
 const iamLoginSource = await readFile(new URL("../src/astribot/iam/IAMLogin.tsx", import.meta.url), "utf8");
 
 function startLoginPage(fetch, language = "zh-CN") {
@@ -217,7 +218,9 @@ test("the IAM page never mounts its own credentials form behind the portal", () 
   // A 403, a 5xx or an unreachable IAM renders the retry screen instead of the form.
   assert.match(iamLoginSource, /if \(iamPortalEnabled\(\)\) return <IAMPortalSession zh=\{zh\} onRetry=\{onRetry\} \/>;/);
   assert.match(iamPageSource, /iamPortalEnabled\(\) \? \(\s*<IAMPortalSession/);
-  assert.equal(iamLoginSource.match(/<section className="iam-login-screen"/g)?.length, 1);
+  assert.equal(iamLoginSource.match(/<IAMStandaloneLogin /g)?.length, 1);
+  assert.doesNotMatch(iamLoginSource, /iam-login-screen/);
+  assert.equal(iamStandaloneLoginSource.match(/<section className="iam-login-screen"/g)?.length, 1);
 });
 
 test("the release proxy refuses the native credentials endpoint", () => {

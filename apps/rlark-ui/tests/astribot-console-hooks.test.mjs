@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as cameraLatency from "../dist/test/astribot/lib/cameraLatency.js";
 import * as cameras from "../dist/test/astribot/lib/cameras.js";
 import * as displayName from "../dist/test/astribot/lib/displayName.js";
 import * as nodeNetwork from "../dist/test/astribot/lib/nodeNetwork.js";
@@ -176,20 +177,22 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   const label = { textContent: "", title: "" };
   let preview;
   const props = { streaming: true };
-  const mounted = mountHook("components/useCameraWallMedia.ts", {
-    "../i18n": { bilingual },
-    "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
-    "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
-  }, (module) => module.useCameraMjpegStream({
-    ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
-    bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
-    keepShot,
-  }), {
+  const globals = {
     document: { hidden: false },
     performance: { now: () => clock.now },
     URL: { revokeObjectURL: (url) => revoked.push(url) },
     window: { ...browser.window, requestAnimationFrame: (paint) => frames.push(paint), cancelAnimationFrame: () => {} },
-  });
+  };
+  const mounted = mountHook("components/useCameraMjpegStream.ts", {
+    "../i18n": { bilingual },
+    "../lib/cameras": { ...cameras, cameraStreamPath: () => "/stream", cameraFramePath: () => "/head.jpg" },
+    "../lib/cameraPreview": { openCameraPreview: (options) => { preview = options; return () => options.onDisconnected(""); } },
+    "../lib/liveFrames": loadModule("lib/liveFrames.ts", {}, globals),
+  }, (module) => module.useCameraMjpegStream({
+    ...props, node: "s1u-01", namespace: "site", streamView: "head", bigName: "Head", fps: 5, zh: false, load: undefined,
+    bigImage: { current: image }, metrics: { current: metrics }, measuredFps: { current: label }, cameraClock: { current: undefined },
+    keepShot,
+  }), globals);
   const draw = () => frames.splice(0).forEach((paint) => paint());
 
   preview.onDisconnected("stream limit reached");
@@ -211,24 +214,66 @@ test("the card's stream writes its rate, its frame age and why it is refused, an
   assert.match(metrics.textContent, /Stale frame$/);
   await settled();
   assert.equal(mounted.current, true);
+  preview.onHidden();
+  assert.equal(metrics.textContent, "");
+  preview.onFrame("four", { ageSeconds: 0.1, fetchMs: 30, receivedAt: clock.now });
 
   props.streaming = false;
   mounted.render();
-  assert.deepEqual(kept, [["head", "three", 0.2]]);
-  assert.deepEqual(revoked, ["one", "two"]);
+  assert.deepEqual(kept, [["head", "four", 0.1]]);
+  assert.deepEqual(revoked, ["one", "two", "three"]);
   assert.equal(image.src, "");
   assert.equal(label.textContent, "Snapshots");
   assert.equal(browser.timers.size, 0);
 });
 
-function mountRestart(node) {
+test("a card asks for each view's still in turn, keeps the last one when a fetch fails, and stops with the card", async () => {
+  const browser = fakeWindow();
+  const asked = [];
+  const signals = [];
+  const failing = new Set();
+  const props = { previewActive: true };
+  const document = { hidden: false };
+  const mounted = mountHook("components/useCameraSnapshots.ts", {
+    "../lib/cameraMediaScheduler": { cameraMediaScheduler: { nextSnapshotDelayMs: () => 5000 } },
+    "../lib/cameras": { cameraFramePath: (_node, _namespace, view) => view },
+    "../lib/cameraPreview": { fetchCameraSnapshot: async (_load, view, signal) => {
+      asked.push(view);
+      signals.push(signal);
+      if (failing.has(view)) throw new Error("no frame");
+      return { url: `${view}-${asked.length}` };
+    } },
+  }, (module) => module.useCameraSnapshots({
+    cells: [{ view: "head" }, { view: "torso" }], node: "s1u-01", namespace: "site", snapshotKey: "head,torso", load: undefined, ...props,
+  }), { document, window: browser.window, URL: { revokeObjectURL() {} } });
+  const tick = async () => {
+    for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); }
+    await settled();
+  };
+  const shown = () => [mounted.current.frames.head?.url, mounted.current.frames.torso?.url];
+  await tick();
+  assert.deepEqual(asked, ["head", "torso"]);
+  assert.deepEqual(shown(), ["head-1", "torso-2"]);
+  failing.add("head");
+  await tick();
+  assert.deepEqual(shown(), ["head-1", "torso-4"]);
+  document.hidden = true;
+  await tick();
+  assert.equal(asked.length, 4);
+  props.previewActive = false;
+  mounted.render();
+  assert.equal(signals.at(-1).aborted, true);
+  assert.equal(browser.timers.size, 0);
+});
+
+function mountRestart(node, answer = () => {}) {
   const browser = fakeWindow();
   const sent = [];
   const reloads = [];
   const mounted = mountHook("components/useNodeRestart.ts", (react) => ({
     "../../api": { ApiError },
     "../../backend": { nodesApi: { get: async () => node.answer() } },
-    "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); } } },
+    "../api": { stationsApi: { requestRestart: async (...request) => { sent.push(request); answer(); } } },
     "../i18n": { bilingual },
     "../lib/nodeRestart": nodeRestart,
     "./useTrackedRequests": loadModule("components/useTrackedRequests.ts", { react }, { window: browser.window }),
@@ -289,6 +334,65 @@ test("a restart is not written to a replaced machine or over an unfinished reque
   await tick();
   assert.equal(request().phase, "failed");
   assert.match(request().error, /no longer matches the record's uid-1/);
+});
+
+test("a restart the Gateway refuses goes from the card after a while, and the page keeps the reason", async () => {
+  const { tick, start, request, message } = mountRestart({ answer: () => restartNode("uid-1") }, () => { throw new ApiError(409, "conflict"); });
+  await start();
+  assert.equal(request().phase, "failed");
+  assert.match(request().error, /not retried automatically/);
+  await tick();
+  assert.equal(request(), undefined);
+  assert.match(message(), /not retried automatically/);
+});
+
+test("a camera opened again shows its latency from the last clock sample, and keeps measuring the clock", async () => {
+  const browser = fakeWindow();
+  const clock = { now: 1000 };
+  const delays = [];
+  const props = { streaming: true };
+  let asked = 0;
+  const document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  const setTimeout = (callback, delay) => { delays.push(delay); return browser.window.setTimeout(callback); };
+  const mounted = mountHook("components/useCameraClock.ts", {
+    "../../api": { requestJson: async () => { asked++; return { clock: { received_ms: 5000, sent_ms: 5000 } }; } },
+    "../lib/cameras": { camerasPath: () => "/cameras" },
+    "../lib/cameraLatency": cameraLatency,
+  }, (module) => module.useCameraClock("s1u-01", "site", props.streaming), {
+    AbortSignal, document, performance: { now: () => clock.now }, window: { ...browser.window, setTimeout },
+  });
+  await settled();
+  assert.equal(asked, 3);
+
+  props.streaming = false;
+  mounted.render();
+  assert.equal(browser.timers.size, 0);
+  clock.now += 10000;
+  props.streaming = true;
+  mounted.render();
+  assert.equal(mounted.current.current.sampledAt, 1000);
+  assert.deepEqual(delays, [15000, 5000]);
+
+  clock.now += 5000;
+  for (const [id, step] of [...browser.timers]) { browser.timers.delete(id); step(); }
+  await settled();
+  assert.equal(asked, 6);
+  assert.equal(mounted.current.current.sampledAt, 16000);
+  assert.equal(browser.timers.size, 1);
+});
+
+test("the node search finds the nodes that run a task", () => {
+  const nodes = ["a", "b"].map((name) => ({ metadata: { name: `node-${name}`, namespace: "agent" }, spec: {} }));
+  const mounted = mountHook("components/useNodeBrowserFilters.ts", {
+    "../../utils/nodes": { categoryLabels: new Proxy({}, { get: () => ({ zh: "", en: "" }) }), getNodeCategories: () => ["edge"], getNodeLocation: () => "" },
+    "../../utils/nodeVisibility": { getNodeAllLabels: () => ({}) },
+    "../lib/nodeRole": { isControlPlaneLabels: () => false },
+    "../i18n": { bilingual }, "../lib/displayName": displayName, "../lib/nodeNetwork": nodeNetwork,
+  }, (module) => module.useNodeBrowserFilters({
+    nodes, clusters: [], nodeWorkloads: { "agent/node-b": { jobs: ["train-pick"], workers: 1 } }, nodeNetworks: {},
+    c: { status: {} }, zh: false, initialCategory: "all", initialQuery: "train-pick",
+  }));
+  assert.deepEqual(mounted.current.filteredNodes.map((node) => node.metadata.name), ["node-b"]);
 });
 
 test("the IAM page asks again on a retry, and signs in and out of a console without the portal", async () => {

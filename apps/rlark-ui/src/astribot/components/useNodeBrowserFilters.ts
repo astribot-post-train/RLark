@@ -17,7 +17,8 @@ type ColumnFilter = { key: FilterKey; label: string; options: { value: string; l
 
 const categoryOrder: NodeCategory[] = ["cloud", "edge", "robot", "dev", "unknown"];
 export const phaseOf = (node: CRDNode) => node.status?.phase ?? "Offline";
-export const namespaceOf = (node: CRDNode) => node.metadata.namespace ?? node.metadata.labels?.["rlark.io/cluster-id"] ?? "";
+// A management Node is always in the namespace of its cluster's agent.
+export const namespaceOf = (node: CRDNode) => node.metadata.namespace!;
 const clusterOf = (clusters: ClusterSummary[], node: CRDNode) =>
   clusters.find((cluster) => cluster.agentNamespace === node.metadata.namespace);
 // A node's own place, else its cluster's.
@@ -36,7 +37,7 @@ function matchesColumns(node: CRDNode, clusters: ClusterSummary[], selected: Rec
   return (
     (selected.type.length === 0 || getNodeCategories(node).some((item) => selected.type.includes(item))) &&
     hit(selected.phase, phaseOf(node)) &&
-    hit(selected.cluster, namespaceOf(node) || "—") &&
+    hit(selected.cluster, namespaceOf(node)) &&
     hit(selected.location, locationOf(clusters, node) || "—")
   );
 }
@@ -48,7 +49,6 @@ function columnFiltersOf(nodes: CRDNode[], clusters: ClusterSummary[], c: Copy, 
   const options = (values: string[], label: (value: string) => string, compare?: (a: string, b: string) => number) =>
     [...new Set(values)].sort(compare).map((value) => ({ value, label: label(value) }));
   const phaseLabel = (phase: string) => (phase === "Online" || phase === "Offline" ? c.status[phase] : phase);
-  const namespaceLabel = (namespace: string) => (namespace === "—" ? "—" : clusterLabel(clusters, namespace));
   return [
     {
       key: "type", label: t("类型", "Type"),
@@ -57,7 +57,7 @@ function columnFiltersOf(nodes: CRDNode[], clusters: ClusterSummary[], c: Copy, 
     { key: "phase", label: t("状态", "Status"), options: options(nodes.map(phaseOf), phaseLabel) },
     {
       key: "cluster", label: t("所属集群", "Cluster"),
-      options: options(nodes.map((node) => namespaceOf(node) || "—"), namespaceLabel, byLocale),
+      options: options(nodes.map(namespaceOf), (namespace) => clusterLabel(clusters, namespace), byLocale),
     },
     {
       key: "location", label: t("物理位置", "Location"),

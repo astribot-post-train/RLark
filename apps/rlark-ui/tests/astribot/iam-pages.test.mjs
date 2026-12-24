@@ -25,6 +25,24 @@ test("Enter opens an account from its row, not from the actions menu inside it",
   assert.deepEqual(opened, ["u1"]);
 });
 
+test("an account list its filters leave empty offers to clear them", () => {
+  const set = [];
+  const { IAMUsers, noUserFilters } = loadModule("iam/IAMUsers.tsx", {
+    react: { useState: (initial) => [initial, () => {}], useMemo: (make) => make() },
+    "./i18n": { iamText },
+    "./parts": { dateLabel: () => "", initials: () => "" },
+  });
+  const page = withParts(IAMUsers({
+    zh: false, users: [], currentUserId: "me", roleOrder: ["viewer"], filters: { ...noUserFilters, query: "nobody" },
+    setFilters: (filters) => set.push(filters), onCreate() {}, onAction() {}, onSelect() {},
+  }));
+  const [empty] = findAll(page, (node) => node.props.className === "iam-state");
+  const [clear] = findAll(empty, (node) => node.type === "button");
+  assert.equal(clear.props.children, "clearFilters");
+  clear.props.onClick();
+  assert.deepEqual(set, [noUserFilters]);
+});
+
 test("a wrong current password shows in the form alone; an ended session goes to the page", async () => {
   const change = async (error) => {
     const pageErrors = [];

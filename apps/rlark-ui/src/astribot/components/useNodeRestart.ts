@@ -62,6 +62,14 @@ function restartRefusal(node: CRDNode, target: NodeRestartTarget, t: Text): stri
   );
 }
 
+function unreadableText(node: string, reason: unknown, t: Text): string {
+  const why = (reason as Error).message;
+  return t(
+    `读不到管理 Node ${node}，无法确认这台机器：${why}`,
+    `The management Node ${node} cannot be read, so this machine cannot be confirmed: ${why}`,
+  );
+}
+
 function submitFailure(reason: unknown, t: Text): string {
   return reason instanceof ApiError && reason.status === 409
     ? t(
@@ -69,6 +77,13 @@ function submitFailure(reason: unknown, t: Text): string {
         "The Node changed before this submission (409). Re-check, confirm nobody else is restarting this machine, then submit again; the write is not retried automatically.",
       )
     : (reason as Error).message;
+}
+
+function submittedText(node: string, requestID: string, t: Text): string {
+  return t(
+    `已写入整机重启请求 ${requestID}（${node}）。急停、故障或其他维护会让它排队，节点配置不成立时会被拒绝；卡片会显示等待、重启中或已重启。`,
+    `The restart request ${requestID} is written for ${node}. An emergency stop, a fault or another maintenance holds it back, and a node profile that does not hold refuses it; the card shows waiting, restarting, or restarted.`,
+  );
 }
 
 // Where the request stands by the Node's own records, which only speak for the machine the station record is bound to.
@@ -148,12 +163,7 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     try {
       node = await nodesApi.get(target.node, { namespace: target.namespace });
     } catch (reason) {
-      fail(
-        t(
-          `读不到管理 Node ${target.node}，无法确认这台机器：${(reason as Error).message}`,
-          `The management Node ${target.node} cannot be read, so this machine cannot be confirmed: ${(reason as Error).message}`,
-        ),
-      );
+      fail(unreadableText(target.node, reason, t));
       return;
     }
     const refusal = restartRefusal(node, target, t);
@@ -182,18 +192,13 @@ export function useNodeRestart(zh: boolean, onChanged?: () => unknown) {
     } catch (reason) {
       const error = submitFailure(reason, t);
       update(target.key, requestID, { phase: "failed", error });
+      tracked.linger(target.key, requestID);
       fail(`${target.node}: ${error}`);
       return;
     }
     if (!mounted.current) return;
     update(target.key, requestID, { phase: "submitted" });
-    report(
-      t(
-        `已写入整机重启请求 ${requestID}（${target.node}）。急停、故障或其他维护会让它排队，节点配置不成立时会被拒绝；卡片会显示等待、重启中或已重启。`,
-        `The restart request ${requestID} is written for ${target.node}. An emergency stop, a fault or another maintenance holds it back, and a node profile that does not hold refuses it; the card shows waiting, restarting, or restarted.`,
-      ),
-      false,
-    );
+    report(submittedText(target.node, requestID, t), false);
     await onChanged?.();
     observeRestart(tracked, target, requestID, zh, onChanged);
   };

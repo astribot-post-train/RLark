@@ -238,6 +238,20 @@ test("a power-off goes out while the power-on before it is unanswered, and stand
   assert.equal(pending.value, false);
 });
 
+test("a robot a newer request took over is no longer followed for the older one", async () => {
+  const { power, timers, reads, requests } = loadPower(async (robots) => robots.map((robot) => ({ ...robot, status: 200, reason: "" })));
+  const targets = powerTargets(2);
+  await power.set(targets, start);
+  await power.set(targets.slice(0, 1), { desired: "off", action: "power_off", label: "Off" });
+  const first = [...timers.values()];
+  assert.equal(first.length, 2);
+  for (const { callback } of first) await callback();
+  // The older request reads the robot it still owns, the newer one the other.
+  assert.equal(reads.individual, 2);
+  assert.equal(requests.value[targets[0].key].label, "Off");
+  assert.equal(requests.value[targets[1].key].label, "Start drivers");
+});
+
 test("fleet summaries use canonical phases and per-cluster counts", () => {
   const ready = { ...station("robot", "ready"), clusterID: "second" };
   const offline = { ...station("offline", "off"), clusterID: "second",

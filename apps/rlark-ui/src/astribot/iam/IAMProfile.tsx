@@ -98,6 +98,26 @@ function PasswordCard({
   );
 }
 
+function SessionRow({ zh, session, current }: { zh: boolean; session: IAMSessionView; current: boolean }) {
+  const revokedClass = session.revokedAt ? "is-revoked" : "";
+  return (
+    <div className={`iam-profile-session-row ${current ? "is-current" : ""}`}>
+      <span className={`iam-session-dot ${revokedClass}`} />
+      <span className="iam-profile-session-copy">
+        <strong>
+          {session.userAgent || text(zh, "browserSession")}
+          {current && <em>{text(zh, "currentSession")}</em>}
+        </strong>
+        <small>{text(zh, "lastSeen")} · {dateLabel(session.lastSeenAt, zh)}</small>
+        <small>IP · {session.ip}</small>
+      </span>
+      <span className={`iam-session-state ${revokedClass}`}>
+        {text(zh, session.revokedAt ? "revokedSession" : "activeSession")}
+      </span>
+    </div>
+  );
+}
+
 function SessionsCard({
   zh, user, sessions, currentSessionId, activeCount, busy, onRevokeOthers,
 }: {
@@ -126,25 +146,9 @@ function SessionsCard({
         {sessions.length === 0 ? (
           <p>{text(zh, "noSessions")}</p>
         ) : (
-          sessions.map((session) => {
-            const current = session.id === currentSessionId;
-            return (
-              <div className={`iam-profile-session-row ${current ? "is-current" : ""}`} key={session.id}>
-                <span className={`iam-session-dot ${session.revokedAt ? "is-revoked" : ""}`} />
-                <span className="iam-profile-session-copy">
-                  <strong>
-                    {session.userAgent || text(zh, "browserSession")}
-                    {current && <em>{text(zh, "currentSession")}</em>}
-                  </strong>
-                  <small>{text(zh, "lastSeen")} · {dateLabel(session.lastSeenAt, zh)}</small>
-                  <small>IP · {session.ip}</small>
-                </span>
-                <span className={`iam-session-state ${session.revokedAt ? "is-revoked" : ""}`}>
-                  {text(zh, session.revokedAt ? "revokedSession" : "activeSession")}
-                </span>
-              </div>
-            );
-          })
+          sessions.map((session) => (
+            <SessionRow key={session.id} zh={zh} session={session} current={session.id === currentSessionId} />
+          ))
         )}
       </div>
     </section>

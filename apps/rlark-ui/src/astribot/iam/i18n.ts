@@ -125,6 +125,7 @@ const messages = {
   allRoles: ["全部角色", "All roles"],
   allStatuses: ["全部状态", "All statuses"],
   noMatch: ["没有匹配的结果", "No matching results"],
+  clearFilters: ["清除筛选条件", "Clear filters"],
   loading: ["正在加载…", "Loading…"],
   retry: ["重试", "Retry"],
   edit: ["编辑", "Edit"],

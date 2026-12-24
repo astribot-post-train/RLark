@@ -875,7 +875,8 @@ test("the card and dialog gate WHEP on the flag and keep the JPEG stream path", 
   const card = (await Promise.all([
     readFile(new URL("../src/astribot/pages/CameraWall.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/astribot/components/useCameraTransport.ts", import.meta.url), "utf8"),
-    readFile(new URL("../src/astribot/components/useCameraWallMedia.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCameraMjpegStream.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/astribot/components/useCameraSnapshots.ts", import.meta.url), "utf8"),
   ])).join("\n");
   const dialog = (await Promise.all([
     readFile(new URL("../src/astribot/pages/CameraPreviewDialog.tsx", import.meta.url), "utf8"),
