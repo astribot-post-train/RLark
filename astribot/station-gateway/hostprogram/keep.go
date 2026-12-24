@@ -18,6 +18,7 @@ import (
 	"github.com/rlinf/rlark/astribot/station-gateway/statelog"
 	"github.com/rlinf/rlark/astribot/station-gateway/stationapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/digest"
+	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodeapi"
 	"github.com/rlinf/rlark/astribot/station/network/tunneldoc/nodefile"
 )
 
@@ -233,9 +234,9 @@ func (k *Keeper) Run(stop <-chan os.Signal) {
 		// Not part of the pass: the program is replaced whether or not the
 		// machine can be told where Station API is, and the other way round.
 		if k.api.Directory != "" {
-			kept := "keeping " + stationapi.FileName + " for " + k.api.URL
+			kept := "keeping " + nodeapi.PointerFile + " for " + k.api.URL
 			if err := k.api.Store(); err != nil {
-				kept = "keep " + stationapi.FileName + ": " + err.Error()
+				kept = "keep " + nodeapi.PointerFile + ": " + err.Error()
 			}
 			address.Say("", kept)
 		}

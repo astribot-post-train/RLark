@@ -63,16 +63,13 @@ func Redeem(
 
 // WriteDocument leaves in directory the tunnel document the machine was
 // admitted with, and where the tunnel service asks for the one of now
-// (station-gateway, document.go).
+// (station-gateway, stationapi/own.go).
 func WriteDocument(directory, server string, ca, document []byte) error {
-	pointer, _ := json.Marshal(struct {
-		URL string `json:"url"`
-		CA  string `json:"ca"`
-	}{server, "ca.crt"})
+	pointer, _ := json.Marshal(nodeapi.Pointer{URL: server, CA: "ca.crt"})
 	for name, content := range map[string][]byte{
-		"bootstrap.json":   document,
-		"ca.crt":           ca,
-		"station-api.json": append(pointer, '\n'),
+		"bootstrap.json":    document,
+		"ca.crt":            ca,
+		nodeapi.PointerFile: append(pointer, '\n'),
 	} {
 		if err := os.WriteFile(filepath.Join(directory, name), content, 0644); err != nil {
 			return err

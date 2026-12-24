@@ -53,7 +53,7 @@ func newDocumentServer(t *testing.T, directory, document string) *documentServer
 	t.Cleanup(s.Close)
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})
 	pointer, _ := json.Marshal(map[string]string{"url": s.URL + "/", "ca": "ca.crt"})
-	for name, content := range map[string][]byte{"ca.crt": ca, FileName: pointer} {
+	for name, content := range map[string][]byte{"ca.crt": ca, nodeapi.PointerFile: pointer} {
 		if err := os.WriteFile(filepath.Join(directory, name), content, 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +114,7 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	api := &Client{Directory: directory, Key: key}
 	// Without the file the program asks no one, as before there was one.
 	if state := api.takeDocument(computed); state != "" {
-		t.Fatalf("without %s: %q", FileName, state)
+		t.Fatalf("without %s: %q", nodeapi.PointerFile, state)
 	}
 	server := newDocumentServer(t, directory, `{"interface":"st-wg0","names":[{"name":"cp.farm.rlark.internal","address":"10.254.240.12"}]}`)
 	if state := api.takeDocument(computed); !strings.HasPrefix(state, "took another document") || server.requests != 2 {
@@ -161,8 +161,8 @@ func TestOwnDocumentIsStoredWhenItIsAnother(t *testing.T) {
 	if state := api.takeDocument(computed); !strings.HasPrefix(state, "Station API is not reached") {
 		t.Fatalf("server away: %q", state)
 	}
-	os.WriteFile(filepath.Join(directory, FileName), []byte(`{"url":"https://127.0.0.1:1","ca":"missing.crt"}`), 0644)
-	if state := api.takeDocument(computed); !strings.HasPrefix(state, FileName+" is not usable") {
+	os.WriteFile(filepath.Join(directory, nodeapi.PointerFile), []byte(`{"url":"https://127.0.0.1:1","ca":"missing.crt"}`), 0644)
+	if state := api.takeDocument(computed); !strings.HasPrefix(state, nodeapi.PointerFile+" is not usable") {
 		t.Fatalf("no CA: %q", state)
 	}
 	if stored, _ := os.ReadFile(computed); !bytes.Contains(stored, []byte("10.254.240.13")) {

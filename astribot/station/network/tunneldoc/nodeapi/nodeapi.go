@@ -46,6 +46,16 @@ type Document struct {
 	ConfigHash string          `json:"config_hash"`
 }
 
+// PointerFile, beside the tunnel service's configuration, holds a Pointer: the
+// installer lays it on a new machine, the keeper on every machine its pod runs on.
+const PointerFile = "station-api.json"
+
+// Pointer is Station API's address and the file beside this one with its CA.
+type Pointer struct {
+	URL string `json:"url"`
+	CA  string `json:"ca"`
+}
+
 // KeyWindow is how long a new node's key takes to reach its peers.
 // station-controller recomputes every peer's document as soon as the
 // SiteNetwork or an admission changes; an enrolled peer's station-agent asks
