@@ -236,7 +236,7 @@ func (r *MachineReconciler) follow(
 			status.Entry.HostKeyFingerprint = key
 		}
 		status.Phase, status.Problem, status.Message = stationv1alpha1.MachineJoined, "", ""
-	case stationv1alpha1.NodeOperationBlocked, stationv1alpha1.NodeOperationFailed:
+	case stationv1alpha1.NodeOperationBlocked:
 		// Asked for again since: the stopped join gives way to a new one. A rejoin's operation is of the
 		// generation it was asked at too, so a change of hands asked after it stopped replaces it.
 		if machine.Spec.Admit != nil && operation.Annotations[stationv1alpha1.MachineRequestAnnotation] != strconv.FormatInt(machine.Generation, 10) {
@@ -260,12 +260,9 @@ var loginProblems = []string{
 	stationv1alpha1.MachineEntryUnreachable, stationv1alpha1.MachineNodeUnreachable, stationv1alpha1.MachineHubUnreachable,
 }
 
-// stoppedJoin is what a Machine says of its join that stopped.
+// stoppedJoin is what a Machine says of its join that stopped: what the operation was Blocked with.
 func stoppedJoin(operation *stationv1alpha1.NodeOperation) (problem, message string) {
 	progressing := apimeta.FindStatusCondition(operation.Status.Conditions, "Progressing")
-	if progressing == nil {
-		return stationv1alpha1.MachineJoinBlocked, "the join stopped"
-	}
 	if slices.Contains(loginProblems, progressing.Reason) {
 		return progressing.Reason, progressing.Message
 	}

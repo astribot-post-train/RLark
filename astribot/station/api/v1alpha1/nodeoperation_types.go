@@ -113,7 +113,6 @@ const (
 	// Blocked: a stage stopped with a recorded reason; the operation is not taken further.
 	NodeOperationBlocked   = "Blocked"
 	NodeOperationSucceeded = "Succeeded"
-	NodeOperationFailed    = "Failed"
 )
 
 type NodeOperationStatus struct {

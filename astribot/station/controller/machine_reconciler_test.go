@@ -391,6 +391,9 @@ func TestARobotPassesBetweenItsVendorAndRLark(t *testing.T) {
 	finish := func(phase string) {
 		t.Helper()
 		operation.Status.Phase = phase
+		if phase == "Blocked" {
+			operation.Status.Conditions = []metav1.Condition{{Type: "Progressing", Status: metav1.ConditionFalse, Reason: "VendorBusy", LastTransitionTime: metav1.Now()}}
+		}
 		if err := c.Status().Update(ctx, operation); err != nil {
 			t.Fatal(err)
 		}
@@ -601,7 +604,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if after.Spec.Serial != admission.Spec.Serial || after.Spec.ClusterID != admission.Spec.ClusterID || after.Spec.NodeClass != admission.Spec.NodeClass {
 		t.Fatalf("existing NodeAdmission changed: %+v", after.Spec)
 	}
-	operation.Status.Phase = "Failed"
+	operation.Status.Phase = "Blocked"
 	operation.Status.Conditions = []metav1.Condition{{Type: "Progressing", Status: metav1.ConditionFalse, Reason: stationv1alpha1.MachineNodeUnreachable, Message: "the computer behind the entry device did not answer", LastTransitionTime: metav1.Now()}}
 	if err := c.Status().Update(ctx, operation); err != nil {
 		t.Fatal(err)
@@ -629,7 +632,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if stored.Status.RejoinRequestID != "retry-002" || stored.Status.Operation == failedOperation || stored.Status.Problem != "" {
 		t.Fatalf("a new request did not retry the stopped rejoin: %+v", stored.Status)
 	}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: failedOperation}, operation); err != nil || operation.Status.Phase != "Failed" {
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: failedOperation}, operation); err != nil || operation.Status.Phase != "Blocked" {
 		t.Fatalf("the previous failed NodeOperation was not preserved: operation=%+v err=%v", operation.Status, err)
 	}
 	// That rejoin stops too; a change of hands asked after it is an operation of its own (12-08: 291's return).
@@ -637,7 +640,7 @@ func TestJoinedMachineRejoinUsesItsExistingAdmissionAndClassCredentials(t *testi
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents-robots", Name: retried}, operation); err != nil {
 		t.Fatal(err)
 	}
-	operation.Status.Phase = "Failed"
+	operation.Status.Phase = "Blocked"
 	if err := c.Status().Update(ctx, operation); err != nil {
 		t.Fatal(err)
 	}

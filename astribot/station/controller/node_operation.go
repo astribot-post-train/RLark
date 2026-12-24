@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -60,8 +61,8 @@ func (r *NodeOperationReconciler) Reconcile(ctx context.Context, req reconcile.R
 	// administrator retries by asking for a new operation (a new request ID),
 	// which starts at Preflight and cannot race this one. Retrying here would
 	// let a second operation run concurrently.
-	switch op.Status.Phase {
-	case stationv1alpha1.NodeOperationSucceeded, stationv1alpha1.NodeOperationFailed, stationv1alpha1.NodeOperationBlocked:
+	underWay := []string{"", stationv1alpha1.NodeOperationPending, stationv1alpha1.NodeOperationRunning}
+	if !slices.Contains(underWay, op.Status.Phase) {
 		return reconcile.Result{}, nil
 	}
 	clusterID, err := r.Clusters.ClusterOfNamespace(ctx, op.Namespace)
@@ -110,7 +111,7 @@ func (r *NodeOperationReconciler) runStage(ctx context.Context, op *stationv1alp
 	}
 	log.FromContext(ctx).Info("stage done", "node", op.Spec.NodeName, "stage", stage,
 		"seconds", time.Since(op.CreationTimestamp.Time).Round(100*time.Millisecond).Seconds())
-	if err := r.recordStage(ctx, op, target, stage, uid); err != nil {
+	if err := r.recordStage(ctx, target, stage, uid); err != nil {
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{Requeue: true}, nil
@@ -126,10 +127,12 @@ func (r *NodeOperationReconciler) stageFailed(
 	if apierrors.IsConflict(failure) { // another writer got there first: the stage reads again
 		return reconcile.Result{RequeueAfter: handoverPoll}, nil
 	}
-	if r.verifiesAgain(op, stage, failure) {
+	since, _ := r.unanswered.LoadOrStore(op.UID, time.Now())
+	if verifiesAgain(stage, failure, time.Since(since.(time.Time))) {
 		log.FromContext(ctx).Error(failure, "the member API does not answer; the stage looks again", "node", op.Spec.NodeName, "stage", stage)
 		return lookAgain(op), nil
 	}
+	r.unanswered.Delete(op.UID)
 	if err := r.block(ctx, op, stage, failure); err != nil {
 		return reconcile.Result{}, err
 	}
@@ -144,66 +147,58 @@ func lookAgain(op *stationv1alpha1.NodeOperation) reconcile.Result {
 	return reconcile.Result{RequeueAfter: 5 * time.Second}
 }
 
-// verifiesAgain says whether a failed stage is a verification, which changes nothing, that the member API has not
+// verifiesAgain says whether a stage that failed is a verification, which changes nothing, that the member API has not
 // answered for less than verifyPatience.
-func (r *NodeOperationReconciler) verifiesAgain(op *stationv1alpha1.NodeOperation, stage string, failure error) bool {
-	since, _ := r.unanswered.LoadOrStore(op.UID, time.Now())
-	again := slices.Contains(verifyStages, stage) && apiUnanswered(failure) && time.Since(since.(time.Time)) < verifyPatience
-	if !again {
-		r.unanswered.Delete(op.UID)
-	}
-	return again
+func verifiesAgain(stage string, failure error, unanswered time.Duration) bool {
+	return slices.Contains(verifyStages, stage) && apiUnanswered(failure) && unanswered < verifyPatience
 }
 
 // complete ends an operation whose stages are all done.
 func (r *NodeOperationReconciler) complete(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
-	updated := op.DeepCopy()
-	updated.Status.Phase = stationv1alpha1.NodeOperationSucceeded
-	updated.Status.ObservedGeneration = op.Generation
-	now := metav1.Now()
-	updated.Status.CompletedAt = &now
-	if err := r.Client.Status().Patch(ctx, updated, client.MergeFromWithOptions(op, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("complete node operation: %w", err)
-	}
-	return nil
+	return r.writeStatus(ctx, op, "complete node operation", func(status *stationv1alpha1.NodeOperationStatus) {
+		now := metav1.Now()
+		status.Phase, status.CompletedAt = stationv1alpha1.NodeOperationSucceeded, &now
+	})
 }
 
 // block stops the operation at stage with why.
 func (r *NodeOperationReconciler) block(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string, failure error) error {
-	updated := op.DeepCopy()
-	updated.Status.Phase = stationv1alpha1.NodeOperationBlocked
-	updated.Status.ObservedGeneration = op.Generation
-	reason, message := nodeOperationFailureCondition(stage, failure)
-	apimeta.SetStatusCondition(&updated.Status.Conditions, metav1.Condition{
-		Type: "Progressing", Status: metav1.ConditionFalse, Reason: reason, Message: message, ObservedGeneration: op.Generation,
+	return r.writeStatus(ctx, op, "record node operation failure", func(status *stationv1alpha1.NodeOperationStatus) {
+		status.Phase = stationv1alpha1.NodeOperationBlocked
+		reason, message := nodeOperationFailureCondition(stage, failure)
+		apimeta.SetStatusCondition(&status.Conditions, metav1.Condition{
+			Type: "Progressing", Status: metav1.ConditionFalse, Reason: reason, Message: message, ObservedGeneration: op.Generation,
+		})
 	})
-	if err := r.Client.Status().Patch(ctx, updated, client.MergeFromWithOptions(op, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("record node operation failure: %w", err)
-	}
-	return nil
 }
 
-// recordStage says on the operation that stage is done, and the node's UID it found.
-func (r *NodeOperationReconciler) recordStage(ctx context.Context, op, target *stationv1alpha1.NodeOperation, stage, uid string) error {
-	// A stage may write to the operation (Resume records what the robot said): its status goes on top of that.
-	updated := target.DeepCopy()
-	updated.Status.Phase = stationv1alpha1.NodeOperationRunning
-	updated.Status.Stage = stage
-	updated.Status.ObservedGeneration = op.Generation
+// recordStage says on the operation that stage is done, and the node's UID it found. The stage may have written to the
+// operation it was given, target (Resume records what the robot said): the status goes on top of that.
+func (r *NodeOperationReconciler) recordStage(ctx context.Context, target *stationv1alpha1.NodeOperation, stage, uid string) error {
 	message := "Verified node operation stage " + stage
 	if target.Spec.Action == stationv1alpha1.NodeOperationRemove && target.Spec.NodeUID == "" && uid == "" {
-		message += ": the node is not in its cluster; what RLark keeps of " + op.Spec.NodeName + " is cleared"
+		message += ": the node is not in its cluster; what RLark keeps of " + target.Spec.NodeName + " is cleared"
 	}
-	apimeta.SetStatusCondition(&updated.Status.Conditions, metav1.Condition{
-		Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", Message: message, ObservedGeneration: op.Generation,
+	return r.writeStatus(ctx, target, "record node operation stage", func(status *stationv1alpha1.NodeOperationStatus) {
+		status.Phase, status.Stage, status.NodeUID = stationv1alpha1.NodeOperationRunning, stage, cmp.Or(uid, status.NodeUID)
+		apimeta.SetStatusCondition(&status.Conditions, metav1.Condition{
+			Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", Message: message, ObservedGeneration: target.Generation,
+		})
+		// The time of this stage, by which the console tells an operation that hangs: SetStatusCondition keeps the first's.
+		apimeta.FindStatusCondition(status.Conditions, "Progressing").LastTransitionTime = metav1.Now()
 	})
-	// The time of this stage, by which the console tells an operation that hangs: SetStatusCondition keeps the first's.
-	apimeta.FindStatusCondition(updated.Status.Conditions, "Progressing").LastTransitionTime = metav1.Now()
-	if uid != "" {
-		updated.Status.NodeUID = uid
-	}
-	if err := r.Client.Status().Patch(ctx, updated, client.MergeFromWithOptions(target, client.MergeFromWithOptimisticLock{})); err != nil {
-		return fmt.Errorf("record node operation stage: %w", err)
+}
+
+// writeStatus changes the status of the operation as it was read; another writer's change since is a conflict.
+func (r *NodeOperationReconciler) writeStatus(
+	ctx context.Context, read *stationv1alpha1.NodeOperation, what string, change func(*stationv1alpha1.NodeOperationStatus),
+) error {
+	updated := read.DeepCopy()
+	updated.Status.ObservedGeneration = read.Generation
+	change(&updated.Status)
+	patch := client.MergeFromWithOptions(read, client.MergeFromWithOptimisticLock{})
+	if err := r.Client.Status().Patch(ctx, updated, patch); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
 }
