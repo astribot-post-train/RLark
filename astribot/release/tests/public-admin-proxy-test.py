@@ -285,6 +285,9 @@ class PublicProxyTest(unittest.TestCase):
                 status, _, calls = self.request("POST", RESTART, **(self.credentials() | overrides))
                 self.assertEqual(status, expected)
                 self.assertEqual(calls, [])
+        credentials = self.credentials()
+        del credentials["Sec-Fetch-Site"]
+        self.assertEqual(self.request("POST", RESTART, **credentials)[0], 200)
 
     def test_denies_other_methods_paths_and_noncanonical_uris(self):
         denied = [

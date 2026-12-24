@@ -183,8 +183,9 @@ test("admin scan and robot endpoints are in the method-and-path allowlist", () =
   ]) assert.ok(allowlist.includes(route), route);
   assert.match(publicNginx, /location \/rlark\/api\/ \{[\s\S]*?auth_request \/_iam_admin_api;/);
   assert.match(publicNginx, /if \(\$public_admin_access = ""\) \{ return 404; \}/);
-  assert.match(publicNginx, /if \(\$public_admin_bearer = 0\) \{ return 401; \}/);
-  assert.match(publicNginx, /if \(\$public_admin_origin = 0\) \{ return 403; \}/);
+  assert.match(publicNginx, /\$public_write_refusal \{\s+default "";\s+~\^write:0: 401;\s+~\^write:1:0\$ 403;\s+\}/);
+  assert.match(publicNginx, /if \(\$public_write_refusal = 401\) \{ return 401; \}/);
+  assert.match(publicNginx, /if \(\$public_write_refusal = 403\) \{ return 403; \}/);
   assert.match(publicNginx, /proxy_pass \$\{RLARK_GATEWAY_URL\}\$rlark_upstream_uri;/);
   assert.doesNotMatch(publicNginx, /node-events/);
 });
