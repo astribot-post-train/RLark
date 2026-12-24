@@ -165,8 +165,8 @@ func (r *MachineReconciler) keepJoined(
 	ctx context.Context, machine *stationv1alpha1.Machine, class *stationv1alpha1.NodeClass, node machineNode, setUpAnew bool,
 ) (kept bool, err error) {
 	status := &machine.Status
-	held, changesHands, err := r.heldRobot(ctx, machine, node)
-	if err == nil && !held && (node.removed() || setUpAnew) {
+	hands, err := r.handsOf(ctx, machine, node)
+	if err == nil && hands == handsNotTracked && (node.removed() || setUpAnew) {
 		if node.removed() {
 			noNode(status) // it can be admitted again
 		}
@@ -175,7 +175,7 @@ func (r *MachineReconciler) keepJoined(
 	}
 	// Nobody looks at it anew: a problem its class had goes here once the class is repaired.
 	status.Problem, status.Message = "", ""
-	if changesHands {
+	if hands == handsToChange {
 		err = r.startJoin(ctx, machine, class, node.namespace, machine.Spec.Admit.RequestedBy)
 	}
 	return true, err

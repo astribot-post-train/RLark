@@ -180,26 +180,41 @@ func (r *MachineReconciler) createOrRead(
 	return existing, false, nil
 }
 
-// heldRobot says whether a joined machine is a robot that passes between its
-// vendor and RLark, and whether a change of hands was asked for since. Such a
+// robotHands is how a joined machine stands with who is to hold it.
+type robotHands int
+
+const (
+	// handsNotTracked: it does not pass between its vendor and RLark, or its node was removed.
+	handsNotTracked robotHands = iota
+	// handsAsAsked: the one it was admitted for holds it.
+	handsAsAsked
+	// handsToChange: it is to go to the other one, or its handover to its vendor is owed and can be done now.
+	handsToChange
+)
+
+// handsOf says whether a joined machine is a robot that passes between its
+// vendor and RLark, and whether it has to change hands. Such a
 // robot is not looked at anew: its entry device keeps its factory's key, and
 // held by its vendor it has no kubelet that says what node it is.
-func (r *MachineReconciler) heldRobot(
-	ctx context.Context, machine *stationv1alpha1.Machine, node machineNode,
-) (held, asked bool, err error) {
+func (r *MachineReconciler) handsOf(ctx context.Context, machine *stationv1alpha1.Machine, node machineNode) (robotHands, error) {
 	admit := machine.Spec.Admit
 	if admit == nil || admit.Holder == "" || machine.Status.Operation == "" {
-		return false, false, nil
+		return handsNotTracked, nil
 	}
 	holder, err := r.holderOf(ctx, machine, node)
 	if holder == "" || err != nil || node.removed() {
-		return false, false, err
+		return handsNotTracked, err
+	}
+	if holder != admit.Holder {
+		return handsToChange, nil
 	}
 	// Returned without the robot, which answers again (HeldRobotReconciler took the Machine's offline back):
 	// its owed handover is a return of its own.
 	owed := node.admission != nil && node.admission.Annotations[HandoverOwedAnnotation] != ""
-	owedNow := holder == stationv1alpha1.RobotHeldVendor && owed && !admit.Offline
-	return true, holder != admit.Holder || owedNow, nil
+	if owed && holder == stationv1alpha1.RobotHeldVendor && !admit.Offline {
+		return handsToChange, nil
+	}
+	return handsAsAsked, nil
 }
 
 // holderOf is who holds a joined machine: whom its last operation gave it to, or else who its NodeAdmission says;
