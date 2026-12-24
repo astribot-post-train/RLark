@@ -1,5 +1,5 @@
 # SIZE PATH: the node volume of SIZE at PATH, named after its directory, as the installer makes a node's volumes
-# (bootstrap/lib.sh, volume_make and volume_mount): a file of fixed size with an ext4 filesystem in
+# (bootstrap/lib-volumes.sh, volume_make and volume_mount): a file of fixed size with an ext4 filesystem in
 # /var/lib/rlark/volumes, mounted by systemd now and on every boot. Run in the node's own namespaces. A PATH that is a
 # mount already is a volume of its own as it is; a volume once made keeps its size.
 size=$1 path=$2
