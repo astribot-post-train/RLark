@@ -198,6 +198,46 @@ func TestTunnelReleaseRetiresTheRecordForgetsTheMachinesKeyAndStopsTheNetworkPod
 	}
 }
 
+// The removal of an SSH join's node writes nothing unless the enrollment and the cluster both have that very Node, and
+// leaves the admission a later join took over.
+func TestTunnelReleaseAfterAnSSHJoinIsOfItsVeryNode(t *testing.T) {
+	ctx := context.Background()
+	enrollment := &stationv1alpha1.NetworkEnrollment{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "server"},
+		Spec: stationv1alpha1.NetworkEnrollmentSpec{ClusterID: "cluster-a", NodeUID: "node-uid"}}
+	admission := &stationv1alpha1.NodeAdmission{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "server",
+		Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: "join-1"}},
+		Spec: stationv1alpha1.NodeAdmissionSpec{ClusterID: "cluster-a", PublicKey: "key"}}
+	for _, tc := range []struct {
+		name, joinUID, nodeUID, memberUID string
+		want                              error
+		retired, keyKept                  bool
+	}{
+		{"its node", "join-1", "node-uid", "node-uid", nil, true, false},
+		{"no node named", "join-1", "", "node-uid", ErrNodeIdentityChanged, false, true},
+		{"another node enrolled", "join-1", "earlier-uid", "earlier-uid", ErrNodeIdentityChanged, false, true},
+		{"another node in the cluster", "join-1", "node-uid", "later-uid", ErrNodeIdentityChanged, false, true},
+		{"another join's admission", "join-0", "node-uid", "node-uid", nil, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tunnelFixture(t, enrollment.DeepCopy(), admission.DeepCopy())
+			member := kubefake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "server", UID: types.UID(tc.memberUID)}})
+			release := StationTunnelRelease{Reader: c, Writer: asStationController(t, c), Members: nodeMemberClients{"cluster-a": member}}
+			op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, UID: "op-uid",
+				Annotations: map[string]string{stationv1alpha1.SSHJoinUIDAnnotation: tc.joinUID}},
+				Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "cluster-a", NodeName: "server", NodeUID: tc.nodeUID}}
+			if done, err := release.Remove(ctx, op); done != (tc.want == nil) || !errors.Is(err, tc.want) {
+				t.Fatalf("done %v, error %v, want %v", done, err, tc.want)
+			}
+			record, admitted := &stationv1alpha1.NetworkEnrollment{}, &stationv1alpha1.NodeAdmission{}
+			_ = c.Get(ctx, client.ObjectKeyFromObject(enrollment), record)
+			_ = c.Get(ctx, client.ObjectKeyFromObject(admission), admitted)
+			if record.Spec.Retired != tc.retired || (admitted.Spec.PublicKey != "") != tc.keyKept {
+				t.Fatalf("retired %v, key %q", record.Spec.Retired, admitted.Spec.PublicKey)
+			}
+		})
+	}
+}
+
 func TestTunnelReleaseLeavesANodeTheSiteNetworkDeclaresToItsAdministrator(t *testing.T) {
 	network := &stationv1alpha1.SiteNetwork{ObjectMeta: metav1.ObjectMeta{Namespace: "station-system", Name: "default"},
 		Spec: stationv1alpha1.SiteNetworkSpec{Nodes: []stationv1alpha1.SiteNetworkNode{{ClusterID: "cluster-a", NodeName: "hub", PublicKey: "key", Address: "10.254.240.1"}}}}
@@ -269,8 +309,8 @@ func TestARemovedRobotIsAMachineToAdmitAgain(t *testing.T) {
 	}
 }
 
-// A name its cluster has no Node of is removed all the same (nb260706069 11-16:
-// a join that never made a node could neither join nor be removed). The
+// A name its cluster has no Node of is removed all the same: a join that never
+// made a node could otherwise neither join nor be removed. The
 // removal names no UID; its Preflight finds no Node, nothing in the cluster is
 // touched, and what RLark keeps of the name goes: its record is retired, then
 // deleted, and an admission no Machine names is cleared. A Node of the

@@ -65,7 +65,16 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 	if err := s.Check(ctx, op); err != nil {
 		return false, err
 	}
-	answered, err := s.retireEnrollment(ctx, op)
+	enrollment, err := readEnrollment(ctx, s.Reader, op.Namespace, op.Spec.NodeName)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	if op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != "" {
+		if err := s.checkSSHJoinNode(ctx, op, enrollment); err != nil {
+			return false, err
+		}
+	}
+	answered, err := s.retireEnrollment(ctx, op, enrollment)
 	if err != nil {
 		return false, err
 	}
@@ -80,29 +89,26 @@ func (s StationTunnelRelease) Remove(ctx context.Context, op *stationv1alpha1.No
 	return !answered, nil
 }
 
-// retireEnrollment retires the node's enrollment and says whether the network
-// still answers it with a place in the tunnel. An enrollment of another Node
-// of the name is left as it is.
-func (s StationTunnelRelease) retireEnrollment(ctx context.Context, op *stationv1alpha1.NodeOperation) (answered bool, err error) {
-	enrollment, err := readEnrollment(ctx, s.Reader, op.Namespace, op.Spec.NodeName)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return false, err
+// checkSSHJoinNode refuses to clear up after an SSH join whose Node is not, in the enrollment (nil when there is none)
+// and in the cluster, the very one the join made. Nothing has been written yet; stopNetworkPod looks again after.
+func (s StationTunnelRelease) checkSSHJoinNode(
+	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
+) error {
+	if op.Spec.NodeUID == "" || enrollment != nil && enrollment.Spec.NodeUID != op.Spec.NodeUID {
+		return ErrNodeIdentityChanged
 	}
-	enrolled := err == nil
-	if op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != "" {
-		if op.Spec.NodeUID == "" || enrolled && enrollment.Spec.NodeUID != op.Spec.NodeUID {
-			return false, ErrNodeIdentityChanged
-		}
-		// Before anything is written: stopNetworkPod looks again after.
-		if _, _, err := memberNode(ctx, s.Members, op, "member node for peer cleanup"); err != nil {
-			return false, err
-		}
-	}
-	if !enrolled {
-		return false, nil
-	}
-	// A name with no Node in its cluster: the record of it is of no live node.
-	if ofAnotherNode := op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID; ofAnotherNode {
+	_, _, err := memberNode(ctx, s.Members, op, "member node for peer cleanup")
+	return err
+}
+
+// retireEnrollment retires the node's enrollment, nil when it has none, and
+// says whether the network still answers it with a place in the tunnel. An
+// enrollment of another Node of the name is left as it is; one of a name with
+// no Node in its cluster is of no live node.
+func (s StationTunnelRelease) retireEnrollment(
+	ctx context.Context, op *stationv1alpha1.NodeOperation, enrollment *stationv1alpha1.NetworkEnrollment,
+) (answered bool, err error) {
+	if enrollment == nil || op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
 		return false, nil
 	}
 	if !enrollment.Spec.Retired {
@@ -124,6 +130,10 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 	} else if err != nil {
 		return err
 	}
+	joinUID := op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation]
+	if ofAnotherJoin := joinUID != "" && admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != joinUID; ofAnotherJoin {
+		return nil
+	}
 	if op.Spec.NodeUID == "" {
 		if claimed, err := s.claimedByMachine(ctx, op); err != nil {
 			return err
@@ -131,11 +141,8 @@ func (s StationTunnelRelease) releaseAdmission(ctx context.Context, op *stationv
 			return s.deleteAdmission(ctx, admission)
 		}
 	}
-	joinUID := op.Annotations[stationv1alpha1.SSHJoinUIDAnnotation]
-	ofAnotherJoin := joinUID != "" && admission.Annotations[stationv1alpha1.SSHJoinUIDAnnotation] != joinUID
 	removed := cmp.Or(op.Spec.NodeUID, string(op.UID))
-	forgot := admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] == removed
-	if ofAnotherJoin || forgot {
+	if admission.Spec.PublicKey == "" && admission.Annotations[RemovedNodeAnnotation] == removed {
 		return nil
 	}
 	forgotten := admission.DeepCopy()
