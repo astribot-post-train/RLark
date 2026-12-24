@@ -42,7 +42,7 @@ func TestARemovalLogsInNowhere(t *testing.T) {
 	stub := &nodeExecutorStub{done: true, uid: "node-uid"}
 	want := []string{"Preflight", "PowerOff", "Drain", "RemovePeer", "Reset", "DeleteNode", "VerifyRemoval"}
 	for range len(want) + 1 {
-		r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, stub)
+		r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: stub}
 		if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 			t.Fatal(err)
 		}

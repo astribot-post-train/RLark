@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,15 @@ func shellQuote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
+// withVariables is an embedded script with what it reads as shell variables set ahead of it: a name, its value, and so on.
+func withVariables(script string, namesAndValues ...string) string {
+	var assignments strings.Builder
+	for pair := range slices.Chunk(namesAndValues, 2) {
+		assignments.WriteString(pair[0] + "=" + shellQuote(pair[1]) + "\n")
+	}
+	return assignments.String() + script
+}
+
 // RunNodeSSHStream runs a command of trusted code without exposing remote
 // stderr or stdin in errors. Cancellation closes the session.
 func RunNodeSSHStream(ctx context.Context, client *ssh.Client, command string, stdin io.Reader) ([]byte, error) {
@@ -152,13 +162,18 @@ func DialNodeSSH(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 	return nodeSSHHandshake(ctx, conn, cfg)
 }
 
+// refusedLogin says whether a host answered and it came to no login: it refused the account, or showed another key.
+func refusedLogin(err error) bool {
+	var mismatch *SSHHostKeyMismatchError
+	return errors.Is(err, ErrSSHCredentialRejected) || errors.As(err, &mismatch)
+}
+
 // dialBehindJump logs in to the jump host and through it to the host.
 // Closing the client closes the jump host's too.
 func dialBehindJump(ctx context.Context, cfg NodeSSHConfig) (*ssh.Client, error) {
 	jump, err := DialNodeSSH(ctx, *cfg.Jump)
 	if err != nil {
-		var mismatch *SSHHostKeyMismatchError
-		if errors.Is(err, ErrSSHCredentialRejected) || errors.As(err, &mismatch) || errors.Is(err, ErrSSHRelayUnreachable) || ctx.Err() != nil {
+		if refusedLogin(err) || errors.Is(err, ErrSSHRelayUnreachable) || ctx.Err() != nil {
 			return nil, fmt.Errorf("jump host: %w", err)
 		}
 		return nil, fmt.Errorf("%w: %v", ErrSSHJumpUnreachable, err)
@@ -223,9 +238,9 @@ func askRelay(conn net.Conn, address string) (string, error) {
 
 func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*ssh.Client, error) {
 	learns := cfg.HostKeyFingerprint == "" && cfg.Jump != nil && cfg.LearnedHostKey != nil
-	if cfg.Address == "" || cfg.User == "" || cfg.HostKeyFingerprint == "" && !learns {
+	if cfg.HostKeyFingerprint == "" && !learns {
 		_ = conn.Close()
-		return nil, errors.New("SSH address, user and verified host fingerprint are required")
+		return nil, errors.New("a verified SSH host key fingerprint is required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, nodeSSHTimeout)
 	defer cancel()
@@ -247,8 +262,12 @@ func nodeSSHHandshake(ctx context.Context, conn net.Conn, cfg NodeSSHConfig) (*s
 		}
 		return nil
 	}
-	config := &ssh.ClientConfig{User: cfg.User, Auth: []ssh.AuthMethod{ssh.Password(string(cfg.Password))}, HostKeyAlgorithms: cfg.HostKeyAlgorithms, HostKeyCallback: pinHostKey}
-	transport, channels, requests, err := ssh.NewClientConn(conn, cfg.Address, config)
+	transport, channels, requests, err := ssh.NewClientConn(conn, cfg.Address, &ssh.ClientConfig{
+		User:              cfg.User,
+		Auth:              []ssh.AuthMethod{ssh.Password(string(cfg.Password))},
+		HostKeyAlgorithms: cfg.HostKeyAlgorithms,
+		HostKeyCallback:   pinHostKey,
+	})
 	if err != nil {
 		stop()
 		_ = conn.Close()

@@ -54,7 +54,7 @@ func newNodeTest(t *testing.T, now *time.Time, objects ...client.Object) (func()
 		t.Fatal(err)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&stationv1alpha1.NetworkEnrollment{}).WithObjects(objects...).Build()
-	r := NewNodeReconciler(asStationController(t, c), c, testNodeReadiness{ready: true}, DefaultOfflineAfter, func() time.Time { return *now })
+	r := &NodeReconciler{Client: asStationController(t, c), Reader: c, Readiness: testNodeReadiness{ready: true}, Now: func() time.Time { return *now }}
 	key := types.NamespacedName{Namespace: testNamespace, Name: "node-a"}
 	return func() (reconcile.Result, *stationv1alpha1.NetworkEnrollment) {
 		t.Helper()

@@ -127,8 +127,12 @@ func addControllers(manager ctrl.Manager, o options) {
 	readiness := controller.ManagementNodeReadiness{Reader: reader}
 	access := controller.NodeClassAccess{Reader: reader, Namespace: o.secretsNamespace}
 
-	nodes := controller.NewNodeReconciler(writer, reader, readiness, controller.DefaultOfflineAfter, time.Now)
-	must(nodes.SetupWithManager(manager), "register node reconciler")
+	must((&controller.NodeReconciler{
+		Client:    writer,
+		Reader:    reader,
+		Readiness: readiness,
+		Now:       time.Now,
+	}).SetupWithManager(manager), "register node reconciler")
 	// The Kubernetes version of each member and of its nodes' kubelets, on its RLark Nodes (the console's 集群管理).
 	must(manager.Add(&controller.KubernetesVersionReporter{
 		Reader:  reader,
@@ -144,10 +148,12 @@ func addControllers(manager ctrl.Manager, o options) {
 		Namespace: o.siteNetwork.Namespace,
 		Now:       time.Now,
 	}).SetupWithManager(manager), "register Machine reconciler")
-	operations := controller.NewNodeOperationReconciler(writer, reader, registration, nodeLifecycleExecutor(reader, writer, readiness, access, o))
-	// Every robot of a site changes hands at once (a whole site is asked together): each operation is its own machine.
-	operations.Concurrency = 128
-	must(operations.SetupWithManager(manager), "register node operation reconciler")
+	must((&controller.NodeOperationReconciler{
+		Client:   writer,
+		Reader:   reader,
+		Clusters: registration,
+		Executor: nodeLifecycleExecutor(reader, writer, readiness, access, o),
+	}).SetupWithManager(manager), "register node operation reconciler")
 	must((&controller.NodeClassReconciler{Client: writer, Reader: reader}).SetupWithManager(manager), "register NodeClass reconciler")
 	must((&controller.HeldRobotReconciler{
 		Client:   writer,

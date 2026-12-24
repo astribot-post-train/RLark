@@ -61,7 +61,7 @@ func (r *MachineReconciler) startJoinRequest(
 	action, annotations := joinAction(machine, admission, request.holder)
 	annotations[machineRequestAnnotation] = strconv.FormatInt(machine.Generation, 10)
 	if action == stationv1alpha1.NodeOperationJoin && request.holder == RobotHeldVendor {
-		if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), request.holder, false); err != nil {
+		if err := setRobotHolder(ctx, r.Reader, r.Client, client.ObjectKeyFromObject(admission), request.holder); err != nil {
 			return err
 		}
 	}

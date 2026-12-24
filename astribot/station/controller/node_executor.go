@@ -20,12 +20,20 @@ type NodeMemberClientSource interface {
 	Client(context.Context, string) (kubernetes.Interface, error)
 }
 
+func memberClient(ctx context.Context, members NodeMemberClientSource, op *stationv1alpha1.NodeOperation) (kubernetes.Interface, error) {
+	member, err := members.Client(ctx, op.Spec.ClusterID)
+	if err != nil {
+		return nil, fmt.Errorf("connect member cluster: %w", err)
+	}
+	return member, nil
+}
+
 // findNode reads the Node of the operation's name in its member cluster; nil
 // when the cluster has none.
 func findNode(ctx context.Context, members NodeMemberClientSource, op *stationv1alpha1.NodeOperation) (kubernetes.Interface, *corev1.Node, error) {
-	member, err := members.Client(ctx, op.Spec.ClusterID)
+	member, err := memberClient(ctx, members, op)
 	if err != nil {
-		return nil, nil, fmt.Errorf("connect member cluster: %w", err)
+		return nil, nil, err
 	}
 	node, err := member.CoreV1().Nodes().Get(ctx, op.Spec.NodeName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -40,9 +48,9 @@ func findNode(ctx context.Context, members NodeMemberClientSource, op *stationv1
 // memberNode reads the operation's Node in its member cluster. A Node that is
 // not the one the operation is of (another UID, or going) is ErrNodeIdentityChanged.
 func memberNode(ctx context.Context, members NodeMemberClientSource, op *stationv1alpha1.NodeOperation, what string) (kubernetes.Interface, *corev1.Node, error) {
-	member, err := members.Client(ctx, op.Spec.ClusterID)
+	member, err := memberClient(ctx, members, op)
 	if err != nil {
-		return nil, nil, fmt.Errorf("connect member cluster: %w", err)
+		return nil, nil, err
 	}
 	node, err := exactNode(ctx, member, op.Spec.NodeName, types.UID(op.Spec.NodeUID), "read "+what)
 	return member, node, err
@@ -79,71 +87,76 @@ type NodeLifecycleExecutor struct {
 var ErrNodeStageUnavailable = errors.New("node operation stage is not implemented")
 
 // Execute only completes stages whose effects are verified by current state.
-// The stage list of each action (operationStages) says which stages run.
-func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (bool, string, error) {
+// The kind of the operation (kindOf) says which stages run. Those that are not
+// of the clusters' records are the installer's, on the machine.
+func (e *NodeLifecycleExecutor) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (done bool, nodeUID string, err error) {
 	switch stage {
+	case stagePreflight:
+		if op.Spec.Action == "Join" {
+			return e.Installer.Execute(ctx, op, stage)
+		}
+		done, err = e.removalPreflight(ctx, op)
+	case stagePowerOff, stageDrain, stageReset:
+		done, err = e.quietNode(ctx, op, stage)
+	case stageRemovePeer:
+		done, err = e.PeerCleaner.Remove(ctx, op)
+	case stageDeleteNode:
+		done, err = e.deleteNode(ctx, op)
+	case stageVerifyRemoval:
+		done, err = e.verifyRemoval(ctx, op)
 	case stageVerifyNode:
 		return e.verifyNode(ctx, op)
 	case stageVerifyRLark:
 		return e.verifyRLark(ctx, op)
 	case stageSchedulable:
 		return e.schedulable(ctx, op)
-	}
-	if op.Spec.Action == "Join" || stage == stagePark || stage == stageHold {
+	default:
 		return e.Installer.Execute(ctx, op, stage)
 	}
-	// A removal of a name its cluster has no Node of (Preflight found none):
-	// nothing in the cluster is powered off, drained or reset. A machine that
-	// joins again under the name is reset by its installer.
-	if op.Spec.NodeUID == "" && (stage == stagePowerOff || stage == stageDrain || stage == stageReset) {
-		return true, "", nil
-	}
-	switch stage {
-	case stagePreflight:
-		return e.preflight(ctx, op)
-	case stagePowerOff:
-		done, err := e.Power.PowerOff(ctx, op)
-		return done, op.Spec.NodeUID, err
-	case stageDrain:
-		done, err := e.drain(ctx, op)
-		return done, op.Spec.NodeUID, err
-	case stageReset:
-		done, err := e.ResetDriver.Reset(ctx, op)
-		return done, op.Spec.NodeUID, err
-	case stageRemovePeer:
-		done, err := e.PeerCleaner.Remove(ctx, op)
-		return done, op.Spec.NodeUID, err
-	case stageDeleteNode:
-		return e.deleteNode(ctx, op)
-	case stageVerifyRemoval:
-		return e.verifyRemoval(ctx, op)
-	}
-	return false, "", fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
+	return done, op.Spec.NodeUID, err
 }
 
-// preflight records the Node the removal is of and checks it can be removed.
+// removalPreflight records the Node the removal is of and checks it can be removed.
 // Nothing logs in to the machine: a reporting node is reset from inside its cluster.
-func (e *NodeLifecycleExecutor) preflight(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+func (e *NodeLifecycleExecutor) removalPreflight(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
 	_, node, err := findNode(ctx, e.Members, op)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	if node == nil && op.Spec.NodeUID != "" {
-		return false, "", fmt.Errorf("cluster %s has no node %s to remove", op.Spec.ClusterID, op.Spec.NodeName)
+		return false, fmt.Errorf("cluster %s has no node %s to remove", op.Spec.ClusterID, op.Spec.NodeName)
 	}
 	if node != nil {
 		op.Spec.NodeUID = cmp.Or(op.Spec.NodeUID, string(node.UID))
-		if string(node.UID) != op.Spec.NodeUID || node.DeletionTimestamp != nil {
-			return false, "", ErrNodeIdentityChanged
+		if !isInstance(node, op.Spec.NodeUID) {
+			return false, ErrNodeIdentityChanged
 		}
 	}
 	if err := e.PeerCleaner.Check(ctx, op); err != nil {
-		return false, "", fmt.Errorf("verify removal prerequisites: %w", err)
+		return false, fmt.Errorf("verify removal prerequisites: %w", err)
 	}
 	if node != nil && metav1.HasLabel(node.ObjectMeta, controlPlaneLabel) {
-		return false, "", fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
+		return false, fmt.Errorf("%w: control-plane node", ErrNodeDrainBlocked)
 	}
-	return true, op.Spec.NodeUID, nil
+	return true, nil
+}
+
+// quietNode powers the node off, drains it or resets it. A removal of a name
+// its cluster has no Node of (Preflight found none) has nothing there to
+// quiet: a machine that joins again under the name is reset by its installer.
+func (e *NodeLifecycleExecutor) quietNode(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (bool, error) {
+	if op.Spec.NodeUID == "" {
+		return true, nil
+	}
+	switch stage {
+	case stagePowerOff:
+		return e.Power.PowerOff(ctx, op)
+	case stageDrain:
+		return e.drain(ctx, op)
+	case stageReset:
+		return e.ResetDriver.Reset(ctx, op)
+	}
+	return false, fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
 }
 
 // drain takes the node's pods off it, by eviction where a kubelet confirms one:
@@ -165,7 +178,7 @@ func (e *NodeLifecycleExecutor) drain(ctx context.Context, op *stationv1alpha1.N
 // verifyNode is done when the joined Node is Ready. A robot taken over by its
 // kept components registers by itself, and its return deleted the Node it was
 // before: the operation has no UID yet and gets this Node's.
-func (e *NodeLifecycleExecutor) verifyNode(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+func (e *NodeLifecycleExecutor) verifyNode(ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
 	_, node, err := findNode(ctx, e.Members, op)
 	if err != nil {
 		return false, "", err
@@ -173,19 +186,19 @@ func (e *NodeLifecycleExecutor) verifyNode(ctx context.Context, op *stationv1alp
 	if node == nil {
 		return false, op.Status.NodeUID, nil
 	}
-	if node.DeletionTimestamp != nil || op.Status.NodeUID != "" && string(node.UID) != op.Status.NodeUID {
+	if !isInstance(node, cmp.Or(op.Status.NodeUID, string(node.UID))) {
 		return false, "", ErrNodeIdentityChanged
 	}
 	return nodeReady(node), string(node.UID), nil
 }
 
 // verifyRLark is done when RLark has the joined Node, that very instance, as Ready.
-func (e *NodeLifecycleExecutor) verifyRLark(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+func (e *NodeLifecycleExecutor) verifyRLark(ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
 	_, node, err := findNode(ctx, e.Members, op)
 	if err != nil {
 		return false, "", err
 	}
-	if node == nil || string(node.UID) != op.Status.NodeUID || node.DeletionTimestamp != nil {
+	if node == nil || !isInstance(node, op.Status.NodeUID) {
 		return false, "", ErrNodeIdentityChanged
 	}
 	ready, err := e.JoinedReadiness.Ready(ctx, op.Namespace, op.Spec.NodeName, op.Status.NodeUID)
@@ -197,8 +210,9 @@ func (e *NodeLifecycleExecutor) verifyRLark(ctx context.Context, op *stationv1al
 
 // schedulable opens a robot RLark has taken over to its work: held by its
 // vendor it took none.
-func (e *NodeLifecycleExecutor) schedulable(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
-	if err := e.Management.Patch(ctx, managementNode(op.Namespace, op.Spec.NodeName), client.RawPatch(types.MergePatchType, []byte(`{"spec":{"unschedulable":false}}`))); err != nil {
+func (e *NodeLifecycleExecutor) schedulable(ctx context.Context, op *stationv1alpha1.NodeOperation) (done bool, nodeUID string, err error) {
+	open := client.RawPatch(types.MergePatchType, []byte(`{"spec":{"unschedulable":false}}`))
+	if err := e.Management.Patch(ctx, managementNode(op.Namespace, op.Spec.NodeName), open); err != nil {
 		return false, "", fmt.Errorf("open the node to work: %w", err)
 	}
 	return true, op.Status.NodeUID, nil
@@ -208,70 +222,76 @@ func (e *NodeLifecycleExecutor) schedulable(ctx context.Context, op *stationv1al
 // management plane's Node of it, which the node list shows and nothing else
 // removes. One without finalizers is gone with its delete: the stage goes on
 // in the same pass instead of a poll later.
-func (e *NodeLifecycleExecutor) deleteNode(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+func (e *NodeLifecycleExecutor) deleteNode(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
+	if gone, err := e.deleteMemberNode(ctx, op); !gone || err != nil {
+		return false, err
+	}
+	return e.deleteListedNode(ctx, op)
+}
+
+func (e *NodeLifecycleExecutor) deleteMemberNode(ctx context.Context, op *stationv1alpha1.NodeOperation) (gone bool, err error) {
 	member, node, err := findNode(ctx, e.Members, op)
-	if err != nil {
-		return false, "", err
+	switch {
+	case err != nil:
+		return false, err
+	case node == nil:
+		return true, nil
+	case string(node.UID) != op.Spec.NodeUID:
+		return false, ErrNodeIdentityChanged
+	case node.DeletionTimestamp != nil:
+		return false, nil
 	}
-	if node != nil {
-		if string(node.UID) != op.Spec.NodeUID {
-			return false, "", ErrNodeIdentityChanged
-		}
-		if node.DeletionTimestamp != nil {
-			return false, op.Spec.NodeUID, nil
-		}
-		nodes := member.CoreV1().Nodes()
-		if err := nodes.Delete(ctx, node.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &node.UID}}); err != nil && !apierrors.IsNotFound(err) {
-			return false, "", fmt.Errorf("delete node: %w", err)
-		}
-		if _, err := nodes.Get(ctx, node.Name, metav1.GetOptions{}); err == nil {
-			return false, op.Spec.NodeUID, nil
-		} else if !apierrors.IsNotFound(err) {
-			return false, "", fmt.Errorf("read the deleted node: %w", err)
-		}
+	nodes := member.CoreV1().Nodes()
+	ofUID := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &node.UID}}
+	if err := nodes.Delete(ctx, node.Name, ofUID); err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("delete node: %w", err)
 	}
+	_, err = nodes.Get(ctx, node.Name, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("read the deleted node: %w", err)
+	}
+	return err != nil, nil
+}
+
+func (e *NodeLifecycleExecutor) deleteListedNode(ctx context.Context, op *stationv1alpha1.NodeOperation) (gone bool, err error) {
 	listed, err := e.listedNode(ctx, op)
-	if err != nil {
-		return false, "", err
+	switch {
+	case err != nil:
+		return false, err
+	case listed == nil:
+		return true, nil
+	case listed.DeletionTimestamp != nil:
+		return false, nil
 	}
-	if listed == nil {
-		return true, op.Spec.NodeUID, nil
+	asRead := client.Preconditions{UID: &listed.UID, ResourceVersion: &listed.ResourceVersion}
+	if err := e.Management.Delete(ctx, listed, asRead); err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("delete the management plane's Node: %w", err)
 	}
-	if listed.DeletionTimestamp != nil {
-		return false, op.Spec.NodeUID, nil
+	err = e.Management.Get(ctx, client.ObjectKeyFromObject(listed), listed)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("read the management plane's Node: %w", err)
 	}
-	if err := e.Management.Delete(ctx, listed, client.Preconditions{UID: &listed.UID, ResourceVersion: &listed.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
-		return false, "", fmt.Errorf("delete the management plane's Node: %w", err)
-	}
-	if err := e.Management.Get(ctx, client.ObjectKeyFromObject(listed), listed); err == nil {
-		return false, op.Spec.NodeUID, nil
-	} else if !apierrors.IsNotFound(err) {
-		return false, "", fmt.Errorf("read the management plane's Node: %w", err)
-	}
-	return true, op.Spec.NodeUID, nil
+	return err != nil, nil
 }
 
 // verifyRemoval is done when neither cluster has the Node. Its
 // NetworkEnrollment goes last, when nothing of the node is left to report under it.
-func (e *NodeLifecycleExecutor) verifyRemoval(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+func (e *NodeLifecycleExecutor) verifyRemoval(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, error) {
 	_, node, err := findNode(ctx, e.Members, op)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	if node != nil && string(node.UID) != op.Spec.NodeUID {
-		return false, "", ErrNodeIdentityChanged
+		return false, ErrNodeIdentityChanged
 	}
 	if node != nil {
-		return false, op.Spec.NodeUID, nil
+		return false, nil
 	}
-	listed, err := e.listedNode(ctx, op)
-	if err != nil {
-		return false, "", err
+	if listed, err := e.listedNode(ctx, op); listed != nil || err != nil {
+		return false, err
 	}
-	if listed != nil {
-		return false, op.Spec.NodeUID, nil
-	}
-	return e.removeEnrollment(ctx, op)
+	err = e.removeEnrollment(ctx, op)
+	return err == nil, err
 }
 
 // listedNode is the management plane's Node of the operation's Node; nil when
@@ -294,18 +314,19 @@ func (e *NodeLifecycleExecutor) listedNode(ctx context.Context, op *stationv1alp
 	return listed, nil
 }
 
-func (e *NodeLifecycleExecutor) removeEnrollment(ctx context.Context, op *stationv1alpha1.NodeOperation) (bool, string, error) {
+func (e *NodeLifecycleExecutor) removeEnrollment(ctx context.Context, op *stationv1alpha1.NodeOperation) error {
 	enrollment := &stationv1alpha1.NetworkEnrollment{}
 	if err := e.Management.Get(ctx, client.ObjectKey{Namespace: op.Namespace, Name: op.Spec.NodeName}, enrollment); apierrors.IsNotFound(err) {
-		return true, op.Spec.NodeUID, nil
+		return nil
 	} else if err != nil {
-		return false, "", fmt.Errorf("read the node's NetworkEnrollment: %w", err)
+		return fmt.Errorf("read the node's NetworkEnrollment: %w", err)
 	}
 	if op.Spec.NodeUID != "" && enrollment.Spec.NodeUID != op.Spec.NodeUID {
-		return false, "", ErrNodeIdentityChanged
+		return ErrNodeIdentityChanged
 	}
-	if err := e.Management.Delete(ctx, enrollment, client.Preconditions{UID: &enrollment.UID, ResourceVersion: &enrollment.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
-		return false, "", fmt.Errorf("delete the node's NetworkEnrollment: %w", err)
+	asRead := client.Preconditions{UID: &enrollment.UID, ResourceVersion: &enrollment.ResourceVersion}
+	if err := e.Management.Delete(ctx, enrollment, asRead); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete the node's NetworkEnrollment: %w", err)
 	}
-	return true, op.Spec.NodeUID, nil
+	return nil
 }

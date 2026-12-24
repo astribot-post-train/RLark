@@ -88,7 +88,7 @@ func TestAHeldRobotIsANodeThatIsOnlineWhileItsTunnelAnswers(t *testing.T) {
 	if err := c.Status().Update(ctx, record); err != nil {
 		t.Fatal(err)
 	}
-	if live, err := (&NodeReconciler{client: c}).livePeers(ctx, []string{"10.254.240.12"}); err != nil || len(live) != 0 {
+	if live, err := (&NodeReconciler{Client: c}).livePeers(ctx, []string{"10.254.240.12"}); err != nil || len(live) != 0 {
 		t.Fatalf("peers that should have answered: %v %v", live, err)
 	}
 	// A machine without its tunnel is no node yet.

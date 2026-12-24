@@ -68,7 +68,7 @@ func (r *KubeconfigNodeReader) Client(ctx context.Context, clusterID string) (ku
 }
 
 func newMemberClient(kubeconfig []byte) (kubernetes.Interface, error) {
-	config, err := memberclient.RESTConfig(kubeconfig, memberAPITimeout, "invalid kubeconfig")
+	config, err := memberclient.RESTConfig(kubeconfig, memberAPITimeout)
 	if err != nil {
 		return nil, fmt.Errorf("member kubeconfig is not supported: %w", err)
 	}

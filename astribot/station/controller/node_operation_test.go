@@ -56,7 +56,7 @@ func TestNodeOperationFailureIsTerminalUntilANewOperation(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
 	stub := &nodeExecutorStub{done: true}
 	newReconciler := func() *NodeOperationReconciler {
-		r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, stub)
+		r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: stub}
 		return r
 	}
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}
@@ -124,6 +124,60 @@ func TestNodeOperationFailureIsTerminalUntilANewOperation(t *testing.T) {
 	}
 }
 
+// A request to the member API that is lost does not end a join whose machine is installed already; an API that stays
+// away does, and so does an answer that refuses.
+func TestAVerificationLooksAgainWhileTheMemberAPIDoesNotAnswer(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := stationv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1},
+		Spec:   stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin", Holder: RobotHeldRLark},
+		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: stageInstall}}
+	timedOut := fmt.Errorf("read member node: %w", &net.DNSError{IsTimeout: true, Name: "member.example"})
+	reconcileWith := func(t *testing.T, stub *nodeExecutorStub) (*NodeOperationReconciler, func() (reconcile.Result, error), func() stationv1alpha1.NodeOperationStatus) {
+		c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op.DeepCopy()).Build()
+		r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: stub}
+		pass := func() (reconcile.Result, error) {
+			return r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)})
+		}
+		status := func() stationv1alpha1.NodeOperationStatus {
+			stored := &stationv1alpha1.NodeOperation{}
+			if err := c.Get(ctx, client.ObjectKeyFromObject(op), stored); err != nil {
+				t.Fatal(err)
+			}
+			return stored.Status
+		}
+		return r, pass, status
+	}
+
+	for _, lost := range []error{timedOut, context.DeadlineExceeded, apierrors.NewServiceUnavailable("starting"), apierrors.NewInternalError(errors.New("etcd"))} {
+		stub := &nodeExecutorStub{err: lost}
+		_, pass, status := reconcileWith(t, stub)
+		if result, err := pass(); err != nil || result.RequeueAfter != handoverPoll || status().Phase != "Running" {
+			t.Fatalf("%v: %+v %v, phase %s", lost, result, err, status().Phase)
+		}
+		stub.err, stub.done, stub.uid = nil, true, "node-uid"
+		if _, err := pass(); err != nil || status().Stage != stageVerifyNode {
+			t.Fatalf("the API answers again after %v: %v, stage %s", lost, err, status().Stage)
+		}
+	}
+
+	r, pass, status := reconcileWith(t, &nodeExecutorStub{err: timedOut})
+	r.unanswered.Store(op.UID, time.Now().Add(-verifyPatience))
+	if _, err := pass(); err == nil || status().Phase != "Blocked" || status().Conditions[0].Reason != "MemberClusterUnreachable" {
+		t.Fatalf("an API that stays away: %v %+v", err, status())
+	}
+
+	for _, refusal := range []error{ErrNodeIdentityChanged, apierrors.NewForbidden(schema.GroupResource{Resource: "nodes"}, "n", errors.New("no"))} {
+		_, pass, status := reconcileWith(t, &nodeExecutorStub{err: refusal})
+		if _, err := pass(); err == nil || status().Phase != "Blocked" {
+			t.Fatalf("a refusal is no silence: %v, phase %s", err, status().Phase)
+		}
+	}
+}
+
 func TestNodeOperationRejectsWrongClusterAndNodeUID(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
@@ -131,7 +185,7 @@ func TestNodeOperationRejectsWrongClusterAndNodeUID(t *testing.T) {
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid"}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Remove", ClusterID: "other", NodeUID: "old"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
 	stub := &nodeExecutorStub{done: true, uid: "new"}
-	r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, stub)
+	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: stub}
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}
 	if _, err := r.Reconcile(ctx, req); !errors.Is(err, ErrInvalidRegistration) || len(stub.calls) != 0 {
 		t.Fatalf("cluster validation: %v, %v", err, stub.calls)
@@ -198,7 +252,7 @@ func TestEachStageMovesTheTimeOfTheOperationsProgress(t *testing.T) {
 		Status: stationv1alpha1.NodeOperationStatus{Phase: "Running", Stage: "Preflight", Conditions: []metav1.Condition{
 			{Type: "Progressing", Status: metav1.ConditionTrue, Reason: "StageCompleted", LastTransitionTime: metav1.NewTime(first)}}}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
-	r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, &nodeExecutorStub{done: true})
+	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: &nodeExecutorStub{done: true}}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(op)}); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +273,7 @@ func TestAStageThatWritesToItsOperationIsRecorded(t *testing.T) {
 	}
 	op := &stationv1alpha1.NodeOperation{ObjectMeta: metav1.ObjectMeta{Name: "op", Namespace: testNamespace, UID: "op-uid", Generation: 1}, Spec: stationv1alpha1.NodeOperationSpec{Action: "Join", ClusterID: "cluster-a", RequestID: "request", RequestedBy: "admin"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(op).WithObjects(op).Build()
-	r := NewNodeOperationReconciler(asStationController(t, c), c, testRegistrations{testNamespace: "cluster-a"}, operationWritingExecutor{asStationController(t, c)})
+	r := &NodeOperationReconciler{Client: asStationController(t, c), Reader: c, Clusters: testRegistrations{testNamespace: "cluster-a"}, Executor: operationWritingExecutor{asStationController(t, c)}}
 	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: "op"}}); err != nil {
 		t.Fatal(err)
 	}

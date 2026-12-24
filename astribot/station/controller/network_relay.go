@@ -48,17 +48,21 @@ func (r *NetworkReconciler) gatewayRelayCondition(ctx context.Context, spec stat
 	if !enabled {
 		return metav1.Condition{}, false
 	}
-	condition := metav1.Condition{Type: "GatewayRelayReady", Status: metav1.ConditionTrue, Reason: "TokensAvailable", Message: "Gateway relay tokens are configured for discovery-enabled sites"}
+	condition := metav1.Condition{
+		Type: "GatewayRelayReady", Status: metav1.ConditionTrue, Reason: "TokensAvailable",
+		Message: "Gateway relay tokens are configured for discovery-enabled sites",
+	}
+	unavailable := func(reason, remedy string, names []string) {
+		condition.Status, condition.Reason = metav1.ConditionFalse, reason
+		condition.Message = "Gateway relay is unavailable; " + remedy + ": " + strings.Join(names, ", ")
+	}
 	switch {
 	case len(unreadable) > 0:
-		condition.Status, condition.Reason = metav1.ConditionFalse, "SecretUnreadable"
-		condition.Message = "Gateway relay is unavailable; grant read access to Secret(s): " + strings.Join(unreadable, ", ")
+		unavailable("SecretUnreadable", "grant read access to Secret(s)", unreadable)
 	case len(missing) > 0:
-		condition.Status, condition.Reason = metav1.ConditionFalse, "SecretMissing"
-		condition.Message = "Gateway relay is unavailable; create Secret(s): " + strings.Join(missing, ", ")
+		unavailable("SecretMissing", "create Secret(s)", missing)
 	case len(invalid) > 0:
-		condition.Status, condition.Reason = metav1.ConditionFalse, "TokenInvalid"
-		condition.Message = "Gateway relay is unavailable; Secret token must be base64 for 32 random bytes: " + strings.Join(invalid, ", ")
+		unavailable("TokenInvalid", "Secret token must be base64 for 32 random bytes", invalid)
 	}
 	return condition, true
 }

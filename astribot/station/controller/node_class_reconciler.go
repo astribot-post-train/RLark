@@ -96,6 +96,17 @@ func ownLabels(admission *stationv1alpha1.NodeAdmission) []string {
 	return strings.FieldsFunc(admission.Annotations[machineLabelsAnnotation], func(r rune) bool { return r == ',' })
 }
 
+// setOwnLabel gives the machine a value of its own for a label, which its class leaves alone.
+func setOwnLabel(admission *stationv1alpha1.NodeAdmission, key, value string) {
+	if admission.Spec.Labels == nil {
+		admission.Spec.Labels = map[string]string{}
+	}
+	admission.Spec.Labels[key] = value
+	own := append(ownLabels(admission), key)
+	slices.Sort(own)
+	metav1.SetMetaDataAnnotation(&admission.ObjectMeta, machineLabelsAnnotation, strings.Join(slices.Compact(own), ","))
+}
+
 // classLabels are the class's labels with the machine's own over them.
 func classLabels(class *stationv1alpha1.NodeClass, admission *stationv1alpha1.NodeAdmission) map[string]string {
 	own := ownLabels(admission)
@@ -122,35 +133,41 @@ func (r *NodeClassReconciler) labelNode(ctx context.Context, class *stationv1alp
 	} else if err != nil {
 		return fmt.Errorf("read RLark Node %s/%s: %w", admission.Spec.ClusterID, admission.Name, err)
 	}
-	wanted, given := admission.Spec.Labels, node.Annotations[nodeClassLabelsAnnotation]
-	declared := strings.Join(slices.Sorted(maps.Keys(wanted)), ",")
-	labels := map[string]any{}
-	for _, key := range strings.Split(given, ",") {
-		if _, still := wanted[key]; !still && node.Labels[key] != "" {
-			labels[key] = nil
-		}
-	}
-	for key, value := range wanted {
-		if node.Labels[key] != value {
-			labels[key] = value
-		}
-	}
-	change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
+	given := node.Annotations[nodeClassLabelsAnnotation]
+	declared := strings.Join(slices.Sorted(maps.Keys(admission.Spec.Labels)), ",")
+	labels := labelChanges(node.Labels, admission.Spec.Labels, strings.Split(given, ","))
 	shown := ""
 	if node.Spec.DisplayName == "" {
 		shown = displayName(class, admission.Name)
 	}
-	if shown != "" {
-		change["spec"] = map[string]any{"displayName": shown}
-	}
 	if len(labels) == 0 && given == declared && shown == "" {
 		return nil
+	}
+	change := map[string]any{"metadata": map[string]any{"labels": labels, "annotations": map[string]any{nodeClassLabelsAnnotation: declared}}}
+	if shown != "" {
+		change["spec"] = map[string]any{"displayName": shown}
 	}
 	patch, _ := json.Marshal(change)
 	if err := r.Client.Patch(ctx, node, client.RawPatch(types.MergePatchType, patch)); err != nil {
 		return fmt.Errorf("label RLark Node %s/%s as NodeClass %s: %w", admission.Spec.ClusterID, admission.Name, class.Name, err)
 	}
 	return nil
+}
+
+// labelChanges are a merge patch that brings labels to those wanted: nil takes off one that was given and is wanted no more.
+func labelChanges(labels, wanted map[string]string, given []string) map[string]any {
+	changes := map[string]any{}
+	for _, key := range given {
+		if _, still := wanted[key]; !still && labels[key] != "" {
+			changes[key] = nil
+		}
+	}
+	for key, value := range wanted {
+		if labels[key] != value {
+			changes[key] = value
+		}
+	}
+	return changes
 }
 
 // displayName is what the class shows a node of the name as, empty when it says nothing of it.
@@ -204,12 +221,7 @@ func (r *NodeClassReconciler) giveStations(ctx context.Context, class *stationv1
 		}
 		station := freeStation(class, admission, taken)
 		taken[admission.Namespace+"/"+station] = true
-		if admission.Spec.Labels == nil {
-			admission.Spec.Labels = map[string]string{}
-		}
-		admission.Spec.Labels[stationLabel] = station
-		own := slices.Sorted(slices.Values(append(ownLabels(admission), stationLabel)))
-		metav1.SetMetaDataAnnotation(&admission.ObjectMeta, machineLabelsAnnotation, strings.Join(own, ","))
+		setOwnLabel(admission, stationLabel, station)
 		if err := r.Client.Update(ctx, admission); err != nil {
 			return fmt.Errorf("give NodeAdmission %s/%s the Station %s: %w", admission.Namespace, admission.Name, station, err)
 		}

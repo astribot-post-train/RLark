@@ -9,25 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 	"golang.org/x/crypto/ssh"
-	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-// installerStages are the stages of a Join that redeems a NodeAdmission: the
-// machine is installed by the installer an operator's typed command runs.
-var installerStages = []string{stagePreflight, stageUplink, stagePush, stageInstall, stageVerifyNode, stageVerifyRLark, stageVerifyAddons, stageRotateEntryHostKey}
 
 var (
 	//go:embed scripts/start-installer.sh
@@ -35,12 +26,6 @@ var (
 	//go:embed scripts/stale-node-reset.sh
 	staleNodeResetScript string
 )
-
-// addonNameLabel is LabelAddonName of apps/rlark/pkg/addons: the cluster
-// agent puts it on every object an Addon renders, its DaemonSets among them.
-// An Addon's pods carry what its own manifests give them, so they are found
-// through the DaemonSet's selector.
-const addonNameLabel = "rlark.io/addon-name"
 
 var (
 	ErrInstallerFailed        = errors.New("the installer failed on the machine")
@@ -75,51 +60,75 @@ type InstallerJoinDriver struct {
 	digests map[bool]string
 }
 
-func (d *InstallerJoinDriver) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (bool, string, error) {
+// machineStage is one pass of a stage that logs in to the operation's machine.
+type machineStage struct {
+	*InstallerJoinDriver
+	classMachine
+	op *stationv1alpha1.NodeOperation
+}
+
+func (d *InstallerJoinDriver) Execute(ctx context.Context, op *stationv1alpha1.NodeOperation, stage string) (done bool, nodeUID string, err error) {
 	// Hold only writes the NodeAdmission: it reads neither the class nor its passwords.
 	if stage == stageHold {
 		return d.hold(ctx, op)
 	}
-	class, accounts, err := d.Access.class(ctx, op.Spec.NodeClass)
+	machine, err := d.Access.machine(ctx, op.Spec.NodeClass, MachineAddress{
+		Entry:        op.Spec.SSH.Jump.Address,
+		EntryHostKey: op.Spec.SSH.Jump.HostKeyFingerprint,
+		Via:          op.Spec.SSH.Jump.Via,
+		NodeHostKey:  op.Spec.SSH.HostKeyFingerprint,
+	})
 	if err != nil {
 		return false, "", err
 	}
-	defer accounts.clear()
-	at := MachineAddress{Entry: op.Spec.SSH.Jump.Address, EntryHostKey: op.Spec.SSH.Jump.HostKeyFingerprint, Via: op.Spec.SSH.Jump.Via, NodeHostKey: op.Spec.SSH.HostKeyFingerprint}
-	if isRejoin(op) {
-		return d.rejoin(ctx, op, class, accounts, at)
-	}
+	defer machine.accounts.clear()
+	s := machineStage{InstallerJoinDriver: d, classMachine: machine, op: op}
 	switch stage {
+	case stagePreflight:
+		if isRejoin(op) {
+			return s.rejoin(ctx)
+		}
+		return s.preflight(ctx)
+	case stageUplink:
+		return s.uplink(ctx)
+	case stagePush:
+		return s.push(ctx)
+	case stageInstall:
+		return s.install(ctx)
+	case stageVerifyAddons:
+		done, err = d.addonsReady(ctx, op, machine.class.Spec.Addons)
+		return done, op.Status.NodeUID, err
+	case stageRotateEntryHostKey:
+		return s.rotateEntryHostKey(ctx)
 	case stageIdle:
-		return d.idle(ctx, op, class, accounts, at)
+		return s.idle(ctx)
 	case stageResume:
-		return d.resume(ctx, op, class, accounts, at)
+		return s.resume(ctx)
 	case stageDeclare:
 		return d.declare(ctx, op)
 	case stageSettle:
-		return d.settle(ctx, op, class, accounts, at)
+		return s.settle(ctx)
 	case stagePark:
-		return d.park(ctx, op, class, accounts, at)
-	case stagePreflight:
-		return d.preflight(ctx, class, accounts, at)
-	case stageUplink:
-		return d.uplink(ctx, class, accounts, at)
-	case stagePush:
-		return d.push(ctx, op, class, accounts, at)
-	case stageInstall:
-		return d.install(ctx, op, class, accounts, at)
-	case stageVerifyAddons:
-		done, err := d.addonsReady(ctx, op, class.Spec.Addons)
-		return done, op.Status.NodeUID, err
-	case stageRotateEntryHostKey:
-		return d.rotateEntryHostKey(ctx, op, class, accounts, at)
+		return s.park(ctx)
 	}
 	return false, "", fmt.Errorf("%w: %s", ErrNodeStageUnavailable, stage)
 }
 
+func (s machineStage) admissionName() types.NamespacedName {
+	return types.NamespacedName{Namespace: s.op.Namespace, Name: s.op.Spec.Admission}
+}
+
+func (s machineStage) admission(ctx context.Context) (*stationv1alpha1.NodeAdmission, error) {
+	admission := &stationv1alpha1.NodeAdmission{}
+	if err := s.Reader.Get(ctx, s.admissionName(), admission); err != nil {
+		return nil, fmt.Errorf("read NodeAdmission %s: %w", s.op.Spec.Admission, err)
+	}
+	return admission, nil
+}
+
 // preflight checks that the installer can run on the machine.
-func (d *InstallerJoinDriver) preflight(ctx context.Context, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
-	node, sudo, _, err := dialNode(ctx, class, accounts, at)
+func (s machineStage) preflight(ctx context.Context) (done bool, nodeUID string, err error) {
+	node, sudo, _, err := s.dialNode(ctx)
 	if err != nil {
 		return false, "", err
 	}
@@ -131,16 +140,16 @@ func (d *InstallerJoinDriver) preflight(ctx context.Context, class *stationv1alp
 }
 
 // uplink runs the class's uplink setup on the entry device.
-func (d *InstallerJoinDriver) uplink(ctx context.Context, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
-	if class.Spec.Uplink == nil {
+func (s machineStage) uplink(ctx context.Context) (done bool, nodeUID string, err error) {
+	if s.class.Spec.Uplink == nil {
 		return true, "", nil
 	}
-	setup := class.Spec.Uplink.Setup
-	script, err := d.published(setup.Addon, setup.Path)
+	setup := s.class.Spec.Uplink.Setup
+	script, err := s.published(setup.Addon, setup.Path)
 	if err != nil {
 		return false, "", fmt.Errorf("read the uplink setup %s of addon %s: %w", setup.Path, setup.Addon, err)
 	}
-	entry, sudo, err := dialEntry(ctx, class, accounts, at)
+	entry, sudo, err := s.dialEntry(ctx)
 	if err != nil {
 		return false, "", err
 	}
@@ -152,17 +161,17 @@ func (d *InstallerJoinDriver) uplink(ctx context.Context, class *stationv1alpha1
 }
 
 // push sends the installer to the machine unless it has it; done when it has.
-func (d *InstallerJoinDriver) push(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
-	file, digest, err := d.bundle(op.Spec.Holder == RobotHeldVendor)
+func (s machineStage) push(ctx context.Context) (done bool, nodeUID string, err error) {
+	file, digest, err := s.bundle(s.op.Spec.Holder == RobotHeldVendor)
 	if err != nil {
 		return false, "", err
 	}
-	node, sudo, _, err := dialNode(ctx, class, accounts, at)
+	node, sudo, _, err := s.dialNode(ctx)
 	if err != nil {
 		return false, "", err
 	}
 	defer node.Close()
-	have, err := RunNodeSudoScript(ctx, node, installObservationScript+"echo \"installer=$(sha256sum $B/installer.tar 2>/dev/null | cut -d' ' -f1)\"\n", sudo)
+	have, err := RunNodeSudoScript(ctx, node, withVariables(installObservationScript, "WITH_INSTALLER", "true"), sudo)
 	if err != nil {
 		return false, "", fmt.Errorf("read the installer on the machine: %w", err)
 	}
@@ -171,8 +180,8 @@ func (d *InstallerJoinDriver) push(ctx context.Context, op *stationv1alpha1.Node
 		return true, "", nil
 	}
 	// A machine that is this node already is sent nothing: its join installs nothing.
-	if seen.Node == op.Spec.NodeName && seen.Operation != string(op.UID) {
-		_, joined, err := findNode(ctx, d.Members, op)
+	if seen.Node == s.op.Spec.NodeName && seen.Operation != string(s.op.UID) {
+		_, joined, err := findNode(ctx, s.Members, s.op)
 		if joined != nil || err != nil {
 			return joined != nil, "", err
 		}
@@ -182,79 +191,16 @@ func (d *InstallerJoinDriver) push(ctx context.Context, op *stationv1alpha1.Node
 		return false, "", fmt.Errorf("open the installer: %w", err)
 	}
 	defer bundle.Close()
-	if _, err := RunNodeSudoStream(ctx, node, "DIGEST="+digest+"\n"+receiveInstallerScript, sudo, bundle); err != nil {
+	if _, err := RunNodeSudoStream(ctx, node, withVariables(receiveInstallerScript, "DIGEST", digest), sudo, bundle); err != nil {
 		return false, "", fmt.Errorf("send the installer to the machine: %w", err)
 	}
 	return false, "", nil
 }
 
-// addonsReady says whether every Addon the class names has a ready pod of
-// one of its DaemonSets on the node.
-func (d *InstallerJoinDriver) addonsReady(ctx context.Context, op *stationv1alpha1.NodeOperation, addons []string) (bool, error) {
-	if len(addons) == 0 {
-		return true, nil
-	}
-	member, err := d.Members.Client(ctx, op.Spec.ClusterID)
-	if err != nil {
-		return false, fmt.Errorf("connect member cluster: %w", err)
-	}
-	for _, addon := range addons {
-		sets, err := member.AppsV1().DaemonSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: addonNameLabel + "=" + addon})
-		if err != nil {
-			return false, fmt.Errorf("list the DaemonSets of Addon %s: %w", addon, err)
-		}
-		ready := false
-		for _, set := range sets.Items {
-			setReady, err := readyOn(ctx, member, set, op.Spec.NodeName)
-			if err != nil {
-				return false, fmt.Errorf("list the pods of Addon %s: %w", addon, err)
-			}
-			ready = ready || setReady
-		}
-		if !ready {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-// readyOn says whether the DaemonSet has a ready pod on the node.
-func readyOn(ctx context.Context, member kubernetes.Interface, set appsv1.DaemonSet, nodeName string) (bool, error) {
-	pods, err := member.CoreV1().Pods(set.Namespace).List(ctx, metav1.ListOptions{LabelSelector: metav1.FormatLabelSelector(set.Spec.Selector), FieldSelector: "spec.nodeName=" + nodeName})
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool {
-		// The field selector again: not every API in front of a cluster filters by it.
-		return pod.Spec.NodeName == nodeName && pod.DeletionTimestamp == nil && slices.ContainsFunc(pod.Status.Conditions, func(condition corev1.PodCondition) bool {
-			return condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue
-		})
-	}), nil
-}
-
-// published reads a file an addon publishes, in the first of the directories that holds it.
-func (d *InstallerJoinDriver) published(addon, name string) ([]byte, error) {
-	for _, directory := range d.AddonsDirs {
-		root, err := os.OpenRoot(directory)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		data, err := root.ReadFile(filepath.Join(addon, name))
-		_ = root.Close()
-		if !errors.Is(err, os.ErrNotExist) {
-			return data, err
-		}
-	}
-	return nil, os.ErrNotExist
-}
-
 // install runs the installer once. What the machine says of an installer
 // that has run is read; a run whose end is unknown is never started again.
-func (d *InstallerJoinDriver) install(ctx context.Context, op *stationv1alpha1.NodeOperation, class *stationv1alpha1.NodeClass, accounts classAccounts, at MachineAddress) (bool, string, error) {
-	node, sudo, _, err := dialNode(ctx, class, accounts, at)
+func (s machineStage) install(ctx context.Context) (done bool, nodeUID string, err error) {
+	node, sudo, _, err := s.dialNode(ctx)
 	if err != nil {
 		return false, "", err
 	}
@@ -264,35 +210,35 @@ func (d *InstallerJoinDriver) install(ctx context.Context, op *stationv1alpha1.N
 		return false, "", fmt.Errorf("read the machine's installation: %w", err)
 	}
 	seen := parseInstallObservation(output)
-	ranHere := seen.Operation == string(op.UID)
-	held := op.Spec.Holder == RobotHeldVendor // it becomes no node: its installer's end is the stage's
+	ranHere := seen.Operation == string(s.op.UID)
+	held := s.op.Spec.Holder == RobotHeldVendor // it becomes no node: its installer's end is the stage's
 	switch {
 	case seen.Running:
 		return false, "", nil
 	case held && ranHere && seen.Result == "0":
 		return true, "", nil
-	case seen.Node != "" && seen.Node != op.Spec.NodeName:
+	case seen.Node != "" && seen.Node != s.op.Spec.NodeName:
 		return false, "", fmt.Errorf("%w: it is node %s", ErrNodeAlreadyConfigured, seen.Node)
 	case !held && seen.Node != "" && (!ranHere || seen.Result == "0"):
-		return d.existingNode(ctx, op, node, sudo, seen)
+		return s.existingNode(ctx, node, sudo, seen)
 	case ranHere && seen.Result != "":
 		return false, "", fmt.Errorf("%w: %s", ErrInstallerFailed, seen.Failed)
 	case ranHere:
 		return false, "", ErrJoinOutcomeUnknown
 	}
-	return false, "", d.startInstaller(ctx, op, node, sudo)
+	return false, "", s.startInstaller(ctx, node, sudo)
 }
 
-// existingNode answers for a machine that is node op names already: done
+// existingNode answers for a machine that is the operation's node already: done
 // with its UID, or reset when the node was removed while it could not be reached.
-func (d *InstallerJoinDriver) existingNode(ctx context.Context, op *stationv1alpha1.NodeOperation, node *ssh.Client, sudo []byte, seen installObservation) (bool, string, error) {
-	_, joined, err := findNode(ctx, d.Members, op)
+func (s machineStage) existingNode(ctx context.Context, node *ssh.Client, sudo []byte, seen installObservation) (done bool, nodeUID string, err error) {
+	_, joined, err := findNode(ctx, s.Members, s.op)
 	switch {
 	case err != nil:
 		return false, "", err
 	case joined != nil:
 		return true, string(joined.UID), nil
-	case seen.Operation == string(op.UID):
+	case seen.Operation == string(s.op.UID):
 		return false, "", fmt.Errorf("%w: its cluster has no node %s", ErrNodeAlreadyConfigured, seen.Node)
 	}
 	// The node was removed while the machine could not be reached:
@@ -305,30 +251,43 @@ func (d *InstallerJoinDriver) existingNode(ctx context.Context, op *stationv1alp
 
 // startInstaller gives the node's admission a new code and starts the
 // installer with it on the machine.
-func (d *InstallerJoinDriver) startInstaller(ctx context.Context, op *stationv1alpha1.NodeOperation, node *ssh.Client, sudo []byte) error {
-	ca, err := os.ReadFile(d.CAFile)
+func (s machineStage) startInstaller(ctx context.Context, node *ssh.Client, sudo []byte) error {
+	ca, err := os.ReadFile(s.CAFile)
 	if err != nil {
 		return fmt.Errorf("read Station API's CA: %w", err)
 	}
-	code := strings.ToLower(rand.Text())[:24]
-	hash := sha256.Sum256([]byte(code))
-	admission := &stationv1alpha1.NodeAdmission{}
-	if err := d.Reader.Get(ctx, types.NamespacedName{Namespace: op.Namespace, Name: op.Spec.Admission}, admission); err != nil {
-		return fmt.Errorf("read NodeAdmission %s: %w", op.Spec.Admission, err)
-	}
-	now := metav1.NewTime(d.Now())
-	admission.Spec.CodeHash, admission.Spec.ExpiresAt = hex.EncodeToString(hash[:]), metav1.NewTime(now.Add(time.Hour))
-	admission.Spec.PublicKey, admission.Spec.RedeemedAt = "", nil
-	admission.Spec.IssuedBy, admission.Spec.IssuedAt = op.Spec.RequestedBy, &now
-	if err := d.Writer.Update(ctx, admission); err != nil {
-		return fmt.Errorf("give NodeAdmission %s its code: %w", op.Spec.Admission, err)
+	code, err := s.issueCode(ctx)
+	if err != nil {
+		return err
 	}
 	// The code reaches the machine inside this script, on the connection's
 	// stdin: it is in no command line and no log.
-	start := fmt.Sprintf("OPERATION=%s\nRLARK_SERVER=%s\nRLARK_CODE=%s\nRLARK_HOLDER=%s\nSTATION_API_CA=%s\n", shellQuote(string(op.UID)), shellQuote(d.StationAPI),
-		shellQuote(code), shellQuote(op.Spec.Holder), shellQuote(strings.TrimRight(string(ca), "\n"))) + startInstallerScript
+	start := withVariables(startInstallerScript,
+		"OPERATION", string(s.op.UID),
+		"RLARK_SERVER", s.StationAPI,
+		"RLARK_CODE", code,
+		"RLARK_HOLDER", s.op.Spec.Holder,
+		"STATION_API_CA", strings.TrimRight(string(ca), "\n"))
 	if _, err := RunNodeSudoScript(ctx, node, start, sudo); err != nil {
 		return fmt.Errorf("start the installer: %w", err)
 	}
 	return nil
+}
+
+// issueCode opens the node's admission for a new code, which only the machine is told.
+func (s machineStage) issueCode(ctx context.Context) (string, error) {
+	admission, err := s.admission(ctx)
+	if err != nil {
+		return "", err
+	}
+	code := strings.ToLower(rand.Text())[:24]
+	hash, now := sha256.Sum256([]byte(code)), metav1.NewTime(s.Now())
+	spec := &admission.Spec
+	spec.CodeHash, spec.ExpiresAt = hex.EncodeToString(hash[:]), metav1.NewTime(now.Add(time.Hour))
+	spec.PublicKey, spec.RedeemedAt = "", nil
+	spec.IssuedBy, spec.IssuedAt = s.op.Spec.RequestedBy, &now
+	if err := s.Writer.Update(ctx, admission); err != nil {
+		return "", fmt.Errorf("give NodeAdmission %s its code: %w", s.op.Spec.Admission, err)
+	}
+	return code, nil
 }
