@@ -165,9 +165,7 @@ func (g *Gateway) discoveryScan(ctx context.Context, site, startID string) (resu
 		if len(scan.Hubs) == 0 {
 			return discoveryScanRejected{http.StatusConflict, CodeResourceConflict, "no enrolled Hub has received discovery settings for this site"}
 		}
-		if err := stationidentity.StoreDiscoveryScan(rawNetwork, site, scan); err != nil {
-			return err
-		}
+		stationidentity.StoreDiscoveryScan(rawNetwork, site, scan)
 		if _, err := g.stationClient.Resource(stationidentity.SiteNetworkGVR).Namespace(rawNetwork.GetNamespace()).Update(ctx, rawNetwork, metav1.UpdateOptions{}); err != nil {
 			return err
 		}

@@ -29,7 +29,8 @@ func (d *NetworkDocuments) ServeLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, _ := json.Marshal(request.Link)
-	if request.Link.State != "up" && request.Link.State != "down" || len(request.Link.Actions) > nodeapi.MaxLinkActions || len(record) > nodeLinkLimit {
+	known := request.Link.State == "up" || request.Link.State == "down"
+	if !known || len(request.Link.Actions) > nodeapi.MaxLinkActions || len(record) > nodeLinkLimit {
 		writeError(w, http.StatusBadRequest, "invalid link record")
 		return
 	}

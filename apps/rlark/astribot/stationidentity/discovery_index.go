@@ -2,7 +2,6 @@ package stationidentity
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"net"
 	"strconv"
@@ -58,7 +57,7 @@ func (d *NetworkDocuments) discoveryIndex(ctx context.Context, scan *pendingScan
 		return nil, fmt.Errorf("list NodeAdmissions: %w", err)
 	}
 	index.indexAdmissions(admissions.Items)
-	machines, err := listed[v1alpha1.MachineList](ctx, d.Client, MachineGVR, "station-system")
+	machines, err := listed[v1alpha1.MachineList](ctx, d.Client, MachineGVR, stationNamespace)
 	if err != nil {
 		return nil, fmt.Errorf("list Machines: %w", err)
 	}
@@ -170,6 +169,5 @@ func (x *discoveryIndex) name(host nodeapi.Host, ip net.IP, class string) string
 }
 
 func hostKeyMachineName(site, fingerprint string) string {
-	sum := sha256.Sum256([]byte(fingerprint))
-	return fmt.Sprintf("%s-hk%x", site, sum[:6])
+	return site + "-hk" + hexDigest([]byte(fingerprint))[:12]
 }

@@ -46,6 +46,21 @@ type enrollmentRequest struct {
 	Addresses []string `json:"addresses"`
 }
 
+func (r enrollmentRequest) validate() error {
+	if _, valid := wireguardKey(r.PublicKey); !valid {
+		return errors.New("public_key must be a WireGuard public key")
+	}
+	if len(r.Addresses) > 8 {
+		return errors.New("too many addresses")
+	}
+	for _, address := range r.Addresses {
+		if !isIPv4(address) {
+			return errors.New("addresses must be IPv4 addresses")
+		}
+	}
+	return nil
+}
+
 func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 	var req enrollmentRequest
 	if !decodeBody(w, r, &req) {
@@ -56,19 +71,9 @@ func (a *API) enroll(w http.ResponseWriter, r *http.Request, token string) {
 		writeAuthError(w, req.ClusterID, err)
 		return
 	}
-	if _, valid := wireguardKey(req.PublicKey); !valid {
-		writeError(w, http.StatusBadRequest, "public_key must be a WireGuard public key")
+	if err := req.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
-	}
-	if len(req.Addresses) > 8 {
-		writeError(w, http.StatusBadRequest, "too many addresses")
-		return
-	}
-	for _, address := range req.Addresses {
-		if ip := net.ParseIP(address); ip == nil || ip.To4() == nil {
-			writeError(w, http.StatusBadRequest, "addresses must be IPv4 addresses")
-			return
-		}
 	}
 	if !a.EnrollmentLimiter.Allow(e, clock(a.Now)) {
 		w.Header().Set("Retry-After", "1")
@@ -120,7 +125,8 @@ func (s *KubernetesNetworkEnroller) Enroll(ctx context.Context, evidence Evidenc
 		return NetworkEnrollmentAnswer{}, ErrNodeNotRecorded
 	}
 	pending := NetworkEnrollmentAnswer{State: "pending", Reason: "waiting for station-controller"}
-	if spec.PublicKey != request.PublicKey || spec.ObservedSource != request.ObservedSource || !slices.Equal(spec.Addresses, request.Addresses) {
+	recorded := spec.PublicKey == request.PublicKey && spec.ObservedSource == request.ObservedSource && slices.Equal(spec.Addresses, request.Addresses)
+	if !recorded {
 		// The resourceVersion makes a concurrent writer lose instead of
 		// silently replacing a newer report.
 		spec.PublicKey, spec.ObservedSource, spec.Addresses = request.PublicKey, request.ObservedSource, request.Addresses

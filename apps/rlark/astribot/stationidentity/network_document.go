@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -165,8 +164,7 @@ func withGatewayRelayToken(ctx context.Context, client dynamic.Interface, holder
 	}
 	payload["discovery"], _ = json.Marshal(discovery)
 	data, _ := json.Marshal(payload)
-	digest := sha256.Sum256(data)
-	return string(data), hex.EncodeToString(digest[:]), nil
+	return string(data), hexDigest(data), nil
 }
 
 // relayToken is the relay token of an enrolled Hub's site; "" for any other node, and for a site whose token is not
@@ -188,32 +186,43 @@ func relayToken(ctx context.Context, client dynamic.Interface, holder *unstructu
 	return string(token), nil
 }
 
-// holder is the object whose document is the node's that holds the key: its enrollment, read now (the index only
-// says which enrollment it is), or else the admission the machine redeemed and has not yet enrolled from; nil, none.
+// holder is the object whose document is the node's that holds the key: its enrollment, or else the admission
+// the machine redeemed and has not yet enrolled from; nil, none.
 func (d *NetworkDocuments) holder(ctx context.Context, key string) (*unstructured.Unstructured, error) {
-	enrolled, err := d.Enrolled.Lookup(ctx, key)
+	holder, err := d.enrollment(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	holder := enrolled[key]
-	if holder != nil {
-		holder, err = d.Client.Resource(NetworkEnrollmentGVR).Namespace(holder.GetNamespace()).Get(ctx, holder.GetName(), metav1.GetOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return nil, err
-		}
-	}
-	if holder == nil || err != nil || !isEnrolled(holder) {
+	if holder == nil {
 		admitted, err := d.Admitted.Lookup(ctx, key)
 		if err != nil {
 			return nil, err
 		}
-		if holder = admitted[key]; holder == nil {
-			return nil, nil
-		}
+		holder = admitted[key]
 	}
 	// The key may have left the object since it was listed.
-	if nestedString(holder, "status", "publicKey") != key {
+	if holder == nil || nestedString(holder, "status", "publicKey") != key {
 		return nil, nil
 	}
 	return holder, nil
+}
+
+// enrollment is the enrollment the index has for the key, as it is now; nil when it is not Enrolled any more.
+func (d *NetworkDocuments) enrollment(ctx context.Context, key string) (*unstructured.Unstructured, error) {
+	enrolled, err := d.Enrolled.Lookup(ctx, key)
+	if err != nil || enrolled[key] == nil {
+		return nil, err
+	}
+	indexed := enrolled[key]
+	current, err := d.Client.Resource(NetworkEnrollmentGVR).Namespace(indexed.GetNamespace()).Get(ctx, indexed.GetName(), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !isEnrolled(current) {
+		return nil, nil
+	}
+	return current, nil
 }

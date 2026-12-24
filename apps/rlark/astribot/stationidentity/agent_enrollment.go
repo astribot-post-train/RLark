@@ -3,8 +3,6 @@ package stationidentity
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,7 +55,7 @@ func (a *Agent) Enroll(ctx context.Context) (string, error) {
 	if answer.State != "enrolled" || len(answer.Config) == 0 {
 		return answer.State, nil
 	}
-	if digest := sha256.Sum256(answer.Config); hex.EncodeToString(digest[:]) != answer.ConfigHash {
+	if hexDigest(answer.Config) != answer.ConfigHash {
 		return "", errors.New("network configuration does not match its hash")
 	}
 	return answer.State, a.storeNetworkConfig(answer.Config)

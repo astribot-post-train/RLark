@@ -2,9 +2,7 @@ package stationidentity
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -183,7 +181,8 @@ func (b *Bootstrap) registryCachePending(ctx context.Context, clusterID string) 
 	for _, addon := range typed[rlarkv1alpha1.AddonList](list.UnstructuredContent()).Items {
 		status, ready := addon.Status, addon.Status.Phase == rlarkv1alpha1.AddonPhaseReady
 		cache := addon.Spec.AddonName == "site-registry" && addon.Spec.Values["role"] == "cache"
-		if !cache || ready && status.ObservedGeneration == addon.Generation {
+		filled := ready && status.ObservedGeneration == addon.Generation
+		if !cache || filled {
 			continue
 		}
 		if status.Message != "" && !ready {
@@ -284,8 +283,7 @@ func clusterEndpoint(clusterID, text string) (server, caHash string, err error) 
 	if err != nil {
 		return "", "", &RedeemRefusal{fmt.Sprintf(msgBadCACertificate, clusterID, err)}
 	}
-	sum := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
-	return endpoint.Host, "sha256:" + hex.EncodeToString(sum[:]), nil
+	return endpoint.Host, "sha256:" + hexDigest(certificate.RawSubjectPublicKeyInfo), nil
 }
 
 // newJoinToken creates a kubeadm bootstrap token that lives half an hour,

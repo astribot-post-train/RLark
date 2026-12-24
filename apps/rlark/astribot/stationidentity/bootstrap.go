@@ -2,9 +2,7 @@ package stationidentity
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -204,8 +202,7 @@ func (b *Bootstrap) addonFile(addon, path string) ([]byte, error) {
 // admission returns the NodeAdmission the code belongs to, nil if none,
 // and every admission there is.
 func (b *Bootstrap) admission(ctx context.Context, code string) (*v1alpha1.NodeAdmission, []v1alpha1.NodeAdmission, error) {
-	digest := sha256.Sum256([]byte(code))
-	hash := hex.EncodeToString(digest[:])
+	hash := hexDigest([]byte(code))
 	list, err := b.Management.Resource(NodeAdmissionGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("list NodeAdmissions: %w", err)

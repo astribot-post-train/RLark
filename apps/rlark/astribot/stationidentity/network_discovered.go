@@ -78,7 +78,7 @@ func (d *NetworkDocuments) discovered(ctx context.Context, hosts []nodeapi.Host,
 	if err != nil {
 		return false, err
 	}
-	machines, now := d.Client.Resource(MachineGVR).Namespace("station-system"), clock(d.Now)
+	machines, now := d.Client.Resource(MachineGVR).Namespace(stationNamespace), clock(d.Now)
 	for _, host := range hosts {
 		left, err := index.keep(ctx, machines, host, now)
 		if err != nil {
@@ -92,16 +92,17 @@ func (d *NetworkDocuments) discovered(ctx context.Context, hosts []nodeapi.Host,
 // validHost says one reported host is well formed: an IPv4 address, an SSH host key fingerprint and, on the hub's
 // own network, a unicast hardware address.
 func validHost(host nodeapi.Host) bool {
-	ip := net.ParseIP(host.Address)
-	if ip == nil || ip.To4() == nil || !hostKeyPattern.MatchString(host.HostKey) || host.Port < 1 || host.Port > 65535 ||
-		len(host.Banner) > 200 || len(host.HostKeyAlgorithm) > 64 {
-		return false
-	}
-	if host.MAC == "" {
-		return true
+	reachable := isIPv4(host.Address) && host.Port >= 1 && host.Port <= 65535
+	ssh := hostKeyPattern.MatchString(host.HostKey) && len(host.HostKeyAlgorithm) <= 64 && len(host.Banner) <= 200
+	if !reachable || !ssh || host.MAC == "" {
+		return reachable && ssh
 	}
 	mac, err := net.ParseMAC(host.MAC)
 	return err == nil && hardwareAddressPattern.MatchString(strings.ToLower(host.MAC)) && mac[0]&1 == 0
+}
+
+func isIPv4(address string) bool {
+	return net.ParseIP(address).To4() != nil
 }
 
 func validDiscoverySSH(host nodeapi.Host) bool {

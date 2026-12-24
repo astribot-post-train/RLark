@@ -76,7 +76,7 @@ func (x *discoveryIndex) updates(machine *v1alpha1.Machine, host nodeapi.Host, i
 func (x *discoveryIndex) create(ctx context.Context, machines dynamic.ResourceInterface, name, class string) (*v1alpha1.Machine, error) {
 	object, err := machines.Create(ctx, untyped(&v1alpha1.Machine{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Machine"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "station-system"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: stationNamespace},
 		Spec:       v1alpha1.MachineSpec{Site: x.site, Source: "Discovery", NodeClass: class},
 	}), metav1.CreateOptions{})
 	if err == nil && class == "" {
@@ -103,10 +103,11 @@ func (x *discoveryIndex) see(ctx context.Context, machines dynamic.ResourceInter
 	entry := v1alpha1.MachineEntry{Address: host.Address, MAC: strings.ToLower(host.MAC), HostKeyFingerprint: hostKey,
 		Port: int32(host.Port), HostKeyAlgorithm: host.HostKeyAlgorithm, Banner: host.Banner,
 		Via: x.via, LastSeen: &lastSeen, DiscoveryScanID: x.scanID}
-	// A machine that shows up changed is looked at anew.
-	if previous := machine.Status.Entry; previous.Address != entry.Address || previous.Port != entry.Port ||
-		previous.HostKeyFingerprint != hostKey || previous.HostKeyAlgorithm != entry.HostKeyAlgorithm || previous.Via != x.via {
-		machine.Status.InspectedAt = nil
+	previous := machine.Status.Entry
+	moved := previous.Address != entry.Address || previous.Port != entry.Port || previous.Via != entry.Via
+	rekeyed := previous.HostKeyFingerprint != entry.HostKeyFingerprint || previous.HostKeyAlgorithm != entry.HostKeyAlgorithm
+	if moved || rekeyed {
+		machine.Status.InspectedAt = nil // it is looked at anew
 	}
 	machine.Status.Entry = entry
 	if _, err := machines.UpdateStatus(ctx, untyped(machine), metav1.UpdateOptions{}); err != nil {

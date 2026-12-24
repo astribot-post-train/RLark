@@ -43,19 +43,15 @@ func DiscoveryScanFor(network *unstructured.Unstructured, site string) (Discover
 
 // StoreDiscoveryScan sets the latest operation for a site on the object to be
 // updated with its resource version.
-func StoreDiscoveryScan(network *unstructured.Unstructured, site string, scan DiscoveryScan) error {
-	value, err := json.Marshal(scan)
-	if err != nil {
-		return err
-	}
+func StoreDiscoveryScan(network *unstructured.Unstructured, site string, scan DiscoveryScan) {
+	value, _ := json.Marshal(scan)
 	setAnnotation(network, discoveryScanPrefix+site, string(value))
-	return nil
 }
 
 // DiscoveryScanHubSite returns the site of an enrolled Hub with a tunnel.
 func DiscoveryScanHubSite(hub *unstructured.Unstructured) string {
 	status := typed[v1alpha1.NetworkEnrollment](hub.Object).Status
-	if status.Role != "Hub" || status.Phase != v1alpha1.NetworkEnrollmentEnrolled || status.TunnelAddress == "" || hub.GetUID() == "" {
+	if status.Role != "Hub" || status.Phase != v1alpha1.NetworkEnrollmentEnrolled || status.TunnelAddress == "" {
 		return ""
 	}
 	return status.Site
@@ -78,17 +74,12 @@ func (s *pendingScan) deadline() time.Time { return s.StartedAt.Add(DiscoverySca
 
 // pendingDiscoveryScan is the scan outstanding for the Hub enrolled with the key; nil when there is none.
 func (d *NetworkDocuments) pendingDiscoveryScan(ctx context.Context, key string) (*pendingScan, error) {
-	index, err := d.Enrolled.Lookup(ctx, key)
-	if err != nil || index[key] == nil {
-		return nil, err
-	}
-	indexed := index[key]
-	hub, err := d.Client.Resource(NetworkEnrollmentGVR).Namespace(indexed.GetNamespace()).Get(ctx, indexed.GetName(), metav1.GetOptions{})
-	if err != nil {
+	hub, err := d.enrollment(ctx, key)
+	if hub == nil || err != nil {
 		return nil, err
 	}
 	site := DiscoveryScanHubSite(hub)
-	if site == "" || hub.GetUID() != indexed.GetUID() || nestedString(hub, "status", "publicKey") != key {
+	if site == "" || nestedString(hub, "status", "publicKey") != key {
 		return nil, nil
 	}
 	network, err := ReadSiteNetwork(ctx, d.Client)

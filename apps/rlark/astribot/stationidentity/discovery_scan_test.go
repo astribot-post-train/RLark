@@ -39,9 +39,7 @@ func TestDiscoveryScanReportsRequireTargetProofAndFinalBatch(t *testing.T) {
 		}},
 	}}
 	const id = "d3feca83-fccd-435d-b270-82f6072f27c7"
-	if err := StoreDiscoveryScan(network, "lab", DiscoveryScan{ID: id, StartedAt: now, Hubs: []types.UID{"first"}}); err != nil {
-		t.Fatal(err)
-	}
+	StoreDiscoveryScan(network, "lab", DiscoveryScan{ID: id, StartedAt: now, Hubs: []types.UID{"first"}})
 	api, client := testNetworkDocuments(t, &now, enrollment("first", "lab", first), enrollment("other", "office", other), network, class)
 	request := func(node documentNode, path, fields string) *httptest.ResponseRecorder {
 		t.Helper()

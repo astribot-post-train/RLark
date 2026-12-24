@@ -48,7 +48,7 @@ func (r registeredReader) CurrentNodeUID(ctx context.Context, nodeName string) (
 	if err != nil {
 		return "", fmt.Errorf("read current member Node: %w", err)
 	}
-	if node.DeletionTimestamp != nil || node.UID == "" {
+	if node.DeletionTimestamp != nil {
 		return "", ErrIdentityDenied
 	}
 	return string(node.UID), nil
@@ -62,7 +62,8 @@ func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registra
 		return Evidence{}, fmt.Errorf("%w: TokenReview request failed: %w", ErrIdentityUnavailable, err)
 	}
 	user, authenticated := review.Status.User, review.Status.Authenticated && review.Status.Error == ""
-	if !authenticated || user.Username != "system:serviceaccount:"+reg.Namespace+":"+reg.ServiceAccount || user.UID != reg.ServiceAccountUID {
+	ofAgent := user.Username == "system:serviceaccount:"+reg.Namespace+":"+reg.ServiceAccount && user.UID == reg.ServiceAccountUID
+	if !authenticated || !ofAgent {
 		return Evidence{}, errors.New("token review rejected identity")
 	}
 	names, uids := user.Extra["authentication.kubernetes.io/pod-name"], user.Extra["authentication.kubernetes.io/pod-uid"]
@@ -85,7 +86,7 @@ func Authenticate(ctx context.Context, client kubernetes.Interface, reg Registra
 		return Evidence{}, readError("bound Node", err)
 	}
 	registered := string(sa.UID) == reg.ServiceAccountUID && pod.Spec.ServiceAccountName == reg.ServiceAccount && slices.Contains(review.Status.Audiences, reg.Audience)
-	current := string(pod.UID) == uids[0] && node.UID != "" && pod.DeletionTimestamp == nil && sa.DeletionTimestamp == nil && node.DeletionTimestamp == nil
+	current := string(pod.UID) == uids[0] && pod.DeletionTimestamp == nil && sa.DeletionTimestamp == nil && node.DeletionTimestamp == nil
 	if !registered || !current {
 		return Evidence{}, errors.New("the token is not of a current Pod of the registered ServiceAccount on a current Node")
 	}

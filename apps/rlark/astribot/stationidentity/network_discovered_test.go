@@ -21,13 +21,11 @@ func startScan(t *testing.T, client *dynamicfake.FakeDynamicClient, now time.Tim
 	t.Helper()
 	networks := client.Resource(SiteNetworkGVR).Namespace("station-system")
 	network, err := networks.Get(context.Background(), "default", metav1.GetOptions{})
-	if err == nil {
-		err = StoreDiscoveryScan(network, "lab", DiscoveryScan{ID: id, StartedAt: now, Hubs: hubs})
-	}
-	if err == nil {
-		_, err = networks.Update(context.Background(), network, metav1.UpdateOptions{})
-	}
 	if err != nil {
+		t.Fatal(err)
+	}
+	StoreDiscoveryScan(network, "lab", DiscoveryScan{ID: id, StartedAt: now, Hubs: hubs})
+	if _, err = networks.Update(context.Background(), network, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }

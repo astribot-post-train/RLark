@@ -2,11 +2,8 @@ package stationidentity
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"slices"
 	"strings"
 	"time"
@@ -179,7 +176,7 @@ func ValidateIssueAdmission(request *IssueAdmissionRequest) error {
 		return errors.New("node_class must be a DNS label")
 	}
 	for field, value := range map[string]string{"address": request.Address, "uplink": request.Uplink} {
-		if ip := net.ParseIP(value); value != "" && (ip == nil || ip.To4() == nil) {
+		if value != "" && !isIPv4(value) {
 			return fmt.Errorf("%s must be an IPv4 address", field)
 		}
 	}
@@ -212,8 +209,7 @@ func validTaint(taint string) bool {
 // NewJoinCode returns a new join code and its SHA-256 digest.
 func NewJoinCode() (string, string) {
 	code := randomText(JoinCodeLength)
-	digest := sha256.Sum256([]byte(code))
-	return code, hex.EncodeToString(digest[:])
+	return code, hexDigest([]byte(code))
 }
 
 // randomText is a secret of length lower-case letters and digits.

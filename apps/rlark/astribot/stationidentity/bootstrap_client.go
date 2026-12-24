@@ -2,8 +2,6 @@ package stationidentity
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -69,11 +67,7 @@ func (s *BootstrapClient) Digest(ctx context.Context, path string) (string, erro
 		return "", err
 	}
 	defer resp.Body.Close()
-	digest := sha256.New()
-	if _, err := io.Copy(digest, io.LimitReader(resp.Body, 1<<20)); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
+	return streamDigest(io.LimitReader(resp.Body, 1<<20))
 }
 
 // Open streams a bootstrap artifact and returns its content length. It has no time limit of the client's: the

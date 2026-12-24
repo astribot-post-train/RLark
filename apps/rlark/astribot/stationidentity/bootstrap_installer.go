@@ -1,8 +1,6 @@
 package stationidentity
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -63,18 +61,4 @@ func (b *Bootstrap) BundleDigest() (string, error) {
 	}
 	b.bundleDigest, b.bundleStamp = digest, stamp
 	return digest, nil
-}
-
-// fileDigest is the sha256 of a file in hex.
-func fileDigest(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
 }

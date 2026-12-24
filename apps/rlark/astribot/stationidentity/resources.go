@@ -2,8 +2,6 @@ package stationidentity
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"time"
 
 	"github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -25,6 +23,9 @@ var (
 	SiteNetworkGVR       = v1alpha1.GroupVersion.WithResource("sitenetworks")
 )
 
+// stationNamespace holds the SiteNetwork and the Machines on the management plane.
+const stationNamespace = "station-system"
+
 // The rlinf.io resources Station API reads.
 var (
 	RLarkClusterGVR = schema.GroupVersionResource{Group: "rlinf.io", Version: "v1alpha1", Resource: "clusters"}
@@ -34,8 +35,7 @@ var (
 
 // NodeOperationName is the name of the NodeOperation of a request within its cluster.
 func NodeOperationName(clusterID, requestID string) string {
-	digest := sha256.Sum256([]byte(clusterID + "\x00" + requestID))
-	return "node-op-" + hex.EncodeToString(digest[:16])
+	return "node-op-" + hexDigest([]byte(clusterID + "\x00" + requestID))[:32]
 }
 
 // nestedString is the string at fields of object, "" when there is none.
@@ -77,7 +77,7 @@ func setAnnotation(object metav1.Object, key, value string) {
 
 // ReadSiteNetwork reads the SiteNetwork; an empty one when none is declared.
 func ReadSiteNetwork(ctx context.Context, station dynamic.Interface) (*unstructured.Unstructured, error) {
-	network, err := station.Resource(SiteNetworkGVR).Namespace("station-system").Get(ctx, "default", metav1.GetOptions{})
+	network, err := station.Resource(SiteNetworkGVR).Namespace(stationNamespace).Get(ctx, "default", metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return &unstructured.Unstructured{Object: map[string]interface{}{}}, nil
 	}
