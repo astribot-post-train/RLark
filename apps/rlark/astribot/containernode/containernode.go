@@ -62,6 +62,9 @@ type Config struct {
 	// Keepalive, when set, runs on every GPU no container holds, with {gpu}
 	// replaced by its index: the host platform reclaims idle GPUs.
 	Keepalive []string `json:"keepalive,omitempty"`
+	// KeepaliveHeld, when set, is the same for a GPU a container holds: a
+	// server without requests looks idle too. It must yield to the container.
+	KeepaliveHeld []string `json:"keepaliveHeld,omitempty"`
 }
 
 // RDMA is what the node advertises as rdma/hca and how its containers use it.

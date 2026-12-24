@@ -164,6 +164,50 @@ func TestDriverFilesFromLinkerCache(t *testing.T) {
 	}
 }
 
+func TestKeepaliveFollowsWhetherAContainerHoldsTheGPU(t *testing.T) {
+	out := t.TempDir()
+	command := func(name string) []string {
+		return []string{"sh", "-c", "touch " + out + "/" + name + "{gpu}; exec sleep 600"}
+	}
+	g := testGPUs(t, Config{Keepalive: command("free"), KeepaliveHeld: command("held")}, 2)
+	if _, err := g.assign("pod", "main", 1); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- g.keepalive(ctx) }()
+	for _, name := range []string{"held0", "free1"} {
+		waitFor(t, func() bool { _, err := os.Stat(filepath.Join(out, name)); return err == nil })
+	}
+	g.mu.Lock()
+	held := g.keepers[0]
+	g.mu.Unlock()
+
+	// A container that starts again on its GPUs leaves the keeper there.
+	if _, err := g.assign("pod", "main", 1); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-held.done:
+		t.Fatal("keeper of the held GPU stopped")
+	default:
+	}
+
+	if err := g.release("pod"); err != nil {
+		t.Fatal(err)
+	}
+	g.keepaliveRound()
+	<-held.done
+	waitFor(t, func() bool { g.mu.Lock(); defer g.mu.Unlock(); return g.keepers[0] == nil })
+	g.keepaliveRound()
+	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(out, "free0")); return err == nil })
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestKeepaliveRunsOnFreeGPUsAndYieldsToAssignment(t *testing.T) {
 	out := t.TempDir()
 	g := testGPUs(t, Config{Keepalive: []string{"sh", "-c", "echo $$ > " + out + "/{gpu}; exec sleep 600"}}, 2)

@@ -149,6 +149,7 @@ Fleet 和 RLark 仍然要像对其他节点一样经集群往它上面派活：�
 | `provided` | | DaemonSet（`namespace/name`）：它们的 Pod 报为运行中、不启动。 |
 | `registryCAs` | | 镜像仓库 `host:port` 到它证书的 CA 文件；这些仓库直连，不走环境里的代理。 |
 | `keepalive` | | 在没有容器占用的每块 GPU 上运行的命令，`{gpu}` 替换成 `/dev/nvidiaN` 的 N。GPU 分给容器前先停掉它。平台会回收长时间空闲的 GPU。 |
+| `keepaliveHeld` | | 同上，但在有容器占用的每块 GPU 上运行：没有请求的推理服务看起来也是空闲。命令必须能给容器让路。两项都用放在 `<state>/bin/` 的 `astribot/container-node/gpu_keepalive.py`，这一项加 `--held`；什么时候算、占多少显存见它的文件头。 |
 
 ## proot
 
