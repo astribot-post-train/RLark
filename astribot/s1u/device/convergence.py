@@ -68,7 +68,10 @@ class Convergence:
         self.waiting = self.own_work()
         if self.waiting:
             return
-        desired = self.read_label(label)
+        if self.robot.desired.read(label, self.robot.claim()):  # set anew: its steps start over
+            self.robot.mirror()
+            self.up, self.down, self.down_again_at = StepUp(), None, 0.0
+        desired = self.robot.desired.state
         state = self.robot.monitor.state()
         if not state["monitor"]:
             self.waiting = unusable(state)
@@ -76,10 +79,7 @@ class Convergence:
         held = bool(lease and lease.get("held"))
         lowered = held and DESIRED.index(lease["power"]) < DESIRED.index(desired)
         if lowered != (LEASE in self.robot.takers):
-            if lowered:
-                self.robot.take(LEASE)
-            else:
-                self.robot.give_back(LEASE)
+            (self.robot.take if lowered else self.robot.give_back)(LEASE)
         target = lease["power"] if lowered else desired
         down = lowering_step(state, target)
         # A held lease lowers the robot also when it was lowered to its desired state before and started at the
@@ -92,13 +92,6 @@ class Convergence:
             self.robot.desired.keep(desired, target)
             self.converged = False
         self.waiting = self.step_up(state, target, now, lease)
-
-    def read_label(self, label):
-        """The desired state by the Node's ``label``; one set anew starts its steps over."""
-        if self.robot.desired.read(label, self.robot.claim()):
-            self.robot.mirror()
-            self.up, self.down, self.down_again_at = StepUp(), None, 0.0
-        return self.robot.desired.state
 
     def step_up(self, state, target, now, lease):
         """A step up towards ``target``: why none is sent, or ""."""

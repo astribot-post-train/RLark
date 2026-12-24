@@ -182,13 +182,6 @@ class Keeper:
             time.sleep(wait)
 
 
-def learned_servo():
-    try:
-        return Servo(total=json.load(open(SERVO))["sum"])
-    except OSError:  # never trimmed on this machine
-        return Servo()
-
-
 def main():
     profile = kube.profile(os.environ["S1U_NODE_PROFILE"])
     kube.leave_the_robots_cpus(profile)
@@ -202,7 +195,8 @@ def main():
     threading.Thread(target=ntp.serve, args=(profile["S1U_ROS_IP_ADDRESS"],), daemon=True).start()
     # A robot returned to its vendor has no servo: a trim left behind would carry its clock off for good.
     signal.signal(signal.SIGTERM, lambda *_: (untrim(), os._exit(0)))
-    Keeper(source, profile["S1U_VENDOR_DRIVER"], learned_servo()).keep()
+    learned = json.load(open(SERVO))["sum"] if os.path.exists(SERVO) else 0.0  # none: never trimmed on this machine
+    Keeper(source, profile["S1U_VENDOR_DRIVER"], Servo(total=learned)).keep()
 
 
 if __name__ == "__main__":

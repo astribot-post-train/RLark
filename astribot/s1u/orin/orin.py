@@ -97,7 +97,10 @@ class Orin:
             return dict(result, label="login_failed", error=refused)
         result["serial"] = self.login.ssh(key, "tr -d '\\0' < /proc/device-tree/serial-number").stdout.decode().strip()
         self.trust.record_serial(result["serial"])
-        self.end_stopped_process(key)
+        # S1U_ORIN_STOPPED, and its line in the vendor's launcher commented out.
+        ended = self.login.run(key, "remote/end_stopped.sh", self.stopped, self.launcher).stdout.decode().strip()
+        if ended:
+            print("Ended on the Orin: %s" % ended.replace("\n", "; "), flush=True)
         host_steps, facts = orin_host.keep_host(self, key)
         adb_steps = orin_keys.place_adb_key(self.login, key)
         key_steps, ssh_keys = orin_keys.place_operator_keys(self.login, key)
@@ -115,12 +118,6 @@ class Orin:
                          facts["time_chain_down"], facts["time_chain_log"] or "none"))
             return dict(result, label="time_chain_down", error=error, waiting=waiting)
         return dict(result, label="updating" if waiting else "ok", error=None, waiting=waiting)
-
-    def end_stopped_process(self, key):
-        """S1U_ORIN_STOPPED ended, and its line in the vendor's launcher commented out."""
-        ended = self.login.run(key, "remote/end_stopped.sh", self.stopped, self.launcher).stdout.decode().strip()
-        if ended:
-            print("Ended on the Orin: %s" % ended.replace("\n", "; "), flush=True)
 
     def remove(self, key):
         """Takes back what converge placed on the Orin, the x86's login last; ``key`` is the trusted host key, None

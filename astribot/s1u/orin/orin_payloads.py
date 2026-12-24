@@ -45,16 +45,14 @@ def place(orin, key, power_mode, camera_timestamps):
     questions = {name: "cat ~/rl/%s/VERSION 2>/dev/null" % name for name in orin.payloads}
     on = orin.login.read(key, dict(declared=DECLARED, **questions))
     steps, waiting = [], []
-    if power_mode != "0000":
-        if allowed:
-            steps.append(set_power_mode(orin.login, key, power_mode))
-        else:
-            waiting.append("the MAXN power mode starts with the robot's maintenance")
-    if camera_timestamps == "vendor":
-        if allowed:
-            steps.append(patch_cameras(orin, key))
-        else:
-            waiting.append("the camera timestamps start with the robot's maintenance")
+    if power_mode != "0000" and allowed:
+        steps.append(set_power_mode(orin.login, key, power_mode))
+    elif power_mode != "0000":
+        waiting.append("the MAXN power mode starts with the robot's maintenance")
+    if camera_timestamps == "vendor" and allowed:
+        steps.append(patch_cameras(orin, key))
+    elif camera_timestamps == "vendor":
+        waiting.append("the camera timestamps start with the robot's maintenance")
     states = {}
     for name, (version, _) in orin.payloads.items():
         switched, running, waits = switch(orin, key, name, on[name] or "none", allowed)
