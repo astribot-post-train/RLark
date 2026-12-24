@@ -114,10 +114,7 @@ func (g *Gateway) handleRevokeCertificateViaServer(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, CodeInvalidRequestBody, "certificate identity is required")
 		return
 	}
-	if answerRefusal(c, g.revokeOnServer(c.Request.Context(), req)) {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"persisted": true})
+	respondResult(c, gin.H{"persisted": true}, g.revokeOnServer(c.Request.Context(), req))
 }
 
 // revokeOnServer passes the certificate's identity on; nil once the Server has stored its revocation.

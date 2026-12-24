@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"net/http"
-
 	"github.com/gin-gonic/gin"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/classaccess"
@@ -15,10 +13,7 @@ func (g *Gateway) classAccess() classaccess.Service {
 // handleGetNodeClassAccess answers GET /api/v1/station/node-classes/{name}/access.
 func (g *Gateway) handleGetNodeClassAccess(c *gin.Context) {
 	access, refused := g.classAccess().Read(c.Request.Context(), c.Param("name"))
-	if answerRefusal(c, refused) {
-		return
-	}
-	c.JSON(http.StatusOK, access)
+	respondResult(c, access, refused)
 }
 
 // handleSetNodeClassAccess answers PUT /api/v1/station/node-classes/{name}/access: the password of the class's computers
@@ -29,8 +24,5 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 		return
 	}
 	access, refused := g.classAccess().Enter(c.Request.Context(), c.Param("name"), request, actorOf(c))
-	if answerRefusal(c, refused) {
-		return
-	}
-	c.JSON(http.StatusOK, access)
+	respondResult(c, access, refused)
 }

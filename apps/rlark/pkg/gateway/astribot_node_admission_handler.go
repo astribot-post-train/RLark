@@ -126,10 +126,7 @@ func (g *Gateway) handleRevokeNodeAdmission(c *gin.Context) {
 		return
 	}
 	view, refused := g.admissionService().Revoke(c.Request.Context(), actorOf(c), admission)
-	if answerRefusal(c, refused) {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"admission": view})
+	respondResult(c, gin.H{"admission": view}, refused)
 }
 
 func (g *Gateway) existingNodeAdmission(c *gin.Context) (*stationv1alpha1.NodeAdmission, bool) {

@@ -34,9 +34,6 @@ var refusalCodes = map[int]string{
 	http.StatusInternalServerError: CodeInternalError,
 }
 
-// noRedirect is the CheckRedirect of the clients that answer a redirect as it is: what they send is for one host alone.
-func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-
 // validNodeKey says whether a Node can have the namespace and name.
 func validNodeKey(namespace, name string) bool {
 	return len(validation.IsDNS1123Subdomain(name)) == 0 && len(validation.IsDNS1123Label(namespace)) == 0
@@ -54,6 +51,13 @@ func answerRefusal(c *gin.Context, refused *refuse.Refusal) bool {
 		respondRefusal(c, refused)
 	}
 	return refused != nil
+}
+
+// respondResult answers what the request asked for, or why it is refused.
+func respondResult(c *gin.Context, result any, refused *refuse.Refusal) {
+	if !answerRefusal(c, refused) {
+		c.JSON(http.StatusOK, result)
+	}
 }
 
 // respondUnavailable answers a failure of what the request needs asked.

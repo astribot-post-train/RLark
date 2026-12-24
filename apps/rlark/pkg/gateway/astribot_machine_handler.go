@@ -56,10 +56,7 @@ func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 
 func respondMachineChanged(c *gin.Context, change func(ctx context.Context, name, actor string) *refuse.Refusal) {
 	name := c.Param("name")
-	if answerRefusal(c, change(c.Request.Context(), name, actorOf(c))) {
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"name": name})
+	respondResult(c, gin.H{"name": name}, change(c.Request.Context(), name, actorOf(c)))
 }
 
 // handleListMachines answers GET /api/v1/station/machines?site=&phase=, newest sighting first, with the classes.

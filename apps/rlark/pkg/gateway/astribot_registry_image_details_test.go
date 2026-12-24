@@ -15,7 +15,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes/fake"
-	"k8s.io/utils/lru"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/pkg/configs"
@@ -123,12 +122,11 @@ func newRegistryDetailsFixture(t *testing.T, tags string) *registryDetailsFixtur
 	require.NoError(t, err)
 	secret, err := buildImageRegistryReplicationSecret("management", "ir-0123456789abcdef", credential)
 	require.NoError(t, err)
-	client := server.Client()
-	// Mirror the production client, which never follows registry redirects.
-	client.CheckRedirect = noRedirect
+	registries := registry.NewBrowser([]string{address})
+	registries.HTTP.Transport = server.Client().Transport
 	gateway := &Gateway{
-		config:    Config{KubeClientConfig: configs.KubernetesClientConfig{Namespace: "management"}, AstribotConfig: AstribotConfig{RegistryBrowseAllowedHosts: []string{address}}},
-		rawClient: fake.NewSimpleClientset(secret), astribotState: astribotState{registryHTTPClient: client, registryImages: lru.New(16)},
+		config:    Config{KubeClientConfig: configs.KubernetesClientConfig{Namespace: "management"}},
+		rawClient: fake.NewSimpleClientset(secret), astribotState: astribotState{registries: registries},
 		jwtSigningKey: []byte("01234567890123456789012345678901"),
 	}
 	f.router = gin.New()

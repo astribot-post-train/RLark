@@ -12,10 +12,10 @@ import (
 	"github.com/spf13/pflag"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
-	"k8s.io/utils/lru"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/camerarelay"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
+	"github.com/rlinf/rlark/apps/rlark/astribot/registry"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationclient"
 	"github.com/rlinf/rlark/apps/rlark/astribot/storageconfig"
 	"github.com/rlinf/rlark/apps/rlark/astribot/submission"
@@ -28,15 +28,10 @@ type astribotState struct {
 	networkSummary   nodeNetworkSummaryClient
 	stationBootstrap workflow.Bootstrap
 
-	// registryHTTPClient browses registries: no proxy, no redirects.
-	registryHTTPClient *http.Client
+	registries *registry.Browser
 
 	// vendorCameraClient passes a vendor page's camera offer on to a robot's Orin.
 	vendorCameraClient *http.Client
-
-	// registryImages caches image metadata by registry, repository and manifest digest: a digest is a content
-	// address, so an entry never goes stale; tags are resolved every time.
-	registryImages *lru.Cache
 
 	provisioningWorkflow *workflow.Service
 	cameraStreams        camerarelay.Limiter
@@ -95,13 +90,8 @@ func (c *AstribotConfig) setupFlags(fs *pflag.FlagSet) {
 
 // setupAstribot is NewGateway's part for our state.
 func (g *Gateway) setupAstribot() {
-	g.registryImages = lru.New(registryImageCacheEntries)
 	g.vendorCameraClient = &http.Client{Timeout: 15 * time.Second}
-	g.registryHTTPClient = &http.Client{
-		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
-		Timeout:       15 * time.Second,
-		CheckRedirect: noRedirect,
-	}
+	g.registries = registry.NewBrowser(g.config.RegistryBrowseAllowedHosts)
 }
 
 // initAstribot is init's part for our clients, right after the Kubernetes clients.
