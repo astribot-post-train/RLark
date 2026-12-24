@@ -4,7 +4,13 @@ import type { stationClusterLabels, StationMember } from "../../lib/stationOverv
 import type { StationTelemetryPath } from "../../lib/stationTelemetry";
 import type { StationLinkHistory } from "./linkHistory";
 import { stationLinkNeedsAttention, stationLinkPriority } from "./linkMetrics";
-import { buildStationMap, rankStationLinks, stationLinkRows, type StationLinkRow, type StationNodeSelection } from "./stationMap";
+import {
+  buildStationMap,
+  rankStationLinks,
+  stationLinkRows,
+  type StationLinkRow,
+  type StationNodeSelection,
+} from "./stationMap";
 import { StationLinkTrends } from "./StationLinkCharts";
 import { StationLinkDistribution } from "./StationLinkDistribution";
 import { StationLinkStatsTable } from "./StationLinkStatsTable";
@@ -22,18 +28,22 @@ import "./station-link-distribution.css";
 // path is the node pair chosen on a link; without one the first pair is shown.
 type Selection = { kind: "link" | "site"; id: string; path?: string };
 
-function useElementWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
+/** The zoom chosen over the scale that fits the drawing to its frame, and what keeps its text from growing with it. */
+function useMapScale(sceneWidth: number) {
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(0);
+  const [zoom, setZoom] = useState(100);
   useEffect(() => {
-    const element = ref.current!;
-    const measure = () => setWidth(element.clientWidth);
+    const element = canvasRef.current!;
+    const measure = () => setCanvasWidth(element.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return { ref, width };
+  const fitScale = canvasWidth ? Math.min(1.2, Math.max(0.85, canvasWidth / sceneWidth)) : 1;
+  const renderScale = (fitScale * zoom) / 100;
+  return { canvasRef, zoom, setZoom, renderScale, textScale: Math.min(1, 1.2 / renderScale) };
 }
 
 /** The links the overview lists: the worst of those with issues, or of all when none has any. */
@@ -55,16 +65,23 @@ function useMapSelection(id: string) {
       requestAnimationFrame(() => inspectorRef.current?.scrollIntoView({ block: "nearest" }));
     }
   };
+  const showLink = (linkID: string) => setSelection({ kind: "link", id: linkID });
   const selectLink = (linkID: string) => {
-    setSelection({ kind: "link", id: linkID });
+    showLink(linkID);
     revealInspector();
   };
+  const inspectLink = (linkID: string) => {
+    selectLink(linkID);
+    requestAnimationFrame(() => inspectorRef.current?.focus());
+  };
+  const selectSite = (site: string) => setSelection({ kind: "site", id: site });
+  const selectPath = (path: string) => setSelection({ ...selection!, path });
   // Focus goes to what was open on the map: the list button that may have opened a link is gone by then.
   const close = () => {
     setSelection(undefined);
     requestAnimationFrame(() => document.getElementById(`${id}-${selection?.kind}-${selection?.id}`)?.focus());
   };
-  return { inspectorRef, selection, setSelection, selectLink, close };
+  return { inspectorRef, selection, showLink, selectLink, inspectLink, selectSite, selectPath, close };
 }
 
 function useStationLinks(
@@ -99,13 +116,11 @@ export function StationMap({
   const distributionID = `${id}-node-distribution`;
   const siteNetworkID = `${id}-site-network`;
   const mapRef = useRef<HTMLDivElement>(null);
-  const canvas = useElementWidth();
-  const { inspectorRef, selection, setSelection, selectLink, close } = useMapSelection(id);
+  const { inspectorRef, selection, close, ...pick } = useMapSelection(id);
   const [alerts, setAlerts] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [zoom, setZoom] = useState(100);
-
   const { scene, links, ranked } = useStationLinks(paths, inventory, labels.site, alerts);
+  const { canvasRef, zoom, setZoom, renderScale, textScale } = useMapScale(scene.width);
   const selected = selection?.kind === "link" ? links.find(({ edge }) => edge.id === selection.id) : undefined;
   const selectedSite = selection?.kind === "site" ? scene.cards.find((card) => card.id === selection.id) : undefined;
 
@@ -114,10 +129,6 @@ export function StationMap({
     if (document.fullscreenElement === mapRef.current) void document.exitFullscreen().then(open, open);
     else open();
   };
-
-  const fitScale = canvas.width ? Math.min(1.2, Math.max(0.85, canvas.width / scene.width)) : 1;
-  const renderScale = (fitScale * zoom) / 100;
-  const textScale = Math.min(1, 1.2 / renderScale);
 
   return (
     <div
@@ -133,19 +144,18 @@ export function StationMap({
       <StationMapLegend zh={zh} />
       <div className="station-map-body">
         <StationMapCanvas
-          id={id} canvasRef={canvas.ref} zh={zh} paused={paused} renderScale={renderScale}
+          id={id} canvasRef={canvasRef} zh={zh} paused={paused} renderScale={renderScale}
           scene={scene} links={links} history={history} now={now} siteLabel={labels.site}
           selectedLinkID={selected?.edge.id} selectedSiteID={selectedSite?.id}
-          onSelectLink={selectLink}
-          onSelectSite={(site) => setSelection({ kind: "site", id: site })}
+          onSelectLink={pick.selectLink} onSelectSite={pick.selectSite}
         />
         <StationMapInspector
           id={id} inspectorRef={inspectorRef} zh={zh}
           distributionID={distributionID} siteNetworkID={siteNetworkID}
           alerts={alerts} links={links} {...linksToWatch(ranked)} siteLabel={labels.site}
           selected={selected} selectedSite={selectedSite} pathKey={selection?.path}
-          onPathKey={(path) => setSelection({ ...selection!, path })}
-          onSelectLink={selectLink} onClose={close} onInspect={inspect}
+          onPathKey={pick.selectPath}
+          onSelectLink={pick.selectLink} onClose={close} onInspect={inspect}
           onExpandAll={() => setExpanded(true)}
         />
       </div>
@@ -166,7 +176,7 @@ export function StationMap({
         {!selectedSite && (
           <StationLinkTrends
             links={ranked} selected={selected?.edge.id} history={history} now={now} zh={zh}
-            onSelect={(linkID) => setSelection({ kind: "link", id: linkID })}
+            onSelect={pick.showLink}
           >
             {selected && (
               <StationLinkDistribution
@@ -179,10 +189,7 @@ export function StationMap({
         <StationLinkStatsTable
           id={id} links={ranked} selectedLinkID={selected?.edge.id} zh={zh}
           expanded={expanded} onToggleExpand={() => setExpanded(!expanded)}
-          onSelectLink={(linkID) => {
-            selectLink(linkID);
-            requestAnimationFrame(() => inspectorRef.current?.focus());
-          }}
+          onSelectLink={pick.inspectLink}
         />
       </div>
     </div>

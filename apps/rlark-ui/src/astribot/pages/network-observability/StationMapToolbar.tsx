@@ -4,6 +4,42 @@ import { bilingual } from "../../i18n";
 import { FullscreenButton } from "./FullscreenButton";
 import { stationLinkStatuses } from "./linkText";
 
+function ZoomControl({ zoom, zh, onZoom }: {
+  zoom: number;
+  zh: boolean;
+  onZoom: (percent: number) => void;
+}) {
+  const t = bilingual(zh);
+  return (
+    <div className="station-map-zoom" role="group" aria-label={t("缩放", "Zoom")}>
+      <button
+        type="button"
+        aria-label={t("缩小", "Zoom out")}
+        disabled={zoom <= 60}
+        onClick={() => onZoom(zoom - 20)}
+      >
+        <Minus size={15} />
+      </button>
+      <button
+        type="button"
+        aria-label={t("恢复默认缩放", "Reset zoom")}
+        onClick={() => onZoom(100)}
+      >
+        <Maximize size={14} />
+        {zoom}%
+      </button>
+      <button
+        type="button"
+        aria-label={t("放大", "Zoom in")}
+        disabled={zoom >= 180}
+        onClick={() => onZoom(zoom + 20)}
+      >
+        <Plus size={15} />
+      </button>
+    </div>
+  );
+}
+
 export function StationMapToolbar({
   mapRef,
   siteCount,
@@ -38,32 +74,7 @@ export function StationMapToolbar({
         </button>
       </div>
       <div className="station-map-tools">
-        <div className="station-map-zoom" role="group" aria-label={t("缩放", "Zoom")}>
-          <button
-            type="button"
-            aria-label={t("缩小", "Zoom out")}
-            disabled={zoom <= 60}
-            onClick={() => onZoom(zoom - 20)}
-          >
-            <Minus size={15} />
-          </button>
-          <button
-            type="button"
-            aria-label={t("恢复默认缩放", "Reset zoom")}
-            onClick={() => onZoom(100)}
-          >
-            <Maximize size={14} />
-            {zoom}%
-          </button>
-          <button
-            type="button"
-            aria-label={t("放大", "Zoom in")}
-            disabled={zoom >= 180}
-            onClick={() => onZoom(zoom + 20)}
-          >
-            <Plus size={15} />
-          </button>
-        </div>
+        <ZoomControl zoom={zoom} zh={zh} onZoom={onZoom} />
         <FullscreenButton target={mapRef} zh={zh} />
       </div>
     </div>
