@@ -92,7 +92,8 @@ func Acquire(ctx context.Context, leases coordination.LeaseInterface, holder, ex
 // verifyLapsedHolder lets the Lease be taken from another holder once it lapsed.
 // An expired release CLI is fenced by the renewed Lease; a Job executor must
 // also be proven to have terminated.
-func verifyLapsedHolder(ctx context.Context, lease *coordinationv1.Lease, now time.Time, confirmExited exitProof) error {
+func verifyLapsedHolder(ctx context.Context, lease *coordinationv1.Lease, now time.Time,
+	confirmExited exitProof) error {
 	holder, executor := *lease.Spec.HolderIdentity, lease.Annotations[executorAnnotation]
 	if !leaseLapsed(lease, now) {
 		return &LeaseConflict{Holder: holder}
@@ -128,7 +129,7 @@ func (g *Guard) checkedLease(ctx context.Context) (*coordinationv1.Lease, error)
 	if err != nil {
 		return nil, err
 	}
-	if leaseExpired(current, time.Now()) {
+	if leaseLapsed(current, time.Now()) {
 		return nil, fmt.Errorf("%w: expired", ErrLeaseLost)
 	}
 	return current, nil
@@ -182,11 +183,6 @@ func (g *Guard) extend(ctx context.Context) error {
 func leaseLapsed(lease *coordinationv1.Lease, now time.Time) bool {
 	return lease.Spec.RenewTime != nil && lease.Spec.LeaseDurationSeconds != nil &&
 		!now.Before(lease.Spec.RenewTime.Add(time.Duration(*lease.Spec.LeaseDurationSeconds)*time.Second))
-}
-
-// leaseExpired fails closed for the current holder: missing renewal data counts as expired.
-func leaseExpired(lease *coordinationv1.Lease, now time.Time) bool {
-	return lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil || leaseLapsed(lease, now)
 }
 
 // Release stops renewal and clears the Lease if the same executor still owns it.
