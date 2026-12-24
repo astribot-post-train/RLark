@@ -43,8 +43,7 @@ leave() {
     else
       # What this node's kubelet configuration has that its cluster's does not
       # (swap handling, a CPU policy) is the machine's own and goes along.
-      old -n kube-system get configmap kubelet-config -o jsonpath='{.data.kubelet}' > "$S/old-cluster-kubelet.yaml"
-      "$B/station-bootstrap" kubelet-overrides /var/lib/kubelet/config.yaml "$S/old-cluster-kubelet.yaml" > "$S/kubelet-overrides.yaml"
+      own_kubelet_settings old "$S/old-cluster-kubelet.yaml" > "$S/kubelet-overrides.yaml"
       drain_from_old_cluster
       keep_old_cluster
     fi

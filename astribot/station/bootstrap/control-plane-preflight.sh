@@ -45,11 +45,9 @@ preflight_settings() {
   fi
 }
 
-# preflight_tunnel: the machine has an address in the site tunnel, which is ADDRESS
-# from here on, comes back with it after a reboot, is answered there, and is where
-# the site network says the control plane is.
+# preflight_tunnel: the machine has an address in the site tunnel, comes back with it
+# after a reboot, is answered there, and is where the site network says the control plane is.
 preflight_tunnel() {
-  ADDRESS=$(tunnel_address | head -1) || true
   [ -n "$ADDRESS" ] ||
     fail "this machine has no address in the site tunnel: $TUNNEL_INTERFACE has none, and neither /var/lib/station/wg/last-applied.json nor /etc/rlark/station/bootstrap.json holds a tunnel configuration. The nodes reach the control plane through the tunnel: enroll the machine in the site network first"
   modprobe wireguard || fail "the kernel has no wireguard module"
@@ -64,7 +62,7 @@ preflight_tunnel() {
   # The node a control plane was handed over to does not wait to be named: the
   # other nodes learn the name's new address from their agents, whom Station
   # API knows by asking their cluster's API, and that is this machine now.
-  elsewhere=$(named_elsewhere)
+  elsewhere=$(named_elsewhere "$name" "$ADDRESS")
   if [ -z "${FROM_CONTROL_PLANE:-}" ] && [ -n "$elsewhere" ]; then
     fail "the site network gives $name another address than this machine's $ADDRESS ($elsewhere): every other node would look for the control plane there. Change the SiteNetwork (names) first"
   fi
@@ -117,13 +115,22 @@ preflight_machine() {
   at=$ETCD_SNAPSHOT_DIR
   until [ -e "$at" ]; do at=$(dirname "$at"); done
   [ -d "$at" ] && [ -w "$at" ] || fail "ETCD_SNAPSHOT_DIR=$ETCD_SNAPSHOT_DIR cannot be written"
-  preflight_runtime
 }
 
-# subnet_free SUBNET: the machine has no route into it or around it.
+# subnet_free SUBNET: the machine has no route into it or around it. The default route is
+# around everything, and the routes bird made are a cluster's own.
 subnet_free() {
-  routes=$( { ip -4 route show root "$1"; ip -4 route show match "$1"; } | grep -v -E '^default |proto bird' | sort -u | tr '\n' ';')
+  routes=$(
+    { ip -4 route show root "$1"; ip -4 route show match "$1"; } |
+      grep -v -E '^default |proto bird' | sort -u | tr '\n' ';'
+  )
   [ -z "$routes" ] || fail "$1 is in use on this machine's networks already ($routes): the cluster's pod and Service networks must be free"
+}
+# port_free PORT: no process listens on it.
+port_free() {
+  ports_closed "$1" && return 0
+  holder=$(ss -Hltnp "sport = :$1" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)
+  fail "port $1 is in use on this machine ($holder); the control plane needs it"
 }
 # preflight_nothing_in_the_way: the cluster's networks, the control plane's ports
 # and etcd's directory are free on this machine.
@@ -133,10 +140,7 @@ preflight_nothing_in_the_way() {
     subnet_free "$POD_SUBNET"
     subnet_free "$SERVICE_SUBNET"
   fi
-  for port in 6443 2379 2380 10257 10259; do
-    ports_closed $port ||
-      fail "port $port is in use on this machine ($(ss -Hltnp "sport = :$port" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)); the control plane needs it"
-  done
+  for port in 6443 2379 2380 10257 10259; do port_free $port; done
   [ -z "$(ls -A /var/lib/etcd 2>/dev/null)" ] || fail "/var/lib/etcd holds data that this installer did not put there; move it away"
 }
 
@@ -153,16 +157,19 @@ preflight_handed_over() {
     fail "$HANDOVER holds the snapshot of another cluster than the one this machine is a node of, left by an earlier takeover: remove that directory and run this again. Nothing was changed"
 }
 
-# preflight_runtime: the runtime at SOCKET is the one the machine's kubelet has, or
-# later one of its own. After a reboot the control plane comes back only if the
-# runtime does.
-preflight_runtime() {
+# runtime_socket: the runtime of the machine's kubelet, the one an earlier run found; none
+# on a machine that is no node: it gets one of its own.
+runtime_socket() {
   if [ -e "$S/socket" ]; then
-    SOCKET=$(cat "$S/socket")
-    return 0
+    cat "$S/socket"
+  elif [ -e $K/kubelet.conf ]; then
+    kubelet_socket
   fi
-  [ -e $K/kubelet.conf ] || return 0
-  SOCKET=$(kubelet_socket)
+}
+# preflight_runtime: after a reboot the control plane comes back only if the runtime
+# of the machine's kubelet does.
+preflight_runtime() {
+  { [ -e $K/kubelet.conf ] && [ ! -e "$S/socket" ]; } || return 0
   unit=$(sed -n 's#.*/\([^/]*\.service\)$#\1#p' "/proc/$(socket_pid "$SOCKET")/cgroup" | head -1)
   systemctl is-enabled "$unit" >/dev/null 2>&1 ||
     fail "the container runtime of this node ($SOCKET, ${unit:-not a service}) is not started at boot: after a reboot the control plane would not come back. systemctl enable $unit"

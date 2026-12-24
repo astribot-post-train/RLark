@@ -1,6 +1,25 @@
 #!/bin/sh
-# control-plane.sh: kubeadm init, with FROM_SNAPSHOT on the data and the keys of the
-# control plane this one replaces. Sourced by control-plane.sh.
+# control-plane.sh: kubeadm init, and the snapshot a control plane that replaces another
+# is made from: that one's data and keys. Sourced by control-plane.sh.
+
+# newest_snapshot DIR: the newest snapshot of a control plane's snapshot service in DIR.
+newest_snapshot() { ls -1t "$1"/etcd-*.db 2>/dev/null | head -1; }
+# trusts_ca_of DIR: the snapshots in DIR are of the cluster this machine is a node of.
+trusts_ca_of() { [ -e $K/pki/ca.crt ] && tar -xOf "$1/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt; }
+
+# handed_over_snapshot: the control plane that was handed over to this node gives it its
+# last snapshot and the cluster's keys, for this node's kubelet certificate. It
+# may be asked before it is handed over: this waits (move-control-plane.sh hands
+# it over once the pre-flight has passed here).
+handed_over_snapshot() {
+  { [ -n "${FROM_CONTROL_PLANE:-}" ] && ! initialized; } || return 0
+  fetched() {
+    [ -e $HANDOVER/pki.tar ] ||
+      "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"
+  }
+  wait_for 120 5 fetched ||
+    fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min ($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with SUCCESSOR=$node)"
+}
 
 # component_patches: kubeadm's patches with the requests and limits of RESOURCES.
 component_patches() {
@@ -16,10 +35,10 @@ PATCH
   done
 }
 
-# kubeadm_config: kubeadm's configuration and patches (the components' resources,
-# this node's own kubelet settings). The node is reached at the name and its
-# tunnel address only: an address of the machine's own network in a certificate
-# or in etcd's URLs would tie the control plane to that network.
+# kubeadm_config SKIP: kubeadm's configuration, with the preflight check SKIP ignored if
+# one is named, and patches (the components' resources, this node's own kubelet settings).
+# The node is reached at the name and its tunnel address only: an address of the machine's
+# own network in a certificate or in etcd's URLs would tie the control plane to that network.
 kubeadm_config() {
   rm -rf "$S/patches" && install -d "$S/patches"
   component_patches
@@ -31,7 +50,7 @@ localAPIEndpoint: {advertiseAddress: "$ADDRESS", bindPort: 6443}
 nodeRegistration:
   name: "$NODE_NAME"
   criSocket: unix://$SOCKET
-  ignorePreflightErrors: [Swap, FileExisting-conntrack, FileExisting-socat${snapshots_from:+, DirAvailable--var-lib-etcd}${preflight:+, $preflight}]
+  ignorePreflightErrors: [Swap, FileExisting-conntrack, FileExisting-socat${snapshots_from:+, DirAvailable--var-lib-etcd}${1:+, $1}]
   kubeletExtraArgs:
   - {name: node-ip, value: "$ADDRESS"}
   - {name: node-labels, value: "station.rlark.io/network=host"}
@@ -72,15 +91,15 @@ take_over_snapshot() {
   stamp "etcd holds $(basename "$snapshot") of $snapshots_from"
 }
 
-# kubeadm_init: a control plane at the bundle's version, once. A run that stopped
-# inside it is started over.
+# kubeadm_init SKIP: a control plane at the bundle's version, once (kubeadm_config, SKIP).
+# A run that stopped inside it is started over.
 kubeadm_init() {
   initialized && return 0
   if [ -e "$S/init-started" ]; then
     stamp "an earlier run stopped inside kubeadm init: starting it over"
     kube_reset kubeadm "$SOCKET" "$S/reset.log"
   fi
-  kubeadm_config
+  kubeadm_config "$1"
   touch "$S/init-started"
   [ -z "$snapshots_from" ] || take_over_snapshot
   logged "$S/init.log" "kubeadm init; its log is $S/init.log. Run the same command again to start it over, or with undo to go back" \

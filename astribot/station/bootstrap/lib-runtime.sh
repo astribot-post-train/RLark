@@ -27,12 +27,12 @@ kernel() {
   fi
 }
 
-# own_runtime: the bundle's containerd for the kubelet (containerd-fleet): every
+OWN_SOCKET=/run/containerd-fleet/containerd.sock
+# own_runtime: the bundle's containerd for the kubelet (containerd-fleet, at OWN_SOCKET): every
 # node runs the runtime its installer has, whatever the machine came with. The
 # machine's docker and its containerd are not touched, nor restarted.
 own_runtime() {
-  SOCKET=/run/containerd-fleet/containerd.sock
-  [ ! -S $SOCKET ] || ! systemctl is-enabled containerd-fleet >/dev/null 2>&1 || return 0
+  [ ! -S $OWN_SOCKET ] || ! systemctl is-enabled containerd-fleet >/dev/null 2>&1 || return 0
   install -d /etc/containerd-fleet
   /opt/rlark/bin/containerd config default | sed \
     -e 's#/var/lib/containerd#/var/lib/containerd-fleet#g' \

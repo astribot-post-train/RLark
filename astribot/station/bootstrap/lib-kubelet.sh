@@ -19,6 +19,14 @@ CONF
   if update_file "$B/10-rlark.conf" /etc/kubernetes/kubelet.conf.d/10-rlark.conf; then kubelet_changed=yes; fi
 }
 
+# own_kubelet_settings KUBECTL CLUSTER_FILE: what this node's kubelet configuration has
+# that its cluster's does not, as a patch for kubeadm. The cluster's, asked by KUBECTL, is
+# kept in CLUSTER_FILE.
+own_kubelet_settings() {
+  $1 -n kube-system get configmap kubelet-config -o jsonpath='{.data.kubelet}' > "$2"
+  "$B/station-bootstrap" kubelet-overrides /var/lib/kubelet/config.yaml "$2"
+}
+
 # cgroup_v1: from 1.35 a kubelet does not start on cgroup v1 unless told, and
 # kubeadm's system verification fails there. On a machine still on v1 a
 # drop-in tells the kubelet, and the check kubeadm is to skip is printed (for

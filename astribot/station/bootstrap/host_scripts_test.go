@@ -98,7 +98,7 @@ func TestAWorkerPassesThePreflightForItsOwnClustersControlPlane(t *testing.T) {
 	h.command("df", "echo 99999999")
 	h.command("kubectl", "exit 1")
 	output, err := h.run(`sed '/^case ${1:-} in$/,$d' control-plane.sh > functions.sh; . ./functions.sh
-kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
+kubelet_socket() { echo /run/c.sock; }; socket_pid() { echo self; }; preflight_machine; SOCKET=$(runtime_socket); preflight_runtime`, "POD_SUBNET=10.1.0.0/16", "SERVICE_SUBNET=10.2.0.0/16", "FROM_CONTROL_PLANE=198.18.99.1")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}

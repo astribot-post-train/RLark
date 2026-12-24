@@ -75,8 +75,10 @@ every_task() {
 # or nothing: its flag, or where kubeadm 1.34 on keeps it (NodeLocalCRISocket:
 # instance-config.yaml, merged into config.yaml).
 runtime_endpoint() {
-  { sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env
-    sed -n 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml; } 2>/dev/null | head -1
+  {
+    sed -n 's/.*--container-runtime-endpoint=unix:\/\/\([^ "]*\).*/\1/p' /var/lib/kubelet/kubeadm-flags.env
+    sed -n 's#^containerRuntimeEndpoint: *"\{0,1\}unix://\([^"]*\)"\{0,1\} *$#\1#p' /var/lib/kubelet/config.yaml /var/lib/kubelet/instance-config.yaml
+  } 2>/dev/null | head -1
 }
 # kubelet_socket: that socket, which is there.
 kubelet_socket() {
@@ -134,13 +136,16 @@ restore_old_cluster() {
   systemctl start kubelet
 }
 
+# install_spec SETTINGS: what a node is installed from, the bundle's tag and a digest of the
+# site settings: the same on every node of a kind.
+install_spec() { echo "$(cat "$B/tag").$(settings_digest "$1")"; }
+settings_digest() { printf '%s' "$1" | sha256sum | cut -c1-12; }
 # node_install SETTINGS STATE: the node's annotations, written with the kubelet's
-# credentials: the spec (the bundle's tag and a digest of the site settings, the
-# same on every node of a kind) and the state ("ok" or a short reason). The digest
-# stays on the node for the upgrade, which changes the bundle and not the settings.
+# credentials: the spec and the state ("ok" or a short reason). The digest stays on
+# the node for the upgrade, which changes the bundle and not the settings.
 node_install() {
   install -d /etc/rlark
-  printf '%s' "$1" | sha256sum | cut -c1-12 > /etc/rlark/node-install
+  settings_digest "$1" > /etc/rlark/node-install
   kubectl --kubeconfig /etc/kubernetes/kubelet.conf annotate node "$NODE_NAME" --overwrite \
-    "rlark.io/node-install-spec=$(cat "$B/tag").$(cat /etc/rlark/node-install)" "rlark.io/node-install-state=$2" "rlark.io/node-volumes=${NODE_VOLUMES:-}" >/dev/null
+    "rlark.io/node-install-spec=$(install_spec "$1")" "rlark.io/node-install-state=$2" "rlark.io/node-volumes=${NODE_VOLUMES:-}" >/dev/null
 }

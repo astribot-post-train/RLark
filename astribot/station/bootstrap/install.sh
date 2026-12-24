@@ -22,7 +22,7 @@ set -eu
 . "$B/lib-runtime.sh"
 . "$B/lib-volumes.sh"
 . "$B/lib-kubelet.sh"
-SOCKET=/run/containerd-fleet/containerd.sock
+SOCKET=$OWN_SOCKET
 # The site settings this node is installed from; what is this node's alone
 # (name, tunnel address, labels) is not among them.
 SETTINGS="worker api=$JOIN_API_SERVER interface=$TUNNEL_INTERFACE"
@@ -136,16 +136,10 @@ install_runtime() {
   stamp "container runtime ready, $(ls "$B"/images/*.tar | wc -l) image archives imported"
 }
 
-# api_resolves: a node joins at the control plane's name, which the tunnel
-# service has written into /etc/hosts from the site's names: the control plane
-# can move to another machine or network without any node's certificates or
-# kubeconfig changing. (An address needs no name.)
-api_resolves() {
-  case $API_HOST in *[a-z]*) getent hosts "$API_HOST" >/dev/null ;; esac
-}
-
-# join_configuration: kubeadm's. The node registers with the address it reaches
-# its cluster's API from (lib-tunnel.sh, node_address), its labels and taints.
+# join_configuration NODE_ADDRESS SKIP: kubeadm's, with the preflight check SKIP ignored if
+# one is named. The node joins at the control plane's name, which the tunnel service has
+# written into /etc/hosts from the site's names: the control plane can move to another
+# machine or network without any node's certificates or kubeconfig changing.
 join_configuration() {
   cat <<JOIN
 apiVersion: kubeadm.k8s.io/v1beta4
@@ -158,9 +152,9 @@ discovery:
 nodeRegistration:
   name: "$NODE_NAME"
   criSocket: unix://$SOCKET
-  ignorePreflightErrors: [Swap, FileExisting-conntrack, FileExisting-socat${preflight:+, $preflight}]
+  ignorePreflightErrors: [Swap, FileExisting-conntrack, FileExisting-socat${2:+, $2}]
   kubeletExtraArgs:
-  - {name: node-ip, value: "$NODE_ADDRESS"}
+  - {name: node-ip, value: "$1"}
   - {name: node-labels, value: "${NODE_LABELS:+$NODE_LABELS,}station.rlark.io/network=host"}
 JOIN
   [ -n "$NODE_TAINTS" ] || { echo "  taints: []"; return 0; }
@@ -173,11 +167,12 @@ JOIN
   done
 }
 
+# join SKIP: the machine is a node of its cluster (join_configuration, SKIP).
 join() {
-  NODE_ADDRESS=$(node_address "$API_HOST")
-  [ -n "$NODE_ADDRESS" ] || fail "this machine has no route to its cluster's API $API_HOST"
-  stamp "the node's address: $NODE_ADDRESS (the one it reaches its cluster's API $API_HOST from)"
-  join_configuration > "$B"/join.yaml
+  address=$(node_address "$API_HOST")
+  [ -n "$address" ] || fail "this machine has no route to its cluster's API $API_HOST"
+  stamp "the node's address: $address (the one it reaches its cluster's API $API_HOST from)"
+  join_configuration "$address" "$1" > "$B"/join.yaml
   if ! kubeadm join --config "$B"/join.yaml > "$B"/join.log 2>&1; then
     tail -20 "$B"/join.log >&2
     # A join that fails half-way leaves files that make the next try fail before it starts: they go with it.
@@ -217,10 +212,8 @@ install_tunnel
 hold_for_vendor
 install_runtime
 kubelet_unit
-preflight=$(cgroup_v1)
-api_resolves ||
-  fail "this machine cannot resolve $API_HOST, the name of its cluster's control plane: it is not among the names its site network gave it (SiteNetwork, names)"
-join
+skipped_check=$(cgroup_v1)
+join "$skipped_check"
 confirm_ready
 rm -rf "$B"/images "$B"/join.yaml
 echo "Done. Nothing else is needed on this machine."

@@ -7,10 +7,9 @@
 handover() {
   initialized || fail "this machine is not a control plane made by this installer"
   if [ -e "$S/handed-over" ]; then stamp "nothing to stop: handed over $(cat "$S/handed-over")"; else stop_control_plane; fi
-  address=$(tunnel_address | head -1)
   if [ -n "${SUCCESSOR:-}" ]; then
     serve_snapshot
-    next="run the installer on $SUCCESSOR with FROM_CONTROL_PLANE=$address, and give $(cat "$S/name") the tunnel address of $SUCCESSOR in the site network (SiteNetwork, names)"
+    next="run the installer on $SUCCESSOR with FROM_CONTROL_PLANE=$ADDRESS, and give $(cat "$S/name") the tunnel address of $SUCCESSOR in the site network (SiteNetwork, names)"
   else
     next="carry $(cat "$S/snapshot-dir") (the snapshots and pki.tar; root only) to the machine that takes over, give $(cat "$S/name") its tunnel address in the site network (SiteNetwork, names), and run the installer there with FROM_SNAPSHOT"
   fi
@@ -46,7 +45,7 @@ serve_snapshot() {
 Description=The last snapshot of this control plane, for the node $SUCCESSOR that takes over
 After=rlark-station-gateway.service
 [Service]
-ExecStart=$B/station-bootstrap snapshot-serve $address:6444 $SUCCESSOR $(cat "$S/snapshot-dir") $K/pki
+ExecStart=$B/station-bootstrap snapshot-serve $ADDRESS:6444 $SUCCESSOR $(cat "$S/snapshot-dir") $K/pki
 Restart=always
 RestartSec=2
 [Install]
@@ -66,7 +65,8 @@ resume() {
   # A handover that stopped halfway holds the static pods too.
   [ -e "$S/handed-over" ] || [ -n "$(ls -A "$S/held" 2>/dev/null)" ] || fail "this control plane was not handed over"
   name=$(cat "$S/name")
-  [ -z "$(named_elsewhere)" ] || fail "the site network gives $(cat "$S/name") to another machine ($(named_elsewhere)): the nodes look for the control plane there. Give the name back first (SiteNetwork, names)"
+  elsewhere=$(named_elsewhere "$name" "$ADDRESS")
+  [ -z "$elsewhere" ] || fail "the site network gives $name to another machine ($elsewhere): the nodes look for the control plane there. Give the name back first (SiteNetwork, names)"
   stop_serving_snapshot
   mv "$S"/held/*.yaml $K/manifests/
   systemctl enable --now kubelet >/dev/null 2>&1
@@ -114,7 +114,7 @@ undo() {
 # elsewhere when this one was handed over, or when the site network gives the name
 # to another machine.
 refuse_while_nodes_need_it() {
-  [ ! -e "$S/handed-over" ] && [ -z "$(named_elsewhere)" ] || return 0
+  [ ! -e "$S/handed-over" ] && [ -z "$(named_elsewhere "$name" "$ADDRESS")" ] || return 0
   adm get --raw /readyz >/dev/null 2>&1 ||
     fail "the API of this control plane does not answer, so it cannot be seen whether other nodes are in its cluster: start it first (systemctl start kubelet)"
   others=$(adm get nodes -o name | grep -v "^node/$NODE_NAME\$" | tr '\n' ' ')

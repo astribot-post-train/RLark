@@ -8,12 +8,41 @@
 # by another address than its peers' answers them from where they do not expect it.
 node_address() {
   target=$(getent ahostsv4 "$1" | awk 'NR == 1 {print $1}')
-  [ -n "$target" ] || fail "this machine cannot resolve $1, its cluster's API"
+  [ -n "$target" ] ||
+    fail "this machine cannot resolve $1, the name of its cluster's control plane: it is not among the names its site network gave it (SiteNetwork, names)"
   ip -4 route get "$target" | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1
 }
 
 # tunnel_ip: the addresses the tunnel interface holds now.
 tunnel_ip() { ip -4 -o addr show dev "$TUNNEL_INTERFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1; }
+
+# tunnel_address: this machine's address in the site tunnel: the one a code admitted
+# it with, else the interface's, or the one its document gives it.
+tunnel_address() {
+  [ -z "${TUNNEL_ADDRESS:-}" ] || { echo "$TUNNEL_ADDRESS"; return; }
+  tunnel_ip | grep . && return 0
+  for document in /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
+    # The machine's own is the one with a prefix length; the names' have none.
+    [ -s "$document" ] || continue
+    tr -d ' \t\n' < "$document" | grep -o '"address":"[0-9.]*/' | head -1 | cut -d'"' -f4 | cut -d/ -f1 | grep . && return 0
+  done
+}
+# tunnel_document: the document the machine's tunnel runs on: the one of the code that
+# admitted it, else the first there is (station-gateway's order).
+tunnel_document() {
+  [ -z "${TUNNEL_ADDRESS:-}" ] || { echo /etc/rlark/station/bootstrap.json; return; }
+  for document in /run/station-network/config.json /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
+    [ ! -s "$document" ] || { echo "$document"; return; }
+  done
+}
+# named_elsewhere NAME ADDRESS: what the site network gives the control plane's NAME, if
+# it is not ADDRESS, this machine's. The other nodes find the control plane by it: the
+# name may be missing there still, not be elsewhere.
+named_elsewhere() {
+  tr -d ' \t\n' < "$(tunnel_document)" | grep -o '"names":\[[^]]*\]' |
+    grep -o "{\"name\":\"$1\",\"address\":\"[0-9.]*\"}" |
+    grep -v -F "\"$2\"" || true
+}
 
 # tunnel_of_before ADDRESS: the interface an earlier join left under another
 # address goes. station-gateway never moves an interface to another address, so

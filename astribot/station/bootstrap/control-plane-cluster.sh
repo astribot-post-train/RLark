@@ -44,6 +44,7 @@ data: {KUBERNETES_SERVICE_HOST: "$name", KUBERNETES_SERVICE_PORT: "6443"}
 ENDPOINT
   logged "$S/apply.log" "apply the API endpoint of the CNI" adm apply -f "$S/manifests/00-api-endpoint.yaml"
 }
+
 # manifests: the cluster's own pieces, every manifest of the bundle in name order:
 # Calico, then the site's. The node is Ready with them.
 manifests() {
@@ -142,12 +143,10 @@ $held"
 # node_field JSONPATH: a field of this control plane's Node.
 node_field() { adm get node "$NODE_NAME" -o jsonpath="$1"; }
 
-# annotations: what this node was installed from ($spec) and how that went (lib.sh, node_install).
+# annotations SETTINGS SPEC: what this node was installed from and how that went (lib.sh, node_install).
 annotations() {
-  SETTINGS="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU reserved=$SYSTEM_RESERVED_CPU/$SYSTEM_RESERVED_MEMORY workloads=$WORKLOADS snapshots=$ETCD_SNAPSHOT_DIR/$ETCD_SNAPSHOT_KEEP"
-  spec=$(cat "$B/tag").$(printf '%s' "$SETTINGS" | sha256sum | cut -c1-12)
-  if [ "$(node_field '{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')" != "$spec ok" ]; then
-    node_install "$SETTINGS" ok
+  if [ "$(node_field '{.metadata.annotations.rlark\.io/node-install-spec} {.metadata.annotations.rlark\.io/node-install-state}')" != "$2 ok" ]; then
+    node_install "$1" ok
     changed=annotations
   fi
 }

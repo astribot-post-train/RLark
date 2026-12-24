@@ -41,12 +41,8 @@
 #   held                    the static pods a handover took from the kubelet
 #   handed-over             when it was handed over; last-snapshot is what the snapshot service said then
 #
-# What a step leaves in the shell for the ones after it:
-#   ADDRESS                 the machine's tunnel address (preflight_tunnel)
-#   SOCKET                  the runtime the kubelet uses (preflight_runtime; own_runtime where there was none)
-#   preflight               the check kubeadm is to skip on this machine (install_kubelet)
-#   spec                    what the node says it was installed from (annotations)
-#   changed                 what the run changed last
+# A step that changes the machine says so in $changed, which is empty at the end of a run
+# that found everything as it is to be.
 #
 # Nothing of the control plane knows the machine by an address of its own
 # network: the machine can be carried to another network, and comes back as
@@ -92,7 +88,6 @@ S=/var/lib/rlark/control-plane K=/etc/kubernetes
 # Where the snapshot of the control plane handed over to this node is put.
 HANDOVER=/var/lib/rlark/control-plane-handover
 OLD=$S/old-cluster
-# Empty at the end of one that found everything as it is to be.
 changed=
 : "${WORKLOADS:=no}" "${TUNNEL_INTERFACE:=st-wg0}" "${POD_MTU:=1360}"
 : "${ETCD_SNAPSHOT_DIR:=/var/backups/rlark-etcd}" "${ETCD_SNAPSHOT_KEEP:=14}"
@@ -105,12 +100,10 @@ initialized() { [ -e "$S/initialized" ]; }
 node=$(node_name)
 NODE_NAME=${NODE_NAME:-$node}
 kubelet=$(kubelet_binary)
+# This machine's address in the site tunnel: every other node reaches the control plane at it.
+ADDRESS=$(tunnel_address | head -1)
 # What the control plane was made with: running this again does not change it.
 made_with() { echo "name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET address=$ADDRESS node=$NODE_NAME"; }
-# The newest snapshot of a control plane's snapshot service in DIR.
-newest_snapshot() { ls -1t "$1"/etcd-*.db 2>/dev/null | head -1; }
-# trusts_ca_of DIR: the snapshots in DIR are of the cluster this machine is a node of.
-trusts_ca_of() { [ -e $K/pki/ca.crt ] && tar -xOf "$1/pki.tar" pki/ca.crt 2>/dev/null | cmp -s - $K/pki/ca.crt; }
 # snapshots_from: the directory of the snapshot this control plane is made from, if it takes another's place;
 # own_cluster: yes when that is the control plane of the very cluster this machine is a node of. One that hands
 # over gives its snapshot to a node of its own only: both ends show a certificate of the cluster's CA (one that is
@@ -130,47 +123,6 @@ RESOURCES='kube-apiserver 250m 2 1024 6144
 etcd 100m 1 384 1536
 kube-controller-manager 100m 1 192 1024
 kube-scheduler 50m 500m 96 512'
-
-# tunnel_address: this machine's address in the site tunnel: the one a code admitted
-# it with, else the interface's, or the one its document gives it.
-tunnel_address() {
-  [ -z "${TUNNEL_ADDRESS:-}" ] || { echo "$TUNNEL_ADDRESS"; return; }
-  tunnel_ip | grep . && return 0
-  for document in /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
-    # The machine's own is the one with a prefix length; the names' have none.
-    [ -s "$document" ] || continue
-    tr -d ' \t\n' < "$document" | grep -o '"address":"[0-9.]*/' | head -1 | cut -d'"' -f4 | cut -d/ -f1 | grep . && return 0
-  done
-}
-# tunnel_document: the document the machine's tunnel runs on: the one of the code that
-# admitted it, else the first there is (station-gateway's order).
-tunnel_document() {
-  [ -z "${TUNNEL_ADDRESS:-}" ] || { echo /etc/rlark/station/bootstrap.json; return; }
-  for document in /run/station-network/config.json /var/lib/station/wg/last-applied.json /etc/rlark/station/bootstrap.json; do
-    [ ! -s "$document" ] || { echo "$document"; return; }
-  done
-}
-# named_elsewhere: what the site network gives this control plane's name, if it is
-# not this machine's address. The other nodes find the control plane by it: the
-# name may be missing there still, not be elsewhere.
-named_elsewhere() {
-  tr -d ' \t\n' < "$(tunnel_document)" | grep -o '"names":\[[^]]*\]' |
-    grep -o "{\"name\":\"$name\",\"address\":\"[0-9.]*\"}" |
-    grep -v -F "\"$(tunnel_address | head -1)\"" || true
-}
-# handed_over_snapshot: the control plane that was handed over to this node gives it its
-# last snapshot and the cluster's keys, for this node's kubelet certificate. It
-# may be asked before it is handed over: this waits (move-control-plane.sh hands
-# it over once the pre-flight has passed here).
-handed_over_snapshot() {
-  { [ -n "${FROM_CONTROL_PLANE:-}" ] && ! initialized; } || return 0
-  fetched() {
-    [ -e $HANDOVER/pki.tar ] ||
-      "$B/station-bootstrap" snapshot-fetch "$FROM_CONTROL_PLANE:6444" "$name" $HANDOVER 2> "$B/handover.log"
-  }
-  wait_for 120 5 fetched ||
-    fail "the control plane at $FROM_CONTROL_PLANE has not given this node its snapshot after 10 min ($(tail -1 "$B/handover.log")): it does once it is handed over to this node (control-plane handover with SUCCESSOR=$node)"
-}
 
 # install_tunnel: the bundle's programs, and the tunnel as a host service
 # (lib-tunnel.sh) with the key and the configuration the machine has; its interface is
@@ -201,7 +153,11 @@ install_tunnel() {
 install_runtime() {
   kernel
   volumes
-  [ -e "$S/socket" ] || { own_runtime; echo "$SOCKET" > "$S/socket"; }
+  if [ ! -e "$S/socket" ]; then
+    own_runtime
+    SOCKET=$OWN_SOCKET
+    echo "$SOCKET" > "$S/socket"
+  fi
   registry
   [ "$(cat "$S/images" 2>/dev/null)" != "$(cat "$B/tag")" ] || return 0
   import_images "$B/images"
@@ -216,7 +172,6 @@ install_runtime() {
 install_kubelet() {
   kubelet_changed=
   kubelet_unit
-  preflight=$(cgroup_v1)
   cat > "$B/20-rlark-control-plane.conf" <<CONF
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
@@ -251,8 +206,12 @@ preflight_settings
 preflight_tunnel
 preflight_resources
 preflight_machine
+SOCKET=$(runtime_socket)
+preflight_runtime
 preflight_passed
 if [ "${1:-}" = check ]; then checked_only; exit 0; fi
+settings="control-plane name=$name pods=$POD_SUBNET services=$SERVICE_SUBNET interface=$TUNNEL_INTERFACE mtu=$POD_MTU reserved=$SYSTEM_RESERVED_CPU/$SYSTEM_RESERVED_MEMORY workloads=$WORKLOADS snapshots=$ETCD_SNAPSHOT_DIR/$ETCD_SNAPSHOT_KEEP"
+spec=$(install_spec "$settings")
 handed_over_snapshot
 install -d "$S" "$ETCD_SNAPSHOT_DIR"
 echo "$name" > "$S/name"
@@ -260,14 +219,15 @@ echo "$ETCD_SNAPSHOT_DIR" > "$S/snapshot-dir"
 leave
 install_tunnel
 install_runtime
+skipped_check=$(cgroup_v1)
 install_kubelet
 name_this_machine
-kubeadm_init
+kubeadm_init "$skipped_check"
 api_up
 manifests
 snapshots
 addresses
-annotations
+annotations "$settings" "$spec"
 rlark_label
 workloads_taint
 rm -rf "$B/images"
