@@ -12,6 +12,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
+	"github.com/rlinf/rlark/apps/rlark/astribot/release"
 	"github.com/rlinf/rlark/apps/rlark/pkg/addons"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,22 +31,17 @@ type provisionAddon struct {
 // installProvisionAddon installs an Addon at the newest version, the catalog's or the release's, or brings an installed
 // one to it, and waits until it is Ready. An installed one that is newer still keeps its own.
 func (g *Service) installProvisionAddon(
-	ctx context.Context, cluster string, release provisionRelease, addon provisionAddon,
+	ctx context.Context, cluster string, rel provisionRelease, addon provisionAddon,
 ) (string, error) {
-	brought, found := release.Addons[addon.name]
+	brought, found := rel.Addons[addon.name]
 	if !found {
-		return "", fmt.Errorf("the release %s has no Addon %s", release.Name, addon.name)
+		return "", fmt.Errorf("the release %s has no Addon %s", rel.Name, addon.name)
 	}
-	values := map[string]string{}
-	maps.Copy(values, brought.Values)
-	maps.Copy(values, addon.sited)
+	values := release.Merged(brought, release.AddonState{Values: addon.sited}).Values
 	version := newestAddonVersion(addon.name, brought.Version)
-	meta, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version)
+	meta, err := g.hooks.PublishAddonPackage(ctx, cluster, addon.name, version, values)
 	if err != nil {
-		return "", fmt.Errorf("publish %s %s: %w", addon.name, version, err)
-	}
-	if missing := addons.MissingRequired(meta, values); len(missing) > 0 {
-		return "", fmt.Errorf("the release %s states no %s of Addon %s", release.Name, strings.Join(missing, ", "), addon.name)
+		return "", fmt.Errorf("publish %s %s with the values of the release %s: %w", addon.name, version, rel.Name, err)
 	}
 	installed, err := g.applyAddon(ctx, cluster, rlarkv1alpha1.AddonSpec{AddonName: addon.name, Version: meta.Version, Values: values})
 	if err != nil {
