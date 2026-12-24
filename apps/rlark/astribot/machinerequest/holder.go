@@ -71,9 +71,12 @@ func (s Service) SetHolder(
 	var was string
 	_, refused, err := changeSpec(ctx, s.Machines, *joined, func(machine *stationv1alpha1.Machine) (map[string]any, *refuse.Refusal) {
 		holder, stopped, refused := s.holder(ctx, machine, namespace)
-		was, asked = holder, refused == nil && (holder != request.Holder || stopped)
-		if !asked {
+		if refused != nil {
 			return nil, refused
+		}
+		was, asked = holder, holder != request.Holder || stopped
+		if !asked {
+			return nil, nil
 		}
 		return map[string]any{"admit": map[string]any{
 			// Without an admission, the cluster the robot is to change hands in is the one it joined.
@@ -82,7 +85,7 @@ func (s Service) SetHolder(
 			"requestedBy": actor, "requestedAt": time.Now().UTC().Format(time.RFC3339),
 		}}, nil
 	})
-	if !asked {
+	if refused != nil || !asked {
 		return false, refused
 	}
 	log.FromContext(ctx).WithName("audit").Info("robot holder", "action", "set", "actor", actor, "namespace", namespace,
