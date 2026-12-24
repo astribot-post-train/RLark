@@ -11,7 +11,7 @@ import {
   vendorHolds,
   type RobotPowerState,
 } from "./robotPower.js";
-import { robotRepair } from "./robotRepair.js";
+import { robotCall } from "./robotRepair.js";
 import { robotPoseDesired } from "./robotPose.js";
 import { vendorCodesLabel } from "./vendorCodes.js";
 import { cameraCells, publishedCameras, type CameraCell } from "./cameras.js";
@@ -143,10 +143,8 @@ export function extractStationMeta(item: FleetStation): StationFleetMeta {
   const wantedHome = robotPoseDesired(labels) === "home";
   const atHome = labels["rlark.io/pose-state"] === "home";
   const notHome = wantedHome && !atHome;
-  // Called from RLark, or by the robot itself once its repair gave up.
-  const calling =
-    annotations["rlark.io/robot-call"] === "true" ||
-    robotRepair(annotations["rlark.io/repair"])?.phase === "called";
+  const { fromRLark, byItself } = robotCall(annotations);
+  const calling = fromRLark || byItself;
   return {
     model: stationModel(labels, item.site),
     zone: item.status?.site ?? "",

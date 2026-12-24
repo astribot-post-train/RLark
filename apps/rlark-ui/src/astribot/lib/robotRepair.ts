@@ -36,6 +36,16 @@ export function robotRepair(annotation?: string): RobotRepair | null {
   return parseAnnotation<RobotRepair | null>(annotation, null);
 }
 
+// Who has a robot call for people: RLark, or the robot itself once its repair gave up.
+export function robotCall(annotations?: Record<string, string>) {
+  const repairPhase = robotRepair(annotations?.["rlark.io/repair"])?.phase;
+  return {
+    fromRLark: annotations?.["rlark.io/robot-call"] === "true",
+    byItself: repairPhase === "called",
+    repairPhase,
+  };
+}
+
 const repairSteps: Record<string, ZhEn> = {
   driver: ["重启驱动", "Driver restart"],
   power: ["下电再上电", "Power cycle"],

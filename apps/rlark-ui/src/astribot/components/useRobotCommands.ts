@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { stationsApi, type StationItem } from "../api";
 import { bilingual } from "../i18n";
 import { robotPoseDesired } from "../lib/robotPose";
-import { robotRepair } from "../lib/robotRepair";
+import { robotCall } from "../lib/robotRepair";
 
 // What was last written to the Node, shown until the Node itself reports something new.
 function useSentValue(reported: string) {
@@ -55,16 +55,13 @@ export function useRobotCommands(
   const { name, namespace } = station.metadata;
   const { receipt, failed, send } = useCommandReceipt();
 
-  const nodeCall = annotations?.["rlark.io/robot-call"] ?? "";
-  const repairPhase = robotRepair(annotations?.["rlark.io/repair"])?.phase;
-  const call = useSentValue(`${nodeCall}/${repairPhase}`);
-  // The robot also calls by itself once its repair pipeline gave up; ending the call at RLark
-  // (on, then off, which the power service reads as acknowledged) quiets it.
-  const repairCalling = repairPhase === "called";
-  const calling = (call.sent ?? nodeCall) === "true" || (call.sent === undefined && repairCalling);
+  const { fromRLark, byItself, repairPhase } = robotCall(annotations);
+  const call = useSentValue(`${fromRLark}/${repairPhase}`);
+  const calling = call.sent === undefined ? fromRLark || byItself : call.sent === "true";
   const toggleCall = () => {
     const write = async () => {
-      if (calling && repairCalling && nodeCall !== "true") {
+      // Turned on, then off, a call the robot made by itself reads as acknowledged to its power service, which ends it.
+      if (calling && byItself && !fromRLark) {
         await stationsApi.setRobotCall(name, namespace, true);
       }
       await stationsApi.setRobotCall(name, namespace, !calling);
