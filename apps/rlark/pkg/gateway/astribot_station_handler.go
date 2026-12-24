@@ -97,7 +97,7 @@ func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.Resour
 			if err != nil {
 				return nil, err
 			}
-			nodes = typedobject.IndexBy(listed, func(node *rlarkv1alpha1.Node) string { return node.Name })
+			nodes = typedobject.ByName(listed)
 			nodesOf[record.Namespace] = nodes
 		}
 		if node := nodes[record.Name]; node != nil {

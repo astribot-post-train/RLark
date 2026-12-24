@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,20 +78,20 @@ func readCredentials() (credentialFile, error) {
 	return credentials, nil
 }
 
-func nodeAllowlist(value string) (map[string]struct{}, error) {
+func nodeAllowlist(value string) ([]string, error) {
 	if value == "" {
 		return nil, fmt.Errorf("camera WHEP requires an explicit Kubernetes node allowlist")
 	}
-	nodes := make(map[string]struct{})
+	var nodes []string
 	for _, node := range strings.Split(value, ",") {
 		node = strings.TrimSpace(node)
 		if len(validation.IsDNS1123Subdomain(node)) > 0 {
 			return nil, fmt.Errorf("camera WHEP node allowlist contains an invalid node name")
 		}
-		if _, exists := nodes[node]; exists {
+		if slices.Contains(nodes, node) {
 			return nil, fmt.Errorf("camera WHEP node allowlist contains a duplicate node name")
 		}
-		nodes[node] = struct{}{}
+		nodes = append(nodes, node)
 	}
 	return nodes, nil
 }

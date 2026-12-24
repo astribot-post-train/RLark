@@ -5,6 +5,7 @@ package camerarelay
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,7 +32,7 @@ type Relay struct {
 	media    mediamtx.Client
 	robots   *http.Client
 	proxy    Proxy
-	nodes    map[string]struct{}
+	nodes    []string
 	key      string
 	ready    atomic.Bool
 	limiter  Limiter
@@ -62,9 +63,7 @@ type Session struct {
 // MediaMTX.
 func (r *Relay) Reconcile(ctx context.Context) {
 	logger := log.FromContext(ctx)
-	delay := time.NewTicker(5 * time.Second)
-	defer delay.Stop()
-	for ctx.Err() == nil {
+	for {
 		err := r.media.DrainSessions(ctx)
 		if err == nil {
 			r.ready.Store(true)
@@ -74,7 +73,7 @@ func (r *Relay) Reconcile(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-delay.C:
+		case <-time.After(5 * time.Second):
 		}
 	}
 }
@@ -82,10 +81,7 @@ func (r *Relay) Reconcile(ctx context.Context) {
 func (r *Relay) Ready() bool { return r.ready.Load() }
 
 // Serves says whether the node is one of the allowlist.
-func (r *Relay) Serves(node string) bool {
-	_, allowed := r.nodes[node]
-	return allowed
-}
+func (r *Relay) Serves(node string) bool { return slices.Contains(r.nodes, node) }
 
 // Open makes a session of the viewer's offer and answers its ID and SDP answer, with the HTTP status that says how it
 // went: 201 for a session.

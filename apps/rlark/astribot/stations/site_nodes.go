@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
@@ -98,27 +99,26 @@ type SiteNodeLink struct {
 
 // SiteNodes is every unretired site node (NetworkEnrollment) of a cluster with its RLark Node's labels, by name.
 func SiteNodes(ctx context.Context, station dynamic.Interface, clusterID, namespace string) ([]SiteNode, error) {
-	enrollments, err := typedobject.List[stationv1alpha1.NetworkEnrollment](
-		ctx, station.Resource(stationidentity.NetworkEnrollmentGVR).Namespace(namespace), metav1.ListOptions{})
+	ofCluster := func(resource schema.GroupVersionResource) dynamic.ResourceInterface {
+		return station.Resource(resource).Namespace(namespace)
+	}
+	enrollments, err := typedobject.ListAll[stationv1alpha1.NetworkEnrollment](ctx, ofCluster(stationidentity.NetworkEnrollmentGVR))
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, station.Resource(stationidentity.RLarkNodeGVR).Namespace(namespace))
+	nodes, err := typedobject.ListAll[rlarkv1alpha1.Node](ctx, ofCluster(stationidentity.RLarkNodeGVR))
 	if err != nil {
 		return nil, err
 	}
-	admissions, err := typedobject.List[stationv1alpha1.NodeAdmission](
-		ctx, station.Resource(stationidentity.NodeAdmissionGVR).Namespace(namespace), metav1.ListOptions{})
+	admissions, err := typedobject.ListAll[stationv1alpha1.NodeAdmission](ctx, ofCluster(stationidentity.NodeAdmissionGVR))
 	if err != nil {
 		return nil, err
 	}
-	machines, err := typedobject.List[stationv1alpha1.Machine](
-		ctx, station.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace), metav1.ListOptions{})
+	machines, err := typedobject.ListAll[stationv1alpha1.Machine](ctx, station.Resource(stationidentity.MachineGVR).Namespace(identity.StationNamespace))
 	if err != nil {
 		return nil, err
 	}
-	nodeOf := typedobject.IndexBy(nodes, func(node *rlarkv1alpha1.Node) string { return node.Name })
-	admissionOf := typedobject.IndexBy(admissions, func(admission *stationv1alpha1.NodeAdmission) string { return admission.Name })
+	nodeOf, admissionOf := typedobject.ByName(nodes), typedobject.ByName(admissions)
 	inCluster := slices.DeleteFunc(machines, func(machine stationv1alpha1.Machine) bool { return machine.Status.ClusterID != clusterID })
 	machineOf := typedobject.IndexBy(inCluster, func(machine *stationv1alpha1.Machine) string { return machine.Status.NodeName })
 	results := make([]SiteNode, 0, len(enrollments))

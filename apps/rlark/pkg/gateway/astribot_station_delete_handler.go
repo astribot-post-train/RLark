@@ -45,8 +45,8 @@ func (g *Gateway) handleDeleteStation(c *gin.Context) {
 	if answerRefusal(c, g.stationInUse(ctx, &record)) {
 		return
 	}
-	uid, version := record.UID, record.ResourceVersion
-	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
+	asRead := &metav1.Preconditions{UID: &record.UID, ResourceVersion: &record.ResourceVersion}
+	err = resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: asRead})
 	if apierrors.IsConflict(err) {
 		respondError(c, http.StatusConflict, CodeResourceConflict, "the record changed while it was being deleted: look at it again")
 		return

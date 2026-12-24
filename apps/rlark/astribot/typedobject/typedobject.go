@@ -41,6 +41,14 @@ func IndexBy[T any](items []T, key func(*T) string) map[string]*T {
 	return index
 }
 
+// ByName is the objects by their name.
+func ByName[T any, P interface {
+	*T
+	GetName() string
+}](items []T) map[string]*T {
+	return IndexBy(items, func(item *T) string { return P(item).GetName() })
+}
+
 // Encode is a typed object, given by pointer, as the dynamic client writes it.
 func Encode(typed any) (*unstructured.Unstructured, error) {
 	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(typed)

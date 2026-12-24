@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 	"github.com/rlinf/rlark/apps/rlark/astribot/typedobject"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -55,23 +56,17 @@ func siteNetworkViewOf(network *stationv1alpha1.SiteNetwork, classes []stationv1
 		ResourceVersion: network.ResourceVersion,
 		Generation:      network.Generation,
 		Sites:           append([]stationv1alpha1.SiteNetworkSite{}, network.Spec.Sites...),
-		Members:         siteNetworkMembersOf(&network.Spec),
+		Members:         siteNetworkMembersOf(network),
 		NodeClasses:     siteNetworkClassesOf(classes),
 		Status:          siteNetworkStatusOf(&network.Status),
 	}
 }
 
-func siteNetworkMembersOf(spec *stationv1alpha1.SiteNetworkSpec) []siteNetworkMember {
-	clusterSites := map[string]string{}
-	for _, site := range spec.Sites {
-		for _, cluster := range site.Clusters {
-			clusterSites[cluster] = site.Name
-		}
-	}
+func siteNetworkMembersOf(network *stationv1alpha1.SiteNetwork) []siteNetworkMember {
 	members := []siteNetworkMember{}
-	for _, node := range spec.Nodes {
+	for _, node := range network.Spec.Nodes {
 		members = append(members, siteNetworkMember{ClusterID: node.ClusterID, NodeName: node.NodeName,
-			Site: cmp.Or(node.Site, clusterSites[node.ClusterID]), Role: node.Role, Address: node.Address})
+			Site: cmp.Or(node.Site, provisioning.SiteOf(network, node.ClusterID)), Role: node.Role, Address: node.Address})
 	}
 	return members
 }

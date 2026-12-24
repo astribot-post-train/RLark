@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -55,19 +56,15 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 func discoveryChange(previous, discovery *stationv1alpha1.SiteNetworkDiscovery) []any {
 	none := &stationv1alpha1.SiteNetworkDiscovery{}
 	before, after := cmp.Or(previous, none), cmp.Or(discovery, none)
+	source := func(from stationv1alpha1.SiteNetworkDiscoverySource) string {
+		return strings.Trim(from.ClusterID+"/"+from.NodeName, "/")
+	}
 	return []any{
 		"beforeEnabled", before.Enabled, "beforeRanges", before.Ranges,
-		"beforeIntervalSeconds", before.IntervalSeconds, "beforeFrom", discoverySourceString(before.From),
+		"beforeIntervalSeconds", before.IntervalSeconds, "beforeFrom", source(before.From),
 		"enabled", after.Enabled, "ranges", after.Ranges,
-		"intervalSeconds", after.IntervalSeconds, "from", discoverySourceString(after.From),
+		"intervalSeconds", after.IntervalSeconds, "from", source(after.From),
 	}
-}
-
-func discoverySourceString(from stationv1alpha1.SiteNetworkDiscoverySource) string {
-	if from == (stationv1alpha1.SiteNetworkDiscoverySource{}) {
-		return ""
-	}
-	return from.ClusterID + "/" + from.NodeName
 }
 
 // networkWithDiscovery is the SiteNetwork of the version the caller read with the site's discovery changed, not yet
