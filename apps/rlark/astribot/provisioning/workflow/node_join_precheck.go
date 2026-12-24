@@ -16,7 +16,8 @@ func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (
 	}
 	read, readback, err := provisioning.ReadMachine(ctx, machine, joinDiskFloor)
 	facts := &j.Status.Facts
-	facts.OS, facts.Kernel, facts.GPUs, facts.DiskFree, facts.PrivateAddress = read.OS, read.Kernel, read.GPUs, read.DiskFree, read.PrivateAddress
+	facts.OS, facts.Kernel, facts.GPUs = read.OS, read.Kernel, read.GPUs
+	facts.DiskFree, facts.PrivateAddress = read.DiskFree, read.PrivateAddress
 	facts.BundleSHA256, facts.PublicKey = read.BundleSHA256, read.PublicKey
 	login := fmt.Sprintf("%s, host key %s; node %s", joinLogin(j), j.Status.HostKey, j.Spec.NodeName)
 	if err != nil {
@@ -37,7 +38,7 @@ func (r *nodeJoinRun) precheck(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (
 	case facts.BundleSHA256 == want:
 		bundle = "installer sha " + provisioning.ShortDigest(want) + "… (the same as Station API's)"
 	case facts.BundleSHA256 != "":
-		bundle = "installer sha " + provisioning.ShortDigest(facts.BundleSHA256) + "… (Station API's is " + provisioning.ShortDigest(want) + "…)"
+		bundle = fmt.Sprintf("installer sha %s… (Station API's is %s…)", provisioning.ShortDigest(facts.BundleSHA256), provisioning.ShortDigest(want))
 	}
 	route, err := r.joinRoute(ctx, machine, j)
 	if err != nil {
@@ -62,28 +63,33 @@ func (r *nodeJoinRun) joinRoute(ctx context.Context, machine provisioning.Machin
 	}
 	out, err := machine.Run(ctx, stationReachScript(address, "probe_reach"), nil, nil)
 	reached := err == nil && provisioning.OutputValues(out)["reached"] == "yes"
-	facts := &j.Status.Facts
-	route := "Station API " + address
-	switch {
-	case declared.PublicKey != "" && reached && declared.PublicKey == facts.PublicKey:
-		facts.Route = rlarkv1alpha1.NodeJoinRouteTunnelUp
-		return route + " reached through the machine's tunnel → the tunnel is not rebuilt", nil
-	// A tunnel endpoint given with the join says others dial the machine there (a router forwarding to it): it joins
-	// as a hub even when it reaches Station API directly.
-	case declared.PublicKey == "" && reached && j.Spec.Machine.TunnelEndpoint == "":
-		facts.Route = rlarkv1alpha1.NodeJoinRouteDirect
-		return route + " reached directly → no tunnel needed", nil
-	}
-	facts.Route = rlarkv1alpha1.NodeJoinRouteTunnel
-	why := " unreachable"
-	switch {
-	case reached && declared.PublicKey != "":
-		why = " reached, but the machine is declared with another tunnel key"
-	case reached:
-		why = " reached directly, but a tunnel endpoint was given"
+	route, why := routeOf(declared.PublicKey, j.Status.Facts.PublicKey, reached, j.Spec.Machine.TunnelEndpoint != "")
+	j.Status.Facts.Route = route
+	readback := "Station API " + address + " " + why
+	if route != rlarkv1alpha1.NodeJoinRouteTunnel {
+		return readback, nil
 	}
 	_, err = joinTunnelEndpoint(j)
-	return route + why + " → the machine's own tunnel first", err
+	return readback, err
+}
+
+// routeOf is the route of a machine that holds the tunnel key heldKey, and why. declaredKey is the key it is declared
+// with, if it is; reached is whether it reaches the address its code redeems through.
+func routeOf(declaredKey, heldKey string, reached, endpointGiven bool) (rlarkv1alpha1.NodeJoinRoute, string) {
+	const ownTunnel = " → the machine's own tunnel first"
+	switch {
+	case !reached:
+		return rlarkv1alpha1.NodeJoinRouteTunnel, "unreachable" + ownTunnel
+	case declaredKey != "" && declaredKey == heldKey:
+		return rlarkv1alpha1.NodeJoinRouteTunnelUp, "reached through the machine's tunnel → the tunnel is not rebuilt"
+	case declaredKey != "":
+		return rlarkv1alpha1.NodeJoinRouteTunnel, "reached, but the machine is declared with another tunnel key" + ownTunnel
+	// A tunnel endpoint given with the join says others dial the machine there (a router forwarding to it): it joins
+	// as a hub even when it reaches Station API directly.
+	case endpointGiven:
+		return rlarkv1alpha1.NodeJoinRouteTunnel, "reached directly, but a tunnel endpoint was given" + ownTunnel
+	}
+	return rlarkv1alpha1.NodeJoinRouteDirect, "reached directly → no tunnel needed"
 }
 
 // routeSkip is the reason a stage of the tunnel has nothing to do on a machine of route.

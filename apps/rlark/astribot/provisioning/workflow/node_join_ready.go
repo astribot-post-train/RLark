@@ -24,13 +24,14 @@ func (r *nodeJoinRun) nodeReady(ctx context.Context, j *rlarkv1alpha1.NodeJoin) 
 		if err != nil {
 			return false, err
 		}
-		if uid := j.Annotations[nodeJoinNodeUID]; uid != "" && node.Status.KubernetesNodeUID != "" && string(node.Status.KubernetesNodeUID) != uid {
+		recorded, reported := j.Annotations[nodeJoinNodeUID], string(node.Status.KubernetesNodeUID)
+		if recorded != "" && reported != "" && reported != recorded {
 			return true, fmt.Errorf("the joined Node UID changed")
 		}
 		phase = string(node.Status.Phase)
-		capacity := node.Status.Capacity
-		readback = fmt.Sprintf("Ready, %s; %s, kernel %s; %s CPU / %s memory", phase, node.Status.NodeInfo.OperatingSystem, node.Status.NodeInfo.KernelVersion,
-			capacity.Cpu().String(), capacity.Memory().String())
+		info, capacity := node.Status.NodeInfo, node.Status.Capacity
+		readback = fmt.Sprintf("Ready, %s; %s, kernel %s; %s CPU / %s memory",
+			phase, info.OperatingSystem, info.KernelVersion, capacity.Cpu().String(), capacity.Memory().String())
 		ready := slices.ContainsFunc(node.Status.Conditions, func(c metav1.Condition) bool {
 			return c.Type == rlarkv1alpha1.ConditionTypeReady && c.Status == metav1.ConditionTrue
 		})
