@@ -1,6 +1,6 @@
 import type { StationItem } from "../api.js";
 import { bilingual } from "../i18n.js";
-import { vendorHolds } from "./robotHolder.js";
+import { robotClaimed, vendorHolds } from "./robotHolder.js";
 import {
   robotPowerDesired, robotPowerShortLabel, robotPowerState, type RobotPowerDesired, type RobotPowerState,
 } from "./robotPower.js";
@@ -14,7 +14,6 @@ export interface StationTileState {
   // RLark holds the robot but the plane does not see it: the power and camera states on its Node
   // are its last report, so its card says offline instead of repeating them as if they were live.
   offline: boolean;
-  // A Run holds the robot (rlark.io/robot-claim).
   claimed: boolean;
   power: RobotPowerState | "";
   desired: RobotPowerDesired;
@@ -29,7 +28,7 @@ export function stationTileState(station: StationItem, labels?: Record<string, s
     held,
     online: phase === "Bound" && !held,
     offline: phase !== "Bound" && !held,
-    claimed: Boolean(labels?.["rlark.io/robot-claim"]),
+    claimed: robotClaimed(labels),
     power: robotPowerState(labels),
     desired: robotPowerDesired(labels),
   };

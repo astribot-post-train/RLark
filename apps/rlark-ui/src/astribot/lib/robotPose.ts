@@ -153,10 +153,11 @@ export function homeBlocked(
 
 // The desired pose on a robot Node: "home" for rlark.io/robot-pose "home.<when>" (each press a new value), "" for any.
 export function robotPoseDesired(labels?: Record<string, string>): "" | "home" {
-  return labels?.["rlark.io/robot-pose"]?.split(".")[0] === "home"
-    ? "home"
-    : "";
+  return labels?.["rlark.io/robot-pose"]?.split(".")[0] === "home" ? "home" : "";
 }
+
+// Where a robot wanted home is, as it reports it; "" before its first report.
+export const robotPoseState = (labels?: Record<string, string>) => labels?.["rlark.io/pose-state"] ?? "";
 
 export interface DesiredPoseView {
   short: string;
@@ -220,7 +221,7 @@ export function desiredPoseView(
   zh: boolean,
 ): DesiredPoseView | undefined {
   if (!robotPoseDesired(labels)) return undefined;
-  const state = labels?.["rlark.io/pose-state"] ?? "";
+  const state = robotPoseState(labels);
   const pair = desiredPosePair(state, robotPowerNote(power).pose_waiting ?? "");
   const t = bilingual(zh);
   return { short: t(...pair.short), text: t(...pair.text), home: state === "home" };

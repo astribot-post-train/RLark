@@ -4,7 +4,7 @@ import { stationsApi } from "../api";
 import { confirmInPage } from "../components/ConfirmDialog";
 import { homeCaution } from "../components/RobotControls";
 import { bilingual } from "../i18n";
-import { desiredPoseView, robotPoseDesired } from "../lib/robotPose";
+import { desiredPoseView, robotPoseDesired, robotPoseState } from "../lib/robotPose";
 import type { ControlledRobot } from "../lib/controlledRobot.js";
 
 interface SwitchContext {
@@ -99,7 +99,7 @@ export function useRobotFleetToggles({
   // Declarative desired pose (rlark.io/robot-pose=home.<when>) for the chosen robots.
   const wantedHome = (robot: ControlledRobot) => {
     const labels = labelsOf(robot);
-    return robotPoseDesired(labels) === "home" && labels?.["rlark.io/pose-state"] !== "released";
+    return robotPoseDesired(labels) === "home" && robotPoseState(labels) !== "released";
   };
   const pose = useRobotSwitch(chosenEntries, wantedHome, context);
   const toggleDesiredPose = async () => {
