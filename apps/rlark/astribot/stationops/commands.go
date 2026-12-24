@@ -84,14 +84,16 @@ type CommandRoutes struct {
 	Holds    Holds
 }
 
-// unavailable is a receipt's reason until its request is settled.
-const unavailable = "station operations unavailable"
-
 type receipt struct {
 	Request
 	Status  int    `json:"status"`
 	Reason  string `json:"reason,omitempty"`
 	Created bool   `json:"created"`
+}
+
+// newReceipt is the request's receipt before it is settled.
+func newReceipt(request Request) receipt {
+	return receipt{Request: request, Status: http.StatusServiceUnavailable, Reason: "station operations unavailable"}
 }
 
 // settle writes the outcome of the request into its receipt. An error that is no conflict leaves it unavailable.
@@ -147,7 +149,7 @@ func (h CommandRoutes) hold(w http.ResponseWriter, r *http.Request, action holdA
 		http.Error(w, "one valid robot and hold ID required", http.StatusBadRequest)
 		return
 	}
-	result := receipt{Request: robots[0], Status: http.StatusServiceUnavailable}
+	result := newReceipt(robots[0])
 	result.settle(action == holdBegin, h.updateHold(r.Context(), result.Request, action))
 	httpjson.Write(w, result.Status, result)
 }
@@ -189,7 +191,7 @@ func (h CommandRoutes) batch(w http.ResponseWriter, r *http.Request, kind comman
 	for i, request := range requests {
 		group.Go(func() error {
 			command := Command{Request: request, Kind: kind, Value: value, Actor: actorOf(ctx)}
-			results[i] = receipt{Request: request, Status: http.StatusServiceUnavailable, Reason: unavailable}
+			results[i] = newReceipt(request)
 			results[i].settle(h.submit(ctx, command))
 			return nil
 		})
@@ -211,7 +213,7 @@ func (h CommandRoutes) restart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	command := Command{Request: request, Kind: kindRestart, Actor: actorOf(r.Context())}
-	result := receipt{Request: request, Status: http.StatusServiceUnavailable, Reason: unavailable}
+	result := newReceipt(request)
 	result.settle(h.submitRestart(r.Context(), command, namespace))
 	httpjson.Write(w, result.Status, result)
 }
