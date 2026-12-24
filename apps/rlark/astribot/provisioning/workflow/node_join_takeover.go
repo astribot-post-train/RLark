@@ -17,14 +17,64 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning"
 )
 
+// startJoinTunnel starts the join's tunnel from its declared document on a machine the join claims; one that still holds
+// an earlier installation is first taken over (authorizeTakeover).
+func (g *Service) startJoinTunnel(
+	ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin, document string,
+) (string, error) {
+	host := joinHostOf(j)
+	out, err := machine.Run(ctx, host.script("claim_tunnel"), strings.NewReader(document), nil)
+	if err == nil || !hasHostReason(out, "installation_artifacts") {
+		return out, err
+	}
+	if host.inspected, err = g.authorizeTakeover(ctx, machine, j); err != nil {
+		return "", fmt.Errorf("verify historical tunnel before reuse: %w", err)
+	}
+	return machine.Run(ctx, host.script("start_takeover"), strings.NewReader(document), nil)
+}
+
+// clearJoinTunnel takes the join's tunnel off the machine. A worker left there is reset only once the member's API shows
+// its Node absent; a host that no longer names this join is first taken over (authorizeTakeover).
+func (g *Service) clearJoinTunnel(ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin) error {
+	host := joinHostOf(j)
+	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
+	begun := context.WithoutCancel(ctx)
+	out, err := machine.Run(begun, host.script("clear_tunnel"), nil, nil)
+	if err != nil && hasHostReason(out, "worker_credentials") {
+		if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
+			return err
+		}
+		host.mayResetWorker = true
+		out, err = machine.Run(begun, host.script("clear_tunnel"), nil, nil)
+	}
+	if err != nil && hasHostReason(out, "ownership_missing") {
+		host.mayResetWorker = false
+		if host.inspected, err = g.authorizeTakeover(ctx, machine, j); err != nil {
+			return err
+		}
+		_, err = machine.Run(begun, host.script("clear_takeover"), nil, nil)
+	}
+	return err
+}
+
+// hasHostReason reads the embedded host script protocol independently of its diagnostics.
+func hasHostReason(output, reason string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		if strings.TrimSpace(line) == "reason="+reason {
+			return true
+		}
+	}
+	return false
+}
+
 // authorizeTakeover serves a machine that joins again: a tunnel, and maybe a worker, are left on it, and the join-tunnel
 // marker names an earlier attempt or is not there (it joined by a code, or scanned), so claiming the host refuses it. It
-// binds the tunnel to the pinned SSH host and the join's WireGuard key, and a worker to the join's node of the member's
-// own cluster; a live Node (even with another UID) prevents taking it over. It answers what claim_takeover must find
-// unchanged.
+// is the machine behind the pinned SSH host key; a worker on it must be the join's node of the member's own cluster, and
+// a live Node (even with another UID) prevents taking it over. It answers what claim_takeover must find unchanged.
 func (g *Service) authorizeTakeover(ctx context.Context, machine provisioning.Machine, j *rlark.NodeJoin) (takeoverInspection, error) {
 	var inspected takeoverInspection
-	// A clear can come here without the key: the Gateway stopped as the tunnel stage began on a machine that needs none.
+	// Without a key this join read none on the machine and built no tunnel there: a clear comes here so when the Gateway
+	// stopped as the tunnel stage began on a machine that needs none, and what is left there is not the join's to take.
 	if j.Status.Facts.PublicKey == "" {
 		return inspected, errors.New("historical tunnel has no verified tunnel identity")
 	}
@@ -38,12 +88,9 @@ func (g *Service) authorizeTakeover(ctx context.Context, machine provisioning.Ma
 			return inspected, err
 		}
 	}
-	markerDigest, document, ok := strings.Cut(out, "\n")
-	if !ok || len(markerDigest) != 64 {
-		return inspected, errors.New("historical tunnel inspection returned no marker fingerprint")
-	}
-	// The document (a NodeConfig) names no key of the machine's own: the tunnel key is the one the bundle stage read
-	// from the machine, behind its pinned host key, and the claim replaces the document with the declared one.
+	markerDigest, document, _ := strings.Cut(out, "\n")
+	// The document (a NodeConfig) names no key of the machine's own, and the claim replaces it with the declared one. A
+	// file there that is no JSON is not what RLark wrote, and the machine is left as it is.
 	if !json.Valid([]byte(document)) {
 		return inspected, errors.New("historical tunnel document is not JSON")
 	}

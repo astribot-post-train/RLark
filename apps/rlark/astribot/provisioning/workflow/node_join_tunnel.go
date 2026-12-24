@@ -39,21 +39,14 @@ func (r *nodeJoinRun) tunnel(ctx context.Context, j *rlarkv1alpha1.NodeJoin) (st
 	if err != nil {
 		return "", err
 	}
-	host := joinHostOf(j)
-	out, err := machine.Run(ctx, host.script("claim_tunnel"), strings.NewReader(document), nil)
-	if err != nil && hasHostReason(out, "installation_artifacts") {
-		if host.inspected, err = r.g.authorizeTakeover(ctx, machine, j); err != nil {
-			return "", fmt.Errorf("verify historical tunnel before reuse: %w", err)
-		}
-		out, err = machine.Run(ctx, host.script("start_takeover"), strings.NewReader(document), nil)
-	}
+	out, err := r.g.startJoinTunnel(ctx, machine, j, document)
 	if err != nil {
 		return "", err
 	}
 	started := provisioning.LastLine(out, "tunnel service started")
 	// The wait counts from here, not from the declaration: a retry after the network was repaired waits as long.
 	wait := tunnelWait{
-		g: r.g, machine: machine, self: host.identity, document: document, endpoint: endpoint,
+		g: r.g, machine: machine, self: joinHostOf(j).identity, document: document, endpoint: endpoint,
 		since: joinClock(), facts: &j.Status.Facts, say: func(message string) { r.line(ctx, stageTunnel, message) },
 	}
 	readback, err := wait.await(ctx)
@@ -173,14 +166,4 @@ func describeTimings(timings []rlarkv1alpha1.NodeJoinTiming) string {
 		parts = append(parts, t.Event+" "+t.At.Local().Format("15:04:05"))
 	}
 	return strings.Join(parts, ", ")
-}
-
-// hasHostReason reads the embedded host script protocol independently of its diagnostics.
-func hasHostReason(output, reason string) bool {
-	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) == "reason="+reason {
-			return true
-		}
-	}
-	return false
 }

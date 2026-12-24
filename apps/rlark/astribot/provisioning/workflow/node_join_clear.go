@@ -162,30 +162,6 @@ func (r *joinClear) machine(ctx context.Context) error {
 	return nil
 }
 
-// clearJoinTunnel takes the join's tunnel off the machine. A worker left there is reset only once the member's API shows
-// its Node absent; a host that no longer names this join is first taken over (authorizeTakeover).
-func (g *Service) clearJoinTunnel(ctx context.Context, machine provisioning.Machine, j *rlarkv1alpha1.NodeJoin) error {
-	host := joinHostOf(j)
-	// A removal begun on the machine goes to its end, also when the administrator's browser leaves.
-	begun := context.WithoutCancel(ctx)
-	out, err := machine.Run(begun, host.script("clear_tunnel"), nil, nil)
-	if err != nil && hasHostReason(out, "worker_credentials") {
-		if err := g.confirmNativeNodeAbsent(ctx, j); err != nil {
-			return err
-		}
-		host.mayResetWorker = true
-		out, err = machine.Run(begun, host.script("clear_tunnel"), nil, nil)
-	}
-	if err != nil && hasHostReason(out, "ownership_missing") {
-		host.mayResetWorker = false
-		if host.inspected, err = g.authorizeTakeover(ctx, machine, j); err != nil {
-			return err
-		}
-		_, err = machine.Run(begun, host.script("clear_takeover"), nil, nil)
-	}
-	return err
-}
-
 // removeJoinedNode submits a repeatable removal of the native Node recorded by the installer.
 func (r *joinClear) removeJoinedNode(ctx context.Context) error {
 	j, uid := r.j, r.j.Annotations[nodeJoinNodeUID]
