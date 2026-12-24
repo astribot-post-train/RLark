@@ -27,9 +27,7 @@ claim_tunnel() {
 }
 
 require_no_control_plane() {
-  [ ! -e /etc/kubernetes/admin.conf ] && [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] &&
-    [ ! -d /var/lib/rlark/control-plane ] ||
-    fail 'the historical SSH host still has a Kubernetes installation'
+  ! control_plane_left || fail 'the historical SSH host still has a Kubernetes installation'
 }
 
 # require_idle_installer MESSAGE: no join runs on the machine.

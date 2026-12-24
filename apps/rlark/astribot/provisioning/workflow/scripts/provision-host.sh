@@ -1,10 +1,8 @@
 # What the making of a cluster does on its machine, the control plane's host, after host-claim.sh. A marker alone can
 # survive an unrelated reinstall, so $marker.cluster also records the UID of the host's kube-system namespace.
-journal=/var/lib/rlark/control-plane
 
 host_unused() {
-  [ ! -d "$journal" ] &&
-    [ ! -e /etc/kubernetes/admin.conf ] && [ ! -e /etc/kubernetes/manifests/kube-apiserver.yaml ] &&
+  ! control_plane_left &&
     [ ! -e /etc/systemd/system/rlark-station-gateway.service ] && [ ! -e /etc/rlark/station/bootstrap.json ]
 }
 
@@ -44,10 +42,9 @@ verify_host_cluster() {
     native=$(native_cluster_uid)
     test -n "$native"
     test "$native" = "$(cat "$marker.cluster")"
-  elif [ -e /etc/kubernetes/admin.conf ] || [ -e /etc/kubernetes/manifests/kube-apiserver.yaml ] || [ -d "$journal" ]; then
-    if [ -e "$journal/initialized" ] || [ ! -s "$journal/provision-uid" ] || [ "$(cat "$journal/provision-uid")" != "$owner" ]; then
+  elif control_plane_left; then
+    [ ! -e "$journal/initialized" ] && [ "$(cat "$journal/provision-uid" 2>/dev/null)" = "$owner" ] ||
       fail 'the control-plane installer journal is not bound to this attempt'
-    fi
   fi
 }
 

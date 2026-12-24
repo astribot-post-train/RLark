@@ -20,6 +20,12 @@ lock_host() {
   flock -x 8
 }
 
+# control_plane_left: a control plane, or what an installer began of one, is on the host.
+journal=/var/lib/rlark/control-plane
+control_plane_left() {
+  [ -d "$journal" ] || [ -e /etc/kubernetes/admin.conf ] || [ -e /etc/kubernetes/manifests/kube-apiserver.yaml ]
+}
+
 write_marker() {
   (umask 077; printf '%s\n' "$1" > "$marker")
 }
