@@ -17,6 +17,7 @@ import (
 	"github.com/rlinf/rlark/apps/rlark/astribot/provisioning/workflow"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -126,7 +127,7 @@ func (g *Gateway) removalRefusal(ctx context.Context, namespace, name string, re
 
 // activeNodeOperations names the node's operations of the action that have not ended.
 func (g *Gateway) activeNodeOperations(ctx context.Context, namespace, nodeName, action string) ([]string, error) {
-	operations, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), metav1.ListOptions{})
+	operations, err := typed.List[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}

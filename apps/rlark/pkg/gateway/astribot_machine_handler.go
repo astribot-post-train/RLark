@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -48,7 +49,7 @@ func (g *Gateway) changeMachineSpec(
 		if patchErr == nil {
 			return machine, nil, nil
 		}
-		latest, readErr := getTyped[stationv1alpha1.Machine](ctx, machines, machine.Name)
+		latest, readErr := typed.Get[stationv1alpha1.Machine](ctx, machines, machine.Name)
 		if readErr != nil {
 			return machine, nil, patchErr
 		}
@@ -64,7 +65,7 @@ func (g *Gateway) changeMachineSpec(
 // Machine: it keeps those of its earlier requests too.
 func (g *Gateway) machineJoins(ctx context.Context) (map[string][]*stations.MachineJoin, error) {
 	ofMachines := metav1.ListOptions{LabelSelector: stationv1alpha1.MachineLabel}
-	joins, err := listTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(""), ofMachines)
+	joins, err := typed.List[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(""), ofMachines)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +165,7 @@ func (g *Gateway) deleteMachineJoins(ctx context.Context, machineName string) (o
 // A machine that is a node stays one, held as its NodeAdmission says; another is a found machine to admit again.
 func (g *Gateway) handleWithdrawMachineJoin(c *gin.Context) {
 	ctx := c.Request.Context()
-	found, err := getTyped[stationv1alpha1.Machine](ctx, g.machines(), c.Param("name"))
+	found, err := typed.Get[stationv1alpha1.Machine](ctx, g.machines(), c.Param("name"))
 	if err != nil {
 		respondMachineLookupError(c, err)
 		return
@@ -207,7 +208,7 @@ func (g *Gateway) stoppedMachineJoin(ctx context.Context, machine *stationv1alph
 	if refused != nil {
 		return nil, refused
 	}
-	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), machine.Status.Operation)
+	operation, err := typed.Get[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(namespace), machine.Status.Operation)
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
@@ -245,7 +246,7 @@ func (g *Gateway) handleListMachines(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "Machine request failed")
 		return
 	}
-	typedClasses, err := listTyped[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
+	typedClasses, err := typed.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
 		return

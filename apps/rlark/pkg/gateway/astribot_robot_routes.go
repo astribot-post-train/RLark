@@ -16,6 +16,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	"github.com/rlinf/rlark/apps/rlark/pkg/apis"
 	"github.com/rlinf/rlark/apps/rlark/pkg/tenant"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
@@ -106,7 +107,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 		node.Labels[stationv1alpha1.RobotModelLabel] == "" {
 		return conflict()
 	}
-	record, err := getTyped[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(node.Namespace), node.Name)
+	record, err := typed.Get[stationv1alpha1.NetworkEnrollment](ctx, g.enrollments(node.Namespace), node.Name)
 	if err != nil {
 		return err
 	}
@@ -114,7 +115,7 @@ func (g *Gateway) validateRollCallRobot(ctx context.Context, node *rlarkv1alpha1
 	if record.Spec.NodeUID != uid || record.GetDeletionTimestamp() != nil || phase == "Retired" || phase == "Conflict" {
 		return conflict()
 	}
-	cluster, err := getTyped[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), record.Spec.ClusterID)
+	cluster, err := typed.Get[rlarkv1alpha1.Cluster](ctx, g.stationClient.Resource(stationClusterGVR), record.Spec.ClusterID)
 	if err != nil {
 		return err
 	}

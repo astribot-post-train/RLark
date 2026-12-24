@@ -8,11 +8,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/utils/ptr"
@@ -216,17 +216,13 @@ func (a machineAdmission) class(ctx context.Context, name string) (*stationv1alp
 	if class := a.classCache[name]; class != nil {
 		return class, ""
 	}
-	object, err := a.classes.Get(ctx, name, metav1.GetOptions{})
+	class, err := typed.Get[stationv1alpha1.NodeClass](ctx, a.classes, name)
 	if apierrors.IsNotFound(err) {
 		return nil, "no such NodeClass " + name
-	}
-	class := &stationv1alpha1.NodeClass{}
-	if err == nil {
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, class)
 	}
 	if err != nil {
 		return nil, "NodeClass request failed"
 	}
-	a.classCache[name] = class
-	return class, ""
+	a.classCache[name] = &class
+	return &class, ""
 }

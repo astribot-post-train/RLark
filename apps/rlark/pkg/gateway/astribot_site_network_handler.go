@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -118,12 +119,12 @@ func siteNetworkStatusOf(status *stationv1alpha1.SiteNetworkStatus) siteNetworkS
 }
 
 func (g *Gateway) handleGetSiteNetwork(c *gin.Context) {
-	network, err := getTyped[stationv1alpha1.SiteNetwork](c.Request.Context(), g.siteNetworks(), "default")
+	network, err := typed.Get[stationv1alpha1.SiteNetwork](c.Request.Context(), g.siteNetworks(), "default")
 	if err != nil {
 		respondKubeError(c, "SiteNetwork request failed", err)
 		return
 	}
-	classes, err := listTyped[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), metav1.ListOptions{})
+	classes, err := typed.List[stationv1alpha1.NodeClass](c.Request.Context(), g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
 		respondKubeError(c, "NodeClass request failed", err)
 		return
@@ -236,7 +237,7 @@ func (g *Gateway) handleUpdateSiteDiscovery(c *gin.Context) {
 		respondRefusal(c, refused)
 		return
 	}
-	classes, err := listTyped[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
+	classes, err := typed.List[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), metav1.ListOptions{})
 	if err != nil {
 		respondKubeError(c, "NodeClass request failed", err)
 		return
@@ -267,7 +268,7 @@ func discoverySourceString(from stationv1alpha1.SiteNetworkDiscoverySource) stri
 func (g *Gateway) networkWithDiscovery(
 	ctx context.Context, version, site string, discovery *stationv1alpha1.SiteNetworkDiscovery,
 ) (*stationv1alpha1.SiteNetwork, *stationv1alpha1.SiteNetworkDiscovery, *refusal) {
-	network, err := getTyped[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
+	network, err := typed.Get[stationv1alpha1.SiteNetwork](ctx, g.siteNetworks(), "default")
 	if err != nil {
 		return nil, nil, refuseKubeError("SiteNetwork request failed", err)
 	}
@@ -320,7 +321,7 @@ func (g *Gateway) writeSiteNetwork(ctx context.Context, network *stationv1alpha1
 	if err != nil {
 		return nil, refuseKubeError(siteNetworkUpdateFailed, err)
 	}
-	updated, err := fromUnstructured[stationv1alpha1.SiteNetwork](written)
+	updated, err := typed.From[stationv1alpha1.SiteNetwork](written)
 	if err != nil {
 		return nil, refuseKubeError(siteNetworkUpdateFailed, err)
 	}

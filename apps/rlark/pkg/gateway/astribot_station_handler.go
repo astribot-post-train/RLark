@@ -14,6 +14,7 @@ import (
 
 	rlarkv1alpha1 "github.com/rlinf/rlark/api/rlark.io/v1alpha1"
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -86,7 +87,7 @@ func (g *Gateway) enrollmentsWithNodes(ctx context.Context, scope dynamic.Resour
 	if err != nil {
 		return nil, err
 	}
-	records, err := listFromUnstructured[stationv1alpha1.NetworkEnrollment](raw)
+	records, err := typed.FromAll[stationv1alpha1.NetworkEnrollment](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +113,7 @@ func (g *Gateway) nodesByName(ctx context.Context, namespace string) (map[string
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := listFromUnstructured[rlarkv1alpha1.Node](raw)
+	nodes, err := typed.FromAll[rlarkv1alpha1.Node](raw)
 	if err != nil {
 		return nil, err
 	}

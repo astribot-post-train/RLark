@@ -12,6 +12,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
 
@@ -62,7 +63,7 @@ func (g *Gateway) handleRejoinMachine(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	machine, err := getTyped[stationv1alpha1.Machine](ctx, g.machines(), c.Param("name"))
+	machine, err := typed.Get[stationv1alpha1.Machine](ctx, g.machines(), c.Param("name"))
 	if err != nil {
 		respondMachineLookupError(c, err)
 		return
@@ -150,7 +151,7 @@ func (g *Gateway) previousRejoin(ctx context.Context, rejoin machineRejoin) (rej
 	if name == "" {
 		return rejoinWithdrawn, nil
 	}
-	operation, err := getTyped[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(rejoin.namespace), name)
+	operation, err := typed.Get[stationv1alpha1.NodeOperation](ctx, g.nodeOperations(rejoin.namespace), name)
 	switch {
 	case apierrors.IsNotFound(err):
 		return rejoinWithdrawn, nil
@@ -171,7 +172,7 @@ func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoi
 	if refused != nil {
 		return refused
 	}
-	class, err := getTyped[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), rejoin.className)
+	class, err := typed.Get[stationv1alpha1.NodeClass](ctx, g.nodeClasses(), rejoin.className)
 	if err != nil {
 		return refuse(http.StatusConflict, "ROBOT_NODE_CLASS_REQUIRED", "the existing Robot NodeClass is unavailable")
 	}
@@ -207,7 +208,7 @@ func (g *Gateway) rejoinIdentityMatches(ctx context.Context, rejoin machineRejoi
 
 // rejoinAdmission is the NodeAdmission the robot joined under.
 func (g *Gateway) rejoinAdmission(ctx context.Context, rejoin machineRejoin) (stationv1alpha1.NodeAdmission, *refusal) {
-	admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.nodeAdmissions(rejoin.namespace), rejoin.nodeName)
+	admission, err := typed.Get[stationv1alpha1.NodeAdmission](ctx, g.nodeAdmissions(rejoin.namespace), rejoin.nodeName)
 	if apierrors.IsNotFound(err) {
 		return admission, refuse(http.StatusConflict, "NODE_ADMISSION_NOT_FOUND", "the existing NodeAdmission is missing")
 	}

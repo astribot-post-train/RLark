@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stationidentity"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -62,7 +63,7 @@ func discoveryScanStatus(scan stationidentity.DiscoveryScan, hubs []unstructured
 func discoveryScanHubs(hubs []unstructured.Unstructured, site string) []types.UID {
 	var uids []types.UID
 	for i := range hubs {
-		record, err := fromUnstructured[stationv1alpha1.NetworkEnrollment](&hubs[i])
+		record, err := typed.From[stationv1alpha1.NetworkEnrollment](&hubs[i])
 		var document struct {
 			Discovery json.RawMessage `json:"discovery"`
 		}
@@ -165,7 +166,7 @@ func (g *Gateway) lastSiteScan(ctx context.Context, name string) (siteScan, erro
 	if err != nil {
 		return siteScan{}, err
 	}
-	network, err := fromUnstructured[stationv1alpha1.SiteNetwork](rawNetwork)
+	network, err := typed.From[stationv1alpha1.SiteNetwork](rawNetwork)
 	if err != nil {
 		return siteScan{}, err
 	}

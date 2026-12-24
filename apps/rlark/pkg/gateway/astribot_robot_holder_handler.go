@@ -13,6 +13,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -74,7 +75,7 @@ func (g *Gateway) joinedMachine(ctx context.Context, name, namespace string) (*s
 		return nil, refuseUnavailable("Machine request failed")
 	}
 	for i := range machines.Items {
-		machine, err := fromUnstructured[stationv1alpha1.Machine](&machines.Items[i])
+		machine, err := typed.From[stationv1alpha1.Machine](&machines.Items[i])
 		if err != nil || machine.Status.NodeName != name || machine.Status.ClusterID == "" {
 			continue
 		}
@@ -99,7 +100,7 @@ func (g *Gateway) robotHolder(
 	holder = ptr.Deref(machine.Spec.Admit, stationv1alpha1.MachineAdmit{}).Holder
 	discovered := machine.Status.Phase == stationv1alpha1.MachineDiscovered
 	if holder == "" && !discovered {
-		admission, err := getTyped[stationv1alpha1.NodeAdmission](ctx, g.nodeAdmissions(namespace), machine.Status.NodeName)
+		admission, err := typed.Get[stationv1alpha1.NodeAdmission](ctx, g.nodeAdmissions(namespace), machine.Status.NodeName)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return "", false, refuseUnavailable("NodeAdmission request failed")
 		}

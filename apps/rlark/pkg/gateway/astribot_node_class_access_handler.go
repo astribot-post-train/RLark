@@ -18,6 +18,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/rlinf/rlark/apps/rlark/astribot/stations"
+	"github.com/rlinf/rlark/apps/rlark/astribot/typed"
 	"github.com/rlinf/rlark/apps/rlark/pkg/log"
 	stationv1alpha1 "github.com/rlinf/rlark/astribot/station/api/v1alpha1"
 )
@@ -102,7 +103,7 @@ func (g *Gateway) nodeClassAccessOf(ctx context.Context, class *stationv1alpha1.
 // existingNodeClass is the NodeClass the request names. On failure it has answered.
 func (g *Gateway) existingNodeClass(c *gin.Context) (*stationv1alpha1.NodeClass, dynamic.ResourceInterface, bool) {
 	classes := g.nodeClasses()
-	class, err := getTyped[stationv1alpha1.NodeClass](c.Request.Context(), classes, c.Param("name"))
+	class, err := typed.Get[stationv1alpha1.NodeClass](c.Request.Context(), classes, c.Param("name"))
 	if refused := refuseLookup(err, "no such NodeClass", "NodeClass request failed"); refused != nil {
 		respondRefusal(c, refused)
 		return nil, nil, false
@@ -167,7 +168,7 @@ func (g *Gateway) handleSetNodeClassAccess(c *gin.Context) {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
 		return
 	}
-	updated, err := fromUnstructured[stationv1alpha1.NodeClass](patched)
+	updated, err := typed.From[stationv1alpha1.NodeClass](patched)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, CodeUpstreamUnavailable, "NodeClass request failed")
 		return
